@@ -114,6 +114,7 @@ that panics the parser cannot take down the run:
 | `grenade_pov_timeline_probe` | What a player's own recording shows around a grenade throw. |
 | `grenade_prime_probe` | Can a recording tell a primed grenade from a plain throw? |
 | `grenade_timing_probe` | When a thrower's body animation changes, relative to the throw. |
+| `pov_event_audit` | Which of a POV recorder's own actions (shots, reloads, draws, melee, grenades, bipod, zoom, empty clicks) the server shows but the demo has no client record for (#1036). |
 
 ### The analyzer cache
 
