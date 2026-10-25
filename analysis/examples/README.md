@@ -133,6 +133,7 @@ that panics the parser cannot take down the run:
 | `verify_curweapon` | Verifies the join's injected `CurWeapon` message landed, and what it names. |
 | `tempentity_scan` | Every `SvcTempEntity` in a time window, by variant. |
 | `patch_resource_url` | Replaces a demo's recorded `SvcResourceLocation` (download URL). |
+| `recording_quality_probe` | One CSV row per demo of connection measures (lost packets, scoreboard ping and loss, missed updates, frame gaps, position snaps), for picking test demos recorded on a good connection. |
 
 ## What they established
 
