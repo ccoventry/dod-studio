@@ -6,7 +6,8 @@
 //!
 //!     ANIM demo recorder src weapon kind label t a1 a2 rl wsel body_melee
 //!          body_shoot shot reload draw alive near script iparam1 fparam1
-//!          fparam2 bparam1 punch_x gap_ms
+//!          fparam2 bparam1 punch_x gap_ms next buttons impulse n_usercmds
+//!          con_attack con_attack2 con_reload console_cmds
 //!
 //! `src` is `wa` (`Dem_WeaponAnim`), `svc` (`svc_weaponanim`) or `ev` (a
 //! replayed `Dem_Event` weapon script, which plays its animation itself:
@@ -19,7 +20,19 @@
 //! 0.3 s; `reload` / `draw`: `m_fInReload` 0 -> 1 / `m_iId` changed within
 //! 0.8 s. `near`: death/spawn within 1 s, edge (first 3 s / last 2 s).
 //! `punch_x`: the client's `punchangle.x` (refparams) on the last frame
-//! before. `gap_ms`: the longest gap between packets within 0.5 s.
+//! before. `gap_ms`: the longest gap between packets within 0.5 s. `next`:
+//! the same sequence index read in the next viewmodel within 0.5 s (a switch
+//! records the new weapon's draw while the old viewmodel is up). `con_*`:
+//! `+attack` / `+attack2` / `+reload` in the `Dem_ConsoleCommand` frames of
+//! the same window, the press record to trust: a melee clears the usercmd's
+//! IN_ATTACK2 bit itself.
+//!
+//! `SHOWN` lines: stretches of frames on which the viewmodel showed a melee
+//! sequence put there by a sequence index (not a melee event), with the
+//! viewmodel up, how long, and whether `+attack2` came before. `SVCEV` lines
+//! (POV and HLTV): every rifle fire script the server sent, with its args and
+//! the nearest body sequence its entity entered. `--dump <from> <to>` prints
+//! the frames of a stretch instead.
 //!
 //!     cargo run --release -p analysis --example phantom_anim_audit -- --models <dod/models dir> <demo>...
 
