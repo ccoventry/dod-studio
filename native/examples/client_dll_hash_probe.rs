@@ -11,25 +11,20 @@
 //!
 //! Prints one line per demo (file, network protocol, hash, version if known)
 //! and a count per hash at the end. Reads the first 64 KB of each file and
-//! finds the message by its shape, the way `native::maps::map_check` does for
-//! the map checksum; once that reader is on `dev` this probe should call it.
+//! finds the message with `dod::server_info`, the reader `native::maps::map_check`
+//! uses for the map checksum.
 
 #![allow(
     clippy::print_stdout,
     reason = "a dev-only probe: its output is the result"
 )]
 
+use dod::server_info::find_server_info;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const HEADER_LEN: usize = 544;
 const READ_LEN: u64 = 64 * 1024;
-const SVC_SERVER_INFO: u8 = 11;
-const HASH_AT: usize = 13;
-const MAX_PLAYERS_AT: usize = 29;
-const PLAYER_INDEX_AT: usize = 30;
-const GAME_DIR_AT: usize = 32;
 
 /// Fingerprints with a version. Verified means the hash is of a real
 /// `client.dll` file of that version; the rest are inferred from a demo's date
@@ -44,40 +39,6 @@ const KNOWN: &[(&str, &str)] = &[
         "1.3 wire format, probably 1.2 (unverified)",
     ),
 ];
-
-/// The 16-byte hash and protocol of the first `svc_serverinfo`, if it reads as one.
-fn server_info_hash(start: &[u8]) -> Option<(i32, [u8; 16])> {
-    let body = start.get(HEADER_LEN..)?;
-    for at in (0..body.len()).filter(|i| body[*i] == SVC_SERVER_INFO) {
-        let m = &body[at..];
-        let Some(protocol) = m
-            .get(1..5)
-            .and_then(|b| b.try_into().ok())
-            .map(i32::from_le_bytes)
-        else {
-            continue;
-        };
-        let (Some(&max_players), Some(&slot)) = (m.get(MAX_PLAYERS_AT), m.get(PLAYER_INDEX_AT))
-        else {
-            continue;
-        };
-        if ![47, 48].contains(&protocol) || !(1..=32).contains(&max_players) || slot > max_players {
-            continue;
-        }
-        let dir = m.get(GAME_DIR_AT..).unwrap_or(&[]);
-        let dir = &dir[..dir.len().min(33)];
-        let Some(len) = dir.iter().position(|b| *b == 0) else {
-            continue;
-        };
-        if len == 0 || !dir[..len].iter().all(|b| b.is_ascii_graphic()) {
-            continue;
-        }
-        if let Some(hash) = m.get(HASH_AT..HASH_AT + 16).and_then(|b| b.try_into().ok()) {
-            return Some((protocol, hash));
-        }
-    }
-    None
-}
 
 fn demos_in(target: &Path) -> Vec<PathBuf> {
     if !target.is_dir() {
@@ -106,10 +67,11 @@ fn main() {
                 println!("{name}: {e}");
                 continue;
             }
-            let Some((protocol, hash)) = server_info_hash(&start) else {
+            let Some(stamp) = find_server_info(&start) else {
                 println!("{name}: no server info in the first 64 KB");
                 continue;
             };
+            let (protocol, hash) = (stamp.protocol, stamp.client_dll_hash);
             let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
             let label = if hash == [0; 16] {
                 "zeros (modern server)"

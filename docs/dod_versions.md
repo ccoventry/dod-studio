@@ -4,7 +4,7 @@ R&D notes. Goal: say which DoD version (1.0, 1.1, 1.1b, 1.1c, 1.2, 1.3) a demo w
 
 ## The fingerprint
 
-Every demo's first `svc_serverinfo` carries a 16-byte MD5 of the server's `client.dll` (`SvcServerInfo::client_dll_hash`, bytes 13..29 of the message counted from its id byte). `native/examples/client_dll_hash_probe.rs` reads it from the first 64 KB of each demo and counts the values.
+Every demo's first `svc_serverinfo` carries a 16-byte MD5 of the server's `client.dll` (`SvcServerInfo::client_dll_hash`, bytes 13..29 of the message counted from its id byte). `dod::server_info::find_server_info` reads it (with the map checksum); `native/examples/client_dll_hash_probe.rs` runs it over the first 64 KB of each demo and counts the values.
 
 Survey, 2026-11-28: 533 demos (the pre-Anniversary install's `dod\` folder plus a Downloads folder of community and 2004-era demos).
 
@@ -49,14 +49,14 @@ A zero hash is every modern server, so there is nothing to name. The wire format
 
 The stock 1.3 `client.dll` crashes on the first shell eject in an old-format demo unless `cl_bulletejects 0`; the hook DLL's tempent fix covers it.
 
-## Where Studio could show it
+## What Studio does with it today
 
-The Demo Analyzer's Technical Specifications, one row after "Network protocol": "Recorded on: older build (fingerprint `2fd1fa82...`)" when the hash is known and non-zero, an unnamed hash printed as it is, and nothing for zeros. Naming versions waits for the missing `client.dll` files: until then the row says "older build" and "1.2 or 1.3 wire format", not a version number.
+`native::maps::map_check` reads the hash: a non-zero one marks a demo as from an older release, and the Analyzer's "Different map version" warning then adds "It comes from an older release of Day of Defeat" (#1543). Protocol-47 demos are converted for viewdemo automatically (#1550). Nothing names a version yet.
+
+Next step, not built: a "Recorded on" row after "Network protocol" in the Technical Specifications, "older build (fingerprint `2fd1fa82...`)" for a known non-zero hash, the hash as it is for an unknown one, nothing for zeros. Naming versions waits for the missing `client.dll` files; until then it says "older build", not a version number.
 
 ## What would settle it
 
 - A `client.dll` (or patch installer) for 1.1, 1.1b, 1.1c and 1.2, to hash and match against `2fd1...` and `2046...`.
 - Or demos whose version is known.
 - A retail 1.0 CD's `client.dll`, to compare with the Steam package's.
-
-Once `dod::server_info` (#1539) is on `dev`, the probe should call it rather than carry its own scan.

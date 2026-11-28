@@ -33,6 +33,8 @@ const GAME_DIR_MAX: usize = 32;
 /// What the first `svc_serverinfo` says about the recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerInfoStamp {
+    /// The network protocol: 47 (2004-era demos) or 48 (1.3).
+    pub protocol: i32,
     /// The map checksum as sent: scrambled, see [`Self::map_checksum`].
     pub scrambled_map_checksum: u32,
     /// The recorder's slot, which keys the scramble.
@@ -98,6 +100,7 @@ fn read_server_info(bytes: &[u8]) -> Option<ServerInfoStamp> {
         return None;
     }
     Some(ServerInfoStamp {
+        protocol,
         scrambled_map_checksum: u32::from_le_bytes(
             bytes.get(CHECKSUM_AT..CHECKSUM_AT + 4)?.try_into().ok()?,
         ),
