@@ -5,8 +5,11 @@
 //! plays one of Studio's copies (`protocol48_copies`, `trimmed_copies`) that
 //! is the copy, which no Master Demo Queue row holds. Each copy's analyzer
 //! cache entry keeps the file info of the demo it was made from
-//! (`copy_cache::seed_analysis`), so that is read back here, step by step
-//! for a copy of a copy (a converted copy of a trimmed one, in a batch).
+//! (`copy_cache::seed_analysis`), so that is read back here. A copy of a
+//! copy (a converted copy of a trimmed one, in a batch) gets the entry it
+//! was made from and names the first original in one step; only its
+//! folder's key says a trimmed copy came between. An entry that names
+//! another copy is followed back ([`origin`]).
 //!
 //! A review from the game only takes a chain of converted copies
 //! ([`original_for_review`]): a review never trims, so reviewing the
@@ -25,7 +28,9 @@ enum CopyKind {
 /// Where each kind of copy lives.
 #[derive(Debug, Clone)]
 pub struct CopyRoots {
+    /// Converted copies of protocol-47 demos (`protocol48_copies`).
     pub converted: PathBuf,
+    /// Copies trimmed under the engine's entity limit (`trimmed_copies`).
     pub trimmed: PathBuf,
 }
 
@@ -57,6 +62,7 @@ impl CopyRoots {
 /// The demo at the start of a chain of copies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Origin {
+    /// The demo itself, not a copy: what the Master Demo Queue holds.
     pub original: PathBuf,
     /// Whether a trimmed copy may be on the way from it: a step is a trimmed
     /// copy, or a copy that wasn't made straight from the file its entry
@@ -66,7 +72,11 @@ pub struct Origin {
     pub through_trimmed: bool,
 }
 
-/// The longest chain followed: a converted copy of a trimmed copy is two.
+/// The longest chain followed. A copy's entry is the one it was made from,
+/// so it names the first original in one step, a converted copy of a trimmed
+/// copy too; a longer chain only comes of an entry written again since (a
+/// trimmed copy read as itself before its converted copy was made), and a
+/// loop of such entries ends here.
 const MAX_CHAIN: usize = 4;
 
 /// Where `demo` was copied from, under `roots`, read from the cache at
@@ -120,17 +130,30 @@ fn made_straight_from(copy: &Path, original: &Path) -> bool {
 /// nothing trims), so a demo the game plays a trimmed copy of would be
 /// reviewed as the original, over the engine's limit, and close the game
 /// where the copy plays: such a copy names itself, as before.
+/// Logged when it keeps a copy's own name for that reason.
 pub fn original_for_review(demo: &Path) -> Option<PathBuf> {
-    review_original(origin(
-        &CopyRoots::studio(),
-        &crate::analyzer_cache_root(),
-        demo,
-    ))
+    let found = origin(&CopyRoots::studio(), &crate::analyzer_cache_root(), demo);
+    if let Some(original) = kept_for_trimming(&found) {
+        crate::log_markdown(&crate::messages::review_keeps_trimmed_copy(
+            demo.display(),
+            original.display(),
+        ));
+    }
+    review_original(found)
 }
 
 /// [`original_for_review`]'s rule.
 fn review_original(origin: Option<Origin>) -> Option<PathBuf> {
     origin.filter(|o| !o.through_trimmed).map(|o| o.original)
+}
+
+/// The original [`review_original`] doesn't take because a trimmed copy is
+/// on the way from it, if that is why it takes none.
+fn kept_for_trimming(origin: &Option<Origin>) -> Option<&Path> {
+    origin
+        .as_ref()
+        .filter(|o| o.through_trimmed)
+        .map(|o| o.original.as_path())
 }
 
 /// The original at the start of `demo`'s chain of copies, any kind, for a

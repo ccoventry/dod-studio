@@ -114,14 +114,21 @@ pub fn seed_analysis(root: &Path, original: &Path, copy: &Path, peak_after: Opti
 /// again: it has no current entry, or its entry names another file. The copy
 /// is keyed by the original's size and header, so an original that moved, or
 /// an identical file in another folder, plays the same copy, and the entry
-/// must name the one played now for `copy_origin` to find it.
+/// must name the one played now for `copy_origin` to find it. An entry that
+/// names what `original`'s own entry names counts as seeded too: a converted
+/// copy of a trimmed copy is played for the trimmed copy, whose entry (and so
+/// the converted copy's) names the first original, and would otherwise be
+/// seeded again, a whole entry read and written, every time it plays.
 pub fn needs_seed(root: &Path, original: &Path, copy: &Path) -> bool {
-    let named = analysis::cache::fresh_file_info(root, copy).map(|info| info.path);
-    let same = |named: &str| {
-        let canonical = |p: &Path| std::fs::canonicalize(crate::shared::paths::without_dots(p));
-        matches!((canonical(Path::new(named)), canonical(original)), (Ok(a), Ok(b)) if a == b)
+    let Some(named) = analysis::cache::fresh_file_info(root, copy).map(|info| info.path) else {
+        return true;
     };
-    !named.is_some_and(|named| same(&named))
+    let canonical = |p: &Path| std::fs::canonicalize(crate::shared::paths::without_dots(p)).ok();
+    let named = canonical(Path::new(&named));
+    let its_own = analysis::cache::fresh_file_info(root, original)
+        .and_then(|info| canonical(Path::new(&info.path)));
+    let seeded_for = |file: Option<PathBuf>| named.is_some() && file == named;
+    !(seeded_for(canonical(original)) || seeded_for(its_own))
 }
 
 /// Stamps the copy's folder as just used. Best-effort: a copy whose stamp
@@ -380,6 +387,32 @@ mod tests {
         );
         seed_analysis(&root, &two, &copy, None);
         assert!(!needs_seed(&root, &two, &copy));
+    }
+
+    #[test]
+    fn a_converted_copy_of_a_trimmed_copy_is_not_seeded_on_every_play() {
+        let dir = Scratch::new("copy_cache_needs_seed_chain");
+        let root = dir.join("cache");
+        let original = dir.join("lennon.dem");
+        std::fs::write(&original, b"HLDEMO\0\0 original").unwrap();
+        let info = analysis::cache::FileInfo::of(&original).unwrap();
+        analysis::cache::store(&root, &original, &info, &analysis::Analysis::default()).unwrap();
+        let trimmed = dir.join("trimmed").join("k").join("lennon_trimmed.dem");
+        save_copy(&trimmed, b"HLDEMO\0\0 trimmed").unwrap();
+        seed_analysis(&root, &original, &trimmed, None);
+        let converted = dir
+            .join("converted")
+            .join("k")
+            .join("lennon_trimmed_p48.dem");
+        save_copy(&converted, b"HLDEMO\0\0 converted").unwrap();
+        // Played for the trimmed copy, its entry is the trimmed copy's: it
+        // names the first original, as the trimmed copy's own entry does.
+        seed_analysis(&root, &trimmed, &converted, None);
+        assert!(!needs_seed(&root, &trimmed, &converted));
+        // Once the trimmed copy names something else, it is seeded again.
+        let own = analysis::cache::FileInfo::of(&trimmed).unwrap();
+        analysis::cache::store(&root, &trimmed, &own, &analysis::Analysis::default()).unwrap();
+        assert!(needs_seed(&root, &trimmed, &converted));
     }
 
     #[test]

@@ -1816,6 +1816,15 @@ pub fn game_plays_copy(copy: impl std::fmt::Display, original: impl std::fmt::Di
     format!("The game plays DoD Studio's copy {copy}: taken as {original}")
 }
 
+pub fn review_keeps_trimmed_copy(
+    copy: impl std::fmt::Display,
+    original: impl std::fmt::Display,
+) -> String {
+    format!(
+        "Review from the game: {copy} is DoD Studio's trimmed copy of {original} (or made from one); a review doesn't trim, so the copy is reviewed as it is"
+    )
+}
+
 pub fn review_from_game(demo: impl std::fmt::Display, start: &impl std::fmt::Debug) -> String {
     format!("Review from the game: {demo} ({start:?})")
 }

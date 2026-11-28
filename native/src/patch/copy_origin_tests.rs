@@ -242,6 +242,22 @@ fn a_review_takes_only_a_chain_of_converted_copies() {
 }
 
 #[test]
+fn only_a_chain_through_a_trimmed_copy_is_kept_for_trimming() {
+    let to = |through_trimmed| {
+        Some(Origin {
+            original: PathBuf::from("D:/demos/a.dem"),
+            through_trimmed,
+        })
+    };
+    assert_eq!(
+        kept_for_trimming(&to(true)),
+        Some(Path::new("D:/demos/a.dem"))
+    );
+    assert_eq!(kept_for_trimming(&to(false)), None);
+    assert_eq!(kept_for_trimming(&None), None);
+}
+
+#[test]
 fn a_request_names_the_original_when_there_is_one() {
     let found =
         |demo: &Path| (demo == Path::new("C:/c/a_p48.dem")).then(|| PathBuf::from("D:/a.dem"));
