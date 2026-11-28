@@ -33,12 +33,14 @@ const GAME_DIR_MAX: usize = 32;
 /// What the first `svc_serverinfo` says about the recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerInfoStamp {
+    /// The network protocol: 47 (2004-era demos) or 48 (1.3).
+    pub protocol: i32,
     /// The map checksum as sent: scrambled, see [`Self::map_checksum`].
     pub scrambled_map_checksum: u32,
     /// The recorder's slot, which keys the scramble.
     pub player_index: u8,
     pub max_players: u8,
-    /// The server's `client.dll` MD5: all zeros from a modern 1.3 server.
+    /// What is believed to be the MD5 of the server's `client.dll`: all zeros from a modern 1.3 server.
     pub client_dll_hash: [u8; CLIENT_DLL_HASH_LEN],
 }
 
@@ -98,6 +100,7 @@ fn read_server_info(bytes: &[u8]) -> Option<ServerInfoStamp> {
         return None;
     }
     Some(ServerInfoStamp {
+        protocol,
         scrambled_map_checksum: u32::from_le_bytes(
             bytes.get(CHECKSUM_AT..CHECKSUM_AT + 4)?.try_into().ok()?,
         ),
@@ -164,6 +167,7 @@ mod tests {
 
         let stamp = find_server_info(&bytes).unwrap();
 
+        assert_eq!(stamp.protocol, 48);
         assert_eq!(stamp.map_checksum(), 0x801b_771f);
         assert_eq!(stamp.player_index, 0);
         assert_eq!(stamp.max_players, 32);
@@ -179,6 +183,7 @@ mod tests {
         let stamp = find_server_info(&bytes).unwrap();
 
         assert_eq!(stamp.map_checksum(), 0x801b_771f);
+        assert_eq!(stamp.protocol, 47);
         assert_eq!(stamp.max_players, 16);
     }
 
