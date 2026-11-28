@@ -22,9 +22,9 @@ pub enum EntryState {
     Converted,
     /// Undo put the original back.
     Undone,
-    /// The converted file changed after Studio wrote it, so Undo refused to
-    /// remove it and the record no longer applies; the original stays at its
-    /// `_p47` name.
+    /// The files changed after Studio placed them (the converted demo was
+    /// edited, or the kept original is gone or replaced), so Undo refused and
+    /// the record no longer applies. Nothing was moved.
     ChangedSince,
 }
 

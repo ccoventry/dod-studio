@@ -164,9 +164,9 @@ pub enum UndoWhich {
 }
 
 /// Puts back the converted demos `which` names, each refused one skipped with
-/// its reason. A converted demo that changed since is marked so in its
-/// record, and no Undo offers it again; the original stays at its `_p47`
-/// name.
+/// its reason. One whose files changed since (the converted demo edited, the
+/// kept original gone or replaced) is marked so in its record, and no Undo
+/// offers it again; whatever is at its `_p47` name stays there.
 pub fn undo(
     which: &UndoWhich,
     places: Places<'_>,
@@ -205,7 +205,12 @@ pub fn undo(
                 });
             }
             Err(e) => {
-                if matches!(e, UndoError::ConvertedChanged) {
+                // The files are no longer what the record says: it can never
+                // apply again. Anything else (a file in use) may pass later.
+                if matches!(
+                    e,
+                    UndoError::ConvertedChanged | UndoError::KeptGone | UndoError::KeptChanged
+                ) {
                     set_state(&file.path, i, EntryState::ChangedSince);
                 }
                 let reason = e.to_string();
