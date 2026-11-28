@@ -24,8 +24,9 @@
 //!   there) or can't be read or moved now are left on record for next time,
 //!   with the reason logged.
 //!
-//! Only each demo's newest entry is acted on (`record::cut_short_entries`):
-//! an older batch's entry for the same demo says nothing about its files.
+//! Only each demo's newest live entry is acted on (`record::cut_short_entries`,
+//! one per path and volume): an older batch's live entry for the same demo
+//! says nothing about its files.
 //! The caller takes the record lock (`lock`) first, so recovery never acts
 //! on another Studio's step in the middle of its renames. It runs when
 //! Studio starts, before each Find and before each Convert.
