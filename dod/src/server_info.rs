@@ -40,7 +40,7 @@ pub struct ServerInfoStamp {
     /// The recorder's slot, which keys the scramble.
     pub player_index: u8,
     pub max_players: u8,
-    /// The server's `client.dll` MD5: all zeros from a modern 1.3 server.
+    /// What is believed to be the MD5 of the server's `client.dll`: all zeros from a modern 1.3 server.
     pub client_dll_hash: [u8; CLIENT_DLL_HASH_LEN],
 }
 

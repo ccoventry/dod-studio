@@ -44,7 +44,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "2046de1cb25d49529e2a3dfe65784d56",
-        "1.3 wire format, probably 1.2 (unverified)",
+        "1.3 wire format, early 1.3 or 1.2 (unverified)",
     ),
 ];
 
