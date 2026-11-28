@@ -194,10 +194,14 @@ fn only_studios_own_part_file_names_are_recognised() {
     assert_eq!(part_file_pid("notes.txt"), None);
 }
 
-/// Only old part files of another process are removed; a fresh one (being
-/// written now), this process's own and anything else stay.
+/// Only old part files of a process that is gone are removed (pid 999999 is
+/// never a Windows pid: those are multiples of 4). One made just now stays
+/// even when it is dated years back, as a conversion dates its part file
+/// like the demo; so do this process's own and anything else.
+#[cfg(windows)]
 #[test]
 fn the_sweep_removes_only_old_part_files_of_other_processes() {
+    use std::os::windows::fs::FileTimesExt;
     let dir = Scratch::new("p47_recover_sweep");
     let old_part = dir.join("a.dem.999999-0.part");
     let old_aside = dir.join("a.dem.999999-1.undo.part");
@@ -208,14 +212,15 @@ fn the_sweep_removes_only_old_part_files_of_other_processes() {
         std::fs::write(p, b"x").unwrap();
     }
     let long_ago = SystemTime::now() - ORPHAN_PART_AGE - Duration::from_secs(60);
+    let open = |p: &Path| std::fs::File::options().write(true).open(p).unwrap();
     for p in [&old_part, &old_aside, &own, &other] {
-        std::fs::File::options()
-            .write(true)
-            .open(p)
-            .unwrap()
+        let times = std::fs::FileTimes::new()
             .set_modified(long_ago)
-            .unwrap();
+            .set_created(long_ago);
+        open(p).set_times(times).unwrap();
     }
+    // Written just now, dated like a demo from 2004.
+    open(&fresh).set_modified(long_ago).unwrap();
     let mut removed = sweep_part_files([dir.path()], SystemTime::now());
     removed.sort();
     assert_eq!(removed, vec![old_part.clone(), old_aside.clone()]);

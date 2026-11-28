@@ -218,15 +218,28 @@ fn part_file_pid(name: &str) -> Option<u32> {
         .flatten()
 }
 
+/// How long ago the file `meta` describes was made or last written: the
+/// newer of its created and modified times. A conversion's part file is
+/// dated like the demo it converts (years back), so its modified time alone
+/// says nothing about when it was written.
+fn age(meta: &std::fs::Metadata, now: SystemTime) -> Option<Duration> {
+    let newest = [meta.created().ok(), meta.modified().ok()]
+        .into_iter()
+        .flatten()
+        .max()?;
+    now.duration_since(newest).ok()
+}
+
 /// Removes, in each of `folders`, the part files [`part_file_pid`] names
-/// that no process of this Studio is writing, older than
-/// [`ORPHAN_PART_AGE`] at `now`, and open in no other program. Only the
-/// folder itself, never its subfolders; nothing else is touched.
+/// whose process is not running (so no Studio or `dod-studio-cli` is between
+/// writing it and renaming it), made more than [`ORPHAN_PART_AGE`] before
+/// `now`, and open in no program. Only the folder itself, never its
+/// subfolders; nothing else is touched.
 pub fn sweep_part_files<'a>(
     folders: impl IntoIterator<Item = &'a Path>,
     now: SystemTime,
 ) -> Vec<PathBuf> {
-    let own = std::process::id();
+    let mut running: Option<sysinfo::System> = None;
     let mut removed = Vec::new();
     for folder in folders {
         let Ok(entries) = std::fs::read_dir(folder) else {
@@ -241,14 +254,16 @@ pub fn sweep_part_files<'a>(
                 .metadata()
                 .ok()
                 .filter(std::fs::Metadata::is_file)
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| now.duration_since(t).ok())
+                .and_then(|m| age(&m, now))
                 .is_some_and(|age| age >= ORPHAN_PART_AGE);
-            if pid != own
-                && old_enough
-                && check_not_in_use(&path).is_ok()
-                && std::fs::remove_file(&path).is_ok()
-            {
+            if !old_enough {
+                continue;
+            }
+            // Read once, and only when a part file is found.
+            let sys = running.get_or_insert_with(crate::sys::process::snapshot);
+            let alive =
+                pid == std::process::id() || sys.process(sysinfo::Pid::from_u32(pid)).is_some();
+            if !alive && check_not_in_use(&path).is_ok() && std::fs::remove_file(&path).is_ok() {
                 removed.push(path);
             }
         }
