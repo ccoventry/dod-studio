@@ -4,8 +4,10 @@
 //! A demo is protocol 47 by its header, never by its name. Left out:
 //! - a kept original: a `<stem>_p47.dem` (or `_p47-2` and on) whose partner
 //!   `<stem>.dem` beside it holds the same recording converted (`kept`), or
-//!   one a conversion record lists; a protocol-47 file that only happens to
-//!   have such a name, or sits beside an unrelated `<stem>.dem`, is listed;
+//!   one a conversion record lists (even when its converted demo is not at
+//!   its recorded name: renamed or moved outside Studio, which is said on
+//!   its row); a protocol-47 file that only happens to have such a name, or
+//!   sits beside an unrelated `<stem>.dem`, is listed;
 //! - every protocol-48 demo, the converted ones included.
 //!
 //! A demo already converted somewhere is found by its contents, never by its
@@ -18,8 +20,9 @@
 //! (`swap`); one in another folder is only shown, and the demo can still be
 //! converted. No other drive is searched.
 //!
-//! Find also removes the part files a cut-short conversion left beside the
-//! demos it looked at (`recover::sweep_part_files`).
+//! Find only reads. Putting right a step cut short (`recover::recover`) and
+//! removing part files nothing names (`recover::sweep_part_files`, over
+//! [`Listing::folders`]) are steps of their own the caller runs.
 
 use hl_demo_auditor::{KeyCache, comparable_path, fnv1a_hash};
 use serde::Serialize;
@@ -30,7 +33,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::Step;
 use super::kept::{has_kept_original, is_kept_original};
 use super::record::{self, Live};
-use super::recover::sweep_part_files;
 use crate::patch::protocol47::{
     convert_in_place, converted_path, is_protocol_47, with_protocol_swapped,
 };
@@ -64,6 +66,11 @@ pub struct ConvertedDemo {
     pub twin: Option<PathBuf>,
     /// The record it is in.
     pub record: PathBuf,
+    /// The converted demo is not at its recorded name (renamed or moved
+    /// outside Studio); its kept original still is. Undo brings the
+    /// original back under that name and leaves the converted demo wherever
+    /// it went.
+    pub missing: bool,
 }
 
 /// What [`find_old_demos`] found.
@@ -71,8 +78,9 @@ pub struct ConvertedDemo {
 pub struct Listing {
     pub old: Vec<OldDemo>,
     pub converted: Vec<ConvertedDemo>,
-    /// Part files a cut-short conversion left, removed.
-    pub removed_parts: Vec<PathBuf>,
+    /// The folders it looked in, for the part-file sweep.
+    #[serde(skip)]
+    pub folders: Vec<PathBuf>,
 }
 
 /// Where [`find_old_demos`] looks.
@@ -131,14 +139,17 @@ pub fn find_old_demos(
     }
     progress(Step::Reading, total, total, search.folder);
     let old = with_twins(old, &folder_keys, search.audit_keys, cancel, progress);
-    let folders: HashSet<&Path> = std::iter::once(search.folder)
-        .chain(demos.iter().filter_map(|d| d.parent()))
-        .collect();
-    let removed_parts = sweep_part_files(folders, std::time::SystemTime::now());
+    let mut folders: Vec<PathBuf> = Vec::new();
+    let mut seen = HashSet::new();
+    for folder in std::iter::once(search.folder).chain(demos.iter().filter_map(|d| d.parent())) {
+        if seen.insert(comparable_path(folder)) {
+            folders.push(folder.to_path_buf());
+        }
+    }
     Listing {
         old,
         converted,
-        removed_parts,
+        folders,
     }
 }
 
@@ -205,7 +216,8 @@ fn demos_in(folder: &Path, recursive: bool, cancel: &AtomicBool) -> Vec<PathBuf>
 }
 
 /// The records' converted demos that lie in `folder` (under it when
-/// `recursive`) and are still there.
+/// `recursive`) and are still there, or whose kept original still is
+/// ([`ConvertedDemo::missing`]).
 fn converted_in(folder: &Path, recursive: bool, entries: &[Live]) -> Vec<ConvertedDemo> {
     let root = comparable_path(folder);
     let sub = format!("{root}\\");
@@ -219,13 +231,14 @@ fn converted_in(folder: &Path, recursive: bool, entries: &[Live]) -> Vec<Convert
                 .map(comparable_path)
                 .unwrap_or_default();
             let inside = dir == root || (recursive && dir.starts_with(&sub));
-            inside && l.entry.path.is_file()
+            inside && (l.entry.path.is_file() || l.entry.kept.is_file())
         })
         .map(|l| ConvertedDemo {
             path: l.entry.path.clone(),
             kept: l.entry.kept.clone(),
             twin: l.entry.twin.clone(),
             record: l.record.clone(),
+            missing: !l.entry.path.is_file(),
         })
         .collect()
 }

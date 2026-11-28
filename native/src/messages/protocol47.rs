@@ -230,7 +230,15 @@ pub fn swap_not_recorded(err: impl Display) -> String {
     format!("the Undo record could not be saved, so nothing was renamed: {err}")
 }
 
-pub const UNDO_FOLDER_MISSING: &str = "its folder is not there now (a drive unplugged, or a network folder away), so nothing was moved: Undo offers it again once the folder is back";
+pub const UNDO_AWAY: &str = "its files are not there now (a drive unplugged, a network folder away, or another drive at its letter), so nothing was moved: Undo offers it again once they are back";
+
+/// Another convert, Undo or recovery holds the record lock: another Studio's,
+/// or one in this Studio.
+pub const LOCK_HELD: &str = "another protocol-47 convert or Undo is running (in this Studio or another one open on this PC): try again when it ends";
+
+pub fn lock_failed(err: impl Display) -> String {
+    format!("the protocol-47 convert lock could not be taken: {err}")
+}
 
 /// Undo moved the converted demo aside and could not bring either file
 /// back: both are safe, and Studio finishes it next time.
@@ -260,9 +268,53 @@ pub fn recovered_changed(path: impl Display) -> String {
     )
 }
 
-pub fn recover_waiting(count: usize) -> String {
+/// A step cut short that recovery could not finish now, and why.
+pub fn recover_waiting(path: impl Display, why: impl Display) -> String {
     format!(
-        "[protocol 47] {count} convert or Undo step(s) cut short wait for a folder that is not there now, or a file in use: tried again next time"
+        "[protocol 47] a convert or Undo of `{path}` cut short waits: {why}; tried again next time"
+    )
+}
+
+/// Why a step cut short waits: its files are away.
+pub const WAIT_AWAY: &str = "its files are not there now (a drive unplugged, a network folder away, or another drive at its letter)";
+
+/// Why a step cut short waits: a file could not be read.
+pub fn wait_unreadable(path: impl Display, err: impl Display) -> String {
+    format!("`{path}` could not be read ({err})")
+}
+
+/// Why a step cut short waits: a file could not be moved.
+pub fn wait_not_moved(from: impl Display, to: impl Display, err: impl Display) -> String {
+    format!("`{from}` could not be moved to `{to}` ({err})")
+}
+
+/// Recovery was not run: another job holds the lock.
+pub const RECOVER_SKIPPED_LOCKED: &str = "[protocol 47] start-up check of earlier converts skipped: another Studio is converting or undoing protocol-47 demos";
+
+/// A part file the sweep left because a record names it: recovery's.
+pub fn part_file_left_for_recovery(path: impl Display) -> String {
+    format!("[protocol 47] left a part file a record names for recovery: `{path}`")
+}
+
+// ── demo_rename.rs: a converted demo renamed with its kept original ─────
+
+/// Rename Demos renamed a converted demo's kept original with it.
+pub fn kept_renamed_with(kept: impl Display, to: impl Display) -> String {
+    format!("[protocol 47] renamed the original kept beside it too: `{kept}` -> `{to}`")
+}
+
+/// The kept original could not follow its converted demo, so the demo's
+/// rename was put back.
+pub fn kept_not_renamed(err: impl Display) -> String {
+    format!(
+        "its original kept beside it as _p47 could not be renamed with it, so it was left as it was: {err}"
+    )
+}
+
+/// The convert record could not follow a rename.
+pub fn record_not_followed(err: impl Display) -> String {
+    format!(
+        "[protocol 47] the Undo record could not follow the rename ({err}): Undo of this demo says its files are not where the record says"
     )
 }
 

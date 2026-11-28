@@ -35,22 +35,33 @@ pub fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 /// characters), which std's own file calls add for themselves but a direct
 /// `MoveFileExW` does not: a demo deep in a folder tree would otherwise fail
 /// to move while std reads it fine. Only an absolute drive or UNC path is
-/// changed, with its separators made backslashes (the prefix turns off
-/// Windows' own clean-up of the path); anything else is left as given.
+/// changed. The prefix turns off Windows' own clean-up of the path, which
+/// then rejects a doubled separator or a `.` part, so that clean-up is done
+/// here first: separators made backslashes, doubled ones made one, `.` parts
+/// dropped. A path with a `..` part, and anything else, is left as given.
 #[cfg(windows)]
 fn long_path_form(path: &Path) -> std::path::PathBuf {
     let text = path.to_string_lossy().replace('/', "\\");
-    if text.starts_with(r"\\?\") || text.split('\\').any(|part| part == "." || part == "..") {
+    if text.starts_with(r"\\?\") {
         return path.to_path_buf();
     }
     let bytes = text.as_bytes();
-    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":\\" {
-        return std::path::PathBuf::from(format!(r"\\?\{text}"));
+    let (prefix, rest) =
+        if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":\\" {
+            (format!(r"\\?\{}\", &text[..2]), &text[3..])
+        } else if let Some(unc) = text.strip_prefix(r"\\") {
+            (r"\\?\UNC\".to_string(), unc)
+        } else {
+            return path.to_path_buf();
+        };
+    let parts: Vec<&str> = rest
+        .split('\\')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    if parts.contains(&"..") {
+        return path.to_path_buf();
     }
-    match text.strip_prefix(r"\\") {
-        Some(unc) => std::path::PathBuf::from(format!(r"\\?\UNC\{unc}")),
-        None => path.to_path_buf(),
-    }
+    std::path::PathBuf::from(format!("{prefix}{}", parts.join("\\")))
 }
 
 #[cfg(not(windows))]
@@ -102,5 +113,30 @@ mod tests {
         assert_eq!(form(r"\\?\C:\d\a.dem"), r"\\?\C:\d\a.dem");
         assert_eq!(form("rel/a.dem"), "rel/a.dem");
         assert_eq!(form(r"C:\d\..\a.dem"), r"C:\d\..\a.dem");
+    }
+
+    /// A doubled separator or a `.` part, which Windows tidies in a plain
+    /// path but rejects after `\\?\`, is tidied before the prefix goes on.
+    #[cfg(windows)]
+    #[test]
+    fn the_long_form_is_tidied_first() {
+        let form = |p: &str| long_path_form(Path::new(p)).to_string_lossy().to_string();
+        assert_eq!(form(r"D:\demos\\a.dem"), r"\\?\D:\demos\a.dem");
+        assert_eq!(form(r"D:\demos\.\a.dem"), r"\\?\D:\demos\a.dem");
+        assert_eq!(form("D:/demos//sub/./a.dem"), r"\\?\D:\demos\sub\a.dem");
+        assert_eq!(form(r"\\nas\share\\x\a.dem"), r"\\?\UNC\nas\share\x\a.dem");
+    }
+
+    /// Spelled with a doubled separator, a file still moves.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_with_a_doubled_separator_still_moves() {
+        use std::path::PathBuf;
+        let dir = Scratch::new("file_move_doubled");
+        let from = PathBuf::from(format!("{}\\\\a.dem", dir.path().display()));
+        let to = PathBuf::from(format!("{}\\.\\b.dem", dir.path().display()));
+        std::fs::write(dir.join("a.dem"), b"demo").unwrap();
+        move_no_replace(&from, &to).unwrap();
+        assert_eq!(std::fs::read(dir.join("b.dem")).unwrap(), b"demo");
     }
 }

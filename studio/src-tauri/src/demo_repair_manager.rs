@@ -194,16 +194,18 @@ pub async fn find_damaged_demos_cmd(
                 }),
             );
         };
-        // An original an in-place convert kept (#1553) has the same holes
-        // as its converted demo, which is listed: once is enough.
-        let found: Vec<DamagedRow> = find_damaged_demos(&folder, recursive, &cancel, &mut progress)
-            .into_iter()
-            .filter(|demo| !native::patch::protocol47_files::kept::is_kept_original(&demo.path))
-            .map(|demo| DamagedRow {
-                maps: maps_of(&demo.path),
-                demo,
-            })
-            .collect();
+        let found: Vec<DamagedRow> = without_kept_originals(find_damaged_demos(
+            &folder,
+            recursive,
+            &cancel,
+            &mut progress,
+        ))
+        .into_iter()
+        .map(|demo| DamagedRow {
+            maps: maps_of(&demo.path),
+            demo,
+        })
+        .collect();
         native::log_markdown(&crate::messages::repair::damaged_scan_ended(
             found.len(),
             &duration_text(started.elapsed().as_secs_f64()),
@@ -355,9 +357,53 @@ fn repair_with_events(
     Ok(result)
 }
 
+/// The damaged demos found, without the originals an in-place convert kept
+/// (#1553): one has the same holes as its converted demo, which is listed,
+/// so once is enough.
+fn without_kept_originals(found: Vec<DamagedDemo>) -> Vec<DamagedDemo> {
+    found
+        .into_iter()
+        .filter(|demo| !native::patch::protocol47_files::kept::is_kept_original(&demo.path))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kept original beside its converted demo is left out; the
+    /// converted demo, and a protocol-47 demo that only has a `_p47` name,
+    /// stay listed.
+    #[test]
+    fn the_damaged_list_leaves_out_kept_originals() {
+        let dir = std::env::temp_dir().join(format!("repair_kept_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p48 = fixture();
+        let p47 = native::patch::protocol47::with_protocol_swapped(&p48).unwrap();
+        std::fs::write(dir.join("match.dem"), &p48).unwrap();
+        std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+        std::fs::write(dir.join("alone_p47.dem"), &p47).unwrap();
+        let row = |name: &str| DamagedDemo {
+            path: dir.join(name),
+            size_bytes: 1,
+            first_hole: analysis::repair::FirstHole {
+                after_secs: 0.0,
+                byte_offset: 0,
+                bytes_unread: 0,
+            },
+            repaired: None,
+        };
+        let left: Vec<PathBuf> = without_kept_originals(vec![
+            row("match.dem"),
+            row("match_p47.dem"),
+            row("alone_p47.dem"),
+        ])
+        .into_iter()
+        .map(|d| d.path)
+        .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, vec![dir.join("match.dem"), dir.join("alone_p47.dem")]);
+    }
 
     #[test]
     fn a_demo_is_repaired_by_one_job_at_a_time_however_its_path_is_spelt() {

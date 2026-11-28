@@ -379,6 +379,7 @@ pub fn run() {
             protocol47_convert_manager::convert_protocol47_demos_cmd,
             protocol47_convert_manager::undo_protocol47_convert_cmd,
             protocol47_convert_manager::protocol47_undoable_cmd,
+            protocol47_convert_manager::take_protocol47_recovery_cmd,
             demo_split_manager::demo_split_status,
             audit_cmd::delete_audit_files,
             audit_cmd::list_fixed_drives,

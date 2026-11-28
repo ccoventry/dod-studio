@@ -376,32 +376,40 @@ fn cancel_stops_between_two_demos() {
 }
 
 /// A record that can't be saved mid-batch stops the batch: the next demo
-/// is not converted with no Undo, and the outcome says why.
+/// is not converted with no Undo, and the outcome says why. The record is
+/// writable again before the third demo, so a batch that only skipped the
+/// demo and carried on would convert it.
 #[test]
 fn a_record_that_cannot_be_saved_stops_the_batch() {
     let s = Setup::new("p47_run_record_fails");
     let a = s.old("a.dem", 1);
     let b = s.old("b.dem", 2);
     let c = s.old("c.dem", 3);
-    let mut locked = None;
+    let mut locked: Option<PathBuf> = None;
     let outcome = convert_all(
         &picks(&[&a, &b, &c]),
         s.places(),
         7,
         &no_cancel(),
         &mut |step, d, _, _| {
-            if step == Step::Converting && d == 1 {
-                // The record's folder made a file: no temporary file can be
-                // written beside the record.
+            if step != Step::Converting {
+                return;
+            }
+            if d == 1 {
+                // A folder where the temporary file goes: the record can't
+                // be saved.
                 let rec = record::batches(&s.records)[0].path.clone();
-                let tmp = rec.with_extension("json.tmp");
+                let tmp = record::tmp_path(&rec);
                 std::fs::create_dir_all(&tmp).unwrap();
                 locked = Some(tmp);
+            } else if d == 2
+                && let Some(tmp) = &locked
+            {
+                std::fs::remove_dir_all(tmp).unwrap();
             }
         },
     )
     .unwrap();
-    let _ = std::fs::remove_dir_all(locked.unwrap());
     assert_eq!(outcome.done.len(), 1);
     assert!(outcome.stopped.is_some());
     assert_eq!(std::fs::read(&b).unwrap(), as_protocol_47(&recording(2)));
@@ -484,6 +492,69 @@ fn undo_with_the_folder_away_keeps_the_entry() {
     assert_eq!(std::fs::read(&a).unwrap(), as_protocol_47(&recording(1)));
 }
 
+/// Undo on another stick at the same letter (the folder is there, none of
+/// the demo's files): the entry is away, not changed, so it stays on record
+/// and is undone once the right stick is back.
+#[test]
+fn undo_with_another_drive_at_the_folders_path_keeps_the_entry() {
+    let s = Setup::new("p47_run_undo_other_stick");
+    let a = s.old("a.dem", 1);
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let away = s.demos.with_file_name("dod-away");
+    std::fs::rename(&s.demos, &away).unwrap();
+    std::fs::create_dir_all(&s.demos).unwrap();
+    std::fs::write(s.demos.join("someone else's.dem"), b"x").unwrap();
+    let undone = undo(
+        &UndoWhich::Demos(vec![a.clone()]),
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
+    assert!(undone.done.is_empty());
+    assert_eq!(state_of(&s.records, 0), EntryState::Converted);
+    assert!(undoable(&s.records).is_none());
+    std::fs::remove_dir_all(&s.demos).unwrap();
+    std::fs::rename(&away, &s.demos).unwrap();
+    let back = undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
+    assert_eq!(back.done.len(), 1);
+}
+
+/// A step cut short whose files are away for good can be forgotten, so it
+/// stops waiting.
+#[test]
+fn a_cut_short_step_can_be_forgotten() {
+    let s = Setup::new("p47_run_forget_cut_short");
+    let a = s.demos.join("a.dem");
+    let mut file = record::start_batch(&s.records, 1).unwrap();
+    file.batch.entries.push(ConvertEntry {
+        path: a.clone(),
+        kept: s.demos.join("a_p47.dem"),
+        size_bytes: 1,
+        hash: "00".into(),
+        twin: None,
+        part: None,
+        aside: None,
+        volume: None,
+        state: EntryState::Converting,
+    });
+    record::save(&file).unwrap();
+    assert_eq!(record::cut_short_entries(&s.records).len(), 1);
+    assert_eq!(forget(std::slice::from_ref(&a), &s.records).unwrap(), 1);
+    assert!(record::cut_short_entries(&s.records).is_empty());
+}
+
 /// A demo forgotten is never offered again, and its files stay.
 #[test]
 fn a_forgotten_demo_is_no_longer_offered() {
@@ -528,4 +599,66 @@ fn undo_of_a_batch_marks_every_entry() {
     assert_eq!(undone.done.len(), 5);
     let batch = &record::batches(&s.records)[0].batch;
     assert!(batch.entries.iter().all(|e| e.state == EntryState::Undone));
+}
+
+/// Rename Demos renames a converted demo with its kept original and the
+/// record follows: Find lists the pair under the new name and offers
+/// nothing, and Undo puts the original back under the new name.
+#[test]
+fn a_converted_demo_renamed_by_rename_demos_undoes_under_its_new_name() {
+    let s = Setup::new("p47_run_rename_then_undo");
+    let a = s.old("a.dem", 1);
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let b = s.demos.join("renamed.dem");
+    let pair = crate::demo_rename::RenamePair {
+        from: a.to_string_lossy().to_string(),
+        to: b.to_string_lossy().to_string(),
+    };
+    let renamed = crate::demo_rename::apply(&[pair], &s.demos.join("logs"), &s.records);
+    assert!(renamed.failed.is_empty(), "{renamed:?}");
+    assert!(s.demos.join("renamed_p47.dem").exists());
+    let listing = s.find();
+    assert!(listing.old.is_empty(), "{listing:?}");
+    assert_eq!(listing.converted.len(), 1);
+    assert_eq!(listing.converted[0].path, b);
+    assert!(!listing.converted[0].missing);
+    let undone = undo(
+        &UndoWhich::Demos(vec![b.clone()]),
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
+    assert_eq!(undone.done.len(), 1, "{undone:?}");
+    assert_eq!(std::fs::read(&b).unwrap(), as_protocol_47(&recording(1)));
+    assert!(!a.exists());
+    assert!(!s.demos.join("renamed_p47.dem").exists());
+}
+
+/// A converted demo renamed outside Studio can't be followed: Find does not
+/// offer its kept original as a fresh protocol-47 demo, and lists the
+/// conversion as not at its recorded name.
+#[test]
+fn a_converted_demo_renamed_outside_studio_is_said_so() {
+    let s = Setup::new("p47_run_renamed_by_hand");
+    let a = s.old("a.dem", 1);
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    std::fs::rename(&a, s.demos.join("by hand.dem")).unwrap();
+    let listing = s.find();
+    assert!(listing.old.is_empty(), "{listing:?}");
+    assert_eq!(listing.converted.len(), 1);
+    assert!(listing.converted[0].missing);
 }

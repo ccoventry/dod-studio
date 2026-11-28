@@ -32,7 +32,6 @@ use std::path::{Path, PathBuf};
 
 use hl_demo_auditor::ContentHashes;
 
-use super::record::folder_present;
 use crate::patch::protocol47::{ConvertError, convert_in_place, is_protocol_47, new_part_file};
 use crate::sys::file_move::move_no_replace;
 
@@ -466,9 +465,11 @@ pub struct UndoTarget<'a> {
 /// Why an Undo of one demo was refused.
 #[derive(Debug)]
 pub enum UndoError {
-    /// The demo's folder is not there (a drive unplugged, a share away):
-    /// nothing can be told about the files, so it is tried again later.
-    FolderMissing,
+    /// The demo's files are away (`record::is_away`: the folder or drive not
+    /// there, another volume at its letter): nothing can be told about them,
+    /// so it is tried again later. The caller checks this before
+    /// [`undo_swap`], which needs the files there.
+    Away,
     /// The kept original is no longer at its `_p47` name.
     KeptGone,
     /// The file at the `_p47` name is not the original any more.
@@ -505,7 +506,7 @@ impl fmt::Display for UndoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use crate::messages::protocol47 as m;
         match self {
-            Self::FolderMissing => f.write_str(m::UNDO_FOLDER_MISSING),
+            Self::Away => f.write_str(m::UNDO_AWAY),
             Self::KeptGone => f.write_str(m::UNDO_KEPT_GONE),
             Self::KeptChanged => f.write_str(m::UNDO_KEPT_CHANGED),
             Self::ConvertedChanged => f.write_str(m::UNDO_CONVERTED_CHANGED),
@@ -544,7 +545,9 @@ pub struct Undone {
 
 /// Puts the original back under its name (see the module doc). `record` is
 /// called with where the converted demo is moved aside (`None` when nothing
-/// is) before the first rename; when it fails nothing moves.
+/// is) before the first rename; when it fails nothing moves. The caller has
+/// checked the files are not away ([`UndoError::Away`]): a missing kept
+/// original here means it is gone.
 ///
 /// # Errors
 /// [`UndoError`]: refused; nothing changed but for [`UndoError::HalfDone`].
@@ -552,9 +555,6 @@ pub fn undo_swap(
     target: UndoTarget<'_>,
     record: &mut dyn FnMut(Option<&Path>) -> std::io::Result<()>,
 ) -> Result<Undone, UndoError> {
-    if !folder_present(target.path) {
-        return Err(UndoError::FolderMissing);
-    }
     let kept = match std::fs::read(target.kept) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(UndoError::KeptGone),

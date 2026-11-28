@@ -12,6 +12,17 @@ pub fn not_a_folder(folder: impl Display) -> String {
 /// A second Convert or Undo while one runs.
 pub const BUSY: &str = "a protocol-47 convert or undo is already running: wait for it to end";
 
+/// A Convert or Undo asked while Studio's own check of earlier converts
+/// (at start-up, or before a Find) runs.
+pub const RECOVERING: &str =
+    "Studio is finishing an earlier convert that was cut short: try again in a moment";
+
+/// A Convert, Undo or Forget refused: another Studio holds the record lock,
+/// or the lock could not be taken.
+pub fn refused(why: &str) -> String {
+    format!("[protocol 47] refused: {why}")
+}
+
 pub fn scan_started(folder: impl Display, recursive: bool) -> String {
     let sub = if recursive { " and its subfolders" } else { "" };
     format!("[protocol 47] looking for protocol-47 demos in {folder}{sub}")

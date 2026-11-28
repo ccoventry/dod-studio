@@ -1,18 +1,23 @@
 //! Converting protocol-47 demos in place from the Demo Auditor's Repair tab
 //! (#1553), and its Undo. The work is `native::patch::protocol47_files`; this
-//! is the IPC around it: progress events, one job at a time, Cancel, putting
-//! right a step an earlier run left cut short, the activity log, and the
-//! review library's marks following each demo to its new key.
+//! is the IPC around it: progress events, one job at a time (in this Studio
+//! by the busy flag, across Studios by the record lock), Cancel, putting
+//! right a step an earlier run left cut short and saying so, the activity
+//! log, and the review library's marks following each demo to its new key.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use lock_recover::lock_or_recover;
 use native::patch::protocol47_files::{
-    self as files, Outcome, Pick, Places, Step, UndoWhich, UndoableBatch, find, record,
+    self as files, Outcome, Pick, Places, Step, UndoWhich, UndoableBatch, find,
+    lock::{self, RecordLock},
+    record, recover,
 };
 use native::utils::duration_text::duration_text;
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::messages::protocol47_convert as msg;
@@ -20,15 +25,25 @@ use crate::messages::protocol47_convert as msg;
 /// Progress events at most this often (~30 fps), per the event-loop rule.
 const PROGRESS_EVERY_MS: u32 = 33;
 
+/// The event that says a recovery has a summary to show
+/// ([`take_protocol47_recovery_cmd`]).
+const RECOVERED_EVENT: &str = "p47_recovered";
+
 #[derive(Default)]
 pub struct Protocol47ConvertManager {
     /// The running search's cancel flag.
     scan_cancel: Arc<AtomicBool>,
     /// The running Convert's or Undo's cancel flag, checked between demos.
     run_cancel: Arc<AtomicBool>,
-    /// A Convert, an Undo or a recovery is running: another is refused,
-    /// since two would move the same files.
+    /// A Convert, an Undo, a Forget or a recovery is running: another is
+    /// refused, since two would move the same files.
     busy: Arc<AtomicBool>,
+    /// The job holding `busy` is a recovery (start-up's or Find's), so a
+    /// Convert asked meanwhile says it is finishing an earlier one.
+    recovering: Arc<AtomicBool>,
+    /// The last recovery's summary, until the page takes it: the start-up
+    /// one ends before the page listens.
+    last_recovery: Arc<Mutex<Option<RecoverySummary>>>,
 }
 
 /// Holds [`Protocol47ConvertManager::busy`] for one job.
@@ -46,6 +61,37 @@ impl Drop for Busy {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
+}
+
+/// A Convert, Undo or Forget holding both the busy flag and the record lock.
+struct Job {
+    _busy: Busy,
+    lock: RecordLock,
+}
+
+/// Claims a job, or says why not: a job of this Studio's running (a
+/// recovery said as one), or another Studio's holding the record lock.
+fn claim_job(
+    busy: &Arc<AtomicBool>,
+    recovering: &AtomicBool,
+    records: &Path,
+) -> Result<Job, String> {
+    let Some(claimed) = Busy::claim(busy) else {
+        return Err(if recovering.load(Ordering::SeqCst) {
+            msg::RECOVERING.to_string()
+        } else {
+            msg::BUSY.to_string()
+        });
+    };
+    let lock = lock::try_hold(records).map_err(|e| {
+        let why = e.to_string();
+        native::log_markdown(&msg::refused(&why));
+        why
+    })?;
+    Ok(Job {
+        _busy: claimed,
+        lock,
+    })
 }
 
 fn record_dir() -> PathBuf {
@@ -97,24 +143,117 @@ fn progress_events<'a>(
     }
 }
 
-/// Finishes or rolls back what an earlier run left cut short, when no job
-/// runs; a running one owns the records, and the next Find catches up.
-fn put_right_if_idle(busy: &Arc<AtomicBool>) {
-    if let Some(_busy) = Busy::claim(busy) {
-        files::put_right(&record_dir());
+/// One step cut short that still waits, for the page's Forget.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WaitingRow {
+    pub path: PathBuf,
+    pub why: String,
+}
+
+/// What a recovery did, for the page: a toast when it finished or put
+/// back anything, and the steps that still wait.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RecoverySummary {
+    pub converted: usize,
+    pub put_back: usize,
+    pub changed: usize,
+    pub waiting: Vec<WaitingRow>,
+}
+
+impl From<&recover::Recovered> for RecoverySummary {
+    fn from(r: &recover::Recovered) -> Self {
+        Self {
+            converted: r.converted.len(),
+            put_back: r.put_back.len(),
+            changed: r.changed.len(),
+            waiting: r
+                .waiting
+                .iter()
+                .map(|w| WaitingRow {
+                    path: w.path.clone(),
+                    why: w.why.clone(),
+                })
+                .collect(),
+        }
     }
+}
+
+/// Keeps a recovery's summary for the page and tells it there is one.
+fn report_recovery(
+    app: &AppHandle,
+    slot: &Mutex<Option<RecoverySummary>>,
+    done: &recover::Recovered,
+) {
+    *lock_or_recover(slot) = Some(RecoverySummary::from(done));
+    let _ = app.emit(RECOVERED_EVENT, ());
+}
+
+/// Recovery as its own step: finishes or rolls back what an earlier run
+/// left cut short, when no job runs here and no other Studio holds the
+/// record lock (its step may be mid-rename). A running job owns the
+/// records; the next Find catches up.
+fn recover_cut_short(
+    app: &AppHandle,
+    busy: &Arc<AtomicBool>,
+    recovering: &AtomicBool,
+    slot: &Mutex<Option<RecoverySummary>>,
+) {
+    let Some(_busy) = Busy::claim(busy) else {
+        return;
+    };
+    recovering.store(true, Ordering::SeqCst);
+    match lock::try_hold(&record_dir()) {
+        Ok(held) => {
+            let done = files::put_right(&record_dir(), &held);
+            report_recovery(app, slot, &done);
+        }
+        Err(lock::LockError::Held) => {
+            native::log_markdown(native::messages::protocol47::RECOVER_SKIPPED_LOCKED);
+        }
+        Err(e) => native::log_markdown(&msg::refused(&e.to_string())),
+    }
+    recovering.store(false, Ordering::SeqCst);
 }
 
 /// At start-up, off the main thread: a convert or Undo the last run left
 /// cut short is put right before anything lists the demos (#1553).
 pub fn put_right_at_start(app: &AppHandle) {
-    let busy = Arc::clone(&app.state::<Protocol47ConvertManager>().busy);
-    std::thread::spawn(move || put_right_if_idle(&busy));
+    let state = app.state::<Protocol47ConvertManager>();
+    let (busy, recovering, slot) = (
+        Arc::clone(&state.busy),
+        Arc::clone(&state.recovering),
+        Arc::clone(&state.last_recovery),
+    );
+    let app = app.clone();
+    std::thread::spawn(move || recover_cut_short(&app, &busy, &recovering, &slot));
+}
+
+/// The part-file sweep as its own step, after a Find: removes the part
+/// files a cut-short conversion left in the folders it looked in that no
+/// record names, and logs each one removed or left for recovery.
+fn sweep_orphan_parts(folders: &[PathBuf]) {
+    let named = record::named_part_files(&record_dir());
+    let swept = recover::sweep_part_files(
+        folders.iter().map(PathBuf::as_path),
+        &named,
+        std::time::SystemTime::now(),
+    );
+    for part in &swept.removed {
+        native::log_markdown(&native::messages::protocol47::part_file_removed(
+            part.display(),
+        ));
+    }
+    for part in &swept.left_for_recovery {
+        native::log_markdown(&native::messages::protocol47::part_file_left_for_recovery(
+            part.display(),
+        ));
+    }
 }
 
 /// Lists the protocol-47 demos in `folder` (and its subfolders when
 /// `recursive`) and the converted ones Undo can put back, emitting
-/// `p47_scan_progress` as it reads them.
+/// `p47_scan_progress` as it reads them. Recovery runs first and the
+/// part-file sweep after, each its own step.
 #[tauri::command]
 pub async fn find_protocol47_demos_cmd(
     app_handle: AppHandle,
@@ -123,7 +262,11 @@ pub async fn find_protocol47_demos_cmd(
     recursive: bool,
 ) -> Result<find::Listing, String> {
     let cancel = Arc::clone(&state.scan_cancel);
-    let busy = Arc::clone(&state.busy);
+    let (busy, recovering, slot) = (
+        Arc::clone(&state.busy),
+        Arc::clone(&state.recovering),
+        Arc::clone(&state.last_recovery),
+    );
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let folder = PathBuf::from(&folder);
@@ -132,7 +275,7 @@ pub async fn find_protocol47_demos_cmd(
         }
         let started = Instant::now();
         native::log_markdown(&msg::scan_started(folder.display(), recursive));
-        put_right_if_idle(&busy);
+        recover_cut_short(&app_handle, &busy, &recovering, &slot);
         let mut progress = progress_events(&app_handle, "p47_scan_progress", started);
         let (records, keys) = (record_dir(), crate::audit_manager::key_cache_file());
         let listing = find::find_old_demos(
@@ -145,11 +288,7 @@ pub async fn find_protocol47_demos_cmd(
             &cancel,
             &mut progress,
         );
-        for part in &listing.removed_parts {
-            native::log_markdown(&native::messages::protocol47::part_file_removed(
-                part.display(),
-            ));
-        }
+        sweep_orphan_parts(&listing.folders);
         native::log_markdown(&msg::scan_ended(
             listing.old.len(),
             listing.old.iter().filter(|d| d.twin.is_some()).count(),
@@ -173,6 +312,15 @@ pub fn cancel_protocol47_run(state: tauri::State<'_, Protocol47ConvertManager>) 
     state.run_cancel.store(true, Ordering::SeqCst);
 }
 
+/// The last recovery's summary, once: the page shows it (a toast, and the
+/// steps that wait with their Forget) and it is cleared.
+#[tauri::command]
+pub fn take_protocol47_recovery_cmd(
+    state: tauri::State<'_, Protocol47ConvertManager>,
+) -> Option<RecoverySummary> {
+    lock_or_recover(&state.last_recovery).take()
+}
+
 /// Converts each picked demo in place, emitting `p47_convert_progress`.
 #[tauri::command]
 pub async fn convert_protocol47_demos_cmd(
@@ -180,16 +328,15 @@ pub async fn convert_protocol47_demos_cmd(
     state: tauri::State<'_, Protocol47ConvertManager>,
     picks: Vec<Pick>,
 ) -> Result<Outcome, String> {
-    let Some(busy) = Busy::claim(&state.busy) else {
-        return Err(msg::BUSY.to_string());
-    };
+    let job = claim_job(&state.busy, &state.recovering, &record_dir())?;
     let cancel = Arc::clone(&state.run_cancel);
+    let slot = Arc::clone(&state.last_recovery);
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let _busy = busy;
         let started = Instant::now();
         native::log_markdown(&msg::convert_started(picks.len()));
-        files::put_right(&record_dir());
+        let recovered = files::put_right(&record_dir(), &job.lock);
+        report_recovery(&app_handle, &slot, &recovered);
         let mut progress = progress_events(&app_handle, "p47_convert_progress", started);
         let outcome = with_places(|places| {
             files::convert_all(&picks, places, now_unix_secs(), &cancel, &mut progress)
@@ -199,6 +346,7 @@ pub async fn convert_protocol47_demos_cmd(
             native::log_markdown(&why);
             why
         })?;
+        drop(job);
         carry_review_marks(&outcome);
         native::log_markdown(&msg::convert_ended(
             outcome.done.len(),
@@ -228,13 +376,10 @@ pub async fn undo_protocol47_convert_cmd(
     state: tauri::State<'_, Protocol47ConvertManager>,
     request: UndoRequest,
 ) -> Result<Outcome, String> {
-    let Some(busy) = Busy::claim(&state.busy) else {
-        return Err(msg::BUSY.to_string());
-    };
+    let job = claim_job(&state.busy, &state.recovering, &record_dir())?;
     let cancel = Arc::clone(&state.run_cancel);
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let _busy = busy;
         let started = Instant::now();
         let which = match request {
             UndoRequest::LastBatch => UndoWhich::LastBatch,
@@ -243,6 +388,7 @@ pub async fn undo_protocol47_convert_cmd(
         native::log_markdown(&msg::undo_started(&which));
         let mut progress = progress_events(&app_handle, "p47_convert_progress", started);
         let outcome = with_places(|places| files::undo(&which, places, &cancel, &mut progress));
+        drop(job);
         carry_review_marks(&outcome);
         for leftover in &outcome.leftovers {
             native::log_markdown(&msg::undo_leftover(leftover.display()));
@@ -258,18 +404,17 @@ pub async fn undo_protocol47_convert_cmd(
     .await
 }
 
-/// Stops offering Undo for the converted demos at `paths`; their files
-/// stay as they are. Resolves how many were found.
+/// Stops offering Undo for the demos at `paths` (converted, or a step cut
+/// short that waits); their files stay as they are. Resolves how many were
+/// found.
 #[tauri::command]
 pub async fn forget_protocol47_convert_cmd(
     state: tauri::State<'_, Protocol47ConvertManager>,
     paths: Vec<PathBuf>,
 ) -> Result<usize, String> {
-    let Some(busy) = Busy::claim(&state.busy) else {
-        return Err(msg::BUSY.to_string());
-    };
+    let job = claim_job(&state.busy, &state.recovering, &record_dir())?;
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let _busy = busy;
+        let _job = job;
         let count = files::forget(&paths, &record_dir()).map_err(|e| {
             let why = msg::forget_failed(&e);
             native::log_markdown(&why);
@@ -324,5 +469,35 @@ mod tests {
         drop(first);
         assert!(Busy::claim(&flag).is_some());
         assert!(!flag.load(Ordering::SeqCst));
+    }
+
+    /// A Convert asked while a recovery holds the flag says so; one asked
+    /// while another Studio holds the record lock is refused with that
+    /// reason, and this Studio's flag is free again after.
+    #[test]
+    fn a_job_is_refused_while_a_recovery_or_another_studio_runs() {
+        let dir = std::env::temp_dir().join(format!("p47_claim_{}", std::process::id()));
+        let flag = Arc::new(AtomicBool::new(false));
+        let recovering = AtomicBool::new(true);
+        let held = Busy::claim(&flag).unwrap();
+        assert_eq!(
+            claim_job(&flag, &recovering, &dir).err().as_deref(),
+            Some(msg::RECOVERING)
+        );
+        recovering.store(false, Ordering::SeqCst);
+        assert_eq!(
+            claim_job(&flag, &recovering, &dir).err().as_deref(),
+            Some(msg::BUSY)
+        );
+        drop(held);
+        let other_studio = lock::try_hold(&dir).unwrap();
+        assert_eq!(
+            claim_job(&flag, &recovering, &dir).err().as_deref(),
+            Some(native::messages::protocol47::LOCK_HELD)
+        );
+        assert!(!flag.load(Ordering::SeqCst));
+        drop(other_studio);
+        assert!(claim_job(&flag, &recovering, &dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

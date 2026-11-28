@@ -44,9 +44,16 @@ const KEPT_NAMES_CHECKED: usize = 20;
 /// that pair, so it is never adopted as another demo's twin (two copies of
 /// one recording in a folder convert to the same bytes).
 pub fn has_kept_original(demo: &Path) -> bool {
+    !kept_originals_of(demo).is_empty()
+}
+
+/// The kept originals of `demo` beside it, under its `_p47` names: what
+/// Rename Demos renames with it, so the pair stays a pair.
+pub fn kept_originals_of(demo: &Path) -> Vec<PathBuf> {
     (1..=KEPT_NAMES_CHECKED)
         .filter_map(|n| kept_name(demo, n))
-        .any(|kept| kept.is_file() && converted_partner(&kept).is_some())
+        .filter(|kept| kept.is_file() && converted_partner(kept).is_some())
+        .collect()
 }
 
 /// `paths` without the kept originals in it, and which were left out.

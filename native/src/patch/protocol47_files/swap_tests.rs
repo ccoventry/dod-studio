@@ -401,24 +401,6 @@ fn undo_refuses_a_kept_file_replaced_by_another_recording() {
     assert_eq!(std::fs::read(&s.kept).unwrap(), other47);
 }
 
-/// A folder that is not there (a drive unplugged) is not a kept original
-/// gone: Undo refuses for now and the refusal is not final.
-#[test]
-fn undo_with_the_folder_away_is_tried_again_later() {
-    let dir = Scratch::new("p47_swap_undo_away");
-    std::fs::create_dir_all(dir.join("drive")).unwrap();
-    let path = dir.join("drive").join("match.dem");
-    std::fs::write(&path, as_protocol_47(&p48())).unwrap();
-    let s = convert_and_swap(&path, None, &mut no_record).unwrap();
-    std::fs::rename(dir.join("drive"), dir.join("unplugged")).unwrap();
-    let err = undo_swap(target(&s), &mut no_undo_record).unwrap_err();
-    assert!(matches!(err, UndoError::FolderMissing), "{err:?}");
-    assert!(!err.is_final());
-    std::fs::rename(dir.join("unplugged"), dir.join("drive")).unwrap();
-    undo_swap(target(&s), &mut no_undo_record).unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), as_protocol_47(&p48()));
-}
-
 /// Undo records where the converted demo goes aside before it moves it.
 #[test]
 fn undo_records_the_aside_name_before_it_moves() {

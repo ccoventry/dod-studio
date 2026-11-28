@@ -19,12 +19,15 @@
 //! - `swap` converts or puts back one demo;
 //! - `record` keeps each batch on disk for Undo, each step recorded before
 //!   its first rename;
-//! - `recover` finishes or rolls back a step that was cut short;
+//! - `lock` lets one job at a time, in any Studio, work on the records;
+//! - `recover` finishes or rolls back a step that was cut short, and sweeps
+//!   part files no record names;
 //! - `cache` carries the analyzer cache entries across both.
 
 pub mod cache;
 pub mod find;
 pub mod kept;
+pub mod lock;
 pub mod record;
 pub mod recover;
 pub mod swap;
@@ -213,6 +216,7 @@ fn convert_one(
             twin,
             part,
             aside: None,
+            volume: path.parent().and_then(crate::sys::volume::serial_of),
             state: EntryState::Converting,
         };
         // A `_p47` name taken in between: the same step, the next name.
@@ -396,6 +400,10 @@ pub fn undo(
 /// home.
 fn undo_one(file: &mut BatchFile, i: usize, places: Places<'_>) -> Result<swap::Undone, UndoError> {
     let entry = file.batch.entries[i].clone();
+    // Nothing can be told about files that are away: not a change, a wait.
+    if record::is_away(&entry) {
+        return Err(UndoError::Away);
+    }
     let cached = cache::read_entry(places.analyzer_root, &entry.kept);
     let mut recorded = false;
     let result = swap::undo_swap(
@@ -438,15 +446,25 @@ fn undo_one(file: &mut BatchFile, i: usize, places: Places<'_>) -> Result<swap::
     result
 }
 
-/// Stops offering Undo for the converted demos at `paths`: their entries
-/// are marked [`EntryState::Forgotten`] and their files stay as they are.
-/// Returns how many were found.
+/// Stops offering Undo for the demos at `paths`, converted or a step cut
+/// short that waits (its files away for good): their entries are marked
+/// [`EntryState::Forgotten`] and their files stay as they are. Returns how
+/// many were found.
 ///
 /// # Errors
 /// A record could not be saved.
 pub fn forget(paths: &[PathBuf], record_dir: &Path) -> std::io::Result<usize> {
     let mut count = 0;
-    for live in undo_targets(&UndoWhich::Demos(paths.to_vec()), record_dir) {
+    let entries: Vec<Live> = record::live_entries(record_dir)
+        .into_iter()
+        .filter(|l| {
+            matches!(
+                l.entry.state,
+                EntryState::Converted | EntryState::Converting | EntryState::Undoing
+            ) && paths.iter().any(|p| record::same_path(&l.entry.path, p))
+        })
+        .collect();
+    for live in entries {
         let Some(mut file) = record::read(&live.record) else {
             continue;
         };
@@ -460,9 +478,9 @@ pub fn forget(paths: &[PathBuf], record_dir: &Path) -> std::io::Result<usize> {
 }
 
 /// Finishes or rolls back every step the records show cut short
-/// (`recover`), logging what it did. Run at start-up and before each Find
-/// and Convert.
-pub fn put_right(record_dir: &Path) -> recover::Recovered {
+/// (`recover`), logging what it did and why any waits. Run at start-up and
+/// before each Find and Convert, with the record lock held.
+pub fn put_right(record_dir: &Path, _lock: &lock::RecordLock) -> recover::Recovered {
     use crate::messages::protocol47 as m;
     let done = recover::recover(record_dir);
     for path in &done.converted {
@@ -474,8 +492,8 @@ pub fn put_right(record_dir: &Path) -> recover::Recovered {
     for path in &done.changed {
         crate::log_markdown(&m::recovered_changed(path.display()));
     }
-    if !done.waiting.is_empty() {
-        crate::log_markdown(&m::recover_waiting(done.waiting.len()));
+    for w in &done.waiting {
+        crate::log_markdown(&m::recover_waiting(w.path.display(), &w.why));
     }
     for path in &done.removed {
         crate::log_markdown(&m::part_file_removed(path.display()));

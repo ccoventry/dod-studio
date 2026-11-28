@@ -19,19 +19,39 @@
 //!   demo is removed, or, when nothing moved yet, the demo is converted
 //!   again as far as the record goes.
 //! - Anything else (a file changed or gone) is left as it is, and the entry
-//!   no longer offered. A folder that is not there (a drive away) is left on
-//!   record for next time.
+//!   no longer offered. Files that are away (`record::is_away`: the folder
+//!   or drive not there, another volume at its letter, none of the files
+//!   there) or can't be read or moved now are left on record for next time,
+//!   with the reason logged.
 //!
-//! It runs when Studio starts, before each Find and before each Convert.
-//! It also sweeps part files Studio's conversions left behind that no
-//! record names (Studio closed between writing one and recording it).
+//! Only each demo's newest entry is acted on (`record::cut_short_entries`):
+//! an older batch's entry for the same demo says nothing about its files.
+//! The caller takes the record lock (`lock`) first, so recovery never acts
+//! on another Studio's step in the middle of its renames. It runs when
+//! Studio starts, before each Find and before each Convert.
+//!
+//! [`sweep_part_files`] is a separate step the caller runs after a Find: it
+//! removes part files Studio's conversions left behind that no record names
+//! (Studio closed between writing one and recording it), and leaves the
+//! ones a record names to recovery.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use super::record::{self, ConvertEntry, EntryState, folder_present};
+use hl_demo_auditor::comparable_path;
+
+use super::record::{self, BatchFile, ConvertEntry, EntryState};
 use super::swap::{ASIDE_SUFFIX, check_not_in_use, is_original_of, is_placed};
+use crate::messages::protocol47 as m;
 use crate::sys::file_move::move_no_replace;
+
+/// A step cut short that could not be finished now, and why in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub path: PathBuf,
+    pub why: String,
+}
 
 /// What a recovery did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -43,9 +63,9 @@ pub struct Recovered {
     pub put_back: Vec<PathBuf>,
     /// Demos whose files changed: left as they are, no longer offered.
     pub changed: Vec<PathBuf>,
-    /// Demos in a folder that is not there now, or with a file another
-    /// program holds: tried again next time.
-    pub waiting: Vec<PathBuf>,
+    /// Steps whose files are away or can't be read or moved now: tried
+    /// again next time.
+    pub waiting: Vec<Waiting>,
     /// Studio's own part files it removed.
     pub removed: Vec<PathBuf>,
 }
@@ -62,42 +82,57 @@ impl Recovered {
 }
 
 /// Puts right every step the records in `record_dir` show cut short (see
-/// the module doc), saving each record it changes.
+/// the module doc), saving each record it changes. The caller holds the
+/// record lock.
 pub fn recover(record_dir: &Path) -> Recovered {
     let mut out = Recovered::default();
-    for mut file in record::batches(record_dir) {
-        let mut changed = false;
-        for entry in &mut file.batch.entries {
-            if !matches!(entry.state, EntryState::Converting | EntryState::Undoing) {
-                continue;
-            }
-            if !folder_present(&entry.path) {
-                out.waiting.push(entry.path.clone());
-                continue;
-            }
-            let decided = match entry.state {
-                EntryState::Converting => finish_convert(entry, &mut out.removed),
-                _ => finish_undo(entry, &mut out.removed),
-            };
-            let Some(state) = decided else {
-                out.waiting.push(entry.path.clone());
-                continue;
-            };
-            match state {
-                EntryState::Converted => out.converted.push(entry.path.clone()),
-                EntryState::ChangedSince => out.changed.push(entry.path.clone()),
-                _ => out.put_back.push(entry.path.clone()),
-            }
-            entry.state = state;
-            entry.part = None;
-            entry.aside = None;
-            changed = true;
+    let mut files: HashMap<PathBuf, BatchFile> = HashMap::new();
+    for live in record::cut_short_entries(record_dir) {
+        let entry = &live.entry;
+        if record::is_away(entry) {
+            out.waiting.push(Waiting {
+                path: entry.path.clone(),
+                why: m::WAIT_AWAY.to_string(),
+            });
+            continue;
         }
-        if changed && let Err(e) = record::save(&file) {
-            crate::log_markdown(&crate::messages::protocol47::record_not_updated(
-                file.path.display(),
-                e,
-            ));
+        let decided = match entry.state {
+            EntryState::Converting => finish_convert(entry, &mut out.removed),
+            _ => finish_undo(entry, &mut out.removed),
+        };
+        let state = match decided {
+            Ok(state) => state,
+            Err(why) => {
+                out.waiting.push(Waiting {
+                    path: entry.path.clone(),
+                    why,
+                });
+                continue;
+            }
+        };
+        match state {
+            EntryState::Converted => out.converted.push(entry.path.clone()),
+            EntryState::ChangedSince => out.changed.push(entry.path.clone()),
+            _ => out.put_back.push(entry.path.clone()),
+        }
+        let file = match files.entry(live.record.clone()) {
+            std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
+            std::collections::hash_map::Entry::Vacant(v) => match record::read(&live.record) {
+                Some(file) => v.insert(file),
+                None => continue,
+            },
+        };
+        if let Some(e) = file.batch.entries.get_mut(live.index)
+            && e == entry
+        {
+            e.state = state;
+            e.part = None;
+            e.aside = None;
+        }
+    }
+    for file in files.values() {
+        if let Err(e) = record::save(file) {
+            crate::log_markdown(&m::record_not_updated(file.path.display(), e));
         }
     }
     out
@@ -114,15 +149,15 @@ enum Holds {
     Other,
 }
 
-/// What `path` holds for `entry`, or `None` when it can't be read now (in
-/// use, a read error): nothing is decided then.
-fn holds(path: &Path, entry: &ConvertEntry) -> Option<Holds> {
+/// What `path` holds for `entry`, or why it can't be read now (in use, a
+/// read error): nothing is decided then.
+fn holds(path: &Path, entry: &ConvertEntry) -> Result<Holds, String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Holds::Missing),
-        Err(_) => return None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Holds::Missing),
+        Err(e) => return Err(m::wait_unreadable(path.display(), e)),
     };
-    Some(if is_placed(&bytes, entry.size_bytes, &entry.hash) {
+    Ok(if is_placed(&bytes, entry.size_bytes, &entry.hash) {
         Holds::Placed
     } else if is_original_of(&bytes, entry.size_bytes, &entry.hash) {
         Holds::Original
@@ -131,68 +166,69 @@ fn holds(path: &Path, entry: &ConvertEntry) -> Option<Holds> {
     })
 }
 
-/// Moves `from` to `to` when neither is held open by another program.
-fn move_free(from: &Path, to: &Path) -> Option<()> {
-    check_not_in_use(from).ok()?;
-    move_no_replace(from, to).ok()
+/// Moves `from` to `to` when neither is held open by another program, or
+/// says why not.
+fn move_free(from: &Path, to: &Path) -> Result<(), String> {
+    let why = |e: &dyn std::fmt::Display| m::wait_not_moved(from.display(), to.display(), e);
+    check_not_in_use(from).map_err(|e| why(&e))?;
+    move_no_replace(from, to).map_err(|e| why(&e))
 }
 
 /// Removes Studio's own file at `path` (a part or moved-aside file the
 /// record names) when it is there and can be read.
 fn remove_ours(path: Option<&Path>, entry: &ConvertEntry, removed: &mut Vec<PathBuf>) {
     let Some(path) = path else { return };
-    if holds(path, entry).is_some_and(|h| h != Holds::Missing) && std::fs::remove_file(path).is_ok()
-    {
+    if holds(path, entry).is_ok_and(|h| h != Holds::Missing) && std::fs::remove_file(path).is_ok() {
         removed.push(path.to_path_buf());
     }
 }
 
 /// The state a cut-short convert of `entry` ends in, doing the move that
-/// finishes or rolls it back; `None` to wait.
-fn finish_convert(entry: &ConvertEntry, removed: &mut Vec<PathBuf>) -> Option<EntryState> {
+/// finishes or rolls it back; or why it waits.
+fn finish_convert(entry: &ConvertEntry, removed: &mut Vec<PathBuf>) -> Result<EntryState, String> {
     let source = entry.part.as_deref().or(entry.twin.as_deref());
     match (holds(&entry.path, entry)?, holds(&entry.kept, entry)?) {
         // Both renames done; only the record was not saved.
-        (Holds::Placed, Holds::Original) => Some(EntryState::Converted),
+        (Holds::Placed, Holds::Original) => Ok(EntryState::Converted),
         // The original kept, nothing under its name yet.
         (Holds::Missing, Holds::Original) => {
             if let Some(source) = source
                 && holds(source, entry)? == Holds::Placed
             {
                 move_free(source, &entry.path)?;
-                return Some(EntryState::Converted);
+                return Ok(EntryState::Converted);
             }
             move_free(&entry.kept, &entry.path)?;
             remove_ours(entry.part.as_deref(), entry, removed);
-            Some(EntryState::RolledBack)
+            Ok(EntryState::RolledBack)
         }
         // Nothing moved: the original is still under its name.
         (Holds::Original, _) => {
             remove_ours(entry.part.as_deref(), entry, removed);
-            Some(EntryState::RolledBack)
+            Ok(EntryState::RolledBack)
         }
-        _ => Some(EntryState::ChangedSince),
+        _ => Ok(EntryState::ChangedSince),
     }
 }
 
 /// The state a cut-short Undo of `entry` ends in, doing the move that
-/// finishes it; `None` to wait.
-fn finish_undo(entry: &ConvertEntry, removed: &mut Vec<PathBuf>) -> Option<EntryState> {
+/// finishes it; or why it waits.
+fn finish_undo(entry: &ConvertEntry, removed: &mut Vec<PathBuf>) -> Result<EntryState, String> {
     match (holds(&entry.path, entry)?, holds(&entry.kept, entry)?) {
         // Nothing moved yet: it is still converted.
-        (Holds::Placed, Holds::Original) => Some(EntryState::Converted),
+        (Holds::Placed, Holds::Original) => Ok(EntryState::Converted),
         // The converted demo moved aside; the original not home yet.
         (Holds::Missing, Holds::Original) => {
             move_free(&entry.kept, &entry.path)?;
             remove_ours(entry.aside.as_deref(), entry, removed);
-            Some(EntryState::Undone)
+            Ok(EntryState::Undone)
         }
         // The original is home; only the clean-up was cut short.
         (Holds::Original, Holds::Missing) => {
             remove_ours(entry.aside.as_deref(), entry, removed);
-            Some(EntryState::Undone)
+            Ok(EntryState::Undone)
         }
-        _ => Some(EntryState::ChangedSince),
+        _ => Ok(EntryState::ChangedSince),
     }
 }
 
@@ -230,17 +266,27 @@ fn age(meta: &std::fs::Metadata, now: SystemTime) -> Option<Duration> {
     now.duration_since(newest).ok()
 }
 
+/// What [`sweep_part_files`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Swept {
+    pub removed: Vec<PathBuf>,
+    /// Part files a record names, left for recovery.
+    pub left_for_recovery: Vec<PathBuf>,
+}
+
 /// Removes, in each of `folders`, the part files [`part_file_pid`] names
-/// whose process is not running (so no Studio or `dod-studio-cli` is between
-/// writing it and renaming it), made more than [`ORPHAN_PART_AGE`] before
-/// `now`, and open in no program. Only the folder itself, never its
-/// subfolders; nothing else is touched.
+/// that no record names (`named`, from `record::named_part_files`: those are
+/// recovery's), whose process is not running (so no Studio or
+/// `dod-studio-cli` is between writing it and renaming it), made more than
+/// [`ORPHAN_PART_AGE`] before `now`, and open in no program. Only the folder
+/// itself, never its subfolders; nothing else is touched.
 pub fn sweep_part_files<'a>(
     folders: impl IntoIterator<Item = &'a Path>,
+    named: &HashSet<String>,
     now: SystemTime,
-) -> Vec<PathBuf> {
+) -> Swept {
     let mut running: Option<sysinfo::System> = None;
-    let mut removed = Vec::new();
+    let mut swept = Swept::default();
     for folder in folders {
         let Ok(entries) = std::fs::read_dir(folder) else {
             continue;
@@ -250,6 +296,10 @@ pub fn sweep_part_files<'a>(
             let Some(pid) = part_file_pid(&entry.file_name().to_string_lossy()) else {
                 continue;
             };
+            if named.contains(&comparable_path(&path)) {
+                swept.left_for_recovery.push(path);
+                continue;
+            }
             let old_enough = entry
                 .metadata()
                 .ok()
@@ -264,11 +314,11 @@ pub fn sweep_part_files<'a>(
             let alive =
                 pid == std::process::id() || sys.process(sysinfo::Pid::from_u32(pid)).is_some();
             if !alive && check_not_in_use(&path).is_ok() && std::fs::remove_file(&path).is_ok() {
-                removed.push(path);
+                swept.removed.push(path);
             }
         }
     }
-    removed
+    swept
 }
 
 #[cfg(test)]

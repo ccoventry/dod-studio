@@ -58,6 +58,9 @@ pub mod steam;
 /// game (#1235).
 #[cfg(windows)]
 pub mod studio_pipe;
+/// Which volume a folder is on, by its serial number: another USB stick at
+/// the same drive letter is another volume (#1553).
+pub mod volume;
 /// Another process's top-level windows: which it owns, which are visible.
 #[cfg(windows)]
 pub mod window_list;
