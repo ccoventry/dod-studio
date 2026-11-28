@@ -24,6 +24,12 @@
 //! request's id. A request fails when the page says nothing within
 //! [`FIRST_ANSWER_TIMEOUT`], or hasn't finished within [`ANSWER_TIMEOUT`].
 //!
+//! The game names the file it plays, which may be Studio's converted or
+//! trimmed copy of a demo (`patch::protocol48_copies`,
+//! `patch::trimmed_copies`): the request then names the original
+//! ([`queued_demo`]), so the queue's demo is reviewed rather than the copy
+//! being added to the queue as a demo of its own.
+//!
 //! The hook DLL's side is `goldsrc-hooks/src/review_ask.rs`.
 
 use lock_recover::lock_or_recover;
@@ -151,6 +157,35 @@ pub(crate) fn without_dots(path: &Path) -> PathBuf {
     out
 }
 
+/// The demo a request from the game means by `demo`, the file it plays:
+/// while that is Studio's converted or trimmed copy of a demo, the original
+/// (`original_of` is `copy_cache::original_of`), which is the one the
+/// Master Demo Queue holds; else `demo` itself. Logged when it is a copy.
+pub(crate) fn queued_demo(
+    demo: PathBuf,
+    original_of: impl Fn(&Path) -> Option<PathBuf>,
+) -> PathBuf {
+    match original_of(&demo) {
+        Some(original) => {
+            crate::log_markdown(&crate::messages::game_plays_copy(
+                demo.display(),
+                original.display(),
+            ));
+            original
+        }
+        None => demo,
+    }
+}
+
+/// [`parse_request`], with the demo as the queue holds it ([`queued_demo`]).
+fn read_request(
+    line: &str,
+    original_of: impl Fn(&Path) -> Option<PathBuf>,
+) -> Result<(PathBuf, ReviewStart), String> {
+    let (demo, start) = parse_request(line)?;
+    Ok((queued_demo(demo, original_of), start))
+}
+
 /// The line the game reads for one update.
 fn reply_line(update: &ReviewUpdate) -> String {
     let one_line = |text: &str| text.replace(['\r', '\n'], " ");
@@ -164,7 +199,7 @@ fn reply_line(update: &ReviewUpdate) -> String {
 /// Answers one request on `writer`: hands it to the frontend and writes its
 /// updates until the last, the timeout, or the game hanging up.
 pub fn serve(line: &str, writer: &mut impl Write) {
-    let (demo, start) = match parse_request(line) {
+    let (demo, start) = match read_request(line, crate::patch::copy_cache::original_of) {
         Ok(parsed) => parsed,
         Err(why) => {
             let _ = writer.write_all(reply_line(&ReviewUpdate::Failed(why)).as_bytes());
@@ -249,6 +284,28 @@ mod tests {
         let (demo, _) =
             parse_request("review start C:/Steam/Half-Life/dod/../../demos/./x.DEM").unwrap();
         assert_eq!(demo, PathBuf::from("C:/Steam/demos/x.DEM"));
+    }
+
+    #[test]
+    fn a_request_for_a_copy_the_game_plays_names_the_queued_original() {
+        let original_of = |demo: &Path| {
+            (demo == Path::new("C:/copies/v1-k/merderet_p48.dem"))
+                .then(|| PathBuf::from("D:/demos/merderet.dem"))
+        };
+        assert_eq!(
+            read_request(
+                "review at 61.5 C:/copies/v1-k/merderet_p48.dem\n",
+                original_of
+            ),
+            Ok((
+                PathBuf::from("D:/demos/merderet.dem"),
+                ReviewStart::At(61.5)
+            ))
+        );
+        assert_eq!(
+            read_request("review start C:/dod/a.dem\n", original_of),
+            Ok((PathBuf::from("C:/dod/a.dem"), ReviewStart::First))
+        );
     }
 
     #[test]
