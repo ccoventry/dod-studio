@@ -92,7 +92,7 @@ pub fn parse_notice(line: &str) -> Result<DamageNotice, String> {
         return Err(format!("{} is not a .dem file", path.display()));
     }
     Ok(DamageNotice {
-        demo: super::game_review_requests::without_dots(path),
+        demo: crate::shared::paths::without_dots(path),
         seconds,
         reason: reason.to_string(),
     })
@@ -100,20 +100,20 @@ pub fn parse_notice(line: &str) -> Result<DamageNotice, String> {
 
 /// [`parse_notice`], with the demo as the queue holds it: a damaged copy
 /// Studio made of a demo names the original, which the toast's Repair
-/// repairs (`game_review_requests::queued_demo`).
+/// repairs (`copy_origin::queued_demo`, following any chain of copies).
 fn read_notice(
     line: &str,
     original_of: impl Fn(&Path) -> Option<PathBuf>,
 ) -> Result<DamageNotice, String> {
     let mut notice = parse_notice(line)?;
-    notice.demo = super::game_review_requests::queued_demo(notice.demo, original_of);
+    notice.demo = crate::patch::copy_origin::queued_demo(notice.demo, original_of);
     Ok(notice)
 }
 
 /// Answers one request line: logs it, hands it on, and writes `ok` or why
 /// not to `writer`.
 pub fn serve(line: &str, writer: &mut impl std::io::Write) {
-    let answer = match read_notice(line, crate::patch::copy_cache::original_of) {
+    let answer = match read_notice(line, crate::patch::copy_origin::original_of) {
         Ok(notice) => {
             crate::log_markdown(&crate::messages::game_damage_notice(
                 notice.demo.display(),

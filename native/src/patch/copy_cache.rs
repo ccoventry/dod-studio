@@ -11,7 +11,9 @@
 //! new copy gets the original's analyzer cache entry ([`seed_analysis`]), so
 //! the in-game DoD Studio window lists its highlights at once. That entry
 //! keeps the original's file info, which is how a request from the game that
-//! names a copy it plays finds the demo it was made from ([`original_of`]).
+//! names a copy it plays finds the demo it was made from (`copy_origin`), so
+//! a copy played for another original than the one it was made for is
+//! seeded again ([`needs_seed`]).
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
@@ -108,35 +110,18 @@ pub fn seed_analysis(root: &Path, original: &Path, copy: &Path, peak_after: Opti
     let _ = analysis::cache::store(root, copy, &file_info, &analysis);
 }
 
-/// The demo `demo` is Studio's copy of, when it is one: the game names the
-/// file it plays, and while it plays a copy that is the copy, not the demo
-/// the Master Demo Queue holds. `None` for any other demo, a copy whose
-/// original has no cache entry, or one whose original is gone.
-pub fn original_of(demo: &Path) -> Option<PathBuf> {
-    let roots = [
-        crate::patch::protocol48_copies::copies_root(),
-        crate::patch::trimmed_copies::copies_root(),
-    ];
-    original_under(&roots, &crate::analyzer_cache_root(), demo)
-}
-
-/// [`original_of`] for copies under `roots`, read from the cache at
-/// `cache_root`: the file info [`seed_analysis`] gave the copy, which is the
-/// original's.
-fn original_under(roots: &[PathBuf], cache_root: &Path, demo: &Path) -> Option<PathBuf> {
-    // Canonical on both sides: the game may name the copy in another case
-    // or with other slashes than Studio wrote it.
-    let file = std::fs::canonicalize(demo).ok()?;
-    let in_a_cache = roots
-        .iter()
-        .filter_map(|root| std::fs::canonicalize(root).ok())
-        .any(|root| file.starts_with(root));
-    if !in_a_cache {
-        return None;
-    }
-    let original = PathBuf::from(analysis::cache::fresh_file_info(cache_root, demo)?.path);
-    let other_file = std::fs::canonicalize(&original).is_ok_and(|o| o != file);
-    other_file.then_some(original)
+/// Whether `copy`, about to be played for `original`, needs [`seed_analysis`]
+/// again: it has no current entry, or its entry names another file. The copy
+/// is keyed by the original's size and header, so an original that moved, or
+/// an identical file in another folder, plays the same copy, and the entry
+/// must name the one played now for `copy_origin` to find it.
+pub fn needs_seed(root: &Path, original: &Path, copy: &Path) -> bool {
+    let named = analysis::cache::fresh_file_info(root, copy).map(|info| info.path);
+    let same = |named: &str| {
+        let canonical = |p: &Path| std::fs::canonicalize(crate::shared::paths::without_dots(p));
+        matches!((canonical(Path::new(named)), canonical(original)), (Ok(a), Ok(b)) if a == b)
+    };
+    !named.is_some_and(|named| same(&named))
 }
 
 /// Stamps the copy's folder as just used. Best-effort: a copy whose stamp
@@ -373,56 +358,28 @@ mod tests {
         assert_eq!(seeded_info.path, info.path, "listed once, by the original");
     }
 
-    /// A demo, a copy of it under `copies`, and the copy's seeded cache
-    /// entry, in `dir`.
-    fn seeded_copy(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
-        let (cache, copies) = (dir.join("cache"), dir.join("copies"));
-        let original = dir.join("demos").join("merderet_hltv.dem");
-        let copy = copies.join("v1-key").join("merderet_hltv_p48.dem");
-        std::fs::create_dir_all(original.parent().unwrap()).unwrap();
-        std::fs::write(&original, b"HLDEMO\0\0 original").unwrap();
+    #[test]
+    fn a_copy_played_for_another_original_is_seeded_again() {
+        let dir = Scratch::new("copy_cache_needs_seed");
+        let root = dir.join("cache");
+        let (one, two) = (dir.join("one").join("a.dem"), dir.join("two").join("a.dem"));
+        for demo in [&one, &two] {
+            std::fs::create_dir_all(demo.parent().unwrap()).unwrap();
+            std::fs::write(demo, b"HLDEMO\0\0 same bytes").unwrap();
+            let info = analysis::cache::FileInfo::of(demo).unwrap();
+            analysis::cache::store(&root, demo, &info, &analysis::Analysis::default()).unwrap();
+        }
+        let copy = dir.join("copies").join("k").join("a_p48.dem");
         save_copy(&copy, b"HLDEMO\0\0 copy").unwrap();
-        let info = analysis::cache::FileInfo::of(&original).unwrap();
-        analysis::cache::store(&cache, &original, &info, &analysis::Analysis::default()).unwrap();
-        seed_analysis(&cache, &original, &copy, None);
-        (original, copy, copies)
-    }
-
-    #[test]
-    fn a_copy_the_game_names_leads_back_to_its_original() {
-        let dir = Scratch::new("copy_cache_original_of");
-        let (original, copy, copies) = seeded_copy(&dir);
-        let (cache, roots) = (dir.join("cache"), [copies]);
-        assert_eq!(
-            original_under(&roots, &cache, &copy),
-            Some(original.clone())
+        assert!(needs_seed(&root, &one, &copy), "no entry yet");
+        seed_analysis(&root, &one, &copy, None);
+        assert!(!needs_seed(&root, &one, &copy), "seeded for this one");
+        assert!(
+            needs_seed(&root, &two, &copy),
+            "the same copy, played for the other"
         );
-        // The game's own spelling: forward slashes, another case.
-        let spelled = copy.to_string_lossy().replace('\\', "/").to_uppercase();
-        assert_eq!(
-            original_under(&roots, &cache, Path::new(&spelled)),
-            Some(original.clone())
-        );
-        // The original itself, and any demo outside the copy folders, is
-        // left alone.
-        assert_eq!(original_under(&roots, &cache, &original), None);
-        assert_eq!(original_under(&[], &cache, &copy), None);
-        // An original that is gone is not named.
-        std::fs::remove_file(&original).unwrap();
-        assert_eq!(original_under(&roots, &cache, &copy), None);
-    }
-
-    #[test]
-    fn a_copy_analysed_as_itself_has_no_original() {
-        let dir = Scratch::new("copy_cache_original_of_self");
-        let (_, copy, copies) = seeded_copy(&dir);
-        let (cache, roots) = (dir.join("cache"), [copies]);
-        // The game's Highlights tab asked Studio to read the copy itself.
-        let own = analysis::cache::FileInfo::of(&copy).unwrap();
-        analysis::cache::store(&cache, &copy, &own, &analysis::Analysis::default()).unwrap();
-        assert_eq!(original_under(&roots, &cache, &copy), None);
-        // No entry at all: nothing to go on.
-        assert_eq!(original_under(&roots, &dir.join("empty"), &copy), None);
+        seed_analysis(&root, &two, &copy, None);
+        assert!(!needs_seed(&root, &two, &copy));
     }
 
     #[test]

@@ -216,9 +216,10 @@ pub fn prepare_playable_in(
 }
 
 /// Plays the copy already at `path`: seeds its cache entry if it has none
-/// yet, stamps it used, and logs it.
+/// yet or it names another demo (`copy_cache::needs_seed`), stamps it used,
+/// and logs it.
 fn reuse_copy(demo: &Path, path: &Path, analyzer_root: &Path) {
-    if !analysis::cache::is_fresh(analyzer_root, path) {
+    if crate::patch::copy_cache::needs_seed(analyzer_root, demo, path) {
         seed_analysis(analyzer_root, demo, path, cached_peak(analyzer_root, demo));
     }
     mark_used(path);
@@ -368,6 +369,60 @@ mod tests {
             }
         );
         assert_eq!(steps, 0, "nothing read again");
+    }
+
+    /// Gives `demo` a cache entry of its own, as a scan does.
+    fn scanned(cache: &Path, demo: &Path) {
+        let info = analysis::cache::FileInfo::of(demo).unwrap();
+        analysis::cache::store(cache, demo, &info, &analysis::Analysis::default()).unwrap();
+    }
+
+    /// The demo the copy Studio plays for `demo` leads back to. A copy made
+    /// straight from it, so a review may take it (its folder's key is the
+    /// original's).
+    fn played_for(dir: &Path, demo: &Path) -> Option<PathBuf> {
+        let (root, cache) = (dir.join("copies"), dir.join("cache"));
+        let copy = prepare_playable_in(demo, &root, &cache, &mut |_| {})
+            .unwrap()
+            .file(demo);
+        let roots = crate::patch::copy_origin::CopyRoots {
+            converted: root,
+            trimmed: dir.join("trimmed"),
+        };
+        let origin = crate::patch::copy_origin::origin(&roots, &cache, &copy)?;
+        assert!(!origin.through_trimmed, "{origin:?}");
+        Some(origin.original)
+    }
+
+    #[test]
+    fn a_copy_played_for_an_identical_demo_elsewhere_leads_back_to_that_one() {
+        let dir = Scratch::new("p48_copy_two_folders");
+        let (old, _) = fixture_pair(&dir);
+        let other = dir.join("elsewhere").join("old demo-2004.dem");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::copy(&old, &other).unwrap();
+        let cache = dir.join("cache");
+        scanned(&cache, &old);
+        scanned(&cache, &other);
+        assert_eq!(played_for(&dir, &old), Some(old.clone()));
+        // The same copy (same size and header), now played for the other.
+        assert_eq!(played_for(&dir, &other), Some(other));
+        assert_eq!(played_for(&dir, &old), Some(old));
+    }
+
+    #[test]
+    fn a_copy_played_after_its_demo_moved_leads_back_to_where_it_is_now() {
+        let dir = Scratch::new("p48_copy_moved");
+        let (old, _) = fixture_pair(&dir);
+        let cache = dir.join("cache");
+        scanned(&cache, &old);
+        assert_eq!(played_for(&dir, &old), Some(old.clone()));
+        // Same name, so the same copy (named for the stem) is played.
+        let moved = dir.join("moved").join("old demo-2004.dem");
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::rename(&old, &moved).unwrap();
+        scanned(&cache, &moved);
+        assert_eq!(played_for(&dir, &moved), Some(moved));
     }
 
     #[test]

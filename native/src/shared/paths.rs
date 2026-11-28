@@ -658,6 +658,24 @@ fn bundled_hooks_dll_in(install_dir: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
+/// `path` with every `.` dropped and every `..` taken back a folder, as the
+/// game names a demo from its own folder (`dod/../../demos/a.dem`) and the
+/// Master Demo Queue lists it plainly. Lexical: nothing is read from disk.
+pub fn without_dots(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 #[path = "paths_tests.rs"]
 mod tests;
