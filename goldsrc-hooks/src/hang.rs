@@ -43,7 +43,22 @@
 //! load. [`DEFAULT_SECONDS`] sits above the longest of those measured on both
 //! builds (see the constant). A load that does run past it gets a `HANG:`
 //! block and a `HANG-END:` line a few seconds later, which `crash_report.py`
-//! lists as a stall the game came out of. `ds_debug_hang_report_seconds`
+//! lists as a stall the game came out of.
+//!
+//! ## A long load that is still loading
+//!
+//! The first map with HD textures can run well past the threshold: the
+//! engine thread opens, decodes and uploads several hundred replacements
+//! inside the map load (`texture_hires.rs`'s `decide`), 13-17 s on a warm
+//! file cache and 30 s or more on a cold one, where every file's first open
+//! costs about 12 ms. That is the engine working, not stuck. Reported as
+//! hangs, such loads were 9 of the 14 in the hook logs from 2026-11-12 to
+//! 11-28, and their 45 MB dumps pushed every real hang's dump out of the
+//! [`MAX_DUMPS`] kept. So the texture loader calls [`loading`] once per texture, and a
+//! stall where it is still moving gets one `SLOW-LOAD:` line, no stack and no
+//! dump, then a `SLOW-LOAD-END:` line when frames come back. A load that
+//! stops moving for the threshold is reported as a hang as before, counted
+//! from its last texture. `ds_debug_hang_report_seconds`
 //! changes the threshold for the session; `0` turns the watchdog off. While a
 //! debugger is attached nothing is reported: a breakpoint stops frames too.
 //! A modal message box on the engine thread stops them as well, and is
@@ -101,6 +116,8 @@ pub static CVAR: Cvar = Cvar::new();
 
 /// Frames drawn, bumped by [`beat`].
 static HEARTBEAT: AtomicU32 = AtomicU32::new(0);
+/// Textures the engine has loaded, bumped by [`loading`].
+static LOAD_STEPS: AtomicU32 = AtomicU32::new(0);
 /// The engine thread's id, from its first [`beat`]; 0 until then.
 static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -109,6 +126,16 @@ static WATCHING: AtomicBool = AtomicBool::new(false);
 /// Hangs reported, and how many of them the game came out of.
 static HANGS: AtomicU32 = AtomicU32::new(0);
 static RESUMED: AtomicU32 = AtomicU32::new(0);
+/// Stalls that were a load still moving, not a hang.
+static SLOW_LOADS: AtomicU32 = AtomicU32::new(0);
+
+/// One texture loaded. Called by `texture_hires`'s swap hook for each
+/// texture the engine uploads, so a map load that draws no frame for a long
+/// time still shows it is moving. One atomic add.
+#[inline]
+pub fn loading() {
+    LOAD_STEPS.fetch_add(1, Ordering::Relaxed);
+}
 
 /// One frame drawn. Called from `commands::poll` while `HUD_Frame` drives it,
 /// so on the engine's thread, every frame.
@@ -144,12 +171,14 @@ pub fn status_line() -> Option<String> {
     }
     let hangs = HANGS.load(Ordering::Relaxed);
     let resumed = RESUMED.load(Ordering::Relaxed);
+    let slow = SLOW_LOADS.load(Ordering::Relaxed);
     let when = match threshold(CVAR.value()) {
         Some(after) => format!("reports after {} s without a frame", after.as_secs_f32()),
         None => format!("off ({NAME} 0)"),
     };
     Some(format!(
-        "hang reporter: {when}; {hangs} reported this session, {resumed} of them came back"
+        "hang reporter: {when}; {hangs} reported this session, {resumed} of them came back; \
+         {slow} long load(s) that kept loading textures, not reported"
     ))
 }
 
@@ -173,15 +202,27 @@ enum Event {
     Hung(Duration),
     /// Frames came back after a reported hang that lasted this long.
     Resumed(Duration),
+    /// No frame for this long, but the engine is still loading textures:
+    /// this many since the last frame. Logged, not reported as a hang.
+    SlowLoad(Duration, u32),
+    /// Frames came back after a slow load: how long, and how many textures.
+    SlowLoadEnded(Duration, u32),
 }
 
-/// The heartbeat's history, as the watchdog last saw it.
+/// The heartbeat's and the loader's history, as the watchdog last saw them.
 struct Watch {
     count: u32,
     /// When `count` last changed.
     since: Duration,
-    /// Whether the current stall has been reported.
+    /// The loader's count, and when it or `count` last changed.
+    loads: u32,
+    moved: Duration,
+    /// The loader's count at the last frame.
+    loads_at_frame: u32,
+    /// Whether the current stall has been reported as a hang.
     reported: bool,
+    /// Whether it has been logged as a slow load.
+    noted: bool,
 }
 
 impl Watch {
@@ -189,29 +230,61 @@ impl Watch {
         Self {
             count: 0,
             since: now,
+            loads: 0,
+            moved: now,
+            loads_at_frame: 0,
             reported: false,
+            noted: false,
         }
     }
 
-    /// One look: `count` is the heartbeat, `now` the watchdog's clock.
-    /// Reports a stall once, and its end once.
-    fn step(&mut self, count: u32, now: Duration, threshold: Option<Duration>) -> Event {
+    /// One look: `count` is the heartbeat, `loads` the loader's count, `now`
+    /// the watchdog's clock. A stall is a hang once neither has moved for
+    /// the threshold, and a slow load when frames stopped that long but the
+    /// loader kept moving. Each is reported once, and its end once.
+    fn step(
+        &mut self,
+        count: u32,
+        loads: u32,
+        now: Duration,
+        threshold: Option<Duration>,
+    ) -> Event {
         let stalled = now.saturating_sub(self.since);
+        let textures = loads.wrapping_sub(self.loads_at_frame);
         if count != self.count {
             self.count = count;
             self.since = now;
+            self.loads = loads;
+            self.moved = now;
+            self.loads_at_frame = loads;
+            let noted = std::mem::take(&mut self.noted);
             if std::mem::take(&mut self.reported) {
                 return Event::Resumed(stalled);
             }
+            if noted {
+                return Event::SlowLoadEnded(stalled, textures);
+            }
             return Event::Nothing;
         }
-        match threshold {
-            Some(after) if !self.reported && stalled >= after => {
-                self.reported = true;
-                Event::Hung(stalled)
-            }
-            _ => Event::Nothing,
+        if loads != self.loads {
+            self.loads = loads;
+            self.moved = now;
         }
+        let Some(after) = threshold else {
+            return Event::Nothing;
+        };
+        if self.reported {
+            return Event::Nothing;
+        }
+        if now.saturating_sub(self.moved) >= after {
+            self.reported = true;
+            return Event::Hung(stalled);
+        }
+        if !self.noted && stalled >= after {
+            self.noted = true;
+            return Event::SlowLoad(stalled, textures);
+        }
+        Event::Nothing
     }
 }
 
@@ -232,7 +305,8 @@ fn watch() {
             continue;
         }
         let count = HEARTBEAT.load(Ordering::Relaxed);
-        match state.step(count, epoch.elapsed(), threshold(CVAR.value())) {
+        let loads = LOAD_STEPS.load(Ordering::Relaxed);
+        match state.step(count, loads, epoch.elapsed(), threshold(CVAR.value())) {
             Event::Nothing => {}
             Event::Hung(stalled) => {
                 // Safety: no arguments.
@@ -253,6 +327,23 @@ fn watch() {
                     ))
                 };
             }
+            Event::SlowLoad(stalled, textures) => {
+                SLOW_LOADS.fetch_add(1, Ordering::Relaxed);
+                unsafe {
+                    crate::debug::report(&format!(
+                        "SLOW-LOAD: no frame for {:.1} s, but the engine thread is still loading \
+                         textures ({textures} since the last frame): a long load, not a hang, so \
+                         no stack and no dump",
+                        stalled.as_secs_f32()
+                    ))
+                };
+            }
+            Event::SlowLoadEnded(stalled, textures) => unsafe {
+                crate::debug::report(&format!(
+                    "SLOW-LOAD-END: frames resumed after {:.1} s ({textures} textures loaded)",
+                    stalled.as_secs_f32()
+                ))
+            },
         }
     }
 }
@@ -667,35 +758,87 @@ mod tests {
     #[test]
     fn a_stall_past_the_threshold_is_reported_once() {
         let mut watch = Watch::new(secs(0));
-        assert_eq!(watch.step(1, secs(1), AFTER), Event::Nothing);
-        assert_eq!(watch.step(1, secs(20), AFTER), Event::Nothing);
-        assert_eq!(watch.step(1, secs(21), AFTER), Event::Hung(secs(20)));
-        assert_eq!(watch.step(1, secs(40), AFTER), Event::Nothing);
-        assert_eq!(watch.step(1, secs(90), AFTER), Event::Nothing);
+        assert_eq!(watch.step(1, 0, secs(1), AFTER), Event::Nothing);
+        assert_eq!(watch.step(1, 0, secs(20), AFTER), Event::Nothing);
+        assert_eq!(watch.step(1, 0, secs(21), AFTER), Event::Hung(secs(20)));
+        assert_eq!(watch.step(1, 0, secs(40), AFTER), Event::Nothing);
+        assert_eq!(watch.step(1, 0, secs(90), AFTER), Event::Nothing);
     }
 
     #[test]
     fn frames_coming_back_after_a_report_say_how_long_they_were_gone() {
         let mut watch = Watch::new(secs(0));
-        watch.step(1, secs(1), AFTER);
-        watch.step(1, secs(30), AFTER);
-        assert_eq!(watch.step(2, secs(35), AFTER), Event::Resumed(secs(34)));
-        assert_eq!(watch.step(3, secs(36), AFTER), Event::Nothing);
+        watch.step(1, 0, secs(1), AFTER);
+        watch.step(1, 0, secs(30), AFTER);
+        assert_eq!(watch.step(2, 0, secs(35), AFTER), Event::Resumed(secs(34)));
+        assert_eq!(watch.step(3, 0, secs(36), AFTER), Event::Nothing);
     }
 
     #[test]
     fn a_stall_under_the_threshold_is_quiet_when_it_ends() {
         let mut watch = Watch::new(secs(0));
-        watch.step(1, secs(1), AFTER);
-        assert_eq!(watch.step(1, secs(14), AFTER), Event::Nothing);
-        assert_eq!(watch.step(2, secs(15), AFTER), Event::Nothing);
+        watch.step(1, 0, secs(1), AFTER);
+        assert_eq!(watch.step(1, 5, secs(14), AFTER), Event::Nothing);
+        assert_eq!(watch.step(2, 5, secs(15), AFTER), Event::Nothing);
     }
 
     #[test]
     fn turned_off_nothing_is_reported() {
         let mut watch = Watch::new(secs(0));
-        watch.step(1, secs(1), None);
-        assert_eq!(watch.step(1, secs(500), None), Event::Nothing);
+        watch.step(1, 0, secs(1), None);
+        assert_eq!(watch.step(1, 0, secs(500), None), Event::Nothing);
+        assert_eq!(watch.step(1, 9, secs(501), None), Event::Nothing);
+    }
+
+    /// The 2026-11-28 POST case: the first map with HD textures, no frame
+    /// for 20 s while hundreds of replacements load one after another.
+    #[test]
+    fn a_long_load_still_loading_textures_is_a_slow_load_not_a_hang() {
+        let mut watch = Watch::new(secs(0));
+        watch.step(1, 100, secs(1), AFTER);
+        for (t, loads) in [(5, 150), (10, 300), (15, 450), (20, 600)] {
+            assert_eq!(watch.step(1, loads, secs(t), AFTER), Event::Nothing);
+        }
+        assert_eq!(
+            watch.step(1, 650, secs(21), AFTER),
+            Event::SlowLoad(secs(20), 550)
+        );
+        // Logged once, however long it goes on while it moves.
+        for (t, loads) in [(30, 800), (40, 900), (55, 1000)] {
+            assert_eq!(watch.step(1, loads, secs(t), AFTER), Event::Nothing);
+        }
+        assert_eq!(
+            watch.step(2, 1000, secs(57), AFTER),
+            Event::SlowLoadEnded(secs(56), 900)
+        );
+        assert_eq!(watch.step(3, 1000, secs(58), AFTER), Event::Nothing);
+    }
+
+    #[test]
+    fn a_load_that_stops_moving_is_a_hang_counted_from_its_last_texture() {
+        let mut watch = Watch::new(secs(0));
+        watch.step(1, 0, secs(1), AFTER);
+        watch.step(1, 40, secs(10), AFTER);
+        assert_eq!(
+            watch.step(1, 80, secs(21), AFTER),
+            Event::SlowLoad(secs(20), 80)
+        );
+        // The loader's last move was at 21 s: still quiet at 40 s.
+        assert_eq!(watch.step(1, 80, secs(40), AFTER), Event::Nothing);
+        assert_eq!(watch.step(1, 80, secs(41), AFTER), Event::Hung(secs(40)));
+        assert_eq!(watch.step(1, 90, secs(50), AFTER), Event::Nothing);
+        assert_eq!(watch.step(2, 90, secs(60), AFTER), Event::Resumed(secs(59)));
+        assert_eq!(watch.step(2, 90, secs(61), AFTER), Event::Nothing);
+    }
+
+    #[test]
+    fn textures_loaded_before_the_last_frame_do_not_count() {
+        // Frames and loads both moving (a map that streams textures while it
+        // draws), then a stall with nothing loading: a hang.
+        let mut watch = Watch::new(secs(0));
+        watch.step(1, 10, secs(1), AFTER);
+        watch.step(2, 20, secs(2), AFTER);
+        assert_eq!(watch.step(2, 20, secs(22), AFTER), Event::Hung(secs(20)));
     }
 
     #[test]
