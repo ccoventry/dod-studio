@@ -1989,6 +1989,54 @@ export async function demoRepairable(path) {
     });
 }
 
+/** The protocol-47 demos in `folder` and the converted ones Undo can put
+ *  back (#1553): `{ old, converted }`. Progress: `p47_scan_progress`. */
+export async function findProtocol47Demos(folder, recursive) {
+  return invoke("find_protocol47_demos_cmd", { folder, recursive })
+    .catch((err) => {
+      console.error("IPC Execution Error (find_protocol47_demos_cmd):", err);
+      throw err;
+    });
+}
+
+export async function cancelProtocol47Scan() {
+  return invoke("cancel_protocol47_scan")
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_protocol47_scan):", err);
+      throw err;
+    });
+}
+
+/** Converts each pick (`{ path, twin }`) in place; resolves the run's
+ *  Outcome. Progress: `p47_convert_progress`. */
+export async function convertProtocol47Demos(picks) {
+  return invoke("convert_protocol47_demos_cmd", { picks })
+    .catch((err) => {
+      console.error("IPC Execution Error (convert_protocol47_demos_cmd):", err);
+      throw err;
+    });
+}
+
+/** Puts converted demos back: the last batch (`paths` null) or those at
+ *  `paths`. Resolves the run's Outcome. */
+export async function undoProtocol47Convert(paths = null) {
+  const request = paths ? { kind: 'demos', paths } : { kind: 'last_batch' };
+  return invoke("undo_protocol47_convert_cmd", { request })
+    .catch((err) => {
+      console.error("IPC Execution Error (undo_protocol47_convert_cmd):", err);
+      throw err;
+    });
+}
+
+/** The batch Undo Last Convert would put back, or null. */
+export async function protocol47Undoable() {
+  return invoke("protocol47_undoable_cmd")
+    .catch((err) => {
+      console.error("IPC Execution Error (protocol47_undoable_cmd):", err);
+      throw err;
+    });
+}
+
 // Whether a multi-map demo's maps were already split next to it:
 // `{ split, files }` (split_status.js).
 export async function demoSplitStatus(path, maps, minSeconds) {
