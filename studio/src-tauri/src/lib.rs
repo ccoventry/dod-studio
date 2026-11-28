@@ -55,6 +55,7 @@ mod players_tab;
 mod preview_in_place;
 mod project_convert;
 mod project_session_cmd;
+mod protocol47_convert_manager;
 mod protocol48_demos;
 mod protocol48_review;
 mod render_export_dirs;
@@ -178,6 +179,7 @@ pub fn run() {
         .manage(AuditManager::default())
         .manage(demo_split_manager::DemoSplitManager::default())
         .manage(demo_repair_manager::DemoRepairManager::default())
+        .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
         .manage(movie_copy_manager::MovieCopyManager::default())
         .manage(combine_manager::CombineManager::default())
         .manage(obs_test_manager::ObsTestManager::default())
@@ -367,6 +369,11 @@ pub fn run() {
             demo_repair_manager::repair_demo_cmd,
             demo_repair_manager::cancel_demo_repair,
             demo_repair_manager::demo_repairable,
+            protocol47_convert_manager::find_protocol47_demos_cmd,
+            protocol47_convert_manager::cancel_protocol47_scan,
+            protocol47_convert_manager::convert_protocol47_demos_cmd,
+            protocol47_convert_manager::undo_protocol47_convert_cmd,
+            protocol47_convert_manager::protocol47_undoable_cmd,
             demo_split_manager::demo_split_status,
             audit_cmd::delete_audit_files,
             audit_cmd::list_fixed_drives,

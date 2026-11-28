@@ -41,11 +41,30 @@ pub fn key_text((size, header_hash): (u64, u64)) -> String {
 /// from protocol 47 (#1553), or put back by Undo, is not taken for another
 /// file. `None` when it can't be read. Reads the first 64 KB.
 pub fn is_same_recording(path: &Path, expected: &str) -> Option<bool> {
+    let (size, head) = read_head(path)?;
+    Some(head_is_recording(&head, size, expected))
+}
+
+/// The key text the demo at `path` has in the other protocol, and its own:
+/// `(other, own)`. After an in-place conversion (or its Undo) `other` is the
+/// key the file had before, so what is saved under it can follow (#1553).
+/// `None` when it can't be read or has no protocol to swap.
+pub fn key_texts_both_protocols(path: &Path) -> Option<(String, String)> {
+    let (size, head) = read_head(path)?;
+    let other = crate::patch::protocol47::with_protocol_swapped(&head)?;
+    Some((
+        key_text(demo_key_of_head(&other, size)),
+        key_text(demo_key_of_head(&head, size)),
+    ))
+}
+
+/// `path`'s size and the first `KEY_BYTES` of it (all of it when shorter).
+fn read_head(path: &Path) -> Option<(u64, Vec<u8>)> {
     use std::io::Read;
     let size = std::fs::metadata(path).ok()?.len();
     let mut head = vec![0; size.min(hl_demo_auditor::KEY_BYTES) as usize];
     std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
-    Some(head_is_recording(&head, size, expected))
+    Some((size, head))
 }
 
 /// [`is_same_recording`] for a demo's first bytes already in memory.
@@ -85,6 +104,10 @@ mod tests {
         let path = dir.join("converted.dem");
         std::fs::write(&path, &p48).unwrap();
         assert_eq!(is_same_recording(&path, &key47), Some(true));
+        assert_eq!(
+            key_texts_both_protocols(&path),
+            Some((key47.clone(), key48.clone()))
+        );
         assert_eq!(is_same_recording(&dir.join("gone.dem"), &key47), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
