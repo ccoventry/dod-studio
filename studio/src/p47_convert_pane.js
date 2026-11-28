@@ -8,7 +8,7 @@
 import { listen } from '@tauri-apps/api/event';
 import {
   findProtocol47Demos, cancelProtocol47Scan, convertProtocol47Demos, undoProtocol47Convert, protocol47Undoable,
-  cancelProtocol47Run, forgetProtocol47Convert,
+  cancelProtocol47Run, forgetProtocol47Convert, takeProtocol47Recovery,
 } from './ipc_bridge.js';
 import { escapeHtml } from './html.js';
 import { STRINGS } from './strings.js';
@@ -19,7 +19,7 @@ import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, scanProgressView,
-  summaryLine, undoLastConfirm,
+  summaryLine, undoLastConfirm, recoveryToast,
 } from './p47_convert_logic.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
@@ -60,6 +60,7 @@ export function createP47ConvertPane() {
   const convertedWrap = $('#p47-converted-wrap');
   const convertedBody = $('#p47-converted-body');
   const progress = $('#p47-progress');
+  const waitingEl = $('#p47-waiting');
   if (!findBtn || !body || !convertBtn) return null;
 
   const P = STRINGS.P47;
@@ -97,6 +98,49 @@ export function createP47ConvertPane() {
   listen('p47_convert_progress', (event) => {
     if (running) showProgress(progressView(running, event.payload));
   }).catch(() => {});
+
+  /** Shows the last check of converts cut short, once: a toast when it
+   *  finished or put back anything, and the steps that still wait. The
+   *  start-up one may end before this page listens, so it is also taken
+   *  when the pane starts. */
+  async function showRecovery() {
+    let summary = null;
+    try {
+      summary = await takeProtocol47Recovery();
+    } catch {
+      return; // logged by ipc_bridge
+    }
+    if (!summary) return;
+    const toast = recoveryToast(summary);
+    if (toast) showToast(toast.text, toast.type, 10000);
+    drawWaiting(summary.waiting || []);
+  }
+  listen('p47_recovered', showRecovery).catch(() => {});
+
+  /** The steps cut short that wait (their files away or in use), each with
+   *  its reason and a Forget for one that will never come back. */
+  function drawWaiting(list) {
+    if (!waitingEl) return;
+    waitingEl.hidden = list.length === 0;
+    waitingEl.innerHTML = list.length ? `<div>${escapeHtml(P.waitingTitle(list.length))}</div>` : '';
+    list.forEach((w) => {
+      const line = document.createElement('div');
+      line.className = 'p47-waiting-row';
+      line.innerHTML = `<span title="${escapeHtml(w.why)}">${escapeHtml(shownPath(w.path))}: ${escapeHtml(w.why)}</span>
+        <button type="button" class="p47-waiting-forget-btn" title="${escapeHtml(P.WAITING_FORGET_TITLE)}">${escapeHtml(P.FORGET_BUTTON)}</button>`;
+      line.querySelector('button').addEventListener('click', async () => {
+        try {
+          await forgetProtocol47Convert([w.path]);
+          line.remove();
+          status.textContent = P.waitingForgotten(fileNameOf(w.path));
+          if (!waitingEl.querySelector('.p47-waiting-row')) drawWaiting([]);
+        } catch (err) {
+          status.textContent = P.forgetFailed(err);
+        }
+      });
+      waitingEl.appendChild(line);
+    });
+  }
 
   async function refreshUndoLast() {
     try {
@@ -183,7 +227,8 @@ export function createP47ConvertPane() {
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td><span title="${escapeHtml(shownPath(c.path))}">${escapeHtml(fileNameOf(c.path))}</span></td>
-        <td><span title="${escapeHtml(shownPath(c.kept))}">${escapeHtml(fileNameOf(c.kept))}</span></td>
+        <td><span title="${escapeHtml(shownPath(c.kept))}">${escapeHtml(fileNameOf(c.kept))}</span>${c.missing
+    ? ` <span class="p47-missing-note" title="${escapeHtml(P.MISSING_TITLE)}">(${escapeHtml(P.MISSING_NOTE)})</span>` : ''}</td>
         <td><button type="button" class="p47-undo-btn">${escapeHtml(P.UNDO_BUTTON)}</button>
           <button type="button" class="p47-forget-btn" title="${escapeHtml(P.FORGET_TITLE)}">${escapeHtml(P.FORGET_BUTTON)}</button>
           <span class="p47-undo-result"></span></td>`;
@@ -278,5 +323,6 @@ export function createP47ConvertPane() {
   });
 
   refreshUndoLast();
+  showRecovery();
   return { refresh };
 }

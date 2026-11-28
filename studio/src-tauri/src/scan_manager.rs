@@ -162,6 +162,10 @@ pub struct ScanCopy {
     /// `same_as` was already in the queue; otherwise it's the copy this scan
     /// kept.
     pub queued: bool,
+    /// `path` is the protocol-47 original an in-place convert kept beside
+    /// `same_as` (#1553): the same recording, not an identical file, so the
+    /// page never offers to point a row at it, and says why it was not added.
+    pub kept_original: bool,
 }
 
 /// What `scan_demo_for_highlights_with_analysis` lists for one demo, before
@@ -852,6 +856,7 @@ fn skip_known(
                 path: path_text,
                 same_as,
                 queued,
+                kept_original: true,
             });
             continue;
         }
@@ -864,6 +869,7 @@ fn skip_known(
                     path: path_text,
                     same_as: same_as.to_string(),
                     queued: true,
+                    kept_original: false,
                 });
                 continue;
             }
@@ -875,6 +881,7 @@ fn skip_known(
                     path: path_text,
                     same_as: keeper.to_string_lossy().into_owned(),
                     queued: false,
+                    kept_original: false,
                 });
                 continue;
             }

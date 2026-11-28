@@ -360,11 +360,13 @@ fn identical_copies_are_skipped_before_parsing() {
                 path: copy.to_string_lossy().into_owned(),
                 same_as: queued.to_string_lossy().into_owned(),
                 queued: true,
+                kept_original: false,
             },
             ScanCopy {
                 path: fresh_copy.to_string_lossy().into_owned(),
                 same_as: fresh.to_string_lossy().into_owned(),
                 queued: false,
+                kept_original: false,
             },
         ]
     );
@@ -773,4 +775,5 @@ fn a_kept_original_is_a_copy_of_its_converted_demo() {
     assert_eq!(copies[0].path, kept.to_string_lossy());
     assert_eq!(copies[0].same_as, demo.to_string_lossy());
     assert!(!copies[0].queued);
+    assert!(copies[0].kept_original);
 }

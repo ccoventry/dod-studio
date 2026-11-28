@@ -230,6 +230,26 @@ export const REPAIR_STRINGS = {
     closeMessage: (kind) => `${kind === 'undo' ? 'An Undo' : 'A convert'} of protocol-47 demos is running. Closing stops it after the demo it is on; every demo done stays done, and Undo can put it back.`,
     CLOSE_BUTTON: 'Stop and close',
     KEEP_OPEN_BUTTON: 'Keep Studio open',
-    closeLogLine: (kind, closed) => `Close asked while a protocol-47 ${kind} ran: ${closed ? 'stopped it and closed' : 'kept Studio open'}`,
+    closeLogLine: (kind, closed) => `Close asked while a protocol-47 ${kind} ran: ${closed ? 'stopping it, then closing' : 'kept Studio open'}`,
+    STOPPING_MESSAGE: 'Stopping after this demo… Studio closes as soon as it is done.',
+    STILL_STOPPING_MESSAGE: 'Still stopping after this demo (a slow or busy drive?). Close anyway? The demo it is on is finished or put back as it was the next time Studio starts.',
+    CLOSE_ANYWAY_BUTTON: 'Close anyway',
+    closeStopLogLine: (kind, anyway) => `Protocol-47 ${kind} took over 10 s to stop: ${anyway ? 'closed anyway (the next start-up puts the demo it was on right)' : 'it ended, then Studio closed'}`,
+    // Studio's check of converts cut short (start-up, Find, Convert):
+    // protocol47_convert_manager.rs.
+    recoveredToast: ({ converted = 0, put_back: putBack = 0, changed = 0 }) => {
+      const parts = [];
+      if (converted) parts.push(`${converted} finished (converted)`);
+      if (putBack) parts.push(`${putBack} put back as ${putBack === 1 ? 'it was' : 'they were'}`);
+      if (changed) parts.push(`${changed} left as ${changed === 1 ? 'it is' : 'they are'}: ${changed === 1 ? 'its' : 'their'} files changed since`);
+      const n = converted + putBack + changed;
+      return `Put right ${n} protocol-47 convert${n === 1 ? '' : 's'} or Undo${n === 1 ? '' : 's'} cut short last time: ${parts.join('; ')}.`;
+    },
+    waitingTitle: (n) => `${n} protocol-47 convert${n === 1 ? '' : 's'} or Undo${n === 1 ? '' : 's'} cut short ${n === 1 ? 'waits' : 'wait'} to be finished:`,
+    WAITING_FORGET_TITLE: "Stop waiting for this one: Studio no longer tries to finish it. Its files stay as they are; if the drive is back, look for <name>_p47.dem beside it, which is the original.",
+    waitingForgotten: (name) => `No longer waiting to finish ${name}.`,
+    // A converted demo renamed or moved outside Studio (find.rs).
+    MISSING_NOTE: 'not at its recorded name',
+    MISSING_TITLE: "The converted demo is not at this name any more (renamed or moved outside Studio, which the record can't follow). Its original is still kept beside it. Undo brings the original back under this name and leaves the converted demo wherever it went.",
   },
 };

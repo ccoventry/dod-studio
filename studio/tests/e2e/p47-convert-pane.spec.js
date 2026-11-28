@@ -184,3 +184,41 @@ test('While the damaged-demo pane still scans or repairs, Find and Convert wait 
   await expect(page.locator('#p47-convert-btn')).toBeEnabled();
   await expect(page.locator('#repair-find-btn')).toBeEnabled();
 });
+
+const STICK = 'E:\\stick\\old.dem';
+
+test('a check of converts cut short shows its toast and the steps that wait, each with a Forget', async ({ page }) => {
+  await page.evaluate((STICK) => {
+    window.__forgot = null;
+    window.__mockInvokeHandlers.take_protocol47_recovery_cmd = () => {
+      const s = window.__recovery || null;
+      window.__recovery = null;
+      return s;
+    };
+    window.__mockInvokeHandlers.forget_protocol47_convert_cmd = ({ paths }) => { window.__forgot = paths; return 1; };
+    window.__recovery = {
+      converted: 1, put_back: 0, changed: 0,
+      waiting: [{ path: STICK, why: 'its files are not there now' }],
+    };
+  }, STICK);
+  // A Find runs the check, and the backend says one is ready.
+  await find(page);
+  await page.evaluate(() => window.__mockEmit('p47_recovered', null));
+  const waiting = page.locator('#p47-waiting');
+  await expect(waiting).toBeVisible();
+  await expect(waiting).toContainText(`${STICK}: its files are not there now`);
+  await waiting.locator('.p47-waiting-forget-btn').click();
+  await expect.poll(() => page.evaluate(() => window.__forgot)).toEqual([STICK]);
+  await expect(waiting).toBeHidden();
+});
+
+test('a converted demo renamed outside Studio says it is not at its recorded name', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__listing = {
+      old: [],
+      converted: [{ path: 'C:\\demos\\gone.dem', kept: 'C:\\demos\\gone_p47.dem', twin: null, record: 'r.json', missing: true }],
+    };
+  });
+  await page.click('#repair-find-btn');
+  await expect(page.locator('#p47-converted-body')).toContainText('not at its recorded name');
+});

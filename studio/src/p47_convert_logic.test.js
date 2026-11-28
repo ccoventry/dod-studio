@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, summaryLine,
-  scanProgressView, undoLastConfirm,
+  scanProgressView, undoLastConfirm, recoveryToast,
 } from './p47_convert_logic.js';
 import { samePath } from './path_display.js';
 
@@ -113,5 +113,22 @@ describe('undoLastConfirm', () => {
   it('strips the long-path prefix from a twin elsewhere', () => {
     expect(rowNote({ ...plain, twin: { path: '\\\\?\\E:\\backup\\old.dem', beside: false } }).text)
       .toBe('Already converted: E:\\backup\\old.dem');
+  });
+});
+
+describe('recoveryToast', () => {
+  it('says what a check of converts cut short finished or put back', () => {
+    const t = recoveryToast({ converted: 1, put_back: 2, changed: 0, waiting: [] });
+    expect(t.type).toBe('info');
+    expect(t.text).toContain('Put right 3');
+    expect(t.text).toContain('1 finished');
+    expect(t.text).toContain('2 put back');
+  });
+  it('warns when files changed since', () => {
+    expect(recoveryToast({ converted: 0, put_back: 0, changed: 1, waiting: [] }).type).toBe('warning');
+  });
+  it('stays quiet when steps only wait, or nothing was done', () => {
+    expect(recoveryToast({ converted: 0, put_back: 0, changed: 0, waiting: [{ path: 'E:/a.dem', why: 'away' }] })).toBeNull();
+    expect(recoveryToast(null)).toBeNull();
   });
 });

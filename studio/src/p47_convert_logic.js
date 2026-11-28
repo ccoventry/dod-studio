@@ -92,6 +92,16 @@ export function summaryLine(kind, outcome, secs) {
   return kind === 'undo' ? P.undoneLine(done, skipped, secs) : P.convertedLine(done, skipped, secs);
 }
 
+/** The toast for a check of converts cut short
+ *  (`take_protocol47_recovery_cmd`'s summary): `{ text, type }` when it
+ *  finished, put back or left anything, else null (steps that only wait are
+ *  listed under the status line, not toasted on every Find). */
+export function recoveryToast(summary) {
+  const n = (summary?.converted || 0) + (summary?.put_back || 0) + (summary?.changed || 0);
+  if (!n) return null;
+  return { text: STRINGS.P47.recoveredToast(summary), type: summary.changed ? 'warning' : 'info' };
+}
+
 /** `{ title, message }` for Undo Last Convert's confirm, from
  *  `protocol47_undoable_cmd`'s batch: how many demos and which folder. */
 export function undoLastConfirm(batch, when) {
