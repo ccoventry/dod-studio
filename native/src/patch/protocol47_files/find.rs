@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::Step;
-use super::kept::is_kept_original;
+use super::kept::{has_kept_original, is_kept_original};
 use super::record::{self, Live};
 use super::recover::sweep_part_files;
 use crate::patch::protocol47::{
@@ -238,7 +238,9 @@ fn converted_head_key(head: &[u8], size: u64) -> Option<Key> {
 
 /// The first demo with `key` that holds exactly `path` converted: the
 /// folder's own demos first, those beside `path` before the rest, then the
-/// ones the Duplicates audit keyed.
+/// ones the Duplicates audit keyed. A demo with its own kept original beside
+/// it is the converted half of another pair (two copies of one recording
+/// convert to the same bytes), so it is never this demo's twin.
 fn find_twin(
     path: &Path,
     key: Key,
@@ -253,7 +255,10 @@ fn find_twin(
     let mut seen = HashSet::new();
     let mut converted: Option<Vec<u8>> = None;
     for candidate in candidates {
-        if !seen.insert(comparable_path(&candidate)) || is_same_file(&candidate, path) {
+        if !seen.insert(comparable_path(&candidate))
+            || is_same_file(&candidate, path)
+            || has_kept_original(&candidate)
+        {
             continue;
         }
         if converted.is_none() {
@@ -384,6 +389,19 @@ mod tests {
         other[3000] ^= 1;
         std::fs::write(dir.join("match_p47.dem"), as_protocol_47(&other)).unwrap();
         assert_eq!(names(&find(&dir).old), vec!["match_p47.dem"]);
+    }
+
+    /// Two copies of one recording: once one is converted, its converted
+    /// demo (which has its kept original beside it) is not the other's twin.
+    #[test]
+    fn a_converted_demo_with_its_kept_original_is_no_ones_twin() {
+        let dir = Scratch::new("p47_find_twin_paired");
+        std::fs::write(dir.join("a.dem"), recording(1)).unwrap();
+        std::fs::write(dir.join("a_p47.dem"), as_protocol_47(&recording(1))).unwrap();
+        std::fs::write(dir.join("b.dem"), as_protocol_47(&recording(1))).unwrap();
+        let found = find(&dir);
+        assert_eq!(names(&found.old), vec!["b.dem"]);
+        assert_eq!(found.old[0].twin, None);
     }
 
     /// The twin pass reports its own step, and Cancel stops it: the rows

@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::swap::partner_of_kept;
+use super::swap::{kept_name, partner_of_kept};
 use crate::patch::protocol47::{is_protocol_47, with_protocol_swapped};
 use crate::utils::demo_hasher::read_head;
 
@@ -34,6 +34,19 @@ pub fn converted_partner(kept: &Path) -> Option<PathBuf> {
 /// Whether `path` is a kept original beside its converted demo.
 pub fn is_kept_original(path: &Path) -> bool {
     converted_partner(path).is_some()
+}
+
+/// How many of a demo's `_p47` names [`has_kept_original`] looks at.
+const KEPT_NAMES_CHECKED: usize = 20;
+
+/// Whether `demo` is the converted half of a kept pair: a kept original of
+/// it sits beside it under one of its `_p47` names. Such a demo belongs to
+/// that pair, so it is never adopted as another demo's twin (two copies of
+/// one recording in a folder convert to the same bytes).
+pub fn has_kept_original(demo: &Path) -> bool {
+    (1..=KEPT_NAMES_CHECKED)
+        .filter_map(|n| kept_name(demo, n))
+        .any(|kept| kept.is_file() && converted_partner(&kept).is_some())
 }
 
 /// `paths` without the kept originals in it, and which were left out.
@@ -77,6 +90,8 @@ mod tests {
         std::fs::write(dir.join("c_p47.dem"), as_protocol_47(&recording(3))).unwrap();
         assert!(!is_kept_original(&dir.join("c_p47.dem")));
         assert!(!is_kept_original(&dir.join("a.dem")));
+        assert!(has_kept_original(&dir.join("a.dem")));
+        assert!(!has_kept_original(&dir.join("b.dem")));
         let (kept, left) = without_kept_originals(vec![
             dir.join("a.dem"),
             dir.join("a_p47.dem"),
