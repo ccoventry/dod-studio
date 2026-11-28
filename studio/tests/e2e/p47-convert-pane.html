@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<!--
+  Harness for the Damaged Demos tab's Old Protocol-47 Demos section (#1553):
+  the folder box, the tab's Find and Cancel, and the section's own controls.
+  A test sets `find_protocol47_demos_cmd`, `convert_protocol47_demos_cmd`,
+  `undo_protocol47_convert_cmd` and `protocol47_undoable_cmd` on
+  window.__mockInvokeHandlers and emits `p47_convert_progress` with
+  window.__mockEmit.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>p47_convert_pane.js harness</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <input type="text" id="audit-target-folder-input" value="C:\demos" />
+  <input type="checkbox" id="repair-recursive" checked />
+  <button id="repair-find-btn">Find Damaged Demos</button>
+  <button id="repair-cancel-btn" disabled>Cancel</button>
+  <button id="p47-convert-btn" disabled>Convert Checked</button>
+  <button id="p47-undo-last-btn" disabled>Undo Last Convert</button>
+  <div id="p47-progress" class="split-progress" style="display: none;"><div class="progress-bar-container"><div class="progress-bar-fill" style="width: 0%;"></div></div><span class="split-progress-text"></span></div>
+  <p id="p47-status"></p>
+  <table>
+    <thead><tr><th><input type="checkbox" id="p47-select-all" checked /></th><th></th><th></th><th></th><th></th></tr></thead>
+    <tbody id="p47-body"></tbody>
+  </table>
+  <h4 id="p47-converted-title" hidden>Converted here</h4>
+  <div id="p47-converted-wrap" hidden>
+    <table><tbody id="p47-converted-body"></tbody></table>
+  </div>
+
+  <div id="themed-confirm-modal" class="modal" style="display: none;">
+    <h2 id="themed-confirm-title">Confirm</h2>
+    <p id="themed-confirm-message"></p>
+    <button id="themed-confirm-ok-btn">Confirm</button>
+    <button id="themed-confirm-cancel-btn">Cancel</button>
+  </div>
+
+  <script type="module">
+    import { initThemedConfirm } from '/src/themed_confirm.js';
+    import { createP47ConvertPane } from '/src/p47_convert_pane.js';
+    initThemedConfirm();
+    window.__mockInvokeHandlers.protocol47_undoable_cmd = () => window.__undoable || null;
+    createP47ConvertPane();
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

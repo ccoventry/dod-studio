@@ -447,6 +447,27 @@ mod source_check_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A demo converted from protocol 47 in place keeps its path but not its
+    /// key: the batch still runs, since only protocol fields changed (#1553).
+    #[test]
+    fn a_demo_converted_in_place_from_protocol_47_still_passes() {
+        let dir = temp_dir("converted");
+        let demo = dir.join("match.dem");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let p48 = std::fs::read(fixture).unwrap();
+        let p47 = crate::patch::protocol47::tests_support::as_protocol_47(&p48);
+        let scanned = key_text(demo_key_of_head(&p47, p47.len() as u64));
+        std::fs::write(&demo, &p48).unwrap();
+        assert_eq!(
+            check_sources_unchanged(&[streak_for(&demo, Some(scanned))]),
+            Ok(())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_missing_file_is_refused() {
         let dir = temp_dir("missing");

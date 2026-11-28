@@ -26,7 +26,7 @@ pub fn scan_ended(
 ) -> String {
     let how = if cancelled { "cancelled" } else { "done" };
     format!(
-        "[protocol 47] search {how} in {took}: {found} protocol-47 demo(s), {with_twin} already converted elsewhere, {converted} converted one(s) Undo can put back"
+        "[protocol 47] search {how} in {took}: {found} protocol-47 demo(s), {with_twin} with a converted copy found, {converted} converted one(s) Undo can put back"
     )
 }
 

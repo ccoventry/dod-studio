@@ -163,7 +163,7 @@ export const REPAIR_STRINGS = {
     CONVERT_BUTTON: 'Convert Checked',
     UNDO_LAST_BUTTON: 'Undo Last Convert',
     NOTHING_TO_UNDO: 'No convert to undo.',
-    undoLastTitle: (count, when) => `Put back the ${count} demo${count === 1 ? '' : 's'} converted ${when}.`,
+    undoLastTitle: (count, when) => `Put back the ${count} demo${count === 1 ? '' : 's'} converted ${when}`,
     COL_DEMO: 'Demo',
     COL_SIZE: 'Size',
     COL_NOTE: 'Already converted',

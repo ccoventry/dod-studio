@@ -56,7 +56,7 @@ export function createP47ConvertPane() {
   };
 
   const showProgress = (view) => {
-    progress.hidden = false;
+    progress.style.display = '';
     progress.querySelector('.progress-bar-fill').style.width = `${view.pct}%`;
     progress.querySelector('.split-progress-text').textContent = view.text;
   };
@@ -83,9 +83,11 @@ export function createP47ConvertPane() {
     refresh();
   }
 
-  async function find() {
+  /** Lists the folder again; resolves the line saying what it found, or
+   *  null when it didn't run. */
+  async function relist() {
     const folder = folderInput?.value?.trim();
-    if (!folder || running) return;
+    if (!folder || running) return null;
     scanning = true;
     body.innerHTML = '';
     rows.clear();
@@ -98,16 +100,20 @@ export function createP47ConvertPane() {
       listing.old.forEach(addRow);
       drawConverted();
       const cancelled = cancelBtn?.dataset.cancelled === '1';
-      status.textContent = cancelled
-        ? P.cancelledFound(listing.old.length)
-        : (listing.old.length || listing.converted.length ? P.found(listing.old.length, listing.converted.length) : P.none);
+      if (cancelled) return P.cancelledFound(listing.old.length);
+      return listing.old.length || listing.converted.length ? P.found(listing.old.length, listing.converted.length) : P.none;
     } catch (err) {
-      status.textContent = P.scanFailed(err);
+      return P.scanFailed(err);
     } finally {
       scanning = false;
-      progress.hidden = true;
+      progress.style.display = 'none';
       refresh();
     }
+  }
+
+  async function find() {
+    const line = await relist();
+    if (line) status.textContent = line;
   }
 
   // The tab's Find lists both kinds; its Cancel stops this search too.
@@ -170,7 +176,7 @@ export function createP47ConvertPane() {
       return null;
     } finally {
       running = null;
-      progress.hidden = true;
+      progress.style.display = 'none';
       findBtn.disabled = !folderInput?.value?.trim();
       await refreshUndoLast();
     }
@@ -192,14 +198,15 @@ export function createP47ConvertPane() {
     // The converted demos leave the list and join Converted here; the
     // skipped ones stay, with their reasons.
     if (outcome?.done.length) {
-      await find();
+      await relist();
       showResults(outcome);
     }
   });
 
   async function runUndo(paths, onOutcome) {
     const outcome = await run('undo', () => undoProtocol47Convert(paths), onOutcome);
-    if (outcome?.done.length) await find();
+    // The run's own line stays; the lists show where each demo is now.
+    if (outcome?.done.length) await relist();
   }
   undoLastBtn.addEventListener('click', () => runUndo(null, () => {}));
 
