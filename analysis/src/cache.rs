@@ -554,6 +554,18 @@ pub fn cached_demo_paths(root: &Path) -> Vec<String> {
     paths
 }
 
+/// The file info of `demo_path`'s entry, if it has one for the file as it is
+/// now, from the entry's first bytes. A copy Studio plays in place of a demo
+/// keeps the original's file info (`native::patch::copy_cache`'s
+/// `seed_analysis`), so this names the demo a copy was made from. Only the
+/// current folder counts, as for [`is_fresh`].
+pub fn fresh_file_info(root: &Path, demo_path: &Path) -> Option<FileInfo> {
+    let (stamp, entry) = (stamp(demo_path)?, entry_path(root, demo_path)?);
+    starts_with_stamp(&entry, stamp)
+        .then(|| head_file_info(&entry))
+        .flatten()
+}
+
 /// How much of an entry [`head_file_info`] reads: the stamp and the file
 /// info are within it.
 const HEAD_BYTES: u64 = 4096;

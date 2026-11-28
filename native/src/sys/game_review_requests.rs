@@ -24,12 +24,20 @@
 //! request's id. A request fails when the page says nothing within
 //! [`FIRST_ANSWER_TIMEOUT`], or hasn't finished within [`ANSWER_TIMEOUT`].
 //!
+//! The game names the file it plays, which may be Studio's converted copy
+//! of a protocol-47 demo (`patch::protocol48_copies`): the request then
+//! names the original (`patch::copy_origin`), so the queue's demo is
+//! reviewed rather than the copy being added to the queue as a demo of its
+//! own. A trimmed copy (`patch::trimmed_copies`), or a copy made from one,
+//! still names itself: a review never trims, so its over-limit original
+//! would close the game where the copy plays.
+//!
 //! The hook DLL's side is `goldsrc-hooks/src/review_ask.rs`.
 
 use lock_recover::lock_or_recover;
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, OnceLock};
@@ -131,24 +139,21 @@ pub fn parse_request(line: &str) -> Result<(PathBuf, ReviewStart), String> {
     if !is_demo {
         return Err(format!("{} is not a .dem file", path.display()));
     }
-    Ok((without_dots(path), start))
+    Ok((crate::shared::paths::without_dots(path), start))
 }
 
-/// `path` with every `.` dropped and every `..` taken back a folder, as the
-/// game names a demo from its own folder (`dod/../../demos/a.dem`) and the
-/// Master Demo Queue lists it plainly. Lexical: nothing is read from disk.
-pub(crate) fn without_dots(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+/// [`parse_request`], with the demo as the queue holds it
+/// (`copy_origin::queued_demo`; `original_of` is
+/// `copy_origin::original_for_review`).
+fn read_request(
+    line: &str,
+    original_of: impl Fn(&Path) -> Option<PathBuf>,
+) -> Result<(PathBuf, ReviewStart), String> {
+    let (demo, start) = parse_request(line)?;
+    Ok((
+        crate::patch::copy_origin::queued_demo(demo, original_of),
+        start,
+    ))
 }
 
 /// The line the game reads for one update.
@@ -164,7 +169,7 @@ fn reply_line(update: &ReviewUpdate) -> String {
 /// Answers one request on `writer`: hands it to the frontend and writes its
 /// updates until the last, the timeout, or the game hanging up.
 pub fn serve(line: &str, writer: &mut impl Write) {
-    let (demo, start) = match parse_request(line) {
+    let (demo, start) = match read_request(line, crate::patch::copy_origin::original_for_review) {
         Ok(parsed) => parsed,
         Err(why) => {
             let _ = writer.write_all(reply_line(&ReviewUpdate::Failed(why)).as_bytes());
@@ -249,6 +254,28 @@ mod tests {
         let (demo, _) =
             parse_request("review start C:/Steam/Half-Life/dod/../../demos/./x.DEM").unwrap();
         assert_eq!(demo, PathBuf::from("C:/Steam/demos/x.DEM"));
+    }
+
+    #[test]
+    fn a_request_for_a_copy_the_game_plays_names_the_queued_original() {
+        let original_of = |demo: &Path| {
+            (demo == Path::new("C:/copies/v1-k/merderet_p48.dem"))
+                .then(|| PathBuf::from("D:/demos/merderet.dem"))
+        };
+        assert_eq!(
+            read_request(
+                "review at 61.5 C:/copies/v1-k/merderet_p48.dem\n",
+                original_of
+            ),
+            Ok((
+                PathBuf::from("D:/demos/merderet.dem"),
+                ReviewStart::At(61.5)
+            ))
+        );
+        assert_eq!(
+            read_request("review start C:/dod/a.dem\n", original_of),
+            Ok((PathBuf::from("C:/dod/a.dem"), ReviewStart::First))
+        );
     }
 
     #[test]

@@ -214,13 +214,18 @@ pub fn prepare_playable(
 }
 
 /// Plays the copy already at `path`: seeds its cache entry if it has none
-/// yet, stamps it used, and logs it.
+/// yet or it names another demo (`copy_cache::needs_seed`), stamps it used,
+/// and logs it.
 fn reuse_copy(demo: &Path, engine: &Engine, path: &Path) {
     // A copy made while the original had no current cache entry gets one
-    // now, if the original has one since.
+    // now, if the original has one since; one made for a demo since moved,
+    // or for an identical file elsewhere, is seeded for this one, keeping
+    // the trimmed peak its entry has.
     let cache = crate::analyzer_cache_root();
-    if !analysis::cache::is_fresh(&cache, path) {
-        seed_analysis(&cache, demo, path, None);
+    if crate::patch::copy_cache::needs_seed(&cache, demo, path) {
+        let peak = analysis::cache::load(&cache, path)
+            .and_then(|(_, analysis)| analysis.demo_info.peak_packet_entities);
+        seed_analysis(&cache, demo, path, peak);
     }
     mark_used(path);
     crate::log_markdown(&crate::messages::trimmed_copy_in_use(

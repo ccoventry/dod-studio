@@ -2,6 +2,23 @@ use super::*;
 use crate::test_support::Scratch;
 
 #[test]
+fn without_dots_drops_each_dot_and_takes_each_dot_dot_back_a_folder() {
+    assert_eq!(
+        without_dots(Path::new("C:/Steam/Half-Life/dod/../../demos/./a.dem")),
+        PathBuf::from("C:/Steam/demos/a.dem")
+    );
+    assert_eq!(
+        without_dots(Path::new("D:/demos/a.dem")),
+        PathBuf::from("D:/demos/a.dem")
+    );
+    // Above the root there is nothing to take back.
+    assert_eq!(
+        without_dots(Path::new("C:/../a.dem")),
+        PathBuf::from("C:/a.dem")
+    );
+}
+
+#[test]
 fn test_take_key_uses_last_two_components_lowercased() {
     let key = take_key(Path::new(
         r"D:\Captures\Session_20260818_142233\Dodstudio_Chain_01_b0",
