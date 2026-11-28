@@ -362,11 +362,13 @@ pub fn check_sources_unchanged(streaks: &[CaptureStreak]) -> Result<(), String> 
             .file_name()
             .unwrap_or(path.as_os_str())
             .to_string_lossy();
-        let Some(key) = crate::utils::demo_hasher::demo_key_text(path) else {
-            return Err(crate::messages::source_demo_unreadable(name));
-        };
-        if key != expected {
-            return Err(crate::messages::source_demo_changed(name));
+        // A demo converted from protocol 47 in place (#1553), or put back by
+        // Undo, is the same recording with other protocol fields: every tick
+        // still lines up.
+        match crate::utils::demo_hasher::is_same_recording(path, expected) {
+            None => return Err(crate::messages::source_demo_unreadable(name)),
+            Some(false) => return Err(crate::messages::source_demo_changed(name)),
+            Some(true) => {}
         }
     }
     Ok(())
@@ -441,6 +443,27 @@ mod source_check_tests {
             err.contains("match.dem") && err.contains("Scan it again"),
             "{}",
             err
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A demo converted from protocol 47 in place keeps its path but not its
+    /// key: the batch still runs, since only protocol fields changed (#1553).
+    #[test]
+    fn a_demo_converted_in_place_from_protocol_47_still_passes() {
+        let dir = temp_dir("converted");
+        let demo = dir.join("match.dem");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let p48 = std::fs::read(fixture).unwrap();
+        let p47 = crate::patch::protocol47::tests_support::as_protocol_47(&p48);
+        let scanned = key_text(demo_key_of_head(&p47, p47.len() as u64));
+        std::fs::write(&demo, &p48).unwrap();
+        assert_eq!(
+            check_sources_unchanged(&[streak_for(&demo, Some(scanned))]),
+            Ok(())
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

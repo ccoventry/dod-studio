@@ -155,4 +155,104 @@ export const REPAIR_STRINGS = {
     repairSplitFailed: (e) => `Repair & Split failed: ${e}`,
     mapsCount: (n) => `${n} maps`,
   },
+  // #1553: converting old protocol-47 demos in place, in the Damaged Demos
+  // tab (p47_convert_pane.js, p47_convert_logic.js).
+  P47: {
+    TITLE: 'Old Protocol-47 Demos',
+    HINT: "Demos recorded in 2004 or so are protocol 47: the game's viewdemo (previews, Load Demo) won't play them, and other tools may not either. Convert changes only the protocol number, so the recording is the same. The original is kept beside it as <name>_p47.dem and the converted demo takes its name, so projects find it where they always did. Undo puts the original back. Find Damaged Demos above finds these too.",
+    CONVERT_BUTTON: 'Convert Checked',
+    UNDO_LAST_BUTTON: 'Undo Last Convert',
+    NOTHING_TO_UNDO: 'No convert to undo.',
+    undoLastTitle: (count, when) => `Put back the ${count} demo${count === 1 ? '' : 's'} converted ${when}`,
+    COL_DEMO: 'Demo',
+    COL_SIZE: 'Size',
+    COL_NOTE: 'Already converted',
+    COL_RESULT: 'Convert',
+    CONVERTED_TITLE: 'Converted here',
+    COL_KEPT: 'Original kept as',
+    UNDO_BUTTON: 'Undo',
+    none: 'No protocol-47 demo here.',
+    found: (n, converted) => `${n} protocol-47 demo${n === 1 ? '' : 's'}${converted ? `, ${converted} converted one${converted === 1 ? '' : 's'} Undo can put back` : ''}.`,
+    cancelledFound: (n) => `Cancelled: ${n} protocol-47 demo${n === 1 ? '' : 's'} found before it stopped.`,
+    scanning: (done, total, demo) => `Checking for protocol-47 demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    scanFailed: (e) => `Couldn't check the folder for protocol-47 demos: ${e}`,
+    // A converted copy found by its contents (find.rs).
+    twinBeside: (name) => `Yes, as ${name}: Convert gives it this demo's name, writing nothing new`,
+    twinBesideTitle: (path) => `${path} holds exactly this demo converted. Convert renames this one to <name>_p47.dem and gives that one this demo's name.`,
+    twinElsewhere: (path) => `Already converted: ${path}`,
+    TWIN_ELSEWHERE_TITLE: 'That copy is in another folder, so it is left where it is. Tick this demo to convert it here anyway.',
+    unrelatedP48: (name) => `${name} is not this demo converted: left alone`,
+    NOTHING_TICKED: 'Tick at least one demo to convert.',
+    CONFIRM_TITLE: (n) => `Convert ${n} demo${n === 1 ? '' : 's'}?`,
+    CONFIRM_MESSAGE: 'Each original is kept beside it as <name>_p47.dem, and the converted demo takes its name. Undo Last Convert puts them back. This renames files in the folder, the game\'s own dod folder included.',
+    CONFIRM_OK: 'Convert',
+    converting: (done, total, demo) => `Converting ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    puttingBack: (done, total, demo) => `Putting back ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    STARTING: 'Starting…',
+    convertedLine: (done, skipped, secs) => `Converted ${done} demo${done === 1 ? '' : 's'} in ${secs}${skipped ? `; ${skipped} skipped (see their rows)` : ''}.`,
+    undoneLine: (done, skipped, secs) => `Put back ${done} demo${done === 1 ? '' : 's'} in ${secs}${skipped ? `; ${skipped} left as they are (see the activity log)` : ''}.`,
+    CONVERTED: 'Converted',
+    adopted: (name) => `Converted: took ${name}`,
+    skipped: (why) => `Not converted: ${why}`,
+    PUT_BACK: 'Put back',
+    notPutBack: (why) => `Not put back: ${why}`,
+    failed: (e) => `Convert failed: ${e}`,
+    undoFailed: (e) => `Undo failed: ${e}`,
+    convertedToast: (n) => `Converted ${n} demo${n === 1 ? '' : 's'} to protocol 48.`,
+    undoneToast: (n) => `Put back ${n} demo${n === 1 ? '' : 's'}.`,
+    // Steps the bar names (native protocol47_files::Step).
+    twinsStep: (done, total, demo) => `Looking for converted copies: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    KEYS_STEP: 'Saving what changed for the Duplicates audit…',
+    // Cancel, between two demos (protocol47_convert_manager.rs).
+    CANCEL_BUTTON: 'Cancel',
+    CANCEL_TITLE: 'Stop after the demo it is on. The demos done stay done, and Undo can put them back.',
+    CANCELLING: 'Stopping after this demo…',
+    cancelledConvertLine: (done, secs) => `Cancelled after converting ${done} demo${done === 1 ? '' : 's'} in ${secs}; the rest are as they were.`,
+    cancelledUndoLine: (done, secs) => `Cancelled after putting back ${done} demo${done === 1 ? '' : 's'} in ${secs}.`,
+    NOT_REACHED: 'Not converted: the convert stopped before this demo',
+    // The Undo record couldn't be saved mid-batch: the batch stops.
+    stoppedLine: (done, why) => `Stopped after ${done} demo${done === 1 ? '' : 's'}: ${why}`,
+    stoppedToast: (done) => `Convert stopped after ${done} demo${done === 1 ? '' : 's'}: its Undo record could not be saved. See the status line.`,
+    // Undo Last Convert's confirm: which folder and how many.
+    UNDO_LAST_CONFIRM_TITLE: (n) => `Put back ${n} demo${n === 1 ? '' : 's'}?`,
+    undoLastConfirmMessage: (n, folders, when) => {
+      const where = folders.length === 1 ? `in ${folders[0]}` : `in ${folders.length} folders (${folders.join(', ')})`;
+      return `The ${n} demo${n === 1 ? '' : 's'} converted ${when} ${where} go back to protocol 47: each original takes its name again, and the converted demo is removed.`;
+    },
+    UNDO_LAST_CONFIRM_OK: 'Put back',
+    // Forget: stop offering Undo for one converted demo.
+    FORGET_BUTTON: 'Forget',
+    FORGET_TITLE: 'Stop offering Undo for this demo. Its files stay as they are: the converted demo under its name, the original beside it.',
+    forgotten: (name) => `Undo no longer offered for ${name}.`,
+    forgetFailed: (e) => `Couldn't stop offering Undo: ${e}`,
+    // Closing Studio while a Convert or Undo runs (close_guard.js).
+    CLOSE_TITLE: (kind) => (kind === 'undo' ? 'Undo running' : 'Convert running'),
+    closeMessage: (kind) => `${kind === 'undo' ? 'An Undo' : 'A convert'} of protocol-47 demos is running. Closing stops it after the demo it is on; every demo done stays done, and Undo can put it back.`,
+    CLOSE_BUTTON: 'Stop and close',
+    KEEP_OPEN_BUTTON: 'Keep Studio open',
+    closeLogLine: (kind, closed) => `Close asked while a protocol-47 ${kind} ran: ${closed ? 'stopping it, then closing' : 'kept Studio open'}`,
+    STOPPING_MESSAGE: 'Stopping after this demo… Studio closes as soon as it is done.',
+    STILL_STOPPING_MESSAGE: 'Still stopping after this demo (a slow or busy drive?). Close anyway? The demo it is on is finished or put back as it was the next time Studio starts.',
+    CLOSE_ANYWAY_BUTTON: 'Close anyway',
+    closeStopLogLine: (kind, anyway) => `Protocol-47 ${kind} took over 10 s to stop: ${anyway ? 'closed anyway (the next start-up puts the demo it was on right)' : 'it ended, then Studio closed'}`,
+    // Studio's check of converts cut short (start-up, Find, Convert):
+    // protocol47_convert_manager.rs.
+    recoveredToast: ({ converted = 0, put_back: putBack = 0, changed = 0 }) => {
+      const parts = [];
+      if (converted) parts.push(`${converted} finished (converted)`);
+      if (putBack) parts.push(`${putBack} put back as ${putBack === 1 ? 'it was' : 'they were'}`);
+      if (changed) parts.push(`${changed} left as ${changed === 1 ? 'it is' : 'they are'}: ${changed === 1 ? 'its' : 'their'} files changed since`);
+      const n = converted + putBack + changed;
+      return `Put right ${n} protocol-47 convert${n === 1 ? '' : 's'} or Undo${n === 1 ? '' : 's'} cut short last time: ${parts.join('; ')}.`;
+    },
+    waitingTitle: (n) => `${n} protocol-47 convert${n === 1 ? '' : 's'} or Undo${n === 1 ? '' : 's'} cut short ${n === 1 ? 'waits' : 'wait'} to be finished:`,
+    WAITING_FORGET_TITLE: "Stop waiting for this one: Studio no longer tries to finish it. Its files stay as they are; if the drive is back, look for <name>_p47.dem beside it, which is the original.",
+    waitingForgotten: (name) => `No longer waiting to finish ${name}.`,
+    // A converted demo renamed or moved outside Studio (find.rs).
+    MISSING_NOTE: 'not at its recorded name',
+    // A converted demo whose files Undo can't tell now (find.rs `away`).
+    awayNote: (why) => `Undo waits: ${why}`,
+    AWAY_TITLE: 'Studio tells its files by their contents, never by name. Undo does nothing until the drive with these files is back; Forget stops offering it if they are gone for good.',
+    MISSING_TITLE: "The converted demo is not at this name any more (renamed or moved outside Studio, which the record can't follow). Its original is still kept beside it. Undo brings the original back under this name and leaves the converted demo wherever it went.",
+  },
 };

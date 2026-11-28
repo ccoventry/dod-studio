@@ -15,7 +15,7 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { updateStreakVisuals } from './detail_pane.js';
-import { splitIdenticalCopies } from './demo_copies.js';
+import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
@@ -205,7 +205,11 @@ export function createQueueScan({
       // scanned demo it copies); the split below is a fallback for any that
       // reach here parsed.
       const { keep: newlyScanned, copies } = splitIdenticalCopies(getDemos(), scanned);
-      unparsedCopies.forEach((c) => {
+      // A protocol-47 original kept beside its converted demo (#1553) is
+      // not the same file, so it is never offered in that row's place, and
+      // picked on its own it would add nothing without a word: say why.
+      const { kept: keptOriginals, rest: identical } = splitKeptOriginals(unparsedCopies);
+      identical.forEach((c) => {
         const sameAs = c.queued
           ? getDemos().find((d) => samePath(d.path, c.same_as))
           : newlyScanned.find((d) => samePath(d.path, c.same_as));
@@ -294,6 +298,11 @@ export function createQueueScan({
         : STRINGS.MAIN.scanDoneLine(seconds, { added, rescanned: rescans.length, unchanged }))
         + STRINGS.MAIN.skippedStatusSuffix(active.skipped);
       progress.end(job, endLine);
+      if (keptOriginals.length > 0) {
+        showToast(STRINGS.MAIN.keptOriginalsToast(keptOriginals.map((c) => ({
+          name: fileNameOf(c.path), partner: fileNameOf(c.same_as), queued: Boolean(c.queued),
+        }))), 'info', 12000);
+      }
       if (copies.length > 0) await offerIdenticalCopies(copies, pickedFiles);
       return true;
     } catch (err) {

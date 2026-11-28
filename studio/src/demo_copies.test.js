@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { splitIdenticalCopies } from './demo_copies.js';
+import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
 
 const demo = (path, file_key) => ({ path, file_key });
 
@@ -28,5 +28,14 @@ describe('splitIdenticalCopies', () => {
     const { keep, copies } = splitIdenticalCopies(queued, [rescan, noKey]);
     expect(keep).toEqual([rescan, noKey]);
     expect(copies).toEqual([]);
+  });
+});
+
+describe('splitKeptOriginals', () => {
+  it('sets kept protocol-47 originals apart from identical copies', () => {
+    const kept = { path: 'D:/d/x_p47.dem', same_as: 'D:/d/x.dem', queued: true, kept_original: true };
+    const copy = { path: 'D:/d/y copy.dem', same_as: 'D:/d/y.dem', queued: true, kept_original: false };
+    expect(splitKeptOriginals([kept, copy])).toEqual({ kept: [kept], rest: [copy] });
+    expect(splitKeptOriginals(undefined)).toEqual({ kept: [], rest: [] });
   });
 });

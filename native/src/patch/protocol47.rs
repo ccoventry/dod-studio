@@ -286,8 +286,13 @@ fn next_frame(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
 /// name and a `maps/*.bsp` file name where they belong, so a stray match in
 /// some other message's bytes fails.
 fn server_infos_in(messages: &[u8]) -> Vec<usize> {
+    server_infos_saying(messages, NETWORK_PROTOCOL_47)
+}
+
+/// [`server_infos_in`] for a server info saying `protocol`.
+fn server_infos_saying(messages: &[u8], protocol: i32) -> Vec<usize> {
     let mut needle = vec![SVC_SERVERINFO];
-    needle.extend_from_slice(&NETWORK_PROTOCOL_47.to_le_bytes());
+    needle.extend_from_slice(&protocol.to_le_bytes());
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(i) = messages
@@ -327,6 +332,39 @@ fn c_string(bytes: &[u8], at: usize, max: usize) -> Option<(&[u8], usize)> {
     let rest = bytes.get(at..)?;
     let len = rest.iter().take(max + 1).position(|&b| b == 0)?;
     Some((&rest[..len], at + len + 1))
+}
+
+/// `bytes` (a whole demo, or its first bytes) as the same recording in the
+/// other protocol: a protocol-47 demo converted ([`convert_in_place`]), or a
+/// protocol-48 one with its header and every server info set back to 47.
+/// `None` for anything else, and for bytes with no server info to change.
+///
+/// A demo converted in place (`protocol47_files`, #1553) keeps its path but
+/// not its file key (size and first 64 KB), which projects saved when they
+/// scanned it: their checks compare that key with this one's too, so the
+/// same recording in the other protocol is not taken for a changed file. Only
+/// protocol fields differ, so every tick a project saved still lines up.
+pub fn with_protocol_swapped(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = bytes.to_vec();
+    match header_protocol(bytes)? {
+        NETWORK_PROTOCOL_47 => {
+            convert_in_place(&mut out).ok()?;
+        }
+        NETWORK_PROTOCOL_48 => {
+            let from = DEMO_HEADER_SIZE.min(out.len());
+            let spots = server_infos_saying(&out[from..], NETWORK_PROTOCOL_48);
+            if spots.is_empty() {
+                return None;
+            }
+            let to = NETWORK_PROTOCOL_47.to_le_bytes();
+            for at in spots {
+                out[from + at + 1..from + at + 5].copy_from_slice(&to);
+            }
+            out[HEADER_NETWORK_PROTOCOL].copy_from_slice(&to);
+        }
+        _ => return None,
+    }
+    Some(out)
 }
 
 /// Where a converted copy of `input` goes when no output is named:
@@ -396,7 +434,7 @@ const PART_FILE_TRIES: u32 = 100;
 /// A part file beside `path` that did not exist before: `<path>.<pid>-<n>.part`,
 /// created new, so no file already there (the demo being converted, or
 /// someone else's `.part`) is ever opened for writing.
-fn new_part_file(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+pub(crate) fn new_part_file(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     for n in 0..PART_FILE_TRIES {
         let mut name = path.as_os_str().to_owned();
         name.push(format!(".{}-{n}.part", std::process::id()));
@@ -844,6 +882,32 @@ mod tests {
         let converted = convert_in_place(&mut old).unwrap();
         assert_eq!(converted.server_infos, flipped);
         assert_eq!(old, fixture);
+    }
+
+    /// The swap goes both ways, for the whole file and for its first 64 KB
+    /// (what a file key reads), and refuses what has no server info.
+    #[test]
+    fn a_swap_gives_the_same_recording_in_the_other_protocol() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let p48 = std::fs::read(path).expect("test-fixtures/ci_fixture.dem");
+        let p47 = tests_support::as_protocol_47(&p48);
+        assert_ne!(p47, p48);
+        assert_eq!(with_protocol_swapped(&p48).as_deref(), Some(&p47[..]));
+        assert_eq!(with_protocol_swapped(&p47).as_deref(), Some(&p48[..]));
+        let head = 64 * 1024;
+        assert_eq!(
+            with_protocol_swapped(&p48[..head]).as_deref(),
+            Some(&p47[..head])
+        );
+        assert_eq!(
+            with_protocol_swapped(&p47[..head]).as_deref(),
+            Some(&p48[..head])
+        );
+        assert_eq!(with_protocol_swapped(&p48[..DEMO_HEADER_SIZE]), None);
+        assert_eq!(with_protocol_swapped(b"not a demo"), None);
     }
 
     /// One real protocol-47 demo, converted in memory: `Err` says what failed.
