@@ -20,7 +20,8 @@
 //!
 //! The page does the rest: Tauri registers a [`set_damage_handler`] that
 //! hands each notice to it as an event. Studio answers at once, so the game
-//! never waits on the page.
+//! never waits on the page. A notice naming Studio's converted or trimmed
+//! copy of a demo is handed on for the original ([`read_notice`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -91,16 +92,28 @@ pub fn parse_notice(line: &str) -> Result<DamageNotice, String> {
         return Err(format!("{} is not a .dem file", path.display()));
     }
     Ok(DamageNotice {
-        demo: super::game_review_requests::without_dots(path),
+        demo: crate::shared::paths::without_dots(path),
         seconds,
         reason: reason.to_string(),
     })
 }
 
+/// [`parse_notice`], with the demo as the queue holds it: a damaged copy
+/// Studio made of a demo names the original, which the toast's Repair
+/// repairs (`copy_origin::queued_demo`, following any chain of copies).
+fn read_notice(
+    line: &str,
+    original_of: impl Fn(&Path) -> Option<PathBuf>,
+) -> Result<DamageNotice, String> {
+    let mut notice = parse_notice(line)?;
+    notice.demo = crate::patch::copy_origin::queued_demo(notice.demo, original_of);
+    Ok(notice)
+}
+
 /// Answers one request line: logs it, hands it on, and writes `ok` or why
 /// not to `writer`.
 pub fn serve(line: &str, writer: &mut impl std::io::Write) {
-    let answer = match parse_notice(line) {
+    let answer = match read_notice(line, crate::patch::copy_origin::original_of) {
         Ok(notice) => {
             crate::log_markdown(&crate::messages::game_damage_notice(
                 notice.demo.display(),
@@ -142,6 +155,22 @@ mod tests {
         let unknown = parse_notice(r"damaged - bad_frame \\server\share\x.dem").unwrap();
         assert_eq!(unknown.seconds, None);
         assert_eq!(unknown.demo, PathBuf::from(r"\\server\share\x.dem"));
+    }
+
+    #[test]
+    fn a_notice_for_a_copy_the_game_plays_names_the_queued_original() {
+        let original_of = |demo: &Path| {
+            (demo == Path::new(r"C:\copies\v4-k\lennon_trimmed.dem"))
+                .then(|| PathBuf::from(r"D:\demos\lennon.dem"))
+        };
+        let notice = read_notice(
+            r"damaged 12.50 bad_frame C:\copies\v4-k\lennon_trimmed.dem",
+            original_of,
+        )
+        .unwrap();
+        assert_eq!(notice.demo, PathBuf::from(r"D:\demos\lennon.dem"));
+        let other = read_notice(r"damaged 1.00 bad_frame D:\demos\x.dem", original_of).unwrap();
+        assert_eq!(other.demo, PathBuf::from(r"D:\demos\x.dem"));
     }
 
     #[test]
