@@ -184,6 +184,19 @@ is the complete list):
   `message` the loaded map's own entities declare (read from the map's BSP once
   per level). Same prepend/forward hook as `ds_hud_deathmsg`; nothing is
   patched. See the module doc in `src/map_text.rs` (issue #287).
+- **Old map builds** (`ds_map_fix_old_build 1`, on by default): a demo
+  (in practice an HLTV one) recorded on an older build of its map draws each
+  brush entity with the piece of today's map its spawn bounds fit, and hides
+  one that fits none, instead of black boxes over triggers and solid water
+  where the map's pieces were renumbered. Demo playback only, POV and HLTV
+  alike; live play is never changed, and a demo on the map's own build is
+  left as it is: nothing changes unless at least two entities fit a piece at
+  another number. Decided once per demo from the engine's own copy of the map
+  and the demo's baselines, and applied in `HUD_AddEntity` by setting the
+  entity's model each frame; no code is patched. Only drawing changes: the
+  chase camera and the client's traces still collide with the demo's pieces.
+  The hook log counts what it did per demo. See `src/map_old_build.rs` and
+  `dod/src/brush_pieces.rs` (#1540).
 - **HLTV text** (`ds_spec_hide_hltv_messages 1`): drops the text an HLTV
   proxy puts on screen during playback -- "You're watching HLTV. Visit
   www.valvesoftware.com", about once a minute, and a proxy operator's own
@@ -498,6 +511,16 @@ nothing is being captured (`pfnCenterPrint`, checked per build by
 Studio's game pipe, which shows a toast with Repair
 (`src/demo_damage/tell.rs`). It only reads. On by default;
 `GOLDSRC_HOOKS_DEMO_DAMAGE=0` turns it off.
+
+`src/old_protocol.rs` plays DoD Studio's converted copy of a 2004-era
+protocol-47 demo started with `viewdemo` (the in-game Load Demo window, the
+Demos tab, the console), which the demo player's `Core.dll` refuses (#1549,
+`docs/goldsrc_protocol_47.md`). `demo_reload`'s `viewdemo` wrapper hands it
+each named `viewdemo` first: it reads the first 16 bytes of the file the name
+opens, and for a protocol-47 demo runs no `viewdemo`, asks Studio over its game
+pipe for the copy (`convert <path>`) on a thread of its own, and plays the copy
+on a later frame. Without Studio, or when the copy can't be made, the console
+says why and a centre print points there. No engine code is patched.
 
 `src/pov_map_keys.rs` makes `+map` and `+mapzoom` do nothing while a POV demo
 plays (#1441). The recorder's presses replay there and cycle the viewer's

@@ -14,8 +14,8 @@ function cacheCounts(already, failed, upgraded = 0) {
   return parts.length ? ` (${parts.join(', ')})` : '';
 }
 
-/** The network protocol of older game builds' demos (#239): the game plays
- *  one with an outdated-protocol warning. */
+/** The network protocol of older game builds' demos (#239): the game's
+ *  viewdemo refuses one, so DoD Studio plays a converted copy (#1549). */
 const OLDER_BUILD_NETWORK_PROTOCOL = 47;
 
 export const ANALYZER_STRINGS = {
@@ -289,6 +289,23 @@ export const ANALYZER_STRINGS = {
     GAME_MOD_LABEL: 'Game mod',
     MAP_NAME_LABEL: 'Map name',
     MAP_CHECKSUM_LABEL: 'Map checksum',
+    // #1539: the notice above the tabs for a demo recorded on another build of its map.
+    wrongMapBuildNotice: (map, olderRelease) =>
+      `Different map version: this demo was recorded on another version of ${map} than the one you have, so some walls, water or doors may look wrong.`
+      + (olderRelease ? ' It comes from an older release of Day of Defeat.' : ''),
+    // #1547: the notice for a demo whose build Studio's map builds hold.
+    fromLibraryMapBuildNotice: (map, build) =>
+      `Old map version: this demo was recorded on another version of ${map} than the one installed. DoD Studio plays it on that version (build ${build}) from its map builds when DoD Studio starts the game for this demo. The Kill Map and the kill distances are still measured on the installed map.`,
+    // The troubleshooting detail under that notice (a tooltip).
+    wrongMapBuildDetail: (recorded, installed) => `Map builds: demo ${recorded}, installed ${installed}`,
+    // #1539: an HLTV demo's header has no map checksum; its server info does.
+    mapChecksumValue: (info) => {
+      if (info.map_checksum === 0 && Number.isInteger(info.server_info_map_checksum)) {
+        const hex = info.server_info_map_checksum.toString(16).padStart(8, '0');
+        return `${info.server_info_map_checksum} (${hex}), from the server info`;
+      }
+      return String(info.map_checksum);
+    },
     SERVER_INFO_SECTION: 'Server Information',
     SERVER_NAME_LABEL: 'Server name',
     SERVER_ADDRESS_LABEL: 'Server address',
@@ -301,9 +318,9 @@ export const ANALYZER_STRINGS = {
     TECH_SPECS_SECTION: 'Technical Specifications',
     DEMO_PROTOCOL_LABEL: 'Demo protocol',
     NETWORK_PROTOCOL_LABEL: 'Network protocol',
-    // #239: protocol 47 is an older build's; the game warns and plays it.
+    // #239, #1549: protocol 47 is an older build's; viewdemo refuses it.
     networkProtocolValue: (protocol) => (protocol === OLDER_BUILD_NETWORK_PROTOCOL
-      ? `${protocol} (older build): plays with an outdated-protocol warning`
+      ? `${protocol} (older protocol): DoD Studio converts a copy when it plays it`
       : String(protocol)),
     // #207: what decides whether the pre-Anniversary engine can play it.
     PEAK_ENTITIES_LABEL: 'Most entities in one snapshot',
