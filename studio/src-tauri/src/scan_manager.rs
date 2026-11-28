@@ -165,6 +165,7 @@ pub struct ScanCopy {
     /// `path` is the protocol-47 original an in-place convert kept beside
     /// `same_as` (#1553): the same recording, not an identical file, so the
     /// page never offers to point a row at it, and says why it was not added.
+    #[serde(default)]
     pub kept_original: bool,
 }
 
