@@ -98,6 +98,14 @@ HANG = re.compile(r"HANG: (?P<what>no frame for [\d.]+ s)[^)]*\)(?: at (?P<where
 HANG_FRAME = re.compile(r"HANG:\s+\[(?:ebp#\d+|esp\+0x[0-9a-f]+)\] (?P<frame>[\w.]+\+0x[0-9a-f]+)")
 HANG_DUMP = re.compile(r"HANG:\s+dump (?P<path>.+) \([\d.]+ MB\)$")
 HANG_END = re.compile(r"HANG-END: frames resumed after (?P<secs>[\d.]+) s")
+# A stall where the engine kept loading textures (#1557): one line, no stack.
+# Listed only when the session ended inside it: a SLOW-LOAD-END says it came
+# back, and a HANG block after it is listed as that hang.
+SLOW_LOAD = re.compile(r"SLOW-LOAD: (?P<what>no frame for [\d.]+ s)[^(]*\((?P<detail>[^)]*)\)")
+SLOW_LOAD_END = "SLOW-LOAD-END:"
+SLOW_LOAD_WHERE = "slow load (no stack: still loading textures)"
+KNOWN[SLOW_LOAD_WHERE] = ("#1557: a long map load (usually the first map with HD textures) that was still "
+                          "loading when the game was closed or killed; not a hang")
 # A thread stuck in a wait or a sleep stops inside Windows; the frame that
 # says whose wait it is is the first one outside Windows' own modules.
 SYSTEM_MODULES = {"ntdll.dll", "kernelbase.dll", "kernel32.dll", "win32u.dll", "user32.dll",
@@ -126,6 +134,19 @@ def hang_outcome(lines, start):
     return "never came back: the game was closed or killed while frozen"
 
 
+def slow_load_ended(lines, start):
+    """Whether the slow load logged just before `start` ended in this session:
+    frames came back (SLOW-LOAD-END) or it became a hang (listed by itself)."""
+    for line in lines[start:]:
+        m = HEADER.match(line)
+        msg = m.group("msg") if m else ""
+        if msg.startswith(SLOW_LOAD_END) or HANG.match(msg):
+            return True
+        if msg.startswith("goldsrc-hooks worker thread started"):
+            break
+    return False
+
+
 def game_dir(arg):
     if arg:
         return arg
@@ -143,62 +164,77 @@ def hook_crashes(context):
         date = re.search(r"_(\d{8})\.log$", path).group(1)
         date = f"{date[:4]}-{date[4:6]}-{date[6:]}"
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
-        level, session = None, None
-        before = collections.deque(maxlen=context)
-        i = 0
-        while i < len(lines):
-            m = HEADER.match(lines[i])
-            msg = m.group("msg") if m else lines[i]
-            if m and msg.startswith("goldsrc-hooks worker thread started"):
-                level, session = None, m.group("time")
-                before.clear()
-            if m and msg.startswith("level: "):
-                level = msg[len("level: "):]
-            c = CRASH.match(msg) if m else None
-            if c and not msg.startswith("CRASH:   "):
-                frames = []
-                j = i + 1
-                while j < len(lines) and "CRASH:   " in lines[j]:
-                    f = FRAME.search(lines[j])
-                    if f:
-                        frames.append(f.group("frame"))
-                    j += 1
-                out.append((date, m.group("time"), m.group("demo"), c.group("where"), c.group("what"),
-                            c.group("detail"), frames, list(before), level, session))
-                i = j
-                continue
-            h = HANG.match(msg) if m else None
-            if h:
-                frames, dump = [], None
-                j = i + 1
-                while j < len(lines) and "HANG:   " in lines[j]:
-                    f = HANG_FRAME.search(lines[j])
-                    if f:
-                        frames.append(f.group("frame"))
-                    d = HANG_DUMP.search(lines[j])
-                    if d:
-                        dump = d.group("path")
-                    j += 1
-                stopped = h.group("where")
-                detail = hang_outcome(lines, j)
-                if stopped:
-                    detail += f"; stopped at {stopped}"
-                if dump:
-                    detail += f"; dump {dump}"
-                out.append((date, m.group("time"), m.group("demo"), first_own_frame(stopped, frames),
-                            "freeze: " + h.group("what"), detail, frames, list(before), level, session))
-                i = j
-                continue
-            p = PANIC.match(msg) if m else None
-            if p:
-                out.append((date, m.group("time"), m.group("demo"), "panic at " + p.group("where"),
-                            p.group("what"), None, [], list(before), level, session))
-                i += 1
-                continue
-            if lines[i].strip() and not NOISE.search(lines[i]) and "CRASH:" not in lines[i] \
-                    and "HANG" not in lines[i]:
-                before.append(lines[i])
+        out += log_crashes(lines, date, context)
+    return out
+
+
+def log_crashes(lines, date, context):
+    """hook_crashes' tuples for one day's log."""
+    out = []
+    level, session = None, None
+    before = collections.deque(maxlen=context)
+    i = 0
+    while i < len(lines):
+        m = HEADER.match(lines[i])
+        msg = m.group("msg") if m else lines[i]
+        if m and msg.startswith("goldsrc-hooks worker thread started"):
+            level, session = None, m.group("time")
+            before.clear()
+        if m and msg.startswith("level: "):
+            level = msg[len("level: "):]
+        c = CRASH.match(msg) if m else None
+        if c and not msg.startswith("CRASH:   "):
+            frames = []
+            j = i + 1
+            while j < len(lines) and "CRASH:   " in lines[j]:
+                f = FRAME.search(lines[j])
+                if f:
+                    frames.append(f.group("frame"))
+                j += 1
+            out.append((date, m.group("time"), m.group("demo"), c.group("where"), c.group("what"),
+                        c.group("detail"), frames, list(before), level, session))
+            i = j
+            continue
+        h = HANG.match(msg) if m else None
+        if h:
+            frames, dump = [], None
+            j = i + 1
+            while j < len(lines) and "HANG:   " in lines[j]:
+                f = HANG_FRAME.search(lines[j])
+                if f:
+                    frames.append(f.group("frame"))
+                d = HANG_DUMP.search(lines[j])
+                if d:
+                    dump = d.group("path")
+                j += 1
+            stopped = h.group("where")
+            detail = hang_outcome(lines, j)
+            if stopped:
+                detail += f"; stopped at {stopped}"
+            if dump:
+                detail += f"; dump {dump}"
+            out.append((date, m.group("time"), m.group("demo"), first_own_frame(stopped, frames),
+                        "freeze: " + h.group("what"), detail, frames, list(before), level, session))
+            i = j
+            continue
+        s = SLOW_LOAD.match(msg) if m else None
+        if s and not slow_load_ended(lines, i + 1):
+            detail = ("never came back: the game was closed or killed during a slow load "
+                      f"(still loading textures: {s.group('detail')})")
+            out.append((date, m.group("time"), m.group("demo"), SLOW_LOAD_WHERE,
+                        "freeze: " + s.group("what"), detail, [], list(before), level, session))
             i += 1
+            continue
+        p = PANIC.match(msg) if m else None
+        if p:
+            out.append((date, m.group("time"), m.group("demo"), "panic at " + p.group("where"),
+                        p.group("what"), None, [], list(before), level, session))
+            i += 1
+            continue
+        if lines[i].strip() and not NOISE.search(lines[i]) and "CRASH:" not in lines[i] \
+                and "HANG" not in lines[i] and "SLOW-LOAD" not in lines[i]:
+            before.append(lines[i])
+        i += 1
     return out
 
 

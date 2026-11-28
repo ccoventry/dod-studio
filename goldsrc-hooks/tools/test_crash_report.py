@@ -1,0 +1,42 @@
+"""crash_report.py's log reading: hangs and slow loads (#1557).
+
+usage: python -m unittest test_crash_report   (from this folder)
+"""
+import unittest
+
+from crash_report import SLOW_LOAD_WHERE, log_crashes
+
+START = "[02:49:17.271] [dodstudio_goldsrc_hooks] goldsrc-hooks worker thread started"
+SLOW = ("[02:49:53.666] [demo     9.871] [dodstudio_goldsrc_hooks] SLOW-LOAD: no frame for 20.2 s, but the "
+        "engine thread is still loading textures (550 since the last frame, the last 0.3 s ago): a long load, "
+        "not a hang, so no stack and no dump")
+SLOW_END = ("[02:50:03.000] [demo    10.100] [dodstudio_goldsrc_hooks] SLOW-LOAD-END: frames resumed after "
+            "29.5 s (900 textures loaded)")
+HANG = ("[02:50:13.000] [demo     9.871] [dodstudio_goldsrc_hooks] HANG: no frame for 40.0 s "
+        "(engine thread 39700) at ntdll.dll+0x788ac (0x776b88ac)")
+HANG_END = "[02:50:20.000] [demo    10.100] [dodstudio_goldsrc_hooks] HANG-END: frames resumed after 47.0 s"
+
+
+class SlowLoadTests(unittest.TestCase):
+    def test_a_session_ending_inside_a_slow_load_is_listed_as_never_coming_back(self):
+        found = log_crashes([START, SLOW, START], "2026-11-28", 8)
+        self.assertEqual(len(found), 1)
+        where, what, detail = found[0][3], found[0][4], found[0][5]
+        self.assertEqual(where, SLOW_LOAD_WHERE)
+        self.assertEqual(what, "freeze: no frame for 20.2 s")
+        self.assertIn("never came back", detail)
+        self.assertIn("slow load", detail)
+        self.assertIn("the last 0.3 s ago", detail)
+
+    def test_a_slow_load_that_came_back_is_not_listed(self):
+        self.assertEqual(log_crashes([START, SLOW, SLOW_END], "2026-11-28", 8), [])
+
+    def test_a_slow_load_that_became_a_hang_is_listed_once_as_that_hang(self):
+        found = log_crashes([START, SLOW, HANG, HANG_END], "2026-11-28", 8)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][4], "freeze: no frame for 40.0 s")
+        self.assertIn("came back after 47.0 s", found[0][5])
+
+
+if __name__ == "__main__":
+    unittest.main()
