@@ -20,6 +20,7 @@ import { clockFloor, durationTextMs } from './time_format.js';
 import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairResultText, repairGapsTitle } from './repair_view.js';
 import { repairThenSplit } from './repair_split.js';
+import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
  *  Folder and talks to the backend itself. */
@@ -50,12 +51,17 @@ export function createRepairPane() {
 
   const updateFooter = () => setAuditorFooter('repair', R.footer(shown.length, repairedCount));
   updateFooter();
-  // Find redraws the list, so it waits while a repair runs.
+  // Find redraws the list, so it waits while a repair runs, and while the
+  // protocol-47 pane, which shares it, still scans or converts (#1553).
   const refresh = () => {
-    findBtn.disabled = !folderInput?.value?.trim() || scanning || repairing > 0;
-    checkedBtn.disabled = scanning || repairing > 0 || shown.length === 0;
+    const mine = scanning || repairing > 0;
+    setRepairTabBusy('damaged', mine);
+    const other = isOtherPaneBusy('damaged');
+    findBtn.disabled = !folderInput?.value?.trim() || mine || other;
+    checkedBtn.disabled = mine || other || shown.length === 0;
   };
   folderInput?.addEventListener('input', refresh);
+  onRepairTabBusyChange(refresh);
   refresh();
 
   const showProgress = (pct, text) => {

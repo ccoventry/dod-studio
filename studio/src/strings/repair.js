@@ -200,5 +200,36 @@ export const REPAIR_STRINGS = {
     undoFailed: (e) => `Undo failed: ${e}`,
     convertedToast: (n) => `Converted ${n} demo${n === 1 ? '' : 's'} to protocol 48.`,
     undoneToast: (n) => `Put back ${n} demo${n === 1 ? '' : 's'}.`,
+    // Steps the bar names (native protocol47_files::Step).
+    twinsStep: (done, total, demo) => `Looking for converted copies: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    KEYS_STEP: 'Saving what changed for the Duplicates audit…',
+    // Cancel, between two demos (protocol47_convert_manager.rs).
+    CANCEL_BUTTON: 'Cancel',
+    CANCEL_TITLE: 'Stop after the demo it is on. The demos done stay done, and Undo can put them back.',
+    CANCELLING: 'Stopping after this demo…',
+    cancelledConvertLine: (done, secs) => `Cancelled after converting ${done} demo${done === 1 ? '' : 's'} in ${secs}; the rest are as they were.`,
+    cancelledUndoLine: (done, secs) => `Cancelled after putting back ${done} demo${done === 1 ? '' : 's'} in ${secs}.`,
+    NOT_REACHED: 'Not converted: the convert stopped before this demo',
+    // The Undo record couldn't be saved mid-batch: the batch stops.
+    stoppedLine: (done, why) => `Stopped after ${done} demo${done === 1 ? '' : 's'}: ${why}`,
+    stoppedToast: (done) => `Convert stopped after ${done} demo${done === 1 ? '' : 's'}: its Undo record could not be saved. See the status line.`,
+    // Undo Last Convert's confirm: which folder and how many.
+    UNDO_LAST_CONFIRM_TITLE: (n) => `Put back ${n} demo${n === 1 ? '' : 's'}?`,
+    undoLastConfirmMessage: (n, folders, when) => {
+      const where = folders.length === 1 ? `in ${folders[0]}` : `in ${folders.length} folders (${folders.join(', ')})`;
+      return `The ${n} demo${n === 1 ? '' : 's'} converted ${when} ${where} go back to protocol 47: each original takes its name again, and the converted demo is removed.`;
+    },
+    UNDO_LAST_CONFIRM_OK: 'Put back',
+    // Forget: stop offering Undo for one converted demo.
+    FORGET_BUTTON: 'Forget',
+    FORGET_TITLE: 'Stop offering Undo for this demo. Its files stay as they are: the converted demo under its name, the original beside it.',
+    forgotten: (name) => `Undo no longer offered for ${name}.`,
+    forgetFailed: (e) => `Couldn't stop offering Undo: ${e}`,
+    // Closing Studio while a Convert or Undo runs (close_guard.js).
+    CLOSE_TITLE: (kind) => (kind === 'undo' ? 'Undo running' : 'Convert running'),
+    closeMessage: (kind) => `${kind === 'undo' ? 'An Undo' : 'A convert'} of protocol-47 demos is running. Closing stops it after the demo it is on; every demo done stays done, and Undo can put it back.`,
+    CLOSE_BUTTON: 'Stop and close',
+    KEEP_OPEN_BUTTON: 'Keep Studio open',
+    closeLogLine: (kind, closed) => `Close asked while a protocol-47 ${kind} ran: ${closed ? 'stopped it and closed' : 'kept Studio open'}`,
   },
 };

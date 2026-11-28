@@ -116,3 +116,71 @@ test('Undo on a converted demo puts that one back', async ({ page }) => {
   await expect(page.locator('#p47-body tr')).toHaveCount(1);
   await expect(page.locator('#p47-converted-wrap')).toBeHidden();
 });
+
+test('Cancel stops a convert after its demo, and the rows it never reached say so', async ({ page }) => {
+  await find(page);
+  await page.evaluate(() => {
+    window.__cancelled = 0;
+    window.__mockInvokeHandlers.cancel_protocol47_run = () => { window.__cancelled += 1; };
+    window.__mockInvokeHandlers.convert_protocol47_demos_cmd = () => new Promise((resolve) => {
+      window.__finishConvert = () => resolve({
+        done: [{ path: 'C:\\demos\\harrington.dem', kept: 'C:\\demos\\harrington_p47.dem', twin: null }],
+        skipped: [], record: 'r.json', leftovers: [], cancelled: true, stopped: null,
+      });
+    });
+  });
+  await expect(page.locator('#p47-cancel-btn')).toBeDisabled();
+  await page.click('#p47-convert-btn');
+  await page.click('#themed-confirm-ok-btn');
+  await expect(page.locator('#p47-cancel-btn')).toBeEnabled();
+  await page.click('#p47-cancel-btn');
+  await expect(page.locator('#p47-status')).toHaveText('Stopping after this demo…');
+  expect(await page.evaluate(() => window.__cancelled)).toBe(1);
+  await page.evaluate(() => window.__finishConvert());
+  await expect(page.locator('#p47-status')).toHaveText(/^Cancelled after converting 1 demo in .*; the rest are as they were\.$/);
+  await expect(page.locator('#p47-body tr').nth(1)).toContainText('Not converted: the convert stopped before this demo');
+  await expect(page.locator('#p47-cancel-btn')).toBeDisabled();
+});
+
+test('A record that cannot be saved stops the convert, and the line says why', async ({ page }) => {
+  await find(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.convert_protocol47_demos_cmd = () => ({
+      done: [], skipped: [], record: 'r.json', leftovers: [], cancelled: false,
+      stopped: 'the convert stopped: its Undo record could not be saved',
+    });
+  });
+  await page.click('#p47-convert-btn');
+  await page.click('#themed-confirm-ok-btn');
+  await expect(page.locator('#p47-status')).toHaveText('Stopped after 0 demos: the convert stopped: its Undo record could not be saved');
+  await expect(page.locator('#p47-body tr').nth(0)).toContainText('Not converted: the convert stopped before this demo');
+});
+
+test('Undo Last Convert asks first, naming the folder and the count', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__undoable = { record: 'r.json', count: 2, created_unix_secs: 1795878574, folders: ['\\\\?\\D:\\dod'] };
+    window.__undone = 0;
+    window.__mockInvokeHandlers.undo_protocol47_convert_cmd = () => { window.__undone += 1; return { done: [], skipped: [], record: 'r.json', leftovers: [] }; };
+  });
+  await find(page);
+  await page.click('#p47-undo-last-btn');
+  await expect(page.locator('#themed-confirm-title')).toHaveText('Put back 2 demos?');
+  await expect(page.locator('#themed-confirm-message')).toContainText('in D:\\dod go back to protocol 47');
+  await page.click('#themed-confirm-cancel-btn');
+  expect(await page.evaluate(() => window.__undone)).toBe(0);
+  await page.click('#p47-undo-last-btn');
+  await page.click('#themed-confirm-ok-btn');
+  await expect(page.locator('#p47-status')).toHaveText(/^Put back 0 demos in /);
+  expect(await page.evaluate(() => window.__undone)).toBe(1);
+});
+
+test('While the damaged-demo pane still scans or repairs, Find and Convert wait for it', async ({ page }) => {
+  await find(page);
+  await expect(page.locator('#p47-convert-btn')).toBeEnabled();
+  await page.evaluate(() => window.__setOtherPaneBusy(true));
+  await expect(page.locator('#p47-convert-btn')).toBeDisabled();
+  await expect(page.locator('#repair-find-btn')).toBeDisabled();
+  await page.evaluate(() => window.__setOtherPaneBusy(false));
+  await expect(page.locator('#p47-convert-btn')).toBeEnabled();
+  await expect(page.locator('#repair-find-btn')).toBeEnabled();
+});

@@ -1,20 +1,17 @@
 // p47_convert_logic.js
 // The rules behind the Damaged Demos tab's protocol-47 section (#1553), with
 // no DOM: what each listed demo's row says, which rows start ticked, what a
-// pick sends, and the lines a Convert or Undo run shows. The backend is
+// pick sends, and the lines a Find, Convert or Undo run shows. The backend is
 // native::patch::protocol47_files through protocol47_convert_manager.rs:
 // `find_protocol47_demos_cmd` lists `{ old: [OldDemo], converted:
 // [ConvertedDemo] }`, and Convert and Undo resolve an Outcome
-// `{ done: [{ path, kept, twin }], skipped: [{ path, reason }], record, leftovers }`.
+// `{ done: [{ path, kept, twin }], skipped: [{ path, reason }], record,
+// leftovers, cancelled, stopped }`. Progress events carry `{ step, done,
+// total, demo }`, `step` one of reading, twins, converting, putting_back,
+// keys.
 
 import { STRINGS } from './strings.js';
-import { fileNameOf } from './path_display.js';
-
-/** Whether two spellings of a Windows path name one file. */
-export function samePath(a, b) {
-  const key = (p) => String(p || '').replace(/\//g, '\\').toLowerCase();
-  return key(a) === key(b);
-}
+import { fileNameOf, samePath, shownPath } from './path_display.js';
 
 /**
  * What a listed demo's "Already converted" cell says, `{ text, title }`, or
@@ -25,8 +22,8 @@ export function samePath(a, b) {
 export function rowNote(demo) {
   const P = STRINGS.P47;
   const twin = demo?.twin;
-  if (twin?.beside) return { text: P.twinBeside(fileNameOf(twin.path)), title: P.twinBesideTitle(twin.path) };
-  if (twin) return { text: P.twinElsewhere(twin.path), title: P.TWIN_ELSEWHERE_TITLE };
+  if (twin?.beside) return { text: P.twinBeside(fileNameOf(twin.path)), title: P.twinBesideTitle(shownPath(twin.path)) };
+  if (twin) return { text: P.twinElsewhere(shownPath(twin.path)), title: P.TWIN_ELSEWHERE_TITLE };
   if (demo?.unrelated_p48) return { text: P.unrelatedP48(fileNameOf(demo.unrelated_p48)), title: '' };
   return null;
 }
@@ -43,14 +40,17 @@ export function pickOf(demo) {
   return { path: demo.path, twin: demo?.twin?.beside ? demo.twin.path : null };
 }
 
-/** The row text a Convert run gives the demo at `path`, or null when the run
- *  never reached it. */
+/** The row text a Convert run gives the picked demo at `path`: converted,
+ *  skipped and why, or not reached when Cancel or a record that couldn't be
+ *  saved stopped the run first; null when the run ended without it (it
+ *  failed as a whole). */
 export function convertResultText(path, outcome) {
   const P = STRINGS.P47;
   const done = (outcome?.done || []).find((d) => samePath(d.path, path));
   if (done) return done.twin ? P.adopted(fileNameOf(done.twin)) : P.CONVERTED;
   const skipped = (outcome?.skipped || []).find((s) => samePath(s.path, path));
-  return skipped ? P.skipped(skipped.reason) : null;
+  if (skipped) return P.skipped(skipped.reason);
+  return outcome?.cancelled || outcome?.stopped ? P.NOT_REACHED : null;
 }
 
 /** The row text an Undo run gives the converted demo at `path`, or null. */
@@ -61,14 +61,25 @@ export function undoResultText(path, outcome) {
   return skipped ? P.notPutBack(skipped.reason) : null;
 }
 
+const percent = (done, total) => (total ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0);
+
 /** `{ pct, text }` for a `p47_convert_progress` event (`kind` 'convert' or
  *  'undo'); before the first one, 0% and "Starting…". */
 export function progressView(kind, p) {
   const P = STRINGS.P47;
+  if (p?.step === 'keys') return { pct: 100, text: P.KEYS_STEP };
   if (!p || !p.total) return { pct: 0, text: P.STARTING };
-  const pct = Math.max(0, Math.min(100, Math.round((p.done / p.total) * 100)));
   const line = kind === 'undo' ? P.puttingBack : P.converting;
-  return { pct, text: line(p.done, p.total, p.demo || '') };
+  return { pct: percent(p.done, p.total), text: line(p.done, p.total, p.demo || '') };
+}
+
+/** `{ pct, text }` for a `p47_scan_progress` event: reading the demos, then
+ *  looking for their converted copies, each with its own bar. */
+export function scanProgressView(p) {
+  const P = STRINGS.P47;
+  const { step, done = 0, total = 0, demo = '' } = p || {};
+  const line = step === 'twins' ? P.twinsStep : P.scanning;
+  return { pct: percent(done, total), text: line(done, total, demo || '') };
 }
 
 /** The status line a run ends on. */
@@ -76,5 +87,18 @@ export function summaryLine(kind, outcome, secs) {
   const P = STRINGS.P47;
   const done = (outcome?.done || []).length;
   const skipped = (outcome?.skipped || []).length;
+  if (outcome?.stopped) return P.stoppedLine(done, outcome.stopped);
+  if (outcome?.cancelled) return kind === 'undo' ? P.cancelledUndoLine(done, secs) : P.cancelledConvertLine(done, secs);
   return kind === 'undo' ? P.undoneLine(done, skipped, secs) : P.convertedLine(done, skipped, secs);
+}
+
+/** `{ title, message }` for Undo Last Convert's confirm, from
+ *  `protocol47_undoable_cmd`'s batch: how many demos and which folder. */
+export function undoLastConfirm(batch, when) {
+  const P = STRINGS.P47;
+  const folders = (batch?.folders || []).map(shownPath);
+  return {
+    title: P.UNDO_LAST_CONFIRM_TITLE(batch?.count || 0),
+    message: P.undoLastConfirmMessage(batch?.count || 0, folders, when),
+  };
 }

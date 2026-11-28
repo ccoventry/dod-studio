@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
-  samePath, rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, summaryLine,
+  rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, summaryLine,
+  scanProgressView, undoLastConfirm,
 } from './p47_convert_logic.js';
+import { samePath } from './path_display.js';
 
 const plain = { path: 'D:\\dod\\old.dem', size_bytes: 9, twin: null, unrelated_p48: null };
 const beside = { ...plain, twin: { path: 'D:\\dod\\old_p48.dem', beside: true } };
@@ -70,5 +72,46 @@ describe('progressView', () => {
   it('counts demos for each kind', () => {
     expect(progressView('convert', { done: 1, total: 4, demo: 'a.dem' })).toEqual({ pct: 25, text: 'Converting 1 of 4 (a.dem)' });
     expect(progressView('undo', { done: 2, total: 2 }).text).toBe('Putting back 2 of 2');
+  });
+  it('names the audit-keys step after the last demo', () => {
+    expect(progressView('convert', { step: 'keys', done: 0, total: 1 })).toEqual({ pct: 100, text: 'Saving what changed for the Duplicates audit…' });
+  });
+  it('gives the twin pass of a Find its own bar and words', () => {
+    expect(scanProgressView({ step: 'reading', done: 1, total: 4, demo: 'a.dem' }))
+      .toEqual({ pct: 25, text: 'Checking for protocol-47 demos: 1 of 4 (a.dem)' });
+    expect(scanProgressView({ step: 'twins', done: 1, total: 2, demo: 'a.dem' }))
+      .toEqual({ pct: 50, text: 'Looking for converted copies: 1 of 2 (a.dem)' });
+  });
+});
+
+describe('a run cut short', () => {
+  const stopped = { done: [{ path: 'D:\\dod\\a.dem', kept: 'x', twin: null }], skipped: [], stopped: 'the record could not be saved' };
+  it('says rows the run never reached were not converted', () => {
+    expect(convertResultText('D:\\dod\\b.dem', stopped)).toBe('Not converted: the convert stopped before this demo');
+    expect(convertResultText('D:\\dod\\b.dem', { done: [], skipped: [], cancelled: true }))
+      .toBe('Not converted: the convert stopped before this demo');
+    expect(convertResultText('D:\\dod\\b.dem', { done: [], skipped: [] })).toBeNull();
+  });
+  it('ends on why it stopped, or that it was cancelled', () => {
+    expect(summaryLine('convert', stopped, '1 s')).toBe('Stopped after 1 demo: the record could not be saved');
+    expect(summaryLine('convert', { done: [{}], skipped: [], cancelled: true }, '1 s'))
+      .toBe('Cancelled after converting 1 demo in 1 s; the rest are as they were.');
+    expect(summaryLine('undo', { done: [], skipped: [], cancelled: true }, '1 s')).toBe('Cancelled after putting back 0 demos in 1 s.');
+  });
+});
+
+describe('undoLastConfirm', () => {
+  it('names the count and the folder, without the long-path prefix', () => {
+    const c = undoLastConfirm({ count: 3, folders: ['\\\\?\\D:\\dod'] }, 'today');
+    expect(c.title).toBe('Put back 3 demos?');
+    expect(c.message).toContain('in D:\\dod go back');
+  });
+  it('lists every folder of a batch spread over several', () => {
+    const c = undoLastConfirm({ count: 2, folders: ['D:\\a', 'E:\\b'] }, 'today');
+    expect(c.message).toContain('in 2 folders (D:\\a, E:\\b)');
+  });
+  it('strips the long-path prefix from a twin elsewhere', () => {
+    expect(rowNote({ ...plain, twin: { path: '\\\\?\\E:\\backup\\old.dem', beside: false } }).text)
+      .toBe('Already converted: E:\\backup\\old.dem');
   });
 });

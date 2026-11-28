@@ -2019,6 +2019,25 @@ export async function convertProtocol47Demos(picks) {
 
 /** Puts converted demos back: the last batch (`paths` null) or those at
  *  `paths`. Resolves the run's Outcome. */
+/** Stops the running protocol-47 Convert or Undo after the demo it is on. */
+export async function cancelProtocol47Run() {
+  return invoke("cancel_protocol47_run")
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_protocol47_run):", err);
+      throw err;
+    });
+}
+
+/** Stops offering Undo for the converted demos at `paths`; their files stay
+ *  as they are. Resolves how many were found. */
+export async function forgetProtocol47Convert(paths) {
+  return invoke("forget_protocol47_convert_cmd", { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (forget_protocol47_convert_cmd):", err);
+      throw err;
+    });
+}
+
 export async function undoProtocol47Convert(paths = null) {
   const request = paths ? { kind: 'demos', paths } : { kind: 'last_batch' };
   return invoke("undo_protocol47_convert_cmd", { request })

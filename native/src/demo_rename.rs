@@ -201,11 +201,15 @@ fn modified_unix_secs(path: &Path) -> Option<u64> {
 }
 
 /// Every `.dem` under `folder`, subfolders too, sorted by path. Never the
-/// Recycle Bin's: renaming a deleted demo there would be wrong (#843).
+/// Recycle Bin's: renaming a deleted demo there would be wrong (#843). Never
+/// the original an in-place convert kept beside its converted demo
+/// (`protocol47_files::kept`, #1553): it is that recording again, and its
+/// `_p47` name is what ties it to the converted one.
 pub fn demos_in(folder: &Path) -> Vec<PathBuf> {
-    crate::sys::folder_walk::Walker::new()
+    let demos = crate::sys::folder_walk::Walker::new()
         .skip_system_folders()
-        .demos(folder)
+        .demos(folder);
+    crate::patch::protocol47_files::kept::without_kept_originals(demos).0
 }
 
 /// One rename: full paths.
@@ -642,5 +646,22 @@ mod tests {
         std::fs::write(dir.join("notes.txt"), b"").unwrap();
         let found: Vec<String> = demos_in(&dir).iter().map(|p| file_name(p)).collect();
         assert_eq!(found, vec!["two.DEM", "one.dem"]);
+    }
+
+    /// The original an in-place convert kept is never listed, so never
+    /// renamed apart from its converted demo (#1553).
+    #[test]
+    fn a_kept_original_is_not_listed() {
+        let dir = Scratch::new("demo_rename_kept");
+        let p48 = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        ))
+        .unwrap();
+        let p47 = crate::patch::protocol47::tests_support::as_protocol_47(&p48);
+        std::fs::write(dir.join("match.dem"), &p48).unwrap();
+        std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+        let found: Vec<String> = demos_in(&dir).iter().map(|p| file_name(p)).collect();
+        assert_eq!(found, vec!["match.dem"]);
     }
 }

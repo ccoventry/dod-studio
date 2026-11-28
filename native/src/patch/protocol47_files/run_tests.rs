@@ -88,11 +88,17 @@ fn a_batch_converts_each_demo_records_it_and_undo_puts_them_all_back() {
     let a = s.old("a.dem", 1);
     let b = s.old("b.dem", 2);
     let mut seen = Vec::new();
-    let outcome = convert_all(&picks(&[&a, &b]), s.places(), 7, &no_cancel(), &mut |step, d, t, _| {
-        if step == Step::Converting {
-            seen.push((d, t))
-        }
-    })
+    let outcome = convert_all(
+        &picks(&[&a, &b]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |step, d, t, _| {
+            if step == Step::Converting {
+                seen.push((d, t))
+            }
+        },
+    )
     .unwrap();
     assert_eq!(seen, vec![(1, 2), (2, 2)]);
     assert_eq!(outcome.done.len(), 2);
@@ -104,7 +110,12 @@ fn a_batch_converts_each_demo_records_it_and_undo_puts_them_all_back() {
     assert_eq!(listing.converted.len(), 2);
     assert_eq!(undoable(&s.records).unwrap().count, 2);
 
-    let undone = undo(&UndoWhich::LastBatch, s.places(), &no_cancel(), &mut |_, _, _, _| {});
+    let undone = undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
     assert_eq!(undone.done.len(), 2);
     assert_eq!(std::fs::read(&a).unwrap(), as_protocol_47(&recording(1)));
     assert_eq!(std::fs::read(&b).unwrap(), as_protocol_47(&recording(2)));
@@ -124,7 +135,14 @@ fn one_demo_is_put_back_on_its_own() {
     let s = Setup::new("p47_run_one");
     let a = s.old("a.dem", 1);
     let b = s.old("b.dem", 2);
-    convert_all(&picks(&[&a, &b]), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
+    convert_all(
+        &picks(&[&a, &b]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
     let undone = undo(
         &UndoWhich::Demos(vec![b.clone()]),
         s.places(),
@@ -143,7 +161,14 @@ fn a_skipped_demo_does_not_stop_the_rest() {
     let new = s.demos.join("new.dem");
     std::fs::write(&new, recording(3)).unwrap();
     let a = s.old("a.dem", 1);
-    let outcome = convert_all(&picks(&[&new, &a]), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
+    let outcome = convert_all(
+        &picks(&[&new, &a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
     assert_eq!(outcome.done.len(), 1);
     assert_eq!(outcome.skipped.len(), 1);
     assert_eq!(outcome.skipped[0].path, new);
@@ -154,9 +179,21 @@ fn a_skipped_demo_does_not_stop_the_rest() {
 fn a_converted_demo_changed_since_is_refused_and_never_offered_again() {
     let s = Setup::new("p47_run_changed");
     let a = s.old("a.dem", 1);
-    convert_all(&picks(&[&a]), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
     std::fs::write(&a, recording(5)).unwrap();
-    let undone = undo(&UndoWhich::LastBatch, s.places(), &no_cancel(), &mut |_, _, _, _| {});
+    let undone = undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
     assert!(undone.done.is_empty());
     assert_eq!(undone.skipped.len(), 1);
     assert_eq!(std::fs::read(&a).unwrap(), recording(5));
@@ -187,7 +224,12 @@ fn an_adopted_twin_converts_and_undoes_like_a_written_one() {
     let outcome = convert_all(&[pick], s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
     assert_eq!(outcome.done[0].twin.as_deref(), Some(twin.as_path()));
     assert!(!twin.exists());
-    undo(&UndoWhich::LastBatch, s.places(), &no_cancel(), &mut |_, _, _, _| {});
+    undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
     assert_eq!(std::fs::read(&twin).unwrap(), recording(1));
     assert_eq!(std::fs::read(&a).unwrap(), as_protocol_47(&recording(1)));
 }
@@ -203,7 +245,14 @@ fn the_analyzer_cache_entry_is_carried_both_ways() {
     assert_eq!(analysis.demo_info.network_protocol, 47);
     analysis::cache::store(&s.analyzer, &a, &info, &analysis).unwrap();
 
-    let outcome = convert_all(&picks(&[&a]), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
+    let outcome = convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
     let kept = &outcome.done[0].kept;
     let (_, at_kept) = analysis::cache::load(&s.analyzer, kept).unwrap();
     assert_eq!(at_kept.demo_info.network_protocol, 47);
@@ -212,7 +261,12 @@ fn the_analyzer_cache_entry_is_carried_both_ways() {
     assert_eq!(at_path.demo_info.map_name, analysis.demo_info.map_name);
     assert_eq!(converted_info.name, "a.dem");
 
-    undo(&UndoWhich::LastBatch, s.places(), &no_cancel(), &mut |_, _, _, _| {});
+    undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
     let (_, back) = analysis::cache::load(&s.analyzer, &a).unwrap();
     assert_eq!(back.demo_info.network_protocol, 47);
 }
@@ -223,7 +277,14 @@ fn the_analyzer_cache_entry_is_carried_both_ways() {
 fn the_audit_keys_learn_both_files() {
     let s = Setup::new("p47_run_keys");
     let a = s.old("a.dem", 1);
-    let outcome = convert_all(&picks(&[&a]), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
+    let outcome = convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
     let cache = hl_demo_auditor::KeyCache::load(&s.keys);
     let entry = |p: &Path| {
         let canonical = std::fs::canonicalize(p).unwrap();
@@ -249,7 +310,14 @@ fn an_empty_batch_converts_nothing_and_records_nothing() {
 fn the_same_demo_picked_twice_is_converted_once() {
     let s = Setup::new("p47_run_twice");
     let a = s.old("a.dem", 1);
-    let outcome = convert_all(&picks(&[&a, &a]), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
+    let outcome = convert_all(
+        &picks(&[&a, &a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
     assert_eq!(outcome.done.len(), 1);
     assert_eq!(outcome.skipped.len(), 1);
     assert!(!s.demos.join("a_p47-2.dem").exists());
@@ -263,11 +331,17 @@ fn the_record_is_saved_after_each_demo() {
     let a = s.old("a.dem", 1);
     let b = s.old("b.dem", 2);
     let mut after_first = None;
-    convert_all(&picks(&[&a, &b]), s.places(), 7, &no_cancel(), &mut |step, d, _, _| {
-        if step == Step::Converting && d == 1 {
-            after_first = Some(record::batches(&s.records)[0].batch.entries.clone());
-        }
-    })
+    convert_all(
+        &picks(&[&a, &b]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |step, d, _, _| {
+            if step == Step::Converting && d == 1 {
+                after_first = Some(record::batches(&s.records)[0].batch.entries.clone());
+            }
+        },
+    )
     .unwrap();
     let first = after_first.unwrap();
     assert_eq!(first.len(), 1);
@@ -283,11 +357,17 @@ fn cancel_stops_between_two_demos() {
     let a = s.old("a.dem", 1);
     let b = s.old("b.dem", 2);
     let cancel = AtomicBool::new(false);
-    let outcome = convert_all(&picks(&[&a, &b]), s.places(), 7, &cancel, &mut |step, d, _, _| {
-        if step == Step::Converting && d == 1 {
-            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-    })
+    let outcome = convert_all(
+        &picks(&[&a, &b]),
+        s.places(),
+        7,
+        &cancel,
+        &mut |step, d, _, _| {
+            if step == Step::Converting && d == 1 {
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        },
+    )
     .unwrap();
     assert!(outcome.cancelled);
     assert_eq!(outcome.done.len(), 1);
@@ -335,14 +415,31 @@ fn a_record_that_cannot_be_saved_stops_the_batch() {
 fn an_undo_refused_for_a_file_in_use_stays_on_offer() {
     let s = Setup::new("p47_run_undo_in_use");
     let a = s.old("a.dem", 1);
-    convert_all(&picks(&[&a]), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
     let held = std::fs::File::open(&a).unwrap();
-    let undone = undo(&UndoWhich::LastBatch, s.places(), &no_cancel(), &mut |_, _, _, _| {});
+    let undone = undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
     drop(held);
     assert_eq!(undone.skipped.len(), 1);
     assert_eq!(state_of(&s.records, 0), EntryState::Converted);
     assert_eq!(undoable(&s.records).unwrap().count, 1);
-    let again = undo(&UndoWhich::LastBatch, s.places(), &no_cancel(), &mut |_, _, _, _| {});
+    let again = undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
     assert_eq!(again.done.len(), 1);
 }
 
@@ -352,7 +449,14 @@ fn an_undo_refused_for_a_file_in_use_stays_on_offer() {
 fn undo_with_the_folder_away_keeps_the_entry() {
     let s = Setup::new("p47_run_undo_away");
     let a = s.old("a.dem", 1);
-    convert_all(&picks(&[&a]), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
     let away = s.demos.with_file_name("dod-away");
     std::fs::rename(&s.demos, &away).unwrap();
     let undone = undo(
@@ -366,8 +470,16 @@ fn undo_with_the_folder_away_keeps_the_entry() {
     assert!(undoable(&s.records).is_none());
     std::fs::rename(&away, &s.demos).unwrap();
     let info = undoable(&s.records).unwrap();
-    assert_eq!((info.count, info.folders.clone()), (1, vec![s.demos.clone()]));
-    let back = undo(&UndoWhich::LastBatch, s.places(), &no_cancel(), &mut |_, _, _, _| {});
+    assert_eq!(
+        (info.count, info.folders.clone()),
+        (1, vec![s.demos.clone()])
+    );
+    let back = undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
     assert_eq!(back.done.len(), 1);
     assert_eq!(std::fs::read(&a).unwrap(), as_protocol_47(&recording(1)));
 }
@@ -377,7 +489,14 @@ fn undo_with_the_folder_away_keeps_the_entry() {
 fn a_forgotten_demo_is_no_longer_offered() {
     let s = Setup::new("p47_run_forget");
     let a = s.old("a.dem", 1);
-    convert_all(&picks(&[&a]), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
     assert_eq!(forget(std::slice::from_ref(&a), &s.records).unwrap(), 1);
     assert!(undoable(&s.records).is_none());
     assert_eq!(state_of(&s.records, 0), EntryState::Forgotten);
@@ -392,8 +511,20 @@ fn undo_of_a_batch_marks_every_entry() {
     let s = Setup::new("p47_run_undo_many");
     let demos: Vec<PathBuf> = (0..5).map(|n| s.old(&format!("d{n}.dem"), n)).collect();
     let refs: Vec<&PathBuf> = demos.iter().collect();
-    convert_all(&picks(&refs), s.places(), 7, &no_cancel(), &mut |_, _, _, _| {}).unwrap();
-    let undone = undo(&UndoWhich::LastBatch, s.places(), &no_cancel(), &mut |_, _, _, _| {});
+    convert_all(
+        &picks(&refs),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let undone = undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
     assert_eq!(undone.done.len(), 5);
     let batch = &record::batches(&s.records)[0].batch;
     assert!(batch.entries.iter().all(|e| e.state == EntryState::Undone));

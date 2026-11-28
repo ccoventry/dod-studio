@@ -310,7 +310,9 @@ fn undo_targets(which: &UndoWhich, record_dir: &Path) -> Vec<Live> {
             let mut out: Vec<Live> = Vec::new();
             for p in paths {
                 if let Some(l) = entries.iter().find(|l| record::same_path(&l.entry.path, p))
-                    && !out.iter().any(|o| o.record == l.record && o.index == l.index)
+                    && !out
+                        .iter()
+                        .any(|o| o.record == l.record && o.index == l.index)
                 {
                     out.push(l.clone());
                 }
@@ -392,11 +394,7 @@ pub fn undo(
 /// Puts entry `i` of `file` back, recording the step before its first
 /// rename and its end after, and carries the kept original's cache entry
 /// home.
-fn undo_one(
-    file: &mut BatchFile,
-    i: usize,
-    places: Places<'_>,
-) -> Result<swap::Undone, UndoError> {
+fn undo_one(file: &mut BatchFile, i: usize, places: Places<'_>) -> Result<swap::Undone, UndoError> {
     let entry = file.batch.entries[i].clone();
     let cached = cache::read_entry(places.analyzer_root, &entry.kept);
     let mut recorded = false;

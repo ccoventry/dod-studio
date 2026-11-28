@@ -1,7 +1,8 @@
 //! Converting protocol-47 demos in place from the Demo Auditor's Repair tab
 //! (#1553), and its Undo. The work is `native::patch::protocol47_files`; this
-//! is the IPC around it: progress events, one job at a time, the activity
-//! log, and the review library's marks following each demo to its new key.
+//! is the IPC around it: progress events, one job at a time, Cancel, putting
+//! right a step an earlier run left cut short, the activity log, and the
+//! review library's marks following each demo to its new key.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,10 +10,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
 use native::patch::protocol47_files::{
-    self as files, Outcome, Pick, Places, UndoWhich, UndoableBatch, find, record,
+    self as files, Outcome, Pick, Places, Step, UndoWhich, UndoableBatch, find, record,
 };
 use native::utils::duration_text::duration_text;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::messages::protocol47_convert as msg;
 
@@ -23,8 +24,10 @@ const PROGRESS_EVERY_MS: u32 = 33;
 pub struct Protocol47ConvertManager {
     /// The running search's cancel flag.
     scan_cancel: Arc<AtomicBool>,
-    /// A Convert or Undo is running: a second one is refused, since two
-    /// would move the same files.
+    /// The running Convert's or Undo's cancel flag, checked between demos.
+    run_cancel: Arc<AtomicBool>,
+    /// A Convert, an Undo or a recovery is running: another is refused,
+    /// since two would move the same files.
     busy: Arc<AtomicBool>,
 }
 
@@ -63,29 +66,50 @@ fn with_places<T>(f: impl FnOnce(Places<'_>) -> T) -> T {
     })
 }
 
-/// A `(done, total, demo)` callback that emits `event` at most every
-/// [`PROGRESS_EVERY_MS`], and always for the last one.
+/// A progress callback that emits `event` at most every
+/// [`PROGRESS_EVERY_MS`], and always for a new step and the last demo.
 fn progress_events<'a>(
     app: &'a AppHandle,
     event: &'a str,
     started: Instant,
-) -> impl FnMut(usize, usize, &Path) + 'a {
+) -> impl FnMut(Step, usize, usize, &Path) + 'a {
     let last = AtomicU32::new(0);
-    move |done, total, demo| {
+    let mut last_step = None;
+    move |step, done, total, demo| {
         let now = started.elapsed().as_millis() as u32;
-        if done < total && now.saturating_sub(last.load(Ordering::Relaxed)) < PROGRESS_EVERY_MS {
+        if last_step == Some(step)
+            && done < total
+            && now.saturating_sub(last.load(Ordering::Relaxed)) < PROGRESS_EVERY_MS
+        {
             return;
         }
+        last_step = Some(step);
         last.store(now, Ordering::Relaxed);
         let _ = app.emit(
             event,
             serde_json::json!({
+                "step": step,
                 "done": done,
                 "total": total,
                 "demo": demo.file_name().map(|n| n.to_string_lossy().to_string()),
             }),
         );
     }
+}
+
+/// Finishes or rolls back what an earlier run left cut short, when no job
+/// runs; a running one owns the records, and the next Find catches up.
+fn put_right_if_idle(busy: &Arc<AtomicBool>) {
+    if let Some(_busy) = Busy::claim(busy) {
+        files::put_right(&record_dir());
+    }
+}
+
+/// At start-up, off the main thread: a convert or Undo the last run left
+/// cut short is put right before anything lists the demos (#1553).
+pub fn put_right_at_start(app: &AppHandle) {
+    let busy = Arc::clone(&app.state::<Protocol47ConvertManager>().busy);
+    std::thread::spawn(move || put_right_if_idle(&busy));
 }
 
 /// Lists the protocol-47 demos in `folder` (and its subfolders when
@@ -99,6 +123,7 @@ pub async fn find_protocol47_demos_cmd(
     recursive: bool,
 ) -> Result<find::Listing, String> {
     let cancel = Arc::clone(&state.scan_cancel);
+    let busy = Arc::clone(&state.busy);
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let folder = PathBuf::from(&folder);
@@ -107,6 +132,7 @@ pub async fn find_protocol47_demos_cmd(
         }
         let started = Instant::now();
         native::log_markdown(&msg::scan_started(folder.display(), recursive));
+        put_right_if_idle(&busy);
         let mut progress = progress_events(&app_handle, "p47_scan_progress", started);
         let (records, keys) = (record_dir(), crate::audit_manager::key_cache_file());
         let listing = find::find_old_demos(
@@ -119,6 +145,11 @@ pub async fn find_protocol47_demos_cmd(
             &cancel,
             &mut progress,
         );
+        for part in &listing.removed_parts {
+            native::log_markdown(&native::messages::protocol47::part_file_removed(
+                part.display(),
+            ));
+        }
         native::log_markdown(&msg::scan_ended(
             listing.old.len(),
             listing.old.iter().filter(|d| d.twin.is_some()).count(),
@@ -136,6 +167,12 @@ pub fn cancel_protocol47_scan(state: tauri::State<'_, Protocol47ConvertManager>)
     state.scan_cancel.store(true, Ordering::SeqCst);
 }
 
+/// Stops the running Convert or Undo after the demo it is on.
+#[tauri::command]
+pub fn cancel_protocol47_run(state: tauri::State<'_, Protocol47ConvertManager>) {
+    state.run_cancel.store(true, Ordering::SeqCst);
+}
+
 /// Converts each picked demo in place, emitting `p47_convert_progress`.
 #[tauri::command]
 pub async fn convert_protocol47_demos_cmd(
@@ -146,13 +183,16 @@ pub async fn convert_protocol47_demos_cmd(
     let Some(busy) = Busy::claim(&state.busy) else {
         return Err(msg::BUSY.to_string());
     };
+    let cancel = Arc::clone(&state.run_cancel);
+    cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let _busy = busy;
         let started = Instant::now();
         native::log_markdown(&msg::convert_started(picks.len()));
+        files::put_right(&record_dir());
         let mut progress = progress_events(&app_handle, "p47_convert_progress", started);
         let outcome = with_places(|places| {
-            files::convert_all(&picks, places, now_unix_secs(), &mut progress)
+            files::convert_all(&picks, places, now_unix_secs(), &cancel, &mut progress)
         })
         .map_err(|e| {
             let why = msg::record_not_started(record_dir().display(), &e);
@@ -166,6 +206,7 @@ pub async fn convert_protocol47_demos_cmd(
             outcome.skipped.len(),
             &duration_text(started.elapsed().as_secs_f64()),
             outcome.record.as_deref().map(Path::display),
+            outcome.cancelled,
         ));
         Ok(outcome)
     }))
@@ -190,6 +231,8 @@ pub async fn undo_protocol47_convert_cmd(
     let Some(busy) = Busy::claim(&state.busy) else {
         return Err(msg::BUSY.to_string());
     };
+    let cancel = Arc::clone(&state.run_cancel);
+    cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let _busy = busy;
         let started = Instant::now();
@@ -199,7 +242,7 @@ pub async fn undo_protocol47_convert_cmd(
         };
         native::log_markdown(&msg::undo_started(&which));
         let mut progress = progress_events(&app_handle, "p47_convert_progress", started);
-        let outcome = with_places(|places| files::undo(&which, places, &mut progress));
+        let outcome = with_places(|places| files::undo(&which, places, &cancel, &mut progress));
         carry_review_marks(&outcome);
         for leftover in &outcome.leftovers {
             native::log_markdown(&msg::undo_leftover(leftover.display()));
@@ -208,8 +251,32 @@ pub async fn undo_protocol47_convert_cmd(
             outcome.done.len(),
             outcome.skipped.len(),
             &duration_text(started.elapsed().as_secs_f64()),
+            outcome.cancelled,
         ));
         Ok(outcome)
+    }))
+    .await
+}
+
+/// Stops offering Undo for the converted demos at `paths`; their files
+/// stay as they are. Resolves how many were found.
+#[tauri::command]
+pub async fn forget_protocol47_convert_cmd(
+    state: tauri::State<'_, Protocol47ConvertManager>,
+    paths: Vec<PathBuf>,
+) -> Result<usize, String> {
+    let Some(busy) = Busy::claim(&state.busy) else {
+        return Err(msg::BUSY.to_string());
+    };
+    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        let _busy = busy;
+        let count = files::forget(&paths, &record_dir()).map_err(|e| {
+            let why = msg::forget_failed(&e);
+            native::log_markdown(&why);
+            why
+        })?;
+        native::log_markdown(&msg::forgotten(count));
+        Ok(count)
     }))
     .await
 }
@@ -241,4 +308,21 @@ fn now_unix_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One job at a time: a second claim fails while the first is held, and
+    /// succeeds once it is dropped (a Convert ending, even by an error).
+    #[test]
+    fn the_busy_flag_lets_one_job_run_at_a_time() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let first = Busy::claim(&flag).unwrap();
+        assert!(Busy::claim(&flag).is_none());
+        drop(first);
+        assert!(Busy::claim(&flag).is_some());
+        assert!(!flag.load(Ordering::SeqCst));
+    }
 }

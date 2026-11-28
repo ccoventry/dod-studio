@@ -141,8 +141,7 @@ fn move_free(from: &Path, to: &Path) -> Option<()> {
 /// record names) when it is there and can be read.
 fn remove_ours(path: Option<&Path>, entry: &ConvertEntry, removed: &mut Vec<PathBuf>) {
     let Some(path) = path else { return };
-    if holds(path, entry).is_some_and(|h| h != Holds::Missing)
-        && std::fs::remove_file(path).is_ok()
+    if holds(path, entry).is_some_and(|h| h != Holds::Missing) && std::fs::remove_file(path).is_ok()
     {
         removed.push(path.to_path_buf());
     }

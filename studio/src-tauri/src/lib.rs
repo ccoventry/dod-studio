@@ -227,6 +227,9 @@ pub fn run() {
                     map_builds_manager::clean_leftovers_at_start(game_path);
                 });
             }
+            // A protocol-47 convert or Undo an earlier run left half done
+            // (#1553).
+            protocol47_convert_manager::put_right_at_start(app.handle());
             // ...and its Review tab to review the demo it has loaded (#1142).
             review_manager::serve_game_requests(app.handle().clone());
             // A review sent before a restart keeps its protocol-48 copies while a
@@ -371,6 +374,8 @@ pub fn run() {
             demo_repair_manager::demo_repairable,
             protocol47_convert_manager::find_protocol47_demos_cmd,
             protocol47_convert_manager::cancel_protocol47_scan,
+            protocol47_convert_manager::cancel_protocol47_run,
+            protocol47_convert_manager::forget_protocol47_convert_cmd,
             protocol47_convert_manager::convert_protocol47_demos_cmd,
             protocol47_convert_manager::undo_protocol47_convert_cmd,
             protocol47_convert_manager::protocol47_undoable_cmd,

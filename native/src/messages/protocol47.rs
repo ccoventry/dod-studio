@@ -198,8 +198,7 @@ pub fn swap_cannot_place(err: impl Display, restored: bool, kept: impl Display) 
 pub const UNDO_KEPT_GONE: &str =
     "the original is no longer at its _p47 name, so there is nothing to put back";
 
-pub const UNDO_KEPT_CHANGED: &str =
-    "the file at the original's _p47 name is no longer the original of this demo, so it was left alone";
+pub const UNDO_KEPT_CHANGED: &str = "the file at the original's _p47 name is no longer the original of this demo, so it was left alone";
 
 pub const UNDO_CONVERTED_CHANGED: &str = "the converted demo changed after Studio wrote it, so it was left alone; the original stays at its _p47 name";
 
@@ -244,7 +243,9 @@ pub fn undo_half_done(err: impl Display) -> String {
 // ── protocol47_files/recover.rs: a step cut short, put right ─────────────
 
 pub fn recovered_converted(path: impl Display) -> String {
-    format!("[protocol 47] a convert cut short was finished: `{path}` is converted, its original kept beside it")
+    format!(
+        "[protocol 47] a convert cut short was finished: `{path}` is converted, its original kept beside it"
+    )
 }
 
 pub fn recovered_put_back(path: impl Display) -> String {

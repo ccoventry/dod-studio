@@ -194,8 +194,11 @@ pub async fn find_damaged_demos_cmd(
                 }),
             );
         };
+        // An original an in-place convert kept (#1553) has the same holes
+        // as its converted demo, which is listed: once is enough.
         let found: Vec<DamagedRow> = find_damaged_demos(&folder, recursive, &cancel, &mut progress)
             .into_iter()
+            .filter(|demo| !native::patch::protocol47_files::kept::is_kept_original(&demo.path))
             .map(|demo| DamagedRow {
                 maps: maps_of(&demo.path),
                 demo,

@@ -263,9 +263,15 @@ fn undo_refuses_when_the_kept_original_is_gone_or_replaced() {
     let (path, _, new) = old_demo(&dir, "match.dem");
     let s = convert_and_swap(&path, None, &mut no_record).unwrap();
     std::fs::write(&s.kept, &new).unwrap();
-    assert!(matches!(undo_swap(target(&s), &mut no_undo_record), Err(UndoError::KeptChanged)));
+    assert!(matches!(
+        undo_swap(target(&s), &mut no_undo_record),
+        Err(UndoError::KeptChanged)
+    ));
     std::fs::remove_file(&s.kept).unwrap();
-    assert!(matches!(undo_swap(target(&s), &mut no_undo_record), Err(UndoError::KeptGone)));
+    assert!(matches!(
+        undo_swap(target(&s), &mut no_undo_record),
+        Err(UndoError::KeptGone)
+    ));
     assert_eq!(std::fs::read(&path).unwrap(), new);
 }
 
@@ -352,7 +358,9 @@ fn the_step_is_recorded_before_anything_moves() {
 fn a_record_that_cannot_be_saved_moves_nothing() {
     let dir = Scratch::new("p47_swap_no_record");
     let (path, old, _) = old_demo(&dir, "match.dem");
-    let result = convert_and_swap(&path, None, &mut |_| Err(std::io::Error::other("disk full")));
+    let result = convert_and_swap(&path, None, &mut |_| {
+        Err(std::io::Error::other("disk full"))
+    });
     assert!(matches!(result, Err(SwapError::Record(_))), "{result:?}");
     assert_eq!(std::fs::read(&path).unwrap(), old);
     assert_eq!(listing(dir.path()), vec!["match.dem"]);

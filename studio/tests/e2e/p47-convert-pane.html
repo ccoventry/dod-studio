@@ -3,7 +3,8 @@
   Harness for the Damaged Demos tab's Old Protocol-47 Demos section (#1553):
   the folder box, the tab's Find and Cancel, and the section's own controls.
   A test sets `find_protocol47_demos_cmd`, `convert_protocol47_demos_cmd`,
-  `undo_protocol47_convert_cmd` and `protocol47_undoable_cmd` on
+  `undo_protocol47_convert_cmd`, `cancel_protocol47_run` and
+  `protocol47_undoable_cmd` on
   window.__mockInvokeHandlers and emits `p47_convert_progress` with
   window.__mockEmit.
 -->
@@ -20,6 +21,7 @@
   <button id="repair-cancel-btn" disabled>Cancel</button>
   <button id="p47-convert-btn" disabled>Convert Checked</button>
   <button id="p47-undo-last-btn" disabled>Undo Last Convert</button>
+  <button id="p47-cancel-btn" disabled>Cancel</button>
   <div id="p47-progress" class="split-progress" style="display: none;"><div class="progress-bar-container"><div class="progress-bar-fill" style="width: 0%;"></div></div><span class="split-progress-text"></span></div>
   <p id="p47-status"></p>
   <table>
@@ -41,7 +43,10 @@
   <script type="module">
     import { initThemedConfirm } from '/src/themed_confirm.js';
     import { createP47ConvertPane } from '/src/p47_convert_pane.js';
+    import { setRepairTabBusy } from '/src/repair_tab_busy.js';
     initThemedConfirm();
+    // The damaged-demo pane of the same tab, busy or not.
+    window.__setOtherPaneBusy = (on) => setRepairTabBusy('damaged', on);
     window.__mockInvokeHandlers.protocol47_undoable_cmd = () => window.__undoable || null;
     createP47ConvertPane();
     window.__harnessReady = true;

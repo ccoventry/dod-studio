@@ -841,6 +841,20 @@ fn skip_known(
             unchanged += 1;
             continue;
         }
+        // The original an in-place convert kept beside its converted demo
+        // (#1553) is that recording again: a copy, never a second demo.
+        if queued_key.is_none()
+            && let Some(p) = native::patch::protocol47_files::kept::converted_partner(path)
+        {
+            let same_as = p.to_string_lossy().into_owned();
+            let queued = known_by_path.contains_key(&same_path_key(&same_as));
+            copies.push(ScanCopy {
+                path: path_text,
+                same_as,
+                queued,
+            });
+            continue;
+        }
         // A queued path that changed on disk is a rescan, never a copy.
         if queued_key.is_none()
             && let Some(k) = key.as_deref()

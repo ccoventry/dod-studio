@@ -742,3 +742,35 @@ fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
     assert!(keep.is_empty());
     assert_eq!(unchanged, 1);
 }
+
+/// A folder scanned for the first time after an in-place convert lists the
+/// recording once: the kept `_p47` original is a copy of its converted demo,
+/// not a second demo. One that only has the name is a demo like any other.
+#[test]
+fn a_kept_original_is_a_copy_of_its_converted_demo() {
+    let scratch = Scratch::new("kept_original_copy");
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-fixtures/ci_fixture.dem"
+    );
+    let p48 = std::fs::read(fixture).unwrap();
+    let p47 = native::patch::protocol47::with_protocol_swapped(&p48).unwrap();
+    let (demo, kept) = (
+        scratch.path().join("old.dem"),
+        scratch.path().join("old_p47.dem"),
+    );
+    std::fs::write(&demo, &p48).unwrap();
+    std::fs::write(&kept, &p47).unwrap();
+    let lone = scratch.path().join("lone_p47.dem");
+    std::fs::write(&lone, &p47[..p47.len() - 1]).unwrap();
+    let (keep, _, _, copies) = skip_known(
+        vec![demo.clone(), kept.clone(), lone.clone()],
+        &[],
+        &mut |_, _| {},
+    );
+    assert_eq!(keep, vec![demo.clone(), lone]);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].path, kept.to_string_lossy());
+    assert_eq!(copies[0].same_as, demo.to_string_lossy());
+    assert!(!copies[0].queued);
+}

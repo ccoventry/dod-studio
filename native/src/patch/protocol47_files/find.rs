@@ -108,10 +108,7 @@ pub fn find_old_demos(
         search.recursive,
         &record::converted_entries(search.record_dir),
     );
-    let kept: HashSet<String> = converted
-        .iter()
-        .map(|c| comparable_path(&c.kept))
-        .collect();
+    let kept: HashSet<String> = converted.iter().map(|c| comparable_path(&c.kept)).collect();
     let total = demos.len();
     let mut old: Vec<(PathBuf, u64, Vec<u8>)> = Vec::new();
     let mut folder_keys: HashMap<Key, Vec<PathBuf>> = HashMap::new();
@@ -215,7 +212,12 @@ fn converted_in(folder: &Path, recursive: bool, entries: &[Live]) -> Vec<Convert
     entries
         .iter()
         .filter(|l| {
-            let dir = l.entry.path.parent().map(comparable_path).unwrap_or_default();
+            let dir = l
+                .entry
+                .path
+                .parent()
+                .map(comparable_path)
+                .unwrap_or_default();
             let inside = dir == root || (recursive && dir.starts_with(&sub));
             inside && l.entry.path.is_file()
         })
@@ -405,11 +407,15 @@ mod tests {
         assert!(found.old.iter().all(|d| d.twin.is_some()));
 
         let cancel = AtomicBool::new(false);
-        let found = find_old_demos(search(&dir, &records, &keys), &cancel, &mut |step, _, _, _| {
-            if step == Step::Twins {
-                cancel.store(true, Ordering::SeqCst);
-            }
-        });
+        let found = find_old_demos(
+            search(&dir, &records, &keys),
+            &cancel,
+            &mut |step, _, _, _| {
+                if step == Step::Twins {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            },
+        );
         assert_eq!(found.old.len(), 2);
         assert!(found.old[0].twin.is_some());
         assert!(found.old[1].twin.is_none());

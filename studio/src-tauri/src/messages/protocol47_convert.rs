@@ -40,13 +40,25 @@ pub fn convert_ended(
     skipped: usize,
     took: &str,
     record: Option<impl Display>,
+    cancelled: bool,
 ) -> String {
     let record = record
         .map(|r| format!(", undo record {r}"))
         .unwrap_or_default();
+    let how = if cancelled { " (cancelled)" } else { "" };
     format!(
-        "[protocol 47] converted {converted} demo(s) in {took} ({adopted} by taking an existing converted copy), {skipped} skipped{record}"
+        "[protocol 47] converted {converted} demo(s) in {took}{how} ({adopted} by taking an existing converted copy), {skipped} skipped{record}"
     )
+}
+
+pub fn forgotten(count: usize) -> String {
+    format!(
+        "[protocol 47] Undo no longer offered for {count} converted demo(s); their files stay as they are"
+    )
+}
+
+pub fn forget_failed(err: impl Display) -> String {
+    format!("[protocol 47] could not stop offering Undo: the record could not be saved: {err}")
 }
 
 pub fn record_not_started(dir: impl Display, err: impl Display) -> String {
@@ -65,8 +77,9 @@ pub fn undo_started(which: &UndoWhich) -> String {
     }
 }
 
-pub fn undo_ended(done: usize, skipped: usize, took: &str) -> String {
-    format!("[protocol 47] put back {done} demo(s) in {took}, {skipped} left as they are")
+pub fn undo_ended(done: usize, skipped: usize, took: &str, cancelled: bool) -> String {
+    let how = if cancelled { " (cancelled)" } else { "" };
+    format!("[protocol 47] put back {done} demo(s) in {took}{how}, {skipped} left as they are")
 }
 
 pub fn undo_leftover(path: impl Display) -> String {
@@ -86,7 +99,7 @@ mod tests {
     #[test]
     fn a_convert_logs_its_counts_and_record() {
         assert_eq!(
-            convert_ended(3, 1, 2, "1.2 s", Some("r.json")),
+            convert_ended(3, 1, 2, "1.2 s", Some("r.json"), false),
             "[protocol 47] converted 3 demo(s) in 1.2 s (1 by taking an existing converted copy), 2 skipped, undo record r.json"
         );
     }
