@@ -31,6 +31,19 @@ export function formatDuration(totalSecs) {
   return durationText(totalSecs);
 }
 
+/** How long the demo plays in the game's demo player, in seconds, or null
+ *  when its frames carry no time (a damaged copy whose frame times are all
+ *  ~0). It is `demo_info.playback_time`, the frames' own clock, never the
+ *  server clock (`svc_time`) the demo ends on: that one counts from the map's
+ *  start, so it overshoots by however long the server ran before the
+ *  recording began (37:43 for a 36:45 scrim), and a demo that spans a map
+ *  change or reconnect ends on the new map's clock (0:52 for a 21:32 POV
+ *  demo). */
+export function demoPlaybackSecs(demoInfo) {
+  const secs = demoInfo && demoInfo.playback_time;
+  return Number.isFinite(secs) && secs >= 1 ? secs : null;
+}
+
 export function formatGameTime(totalSecs) {
   totalSecs = Math.max(0, totalSecs || 0);
   const m = Math.floor(totalSecs / 60);

@@ -15,7 +15,7 @@ import { escapeHtml as esc } from './html.js';
 import { renderFlagsTab } from './analyzer_flags.js';
 import { steamIdForms, deathmsgShowOnlyLine } from './steam_ids.js';
 import {
-  teamColor, teamLabel, durSecs, formatDuration, formatGameTime,
+  teamColor, teamLabel, durSecs, formatDuration, demoPlaybackSecs, formatGameTime,
   isConnected, playerClientId, mortalityLifespans, groupConsecutiveWeapons,
 } from './analyzer_report_logic.js';
 
@@ -179,7 +179,8 @@ function renderSummaryTab(container) {
     return STRINGS.ANALYZER.MATCH_TYPE_FULL;
   })();
 
-  const demoDuration = formatDuration(durSecs(st.current_time && st.current_time.viewdemo_offset));
+  const playbackSecs = demoPlaybackSecs(di);
+  const demoDuration = playbackSecs === null ? STRINGS.ANALYZER.EMPTY_DASH : formatDuration(playbackSecs);
 
   const matchDuration = (() => {
     const rounds = st.rounds || [];

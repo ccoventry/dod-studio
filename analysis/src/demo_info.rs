@@ -388,6 +388,20 @@ mod tests {
     }
 
     #[test]
+    fn the_playback_time_is_not_the_server_clock_the_demo_ends_on() {
+        // The Analyzer's "Demo duration" row read the last `svc_time`, which
+        // counts from the map's start: the fixture's recording began 303 s
+        // into the map, so that clock ends at 612 s for 308.70 s of playback.
+        let analysis = crate::Analysis::try_from_bytes(&crate::tests_fixture::fixture())
+            .expect("ci_fixture.dem analyses");
+        let length = analysis.demo_info.playback_time;
+        let clock_end = analysis.state.current_time.viewdemo_offset.as_secs_f32();
+
+        assert!((length - 308.70).abs() < 0.01, "playback {length}");
+        assert!(clock_end - length > 300.0, "clock ends at {clock_end}");
+    }
+
+    #[test]
     fn a_directory_with_no_track_times_takes_the_playback_time_from_the_frames() {
         // As HLAE's demo tools leave a demo (#1541): every track time 0.
         let mut demo = fixture_demo();
