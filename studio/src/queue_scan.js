@@ -137,6 +137,7 @@ export function createQueueScan({
       renderMasterList(getDemos(), getSelectedDemoIdx(), selectDemoAndRenderDetail);
     } catch (err) {
       console.error('Could not redraw the queue after a failed scan:', err);
+      logFrontendEvent(STRINGS.MAIN.scanRedrawFailedLog(err));
     }
   }
 

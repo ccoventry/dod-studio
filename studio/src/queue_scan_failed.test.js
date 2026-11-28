@@ -2,14 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // A scan puts "Scanning... please wait." in the queue table before the
 // backend answers; every way a scan can end must take it down again.
-const h = vi.hoisted(() => ({ scan: null, table: { innerHTML: '' }, render: null }));
+const h = vi.hoisted(() => ({ log: () => {}, scan: null, table: { innerHTML: '' }, render: null }));
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
   scanDirectory: (...a) => h.scan(...a),
   cancelScan: vi.fn(),
-  logFrontendEvent: vi.fn(),
+  logFrontendEvent: (...a) => h.log(...a),
 }));
 vi.mock('./master_pane.js', () => ({
   renderMasterList: (...a) => h.render(...a),
@@ -68,6 +68,8 @@ describe('the queue table after a scan ends', () => {
     const { scan } = make([{ path: 'x.dem' }, { path: 'y.dem' }]);
     expect(await scan.triggerAutoScan(['z.dem'])).toBe(false);
     expect(h.table.innerHTML).toBe('2 rows');
+    // The previous selection (the stub's first row), not null.
+    expect(h.render).toHaveBeenLastCalledWith(expect.any(Array), 0, expect.any(Function));
   });
 
   it('a cancelled scan clears the scanning row', async () => {
@@ -88,6 +90,8 @@ describe('the queue table after a scan ends', () => {
     h.scan = vi.fn().mockRejectedValue('Not found: a');
     h.render = vi.fn(() => { throw new Error('dom gone'); });
     const { scan } = make();
+    h.log = vi.fn();
     expect(await scan.triggerAutoScan(['a'])).toBe(false);
+    expect(h.log).toHaveBeenCalledWith(STRINGS.MAIN.scanRedrawFailedLog(new Error('dom gone')));
   });
 });
