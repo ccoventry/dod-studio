@@ -31,6 +31,10 @@ export function formatDuration(totalSecs) {
   return durationText(totalSecs);
 }
 
+/** Playback shorter than this is a damaged copy's frames (all ~0 s), not a
+ *  length: no real demo plays under a second. */
+export const MIN_PLAYBACK_SECS = 1;
+
 /** How long the demo plays in the game's demo player, in seconds, or null
  *  when its frames carry no time (a damaged copy whose frame times are all
  *  ~0). It is `demo_info.playback_time`, the frames' own clock, never the
@@ -41,7 +45,7 @@ export function formatDuration(totalSecs) {
  *  demo). */
 export function demoPlaybackSecs(demoInfo) {
   const secs = demoInfo && demoInfo.playback_time;
-  return Number.isFinite(secs) && secs >= 1 ? secs : null;
+  return Number.isFinite(secs) && secs >= MIN_PLAYBACK_SECS ? secs : null;
 }
 
 export function formatGameTime(totalSecs) {

@@ -25,6 +25,7 @@ fn demos_in(path: &Path, out: &mut Vec<PathBuf>) {
         return;
     }
     let Ok(read) = std::fs::read_dir(path) else {
+        eprintln!("{}: not found, or not a readable folder", path.display());
         return;
     };
     for entry in read.flatten() {

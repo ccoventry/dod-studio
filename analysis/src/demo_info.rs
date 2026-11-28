@@ -389,9 +389,10 @@ mod tests {
 
     #[test]
     fn the_playback_time_is_not_the_server_clock_the_demo_ends_on() {
-        // The Analyzer's "Demo duration" row read the last `svc_time`, which
-        // counts from the map's start: the fixture's recording began 303 s
-        // into the map, so that clock ends at 612 s for 308.70 s of playback.
+        // The Analyzer's "Demo duration" row shows the playback time because
+        // the last `svc_time` counts from the map's start: the fixture's
+        // recording begins 303 s into the map, so that clock ends at 612 s
+        // for 308.70 s of playback.
         let analysis = crate::Analysis::try_from_bytes(&crate::tests_fixture::fixture())
             .expect("ci_fixture.dem analyses");
         let length = analysis.demo_info.playback_time;
