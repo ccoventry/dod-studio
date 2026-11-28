@@ -89,10 +89,10 @@ pub fn recover(record_dir: &Path) -> Recovered {
     let mut files: HashMap<PathBuf, BatchFile> = HashMap::new();
     for live in record::cut_short_entries(record_dir) {
         let entry = &live.entry;
-        if record::is_away(entry) {
+        if let Some(away) = record::away(entry) {
             out.waiting.push(Waiting {
                 path: entry.path.clone(),
-                why: m::WAIT_AWAY.to_string(),
+                why: away.to_string(),
             });
             continue;
         }

@@ -28,6 +28,17 @@ export function rowNote(demo) {
   return null;
 }
 
+/** What a Converted here row says after its kept original's name,
+ *  `{ cls, text, title }`, or null: why Undo can't tell its files now (the
+ *  backend's `away`: another drive at the letter, the folder gone), else
+ *  that the converted demo is not at its recorded name. */
+export function convertedNote(converted) {
+  const P = STRINGS.P47;
+  if (converted?.away) return { cls: 'p47-away-note', text: P.awayNote(converted.away), title: P.AWAY_TITLE };
+  if (converted?.missing) return { cls: 'p47-missing-note', text: P.MISSING_NOTE, title: P.MISSING_TITLE };
+  return null;
+}
+
 /** Whether a listed demo starts ticked: not when a converted copy of it sits
  *  in another folder, so converting it again is a choice. */
 export function tickedByDefault(demo) {

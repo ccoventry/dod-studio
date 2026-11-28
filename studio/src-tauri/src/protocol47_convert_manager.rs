@@ -71,6 +71,7 @@ struct Job {
 
 /// Claims a job, or says why not: a job of this Studio's running (a
 /// recovery said as one), or another Studio's holding the record lock.
+/// Opens and locks a file: called off the async runtime (`spawn_blocking`).
 fn claim_job(
     busy: &Arc<AtomicBool>,
     recovering: &AtomicBool,
@@ -202,17 +203,27 @@ fn recover_cut_short(
         return;
     };
     recovering.store(true, Ordering::SeqCst);
-    match lock::try_hold(&record_dir()) {
-        Ok(held) => {
-            let done = files::put_right(&record_dir(), &held);
-            report_recovery(app, slot, &done);
-        }
-        Err(lock::LockError::Held) => {
-            native::log_markdown(native::messages::protocol47::RECOVER_SKIPPED_LOCKED);
-        }
-        Err(e) => native::log_markdown(&msg::refused(&e.to_string())),
+    if let Some(done) = recover_when_free(&record_dir()) {
+        report_recovery(app, slot, &done);
     }
     recovering.store(false, Ordering::SeqCst);
+}
+
+/// Recovery over `records` when no other job, here or in another Studio,
+/// holds the record lock; `None` (logged) when one does or the lock can't
+/// be taken.
+fn recover_when_free(records: &Path) -> Option<recover::Recovered> {
+    match lock::try_hold(records) {
+        Ok(held) => Some(files::put_right(records, &held)),
+        Err(lock::LockError::Held) => {
+            native::log_markdown(native::messages::protocol47::RECOVER_SKIPPED_LOCKED);
+            None
+        }
+        Err(e) => {
+            native::log_markdown(&msg::refused(&e.to_string()));
+            None
+        }
+    }
 }
 
 /// At start-up, off the main thread: a convert or Undo the last run left
@@ -230,14 +241,15 @@ pub fn put_right_at_start(app: &AppHandle) {
 
 /// The part-file sweep as its own step, after a Find: removes the part
 /// files a cut-short conversion left in the folders it looked in that no
-/// record names, and logs each one removed or left for recovery.
-fn sweep_orphan_parts(folders: &[PathBuf]) {
-    let named = record::named_part_files(&record_dir());
-    let swept = recover::sweep_part_files(
-        folders.iter().map(PathBuf::as_path),
-        &named,
-        std::time::SystemTime::now(),
-    );
+/// record in `records` names, and logs each one removed or left for
+/// recovery.
+fn sweep_orphan_parts(
+    records: &Path,
+    folders: &[PathBuf],
+    now: std::time::SystemTime,
+) -> recover::Swept {
+    let named = record::named_part_files(records);
+    let swept = recover::sweep_part_files(folders.iter().map(PathBuf::as_path), &named, now);
     for part in &swept.removed {
         native::log_markdown(&native::messages::protocol47::part_file_removed(
             part.display(),
@@ -248,6 +260,7 @@ fn sweep_orphan_parts(folders: &[PathBuf]) {
             part.display(),
         ));
     }
+    swept
 }
 
 /// Lists the protocol-47 demos in `folder` (and its subfolders when
@@ -288,7 +301,7 @@ pub async fn find_protocol47_demos_cmd(
             &cancel,
             &mut progress,
         );
-        sweep_orphan_parts(&listing.folders);
+        sweep_orphan_parts(&records, &listing.folders, std::time::SystemTime::now());
         native::log_markdown(&msg::scan_ended(
             listing.old.len(),
             listing.old.iter().filter(|d| d.twin.is_some()).count(),
@@ -328,11 +341,12 @@ pub async fn convert_protocol47_demos_cmd(
     state: tauri::State<'_, Protocol47ConvertManager>,
     picks: Vec<Pick>,
 ) -> Result<Outcome, String> {
-    let job = claim_job(&state.busy, &state.recovering, &record_dir())?;
+    let (busy, recovering) = (Arc::clone(&state.busy), Arc::clone(&state.recovering));
     let cancel = Arc::clone(&state.run_cancel);
     let slot = Arc::clone(&state.last_recovery);
-    cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        let job = claim_job(&busy, &recovering, &record_dir())?;
+        cancel.store(false, Ordering::SeqCst);
         let started = Instant::now();
         native::log_markdown(&msg::convert_started(picks.len()));
         let recovered = files::put_right(&record_dir(), &job.lock);
@@ -376,10 +390,11 @@ pub async fn undo_protocol47_convert_cmd(
     state: tauri::State<'_, Protocol47ConvertManager>,
     request: UndoRequest,
 ) -> Result<Outcome, String> {
-    let job = claim_job(&state.busy, &state.recovering, &record_dir())?;
+    let (busy, recovering) = (Arc::clone(&state.busy), Arc::clone(&state.recovering));
     let cancel = Arc::clone(&state.run_cancel);
-    cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        let job = claim_job(&busy, &recovering, &record_dir())?;
+        cancel.store(false, Ordering::SeqCst);
         let started = Instant::now();
         let which = match request {
             UndoRequest::LastBatch => UndoWhich::LastBatch,
@@ -412,18 +427,29 @@ pub async fn forget_protocol47_convert_cmd(
     state: tauri::State<'_, Protocol47ConvertManager>,
     paths: Vec<PathBuf>,
 ) -> Result<usize, String> {
-    let job = claim_job(&state.busy, &state.recovering, &record_dir())?;
+    let (busy, recovering) = (Arc::clone(&state.busy), Arc::clone(&state.recovering));
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let _job = job;
-        let count = files::forget(&paths, &record_dir()).map_err(|e| {
-            let why = msg::forget_failed(&e);
-            native::log_markdown(&why);
-            why
-        })?;
-        native::log_markdown(&msg::forgotten(count));
-        Ok(count)
+        forget_job(&busy, &recovering, &record_dir(), &paths)
     }))
     .await
+}
+
+/// Forget as a job: with the busy flag and the record lock, like every job
+/// that writes the records.
+fn forget_job(
+    busy: &Arc<AtomicBool>,
+    recovering: &AtomicBool,
+    records: &Path,
+    paths: &[PathBuf],
+) -> Result<usize, String> {
+    let _job = claim_job(busy, recovering, records)?;
+    let count = files::forget(paths, records).map_err(|e| {
+        let why = msg::forget_failed(&e);
+        native::log_markdown(&why);
+        why
+    })?;
+    native::log_markdown(&msg::forgotten(count));
+    Ok(count)
 }
 
 /// The batch "Undo Last Convert" would put back, if any.
@@ -498,6 +524,102 @@ mod tests {
         assert!(!flag.load(Ordering::SeqCst));
         drop(other_studio);
         assert!(claim_job(&flag, &recovering, &dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A fresh folder for one test.
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("p47_mgr_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A record in `records` with one entry for `demo` in `state`.
+    fn one_entry(records: &Path, demo: &Path, state: record::EntryState, part: Option<PathBuf>) {
+        let mut file = record::start_batch(records, 1).unwrap();
+        file.batch.entries.push(record::ConvertEntry {
+            path: demo.to_path_buf(),
+            kept: demo.with_file_name("a_p47.dem"),
+            size_bytes: 1,
+            hash: "00".into(),
+            twin: None,
+            part,
+            aside: None,
+            volume: None,
+            state,
+        });
+        record::save(&file).unwrap();
+    }
+
+    fn state_now(records: &Path) -> record::EntryState {
+        record::batches(records)[0].batch.entries[0].state
+    }
+
+    /// A second Studio (the lock held) skips the check of converts cut
+    /// short: the first one's step may be between its two renames.
+    #[test]
+    fn recovery_is_skipped_while_another_studio_holds_the_lock() {
+        let dir = scratch("recover_locked");
+        let records = dir.join("records");
+        let demo = dir.join("a.dem");
+        std::fs::write(&demo, b"the original").unwrap();
+        one_entry(&records, &demo, record::EntryState::Converting, None);
+        let other_studio = lock::try_hold(&records).unwrap();
+        assert!(recover_when_free(&records).is_none());
+        assert_eq!(state_now(&records), record::EntryState::Converting);
+        drop(other_studio);
+        assert!(recover_when_free(&records).is_some());
+        assert_ne!(state_now(&records), record::EntryState::Converting);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Forget writes the records, so it waits for the lock like Convert.
+    #[test]
+    fn forget_is_refused_while_the_lock_is_held() {
+        let dir = scratch("forget_locked");
+        let records = dir.join("records");
+        let demo = dir.join("a.dem");
+        std::fs::write(&demo, b"converted").unwrap();
+        one_entry(&records, &demo, record::EntryState::Converted, None);
+        let (flag, recovering) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
+        let other_studio = lock::try_hold(&records).unwrap();
+        let paths = [demo.clone()];
+        assert_eq!(
+            forget_job(&flag, &recovering, &records, &paths)
+                .err()
+                .as_deref(),
+            Some(native::messages::protocol47::LOCK_HELD)
+        );
+        assert_eq!(state_now(&records), record::EntryState::Converted);
+        drop(other_studio);
+        assert_eq!(forget_job(&flag, &recovering, &records, &paths), Ok(1));
+        assert_eq!(state_now(&records), record::EntryState::Forgotten);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Find's sweep reads the records: a part file a step cut short names
+    /// is left for recovery, one nobody names is removed.
+    #[test]
+    fn the_sweep_after_a_find_leaves_the_part_files_records_name() {
+        let dir = scratch("sweep_named");
+        let records = dir.join("records");
+        // A process id no process has (Windows ids are multiples of 4).
+        let named = dir.join("a.dem.4000000001-0.part");
+        let orphan = dir.join("b.dem.4000000001-0.part");
+        std::fs::write(&named, b"part").unwrap();
+        std::fs::write(&orphan, b"part").unwrap();
+        one_entry(
+            &records,
+            &dir.join("a.dem"),
+            record::EntryState::Converting,
+            Some(named.clone()),
+        );
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        let swept = sweep_orphan_parts(&records, std::slice::from_ref(&dir), later);
+        assert_eq!(swept.removed, vec![orphan.clone()]);
+        assert_eq!(swept.left_for_recovery, vec![named.clone()]);
+        assert!(named.exists() && !orphan.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

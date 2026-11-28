@@ -19,7 +19,7 @@ import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, scanProgressView,
-  summaryLine, undoLastConfirm, recoveryToast,
+  summaryLine, undoLastConfirm, recoveryToast, convertedNote,
 } from './p47_convert_logic.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
@@ -225,10 +225,11 @@ export function createP47ConvertPane() {
     convertedWrap.hidden = list.length === 0;
     list.forEach((c) => {
       const tr = document.createElement('tr');
+      const note = convertedNote(c);
       tr.innerHTML = `
         <td><span title="${escapeHtml(shownPath(c.path))}">${escapeHtml(fileNameOf(c.path))}</span></td>
-        <td><span title="${escapeHtml(shownPath(c.kept))}">${escapeHtml(fileNameOf(c.kept))}</span>${c.missing
-    ? ` <span class="p47-missing-note" title="${escapeHtml(P.MISSING_TITLE)}">(${escapeHtml(P.MISSING_NOTE)})</span>` : ''}</td>
+        <td><span title="${escapeHtml(shownPath(c.kept))}">${escapeHtml(fileNameOf(c.kept))}</span>${note
+    ? ` <span class="${note.cls}" title="${escapeHtml(note.title)}">(${escapeHtml(note.text)})</span>` : ''}</td>
         <td><button type="button" class="p47-undo-btn">${escapeHtml(P.UNDO_BUTTON)}</button>
           <button type="button" class="p47-forget-btn" title="${escapeHtml(P.FORGET_TITLE)}">${escapeHtml(P.FORGET_BUTTON)}</button>
           <span class="p47-undo-result"></span></td>`;

@@ -71,6 +71,10 @@ pub struct ConvertedDemo {
     /// original back under that name and leaves the converted demo wherever
     /// it went.
     pub missing: bool,
+    /// Why Undo can't tell its files now (`record::Away`: another drive at
+    /// the letter whose files are not these), for the row; `None` when Undo
+    /// can work on it.
+    pub away: Option<String>,
 }
 
 /// What [`find_old_demos`] found.
@@ -239,6 +243,7 @@ fn converted_in(folder: &Path, recursive: bool, entries: &[Live]) -> Vec<Convert
             twin: l.entry.twin.clone(),
             record: l.record.clone(),
             missing: !l.entry.path.is_file(),
+            away: record::away(&l.entry).map(|a| a.to_string()),
         })
         .collect()
 }

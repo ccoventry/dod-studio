@@ -32,9 +32,9 @@ pub mod record;
 pub mod recover;
 pub mod swap;
 
-use hl_demo_auditor::ContentHashes;
+use hl_demo_auditor::{ContentHashes, comparable_path};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -156,12 +156,17 @@ pub fn convert_all(
         ..Outcome::default()
     };
     let mut keys = Vec::new();
+    // The demos an older record still speaks for, read once.
+    let earlier: HashSet<String> = record::live_entries(places.record_dir)
+        .iter()
+        .map(|l| comparable_path(&l.entry.path))
+        .collect();
     for (i, pick) in picks.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             outcome.cancelled = true;
             break;
         }
-        match convert_one(pick, places, &mut file) {
+        match convert_one(pick, places, &mut file, &earlier) {
             Ok(converted) => {
                 keys.extend(converted.hashes);
                 outcome.done.push(converted.done);
@@ -194,11 +199,12 @@ pub fn convert_all(
 }
 
 /// Converts one demo, recording it in `file` before its first rename and
-/// after its last.
+/// after its last. `earlier` holds the demos an older record speaks for.
 fn convert_one(
     pick: &Pick,
     places: Places<'_>,
     file: &mut BatchFile,
+    earlier: &HashSet<String>,
 ) -> Result<Converted, ConvertFailure> {
     let path = pick.path.as_path();
     let entry = cache::read_entry(places.analyzer_root, path);
@@ -259,6 +265,22 @@ fn convert_one(
             converted: Some(done),
         });
     }
+    // An older entry for this demo (its original put back outside Studio,
+    // then converted again) must not come back once this one is undone.
+    let superseded = match earlier.contains(&comparable_path(path)) {
+        true => {
+            record::supersede_older(places.record_dir, &file.path, file.batch.entries.len() - 1)
+        }
+        false => Ok(0),
+    };
+    match superseded {
+        Ok(0) => {}
+        Ok(n) => crate::log_markdown(&crate::messages::protocol47::superseded(path.display(), n)),
+        Err(e) => crate::log_markdown(&crate::messages::protocol47::record_step_failed(
+            "older entries of a demo converted again",
+            e,
+        )),
+    }
     Ok(Converted {
         done,
         hashes: [
@@ -303,25 +325,35 @@ pub enum UndoWhich {
     Demos(Vec<PathBuf>),
 }
 
-/// The record entries `which` names, one per demo.
-fn undo_targets(which: &UndoWhich, record_dir: &Path) -> Vec<Live> {
+/// The record entries `which` names, one per demo, and the demos named
+/// that no record offers any more. A demo named whose files are away is
+/// among the entries, so its Undo says why it waits (`undo_one`).
+fn undo_targets(which: &UndoWhich, record_dir: &Path) -> (Vec<Live>, Vec<PathBuf>) {
     match which {
-        UndoWhich::LastBatch => record::newest_undoable(record_dir)
-            .map(|(_, entries)| entries)
-            .unwrap_or_default(),
+        UndoWhich::LastBatch => (
+            record::newest_undoable(record_dir)
+                .map(|(_, entries)| entries)
+                .unwrap_or_default(),
+            Vec::new(),
+        ),
         UndoWhich::Demos(paths) => {
-            let entries = record::undoable_entries(record_dir);
+            let entries = record::converted_entries(record_dir);
             let mut out: Vec<Live> = Vec::new();
+            let mut not_on_record = Vec::new();
             for p in paths {
-                if let Some(l) = entries.iter().find(|l| record::same_path(&l.entry.path, p))
-                    && !out
-                        .iter()
-                        .any(|o| o.record == l.record && o.index == l.index)
-                {
-                    out.push(l.clone());
+                match entries.iter().find(|l| record::same_path(&l.entry.path, p)) {
+                    Some(l) => {
+                        if !out
+                            .iter()
+                            .any(|o| o.record == l.record && o.index == l.index)
+                        {
+                            out.push(l.clone());
+                        }
+                    }
+                    None => not_on_record.push(p.clone()),
                 }
             }
-            out
+            (out, not_on_record)
         }
     }
 }
@@ -338,8 +370,16 @@ pub fn undo(
     cancel: &AtomicBool,
     progress: Progress<'_>,
 ) -> Outcome {
-    let targets = undo_targets(which, places.record_dir);
+    let (targets, not_on_record) = undo_targets(which, places.record_dir);
     let mut outcome = Outcome::default();
+    for path in not_on_record {
+        let reason = crate::messages::protocol47::UNDO_NOT_ON_RECORD.to_string();
+        crate::log_markdown(&crate::messages::protocol47::undo_skipped(
+            path.display(),
+            &reason,
+        ));
+        outcome.skipped.push(Skipped { path, reason });
+    }
     if let UndoWhich::LastBatch = which {
         outcome.record = targets.first().map(|l| l.record.clone());
     }
@@ -401,8 +441,10 @@ pub fn undo(
 fn undo_one(file: &mut BatchFile, i: usize, places: Places<'_>) -> Result<swap::Undone, UndoError> {
     let entry = file.batch.entries[i].clone();
     // Nothing can be told about files that are away: not a change, a wait.
-    if record::is_away(&entry) {
-        return Err(UndoError::Away);
+    // Checked here, on the entry as the record holds it now, as well as
+    // when the list was made: the drive can go between the two.
+    if let Some(away) = record::away(&entry) {
+        return Err(UndoError::Away(away));
     }
     let cached = cache::read_entry(places.analyzer_root, &entry.kept);
     let mut recorded = false;
@@ -447,9 +489,10 @@ fn undo_one(file: &mut BatchFile, i: usize, places: Places<'_>) -> Result<swap::
 }
 
 /// Stops offering Undo for the demos at `paths`, converted or a step cut
-/// short that waits (its files away for good): their entries are marked
-/// [`EntryState::Forgotten`] and their files stay as they are. Returns how
-/// many were found.
+/// short that waits (its files away for good): their entries, and any older
+/// live entry for the same demo they hide, are marked
+/// [`EntryState::Forgotten`], so none comes back; their files stay as they
+/// are. Returns how many demos were found.
 ///
 /// # Errors
 /// A record could not be saved.
@@ -457,22 +500,17 @@ pub fn forget(paths: &[PathBuf], record_dir: &Path) -> std::io::Result<usize> {
     let mut count = 0;
     let entries: Vec<Live> = record::live_entries(record_dir)
         .into_iter()
-        .filter(|l| {
-            matches!(
-                l.entry.state,
-                EntryState::Converted | EntryState::Converting | EntryState::Undoing
-            ) && paths.iter().any(|p| record::same_path(&l.entry.path, p))
-        })
+        .filter(|l| paths.iter().any(|p| record::same_path(&l.entry.path, p)))
         .collect();
     for live in entries {
-        let Some(mut file) = record::read(&live.record) else {
-            continue;
-        };
-        if let Some(e) = file.batch.entries.get_mut(live.index) {
-            e.state = EntryState::Forgotten;
-            record::save(&file)?;
-            count += 1;
-        }
+        let forgotten = record::retire(
+            record_dir,
+            &live.entry.path,
+            live.entry.volume,
+            None,
+            EntryState::Forgotten,
+        )?;
+        count += usize::from(forgotten > 0);
     }
     Ok(count)
 }
@@ -482,6 +520,16 @@ pub fn forget(paths: &[PathBuf], record_dir: &Path) -> std::io::Result<usize> {
 /// before each Find and Convert, with the record lock held.
 pub fn put_right(record_dir: &Path, _lock: &lock::RecordLock) -> recover::Recovered {
     use crate::messages::protocol47 as m;
+    let running = crate::sys::process::snapshot();
+    let alive = |pid: u32| running.process(sysinfo::Pid::from_u32(pid)).is_some();
+    for path in record::remove_stale_tmps(record_dir, &alive) {
+        crate::log_markdown(&m::stale_tmp_removed(path.display()));
+    }
+    match record::adopt_volumes(record_dir) {
+        Ok(0) => {}
+        Ok(n) => crate::log_markdown(&m::volumes_adopted(n)),
+        Err(e) => crate::log_markdown(&m::record_step_failed("a new drive's serial", e)),
+    }
     let done = recover::recover(record_dir);
     for path in &done.converted {
         crate::log_markdown(&m::recovered_converted(path.display()));

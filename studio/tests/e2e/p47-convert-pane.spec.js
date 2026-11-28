@@ -222,3 +222,17 @@ test('a converted demo renamed outside Studio says it is not at its recorded nam
   await page.click('#repair-find-btn');
   await expect(page.locator('#p47-converted-body')).toContainText('not at its recorded name');
 });
+
+test('a converted demo whose files are away says why its Undo waits', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__listing = {
+      old: [],
+      converted: [{
+        path: 'E:\\demos\\stick.dem', kept: 'E:\\demos\\stick_p47.dem', twin: null, record: 'r.json', missing: false,
+        away: 'another drive is at its letter now, and the files there are not the ones Studio converted',
+      }],
+    };
+  });
+  await page.click('#repair-find-btn');
+  await expect(page.locator('#p47-converted-body .p47-away-note')).toContainText('Undo waits: another drive is at its letter now');
+});

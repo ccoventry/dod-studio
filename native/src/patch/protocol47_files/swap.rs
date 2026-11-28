@@ -469,7 +469,7 @@ pub enum UndoError {
     /// there, another volume at its letter): nothing can be told about them,
     /// so it is tried again later. The caller checks this before
     /// [`undo_swap`], which needs the files there.
-    Away,
+    Away(super::record::Away),
     /// The kept original is no longer at its `_p47` name.
     KeptGone,
     /// The file at the `_p47` name is not the original any more.
@@ -506,7 +506,7 @@ impl fmt::Display for UndoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use crate::messages::protocol47 as m;
         match self {
-            Self::Away => f.write_str(m::UNDO_AWAY),
+            Self::Away(why) => f.write_str(&m::undo_away(why)),
             Self::KeptGone => f.write_str(m::UNDO_KEPT_GONE),
             Self::KeptChanged => f.write_str(m::UNDO_KEPT_CHANGED),
             Self::ConvertedChanged => f.write_str(m::UNDO_CONVERTED_CHANGED),

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, summaryLine,
-  scanProgressView, undoLastConfirm, recoveryToast,
+  scanProgressView, undoLastConfirm, recoveryToast, convertedNote,
 } from './p47_convert_logic.js';
 import { samePath } from './path_display.js';
 
@@ -9,6 +9,22 @@ const plain = { path: 'D:\\dod\\old.dem', size_bytes: 9, twin: null, unrelated_p
 const beside = { ...plain, twin: { path: 'D:\\dod\\old_p48.dem', beside: true } };
 const elsewhere = { ...plain, twin: { path: 'E:\\backup\\old.dem', beside: false } };
 const unrelated = { ...plain, unrelated_p48: 'D:\\dod\\old_p48.dem' };
+
+describe('convertedNote', () => {
+  const row = { path: 'D:\\dod\\a.dem', kept: 'D:\\dod\\a_p47.dem', twin: null, record: 'r.json' };
+  it('says nothing for a row Undo can work on', () => {
+    expect(convertedNote(row)).toBeNull();
+    expect(convertedNote({ ...row, missing: false, away: null })).toBeNull();
+  });
+  it('shows why Undo waits when its files are away, before anything else', () => {
+    const note = convertedNote({ ...row, missing: true, away: 'another drive is at its letter now' });
+    expect(note.text).toBe('Undo waits: another drive is at its letter now');
+    expect(note.cls).toBe('p47-away-note');
+  });
+  it('says a converted demo is not at its recorded name', () => {
+    expect(convertedNote({ ...row, missing: true }).cls).toBe('p47-missing-note');
+  });
+});
 
 describe('rowNote', () => {
   it('says nothing for a demo with no converted copy', () => {

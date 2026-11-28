@@ -474,6 +474,11 @@ fn undo_with_the_folder_away_keeps_the_entry() {
         &mut |_, _, _, _| {},
     );
     assert!(undone.done.is_empty());
+    // The row's Undo says why, never nothing.
+    assert_eq!(
+        undone.skipped[0].reason,
+        crate::messages::protocol47::undo_away(record::Away::FolderMissing)
+    );
     assert_eq!(state_of(&s.records, 0), EntryState::Converted);
     assert!(undoable(&s.records).is_none());
     std::fs::rename(&away, &s.demos).unwrap();
@@ -661,4 +666,153 @@ fn a_converted_demo_renamed_outside_studio_is_said_so() {
     assert!(listing.old.is_empty(), "{listing:?}");
     assert_eq!(listing.converted.len(), 1);
     assert!(listing.converted[0].missing);
+}
+
+/// A convert records the serial of the volume the demo is on, so another
+/// stick at the same letter is told apart later.
+#[cfg(windows)]
+#[test]
+fn a_convert_records_the_volume_its_demo_is_on() {
+    let s = Setup::new("p47_run_volume");
+    let a = s.old("a.dem", 1);
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let serial = crate::sys::volume::serial_of(&s.demos);
+    assert!(serial.is_some());
+    assert_eq!(
+        record::batches(&s.records)[0].batch.entries[0].volume,
+        serial
+    );
+}
+
+/// Puts `serial` in every entry of the newest record, as if the demos had
+/// been converted on another volume.
+fn record_volume(records: &Path, serial: u32) {
+    let mut file = record::batches(records).remove(0);
+    for e in &mut file.batch.entries {
+        e.volume = Some(serial);
+    }
+    record::save(&file).unwrap();
+}
+
+/// The library copied to a new drive at the same letter (another serial,
+/// the same files): Undo still works, by the files' contents.
+#[cfg(windows)]
+#[test]
+fn undo_on_a_new_drive_with_the_same_files_works() {
+    let s = Setup::new("p47_run_new_drive");
+    let a = s.old("a.dem", 1);
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let now = crate::sys::volume::serial_of(&s.demos).unwrap();
+    record_volume(&s.records, now.wrapping_add(1));
+    assert_eq!(s.find().converted[0].away, None);
+    let undone = undo(
+        &UndoWhich::Demos(vec![a.clone()]),
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
+    assert_eq!(undone.done.len(), 1, "{undone:?}");
+    assert_eq!(std::fs::read(&a).unwrap(), as_protocol_47(&recording(1)));
+}
+
+/// Another drive at the letter with other files at the demo's names: the
+/// row says why it can't be undone, and its Undo says so too and moves
+/// nothing.
+#[cfg(windows)]
+#[test]
+fn a_row_on_another_drive_says_why_it_cant_be_undone() {
+    let s = Setup::new("p47_run_other_drive_row");
+    let a = s.old("a.dem", 1);
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    let now = crate::sys::volume::serial_of(&s.demos).unwrap();
+    record_volume(&s.records, now.wrapping_add(1));
+    std::fs::write(&a, b"another stick's demo").unwrap();
+    std::fs::write(s.demos.join("a_p47.dem"), b"another stick's original").unwrap();
+    let why = record::Away::OtherVolume.to_string();
+    assert_eq!(s.find().converted[0].away.as_deref(), Some(why.as_str()));
+    let undone = undo(
+        &UndoWhich::Demos(vec![a.clone()]),
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
+    assert!(undone.done.is_empty());
+    assert_eq!(
+        undone.skipped[0].reason,
+        crate::messages::protocol47::undo_away(record::Away::OtherVolume)
+    );
+    assert_eq!(state_of(&s.records, 0), EntryState::Converted);
+    assert_eq!(std::fs::read(&a).unwrap(), b"another stick's demo");
+}
+
+/// Undo of a demo no record offers any more says so.
+#[test]
+fn undo_of_a_demo_no_record_offers_says_so() {
+    let s = Setup::new("p47_run_not_on_record");
+    let undone = undo(
+        &UndoWhich::Demos(vec![s.demos.join("x.dem")]),
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
+    assert_eq!(
+        undone.skipped[0].reason,
+        crate::messages::protocol47::UNDO_NOT_ON_RECORD
+    );
+}
+
+/// A demo whose original was put back outside Studio and then converted
+/// again: once the new convert is undone, the older entry is not offered.
+#[test]
+fn converting_a_demo_again_retires_its_older_entry() {
+    let s = Setup::new("p47_run_convert_again");
+    let a = s.old("a.dem", 1);
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        7,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    // Put back by hand: the converted demo removed, the original renamed home.
+    std::fs::remove_file(&a).unwrap();
+    std::fs::rename(s.demos.join("a_p47.dem"), &a).unwrap();
+    convert_all(
+        &picks(&[&a]),
+        s.places(),
+        8,
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    )
+    .unwrap();
+    undo(
+        &UndoWhich::LastBatch,
+        s.places(),
+        &no_cancel(),
+        &mut |_, _, _, _| {},
+    );
+    assert!(undoable(&s.records).is_none());
+    assert!(s.find().converted.is_empty());
 }

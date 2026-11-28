@@ -135,7 +135,7 @@ fn a_step_whose_folder_is_away_waits_on_record() {
     std::fs::rename(&folder, &away).unwrap();
     let done = recover(&c.records);
     assert_eq!(waiting_paths(&done), vec![c.path.clone()]);
-    assert_eq!(done.waiting[0].why, m::WAIT_AWAY);
+    assert_eq!(done.waiting[0].why, m::AWAY_FOLDER_MISSING);
     assert_eq!(c.state(), EntryState::Converting);
     std::fs::rename(&away, &folder).unwrap();
     recover(&c.records);

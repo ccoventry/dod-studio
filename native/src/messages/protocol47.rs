@@ -230,7 +230,21 @@ pub fn swap_not_recorded(err: impl Display) -> String {
     format!("the Undo record could not be saved, so nothing was renamed: {err}")
 }
 
-pub const UNDO_AWAY: &str = "its files are not there now (a drive unplugged, a network folder away, or another drive at its letter), so nothing was moved: Undo offers it again once they are back";
+/// Undo of a demo whose files are away (`record::Away`, said first).
+pub fn undo_away(why: impl Display) -> String {
+    format!("{why}, so nothing was moved: Undo offers it again once they are back")
+}
+
+/// Undo was asked for a demo no record still offers.
+pub const UNDO_NOT_ON_RECORD: &str = "no convert record offers this demo any more (undone, forgotten or changed since), so nothing was moved";
+
+// Why an entry's files are away (`record::Away`), for its row, its Undo and
+// a step cut short that waits.
+pub const AWAY_FOLDER_MISSING: &str =
+    "its folder is not there now (a drive unplugged or a network folder away)";
+pub const AWAY_OTHER_VOLUME: &str =
+    "another drive is at its letter now, and the files there are not the ones Studio converted";
+pub const AWAY_NO_FILES: &str = "none of its files are there now (another drive at its letter, or deleted: Forget stops offering it)";
 
 /// Another convert, Undo or recovery holds the record lock: another Studio's,
 /// or one in this Studio.
@@ -275,9 +289,6 @@ pub fn recover_waiting(path: impl Display, why: impl Display) -> String {
     )
 }
 
-/// Why a step cut short waits: its files are away.
-pub const WAIT_AWAY: &str = "its files are not there now (a drive unplugged, a network folder away, or another drive at its letter)";
-
 /// Why a step cut short waits: a file could not be read.
 pub fn wait_unreadable(path: impl Display, err: impl Display) -> String {
     format!("`{path}` could not be read ({err})")
@@ -303,19 +314,68 @@ pub fn kept_renamed_with(kept: impl Display, to: impl Display) -> String {
     format!("[protocol 47] renamed the original kept beside it too: `{kept}` -> `{to}`")
 }
 
-/// The kept original could not follow its converted demo, so the demo's
-/// rename was put back.
+/// Why a converted demo's rename was not done: its kept original could not
+/// be renamed with it.
 pub fn kept_not_renamed(err: impl Display) -> String {
+    format!("its original kept beside it as _p47 could not be renamed with it ({err})")
+}
+
+/// Why a rename was not done: the convert record could not follow it, and
+/// a pair the record lost could not be undone.
+pub fn record_not_followed(err: impl Display) -> String {
+    format!("its protocol-47 convert record could not follow the rename ({err})")
+}
+
+/// The record would move an entry onto a name another converted demo's
+/// entry holds.
+pub fn follow_taken(path: impl Display) -> String {
+    format!("another converted demo's record already names `{path}`")
+}
+
+/// A rename that could not be finished was put back whole.
+pub fn rename_put_back(why: impl Display) -> String {
+    format!("{why}, so the rename was put back and nothing changed")
+}
+
+/// One file a put-back could not return to its name.
+pub fn rename_stuck(at: impl Display, name: impl Display, err: impl Display) -> String {
+    format!("`{at}` could not go back to `{name}` ({err})")
+}
+
+/// A rename that could not be finished, and putting it back failed too:
+/// where each file is now.
+pub fn rename_not_put_back(why: impl Display, stuck: &[String]) -> String {
     format!(
-        "its original kept beside it as _p47 could not be renamed with it, so it was left as it was: {err}"
+        "{why}, and putting the rename back failed: {}",
+        stuck.join("; ")
     )
 }
 
-/// The convert record could not follow a rename.
-pub fn record_not_followed(err: impl Display) -> String {
+/// Recovery removed a temporary record file a Studio no longer running left.
+pub fn stale_tmp_removed(path: impl Display) -> String {
+    format!("[protocol 47] removed a temporary record file a closed Studio left: `{path}`")
+}
+
+/// Entries whose files were found on a new volume (a library copied to a new
+/// drive at the same letter) took its serial.
+pub fn volumes_adopted(count: usize) -> String {
     format!(
-        "[protocol 47] the Undo record could not follow the rename ({err}): Undo of this demo says its files are not where the record says"
+        "[protocol 47] {count} converted demo{} found on a new drive at the same letter, with the same files: the record now names that drive",
+        if count == 1 { "" } else { "s" }
     )
+}
+
+/// A new convert of a demo made older entries for it history.
+pub fn superseded(path: impl Display, count: usize) -> String {
+    format!(
+        "[protocol 47] `{path}` was converted again: {count} older record entr{} for it no longer offered",
+        if count == 1 { "y" } else { "ies" }
+    )
+}
+
+/// The record could not be updated (`what` failed).
+pub fn record_step_failed(what: &str, err: impl Display) -> String {
+    format!("[protocol 47] the convert record could not be updated ({what}): {err}")
 }
 
 pub fn part_file_removed(path: impl Display) -> String {
