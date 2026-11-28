@@ -344,6 +344,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
     getDemos: queue.getDemos,
     setSelectedDemoIdx: queue.setSelectedIdx,
+    getSelectedDemoIdx: queue.getSelectedIdx,
     selectDemoAndRenderDetail: queue.select,
     updateDemoFooter: (demos) => updateDemoFooter(demos),
     markProjectDirty: () => markProjectDirty(),

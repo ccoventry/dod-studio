@@ -417,6 +417,7 @@ export const WORKSPACE_STRINGS = {
         : 'Scan cancelled, nothing added',
     scanErrorToast: (err) => `Error: ${err}`,
     scanErrorStatus: (err) => `Could not scan: ${err}`,
+    scanRedrawFailedLog: (err) => `Could not redraw the queue after a failed scan: ${err}`,
 
     EXPORT_POOL_FREE_DEFAULT: 'Capture Output Free: 0.0 GB',
     exportPoolFree: (gb) => `Capture Output Free: ${gb} GB`,

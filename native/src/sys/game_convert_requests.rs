@@ -50,7 +50,7 @@ pub fn parse_request(line: &str) -> Result<PathBuf, String> {
     if !path.is_file() {
         return Err(format!("{} isn't there", path.display()));
     }
-    Ok(super::game_review_requests::without_dots(path))
+    Ok(crate::shared::paths::without_dots(path))
 }
 
 /// The answer to a request for `demo`, given what [`prepare_playable`] made

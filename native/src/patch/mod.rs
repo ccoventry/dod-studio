@@ -49,6 +49,8 @@ pub mod types;
 pub mod batch_reuse;
 pub mod builder;
 pub mod copy_cache;
+/// Which demo a copy the game plays was made from.
+pub mod copy_origin;
 pub mod engine;
 pub mod entity_trim;
 pub mod game_dir;
