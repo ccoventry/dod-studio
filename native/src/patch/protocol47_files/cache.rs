@@ -18,7 +18,7 @@
 
 use analysis::Analysis;
 use analysis::cache::FileInfo;
-use hl_demo_auditor::{KeyCache, content_hashes, stamp};
+use hl_demo_auditor::{ContentHashes, KeyCache, stamp};
 use std::path::{Path, PathBuf};
 
 use crate::patch::copy_cache::seed_entry;
@@ -79,22 +79,22 @@ fn named_for(file_info: &FileInfo, demo: &Path) -> FileInfo {
     info
 }
 
-/// Saves the hashes of each file in `paths` into the Duplicates audit's key
-/// cache at `audit_keys`, by its canonical path as the audit names files.
-/// One read of each; a file that changes while it is read is left out.
-pub fn remember_audit_keys(audit_keys: &Path, paths: &[PathBuf]) {
-    if paths.is_empty() {
+/// Saves each file's hashes in `files`, worked out from the bytes the
+/// conversion or Undo already read, into the Duplicates audit's key cache at
+/// `audit_keys`, by its canonical path as the audit names files. Reads no
+/// file: only its size and modified time, and a file whose size is not the
+/// hashed one is left out.
+pub fn remember_audit_keys(audit_keys: &Path, files: &[(PathBuf, ContentHashes)]) {
+    if files.is_empty() {
         return;
     }
     let mut cache = KeyCache::load(audit_keys);
-    for path in paths {
+    for (path, hashes) in files {
         let Ok(canonical) = std::fs::canonicalize(path) else {
             continue;
         };
-        if let (Some(before), Ok(hashes)) = (stamp(&canonical), content_hashes(&canonical))
-            && stamp(&canonical) == Some(before)
-        {
-            cache.remember_contents(&canonical, before, hashes);
+        if let Some(stamp) = stamp(&canonical) {
+            cache.remember_contents(&canonical, stamp, *hashes);
         }
     }
     if let Err(e) = cache.save(audit_keys) {

@@ -58,8 +58,9 @@ pub fn key_texts_both_protocols(path: &Path) -> Option<(String, String)> {
     ))
 }
 
-/// `path`'s size and the first `KEY_BYTES` of it (all of it when shorter).
-fn read_head(path: &Path) -> Option<(u64, Vec<u8>)> {
+/// `path`'s size and the first `KEY_BYTES` of it (all of it when shorter),
+/// or `None` when it can't be read.
+pub fn read_head(path: &Path) -> Option<(u64, Vec<u8>)> {
     use std::io::Read;
     let size = std::fs::metadata(path).ok()?.len();
     let mut head = vec![0; size.min(hl_demo_auditor::KEY_BYTES) as usize];

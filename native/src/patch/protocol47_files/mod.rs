@@ -15,20 +15,28 @@
 //!
 //! - `find` lists the protocol-47 demos in a folder, and the converted ones
 //!   Undo can put back;
+//! - `kept` tells a kept original from any other demo, for every folder scan;
 //! - `swap` converts or puts back one demo;
-//! - `record` keeps each batch on disk for Undo;
+//! - `record` keeps each batch on disk for Undo, each step recorded before
+//!   its first rename;
+//! - `recover` finishes or rolls back a step that was cut short;
 //! - `cache` carries the analyzer cache entries across both.
 
 pub mod cache;
 pub mod find;
+pub mod kept;
 pub mod record;
+pub mod recover;
 pub mod swap;
 
+use hl_demo_auditor::ContentHashes;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use record::{BatchFile, ConvertEntry, EntryState};
-use swap::{SwapError, UndoError, UndoTarget};
+use record::{BatchFile, ConvertEntry, EntryState, Live};
+use swap::{Source, SwapError, UndoError, UndoTarget};
 
 /// Where a run keeps its record and finds the caches it carries over.
 #[derive(Debug, Clone, Copy)]
@@ -38,6 +46,24 @@ pub struct Places<'a> {
     /// The Duplicates audit's key cache file.
     pub audit_keys: &'a Path,
 }
+
+/// Which part of a Find, Convert or Undo a progress call is about, so the
+/// bar can say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// Reading each demo's header.
+    Reading,
+    /// Looking for a converted copy of each protocol-47 demo.
+    Twins,
+    Converting,
+    PuttingBack,
+    /// Saving the files' hashes for the Duplicates audit.
+    Keys,
+}
+
+/// `(step, done, total, demo)`, called as a run goes.
+pub type Progress<'a> = &'a mut dyn FnMut(Step, usize, usize, &Path);
 
 /// One demo to convert, and the twin `find` found for it, if any (adopted
 /// only when it sits beside it and still holds exactly the conversion).
@@ -73,12 +99,39 @@ pub struct Outcome {
     pub record: Option<PathBuf>,
     /// Converted demos an Undo moved aside and could not remove.
     pub leftovers: Vec<PathBuf>,
+    /// Cancel stopped it between two demos.
+    pub cancelled: bool,
+    /// Why the run stopped before its last demo: the record could not be
+    /// saved, and a conversion with no record could not be undone.
+    pub stopped: Option<String>,
 }
 
-/// Converts each demo in `picks` in place, in order, recording each one in a
-/// new batch record as soon as it is swapped. `on_done(done, total, demo)` is
-/// called after each one, converted or skipped. A demo that can't be
-/// converted is skipped with its reason, and the rest carry on.
+/// Why one demo was not converted.
+#[derive(Debug)]
+pub enum ConvertFailure {
+    /// This demo was skipped; the run carries on.
+    Skipped(SwapError),
+    /// The record could not be saved: the run stops. `converted` is set
+    /// when the demo itself was converted before it (its step stays on
+    /// record as cut short, which `recover` marks converted).
+    RecordNotSaved {
+        error: std::io::Error,
+        converted: Option<Done>,
+    },
+}
+
+/// A demo [`convert_one`] converted, and its files' hashes.
+struct Converted {
+    done: Done,
+    hashes: [(PathBuf, ContentHashes); 2],
+}
+
+/// Converts each demo in `picks` in place, in order, recording each step
+/// in a new batch record before its first rename and again after its last.
+/// `progress` is called after each demo, converted or skipped. A demo that
+/// can't be converted is skipped with its reason and the rest carry on;
+/// `cancel` stops it between two demos; a record that can't be saved stops
+/// it (said in [`Outcome::stopped`]).
 ///
 /// # Errors
 /// The record can't be started: nothing is converted then, since a
@@ -87,7 +140,8 @@ pub fn convert_all(
     picks: &[Pick],
     places: Places<'_>,
     now_unix_secs: u64,
-    on_done: &mut dyn FnMut(usize, usize, &Path),
+    cancel: &AtomicBool,
+    progress: Progress<'_>,
 ) -> std::io::Result<Outcome> {
     if picks.is_empty() {
         // No record for a batch of nothing: Undo would offer it.
@@ -98,110 +152,218 @@ pub fn convert_all(
         record: Some(file.path.clone()),
         ..Outcome::default()
     };
+    let mut keys = Vec::new();
     for (i, pick) in picks.iter().enumerate() {
-        match convert_one(pick, places, &mut file) {
-            Ok(done) => outcome.done.push(done),
-            Err(reason) => outcome.skipped.push(Skipped {
-                path: pick.path.clone(),
-                reason,
-            }),
+        if cancel.load(Ordering::Relaxed) {
+            outcome.cancelled = true;
+            break;
         }
-        on_done(i + 1, picks.len(), &pick.path);
+        match convert_one(pick, places, &mut file) {
+            Ok(converted) => {
+                keys.extend(converted.hashes);
+                outcome.done.push(converted.done);
+            }
+            Err(ConvertFailure::Skipped(e)) => {
+                let reason = e.to_string();
+                crate::log_markdown(&crate::messages::protocol47::swap_skipped(
+                    pick.path.display(),
+                    &reason,
+                ));
+                outcome.skipped.push(Skipped {
+                    path: pick.path.clone(),
+                    reason,
+                });
+            }
+            Err(ConvertFailure::RecordNotSaved { error, converted }) => {
+                let why = crate::messages::protocol47::batch_stopped(file.path.display(), &error);
+                crate::log_markdown(&why);
+                outcome.done.extend(converted);
+                outcome.stopped = Some(why);
+                progress(Step::Converting, i + 1, picks.len(), &pick.path);
+                break;
+            }
+        }
+        progress(Step::Converting, i + 1, picks.len(), &pick.path);
     }
-    let touched: Vec<PathBuf> = outcome
-        .done
-        .iter()
-        .flat_map(|d| [d.path.clone(), d.kept.clone()])
-        .collect();
-    cache::remember_audit_keys(places.audit_keys, &touched);
+    progress(Step::Keys, 0, 1, places.audit_keys);
+    cache::remember_audit_keys(places.audit_keys, &keys);
     Ok(outcome)
 }
 
-/// Converts one demo and adds it to `file`'s record.
-fn convert_one(pick: &Pick, places: Places<'_>, file: &mut BatchFile) -> Result<Done, String> {
+/// Converts one demo, recording it in `file` before its first rename and
+/// after its last.
+fn convert_one(
+    pick: &Pick,
+    places: Places<'_>,
+    file: &mut BatchFile,
+) -> Result<Converted, ConvertFailure> {
     let path = pick.path.as_path();
     let entry = cache::read_entry(places.analyzer_root, path);
-    let swapped =
-        swap::convert_and_swap(path, pick.twin.as_deref()).map_err(|e| reason_for(path, &e))?;
-    file.batch.entries.push(ConvertEntry {
+    let mut recorded = false;
+    let result = swap::convert_and_swap(path, pick.twin.as_deref(), &mut |intent| {
+        let (part, twin) = match intent.source {
+            Source::Part(p) => (Some(p.clone()), None),
+            Source::Twin(t) => (None, Some(t.clone())),
+        };
+        let step = ConvertEntry {
+            path: path.to_path_buf(),
+            kept: intent.kept.to_path_buf(),
+            size_bytes: intent.size_bytes,
+            hash: intent.hash.to_string(),
+            twin,
+            part,
+            aside: None,
+            state: EntryState::Converting,
+        };
+        // A `_p47` name taken in between: the same step, the next name.
+        if recorded && let Some(last) = file.batch.entries.last_mut() {
+            *last = step;
+        } else {
+            file.batch.entries.push(step);
+            recorded = true;
+        }
+        record::save(file)
+    });
+    let swapped = match result {
+        Ok(swapped) => swapped,
+        Err(e) => {
+            if recorded {
+                end_step(file, &e);
+            }
+            return Err(match e {
+                SwapError::Record(error) => ConvertFailure::RecordNotSaved {
+                    error,
+                    converted: None,
+                },
+                other => ConvertFailure::Skipped(other),
+            });
+        }
+    };
+    cache::carry_after_convert(places.analyzer_root, entry, &swapped.path, &swapped.kept);
+    let done = Done {
         path: swapped.path.clone(),
         kept: swapped.kept.clone(),
-        size_bytes: swapped.size_bytes,
-        hash: swapped.hash.clone(),
         twin: swapped.adopted_twin.clone(),
-        state: EntryState::Converted,
-    });
-    if let Err(e) = record::save(file) {
-        // The demo is converted and its original kept: say where, since Undo
-        // won't know.
-        crate::log_markdown(&crate::messages::protocol47::record_not_saved(
-            file.path.display(),
-            swapped.kept.display(),
-            e,
-        ));
+    };
+    if let Some(last) = file.batch.entries.last_mut() {
+        last.state = EntryState::Converted;
+        last.part = None;
     }
-    cache::carry_after_convert(places.analyzer_root, entry, &swapped.path, &swapped.kept);
-    Ok(Done {
-        path: swapped.path,
-        kept: swapped.kept,
-        twin: swapped.adopted_twin,
+    if let Err(error) = record::save(file) {
+        return Err(ConvertFailure::RecordNotSaved {
+            error,
+            converted: Some(done),
+        });
+    }
+    Ok(Converted {
+        done,
+        hashes: [
+            (swapped.path, swapped.converted_hashes),
+            (swapped.kept, swapped.original_hashes),
+        ],
     })
 }
 
-/// The words for a skipped demo, logged with its path.
-fn reason_for(path: &Path, e: &SwapError) -> String {
-    let reason = e.to_string();
-    crate::log_markdown(&crate::messages::protocol47::swap_skipped(
-        path.display(),
-        &reason,
-    ));
-    reason
+/// Records how a recorded step that failed ended: nothing moved, so it is
+/// put back as it was; but a demo whose original could not return to its
+/// name stays a cut-short step, for `recover` to finish.
+fn end_step(file: &mut BatchFile, e: &SwapError) {
+    if matches!(
+        e,
+        SwapError::PlaceConverted {
+            restored: false,
+            ..
+        }
+    ) {
+        return;
+    }
+    if let Some(last) = file.batch.entries.last_mut() {
+        last.state = EntryState::RolledBack;
+        last.part = None;
+    }
+    if let Err(err) = record::save(file) {
+        crate::log_markdown(&crate::messages::protocol47::record_not_updated(
+            file.path.display(),
+            err,
+        ));
+    }
 }
 
 /// Which converted demos an Undo puts back.
 #[derive(Debug, Clone)]
 pub enum UndoWhich {
-    /// Every demo of the newest batch still converted.
+    /// Every demo of the newest batch still converted, in a folder that is
+    /// there.
     LastBatch,
     /// The demos at these paths, from whichever batch converted each.
     Demos(Vec<PathBuf>),
 }
 
+/// The record entries `which` names, one per demo.
+fn undo_targets(which: &UndoWhich, record_dir: &Path) -> Vec<Live> {
+    match which {
+        UndoWhich::LastBatch => record::newest_undoable(record_dir)
+            .map(|(_, entries)| entries)
+            .unwrap_or_default(),
+        UndoWhich::Demos(paths) => {
+            let entries = record::undoable_entries(record_dir);
+            let mut out: Vec<Live> = Vec::new();
+            for p in paths {
+                if let Some(l) = entries.iter().find(|l| record::same_path(&l.entry.path, p))
+                    && !out.iter().any(|o| o.record == l.record && o.index == l.index)
+                {
+                    out.push(l.clone());
+                }
+            }
+            out
+        }
+    }
+}
+
 /// Puts back the converted demos `which` names, each refused one skipped with
 /// its reason. One whose files changed since (the converted demo edited, the
 /// kept original gone or replaced) is marked so in its record, and no Undo
-/// offers it again; whatever is at its `_p47` name stays there.
+/// offers it again; whatever is at its `_p47` name stays there. One that
+/// can't be told now (its folder away, a file in use) stays on offer.
+/// `cancel` stops it between two demos.
 pub fn undo(
     which: &UndoWhich,
     places: Places<'_>,
-    on_done: &mut dyn FnMut(usize, usize, &Path),
+    cancel: &AtomicBool,
+    progress: Progress<'_>,
 ) -> Outcome {
-    let targets: Vec<(BatchFile, usize)> = match which {
-        UndoWhich::LastBatch => record::newest_undoable(places.record_dir)
-            .map(|b| {
-                (0..b.batch.entries.len())
-                    .rev()
-                    .filter(|&i| b.batch.entries[i].state == EntryState::Converted)
-                    .map(|i| (b.clone(), i))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        UndoWhich::Demos(paths) => paths
-            .iter()
-            .filter_map(|p| record::entry_for(places.record_dir, p))
-            .collect(),
-    };
+    let targets = undo_targets(which, places.record_dir);
     let mut outcome = Outcome::default();
     if let UndoWhich::LastBatch = which {
-        outcome.record = targets.first().map(|(b, _)| b.path.clone());
+        outcome.record = targets.first().map(|l| l.record.clone());
     }
+    // Each record read once and rewritten after each of its demos.
+    let mut files: HashMap<PathBuf, BatchFile> = HashMap::new();
+    let mut keys = Vec::new();
     let total = targets.len();
-    for (n, (file, i)) in targets.into_iter().enumerate() {
-        let entry = file.batch.entries[i].clone();
-        match undo_one(&entry, places) {
-            Ok(leftover) => {
-                set_state(&file.path, i, EntryState::Undone);
-                outcome.leftovers.extend(leftover);
+    for (n, live) in targets.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            outcome.cancelled = true;
+            break;
+        }
+        let entry = &live.entry;
+        let file = match files.entry(live.record.clone()) {
+            std::collections::hash_map::Entry::Occupied(o) => Some(o.into_mut()),
+            std::collections::hash_map::Entry::Vacant(v) => {
+                record::read(&live.record).map(|b| v.insert(b))
+            }
+        };
+        let result = match file {
+            Some(file) if file.batch.entries.get(live.index) == Some(entry) => {
+                undo_one(file, live.index, places)
+            }
+            // The record changed under us: leave it for the next Undo.
+            _ => Err(UndoError::Io(std::io::ErrorKind::NotFound.into())),
+        };
+        match result {
+            Ok(undone) => {
+                outcome.leftovers.extend(undone.leftover);
+                keys.extend(undone.hashes);
                 outcome.done.push(Done {
                     path: entry.path.clone(),
                     kept: entry.kept.clone(),
@@ -209,14 +371,6 @@ pub fn undo(
                 });
             }
             Err(e) => {
-                // The files are no longer what the record says: it can never
-                // apply again. Anything else (a file in use) may pass later.
-                if matches!(
-                    e,
-                    UndoError::ConvertedChanged | UndoError::KeptGone | UndoError::KeptChanged
-                ) {
-                    set_state(&file.path, i, EntryState::ChangedSince);
-                }
                 let reason = e.to_string();
                 crate::log_markdown(&crate::messages::protocol47::undo_skipped(
                     entry.path.display(),
@@ -228,53 +382,107 @@ pub fn undo(
                 });
             }
         }
-        on_done(n + 1, total, &entry.path);
+        progress(Step::PuttingBack, n + 1, total, &entry.path);
     }
-    let touched: Vec<PathBuf> = outcome
-        .done
-        .iter()
-        .flat_map(|d| std::iter::once(d.path.clone()).chain(d.twin.clone()))
-        .collect();
-    cache::remember_audit_keys(places.audit_keys, &touched);
+    progress(Step::Keys, 0, 1, places.audit_keys);
+    cache::remember_audit_keys(places.audit_keys, &keys);
     outcome
 }
 
-/// Puts one demo back, carrying the kept original's cache entry home.
-fn undo_one(entry: &ConvertEntry, places: Places<'_>) -> Result<Option<PathBuf>, UndoError> {
+/// Puts entry `i` of `file` back, recording the step before its first
+/// rename and its end after, and carries the kept original's cache entry
+/// home.
+fn undo_one(
+    file: &mut BatchFile,
+    i: usize,
+    places: Places<'_>,
+) -> Result<swap::Undone, UndoError> {
+    let entry = file.batch.entries[i].clone();
     let cached = cache::read_entry(places.analyzer_root, &entry.kept);
-    let undone = swap::undo_swap(UndoTarget {
-        path: &entry.path,
-        kept: &entry.kept,
-        size_bytes: entry.size_bytes,
-        hash: &entry.hash,
-        twin: entry.twin.as_deref(),
-    })?;
-    cache::carry_after_undo(places.analyzer_root, cached, &entry.path);
-    Ok(undone.leftover)
-}
-
-/// Sets entry `i`'s state in the record at `path`, reading it fresh so two
-/// entries of one batch undone in turn both keep their state.
-fn set_state(path: &Path, i: usize, state: EntryState) {
-    let Some(mut file) = std::fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .map(|batch| BatchFile {
-            path: path.to_path_buf(),
-            batch,
-        })
-    else {
-        return;
+    let mut recorded = false;
+    let result = swap::undo_swap(
+        UndoTarget {
+            path: &entry.path,
+            kept: &entry.kept,
+            size_bytes: entry.size_bytes,
+            hash: &entry.hash,
+            twin: entry.twin.as_deref(),
+        },
+        &mut |aside| {
+            let e = &mut file.batch.entries[i];
+            e.state = EntryState::Undoing;
+            e.aside = aside.map(Path::to_path_buf);
+            recorded = true;
+            record::save(file)
+        },
+    );
+    let state = match &result {
+        Ok(_) => EntryState::Undone,
+        Err(e) if e.is_final() => EntryState::ChangedSince,
+        // Left half done on record: `recover` finishes it.
+        Err(UndoError::HalfDone(_)) => return result,
+        Err(_) if recorded => EntryState::Converted,
+        // Nothing moved and nothing recorded: the entry is as it was.
+        Err(_) => return result,
     };
-    if let Some(e) = file.batch.entries.get_mut(i) {
-        e.state = state;
-    }
-    if let Err(e) = record::save(&file) {
+    let e = &mut file.batch.entries[i];
+    e.state = state;
+    e.aside = None;
+    if let Err(err) = record::save(file) {
         crate::log_markdown(&crate::messages::protocol47::record_not_updated(
-            path.display(),
-            e,
+            file.path.display(),
+            err,
         ));
     }
+    if result.is_ok() {
+        cache::carry_after_undo(places.analyzer_root, cached, &entry.path);
+    }
+    result
+}
+
+/// Stops offering Undo for the converted demos at `paths`: their entries
+/// are marked [`EntryState::Forgotten`] and their files stay as they are.
+/// Returns how many were found.
+///
+/// # Errors
+/// A record could not be saved.
+pub fn forget(paths: &[PathBuf], record_dir: &Path) -> std::io::Result<usize> {
+    let mut count = 0;
+    for live in undo_targets(&UndoWhich::Demos(paths.to_vec()), record_dir) {
+        let Some(mut file) = record::read(&live.record) else {
+            continue;
+        };
+        if let Some(e) = file.batch.entries.get_mut(live.index) {
+            e.state = EntryState::Forgotten;
+            record::save(&file)?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+/// Finishes or rolls back every step the records show cut short
+/// (`recover`), logging what it did. Run at start-up and before each Find
+/// and Convert.
+pub fn put_right(record_dir: &Path) -> recover::Recovered {
+    use crate::messages::protocol47 as m;
+    let done = recover::recover(record_dir);
+    for path in &done.converted {
+        crate::log_markdown(&m::recovered_converted(path.display()));
+    }
+    for path in &done.put_back {
+        crate::log_markdown(&m::recovered_put_back(path.display()));
+    }
+    for path in &done.changed {
+        crate::log_markdown(&m::recovered_changed(path.display()));
+    }
+    if !done.waiting.is_empty() {
+        crate::log_markdown(&m::recover_waiting(done.waiting.len()));
+    }
+    for path in &done.removed {
+        crate::log_markdown(&m::part_file_removed(path.display()));
+    }
+    done
 }
 
 /// What the "Undo Last Convert" button would put back.
@@ -283,19 +491,27 @@ pub struct UndoableBatch {
     pub record: PathBuf,
     pub count: usize,
     pub created_unix_secs: u64,
+    /// The folders its demos are in, for the confirm.
+    pub folders: Vec<PathBuf>,
 }
 
-/// The newest batch with a demo still converted, if any.
+/// The newest batch with a demo Undo can put back now, if any.
 pub fn undoable(record_dir: &Path) -> Option<UndoableBatch> {
-    record::newest_undoable(record_dir).map(|b| UndoableBatch {
-        count: b
-            .batch
-            .entries
-            .iter()
-            .filter(|e| e.state == EntryState::Converted)
-            .count(),
-        created_unix_secs: b.batch.created_unix_secs,
-        record: b.path,
+    let (record, entries) = record::newest_undoable(record_dir)?;
+    let created_unix_secs = record::read(&record).map_or(0, |b| b.batch.created_unix_secs);
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for l in &entries {
+        if let Some(dir) = l.entry.path.parent()
+            && !folders.iter().any(|f| record::same_path(f, dir))
+        {
+            folders.push(dir.to_path_buf());
+        }
+    }
+    Some(UndoableBatch {
+        record,
+        count: entries.len(),
+        created_unix_secs,
+        folders,
     })
 }
 

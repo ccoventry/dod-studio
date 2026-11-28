@@ -199,7 +199,7 @@ pub const UNDO_KEPT_GONE: &str =
     "the original is no longer at its _p47 name, so there is nothing to put back";
 
 pub const UNDO_KEPT_CHANGED: &str =
-    "the file at the original's _p47 name is no longer a protocol-47 demo, so it was left alone";
+    "the file at the original's _p47 name is no longer the original of this demo, so it was left alone";
 
 pub const UNDO_CONVERTED_CHANGED: &str = "the converted demo changed after Studio wrote it, so it was left alone; the original stays at its _p47 name";
 
@@ -218,11 +218,55 @@ pub fn undo_put_back_failed(aside: impl Display, path: impl Display, err: impl D
     )
 }
 
-/// A demo was converted but its Undo record could not be saved.
-pub fn record_not_saved(record: impl Display, kept: impl Display, err: impl Display) -> String {
+/// The Undo record could not be saved, so the batch stopped: converting
+/// more with no record would leave demos no Undo knows.
+pub fn batch_stopped(record: impl Display, err: impl Display) -> String {
     format!(
-        "**Protocol-47 convert**: the Undo record `{record}` could not be saved ({err}); the original is kept at `{kept}`."
+        "the convert stopped: its Undo record `{record}` could not be saved ({err}), and a demo converted with no record could not be undone. Demos not reached are as they were."
     )
+}
+
+/// What was about to move could not be recorded, so nothing moved.
+pub fn swap_not_recorded(err: impl Display) -> String {
+    format!("the Undo record could not be saved, so nothing was renamed: {err}")
+}
+
+pub const UNDO_FOLDER_MISSING: &str = "its folder is not there now (a drive unplugged, or a network folder away), so nothing was moved: Undo offers it again once the folder is back";
+
+/// Undo moved the converted demo aside and could not bring either file
+/// back: both are safe, and Studio finishes it next time.
+pub fn undo_half_done(err: impl Display) -> String {
+    format!(
+        "the original could not be moved back, nor the converted demo returned to its name: both are safe, and Studio finishes this the next time it starts or Find runs: {err}"
+    )
+}
+
+// ── protocol47_files/recover.rs: a step cut short, put right ─────────────
+
+pub fn recovered_converted(path: impl Display) -> String {
+    format!("[protocol 47] a convert cut short was finished: `{path}` is converted, its original kept beside it")
+}
+
+pub fn recovered_put_back(path: impl Display) -> String {
+    format!(
+        "[protocol 47] a convert or Undo cut short was put right: `{path}` is the original again"
+    )
+}
+
+pub fn recovered_changed(path: impl Display) -> String {
+    format!(
+        "[protocol 47] a convert or Undo of `{path}` was cut short and its files changed since: left as they are"
+    )
+}
+
+pub fn recover_waiting(count: usize) -> String {
+    format!(
+        "[protocol 47] {count} convert or Undo step(s) cut short wait for a folder that is not there now, or a file in use: tried again next time"
+    )
+}
+
+pub fn part_file_removed(path: impl Display) -> String {
+    format!("[protocol 47] removed a part file a cut-short convert left: `{path}`")
 }
 
 pub fn record_not_updated(record: impl Display, err: impl Display) -> String {

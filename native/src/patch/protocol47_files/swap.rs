@@ -8,8 +8,10 @@
 //! 1. the converted bytes go to a new part file beside the demo, and are read
 //!    back and checked (same size, protocol 48, only the protocol bytes
 //!    changed);
-//! 2. the original is moved to its `_p47` name;
-//! 3. the part file is moved to the original's name; when that fails, the
+//! 2. the caller records what is about to move (`record`), so a step cut
+//!    short is always on record for `recover`;
+//! 3. the original is moved to its `_p47` name;
+//! 4. the part file is moved to the original's name; when that fails, the
 //!    original is moved back.
 //!
 //! Both moves refuse to replace a file (`sys::file_move`). A demo whose
@@ -19,13 +21,18 @@
 //! exactly the conversion: the twin takes the original's name, and Undo
 //! gives it its own name back. A twin in another folder is never moved.
 //!
-//! Undo moves the converted demo aside, moves the original back, then removes
-//! the converted one (or renames it to its twin name), and only while its
-//! size and hash are still what Studio placed.
+//! Undo checks both files first: the converted demo must still be what
+//! Studio placed (size and hash), and the kept file must be the original
+//! (converting it gives exactly those bytes). It records the move, moves the
+//! converted demo aside, moves the original back, then removes the converted
+//! one (or renames it to its twin name).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use hl_demo_auditor::ContentHashes;
+
+use super::record::folder_present;
 use crate::patch::protocol47::{ConvertError, convert_in_place, is_protocol_47, new_part_file};
 use crate::sys::file_move::move_no_replace;
 
@@ -46,6 +53,34 @@ const P48_LOW_BYTE: u8 = dem::protocol::NETWORK_PROTOCOL_48.to_le_bytes()[0];
 #[cfg(windows)]
 const ERROR_SHARING_VIOLATION: i32 = 32;
 
+/// Where the converted demo comes from: a part file Studio wrote, or a twin
+/// that was already there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// Studio's own part file, removed when the conversion fails.
+    Part(PathBuf),
+    /// The user's file holding exactly the conversion; never removed.
+    Twin(PathBuf),
+}
+
+impl Source {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Part(p) | Self::Twin(p) => p,
+        }
+    }
+}
+
+/// What a conversion is about to move, handed to the caller to record
+/// before the first rename.
+#[derive(Debug, Clone, Copy)]
+pub struct Intent<'a> {
+    pub kept: &'a Path,
+    pub source: &'a Source,
+    pub size_bytes: u64,
+    pub hash: &'a str,
+}
+
 /// A demo converted in place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Swapped {
@@ -60,6 +95,10 @@ pub struct Swapped {
     pub size_bytes: u64,
     /// FNV-1a over the converted demo, 16 hex digits.
     pub hash: String,
+    /// The Duplicates audit's hashes of both files, from the bytes already
+    /// read, so nothing is read again to remember them.
+    pub original_hashes: ContentHashes,
+    pub converted_hashes: ContentHashes,
 }
 
 /// Why a demo was not converted. Nothing changed on disk in any case except
@@ -81,6 +120,9 @@ pub enum SwapError {
     CopyNotAsWritten,
     /// Every `_p47` name is taken.
     NoFreeName,
+    /// What was about to move could not be recorded, so nothing moved: a
+    /// conversion with no record could not be undone.
+    Record(std::io::Error),
     /// The original could not be moved to its `_p47` name; nothing changed.
     KeepOriginal(std::io::Error),
     /// The converted demo could not take the original's name.
@@ -103,6 +145,7 @@ impl fmt::Display for SwapError {
             Self::WriteCopy(e) => f.write_str(&m::swap_cannot_write(e)),
             Self::CopyNotAsWritten => f.write_str(m::SWAP_COPY_NOT_AS_WRITTEN),
             Self::NoFreeName => f.write_str(m::SWAP_NO_FREE_NAME),
+            Self::Record(e) => f.write_str(&m::swap_not_recorded(e)),
             Self::KeepOriginal(e) => f.write_str(&m::swap_cannot_keep(e)),
             Self::PlaceConverted {
                 source,
@@ -117,11 +160,18 @@ impl std::error::Error for SwapError {}
 
 /// Converts the protocol-47 demo at `path` in place (see the module doc),
 /// adopting `twin` when it is beside it and holds exactly the conversion.
+/// `record` is called with what is about to move before each attempt at the
+/// first rename (again with the next `_p47` name when one is taken in
+/// between); when it fails nothing moves.
 ///
 /// # Errors
 /// [`SwapError`]: the demo was skipped and, but for an unrestored
 /// [`SwapError::PlaceConverted`], is as it was.
-pub fn convert_and_swap(path: &Path, twin: Option<&Path>) -> Result<Swapped, SwapError> {
+pub fn convert_and_swap(
+    path: &Path,
+    twin: Option<&Path>,
+    record: &mut dyn FnMut(Intent<'_>) -> std::io::Result<()>,
+) -> Result<Swapped, SwapError> {
     let meta = std::fs::metadata(path).map_err(SwapError::Read)?;
     if meta.permissions().readonly() {
         return Err(SwapError::ReadOnly);
@@ -132,46 +182,90 @@ pub fn convert_and_swap(path: &Path, twin: Option<&Path>) -> Result<Swapped, Swa
     let server_infos = convert_in_place(&mut converted)
         .map_err(SwapError::Convert)?
         .server_infos;
-    let twin = twin
+    let source = match twin
         .filter(|t| t.parent() == path.parent() && *t != path)
-        .and_then(|t| adoptable(t, &converted));
-    let source = match &twin {
-        Some(twin) => twin.clone(),
-        None => write_checked_copy(path, &original, &converted, server_infos, &meta)?,
+        .and_then(|t| adoptable(t, &converted))
+    {
+        Some(twin) => Source::Twin(twin),
+        None => Source::Part(write_checked_copy(
+            path,
+            &original,
+            &converted,
+            server_infos,
+            &meta,
+        )?),
     };
-    let kept = match keep_original(path) {
-        Ok(kept) => kept,
-        Err(e) => {
-            discard_copy(&source, twin.is_some());
-            return Err(e);
-        }
-    };
-    place_converted(&source, path, &kept, twin.is_some())?;
+    let hash = hash_text(&converted);
+    let size_bytes = converted.len() as u64;
+    let kept = keep_and_place(path, &source, size_bytes, &hash, record)?;
     Ok(Swapped {
         path: path.to_path_buf(),
         kept,
         server_infos,
-        adopted_twin: twin,
-        size_bytes: converted.len() as u64,
-        hash: hash_text(&converted),
+        adopted_twin: match source {
+            Source::Twin(t) => Some(t),
+            Source::Part(_) => None,
+        },
+        size_bytes,
+        hash,
+        original_hashes: hashes_of(&original),
+        converted_hashes: hashes_of(&converted),
     })
 }
 
-/// Step 3: moves the converted demo at `source` to `path`, the original's
+/// Steps 2 to 4: records the move, keeps the original under the first free
+/// `_p47` name, and puts the converted demo at `source` under `path`. The
+/// part file is removed on every failure that leaves the original in place.
+fn keep_and_place(
+    path: &Path,
+    source: &Source,
+    size_bytes: u64,
+    hash: &str,
+    record: &mut dyn FnMut(Intent<'_>) -> std::io::Result<()>,
+) -> Result<PathBuf, SwapError> {
+    for n in 1..=NAME_TRIES {
+        let Some(kept) = kept_name(path, n) else {
+            break;
+        };
+        if kept.exists() {
+            continue;
+        }
+        if let Err(e) = record(Intent {
+            kept: &kept,
+            source,
+            size_bytes,
+            hash,
+        }) {
+            discard_copy(source);
+            return Err(SwapError::Record(e));
+        }
+        match move_no_replace(path, &kept) {
+            Ok(()) => {
+                place_converted(source, path, &kept)?;
+                return Ok(kept);
+            }
+            // Taken between the check and the move: the next name.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                discard_copy(source);
+                return Err(SwapError::KeepOriginal(e));
+            }
+        }
+    }
+    discard_copy(source);
+    Err(SwapError::NoFreeName)
+}
+
+/// Step 4: moves the converted demo at `source` to `path`, the original's
 /// name; when that fails, moves the original back from `kept` and removes
 /// the part file (an adopted twin stays where it is).
-fn place_converted(
-    source: &Path,
-    path: &Path,
-    kept: &Path,
-    is_twin: bool,
-) -> Result<(), SwapError> {
-    let Err(source_err) = move_no_replace(source, path) else {
+fn place_converted(source: &Source, path: &Path, kept: &Path) -> Result<(), SwapError> {
+    let Err(source_err) = move_no_replace(source.path(), path) else {
         return Ok(());
     };
     let restored = move_no_replace(kept, path).is_ok();
     if restored {
-        discard_copy(source, is_twin);
+        discard_copy(source);
     }
     Err(SwapError::PlaceConverted {
         source: source_err,
@@ -182,10 +276,10 @@ fn place_converted(
 
 /// Removes the part file a failed conversion wrote; an adopted twin is the
 /// user's and stays.
-fn discard_copy(source: &Path, is_twin: bool) {
-    if !is_twin {
+fn discard_copy(source: &Source) {
+    if let Source::Part(part) = source {
         // Our own part file, made a moment ago.
-        let _ = std::fs::remove_file(source);
+        let _ = std::fs::remove_file(part);
     }
 }
 
@@ -224,19 +318,31 @@ fn write_checked_copy(
         })
         .and_then(|()| file.sync_all());
     drop(file);
+    let part = Source::Part(part);
     if let Err(e) = written {
-        discard_copy(&part, false);
+        discard_copy(&part);
         return Err(SwapError::WriteCopy(e));
     }
-    let read_back = std::fs::read(&part).map_err(|e| {
-        discard_copy(&part, false);
+    let read_back = std::fs::read(part.path()).map_err(|e| {
+        discard_copy(&part);
         SwapError::WriteCopy(e)
     })?;
-    if read_back != converted || !is_converted_from(original, &read_back, server_infos) {
-        discard_copy(&part, false);
+    if !read_back_matches(original, converted, &read_back, server_infos) {
+        discard_copy(&part);
         return Err(SwapError::CopyNotAsWritten);
     }
-    Ok(part)
+    Ok(part.path().to_path_buf())
+}
+
+/// Whether the part file's bytes `read_back` are what was written,
+/// `converted`, and that is `original` with only the protocol changed.
+fn read_back_matches(
+    original: &[u8],
+    converted: &[u8],
+    read_back: &[u8],
+    server_infos: usize,
+) -> bool {
+    read_back == converted && is_converted_from(original, read_back, server_infos)
 }
 
 /// Whether `converted` is `original` with exactly the protocol bytes changed:
@@ -257,25 +363,6 @@ pub fn is_converted_from(original: &[u8], converted: &[u8], server_infos: usize)
     }
     crate::demo_split::header_protocol(converted) == Some(dem::protocol::NETWORK_PROTOCOL_48)
         && differ == 1 + server_infos
-}
-
-/// Moves the original at `path` to the first free [`kept_path`] name.
-fn keep_original(path: &Path) -> Result<PathBuf, SwapError> {
-    for n in 1..=NAME_TRIES {
-        let Some(kept) = kept_name(path, n) else {
-            break;
-        };
-        if kept.exists() {
-            continue;
-        }
-        match move_no_replace(path, &kept) {
-            Ok(()) => return Ok(kept),
-            // Taken between the check and the move: the next name.
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(SwapError::KeepOriginal(e)),
-        }
-    }
-    Err(SwapError::NoFreeName)
 }
 
 /// The `n`th name an original of `path` can be kept under:
@@ -311,7 +398,7 @@ pub fn partner_of_kept(kept: &Path) -> Option<PathBuf> {
 /// Fails with [`SwapError::InUse`] while another program holds `path` open.
 /// Opens it with no sharing for a moment: the game opens a demo it plays
 /// without letting it be renamed, and a move half done is what this spares.
-fn check_not_in_use(path: &Path) -> Result<(), SwapError> {
+pub(super) fn check_not_in_use(path: &Path) -> Result<(), SwapError> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
@@ -336,6 +423,36 @@ pub fn hash_text(bytes: &[u8]) -> String {
     format!("{:016x}", crate::utils::demo_hasher::fnv1a_hash(bytes))
 }
 
+/// The Duplicates audit's hashes of `bytes`, as it finds them in a file.
+fn hashes_of(bytes: &[u8]) -> ContentHashes {
+    let mut reader = bytes;
+    hl_demo_auditor::archive::hashes_from_reader(&mut reader, bytes.len() as u64)
+        // Reading from memory never fails.
+        .unwrap_or(ContentHashes {
+            size: bytes.len() as u64,
+            head: 0,
+            tail: 0,
+            full: 0,
+        })
+}
+
+/// Whether `bytes` are the converted demo Studio placed: `size_bytes` long
+/// with FNV-1a `hash`.
+pub fn is_placed(bytes: &[u8], size_bytes: u64, hash: &str) -> bool {
+    bytes.len() as u64 == size_bytes && hash_text(bytes) == hash
+}
+
+/// Whether `bytes` are the original of the converted demo Studio placed:
+/// a protocol-47 demo that converting gives exactly those bytes. A file put
+/// at the `_p47` name since (another recording, an edited copy) is not.
+pub fn is_original_of(bytes: &[u8], size_bytes: u64, hash: &str) -> bool {
+    if !is_protocol_47(bytes) {
+        return false;
+    }
+    let mut converted = bytes.to_vec();
+    convert_in_place(&mut converted).is_ok() && is_placed(&converted, size_bytes, hash)
+}
+
 /// What one Undo needs from the record.
 #[derive(Debug, Clone, Copy)]
 pub struct UndoTarget<'a> {
@@ -346,12 +463,15 @@ pub struct UndoTarget<'a> {
     pub twin: Option<&'a Path>,
 }
 
-/// Why an Undo of one demo was refused. Nothing changed in any case.
+/// Why an Undo of one demo was refused.
 #[derive(Debug)]
 pub enum UndoError {
+    /// The demo's folder is not there (a drive unplugged, a share away):
+    /// nothing can be told about the files, so it is tried again later.
+    FolderMissing,
     /// The kept original is no longer at its `_p47` name.
     KeptGone,
-    /// The file at the `_p47` name is not a protocol-47 demo any more.
+    /// The file at the `_p47` name is not the original any more.
     KeptChanged,
     /// The converted demo is not what Studio placed: someone changed it.
     ConvertedChanged,
@@ -359,20 +479,41 @@ pub enum UndoError {
     InUse,
     /// The adopted twin's old name is taken by another file.
     TwinNameTaken,
-    /// A file could not be read or moved.
+    /// What was about to move could not be recorded, so nothing moved.
+    Record(std::io::Error),
+    /// A file could not be read or moved; nothing changed.
     Io(std::io::Error),
+    /// The original could not come back and the converted demo could not
+    /// return to its name either: it is at its moved-aside name, on record,
+    /// for `recover` to finish.
+    HalfDone(std::io::Error),
+}
+
+impl UndoError {
+    /// Whether the files are no longer what the record says, so it can
+    /// never apply again. The rest (a file in use, a folder away) may pass
+    /// later.
+    pub fn is_final(&self) -> bool {
+        matches!(
+            self,
+            Self::ConvertedChanged | Self::KeptGone | Self::KeptChanged
+        )
+    }
 }
 
 impl fmt::Display for UndoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use crate::messages::protocol47 as m;
         match self {
+            Self::FolderMissing => f.write_str(m::UNDO_FOLDER_MISSING),
             Self::KeptGone => f.write_str(m::UNDO_KEPT_GONE),
             Self::KeptChanged => f.write_str(m::UNDO_KEPT_CHANGED),
             Self::ConvertedChanged => f.write_str(m::UNDO_CONVERTED_CHANGED),
             Self::InUse => f.write_str(m::SWAP_IN_USE),
             Self::TwinNameTaken => f.write_str(m::UNDO_TWIN_NAME_TAKEN),
+            Self::Record(e) => f.write_str(&m::swap_not_recorded(e)),
             Self::Io(e) => f.write_str(&m::undo_io(e)),
+            Self::HalfDone(e) => f.write_str(&m::undo_half_done(e)),
         }
     }
 }
@@ -389,52 +530,65 @@ impl From<SwapError> for UndoError {
     }
 }
 
-/// What an Undo left behind: a moved-aside converted demo it could not
-/// remove (Studio's own bytes; safe to delete).
+/// What an Undo did.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Undone {
+    /// A moved-aside converted demo it could not remove (Studio's own
+    /// bytes; safe to delete).
     pub leftover: Option<PathBuf>,
+    /// The Duplicates audit's hashes of each file now under a demo name
+    /// (the original, and an adopted twin back under its own), from the
+    /// bytes already read.
+    pub hashes: Vec<(PathBuf, ContentHashes)>,
 }
 
-/// Puts the original back under its name (see the module doc).
+/// Puts the original back under its name (see the module doc). `record` is
+/// called with where the converted demo is moved aside (`None` when nothing
+/// is) before the first rename; when it fails nothing moves.
 ///
 /// # Errors
-/// [`UndoError`]: refused, nothing changed.
-pub fn undo_swap(target: UndoTarget<'_>) -> Result<Undone, UndoError> {
-    let mut head = [0u8; 16];
-    match std::fs::File::open(target.kept) {
-        Ok(mut f) => {
-            use std::io::Read;
-            f.read_exact(&mut head).map_err(UndoError::Io)?;
-        }
+/// [`UndoError`]: refused; nothing changed but for [`UndoError::HalfDone`].
+pub fn undo_swap(
+    target: UndoTarget<'_>,
+    record: &mut dyn FnMut(Option<&Path>) -> std::io::Result<()>,
+) -> Result<Undone, UndoError> {
+    if !folder_present(target.path) {
+        return Err(UndoError::FolderMissing);
+    }
+    let kept = match std::fs::read(target.kept) {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(UndoError::KeptGone),
         Err(e) => return Err(UndoError::Io(e)),
-    }
-    if !is_protocol_47(&head) {
+    };
+    if !is_original_of(&kept, target.size_bytes, target.hash) {
         return Err(UndoError::KeptChanged);
     }
     check_not_in_use(target.kept)?;
+    let original_hashes = (target.path.to_path_buf(), hashes_of(&kept));
+    drop(kept);
     if !target.path.exists() {
         // The converted demo was moved or deleted: only the original returns.
+        record(None).map_err(UndoError::Record)?;
         move_no_replace(target.kept, target.path).map_err(UndoError::Io)?;
-        return Ok(Undone::default());
+        return Ok(Undone {
+            leftover: None,
+            hashes: vec![original_hashes],
+        });
     }
     check_not_in_use(target.path)?;
     let bytes = std::fs::read(target.path).map_err(UndoError::Io)?;
-    if bytes.len() as u64 != target.size_bytes || hash_text(&bytes) != target.hash {
+    if !is_placed(&bytes, target.size_bytes, target.hash) {
         return Err(UndoError::ConvertedChanged);
     }
+    let converted_hashes = hashes_of(&bytes);
     drop(bytes);
     let aside = match target.twin {
-        Some(twin) => {
-            if twin.exists() {
-                return Err(UndoError::TwinNameTaken);
-            }
-            move_no_replace(target.path, twin).map_err(UndoError::Io)?;
-            twin.to_path_buf()
-        }
-        None => move_aside(target.path)?,
+        Some(twin) if twin.exists() => return Err(UndoError::TwinNameTaken),
+        Some(twin) => twin.to_path_buf(),
+        None => free_aside_name(target.path)?,
     };
+    record(target.twin.is_none().then_some(aside.as_path())).map_err(UndoError::Record)?;
+    move_no_replace(target.path, &aside).map_err(UndoError::Io)?;
     if let Err(e) = move_no_replace(target.kept, target.path) {
         // Put the converted demo back where it was: nothing changed then.
         if let Err(back) = move_no_replace(&aside, target.path) {
@@ -443,31 +597,37 @@ pub fn undo_swap(target: UndoTarget<'_>) -> Result<Undone, UndoError> {
                 target.path.display(),
                 back,
             ));
+            return Err(UndoError::HalfDone(e));
         }
         return Err(UndoError::Io(e));
     }
     if target.twin.is_some() {
-        return Ok(Undone::default());
+        return Ok(Undone {
+            leftover: None,
+            hashes: vec![original_hashes, (aside, converted_hashes)],
+        });
     }
     // The bytes Studio wrote, checked above: removing them is cleanup.
     Ok(Undone {
         leftover: std::fs::remove_file(&aside).err().map(|_| aside),
+        hashes: vec![original_hashes],
     })
 }
 
-/// Moves `path` to a new name beside it, `<path>.<pid>-<n>.undo.part`.
-fn move_aside(path: &Path) -> Result<PathBuf, UndoError> {
-    for n in 0..NAME_TRIES {
-        let mut name = path.as_os_str().to_owned();
-        name.push(format!(".{}-{n}.undo.part", std::process::id()));
-        let aside = PathBuf::from(name);
-        match move_no_replace(path, &aside) {
-            Ok(()) => return Ok(aside),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(UndoError::Io(e)),
-        }
-    }
-    Err(UndoError::Io(std::io::ErrorKind::AlreadyExists.into()))
+/// The suffix of the name a converted demo is moved aside to during Undo:
+/// `<path>.<pid>-<n>.undo.part`.
+pub const ASIDE_SUFFIX: &str = ".undo.part";
+
+/// The first free `<path>.<pid>-<n>.undo.part` name beside `path`.
+fn free_aside_name(path: &Path) -> Result<PathBuf, UndoError> {
+    (0..NAME_TRIES)
+        .map(|n| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(format!(".{}-{n}{ASIDE_SUFFIX}", std::process::id()));
+            PathBuf::from(name)
+        })
+        .find(|aside| !aside.exists())
+        .ok_or_else(|| UndoError::Io(std::io::ErrorKind::AlreadyExists.into()))
 }
 
 #[cfg(test)]

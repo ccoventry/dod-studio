@@ -3,8 +3,9 @@
 //!
 //! A demo is protocol 47 by its header, never by its name. Left out:
 //! - a kept original: a `<stem>_p47.dem` (or `_p47-2` and on) whose partner
-//!   `<stem>.dem` beside it is protocol 48, or one a conversion record lists;
-//!   a protocol-47 file that only happens to have such a name is listed;
+//!   `<stem>.dem` beside it holds the same recording converted (`kept`), or
+//!   one a conversion record lists; a protocol-47 file that only happens to
+//!   have such a name, or sits beside an unrelated `<stem>.dem`, is listed;
 //! - every protocol-48 demo, the converted ones included.
 //!
 //! A demo already converted somewhere is found by its contents, never by its
@@ -16,19 +17,24 @@
 //! before it counts. One beside the demo is adopted by the conversion
 //! (`swap`); one in another folder is only shown, and the demo can still be
 //! converted. No other drive is searched.
+//!
+//! Find also removes the part files a cut-short conversion left beside the
+//! demos it looked at (`recover::sweep_part_files`).
 
-use hl_demo_auditor::{KEY_BYTES, KeyCache, fnv1a_hash};
+use hl_demo_auditor::{KeyCache, comparable_path, fnv1a_hash};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::record::{self, ConvertEntry, path_key};
-use super::swap::partner_of_kept;
+use super::Step;
+use super::kept::is_kept_original;
+use super::record::{self, Live};
+use super::recover::sweep_part_files;
 use crate::patch::protocol47::{
     convert_in_place, converted_path, is_protocol_47, with_protocol_swapped,
 };
+use crate::utils::demo_hasher::read_head;
 
 /// A protocol-47 demo the tab lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -65,6 +71,8 @@ pub struct ConvertedDemo {
 pub struct Listing {
     pub old: Vec<OldDemo>,
     pub converted: Vec<ConvertedDemo>,
+    /// Part files a cut-short conversion left, removed.
+    pub removed_parts: Vec<PathBuf>,
 }
 
 /// Where [`find_old_demos`] looks.
@@ -79,17 +87,19 @@ pub struct Search<'a> {
     pub audit_keys: &'a Path,
 }
 
-/// A file key: size and the FNV-1a of the first [`KEY_BYTES`].
+/// A file key: size and the FNV-1a of the first 64 KB.
 type Key = (u64, u64);
 
 /// The protocol-47 demos in the search's folder, sorted by path, each with
 /// its converted twin when one is found, and the demos converted there that
-/// the records can still undo. `progress(done, total, demo)` is called
-/// before each demo is read; `cancel` stops the search, keeping what it found.
+/// the records can still undo. `progress(step, done, total, demo)` is called
+/// before each demo is read ([`Step::Reading`]) and before each one's twin
+/// is looked for ([`Step::Twins`]); `cancel` stops either pass, keeping what
+/// it found.
 pub fn find_old_demos(
     search: Search<'_>,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(usize, usize, &Path),
+    progress: &mut dyn FnMut(Step, usize, usize, &Path),
 ) -> Listing {
     let mut demos = demos_in(search.folder, search.recursive, cancel);
     demos.sort();
@@ -98,7 +108,10 @@ pub fn find_old_demos(
         search.recursive,
         &record::converted_entries(search.record_dir),
     );
-    let kept: HashSet<String> = converted.iter().map(|c| path_key(&c.kept)).collect();
+    let kept: HashSet<String> = converted
+        .iter()
+        .map(|c| comparable_path(&c.kept))
+        .collect();
     let total = demos.len();
     let mut old: Vec<(PathBuf, u64, Vec<u8>)> = Vec::new();
     let mut folder_keys: HashMap<Key, Vec<PathBuf>> = HashMap::new();
@@ -106,7 +119,7 @@ pub fn find_old_demos(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        progress(done, total, path);
+        progress(Step::Reading, done, total, path);
         let Some((size, head)) = read_head(path) else {
             continue;
         };
@@ -115,17 +128,47 @@ pub fn find_old_demos(
                 .entry((size, fnv1a_hash(&head)))
                 .or_default()
                 .push(path.clone());
-        } else if !kept.contains(&path_key(path)) && !is_kept_original(path) {
+        } else if !kept.contains(&comparable_path(path)) && !is_kept_original(path) {
             old.push((path.clone(), size, head));
         }
     }
-    progress(total, total, search.folder);
-    let audit = (!old.is_empty()).then(|| KeyCache::load(search.audit_keys));
-    let old = old
+    progress(Step::Reading, total, total, search.folder);
+    let old = with_twins(old, &folder_keys, search.audit_keys, cancel, progress);
+    let folders: HashSet<&Path> = std::iter::once(search.folder)
+        .chain(demos.iter().filter_map(|d| d.parent()))
+        .collect();
+    let removed_parts = sweep_part_files(folders, std::time::SystemTime::now());
+    Listing {
+        old,
+        converted,
+        removed_parts,
+    }
+}
+
+/// Each found demo as a row, with its converted twin when one is found
+/// (the folder's own keys first, then the audit's). Each twin check can read
+/// two whole demos, so it reports progress and stops on `cancel`: the rows
+/// not reached are listed with no twin.
+fn with_twins(
+    old: Vec<(PathBuf, u64, Vec<u8>)>,
+    folder_keys: &HashMap<Key, Vec<PathBuf>>,
+    audit_keys: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Step, usize, usize, &Path),
+) -> Vec<OldDemo> {
+    let audit = (!old.is_empty()).then(|| KeyCache::load(audit_keys));
+    let total = old.len();
+    let rows: Vec<OldDemo> = old
         .into_iter()
-        .map(|(path, size, head)| {
-            let twin = converted_head_key(&head, size)
-                .and_then(|key| find_twin(&path, key, &folder_keys, audit.as_ref()));
+        .enumerate()
+        .map(|(i, (path, size, head))| {
+            let twin = if cancel.load(Ordering::Relaxed) {
+                None
+            } else {
+                progress(Step::Twins, i, total, &path);
+                converted_head_key(&head, size)
+                    .and_then(|key| find_twin(&path, key, folder_keys, audit.as_ref()))
+            };
             let p48 = converted_path(&path);
             let unrelated_p48 = (p48.is_file()
                 && twin
@@ -140,7 +183,10 @@ pub fn find_old_demos(
             }
         })
         .collect();
-    Listing { old, converted }
+    if let Some(last) = rows.last() {
+        progress(Step::Twins, total, total, &last.path);
+    }
+    rows
 }
 
 /// Every `.dem` in `folder`, or under it when `recursive`.
@@ -163,37 +209,23 @@ fn demos_in(folder: &Path, recursive: bool, cancel: &AtomicBool) -> Vec<PathBuf>
 
 /// The records' converted demos that lie in `folder` (under it when
 /// `recursive`) and are still there.
-fn converted_in(
-    folder: &Path,
-    recursive: bool,
-    entries: &[(PathBuf, ConvertEntry)],
-) -> Vec<ConvertedDemo> {
-    let root = path_key(folder);
-    let root = root.trim_end_matches(std::path::MAIN_SEPARATOR);
-    let sub = format!("{root}{}", std::path::MAIN_SEPARATOR);
+fn converted_in(folder: &Path, recursive: bool, entries: &[Live]) -> Vec<ConvertedDemo> {
+    let root = comparable_path(folder);
+    let sub = format!("{root}\\");
     entries
         .iter()
-        .filter(|(_, e)| {
-            let dir = e.path.parent().map(path_key).unwrap_or_default();
+        .filter(|l| {
+            let dir = l.entry.path.parent().map(comparable_path).unwrap_or_default();
             let inside = dir == root || (recursive && dir.starts_with(&sub));
-            inside && e.path.is_file()
+            inside && l.entry.path.is_file()
         })
-        .map(|(record, e)| ConvertedDemo {
-            path: e.path.clone(),
-            kept: e.kept.clone(),
-            twin: e.twin.clone(),
-            record: record.clone(),
+        .map(|l| ConvertedDemo {
+            path: l.entry.path.clone(),
+            kept: l.entry.kept.clone(),
+            twin: l.entry.twin.clone(),
+            record: l.record.clone(),
         })
         .collect()
-}
-
-/// `path`'s size and first [`KEY_BYTES`] (all of it when shorter), or
-/// `None` when it can't be read.
-fn read_head(path: &Path) -> Option<(u64, Vec<u8>)> {
-    let size = std::fs::metadata(path).ok()?.len();
-    let mut head = vec![0; size.min(KEY_BYTES) as usize];
-    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
-    Some((size, head))
 }
 
 /// The key a demo with this `head` and `size` has once converted: the
@@ -219,7 +251,7 @@ fn find_twin(
     let mut seen = HashSet::new();
     let mut converted: Option<Vec<u8>> = None;
     for candidate in candidates {
-        if !seen.insert(path_key(&candidate)) || is_same_file(&candidate, path) {
+        if !seen.insert(comparable_path(&candidate)) || is_same_file(&candidate, path) {
             continue;
         }
         if converted.is_none() {
@@ -257,20 +289,6 @@ fn is_beside(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Whether `path` is a kept original by its name and its partner: a
-/// `_p47` name whose `<stem>.dem` beside it is a protocol-48 demo.
-fn is_kept_original(path: &Path) -> bool {
-    partner_of_kept(path).is_some_and(|partner| {
-        let mut head = [0u8; 16];
-        std::fs::File::open(&partner)
-            .and_then(|mut f| f.read_exact(&mut head))
-            .is_ok_and(|()| {
-                crate::demo_split::header_protocol(&head)
-                    == Some(dem::protocol::NETWORK_PROTOCOL_48)
-            })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,7 +322,7 @@ mod tests {
         find_old_demos(
             search(dir, &records, &keys),
             &AtomicBool::new(false),
-            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
         )
     }
 
@@ -340,7 +358,7 @@ mod tests {
                 ..search(&dir, &records, &keys)
             },
             &AtomicBool::new(false),
-            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
         );
         assert_eq!(names(&flat.old), vec!["looks_p48.dem"]);
     }
@@ -350,8 +368,51 @@ mod tests {
         let dir = Scratch::new("p47_find_kept");
         std::fs::write(dir.join("match.dem"), recording(1)).unwrap();
         std::fs::write(dir.join("match_p47.dem"), as_protocol_47(&recording(1))).unwrap();
-        std::fs::write(dir.join("match_p47-2.dem"), as_protocol_47(&recording(2))).unwrap();
+        std::fs::write(dir.join("match_p47-2.dem"), as_protocol_47(&recording(1))).unwrap();
         assert!(find(&dir).old.is_empty());
+    }
+
+    /// `X_p47.dem` beside an unrelated protocol-48 `X.dem` is not a kept
+    /// original: it holds another recording, so it is offered.
+    #[test]
+    fn a_p47_name_beside_an_unrelated_demo_is_offered() {
+        let dir = Scratch::new("p47_find_unrelated_partner");
+        std::fs::write(dir.join("match.dem"), recording(1)).unwrap();
+        let mut other = recording(2);
+        other[3000] ^= 1;
+        std::fs::write(dir.join("match_p47.dem"), as_protocol_47(&other)).unwrap();
+        assert_eq!(names(&find(&dir).old), vec!["match_p47.dem"]);
+    }
+
+    /// The twin pass reports its own step, and Cancel stops it: the rows
+    /// not reached are listed with no twin.
+    #[test]
+    fn the_twin_pass_reports_progress_and_stops_on_cancel() {
+        let dir = Scratch::new("p47_find_twin_progress");
+        std::fs::write(dir.join("a.dem"), as_protocol_47(&recording(1))).unwrap();
+        std::fs::write(dir.join("a_p48.dem"), recording(1)).unwrap();
+        std::fs::write(dir.join("b.dem"), as_protocol_47(&recording(2))).unwrap();
+        std::fs::write(dir.join("b_p48.dem"), recording(2)).unwrap();
+        let (records, keys) = (dir.join("records"), dir.join("keys.json"));
+        let mut steps = Vec::new();
+        let found = find_old_demos(
+            search(&dir, &records, &keys),
+            &AtomicBool::new(false),
+            &mut |step, done, total, _| steps.push((step, done, total)),
+        );
+        assert!(steps.contains(&(Step::Twins, 0, 2)));
+        assert!(steps.contains(&(Step::Twins, 2, 2)));
+        assert!(found.old.iter().all(|d| d.twin.is_some()));
+
+        let cancel = AtomicBool::new(false);
+        let found = find_old_demos(search(&dir, &records, &keys), &cancel, &mut |step, _, _, _| {
+            if step == Step::Twins {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        });
+        assert_eq!(found.old.len(), 2);
+        assert!(found.old[0].twin.is_some());
+        assert!(found.old[1].twin.is_none());
     }
 
     #[test]
@@ -451,7 +512,7 @@ mod tests {
                 audit_keys: &keys,
             },
             &AtomicBool::new(false),
-            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
         );
         let one = row(&found, "old.dem").twin.clone().unwrap();
         assert!(is_same_file(&one.path, &twin));
