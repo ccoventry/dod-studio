@@ -225,3 +225,21 @@ fn the_audit_keys_learn_both_files() {
     assert_ne!(converted.head, kept.head);
     assert_ne!(converted.full, kept.full);
 }
+
+#[test]
+fn an_empty_batch_converts_nothing_and_records_nothing() {
+    let s = Setup::new("p47_run_empty");
+    let outcome = convert_all(&[], s.places(), 7, &mut |_, _, _| {}).unwrap();
+    assert_eq!(outcome, Outcome::default());
+    assert!(record::batches(&s.records).is_empty());
+}
+
+#[test]
+fn the_same_demo_picked_twice_is_converted_once() {
+    let s = Setup::new("p47_run_twice");
+    let a = s.old("a.dem", 1);
+    let outcome = convert_all(&picks(&[&a, &a]), s.places(), 7, &mut |_, _, _| {}).unwrap();
+    assert_eq!(outcome.done.len(), 1);
+    assert_eq!(outcome.skipped.len(), 1);
+    assert!(!s.demos.join("a_p47-2.dem").exists());
+}

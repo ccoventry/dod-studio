@@ -89,6 +89,10 @@ pub fn convert_all(
     now_unix_secs: u64,
     on_done: &mut dyn FnMut(usize, usize, &Path),
 ) -> std::io::Result<Outcome> {
+    if picks.is_empty() {
+        // No record for a batch of nothing: Undo would offer it.
+        return Ok(Outcome::default());
+    }
     let mut file = record::start_batch(places.record_dir, now_unix_secs)?;
     let mut outcome = Outcome {
         record: Some(file.path.clone()),
