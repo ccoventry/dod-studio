@@ -385,20 +385,6 @@ fn another_build_a_running_studio_placed_is_never_replaced() {
 }
 
 #[test]
-fn the_move_without_replace_never_overwrites() {
-    let dir = Scratch::new("build_placement_move");
-    let (from, to) = (dir.join("part"), dir.join("slot.bsp"));
-    std::fs::write(&from, b"ours").unwrap();
-    std::fs::write(&to, b"theirs").unwrap();
-    let err = move_no_replace(&from, &to).unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
-    assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
-    std::fs::remove_file(&to).unwrap();
-    move_no_replace(&from, &to).unwrap();
-    assert_eq!(std::fs::read(&to).unwrap(), b"ours");
-}
-
-#[test]
 fn the_start_up_sweep_removes_only_studios_unfinished_copies() {
     let i = install("sweep");
     let maps = i.addon.join("maps");

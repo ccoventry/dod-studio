@@ -158,6 +158,91 @@ pub fn cli_summary(converted: usize, failed: usize) -> String {
 /// `--output` names one file, so it takes one demo.
 pub const CLI_OUTPUT_NEEDS_ONE_DEMO: &str = "--output names one file: give one demo with it, or leave it out to write each copy beside its demo";
 
+// ── patch/protocol47_files (#1553): converting in place, and Undo ─────────
+
+pub fn swap_cannot_read(err: impl Display) -> String {
+    format!("could not read it: {err}")
+}
+
+pub const SWAP_READ_ONLY: &str =
+    "it is marked read-only: clear that in its Properties to convert it";
+
+pub const SWAP_IN_USE: &str =
+    "another program has it open (the game playing it?): close that and try again";
+
+pub fn swap_cannot_write(err: impl Display) -> String {
+    format!("the converted copy could not be written beside it: {err}")
+}
+
+pub const SWAP_COPY_NOT_AS_WRITTEN: &str =
+    "the converted copy read back differently from what was written, so nothing was renamed";
+
+pub const SWAP_NO_FREE_NAME: &str = "every _p47 name to keep the original under is taken";
+
+pub fn swap_cannot_keep(err: impl Display) -> String {
+    format!("the original could not be renamed to keep it (nothing changed): {err}")
+}
+
+pub fn swap_cannot_place(err: impl Display, restored: bool, kept: impl Display) -> String {
+    if restored {
+        format!(
+            "the converted demo could not take the original's name, so the original was put back (nothing changed): {err}"
+        )
+    } else {
+        format!(
+            "the converted demo could not take the original's name, and the original could not be put back: it is safe at {kept}. {err}"
+        )
+    }
+}
+
+pub const UNDO_KEPT_GONE: &str =
+    "the original is no longer at its _p47 name, so there is nothing to put back";
+
+pub const UNDO_KEPT_CHANGED: &str =
+    "the file at the original's _p47 name is no longer a protocol-47 demo, so it was left alone";
+
+pub const UNDO_CONVERTED_CHANGED: &str = "the converted demo changed after Studio wrote it, so it was left alone; the original stays at its _p47 name";
+
+pub const UNDO_TWIN_NAME_TAKEN: &str =
+    "another file now has the name the converted demo came from, so it was left alone";
+
+pub fn undo_io(err: impl Display) -> String {
+    format!("could not move the files back (nothing changed): {err}")
+}
+
+/// Undo could not put the converted demo back after the original failed to
+/// move: it is safe beside it under a temporary name.
+pub fn undo_put_back_failed(aside: impl Display, path: impl Display, err: impl Display) -> String {
+    format!(
+        "**Protocol-47 undo**: the converted demo for `{path}` could not be put back and is at `{aside}`: {err}"
+    )
+}
+
+/// A demo was converted but its Undo record could not be saved.
+pub fn record_not_saved(record: impl Display, kept: impl Display, err: impl Display) -> String {
+    format!(
+        "**Protocol-47 convert**: the Undo record `{record}` could not be saved ({err}); the original is kept at `{kept}`."
+    )
+}
+
+pub fn record_not_updated(record: impl Display, err: impl Display) -> String {
+    format!("**Protocol-47 undo**: the record `{record}` could not be updated: {err}")
+}
+
+pub fn swap_skipped(path: impl Display, reason: &str) -> String {
+    format!("[protocol 47] not converted: {path}: {reason}")
+}
+
+pub fn undo_skipped(path: impl Display, reason: &str) -> String {
+    format!("[protocol 47] not put back: {path}: {reason}")
+}
+
+pub fn audit_keys_not_saved(file: impl Display, err: impl Display) -> String {
+    format!(
+        "[protocol 47] the Duplicates audit's keys `{file}` could not be updated ({err}): its next scan reads the converted demos again"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -552,9 +552,12 @@ pub fn changed_demos_with_progress(
 ) -> Vec<String> {
     let mut changed = Vec::new();
     for (i, d) in demos.iter().enumerate() {
+        // The same recording in the other protocol (converted in place from
+        // protocol 47, #1553) is not a changed demo: its ticks line up.
         if !d.file_key.is_empty()
             && Path::new(&d.path).is_file()
-            && demo_file_key(Path::new(&d.path)).is_some_and(|key| key != d.file_key)
+            && native::utils::demo_hasher::is_same_recording(Path::new(&d.path), &d.file_key)
+                == Some(false)
         {
             changed.push(d.path.clone());
         }
@@ -826,7 +829,15 @@ fn skip_known(
     for (path, key) in &entries {
         let path_text = path.to_string_lossy().into_owned();
         let queued_key = known_by_path.get(&same_path_key(&path_text));
-        if key.as_deref().is_some_and(|k| queued_key == Some(&k)) {
+        // A queued demo converted in place from protocol 47 (#1553), or put
+        // back by Undo, is the same recording: its highlights still hold.
+        let same_recording = || {
+            queued_key.is_some_and(|q| {
+                !q.is_empty()
+                    && native::utils::demo_hasher::is_same_recording(path, q) == Some(true)
+            })
+        };
+        if key.as_deref().is_some_and(|k| queued_key == Some(&k)) || same_recording() {
             unchanged += 1;
             continue;
         }

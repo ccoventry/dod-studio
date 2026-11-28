@@ -716,3 +716,29 @@ fn the_frontend_mirrors_the_highlights_version() {
         "studio/src/scan_version.js must say `{line}`"
     );
 }
+
+/// A queued demo converted in place from protocol 47 (#1553) is neither
+/// changed for Start Capture nor scanned again: the same recording with other
+/// protocol fields.
+#[test]
+fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
+    let scratch = Scratch::new("converted_in_place");
+    let demo = scratch.path().join("old.dem");
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-fixtures/ci_fixture.dem"
+    );
+    let p48 = std::fs::read(fixture).unwrap();
+    let p47 = native::patch::protocol47::with_protocol_swapped(&p48).unwrap();
+    std::fs::write(&demo, &p47).unwrap();
+    let known = vec![KnownDemo {
+        path: demo.to_string_lossy().into_owned(),
+        file_key: demo_file_key(&demo).unwrap(),
+    }];
+    std::fs::write(&demo, &p48).unwrap();
+    assert_ne!(demo_file_key(&demo).unwrap(), known[0].file_key);
+    assert!(changed_demos_with_progress(&known, |_, _| {}).is_empty());
+    let (keep, _, unchanged, _) = skip_known(vec![demo.clone()], &known, &mut |_, _| {});
+    assert!(keep.is_empty());
+    assert_eq!(unchanged, 1);
+}

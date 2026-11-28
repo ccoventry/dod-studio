@@ -35,9 +35,59 @@ pub fn key_text((size, header_hash): (u64, u64)) -> String {
     FileKey { size, header_hash }.to_text()
 }
 
+/// Whether the demo at `path` is still the recording a project saved the key
+/// text `expected` of: its own key, or the key it has in the other protocol
+/// (`patch::protocol47::with_protocol_swapped`), so a demo converted in place
+/// from protocol 47 (#1553), or put back by Undo, is not taken for another
+/// file. `None` when it can't be read. Reads the first 64 KB.
+pub fn is_same_recording(path: &Path, expected: &str) -> Option<bool> {
+    use std::io::Read;
+    let size = std::fs::metadata(path).ok()?.len();
+    let mut head = vec![0; size.min(hl_demo_auditor::KEY_BYTES) as usize];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    Some(head_is_recording(&head, size, expected))
+}
+
+/// [`is_same_recording`] for a demo's first bytes already in memory.
+fn head_is_recording(head: &[u8], size: u64, expected: &str) -> bool {
+    key_text(demo_key_of_head(head, size)) == expected
+        || crate::patch::protocol47::with_protocol_swapped(head)
+            .is_some_and(|other| key_text(demo_key_of_head(&other, size)) == expected)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fixture's key matches the fixture, and its protocol-47 twin's key
+    /// matches it too (and the other way round); an unrelated key does not.
+    #[test]
+    fn a_demo_in_the_other_protocol_is_the_same_recording() {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let p48 = std::fs::read(fixture).unwrap();
+        let p47 = crate::patch::protocol47::tests_support::as_protocol_47(&p48);
+        let size = p48.len() as u64;
+        let key48 = key_text(demo_key_of_head(&p48, size));
+        let key47 = key_text(demo_key_of_head(&p47, size));
+        assert_ne!(key47, key48);
+        let head = hl_demo_auditor::KEY_BYTES as usize;
+        assert!(head_is_recording(&p48[..head], size, &key48));
+        assert!(head_is_recording(&p48[..head], size, &key47));
+        assert!(head_is_recording(&p47[..head], size, &key48));
+        assert!(!head_is_recording(&p48[..head], size + 1, &key47));
+        assert!(!head_is_recording(&p48[..head], size, "1-00"));
+
+        let dir = std::env::temp_dir().join(format!("demo_key_swap_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("converted.dem");
+        std::fs::write(&path, &p48).unwrap();
+        assert_eq!(is_same_recording(&path, &key47), Some(true));
+        assert_eq!(is_same_recording(&dir.join("gone.dem"), &key47), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_in_memory_key_matches_the_on_disk_one() {

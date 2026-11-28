@@ -661,7 +661,7 @@ fn link_copy(from: &Path, part: &Path, slot: &Path) -> std::io::Result<Linked> {
         Ok(()) => Ok(Linked::Linked),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(Linked::SlotTaken),
         Err(_) if slot.exists() => Ok(Linked::SlotTaken),
-        Err(_) => match move_no_replace(part, slot) {
+        Err(_) => match crate::sys::file_move::move_no_replace(part, slot) {
             Ok(()) => Ok(Linked::Linked),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(Linked::SlotTaken),
             Err(e) => Err(e),
@@ -670,32 +670,6 @@ fn link_copy(from: &Path, part: &Path, slot: &Path) -> std::io::Result<Linked> {
     // Gone already after a rename; the slot keeps the bytes after a link.
     let _ = std::fs::remove_file(part);
     linked
-}
-
-/// Moves `from` to `to`, failing with `AlreadyExists` when `to` exists:
-/// Windows' `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` (std's rename
-/// replaces).
-#[cfg(windows)]
-fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    unsafe extern "system" {
-        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
-    }
-    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
-    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
-    let (from_w, to_w) = (wide(from), wide(to));
-    // SAFETY: both are NUL-terminated wide strings that outlive the call.
-    let moved = unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), MOVEFILE_WRITE_THROUGH) };
-    if moved != 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(not(windows))]
-fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::hard_link(from, to).and_then(|()| std::fs::remove_file(from))
 }
 
 /// Removes the builds of `sessions` from `addon`'s maps folder: each one

@@ -103,7 +103,21 @@ pub fn seed_analysis(root: &Path, original: &Path, copy: &Path, peak_after: Opti
         return;
     };
     analysis.demo_info.peak_packet_entities = peak_after;
-    let _ = analysis::cache::store(root, copy, &file_info, &analysis);
+    seed_entry(root, copy, &file_info, &analysis);
+}
+
+/// Stores `analysis` as the analyzer cache entry of the file now at `copy`,
+/// stamped with that file's size and modified time: for a copy whose
+/// original's entry was read before the files moved (the in-place
+/// protocol-47 conversion, `protocol47_files::cache`, #1553). Best-effort:
+/// an entry not written is a parse the next time.
+pub fn seed_entry(
+    root: &Path,
+    copy: &Path,
+    file_info: &analysis::cache::FileInfo,
+    analysis: &analysis::Analysis,
+) {
+    let _ = analysis::cache::store(root, copy, file_info, analysis);
 }
 
 /// Stamps the copy's folder as just used. Best-effort: a copy whose stamp

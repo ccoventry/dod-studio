@@ -362,11 +362,13 @@ pub fn check_sources_unchanged(streaks: &[CaptureStreak]) -> Result<(), String> 
             .file_name()
             .unwrap_or(path.as_os_str())
             .to_string_lossy();
-        let Some(key) = crate::utils::demo_hasher::demo_key_text(path) else {
-            return Err(crate::messages::source_demo_unreadable(name));
-        };
-        if key != expected {
-            return Err(crate::messages::source_demo_changed(name));
+        // A demo converted from protocol 47 in place (#1553), or put back by
+        // Undo, is the same recording with other protocol fields: every tick
+        // still lines up.
+        match crate::utils::demo_hasher::is_same_recording(path, expected) {
+            None => return Err(crate::messages::source_demo_unreadable(name)),
+            Some(false) => return Err(crate::messages::source_demo_changed(name)),
+            Some(true) => {}
         }
     }
     Ok(())
