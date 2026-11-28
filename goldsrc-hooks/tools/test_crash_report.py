@@ -1,8 +1,13 @@
 """crash_report.py's log reading: hangs and slow loads (#1557).
 
-usage: python -m unittest test_crash_report   (from this folder)
+usage: python -I test_crash_report.py
 """
+import os
+import sys
 import unittest
+
+# `python -I` leaves the script folder off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from crash_report import SLOW_LOAD_WHERE, log_crashes
 
@@ -30,6 +35,10 @@ class SlowLoadTests(unittest.TestCase):
 
     def test_a_slow_load_that_came_back_is_not_listed(self):
         self.assertEqual(log_crashes([START, SLOW, SLOW_END], "2026-11-28", 8), [])
+
+    def test_a_slow_load_that_became_a_hang_under_a_debugger_is_not_listed(self):
+        # With a debugger attached no HANG block is logged, only HANG-END.
+        self.assertEqual(log_crashes([START, SLOW, HANG_END], "2026-11-28", 8), [])
 
     def test_a_slow_load_that_became_a_hang_is_listed_once_as_that_hang(self):
         found = log_crashes([START, SLOW, HANG, HANG_END], "2026-11-28", 8)

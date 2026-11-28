@@ -136,11 +136,12 @@ def hang_outcome(lines, start):
 
 def slow_load_ended(lines, start):
     """Whether the slow load logged just before `start` ended in this session:
-    frames came back (SLOW-LOAD-END) or it became a hang (listed by itself)."""
+    frames came back (SLOW-LOAD-END) or it became a hang (listed by itself).
+    A hang with a debugger attached logs no HANG block, only its HANG-END."""
     for line in lines[start:]:
         m = HEADER.match(line)
         msg = m.group("msg") if m else ""
-        if msg.startswith(SLOW_LOAD_END) or HANG.match(msg):
+        if msg.startswith(SLOW_LOAD_END) or HANG.match(msg) or HANG_END.match(msg):
             return True
         if msg.startswith("goldsrc-hooks worker thread started"):
             break

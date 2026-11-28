@@ -74,8 +74,8 @@
 //!   many textures, how long since the last), no stack and no dump, then a
 //!   `SLOW-LOAD-END:` line when frames come back;
 //! - a hang when no texture has arrived for the threshold, or the stall has
-//!   lasted [`SLOW_LOAD_LIMIT`] thresholds whatever arrives (a trickle of
-//!   textures is not a load making progress).
+//!   lasted [`SLOW_LOAD_LIMIT`] thresholds and at least [`SLOW_LOAD_FLOOR`],
+//!   whatever arrives (a trickle of textures is not a load making progress).
 //!
 //! A slow load that turns into a hang logs `SLOW-LOAD:`, then the `HANG:`
 //! block, then `HANG-END:` if frames come back, and no `SLOW-LOAD-END:`; it
@@ -105,15 +105,29 @@ pub const DEFAULT_SECONDS: f32 = 20.0;
 /// How recent the last texture must be for a stall to count as a slow load.
 /// Inside a working HD load textures arrive every 5-20 ms; the longest gap
 /// between them is a folder index built on first use (a cold listing of the
-/// 2,776-file world folder took about 3 s, #1557). 5 s covers that and is
-/// well under the threshold, so a loader that has stopped is not called a
-/// slow load (it becomes a hang once it has been quiet for the threshold).
+/// 2,776-file world folder took about 3 s, #1557). 5 s covers that, and a
+/// loader that has stopped for longer is not called a slow load (it becomes a
+/// hang once it has been quiet for the threshold, or at once when the
+/// threshold is lowered to this or below).
 const SLOW_LOAD_RECENT: Duration = Duration::from_secs(5);
 
 /// A stall this many thresholds long is a hang even while textures still
-/// trickle in (120 s at the default). The longest HD first-map load that came
-/// back in the hook logs from 2026-11-12 to 11-28 was 87 s.
+/// trickle in (120 s at the default).
 const SLOW_LOAD_LIMIT: u32 = 6;
+
+/// The least a stall may last before it is a hang whatever the threshold and
+/// however the textures arrive. Lowering the cvar (5 s gives 30 s by
+/// [`SLOW_LOAD_LIMIT`]) must not turn a working HD load into a hang: the
+/// longest first load that came back in the hook logs from 2026-11-12 to
+/// 11-28 was 87 s (#1557).
+const SLOW_LOAD_FLOOR: Duration = Duration::from_secs(120);
+
+/// How long a stall may last, with textures still arriving, before it is a hang.
+fn slow_load_limit(threshold: Duration) -> Duration {
+    threshold
+        .saturating_mul(SLOW_LOAD_LIMIT)
+        .max(SLOW_LOAD_FLOOR)
+}
 
 /// The cvar's range. Under a second would report ordinary hitches.
 const MIN_SECONDS: f32 = 1.0;
@@ -312,7 +326,7 @@ impl Watch {
             return Event::Nothing;
         }
         let quiet = now.saturating_sub(self.moved);
-        if quiet >= after || stalled >= after.saturating_mul(SLOW_LOAD_LIMIT) {
+        if quiet >= after || stalled >= slow_load_limit(after) {
             self.reported = true;
             return Event::Hung(stalled);
         }
@@ -913,6 +927,31 @@ mod tests {
         assert_eq!(
             watch.step(1, loads, secs(limit), AFTER),
             Event::Hung(secs(limit - 1))
+        );
+    }
+
+    #[test]
+    fn a_lowered_threshold_does_not_turn_a_working_load_into_a_hang() {
+        // Threshold 5 s: 6 x 5 = 30 s would call a 60 s load with textures
+        // arriving every second a hang; the floor keeps it a slow load.
+        let after = Some(secs(5));
+        let mut watch = Watch::new(secs(0));
+        watch.step(1, 0, secs(1), after);
+        let mut events = Vec::new();
+        for t in 2..=61 {
+            events.push(watch.step(1, t as u32, secs(t), after));
+        }
+        assert!(
+            events
+                .iter()
+                .all(|e| matches!(e, Event::Nothing | Event::SlowLoad(..))),
+            "{events:?}"
+        );
+        assert_eq!(slow_load_limit(secs(5)), secs(120));
+        assert_eq!(slow_load_limit(secs(60)), secs(360));
+        assert_eq!(
+            watch.step(2, 61, secs(62), after),
+            Event::SlowLoadEnded(secs(61), 61)
         );
     }
 
