@@ -167,6 +167,7 @@ mod tests {
 
         let stamp = find_server_info(&bytes).unwrap();
 
+        assert_eq!(stamp.protocol, 48);
         assert_eq!(stamp.map_checksum(), 0x801b_771f);
         assert_eq!(stamp.player_index, 0);
         assert_eq!(stamp.max_players, 32);
@@ -182,6 +183,7 @@ mod tests {
         let stamp = find_server_info(&bytes).unwrap();
 
         assert_eq!(stamp.map_checksum(), 0x801b_771f);
+        assert_eq!(stamp.protocol, 47);
         assert_eq!(stamp.max_players, 16);
     }
 

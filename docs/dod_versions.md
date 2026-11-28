@@ -4,15 +4,15 @@ R&D notes. Goal: say which DoD version (1.0, 1.1, 1.1b, 1.1c, 1.2, 1.3) a demo w
 
 ## The fingerprint
 
-Every demo's first `svc_serverinfo` carries a 16-byte MD5 of the server's `client.dll` (`SvcServerInfo::client_dll_hash`, bytes 13..29 of the message counted from its id byte). `dod::server_info::find_server_info` reads it (with the map checksum); `native/examples/client_dll_hash_probe.rs` runs it over the first 64 KB of each demo and counts the values.
+Every demo's first `svc_serverinfo` carries a 16-byte value believed to be the MD5 of the server's `client.dll` (not confirmed, see the caveats below) (`SvcServerInfo::client_dll_hash`, bytes 13..29 of the message counted from its id byte). `dod::server_info::find_server_info` reads it (with the map checksum); `native/examples/client_dll_hash_probe.rs` runs it over the first 64 KB of each demo and counts the values.
 
 Survey, 2026-11-28: 533 demos (the pre-Anniversary install's `dod\` folder plus a Downloads folder of community and 2004-era demos).
 
 | Hash | Demos | What it is |
 |---|---|---|
 | `00000000000000000000000000000000` | 525 | A modern 1.3 server. Says nothing about the version. |
-| `2fd1fa826241265fde6417902a3d4790` | 6 | Old wire format (below). `shock_vs_3h_merderet_022304_hltv_round1/2` (Feb 23 2004, protocol 47), `chemille-gamewyze-fx-1/2`, `anzio-mts-neohunting-1/2`. |
-| `2046de1cb25d49529e2a3dfe65784d56` | 2 | 1.3 wire format. `rr1-dice-xeno-1/2`. |
+| `2fd1fa826241265fde6417902a3d4790` | 6 | Old wire format (below). `shock_vs_3h_merderet_022304_hltv_round1/2` (Feb 23 2004, protocol 47, untouched), `chemille-gamewyze-fx-1/2`, `anzio-mts-neohunting-1/2` (read as protocol 48 because HLAE's demo tools rewrote them from 47, #1541). |
+| `2046de1cb25d49529e2a3dfe65784d56` | 2 | 1.3 wire format: an early 1.3 build or 1.2. `rr1-dice-xeno-1/2`. |
 
 Every demo had a readable server info.
 
@@ -21,10 +21,11 @@ Every demo had a readable server info.
 | Claim | Status |
 |---|---|
 | The hash is in every demo, in the same place, for protocol 47 and 48 | Verified on 533 demos. |
-| A modern 1.3 server sends zeros | Verified (525 of 525 modern demos). |
+| A modern 1.3 server sends zeros | Verified (525 of 533, every demo not from 2004). |
 | `2fd1...` is the old wire format (43 clientdata delta fields, 15 weapon_data, event fparam divisor 100, VGUIMenu size 1, WeaponList 9 bytes, `shell_small/medium/large/mg42.mdl` precached, no `models/shells.mdl`) | Verified from the demos (#1542). |
 | `2046...` is already on the 1.3 wire format (39/10 fields, divisor 8192, VGUIMenu 5, WeaponList 10, `shells.mdl`) | Verified from the demos (#1542). |
-| `2fd1...` is 1.1c, `2046...` is 1.2 | **Unverified.** Inferred from the release dates (Valve wiki: 1.1 Nov 14 2003, 1.1b Nov 19 2003, 1.1c Dec 10 2003, 1.2 May 19 2004) against the demo dates. No `client.dll` of 1.1 to 1.2 has been found to hash. |
+| The current 1.3 `client.dll` hashes to `ad920d027a2ab7ea22ced55c89ecae87` (977,816 bytes, the same file in stock, PRE and POST) | Verified as a file hash. It is not `2046...`, so `2046...` is an earlier build. |
+| `2fd1...` is 1.1c, `2046...` is 1.2 or an early 1.3 build | **Unverified.** Inferred from the release dates (Valve wiki: 1.1 Nov 14 2003, 1.1b Nov 19 2003, 1.1c Dec 10 2003, 1.2 May 19 2004) against the demo dates. No `client.dll` of 1.1 to 1.2 has been found to hash. |
 | A real `client.dll` of 1.0 hashes to `dd2137a800348ffa7dd1ba0aca15338c` | Verified as a file hash, see below. Not seen in any demo. |
 
 ### The 1.0 `client.dll`
@@ -45,7 +46,7 @@ A zero hash is every modern server, so there is nothing to name. The wire format
 | `VGUIMenu` registered size | 1 | 5 |
 | `WeaponList` message size | 9 bytes | 10 |
 | Shell models precached | `shell_small/medium/large/mg42.mdl` | `shells.mdl` |
-| Network protocol | 47 (2004 HLTV demos) or 48 | 48 |
+| Network protocol | 47 (untouched 2004 HLTV demos); 48 once HLAE's demo tools have rewritten one (#1541) | 48 |
 
 The stock 1.3 `client.dll` crashes on the first shell eject in an old-format demo unless `cl_bulletejects 0`; the hook DLL's tempent fix covers it.
 

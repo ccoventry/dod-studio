@@ -1,7 +1,7 @@
 //! Which `client.dll` build each demo's server was running (#1542).
 //!
-//! Every demo's first `svc_serverinfo` carries a 16-byte MD5 of the server's
-//! `client.dll`. A modern 1.3 server sends zeros; an old one sends a real
+//! Every demo's first `svc_serverinfo` carries a 16-byte value believed to be the
+//! MD5 of the server's `client.dll` (unconfirmed, `docs/dod_versions.md`). A modern 1.3 server sends zeros; an old one sends a real
 //! hash, which names the DoD version once the hash is known
 //! (`docs/dod_versions.md`).
 //!
@@ -30,6 +30,14 @@ const READ_LEN: u64 = 64 * 1024;
 /// `client.dll` file of that version; the rest are inferred from a demo's date
 /// and wire format (`docs/dod_versions.md`).
 const KNOWN: &[(&str, &str)] = &[
+    (
+        "dd2137a800348ffa7dd1ba0aca15338c",
+        "1.0 (verified file hash, not seen in a demo)",
+    ),
+    (
+        "ad920d027a2ab7ea22ced55c89ecae87",
+        "current 1.3 (verified file hash, not seen in a demo)",
+    ),
     (
         "2fd1fa826241265fde6417902a3d4790",
         "old wire format, probably 1.1c (unverified)",

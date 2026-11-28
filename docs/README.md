@@ -8,7 +8,6 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [coding_standards.md](coding_standards.md) — how code here is written: one area per file, one task per function, names, types, errors, duplication, tests.
 - [goldsrc_dod_quirks.md](goldsrc_dod_quirks.md) — engine and DoD behaviour the pipeline depends on. Read before touching capture or patching.
 - [vac_safety.md](vac_safety.md) — what keeps the hook DLL away from VAC-secured servers.
-- [dod_versions.md](dod_versions.md) — which DoD version a demo was recorded on: the client.dll fingerprint in its server info, what is verified (#1542).
 
 ## Capture and render
 - [hlae_protocols.md](hlae_protocols.md) — launching HLAE, how a batch ends, checking a take.
@@ -25,6 +24,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [match_and_half.md](match_and_half.md) — telling a demo's match and half from its contents, and the rules behind it (#685).
 - [goldsrc_demo_salvage.md](goldsrc_demo_salvage.md) — how a demo is put together, how Studio repairs damaged ones (`analysis::repair`) and the R&D behind it, and the engine's entity-packet flush rule (#15).
 - [goldsrc_demo_editing.md](goldsrc_demo_editing.md) — rewriting what happens in a demo: moving a player, filling seconds the demo never had, moving the recorder's view, and edit-the-file versus fake-it-in-the-hook (#1469).
+- [dod_versions.md](dod_versions.md) — which DoD version a demo was recorded on: the client.dll fingerprint in its server info, what is verified (#1542).
 - [goldsrc_protocol_47.md](goldsrc_protocol_47.md) — protocol-47 demos (2004 and a little after): what the game does with one (`playdemo` warns and plays it, `viewdemo` refuses it in Core.dll; plain hl.exe doesn't survive these old demos, Studio's launch plays them), what differs from protocol 48 (only the protocol number), how they are read, and converting one, which Studio does for every `viewdemo` path (#239, #1549).
 
 ## The hook DLL (`goldsrc-hooks`)
