@@ -32,6 +32,7 @@ const scanParses = parseClock();
 /**
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue (merged into in place), setSelectedDemoIdx(idx),
+ *   getSelectedDemoIdx() (what a failed scan puts back on screen),
  *   selectDemoAndRenderDetail(demo, idx), updateDemoFooter(demos),
  *   markProjectDirty(), readScanWorkers(), offerIdenticalCopies(copies,
  *   pickedFiles) from project_demos.js, rememberRecentFolder(folder) puts a
@@ -45,6 +46,7 @@ const scanParses = parseClock();
 export function createQueueScan({
   getDemos,
   setSelectedDemoIdx,
+  getSelectedDemoIdx = () => null,
   selectDemoAndRenderDetail,
   updateDemoFooter,
   markProjectDirty,
@@ -127,6 +129,17 @@ export function createQueueScan({
   // Cancel stopped the last scan before it added anything (e.g. while it
   // was still listing a whole drive's folders, #843).
   let lastScanAddedNothingCancelled = false;
+
+  // Draws the queue as it stands: after a failed scan, in place of the
+  // scanning row.
+  function restoreQueueTable() {
+    try {
+      renderMasterList(getDemos(), getSelectedDemoIdx(), selectDemoAndRenderDetail);
+    } catch (err) {
+      console.error('Could not redraw the queue after a failed scan:', err);
+      logFrontendEvent(STRINGS.MAIN.scanRedrawFailedLog(err));
+    }
+  }
 
   // Scans only the given paths and merges the results into the existing
   // master list (replacing entries with matching `path`, appending new ones).
@@ -288,6 +301,10 @@ export function createQueueScan({
       logFrontendEvent(scanFailedLogLine(Date.now() - startedAt, err));
       showToast(STRINGS.MAIN.scanErrorToast(err), 'error');
       endLine = STRINGS.MAIN.scanErrorStatus(err);
+      // The "Scanning... please wait." row went up before the scan; nothing
+      // else replaces it when the scan fails, so the queue is drawn again as
+      // it was (or its empty state).
+      restoreQueueTable();
       return false;
     } finally {
       scanning = false;
