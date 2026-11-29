@@ -1212,7 +1212,10 @@ fn find_precache_table() -> Option<usize> {
     (table != 0).then_some(table)
 }
 
-fn precache_table() -> Option<usize> {
+/// The address of `cl.model_precache` (`PRECACHE_SLOTS` model pointers, null
+/// where the demo's list has none), found once; `None` when it couldn't be.
+/// Reading it loads nothing, unlike `GetModelByIndex` (`map_old_build`).
+pub(crate) fn precache_table() -> Option<usize> {
     match PRECACHE_TABLE.load(Ordering::Acquire) {
         0 => {
             // Not until the client has asked for the studio API; only a
@@ -2535,6 +2538,9 @@ fn spray_upload(
 /// live: `[ebp+8]` .. `[ebp+0x28]` are its nine arguments, and `record` its
 /// `gltexture_t` (`esi`).
 unsafe extern "C" fn decide(frame: *const u8, record: *const u8) -> *const AtomicUsize {
+    // A map load with HD textures can draw no frame for longer than the hang
+    // reporter waits; this tells it the engine is still loading (`hang.rs`).
+    crate::hang::note_texture_load();
     let arg = |offset: usize| unsafe { (frame.add(offset) as *const u32).read_unaligned() };
     let name_ptr = arg(0x08) as *const std::ffi::c_char;
     let texture_type = arg(0x0c);

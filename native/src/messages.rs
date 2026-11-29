@@ -20,6 +20,7 @@ pub mod game_reuse;
 pub mod headshot_louder;
 pub mod hook_dll;
 pub mod killfeed_layout;
+pub mod map_builds;
 pub mod menu_scale;
 pub mod movie_copy;
 pub mod player_overrides;
@@ -1808,6 +1809,19 @@ pub fn hooks_launching_from_copy(
 pub fn hooks_copy_failed(why: impl std::fmt::Display, source: impl std::fmt::Display) -> String {
     format!(
         "⚠️ goldsrc-hooks: {why}; launching from {source} itself, which stays locked while the game runs"
+    )
+}
+
+pub fn game_plays_copy(copy: impl std::fmt::Display, original: impl std::fmt::Display) -> String {
+    format!("The game plays DoD Studio's copy {copy}: taken as {original}")
+}
+
+pub fn review_keeps_trimmed_copy(
+    copy: impl std::fmt::Display,
+    original: impl std::fmt::Display,
+) -> String {
+    format!(
+        "Review from the game: {copy} is DoD Studio's trimmed copy of {original} (or made from one); a review doesn't trim, so the copy is reviewed as it is"
     )
 }
 

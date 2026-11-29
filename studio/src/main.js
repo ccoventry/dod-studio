@@ -19,6 +19,7 @@ import { initAuditorPane } from './auditor_pane.js';
 import { initAuditorTabs } from './auditor_tabs.js';
 import { initSplitPane } from './split_pane.js';
 import { createRepairPane } from './repair_pane.js';
+import { createP47ConvertPane } from './p47_convert_pane.js';
 import { createQueueRepair } from './queue_repair.js';
 import { initCombineClips } from './combine_clips.js';
 import { initDemoRenamePane } from './demo_rename_ui.js';
@@ -97,7 +98,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Pinned folders (Capture Studio's scan paths), the Explorer's Recent tier
   // and its toggles: demo_folders.js.
-  const demoFolders = createDemoFolders({ persist: () => persistAppSettings() });
+  const demoFolders = createDemoFolders({ persist: () => persistAppSettings(), getGamePath: readHlPath });
   const layoutSplits = createLayoutSplits({ persist: () => persistAppSettings() });
   // Set when the saved pinned list held single demo files (older builds), so
   // the cleaned list is written back once after settings load.
@@ -173,6 +174,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   initAuditorTabs();
   initSplitPane();
   createRepairPane(); // Damaged Demos (#15)
+  createP47ConvertPane(); // its old protocol-47 demos (#1553)
   initDemoRenamePane({
     projectTeams: () => projectTeams,
     onChange: () => persistAppSettings(),
@@ -342,6 +344,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
     getDemos: queue.getDemos,
     setSelectedDemoIdx: queue.setSelectedIdx,
+    getSelectedDemoIdx: queue.getSelectedIdx,
     selectDemoAndRenderDetail: queue.select,
     updateDemoFooter: (demos) => updateDemoFooter(demos),
     markProjectDirty: () => markProjectDirty(),

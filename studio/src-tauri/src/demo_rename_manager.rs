@@ -23,6 +23,12 @@ fn log_dir() -> PathBuf {
     native::shared::paths::get_appdata_dir().join(demo_rename::LOG_FOLDER)
 }
 
+/// The protocol-47 convert records a converted demo's rename updates (#1553).
+fn convert_records() -> PathBuf {
+    native::shared::paths::get_appdata_dir()
+        .join(native::patch::protocol47_files::record::RECORD_FOLDER)
+}
+
 /// Every demo under `folder` with what its new name can be built from.
 /// Cancelled, it returns the demos read so far.
 #[tauri::command]
@@ -171,8 +177,12 @@ pub async fn demo_rename_apply(
     renames: Vec<RenamePair>,
 ) -> Result<RenameOutcome, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let outcome =
-            demo_rename::apply_reporting(&renames, &log_dir(), &mut rename_counter(&app_handle));
+        let outcome = demo_rename::apply_reporting(
+            &renames,
+            &log_dir(),
+            &convert_records(),
+            &mut rename_counter(&app_handle),
+        );
         native::log_markdown(&outcome_log("renamed", renames.len(), &outcome));
         Ok(outcome)
     }))
@@ -202,8 +212,11 @@ fn outcome_log(what: &str, asked: usize, outcome: &RenameOutcome) -> String {
 #[tauri::command]
 pub async fn demo_rename_undo(app_handle: AppHandle) -> Result<RenameOutcome, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let outcome =
-            demo_rename::undo_last_reporting(&log_dir(), &mut rename_counter(&app_handle));
+        let outcome = demo_rename::undo_last_reporting(
+            &log_dir(),
+            &convert_records(),
+            &mut rename_counter(&app_handle),
+        );
         native::log_markdown(&outcome_log(
             "undid the rename of",
             outcome.renamed.len() + outcome.failed.len(),

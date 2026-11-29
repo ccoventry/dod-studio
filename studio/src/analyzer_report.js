@@ -15,7 +15,7 @@ import { escapeHtml as esc } from './html.js';
 import { renderFlagsTab } from './analyzer_flags.js';
 import { steamIdForms, deathmsgShowOnlyLine } from './steam_ids.js';
 import {
-  teamColor, teamLabel, durSecs, formatDuration, formatGameTime,
+  teamColor, teamLabel, durSecs, formatDuration, demoPlaybackSecs, formatGameTime,
   isConnected, playerClientId, mortalityLifespans, groupConsecutiveWeapons,
 } from './analyzer_report_logic.js';
 
@@ -179,7 +179,8 @@ function renderSummaryTab(container) {
     return STRINGS.ANALYZER.MATCH_TYPE_FULL;
   })();
 
-  const demoDuration = formatDuration(durSecs(st.current_time && st.current_time.viewdemo_offset));
+  const playbackSecs = demoPlaybackSecs(di);
+  const demoDuration = playbackSecs === null ? STRINGS.ANALYZER.EMPTY_DASH : formatDuration(playbackSecs);
 
   const matchDuration = (() => {
     const rounds = st.rounds || [];
@@ -202,7 +203,7 @@ function renderSummaryTab(container) {
       ${section(STRINGS.ANALYZER.GAME_DETAILS_SECTION, [
         [STRINGS.ANALYZER.GAME_MOD_LABEL, esc(gameMod)],
         [STRINGS.ANALYZER.MAP_NAME_LABEL, esc(di.map_name)],
-        [STRINGS.ANALYZER.MAP_CHECKSUM_LABEL, String(di.map_checksum)],
+        [STRINGS.ANALYZER.MAP_CHECKSUM_LABEL, esc(STRINGS.ANALYZER.mapChecksumValue(di))],
       ])}
       ${section(STRINGS.ANALYZER.SERVER_INFO_SECTION, [
         [STRINGS.ANALYZER.SERVER_NAME_LABEL, esc(st.server_name || STRINGS.ANALYZER.EMPTY_DASH)],

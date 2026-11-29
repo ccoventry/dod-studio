@@ -184,6 +184,19 @@ is the complete list):
   `message` the loaded map's own entities declare (read from the map's BSP once
   per level). Same prepend/forward hook as `ds_hud_deathmsg`; nothing is
   patched. See the module doc in `src/map_text.rs` (issue #287).
+- **Old map builds** (`ds_map_fix_old_build 1`, on by default): a demo
+  (in practice an HLTV one) recorded on an older build of its map draws each
+  brush entity with the piece of today's map its spawn bounds fit, and hides
+  one that fits none, instead of black boxes over triggers and solid water
+  where the map's pieces were renumbered. Demo playback only, POV and HLTV
+  alike; live play is never changed, and a demo on the map's own build is
+  left as it is: nothing changes unless at least two entities fit a piece at
+  another number. Decided once per demo from the engine's own copy of the map
+  and the demo's baselines, and applied in `HUD_AddEntity` by setting the
+  entity's model each frame; no code is patched. Only drawing changes: the
+  chase camera and the client's traces still collide with the demo's pieces.
+  The hook log counts what it did per demo. See `src/map_old_build.rs` and
+  `dod/src/brush_pieces.rs` (#1540).
 - **HLTV text** (`ds_spec_hide_hltv_messages 1`): drops the text an HLTV
   proxy puts on screen during playback -- "You're watching HLTV. Visit
   www.valvesoftware.com", about once a minute, and a proxy operator's own
@@ -499,6 +512,16 @@ Studio's game pipe, which shows a toast with Repair
 (`src/demo_damage/tell.rs`). It only reads. On by default;
 `GOLDSRC_HOOKS_DEMO_DAMAGE=0` turns it off.
 
+`src/old_protocol.rs` plays DoD Studio's converted copy of a 2004-era
+protocol-47 demo started with `viewdemo` (the in-game Load Demo window, the
+Demos tab, the console), which the demo player's `Core.dll` refuses (#1549,
+`docs/goldsrc_protocol_47.md`). `demo_reload`'s `viewdemo` wrapper hands it
+each named `viewdemo` first: it reads the first 16 bytes of the file the name
+opens, and for a protocol-47 demo runs no `viewdemo`, asks Studio over its game
+pipe for the copy (`convert <path>`) on a thread of its own, and plays the copy
+on a later frame. Without Studio, or when the copy can't be made, the console
+says why and a centre print points there. No engine code is patched.
+
 `src/pov_map_keys.rs` makes `+map` and `+mapzoom` do nothing while a POV demo
 plays (#1441). The recorder's presses replay there and cycle the viewer's
 `_cl_minimap`; the map never draws in POV playback (#897), so all that shows
@@ -522,4 +545,4 @@ crash. Set the variable to `0` to turn it off.
 
 A crash inside the game leaves no dump, WER record or event-log entry, because
 GoldSrc installs its own unhandled-exception filter. `src/crash.rs` logs the
-faulting address as `module+RVA` so a crash is diagnosable from the log alone. Each distinct breakpoint (`int3`, `0x80000003`) address also gets one `BREAKPOINT:` line, up to 8: usually harmless, but if the game exits with that code, the last one says where. A panic in this DLL ends the game through `panic = "abort"`, which skips that handler, so `src/panic_log.rs` writes a `PANIC:` line (message, source file and line, thread) first. A freeze leaves only Windows' "not responding", so `src/hang.rs` watches for the engine thread drawing no frame for 20 s (`ds_debug_hang_report_seconds`, `0` off) and then logs where it is stuck as a `HANG:` block (`module+offset` frames), writes a minidump to `%APPDATA%\dod-studio\logs\dumps\`, and logs `HANG-END:` if frames come back; it only reads and never ends the game. `tools/crash_report.py` summarises every crash and freeze on record: grouped by where it happened, with what led up to it, which map was loaded, the engine's own fatal errors from `qconsole.log`, and which crashes are already known.
+faulting address as `module+RVA` so a crash is diagnosable from the log alone. Each distinct breakpoint (`int3`, `0x80000003`) address also gets one `BREAKPOINT:` line, up to 8: usually harmless, but if the game exits with that code, the last one says where. A panic in this DLL ends the game through `panic = "abort"`, which skips that handler, so `src/panic_log.rs` writes a `PANIC:` line (message, source file and line, thread) first. A freeze leaves only Windows' "not responding", so `src/hang.rs` watches for the engine thread drawing no frame for 20 s (`ds_debug_hang_report_seconds`, `0` off) and then logs where it is stuck as a `HANG:` block (`module+offset` frames), writes a minidump to `%APPDATA%\dod-studio\logs\dumps\`, and logs `HANG-END:` if frames come back; a stall where the engine is still loading textures (a first map with HD textures) gets a `SLOW-LOAD:` line instead, with no dump, until no texture has arrived for the threshold or the stall has lasted 6 thresholds. It only reads and never ends the game. `tools/crash_report.py` summarises every crash and freeze on record: grouped by where it happened, with what led up to it, which map was loaded, the engine's own fatal errors from `qconsole.log`, and which crashes are already known.

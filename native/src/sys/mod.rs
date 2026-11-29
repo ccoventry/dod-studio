@@ -12,12 +12,17 @@ pub mod cloud_file;
 pub mod cursor_clip;
 pub mod dialogs;
 pub mod disk;
+/// Moving a file without replacing one at the new name (#1553).
+pub mod file_move;
 /// A file's version resource, read without loading it (#1492).
 pub mod file_version;
 /// Every folder scan goes through this walker: it skips junctions and
 /// symlinks and stops at a depth cap (#376).
 pub mod folder_walk;
 pub mod foreground_lock;
+/// The game asks Studio, over the same pipe, for a protocol-48 copy of a
+/// protocol-47 demo (#1549).
+pub mod game_convert_requests;
 /// The game tells Studio, over the same pipe, a demo it plays is damaged
 /// (#1373).
 pub mod game_damage_notices;
@@ -53,6 +58,9 @@ pub mod steam;
 /// game (#1235).
 #[cfg(windows)]
 pub mod studio_pipe;
+/// Which volume a folder is on, by its serial number: another USB stick at
+/// the same drive letter is another volume (#1553).
+pub mod volume;
 /// Another process's top-level windows: which it owns, which are visible.
 #[cfg(windows)]
 pub mod window_list;

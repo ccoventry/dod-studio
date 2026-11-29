@@ -162,6 +162,11 @@ pub struct ScanCopy {
     /// `same_as` was already in the queue; otherwise it's the copy this scan
     /// kept.
     pub queued: bool,
+    /// `path` is the protocol-47 original an in-place convert kept beside
+    /// `same_as` (#1553): the same recording, not an identical file, so the
+    /// page never offers to point a row at it, and says why it was not added.
+    #[serde(default)]
+    pub kept_original: bool,
 }
 
 /// What `scan_demo_for_highlights_with_analysis` lists for one demo, before
@@ -552,9 +557,12 @@ pub fn changed_demos_with_progress(
 ) -> Vec<String> {
     let mut changed = Vec::new();
     for (i, d) in demos.iter().enumerate() {
+        // The same recording in the other protocol (converted in place from
+        // protocol 47, #1553) is not a changed demo: its ticks line up.
         if !d.file_key.is_empty()
             && Path::new(&d.path).is_file()
-            && demo_file_key(Path::new(&d.path)).is_some_and(|key| key != d.file_key)
+            && native::utils::demo_hasher::is_same_recording(Path::new(&d.path), &d.file_key)
+                == Some(false)
         {
             changed.push(d.path.clone());
         }
@@ -826,8 +834,31 @@ fn skip_known(
     for (path, key) in &entries {
         let path_text = path.to_string_lossy().into_owned();
         let queued_key = known_by_path.get(&same_path_key(&path_text));
-        if key.as_deref().is_some_and(|k| queued_key == Some(&k)) {
+        // A queued demo converted in place from protocol 47 (#1553), or put
+        // back by Undo, is the same recording: its highlights still hold.
+        let same_recording = || {
+            queued_key.is_some_and(|q| {
+                !q.is_empty()
+                    && native::utils::demo_hasher::is_same_recording(path, q) == Some(true)
+            })
+        };
+        if key.as_deref().is_some_and(|k| queued_key == Some(&k)) || same_recording() {
             unchanged += 1;
+            continue;
+        }
+        // The original an in-place convert kept beside its converted demo
+        // (#1553) is that recording again: a copy, never a second demo.
+        if queued_key.is_none()
+            && let Some(p) = native::patch::protocol47_files::kept::converted_partner(path)
+        {
+            let same_as = p.to_string_lossy().into_owned();
+            let queued = known_by_path.contains_key(&same_path_key(&same_as));
+            copies.push(ScanCopy {
+                path: path_text,
+                same_as,
+                queued,
+                kept_original: true,
+            });
             continue;
         }
         // A queued path that changed on disk is a rescan, never a copy.
@@ -839,6 +870,7 @@ fn skip_known(
                     path: path_text,
                     same_as: same_as.to_string(),
                     queued: true,
+                    kept_original: false,
                 });
                 continue;
             }
@@ -850,6 +882,7 @@ fn skip_known(
                     path: path_text,
                     same_as: keeper.to_string_lossy().into_owned(),
                     queued: false,
+                    kept_original: false,
                 });
                 continue;
             }

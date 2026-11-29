@@ -15,7 +15,7 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { updateStreakVisuals } from './detail_pane.js';
-import { splitIdenticalCopies } from './demo_copies.js';
+import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
@@ -32,6 +32,7 @@ const scanParses = parseClock();
 /**
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue (merged into in place), setSelectedDemoIdx(idx),
+ *   getSelectedDemoIdx() (what a failed scan puts back on screen),
  *   selectDemoAndRenderDetail(demo, idx), updateDemoFooter(demos),
  *   markProjectDirty(), readScanWorkers(), offerIdenticalCopies(copies,
  *   pickedFiles) from project_demos.js, rememberRecentFolder(folder) puts a
@@ -45,6 +46,7 @@ const scanParses = parseClock();
 export function createQueueScan({
   getDemos,
   setSelectedDemoIdx,
+  getSelectedDemoIdx = () => null,
   selectDemoAndRenderDetail,
   updateDemoFooter,
   markProjectDirty,
@@ -128,6 +130,17 @@ export function createQueueScan({
   // was still listing a whole drive's folders, #843).
   let lastScanAddedNothingCancelled = false;
 
+  // Draws the queue as it stands: after a failed scan, in place of the
+  // scanning row.
+  function restoreQueueTable() {
+    try {
+      renderMasterList(getDemos(), getSelectedDemoIdx(), selectDemoAndRenderDetail);
+    } catch (err) {
+      console.error('Could not redraw the queue after a failed scan:', err);
+      logFrontendEvent(STRINGS.MAIN.scanRedrawFailedLog(err));
+    }
+  }
+
   // Scans only the given paths and merges the results into the existing
   // master list (replacing entries with matching `path`, appending new ones).
   // `scanPaths` is the app-wide pinned-folder list (settings' pinned_folders,
@@ -192,7 +205,11 @@ export function createQueueScan({
       // scanned demo it copies); the split below is a fallback for any that
       // reach here parsed.
       const { keep: newlyScanned, copies } = splitIdenticalCopies(getDemos(), scanned);
-      unparsedCopies.forEach((c) => {
+      // A protocol-47 original kept beside its converted demo (#1553) is
+      // not the same file, so it is never offered in that row's place, and
+      // picked on its own it would add nothing without a word: say why.
+      const { kept: keptOriginals, rest: identical } = splitKeptOriginals(unparsedCopies);
+      identical.forEach((c) => {
         const sameAs = c.queued
           ? getDemos().find((d) => samePath(d.path, c.same_as))
           : newlyScanned.find((d) => samePath(d.path, c.same_as));
@@ -260,7 +277,7 @@ export function createQueueScan({
       if (selectedDemoIdx !== null) {
         selectDemoAndRenderDetail(getDemos()[selectedDemoIdx], selectedDemoIdx);
       }
-      // Reads 544 bytes per demo and one map file per distinct map, so it runs
+      // Reads 64 KB per demo and one map file per distinct map, so it runs
       // after the scan rather than inside it. Not awaited: the queue is already
       // usable, and a demo whose map is missing is still worth listing.
       refreshMapWarnings(
@@ -281,6 +298,11 @@ export function createQueueScan({
         : STRINGS.MAIN.scanDoneLine(seconds, { added, rescanned: rescans.length, unchanged }))
         + STRINGS.MAIN.skippedStatusSuffix(active.skipped);
       progress.end(job, endLine);
+      if (keptOriginals.length > 0) {
+        showToast(STRINGS.MAIN.keptOriginalsToast(keptOriginals.map((c) => ({
+          name: fileNameOf(c.path), partner: fileNameOf(c.same_as), queued: Boolean(c.queued),
+        }))), 'info', 12000);
+      }
       if (copies.length > 0) await offerIdenticalCopies(copies, pickedFiles);
       return true;
     } catch (err) {
@@ -288,6 +310,10 @@ export function createQueueScan({
       logFrontendEvent(scanFailedLogLine(Date.now() - startedAt, err));
       showToast(STRINGS.MAIN.scanErrorToast(err), 'error');
       endLine = STRINGS.MAIN.scanErrorStatus(err);
+      // The "Scanning... please wait." row went up before the scan; nothing
+      // else replaces it when the scan fails, so the queue is drawn again as
+      // it was (or its empty state).
+      restoreQueueTable();
       return false;
     } finally {
       scanning = false;
