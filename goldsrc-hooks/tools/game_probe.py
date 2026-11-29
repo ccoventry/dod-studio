@@ -1007,7 +1007,7 @@ def main():
     p.add_argument("--game", default="dod",
                    help="the -game folder beside hl.exe (default dod; a copy such as dod_movies, #402)")
     p.add_argument("--addons", action="store_true",
-                   help="add -addons, so dod_addon is read (as Studio does once #412 is merged)")
+                   help="add -addons, so dod_addon is read (as Studio does since #412)")
     p.add_argument("--keep-console", action="store_true",
                    help="leave the console as it is before each grab (default: hideconsole first, #894)")
     p.add_argument("--demoedit", action="store_true",
