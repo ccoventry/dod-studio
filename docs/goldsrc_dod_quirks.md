@@ -94,6 +94,24 @@ runs some of them and drops others, so where it ends is unpredictable. The hook
 drops `+map`/`+mapzoom` while a POV demo plays (`pov_map_keys.rs`). Surveyed:
 10 of 379 POV demos (8 of 43 recorders) carry presses.
 
+## Detail Textures (the pre-Anniversary render path)
+
+Checked offline on the pre-Anniversary `hw.dll` (base `0x1d00000`); offsets are that build's. The bypass that came out of it is `goldsrc-hooks/src/detail_cache.rs` (#718, #463).
+
+- **One call site.** Detail is applied only in `R_DrawSequentialPoly` (`+0x47900`), which calls `DT_SetRenderState` (`+0x33ca0`). `R_Init` sets the texsort int (`+0x1e471c0`) to 0 when multitexture is available, so the world and brush models all take this path. `R_RenderBrushPoly` (`+0x488b0`) has no detail and is only used when texsort is 1.
+- **What drops detail:** surface flags `0x94` (sky, turbulence, underwater); no multitexture; and a `currententity->curstate.rendermode` other than 0 (normal) or 4 (alpha), so a brush entity in color, texture, glow or additive mode never gets detail.
+- **Detail is looked up per texture frame.** `R_TextureAnimation` (`+0x47750`) picks the frame first, so each animated `+N` frame and each `+a` alternate needs its own `_detail.txt` line. `-` random-tiling variants are chosen per surface from `texturemins`, not from the view; `+a` alternates follow the entity's `curstate.frame`.
+- **A cache nothing resets.** `DT_SetRenderState` remembers the last detail texture it bound (`+0x1e40ab8`) and the last hscale and vscale (`+0x1e40abc`, `+0x1e40ac0`). Nothing else writes them, not even at a map change. It selects TMU2 (`0x84c2` / `0x8360`) directly with `qglActiveTexture`, and `DT_ClearRenderState` (`+0x33ea0`) restores TMU1. An outside GL user (HLAE, an overlay) that rebinds TMU2 or resets its texture matrix leaves the next run of same-detail surfaces wrong, in an order that depends on where the camera stands. Detail textures also load lazily, on the first `DT_SetRenderState` after a map load (flag at `+0x1ff5822`).
+- **Anniversary** has the same cache (`hw.dll+0x31af98` to `+0x31afa0`, `DT_SetRenderState` at `+0x1c3e50`). On that build the stale cache blurred a wall (harrington, left of the Allied spawn's double doors) and the bypass fixed it: the `je` after `cmp eax,-1` and the first scale `jp` become `jmp`. A per-frame reset instead of the bypass gave identical frames. The pre-Anniversary repro spot in #463 (anzio's Axis spawn) stayed unproven and nothing overlaps it. If pre-Anniversary popping returns, run #463's plain-`hl.exe` isolating test first; `ds_debug_keep_detail_cache 1` puts the engine's cache back to compare. Anniversary's world shader path (`ds_map_allow_shaders`) is a separate renderer and none of the above was checked there.
+
+## Known Crashes That Are Not Ours
+
+If a test dies at one of these it is the engine, DoD or HLAE, not the change under test. `goldsrc-hooks/tools/crash_report.py` knows most of the signatures.
+
+- **HLAE on the 25th Anniversary build, a start-up crash at an address that changes each time** (`hw.dll+0x27fa2e`, `+0x272583`, `+0x2769e8`, a DEP fault, a write of `0x0`). HLAE's `hl_addresses.cpp` decodes `R_DrawParticles` from `tmp4` instead of `range`, so its 5-byte Detours jump lands at `hw.dll+0x251F22` plus `(hw base >> 8)`: engine code when the base is below `0x5F00000` (about 40% of launches), hw's `.data` otherwise. It is deterministic per base address (7 crashes at 5 bases, 7 of 7 sessions at those bases, 0.5% of 1,299 Anniversary launches measured 2026-10-07 to 11-06), and about 500 other launches run with the 5 changed code bytes, so an odd vgui fault on Anniversary can be this too. The pre-Anniversary and stock builds cannot hit it; a rerun gets another base. A fix would be the hook DLL restoring the bytes; not filed.
+- **`Sprite: no such frame N`, then `Bad model on beam` / `Decals must hit mod_brush`:** present on that demo, map and build and reproduces in plain `hl.exe`.
+- **`client.dll+0x2c59b` right after "End of demo."** (seen on two demos, both builds): DoD's client reading through a bad pointer in a message.
+
 ## NetworkMessage Quirks & HLTV Protocol
 - **DRC_CMD_CAMERA Structure:** The `DRC_CMD_CAMERA` subcommand is a 30+ byte cinematic vector command (coordinates, FOV, direction vectors), not a 1-byte entity lock.
 - **Stream Alignment Crashing (patching):** Custom `svc_director` payloads must not be appended or prepended inside existing `NetworkMessage` packets. Modifying payload lengths without recalculating internal offsets crashes the parser with `FATAL ERROR: Server::ParsePacketEntities: entnum>MAX_PACKET_ENTITIES`.

@@ -96,3 +96,10 @@ The map is not checked in: it is derived from Valve's binaries in ten seconds, a
 ## 6. Licensing
 
 These are Valve binaries the game ships to every player. Reading their symbol tables and debug info is the same posture as reading `client.dll`'s RTTI: observing a binary we already analyse. Names, member order and message layouts go into docs and code comments. No code is copied, and there is none to copy: the files hold machine code, symbols and type descriptions, not source.
+
+## 7. What the symbols turned up
+
+- **Headshots are in demos.** The server's `events/effects/helmet.sc` event fires on the frame a headshot kills. Over 14 POV demos from 14 players it matched the recorder's head-hit red screen on 372 of 383 of their own deaths (97%); two HLTV demos carry it on about 20% of kills (the proxy loses events). The earlier belief that DoD does not send headshots (#621) was wrong. The analyzer reads it in `analysis/src/headshot.rs` (#1128). `bodydamage.sc` fires on about 15% of kills and is unexplained (a gib or an explosion?).
+- **Weather type** sits at `client.dll+0x196c74` (the rain and snow variable `ds_map_weather` writes, #1129), and the wind next to it (`ds_map_wind`, #1368).
+- **Leads not yet used:** per-player health, class and team in `client.dll`, the capture-area messages the analyzer drops (section 4, #1132), and `DemoPlayer`'s `dem_save`.
+

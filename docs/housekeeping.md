@@ -91,7 +91,8 @@ When a list gets short, propose turning it into a CI gate (coding standards, "Ca
 
 | Pass | Complexity (all / outside examples) | Files over prompt | `String` errors | Uncommented `let _ =` | `max-params` | Tests to move |
 |---|---|---|---|---|---|---|
-| (the first pass fills this row) | | | | | | |
+| 2026-11-16 | 24 / 12 | Rust 21, JS 11 (32) | 168 | 87 | 8 | 26 |
+| 2026-11-29 | 24 / 12 | Rust 20, JS 10 (30) | 179 | 69 | 8 | 6 |
 
 ## 8. CI and tests
 
