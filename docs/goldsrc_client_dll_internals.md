@@ -500,6 +500,8 @@ issue #206.
 
 ## 8. Sprint does nothing to the first-person viewmodel
 
+> **Correction:** no viewmodel sequence or model change is right, but DoD does lower the gun's *position* for a sprint (`DoDGunGoOnOffScreen`); see `goldsrc_hltv_animation_fix.md` §14.
+
 `goldsrc-hooks`' animation fix was thought to be missing a behaviour: DoD appears to
 lower or hide the weapon while a player sprints, and the fix does not reproduce it. It is
 not missing. **DoD 1.3 does not touch the viewmodel during a sprint at all**, and the

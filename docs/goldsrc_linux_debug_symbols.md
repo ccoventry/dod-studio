@@ -99,7 +99,6 @@ These are Valve binaries the game ships to every player. Reading their symbol ta
 
 ## 7. What the symbols turned up
 
-- **Headshots are in demos.** The server's `events/effects/helmet.sc` event fires on the frame a headshot kills. Over 14 POV demos from 14 players it matched the recorder's head-hit red screen on 372 of 383 of their own deaths (97%); two HLTV demos carry it on about 20% of kills (the proxy loses events). The earlier belief that DoD does not send headshots (#621) was wrong. The analyzer reads it in `analysis/src/headshot.rs` (#1128). `bodydamage.sc` fires on about 15% of kills and is unexplained (a gib or an explosion?).
+- **Headshots are in demos.** The server's `events/effects/helmet.sc` event fires on the frame a headshot kills. Over 14 POV demos from 14 players it matched the recorder's head-hit red screen on 372 of 383 of their own deaths (97%); in two HLTV demos only about 20% of kills had a pop, and over six `wsod25_*` halves the HLTV demo carried 43% of the pops the same halves' POV demos saw (897 of 2108; the proxy loses events, `analysis/src/headshot.rs`). The earlier belief that DoD does not send headshots (#621) was wrong. The analyzer reads it in `analysis/src/headshot.rs` (#1128). `bodydamage.sc` fires on about 15% of kills and is unexplained (a gib or an explosion?).
 - **Weather type** sits at `client.dll+0x196c74` (the rain and snow variable `ds_map_weather` writes, #1129), and the wind next to it (`ds_map_wind`, #1368).
 - **Leads not yet used:** per-player health, class and team in `client.dll`, the capture-area messages the analyzer drops (section 4, #1132), and `DemoPlayer`'s `dem_save`.
-
