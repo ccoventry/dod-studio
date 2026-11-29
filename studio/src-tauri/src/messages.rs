@@ -539,6 +539,16 @@ pub fn trimming_demo(demo: &str, step: native::patch::trimmed_copies::Progress) 
     }
 }
 
+/// What was going to play a demo that can't be trimmed: the way to leave
+/// it out differs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TrimmedFor {
+    /// A capture batch or a Launch Preview: untick its highlights.
+    Capture,
+    /// Review highlights: leave its row out of the review.
+    Review,
+}
+
 /// Why a demo over the engine's entity limit can't be played: no trimmed copy
 /// could be made safely. Only a pre-Anniversary engine is told to switch
 /// installs: the 25th Anniversary engine takes the most entities of any, so
@@ -548,16 +558,21 @@ pub fn demo_cannot_be_trimmed(
     demo: &str,
     engine: &native::patch::trimmed_copies::Engine,
     why: &native::patch::entity_trim::TrimError,
+    trimmed_for: TrimmedFor,
 ) -> String {
     use native::patch::entity_trim::TrimError;
+    let leave_out = match trimmed_for {
+        TrimmedFor::Capture => "untick its highlights",
+        TrimmedFor::Review => "review without it (tick the other demos in the Master Demo Queue)",
+    };
     let advice = match why {
-        _ if engine.limit < native::sys::packet_limit::ANNIVERSARY_PACKET_ENTITIES => {
-            " Play it with the 25th Anniversary install instead (Configuration → Paths), or untick its highlights."
-        }
-        TrimError::NoRoom { .. } => "",
-        _ => {
-            " No install takes more entities than this one, so this demo can't be played: untick its highlights."
-        }
+        _ if engine.limit < native::sys::packet_limit::ANNIVERSARY_PACKET_ENTITIES => format!(
+            " Play it with the 25th Anniversary install instead (Configuration → Paths), or {leave_out}."
+        ),
+        TrimError::NoRoom { .. } => String::new(),
+        _ => format!(
+            " No install takes more entities than this one, so this demo can't be played: {leave_out}."
+        ),
     };
     format!(
         "{demo} has more entities in one snapshot than the {} engine takes ({}), and no trimmed copy could be made: {why}.{advice}",

@@ -4,7 +4,9 @@
 // one (a few seconds for a WSOD25 HLTV half), the Launch Preview button says
 // which step it is on, from its `preview_trim` events; when the preview plays
 // a copy, a toast says so. A protocol-47 demo's converted copy reports on the
-// same event (#1549, studio/src-tauri/src/protocol48_demos.rs).
+// same event (#1549, studio/src-tauri/src/protocol48_demos.rs), and so do a
+// review's copies (studio/src-tauri/src/review_copies.rs) on the Review
+// highlights button.
 
 import { listen } from '@tauri-apps/api/event';
 import { showToast } from './toast.js';

@@ -5,7 +5,7 @@
 //! (`native::patch::protocol48_copies`). A protocol-48 demo plays itself.
 //! Patched previews and batches need nothing: `StreamPatcher` converts as it
 //! copies. The original is never written. A review's copies and the answers
-//! that name them: `protocol48_review`.
+//! that name them: `review_copies`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -235,7 +235,7 @@ pub fn plays_from(
     plays
 }
 
-/// Protocol-47 test demos for this module's tests and `protocol48_review`'s.
+/// Protocol-47 test demos for this module's tests and `review_copies`'.
 #[cfg(test)]
 pub(crate) mod test_scratch {
     use super::Folders;

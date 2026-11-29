@@ -616,7 +616,7 @@ export const CAPTURE_CONFIG_STRINGS = {
   // ── packet_entity_limit.js: demos over the engine's limit (#207) ───────
   ENTITY_LIMIT: {
     BADGE: 'trimmed copy',
-    badgeTitle: (peak, limit) => `Up to ${peak} entities in one snapshot. This install's game closes at more than ${limit}, so captures and previews play a trimmed copy: fog, invisible collision hulls and a few far decorations are left out of every snapshot. The original file is unchanged.`,
+    badgeTitle: (peak, limit) => `Up to ${peak} entities in one snapshot. This install's game closes at more than ${limit}, so captures, previews and reviews play a trimmed copy: fog, invisible collision hulls and a few far decorations are left out of every snapshot. The original file is unchanged.`,
     ANNIVERSARY_HINT: 'The 25th Anniversary engine allows 1024 and plays the original: set its hl.exe in Configuration → Paths for these.',
   },
   // ── command_suggest.js: the Commands tab's type-ahead (#215) ────────────

@@ -155,8 +155,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
         document.querySelector('#review-fast-forward-cb')?.checked === true,
         document.querySelector('#review-fast-forward-gap')?.value,
       );
-      // A protocol-47 demo's converted copy is made first (#1549): the
-      // button shows its steps, on the same event a Launch Preview's copy uses.
+      // A demo over the engine's entity limit plays a trimmed copy (#207),
+      // and a protocol-47 one a converted copy (#1549), made first: the
+      // button shows their steps, on the same event a Launch Preview's copy uses.
       const label = btn.textContent;
       const stopCopyStatus = await watchPreviewTrim(btn);
       let started;
