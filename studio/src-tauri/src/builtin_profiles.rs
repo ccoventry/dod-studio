@@ -46,8 +46,8 @@ const CLEAN_CLIPS: &[&str] = &[
     "ds_hud_overview_players 0",
     "ds_hud_overview_team_marker 0",
     "ds_hud_overview_hide_speaker 0",
-    // DoD's own bob model (#904): a POV clip bobs by the cl_bob set now, the
-    // same in every clip, not by each recorder's own settings.
+    // DoD's own bob model (#904): a POV clip bobs by this install's cl_bob,
+    // the same in every clip, not by each recorder's own settings.
     "ds_view_use_cl_bob 1",
     "ds_view_hide_headshot_red_screen 1",
     "ds_view_hide_screen_shake 1",
@@ -61,9 +61,9 @@ const CLEAN_CLIPS: &[&str] = &[
 /// Every earlier version of Clean clips that settings migration 2 could have
 /// copied into a settings file, oldest first (from git history: #898 in
 /// dbfcaa64, b2b638f0, then b1d05fcb's, the last one migration 2 added; #284 then added
-/// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`, and the
-/// last one here is that version before `ds_view_use_cl_bob` turned on). A copy
-/// equal to any of these was never changed by the user.
+/// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the last
+/// entry is that version, with `ds_view_use_cl_bob 0`). A copy equal to any of
+/// these was never changed by the user.
 const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
     &[
         "r_decals 256",
