@@ -168,6 +168,10 @@
 //!   jump `viewdemo` playback to a time, as the demo editor's Goto does,
 //!   through `DemoPlayer.dll`'s own interface (issue #405). Nothing calls them
 //!   yet; they are there for a live test.
+//! - `forcehltv_now`: the `ds_demo_forcehltv_now` cvar -- `dem_forcehltv`
+//!   typed while a `viewdemo` demo plays loads it again that way and goes
+//!   back to the same time, in-eye on the recorder going to HLTV, instead of
+//!   waiting for the next `viewdemo`. On by default.
 //! - `frame_esc`: keep GameUI's windows -- the VCR bar, the events list, the
 //!   Load Demo window, the console -- open when ESC is pressed on the 25th
 //!   Anniversary build (issues #369, #408). Does nothing on the pre-Anniversary
@@ -332,6 +336,7 @@ mod fast_load;
 mod filtered_commands;
 mod fire_sounds;
 mod folder_counts;
+mod forcehltv_now;
 mod frame_esc;
 mod frame_times;
 mod game_dir_check;

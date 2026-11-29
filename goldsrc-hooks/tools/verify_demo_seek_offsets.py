@@ -25,8 +25,13 @@ pointed at (by default both movie installs):
      command buffer (`IEngineWrapper` slots 27 and 28), and in `hw.dll` those
      two slots are the very functions `playdemo`'s own type-3 reader calls. So
      a command that runs under `playdemo` runs under `viewdemo`.
+  6. `forcehltv_now.rs` reads `dem_forcehltv`'s value at `FIELD_FORCE_HLTV`:
+     the command's handler stores it through `ForceHLTV` (slot 43),
+     `LoadGame` (slot 41) hands it to the server, and nothing else but
+     `NewGame` touches it -- so it takes effect only when a demo loads.
 
-Every constant comes out of `demo_seek.rs` rather than being restated here.
+Every constant comes out of `demo_seek.rs` (item 6's out of
+`forcehltv_now.rs`) rather than being restated here.
 
 Usage:
     python goldsrc-hooks/tools/verify_demo_seek_offsets.py [game-folder ...]
@@ -51,8 +56,11 @@ DEFAULT_GAMES = [
     STEAM / "Half-Life - POST-Anniversary for Movies",
 ]
 RUST = Path(__file__).resolve().parent.parent / "src" / "demo_seek.rs"
+RUST_FORCEHLTV = RUST.parent / "forcehltv_now.rs"
 
 SLOT_READ_DEMO_MESSAGE = 45
+SLOT_LOAD_GAME = 41
+SLOT_FORCE_HLTV = 43
 DEMOPLAYER_SLOTS = 47
 
 
@@ -300,6 +308,32 @@ def verify(game: Path, src: str) -> bool:
         check(len(readers) == 1,
               f"playdemo's type-3 reader ({[hex(r) for r in readers]}) calls the same check "
               f"({valid:#x}) and filtered add ({add:#x}) as viewdemo does")
+
+    # -- 6. dem_forcehltv (forcehltv_now.rs) ----------------------------------
+    force = rust_const(RUST_FORCEHLTV.read_text(encoding="utf-8"), "FIELD_FORCE_HLTV")
+    setter = dp.body(entries[SLOT_FORCE_HLTV], 0x20)
+    check(has(setter, rf"mov byte ptr \[ecx \+ {force:#x}\], al") and first_ret(setter) == "ret 4",
+          f"slot {SLOT_FORCE_HLTV} ForceHLTV(bool) stores the byte at this+{force:#x}")
+    usage = dp.string(b"dem_forcehltv <0|1>\n")
+    handler = []
+    for ref in dp.refs(usage):
+        handler += [t for _, t in dp.body(ref + 4, 0x60)]
+    check(any(re.fullmatch(rf"call dword ptr \[e\w\w \+ {4 * SLOT_FORCE_HLTV:#x}\]", t) for t in handler),
+          f"the dem_forcehltv handler sets the value through slot {SLOT_FORCE_HLTV}")
+    load = [t for _, t in dp.body(entries[SLOT_LOAD_GAME], 0x80)]
+    at = next((i for i, t in enumerate(load)
+               if re.fullmatch(rf"(mov \w\w|movzx eax), byte ptr \[esi \+ {force:#x}\]", t)), None)
+    check(at is not None and any(re.fullmatch(r"(call|mov e\w\w,) dword ptr \[e\w\w \+ 0x40\]", t)
+                                 for t in load[at:at + 12]),
+          f"slot {SLOT_LOAD_GAME} LoadGame hands this+{force:#x} to the server's LoadDemo (+0x40)")
+    touches = []
+    for lo, hi in dp.code:
+        for ins in dp.md.disasm(dp.image[lo:hi], dp.base + lo):
+            if f"+ {force:#x}]" in ins.op_str:
+                touches.append(ins.address - dp.base)
+    # The setter, LoadGame, and NewGame's sign-on line: none runs while a
+    # demo plays, which is why the switch reloads.
+    check(len(touches) == 3, f"this+{force:#x} is touched in exactly 3 places: {[hex(t) for t in touches]}")
     return ok
 
 

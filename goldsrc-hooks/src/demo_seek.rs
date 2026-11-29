@@ -889,6 +889,12 @@ pub fn clock() -> Option<Clock> {
     None
 }
 
+/// The time an absolute seek typed with its `viewdemo` waits to land on.
+pub fn waiting_seek_target() -> Option<f64> {
+    let queued = lock_or_recover(&QUEUED);
+    queued.as_ref().filter(|q| !q.relative).map(|q| q.seconds)
+}
+
 /// Pauses the demo player, or plays on.
 pub fn set_paused(paused: bool) -> Result<(), String> {
     #[cfg(target_arch = "x86")]

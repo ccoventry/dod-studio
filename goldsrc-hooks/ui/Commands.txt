@@ -138,6 +138,8 @@ DEMO PLAYBACK
       viewdemo and playdemo open a demo on another drive by its full path: viewdemo "D:/folder/demo".
   ds_demo_show_load_progress 0/1
       The VCR bar shows how far a loading demo has got, where the time goes.
+  ds_demo_forcehltv_now 0/1
+      dem_forcehltv typed while a demo plays switches it there and then: the demo loads again as HLTV (or POV) and goes back to the same time, in first person on the recording player.
   ds_demo_reload
       Play the last demo again.
   ds_demo_review yes|maybe|no|replay|next|back|stop

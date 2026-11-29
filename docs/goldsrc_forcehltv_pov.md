@@ -50,8 +50,21 @@ matches what was seen in the game, the code paths were not re-derived from
 `Core.dll`.
 
 - `dem_forcehltv` is a command of `DemoPlayer.dll`, not a cvar. It only
-  matters at load: `LoadGame` passes it to `Server::LoadDemo`. Set it before
-  `viewdemo`. Studio's Review locks it (`review_lock.rs`).
+  matters at load, checked in
+  both builds: the handler (pre-Anniversary `DemoPlayer.dll+0x31e0`, 25th
+  Anniversary `+0x24c0`) calls `ForceHLTV(atoi(arg) == 1)`, vftable slot 43,
+  which stores the byte at `this+0x39e` and nothing else. Only `LoadGame`
+  (slot 41, `+0x4750` / `+0x3470`), which passes it to `Server::LoadDemo`,
+  and `NewGame` (`+0x4500` / `+0x3510`), which adds a 2-byte `svc_director`
+  to the world's sign-on data when it is set, read it. Studio's Review
+  locks it (`review_lock.rs`).
+- Stock, typing it while a demo plays does nothing until the next
+  `viewdemo`. The hook's `ds_demo_forcehltv_now` (on by default) makes it
+  switch the demo there and then: a flag flip cannot, since what the client
+  knows about being HLTV (its player slot from the server info, `svc_hltv`,
+  the sign-on data, the empty client data) all comes with the connect, so it
+  loads the demo again and seeks back to the same time, in-eye on the
+  recorder going to HLTV (`goldsrc-hooks/src/forcehltv_now.rs`).
 - The world is marked HLTV and the client gets `svc_hltv HLTV_ACTIVE`, so
   `IsSpectateOnly()` is true and every hook module treats it as an HLTV demo
   (`anim_fix`, `missing_shots`, the spectator modules all ran).

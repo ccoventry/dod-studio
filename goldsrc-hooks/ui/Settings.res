@@ -812,12 +812,26 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_demo_show_load_progress: the VCR bar shows how far a loading demo has got."
 	}
+	"cvar_ds_demo_forcehltv_now"
+	{
+		"ControlName"		"CheckButton"
+		"fieldName"		"cvar_ds_demo_forcehltv_now"
+		"xpos"		"262"
+		"ypos"		"708"
+		"wide"		"246"
+		"tall"		"22"
+		"visible"		"1"
+		"enabled"		"1"
+		"labelText"		"dem_forcehltv switches the demo now"
+		"textAlignment"		"west"
+		"helptext"		"ds_demo_forcehltv_now: dem_forcehltv typed while a demo plays loads it again as HLTV (or POV) and goes back to the same time."
+	}
 	"label_ds_demo_fast_load"
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_demo_fast_load"
-		"xpos"		"266"
-		"ypos"		"708"
+		"xpos"		"12"
+		"ypos"		"730"
 		"wide"		"100"
 		"tall"		"22"
 		"visible"		"1"
@@ -830,8 +844,8 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_demo_fast_load"
-		"xpos"		"366"
-		"ypos"		"709"
+		"xpos"		"112"
+		"ypos"		"731"
 		"wide"		"142"
 		"tall"		"20"
 		"visible"		"1"
@@ -843,7 +857,7 @@
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_demo_ex_interp_max"
-		"xpos"		"12"
+		"xpos"		"266"
 		"ypos"		"730"
 		"wide"		"100"
 		"tall"		"22"
@@ -857,7 +871,7 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_demo_ex_interp_max"
-		"xpos"		"112"
+		"xpos"		"366"
 		"ypos"		"731"
 		"wide"		"142"
 		"tall"		"20"

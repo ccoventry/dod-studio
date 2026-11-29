@@ -93,6 +93,10 @@ pub fn install() {
     if let Some(cvar) = register(demo_list_folders::COUNT_SUBFOLDERS.name, "0") {
         demo_list_folders::COUNT_SUBFOLDERS.set_cvar(cvar);
     }
+    // On by default: read when dem_forcehltv runs, so it needs no poll.
+    if let Some(cvar) = register(crate::forcehltv_now::NAME, "1") {
+        crate::forcehltv_now::SETTING.set_cvar(cvar);
+    }
     // On by default (#798); read by fast_load::poll each frame.
     if let Some(cvar) = register(crate::fast_load::NAME, "1") {
         crate::fast_load::SETTING.set_cvar(cvar);

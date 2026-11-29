@@ -191,6 +191,9 @@ unsafe extern "C" fn wrapped_viewdemo() {
     crate::demoplayer_dict_cache::keep_installed();
     // A seek later on this command line waits for this demo to load (#928).
     crate::demo_seek::demo_started(crate::demo_seek::DemoCommand::Viewdemo);
+    // Notes the dem_forcehltv this demo was loaded with, and drops a switch
+    // of the last demo still waiting.
+    crate::forcehltv_now::demo_loaded();
     // ds_ui_viewdemo_in_panel: the DoD Studio window stands in for the bar.
     crate::studio_panel::after_viewdemo();
 }
@@ -294,6 +297,16 @@ fn last_played() -> Option<(&'static str, String)> {
 /// damaged-demo notice. `None` after a `timedemo`.
 pub fn current_demo() -> Option<String> {
     last_played().map(|(_, name)| name)
+}
+
+/// The console line that loads the last demo again with `viewdemo`, when
+/// that is how it was played (`forcehltv_now`: `dem_forcehltv` means nothing
+/// to `playdemo`).
+pub fn viewdemo_again() -> Option<String> {
+    match last_played()? {
+        ("viewdemo", name) => replay_line("viewdemo", &name),
+        _ => None,
+    }
 }
 
 /// `ds_demo_reload`: runs the last `playdemo`/`viewdemo` again.

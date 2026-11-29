@@ -406,6 +406,11 @@ pub const AREAS: &[Area] = &[
                 "Show how far a demo has loaded",
                 "the VCR bar shows how far a loading demo has got.",
             ),
+            check(
+                console_name!("demo_forcehltv_now"),
+                "dem_forcehltv switches the demo now",
+                "dem_forcehltv typed while a demo plays loads it again as HLTV (or POV) and goes back to the same time.",
+            ),
             choice(
                 console_name!("demo_fast_load"),
                 "Fast loading",
