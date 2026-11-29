@@ -116,6 +116,9 @@ fn listen(app: &AppHandle, pid: u32) {
     loop {
         if !native::sys::process::game_pids().contains(&pid) {
             native::log_markdown(&crate::messages::review::game_closed(pid));
+            // The review ended with its game: its copies are let go as for a
+            // REVIEW_END line, else they stay pinned until the next review.
+            crate::review_copies::ended();
             let _ = app.emit(
                 EVENT,
                 native::review_queue::ReviewEvent::Ended {
