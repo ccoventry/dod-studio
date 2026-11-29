@@ -951,6 +951,20 @@ fn sprite_frames_are_keyed_by_file_name_and_frame() {
     );
 }
 
+/// #1557: the hang reporter tells a long HD load from a hang by the textures
+/// the swap hook notes, so every call notes one, even one it doesn't replace.
+#[test]
+fn every_texture_the_swap_hook_sees_is_noted_for_the_hang_reporter() {
+    // A system texture (type 0) with no name: decide reads its arguments and
+    // returns before touching anything else.
+    let frame = [0u8; 0x30];
+    let before = crate::hang::texture_loads_noted();
+    // Safety: `frame` covers [ebp+8] .. [ebp+0x28]; a null record is allowed.
+    let swapped = unsafe { decide(frame.as_ptr(), std::ptr::null()) };
+    assert!(swapped.is_null());
+    assert!(crate::hang::texture_loads_noted() > before);
+}
+
 #[test]
 fn status_reports_before_any_load() {
     if !has_observed() {

@@ -262,6 +262,13 @@ export const WORKSPACE_STRINGS = {
       const more = pairs.length > 3 ? ` and ${pairs.length - 3} more` : '';
       return `Skipped ${pairs.length} identical cop${pairs.length === 1 ? 'y' : 'ies'} of a demo already in the queue: ${shown}${more}.`;
     },
+    // #1553: a protocol-47 original Studio kept beside its converted demo
+    // (`<name>_p47.dem`) is never added: the converted demo plays in the game.
+    keptOriginalsToast: (entries) => {
+      const shown = entries.slice(0, 3).map(({ name, partner, queued }) => `${name} (${queued ? `${partner} is in the queue` : `add ${partner}`})`).join(', ');
+      const more = entries.length > 3 ? ` and ${entries.length - 3} more` : '';
+      return `Not added: the protocol-47 original${entries.length === 1 ? '' : 's'} Studio kept when it converted ${entries.length === 1 ? 'a demo' : 'demos'} in place: ${shown}${more}. The converted demo is the same recording and plays in the game.`;
+    },
     IDENTICAL_COPIES_TITLE: 'Already in the queue',
     IDENTICAL_COPIES_MESSAGE: "These files are identical copies of demos already in the queue, under another name. They weren't added as new rows, which would capture every highlight twice.",
     IDENTICAL_COPIES_QUESTION: 'Point those rows at these files instead? They keep their highlights, statuses and notes.',
@@ -410,6 +417,7 @@ export const WORKSPACE_STRINGS = {
         : 'Scan cancelled, nothing added',
     scanErrorToast: (err) => `Error: ${err}`,
     scanErrorStatus: (err) => `Could not scan: ${err}`,
+    scanRedrawFailedLog: (err) => `Could not redraw the queue after a failed scan: ${err}`,
 
     EXPORT_POOL_FREE_DEFAULT: 'Capture Output Free: 0.0 GB',
     exportPoolFree: (gb) => `Capture Output Free: ${gb} GB`,
