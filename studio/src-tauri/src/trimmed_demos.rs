@@ -17,6 +17,8 @@ use native::patch::trimmed_copies::{
 };
 use tauri::Emitter;
 
+use crate::messages::TrimmedFor;
+
 /// The event a Launch Preview's trim reports on: `{ status, done }`.
 pub const PREVIEW_EVENT: &str = "preview_trim";
 
@@ -47,7 +49,12 @@ fn throttled(name: String, mut report: impl FnMut(String)) -> impl FnMut(Progres
 /// that isn't there any more, or one that couldn't be read, says so rather
 /// than claiming an entity problem nobody measured (a demo with no cached
 /// peak is read before anything is known about its entities).
-fn cannot_play_line(demo: &Path, engine: &Engine, e: &TrimError) -> String {
+fn cannot_play_line(
+    demo: &Path,
+    engine: &Engine,
+    e: &TrimError,
+    trimmed_for: TrimmedFor,
+) -> String {
     if !demo.is_file() {
         return crate::messages::demo_file_missing(demo);
     }
@@ -55,7 +62,7 @@ fn cannot_play_line(demo: &Path, engine: &Engine, e: &TrimError) -> String {
         TrimError::Unreadable(why) => {
             crate::messages::demo_could_not_be_read(&file_name(demo), why)
         }
-        _ => crate::messages::demo_cannot_be_trimmed(&file_name(demo), engine, e),
+        _ => crate::messages::demo_cannot_be_trimmed(&file_name(demo), engine, e, trimmed_for),
     }
 }
 
@@ -130,7 +137,7 @@ fn make_batch_copies(
                 return Err(crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING.to_string());
             }
             Err(e) => {
-                let line = cannot_play_line(path, engine, &e);
+                let line = cannot_play_line(path, engine, &e, TrimmedFor::Capture);
                 native::log_markdown(&crate::messages::batch::batch_not_started(&line));
                 return Err(line);
             }
@@ -142,17 +149,19 @@ fn make_batch_copies(
 /// The trimmed copy `demo` plays from on `engine`, or `None` when the
 /// original plays. `report` gets each step's line while a copy is made,
 /// throttled. `Err` is the line saying why the demo can't play
-/// ([`cannot_play_line`]); the caller logs it in its own words.
+/// ([`cannot_play_line`], with the way out for `trimmed_for`); the caller
+/// logs it in its own words.
 pub(crate) fn playable(
     demo: &Path,
     engine: &Engine,
+    trimmed_for: TrimmedFor,
     report: impl FnMut(String),
 ) -> Result<Option<PathBuf>, String> {
     let mut progress = throttled(file_name(demo), report);
     match prepare_playable(demo, engine, &|| false, &mut progress) {
         Ok(Playable::Original) => Ok(None),
         Ok(Playable::Copy { path, .. }) => Ok(Some(path)),
-        Err(e) => Err(cannot_play_line(demo, engine, &e)),
+        Err(e) => Err(cannot_play_line(demo, engine, &e, trimmed_for)),
     }
 }
 
@@ -173,7 +182,9 @@ pub fn for_preview(
             serde_json::json!({ "status": status, "done": done }),
         );
     };
-    match playable(demo, &engine, |status| emit(status, false)) {
+    match playable(demo, &engine, TrimmedFor::Capture, |status| {
+        emit(status, false)
+    }) {
         Ok(None) => Ok(None),
         Ok(Some(path)) => {
             // The copy was just stamped used, so it is the newest and stays;
@@ -236,7 +247,12 @@ mod tests {
             .join("dodstudio-no-such-dir")
             .join("split1_harrington.dem");
         let e = TrimError::Unreadable(format!("{} could not be opened", gone.display()));
-        let line = cannot_play_line(&gone, &engine(ANNIVERSARY_PACKET_ENTITIES), &e);
+        let line = cannot_play_line(
+            &gone,
+            &engine(ANNIVERSARY_PACKET_ENTITIES),
+            &e,
+            TrimmedFor::Capture,
+        );
         assert!(line.contains(&gone.display().to_string()), "{line}");
         assert!(line.contains("isn't there any more"), "{line}");
         assert!(line.contains("Locate"), "{line}");
@@ -248,7 +264,12 @@ mod tests {
     fn a_demo_that_is_there_but_unreadable_says_it_could_not_be_read() {
         let demo = TempDemo::new("unreadable.dem");
         let e = TrimError::Unreadable("bad header".to_string());
-        let line = cannot_play_line(&demo.0, &engine(ANNIVERSARY_PACKET_ENTITIES), &e);
+        let line = cannot_play_line(
+            &demo.0,
+            &engine(ANNIVERSARY_PACKET_ENTITIES),
+            &e,
+            TrimmedFor::Capture,
+        );
         assert!(
             line.starts_with("unreadable.dem could not be read"),
             "{line}"
@@ -264,6 +285,7 @@ mod tests {
             &demo.0,
             &engine(PRE_ANNIVERSARY_PACKET_ENTITIES),
             &not_enough(),
+            TrimmedFor::Capture,
         );
         assert!(
             line.contains("more entities in one snapshot than the pre-Anniversary engine"),
@@ -278,13 +300,28 @@ mod tests {
     #[test]
     fn an_untrimmable_demo_on_anniversary_is_never_told_to_switch_to_anniversary() {
         let demo = TempDemo::new("big_post.dem");
-        let line = cannot_play_line(&demo.0, &engine(ANNIVERSARY_PACKET_ENTITIES), &not_enough());
+        let line = cannot_play_line(
+            &demo.0,
+            &engine(ANNIVERSARY_PACKET_ENTITIES),
+            &not_enough(),
+            TrimmedFor::Capture,
+        );
         assert!(
             line.contains("than the 25th Anniversary engine takes (1024)"),
             "{line}"
         );
         assert!(!line.contains("25th Anniversary install"), "{line}");
         assert!(line.contains("untick its highlights"), "{line}");
+    }
+
+    #[test]
+    fn a_review_says_to_review_without_the_demo_not_to_untick_highlights() {
+        let demo = TempDemo::new("big_review.dem");
+        for limit in [PRE_ANNIVERSARY_PACKET_ENTITIES, ANNIVERSARY_PACKET_ENTITIES] {
+            let line = cannot_play_line(&demo.0, &engine(limit), &not_enough(), TrimmedFor::Review);
+            assert!(line.contains("review without it"), "{line}");
+            assert!(!line.contains("untick its highlights"), "{line}");
+        }
     }
 
     #[test]
@@ -295,7 +332,12 @@ mod tests {
             free_bytes: 0,
             needed_bytes: 1,
         };
-        let line = cannot_play_line(&demo.0, &engine(ANNIVERSARY_PACKET_ENTITIES), &e);
+        let line = cannot_play_line(
+            &demo.0,
+            &engine(ANNIVERSARY_PACKET_ENTITIES),
+            &e,
+            TrimmedFor::Capture,
+        );
         assert!(line.contains("free some space there"), "{line}");
         assert!(!line.contains("can't be played"), "{line}");
         assert!(!line.contains("25th Anniversary install"), "{line}");

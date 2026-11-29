@@ -29,6 +29,7 @@ use native::patch::protocol48_copies::{self, Playable};
 use native::patch::trimmed_copies::{self, Engine};
 use native::review_queue::{ReviewEvent, ReviewHighlight};
 
+use crate::messages::TrimmedFor;
 use crate::protocol48_demos::{Folders, emit_preview_status, playable_file};
 
 /// A review's copies: each `(copy played, original)` pair, and the pins that
@@ -96,7 +97,9 @@ pub fn prepare(
     let prepared = review_highlights(
         highlights,
         &folders,
-        &mut |demo, report| crate::trimmed_demos::playable(demo, &engine, report),
+        &mut |demo, report| {
+            crate::trimmed_demos::playable(demo, &engine, TrimmedFor::Review, report)
+        },
         &mut |status| emit_preview_status(app, status, false),
     );
     // The new copies are pinned in `prepared`, so they stay.
@@ -194,8 +197,8 @@ pub fn ended() {
 }
 
 /// `event` as the page needs it: an answer or a kill-range edit for a
-/// copy (trimmed, converted, or both) names the copy's original, the demo the page's rows are
-/// keyed by. Any other event is unchanged.
+/// copy (trimmed, converted, or both) names the copy's original, the demo
+/// the page's rows are keyed by. Any other event is unchanged.
 pub fn answered(event: ReviewEvent) -> ReviewEvent {
     let slot = latest();
     let pairs = slot.as_ref().map(|r| r.pairs.as_slice()).unwrap_or(&[]);
@@ -204,10 +207,15 @@ pub fn answered(event: ReviewEvent) -> ReviewEvent {
 
 /// [`answered`]'s rule for `pairs`: the original of the event's copy; with
 /// two for one copy, the one the row key starts with (Studio's keys begin
-/// with the demo's path), else the first.
+/// with the demo's path), else the first. A key that starts with the copy's
+/// own path is the copy's own Master Demo Queue row (a From here on a
+/// trimmed copy added one before reviews trimmed), so its event stays.
 fn original_named(mut event: ReviewEvent, pairs: &[(String, String)]) -> ReviewEvent {
     if let ReviewEvent::Answer { demo, key, .. } | ReviewEvent::Edit { demo, key, .. } = &mut event
     {
+        if key.starts_with(demo.as_str()) {
+            return event;
+        }
         let mut originals = pairs.iter().filter(|(c, _)| c == demo).map(|(_, o)| o);
         let first = originals.clone().next();
         let by_key = originals.find(|o| key.starts_with(o.as_str()));
@@ -527,6 +535,30 @@ mod tests {
         assert_eq!(copies.pairs.len(), 2);
     }
 
+    /// The queue holds the original and, as a row of its own, its trimmed
+    /// copy: the copy row's answers stay on the copy row.
+    #[test]
+    fn a_copy_with_its_own_queue_row_keeps_its_answers() {
+        let copy = "C:/trimmed_demos/v1-246-k/a_trimmed.dem";
+        let pairs = vec![(copy.to_string(), "D:/demos/a.dem".to_string())];
+        let event = |key: &str| ReviewEvent::Edit {
+            demo: copy.to_string(),
+            key: key.to_string(),
+            from: 1,
+            to: 2,
+            note: "n".to_string(),
+        };
+        for (key, row) in [
+            (format!("{copy}#3#100#200"), copy),
+            ("D:/demos/a.dem#3#100#200".to_string(), "D:/demos/a.dem"),
+        ] {
+            let ReviewEvent::Edit { demo, .. } = original_named(event(&key), &pairs) else {
+                panic!("not an edit");
+            };
+            assert_eq!(demo, row, "{key}");
+        }
+    }
+
     #[test]
     fn a_new_review_keeps_the_earlier_pairs_whose_copies_still_exist() {
         let pair = |c: &str, o: &str| (c.to_string(), o.to_string());
@@ -586,6 +618,19 @@ mod tests {
                 .display()
         );
         let restored = restored_copies(&text, &[s.dir.join("copies")]);
-        assert_eq!(restored.pairs, vec![(copy, s.old())]);
+        assert_eq!(restored.pairs, vec![(copy.clone(), s.old())]);
+
+        // A trimmed copy under the trimmed-copies folder is restored too,
+        // beside the converted one.
+        let trimmed = s.dir.join("trimmed").join("v1-246-k").join("a_trimmed.dem");
+        std::fs::create_dir_all(trimmed.parent().unwrap()).unwrap();
+        std::fs::write(&trimmed, b"HLDEMO").unwrap();
+        let trimmed = trimmed.to_string_lossy().into_owned();
+        let text = format!("{copy}\t{}\n{trimmed}\ta.dem\n", s.old());
+        let roots = [s.dir.join("copies"), s.dir.join("trimmed")];
+        assert_eq!(
+            restored_copies(&text, &roots).pairs,
+            vec![(copy, s.old()), (trimmed, "a.dem".to_string())]
+        );
     }
 }

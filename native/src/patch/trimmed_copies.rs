@@ -1,6 +1,6 @@
 //! Trimmed copies of demos the configured engine can't play (#207).
 //!
-//! Before a capture batch or a Launch Preview plays a demo, Studio checks the
+//! Before a capture batch, a Launch Preview or a review plays a demo, Studio checks the
 //! most entities any of its snapshots holds (the scan's
 //! `peak_packet_entities`, from the analyzer cache) against the engine's
 //! `MAX_PACKET_ENTITIES` (`sys::packet_limit`: 256 pre-Anniversary, 1024 on
@@ -12,7 +12,7 @@
 //! trimmed_demos\<key>\<stem>_trimmed.dem`, never in the game's folders. The
 //! key is the demo's size-and-header key (`utils::demo_hasher`), the trim's
 //! target and [`TRIM_VERSION`], so a copy is made once per demo and reused by
-//! every later batch and preview, and a different file under the same name
+//! every later batch, preview and review, and a different file under the same name
 //! gets its own. Beside each copy, a marker names the map `.bsp` it was made
 //! with ([`map_tag`]): when the map changes (or appears, or goes), the copy
 //! is made again, since the trim's drop set depends on it. The newest
@@ -39,7 +39,7 @@ pub const COPIES_DIR: &str = "trimmed_demos";
 /// Bumped when the trim changes what it writes, so older copies are made
 /// again rather than reused.
 pub const TRIM_VERSION: u32 = 1;
-/// Copies kept, newest first by when a batch or preview last used them. Each
+/// Copies kept, newest first by when a batch, preview or review last used them. Each
 /// is about the size of its original (40-50 MB for a WSOD25 HLTV half).
 pub const KEEP_COPIES: usize = 8;
 /// Written beside each copy: the [`map_tag`] of the map it was made with.

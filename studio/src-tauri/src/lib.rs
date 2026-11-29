@@ -232,8 +232,8 @@ pub fn run() {
             protocol47_convert_manager::put_right_at_start(app.handle());
             // ...and its Review tab to review the demo it has loaded (#1142).
             review_manager::serve_game_requests(app.handle().clone());
-            // A review sent before a restart keeps its protocol-48 copies while a
-            // game still runs (#1549).
+            // A review sent before a restart keeps its copies (converted and
+            // trimmed) while a game still runs (#1549, #207).
             review_copies::keep_earlier_review();
             // ...and to say a demo it plays is damaged, for a toast with
             // Repair (#1373).
