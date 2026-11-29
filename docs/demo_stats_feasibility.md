@@ -4,7 +4,7 @@
 Capture/Render Studio track — it
 lives entirely on `dev`/`main` (commits `a86973a`, `8e6c3a5`, `c3b9c88`, `669d9f9`, all
 merged; hashes corrected 2026-08-24, the originally-recorded ones were unreachable),
-not on the capture/render feature branches. Tracked by issue #192, which is still open. If you're resuming work on capture/render quick-wins, this doc doesn't affect
+not on the capture/render feature branches. Tracked by issue #192, which is closed (the flag-capture work shipped). If you're resuming work on capture/render quick-wins, this doc doesn't affect
 you; if you're resuming the stats/league work, start here instead of re-deriving context.
 
 ## What this is

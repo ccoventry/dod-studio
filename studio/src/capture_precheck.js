@@ -5,8 +5,9 @@
 // lost; a check that stops the batch brings Start back and says why.
 // capture_pane.js calls it at each step.
 //
-// The sliding bar is the page's own `.progress-bar-container.indeterminate`;
-// it can move to progress_view.js once #951 lands.
+// The sliding bar is the page's own `.progress-bar-container.indeterminate`,
+// toggled here; progress_view.js's `showBar` draws the same bar for the jobs
+// that have a step line of their own (#951).
 import { STRINGS } from './strings.js';
 import { setStatusLine } from './status_line.js';
 

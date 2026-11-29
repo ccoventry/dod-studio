@@ -10,9 +10,8 @@ Written for the question behind #405: can the capture batch move from
 
 > **Status 2026-10:** the jump is built as `ds_demo_seek_to` / `_by` /
 > `ds_demo_seek_skip_between` (`goldsrc-hooks/src/demo_seek.rs`), and #405
-> (batch under `viewdemo`) is still open. Long forward jumps drop joins and team
-> picks (#596); a fix that steps them 5 s per frame is the open PR #601, not yet
-> on `dev`.
+> (batch under `viewdemo`) is closed. Long forward jumps dropped joins and team
+> picks (#596); PR #601 fixed that by stepping them 5 s per frame.
 
 `goldsrc-hooks/tools/verify_demo_seek_offsets.py` re-checks every binary fact
 below that code depends on.

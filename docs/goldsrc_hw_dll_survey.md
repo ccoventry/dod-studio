@@ -32,7 +32,7 @@ python goldsrc-hooks/tools/survey_hw_dll.py [keys|collide|findings]
 > | Candidate | Built? | Command / module | Issue / PR |
 > | --- | --- | --- | --- |
 > | raise `ex_interp`'s 100 ms ceiling (§3.2) | yes | `ds_demo_ex_interp_max`, `ex_interp.rs` | #271, PR #301 |
-> | empty the decal pool (§3.4, §9) | yes | `ds_map_clear_decals`, `decals.rs` | PR #297; #290 still open |
+> | empty the decal pool (§3.4, §9) | yes | `ds_map_clear_decals`, `decals.rs` | PR #297; #290 closed |
 > | the 64-byte command limit (§3.1) | not reachable | — | #256 |
 > | `CL_ParseServerMessage` / demo reader (§3.3) | no | — | — |
 > | `CL_FlushEntityPacket` predicate (§3.5, §8) | located offline, no command | — | #273 |

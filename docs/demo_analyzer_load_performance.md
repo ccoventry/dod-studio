@@ -9,7 +9,7 @@ built" below). **Tier 4 is done as far as it can go without losing data**
 (see "Tier 4: what was built"): the capture-queue scan skips the demo's
 sounds, but it cannot skip `SvcDeltaPacketEntities` / `SvcClientData`, the two
 streams the plan named, because its rows read them. Both are tracked as
-[GitHub issue #37](https://github.com/ccoventry/dod-studio/issues/37) (open),
+[GitHub issue #37](https://github.com/ccoventry/dod-studio/issues/37) (closed),
 whose 2026-09-28 decision kept full decoding for the Demo Analyzer; the sound
 skip has since become the default for every analysis (see "What the scan skips
 instead: sounds"), and the rest of Tier 4 stays undone.

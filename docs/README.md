@@ -34,6 +34,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [goldsrc_client_dll_survey.md](goldsrc_client_dll_survey.md) — what in `client.dll` can be controlled.
 - [goldsrc_hw_dll_survey.md](goldsrc_hw_dll_survey.md) — what in `hw.dll` HLAE already owns, how the engine reads a `playdemo` demo, and what is left.
 - [goldsrc_viewdemo.md](goldsrc_viewdemo.md) — how `viewdemo` plays and seeks a demo.
+- [goldsrc_in_game_ui.md](goldsrc_in_game_ui.md) — the game's own menus (GameUI, vgui2): layering of `.res` files, menu commands, how DoD Studio's in-game window is built, and the traps found.
 - [goldsrc_linux_debug_symbols.md](goldsrc_linux_debug_symbols.md) — Valve's own names from DoD's unstripped Linux builds: the `client.dll` name map, user message layouts, and how far to trust them (#1127).
 - [goldsrc_linux_symbols.md](goldsrc_linux_symbols.md) — Valve's unstripped Linux engine (`sw.so`, `engine_i486.so`, `demoplayer.so`): how to fetch them anonymously and name `hw.dll`'s functions from them (#1133).
 
