@@ -48,12 +48,8 @@ impl Folders {
         copy
     }
 
-    fn origin(&self, demo: &Path) -> Option<Origin> {
+    fn origin(&self, demo: &Path) -> Option<PathBuf> {
         origin(&self.roots, &self.cache, demo)
-    }
-
-    fn original(&self, demo: &Path) -> Option<PathBuf> {
-        self.origin(demo).map(|o| o.original)
     }
 }
 
@@ -63,13 +59,7 @@ fn a_converted_copy_leads_back_to_its_original() {
     let f = Folders::new(&dir);
     let original = f.demo("merderet.dem", b"HLDEMO\0\0 original");
     let copy = f.copy(&f.roots.converted, &original, "merderet_p48.dem");
-    assert_eq!(
-        f.origin(&copy),
-        Some(Origin {
-            original,
-            through_trimmed: false
-        })
-    );
+    assert_eq!(f.origin(&copy), Some(original));
 }
 
 #[test]
@@ -80,7 +70,7 @@ fn the_games_spelling_of_a_copy_still_finds_its_original() {
     let copy = f.copy(&f.roots.converted, &original, "merderet_p48.dem");
     // Forward slashes and another case, as the game may name it.
     let spelled = copy.to_string_lossy().replace('\\', "/").to_uppercase();
-    assert_eq!(f.original(Path::new(&spelled)), Some(original));
+    assert_eq!(f.origin(Path::new(&spelled)), Some(original));
 }
 
 #[test]
@@ -146,41 +136,28 @@ fn an_original_named_with_dots_comes_back_without_them() {
         .join(".")
         .join("merderet.dem");
     f.analysed_as(&copy, &dotted);
-    assert_eq!(f.original(&copy), Some(original));
+    assert_eq!(f.origin(&copy), Some(original));
 }
 
 #[test]
-fn a_trimmed_copy_leads_back_through_a_trimmed_copy() {
+fn a_trimmed_copy_leads_back_to_its_original() {
     let dir = Scratch::new("copy_origin_trimmed");
     let f = Folders::new(&dir);
     let original = f.demo("lennon.dem", b"HLDEMO\0\0 original");
     let trimmed = f.copy(&f.roots.trimmed, &original, "lennon_trimmed.dem");
-    assert_eq!(
-        f.origin(&trimmed),
-        Some(Origin {
-            original,
-            through_trimmed: true
-        })
-    );
+    assert_eq!(f.origin(&trimmed), Some(original));
 }
 
-/// As a batch makes it: the converted copy's entry is the trimmed copy's,
-/// so it names the first original straight away; its folder says it was
-/// made from the trimmed copy.
+/// As a batch or a review makes it: the converted copy's entry is the
+/// trimmed copy's, so it names the first original straight away.
 #[test]
-fn a_converted_copy_of_a_trimmed_copy_leads_back_through_a_trimmed_copy() {
+fn a_converted_copy_of_a_trimmed_copy_leads_back_to_the_first_original() {
     let dir = Scratch::new("copy_origin_chain");
     let f = Folders::new(&dir);
     let original = f.demo("lennon.dem", b"HLDEMO\0\0 original");
     let trimmed = f.copy(&f.roots.trimmed, &original, "lennon_trimmed.dem");
     let converted = f.copy(&f.roots.converted, &trimmed, "lennon_trimmed_p48.dem");
-    assert_eq!(
-        f.origin(&converted),
-        Some(Origin {
-            original,
-            through_trimmed: true
-        })
-    );
+    assert_eq!(f.origin(&converted), Some(original));
 }
 
 #[test]
@@ -191,13 +168,7 @@ fn a_copy_whose_entry_names_another_copy_is_followed_to_the_first_original() {
     let trimmed = f.copy(&f.roots.trimmed, &original, "lennon_trimmed.dem");
     let converted = f.copy(&f.roots.converted, &trimmed, "lennon_trimmed_p48.dem");
     f.analysed_as(&converted, &trimmed);
-    assert_eq!(
-        f.origin(&converted),
-        Some(Origin {
-            original,
-            through_trimmed: true
-        })
-    );
+    assert_eq!(f.origin(&converted), Some(original));
 }
 
 #[test]
@@ -223,38 +194,6 @@ fn copies_naming_each_other_end() {
     f.analysed_as(&one, &two);
     f.analysed_as(&two, &one);
     assert_eq!(f.origin(&one), None);
-}
-
-#[test]
-fn a_review_takes_only_a_chain_of_converted_copies() {
-    let to = |through_trimmed| {
-        Some(Origin {
-            original: PathBuf::from("D:/demos/a.dem"),
-            through_trimmed,
-        })
-    };
-    assert_eq!(
-        review_original(to(false)),
-        Some(PathBuf::from("D:/demos/a.dem"))
-    );
-    assert_eq!(review_original(to(true)), None);
-    assert_eq!(review_original(None), None);
-}
-
-#[test]
-fn only_a_chain_through_a_trimmed_copy_is_kept_for_trimming() {
-    let to = |through_trimmed| {
-        Some(Origin {
-            original: PathBuf::from("D:/demos/a.dem"),
-            through_trimmed,
-        })
-    };
-    assert_eq!(
-        kept_for_trimming(&to(true)),
-        Some(Path::new("D:/demos/a.dem"))
-    );
-    assert_eq!(kept_for_trimming(&to(false)), None);
-    assert_eq!(kept_for_trimming(&None), None);
 }
 
 #[test]

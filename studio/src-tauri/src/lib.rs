@@ -57,10 +57,10 @@ mod project_convert;
 mod project_session_cmd;
 mod protocol47_convert_manager;
 mod protocol48_demos;
-mod protocol48_review;
 mod render_export_dirs;
 mod render_live_resumable;
 mod render_manager;
+mod review_copies;
 mod review_library;
 mod review_manager;
 mod scan_cmd;
@@ -234,7 +234,7 @@ pub fn run() {
             review_manager::serve_game_requests(app.handle().clone());
             // A review sent before a restart keeps its protocol-48 copies while a
             // game still runs (#1549).
-            protocol48_review::keep_earlier_review();
+            review_copies::keep_earlier_review();
             // ...and to say a demo it plays is damaged, for a toast with
             // Repair (#1373).
             damaged_demo_notices::serve_damage_notices(app.handle().clone());

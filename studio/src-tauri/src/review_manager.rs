@@ -135,11 +135,11 @@ fn listen(app: &AppHandle, pid: u32) {
             let line = String::from_utf8_lossy(&bytes);
             if let Some(event) = parse_event(&line) {
                 native::log_markdown(&crate::messages::review::answer_line(line.trim()));
-                // A converted copy's answer goes to its original's row (#1549).
-                let event = crate::protocol48_review::answered(event);
+                // A copy's answer goes to its original's row (#1549, #207).
+                let event = crate::review_copies::answered(event);
                 let ended = matches!(event, native::review_queue::ReviewEvent::Ended { .. });
                 if ended {
-                    crate::protocol48_review::ended();
+                    crate::review_copies::ended();
                 }
                 let _ = app.emit(EVENT, event);
                 if ended {
@@ -161,13 +161,19 @@ pub async fn start_highlight_review(
     start_from: Option<f64>,
 ) -> Result<ReviewStarted, String> {
     let count = highlights.len();
-    // The game plays each demo with viewdemo, which refuses a protocol-47
-    // one: those play a converted copy (#1549), the latest review's once the
-    // game has the queue.
-    let converting = app.clone();
+    let settings = crate::game_process_manager::saved_settings(&app);
+    let launch = crate::game_process_manager::launch_config(
+        &settings,
+        &crate::game_process_manager::LaunchRequest::default(),
+    );
+    // A demo over the engine's entity limit plays a trimmed copy (#207), and
+    // a protocol-47 one, which viewdemo refuses, a converted copy (#1549):
+    // the latest review's once the game has the queue.
+    let preparing = app.clone();
+    let game_path = launch.game_path.clone();
     let (highlights, copies) =
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-            crate::protocol48_review::prepare(&converting, highlights)
+            crate::review_copies::prepare(&preparing, highlights, &game_path)
         }))
         .await?;
     let queue = native::shared::paths::get_appdata_dir().join(QUEUE_FILE);
@@ -176,13 +182,7 @@ pub async fn start_highlight_review(
         format_queue(&highlights, fast_forward_gap, start_from),
     )
     .map_err(crate::messages::could_not_write_review_queue)?;
-    let settings = crate::game_process_manager::saved_settings(&app);
     let line = review_lines(&queue, settings.players.use_in_game);
-
-    let launch = crate::game_process_manager::launch_config(
-        &settings,
-        &crate::game_process_manager::LaunchRequest::default(),
-    );
     let sent = {
         let line = line.clone();
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -221,7 +221,7 @@ pub async fn start_highlight_review(
             (pid, true)
         }
     };
-    crate::protocol48_review::sent(copies);
+    crate::review_copies::sent(copies);
     native::log_markdown(&crate::messages::review::highlights_sent(
         count, pid, launched,
     ));

@@ -1,8 +1,8 @@
 //! Trimmed copies of demos the game's engine can't play (#207), the Studio
-//! half: before a capture batch or a Launch Preview, each demo over the
-//! engine's `MAX_PACKET_ENTITIES` is swapped for a trimmed copy
-//! (`native::patch::trimmed_copies`), with a status line while one is made.
-//! The original is never written.
+//! half: before a capture batch, a Launch Preview or a review
+//! (`review_copies`), each demo over the engine's `MAX_PACKET_ENTITIES` is
+//! swapped for a trimmed copy (`native::patch::trimmed_copies`), with a
+//! status line while one is made. The original is never written.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -139,6 +139,23 @@ fn make_batch_copies(
     Ok(())
 }
 
+/// The trimmed copy `demo` plays from on `engine`, or `None` when the
+/// original plays. `report` gets each step's line while a copy is made,
+/// throttled. `Err` is the line saying why the demo can't play
+/// ([`cannot_play_line`]); the caller logs it in its own words.
+pub(crate) fn playable(
+    demo: &Path,
+    engine: &Engine,
+    report: impl FnMut(String),
+) -> Result<Option<PathBuf>, String> {
+    let mut progress = throttled(file_name(demo), report);
+    match prepare_playable(demo, engine, &|| false, &mut progress) {
+        Ok(Playable::Original) => Ok(None),
+        Ok(Playable::Copy { path, .. }) => Ok(Some(path)),
+        Err(e) => Err(cannot_play_line(demo, engine, &e)),
+    }
+}
+
 /// The trimmed copy a Launch Preview of `demo` plays, or `None` when the
 /// original plays. Reports each step on [`PREVIEW_EVENT`], and a last line
 /// saying the preview plays a copy. `Err` when the demo isn't there or can't
@@ -156,18 +173,16 @@ pub fn for_preview(
             serde_json::json!({ "status": status, "done": done }),
         );
     };
-    let mut progress = throttled(file_name(demo), |status| emit(status, false));
-    match prepare_playable(demo, &engine, &|| false, &mut progress) {
-        Ok(Playable::Original) => Ok(None),
-        Ok(Playable::Copy { path, .. }) => {
+    match playable(demo, &engine, |status| emit(status, false)) {
+        Ok(None) => Ok(None),
+        Ok(Some(path)) => {
             // The copy was just stamped used, so it is the newest and stays;
             // a running batch's copies are pinned.
             prune(&trimmed_copies::copies_root(), KEEP_COPIES);
             emit(crate::messages::preview_plays_trimmed_copy(&engine), true);
             Ok(Some(path))
         }
-        Err(e) => {
-            let line = cannot_play_line(demo, &engine, &e);
+        Err(line) => {
             native::log_markdown(&crate::messages::preview_start::preview_not_started(&line));
             Err(line)
         }

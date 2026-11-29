@@ -28,9 +28,10 @@
 //! of a protocol-47 demo (`patch::protocol48_copies`): the request then
 //! names the original (`patch::copy_origin`), so the queue's demo is
 //! reviewed rather than the copy being added to the queue as a demo of its
-//! own. A trimmed copy (`patch::trimmed_copies`), or a copy made from one,
-//! still names itself: a review never trims, so its over-limit original
-//! would close the game where the copy plays.
+//! own. A trimmed copy (`patch::trimmed_copies`), or a converted copy of
+//! one, names its original too: the review trims it again for the
+//! configured engine (Studio's `review_copies`), so the game plays the same
+//! copy.
 //!
 //! The hook DLL's side is `goldsrc-hooks/src/review_ask.rs`.
 
@@ -144,7 +145,7 @@ pub fn parse_request(line: &str) -> Result<(PathBuf, ReviewStart), String> {
 
 /// [`parse_request`], with the demo as the queue holds it
 /// (`copy_origin::queued_demo`; `original_of` is
-/// `copy_origin::original_for_review`).
+/// `copy_origin::original_of`).
 fn read_request(
     line: &str,
     original_of: impl Fn(&Path) -> Option<PathBuf>,
@@ -169,7 +170,7 @@ fn reply_line(update: &ReviewUpdate) -> String {
 /// Answers one request on `writer`: hands it to the frontend and writes its
 /// updates until the last, the timeout, or the game hanging up.
 pub fn serve(line: &str, writer: &mut impl Write) {
-    let (demo, start) = match read_request(line, crate::patch::copy_origin::original_for_review) {
+    let (demo, start) = match read_request(line, crate::patch::copy_origin::original_of) {
         Ok(parsed) => parsed,
         Err(why) => {
             let _ = writer.write_all(reply_line(&ReviewUpdate::Failed(why)).as_bytes());

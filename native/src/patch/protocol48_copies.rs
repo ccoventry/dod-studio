@@ -377,9 +377,7 @@ mod tests {
         analysis::cache::store(cache, demo, &info, &analysis::Analysis::default()).unwrap();
     }
 
-    /// The demo the copy Studio plays for `demo` leads back to. A copy made
-    /// straight from it, so a review may take it (its folder's key is the
-    /// original's).
+    /// The demo the copy Studio plays for `demo` leads back to.
     fn played_for(dir: &Path, demo: &Path) -> Option<PathBuf> {
         let (root, cache) = (dir.join("copies"), dir.join("cache"));
         let copy = prepare_playable_in(demo, &root, &cache, &mut |_| {})
@@ -389,9 +387,7 @@ mod tests {
             converted: root,
             trimmed: dir.join("trimmed"),
         };
-        let origin = crate::patch::copy_origin::origin(&roots, &cache, &copy)?;
-        assert!(!origin.through_trimmed, "{origin:?}");
-        Some(origin.original)
+        crate::patch::copy_origin::origin(&roots, &cache, &copy)
     }
 
     #[test]

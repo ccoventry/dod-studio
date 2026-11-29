@@ -1,8 +1,13 @@
-//! A review of protocol-47 demos (#1549): the game plays each highlight with
-//! `viewdemo`, which refuses a protocol-47 demo, so the queue names the
-//! demo's converted copy (`protocol48_demos`). The game echoes that copy in
-//! its answers and kill-range edits, and the page finds rows by the original,
-//! so each answer is mapped back here before it is emitted.
+//! The copies a review plays in place of its demos, and the answers that
+//! name them. A demo over the configured engine's entity limit plays its
+//! trimmed copy (#207, `trimmed_demos`), as a capture batch and a Launch
+//! Preview do, since the game would stop at the first snapshot over it. The
+//! game plays each highlight with `viewdemo`, which refuses a protocol-47
+//! demo, so one (or its trimmed copy) plays its converted copy (#1549,
+//! `protocol48_demos`): trimmed first, then converted, the order a batch and
+//! a Launch Preview use. The queue names the file played; the game echoes it
+//! in its answers and kill-range edits, and the page finds rows by the
+//! original, so each answer is mapped back here before it is emitted.
 //!
 //! - [`prepare`] makes the copies before the queue is written; they come back
 //!   pinned in a [`ReviewCopies`].
@@ -17,17 +22,21 @@
 //!   only while a game is running (it may still be reviewing).
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use native::patch::copy_cache::{Pins, prune};
-use native::patch::protocol48_copies::{KEEP_COPIES, Playable};
+use native::patch::protocol48_copies::{self, Playable};
+use native::patch::trimmed_copies::{self, Engine};
 use native::review_queue::{ReviewEvent, ReviewHighlight};
 
 use crate::protocol48_demos::{Folders, emit_preview_status, playable_file};
 
-/// A review's converted copies: each `(copy, original)` pair, and the pins
-/// that keep the copies from being pruned while the review may still play
-/// them. Two originals can share one copy (identical files in two folders):
-/// both pairs are kept, and an answer picks its original by the row key.
+/// A review's copies: each `(copy played, original)` pair, and the pins that
+/// keep the copies from being pruned while the review may still play them.
+/// A trimmed copy the review plays converted is pinned too, so the next
+/// review reuses it rather than trimming again. Two originals can share one
+/// copy (identical files in two folders): both pairs are kept, and an answer
+/// picks its original by the row key.
 #[derive(Default)]
 pub struct ReviewCopies {
     pins: Pins,
@@ -44,7 +53,17 @@ impl ReviewCopies {
         self.pins.add(Path::new(&copy));
         self.pairs.push((copy, original.to_string()));
     }
+
+    /// Keeps `copy` while the review runs, though the game doesn't play it.
+    fn hold(&mut self, copy: &Path) {
+        self.pins.add(copy);
+    }
 }
+
+/// Makes (or reuses) the trimmed copy a demo plays from on the review's
+/// engine: `None` when the original is under its limit. The closure gets each
+/// step's line. `Err` is the line saying why the demo can't play.
+type Trim<'a> = dyn FnMut(&Path, &mut dyn FnMut(String)) -> Result<Option<PathBuf>, String> + 'a;
 
 /// The latest review's copies, and the pairs of earlier ones still on disk.
 static LATEST: std::sync::Mutex<Option<ReviewCopies>> = std::sync::Mutex::new(None);
@@ -54,28 +73,62 @@ fn latest() -> std::sync::MutexGuard<'static, Option<ReviewCopies>> {
     lock_recover::lock_or_recover(&LATEST)
 }
 
-/// `highlights` with each protocol-47 demo swapped for its converted copy,
-/// and those copies, pinned. Reports each copy being made on the preview
-/// status event, which the Review highlights button shows. Nothing changes
-/// for the running review until [`sent`]. `Err` is the line saying which
-/// demo can't play.
+/// `highlights` with each demo swapped for the copy the game plays of it on
+/// the engine beside `game_path` (see the module doc), and those copies,
+/// pinned. Reports each copy being made on the preview status event, which
+/// the Review highlights button shows. Prunes both kinds of copy past their
+/// `KEEP_COPIES` however it ends. Nothing changes for the running review
+/// until [`sent`]. `Err` is the line saying which demo can't play, and why.
 pub fn prepare(
     app: &tauri::AppHandle,
     highlights: Vec<ReviewHighlight>,
+    game_path: &str,
 ) -> Result<(Vec<ReviewHighlight>, ReviewCopies), String> {
+    let started = Instant::now();
+    let engine = Engine::of(Path::new(game_path));
+    let demos = demo_count(&highlights);
+    native::log_markdown(&crate::messages::review::checking_demos(
+        demos,
+        engine.name(),
+        engine.limit,
+    ));
     let folders = Folders::studio();
-    let prepared = review_highlights(highlights, &folders, &mut |status| {
-        emit_preview_status(app, status, false)
-    })?;
+    let prepared = review_highlights(
+        highlights,
+        &folders,
+        &mut |demo, report| crate::trimmed_demos::playable(demo, &engine, report),
+        &mut |status| emit_preview_status(app, status, false),
+    );
     // The new copies are pinned in `prepared`, so they stay.
-    prune(&folders.copies, KEEP_COPIES);
-    Ok(prepared)
+    prune(&folders.copies, protocol48_copies::KEEP_COPIES);
+    prune(&trimmed_copies::copies_root(), trimmed_copies::KEEP_COPIES);
+    let took = started.elapsed();
+    match &prepared {
+        Ok((_, copies)) => native::log_markdown(&crate::messages::review::demos_checked(
+            demos,
+            copies.pairs.len(),
+            took,
+        )),
+        Err(line) => native::log_markdown(&crate::messages::review::not_started(line, took)),
+    }
+    prepared
 }
 
-/// [`prepare`] with copies under `folders`: each demo is looked at once.
+/// How many demos `highlights` come from.
+fn demo_count(highlights: &[ReviewHighlight]) -> usize {
+    let mut demos: Vec<&str> = highlights.iter().map(|h| h.demo.as_str()).collect();
+    demos.sort_unstable();
+    demos.dedup();
+    demos.len()
+}
+
+/// [`prepare`] with converted copies under `folders` and trimmed ones from
+/// `trim`: each demo is looked at once, trimmed first, then the file it plays
+/// from (the trimmed copy, else the demo) converted when it is protocol 47.
 fn review_highlights(
     mut highlights: Vec<ReviewHighlight>,
     folders: &Folders,
+    trim: &mut Trim<'_>,
     report: &mut dyn FnMut(String),
 ) -> Result<(Vec<ReviewHighlight>, ReviewCopies), String> {
     let mut seen: Vec<(String, String)> = Vec::new();
@@ -85,9 +138,15 @@ fn review_highlights(
             highlight.demo = file.clone();
             continue;
         }
-        let (file, played) = playable_file(Path::new(&highlight.demo), folders, &mut *report)?;
-        if matches!(played, Playable::Copy { .. }) {
+        let original = PathBuf::from(&highlight.demo);
+        let trimmed = trim(&original, &mut *report)?;
+        let source = trimmed.as_deref().unwrap_or(&original);
+        let (file, played) = playable_file(source, folders, &mut *report)?;
+        if file != original {
             copies.add(&file, &highlight.demo);
+        }
+        if let (Some(trimmed), Playable::Copy { .. }) = (&trimmed, played) {
+            copies.hold(trimmed);
         }
         let file = file.to_string_lossy().into_owned();
         seen.push((highlight.demo.clone(), file.clone()));
@@ -135,7 +194,7 @@ pub fn ended() {
 }
 
 /// `event` as the page needs it: an answer or a kill-range edit for a
-/// converted copy names the copy's original, the demo the page's rows are
+/// copy (trimmed, converted, or both) names the copy's original, the demo the page's rows are
 /// keyed by. Any other event is unchanged.
 pub fn answered(event: ReviewEvent) -> ReviewEvent {
     let slot = latest();
@@ -193,19 +252,21 @@ pub fn keep_earlier_review() {
     let Ok(text) = std::fs::read_to_string(review_copies_file()) else {
         return;
     };
-    let restored = restored_copies(&text, &Folders::studio().copies);
+    let roots = [Folders::studio().copies, trimmed_copies::copies_root()];
+    let restored = restored_copies(&text, &roots);
     let mut slot = latest();
     if slot.is_none() && !restored.pairs.is_empty() {
         *slot = Some(restored);
     }
 }
 
-/// The pairs in `text` whose copy is a file under `root`, pinned.
-fn restored_copies(text: &str, root: &Path) -> ReviewCopies {
+/// The pairs in `text` whose copy is a file under one of `roots` (the
+/// converted and the trimmed copies' folders), pinned.
+fn restored_copies(text: &str, roots: &[PathBuf]) -> ReviewCopies {
     let mut copies = ReviewCopies::default();
     for (copy, original) in parse_pairs_text(text) {
         let path = Path::new(&copy);
-        if path.starts_with(root) && path.is_file() {
+        if roots.iter().any(|root| path.starts_with(root)) && path.is_file() {
             copies.add(path, &original);
         }
     }
@@ -233,6 +294,11 @@ mod tests {
         }
     }
 
+    /// A review on an engine every demo is under the limit of.
+    fn no_trim(_: &Path, _: &mut dyn FnMut(String)) -> Result<Option<PathBuf>, String> {
+        Ok(None)
+    }
+
     /// Makes `folder`'s copy look last used a day ago.
     fn backdate(folder: &Path) {
         let marker = std::fs::File::options()
@@ -254,6 +320,7 @@ mod tests {
                 highlight(s.old(), "c"),
             ],
             &s.folders(),
+            &mut no_trim,
             &mut |_| {},
         )
         .unwrap();
@@ -273,12 +340,129 @@ mod tests {
         assert_eq!(prune(&s.dir.join("copies"), 0), 1);
     }
 
+    /// The answer the game sends for `file`, row `key`, mapped by `copies`.
+    fn answer_for(file: &str, key: &str, copies: &ReviewCopies) -> String {
+        let line = format!("[dod-studio] REVIEW\t{file}\t{key}\tyes\t1\t1\t");
+        match original_named(parse_event(&line).unwrap(), &copies.pairs) {
+            ReviewEvent::Answer { demo, .. } => demo,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A demo over the limit whose trimmed copy is protocol 47 (a 2004
+    /// recording): the trimmed copy is converted, never the original, and the
+    /// game's answer for the converted copy lands on the original's row.
+    #[test]
+    fn a_trimmed_copy_is_made_first_and_then_converted() {
+        let s = Scratch::new("review_trim_convert");
+        let original = s
+            .dir
+            .join("over the limit.dem")
+            .to_string_lossy()
+            .into_owned();
+        // Stands in for the trimmed copy: a protocol-47 file. The original
+        // isn't there at all, so converting it would fail.
+        let trimmed = s.old.clone();
+        let mut asked: Vec<PathBuf> = Vec::new();
+        let mut lines: Vec<String> = Vec::new();
+        let (reviewed, copies) = review_highlights(
+            vec![
+                highlight(original.clone(), "row-1"),
+                highlight(original.clone(), "row-2"),
+            ],
+            &s.folders(),
+            &mut |demo, report| {
+                asked.push(demo.to_path_buf());
+                report(format!("trimming {}", demo.display()));
+                Ok(Some(trimmed.clone()))
+            },
+            &mut |line| lines.push(line),
+        )
+        .unwrap();
+        assert_eq!(asked, vec![PathBuf::from(&original)], "trimmed once");
+        let played = &reviewed[0].demo;
+        assert!(
+            Path::new(played).starts_with(s.dir.join("copies")),
+            "{played}"
+        );
+        assert_eq!(reviewed[1].demo, *played);
+        // Converted from the trimmed copy: the same bytes as the 48 fixture.
+        assert_eq!(
+            std::fs::read(played).unwrap(),
+            std::fs::read(&s.new).unwrap()
+        );
+        assert!(lines[0].starts_with("trimming"), "{lines:?}");
+        assert!(
+            lines[1..].iter().all(|l| l.contains("old.dem")),
+            "{lines:?}"
+        );
+        // Only the file the game plays is paired.
+        assert_eq!(copies.pairs, vec![(played.clone(), original.clone())]);
+        assert_eq!(answer_for(played, "row-2", &copies), original);
+    }
+
+    /// A trimmed copy that is protocol 48 plays as it is, and answers naming
+    /// it land on the original's row.
+    #[test]
+    fn a_trimmed_copy_under_protocol_48_plays_itself() {
+        let s = Scratch::new("review_trim_only");
+        let original = s
+            .dir
+            .join("lennon2_hltv.dem")
+            .to_string_lossy()
+            .into_owned();
+        let trimmed = s.new.clone();
+        let (reviewed, copies) = review_highlights(
+            vec![
+                highlight(original.clone(), "row-1"),
+                highlight(s.new_demo(), "row-2"),
+            ],
+            &s.folders(),
+            &mut |demo, _| Ok((demo == Path::new(&original)).then(|| trimmed.clone())),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(reviewed[0].demo, s.new_demo());
+        assert!(!s.dir.join("copies").exists(), "nothing converted");
+        assert_eq!(copies.pairs, vec![(s.new_demo(), original.clone())]);
+        assert_eq!(answer_for(&s.new_demo(), "row-1", &copies), original);
+    }
+
+    #[test]
+    fn a_demo_that_cannot_be_trimmed_stops_the_review_with_its_line() {
+        let s = Scratch::new("review_trim_refused");
+        let e = review_highlights(
+            vec![highlight(s.new_demo(), "row-1")],
+            &s.folders(),
+            &mut |_, _| Err("new.dem has more entities than the game takes".to_string()),
+            &mut |_| {},
+        )
+        .err()
+        .unwrap();
+        assert_eq!(e, "new.dem has more entities than the game takes");
+    }
+
+    #[test]
+    fn a_review_counts_each_demo_once() {
+        let demos = [
+            highlight("D:/a.dem".to_string(), "1"),
+            highlight("D:/b.dem".to_string(), "2"),
+            highlight("D:/a.dem".to_string(), "3"),
+        ];
+        assert_eq!(demo_count(&demos), 2);
+        assert_eq!(demo_count(&[]), 0);
+    }
+
     #[test]
     fn an_answer_for_a_reviewed_copy_names_the_original_again() {
         let s = Scratch::new("review_answer");
-        let (reviewed, copies) =
-            review_highlights(vec![highlight(s.old(), "row-1")], &s.folders(), &mut |_| {})
-                .unwrap();
+        let (reviewed, copies) = review_highlights(
+            vec![highlight(s.old(), "row-1")],
+            &s.folders(),
+            &mut no_trim,
+            &mut |_| {},
+        )
+        .unwrap();
         let copy = reviewed[0].demo.clone();
         assert_ne!(copy, s.old());
         // The queue the game reads names the copy...
@@ -384,8 +568,13 @@ mod tests {
     #[test]
     fn only_copies_still_under_the_root_are_restored() {
         let s = Scratch::new("review_restore");
-        let (reviewed, _held) =
-            review_highlights(vec![highlight(s.old(), "a")], &s.folders(), &mut |_| {}).unwrap();
+        let (reviewed, _held) = review_highlights(
+            vec![highlight(s.old(), "a")],
+            &s.folders(),
+            &mut no_trim,
+            &mut |_| {},
+        )
+        .unwrap();
         let copy = reviewed[0].demo.clone();
         let text = format!(
             "{copy}\t{}\n{}\tx.dem\nC:/elsewhere/y_p48.dem\ty.dem\n",
@@ -396,7 +585,7 @@ mod tests {
                 .join("z_p48.dem")
                 .display()
         );
-        let restored = restored_copies(&text, &s.dir.join("copies"));
+        let restored = restored_copies(&text, &[s.dir.join("copies")]);
         assert_eq!(restored.pairs, vec![(copy, s.old())]);
     }
 }
