@@ -159,11 +159,13 @@ impl std::fmt::Display for LinkError {
                 ini.display(),
                 target.display()
             ),
-            LinkError::AlreadyBundled { path } => write!(
-                f,
-                "HLAE already has its own FFmpeg at {} — left alone, since it works",
-                path.display()
-            ),
+            LinkError::AlreadyBundled { path } => {
+                write!(
+                    f,
+                    "{}",
+                    crate::messages::hlae_already_has_ffmpeg(path.display())
+                )
+            }
             LinkError::NoSuchFfmpeg { path } => {
                 write!(f, "no FFmpeg at {}", path.display())
             }
@@ -225,20 +227,36 @@ pub fn missing_hook_dll(hlae_exe: &Path) -> Option<PathBuf> {
     if dll.is_file() { None } else { Some(dll) }
 }
 
+/// What HLAE would find right now, with no game folder to resolve a relative
+/// `Path=` against (see [`detect_in`]).
 pub fn detect(hlae_exe: &Path) -> HlaeFfmpeg {
+    detect_in(hlae_exe, None)
+}
+
+/// What HLAE would find right now: `ffmpeg.ini`'s `[Ffmpeg] Path=` first, the
+/// bundled `bin/ffmpeg.exe` only when the ini names none (#1571).
+///
+/// `game_dir` is the folder `hl.exe` sits in. HLAE hands the ini's value to
+/// `CreateProcessW` as the program to start, so a relative `Path=` is resolved
+/// against that folder and not against Studio's. With `None` (the caller has no
+/// `hl.exe` path) a relative path is checked against Studio's own working
+/// folder, which may disagree with HLAE.
+pub fn detect_in(hlae_exe: &Path, game_dir: Option<&Path>) -> HlaeFfmpeg {
     let Some(folder) = ffmpeg_dir(hlae_exe) else {
         return HlaeFfmpeg::NoInstall;
     };
 
     // HLAE reads the ini first and falls back to the bundled binary only when
-    // the ini gives no path (#1571), so a stale ini is a problem even with a
-    // working binary beside it.
+    // the ini gives no path, so a stale ini is a problem even with a working
+    // binary beside it.
     let ini = folder.join(INI_NAME);
     if let Ok(bytes) = std::fs::read(&ini) {
-        // Lossy: HLAE reads the file as ANSI, so a non-UTF-8 byte elsewhere in
-        // it must not hide a readable `Path=`.
-        let body = String::from_utf8_lossy(&bytes);
+        let body = decode_ini(&bytes);
         if let Some(target) = parse_ini_path(&body) {
+            let target = match game_dir {
+                Some(dir) if target.is_relative() => dir.join(target),
+                _ => target,
+            };
             let target_exists = target.is_file();
             return HlaeFfmpeg::Linked {
                 ini,
@@ -310,7 +328,7 @@ fn write_link(hlae_exe: &Path, ffmpeg_exe: &Path) -> Result<PathBuf, LinkError> 
 
     let folder = ffmpeg_dir(hlae_exe).ok_or(LinkError::NoInstall)?;
     let ini = folder.join(INI_NAME);
-    let body = ini_body(ffmpeg_exe);
+    let body = ini_bytes(ffmpeg_exe);
 
     if let Err(e) = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&ini, &body)) {
         // HLAE can live anywhere — it ships as a zip as well as an installer —
@@ -337,6 +355,24 @@ fn ini_body(ffmpeg_exe: &Path) -> String {
          Path={}\n",
         ffmpeg_exe.display()
     )
+}
+
+/// The bytes `link` writes. HLAE reads the file with
+/// `GetPrivateProfileStringW`, which takes a file without a byte-order mark as
+/// the system ANSI code page, so a path with a character outside ASCII
+/// written as UTF-8 reads as other characters there and names no file.
+/// An all-ASCII path keeps the plain ASCII file (the same bytes every earlier
+/// build wrote); any other is written as UTF-16 LE with a byte-order mark,
+/// which Windows reads as Unicode (measured), and which [`decode_ini`] reads
+/// back.
+fn ini_bytes(ffmpeg_exe: &Path) -> Vec<u8> {
+    let body = ini_body(ffmpeg_exe);
+    if body.is_ascii() {
+        return body.into_bytes();
+    }
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(body.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
 }
 
 /// The same write, through a UAC prompt.
@@ -374,7 +410,7 @@ pub fn link_elevated(hlae_exe: &Path, ffmpeg_exe: &Path) -> Result<PathBuf, Link
     let scratch = std::env::temp_dir().join("dodstudio_hlae_ffmpeg");
     std::fs::create_dir_all(&scratch).map_err(LinkError::Io)?;
     let staged = scratch.join(INI_NAME);
-    std::fs::write(&staged, ini_body(ffmpeg_exe)).map_err(LinkError::Io)?;
+    std::fs::write(&staged, ini_bytes(ffmpeg_exe)).map_err(LinkError::Io)?;
 
     let script = scratch.join("link.ps1");
     std::fs::write(
@@ -627,16 +663,98 @@ fn strip_extended_prefix(path: &Path) -> PathBuf {
 /// HLAE's `GetPrivateProfileStringW` limit: a longer value is ignored.
 const MAX_PATH: usize = 260;
 
+/// An `ffmpeg.ini`'s text, decoded the way `GetPrivateProfileStringW` does
+/// (measured on Windows 11): UTF-16 LE, with a byte-order mark or without one
+/// (every second byte of the first few is zero), is read as Unicode; anything
+/// else, a UTF-8 byte-order mark included, as the system ANSI code page. A
+/// UTF-8 mark is therefore not dropped: it spoils a `[Ffmpeg]` on the first
+/// line and nothing after a comment or blank line. A UTF-16 BE file reads as
+/// no path on Windows, and decodes here to text with no section in it.
+fn decode_ini(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return utf16_le(rest);
+    }
+    let head = &bytes[..bytes.len().min(64)];
+    let nul_after_each = head.len() >= 2
+        && head.as_chunks::<2>().0.iter().all(|pair| pair[1] == 0)
+        && head.as_chunks::<2>().0.iter().any(|pair| pair[0] != 0);
+    if nul_after_each {
+        return utf16_le(bytes);
+    }
+    ansi(bytes)
+}
+
+fn utf16_le(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Bytes in the system ANSI code page, which is what Windows reads a file
+/// with no byte-order mark as. Off Windows, and for bytes the code page can't
+/// map, lossy UTF-8 is as good a guess as any.
+fn ansi(bytes: &[u8]) -> String {
+    #[cfg(windows)]
+    if !bytes.is_ascii()
+        && let Some(text) = windows_ansi(bytes)
+    {
+        return text;
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[cfg(windows)]
+fn windows_ansi(bytes: &[u8]) -> Option<String> {
+    unsafe extern "system" {
+        fn MultiByteToWideChar(
+            code_page: u32,
+            flags: u32,
+            source: *const u8,
+            source_len: i32,
+            dest: *mut u16,
+            dest_len: i32,
+        ) -> i32;
+    }
+    const CP_ACP: u32 = 0;
+    let len = i32::try_from(bytes.len()).ok()?;
+    // SAFETY: `bytes` is valid for `len` bytes. The first call only measures
+    // (null destination); the second writes at most `needed` units into a
+    // buffer of that size.
+    unsafe {
+        let needed = MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0);
+        if needed <= 0 {
+            return None;
+        }
+        let mut units = vec![0u16; needed as usize];
+        let written =
+            MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, units.as_mut_ptr(), needed);
+        if written <= 0 {
+            return None;
+        }
+        units.truncate(written as usize);
+        Some(String::from_utf16_lossy(&units))
+    }
+}
+
 /// The `[Ffmpeg] Path=` value from an `ffmpeg.ini`, if HLAE would use one.
 ///
-/// Follows what HLAE's `GetPrivateProfileStringW("Ffmpeg", "Path", ...)` does:
-/// the section and key match in any case, only a key inside `[Ffmpeg]` counts
-/// (a `Path=` under another section is not HLAE's), `;` starts a comment line,
-/// a pair of quotes around the value is dropped, and an empty or longer than
-/// `MAX_PATH` value means "no path", so HLAE falls back to its bundled binary.
-/// A UTF-8 byte-order mark spoils the first line the same way it does for HLAE,
-/// since that file is read as ANSI. Anything unrecognised reads as "no answer"
-/// rather than an error: this reports on somebody else's file.
+/// Follows what HLAE's `GetPrivateProfileStringW("Ffmpeg", "Path", ...)` does,
+/// as measured on Windows 11:
+/// - the section and key match in any case, with spaces around either;
+/// - only the first `[Ffmpeg]` section is searched, and a `Path=` under another
+///   section, or before any, is not HLAE's;
+/// - a section header with no closing `]` still names a section (`[Ffmpeg`);
+/// - `;` starts a comment line, `#` does not, and a `;` inside a value stays;
+/// - one matched pair of quotes, `"` or `'`, around the value is dropped;
+/// - the first `Path=` is the answer, and an empty one, or a value over
+///   `MAX_PATH`, means "no path", so HLAE falls back to its bundled binary.
+///
+/// Anything unrecognised reads as "no answer" rather than an error: this
+/// reports on somebody else's file.
 fn parse_ini_path(body: &str) -> Option<PathBuf> {
     let mut in_ffmpeg = false;
     for line in body.lines() {
@@ -644,8 +762,13 @@ fn parse_ini_path(body: &str) -> Option<PathBuf> {
         if line.starts_with(';') {
             continue;
         }
-        if let Some(section) = line.strip_prefix('[').and_then(|l| l.split_once(']')) {
-            in_ffmpeg = section.0.trim().eq_ignore_ascii_case("ffmpeg");
+        if let Some(header) = line.strip_prefix('[') {
+            if in_ffmpeg {
+                // The first `[Ffmpeg]` section ended without a `Path=`.
+                return None;
+            }
+            let name = header.split_once(']').map_or(header, |(name, _)| name);
+            in_ffmpeg = name.trim().eq_ignore_ascii_case("ffmpeg");
             continue;
         }
         if !in_ffmpeg {
@@ -655,17 +778,26 @@ fn parse_ini_path(body: &str) -> Option<PathBuf> {
             continue;
         };
         if key.trim().eq_ignore_ascii_case("path") {
-            let value = value.trim();
-            let value = value
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .unwrap_or(value);
+            let value = unquote(value.trim());
             // First `Path=` wins, as in HLAE: an empty one is its answer too.
             return (!value.is_empty() && value.chars().count() <= MAX_PATH)
                 .then(|| PathBuf::from(value));
         }
     }
     None
+}
+
+/// `value` without one matched pair of `"` or `'` around it.
+fn unquote(value: &str) -> &str {
+    for quote in ['"', '\''] {
+        if let Some(inner) = value
+            .strip_prefix(quote)
+            .and_then(|v| v.strip_suffix(quote))
+        {
+            return inner;
+        }
+    }
+    value
 }
 
 #[cfg(test)]

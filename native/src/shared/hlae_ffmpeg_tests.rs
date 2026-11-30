@@ -600,3 +600,175 @@ fn a_real_hlae_missing_its_dll_is_still_reported() {
     std::fs::remove_file(&dll).expect("quarantine it");
     assert_eq!(missing_hook_dll(&hlae), Some(dll));
 }
+
+fn utf16_le_with_bom(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
+}
+
+#[test]
+fn a_utf16_ini_is_read_with_or_without_a_byte_order_mark() {
+    // PowerShell 5.1's `>` writes this; GetPrivateProfileStringW reads it.
+    let text = "[Ffmpeg]\r\nPath=C:\\J\u{f6}rg\\ffmpeg.exe\r\n";
+    let want = Some(PathBuf::from("C:\\J\u{f6}rg\\ffmpeg.exe"));
+    assert_eq!(parse_ini_path(&decode_ini(&utf16_le_with_bom(text))), want);
+    let no_bom: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert_eq!(parse_ini_path(&decode_ini(&no_bom)), want);
+}
+
+#[test]
+fn a_utf16_big_endian_ini_reads_as_no_path_as_on_windows() {
+    let mut bytes = vec![0xFE, 0xFF];
+    bytes.extend(
+        "[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes),
+    );
+    assert_eq!(parse_ini_path(&decode_ini(&bytes)), None);
+}
+
+#[test]
+fn a_utf8_byte_order_mark_spoils_only_a_section_on_the_first_line() {
+    let mut first = vec![0xEF, 0xBB, 0xBF];
+    first.extend(b"[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n");
+    assert_eq!(parse_ini_path(&decode_ini(&first)), None);
+    let mut later = vec![0xEF, 0xBB, 0xBF];
+    later.extend(b"; note\r\n[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n");
+    assert_eq!(
+        parse_ini_path(&decode_ini(&later)),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe"))
+    );
+}
+
+#[test]
+fn a_utf16_ini_beside_a_bundled_binary_is_the_one_hlae_runs() {
+    let target_dir = scratch("u16_target");
+    let target = a_real_ffmpeg(&target_dir);
+    let (_dir, hlae) = install_with_bundled_and_ini("u16", "");
+    let ini = hlae.parent().unwrap().join(FFMPEG_DIR).join(INI_NAME);
+    std::fs::write(
+        &ini,
+        utf16_le_with_bom(&format!("[Ffmpeg]\r\nPath={}\r\n", target.display())),
+    )
+    .expect("ini");
+    match detect(&hlae) {
+        HlaeFfmpeg::Linked {
+            target: found,
+            target_exists,
+            ours,
+            ..
+        } => {
+            assert_eq!(found, target);
+            assert!(target_exists);
+            assert!(!ours);
+        }
+        other => panic!("{:?}", other),
+    }
+    let ffmpeg = a_real_ffmpeg(hlae.parent().unwrap());
+    assert!(matches!(
+        write_link(&hlae, &ffmpeg),
+        Err(LinkError::AlreadyLinked { .. })
+    ));
+}
+
+#[test]
+fn quotes_sections_and_unclosed_headers_read_as_windows_reads_them() {
+    let path = Some(PathBuf::from("C:\\x\\ffmpeg.exe"));
+    // Both quote kinds, as a matched pair only.
+    assert_eq!(parse_ini_path("[Ffmpeg]\nPath='C:\\x\\ffmpeg.exe'\n"), path);
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\nPath=\"C:\\x\\ffmpeg.exe\"\n"),
+        path
+    );
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\nPath='C:\\x\\ffmpeg.exe\"\n"),
+        Some(PathBuf::from("'C:\\x\\ffmpeg.exe\""))
+    );
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\nPath=\"\n"),
+        Some(PathBuf::from("\""))
+    );
+    assert_eq!(parse_ini_path("[Ffmpeg]\nPath=\"\"\n"), None);
+    // Only the first [Ffmpeg] section counts.
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\nFoo=1\n[Other]\n[Ffmpeg]\nPath=C:\\x\\ffmpeg.exe\n"),
+        None
+    );
+    // `[Ffmpeg` with no `]` still opens the section; extra text in it does not.
+    assert_eq!(parse_ini_path("[Ffmpeg\nPath=C:\\x\\ffmpeg.exe\n"), path);
+    assert_eq!(
+        parse_ini_path("[Ffmpeg junk\nPath=C:\\x\\ffmpeg.exe\n"),
+        None
+    );
+    assert_eq!(
+        parse_ini_path("[ Ffmpeg ] tail\nPath=C:\\x\\ffmpeg.exe\n"),
+        path
+    );
+}
+
+#[test]
+fn a_relative_path_is_checked_against_the_games_folder() {
+    let game = scratch("relative_game");
+    let tools = game.join("tools");
+    std::fs::create_dir_all(&tools).expect("tools");
+    std::fs::write(tools.join("ffmpeg.exe"), b"").expect("ffmpeg");
+    let (_dir, hlae) =
+        install_with_bundled_and_ini("relative", "[Ffmpeg]\nPath=tools\\ffmpeg.exe\n");
+
+    // Beside hl.exe it is there; with no game folder it is looked up from
+    // Studio's own folder and is not.
+    match detect_in(&hlae, Some(&game)) {
+        HlaeFfmpeg::Linked {
+            target,
+            target_exists,
+            ..
+        } => {
+            assert!(target_exists);
+            assert_eq!(target, game.join("tools\\ffmpeg.exe"));
+        }
+        other => panic!("{:?}", other),
+    }
+    assert!(!detect(&hlae).is_usable());
+    // An absolute path ignores the game folder.
+    let abs = a_real_ffmpeg(&game);
+    std::fs::write(
+        hlae.parent().unwrap().join(FFMPEG_DIR).join(INI_NAME),
+        format!("[Ffmpeg]\nPath={}\n", abs.display()),
+    )
+    .expect("ini");
+    assert!(detect_in(&hlae, Some(Path::new("C:\\elsewhere"))).is_usable());
+}
+
+#[test]
+fn an_ascii_path_links_as_the_same_plain_file_as_before() {
+    let (_dir, hlae) = install("link_ascii");
+    let ffmpeg = a_real_ffmpeg(hlae.parent().unwrap());
+    let ini = write_link(&hlae, &ffmpeg).expect("link");
+    assert_eq!(std::fs::read(ini).unwrap(), ini_body(&ffmpeg).into_bytes());
+}
+
+#[test]
+fn a_non_ascii_path_links_as_utf16_that_reads_back() {
+    // Windows reads a file with no byte-order mark as the ANSI code page, so a
+    // UTF-8 o-umlaut would be two other characters and name no file.
+    let (_dir, hlae) = install("link_non_ascii");
+    let folder = scratch("link_j\u{f6}rg");
+    let ffmpeg = a_real_ffmpeg(&folder);
+    let ini = write_link(&hlae, &ffmpeg).expect("link");
+    let bytes = std::fs::read(&ini).unwrap();
+    assert_eq!(&bytes[..2], &[0xFF, 0xFE]);
+    match detect(&hlae) {
+        HlaeFfmpeg::Linked {
+            target,
+            target_exists,
+            ours,
+            ..
+        } => {
+            assert_eq!(target, ffmpeg);
+            assert!(target_exists);
+            assert!(ours, "our own file is still ours");
+        }
+        other => panic!("{:?}", other),
+    }
+}
