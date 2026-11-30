@@ -135,6 +135,7 @@ fn back(at: f64, paused: bool, speed: f32, recorder: Option<i32>) -> Back {
         paused,
         speed,
         recorder,
+        then: None,
     }
 }
 

@@ -497,7 +497,7 @@ fn start(
     then: Option<String>,
 ) -> Result<String, String> {
     // While a `dem_forcehltv` switch loads, a seek moves where it lands.
-    if let Some(line) = crate::forcehltv_now::retarget(seconds, relative) {
+    if let Some(line) = crate::forcehltv_now::retarget(seconds, relative, then.clone()) {
         return Ok(line);
     }
     cancel_queued("you started another seek");
@@ -1296,7 +1296,12 @@ mod player {
             // A forward seek from inside a POV demo's gap before its recording
             // (a freshly loaded, paused demo, `forcehltv_now`) starts at the
             // recording: the gap holds nothing to replay, and stepping
-            // through it took 137 steps, 7.5 s (PRE).
+            // through it took 137 steps, 7.5 s (PRE). Not gated to POV: an
+            // HLTV demo with a hole over 2 s in its first 30 s jumps it too,
+            // and the jump's first frame still carries the reliable data of
+            // the frames it passes, as any forward jump's does. A level change
+            // is never in that look: viewdemo stops loading where the clock
+            // turns back (#866).
             let now = match recording_start_in(player, start) {
                 Some(first) if chain.is_none() && now < first && first < to => {
                     set_world_time(player, first, 0);

@@ -4,13 +4,16 @@
 The fix takes `cldll_func_t` slot `SLOT_HUD_PROCESS_PLAYER_STATE` of the
 table `F` builds (`engine/client_exports.rs`) and puts `g_iUser1`/`g_iUser2`
 (`spectator_target.rs`'s `MODE_RVA`/`TARGET_RVA`) back after it. Nothing at
-runtime can prove the slot or the globals, so this does:
+runtime can prove the slot, so this does (`check_slot` re-reads the two
+stores in the game before trusting them):
 
   1. `F` writes that slot with the address of the export named
      `HUD_ProcessPlayerState`.
   2. That function calls `GetLocalPlayer` and compares the entity's number,
      and then stores into `MODE_RVA` and `TARGET_RVA`: the copy of the local
      player's `iuser1`/`iuser2` the fix undoes under `dem_forcehltv 1`.
+  3. The two stores sit at `MODE_STORE_AT`/`TARGET_STORE_AT` from the
+     function's start, with the opcodes `check_slot` reads at run time.
 
 Every constant comes out of the Rust sources rather than being restated here.
 
@@ -86,8 +89,18 @@ def verify(game: Path) -> bool:
     mode_at, target_at = store_to(mode), store_to(target)
     check(mode_at and target_at, f"it stores g_iUser1 (client+{mode:#x}) at {mode_at and hex(mode_at)} "
                                  f"and g_iUser2 (client+{target:#x}) at {target_at and hex(target_at)}")
-    if not mode_at:
+    if not mode_at or not target_at:
         return False
+    # The run-time check (`check_slot`) reads the two stores at fixed
+    # distances from the function's start.
+    camera_rs = SRC / "forcehltv_camera.rs"
+    mode_store = rust_const(camera_rs, "MODE_STORE_AT")
+    target_store = rust_const(camera_rs, "TARGET_STORE_AT")
+    image = pe.get_memory_mapped_image()
+    check(mode_at - func == mode_store and image[mode_at:mode_at + 2] == b"\x89\x15",
+          f"MODE_STORE_AT {mode_store:#x}: the `mov [g_iUser1], edx` (89 15) at +{mode_at - func:#x}")
+    check(target_at - func == target_store and image[target_at:target_at + 1] == b"\xa3",
+          f"TARGET_STORE_AT {target_store:#x}: the `mov [g_iUser2], eax` (a3) at +{target_at - func:#x}")
     # The gate before the stores: `GetLocalPlayer()` through `gEngfuncs`,
     # then a compare of `dst->number` (`[reg + 4]`) and a `jne` past them.
     before = [(a, mn, op) for a, mn, op in body if a < mode_at]

@@ -177,6 +177,14 @@ unsafe extern "C" fn wrapped_viewdemo() {
     {
         return;
     }
+    // A dem_forcehltv switch's own reload that another demo's load overtook
+    // would load the old demo over it.
+    if crate::cmd_list::args()
+        .first()
+        .is_some_and(|name| crate::forcehltv_now::swallows(name.trim()))
+    {
+        return;
+    }
     let name = remember("viewdemo");
     if let Some(name) = &name {
         crate::map_cfgs::before_demo(name);

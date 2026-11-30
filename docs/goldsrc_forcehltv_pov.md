@@ -88,6 +88,21 @@ matches what was seen in the game, the code paths were not re-derived from
   plays as HLTV (`goldsrc-hooks/src/forcehltv_camera.rs`, on by default,
   `GOLDSRC_HOOKS_FORCEHLTV_CAMERA=0` turns it off); a real HLTV demo never
   sends its proxy, so nothing changes there.
+- The recorder can start out marked dead. The LOADING segment's sign-on
+  `ScoreInfo` gives him status 1, as a player not yet spawned
+  (`solifotw-pb2`: `[3, 0, 0, 0, 0, 3, 1]`), and the `PStatus 0` of his
+  spawn went out in the gap before `record`, so the client holds him dead
+  until his next death and respawn (88 s into that recording). Played as
+  POV nothing reads it; in-eye on him as HLTV, DoD's dead-target switch
+  moved the camera to the next player four seconds on, while he was alive.
+  The rest of his `PStatus` messages are there: 20-61 per demo over 36
+  `solifotw-*` and 4 KTP halves (`analysis/examples/pstatus_probe.rs`).
+  After a `ds_demo_forcehltv_now` switch the hook clears that mark once, if
+  his entity's health (1-100) says he lives; a real death after it marks
+  him dead again and the switch on it works (PRE, his death at 10:47: the
+  camera moved 4 s later with `ds_spec_lock 0`). Health is no rule to keep
+  on every packet: his body read 183, then 1, until his respawn. Anyone
+  else dead when the recorder joined keeps the stale mark.
 - When the recorder himself holds that slot, the HLTV world has no entity
   of his: in-eye on him is a black screen. 6 of the 36 `solifotw-*` demos
   (recorder slot 12, maxclients 13: khoi1/2, m00cat1/2, rolly, teamo), counted
