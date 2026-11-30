@@ -751,6 +751,35 @@ fn bar_takes(bar_line: usize, row: &str) -> bool {
     bar_line == 0 || (row.len() + BAR_LINE_EXTRA <= bar_line && !row.contains([';', '\n']))
 }
 
+/// Whether `load` on `name` must be refused: it would reach the demo bar
+/// ([`bar_takes`]) and the bar can't take it. A folder row goes to the
+/// bar too while the folders are off, since only the hook opens one.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+fn refuse_load(bar_line: usize, name: &str, folders_on: bool) -> bool {
+    let opened_here = folders_on && name.ends_with('/');
+    !opened_here && !bar_takes(bar_line, name)
+}
+
+/// Whether `ui` fits the GameUI image (`image`, loaded at `base`): its
+/// wildcard reads "*.dem" and the Load Demo window's OnCommand slot holds
+/// code inside the image.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+fn table_fits(image: &[u8], base: usize, ui: &GameUiBuild) -> Result<(), String> {
+    if image.get(ui.wildcard..ui.wildcard + 6) != Some(&b"*.dem\0"[..]) {
+        return Err(format!(
+            "{} GameUI: +{:#x} is not the \"*.dem\" wildcard",
+            ui.name, ui.wildcard
+        ));
+    }
+    if !crate::pe::slot_points_inside(image, base, ui.file_dialog_vftable + SLOT_ON_COMMAND * 4) {
+        return Err(format!(
+            "{} GameUI: the Load Demo window's OnCommand slot doesn't hold code inside GameUI.dll",
+            ui.name
+        ));
+    }
+    Ok(())
+}
+
 /// `CDemoPlayerFileDialog`'s `OnCommand(const char *)`.
 const SLOT_ON_COMMAND: usize = 87;
 /// `ListPanel::GetSelectedItem(int)`, `IsValidItemID(int)`, `GetItem(int)`.
@@ -1322,8 +1351,7 @@ mod hook {
             if load
                 && bar_line != 0
                 && let Some(name) = selected_load_name(dialog)
-                && !name.ends_with('/')
-                && !super::bar_takes(bar_line, &name)
+                && super::refuse_load(bar_line, &name, enabled())
             {
                 let line = format!(
                     "demo_list_folders: {name} not loaded -- this game's demo bar can't take a name that long or with a `;` (its {bar_line}-byte viewdemo line is unchecked); rename the file or move it to a shorter path"
@@ -1401,35 +1429,11 @@ mod hook {
         }
 
         // Two cheap checks that the table fits the image before anything is
-        // written: the wildcard is "*.dem" and the window's OnCommand slot
-        // holds code inside GameUI.dll. The 2017 build's entry was checked
-        // only offline, against a tester's copy.
-        // Safety: both reads are inside the image the loader mapped, whose
-        // size the header gives.
-        unsafe {
-            let size = crate::pe::image_size(gameui as *mut u8).unwrap_or(0);
-            let slot_off = ui.file_dialog_vftable + SLOT_ON_COMMAND * 4;
-            if ui.wildcard + 6 > size || slot_off + 4 > size {
-                return Err(format!(
-                    "{} GameUI: its table points past the image",
-                    ui.name
-                ));
-            }
-            let wildcard = std::slice::from_raw_parts((gameui + ui.wildcard) as *const u8, 6);
-            if wildcard != b"*.dem\0" {
-                return Err(format!(
-                    "{} GameUI: +{:#x} is not the \"*.dem\" wildcard",
-                    ui.name, ui.wildcard
-                ));
-            }
-            let held = ((gameui + slot_off) as *const usize).read_unaligned();
-            if !(gameui..gameui + size).contains(&held) {
-                return Err(format!(
-                    "{} GameUI: the Load Demo window's OnCommand slot holds {held:#x}, outside GameUI.dll",
-                    ui.name
-                ));
-            }
-        }
+        // written; the 2017 build's entry was checked only offline.
+        // Safety: GameUI.dll stays mapped for the session.
+        let image = unsafe { crate::pe::mapped_image(gameui as *mut u8) }
+            .ok_or("GameUI.dll has no readable PE header")?;
+        super::table_fits(image, gameui, ui)?;
 
         FILL.store(gameui + ui.fill, Ordering::Relaxed);
         WILDCARD.store(gameui + ui.wildcard, Ordering::Relaxed);

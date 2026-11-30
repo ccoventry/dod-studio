@@ -351,3 +351,34 @@ fn the_2017_bar_runs_only_a_row_it_holds_whole() {
     // A bar that bounds and cuts its line itself takes anything.
     assert!(bar_takes(0, &format!("{fits}a;b")));
 }
+
+#[test]
+fn a_folder_row_reaches_the_2017_bar_only_while_folders_are_off() {
+    let long_folder = format!("{}/", "a".repeat(0x110));
+    // Folders on: the hook opens it, the bar never sees it.
+    assert!(!refuse_load(0x110, &long_folder, true));
+    // Folders off: it goes to the bar like a demo, and is too long for it.
+    assert!(refuse_load(0x110, &long_folder, false));
+    assert!(refuse_load(0x110, "a;b/", false));
+    assert!(!refuse_load(0x110, "demos/", false));
+    // A bar that bounds its line itself refuses nothing.
+    assert!(!refuse_load(0, &long_folder, false));
+}
+
+#[test]
+fn a_table_fits_only_an_image_with_its_wildcard_and_slot() {
+    const BASE: usize = 0x1000_0000;
+    let ui = &GAMEUI_BUILDS[2];
+    let slot = ui.file_dialog_vftable + SLOT_ON_COMMAND * 4;
+    let mut image = vec![0u8; 0xe_2000];
+    image[ui.wildcard..ui.wildcard + 6].copy_from_slice(b"*.dem\0");
+    image[slot..slot + 4].copy_from_slice(&((BASE + 0x2_0000) as u32).to_le_bytes());
+    assert_eq!(table_fits(&image, BASE, ui), Ok(()));
+    // The 2020 table on this layout: its wildcard is somewhere else.
+    assert!(table_fits(&image, BASE, &GAMEUI_BUILDS[0]).is_err());
+    // A slot pointing outside GameUI.dll.
+    image[slot..slot + 4].copy_from_slice(&0x7700_0000u32.to_le_bytes());
+    assert!(table_fits(&image, BASE, ui).is_err());
+    // An image too short for the table.
+    assert!(table_fits(&image[..0x1000], BASE, ui).is_err());
+}
