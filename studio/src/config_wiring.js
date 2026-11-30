@@ -518,12 +518,13 @@ export function initConfigWiring({ persistAppSettings }) {
         if (selected) {
           const path = Array.isArray(selected) ? selected[0] : selected;
           const inputEl = document.querySelector('#hl-path-input');
-          if (inputEl) inputEl.value = path;
-          await persistAppSettings();
-          await refreshPathWarnings();
-          await gameFolderUi.refresh();
-          await installPicker.refresh();
-          await menuScale.refresh();
+          if (!inputEl) return;
+          inputEl.value = path;
+          // As an install picked from the list does (install_picker.js): the
+          // change event saves, re-checks the path, re-lists the Game Folder
+          // and the installs, and refreshes every other hl.exe reader
+          // (menu size, entity-limit marks, the engine build warning).
+          inputEl.dispatchEvent(new Event('change'));
         }
       } catch (err) {
         console.error("Error selecting Half-Life executable:", err);

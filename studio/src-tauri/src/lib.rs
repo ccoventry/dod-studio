@@ -390,6 +390,7 @@ pub fn run() {
             menu_scale_manager::menu_scale_status,
             menu_scale_manager::set_menu_scale,
             installs_manager::find_installs,
+            installs_manager::check_engine_build,
             combine_manager::combine_plan,
             combine_manager::combine_clips,
             combine_manager::combine_cancel,

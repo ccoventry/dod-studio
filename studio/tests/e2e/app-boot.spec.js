@@ -141,6 +141,34 @@ test("+ Add Folder's folder shows in the Explorer's Recent list straight away", 
   await expect(quickLinks).toContainText('Recent');
 });
 
+test("Browse for hl.exe saves it and warns about an engine build the hook wasn't checked against", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      'plugin:dialog|open': () => 'C:/Movies/hl.exe',
+      diagnose_executable_paths: ({ paths }) => paths.map(() => 'ok'),
+      check_engine_build: ({ gamePath }) => (gamePath === 'C:/Movies/hl.exe'
+        ? {
+          status: 'unsupported',
+          differing: ['hw.dll', 'GameUI.dll'],
+          features: ['studio_window'],
+          exe_build: { number: 7561, date: 'Jul 7 2017' },
+        }
+        : { status: 'supported' }),
+    });
+  });
+  await page.goto('/index.html');
+  await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
+  const warning = page.locator('#hl-build-warning');
+  await expect(warning).toBeHidden();
+
+  await page.evaluate(() => document.querySelector('#hl-browse-btn').click());
+  await expect(page.locator('#hl-path-input')).toHaveValue('C:/Movies/hl.exe');
+  await expect(warning).toHaveText(/build 7561 from Jul 7 2017.*the in-game DoD Studio window/);
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations
+    .filter((c) => c.cmd === 'save_settings')
+    .some((c) => JSON.stringify(c.args).includes('C:/Movies/hl.exe')))).toBe(true);
+});
+
 test('swallows reload and session shortcuts and the browser context menu', async ({ page }) => {
   await page.goto('/index.html');
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');

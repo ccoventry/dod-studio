@@ -46,6 +46,7 @@ import { usableCaptureBytes, windowsDriveShortWarning, readWindowsDriveKeepFree,
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
+import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 
 let listeningForExternalErrors = false;
 let unlistenCaptureStatus = null;
@@ -559,6 +560,7 @@ async function initStandaloneLaunchButton() {
     try {
       await launchStandaloneGame();
       showToast(STRINGS.HIGHLIGHTS.LAUNCHING_HLAE_TOAST, 'info');
+      warnUnsupportedEngineBuild();
     } catch {
       // Already toasted by ipc_bridge.js.
     } finally {
@@ -1366,6 +1368,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // footer shows the batch from its first capture_status.
         .then(() => {
           setBatchRunning(true);
+          warnUnsupportedEngineBuild();
         })
         .catch((err) => {
           console.error("IPC Execution Error (start_capture_batch):", err);

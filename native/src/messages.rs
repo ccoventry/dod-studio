@@ -16,6 +16,7 @@
 
 pub mod bsp;
 pub mod decal_probe;
+pub mod engine_build;
 pub mod game_reuse;
 pub mod headshot_louder;
 pub mod hook_dll;
