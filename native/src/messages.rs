@@ -127,6 +127,13 @@ pub fn not_a_file(path: impl Display) -> String {
     format!("{} is not a file", path)
 }
 
+pub fn hlae_already_has_ffmpeg(path: impl Display) -> String {
+    format!(
+        "HLAE already has its own FFmpeg at {} — left alone, since it works",
+        path
+    )
+}
+
 pub fn could_not_run(path: impl Display, err: impl Display) -> String {
     format!("could not run {}: {}", path, err)
 }

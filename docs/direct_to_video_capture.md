@@ -218,8 +218,22 @@ The app already resolves an FFmpeg for Render Studio through the documented wate
 → Bundled Local → System Path). HLAE does not consult that. It looks in exactly two places, per
 `<HLAE>/ffmpeg/readme.advancedfx.txt`:
 
-- `<HLAE>/ffmpeg/bin/ffmpeg.exe`, or
-- a path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`.
+- a path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`, and only when the ini gives no
+  path (no file, no such key, empty, or longer than 260 characters),
+- `<HLAE>/ffmpeg/bin/ffmpeg.exe`.
+
+That order is HLAE's own (`COutFFMPEGVideoStream` in `shared/AfxOutStreams.cpp`, the same at v2.153.1
+and v2.192.4): the ini wins, so a stale ini beside a working bundled binary still records nothing.
+Studio reports it as a pointer to a missing file (#1571).
+
+Studio reads the ini the way Windows' `GetPrivateProfileStringW` does, which HLAE calls (measured on
+Windows 11): UTF-16 LE with or without a byte-order mark is Unicode, anything else is the ANSI code
+page (a UTF-8 mark is not dropped, so it spoils a `[Ffmpeg]` on the first line); only the first
+`[Ffmpeg]` section counts, `[Ffmpeg` without `]` opens it, and one matched pair of `"` or `'` around
+the value is dropped. A relative `Path=` is resolved against `hl.exe`'s folder (`CreateProcessW`),
+which Studio only knows when the Half-Life executable is set. Its own link writes the plain ASCII file
+when the path is ASCII and UTF-16 LE with a byte-order mark otherwise, so a non-ASCII folder name
+survives HLAE's read.
 
 **On the working install here, neither exists** — that folder contains only the readme. So this
 feature does nothing at all until that is addressed, and it will fail in the least helpful way: a

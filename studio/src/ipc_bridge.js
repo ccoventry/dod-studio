@@ -438,8 +438,8 @@ export async function takePovOwnSprayNotice() {
     });
 }
 
-export async function checkHlaeFfmpeg(hlaePath, ffmpegPath) {
-  return await invoke('check_hlae_ffmpeg', { hlaePath, ffmpegPath })
+export async function checkHlaeFfmpeg(hlaePath, ffmpegPath, hlPath = '') {
+  return await invoke('check_hlae_ffmpeg', { hlaePath, ffmpegPath, hlPath })
     .catch((err) => {
       console.error("IPC Execution Error (check_hlae_ffmpeg):", err);
       throw err;

@@ -6,6 +6,7 @@
 
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { pickPath } from './pick_path.js';
+import { hlaeFfmpegStatus } from './hlae_ffmpeg_status.js';
 import { checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan } from './ipc_bridge.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { runObsConnectionTest } from './obs_connection_ui.js';
@@ -199,16 +200,20 @@ export function applyCaptureModeUI() {
 
 // ── HLAE's own FFmpeg ─────────────────────────────────────────────────────────
 // `mirv_movie_ffmpeg` makes HLAE spawn FFmpeg itself, and it does not consult
-// the app's FFmpeg setting — it looks only in its own folder or at an ffmpeg.ini
-// beside it. With neither present, direct-to-video capture runs to completion
-// and produces no video, so the state is surfaced here rather than discovered
-// after a batch. See docs/direct_to_video_capture.md.
+// the app's FFmpeg setting. It reads the path in an ffmpeg.ini beside it first,
+// and only when the ini names none does it use the FFmpeg in its own folder.
+// With neither, or an ini naming a file that isn't there, direct-to-video
+// capture runs to completion and produces no video, so the state is surfaced
+// here rather than discovered after a batch. See docs/direct_to_video_capture.md.
 export async function refreshHlaeFfmpegStatus() {
   const statusEl = document.querySelector('#hlae-ffmpeg-status');
   const linkBtn = document.querySelector('#hlae-ffmpeg-link-btn');
   if (!statusEl || !linkBtn) return;
 
   const hlaePath = document.querySelector('#hlae-path-input')?.value?.trim() || "";
+  // hl.exe's folder is where HLAE starts FFmpeg from, so a relative path in
+  // the ini is checked against it.
+  const hlPath = document.querySelector('#hl-path-input')?.value?.trim() || "";
   const unknown = () => {
     statusEl.textContent = STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_UNKNOWN;
     linkBtn.style.display = 'none';
@@ -222,73 +227,22 @@ export async function refreshHlaeFfmpegStatus() {
 
   let result;
   try {
-    result = await checkHlaeFfmpeg(hlaePath, ffmpegPath);
+    result = await checkHlaeFfmpeg(hlaePath, ffmpegPath, hlPath);
   } catch {
     // Already logged by the bridge. Say nothing rather than assert a state.
     return unknown();
   }
 
-  const s = result?.state || {};
-  // Outranks every message below it, because it questions the thing they are
-  // all about: if the hook DLL is not there, capture cannot work regardless of
-  // what HLAE's ffmpeg folder contains. Still only a note — an unusual layout
-  // should not stop someone who knows their install works.
-  if (result.missing_hook_dll) {
-    statusEl.textContent =
-      STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_NO_HOOK_DLL(result.missing_hook_dll);
-    linkBtn.style.display = result?.can_link ? '' : 'none';
-    return;
-  }
-
-  // The toggle is on and HLAE has nothing to pipe to. Worth saying more
-  // sharply than the generic "no FFmpeg" line below, because this is the
-  // combination that produces a capture which runs to completion and records
-  // no video at all.
-  if (document.querySelector('#config-ffmpeg-capture')?.checked && !result.usable) {
-    statusEl.textContent = STRINGS.CAPTURE_CONFIG.FFMPEG_CAPTURE_UNAVAILABLE;
-    linkBtn.style.display = result?.can_link ? '' : 'none';
-    return;
-  }
-  // AGR mode's sound goes through HLAE's FFmpeg too (#450).
-  if (currentCaptureMode() === 'agr' && !result.usable) {
-    statusEl.textContent = STRINGS.CAPTURE_CONFIG.AGR_SOUND_UNAVAILABLE;
-    linkBtn.style.display = result?.can_link ? '' : 'none';
-    return;
-  }
-
-  switch (s.state) {
-    case 'bundled':
-      statusEl.textContent = STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_BUNDLED(s.path);
-      break;
-    case 'linked':
-      // Outranks everything below: if the override is not FFmpeg, saying the
-      // two "disagree" describes a real difference and hides the actual
-      // problem, and the button would only write the wrong program in.
-      if (result.app_ffmpeg_problem) {
-        statusEl.textContent =
-          STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_BAD_OVERRIDE(result.app_ffmpeg_problem);
-      } else if (!s.target_exists) {
-        // A stale pointer outranks a disagreement: it is not pointed at
-        // anything at all, so which build it disagrees with is moot.
-        statusEl.textContent = STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_STALE(s.target);
-      } else if (result.agrees_with_app === false && result.app_ffmpeg) {
-        statusEl.textContent =
-          STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_DIVERGED(s.target, result.app_ffmpeg);
-      } else {
-        statusEl.textContent = STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_LINKED(s.target);
-      }
-      break;
-    case 'missing':
-      statusEl.textContent = result.app_ffmpeg_problem
-        ? STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_BAD_OVERRIDE(result.app_ffmpeg_problem)
-        : STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_MISSING;
-      break;
-    default:
-      return unknown();
-  }
+  const line = hlaeFfmpegStatus(result, {
+    ffmpegCapture: !!document.querySelector('#config-ffmpeg-capture')?.checked,
+    agr: currentCaptureMode() === 'agr',
+  });
+  if (!line) return unknown();
+  statusEl.textContent = line.text;
   // Offered only where it can actually be acted on: never over a bundled
-  // binary, and never over an existing ini, which is left alone on purpose.
-  linkBtn.style.display = result?.can_link ? '' : 'none';
+  // binary, and never over an ini that is not ours, which is left alone on
+  // purpose. An ini of ours is rewritten, bundled binary or not.
+  linkBtn.style.display = line.showLink ? '' : 'none';
 }
 
 /**
