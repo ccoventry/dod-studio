@@ -325,12 +325,29 @@ fn this_folder_and_the_one_above_are_never_asked_about() {
 
 #[test]
 fn the_builds_are_told_apart() {
-    assert_ne!(
-        GAMEUI_BUILDS[0].time_date_stamp,
-        GAMEUI_BUILDS[1].time_date_stamp
-    );
-    assert_ne!(
-        FILESYSTEM_BUILDS[0].time_date_stamp,
-        FILESYSTEM_BUILDS[1].time_date_stamp
-    );
+    let ui: Vec<_> = GAMEUI_BUILDS
+        .iter()
+        .map(|b| (b.time_date_stamp, b.size_of_image))
+        .collect();
+    let fs: Vec<_> = FILESYSTEM_BUILDS
+        .iter()
+        .map(|b| (b.time_date_stamp, b.size_of_image))
+        .collect();
+    for ids in [ui, fs] {
+        for (i, a) in ids.iter().enumerate() {
+            assert!(ids[i + 1..].iter().all(|b| b != a), "{a:x?} twice");
+        }
+    }
+}
+
+#[test]
+fn the_2017_bar_runs_only_a_row_it_holds_whole() {
+    // Its buffer is 0x110 bytes: `viewdemo `, the row, a newline and a NUL.
+    let fits = "a".repeat(0x110 - 11);
+    assert!(bar_takes(0x110, &fits));
+    assert!(!bar_takes(0x110, &format!("{fits}a")));
+    assert!(!bar_takes(0x110, "demo;quit"));
+    assert!(bar_takes(0x110, "\"D:/demos/a b.dem\""));
+    // A bar that bounds and cuts its line itself takes anything.
+    assert!(bar_takes(0, &format!("{fits}a;b")));
 }

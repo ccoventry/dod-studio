@@ -376,6 +376,21 @@ bootstrap. Each feature is driven by its `ds_*` cvar or command (see
 [`docs/dodstudio_commands.md`](../docs/dodstudio_commands.md)); a few also have
 a `GOLDSRC_HOOKS_*` environment variable that sets the startup state.
 
+## Engine builds
+
+The hook runs on the pre-Anniversary (2020) and 25th Anniversary engines, and
+on the older pre-Anniversary 2017 build (Half-Life build 7561), which some
+movie installs still use. That build is the 2020 code at other addresses: the
+modules keyed on a DLL's identity (`studio_panel`, `vcr_sync`,
+`engine_buttons`, `demo_list_folders`, `demo_other_drives`, `window_layout`,
+`map_light`) and a few pinned engine signatures (`engine_center_print`,
+`plugin_text`, `lightmap_rebuild`, `lightmap_gamma`, the damaged-demo centre
+print) carry an entry for it, and the rest find it by their pre-Anniversary
+signatures. No install here has it, so its entries are checked against a
+tester's DLLs: the verify scripts take `--build-7561 <folder>` (or
+`DODSTUDIO_BUILD_7561`) and otherwise say they skipped it
+(`tools/build_7561.py`). `docs/features.md` §10 lists what differs there.
+
 ## Building
 
 DoD 1.3 (and the whole GoldSrc engine) is **32-bit**, so this must be built

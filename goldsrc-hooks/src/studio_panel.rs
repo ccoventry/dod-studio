@@ -299,7 +299,7 @@ pub struct Build {
     pub dragger_column: usize,
 }
 
-pub const BUILDS: [Build; 2] = [
+pub const BUILDS: [Build; 3] = [
     Build {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -361,6 +361,39 @@ pub const BUILDS: [Build; 2] = [
         list_columns: 0x7c,
         list_column_order: 0xa8,
         dragger_column: 0x74,
+    },
+    // The 2017 GameUI is the 2020 one's code a little lower in the file: the
+    // same classes and fields, every function and vftable moved.
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        operator_new: 0x7_a293,
+        frame_ctor: 0x4_a4a0,
+        frame_ctor_fourth_arg: false,
+        font_scales_with_screen: false,
+        text_entry_vftable: 0x9_ef34,
+        text_entry_font: 0xe8,
+        load_control_settings: 0x4_d540,
+        frame_size: 0x110,
+        sheet_ctor: 0x7_7300,
+        sheet_size: 0xac,
+        page_ctor: 0x6_5460,
+        check_button_vftable: 0xa_02f4,
+        rich_text_set_text_wide: 0x5_42d0,
+        file_dialog_ctor: 0x2_0550,
+        file_dialog_fill: 0x2_07c0,
+        keyvalues_new: 0x5_3a30,
+        keyvalues_ctor: 0x5_23a0,
+        progress_bar_vftable: 0xa_0dcc,
+        combo_box_vftable: 0x9_ebbc,
+        combo_menu: 0x13c,
+        menu_item_vftable: 0xa_1604,
+        list_sort_column: 0xfc,
+        list_sort_ascending: 0x104,
+        list_columns: 0x78,
+        list_column_order: 0xa4,
+        dragger_column: 0x70,
     },
 ];
 

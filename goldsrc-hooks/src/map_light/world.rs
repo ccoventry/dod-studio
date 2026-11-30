@@ -12,8 +12,10 @@
 //! the pre-Anniversary build, the SDK's size, and the Anniversary engine's
 //! rebuild of every lightmap (`+0x24b7f0`) 0x6c at a time. So the stride is
 //! per build ([`BUILDS`]), told apart by the loaded `hw.dll`'s headers; any
-//! other build is left alone. `tools/verify_map_light_offsets.py` checks
-//! every offset and stride here against both `hw.dll`s.
+//! other build is left alone. The 2017 build (7561) is the pre-Anniversary
+//! code a little lower in the file, with the same fields and stride.
+//! `tools/verify_map_light_offsets.py` checks every offset and stride here
+//! against both `hw.dll`s, and the 2017 one given its DLLs.
 
 #![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 
@@ -90,7 +92,7 @@ pub(crate) struct Build {
     surface_size: usize,
 }
 
-pub(crate) const BUILDS: [Build; 2] = [
+pub(crate) const BUILDS: [Build; 3] = [
     Build {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f3d_8dcc,
@@ -102,6 +104,12 @@ pub(crate) const BUILDS: [Build; 2] = [
         time_date_stamp: 0x6704_93da,
         size_of_image: 0x014a_a000,
         surface_size: 0x6c,
+    },
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b268,
+        size_of_image: 0x0125_8000,
+        surface_size: 0x5c,
     },
 ];
 

@@ -67,7 +67,7 @@ struct Build {
     last_value: usize,
 }
 
-const BUILDS: [Build; 2] = [
+const BUILDS: [Build; 3] = [
     Build {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -83,6 +83,14 @@ const BUILDS: [Build; 2] = [
         player: 0x294,
         slider: 0x258,
         last_value: 0x2a4,
+    },
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe2000,
+        player: 0x28c,
+        slider: 0x250,
+        last_value: 0x29c,
     },
 ];
 

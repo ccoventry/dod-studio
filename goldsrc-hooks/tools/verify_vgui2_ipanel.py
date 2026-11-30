@@ -22,13 +22,17 @@ than restated.
 Usage:
     python goldsrc-hooks/tools/verify_vgui2_ipanel.py [vgui2.dll ...]
 
-Defaults to both movie installs. Needs `pip install pefile capstone`.
+Defaults to both movie installs; `--build-7561 <folder>` adds the 2017 build's
+vgui2.dll (`build_7561.py`). Needs `pip install pefile capstone`.
 """
 
 import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import capstone
@@ -139,7 +143,12 @@ def check(path, slots, slot_count):
 
 
 def main():
+    extra = build_7561.take()
     dlls = [Path(a) for a in sys.argv[1:]] or DEFAULT_DLLS
+    if extra:
+        dlls = dlls + [build_7561.dll(extra, "vgui2.dll")]
+    else:
+        build_7561.skipped()
     slots, slot_count = constants()
     failed = False
     for dll in dlls:

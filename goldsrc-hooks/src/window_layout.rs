@@ -103,7 +103,7 @@ pub struct GameUiBuild {
     pub is_sizeable: usize,
 }
 
-pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
+pub const GAMEUI_BUILDS: [GameUiBuild; 3] = [
     GameUiBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -118,9 +118,16 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         set_sizeable: 0x5_5970,
         is_sizeable: 0x5_4520,
     },
+    GameUiBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        set_sizeable: 0x4_c6c0,
+        is_sizeable: 0x4_c6f0,
+    },
 ];
 
-pub const VGUI2_BUILDS: [DllBuild; 2] = [
+pub const VGUI2_BUILDS: [DllBuild; 3] = [
     DllBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cd68,
@@ -131,9 +138,14 @@ pub const VGUI2_BUILDS: [DllBuild; 2] = [
         time_date_stamp: 0x6704_91ca,
         size_of_image: 0x2_e000,
     },
+    DllBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b20d,
+        size_of_image: 0x3_d000,
+    },
 ];
 
-pub const HW_BUILDS: [DllBuild; 2] = [
+pub const HW_BUILDS: [DllBuild; 3] = [
     DllBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f3d_8dcc,
@@ -143,6 +155,11 @@ pub const HW_BUILDS: [DllBuild; 2] = [
         name: "25th Anniversary",
         time_date_stamp: 0x6704_93da,
         size_of_image: 0x14a_a000,
+    },
+    DllBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b268,
+        size_of_image: 0x125_8000,
     },
 ];
 

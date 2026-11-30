@@ -31,10 +31,14 @@ for every `GameUiBuild` / `FileSystemBuild` in the module:
   8. That object's vftable has `FindFirst` taking three arguments (`ret 0xc`)
      and `FindNext`, `FindIsDirectory`, `FindClose` taking one (`ret 4`).
 
+On the 2017 build (`bar_line` set) item 6 is instead: the demo bar formats
+"viewdemo %s" into a `bar_line`-byte stack buffer with `sprintf` and no
+cut, which is why the module refuses a row too long for it or with a `;`.
+
 Every constant comes out of `demo_list_folders.rs`.
 
 Usage:
-    python goldsrc-hooks/tools/verify_demo_list_folders.py [game-folder ...]
+    python goldsrc-hooks/tools/verify_demo_list_folders.py [game-folder ...] [--build-7561 <folder>]
 
 Needs `pip install pefile capstone`.
 """
@@ -43,6 +47,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -136,7 +143,7 @@ def verify(game, src):
         print(("OK   " if passed else "FAIL ") + message)
 
     print(f"\n==== {game} ====")
-    ui = Image(game / "valve" / "cl_dlls" / "GameUI.dll")
+    ui = Image(build_7561.dll(game, "GameUI.dll"))
     ident = (ui.pe.FILE_HEADER.TimeDateStamp, ui.pe.OPTIONAL_HEADER.SizeOfImage)
     build = next((b for b in ui_builds if (b["time_date_stamp"], b["size_of_image"]) == ident), None)
     check(build, f"GameUI.dll {ident[0]:#x}/{ident[1]:#x} is a build in GAMEUI_BUILDS ({build and build['name']})")
@@ -179,11 +186,24 @@ def verify(game, src):
 
     viewdemo = ui.img.find(b"viewdemo %s\n\0")
     users = ui.refs(viewdemo)
-    cut = ui.img.find(b";\n\0")
-    near = users and cut >= 0 and (b"\x68" + struct.pack("<I", ui.base + cut)) in ui.img[users[0] - 0x60:users[0]]
-    check(near, "the demo bar runs \"viewdemo %s\" after cutting the name only at ';' or newline")
+    if build.get("bar_line"):
+        # mov eax, <name>; sub esp, <bar_line>; push esi; mov esi, ecx; push
+        # eax; lea ecx, [esp + 8]; push "viewdemo %s\n": the handler's start,
+        # a little before the push.
+        head = next((b for back in range(0x10, 0x40) if len(users) == 1
+                     for b in [ui.body(users[0] - 1 - back, back + 0x10)]
+                     if f"sub esp, {build['bar_line']:#x}" in b and f"push {ui.base + viewdemo:#x}" in b), [])
+        frame = bool(head)
+        cut = ui.img.find(b";\n\0")
+        uncut = cut < 0 or not any((b"\x68" + struct.pack("<I", ui.base + cut)) in ui.img[u - 0x60:u] for u in users)
+        check(frame and uncut and f"push {ui.base + viewdemo:#x}" in head,
+              f"the demo bar formats \"viewdemo %s\" into a {build['bar_line']:#x}-byte buffer, uncut: {head[:8]}")
+    else:
+        cut = ui.img.find(b";\n\0")
+        near = users and cut >= 0 and (b"\x68" + struct.pack("<I", ui.base + cut)) in ui.img[users[0] - 0x60:users[0]]
+        check(near, "the demo bar runs \"viewdemo %s\" after cutting the name only at ';' or newline")
 
-    fs = Image(game / "FileSystem_Stdio.dll")
+    fs = Image(build_7561.dll(game, "FileSystem_Stdio.dll"))
     ident = (fs.pe.FILE_HEADER.TimeDateStamp, fs.pe.OPTIONAL_HEADER.SizeOfImage)
     fbuild = next((b for b in fs_builds if (b["time_date_stamp"], b["size_of_image"]) == ident), None)
     check(fbuild, f"FileSystem_Stdio.dll {ident[0]:#x}/{ident[1]:#x} is a build in FILESYSTEM_BUILDS ({fbuild and fbuild['name']})")
@@ -227,9 +247,12 @@ def verify(game, src):
 
 
 def main():
+    extra = build_7561.take()
     games = [Path(a) for a in sys.argv[1:]] or [g for g in DEFAULT_GAMES if g.is_dir()]
     src = RUST.read_text(encoding="utf-8")
-    ok = all([verify(g, src) for g in games])
+    ok = all([verify(g, src) for g in games + ([extra] if extra else [])])
+    if not extra:
+        build_7561.skipped()
     print("\nOFFSETS VERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1
 

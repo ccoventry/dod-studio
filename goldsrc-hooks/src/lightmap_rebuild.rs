@@ -66,17 +66,28 @@ use crate::scan;
 
 /// `V_CheckGamma`'s call to the empty flush, after it stores the cvar values
 /// it compares against next time; then `mov eax, 1` and the store before its
-/// `ret`. The `rel32` (`F9 55 F8 FF`) pins the target, +0x4703e.
-const FLUSH_BUILDS: [Build; 1] = [Build {
-    name: "pre-Anniversary",
-    pattern: "89 15 ?? ?? ?? ?? A3 ?? ?? ?? ?? 89 0D ?? ?? ?? ?? E8 F9 55 F8 FF \
-              B8 01 00 00 00 A3 ?? ?? ?? ?? C3",
-    at: 17,
-}];
+/// `ret`. The `rel32` pins the target: +0x4703e (`F9 55 F8 FF`, from
+/// +0xc1a40), and on the 2017 build +0x45ece (`AE 66 F8 FF`, from +0xbf81b).
+const FLUSH_BUILDS: [Build; 2] = [
+    Build {
+        name: "pre-Anniversary",
+        pattern: "89 15 ?? ?? ?? ?? A3 ?? ?? ?? ?? 89 0D ?? ?? ?? ?? E8 F9 55 F8 FF \
+                  B8 01 00 00 00 A3 ?? ?? ?? ?? C3",
+        at: 17,
+    },
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        pattern: "89 15 ?? ?? ?? ?? A3 ?? ?? ?? ?? 89 0D ?? ?? ?? ?? E8 AE 66 F8 FF \
+                  B8 01 00 00 00 A3 ?? ?? ?? ?? C3",
+        at: 17,
+    },
+];
 
 /// `GL_BuildLightmaps`' call to `BuildSurfaceDisplayList`, behind the
 /// `SURF_DRAWTURB` (0x10) test, then the loop's step to the next 0x5c-byte
-/// surface. The `rel32` (`1C FB FF FF`) pins the target, +0x497b0.
+/// surface. The `rel32` (`1C FB FF FF`) pins the target, +0x497b0. The 2017
+/// build has the same bytes (its call at +0x48b1f goes to +0x48640), so this
+/// one signature finds both.
 const DISPLAY_LIST_BUILDS: [Build; 1] = [Build {
     name: "pre-Anniversary",
     pattern: "8D 04 17 F6 C1 10 75 09 50 E8 1C FB FF FF 83 C4 04 8B 86 B0 00 00 00 \
@@ -244,19 +255,20 @@ mod tests {
 
     #[test]
     fn both_signatures_pin_a_call() {
-        for builds in [&FLUSH_BUILDS, &DISPLAY_LIST_BUILDS] {
+        for builds in [&FLUSH_BUILDS[..], &DISPLAY_LIST_BUILDS[..]] {
             crate::hw_call_site::check_builds(builds);
         }
     }
 
     #[test]
     fn the_pinned_calls_go_where_the_comments_say() {
-        // At their pre-Anniversary addresses, +0xc1a40 and +0x49c8f.
-        for (builds, from, to) in [
-            (&FLUSH_BUILDS, 0xc1a40, 0x4703e),
-            (&DISPLAY_LIST_BUILDS, 0x49c8f, 0x497b0),
+        // At their pre-Anniversary addresses, +0xc1a40 and +0x49c8f, and the
+        // 2017 build's flush at +0xbf81b.
+        for (build, from, to) in [
+            (&FLUSH_BUILDS[0], 0xc1a40, 0x4703e),
+            (&DISPLAY_LIST_BUILDS[0], 0x49c8f, 0x497b0),
+            (&FLUSH_BUILDS[1], 0xbf81b, 0x45ece),
         ] {
-            let build = &builds[0];
             let bytes: Vec<u8> = build
                 .pattern
                 .split_whitespace()

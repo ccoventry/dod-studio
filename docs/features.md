@@ -446,6 +446,8 @@ In the DLL, each module finds its code by a byte pattern and refuses loudly if t
 | PRE only | first-load lighting fix (#397; the Anniversary engine rebuilds its lightmaps on a gamma change itself, so it has no first-load bug to fix, #370) |
 | Anniversary only | world shaders (`ds_map_allow_shaders`); the PRE engine has no shader path |
 
+A third build, **pre-Anniversary 2017 (7561)** (Half-Life build 7561, exe of Jul 7 2017, an older movie install), is the 2020 PRE code at other addresses, with its own entries in the `GameUI.dll`, `vgui2.dll`, `FileSystem_Stdio.dll` and `hw.dll` tables: the DoD Studio window, Load Demo folders, window layouts, `engine` buttons, demos from other drives, both lightmap fixes, and the engine centre print and plugin text that `ds_hud_hide_center_text` and `ds_hud_hide_plugin_text` hide. Its other engine modules find it by their PRE signatures. Its `Core.dll`, `DemoPlayer.dll` and `client.dll` are taken to be the 2020 ones (its log matches them). The tables are checked offline only, against a tester's DLLs (`--build-7561 <folder>` on the verify scripts, `goldsrc-hooks/tools/build_7561.py`). Two things differ: its demo bar runs `viewdemo` through an unchecked 0x110-byte `sprintf`, so the Load Demo window won't load a row too long for that or with a `;` in it; and its engine has one command buffer, run whole every frame, so a long seek has no queued commands to drop. HD detail textures are left alone there: its detail-texture loader is laid out differently (a 0x80-byte path buffer) and has no entry.
+
 ---
 
 ## 11. Known gaps and inconsistencies

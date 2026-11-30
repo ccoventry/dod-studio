@@ -43,7 +43,7 @@ Both patched calls:
 Every pattern and offset is read out of the Rust rather than restated.
 
 Usage:
-    python goldsrc-hooks/tools/verify_engine_text_offsets.py [--hw PATH]... [--client PATH]
+    python goldsrc-hooks/tools/verify_engine_text_offsets.py [--hw PATH]... [--client PATH] [--build-7561 <folder>]
 
 Defaults to both movie installs' `hw.dll` (pre-Anniversary and 25th
 Anniversary) and the pre-Anniversary `client.dll`. Requires `pefile` and
@@ -54,6 +54,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import capstone
@@ -329,6 +332,7 @@ def check_client(path: Path, check):
 
 
 def main() -> int:
+    extra = build_7561.take()
     args = sys.argv[1:]
     hws, client = [], DEFAULT_CLIENT
     while args:
@@ -341,6 +345,10 @@ def main() -> int:
             print(__doc__)
             return 2
     hws = hws or DEFAULT_HW
+    if extra:
+        hws = hws + [build_7561.dll(extra, "hw.dll")]
+    else:
+        build_7561.skipped()
     ok = True
 
     def check(passed, message):

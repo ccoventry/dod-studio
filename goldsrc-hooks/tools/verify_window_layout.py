@@ -32,7 +32,7 @@ build in the module's tables:
 Every constant comes out of `window_layout.rs`.
 
 Usage:
-    python goldsrc-hooks/tools/verify_window_layout.py [game-folder ...]
+    python goldsrc-hooks/tools/verify_window_layout.py [game-folder ...] [--build-7561 <folder>]
 
 Needs `pip install pefile capstone`.
 """
@@ -41,6 +41,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -166,7 +169,7 @@ def verify(game, src):
     print(f"\n==== {game} ====")
 
     # -- GameUI ----------------------------------------------------------------
-    ui = Image(game / "valve" / "cl_dlls" / "GameUI.dll")
+    ui = Image(build_7561.dll(game, "GameUI.dll"))
     build = next((b for b in rust_table(src, "GAMEUI_BUILDS")
                   if (b["time_date_stamp"], b["size_of_image"]) == ui.identity()), None)
     check(build, f"GameUI.dll {ui.identity()[0]:#x}/{ui.identity()[1]:#x} is in GAMEUI_BUILDS ({build and build['name']})")
@@ -193,7 +196,7 @@ def verify(game, src):
         check(len(callers) >= 5, f"{len(callers)} constructors call it; {len(with_zero)} of them visibly with 0")
 
     # -- vgui2 -----------------------------------------------------------------
-    vg = Image(game / "vgui2.dll")
+    vg = Image(build_7561.dll(game, "vgui2.dll"))
     vbuild = next((b for b in rust_table(src, "VGUI2_BUILDS")
                    if (b["time_date_stamp"], b["size_of_image"]) == vg.identity()), None)
     check(vbuild, f"vgui2.dll {vg.identity()[0]:#x}/{vg.identity()[1]:#x} is in VGUI2_BUILDS ({vbuild and vbuild['name']})")
@@ -206,7 +209,7 @@ def verify(game, src):
             check(got == panel_rets[n], f"IPanel slot {s} ({n}) returns with {got!r}")
 
     # -- hw --------------------------------------------------------------------
-    hw = Image(game / "hw.dll")
+    hw = Image(build_7561.dll(game, "hw.dll"))
     hbuild = next((b for b in rust_table(src, "HW_BUILDS")
                    if (b["time_date_stamp"], b["size_of_image"]) == hw.identity()), None)
     check(hbuild, f"hw.dll {hw.identity()[0]:#x}/{hw.identity()[1]:#x} is in HW_BUILDS ({hbuild and hbuild['name']})")
@@ -239,9 +242,12 @@ def verify(game, src):
 
 
 def main():
+    extra = build_7561.take()
     games = [Path(a) for a in sys.argv[1:]] or [g for g in DEFAULT_GAMES if g.is_dir()]
     src = RUST.read_text(encoding="utf-8")
-    ok = all([verify(g, src) for g in games])
+    ok = all([verify(g, src) for g in games + ([extra] if extra else [])])
+    if not extra:
+        build_7561.skipped()
     print("\nOFFSETS VERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1
 

@@ -65,7 +65,7 @@ pub struct GameUiBuild {
     pub panel_on_command: usize,
 }
 
-pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
+pub const GAMEUI_BUILDS: [GameUiBuild; 3] = [
     GameUiBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -79,6 +79,13 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         size_of_image: 0xd_f000,
         call_site: 0x5_4832,
         panel_on_command: 0x1_c570,
+    },
+    GameUiBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        call_site: 0x4_cf7d,
+        panel_on_command: 0x4_69a0,
     },
 ];
 

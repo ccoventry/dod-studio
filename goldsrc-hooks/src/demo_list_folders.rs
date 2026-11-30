@@ -56,7 +56,12 @@
 //! [`GAMEUI_BUILDS`] and [`FILESYSTEM_BUILDS`] name each DLL build by PE
 //! timestamp and image size; anything else is refused.
 //! `tools/verify_demo_list_folders.py` checks every address and slot here
-//! against both movie installs.
+//! against both movie installs, and the 2017 build's DLLs when given them.
+//!
+//! The 2017 GameUI's demo bar formats `viewdemo %s` with a plain `sprintf`
+//! into a 0x110-byte buffer: no cut at `;`, no bound. A row too long for it
+//! would run past the buffer, and one with a `;` would run a second command,
+//! so on that build such a row is not loaded ([`GameUiBuild::bar_line`]).
 
 // The addresses are only used by the 32-bit build; a host build compiles
 // them for the tests alone.
@@ -670,9 +675,13 @@ pub struct GameUiBuild {
     pub wildcard: usize,
     /// The window's `ListPanel *`.
     pub list_field: usize,
+    /// The demo bar's buffer for `viewdemo %s\n` where it formats the name
+    /// into it unchecked (the 2017 build's `sprintf`), 0 where it cuts the
+    /// name at `;` and bounds the line itself.
+    pub bar_line: usize,
 }
 
-pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
+pub const GAMEUI_BUILDS: [GameUiBuild; 3] = [
     GameUiBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -681,6 +690,7 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         fill: 0x2_0910,
         wildcard: 0xa_ef14,
         list_field: 0x110,
+        bar_line: 0,
     },
     GameUiBuild {
         name: "25th Anniversary",
@@ -690,6 +700,17 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         fill: 0x2_7210,
         wildcard: 0x9_af10,
         list_field: 0x118,
+        bar_line: 0,
+    },
+    GameUiBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        file_dialog_vftable: 0x9_325c,
+        fill: 0x2_07c0,
+        wildcard: 0xa_df10,
+        list_field: 0x110,
+        bar_line: 0x110,
     },
 ];
 
@@ -700,7 +721,7 @@ pub struct FileSystemBuild {
     pub size_of_image: u32,
 }
 
-pub const FILESYSTEM_BUILDS: [FileSystemBuild; 2] = [
+pub const FILESYSTEM_BUILDS: [FileSystemBuild; 3] = [
     FileSystemBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_ceff,
@@ -711,7 +732,24 @@ pub const FILESYSTEM_BUILDS: [FileSystemBuild; 2] = [
         time_date_stamp: 0x6704_9a0a,
         size_of_image: 0x1_0000,
     },
+    FileSystemBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b404,
+        size_of_image: 0x1_f000,
+    },
 ];
+
+/// What the demo bar adds to a row: `viewdemo `, the newline and the NUL.
+const BAR_LINE_EXTRA: usize = "viewdemo \n".len() + 1;
+
+/// Whether a demo bar whose [`GameUiBuild::bar_line`] is `bar_line` runs
+/// `viewdemo <row>` as one whole command: always where it bounds and cuts the
+/// line itself (0); on the 2017 build only a row that fits its buffer and
+/// has no `;` or newline to split it.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+fn bar_takes(bar_line: usize, row: &str) -> bool {
+    bar_line == 0 || (row.len() + BAR_LINE_EXTRA <= bar_line && !row.contains([';', '\n']))
+}
 
 /// `CDemoPlayerFileDialog`'s `OnCommand(const char *)`.
 const SLOT_ON_COMMAND: usize = 87;
@@ -852,6 +890,8 @@ mod hook {
     static FILL: AtomicUsize = AtomicUsize::new(0);
     static WILDCARD: AtomicUsize = AtomicUsize::new(0);
     static LIST_FIELD: AtomicUsize = AtomicUsize::new(0);
+    /// The build's [`GameUiBuild::bar_line`].
+    static BAR_LINE: AtomicUsize = AtomicUsize::new(0);
     static FIND_FIRST: AtomicUsize = AtomicUsize::new(0);
     static FIND_NEXT: AtomicUsize = AtomicUsize::new(0);
     static FIND_IS_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
@@ -1284,6 +1324,18 @@ mod hook {
                 }
                 return;
             }
+            let bar_line = BAR_LINE.load(Ordering::Relaxed);
+            if bar_line != 0
+                && !command.is_null()
+                && CStr::from_ptr(command).to_bytes() == b"load"
+                && let Some(row) = selected_row(dialog)
+                && !super::bar_takes(bar_line, &row)
+            {
+                crate::debug::report(&format!(
+                    "demo_list_folders: {row} not loaded -- this GameUI's demo bar runs `viewdemo` through a {bar_line}-byte buffer with no check, and the name is too long for it or has a `;`"
+                ));
+                return;
+            }
             let original: OnCommandFn = cast(ON_COMMAND.load(Ordering::Relaxed));
             original(dialog, command)
         }
@@ -1330,6 +1382,7 @@ mod hook {
         FILL.store(gameui + ui.fill, Ordering::Relaxed);
         WILDCARD.store(gameui + ui.wildcard, Ordering::Relaxed);
         LIST_FIELD.store(ui.list_field, Ordering::Relaxed);
+        BAR_LINE.store(ui.bar_line, Ordering::Relaxed);
         // Safety: slots of vftables checked by tools/verify_demo_list_folders.py
         // on exactly these builds.
         unsafe {
