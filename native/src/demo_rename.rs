@@ -329,7 +329,10 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), String> {
             Err(e) => return Err(put_back(&moved, m::kept_not_renamed(e))),
         }
     }
-    if on_record && let Err(e) = record::follow_rename(convert_records, &moved) {
+    // The volume the renamed files are on: another stick's entries for the
+    // same path stay where they are (#1561).
+    let volume = to.parent().and_then(crate::sys::volume::serial_of);
+    if on_record && let Err(e) = record::follow_rename(convert_records, &moved, volume) {
         return Err(put_back(&moved, m::record_not_followed(e)));
     }
     for (old, new) in &moved[1..] {
@@ -498,7 +501,11 @@ pub fn undoable(log_dir: &Path) -> Option<UndoableBatch> {
 
 /// Puts the newest batch not undone yet back, last rename first. A demo that
 /// has since moved or been renamed again is reported and left alone. The log
-/// is then marked undone, so the next Undo reaches the batch before it.
+/// then keeps only the renames refused for now (a convert holding the
+/// record, a file in use): their files are still where the rename put them
+/// and their old names are free, so the next Undo tries them again (#1561).
+/// Once none is left it is marked undone, so the next Undo reaches the batch
+/// before it.
 pub fn undo_last(log_dir: &Path, convert_records: &Path) -> RenameOutcome {
     undo_last_reporting(log_dir, convert_records, &mut |_, _| {})
 }
@@ -514,6 +521,7 @@ pub fn undo_last_reporting(
     };
     let mut outcome = RenameOutcome::default();
     let total = log.renames.len();
+    let mut again: Vec<RenamePair> = Vec::new();
     for (i, pair) in log.renames.iter().rev().enumerate() {
         let back = RenamePair {
             from: pair.to.clone(),
@@ -521,15 +529,25 @@ pub fn undo_last_reporting(
         };
         match rename_one(&back, convert_records) {
             Ok(()) => outcome.renamed.push(back),
-            Err(error) => outcome.failed.push(RenameFailure {
-                from: back.from,
-                to: back.to,
-                error,
-            }),
+            Err(error) => {
+                if refusal(&back).is_none() {
+                    again.push(pair.clone());
+                }
+                outcome.failed.push(RenameFailure {
+                    from: back.from,
+                    to: back.to,
+                    error,
+                });
+            }
         }
         on_done(i + 1, total);
     }
-    log.undone = true;
+    // Back in the order they were renamed, for the next Undo's reverse.
+    again.reverse();
+    match again.is_empty() {
+        true => log.undone = true,
+        false => log.renames = again,
+    }
     if let Ok(json) = serde_json::to_vec_pretty(&log) {
         let _ = std::fs::write(&path, json);
     }
@@ -960,6 +978,81 @@ mod tests {
         assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
         assert!(dir.join("match.dem").exists() && dir.join("match_p47.dem").exists());
         assert!(!dir.join("final.dem").exists());
+    }
+
+    /// Two sticks used at one letter, the same converted demo path on each:
+    /// renaming it on this stick moves this stick's entry and leaves the
+    /// other stick's on its name (#1561).
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_leaves_another_sticks_entry_at_the_same_path_alone() {
+        use crate::patch::protocol47_files::record::{self, EntryState};
+        let dir = Scratch::new("demo_rename_two_sticks");
+        let (logs, records) = (dir.join("logs"), dir.join("p47"));
+        let (p48, p47) = p48_and_p47();
+        std::fs::write(dir.join("match.dem"), &p48).unwrap();
+        std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+        let here = crate::sys::volume::serial_of(dir.path()).unwrap();
+        for volume in [here, here.wrapping_add(1)] {
+            let batch = on_record(
+                &records,
+                &dir.join("match.dem"),
+                &dir.join("match_p47.dem"),
+                EntryState::Converted,
+            );
+            let mut file = record::read(&batch).unwrap();
+            file.batch.entries[0].volume = Some(volume);
+            record::save(&file).unwrap();
+        }
+        let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+        assert!(outcome.failed.is_empty(), "{outcome:?}");
+        let paths: Vec<(Option<u32>, PathBuf)> = record::batches(&records)
+            .iter()
+            .map(|b| (b.batch.entries[0].volume, b.batch.entries[0].path.clone()))
+            .collect();
+        assert!(
+            paths.contains(&(Some(here), dir.join("final.dem"))),
+            "{paths:?}"
+        );
+        assert!(
+            paths.contains(&(Some(here.wrapping_add(1)), dir.join("match.dem"))),
+            "{paths:?}"
+        );
+    }
+
+    /// Rename's Undo refused for a pair it can still do later (a convert
+    /// holds the record) keeps that pair on offer; a pair that can never
+    /// go back (its file gone) is dropped, and the rest are undone (#1561).
+    #[test]
+    fn a_rename_undo_refused_for_now_can_be_tried_again() {
+        let dir = Scratch::new("demo_rename_undo_retry");
+        let (logs, records) = (dir.join("logs"), dir.join("p47"));
+        let (p48, p47) = p48_and_p47();
+        std::fs::write(dir.join("match.dem"), &p48).unwrap();
+        std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+        std::fs::write(dir.join("x.dem"), b"x").unwrap();
+        std::fs::write(dir.join("a.dem"), b"a").unwrap();
+        let outcome = apply(
+            &[
+                pair(&dir, "match.dem", "final.dem"),
+                pair(&dir, "x.dem", "y.dem"),
+                pair(&dir, "a.dem", "b.dem"),
+            ],
+            &logs,
+            &records,
+        );
+        assert!(outcome.failed.is_empty(), "{outcome:?}");
+        std::fs::remove_file(dir.join("y.dem")).unwrap();
+        let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
+        let undone = undo_last(&logs, &records);
+        drop(held);
+        assert_eq!(undone.renamed, vec![pair(&dir, "b.dem", "a.dem")]);
+        assert_eq!(undone.failed.len(), 2, "{undone:?}");
+        assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
+        let again = undo_last(&logs, &records);
+        assert_eq!(again.renamed, vec![pair(&dir, "final.dem", "match.dem")]);
+        assert_eq!(std::fs::read(dir.join("match.dem")).unwrap(), p48);
+        assert_eq!(undoable(&logs), None);
     }
 
     /// A put-back that fails says where the file is, never "nothing

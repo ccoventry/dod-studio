@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, summaryLine,
-  scanProgressView, undoLastConfirm, recoveryToast, convertedNote,
+  scanProgressView, undoLastConfirm, recoveryToast, convertedNote, entryRefOf, undoOffTitle,
 } from './p47_convert_logic.js';
 import { samePath } from './path_display.js';
 
@@ -23,6 +23,27 @@ describe('convertedNote', () => {
   });
   it('says a converted demo is not at its recorded name', () => {
     expect(convertedNote({ ...row, missing: true }).cls).toBe('p47-missing-note');
+  });
+});
+
+describe('entryRefOf', () => {
+  it('sends the record entry a row was listed from, not just its path', () => {
+    const row = { path: 'E:\\dod\\a.dem', kept: 'E:\\dod\\a_p47.dem', record: 'r.json', index: 3, away: null };
+    expect(entryRefOf(row)).toEqual({ path: 'E:\\dod\\a.dem', record: 'r.json', index: 3 });
+  });
+  it('sends nulls for a row without them, which the backend matches by path', () => {
+    expect(entryRefOf({ path: 'E:\\dod\\a.dem' })).toEqual({ path: 'E:\\dod\\a.dem', record: null, index: null });
+  });
+});
+
+describe('undoOffTitle', () => {
+  it('turns Undo off with the reason when the files are away', () => {
+    expect(undoOffTitle({ path: 'a', away: 'another drive is at its letter now' }))
+      .toBe('Undo is off: another drive is at its letter now. It comes back once the drive with these files is back.');
+  });
+  it('leaves Undo on otherwise', () => {
+    expect(undoOffTitle({ path: 'a', away: null })).toBeNull();
+    expect(undoOffTitle({ path: 'a', missing: true })).toBeNull();
   });
 });
 

@@ -252,6 +252,7 @@ export const REPAIR_STRINGS = {
     MISSING_NOTE: 'not at its recorded name',
     // A converted demo whose files Undo can't tell now (find.rs `away`).
     awayNote: (why) => `Undo waits: ${why}`,
+    undoAwayTitle: (why) => `Undo is off: ${why}. It comes back once the drive with these files is back.`,
     AWAY_TITLE: 'Studio tells its files by their contents, never by name. Undo does nothing until the drive with these files is back; Forget stops offering it if they are gone for good.',
     MISSING_TITLE: "The converted demo is not at this name any more (renamed or moved outside Studio, which the record can't follow). Its original is still kept beside it. Undo brings the original back under this name and leaves the converted demo wherever it went.",
   },

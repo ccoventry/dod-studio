@@ -233,6 +233,57 @@ fn same_volume(a: Option<u32>, b: Option<u32>) -> bool {
     a.is_none() || b.is_none() || a == b
 }
 
+/// Whether retiring a demo on `volume` retires an entry recorded on
+/// `entry`: the same volume, or an entry whose volume is not known (it may
+/// be this one). A demo whose volume is not known (its serial unreadable)
+/// can't speak for a known one, so it retires only entries with none:
+/// another stick's entry for the path stays (#1561).
+fn retires(volume: Option<u32>, entry: Option<u32>) -> bool {
+    entry.is_none() || volume == entry
+}
+
+/// The entry a row of the page names: its path and, from the listing, the
+/// record and index it was listed from (#1561). Two sticks used at one
+/// drive letter can hold entries for the same path, so a row says which.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct EntryRef {
+    pub path: PathBuf,
+    #[serde(default)]
+    pub record: Option<PathBuf>,
+    #[serde(default)]
+    pub index: Option<usize>,
+}
+
+impl EntryRef {
+    /// A row known by its path alone.
+    pub fn path(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            record: None,
+            index: None,
+        }
+    }
+}
+
+/// The entry of `entries` that `row` names. With a record and an index,
+/// only that entry, while it still names the row's path: a list made
+/// before a change says nothing about another entry. With the path alone,
+/// the first entry for it whose files are not away, else the first.
+pub fn find_entry<'a>(entries: &'a [Live], row: &EntryRef) -> Option<&'a Live> {
+    let mut at_path = entries
+        .iter()
+        .filter(|l| same_path(&l.entry.path, &row.path));
+    if let (Some(record), Some(index)) = (&row.record, row.index) {
+        return at_path.find(|l| l.index == index && same_path(&l.record, record));
+    }
+    let at_path: Vec<&Live> = at_path.collect();
+    at_path
+        .iter()
+        .find(|l| !is_away(&l.entry))
+        .or_else(|| at_path.first())
+        .copied()
+}
+
 /// Every entry that still speaks for its demo (converted, or a step cut
 /// short), newest batch first: one per demo path and volume. An older
 /// batch's live entry for the demo a newer live entry also names says
@@ -292,7 +343,8 @@ pub fn supersede_older(dir: &Path, record: &Path, index: usize) -> std::io::Resu
 
 /// Puts every live entry for `demo` on `volume` (but `except`, a record
 /// and an index) in `state`, in every record: the one offered and the older
-/// ones it hides, so none comes back after. Returns how many.
+/// ones it hides, so none comes back after ([`retires`] says which volumes
+/// count). Returns how many.
 ///
 /// # Errors
 /// A record could not be saved.
@@ -308,10 +360,7 @@ pub fn retire(
         let mut touched = false;
         for (i, e) in file.batch.entries.iter_mut().enumerate() {
             let spared = except.is_some_and(|(r, n)| r == file.path && n == i);
-            if !spared
-                && e.state.is_live()
-                && same_path(&e.path, demo)
-                && same_volume(e.volume, volume)
+            if !spared && e.state.is_live() && same_path(&e.path, demo) && retires(volume, e.volume)
             {
                 e.state = state;
                 touched = true;
@@ -499,16 +548,23 @@ impl std::fmt::Display for FollowError {
 }
 
 /// After Rename Demos renamed files (`moves`: each `(from, to)`, the demo
-/// and its kept originals), every entry naming a `from` as its demo or its
-/// kept original follows it, so Undo finds the files under their new names.
-/// All records change or none do: each new record is written to a temporary
-/// file first, and only once all are written are they renamed in. Refused
-/// when a live entry not being moved already names a `to` on the same
-/// volume. Returns how many entries changed. The caller holds the lock.
+/// and its kept originals) in a folder on `volume`, every entry naming a
+/// `from` as its demo or its kept original follows it, so Undo finds the
+/// files under their new names; but not an entry recorded on another
+/// volume, unless the renamed files are its own: that is another stick
+/// used at the same letter (#1561). All records change or none do: each
+/// new record is written to a temporary file first, and only once all are
+/// written are they renamed in. Refused when a live entry not being moved
+/// already names a `to` on the same volume. Returns how many entries
+/// changed. The caller holds the lock.
 ///
 /// # Errors
 /// [`FollowError`]; no record was changed.
-pub fn follow_rename(dir: &Path, moves: &[(PathBuf, PathBuf)]) -> Result<usize, FollowError> {
+pub fn follow_rename(
+    dir: &Path,
+    moves: &[(PathBuf, PathBuf)],
+    volume: Option<u32>,
+) -> Result<usize, FollowError> {
     let is_from = |p: &Path| moves.iter().any(|(from, _)| same_path(p, from));
     let mut changed = 0;
     let mut moved_volumes = Vec::new();
@@ -516,18 +572,25 @@ pub fn follow_rename(dir: &Path, moves: &[(PathBuf, PathBuf)]) -> Result<usize, 
     for mut file in batches(dir) {
         let mut this_file = false;
         for e in &mut file.batch.entries {
+            let mut renamed = e.clone();
             let mut this = false;
             for (from, to) in moves {
-                if same_path(&e.path, from) {
-                    e.path = to.clone();
+                if same_path(&renamed.path, from) {
+                    renamed.path = to.clone();
                     this = true;
                 }
-                if same_path(&e.kept, from) {
-                    e.kept = to.clone();
+                if same_path(&renamed.kept, from) {
+                    renamed.kept = to.clone();
                     this = true;
                 }
             }
-            if this && e.state.is_live() {
+            let another_sticks =
+                this && !same_volume(e.volume, volume) && !holds_its_files(&renamed);
+            if !this || another_sticks {
+                continue;
+            }
+            *e = renamed;
+            if e.state.is_live() {
                 moved_volumes.push(e.volume);
             }
             changed += usize::from(this);
@@ -929,7 +992,7 @@ mod tests {
         save(&new).unwrap();
         let kept = a.with_extension("kept");
         let moves = [(a.clone(), b.clone()), (kept, dir.join("b_p47.dem"))];
-        assert_eq!(follow_rename(dir.path(), &moves).unwrap(), 2);
+        assert_eq!(follow_rename(dir.path(), &moves, None).unwrap(), 2);
         let got = read(&new.path).unwrap();
         assert_eq!(got.batch.entries[0].path, b);
         assert_eq!(got.batch.entries[0].kept, dir.join("b_p47.dem"));
@@ -938,7 +1001,7 @@ mod tests {
         assert!(!follow_tmp_path(&new.path).exists());
         // Nothing names a file: nothing is written.
         let none = [(dir.join("x.dem"), dir.join("y.dem"))];
-        assert_eq!(follow_rename(dir.path(), &none).unwrap(), 0);
+        assert_eq!(follow_rename(dir.path(), &none, None).unwrap(), 0);
     }
 
     /// The records follow a rename whole or not at all: one that can't be
@@ -960,7 +1023,7 @@ mod tests {
             std::fs::set_permissions(&old.path, perms).unwrap();
         };
         readonly(true);
-        let result = follow_rename(dir.path(), &[(a.clone(), b.clone())]);
+        let result = follow_rename(dir.path(), &[(a.clone(), b.clone())], None);
         readonly(false);
         assert!(matches!(result, Err(FollowError::Io(_))), "{result:?}");
         assert_eq!(read(&new.path).unwrap().batch.entries[0].path, a);
@@ -979,7 +1042,7 @@ mod tests {
         file.batch.entries.push(entry(&b, EntryState::Converted));
         file.batch.entries.push(entry(&a, EntryState::Converted));
         save(&file).unwrap();
-        let result = follow_rename(dir.path(), &[(a.clone(), b.clone())]);
+        let result = follow_rename(dir.path(), &[(a.clone(), b.clone())], None);
         assert!(
             matches!(result, Err(FollowError::Taken(ref p)) if *p == b),
             "{result:?}"
@@ -988,7 +1051,50 @@ mod tests {
         // History at that name is no reason to refuse.
         file.batch.entries[0].state = EntryState::Undone;
         save(&file).unwrap();
-        assert_eq!(follow_rename(dir.path(), &[(a, b)]).unwrap(), 1);
+        assert_eq!(follow_rename(dir.path(), &[(a, b)], None).unwrap(), 1);
+    }
+
+    /// A rename on one volume moves that volume's entry (and one whose
+    /// volume is not known) and leaves another volume's entry for the same
+    /// path alone, unless the renamed files are that entry's own (#1561).
+    #[test]
+    fn a_rename_is_followed_only_on_its_own_volume() {
+        let dir = Scratch::new("p47_record_follow_volume");
+        let (a, b) = (dir.join("a.dem"), dir.join("b.dem"));
+        let mut file = start_batch(dir.path(), 1).unwrap();
+        for volume in [Some(1), Some(2), None] {
+            let mut e = entry(&a, EntryState::Converted);
+            e.volume = volume;
+            file.batch.entries.push(e);
+        }
+        save(&file).unwrap();
+        std::fs::write(&b, b"this stick's converted demo").unwrap();
+        assert_eq!(
+            follow_rename(dir.path(), &[(a.clone(), b.clone())], Some(1)).unwrap(),
+            2
+        );
+        let paths: Vec<PathBuf> = read(&file.path)
+            .unwrap()
+            .batch
+            .entries
+            .into_iter()
+            .map(|e| e.path)
+            .collect();
+        assert_eq!(paths, vec![b.clone(), a.clone(), b.clone()]);
+        // The renamed files are the other volume's own (a library copied to
+        // a new drive, its serial not adopted yet): it follows.
+        let bytes = b"volume 2's converted demo";
+        file = read(&file.path).unwrap();
+        file.batch.entries[1].size_bytes = bytes.len() as u64;
+        file.batch.entries[1].hash = super::super::swap::hash_text(bytes);
+        save(&file).unwrap();
+        let c = dir.join("c.dem");
+        std::fs::write(&c, bytes).unwrap();
+        assert_eq!(
+            follow_rename(dir.path(), &[(a.clone(), c.clone())], Some(1)).unwrap(),
+            1
+        );
+        assert_eq!(read(&file.path).unwrap().batch.entries[1].path, c);
     }
 
     /// Only live entries' part files are kept from the sweep.
@@ -1025,6 +1131,45 @@ mod tests {
         assert_eq!(removed.len(), 2);
         assert!(!dir.join(names[0]).exists() && !dir.join(names[1]).exists());
         assert!(names[2..].iter().all(|n| dir.join(n).exists()));
+    }
+
+    /// An entry with no volume (its serial unreadable) can't speak for a
+    /// known volume: retiring it leaves other volumes' entries for the path
+    /// alone. A known volume still retires an unknown one, which may be it
+    /// (#1561).
+    #[test]
+    fn an_entry_with_no_volume_retires_only_entries_with_none() {
+        let dir = Scratch::new("p47_record_retire_no_volume");
+        let demo = dir.join("a.dem");
+        let mut file = start_batch(dir.path(), 1).unwrap();
+        for volume in [None, Some(1), Some(2)] {
+            let mut e = entry(&demo, EntryState::Converted);
+            e.volume = volume;
+            file.batch.entries.push(e);
+        }
+        save(&file).unwrap();
+        let states = || -> Vec<EntryState> {
+            read(&file.path)
+                .unwrap()
+                .batch
+                .entries
+                .iter()
+                .map(|e| e.state)
+                .collect()
+        };
+        assert_eq!(
+            retire(dir.path(), &demo, None, None, EntryState::Forgotten).unwrap(),
+            1
+        );
+        use EntryState::{Converted, Forgotten};
+        assert_eq!(states(), vec![Forgotten, Converted, Converted]);
+        file.batch.entries[0].state = Converted;
+        save(&file).unwrap();
+        assert_eq!(
+            retire(dir.path(), &demo, Some(1), None, EntryState::Forgotten).unwrap(),
+            2
+        );
+        assert_eq!(states(), vec![Forgotten, Forgotten, Converted]);
     }
 
     #[test]

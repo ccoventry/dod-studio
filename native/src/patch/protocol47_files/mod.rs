@@ -38,7 +38,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use record::{BatchFile, ConvertEntry, EntryState, Live};
+use record::{BatchFile, ConvertEntry, EntryRef, EntryState, Live};
 use swap::{Source, SwapError, UndoError, UndoTarget};
 
 /// Where a run keeps its record and finds the caches it carries over.
@@ -321,13 +321,17 @@ pub enum UndoWhich {
     /// Every demo of the newest batch still converted, in a folder that is
     /// there.
     LastBatch,
-    /// The demos at these paths, from whichever batch converted each.
-    Demos(Vec<PathBuf>),
+    /// The demos these rows name, each from the record entry it was listed
+    /// from (#1561).
+    Demos(Vec<EntryRef>),
 }
 
 /// The record entries `which` names, one per demo, and the demos named
 /// that no record offers any more. A demo named whose files are away is
-/// among the entries, so its Undo says why it waits (`undo_one`).
+/// among the entries, so its Undo says why it waits (`undo_one`). Each row
+/// is matched by its record entry, or, named by path alone, by the entry
+/// for that path whose files are here ([`record::find_entry`]): two sticks
+/// used at one letter can hold the same path (#1561).
 fn undo_targets(which: &UndoWhich, record_dir: &Path) -> (Vec<Live>, Vec<PathBuf>) {
     match which {
         UndoWhich::LastBatch => (
@@ -336,12 +340,12 @@ fn undo_targets(which: &UndoWhich, record_dir: &Path) -> (Vec<Live>, Vec<PathBuf
                 .unwrap_or_default(),
             Vec::new(),
         ),
-        UndoWhich::Demos(paths) => {
+        UndoWhich::Demos(rows) => {
             let entries = record::converted_entries(record_dir);
             let mut out: Vec<Live> = Vec::new();
             let mut not_on_record = Vec::new();
-            for p in paths {
-                match entries.iter().find(|l| record::same_path(&l.entry.path, p)) {
+            for row in rows {
+                match record::find_entry(&entries, row) {
                     Some(l) => {
                         if !out
                             .iter()
@@ -350,7 +354,7 @@ fn undo_targets(which: &UndoWhich, record_dir: &Path) -> (Vec<Live>, Vec<PathBuf
                             out.push(l.clone());
                         }
                     }
-                    None => not_on_record.push(p.clone()),
+                    None => not_on_record.push(row.path.clone()),
                 }
             }
             (out, not_on_record)
@@ -488,19 +492,21 @@ fn undo_one(file: &mut BatchFile, i: usize, places: Places<'_>) -> Result<swap::
     result
 }
 
-/// Stops offering Undo for the demos at `paths`, converted or a step cut
-/// short that waits (its files away for good): their entries, and any older
-/// live entry for the same demo they hide, are marked
+/// Stops offering Undo for the demos `rows` name, converted or a step cut
+/// short that waits (its files away for good): each row's entry (matched as
+/// Undo matches it, so another stick's entry for the same path stays,
+/// #1561), and any older live entry for the same demo it hides, are marked
 /// [`EntryState::Forgotten`], so none comes back; their files stay as they
 /// are. Returns how many demos were found.
 ///
 /// # Errors
 /// A record could not be saved.
-pub fn forget(paths: &[PathBuf], record_dir: &Path) -> std::io::Result<usize> {
+pub fn forget(rows: &[EntryRef], record_dir: &Path) -> std::io::Result<usize> {
     let mut count = 0;
-    let entries: Vec<Live> = record::live_entries(record_dir)
-        .into_iter()
-        .filter(|l| paths.iter().any(|p| record::same_path(&l.entry.path, p)))
+    let live = record::live_entries(record_dir);
+    let entries: Vec<&Live> = rows
+        .iter()
+        .filter_map(|row| record::find_entry(&live, row))
         .collect();
     for live in entries {
         let forgotten = record::retire(
@@ -520,8 +526,15 @@ pub fn forget(paths: &[PathBuf], record_dir: &Path) -> std::io::Result<usize> {
 /// before each Find and Convert, with the record lock held.
 pub fn put_right(record_dir: &Path, _lock: &lock::RecordLock) -> recover::Recovered {
     use crate::messages::protocol47 as m;
-    let running = crate::sys::process::snapshot();
-    let alive = |pid: u32| running.process(sysinfo::Pid::from_u32(pid)).is_some();
+    // The process list is read only when a temporary file is found: most
+    // runs have none, and a snapshot of every process is not free (#1561).
+    let running = std::cell::OnceCell::new();
+    let alive = |pid: u32| {
+        running
+            .get_or_init(crate::sys::process::snapshot)
+            .process(sysinfo::Pid::from_u32(pid))
+            .is_some()
+    };
     for path in record::remove_stale_tmps(record_dir, &alive) {
         crate::log_markdown(&m::stale_tmp_removed(path.display()));
     }

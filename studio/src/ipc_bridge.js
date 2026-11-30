@@ -2038,21 +2038,23 @@ export async function cancelProtocol47Run() {
     });
 }
 
-/** Stops offering Undo for the demos at `paths` (converted, or a convert cut
- *  short that waits); their files stay as they are. Resolves how many were
- *  found. */
-export async function forgetProtocol47Convert(paths) {
-  return invoke("forget_protocol47_convert_cmd", { paths })
+/** Stops offering Undo for `demos` (converted, or a convert cut short that
+ *  waits), each `{ path, record, index }` as listed, so the right stick's
+ *  entry is forgotten (#1561); their files stay as they are. Resolves how
+ *  many were found. */
+export async function forgetProtocol47Convert(demos) {
+  return invoke("forget_protocol47_convert_cmd", { demos })
     .catch((err) => {
       console.error("IPC Execution Error (forget_protocol47_convert_cmd):", err);
       throw err;
     });
 }
 
-/** Puts converted demos back: the last batch (`paths` null) or those at
- *  `paths`. Resolves the run's Outcome. */
-export async function undoProtocol47Convert(paths = null) {
-  const request = paths ? { kind: 'demos', paths } : { kind: 'last_batch' };
+/** Puts converted demos back: the last batch (`demos` null) or `demos`,
+ *  each `{ path, record, index }` as listed (#1561). Resolves the run's
+ *  Outcome. */
+export async function undoProtocol47Convert(demos = null) {
+  const request = demos ? { kind: 'demos', demos } : { kind: 'last_batch' };
   return invoke("undo_protocol47_convert_cmd", { request })
     .catch((err) => {
       console.error("IPC Execution Error (undo_protocol47_convert_cmd):", err);

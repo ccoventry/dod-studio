@@ -39,6 +39,20 @@ export function convertedNote(converted) {
   return null;
 }
 
+/** What a Converted here row's Undo or Forget sends: its path and the
+ *  record entry it was listed from, so two sticks used at one drive letter
+ *  with the same demo path are never confused (#1561). */
+export function entryRefOf(converted) {
+  return { path: converted.path, record: converted.record ?? null, index: converted.index ?? null };
+}
+
+/** Why a Converted here row's Undo is off, for its tooltip, or null when it
+ *  can run: its files are away (the backend's `away`), so it would only be
+ *  refused (#1561). */
+export function undoOffTitle(converted) {
+  return converted?.away ? STRINGS.P47.undoAwayTitle(converted.away) : null;
+}
+
 /** Whether a listed demo starts ticked: not when a converted copy of it sits
  *  in another folder, so converting it again is a choice. */
 export function tickedByDefault(demo) {
