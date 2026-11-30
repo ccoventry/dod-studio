@@ -52,14 +52,6 @@ export function parseReleaseNotes(markdown) {
   return { blocks, more };
 }
 
-/** Whether the notes open with a heading of their own ("What's new" in a
- *  stable body, "New since <build>" in an experimental one). The update
- *  window then leaves out its own "What's in it" so two headings never
- *  sit in a row (#1579). */
-export function notesOpenWithHeading(markdown) {
-  return parseReleaseNotes(markdown).blocks[0]?.type === 'heading';
-}
-
 function parseBlocks(text) {
   const blocks = [];
   let para = null;

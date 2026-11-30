@@ -156,8 +156,35 @@ test("About's button opens it, and the update window shows a pending update's no
   });
   await expect(page.locator('#update-modal-notes')).not.toHaveAttribute('hidden', '');
   await expect(page.locator('#update-modal-notes-body li')).toHaveText('Previews open again (#999)');
-  // The notes open with their own heading, so the window's "What's in it" is out (#1579).
   await expect(page.locator('#update-modal-notes-title')).toBeHidden();
   await page.evaluate(async () => (await import('/src/whats_new.js')).showPendingNotes(null));
   await expect(page.locator('#update-modal-notes')).toHaveAttribute('hidden', '');
+});
+
+test("the update window has no heading of its own: the notes' own heading leads", async ({ page }) => {
+  await boot(page);
+  await page.goto('/index.html');
+  await page.evaluate(() => { document.querySelector('#update-modal').style.display = 'flex'; });
+  const modal = page.locator('#update-modal');
+  const first = page.locator('#update-modal-notes-body > *').first();
+  const show = (notes) => page.evaluate(async (n) => (await import('/src/whats_new.js')).showPendingNotes(n), notes);
+  const NL = String.fromCharCode(10);
+
+  // A stable body: "What's new" leads, and the window adds nothing above it.
+  await show(['See assets below to download.', '', "## What's new", '', '### Fixed', '- Previews open again (#999)'].join(NL));
+  await expect(modal).toBeVisible();
+  await expect(modal.getByRole('heading', { name: "What's in it" })).toHaveCount(0);
+  await expect(page.locator('#update-modal-notes > *').first()).toHaveAttribute('id', 'update-modal-notes-body');
+  await expect(first).toHaveText("What's new");
+
+  // An experimental body, shown after it (a reopen with different notes).
+  await show(['On-demand build.', '', '## New since 0.2.1-17', '', '### New', '- A thing. (#1)'].join(NL));
+  await expect(first).toHaveText('New since 0.2.1-17');
+  await expect(page.locator('#update-modal-notes-body h4')).toHaveCount(1);
+
+  // A body that is only the folded list: no heading, still no heading from the window.
+  await show('<details><summary>Everything since v0.2.0</summary>' + NL + NL + '- A thing. (#1)' + NL + NL + '</details>');
+  await expect(page.locator('#update-modal-notes')).not.toHaveAttribute('hidden', '');
+  await expect(first).toHaveJSProperty('tagName', 'DETAILS');
+  await expect(modal.getByRole('heading', { name: "What's in it" })).toHaveCount(0);
 });

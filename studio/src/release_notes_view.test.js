@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseReleaseNotes, inlineSpans, releaseVersion, releasesForChannel, updatedSince, bundledNotesOrNull,
-  notesOpenWithHeading,
 } from './release_notes_view.js';
 
 // The shape release_notes.py writes (v0.2.0's body, cut down).
@@ -133,41 +132,14 @@ describe('bundledNotesOrNull', () => {
   });
 });
 
-describe('notesOpenWithHeading', () => {
-  // v0.2.1's stable body and the experimental build's, cut down (#1579).
-  const STABLE = [
-    'See assets below to download.',
-    '',
-    "## What's new",
-    '',
-    '### Capture',
-    '- **Render while capturing** (off by default).',
-  ].join('\n');
-  const EXPERIMENTAL = [
-    'On-demand experimental build from `dev`. Built from commit bc86633.',
-    '',
-    '## New since 0.2.1-17',
-    '',
-    '### New',
-    '',
-    '- Help > Report a problem saves your description. (#1574)',
-    '',
-    '<details><summary>Everything since v0.2.0</summary>',
-    '',
-    '### New',
-    '',
-    '- finished takes can be deleted automatically. (#716)',
-    '',
-    '</details>',
-  ].join('\n');
-
-  it("is true for a stable body (its own What's new heading)", () => {
-    expect(notesOpenWithHeading(STABLE)).toBe(true);
+describe('parseReleaseNotes: the notes lead with their own heading', () => {
+  const NL = String.fromCharCode(10);
+  it("starts a stable body at What's new", () => {
+    const { blocks } = parseReleaseNotes(['See assets below to download.', '', "## What's new", '', '### Capture', '- A thing.'].join(NL));
+    expect(blocks[0]).toEqual({ type: 'heading', level: 2, text: "What's new" });
   });
-  it('is true for an experimental body (New since <build>)', () => {
-    expect(notesOpenWithHeading(EXPERIMENTAL)).toBe(true);
-  });
-  it('is false for notes with no heading at all', () => {
-    expect(notesOpenWithHeading('')).toBe(false);
+  it('starts an experimental body at New since <build>', () => {
+    const { blocks } = parseReleaseNotes(['On-demand build.', '', '## New since 0.2.1-17', '', '### New', '- A thing. (#1)'].join(NL));
+    expect(blocks[0]).toEqual({ type: 'heading', level: 2, text: 'New since 0.2.1-17' });
   });
 });
