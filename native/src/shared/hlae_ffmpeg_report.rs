@@ -33,8 +33,15 @@ pub struct HlaeFfmpegReport {
 /// Probes the HLAE install and the app's FFmpeg setting and combines the
 /// answers. Reads the disk and may start `ffmpeg -version` (up to 5 s), so call
 /// it off the main thread.
-pub fn report(hlae_exe: &Path, ffmpeg_setting: Option<&str>) -> HlaeFfmpegReport {
-    let state = hf::detect(hlae_exe);
+///
+/// `hl_exe` is the game's executable when the caller has it: HLAE resolves a
+/// relative `Path=` in `ffmpeg.ini` against its folder (`hf::detect_in`).
+pub fn report(
+    hlae_exe: &Path,
+    ffmpeg_setting: Option<&str>,
+    hl_exe: Option<&Path>,
+) -> HlaeFfmpegReport {
+    let state = hf::detect_in(hlae_exe, hl_exe.and_then(Path::parent));
     let app_ffmpeg = hf::resolve_absolute(ffmpeg_setting.unwrap_or(DEFAULT_FFMPEG));
     let agrees_with_app = agrees_with_app(&state, app_ffmpeg.as_deref());
     let app_ffmpeg_problem =
