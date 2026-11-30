@@ -158,6 +158,12 @@ impl EngineDll {
         }
     }
 
+    /// Whether `id` (`None`: unreadable) is a build of this DLL the hook
+    /// accepts.
+    pub fn accepts(self, id: Option<Identity>) -> bool {
+        id.is_some_and(|id| self.accepted().contains(&id))
+    }
+
     /// What the hook turns off when this DLL isn't an accepted build.
     pub fn features(self) -> &'static [HookFeature] {
         match self {
@@ -222,12 +228,16 @@ pub fn classify(
     }
     let differing: Vec<EngineDll> = found
         .iter()
-        .filter(|(dll, id)| !id.is_some_and(|id| dll.accepted().contains(&id)))
+        .filter(|(dll, id)| !dll.accepts(*id))
         .map(|(dll, _)| *dll)
         .collect();
     if differing.is_empty() {
         return EngineCheck::Supported;
     }
+    // The build line names the engine only when hw.dll is the unknown one: a
+    // supported hw.dll with another DLL swapped or missing is a supported
+    // build's number, and naming it would read as the cause.
+    let exe_build = exe_build.filter(|_| differing.contains(&EngineDll::Hw));
     let mut features: Vec<HookFeature> = differing
         .iter()
         .flat_map(|dll| dll.features().iter().copied())
@@ -270,9 +280,11 @@ const FIRST_BUILD_DAY: u32 = 34995;
 
 /// The engine's `build_number()`: days since Oct 24 1996 by its own calendar
 /// (`(int)((y - 1) * 365.25)` days to the year, a leap day after February
-/// every fourth year). `None` for a date before 1997 or a day out of range.
+/// every fourth year). `None` for a month, day or year out of range (before
+/// 1997 or past 9999, the most `__DATE__` can hold), so a garbled line can't
+/// reach the arithmetic.
 fn build_number(month_index: usize, day: u32, year: u32) -> Option<u32> {
-    if month_index >= MONTHS.len() || !(1..=31).contains(&day) || year < 1997 {
+    if month_index >= MONTHS.len() || !(1..=31).contains(&day) || !(1997..=9999).contains(&year) {
         return None;
     }
     let years = year - 1900;
@@ -297,15 +309,18 @@ pub fn check(hl_exe: &Path) -> EngineCheck {
             (dll, id.map(Identity::from))
         })
         .collect();
-    match classify(&found, None) {
-        EngineCheck::Unsupported(mut unsupported) => {
-            unsupported.exe_build = std::fs::read(EngineDll::Hw.path_in(install))
-                .ok()
-                .and_then(|bytes| exe_build_of(&bytes));
-            EngineCheck::Unsupported(unsupported)
-        }
-        other => other,
-    }
+    // Only an unknown hw.dll's build line is worth reading ([`classify`]).
+    let hw_differs = found
+        .iter()
+        .any(|(dll, id)| *dll == EngineDll::Hw && !dll.accepts(*id));
+    let exe_build = if hw_differs {
+        std::fs::read(EngineDll::Hw.path_in(install))
+            .ok()
+            .and_then(|bytes| exe_build_of(&bytes))
+    } else {
+        None
+    };
+    classify(&found, exe_build)
 }
 
 /// The installs [`log_unsupported_once`] has checked this session, by folder.
@@ -313,8 +328,9 @@ static CHECKED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::defaul
 
 /// Writes one activity-log line the first time this session a launch uses
 /// an install whose engine isn't a build the hook was checked against;
-/// nothing for a supported install or one already checked. Reads the
-/// install's DLLs the first time ([`check`]), so call it off the main thread.
+/// nothing for a supported install or one already checked. The check
+/// ([`check`], a few MB read) runs on a thread of its own, so the launch
+/// that calls this never waits on it.
 pub fn log_unsupported_once(hl_exe: &Path) {
     let install = hl_exe
         .parent()
@@ -323,11 +339,19 @@ pub fn log_unsupported_once(hl_exe: &Path) {
     if install.is_empty() || !lock_or_recover(&CHECKED).insert(install) {
         return;
     }
-    if let EngineCheck::Unsupported(found) = check(hl_exe) {
-        crate::log_markdown(&crate::messages::engine_build::unsupported_at_launch(
-            hl_exe.display(),
-            &found,
-        ));
+    let hl_exe = hl_exe.to_path_buf();
+    let spawned = std::thread::Builder::new()
+        .name("engine-build-check".into())
+        .spawn(move || {
+            if let EngineCheck::Unsupported(found) = check(&hl_exe) {
+                crate::log_markdown(&crate::messages::engine_build::unsupported_at_launch(
+                    hl_exe.display(),
+                    &found,
+                ));
+            }
+        });
+    if let Err(e) = spawned {
+        crate::log_markdown(&crate::messages::engine_build::check_not_started(e));
     }
 }
 
@@ -418,6 +442,21 @@ mod tests {
     }
 
     #[test]
+    fn a_supported_hw_dll_never_names_its_build_for_another_dlls_difference() {
+        let mut found = build(PRE);
+        found[1].1 = Some(Identity::from(BUILD_7561[1]));
+        let pre_build = ExeBuild {
+            number: 8684,
+            date: "Aug 3 2020".into(),
+        };
+        let EngineCheck::Unsupported(found) = classify(&found, Some(pre_build)) else {
+            panic!("a swapped GameUI.dll classified as supported");
+        };
+        assert_eq!(found.differing, ["GameUI.dll"]);
+        assert_eq!(found.exe_build, None);
+    }
+
+    #[test]
     fn no_readable_hw_dll_is_not_an_install_to_warn_about() {
         let mut found = build(PRE);
         found[0].1 = None;
@@ -449,6 +488,26 @@ mod tests {
         );
         assert_eq!(exe_build_of(b"no build line"), None);
         assert_eq!(exe_build_of(b"Exe build: garbled (%i)"), None);
+    }
+
+    #[test]
+    fn a_garbled_build_line_reads_as_no_build() {
+        for line in [
+            &b"Exe build: 19:53:27 Aug  3 4294967295 (%i)"[..],
+            b"Exe build: 19:53:27 Aug  3 10000 (%i)",
+            b"Exe build: 19:53:27 Aug 99 2020 (%i)",
+            b"Exe build: 19:53:27 Aug 0 2020 (%i)",
+            b"Exe build: 19:53:27 Foo  3 2020 (%i)",
+            b"Exe build: 19:53:27 Aug  3 (%i)",
+            b"Exe build: 19:53:27 Aug  3 \xff\xfe (%i)",
+        ] {
+            assert_eq!(
+                exe_build_of(line),
+                None,
+                "{}",
+                String::from_utf8_lossy(line)
+            );
+        }
     }
 
     /// The real installs, where this PC has them.
