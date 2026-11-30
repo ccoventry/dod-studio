@@ -438,8 +438,8 @@ export async function takePovOwnSprayNotice() {
     });
 }
 
-export async function checkHlaeFfmpeg(hlaePath, ffmpegPath) {
-  return await invoke('check_hlae_ffmpeg', { hlaePath, ffmpegPath })
+export async function checkHlaeFfmpeg(hlaePath, ffmpegPath, hlPath = '') {
+  return await invoke('check_hlae_ffmpeg', { hlaePath, ffmpegPath, hlPath })
     .catch((err) => {
       console.error("IPC Execution Error (check_hlae_ffmpeg):", err);
       throw err;
@@ -2038,21 +2038,23 @@ export async function cancelProtocol47Run() {
     });
 }
 
-/** Stops offering Undo for the demos at `paths` (converted, or a convert cut
- *  short that waits); their files stay as they are. Resolves how many were
- *  found. */
-export async function forgetProtocol47Convert(paths) {
-  return invoke("forget_protocol47_convert_cmd", { paths })
+/** Stops offering Undo for `demos` (converted, or a convert cut short that
+ *  waits), each `{ path, record, index }` as listed, so the right stick's
+ *  entry is forgotten (#1561); their files stay as they are. Resolves how
+ *  many were found. */
+export async function forgetProtocol47Convert(demos) {
+  return invoke("forget_protocol47_convert_cmd", { demos })
     .catch((err) => {
       console.error("IPC Execution Error (forget_protocol47_convert_cmd):", err);
       throw err;
     });
 }
 
-/** Puts converted demos back: the last batch (`paths` null) or those at
- *  `paths`. Resolves the run's Outcome. */
-export async function undoProtocol47Convert(paths = null) {
-  const request = paths ? { kind: 'demos', paths } : { kind: 'last_batch' };
+/** Puts converted demos back: the last batch (`demos` null) or `demos`,
+ *  each `{ path, record, index }` as listed (#1561). Resolves the run's
+ *  Outcome. */
+export async function undoProtocol47Convert(demos = null) {
+  const request = demos ? { kind: 'demos', demos } : { kind: 'last_batch' };
   return invoke("undo_protocol47_convert_cmd", { request })
     .catch((err) => {
       console.error("IPC Execution Error (undo_protocol47_convert_cmd):", err);
@@ -2088,4 +2090,52 @@ export async function demoSplitStatus(path, maps, minSeconds) {
       console.error("IPC Execution Error (demo_split_status):", err);
       throw err;
     });
+}
+
+/** Help > Report a problem (#934): the files a report can attach,
+ *  `{ files: [{ path, name, kind, size_bytes, kept_bytes, modified_unix_secs }],
+ *  desktop_dir }`. An empty list on error, which the dialog says. */
+export async function reportFiles() {
+  return invoke("report_files").catch((err) => {
+    console.error("IPC Execution Error (report_files):", err);
+    return { files: [], desktop_dir: null };
+  });
+}
+
+/** Checks the ticked files at `paths` again just before a save:
+ *  `{ files: [...], missing: [name] }`, the files with their sizes now and
+ *  the names of any gone. Throws the backend's error, so the save says it
+ *  failed rather than saving a list it could not check. */
+export async function reportCheckFiles(paths) {
+  return invoke("report_check_files", { paths }).catch((err) => {
+    console.error("IPC Execution Error (report_check_files):", err);
+    throw err;
+  });
+}
+
+/** The versions a report carries: `{ studio, channel, engine, hlae,
+ *  windows }`, or null on error (the report then says unknown). */
+export async function reportVersions() {
+  return invoke("report_versions").catch((err) => {
+    console.error("IPC Execution Error (report_versions):", err);
+    return null;
+  });
+}
+
+/** Saves a report's zip to `dest` with the files at `paths`:
+ *  `{ zip_bytes, files, cut_logs }`. `onProgress` gets `{ done_bytes,
+ *  total_bytes, file }` while it runs. Throws the backend's error text. */
+export async function saveProblemReport({ reportText, paths, dest }, onProgress) {
+  // Without the listener the save still runs and its end is still shown;
+  // only the bar's steps are lost, so a failed listen is not worth failing
+  // the save over.
+  const unlisten = await listen('report_progress', (event) => onProgress?.(event.payload || {})).catch(() => null);
+  try {
+    return await invoke("save_problem_report", { reportText, paths, dest }).catch((err) => {
+      console.error("IPC Execution Error (save_problem_report):", err);
+      throw err;
+    });
+  } finally {
+    unlisten?.();
+  }
 }

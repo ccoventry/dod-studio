@@ -19,7 +19,8 @@ import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, scanProgressView,
-  summaryLine, undoLastConfirm, recoveryToast, convertedNote,
+  summaryLine, undoLastConfirm, recoveryToast, convertedNote, entryRefOf, undoOffTitle, forgetResultText,
+  waitingForgetResultText,
 } from './p47_convert_logic.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
@@ -80,7 +81,8 @@ export function createP47ConvertPane() {
     convertBtn.disabled = busy || listing.old.length === 0;
     undoLastBtn.disabled = busy || !undoable;
     if (runCancelBtn) runCancelBtn.disabled = running === null;
-    convertedBody?.querySelectorAll('button').forEach((b) => { b.disabled = busy; });
+    // An Undo whose files are away stays off whatever else runs (#1561).
+    convertedBody?.querySelectorAll('button').forEach((b) => { b.disabled = busy || b.dataset.off === '1'; });
     // Find redraws both lists: it waits for both panes.
     findBtn.disabled = !folderInput?.value?.trim() || busy;
   };
@@ -130,9 +132,9 @@ export function createP47ConvertPane() {
         <button type="button" class="p47-waiting-forget-btn" title="${escapeHtml(P.WAITING_FORGET_TITLE)}">${escapeHtml(P.FORGET_BUTTON)}</button>`;
       line.querySelector('button').addEventListener('click', async () => {
         try {
-          await forgetProtocol47Convert([w.path]);
+          const count = await forgetProtocol47Convert([entryRefOf(w)]);
           line.remove();
-          status.textContent = P.waitingForgotten(fileNameOf(w.path));
+          status.textContent = waitingForgetResultText(fileNameOf(w.path), count);
           if (!waitingEl.querySelector('.p47-waiting-row')) drawWaiting([]);
         } catch (err) {
           status.textContent = P.forgetFailed(err);
@@ -226,15 +228,16 @@ export function createP47ConvertPane() {
     list.forEach((c) => {
       const tr = document.createElement('tr');
       const note = convertedNote(c);
+      const undoOff = undoOffTitle(c);
       tr.innerHTML = `
         <td><span title="${escapeHtml(shownPath(c.path))}">${escapeHtml(fileNameOf(c.path))}</span></td>
         <td><span title="${escapeHtml(shownPath(c.kept))}">${escapeHtml(fileNameOf(c.kept))}</span>${note
     ? ` <span class="${note.cls}" title="${escapeHtml(note.title)}">(${escapeHtml(note.text)})</span>` : ''}</td>
-        <td><button type="button" class="p47-undo-btn">${escapeHtml(P.UNDO_BUTTON)}</button>
+        <td><button type="button" class="p47-undo-btn"${undoOff ? ` data-off="1" title="${escapeHtml(undoOff)}"` : ''}>${escapeHtml(P.UNDO_BUTTON)}</button>
           <button type="button" class="p47-forget-btn" title="${escapeHtml(P.FORGET_TITLE)}">${escapeHtml(P.FORGET_BUTTON)}</button>
           <span class="p47-undo-result"></span></td>`;
       const result = tr.querySelector('.p47-undo-result');
-      tr.querySelector('.p47-undo-btn').addEventListener('click', () => runUndo([c.path], (o) => {
+      tr.querySelector('.p47-undo-btn').addEventListener('click', () => runUndo([entryRefOf(c)], (o) => {
         result.textContent = undoResultText(c.path, o) || '';
       }));
       tr.querySelector('.p47-forget-btn').addEventListener('click', () => forget(c));
@@ -246,9 +249,9 @@ export function createP47ConvertPane() {
   /** Stops offering Undo for one converted demo, then lists again. */
   async function forget(c) {
     try {
-      await forgetProtocol47Convert([c.path]);
+      const count = await forgetProtocol47Convert([entryRefOf(c)]);
       await relist();
-      status.textContent = P.forgotten(fileNameOf(c.path));
+      status.textContent = forgetResultText(fileNameOf(c.path), count);
     } catch (err) {
       status.textContent = P.forgetFailed(err);
     }
@@ -306,8 +309,8 @@ export function createP47ConvertPane() {
     }
   });
 
-  async function runUndo(paths, onOutcome) {
-    const outcome = await run('undo', () => undoProtocol47Convert(paths), onOutcome);
+  async function runUndo(demos, onOutcome) {
+    const outcome = await run('undo', () => undoProtocol47Convert(demos), onOutcome);
     // The run's own line stays; the lists show where each demo is now.
     if (outcome?.done.length) {
       const line = status.textContent;

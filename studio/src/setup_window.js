@@ -172,7 +172,11 @@ export function createSetupWindow(deps) {
     let hlae;
     if (snap.ffmpegUsable) hlae = status('ok', S.FFMPEG_FOUND);
     else {
-      hlae = status('warn', S.FFMPEG_MISSING);
+      // An ini HLAE reads first, pointing at a file that isn't there: name it,
+      // since HLAE may well have an FFmpeg of its own that it is not using.
+      hlae = status('warn', snap.hlaeStaleIni
+        ? S.ffmpegStaleIni(snap.hlaeStaleIni.ini, snap.hlaeStaleIni.target)
+        : S.FFMPEG_MISSING);
       if (snap.ffmpegCanLink && snap.appFfmpeg && !snap.appFfmpegProblem) {
         hlae += `<div class="setup-btn-row"><button type="button" id="setup-ffmpeg-link">${escapeHtml(STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_LINK_BUTTON)}</button></div>
           <p class="setup-muted">${escapeHtml(S.FFMPEG_LINK_NOTE)}</p>`;

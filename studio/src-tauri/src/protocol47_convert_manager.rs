@@ -14,7 +14,8 @@ use lock_recover::lock_or_recover;
 use native::patch::protocol47_files::{
     self as files, Outcome, Pick, Places, Step, UndoWhich, UndoableBatch, find,
     lock::{self, RecordLock},
-    record, recover,
+    record::{self, EntryRef},
+    recover,
 };
 use native::utils::duration_text::duration_text;
 use serde::Serialize;
@@ -144,11 +145,14 @@ fn progress_events<'a>(
     }
 }
 
-/// One step cut short that still waits, for the page's Forget.
+/// One step cut short that still waits, for the page's Forget, which names
+/// its record entry (#1561).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WaitingRow {
     pub path: PathBuf,
     pub why: String,
+    pub record: PathBuf,
+    pub index: usize,
 }
 
 /// What a recovery did, for the page: a toast when it finished or put
@@ -173,6 +177,8 @@ impl From<&recover::Recovered> for RecoverySummary {
                 .map(|w| WaitingRow {
                     path: w.path.clone(),
                     why: w.why.clone(),
+                    record: w.record.clone(),
+                    index: w.index,
                 })
                 .collect(),
         }
@@ -380,7 +386,10 @@ pub async fn convert_protocol47_demos_cmd(
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum UndoRequest {
     LastBatch,
-    Demos { paths: Vec<PathBuf> },
+    /// The rows' entries (#1561).
+    Demos {
+        demos: Vec<EntryRef>,
+    },
 }
 
 /// Puts converted demos back, emitting `p47_convert_progress`.
@@ -398,7 +407,7 @@ pub async fn undo_protocol47_convert_cmd(
         let started = Instant::now();
         let which = match request {
             UndoRequest::LastBatch => UndoWhich::LastBatch,
-            UndoRequest::Demos { paths } => UndoWhich::Demos(paths),
+            UndoRequest::Demos { demos } => UndoWhich::Demos(demos),
         };
         native::log_markdown(&msg::undo_started(&which));
         let mut progress = progress_events(&app_handle, "p47_convert_progress", started);
@@ -419,17 +428,17 @@ pub async fn undo_protocol47_convert_cmd(
     .await
 }
 
-/// Stops offering Undo for the demos at `paths` (converted, or a step cut
-/// short that waits); their files stay as they are. Resolves how many were
-/// found.
+/// Stops offering Undo for the rows' entries `demos` (converted, or a step
+/// cut short that waits); their files stay as they are. Resolves how many
+/// were found.
 #[tauri::command]
 pub async fn forget_protocol47_convert_cmd(
     state: tauri::State<'_, Protocol47ConvertManager>,
-    paths: Vec<PathBuf>,
+    demos: Vec<EntryRef>,
 ) -> Result<usize, String> {
     let (busy, recovering) = (Arc::clone(&state.busy), Arc::clone(&state.recovering));
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        forget_job(&busy, &recovering, &record_dir(), &paths)
+        forget_job(&busy, &recovering, &record_dir(), &demos)
     }))
     .await
 }
@@ -440,10 +449,10 @@ fn forget_job(
     busy: &Arc<AtomicBool>,
     recovering: &AtomicBool,
     records: &Path,
-    paths: &[PathBuf],
+    demos: &[EntryRef],
 ) -> Result<usize, String> {
     let _job = claim_job(busy, recovering, records)?;
-    let count = files::forget(paths, records).map_err(|e| {
+    let count = files::forget(demos, records).map_err(|e| {
         let why = msg::forget_failed(&e);
         native::log_markdown(&why);
         why
@@ -584,7 +593,7 @@ mod tests {
         one_entry(&records, &demo, record::EntryState::Converted, None);
         let (flag, recovering) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
         let other_studio = lock::try_hold(&records).unwrap();
-        let paths = [demo.clone()];
+        let paths = [EntryRef::path(demo.clone())];
         assert_eq!(
             forget_job(&flag, &recovering, &records, &paths)
                 .err()

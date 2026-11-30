@@ -47,11 +47,14 @@ use super::swap::{ASIDE_SUFFIX, check_not_in_use, is_original_of, is_placed};
 use crate::messages::protocol47 as m;
 use crate::sys::file_move::move_no_replace;
 
-/// A step cut short that could not be finished now, and why in words.
+/// A step cut short that could not be finished now, and why in words, with
+/// the record entry it is, for its Forget (#1561).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
     pub path: PathBuf,
     pub why: String,
+    pub record: PathBuf,
+    pub index: usize,
 }
 
 /// What a recovery did.
@@ -94,6 +97,8 @@ pub fn recover(record_dir: &Path) -> Recovered {
             out.waiting.push(Waiting {
                 path: entry.path.clone(),
                 why: away.to_string(),
+                record: live.record.clone(),
+                index: live.index,
             });
             continue;
         }
@@ -107,6 +112,8 @@ pub fn recover(record_dir: &Path) -> Recovered {
                 out.waiting.push(Waiting {
                     path: entry.path.clone(),
                     why,
+                    record: live.record.clone(),
+                    index: live.index,
                 });
                 continue;
             }

@@ -20,6 +20,7 @@ import { isListedFolder } from './game_folder.js';
 import { createMovieCopy } from './movie_copy_ui.js';
 import { refreshPathWarnings, refreshHlaeFfmpegStatus, linkHlaeToFfmpeg } from './config_wiring.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
+import { staleIni } from './hlae_ffmpeg_status.js';
 import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex } from './setup_checklist.js';
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
@@ -97,14 +98,16 @@ export function createSetup({
     let appFfmpeg;
     let appFfmpegProblem = null;
     let hlaeBundledFfmpeg = null;
+    let hlaeStaleIni = null;
     if (hlaePath && hlaeState === 'ok') {
       try {
-        const result = await checkHlaeFfmpeg(hlaePath, value('#ffmpeg-override-path-input') || 'ffmpeg');
+        const result = await checkHlaeFfmpeg(hlaePath, value('#ffmpeg-override-path-input') || 'ffmpeg', hlPath);
         ffmpegUsable = !!result?.usable;
         ffmpegCanLink = !!result?.can_link;
         appFfmpeg = result?.app_ffmpeg || '';
         appFfmpegProblem = result?.app_ffmpeg ? (result?.app_ffmpeg_problem || null) : null;
         hlaeBundledFfmpeg = result?.state?.state === 'bundled' ? (result.state.path || null) : null;
+        hlaeStaleIni = staleIni(result);
       } catch {
         ffmpegUsable = false;
       }
@@ -116,7 +119,7 @@ export function createSetup({
     return {
       hlPath, hlState, hlaePath, hlaeState, hlBuild, ffmpegUsable, ffmpegCanLink,
       gameFolder: getGameFolder(), gameFolders, gameFolderLanguage,
-      appFfmpeg, appFfmpegProblem, hlaeBundledFfmpeg,
+      appFfmpeg, appFfmpegProblem, hlaeBundledFfmpeg, hlaeStaleIni,
       targetDrives, renderExportDirs,
       demoCount: (getDemos() || []).length,
       pinnedFolders: [...(getScanPaths() || [])],

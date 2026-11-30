@@ -224,6 +224,9 @@ export const REPAIR_STRINGS = {
     FORGET_BUTTON: 'Forget',
     FORGET_TITLE: 'Stop offering Undo for this demo. Its files stay as they are: the converted demo under its name, the original beside it.',
     forgotten: (name) => `Undo no longer offered for ${name}.`,
+    // Forget found no record entry for the row any more (undone, forgotten
+    // or converted again since the list was made).
+    forgetNothing: (name) => `Nothing on record for ${name} any more, so nothing was forgotten. Press Find to list again.`,
     forgetFailed: (e) => `Couldn't stop offering Undo: ${e}`,
     // Closing Studio while a Convert or Undo runs (close_guard.js).
     CLOSE_TITLE: (kind) => (kind === 'undo' ? 'Undo running' : 'Convert running'),
@@ -252,6 +255,7 @@ export const REPAIR_STRINGS = {
     MISSING_NOTE: 'not at its recorded name',
     // A converted demo whose files Undo can't tell now (find.rs `away`).
     awayNote: (why) => `Undo waits: ${why}`,
+    undoAwayTitle: (why) => `Undo is off: ${why}. Plug in the drive with these files and press Find again to turn it back on.`,
     AWAY_TITLE: 'Studio tells its files by their contents, never by name. Undo does nothing until the drive with these files is back; Forget stops offering it if they are gone for good.',
     MISSING_TITLE: "The converted demo is not at this name any more (renamed or moved outside Studio, which the record can't follow). Its original is still kept beside it. Undo brings the original back under this name and leaves the converted demo wherever it went.",
   },
