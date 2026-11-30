@@ -323,6 +323,16 @@ is the complete list):
   copy of the name, so the DLL wraps both engine commands to note it; the
   wrap goes through the SDK's command-list functions, with no per-build
   address. See `src/demo_reload.rs`.
+- **`dem_forcehltv` takes effect now** (`ds_demo_forcehltv_now 1`, off by
+  default): `dem_forcehltv 1` (or `0`) typed while a `viewdemo` demo plays
+  loads that demo again as HLTV (or POV), held still through the load, and
+  seeks back to the same time, pause and speed, in-eye on the recording
+  player going to HLTV. The game reads the value only when a demo loads.
+  Not during a review or a capture batch, not for an HLTV demo. See
+  `src/forcehltv_now.rs`. Under `dem_forcehltv 1` the player who holds the
+  viewer's slot no longer resets the spectator camera with every packet
+  (`src/forcehltv_camera.rs`, on by default,
+  `GOLDSRC_HOOKS_FORCEHLTV_CAMERA=0` turns it off).
 - **Review highlights** (`ds_demo_review`, #623): plays each highlight
   DoD Studio queued at normal speed, pauses at its end for an answer, and
   sends each Yes/Maybe/No, kill range and note back to Studio on the

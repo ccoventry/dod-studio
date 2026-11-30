@@ -81,6 +81,16 @@ pub(crate) fn is_dead(base: usize, index: i32) -> Option<bool> {
     Some(unsafe { *(at as *const u8) } != 0)
 }
 
+/// Sets player `index`'s `dead`, for the one player a POV demo played as
+/// HLTV never sends it for (`forcehltv_camera`).
+pub(crate) fn set_dead(base: usize, index: i32, dead: bool) {
+    if let Some(at) = field_address(base, index, DEAD_AT) {
+        // Safety: as in `team`; written on the engine's thread, as the
+        // client's own message handlers write it.
+        unsafe { *(at as *mut u8) = u8::from(dead) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
