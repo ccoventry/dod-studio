@@ -9,27 +9,33 @@
 //!   segment and any run of `\` or `/` (a JSON path doubles them);
 //! - the values of the environment variables that name the account, the PC
 //!   or the Steam sign-in ([`ACCOUNT_VARIABLES`]);
-//! - this PC's name anywhere.
+//! - this PC's name as a word of its own, when it is long enough not to
+//!   turn up by chance ([`MIN_BARE_PC_NAME_CHARS`]).
 //!
 //! Like the text scrub ([`super::scrub`]), the user name is masked only in
 //! a path or a variable, never as a bare word (#934's decisions).
 
-use super::identity::Identity;
+use super::identity::{Identity, USERS_FOLDER};
 
 /// What a masked unit becomes.
 const MASK: u8 = b'x';
 
-/// The folder that holds every profile.
-const USERS_FOLDER: &str = "users";
+/// The shortest PC name masked outside a variable. A short or everyday name
+/// (`PC`, `GAME`, `STEAM`) turns up inside module names and code bytes, and
+/// masking it there would spoil the dump for nothing; Windows' own names
+/// (`DESKTOP-A1B2C3D`) are longer.
+const MIN_BARE_PC_NAME_CHARS: usize = 6;
 
 /// Environment variables whose values name the account, the PC or the
 /// Steam sign-in. Matched in any case.
-const ACCOUNT_VARIABLES: [&str; 7] = [
+const ACCOUNT_VARIABLES: [&str; 9] = [
     "USERNAME=",
     "COMPUTERNAME=",
     "USERDOMAIN=",
     "USERDOMAIN_ROAMINGPROFILE=",
+    "USERDNSDOMAIN=",
     "LOGONSERVER=",
+    "CLIENTNAME=",
     "SteamUser=",
     "SteamAppUser=",
 ];
@@ -93,7 +99,10 @@ impl Units<'_> {
 /// `unit` in lower case: any letter for UTF-16, ASCII letters for 8-bit
 /// (whose other bytes mean different letters in different code pages).
 fn folded(unit: u16, width: Width) -> u32 {
+    // ASCII first: most of a dump's units, and Unicode case folding on
+    // each of them made a 25 MB dump's UTF-16 passes take over a second.
     if width == Width::Wide
+        && unit >= 0x80
         && let Some(c) = char::from_u32(u32::from(unit))
     {
         return c.to_lowercase().next().map_or(u32::from(unit), u32::from);
@@ -155,14 +164,46 @@ fn name_patterns(name: &str, ansi: Option<&[u8]>, width: Width) -> Vec<Vec<u16>>
     out
 }
 
+/// How often a pass over a dump reports how far it is.
+const PROGRESS_STEP_BYTES: usize = 1024 * 1024;
+
+/// Reports how far a pass over a dump is, at most every
+/// [`PROGRESS_STEP_BYTES`].
+struct Ticker<'a> {
+    progress: &'a mut dyn FnMut(f64),
+    /// Which pass this is, of [`MASK_PASSES`].
+    pass: usize,
+    len: f64,
+    next: usize,
+}
+
+impl<'a> Ticker<'a> {
+    fn new(progress: &'a mut dyn FnMut(f64), pass: usize, len: usize) -> Self {
+        Self {
+            progress,
+            pass,
+            len: len.max(1) as f64,
+            next: 0,
+        }
+    }
+
+    fn at(&mut self, at: usize) {
+        if at >= self.next {
+            (self.progress)((self.pass as f64 + at as f64 / self.len) / MASK_PASSES as f64);
+            self.next = at + PROGRESS_STEP_BYTES;
+        }
+    }
+}
+
 /// Masks a name in `names` wherever it follows `Users` and a separator
 /// run. Returns how many were masked.
-fn mask_profile_paths(units: &mut Units<'_>, names: &[Vec<u16>]) -> usize {
+fn mask_profile_paths(units: &mut Units<'_>, names: &[Vec<u16>], ticker: &mut Ticker<'_>) -> usize {
     let users = units.width.encode(USERS_FOLDER);
     let step = units.width.bytes();
     let mut masked = 0;
     let mut at = 0;
     while at < units.bytes.len() {
+        ticker.at(at);
         let name_at = match_literal(units, at, &users).and_then(|p| match_separators(units, p));
         let hit = name_at.and_then(|start| {
             names
@@ -193,15 +234,27 @@ fn value_len(units: &Units<'_>, at: usize) -> usize {
 
 /// Masks the value of every [`ACCOUNT_VARIABLES`] entry. Returns how many
 /// values were masked.
-fn mask_account_variables(units: &mut Units<'_>) -> usize {
-    let variables: Vec<Vec<u16>> = ACCOUNT_VARIABLES
+fn mask_account_variables(units: &mut Units<'_>, ticker: &mut Ticker<'_>) -> usize {
+    let width = units.width;
+    let variables: Vec<Vec<u16>> = ACCOUNT_VARIABLES.iter().map(|v| width.encode(v)).collect();
+    // The variables start with few letters: most offsets are passed over
+    // on their first unit alone.
+    let firsts: Vec<u32> = variables
         .iter()
-        .map(|v| units.width.encode(v))
+        .filter_map(|v| v.first().map(|&u| folded(u, width)))
         .collect();
-    let step = units.width.bytes();
+    let step = width.bytes();
     let mut masked = 0;
     let mut at = 0;
     while at < units.bytes.len() {
+        ticker.at(at);
+        let starts_one = units
+            .get(at)
+            .is_some_and(|u| firsts.contains(&folded(u, width)));
+        if !starts_one {
+            at += 1;
+            continue;
+        }
         let value_at = variables.iter().find_map(|v| match_literal(units, at, v));
         let len = value_at.map_or(0, |start| value_len(units, start));
         match value_at {
@@ -216,17 +269,38 @@ fn mask_account_variables(units: &mut Units<'_>) -> usize {
     masked
 }
 
-/// Masks `literal` wherever it occurs. Returns how many were masked.
-fn mask_everywhere(units: &mut Units<'_>, literal: &[u16]) -> usize {
-    if literal.is_empty() {
+/// Whether `unit` can be part of a PC name: an ASCII letter or digit, `-`
+/// or `_` (Windows keeps PC names to these). Only ASCII counts: binary read
+/// as UTF-16 is full of letters from other scripts, which would hide a real
+/// PC name standing next to one.
+fn is_name_unit(unit: u16) -> bool {
+    u8::try_from(unit).is_ok_and(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Whether the match from `at` to `end` stands as a word of its own.
+fn is_whole_word(units: &Units<'_>, at: usize, end: usize) -> bool {
+    let width = units.width;
+    let before = at
+        .checked_sub(width.bytes())
+        .and_then(|b| units.get(b))
+        .is_some_and(is_name_unit);
+    let after = units.get(end).is_some_and(is_name_unit);
+    !before && !after
+}
+
+/// Masks `word` wherever it stands as a word of its own. Returns how many
+/// were masked.
+fn mask_word(units: &mut Units<'_>, word: &[u16], ticker: &mut Ticker<'_>) -> usize {
+    if word.is_empty() {
         return 0;
     }
     let mut masked = 0;
     let mut at = 0;
     while at < units.bytes.len() {
-        match match_literal(units, at, literal) {
+        ticker.at(at);
+        match match_literal(units, at, word).filter(|&end| is_whole_word(units, at, end)) {
             Some(end) => {
-                mask_run(units, at, literal.len());
+                mask_run(units, at, word.len());
                 masked += 1;
                 at = end;
             }
@@ -240,16 +314,44 @@ fn mask_everywhere(units: &mut Units<'_>, literal: &[u16]) -> usize {
 /// comment), keeping the file's length so nothing after a mask moves.
 /// Returns how many places were masked.
 pub fn mask_bytes(bytes: &mut [u8], identity: &Identity) -> usize {
+    mask_bytes_with_progress(bytes, identity, &mut |_| {})
+}
+
+/// The passes [`mask_bytes_with_progress`] makes over a dump: three per
+/// code-unit width.
+const MASK_PASSES: usize = 6;
+
+/// [`mask_bytes`], calling `progress` with the share done (0 to 1) every
+/// [`PROGRESS_STEP_BYTES`] of each pass and at the end: a 25 MB dump takes
+/// about 2 s in a release build, and a report's progress bar should move
+/// meanwhile.
+pub fn mask_bytes_with_progress(
+    bytes: &mut [u8],
+    identity: &Identity,
+    progress: &mut dyn FnMut(f64),
+) -> usize {
+    let len = bytes.len();
     let mut masked = 0;
+    let mut pass = 0usize;
     for width in [Width::Narrow, Width::Wide] {
         let mut units = Units {
             bytes: &mut *bytes,
             width,
         };
-        masked += mask_account_variables(&mut units);
-        if let Some(pc) = identity.computer_name.as_deref() {
-            masked += mask_everywhere(&mut units, &width.encode(pc));
+        masked += mask_account_variables(&mut units, &mut Ticker::new(&mut *progress, pass, len));
+        pass += 1;
+        if let Some(pc) = identity
+            .computer_name
+            .as_deref()
+            .filter(|pc| pc.chars().count() >= MIN_BARE_PC_NAME_CHARS)
+        {
+            masked += mask_word(
+                &mut units,
+                &width.encode(pc),
+                &mut Ticker::new(&mut *progress, pass, len),
+            );
         }
+        pass += 1;
         let mut names = Vec::new();
         if let Some(name) = identity.profile_name() {
             names.extend(name_patterns(name, identity.ansi_name.as_deref(), width));
@@ -259,8 +361,14 @@ pub fn mask_bytes(bytes: &mut [u8], identity: &Identity) -> usize {
         }
         // Longest first, so a name that starts like a shorter one is masked whole.
         names.sort_by_key(|n| std::cmp::Reverse(n.len()));
-        masked += mask_profile_paths(&mut units, &names);
+        masked += mask_profile_paths(
+            &mut units,
+            &names,
+            &mut Ticker::new(&mut *progress, pass, len),
+        );
+        pass += 1;
     }
+    progress(1.0);
     masked
 }
 
@@ -334,14 +442,54 @@ mod tests {
     }
 
     #[test]
-    fn the_pc_name_is_masked_anywhere() {
+    fn a_long_pc_name_is_masked_as_a_word_in_both_widths() {
         let ident = Identity {
-            computer_name: Some("DESK-7".to_string()),
+            computer_name: Some("DESKTOP-A1B2C3D".to_string()),
             ..identity()
         };
-        let mut bytes = b"host desk-7 up".to_vec();
-        assert_eq!(mask_bytes(&mut bytes, &ident), 1);
-        assert_eq!(&bytes, b"host xxxxxx up");
+        let mut narrow = b"host desktop-a1b2c3d up; DESKTOP-A1B2C3DX kept".to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &ident), 1);
+        assert_eq!(&narrow, b"host xxxxxxxxxxxxxxx up; DESKTOP-A1B2C3DX kept");
+        let mut utf16 = wide(r"\\DESKTOP-A1B2C3D\share");
+        assert_eq!(mask_bytes(&mut utf16, &ident), 1);
+        assert_eq!(utf16, wide(r"\\xxxxxxxxxxxxxxx\share"));
+    }
+
+    #[test]
+    fn a_short_or_everyday_pc_name_leaves_module_names_alone() {
+        let text = "GameUI.dll steamclient.dll PC load game steam";
+        for pc in ["PC", "GAME", "STEAM"] {
+            let ident = Identity {
+                computer_name: Some(pc.to_string()),
+                ..identity()
+            };
+            let mut narrow = text.as_bytes().to_vec();
+            assert_eq!(mask_bytes(&mut narrow, &ident), 0, "{pc}");
+            assert_eq!(narrow, text.as_bytes());
+            let mut utf16 = wide(text);
+            assert_eq!(mask_bytes(&mut utf16, &ident), 0, "{pc}");
+        }
+    }
+
+    #[test]
+    fn a_short_pc_name_is_still_masked_in_its_variables() {
+        let ident = Identity {
+            computer_name: Some("PC".to_string()),
+            ..identity()
+        };
+        let mut bytes = b"COMPUTERNAME=PC\0USERDOMAIN=PC\0GameUI.dll".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &ident), 2);
+        assert_eq!(&bytes, b"COMPUTERNAME=xx\0USERDOMAIN=xx\0GameUI.dll");
+    }
+
+    #[test]
+    fn domain_and_remote_desktop_variables_are_masked() {
+        let mut bytes = b"USERDNSDOMAIN=CORP.EXAMPLE\0CLIENTNAME=HOME-LAPTOP\0".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &Identity::default()), 2);
+        assert_eq!(
+            &bytes,
+            b"USERDNSDOMAIN=xxxxxxxxxxxx\0CLIENTNAME=xxxxxxxxxxx\0"
+        );
     }
 
     #[test]
@@ -374,6 +522,17 @@ mod tests {
         let mut bytes = b"spray name_teamwork.png".to_vec();
         assert_eq!(mask_bytes(&mut bytes, &identity()), 0);
         assert_eq!(&bytes, b"spray name_teamwork.png");
+    }
+
+    #[test]
+    fn masking_reports_its_progress_up_to_the_end() {
+        // 3 MiB: each pass reports a few times on the way, not only at its end.
+        let mut bytes = vec![b'.'; 3 * PROGRESS_STEP_BYTES];
+        let mut seen = Vec::new();
+        mask_bytes_with_progress(&mut bytes, &identity(), &mut |share| seen.push(share));
+        assert!(seen.len() > 2 * MASK_PASSES, "{}", seen.len());
+        assert!(seen.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(seen.last().copied(), Some(1.0));
     }
 
     #[test]

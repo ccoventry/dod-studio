@@ -1,6 +1,9 @@
 //! Who a problem report hides (#934): the Windows profile folder and the
 //! other spellings of its name that a log or a crash dump can hold.
 
+/// The folder that holds every profile, as a path segment (any case).
+pub const USERS_FOLDER: &str = "users";
+
 /// The names a report takes out of the files it attaches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Identity {

@@ -242,7 +242,9 @@ pub fn check_report_files(
         files: Vec::new(),
         missing: Vec::new(),
     };
-    for path in paths {
+    let mut seen = std::collections::HashSet::new();
+    // A path given twice goes in once: two zip entries with one name fail.
+    for path in paths.iter().filter(|p| seen.insert(p.as_path())) {
         let file =
             is_offered(sources, path, today).and_then(|kind| report_file(path.clone(), kind));
         match file {
@@ -381,6 +383,20 @@ mod tests {
         );
         assert_eq!(checked.files[0].size_bytes, 3);
         assert_eq!(checked.missing, ["activity_20261129.md"]);
+    }
+
+    #[test]
+    fn a_path_given_twice_is_checked_once() {
+        let logs = Scratch::new("report_check_twice");
+        let log = logs.path().join("activity_20261130.md");
+        std::fs::write(&log, "x").unwrap();
+        let none = logs.path().join("none");
+        let checked = check_report_files(
+            &sources(logs.path(), &none),
+            &[log.clone(), log],
+            day(2026, 11, 30),
+        );
+        assert_eq!(names(&checked.files), ["activity_20261130.md"]);
     }
 
     #[test]

@@ -14,16 +14,13 @@
 //! name stays, and so do player names and SteamIDs, which are public in
 //! every demo (#934's decisions). Folder paths stay too; only the name goes.
 
-use super::identity::Identity;
+use super::identity::{Identity, USERS_FOLDER};
 
 /// What the user's profile folder is replaced with in a text file.
 pub const PROFILE_PLACEHOLDER: &str = "%USERPROFILE%";
 
 /// What another account's profile folder name is replaced with.
 pub const OTHER_USER_PLACEHOLDER: &str = "<user>";
-
-/// The folder that holds every profile, as a path segment.
-const USERS_FOLDER: &str = "users";
 
 /// Folders under `Users` that are not an account: kept as they are.
 const SHARED_PROFILES: [&str; 4] = ["Public", "Default", "All Users", "Default User"];
@@ -154,13 +151,57 @@ fn starts_a_segment(text: &str, at: usize) -> bool {
     ends_with_encoded_separator(before)
 }
 
-/// Whether `before` ends with a separator (plain or encoded) or a drive's
-/// colon, so what follows is a folder in a path.
-fn follows_a_separator(before: &str) -> bool {
-    if before.ends_with(['\\', '/', ':']) {
+/// `before` without the run of separators (plain or encoded) at its end.
+fn trim_trailing_separators(before: &str) -> &str {
+    let mut rest = before;
+    loop {
+        let trimmed = rest.trim_end_matches(['\\', '/']);
+        if trimmed.len() < rest.len() {
+            rest = trimmed;
+        } else if ends_with_encoded_separator(rest) {
+            rest = &rest[..rest.len() - 3];
+        } else {
+            return rest;
+        }
+    }
+}
+
+/// Whether `head` ends with a drive (`C:`, or URL-encoded `C%3A`) that
+/// starts its word.
+fn ends_with_drive(head: &str) -> bool {
+    let colon_len = if head.ends_with(':') {
+        1
+    } else if head.len() >= 3
+        && head
+            .get(head.len() - 3..)
+            .is_some_and(|t| t.eq_ignore_ascii_case("%3a"))
+    {
+        3
+    } else {
+        return false;
+    };
+    let mut chars = head[..head.len() - colon_len].chars().rev();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.next().is_none_or(|c| !c.is_alphanumeric())
+}
+
+/// Whether `before` ends at the root of a drive, so a `Users` folder after
+/// it is the profiles folder: `C:\`, `\\?\C:\`, `C%3A%5C`, MSYS's and
+/// WSL's `/c/` and `/mnt/c/`, or a share's `\\PC\c$\`. Only there is the
+/// next folder taken as another account's: `github.com/users/<name>` or a
+/// game's `dod\users\maps` is not a profile.
+fn follows_a_drive_root(before: &str) -> bool {
+    let head = trim_trailing_separators(before);
+    if head.len() == before.len() {
+        return false;
+    }
+    if ends_with_drive(head) {
         return true;
     }
-    ends_with_encoded_separator(before)
+    let segment = head.rsplit(['\\', '/']).next().unwrap_or(head);
+    let mut chars = segment.chars();
+    let letter = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    letter && matches!(chars.as_str(), "" | "$")
 }
 
 /// The byte length of a `Users` segment and the separators after it at the
@@ -191,6 +232,19 @@ fn own_name_len(rest: &str, names: &[&str], lead: UsersLead) -> Option<usize> {
     })
 }
 
+/// Whether `name` starts with a shared profile folder that ends there
+/// (`All Users.` at the end of a sentence).
+fn starts_with_shared_profile(name: &str) -> bool {
+    SHARED_PROFILES.iter().any(|shared| {
+        name.get(..shared.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(shared))
+            && !name[shared.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
 /// The byte length of another account's folder name at the start of
 /// `rest`: up to the next separator, or, when no separator follows (the
 /// path ends in a sentence), up to the first space or punctuation. `None`
@@ -211,6 +265,9 @@ fn other_user_len(rest: &str) -> Option<usize> {
         }
     }
     let mut name = &rest[..end];
+    if starts_with_shared_profile(name) {
+        return None;
+    }
     if !ends_at_separator {
         if let Some(cut) = name.find([' ', ',', ';', ')', ']', '}']) {
             name = &name[..cut];
@@ -280,10 +337,10 @@ fn replace_users_path(text: &str, at: usize, targets: &Targets<'_>) -> Option<Re
             with: PROFILE_PLACEHOLDER.to_string(),
         });
     }
-    // Another account's name is only taken from a real path: a flattened
-    // name has no end we can trust, and `Users` after a space can be the
-    // end of `All Users`.
-    if lead == UsersLead::Flattened || !follows_a_separator(before) {
+    // Another account's name is only taken from a profiles folder: a
+    // flattened name has no end we can trust, `Users` after a space can be
+    // the end of `All Users`, and a `users` folder elsewhere is not one.
+    if lead == UsersLead::Flattened || !follows_a_drive_root(before) {
         return None;
     }
     let len = other_user_len(after)?;
@@ -545,6 +602,34 @@ mod tests {
             r"home is D:\Users\<user>."
         );
         assert_eq!(scrub(r"D:\Users\other is gone"), r"D:\Users\<user> is gone");
+    }
+
+    #[test]
+    fn a_users_folder_that_is_not_the_profiles_folder_is_kept() {
+        for text in [
+            "https://github.com/users/someone/projects",
+            r"D:\Games\dod\users\maps\x.bsp",
+            "group:users/admins",
+        ] {
+            assert_eq!(scrub(text), text);
+        }
+    }
+
+    #[test]
+    fn another_account_after_a_share_msys_or_long_path_root_becomes_user() {
+        assert_eq!(scrub(r"\\PC\c$\Users\Other\x"), r"\\PC\c$\Users\<user>\x");
+        assert_eq!(scrub("/mnt/c/Users/Other/x"), "/mnt/c/Users/<user>/x");
+        assert_eq!(scrub(r"\\?\D:\Users\Other\x"), r"\\?\D:\Users\<user>\x");
+        assert_eq!(
+            scrub("D%3A%5CUsers%5COther%5Cx"),
+            "D%3A%5CUsers%5C<user>%5Cx"
+        );
+    }
+
+    #[test]
+    fn all_users_at_the_end_of_a_sentence_is_kept() {
+        let text = r"It is in D:\Users\All Users.";
+        assert_eq!(scrub(text), text);
     }
 
     #[test]

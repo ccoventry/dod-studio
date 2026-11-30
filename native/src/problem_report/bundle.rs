@@ -234,8 +234,22 @@ fn write_zip_to(
             source,
         })?;
         let read_len = bytes.len() as u64;
+        let start = done_bytes;
+        // A dump's masking takes about as long as its compression, so it
+        // counts as the first half of the dump's share of the bar.
+        let prepared_share = if file.kind == ReportFileKind::CrashDump {
+            read_len / 2
+        } else {
+            0
+        };
         let contents = if file.kind == ReportFileKind::CrashDump {
-            mask::mask_bytes(&mut bytes, bundle.identity);
+            mask::mask_bytes_with_progress(&mut bytes, bundle.identity, &mut |share| {
+                progress(BundleProgress {
+                    done_bytes: start + (prepared_share as f64 * share) as u64,
+                    total_bytes,
+                    file: file.name.clone(),
+                });
+            });
             bytes
         } else {
             if left_out > 0 {
@@ -245,8 +259,8 @@ fn write_zip_to(
         };
         // Progress counts the file's bytes read; the scrubbed text can be a
         // little longer or shorter, so it is scaled to them.
-        let scale = read_len as f64 / contents.len().max(1) as f64;
-        let start = done_bytes;
+        let scale = (read_len - prepared_share) as f64 / contents.len().max(1) as f64;
+        let written_from = start + prepared_share;
         let mut written = 0u64;
         let entry = format!("{}/{}", file.kind.zip_folder(), file.name);
         let modified = i64::try_from(file.modified_unix_secs)
@@ -255,7 +269,7 @@ fn write_zip_to(
         add_entry(&mut zip, &entry, modified, &contents, &mut |n| {
             written += n;
             progress(BundleProgress {
-                done_bytes: start + (written as f64 * scale) as u64,
+                done_bytes: written_from + (written as f64 * scale) as u64,
                 total_bytes,
                 file: file.name.clone(),
             });
