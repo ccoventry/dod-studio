@@ -941,7 +941,7 @@ fn a_stale_row_never_falls_back_to_another_entry() {
     let s = Setup::new("p47_run_two_sticks_stale_row");
     let a = two_sticks(&s);
     let other = row_of(&s, 0);
-    forget(&[other.clone()], &s.records).unwrap();
+    forget(std::slice::from_ref(&other), &s.records).unwrap();
     let undone = undo(
         &UndoWhich::Demos(vec![other]),
         s.places(),
