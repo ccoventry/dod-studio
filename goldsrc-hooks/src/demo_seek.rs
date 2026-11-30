@@ -994,8 +994,9 @@ mod player {
             .iter()
             .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
         else {
-            return Err(format!(
-                "DemoPlayer.dll is a build this was not checked against (timestamp {stamp:#x}, size {size:#x})"
+            return Err(crate::pe::unknown_build(
+                "DemoPlayer.dll",
+                Some((stamp, size)),
             ));
         };
         let Some(create) =

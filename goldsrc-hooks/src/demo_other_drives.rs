@@ -186,15 +186,14 @@ mod hook {
 
     fn install(filesystem: usize) -> Result<&'static str, String> {
         // Safety: a module handle the loader gave us.
-        let build = unsafe { crate::pe::image_identity(filesystem as *mut u8) }.and_then(
-            |(stamp, size)| {
-                FILESYSTEM_BUILDS
-                    .iter()
-                    .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
-            },
-        );
+        let identity = unsafe { crate::pe::image_identity(filesystem as *mut u8) };
+        let build = identity.and_then(|(stamp, size)| {
+            FILESYSTEM_BUILDS
+                .iter()
+                .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
+        });
         let Some(build) = build else {
-            return Err("FileSystem_Stdio.dll is a build this was not checked against".into());
+            return Err(crate::pe::unknown_build("FileSystem_Stdio.dll", identity));
         };
         let create =
             unsafe { GetProcAddress(filesystem as _, c"CreateInterface".as_ptr() as *const u8) }
