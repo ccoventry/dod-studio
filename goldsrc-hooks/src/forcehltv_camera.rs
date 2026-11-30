@@ -39,10 +39,11 @@
 //! player four seconds after every landing, while he was alive and firing.
 //!
 //! The entity state `HUD_ProcessPlayerState` copies does say: its `health`
-//! (`entity_state_t +0xac`, copied into the table) is 1-100 while a player
-//! lives. So once a `dem_forcehltv` switch has landed in-eye on the
-//! recorder, [`clear_stale_death`] marks him alive if the table holds him as
-//! dead while his health says alive. Only then, once: after it every death and respawn comes with the demo's
+//! (`entity_state_t +0xac`, copied into the table) is 2-100 while a player
+//! lives ([`ALIVE_HEALTH`]). So once a `dem_forcehltv` switch has landed
+//! in-eye on the recorder, [`clear_stale_death`] marks him alive if the
+//! table holds him as dead while his health says alive. Only then, once:
+//! after it every death and respawn comes with the demo's
 //! own messages (the recorder's own `PStatus` is in every POV demo surveyed,
 //! 20-61 per demo over 36 `solifotw-*` and 4 KTP halves, `pstatus_probe`),
 //! and health alone cannot tell: a dead recorder read 183 and then 1 before
@@ -75,27 +76,31 @@ static REVIVED: AtomicU32 = AtomicU32::new(0);
 const MODE_STORE_AT: usize = 0x3b4;
 const TARGET_STORE_AT: usize = 0x3c0;
 
-/// The health a living player's entity carries.
-const ALIVE_HEALTH: std::ops::RangeInclusive<i32> = 1..=100;
+/// The health that says a player lives. Not 1: a dead recorder's body read
+/// 1 from two seconds after his death to his respawn (`solifotw-pb2`,
+/// 10:49-10:55), and a living player at exactly 1 health is rare enough to
+/// leave marked as the demo has him.
+const ALIVE_HEALTH: std::ops::RangeInclusive<i32> = 2..=100;
 
-/// Called once slot 28 is taken, with the client's own function: the fix
-/// stays on only if its two stores name the globals `spectator_target`
-/// reads, at the client's base.
+/// Called once slot 28 is taken, with the client's own function (null when
+/// the slot was empty and left alone): the fix stays on only if its two
+/// stores name the globals `spectator_target` reads, at the client's base.
 pub fn check_slot(real: *const u8) {
-    let ok = engine::client_module_base().is_some_and(|base| {
-        let (mode, target) = crate::spectator_target::camera_addresses(base);
-        // Safety: inside the client's own function, which is at least this
-        // long in the one build checked; read before any of it runs.
-        unsafe {
-            stores(real.add(MODE_STORE_AT), &[0x89, 0x15], mode)
-                && stores(real.add(TARGET_STORE_AT), &[0xa3], target)
-        }
-    });
+    let ok = !real.is_null()
+        && engine::client_module_base().is_some_and(|base| {
+            let (mode, target) = crate::spectator_target::camera_addresses(base);
+            // Safety: inside the client's own function, which is at least this
+            // long in the one build checked; read before any of it runs.
+            unsafe {
+                stores(real.add(MODE_STORE_AT), &[0x89, 0x15], mode)
+                    && stores(real.add(TARGET_STORE_AT), &[0xa3], target)
+            }
+        });
     if !ok {
         ENABLED.store(false, Ordering::Relaxed);
         unsafe {
             crate::debug::report(
-                "forcehltv_camera: HUD_ProcessPlayerState is not the one checked (its g_iUser1/g_iUser2 stores differ) -- the fix is off this session",
+                "forcehltv_camera: HUD_ProcessPlayerState is missing or not the one checked (its g_iUser1/g_iUser2 stores differ) -- the fix is off this session",
             )
         };
     }
@@ -206,12 +211,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn health_says_alive_only_from_1_to_100() {
+    fn health_says_alive_only_from_2_to_100() {
         assert!(!dead_by_health(100));
-        assert!(!dead_by_health(1));
-        // Dead: 0, or a negative health sent as a byte (player 12, 251).
+        assert!(!dead_by_health(2));
+        // Dead: 0, a negative health sent as a byte (183, 251), or the 1 a
+        // dead recorder's body read until his respawn.
         assert!(dead_by_health(0));
+        assert!(dead_by_health(183));
         assert!(dead_by_health(251));
+        assert!(dead_by_health(1));
     }
 
     #[test]

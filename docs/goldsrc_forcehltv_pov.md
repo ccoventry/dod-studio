@@ -98,10 +98,11 @@ matches what was seen in the game, the code paths were not re-derived from
   The rest of his `PStatus` messages are there: 20-61 per demo over 36
   `solifotw-*` and 4 KTP halves (`analysis/examples/pstatus_probe.rs`).
   After a `ds_demo_forcehltv_now` switch the hook clears that mark once, if
-  his entity's health (1-100) says he lives; a real death after it marks
-  him dead again and the switch on it works (PRE, his death at 10:47: the
-  camera moved 4 s later with `ds_spec_lock 0`). Health is no rule to keep
-  on every packet: his body read 183, then 1, until his respawn. Anyone
+  his entity's health (2-100) says he lives; a real death after it marks
+  him dead again and the switch on it works (his death at 10:47: the
+  camera moved 4 s later with `ds_spec_lock 0`, PRE and POST), and so does
+  a switch landing on his body (10:49.5). Health is no rule to keep on
+  every packet: his body read 183, then 1, until his respawn. Anyone
   else dead when the recorder joined keeps the stale mark.
 - When the recorder himself holds that slot, the HLTV world has no entity
   of his: in-eye on him is a black screen. 6 of the 36 `solifotw-*` demos

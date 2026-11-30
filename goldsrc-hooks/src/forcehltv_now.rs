@@ -423,14 +423,19 @@ pub fn swallows(name: &str) -> bool {
     let Some((old, at)) = stale.take() else {
         return false;
     };
-    if old == name && at.elapsed() <= SENT_WAIT {
-        drop(stale);
-        say(&format!(
-            "dem_forcehltv: dropped the switch's own viewdemo of {name} (another demo was loaded first)"
-        ));
-        return true;
+    if at.elapsed() > SENT_WAIT {
+        return false;
     }
-    false
+    if old != name {
+        // Another `viewdemo` in between: the switch's own may still follow.
+        *stale = Some((old, at));
+        return false;
+    }
+    drop(stale);
+    say(&format!(
+        "dem_forcehltv: dropped the switch's own viewdemo of {name} (another demo was loaded first)"
+    ));
+    true
 }
 
 /// A seek typed while a switch's demo loads (`ds_demo_seek_to`'s start):
@@ -713,6 +718,16 @@ fn send(to: bool, recorder: Option<i32>, carry: Option<Back>, since: Instant) ->
 /// speed, and done.
 fn settle(mut plan: Plan, frames: u32, mut camera: Camera, repaused: u32) -> Option<Stage> {
     hold_pause();
+    // The recorder in the slot forcehltv gives the viewer (`maxclients -
+    // 1`, 6 of 36 `solifotw-*` demos): the HLTV world has no entity of his,
+    // and in-eye on him is a black screen, so the camera stays as it is.
+    if plan.back.recorder.is_some() && plan.back.recorder == local_player() {
+        say(&format!(
+            "dem_forcehltv 1: the recording player ({}) holds the slot dem_forcehltv gives the viewer, so this demo has no view of him as HLTV; the camera stays where it is",
+            plan.back.recorder.unwrap_or_default()
+        ));
+        plan.back.recorder = None;
+    }
     // The demo's sign-on can leave a living player marked dead, and DoD's
     // own dead-target switch would move the camera off him four seconds on
     // (`forcehltv_camera`).
@@ -725,16 +740,6 @@ fn settle(mut plan: Plan, frames: u32, mut camera: Camera, repaused: u32) -> Opt
                 "forcehltv_now: the recorder ({recorder}) was marked dead while his health says alive; marked alive"
             ))
         };
-    }
-    // The recorder in the slot forcehltv gives the viewer (`maxclients -
-    // 1`, 6 of 36 `solifotw-*` demos): the HLTV world has no entity of his,
-    // and in-eye on him is a black screen, so the camera stays as it is.
-    if plan.back.recorder.is_some() && plan.back.recorder == local_player() {
-        say(&format!(
-            "dem_forcehltv 1: the recording player ({}) holds the slot dem_forcehltv gives the viewer, so this demo has no view of him as HLTV; the camera stays where it is",
-            plan.back.recorder.unwrap_or_default()
-        ));
-        plan.back.recorder = None;
     }
     if let Some(recorder) = plan.back.recorder {
         let on_him = crate::spectator_target::in_eye_target() == Some(recorder);

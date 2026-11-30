@@ -557,10 +557,10 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_hud_process_player_state as *mut c_void,
             "HUD_ProcessPlayerState",
         );
-        let process = REAL_HUD_PROCESS_PLAYER_STATE.load(Ordering::Acquire);
-        if !process.is_null() {
-            crate::forcehltv_camera::check_slot(process as *const u8);
-        }
+        // A null slot (left alone above) turns the fix off as well.
+        crate::forcehltv_camera::check_slot(
+            REAL_HUD_PROCESS_PLAYER_STATE.load(Ordering::Acquire) as *const u8
+        );
         swap_slot(
             table,
             SLOT_HUD_DIRECTOR_MESSAGE,
