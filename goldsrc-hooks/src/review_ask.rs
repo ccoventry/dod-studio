@@ -15,7 +15,9 @@
 //! (scanning, or starting the review), and the game's thread never waits on
 //! a pipe. The buttons are greyed while nothing serves the pipe (DoD Studio
 //! isn't running), looked up at most once a second while the tab shows
-//! ([`studio_running`]).
+//! ([`studio_running`]), and while a demo loads ([`IdleFacts`], #1400).
+//! The `ask` subcommand ([`ask_command`]) and a wait for the demo to load
+//! ([`poll_waiting_ask`]) live here too.
 
 // The pipe is 32-bit only in practice; a host build compiles the rest for
 // the tests.
@@ -61,19 +63,6 @@ pub(crate) fn demo_path(opened: &Path) -> PathBuf {
         }
     }
     out
-}
-
-/// Whether two full paths name the same demo file: Studio's path for a
-/// queued highlight against [`demo_path`]'s for the one the game opened
-/// (#1400). Windows paths: either slash, any case, `..` worked out.
-pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    let key = |p: &Path| {
-        demo_path(p)
-            .to_string_lossy()
-            .replace('/', "\\")
-            .to_ascii_lowercase()
-    };
-    key(a) == key(b)
 }
 
 /// The file an ask names for the demo `name`, from where the game opened
@@ -381,11 +370,9 @@ pub(crate) const START_BUTTONS: [&str; 2] = ["FromStartButton", "FromHereButton"
 pub(crate) struct IdleFacts {
     /// DoD Studio serves its game pipe.
     pub studio: bool,
-    /// A demo is loaded and readable.
-    pub demo: bool,
-    /// A demo is still being read: the buttons wait for it, and say so
-    /// (#1400).
-    pub loading: bool,
+    /// The demo player: `Playing` only with a demo read and its name known;
+    /// while one is `Loading` the buttons wait for it, and say so (#1400).
+    pub demo: DemoNow,
     pub ask: Status,
 }
 
@@ -399,8 +386,10 @@ impl IdleFacts {
     pub(crate) fn now() -> IdleFacts {
         IdleFacts {
             studio: studio_running(),
-            demo: loaded_demo().is_some(),
-            loading: demo_now() == DemoNow::Loading,
+            demo: match demo_now() {
+                DemoNow::Playing if loaded_demo().is_none() => DemoNow::Absent,
+                now => now,
+            },
             ask: status(),
         }
     }
@@ -408,7 +397,9 @@ impl IdleFacts {
     /// Whether From the start and From here may be pressed: not while a
     /// request or a wait for the demo is on its way.
     pub(crate) fn can_ask(&self) -> bool {
-        self.studio && self.demo && !matches!(self.ask, Status::Asking(_) | Status::Sent(_))
+        self.studio
+            && self.demo == DemoNow::Playing
+            && !matches!(self.ask, Status::Asking(_) | Status::Sent(_))
     }
 
     /// The tab's second line with no review running.
@@ -429,9 +420,9 @@ impl IdleFacts {
         // characters); the buttons' tooltips say the rest.
         if !self.studio {
             "Start DoD Studio to review the demo playing from here.".to_string()
-        } else if !self.demo && self.loading {
+        } else if self.demo == DemoNow::Loading {
             DEMO_LOADING.to_string()
-        } else if !self.demo {
+        } else if self.demo == DemoNow::Absent {
             "Play a demo to review it from here, or use Review highlights in DoD Studio."
                 .to_string()
         } else {
@@ -595,29 +586,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_demo_matches_whatever_its_slashes_case_or_dots() {
-        let game = Path::new(r"C:\Steam\common\Half-Life\dod\..\dod\Match1.dem");
-        assert!(same_file(
-            Path::new("c:/steam/common/half-life/dod/match1.dem"),
-            game
-        ));
-        assert!(same_file(
-            Path::new(r"C:\Steam\common\Half-Life\dod\match1.dem"),
-            game
-        ));
-        // Another folder, or a trimmed or converted copy (#207, #1549), is
-        // another file.
-        assert!(!same_file(
-            Path::new(r"C:\Steam\common\Half-Life\dod_addon\match1.dem"),
-            game
-        ));
-        assert!(!same_file(
-            Path::new(r"C:\Steam\common\Half-Life\dod\match1_trimmed.dem"),
-            game
-        ));
-    }
-
-    #[test]
     fn studios_answer_is_read_line_by_line() {
         assert_eq!(
             parse_reply("progress Scanning the demo...\r"),
@@ -718,10 +686,13 @@ mod tests {
 
     #[test]
     fn the_start_buttons_need_studio_a_demo_and_no_request_on_its_way() {
-        let facts = |studio, demo, ask| IdleFacts {
+        let facts = |studio, demo: bool, ask| IdleFacts {
             studio,
-            demo,
-            loading: false,
+            demo: if demo {
+                DemoNow::Playing
+            } else {
+                DemoNow::Absent
+            },
             ask,
         };
         assert!(facts(true, true, Status::Idle).can_ask());
@@ -735,10 +706,13 @@ mod tests {
 
     #[test]
     fn the_idle_tab_says_why_it_cant_start_or_how_the_request_goes() {
-        let facts = |studio, demo, ask| IdleFacts {
+        let facts = |studio, demo: bool, ask| IdleFacts {
             studio,
-            demo,
-            loading: false,
+            demo: if demo {
+                DemoNow::Playing
+            } else {
+                DemoNow::Absent
+            },
             ask,
         };
         assert!(
@@ -777,17 +751,14 @@ mod tests {
         );
         // Each fits the default window's line; a longer one was cut off.
         for studio in [false, true] {
-            for demo in [false, true] {
-                for loading in [false, true] {
-                    let line = IdleFacts {
-                        studio,
-                        demo,
-                        loading,
-                        ask: Status::Idle,
-                    }
-                    .detail();
-                    assert!(line.len() <= 88, "{line}");
+            for demo in [DemoNow::Playing, DemoNow::Loading, DemoNow::Absent] {
+                let line = IdleFacts {
+                    studio,
+                    demo,
+                    ask: Status::Idle,
                 }
+                .detail();
+                assert!(line.len() <= 88, "{line}");
             }
         }
     }
@@ -796,8 +767,7 @@ mod tests {
     fn the_start_buttons_wait_for_a_loading_demo_and_say_so() {
         let loading = IdleFacts {
             studio: true,
-            demo: false,
-            loading: true,
+            demo: DemoNow::Loading,
             ask: Status::Idle,
         };
         assert!(!loading.can_ask());

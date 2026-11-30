@@ -311,16 +311,6 @@ pub fn current_demo() -> Option<String> {
     last_played().map(|(_, name)| name)
 }
 
-/// [`current_demo`] when `viewdemo` played it: only the demo player seeks,
-/// so only such a demo can be reused by a review rather than loaded again
-/// (#1400).
-pub fn viewed_demo() -> Option<String> {
-    match last_played()? {
-        ("viewdemo", name) => Some(name),
-        _ => None,
-    }
-}
-
 /// The console line that loads the last demo again with `viewdemo`, when
 /// that is how it was played (`forcehltv_now`: `dem_forcehltv` means nothing
 /// to `playdemo`).
