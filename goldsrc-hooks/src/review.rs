@@ -8,7 +8,8 @@
 //! its demo with `viewdemo` (unless it is the one already in the player:
 //! the one the review loaded, or for the first highlight the demo the player
 //! had read when the review started, by the player's own name for it,
-//! `demo_player_file`, #1400),
+//! `demo_player_file`, #1400, or was still loading then, whose load it
+//! waits for rather than starting another, #1578),
 //! waits for the whole file to be read, seeks to [`LEAD`] seconds before the
 //! first kill, and plays at normal speed until [`TAIL`] seconds after the
 //! last. There it pauses and waits for an answer: on the game screen, from
@@ -542,31 +543,56 @@ pub(crate) struct TabView {
     pub note: String,
 }
 
-/// The file the demo player has read, by the player's own name for it: one
-/// a review can seek in instead of loading it again (#1400). `Err` says why
-/// there is none.
-fn demo_in_player() -> Result<std::path::PathBuf, String> {
-    match crate::demo_seek::clock() {
-        Some(c) if c.loading => return Err("the demo in the player is still loading".into()),
-        Some(c) if c.active => {}
-        _ => return Err("no viewdemo demo is in the player".into()),
-    }
-    let name = crate::demo_player_file::name()?;
-    crate::demo_locate::locate(&name)
-        .map(|p| crate::review_ask::demo_path(&p))
-        .map_err(|_| format!("the player's {name} is in none of the game's folders"))
+/// The file in the demo player, by the player's own name for it, and whether
+/// it has been read yet: one a review seeks in, or waits for, instead of
+/// loading it again.
+#[derive(Debug, Clone, PartialEq)]
+enum InPlayer {
+    /// Read to its end: the review seeks in it at once (#1400).
+    Read(std::path::PathBuf),
+    /// Still loading: the review waits for that load, then seeks (#1578).
+    Loading(std::path::PathBuf),
 }
 
-/// The queued demo, as the review names it, when it is the file `playing`:
-/// the review then counts it as already loaded. `Err` says why not.
-fn reuse_demo(queued: &str, playing: Result<std::path::PathBuf, String>) -> Result<String, String> {
-    let playing = playing?;
-    if same_file(std::path::Path::new(queued), &playing) {
-        Ok(queued.to_string())
+impl InPlayer {
+    fn file(&self) -> &std::path::Path {
+        match self {
+            InPlayer::Read(file) | InPlayer::Loading(file) => file,
+        }
+    }
+}
+
+/// The `viewdemo` file in the demo player, read or loading. `Err` says why
+/// there is none. `LoadGame` writes the name before the load begins, so a
+/// loading player already names the file it is reading.
+fn demo_in_player() -> Result<InPlayer, String> {
+    let loading = match crate::demo_seek::clock() {
+        Some(c) if c.loading => true,
+        Some(c) if c.active => false,
+        _ => return Err("no viewdemo demo is in the player".into()),
+    };
+    let name = crate::demo_player_file::name()?;
+    let file = crate::demo_locate::locate(&name)
+        .map(|p| crate::review_ask::demo_path(&p))
+        .map_err(|_| format!("the player's {name} is in none of the game's folders"))?;
+    Ok(if loading {
+        InPlayer::Loading(file)
+    } else {
+        InPlayer::Read(file)
+    })
+}
+
+/// What the player holds when it is the queued demo's file: the review then
+/// counts that demo as loaded (or loading) and never sends its own
+/// `viewdemo` for it. `Err` says why not.
+fn reuse_demo(queued: &str, held: Result<InPlayer, String>) -> Result<InPlayer, String> {
+    let held = held?;
+    if same_file(std::path::Path::new(queued), held.file()) {
+        Ok(held)
     } else {
         Err(format!(
             "the player holds another file, {}",
-            playing.display()
+            held.file().display()
         ))
     }
 }
@@ -1389,30 +1415,45 @@ fn start(path: &str) {
     crate::spectator_follow::hold_for_review(true);
     // The demo the game has read already is played from where it is, not
     // loaded again (#1400): From the start seeks back, From here forward.
-    let loaded = match reuse_demo(&queue[at].demo, demo_in_player()) {
-        Ok(demo) => {
-            trace(&format!(
-                "{demo} is in the player already: seeking, not loading it again"
-            ));
-            Some(demo)
+    // One it is still loading is waited for, then seeked in (#1578).
+    let demo = queue[at].demo.clone();
+    let held = reuse_demo(&demo, demo_in_player());
+    trace(&match &held {
+        Ok(InPlayer::Read(_)) => {
+            format!("{demo} is in the player already: seeking, not loading it again")
         }
-        Err(why) => {
-            trace(&format!("loading {}: {why}", queue[at].demo));
-            None
-        }
-    };
+        Ok(InPlayer::Loading(_)) => format!(
+            "{demo} is loading in the player already: waiting for that load, not starting another"
+        ),
+        Err(why) => format!("loading {demo}: {why}"),
+    });
     let mut guard = lock();
     let review = guard.insert(Review {
         queue,
         options,
         at,
         phase: Phase::Waiting,
-        loaded,
+        loaded: held.is_ok().then_some(demo),
         keys_from: Instant::now(),
         hushed: false,
         speed: None,
     });
-    go_to(review, at);
+    match held {
+        Ok(InPlayer::Loading(_)) => wait_for_load_in_progress(review),
+        _ => go_to(review, at),
+    }
+}
+
+/// Starts the review's current highlight on the load already running in
+/// the player (#1578): the Loading phase as if the review had sent that
+/// `viewdemo`, past the frames a fresh one needs to reach the player.
+fn wait_for_load_in_progress(review: &mut Review) {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    review.phase = Phase::Loading {
+        since: Instant::now(),
+        frames: SETTLE_FRAMES,
+        seen_loading: true,
+    };
 }
 
 #[cfg(test)]

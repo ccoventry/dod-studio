@@ -306,15 +306,12 @@ fn from_here_on_the_header_starts_at_the_first_highlight_after_it() {
 
 #[test]
 fn a_review_of_the_demo_in_the_player_seeks_instead_of_loading_it_again() {
-    let playing = || {
-        Ok(std::path::PathBuf::from(
-            r"C:\Steam\common\Half-Life\dod\match1.dem",
-        ))
-    };
+    let file = std::path::PathBuf::from(r"C:\Steam\common\Half-Life\dod\match1.dem");
+    let playing = || Ok(InPlayer::Read(file.clone()));
     // Studio's path for the queued demo, in its own spelling: the review keeps
     // it, so every later highlight of that demo matches it too.
     let queued = "c:/steam/common/half-life/dod/Match1.dem";
-    assert_eq!(reuse_demo(queued, playing()), Ok(queued.to_string()));
+    assert_eq!(reuse_demo(queued, playing()), playing());
     // Another demo, or a trimmed copy of this one (#207), is loaded.
     let other = reuse_demo(r"C:\Steam\common\Half-Life\dod\match2.dem", playing());
     assert!(
@@ -324,8 +321,41 @@ fn a_review_of_the_demo_in_the_player_seeks_instead_of_loading_it_again() {
     );
     assert!(reuse_demo(r"C:\dodstudio\review-copies\match1.dem", playing()).is_err());
     // No demo to reuse: the reason is what the log says.
-    let why = "the demo in the player is still loading".to_string();
+    let why = "no viewdemo demo is in the player".to_string();
     assert_eq!(reuse_demo(queued, Err(why.clone())), Err(why));
+}
+
+#[test]
+fn a_review_of_the_demo_still_loading_waits_for_that_load() {
+    let file = std::path::PathBuf::from(r"C:\Steam\common\Half-Life\dod\match1.dem");
+    let loading = || Ok(InPlayer::Loading(file.clone()));
+    assert_eq!(
+        reuse_demo("c:/steam/common/half-life/dod/Match1.dem", loading()),
+        loading()
+    );
+    // Another file loading is replaced by the review's own load, as before.
+    assert!(
+        reuse_demo(r"C:\Steam\common\Half-Life\dod\match2.dem", loading())
+            .unwrap_err()
+            .starts_with("the player holds another file")
+    );
+}
+
+#[test]
+fn waiting_for_a_load_in_progress_skips_the_frames_a_fresh_viewdemo_needs() {
+    let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
+    let before = generation();
+    wait_for_load_in_progress(&mut review);
+    assert!(matches!(
+        review.phase,
+        Phase::Loading {
+            frames: SETTLE_FRAMES,
+            seen_loading: true,
+            ..
+        }
+    ));
+    // The Review tab fills its boxes for the highlight.
+    assert_ne!(generation(), before);
 }
 
 #[test]
