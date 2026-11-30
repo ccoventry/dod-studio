@@ -13,8 +13,13 @@ export const ISSUE_NEW_URL = 'https://github.com/ccoventry/dod-studio/issues/new
  *  the logs never go in it, only the text. */
 export const MAX_ISSUE_URL_CHARS = 6000;
 
-/** The issue title's longest length, from the description's first line. */
+/** The issue title's longest length in characters (code points), from the
+ *  description's first line. */
 export const MAX_TITLE_CHARS = 80;
+
+/** The report's own text inside the zip. Mirrors `REPORT_TEXT_NAME` in
+ *  native/src/problem_report/bundle.rs (report_logic.test.js checks). */
+export const REPORT_TEXT_NAME = 'report.txt';
 
 /** The label each kind of report asks for. GitHub applies it only for
  *  people who may label issues; for others the page ignores it. */
@@ -47,10 +52,12 @@ export function canSave(description) {
 }
 
 /** The issue's title: the description's first line, cut to
- *  MAX_TITLE_CHARS. */
+ *  MAX_TITLE_CHARS by whole characters, so an emoji is never split into a
+ *  lone surrogate (which encodeURIComponent refuses). */
 export function issueTitle(description) {
   const first = String(description || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
-  return first.length > MAX_TITLE_CHARS ? `${first.slice(0, MAX_TITLE_CHARS - 1).trimEnd()}…` : first;
+  const chars = Array.from(first);
+  return chars.length > MAX_TITLE_CHARS ? `${chars.slice(0, MAX_TITLE_CHARS - 1).join('').trimEnd()}…` : first;
 }
 
 function whereText(where) {
@@ -83,11 +90,19 @@ function fileLine(file) {
   return file.kept_bytes ? R.textFileCut(file.name, mbOrKbText(file.kept_bytes)) : R.textFile(file.name, mbOrKbText(file.size_bytes));
 }
 
+/** The lines naming ticked files that were gone when the report was
+ *  saved, or none. */
+function missingLines(missing) {
+  const R = STRINGS.REPORT;
+  return (missing || []).length ? ['', `${R.TEXT_MISSING}:`, ...missing.map((name) => R.textMissing(name))] : [];
+}
+
 /**
  * The whole report as text: report.txt in the zip and what is copied for
- * sending without GitHub. `files` are the ticked ones.
+ * sending without GitHub. `files` are the ticked ones still there when it
+ * is saved; `missing` names the ticked ones that were gone.
  */
-export function reportText({ kind, where, description, versions, files }) {
+export function reportText({ kind, where, description, versions, files, missing }) {
   const R = STRINGS.REPORT;
   const attached = (files || []).length ? files.map(fileLine) : [R.TEXT_NO_FILES];
   return [
@@ -98,6 +113,7 @@ export function reportText({ kind, where, description, versions, files }) {
     '',
     `${R.TEXT_FILES}:`,
     ...attached,
+    ...missingLines(missing),
     '',
   ].join('\n');
 }
@@ -106,7 +122,7 @@ export function reportText({ kind, where, description, versions, files }) {
  *  are. `cut` adds the line saying the text was cut. */
 function issueBody({ kind, where, versions }, description, cut) {
   const R = STRINGS.REPORT;
-  return [description, ...(cut ? ['', R.TEXT_CUT] : []), '', '---', ...detailLines({ kind, where, versions }), '', R.TEXT_ZIP_HINT].join('\n');
+  return [description, ...(cut ? ['', R.textCut(REPORT_TEXT_NAME)] : []), '', '---', ...detailLines({ kind, where, versions }), '', R.TEXT_ZIP_HINT].join('\n');
 }
 
 function issueAddress(title, body, kind) {
@@ -155,6 +171,16 @@ export function defaultReportPath(desktopDir, name) {
   if (!desktopDir) return name;
   const sep = desktopDir.includes('\\') ? '\\' : '/';
   return `${desktopDir.replace(/[\\/]+$/, '')}${sep}${name}`;
+}
+
+/** A crash dump's date for its row, `2026-11-28 02:49` in local time,
+ *  from its modified time in seconds; '' when unknown. */
+export function fileDateText(unixSecs) {
+  const secs = Number(unixSecs) || 0;
+  if (secs <= 0) return '';
+  const d = new Date(secs * 1000);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
 /** GitHub's limit on an attached file. */

@@ -203,6 +203,64 @@ pub fn list_report_files(sources: &ReportSources, today: NaiveDate) -> Vec<Repor
     files
 }
 
+/// Whether `path` is a file a report on `today` may attach: a log in the
+/// logs folder dated within [`LOG_DAYS`] days, with one more day so a
+/// dialog left open over midnight still saves what it showed, or a crash
+/// dump of the game or Studio in a dump folder. Reads nothing.
+fn is_offered(sources: &ReportSources, path: &Path, today: NaiveDate) -> Option<ReportFileKind> {
+    let name = path.file_name()?.to_str()?;
+    let parent = path.parent()?;
+    if parent == sources.logs_dir
+        && let Some((kind, date)) = log_date(name)
+    {
+        let oldest = today - chrono::Duration::days(LOG_DAYS);
+        return (date >= oldest && date <= today).then_some(kind);
+    }
+    let in_dump_dir = sources.dump_dirs.iter().any(|d| d == parent);
+    (in_dump_dir && is_dump_of(name, &sources.dump_programs)).then_some(ReportFileKind::CrashDump)
+}
+
+/// The files a dialog showed, checked again just before a save.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckedFiles {
+    /// The ones still there, with their sizes now.
+    pub files: Vec<ReportFile>,
+    /// The names of the ones gone, or no longer a file a report may attach.
+    pub missing: Vec<String>,
+}
+
+/// Checks the files at `paths` (from a listing shown earlier) again on
+/// `today`: each one still there and still a file a report may attach goes
+/// in `files`, in the order given, with its size read now; the rest are
+/// named in `missing`, so a save never drops one without saying so.
+pub fn check_report_files(
+    sources: &ReportSources,
+    paths: &[PathBuf],
+    today: NaiveDate,
+) -> CheckedFiles {
+    let mut checked = CheckedFiles {
+        files: Vec::new(),
+        missing: Vec::new(),
+    };
+    for path in paths {
+        let file =
+            is_offered(sources, path, today).and_then(|kind| report_file(path.clone(), kind));
+        match file {
+            Some(f) => checked.files.push(f),
+            None => checked.missing.push(
+                path.file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().to_string()),
+            ),
+        }
+    }
+    checked
+}
+
+/// [`check_report_files`] for today, by this PC's clock.
+pub fn check_report_files_today(sources: &ReportSources, paths: &[PathBuf]) -> CheckedFiles {
+    check_report_files(sources, paths, chrono::Local::now().date_naive())
+}
+
 /// [`list_report_files`] for today, by this PC's clock.
 pub fn list_report_files_today(sources: &ReportSources) -> Vec<ReportFile> {
     list_report_files(sources, chrono::Local::now().date_naive())
@@ -301,6 +359,56 @@ mod tests {
     fn a_hook_freeze_dump_counts_as_a_crash_dump() {
         assert!(is_dump_of("hang_20261128_024953_28116.dmp", &[]));
         assert!(!is_dump_of("hang_notes.txt", &[]));
+    }
+
+    #[test]
+    fn a_check_keeps_what_is_still_there_and_names_what_is_gone() {
+        let logs = Scratch::new("report_check_logs");
+        let dumps = Scratch::new("report_check_dumps");
+        let kept = logs.path().join("activity_20261130.md");
+        let gone = logs.path().join("activity_20261129.md");
+        let dump = dumps.path().join("hl.exe.100.dmp");
+        std::fs::write(&kept, "abc").unwrap();
+        std::fs::write(&dump, "MDMP").unwrap();
+        let checked = check_report_files(
+            &sources(logs.path(), dumps.path()),
+            &[kept.clone(), gone, dump.clone()],
+            day(2026, 11, 30),
+        );
+        assert_eq!(
+            names(&checked.files),
+            ["activity_20261130.md", "hl.exe.100.dmp"]
+        );
+        assert_eq!(checked.files[0].size_bytes, 3);
+        assert_eq!(checked.missing, ["activity_20261129.md"]);
+    }
+
+    #[test]
+    fn a_check_after_midnight_still_takes_the_log_the_dialog_showed() {
+        let logs = Scratch::new("report_check_midnight");
+        let shown = logs.path().join("dodstudio_goldsrc_hooks_20261129.log");
+        std::fs::write(&shown, "x").unwrap();
+        let none = logs.path().join("none");
+        let checked = check_report_files(&sources(logs.path(), &none), &[shown], day(2026, 12, 1));
+        assert!(checked.missing.is_empty());
+        assert_eq!(checked.files.len(), 1);
+    }
+
+    #[test]
+    fn a_check_refuses_a_file_a_report_never_offers() {
+        let logs = Scratch::new("report_check_refuse");
+        let other = logs.path().join("settings.json");
+        let old_log = logs.path().join("activity_20261120.md");
+        std::fs::write(&other, "{}").unwrap();
+        std::fs::write(&old_log, "x").unwrap();
+        let none = logs.path().join("none");
+        let checked = check_report_files(
+            &sources(logs.path(), &none),
+            &[other, old_log],
+            day(2026, 11, 30),
+        );
+        assert!(checked.files.is_empty());
+        assert_eq!(checked.missing, ["settings.json", "activity_20261120.md"]);
     }
 
     #[test]

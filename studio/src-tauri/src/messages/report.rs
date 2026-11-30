@@ -3,26 +3,36 @@
 
 use std::fmt::Display;
 
+use native::messages::problem_report::megabytes;
 use native::problem_report::BundleSummary;
 
-const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
-
+/// The line logged when a save starts: how many files, how much to read,
+/// and where it goes.
 pub fn saving(files: usize, bytes: u64, dest: impl Display) -> String {
     format!(
-        "[report] Saving a problem report with {files} file(s) ({:.1} MB to read) to {dest}",
-        bytes as f64 / BYTES_PER_MB
+        "[report] Saving a problem report with {files} file(s) ({} to read) to {dest}",
+        megabytes(bytes)
     )
 }
 
+/// The line logged when a save ends: how long it took, what went in, and
+/// the zip's size.
 pub fn saved(summary: &BundleSummary, secs: f64) -> String {
     format!(
-        "[report] Saved the report in {secs:.1} s: {} file(s), {} cut to their end, {:.1} MB zipped",
+        "[report] Saved the report in {secs:.1} s: {} file(s), {} cut to their end, {} zipped",
         summary.files,
         summary.cut_logs,
-        summary.zip_bytes as f64 / BYTES_PER_MB
+        megabytes(summary.zip_bytes)
     )
 }
 
+/// The line logged when files checked a moment before were gone when the
+/// save started (the error names them).
+pub fn files_gone(count: usize) -> String {
+    format!("[report] Not saved: {count} file(s) the report showed were gone or had changed")
+}
+
+/// The line logged when a save fails, with its error.
 pub fn failed(err: impl Display) -> String {
     format!("[report] Saving the report failed: {err}")
 }

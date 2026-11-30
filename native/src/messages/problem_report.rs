@@ -6,7 +6,8 @@ use std::fmt::Display;
 
 const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 
-fn megabytes(bytes: u64) -> String {
+/// A byte count as "3.0 MB", for the report's notes and its log lines.
+pub fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / BYTES_PER_MB)
 }
 
@@ -29,21 +30,28 @@ pub fn cant_write(path: impl Display, err: impl Display) -> String {
     format!("Couldn't write the report to {path}: {err}")
 }
 
-/// The engine build line of a report.
-pub fn engine(game_not_set: bool, build: Option<&str>) -> String {
-    if game_not_set {
-        return "game not set".to_string();
-    }
+/// The engine build line of a report when the game's path isn't set.
+pub const ENGINE_GAME_NOT_SET: &str = "game not set";
+
+/// HLAE's line of a report when its path isn't set.
+pub const HLAE_NOT_SET: &str = "not set";
+
+/// The engine build line of a report, from the build read off the game's
+/// DLLs (`None` when unreadable).
+pub fn engine(build: Option<&str>) -> String {
     super::tool_versions::engine_build(build).to_string()
 }
 
-/// HLAE's version line of a report.
-pub fn hlae(hlae_not_set: bool, version: Option<&str>) -> String {
-    match (hlae_not_set, version) {
-        (true, _) => "not set".to_string(),
-        (false, Some(v)) => v.to_string(),
-        (false, None) => "version unreadable".to_string(),
-    }
+/// HLAE's version line of a report (`None` when unreadable).
+pub fn hlae(version: Option<&str>) -> String {
+    version.map_or_else(|| "version unreadable".to_string(), str::to_string)
+}
+
+/// The names of the files a report showed that were gone when it was saved.
+pub fn files_gone(names: &str) -> String {
+    format!(
+        "These files were gone or had changed when the report was saved: {names}. Close the report and open it again."
+    )
 }
 
 /// Windows' line of a report: its name and its build number.

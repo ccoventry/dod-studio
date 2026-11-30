@@ -2422,7 +2422,8 @@
           <textarea id="report-description" class="report-description" rows="6"></textarea>
           <h3 data-str="REPORT.FILES_LABEL">Attach</h3>
           <ul id="report-files" class="report-files"></ul>
-          <p id="report-files-none" class="status-text" data-str="REPORT.FILES_NONE" hidden>No logs from today or yesterday were found.</p>
+          <!-- Looking for the logs / none found: drawn by report_problem.js. -->
+          <p id="report-files-status" class="status-text" hidden></p>
           <h3 data-str="REPORT.VERSIONS_LABEL">Always included</h3>
           <ul id="report-versions" class="report-versions"></ul>
           <p class="report-privacy" data-str="REPORT.PRIVACY"></p>
@@ -2432,16 +2433,18 @@
           </div>
           <div id="report-saved" class="report-saved" hidden>
             <p id="report-saved-text"></p>
-            <p id="report-too-big" class="report-too-big" data-str="REPORT.TOO_BIG_FOR_GITHUB" hidden></p>
+            <p id="report-files-gone" class="report-too-big" hidden></p>
+            <p id="report-too-big" class="report-too-big" hidden></p>
             <div class="report-send-buttons">
               <button id="report-github-btn" data-str="REPORT.GITHUB_BUTTON" data-str-title="REPORT.GITHUB_TITLE">Open a GitHub issue</button>
               <button id="report-other-way-btn" data-str="REPORT.OTHER_WAY_BUTTON" data-str-title="REPORT.OTHER_WAY_TITLE">Show the file and copy the text</button>
             </div>
+            <p class="report-public" data-str="REPORT.GITHUB_PUBLIC"></p>
             <p id="report-next" class="report-next"></p>
           </div>
         </div>
         <div class="report-footer">
-          <button id="report-close-btn" data-str="REPORT.CANCEL_BUTTON">Close</button>
+          <button id="report-close-btn" data-str="REPORT.CLOSE_BUTTON">Close</button>
           <button id="report-save-btn" class="primary-btn" data-str="REPORT.SAVE_BUTTON" disabled>Save report…</button>
         </div>
       </div>

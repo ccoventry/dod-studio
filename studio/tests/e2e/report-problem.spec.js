@@ -19,6 +19,7 @@ test.beforeEach(async ({ page }) => {
       report_files: () => ({ files, desktop_dir: 'C:\\Users\\name\\Desktop' }),
       report_versions: () => ({ studio: '0.2.1-17', channel: 'experimental', engine: '25th Anniversary', hlae: '2.192.4.0', windows: 'Windows 11 Home (build 26300)' }),
       'plugin:dialog|save': (args) => { window.__saveDefault = args?.options?.defaultPath; return 'D:\\reports\\r.zip'; },
+      report_check_files: (args) => ({ files: files.filter((f) => args.paths.includes(f.path)), missing: [] }),
       save_problem_report: () => ({ zip_bytes: 3 * mb, files: 2, cut_logs: 1 }),
     };
   }, { files: FILES, mb: MB });
@@ -100,4 +101,58 @@ test('a zip over 25 MB says GitHub will not take it', async ({ page }) => {
   await page.locator('#report-description').fill('x');
   await page.locator('#report-save-btn').click();
   await expect(page.locator('#report-too-big')).toBeVisible();
+});
+
+test('closing and opening again keeps the text, the ticks and the send buttons', async ({ page }) => {
+  await openDialog(page);
+  await page.locator('input[name="report-where"][value="game"]').check();
+  await page.locator('#report-description').fill('Freezes on load');
+  await page.locator('#report-save-btn').click();
+  await expect(page.locator('#report-saved')).toBeVisible();
+  await page.locator('#report-close-btn').click();
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await expect(page.locator('#report-files li')).toHaveCount(3);
+  await expect(page.locator('#report-description')).toHaveValue('Freezes on load');
+  expect(await ticked(page)).toEqual(['L/activity_20261130.md', 'L/dodstudio_goldsrc_hooks_20261130.log']);
+  await expect(page.locator('#report-github-btn')).toBeVisible();
+});
+
+test('the list says it is looking while the logs are read, not that none were found', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.report_files = () => new Promise(() => {});
+  });
+  await page.goto('/index.html');
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await expect(page.locator('#report-files-status')).toHaveText('Looking for the logs…');
+});
+
+test('a ticked file gone at save time is named in the dialog and the report', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.report_check_files = () => ({ files: [], missing: ['activity_20261130.md'] });
+  });
+  await openDialog(page);
+  await page.locator('#report-description').fill('x');
+  await page.locator('#report-save-btn').click();
+  await expect(page.locator('#report-files-gone')).toContainText('activity_20261130.md');
+  const [saved] = await calls(page, 'save_problem_report');
+  expect(saved.args.paths).toEqual([]);
+  expect(saved.args.reportText).toContain('gone when the report was saved');
+  expect(saved.args.reportText).toContain('- activity_20261130.md');
+});
+
+test('a GitHub page that fails to open says so instead of "drag the zip"', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers['plugin:opener|open_url'] = () => Promise.reject('no browser');
+  });
+  await openDialog(page);
+  await page.locator('#report-description').fill('x');
+  await page.locator('#report-save-btn').click();
+  await page.locator('#report-github-btn').click();
+  await expect(page.locator('#report-next')).toContainText('could not be opened');
+  await expect(page.locator('#report-next')).not.toContainText('Drag the saved .zip');
+});
+
+test('the crash dump row shows when it was written', async ({ page }) => {
+  await openDialog(page);
+  await expect(page.locator('#report-files li').nth(2)).toContainText(/from \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
 });

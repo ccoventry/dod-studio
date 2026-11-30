@@ -41,8 +41,16 @@ pub fn report_versions(sources: &VersionSources<'_>) -> ReportVersions {
     ReportVersions {
         studio: sources.studio_version.to_string(),
         channel: sources.channel.to_string(),
-        engine: msg::engine(sources.game_exe.as_os_str().is_empty(), engine),
-        hlae: msg::hlae(sources.hlae_exe.as_os_str().is_empty(), hlae.as_deref()),
+        engine: if sources.game_exe.as_os_str().is_empty() {
+            msg::ENGINE_GAME_NOT_SET.to_string()
+        } else {
+            msg::engine(engine)
+        },
+        hlae: if sources.hlae_exe.as_os_str().is_empty() {
+            msg::HLAE_NOT_SET.to_string()
+        } else {
+            msg::hlae(hlae.as_deref())
+        },
         windows: windows_version(),
     }
 }
@@ -61,8 +69,8 @@ mod tests {
         });
         assert_eq!(versions.studio, "0.2.1-17");
         assert_eq!(versions.channel, "experimental");
-        assert_eq!(versions.hlae, msg::hlae(true, None));
-        assert_eq!(versions.engine, msg::engine(true, None));
+        assert_eq!(versions.hlae, msg::HLAE_NOT_SET);
+        assert_eq!(versions.engine, msg::ENGINE_GAME_NOT_SET);
         assert!(!versions.windows.is_empty());
     }
 
@@ -74,7 +82,7 @@ mod tests {
             hlae_exe: Path::new("no-such-folder/HLAE.exe"),
             game_exe: Path::new("no-such-folder/hl.exe"),
         });
-        assert_eq!(versions.hlae, msg::hlae(false, None));
-        assert_eq!(versions.engine, msg::engine(false, None));
+        assert_eq!(versions.hlae, msg::hlae(None));
+        assert_eq!(versions.engine, msg::engine(None));
     }
 }

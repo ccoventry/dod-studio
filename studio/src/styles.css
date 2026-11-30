@@ -4878,8 +4878,13 @@ button.setup-skip:hover:not(:disabled) {
 }
 
 .report-too-big,
+.report-public,
 .report-next {
   font-size: 12px;
+}
+
+.report-public {
+  color: var(--text-muted);
 }
 
 .report-too-big {

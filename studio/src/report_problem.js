@@ -15,9 +15,10 @@ import { mbOrKbText } from './byte_size.js';
 import { fileNameOf } from './path_display.js';
 import { whileDialogOpens } from './dialog_wait.js';
 import { showToast } from './toast.js';
-import { reportFiles, reportVersions, saveProblemReport, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
+import { reportFiles, reportCheckFiles, reportVersions, saveProblemReport, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import {
   visibleFiles, pretickedPaths, canSave, reportText, issueUrl, defaultReportName, defaultReportPath, tooBigForGitHub,
+  fileDateText, GITHUB_ATTACHMENT_LIMIT_BYTES, REPORT_TEXT_NAME,
 } from './report_logic.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -28,8 +29,11 @@ function fileKindText(kind) {
 }
 
 function fileSizeText(file) {
+  const R = STRINGS.REPORT;
   const size = mbOrKbText(file.size_bytes);
-  return file.kept_bytes ? STRINGS.REPORT.fileSizeCut(size, mbOrKbText(file.kept_bytes)) : size;
+  if (file.kept_bytes) return R.fileSizeCut(size, mbOrKbText(file.kept_bytes));
+  const date = file.kind === 'crash_dump' ? fileDateText(file.modified_unix_secs) : '';
+  return date ? R.fileSizeDated(size, date) : size;
 }
 
 /** One file's row: its box, name, size, what it is, and Show. */
@@ -64,9 +68,14 @@ function fileRow(file, ticked, onToggle, onShow) {
 
 /**
  * The dialog's state and drawing. `deps` lets tests swap what it reaches:
- * `listFiles()`, `readVersions()`, `pickSavePath(defaultPath)`,
- * `saveZip({ reportText, paths, dest }, onProgress)`, `openIssue(url)`,
- * `revealFile(path)`, `copyText(text)`, `log(line)`, `now()`.
+ * `listFiles()`, `readVersions()`, `checkFiles(paths)`, `pickSavePath(defaultPath)`,
+ * `saveZip({ reportText, paths, dest }, onProgress)`, `openIssue(url)` (rejects
+ * when the page can't be opened), `revealFile(path)`, `copyText(text)`,
+ * `log(line)`, `now()`.
+ *
+ * Closing the dialog keeps what was written, ticked and saved until Studio
+ * closes: a user who closes it to look up the demo and the time comes back
+ * to their text. A new save replaces the saved zip's send buttons.
  */
 export function createProblemReport(deps) {
   const R = STRINGS.REPORT;
@@ -75,6 +84,7 @@ export function createProblemReport(deps) {
   let versions = null;
   let ticked = new Set();
   let busy = false;
+  let readingFiles = false; // the open's read of the files is still running
   let saved = null; // { path, text, url } of the last saved zip
   let loading = Promise.resolve(); // the open's read of the files and versions
 
@@ -92,8 +102,11 @@ export function createProblemReport(deps) {
         if (on) ticked.add(path); else ticked.delete(path);
       }, (path) => deps.revealFile(path)));
     }
-    const none = $('#report-files-none');
-    if (none) none.hidden = shown.length > 0;
+    const status = $('#report-files-status');
+    if (status) {
+      status.textContent = readingFiles ? R.FILES_READING : R.FILES_NONE;
+      status.hidden = !readingFiles && shown.length > 0;
+    }
   }
 
   function drawVersions() {
@@ -156,33 +169,52 @@ export function createProblemReport(deps) {
     drawSaveButton();
   }
 
-  function showSaved(path, summary) {
+  /** Shows the saved zip's line, what was left out, and the ways to send
+   *  it. */
+  function showSaved(path, summary, missing) {
     const panel = $('#report-saved');
     if (panel) panel.hidden = false;
     const name = fileNameOf(path);
     const savedText = $('#report-saved-text');
     if (savedText) savedText.textContent = R.saved(name, mbOrKbText(summary.zip_bytes));
+    const gone = $('#report-files-gone');
+    if (gone) {
+      gone.textContent = missing.length ? R.filesGone(missing.join(', ')) : '';
+      gone.hidden = !missing.length;
+    }
     const big = $('#report-too-big');
-    if (big) big.hidden = !tooBigForGitHub(summary.zip_bytes);
+    if (big) {
+      big.textContent = R.tooBigForGitHub(mbOrKbText(GITHUB_ATTACHMENT_LIMIT_BYTES));
+      big.hidden = !tooBigForGitHub(summary.zip_bytes);
+    }
     const next = $('#report-next');
     if (next) next.textContent = '';
   }
 
-  /** Writes the zip of what is picked now to `dest`, with progress, and
-   *  shows the ways to send it. */
+  /** Writes the zip of what is ticked now to `dest`, with progress, and
+   *  shows the ways to send it. The ticked files are checked again first,
+   *  so the report lists exactly what goes in and names any that were gone
+   *  (a new day, a newer dump) instead of dropping them without a word. */
   async function writeZip(dest) {
-    const picked = files.filter((f) => ticked.has(f.path) && visibleFiles([f], kind()).length);
+    const shown = files.filter((f) => ticked.has(f.path) && visibleFiles([f], kind()).length);
     const details = { kind: kind(), where: where(), description: description(), versions };
-    const text = reportText({ ...details, files: picked });
+    // Built before the save so nothing after it can turn a saved zip into a
+    // "could not be saved" (#934 review).
+    const url = issueUrl(details);
     const savedPanel = $('#report-saved');
     if (savedPanel) savedPanel.hidden = true;
     setProgress({ indeterminate: true, text: R.STATUS_STARTING });
     try {
+      const checked = await deps.checkFiles(shown.map((f) => f.path));
+      const picked = checked?.files || [];
+      const missing = checked?.missing || [];
+      const text = reportText({ ...details, files: picked, missing });
       const summary = await deps.saveZip({ reportText: text, paths: picked.map((f) => f.path), dest }, onProgress);
       const progress = $('#report-progress');
       if (progress) progress.hidden = true;
-      saved = { path: dest, text, url: issueUrl(details) };
-      showSaved(dest, summary);
+      saved = { path: dest, text, url };
+      showSaved(dest, summary, missing);
+      if (missing.length) deps.log(R.filesGoneLog(missing.length));
     } catch (err) {
       setProgress({ pct: 0, text: R.saveFailed(err) });
       showToast(R.saveFailed(err), 'error');
@@ -204,12 +236,19 @@ export function createProblemReport(deps) {
     }
   }
 
-  function openGitHub() {
+  /** Opens GitHub's new-issue page and says what to do there, or, when it
+   *  can't be opened, says so and points to the other way. */
+  async function openGitHub() {
     if (!saved) return;
-    deps.openIssue(saved.url);
-    deps.log(R.githubLog);
     const next = $('#report-next');
-    if (next) next.textContent = R.GITHUB_NEXT;
+    try {
+      await deps.openIssue(saved.url);
+      deps.log(R.githubLog);
+      if (next) next.textContent = R.GITHUB_NEXT;
+    } catch (err) {
+      deps.log(R.githubFailedLog(err));
+      if (next) next.textContent = R.githubOpenFailed(err, R.OTHER_WAY_BUTTON);
+    }
   }
 
   async function showFileAndCopy() {
@@ -221,46 +260,41 @@ export function createProblemReport(deps) {
       await deps.copyText(saved.text);
       if (next) next.textContent = R.OTHER_WAY_NEXT;
     } catch {
-      if (next) next.textContent = R.COPY_FAILED;
+      if (next) next.textContent = R.copyFailed(REPORT_TEXT_NAME);
     }
   }
 
-  function resetForm() {
-    const problem = document.querySelector('input[name="report-kind"][value="problem"]');
-    if (problem) problem.checked = true;
-    const studio = document.querySelector('input[name="report-where"][value="studio"]');
-    if (studio) studio.checked = true;
-    const text = $('#report-description');
-    if (text) text.value = '';
-    for (const id of ['#report-progress', '#report-saved']) {
-      const el = $(id);
-      if (el) el.hidden = true;
-    }
-    saved = null;
-    files = [];
-    versions = null;
-    ticked = new Set();
-    drawKind();
-    drawFiles();
-    drawVersions();
-    drawSaveButton();
+  /** Takes a new listing: a file listed before keeps its tick, a new one
+   *  is ticked when its kind is for what is picked now. */
+  function takeListing(listed) {
+    const known = new Set(files.map((f) => f.path));
+    const pre = new Set(pretickedPaths(listed, { kind: kind(), where: where() }));
+    ticked = new Set(listed.filter((f) => (known.has(f.path) ? ticked.has(f.path) : pre.has(f.path))).map((f) => f.path));
+    files = listed;
   }
 
-  /** Opens the dialog fresh and reads the files and versions. While a save
-   *  runs, only shows it again, so the save's end lands in the same form. */
+  /** Opens the dialog as it was left and reads the files and versions
+   *  again (a log may have appeared since). While a save runs, only shows
+   *  it again, so the save's end lands in the same form. */
   async function open() {
     const modal = $('#report-modal');
     if (!modal) return;
     modal.style.display = 'flex';
     if (busy) return;
-    resetForm();
     deps.log(R.openedLog);
+    drawKind();
+    drawVersions();
+    drawSaveButton();
     $('#report-description')?.focus();
+    readingFiles = true;
+    drawFiles();
     loading = Promise.all([deps.listFiles(), deps.readVersions()]).then(([listing, read]) => {
-      files = listing?.files || [];
+      takeListing(listing?.files || []);
       desktopDir = listing?.desktop_dir || null;
       versions = read;
-      applyPreticks();
+    }).finally(() => {
+      readingFiles = false;
+      drawFiles();
       drawVersions();
     });
     await loading;
@@ -300,8 +334,10 @@ export function startProblemReport() {
       console.error('Save dialog failed:', err);
       return null;
     }),
+    checkFiles: reportCheckFiles,
     saveZip: saveProblemReport,
-    openIssue: (url) => openUrl(url).catch((err) => console.error('Error opening the GitHub issue page:', err)),
+    // A failure reaches openGitHub, which shows it in the dialog.
+    openIssue: (url) => openUrl(url),
     // revealInExplorer toasts its own failure.
     revealFile: (path) => revealInExplorer(path).catch(() => {}),
     copyText: (text) => navigator.clipboard.writeText(text),

@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   visibleFiles, pretickedPaths, canSave, issueTitle, reportText, issueUrl, defaultReportName,
-  defaultReportPath, tooBigForGitHub, MAX_ISSUE_URL_CHARS, MAX_TITLE_CHARS, ISSUE_NEW_URL,
+  defaultReportPath, tooBigForGitHub, fileDateText, MAX_ISSUE_URL_CHARS, MAX_TITLE_CHARS, ISSUE_NEW_URL,
+  REPORT_TEXT_NAME,
 } from './report_logic.js';
 
 const FILES = [
@@ -65,6 +67,15 @@ describe('the issue title', () => {
     expect(Array.from(title)).toHaveLength(MAX_TITLE_CHARS);
     expect(title.endsWith('…')).toBe(true);
   });
+
+  it('never splits an emoji at the cut, so the address can still be built', () => {
+    // The emoji is characters 79-80 in UTF-16 units: a cut by units would
+    // leave half of it, which encodeURIComponent refuses.
+    const line = `${'x'.repeat(78)}\u{1F600}${'y'.repeat(20)}`;
+    const title = issueTitle(line);
+    expect(title).toBe(`${'x'.repeat(78)}\u{1F600}…`);
+    expect(() => issueUrl({ kind: 'problem', where: 'studio', description: line, versions: VERSIONS })).not.toThrow();
+  });
 });
 
 describe('the report text', () => {
@@ -83,6 +94,13 @@ describe('the report text', () => {
     expect(text).toContain('Kind: Suggestion');
     expect(text).not.toContain('Where:');
     expect(text).toContain('No files attached.');
+  });
+
+  it('names the ticked files that were gone when it was saved', () => {
+    const text = reportText({ kind: 'problem', where: 'studio', description: 'x', versions: VERSIONS, files: [FILES[0]], missing: ['activity_20261129.md'] });
+    expect(text).toContain('- activity_20261130.md (2 KB)');
+    expect(text).toContain('gone when the report was saved');
+    expect(text).toContain('- activity_20261129.md');
   });
 
   it('a version that could not be read says unknown', () => {
@@ -134,8 +152,25 @@ describe('the saved file', () => {
     expect(defaultReportPath(null, 'r.zip')).toBe('r.zip');
   });
 
+  it('names its text file as the Rust side writes it', () => {
+    const bundle = readFileSync(new URL('../../native/src/problem_report/bundle.rs', import.meta.url), 'utf8');
+    expect(bundle).toContain(`pub const REPORT_TEXT_NAME: &str = "${REPORT_TEXT_NAME}";`);
+  });
+
   it('is flagged when it is over GitHub\'s 25 MB', () => {
     expect(tooBigForGitHub(25 * 1024 * 1024)).toBe(false);
     expect(tooBigForGitHub(25 * 1024 * 1024 + 1)).toBe(true);
+  });
+});
+
+describe('a crash dump row', () => {
+  it('shows when the dump was written, in local time', () => {
+    const secs = new Date(2026, 10, 28, 2, 49).getTime() / 1000;
+    expect(fileDateText(secs)).toBe('2026-11-28 02:49');
+  });
+
+  it('shows no date when it is unknown', () => {
+    expect(fileDateText(0)).toBe('');
+    expect(fileDateText(undefined)).toBe('');
   });
 });

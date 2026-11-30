@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use native::problem_report::{
-    self as report, BundleProgress, BundleSummary, ReportBundle, ReportFile, ReportSources,
-    ReportVersions, VersionSources,
+    self as report, BundleProgress, BundleSummary, CheckedFiles, Identity, ReportBundle,
+    ReportFile, ReportSources, ReportVersions, VersionSources,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -38,15 +38,6 @@ fn sources() -> ReportSources {
         .and_then(Path::file_name)
         .map(|n| n.to_string_lossy().to_string());
     ReportSources::for_this_pc(exe_name.as_deref())
-}
-
-/// The Windows profile folder a report takes out of every file.
-fn profile_folder() -> String {
-    std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .or_else(dirs::home_dir)
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default()
 }
 
 /// The files a report can attach today: the last two days' logs and the
@@ -86,10 +77,19 @@ pub async fn report_versions(
     .await
 }
 
-/// Saves a report to `dest`: `report_text` and the files at `paths`, which
-/// must be among [`report_files`]' (anything else is left out), with the
-/// user name taken out. Sends `report_progress` as it goes and logs its
-/// start and end.
+/// Checks the files at `paths` (the ones the dialog showed and ticked)
+/// again just before a save: the ones still there with their sizes now, and
+/// the names of any gone, for the report to say so. Reads file sizes only.
+#[tauri::command(async)]
+pub fn report_check_files(paths: Vec<String>) -> CheckedFiles {
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    report::check_report_files_today(&sources(), &paths)
+}
+
+/// Saves a report to `dest`: `report_text` and the files at `paths`, each
+/// of which must still be one [`report_check_files`] keeps; when one is not,
+/// nothing is saved and the error names it. The user name is taken out of
+/// every file. Sends `report_progress` as it goes and logs its start and end.
 #[tauri::command]
 pub async fn save_problem_report(
     app: AppHandle,
@@ -98,10 +98,15 @@ pub async fn save_problem_report(
     dest: String,
 ) -> Result<BundleSummary, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let files: Vec<ReportFile> = report::list_report_files_today(&sources())
-            .into_iter()
-            .filter(|f| paths.iter().any(|p| Path::new(p) == f.path))
-            .collect();
+        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        let checked = report::check_report_files_today(&sources(), &paths);
+        if !checked.missing.is_empty() {
+            native::log_markdown(&msg::files_gone(checked.missing.len()));
+            return Err(native::messages::problem_report::files_gone(
+                &checked.missing.join(", "),
+            ));
+        }
+        let files = checked.files;
         let dest = PathBuf::from(dest);
         let total: u64 = files
             .iter()
@@ -110,11 +115,11 @@ pub async fn save_problem_report(
         native::log_markdown(&msg::saving(files.len(), total, dest.display()));
         let started = std::time::Instant::now();
         let last = AtomicU32::new(0);
-        let profile = profile_folder();
+        let identity = Identity::for_this_pc();
         let bundle = ReportBundle {
             report_text: &report_text,
             files: &files,
-            profile: &profile,
+            identity: &identity,
         };
         let result = report::write_report_zip(&bundle, &dest, &mut |p: BundleProgress| {
             let now = started.elapsed().as_millis() as u32;

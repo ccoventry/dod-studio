@@ -388,6 +388,7 @@ pub fn run() {
             crash_maps_manager::crash_map_warnings,
             crash_maps_manager::forget_crash_map,
             report_cmd::report_files,
+            report_cmd::report_check_files,
             report_cmd::report_versions,
             report_cmd::save_problem_report,
             packet_limit_manager::engine_packet_entity_limit,
