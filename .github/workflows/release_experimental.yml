@@ -41,6 +41,9 @@ jobs:
       # PR title (.github/scripts/release_notes.py, docs/versioning_and_releases.md).
       # From the latest stable tag, never experimental-latest or an older one,
       # so the notes say what this build has that the stable channel lacks.
+      # `--since-experimental` opens them with what is new since the current
+      # experimental-latest build; it reads that release here, before the
+      # delete step below removes it.
       # `.github/release_notes/<version>.md`, when it exists, comes first.
       # This early so a failure costs seconds, not a build.
       - name: Collect release notes
@@ -52,6 +55,7 @@ jobs:
           SHA: ${{ steps.commit.outputs.SHA }}
         run: |
           python .github/scripts/release_notes.py --target "$SHA" --version "$RELEASE_VERSION" \
+            --since-experimental \
             --header 'On-demand experimental build from `dev` — not for general use. Built from commit '"$SHA"'.' \
             --output "$RUNNER_TEMP/release_notes.md"
           {

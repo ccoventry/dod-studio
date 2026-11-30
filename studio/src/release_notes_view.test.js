@@ -55,6 +55,25 @@ describe('parseReleaseNotes', () => {
     expect(parseReleaseNotes(null)).toEqual({ blocks: [], more: null });
   });
 
+  it('an experimental body: new section first, folded notes without the PR titles', () => {
+    const body = [
+      'Built from commit abc.', '',
+      '## New since 0.2.1-15', '', '### New', '', '- Fresh (#5)', '',
+      '<details><summary>Everything since v0.2.0: 2 notes, 3 pull requests</summary>', '',
+      '### New', '', '- Fresh (#5)', '- Older (#2)', '',
+      '### All 3 pull requests', '', '- Fresh title (#5)', '- CI (#3)', '- Older title (#2)', '',
+      '</details>', '',
+      '**Full diff:** https://example.test',
+    ].join('\n');
+    const { blocks: b, more: m } = parseReleaseNotes(body);
+    expect(b[0]).toEqual({ type: 'heading', level: 2, text: 'New since 0.2.1-15' });
+    expect(b[2]).toEqual({ type: 'list', items: ['Fresh (#5)'] });
+    expect(m).toEqual({
+      summary: 'Everything since v0.2.0: 2 notes, 3 pull requests',
+      items: ['Fresh (#5)', 'Older (#2)'],
+    });
+  });
+
   it('leaves out HTML comments', () => {
     const { blocks: b } = parseReleaseNotes('## New\n<!-- note -->\n- A (#1)');
     expect(b).toEqual([{ type: 'heading', level: 2, text: 'New' }, { type: 'list', items: ['A (#1)'] }]);

@@ -3,7 +3,10 @@
     python -m unittest discover -s .github/scripts -p "test_*.py"
 """
 
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,6 +20,8 @@ from release_notes import (  # noqa: E402
     extract_superseded,
     find_pr_numbers,
     group_notes,
+    is_ancestor,
+    parse_previous_experimental,
     pick_previous_tag,
     render,
     summary_version,
@@ -276,6 +281,95 @@ class Ranges(unittest.TestCase):
         self.assertEqual(summary_version("0.2.0"), "0.2.0")
         self.assertIsNone(summary_version(""))
         self.assertIsNone(summary_version(None))
+
+
+class SinceExperimental(unittest.TestCase):
+    SHA = "f34b36d3747321fc8dfdad040c68ce1c0ab94031"
+
+    def test_previous_build_found(self):
+        body = "On-demand experimental build from `dev`. Built from commit " + self.SHA + ".\n\n## New"
+        self.assertEqual(
+            parse_previous_experimental("DoD Studio 0.2.1-15 (experimental)", body),
+            ("0.2.1-15", self.SHA),
+        )
+
+    def test_no_previous_build(self):
+        self.assertIsNone(parse_previous_experimental(None, None))
+        self.assertIsNone(parse_previous_experimental("", ""))
+        # An older body without the commit line, or a name without a build number.
+        self.assertIsNone(parse_previous_experimental("DoD Studio 0.2.1-15 (experimental)", "## New"))
+        self.assertIsNone(parse_previous_experimental("DoD Studio (experimental)", "Built from commit " + self.SHA))
+
+    def test_ancestor_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git_in(*args):
+                return subprocess.run(
+                    ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                    capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            git_in("init", "-q", "-b", "main")
+            git_in("commit", "-q", "--allow-empty", "-m", "one")
+            first = git_in("rev-parse", "HEAD")
+            git_in("commit", "-q", "--allow-empty", "-m", "two")
+            second = git_in("rev-parse", "HEAD")
+            git_in("checkout", "-q", "-b", "side", first)
+            git_in("commit", "-q", "--allow-empty", "-m", "side")
+            side = git_in("rev-parse", "HEAD")
+            old_cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                self.assertTrue(is_ancestor(first, second))
+                self.assertTrue(is_ancestor(second, second))
+                self.assertFalse(is_ancestor(side, second))  # a different line of history
+                self.assertFalse(is_ancestor(self.SHA, second))  # not in this repo at all
+            finally:
+                os.chdir(old_cwd)
+
+    def test_render_opens_with_the_new_section_and_folds_the_rest(self):
+        old = PullRequest(2, "Old thing", "Release note: New: Old feature")
+        new_fix = PullRequest(5, "Fix it", "Release note: Fixed: Fresh fix")
+        new_internal = PullRequest(6, "CI", "Release note: none")
+        prs = [old, new_fix, new_internal]
+        text = render(prs, "o/r", "v0.2.0", "abc", header="Built.", since=("0.2.1-15", [new_fix, new_internal]))
+        self.assertTrue(text.startswith("Built.\n\n## New since 0.2.1-15\n\n### Fixed\n\n- Fresh fix (#5)\n"))
+        head, _, rest = text.partition("<details>")
+        self.assertNotIn("Old feature", head)
+        self.assertIn("Everything since v0.2.0: 2 notes, 3 pull requests</summary>", rest)
+        self.assertIn("### New\n\n- Old feature (#2)", rest)
+        self.assertIn("### All 3 pull requests", rest)
+        self.assertEqual(text.count("<details>"), 1)
+        self.assertTrue(text.rstrip().endswith("compare/v0.2.0...abc"))
+
+    def test_render_nothing_new(self):
+        prs = [PullRequest(2, "Old thing", "Release note: New: Old feature")]
+        text = render(prs, "o/r", "v0.2.0", "abc", since=("0.2.1-16", []))
+        self.assertIn("## New since 0.2.1-16\n\nNo release notes were written for the 0 change(s)", text)
+        self.assertIn("Old feature (#2)", text)
+
+    def test_render_without_since_is_unchanged(self):
+        prs = [PullRequest(2, "Old thing", "Release note: New: Old feature")]
+        text = render(prs, "o/r", "v0.2.0", "abc")
+        self.assertNotIn("New since", text)
+        self.assertIn("## New\n\n- Old feature (#2)", text)
+        self.assertIn("<details><summary>All 1 pull requests</summary>", text)
+
+    def test_supersedes_drops_the_old_note_from_the_new_section(self):
+        # #5 (new since the build) renames what #2 (older) added; #7 (also new) is
+        # superseded by #8, so it never shows in the new section either.
+        prs = [
+            PullRequest(2, "A", "Release note: New: Old name"),
+            PullRequest(5, "B", "Release note: New: New name\nSupersedes release note: #2"),
+            PullRequest(7, "C", "Release note: New: Middle"),
+            PullRequest(8, "D", "Release note: New: Final\nSupersedes release note: #7"),
+        ]
+        kept, _ = apply_supersedes(prs)
+        text = render(kept, "o/r", "v0.2.0", "abc", since=("0.2.1-15", [p for p in kept if p.number >= 5]))
+        head, _, rest = text.partition("<details>")
+        self.assertIn("- New name (#5)", head)
+        self.assertIn("- Final (#8)", head)
+        self.assertNotIn("Middle", text)
+        self.assertNotIn("Old name", text)
 
 
 if __name__ == "__main__":

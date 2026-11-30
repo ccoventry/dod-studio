@@ -20,7 +20,12 @@ export function parseReleaseNotes(markdown) {
   let more = null;
   const details = text.match(/<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/i);
   if (details) {
-    const items = parseBlocks(details[2]).flatMap((b) => (b.type === 'list' ? b.items : []));
+    // An experimental body folds the grouped notes and then "### All N pull
+    // requests" in here: the notes are what the app lists, so the PR titles
+    // (every one of them, noted or not) are left out.
+    const inner = parseBlocks(details[2]);
+    const titles = inner.findIndex((b) => b.type === 'heading' && /^all \d+ pull requests$/i.test(b.text));
+    const items = (titles === -1 ? inner : inner.slice(0, titles)).flatMap((b) => (b.type === 'list' ? b.items : []));
     more = { summary: details[1].trim(), items };
     text = text.slice(0, details.index) + text.slice(details.index + details[0].length);
   }
