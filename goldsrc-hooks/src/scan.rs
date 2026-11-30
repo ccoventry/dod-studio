@@ -99,10 +99,13 @@ pub unsafe fn find_unique(module: usize, pattern: &str) -> Result<usize, String>
         match found {
             None => found = Some(address),
             Some(earlier) => {
+                // Safety: as above, the caller's image.
+                let identity = unsafe { pe::image_identity(module as *mut u8) };
                 return Err(format!(
-                    "the pattern is not unique -- it matches at least +{:#x} and +{:#x}",
+                    "the pattern is not unique -- it matches at least +{:#x} and +{:#x} ({})",
                     earlier - module,
-                    address - module
+                    address - module,
+                    pe::identity_text(identity)
                 ));
             }
         }

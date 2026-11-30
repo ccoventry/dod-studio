@@ -1054,6 +1054,8 @@ mod hook {
     mod demos_tab;
     /// The Demos tab's counting bar (#409).
     mod folder_progress;
+    /// Which GameUI.dll build the window runs on, checked once (#1567).
+    mod gameui_build;
     /// The icons in the Demos tab's list (#779).
     mod list_icons;
     /// The Playback tab's loading progress (#465).
@@ -1076,6 +1078,8 @@ mod hook {
     mod vcr_sync;
 
     use demos_tab::*;
+    use gameui_build::gameui;
+    pub(super) use gameui_build::lasting_reason;
 
     type Vpanel = u32;
     type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;
@@ -1522,47 +1526,6 @@ mod hook {
                 )
             }
         }
-    }
-
-    /// GameUI.dll's build, checked once it has loaded: the module never
-    /// reloads, and the console key, `ds_ui_panel` and every 30th frame ask.
-    static GAMEUI: std::sync::OnceLock<Result<(usize, &'static Build), String>> =
-        std::sync::OnceLock::new();
-    /// A diagnostic: `=1` makes the window treat GameUI.dll as a build it was
-    /// not checked against, to test the fallback to the game's own console
-    /// and VCR bar (`unavailable`) on an install whose build it knows. Only
-    /// this window: the other GameUI modules still install.
-    const DEBUG_UNKNOWN_GAMEUI: &str = "GOLDSRC_HOOKS_DEBUG_PANEL_UNKNOWN_GAMEUI";
-
-    fn gameui() -> Result<(usize, &'static Build), String> {
-        if let Some(checked) = GAMEUI.get() {
-            return checked.clone();
-        }
-        let base = module(c"GameUI.dll").ok_or("GameUI.dll is not loaded yet")?;
-        GAMEUI
-            .get_or_init(|| {
-                // Safety: a module handle the loader gave us.
-                let identity = unsafe { crate::pe::image_identity(base as *mut u8) };
-                let unknown = || crate::pe::unknown_build("GameUI.dll", identity);
-                if crate::env_flag(DEBUG_UNKNOWN_GAMEUI, false) {
-                    return Err(format!(
-                        "{} -- forced by {DEBUG_UNKNOWN_GAMEUI}=1",
-                        unknown()
-                    ));
-                }
-                BUILDS
-                    .iter()
-                    .find(|b| identity == Some((b.time_date_stamp, b.size_of_image)))
-                    .map(|b| (base, b))
-                    .ok_or_else(unknown)
-            })
-            .clone()
-    }
-
-    /// Why the window can't open for the rest of the session (GameUI.dll a
-    /// build it doesn't know), once GameUI.dll has loaded; None while it can.
-    pub(super) fn lasting_reason() -> Option<String> {
-        gameui().err().filter(|_| GAMEUI.get().is_some())
     }
 
     /// The panel GameUI's own dialogs hang from: `TaskBar`, the parent of its
@@ -2679,9 +2642,10 @@ mod hook {
                     unavailable::note("the console key opened the game's own console", &why);
                     return;
                 }
-                unavailable::ConsoleKey::StockBack(why) => format!(
-                    "the console key could not open the Console tab, so the game's own console stays up -- {why}"
-                ),
+                unavailable::ConsoleKey::StockBack(why) => {
+                    unavailable::note_back(&why);
+                    return;
+                }
             };
             crate::debug::report(&format!("studio_panel: {line}"));
         }
@@ -3470,7 +3434,7 @@ pub unsafe extern "C" fn command() {
         if let unavailable::Said::Again(times) = unavailable::note("ds_ui_panel did nothing", &why)
         {
             crate::commands::console_print(&format!(
-                "{NAME}: the DoD Studio window can't open on this install (said above; {times} times this session)\n"
+                "{NAME}: the DoD Studio window can't open on this install (reason above; asked {times} times this session)\n"
             ));
         }
         return;
