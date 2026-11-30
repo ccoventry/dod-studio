@@ -39,6 +39,10 @@ pub mod game_handoff;
 /// (#207).
 pub mod crash_maps;
 
+/// Help > Report a problem: the files, versions and zip a report holds
+/// (#934).
+pub mod problem_report;
+
 /// Caching many demos ahead of time (#569).
 pub mod demo_cache;
 

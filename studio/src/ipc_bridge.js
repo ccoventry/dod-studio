@@ -2089,3 +2089,37 @@ export async function demoSplitStatus(path, maps, minSeconds) {
       throw err;
     });
 }
+
+/** Help > Report a problem (#934): the files a report can attach,
+ *  `{ files: [{ path, name, kind, size_bytes, kept_bytes, modified_unix_secs }],
+ *  desktop_dir }`. An empty list on error, which the dialog says. */
+export async function reportFiles() {
+  return invoke("report_files").catch((err) => {
+    console.error("IPC Execution Error (report_files):", err);
+    return { files: [], desktop_dir: null };
+  });
+}
+
+/** The versions a report carries: `{ studio, channel, engine, hlae,
+ *  windows }`, or null on error (the report then says unknown). */
+export async function reportVersions() {
+  return invoke("report_versions").catch((err) => {
+    console.error("IPC Execution Error (report_versions):", err);
+    return null;
+  });
+}
+
+/** Saves a report's zip to `dest` with the files at `paths`:
+ *  `{ zip_bytes, files, cut_logs }`. `onProgress` gets `{ done_bytes,
+ *  total_bytes, file }` while it runs. Throws the backend's error text. */
+export async function saveProblemReport({ reportText, paths, dest }, onProgress) {
+  const unlisten = await listen('report_progress', (event) => onProgress?.(event.payload || {})).catch(() => null);
+  try {
+    return await invoke("save_problem_report", { reportText, paths, dest }).catch((err) => {
+      console.error("IPC Execution Error (save_problem_report):", err);
+      throw err;
+    });
+  } finally {
+    unlisten?.();
+  }
+}

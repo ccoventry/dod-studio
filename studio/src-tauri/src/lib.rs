@@ -60,6 +60,7 @@ mod protocol48_demos;
 mod render_export_dirs;
 mod render_live_resumable;
 mod render_manager;
+mod report_cmd;
 mod review_copies;
 mod review_library;
 mod review_manager;
@@ -386,6 +387,9 @@ pub fn run() {
             audit_cmd::cancel_audit,
             crash_maps_manager::crash_map_warnings,
             crash_maps_manager::forget_crash_map,
+            report_cmd::report_files,
+            report_cmd::report_versions,
+            report_cmd::save_problem_report,
             packet_limit_manager::engine_packet_entity_limit,
             menu_scale_manager::menu_scale_status,
             menu_scale_manager::set_menu_scale,

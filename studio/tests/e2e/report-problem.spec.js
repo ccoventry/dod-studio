@@ -1,0 +1,103 @@
+// Help > Report a problem / Suggest something (#934) in the real app shell:
+// the logs ticked for where it happened, Save off until something is
+// written, the zip saved with the ticked files, and GitHub's new-issue page
+// opened with the text and never the logs.
+import { test, expect } from './fixtures.js';
+
+const MB = 1024 * 1024;
+
+const FILES = [
+  { path: 'L/activity_20261130.md', name: 'activity_20261130.md', kind: 'activity_log', size_bytes: 4096, kept_bytes: null, modified_unix_secs: 2 },
+  { path: 'L/dodstudio_goldsrc_hooks_20261130.log', name: 'dodstudio_goldsrc_hooks_20261130.log', kind: 'hook_log', size_bytes: 20 * MB, kept_bytes: 8 * MB, modified_unix_secs: 2 },
+  { path: 'D/hl.exe.5328.dmp', name: 'hl.exe.5328.dmp', kind: 'crash_dump', size_bytes: 46 * MB, kept_bytes: null, modified_unix_secs: 1 },
+];
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(({ files, mb }) => {
+    window.__mockInvokeHandlers = {
+      get_settings: () => ({ setup_dismissed: true }),
+      report_files: () => ({ files, desktop_dir: 'C:\\Users\\name\\Desktop' }),
+      report_versions: () => ({ studio: '0.2.1-17', channel: 'experimental', engine: '25th Anniversary', hlae: '2.192.4.0', windows: 'Windows 11 Home (build 26300)' }),
+      'plugin:dialog|save': (args) => { window.__saveDefault = args?.options?.defaultPath; return 'D:\\reports\\r.zip'; },
+      save_problem_report: () => ({ zip_bytes: 3 * mb, files: 2, cut_logs: 1 }),
+    };
+  }, { files: FILES, mb: MB });
+});
+
+const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c), cmd);
+const ticked = (page) => page.locator('#report-files input[type=checkbox]').evaluateAll((els) => els.filter((e) => e.checked).map((e) => e.dataset.path));
+
+async function openDialog(page) {
+  await page.goto('/index.html');
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await expect(page.locator('#report-modal')).toBeVisible();
+  await expect(page.locator('#report-files li')).toHaveCount(3);
+}
+
+test('a problem in Studio ticks the activity log; the game adds the hook log; the dump stays unticked', async ({ page }) => {
+  await openDialog(page);
+  expect(await ticked(page)).toEqual(['L/activity_20261130.md']);
+  await expect(page.locator('#report-files')).toContainText('only its last 8.0 MB goes in');
+  await expect(page.locator('#report-versions')).toContainText('HLAE: 2.192.4.0');
+
+  await page.locator('input[name="report-where"][value="game"]').check();
+  expect(await ticked(page)).toEqual(['L/activity_20261130.md', 'L/dodstudio_goldsrc_hooks_20261130.log']);
+});
+
+test('a suggestion ticks nothing and offers no crash dump', async ({ page }) => {
+  await openDialog(page);
+  await page.locator('input[name="report-kind"][value="suggestion"]').check();
+  await expect(page.locator('#report-files li')).toHaveCount(2);
+  expect(await ticked(page)).toEqual([]);
+  await expect(page.locator('#report-where')).toBeHidden();
+});
+
+test('Save waits for a description, saves the ticked files to the Desktop by default, then opens GitHub with the text only', async ({ page }) => {
+  await openDialog(page);
+  const save = page.locator('#report-save-btn');
+  await expect(save).toBeDisabled();
+  await page.locator('#report-description').fill('   ');
+  await expect(save).toBeDisabled();
+  await page.locator('#report-description').fill('Capture stops at clip 3\nOn dod_avalanche');
+  await expect(save).toBeEnabled();
+
+  await save.click();
+  await expect(page.locator('#report-saved')).toBeVisible();
+  await expect(page.locator('#report-saved-text')).toContainText('r.zip (3.0 MB)');
+  expect(await page.evaluate(() => window.__saveDefault)).toMatch(/^C:\\Users\\name\\Desktop\\dodstudio-report-\d{8}-\d{4}\.zip$/);
+  const [saved] = await calls(page, 'save_problem_report');
+  expect(saved.args.paths).toEqual(['L/activity_20261130.md']);
+  expect(saved.args.dest).toBe('D:\\reports\\r.zip');
+  expect(saved.args.reportText).toContain('Capture stops at clip 3');
+  expect(saved.args.reportText).toContain('- activity_20261130.md (4 KB)');
+
+  await page.locator('#report-github-btn').click();
+  await expect(page.locator('#report-next')).toContainText('Drag the saved .zip');
+  const [opened] = await calls(page, 'plugin:opener|open_url');
+  const url = new URL(opened.args.url);
+  expect(url.origin + url.pathname).toBe('https://github.com/ccoventry/dod-studio/issues/new');
+  expect(url.searchParams.get('title')).toBe('Capture stops at clip 3');
+  expect(url.searchParams.get('labels')).toBe('bug');
+  expect(url.searchParams.get('body')).not.toContain('activity_');
+});
+
+test('without GitHub: shows the zip in Explorer and copies the text', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openDialog(page);
+  await page.locator('#report-description').fill('It froze');
+  await page.locator('#report-save-btn').click();
+  await expect(page.locator('#report-saved')).toBeVisible();
+  await page.locator('#report-other-way-btn').click();
+  await expect(page.locator('#report-next')).toContainText('Send this file and the copied text');
+  const [revealed] = await calls(page, 'reveal_in_explorer');
+  expect(revealed.args.path).toBe('D:\\reports\\r.zip');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('It froze');
+});
+
+test('a zip over 25 MB says GitHub will not take it', async ({ page }) => {
+  await page.addInitScript((mb) => { window.__mockInvokeHandlers.save_problem_report = () => ({ zip_bytes: 30 * mb, files: 3, cut_logs: 1 }); }, MB);
+  await openDialog(page);
+  await page.locator('#report-description').fill('x');
+  await page.locator('#report-save-btn').click();
+  await expect(page.locator('#report-too-big')).toBeVisible();
+});

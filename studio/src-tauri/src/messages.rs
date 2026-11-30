@@ -42,6 +42,7 @@ pub mod preview_start;
 pub mod protocol47_convert;
 pub mod render;
 pub mod repair;
+pub mod report;
 pub mod review;
 pub mod scan;
 pub mod settings;

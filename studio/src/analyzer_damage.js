@@ -13,18 +13,15 @@
 // Pure, apart from the banner it fills in.
 
 import { STRINGS } from './strings.js';
+import { mbOrKbText } from './byte_size.js';
 import { clockFloor } from './time_format.js';
 import { escapeHtml as esc } from './html.js';
 import { repairProgressBar } from './repair_view.js';
 import { isUnrepairableDamage, repairMaps, repairableStatus } from './repair_status.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 
-/** A byte count as "14.2 MB" or "312 KB". */
-export function sizeText(bytes) {
-  const n = Number(bytes) || 0;
-  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
-  return `${Math.ceil(n / 1024)} KB`;
-}
+/** A byte count as "14.2 MB" or "312 KB" (byte_size.js). */
+export const sizeText = mbOrKbText;
 
 /** The notice for a damaged demo's report, or null for one that read to the
  *  end (and for an older cache entry, which has no `damage`). */

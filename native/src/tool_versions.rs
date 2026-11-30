@@ -12,7 +12,7 @@ use crate::patch::types::PatcherConfig;
 /// at `game_exe`. An empty path is never looked up (a bare file name would
 /// be searched along the DLL search path); a missing file reads as `None`.
 /// Reads `hw.dll` (a few MB), so call it off the main thread.
-fn versions(hlae_exe: &Path, game_exe: &Path) -> (Option<String>, Option<&'static str>) {
+pub(crate) fn versions(hlae_exe: &Path, game_exe: &Path) -> (Option<String>, Option<&'static str>) {
     let hlae = if hlae_exe.as_os_str().is_empty() || !hlae_exe.is_file() {
         None
     } else {

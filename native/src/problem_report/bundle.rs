@@ -1,0 +1,404 @@
+//! Writes a problem report's `.zip` (#934): the report's text, and each
+//! picked file with the user name taken out ([`super::scrub`]) and a long
+//! log cut to its end.
+
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use zip::write::SimpleFileOptions;
+
+use super::files::{ReportFile, ReportFileKind};
+use super::scrub;
+use crate::messages::problem_report as msg;
+
+/// The report's own text inside the zip.
+pub const REPORT_TEXT_NAME: &str = "report.txt";
+
+/// Bytes written between two progress calls.
+const PROGRESS_CHUNK_BYTES: usize = 1024 * 1024;
+
+/// What goes in one report.
+pub struct ReportBundle<'a> {
+    /// What the user wrote, the versions and the file list.
+    pub report_text: &'a str,
+    pub files: &'a [ReportFile],
+    /// The Windows profile folder to take out (`%USERPROFILE%`).
+    pub profile: &'a str,
+}
+
+/// How far a zip is, in bytes of the files read.
+#[derive(Debug, Clone, Serialize)]
+pub struct BundleProgress {
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    /// The file being added.
+    pub file: String,
+}
+
+/// What a finished zip holds.
+#[derive(Debug, Clone, Serialize)]
+pub struct BundleSummary {
+    pub zip_bytes: u64,
+    /// Files added besides the report's text.
+    pub files: usize,
+    /// Logs that went in cut to their end.
+    pub cut_logs: usize,
+}
+
+/// Why a report's zip could not be written.
+#[derive(Debug)]
+pub enum ReportError {
+    /// A picked file could not be read.
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The zip (or its temporary file) could not be created or written.
+    Write {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The zip library refused an entry or the end of the zip.
+    Zip {
+        path: PathBuf,
+        source: zip::result::ZipError,
+    },
+}
+
+impl std::fmt::Display for ReportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read { path, source } => f.write_str(&msg::cant_read(path.display(), source)),
+            Self::Write { path, source } => f.write_str(&msg::cant_write(path.display(), source)),
+            Self::Zip { path, source } => f.write_str(&msg::cant_write(path.display(), source)),
+        }
+    }
+}
+
+impl std::error::Error for ReportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read { source, .. } | Self::Write { source, .. } => Some(source),
+            Self::Zip { source, .. } => Some(source),
+        }
+    }
+}
+
+/// The bytes of `file` that go in: all of it, or for a log over the cap its
+/// last `kept_bytes` from the first line start, and how many were left out.
+fn read_kept(file: &ReportFile) -> std::io::Result<(Vec<u8>, u64)> {
+    let mut handle = std::fs::File::open(&file.path)?;
+    let size = handle.metadata()?.len();
+    let Some(keep) = file.kept_bytes.filter(|&k| size > k) else {
+        let mut all = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+        handle.read_to_end(&mut all)?;
+        return Ok((all, 0));
+    };
+    handle.seek(SeekFrom::Start(size - keep))?;
+    let mut tail = Vec::with_capacity(usize::try_from(keep).unwrap_or(0));
+    handle.read_to_end(&mut tail)?;
+    // Start on a whole line, so the cut never splits a character or a line.
+    let line_start = tail.iter().position(|&b| b == b'\n').map_or(0, |at| at + 1);
+    let left_out = size - keep + line_start as u64;
+    Ok((tail.split_off(line_start), left_out))
+}
+
+/// The text of a log as it goes in: the user name taken out, and a first
+/// line saying how much of the start was left out, when any was.
+fn prepared_log(bytes: &[u8], left_out: u64, profile: &str) -> Vec<u8> {
+    let text = scrub::scrub_text(&String::from_utf8_lossy(bytes), profile);
+    if left_out == 0 {
+        return text.into_bytes();
+    }
+    let mut out = msg::log_cut_note(left_out, bytes.len() as u64).into_bytes();
+    out.extend_from_slice(text.as_bytes());
+    out
+}
+
+/// Writes `bytes` as the entry `name`, calling `progress` every
+/// [`PROGRESS_CHUNK_BYTES`]; `done` is the running count for the whole zip.
+fn add_entry<W: Write + Seek>(
+    zip: &mut zip::ZipWriter<W>,
+    name: &str,
+    bytes: &[u8],
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), std::io::Error> {
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    zip.start_file(name, options)
+        .map_err(std::io::Error::other)?;
+    for chunk in bytes.chunks(PROGRESS_CHUNK_BYTES) {
+        zip.write_all(chunk)?;
+        progress(chunk.len() as u64);
+    }
+    Ok(())
+}
+
+/// The temporary name the zip is written under, renamed to `dest` only once
+/// complete, so a failure never leaves a half-written report.
+fn partial_path(dest: &Path) -> PathBuf {
+    let mut name = dest.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+/// Writes `bundle` to `dest` as a zip: `report.txt` at the top, the logs
+/// under `logs/`, a crash dump under `crash dump/`. Every text file has the
+/// profile folder replaced and every dump the user name masked. Calls
+/// `progress` as the files are read and compressed. Replaces a file already
+/// at `dest` (the save dialog asked). Fails on the first file that can't be
+/// read or the zip that can't be written, leaving nothing at `dest`.
+pub fn write_report_zip(
+    bundle: &ReportBundle<'_>,
+    dest: &Path,
+    progress: &mut dyn FnMut(BundleProgress),
+) -> Result<BundleSummary, ReportError> {
+    let partial = partial_path(dest);
+    let result = write_zip_to(bundle, &partial, progress).and_then(|summary| {
+        std::fs::rename(&partial, dest).map_err(|source| ReportError::Write {
+            path: dest.to_path_buf(),
+            source,
+        })?;
+        Ok(summary)
+    });
+    if result.is_err() {
+        // Our own temporary file: removing it is cleanup.
+        let _ = std::fs::remove_file(&partial);
+    }
+    result
+}
+
+fn write_zip_to(
+    bundle: &ReportBundle<'_>,
+    path: &Path,
+    progress: &mut dyn FnMut(BundleProgress),
+) -> Result<BundleSummary, ReportError> {
+    let write_err = |source| ReportError::Write {
+        path: path.to_path_buf(),
+        source,
+    };
+    let file = std::fs::File::create(path).map_err(write_err)?;
+    let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
+
+    let total_bytes: u64 = bundle
+        .files
+        .iter()
+        .map(|f| f.kept_bytes.unwrap_or(f.size_bytes))
+        .sum();
+    let mut done_bytes = 0u64;
+
+    let text = scrub::scrub_text(bundle.report_text, bundle.profile);
+    add_entry(&mut zip, REPORT_TEXT_NAME, text.as_bytes(), &mut |_| {}).map_err(write_err)?;
+
+    let mut cut_logs = 0;
+    for file in bundle.files {
+        progress(BundleProgress {
+            done_bytes,
+            total_bytes,
+            file: file.name.clone(),
+        });
+        let (mut bytes, left_out) = read_kept(file).map_err(|source| ReportError::Read {
+            path: file.path.clone(),
+            source,
+        })?;
+        let read_len = bytes.len() as u64;
+        let contents = if file.kind == ReportFileKind::CrashDump {
+            scrub::mask_bytes(&mut bytes, bundle.profile);
+            bytes
+        } else {
+            if left_out > 0 {
+                cut_logs += 1;
+            }
+            prepared_log(&bytes, left_out, bundle.profile)
+        };
+        // Progress counts the file's bytes read; the scrubbed text can be a
+        // little longer or shorter, so it is scaled to them.
+        let scale = read_len as f64 / contents.len().max(1) as f64;
+        let start = done_bytes;
+        let mut written = 0u64;
+        let entry = format!("{}/{}", file.kind.zip_folder(), file.name);
+        add_entry(&mut zip, &entry, &contents, &mut |n| {
+            written += n;
+            progress(BundleProgress {
+                done_bytes: start + (written as f64 * scale) as u64,
+                total_bytes,
+                file: file.name.clone(),
+            });
+        })
+        .map_err(write_err)?;
+        done_bytes = start + read_len;
+    }
+
+    let mut writer = zip.finish().map_err(|source| ReportError::Zip {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    writer.flush().map_err(write_err)?;
+    drop(writer);
+    let zip_bytes = std::fs::metadata(path).map_err(write_err)?.len();
+    Ok(BundleSummary {
+        zip_bytes,
+        files: bundle.files.len(),
+        cut_logs,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    const PROFILE: &str = r"D:\Users\Name";
+
+    fn report_file(path: PathBuf, kind: ReportFileKind, kept_bytes: Option<u64>) -> ReportFile {
+        ReportFile {
+            name: path.file_name().unwrap().to_string_lossy().to_string(),
+            size_bytes: std::fs::metadata(&path).unwrap().len(),
+            path,
+            kind,
+            kept_bytes,
+            modified_unix_secs: 0,
+        }
+    }
+
+    fn entry(zip_path: &Path, name: &str) -> Vec<u8> {
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path).unwrap()).unwrap();
+        let mut out = Vec::new();
+        archive
+            .by_name(name)
+            .unwrap()
+            .read_to_end(&mut out)
+            .unwrap();
+        out
+    }
+
+    fn entry_names(zip_path: &Path) -> Vec<String> {
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path).unwrap()).unwrap();
+        (0..archive.len())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn every_text_file_and_the_report_lose_the_user_name() {
+        let dir = Scratch::new("report_zip_scrub");
+        let log = dir.path().join("activity_20261130.md");
+        std::fs::write(&log, r"* [10:00] Saved d:/users/NAME/Videos/a.mp4").unwrap();
+        let files = [report_file(log, ReportFileKind::ActivityLog, None)];
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: r"It broke in D:\Users\Name\Desktop",
+            files: &files,
+            profile: PROFILE,
+        };
+        let summary = write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        assert_eq!(summary.files, 1);
+        assert_eq!(
+            entry_names(&dest),
+            ["report.txt", "logs/activity_20261130.md"]
+        );
+        assert_eq!(
+            String::from_utf8(entry(&dest, "report.txt")).unwrap(),
+            r"It broke in %USERPROFILE%\Desktop"
+        );
+        assert_eq!(
+            String::from_utf8(entry(&dest, "logs/activity_20261130.md")).unwrap(),
+            "* [10:00] Saved %USERPROFILE%/Videos/a.mp4"
+        );
+        assert!(!partial_path(&dest).exists());
+    }
+
+    #[test]
+    fn a_log_over_the_cap_keeps_its_end_from_a_line_start_and_says_so() {
+        let dir = Scratch::new("report_zip_cut");
+        let log = dir.path().join("dodstudio_goldsrc_hooks_20261130.log");
+        std::fs::write(&log, "first line\nsecond line\nthird line\n").unwrap();
+        // 16 bytes from the end falls inside "second line".
+        let files = [report_file(log, ReportFileKind::HookLog, Some(16))];
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            profile: PROFILE,
+        };
+        let summary = write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        assert_eq!(summary.cut_logs, 1);
+        let text =
+            String::from_utf8(entry(&dest, "logs/dodstudio_goldsrc_hooks_20261130.log")).unwrap();
+        assert!(text.ends_with("\nthird line\n"), "{text}");
+        assert!(!text.contains("second line"), "{text}");
+        assert!(text.starts_with(&msg::log_cut_note(23, 11)), "{text}");
+    }
+
+    #[test]
+    fn a_crash_dump_goes_in_with_its_user_name_masked_and_its_length_kept() {
+        let dir = Scratch::new("report_zip_dump");
+        let dump = dir.path().join("hl.exe.5328.dmp");
+        std::fs::write(&dump, b"MDMP\x00D:\\Users\\name\\hl.exe\x00").unwrap();
+        let files = [report_file(dump, ReportFileKind::CrashDump, None)];
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            profile: PROFILE,
+        };
+        write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        assert_eq!(
+            entry(&dest, "crash dump/hl.exe.5328.dmp"),
+            b"MDMP\x00D:\\Users\\xxxx\\hl.exe\x00"
+        );
+    }
+
+    #[test]
+    fn progress_reaches_the_total_of_the_bytes_read() {
+        let dir = Scratch::new("report_zip_progress");
+        let log = dir.path().join("activity_20261130.md");
+        std::fs::write(&log, vec![b'a'; 3 * PROGRESS_CHUNK_BYTES + 5]).unwrap();
+        let files = [report_file(log, ReportFileKind::ActivityLog, None)];
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            profile: PROFILE,
+        };
+        let mut seen = Vec::new();
+        write_report_zip(&bundle, &dest, &mut |p| seen.push(p)).unwrap();
+        let last = seen.last().unwrap();
+        assert_eq!(last.total_bytes, 3 * PROGRESS_CHUNK_BYTES as u64 + 5);
+        assert_eq!(last.done_bytes, last.total_bytes);
+        assert!(seen.len() >= 4);
+    }
+
+    #[test]
+    fn a_file_that_vanished_fails_and_leaves_no_zip() {
+        let dir = Scratch::new("report_zip_gone");
+        let log = dir.path().join("activity_20261130.md");
+        std::fs::write(&log, "x").unwrap();
+        let files = [report_file(log.clone(), ReportFileKind::ActivityLog, None)];
+        std::fs::remove_file(&log).unwrap();
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            profile: PROFILE,
+        };
+        let err = write_report_zip(&bundle, &dest, &mut |_| {}).unwrap_err();
+        assert!(matches!(err, ReportError::Read { .. }));
+        assert!(!dest.exists());
+        assert!(!partial_path(&dest).exists());
+    }
+
+    #[test]
+    fn an_existing_zip_at_the_destination_is_replaced() {
+        let dir = Scratch::new("report_zip_replace");
+        let dest = dir.path().join("report.zip");
+        std::fs::write(&dest, "old").unwrap();
+        let bundle = ReportBundle {
+            report_text: "new",
+            files: &[],
+            profile: PROFILE,
+        };
+        write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        assert_eq!(entry(&dest, "report.txt"), b"new");
+    }
+}
