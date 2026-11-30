@@ -1598,6 +1598,18 @@ export async function findInstalls(gamePath) {
   });
 }
 
+/** Whether the engine beside `gamePath` (hl.exe) is a build the hook DLL was
+ *  checked against (native::sys::engine_build): `{ status: 'supported' }`,
+ *  `{ status: 'unreadable' }` or `{ status: 'unsupported', differing: [file
+ *  names], features: [ids], exe_build: { number, date } | null }`. Null on
+ *  error, which warns about nothing. */
+export async function checkEngineBuild(gamePath) {
+  return invoke("check_engine_build", { gamePath }).catch((err) => {
+    console.error("IPC Execution Error (check_engine_build):", err);
+    return null;
+  });
+}
+
 export async function listHookDlls() {
   return invoke("list_hook_dlls").catch((err) => {
     console.error("IPC Execution Error (list_hook_dlls):", err);

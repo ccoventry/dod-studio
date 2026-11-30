@@ -9,6 +9,7 @@ import { STRINGS } from './strings.js';
 import { automaticClipName } from './clip_name.js';
 import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { watchPreviewTrim } from './preview_trim_status.js';
+import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
@@ -195,6 +196,7 @@ window.addEventListener("DOMContentLoaded", () => {
     try {
       await launchDemoPreview(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       showToast(STRINGS.HIGHLIGHTS.PREVIEW_LAUNCHING_TOAST, 'info');
+      warnUnsupportedEngineBuild();
     } catch {
       // Already toasted by ipc_bridge.js.
     } finally {

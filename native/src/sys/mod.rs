@@ -12,6 +12,9 @@ pub mod cloud_file;
 pub mod cursor_clip;
 pub mod dialogs;
 pub mod disk;
+/// Whether an install's engine DLLs are builds goldsrc-hooks was checked
+/// against, for the unsupported-build warning.
+pub mod engine_build;
 /// Moving a file without replacing one at the new name (#1553).
 pub mod file_move;
 /// A file's version resource, read without loading it (#1492).
