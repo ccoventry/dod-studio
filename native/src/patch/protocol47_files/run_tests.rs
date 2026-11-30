@@ -860,10 +860,10 @@ fn row_of(s: &Setup, records_newest_first: usize) -> EntryRef {
         .into_iter()
         .find(|c| c.record == record)
         .unwrap();
-    EntryRef {
+    EntryRef::Listed {
         path: row.path,
-        record: Some(row.record),
-        index: Some(row.index),
+        record: row.record,
+        index: row.index,
     }
 }
 

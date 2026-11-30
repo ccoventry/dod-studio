@@ -242,39 +242,67 @@ fn retires(volume: Option<u32>, entry: Option<u32>) -> bool {
     entry.is_none() || volume == entry
 }
 
-/// The entry a row of the page names: its path and, from the listing, the
-/// record and index it was listed from (#1561). Two sticks used at one
-/// drive letter can hold entries for the same path, so a row says which.
+/// The entry a demo is named by (#1561). Two sticks used at one drive
+/// letter can hold entries for the same path, so a row of the page says
+/// which: the page only ever sends [`EntryRef::Listed`], with every field,
+/// and a row missing one is refused when it is read, never matched by its
+/// path instead.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct EntryRef {
-    pub path: PathBuf,
-    #[serde(default)]
-    pub record: Option<PathBuf>,
-    #[serde(default)]
-    pub index: Option<usize>,
+#[serde(from = "ListedRow")]
+pub enum EntryRef {
+    /// A row of the page: its path and the record and index it was listed
+    /// from.
+    Listed {
+        path: PathBuf,
+        record: PathBuf,
+        index: usize,
+    },
+    /// A demo named by its path alone, by a caller with no listing.
+    ByPath(PathBuf),
 }
 
-impl EntryRef {
-    /// A row known by its path alone.
-    pub fn path(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            record: None,
-            index: None,
+/// What the page sends for a row: all three fields, none optional.
+#[derive(Deserialize)]
+struct ListedRow {
+    path: PathBuf,
+    record: PathBuf,
+    index: usize,
+}
+
+impl From<ListedRow> for EntryRef {
+    fn from(row: ListedRow) -> Self {
+        Self::Listed {
+            path: row.path,
+            record: row.record,
+            index: row.index,
         }
     }
 }
 
-/// The entry of `entries` that `row` names. With a record and an index,
-/// only that entry, while it still names the row's path: a list made
-/// before a change says nothing about another entry. With the path alone,
-/// the first entry for it whose files are not away, else the first.
+impl EntryRef {
+    /// A demo known by its path alone.
+    pub fn path(path: impl Into<PathBuf>) -> Self {
+        Self::ByPath(path.into())
+    }
+
+    /// The demo's path.
+    pub fn demo(&self) -> &Path {
+        match self {
+            Self::Listed { path, .. } | Self::ByPath(path) => path,
+        }
+    }
+}
+
+/// The entry of `entries` that `row` names. A listed row: only the entry it
+/// was listed from, while it still names the row's path (a list made before
+/// a change says nothing about another entry). By path alone: the first
+/// entry for it whose files are not away, else the first.
 pub fn find_entry<'a>(entries: &'a [Live], row: &EntryRef) -> Option<&'a Live> {
     let mut at_path = entries
         .iter()
-        .filter(|l| same_path(&l.entry.path, &row.path));
-    if let (Some(record), Some(index)) = (&row.record, row.index) {
-        return at_path.find(|l| l.index == index && same_path(&l.record, record));
+        .filter(|l| same_path(&l.entry.path, row.demo()));
+    if let EntryRef::Listed { record, index, .. } = row {
+        return at_path.find(|l| l.index == *index && same_path(&l.record, record));
     }
     let at_path: Vec<&Live> = at_path.collect();
     at_path
@@ -291,7 +319,10 @@ pub fn find_entry<'a>(entries: &'a [Live], row: &EntryRef) -> Option<&'a Live> {
 /// rolled back, changed since, forgotten) never hides a live entry: Rename
 /// Demos can move a converted pair onto a name an older, undone demo had,
 /// and that pair must stay offered. The same path on another volume
-/// (another stick at the letter) is another demo.
+/// (another stick at the letter) is another demo. A newer entry hides
+/// exactly the older ones it would retire ([`retires`]): a newer entry with
+/// no volume hides only older ones with none, so retiring it (Forget, Undo,
+/// a new convert) never brings back an older one it was hiding.
 pub fn live_entries(dir: &Path) -> Vec<Live> {
     let mut seen: Vec<(String, Option<u32>)> = Vec::new();
     let mut out = Vec::new();
@@ -304,7 +335,7 @@ pub fn live_entries(dir: &Path) -> Vec<Live> {
             let key = comparable_path(&entry.path);
             if seen
                 .iter()
-                .any(|(p, v)| *p == key && same_volume(*v, entry.volume))
+                .any(|(p, v)| *p == key && retires(*v, entry.volume))
             {
                 continue;
             }
@@ -855,9 +886,14 @@ mod tests {
         save(&new).unwrap();
         assert_eq!(live_entries(dir.path()).len(), 2);
         assert_eq!(cut_short_entries(dir.path())[0].record, old.path);
-        // A newer entry on the same volume, or one from before volumes were
-        // kept, does hide it.
+        // A newer entry with no volume can't speak for a known one, as in
+        // `retires`, so it does not hide it either (#1561 review).
         other.volume = None;
+        new.batch.entries[0] = other.clone();
+        save(&new).unwrap();
+        assert_eq!(cut_short_entries(dir.path())[0].record, old.path);
+        // A newer entry on the same volume does hide it.
+        other.volume = Some(1);
         new.batch.entries[0] = other;
         save(&new).unwrap();
         assert!(cut_short_entries(dir.path()).is_empty());
@@ -1170,6 +1206,64 @@ mod tests {
             2
         );
         assert_eq!(states(), vec![Forgotten, Forgotten, Converted]);
+    }
+
+    /// A newer entry hides exactly the older ones retiring it retires:
+    /// forgetting the listed row never brings back one it was hiding
+    /// (#1561 review, finding 3).
+    #[test]
+    fn forgetting_a_listed_entry_never_brings_back_a_hidden_one() {
+        let dir = Scratch::new("p47_record_hide_as_retire");
+        let demo = dir.join("a.dem");
+        let listed = |d: &Path| -> Vec<(usize, Option<u32>)> {
+            live_entries(d)
+                .iter()
+                .map(|l| (l.index, l.entry.volume))
+                .collect()
+        };
+        for (older, newer) in [(Some(1), None), (None, Some(1)), (Some(1), Some(1))] {
+            let records = dir.join(format!("r{older:?}{newer:?}"));
+            let mut file = start_batch(&records, 1).unwrap();
+            for volume in [older, newer] {
+                let mut e = entry(&demo, EntryState::Converted);
+                e.volume = volume;
+                file.batch.entries.push(e);
+            }
+            save(&file).unwrap();
+            let before = listed(&records);
+            assert_eq!(before[0], (1, newer), "{older:?} {newer:?}");
+            retire(&records, &demo, newer, None, EntryState::Forgotten).unwrap();
+            let after = listed(&records);
+            assert!(
+                after.iter().all(|row| before.contains(row)),
+                "{older:?} then {newer:?}: {before:?} -> {after:?}"
+            );
+        }
+    }
+
+    /// A row from the page names its record entry; one missing its record
+    /// or index is refused when read, never matched by its path instead
+    /// (#1561 review).
+    #[test]
+    fn a_half_filled_row_is_refused_not_matched_by_path() {
+        let full: EntryRef =
+            serde_json::from_str(r#"{"path":"a.dem","record":"r.json","index":0}"#).unwrap();
+        assert_eq!(
+            full,
+            EntryRef::Listed {
+                path: "a.dem".into(),
+                record: "r.json".into(),
+                index: 0
+            }
+        );
+        for half in [
+            r#"{"path":"a.dem","record":"r.json"}"#,
+            r#"{"path":"a.dem","index":0}"#,
+            r#"{"path":"a.dem","record":null,"index":null}"#,
+            r#"{"path":"a.dem"}"#,
+        ] {
+            assert!(serde_json::from_str::<EntryRef>(half).is_err(), "{half}");
+        }
     }
 
     #[test]

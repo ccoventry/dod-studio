@@ -354,7 +354,7 @@ fn undo_targets(which: &UndoWhich, record_dir: &Path) -> (Vec<Live>, Vec<PathBuf
                             out.push(l.clone());
                         }
                     }
-                    None => not_on_record.push(row.path.clone()),
+                    None => not_on_record.push(row.demo().to_path_buf()),
                 }
             }
             (out, not_on_record)

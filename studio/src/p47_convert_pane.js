@@ -19,7 +19,7 @@ import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, scanProgressView,
-  summaryLine, undoLastConfirm, recoveryToast, convertedNote, entryRefOf, undoOffTitle,
+  summaryLine, undoLastConfirm, recoveryToast, convertedNote, entryRefOf, undoOffTitle, forgetResultText,
 } from './p47_convert_logic.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
@@ -131,9 +131,9 @@ export function createP47ConvertPane() {
         <button type="button" class="p47-waiting-forget-btn" title="${escapeHtml(P.WAITING_FORGET_TITLE)}">${escapeHtml(P.FORGET_BUTTON)}</button>`;
       line.querySelector('button').addEventListener('click', async () => {
         try {
-          await forgetProtocol47Convert([entryRefOf(w)]);
+          const count = await forgetProtocol47Convert([entryRefOf(w)]);
           line.remove();
-          status.textContent = P.waitingForgotten(fileNameOf(w.path));
+          status.textContent = forgetResultText(fileNameOf(w.path), count, true);
           if (!waitingEl.querySelector('.p47-waiting-row')) drawWaiting([]);
         } catch (err) {
           status.textContent = P.forgetFailed(err);
@@ -248,9 +248,9 @@ export function createP47ConvertPane() {
   /** Stops offering Undo for one converted demo, then lists again. */
   async function forget(c) {
     try {
-      await forgetProtocol47Convert([entryRefOf(c)]);
+      const count = await forgetProtocol47Convert([entryRefOf(c)]);
       await relist();
-      status.textContent = P.forgotten(fileNameOf(c.path));
+      status.textContent = forgetResultText(fileNameOf(c.path), count);
     } catch (err) {
       status.textContent = P.forgetFailed(err);
     }

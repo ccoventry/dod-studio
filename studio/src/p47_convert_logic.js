@@ -43,7 +43,16 @@ export function convertedNote(converted) {
  *  record entry it was listed from, so two sticks used at one drive letter
  *  with the same demo path are never confused (#1561). */
 export function entryRefOf(converted) {
-  return { path: converted.path, record: converted.record ?? null, index: converted.index ?? null };
+  return { path: converted.path, record: converted.record, index: converted.index };
+}
+
+/** The status line after Forget on the row for `name`: what the backend
+ *  forgot (`count`, how many entries it found), not what was asked. A
+ *  `waiting` row is a step cut short, not a converted demo. */
+export function forgetResultText(name, count, waiting = false) {
+  const P = STRINGS.P47;
+  if (!count) return P.forgetNothing(name);
+  return waiting ? P.waitingForgotten(name) : P.forgotten(name);
 }
 
 /** Why a Converted here row's Undo is off, for its tooltip, or null when it

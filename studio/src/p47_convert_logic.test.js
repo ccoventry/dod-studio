@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, summaryLine,
-  scanProgressView, undoLastConfirm, recoveryToast, convertedNote, entryRefOf, undoOffTitle,
+  scanProgressView, undoLastConfirm, recoveryToast, convertedNote, entryRefOf, undoOffTitle, forgetResultText,
 } from './p47_convert_logic.js';
 import { samePath } from './path_display.js';
 
@@ -31,15 +31,29 @@ describe('entryRefOf', () => {
     const row = { path: 'E:\\dod\\a.dem', kept: 'E:\\dod\\a_p47.dem', record: 'r.json', index: 3, away: null };
     expect(entryRefOf(row)).toEqual({ path: 'E:\\dod\\a.dem', record: 'r.json', index: 3 });
   });
-  it('sends nulls for a row without them, which the backend matches by path', () => {
-    expect(entryRefOf({ path: 'E:\\dod\\a.dem' })).toEqual({ path: 'E:\\dod\\a.dem', record: null, index: null });
+  it('never fills in a missing record or index: the backend refuses such a row rather than match it by path', () => {
+    const ref = entryRefOf({ path: 'E:\\dod\\a.dem' });
+    expect(JSON.parse(JSON.stringify(ref))).toEqual({ path: 'E:\\dod\\a.dem' });
+  });
+});
+
+describe('forgetResultText', () => {
+  it('says what was forgotten when the backend found the entry', () => {
+    expect(forgetResultText('a.dem', 1)).toBe('Undo no longer offered for a.dem.');
+    expect(forgetResultText('a.dem', 1, true)).toBe('No longer waiting to finish a.dem.');
+  });
+  it('says nothing was on record when the backend forgot nothing', () => {
+    for (const waiting of [false, true]) {
+      expect(forgetResultText('a.dem', 0, waiting))
+        .toBe('Nothing on record for a.dem any more, so nothing was forgotten. Press Find to list again.');
+    }
   });
 });
 
 describe('undoOffTitle', () => {
   it('turns Undo off with the reason when the files are away', () => {
     expect(undoOffTitle({ path: 'a', away: 'another drive is at its letter now' }))
-      .toBe('Undo is off: another drive is at its letter now. It comes back once the drive with these files is back.');
+      .toBe('Undo is off: another drive is at its letter now. Plug in the drive with these files and press Find again to turn it back on.');
   });
   it('leaves Undo on otherwise', () => {
     expect(undoOffTitle({ path: 'a', away: null })).toBeNull();
