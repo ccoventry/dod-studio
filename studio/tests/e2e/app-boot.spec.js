@@ -3,7 +3,7 @@
 // own them, and the app-wide listeners are in place. Every other spec drives
 // one pane in its own harness, so this is the one that notices a main.js
 // wiring slip (#683).
-import { test, expect } from './fixtures.js';
+import { test, expect, waitForBoot } from './fixtures.js';
 
 const GIB = 1024 ** 3;
 
@@ -26,6 +26,7 @@ test('boots and wires settings into the folder pools', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   await page.goto('/index.html');
+  await waitForBoot(page);
 
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   await expect(page.locator('#config-scan-workers-hint')).toContainText('16');
@@ -49,6 +50,7 @@ test('boots and wires settings into the folder pools', async ({ page }) => {
 
 test('a fresh install shows no red fields before anything is picked to capture (#25)', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   await expect(page.locator('#tab-path-routing .field-invalid')).toHaveCount(0);
   await expect(page.locator('#hl-install-choice')).toHaveCount(1);
@@ -56,6 +58,7 @@ test('a fresh install shows no red fields before anything is picked to capture (
 
 test('"Capture Output Free" reads the drives again after finished takes are deleted (#644)', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   await page.evaluate((gib) => {
     window.__mockInvokeHandlers.calculate_export_pool_space = () => 25 * gib;
@@ -66,6 +69,7 @@ test('"Capture Output Free" reads the drives again after finished takes are dele
 
 test('"After a clip is finished" sits in the Destinations tab, since it acts before captures too (#1094)', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   for (const id of ['#config-take-after-finish', '#config-take-delete-when-needed', '#config-take-after-finish-hint']) {
     await expect(page.locator(`#tab-drive-overrides ${id}`)).toHaveCount(1);
     await expect(page.locator(`#tab-render-output ${id}`)).toHaveCount(0);
@@ -78,6 +82,7 @@ test('"Keep free on the Windows drive" loads into Destinations and saves a chang
     window.__mockInvokeHandlers.get_settings = () => ({ ...loaded, windows_drive_keep_free_gb: 80 });
   });
   await page.goto('/index.html');
+  await waitForBoot(page);
   const field = page.locator('#tab-drive-overrides #config-windows-drive-keep-free');
   await expect(field).toHaveValue('80');
   // The tab is hidden until opened, so the change is made in the page.
@@ -101,6 +106,7 @@ test('a Windows drive below "Keep free on the Windows drive" shows its real free
     });
   }, GIB);
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#config-windows-drive-keep-free')).toHaveValue('50');
   await expect(page.locator('#export-pool-free-indicator')).toContainText('2.0');
   const guard = await page.evaluate(async () => {
@@ -131,6 +137,7 @@ test("+ Add Folder's folder shows in the Explorer's Recent list straight away", 
     });
   });
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   const quickLinks = page.locator('#analyzer-quick-links');
   await expect(quickLinks.locator('.quicklink-row[data-path="D:/demos"]')).toHaveCount(1);
@@ -157,6 +164,7 @@ test("Browse for hl.exe saves it and warns about an engine build the hook wasn't
     });
   });
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   const warning = page.locator('#hl-build-warning');
   await expect(warning).toBeHidden();
@@ -171,6 +179,7 @@ test("Browse for hl.exe saves it and warns about an engine build the hook wasn't
 
 test('swallows reload and session shortcuts and the browser context menu', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   const prevented = await page.evaluate(() => {
     const fire = (type, init) => {
@@ -194,6 +203,7 @@ test('swallows reload and session shortcuts and the browser context menu', async
 
 test("Studio's first sub-tab is Highlights, and every queue filter sits in one Filters row", async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   await expect(page.locator('.capture-detail-subtab-btn[data-capture-subtab="highlights"]')).toHaveText('Highlights');
 
@@ -212,6 +222,7 @@ test("Studio's first sub-tab is Highlights, and every queue filter sits in one F
 
 test('Find Moved Videos is wired to the Render tab and says when the project has no videos (#1442)', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   const button = page.locator('#find-moved-videos-btn');
   await expect(button).toHaveText('Find Moved Videos');
@@ -226,7 +237,7 @@ test('Find Moved Videos is wired to the Render tab and says when the project has
 
 test('the boot watchdog hears the boot finish and shows nothing', async ({ page }) => {
   await page.goto('/index.html');
-  await expect.poll(() => page.evaluate(() => window.dodStudioBoot?.state())).toBe('started');
+  await waitForBoot(page);
   await expect(page.locator('#boot-watchdog-banner')).toHaveCount(0);
 });
 

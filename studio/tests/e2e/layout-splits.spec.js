@@ -1,6 +1,6 @@
 // Draggable splits (#47): Capture Studio's queue / details panes and the Demo
 // Analyzer's Demos panel / report. Drives the real app shell against mocked IPC.
-import { test, expect } from './fixtures.js';
+import { test, expect, waitForBoot } from './fixtures.js';
 
 test.use({ viewport: { width: 1600, height: 900 } });
 
@@ -12,6 +12,7 @@ async function boot(page, savedSettings = {}) {
     };
   }, savedSettings);
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#capture-split-handle')).toBeVisible();
 }
 

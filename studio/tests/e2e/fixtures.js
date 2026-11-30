@@ -30,4 +30,15 @@ export const test = base.extend({
   ],
 });
 
+// Waits for main.js's async boot (settings load, nav handlers, listeners) to
+// finish. A spec that loads the real app calls it right after `goto`, or it acts
+// on a page whose buttons and listeners don't exist yet (#1511, #1523). Polling
+// fails fast with "received 'waiting'" when the boot never finishes, instead of
+// at the test timeout.
+export async function waitForBoot(page) {
+  await expect
+    .poll(() => page.evaluate(() => window.dodStudioBoot?.state()), { timeout: 15000 })
+    .toBe('started');
+}
+
 export { expect };
