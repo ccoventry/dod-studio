@@ -273,6 +273,23 @@ fn the_words_after_the_time_are_one_command() {
     );
 }
 
+/// The Highlights tab quotes its camera line (`"spec_mode 4; ds_spec_target 9"`),
+/// so the console hands it over as one word, `;` and all: it must come back
+/// out whole, to run both commands once the seek lands.
+#[test]
+fn a_quoted_follow_up_of_several_commands_runs_whole() {
+    let words = [
+        "596.66".to_string(),
+        "spec_mode 4; ds_spec_target 9".to_string(),
+    ];
+    let (time, rest) = split_time(&words).unwrap();
+    assert_eq!(time, "596.66");
+    assert_eq!(
+        follow_up(rest),
+        Some("spec_mode 4; ds_spec_target 9".to_string())
+    );
+}
+
 /// No name may be the whole start of another: the console's autocomplete
 /// swaps the shorter one for the longer when space is pressed.
 #[test]

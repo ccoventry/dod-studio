@@ -334,8 +334,10 @@ are given the time left that playing in would leave them, so the feed shows
 what playing in would. A `ds_demo_seek_by` typed while a jump is still stepping counts from
 where that jump is heading: -10 pressed twice goes back 20 s. Anything after the time is
 a command to run once the jump has landed:
-`ds_demo_seek_to 1335.3 ds_spec_target 13`. The in-game Highlights
-tab's Go uses that. See [`goldsrc_viewdemo.md`](goldsrc_viewdemo.md).
+`ds_demo_seek_to 1335.3 ds_spec_target 13`; quote a line of several
+commands so the console keeps its `;` for later:
+`ds_demo_seek_to 1335.3 "spec_mode 4; ds_spec_target 13"`. The in-game
+Highlights tab's Go uses that. See [`goldsrc_viewdemo.md`](goldsrc_viewdemo.md).
 
 ### `ds_demo_reload`
 
@@ -720,7 +722,8 @@ filter by name or map (Search), map, HLTV or POV, and age in days.
 The Highlights tab lists every life with a kill in the demo playing
 (player, kills, weapons, time). A POV demo lists only the recording player's,
 named in a greyed-out Player box; an HLTV demo lists everyone's, the Player box
-narrows them, and Go also puts the camera on that player (`ds_spec_target`). Go or a
+narrows them, and Go also puts the camera on that player in first person
+(`spec_mode 4` and `ds_spec_target`). Go or a
 double-click jumps to 5 s before the first kill. It reads Studio's analyzer cache
 (`%APPDATA%\dod-studio\analyzer_cache`), so a demo Studio's Demo Analyzer or
 Master Queue already read shows at once; anything else is analysed in the
