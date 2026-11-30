@@ -59,7 +59,7 @@ matches what was seen in the game, the code paths were not re-derived from
   to the world's sign-on data when it is set, read it. Studio's Review
   locks it (`review_lock.rs`).
 - Stock, typing it while a demo plays does nothing until the next
-  `viewdemo`. The hook's `ds_demo_forcehltv_now` (on by default) makes it
+  `viewdemo`. The hook's `ds_demo_forcehltv_now` (off by default) makes it
   switch the demo there and then: a flag flip cannot, since what the client
   knows about being HLTV (its player slot from the server info, `svc_hltv`,
   the sign-on data, the empty client data) all comes with the connect, so it

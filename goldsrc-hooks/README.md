@@ -318,7 +318,7 @@ is the complete list):
   copy of the name, so the DLL wraps both engine commands to note it; the
   wrap goes through the SDK's command-list functions, with no per-build
   address. See `src/demo_reload.rs`.
-- **`dem_forcehltv` takes effect now** (`ds_demo_forcehltv_now 1`, on by
+- **`dem_forcehltv` takes effect now** (`ds_demo_forcehltv_now 1`, off by
   default): `dem_forcehltv 1` (or `0`) typed while a `viewdemo` demo plays
   loads that demo again as HLTV (or POV), held still through the load, and
   seeks back to the same time, pause and speed, in-eye on the recording

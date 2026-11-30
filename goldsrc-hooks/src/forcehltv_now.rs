@@ -78,8 +78,9 @@
 //! under them; the value waits for their next `viewdemo`, as stock), and not
 //! for an HLTV demo, which plays as HLTV either way.
 //!
-//! On by default: typed during a demo, `dem_forcehltv` otherwise looks as if
-//! it did nothing. `ds_demo_forcehltv_now 0` gives back the stock wait.
+//! Off by default: a reload takes 10 s or more, and someone typing
+//! `dem_forcehltv 1` only to set up the next `viewdemo` would get one they
+//! never wanted. `ds_demo_forcehltv_now 1` turns the switch on.
 
 // Only the 32-bit build wraps anything; a host build compiles the decisions
 // for the tests.
@@ -97,8 +98,8 @@ use crate::setting::Setting;
 
 pub const NAME: &str = console_name!("demo_forcehltv_now");
 
-/// On by default; see the module doc.
-pub static SETTING: Setting = Setting::new(NAME, true);
+/// Off by default; see the module doc.
+pub static SETTING: Setting = Setting::new(NAME, false);
 
 /// `DemoPlayer::m_ForceHLTV`, the byte `ForceHLTV` stores and `LoadGame`
 /// reads, the same in both builds; `tools/verify_demo_seek_offsets.py`
