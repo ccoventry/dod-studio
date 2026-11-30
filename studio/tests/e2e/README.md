@@ -3,8 +3,11 @@
 Playwright, run in headless Chromium against minimal test harnesses — not the
 real app shell. Each `*.spec.js` loads its own `*.html` harness, usually the
 one of the same name beside it (`render-studio.html`, `setup.html`, ...).
-The one exception is `app-boot.spec.js`, which boots the real `index.html` and
-`main.js` to check main.js's startup wiring (#683).
+The exceptions load the real `index.html` and `main.js`: `app-boot.spec.js`
+checks main.js's startup wiring (#683), and a few others (`grep -l
+"goto('/index.html')" *.spec.js`) test layout and wiring that only exist in the
+real shell. Every one of them calls `waitForBoot(page)` from `fixtures.js` right
+after its `goto`, or it acts before the boot has wired the page (#1523).
 Tauri's IPC (`invoke`/`listen`) is mocked (`mocks/`, wired in via
 `../vite.config.e2e.js`), so the pane modules under test and `ipc_bridge.js`
 run completely unmodified with no Rust backend at all. Pure-logic unit tests

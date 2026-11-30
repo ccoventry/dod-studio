@@ -34,10 +34,15 @@ export const test = base.extend({
 // finish. A spec that loads the real app calls it right after `goto`, or it acts
 // on a page whose buttons and listeners don't exist yet (#1511, #1523). Polling
 // fails fast with "received 'waiting'" when the boot never finishes, instead of
-// at the test timeout.
+// at the test timeout. A reload mid-poll (Vite re-optimising its deps) destroys
+// the page's context and makes `evaluate` throw, which `expect.poll` doesn't
+// retry, so that reads as 'navigating' and the poll carries on.
 export async function waitForBoot(page) {
   await expect
-    .poll(() => page.evaluate(() => window.dodStudioBoot?.state()), { timeout: 15000 })
+    .poll(
+      () => page.evaluate(() => window.dodStudioBoot?.state()).catch(() => 'navigating'),
+      { message: "main.js's boot finished", timeout: 15000 },
+    )
     .toBe('started');
 }
 
