@@ -83,6 +83,11 @@ pub const MIGRATIONS: &[Migration] = &[
         to: 18,
         upgrade: v17_to_v18,
     },
+    Migration {
+        from: 18,
+        to: 19,
+        upgrade: v18_to_v19,
+    },
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
@@ -385,6 +390,16 @@ fn v17_to_v18(analysis: &mut Value) -> Upgrade {
     Upgrade::Done
 }
 
+/// #1555: `demo_info.playback_time` sums only the playback entries' track
+/// times, not the LOADING entry's too. An entry keeps the sum and not the
+/// entries behind it, so which ones a LOADING track time inflated can't be
+/// told; it is 0 in every game-written demo (2 of 529 surveyed carried one,
+/// both salvage outputs), so every entry upgrades as it is. Those few demos
+/// keep their doubled length until the demo changes or the cache is cleared.
+fn v18_to_v19(_analysis: &mut Value) -> Upgrade {
+    Upgrade::Done
+}
+
 /// An entry [`v17_to_v18`] sends back to the demo: frames, but no playback
 /// time.
 fn has_no_playback_time(time: f64, frames: f64) -> bool {
@@ -517,15 +532,25 @@ mod tests {
     /// post-pause replay twice, and only the demo's frames tell which of its
     /// kills, chat and captures were the replay's.
     /// Nor v17 from anything older than v16 (#1539): a step exists only from
-    /// v16, so older entries stay a miss. v18 (#1541) has a step from v17.
+    /// v16, so older entries stay a miss. v18 (#1541) has a step from v17,
+    /// and v19 (#1555) one from v18.
     #[test]
-    fn only_v16_and_v17_entries_upgrade_to_18() {
-        assert_eq!(super::super::SCHEMA_VERSION, 18);
+    fn only_v16_to_v18_entries_upgrade_to_19() {
+        assert_eq!(super::super::SCHEMA_VERSION, 19);
         for version in 0..16 {
             assert!(!upgrades_from(version), "v{version}");
         }
         assert!(upgrades_from(16));
         assert!(upgrades_from(17));
+        assert!(upgrades_from(18));
+    }
+
+    #[test]
+    fn a_v18_entry_upgrades_as_it_is() {
+        let mut value = json!({"demo_info": {"playback_time": 2680.7, "playback_frames": 10}});
+        let before = value.clone();
+        assert_eq!(v18_to_v19(&mut value), Upgrade::Done);
+        assert_eq!(value, before);
     }
 
     #[test]
