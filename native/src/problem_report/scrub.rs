@@ -131,21 +131,35 @@ fn unit_matches(want: Unit, got: u16) -> bool {
     }
 }
 
-/// The profile path as code units, and where the user name (its last part)
-/// starts in them.
-fn pattern_units(parts: &[&str], encode: impl Fn(&str) -> Vec<u16>) -> (Vec<Unit>, usize) {
+/// `lead` then `name` as code units, and where the name starts in them. A
+/// `\` or `/` in `lead` matches either slash.
+fn pattern_units(lead: &str, name: &str, encode: &dyn Fn(&str) -> Vec<u16>) -> (Vec<Unit>, usize) {
     let mut units = Vec::new();
-    let mut name_start = 0;
-    for (i, part) in parts.iter().enumerate() {
-        if i > 0 {
+    let mut buf = [0u8; 4];
+    for c in lead.chars() {
+        if is_separator(c) {
             units.push(Unit::Separator);
+        } else {
+            units.extend(encode(c.encode_utf8(&mut buf)).into_iter().map(Unit::Exact));
         }
-        if i == parts.len() - 1 {
-            name_start = units.len();
-        }
-        units.extend(encode(part).into_iter().map(Unit::Exact));
     }
+    let name_start = units.len();
+    units.extend(encode(name).into_iter().map(Unit::Exact));
     (units, name_start)
+}
+
+/// What comes before the user name where a dump holds it: the profile path
+/// without its drive (`\Users\`, which also covers `HOMEPATH`), or the whole
+/// path before the name when it is that short, and the environment block's
+/// `USERNAME=`.
+fn dump_leads(parts: &[&str]) -> Vec<String> {
+    let before_name = &parts[..parts.len() - 1];
+    let path_lead = if before_name.len() >= 2 {
+        format!("\\{}\\", before_name[1..].join("\\"))
+    } else {
+        format!("{}\\", before_name.join("\\"))
+    };
+    vec![path_lead, "USERNAME=".to_string()]
 }
 
 /// Masks the user name wherever `units` occur in `haystack`, read as code
@@ -190,17 +204,27 @@ fn mask_units(haystack: &mut [u8], units: &[Unit], name_start: usize, width: usi
 }
 
 /// Masks the user name in every path to `profile` inside a binary file (a
-/// crash dump), in both the 8-bit and the UTF-16 forms Windows stores paths
-/// in, keeping the file's length so nothing after it moves. Returns how many
-/// paths were masked.
+/// crash dump), with or without its drive (`HOMEPATH` has none), and in the
+/// environment block's `USERNAME=`, in both the 8-bit and the UTF-16 forms
+/// Windows stores text in, keeping the file's length so nothing after it
+/// moves. Returns how many were masked.
 pub fn mask_bytes(bytes: &mut [u8], profile: &str) -> usize {
     let Some(parts) = profile_parts(profile) else {
         return 0;
     };
-    let (narrow, narrow_name) =
-        pattern_units(&parts, |s| s.bytes().map(u16::from).collect::<Vec<_>>());
-    let (wide, wide_name) = pattern_units(&parts, |s| s.encode_utf16().collect::<Vec<_>>());
-    mask_units(bytes, &narrow, narrow_name, 1) + mask_units(bytes, &wide, wide_name, 2)
+    let Some(name) = parts.last() else {
+        return 0;
+    };
+    let narrow = |s: &str| s.bytes().map(u16::from).collect::<Vec<_>>();
+    let wide = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+    let mut masked = 0;
+    for lead in dump_leads(&parts) {
+        let (units, at) = pattern_units(&lead, name, &narrow);
+        masked += mask_units(bytes, &units, at, 1);
+        let (units, at) = pattern_units(&lead, name, &wide);
+        masked += mask_units(bytes, &units, at, 2);
+    }
+    masked
 }
 
 #[cfg(test)]
@@ -301,6 +325,17 @@ mod tests {
         let mut expected = vec![0xAB];
         expected.extend(wide("d:/users/xxxx/x"));
         assert_eq!(bytes, expected);
+    }
+
+    #[test]
+    fn a_dump_loses_the_name_in_homepath_and_username() {
+        let wide = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let mut bytes = wide("HOMEDRIVE=D:\0HOMEPATH=\\Users\\Name\0USERNAME=name\0");
+        assert_eq!(mask_bytes(&mut bytes, PROFILE), 2);
+        assert_eq!(
+            bytes,
+            wide("HOMEDRIVE=D:\0HOMEPATH=\\Users\\xxxx\0USERNAME=xxxx\0")
+        );
     }
 
     #[test]
