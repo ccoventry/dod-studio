@@ -263,12 +263,13 @@ impl From<&Demo> for DemoInfo {
 /// The demo's playback length in seconds: its playback entries' track times,
 /// summed. The LOADING entry's is left out: it is the server's clock, 0 in
 /// every game-written demo, but a recovered one can carry the loading time
-/// (1335 s ahead of a 1345 s playback in two salvage outputs, #1555). A directory that gives none takes the length from the frames
-/// instead: each playback entry's last frame time, which is what the engine
-/// writes as that entry's track time (1887.04 s both ways on a 2004 HLTV
-/// demo, 2205.08 s and 1503.61 s on two 2026 ones). HLAE's demo tools write
-/// every track time as 0 (#1541), which left such a demo with no length and
-/// the capture scanner with a guessed tick rate.
+/// (1335 s ahead of a 1345 s playback in two salvage outputs, #1555).
+/// A directory that gives none takes the length from the frames instead:
+/// each playback entry's last frame time, which is what the engine writes as
+/// that entry's track time (1887.04 s both ways on a 2004 HLTV demo,
+/// 2205.08 s and 1503.61 s on two 2026 ones).
+/// HLAE's demo tools write every track time as 0 (#1541), which left such a
+/// demo with no length and the capture scanner with a guessed tick rate.
 fn playback_time(demo: &Demo) -> f32 {
     let entries = &demo.directory.entries;
     let directory: f32 = entries
