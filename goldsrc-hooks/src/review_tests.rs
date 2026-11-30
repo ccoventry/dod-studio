@@ -307,7 +307,12 @@ fn from_here_on_the_header_starts_at_the_first_highlight_after_it() {
 #[test]
 fn the_start_buttons_need_studio_a_demo_and_no_request_on_its_way() {
     use crate::review_ask::Status;
-    let facts = |studio, demo, ask| IdleFacts { studio, demo, ask };
+    let facts = |studio, demo, ask| IdleFacts {
+        studio,
+        demo,
+        loading: false,
+        ask,
+    };
     assert!(facts(true, true, Status::Idle).can_ask());
     assert!(facts(true, true, Status::Failed("x".into())).can_ask());
     assert!(facts(true, true, Status::NotAsked("x".into())).can_ask());
@@ -320,7 +325,12 @@ fn the_start_buttons_need_studio_a_demo_and_no_request_on_its_way() {
 #[test]
 fn the_idle_tab_says_why_it_cant_start_or_how_the_request_goes() {
     use crate::review_ask::Status;
-    let facts = |studio, demo, ask| IdleFacts { studio, demo, ask };
+    let facts = |studio, demo, ask| IdleFacts {
+        studio,
+        demo,
+        loading: false,
+        ask,
+    };
     assert!(
         facts(false, true, Status::Idle)
             .detail()
@@ -358,10 +368,55 @@ fn the_idle_tab_says_why_it_cant_start_or_how_the_request_goes() {
     // Each fits the default window's line; a longer one was cut off.
     for studio in [false, true] {
         for demo in [false, true] {
-            let line = facts(studio, demo, Status::Idle).detail();
-            assert!(line.len() <= 88, "{line}");
+            for loading in [false, true] {
+                let line = IdleFacts {
+                    studio,
+                    demo,
+                    loading,
+                    ask: Status::Idle,
+                }
+                .detail();
+                assert!(line.len() <= 88, "{line}");
+            }
         }
     }
+}
+
+#[test]
+fn the_start_buttons_wait_for_a_loading_demo_and_say_so() {
+    use crate::review_ask::Status;
+    let loading = IdleFacts {
+        studio: true,
+        demo: false,
+        loading: true,
+        ask: Status::Idle,
+    };
+    assert!(!loading.can_ask());
+    assert_eq!(loading.detail(), DEMO_LOADING);
+    // Studio not running is the reason that matters first.
+    let no_studio = IdleFacts {
+        studio: false,
+        ..loading
+    };
+    assert!(no_studio.detail().starts_with("Start DoD Studio"));
+}
+
+#[test]
+fn a_review_of_the_demo_in_the_player_seeks_instead_of_loading_it_again() {
+    let playing = std::path::Path::new(r"C:\Steam\common\Half-Life\dod\match1.dem");
+    // Studio's path for the queued demo, in its own spelling: the review keeps
+    // it, so every later highlight of that demo matches it too.
+    let queued = "c:/steam/common/half-life/dod/Match1.dem";
+    assert_eq!(reuse_demo(queued, playing), Some(queued.to_string()));
+    // Another demo, or a trimmed copy of this one (#207), is loaded.
+    assert_eq!(
+        reuse_demo(r"C:\Steam\common\Half-Life\dod\match2.dem", playing),
+        None
+    );
+    assert_eq!(
+        reuse_demo(r"C:\dodstudio\review-copies\match1.dem", playing),
+        None
+    );
 }
 
 #[test]

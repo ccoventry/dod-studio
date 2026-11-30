@@ -63,6 +63,19 @@ pub(crate) fn demo_path(opened: &Path) -> PathBuf {
     out
 }
 
+/// Whether two full paths name the same demo file: Studio's path for a
+/// queued highlight against [`demo_path`]'s for the one the game opened
+/// (#1400). Windows paths: either slash, any case, `..` worked out.
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| {
+        demo_path(p)
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase()
+    };
+    key(a) == key(b)
+}
+
 /// The file an ask names for the demo `name`, from where the game opened
 /// it (`opened`), or why it isn't asked: with no file found, Studio would
 /// be asked to review one that isn't there (#1474).
@@ -412,6 +425,29 @@ mod tests {
             demo_path(&opened("dod", "D:/demos/ktp.dem")),
             PathBuf::from(r"D:\demos\ktp.dem")
         );
+    }
+
+    #[test]
+    fn the_same_demo_matches_whatever_its_slashes_case_or_dots() {
+        let game = Path::new(r"C:\Steam\common\Half-Life\dod\..\dod\Match1.dem");
+        assert!(same_file(
+            Path::new("c:/steam/common/half-life/dod/match1.dem"),
+            game
+        ));
+        assert!(same_file(
+            Path::new(r"C:\Steam\common\Half-Life\dod\match1.dem"),
+            game
+        ));
+        // Another folder, or a trimmed or converted copy (#207, #1549), is
+        // another file.
+        assert!(!same_file(
+            Path::new(r"C:\Steam\common\Half-Life\dod_addon\match1.dem"),
+            game
+        ));
+        assert!(!same_file(
+            Path::new(r"C:\Steam\common\Half-Life\dod\match1_trimmed.dem"),
+            game
+        ));
     }
 
     #[test]

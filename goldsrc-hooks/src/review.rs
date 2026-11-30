@@ -548,8 +548,15 @@ pub(crate) struct IdleFacts {
     pub studio: bool,
     /// A demo is loaded and readable.
     pub demo: bool,
+    /// A demo is still being read: the buttons wait for it, and say so
+    /// (#1400).
+    pub loading: bool,
     pub ask: crate::review_ask::Status,
 }
+
+/// The idle tab's line while the buttons wait for a demo to load (#1400).
+pub(crate) const DEMO_LOADING: &str =
+    "Demo is loading... From the start and From here work once it plays.";
 
 impl IdleFacts {
     /// As they stand now. Only for the tab: it looks up the pipe at most once
@@ -558,6 +565,7 @@ impl IdleFacts {
         IdleFacts {
             studio: crate::review_ask::studio_running(),
             demo: loaded_demo().is_some(),
+            loading: demo_now() == crate::review_ask::DemoNow::Loading,
             ask: crate::review_ask::status(),
         }
     }
@@ -588,6 +596,8 @@ impl IdleFacts {
         // characters); the buttons' tooltips say the rest.
         if !self.studio {
             "Start DoD Studio to review the demo playing from here.".to_string()
+        } else if !self.demo && self.loading {
+            DEMO_LOADING.to_string()
         } else if !self.demo {
             "Play a demo to review it from here, or use Review highlights in DoD Studio."
                 .to_string()
@@ -603,6 +613,20 @@ impl IdleFacts {
 fn loaded_demo() -> Option<(String, f64)> {
     let clock = crate::demo_seek::clock().filter(|c| c.active && !c.loading)?;
     crate::demo_reload::current_demo().map(|name| (name, clock.now))
+}
+
+/// The file in the demo player, when `viewdemo` opened it and it is read:
+/// one a review can seek in instead of loading it again (#1400).
+fn demo_in_player() -> Option<std::path::PathBuf> {
+    crate::demo_seek::clock().filter(|c| c.active && !c.loading)?;
+    let name = crate::demo_reload::viewed_demo()?;
+    crate::demo_locate::playing_found(&name).map(|p| crate::review_ask::demo_path(&p))
+}
+
+/// The queued demo, as the review names it, when it is the file `playing`:
+/// the review then counts it as already loaded.
+fn reuse_demo(queued: &str, playing: &std::path::Path) -> Option<String> {
+    crate::review_ask::same_file(std::path::Path::new(queued), playing).then(|| queued.to_string())
 }
 
 /// The demo player as an ask sees it.
@@ -1484,13 +1508,21 @@ fn start(path: &str) {
     // Held for the whole review: it only matters on an HLTV highlight, and
     // it adds to the cvar rather than changing it (see the module docs).
     crate::spectator_follow::hold_for_review(true);
+    // The demo the game has read already is played from where it is, not
+    // loaded again (#1400): From the start seeks back, From here forward.
+    let loaded = demo_in_player().and_then(|playing| reuse_demo(&queue[at].demo, &playing));
+    if let Some(demo) = &loaded {
+        trace(&format!(
+            "{demo} is in the player already: seeking, not loading it again"
+        ));
+    }
     let mut guard = lock();
     let review = guard.insert(Review {
         queue,
         options,
         at,
         phase: Phase::Waiting,
-        loaded: None,
+        loaded,
         keys_from: Instant::now(),
         hushed: false,
         speed: None,
