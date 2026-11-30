@@ -619,6 +619,23 @@ export const CAPTURE_CONFIG_STRINGS = {
     badgeTitle: (peak, limit) => `Up to ${peak} entities in one snapshot. This install's game closes at more than ${limit}, so captures, previews and reviews play a trimmed copy: fog, invisible collision hulls and a few far decorations are left out of every snapshot. The original file is unchanged.`,
     ANNIVERSARY_HINT: 'The 25th Anniversary engine allows 1024 and plays the original: set its hl.exe in Configuration → Paths for these.',
   },
+  // ── engine_build_warning.js: an engine build the hook DLL wasn't checked against ──
+  ENGINE_BUILD: {
+    // One per native::sys::engine_build::HookFeature, by its serde name.
+    FEATURES: {
+      studio_window: 'the in-game DoD Studio window',
+      load_demo_folders: 'folders in Load Demo',
+      engine_buttons: 'buttons in game windows that run commands',
+      window_resizing: "resizing the game's windows",
+      other_drive_demos: 'playing a demo from another drive',
+      map_lighting: 'the map lighting fixes',
+      demo_seek: 'jumping to each clip (Seek Between Clips)',
+    },
+    which: (exeBuild, differing) => (exeBuild
+      ? `build ${exeBuild.number} from ${exeBuild.date}`
+      : `its ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from the supported builds`),
+    unsupported: (which, features) => `This Half-Life install is a build DoD Studio wasn't checked against (${which}). The game still starts, but these won't work: ${features.join(', ')}. To get a supported build: in Steam, Half-Life → Properties → Betas → steam_legacy, copy that install to a movie folder, then switch the beta back.`,
+  },
   // ── command_suggest.js: the Commands tab's type-ahead (#215) ────────────
   COMMAND_SUGGEST: {
     OWNED_BY_STUDIO: "DoD Studio sets this itself, so it's refused here.",
