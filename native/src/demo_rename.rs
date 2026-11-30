@@ -242,6 +242,9 @@ pub struct RenameOutcome {
     pub failed: Vec<RenameFailure>,
     /// The log that undoes this batch, when anything was renamed.
     pub log: Option<String>,
+    /// Undo only: renames it gave up putting back (refused twice for a
+    /// cause not known to clear), whose demos keep their new names.
+    pub given_up: Vec<RenamePair>,
 }
 
 /// A batch's log file.
@@ -305,27 +308,34 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Why one rename was not done, and whether trying it again later can work.
+/// Whether a rename that was not done can be tried again later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Retry {
+    /// Never as asked: a bad name, the file gone, the name taken by a file
+    /// or by another converted demo's record. Only the user can change it.
+    Never,
+    /// A cause that clears on its own: a protocol-47 convert or Undo holds
+    /// the record, or another program has the file open.
+    WhenItEnds,
+    /// Anything else (access denied, a record that could not be written):
+    /// tried once more, then given up.
+    Unknown,
+}
+
+/// Why one rename was not done, and whether it can be tried again.
 #[derive(Debug)]
 struct NotDone {
     why: String,
-    /// Refused for now: a lock held, a file in use, a record that could not
-    /// be written. Not for a rename that can never be done as asked (bad
-    /// name, file gone, name taken by a file or by another converted demo's
-    /// record), which only the user can change.
-    for_now: bool,
+    retry: Retry,
 }
 
-impl NotDone {
-    fn never(why: String) -> Self {
-        Self {
-            why,
-            for_now: false,
-        }
-    }
-
-    fn for_now(why: String) -> Self {
-        Self { why, for_now: true }
+/// How long a file error lasts: a sharing or lock violation (another
+/// program has the file open) ends when that program lets go.
+fn retry_of(e: &std::io::Error) -> Retry {
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+    match e.raw_os_error() {
+        Some(32 | 33) => Retry::WhenItEnds,
+        _ => Retry::Unknown,
     }
 }
 
@@ -336,7 +346,10 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
     use crate::messages::protocol47 as m;
     use crate::patch::protocol47_files::{kept, lock, record};
     if let Some(why) = refusal(pair) {
-        return Err(NotDone::never(why));
+        return Err(NotDone {
+            why,
+            retry: Retry::Never,
+        });
     }
     let from = PathBuf::from(&pair.from);
     let to = PathBuf::from(&pair.to);
@@ -347,16 +360,29 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
     let on_record = !kept.is_empty() || record::names(convert_records, &from);
     let _lock = match on_record {
         false => None,
-        true => Some(lock::try_hold(convert_records).map_err(|e| NotDone::for_now(e.to_string()))?),
+        true => Some(lock::try_hold(convert_records).map_err(|e| NotDone {
+            retry: match e {
+                lock::LockError::Held => Retry::WhenItEnds,
+                lock::LockError::Io(_) => Retry::Unknown,
+            },
+            why: e.to_string(),
+        })?),
     };
-    move_with_cache(&from, &to).map_err(|e| NotDone::for_now(e.to_string()))?;
+    move_with_cache(&from, &to).map_err(|e| NotDone {
+        retry: retry_of(&e),
+        why: e.to_string(),
+    })?;
     // Every file moved, demo first, so a failure puts them all back: a pair
     // is renamed whole, with its record, or not at all.
     let mut moved: Vec<(PathBuf, PathBuf)> = vec![(from.clone(), to.clone())];
     for k in &kept {
         match move_kept(k, &to) {
             Ok(new_kept) => moved.push((k.clone(), new_kept)),
-            Err(e) => return Err(NotDone::for_now(put_back(&moved, m::kept_not_renamed(e)))),
+            Err(e) => {
+                let retry = retry_of(&e);
+                let why = put_back(&moved, m::kept_not_renamed(e));
+                return Err(NotDone { why, retry });
+            }
         }
     }
     // The volume the renamed files are on: another stick's entries for the
@@ -366,9 +392,12 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
         // A record naming the old name is cleared only by that demo's own
         // Undo or Forget, and it may have no row to do that from (its files
         // deleted by hand), so a rename it blocks is never tried again.
-        let for_now = !matches!(e, record::FollowError::Taken(_));
+        let retry = match e {
+            record::FollowError::Taken(_) => Retry::Never,
+            record::FollowError::Io(_) => Retry::Unknown,
+        };
         let why = put_back(&moved, m::record_not_followed(e));
-        return Err(NotDone { why, for_now });
+        return Err(NotDone { why, retry });
     }
     for (old, new) in &moved[1..] {
         crate::log_markdown(&m::kept_renamed_with(old.display(), new.display()));
@@ -502,16 +531,23 @@ fn write_log(log_dir: &Path, log: &RenameLog) -> Option<PathBuf> {
     }
 }
 
-/// Writes `log` to `path` through a temporary file renamed in, so a crash
-/// mid-write leaves the old log whole, never half a file. The temporary
-/// file's `.tmp` extension keeps [`logs`] from reading it.
+/// Writes `log` to `path` through a temporary file, flushed to disk and
+/// then renamed in, so a crash mid-write leaves the old log whole, never
+/// half a file. The temporary file is this process's own (two Studios never
+/// share one), and its `.tmp` extension keeps [`logs`] from reading it.
 fn save_log(path: &Path, log: &RenameLog) -> std::io::Result<()> {
+    use std::io::Write;
     let json = serde_json::to_vec_pretty(log)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(&json)?;
+        f.sync_all()
+    });
+    written
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 /// The logs in `log_dir`, newest first (their names sort by time).
@@ -572,7 +608,7 @@ pub fn undo_last_reporting(
     };
     let mut outcome = RenameOutcome::default();
     let total = log.renames.len();
-    let mut again: Vec<RenamePair> = Vec::new();
+    let mut again: Vec<(RenamePair, Retry)> = Vec::new();
     for (i, pair) in log.renames.iter().rev().enumerate() {
         let back = RenamePair {
             from: pair.to.clone(),
@@ -581,8 +617,8 @@ pub fn undo_last_reporting(
         match rename_one(&back, convert_records) {
             Ok(()) => outcome.renamed.push(back),
             Err(not_done) => {
-                if not_done.for_now {
-                    again.push(pair.clone());
+                if not_done.retry != Retry::Never {
+                    again.push((pair.clone(), not_done.retry));
                 }
                 outcome.failed.push(RenameFailure {
                     from: back.from,
@@ -593,7 +629,7 @@ pub fn undo_last_reporting(
         }
         on_done(i + 1, total);
     }
-    keep_for_next_undo(&mut log, again, outcome.renamed.is_empty(), &path);
+    outcome.given_up = keep_for_next_undo(&mut log, again, outcome.renamed.is_empty(), &path);
     if let Err(e) = save_log(&path, &log) {
         crate::log_markdown(&crate::messages::rename_log_not_saved(path.display(), e));
     }
@@ -601,29 +637,38 @@ pub fn undo_last_reporting(
     outcome
 }
 
-/// What an Undo pass leaves in `log` (at `path`): the renames refused for
-/// now (`again`, in the order they were undone) to try once more, unless
-/// this pass was that try and put none back (`none_back`). Says in the
-/// activity log how many wait or were given up.
+/// What an Undo pass leaves in `log` (at `path`): every rename refused for
+/// now (`again`, each with its [`Retry`], in the order they were undone) to
+/// try again. One refused for a cause that clears on its own waits for as
+/// many Undos as it takes. One refused for an unknown cause gets one more
+/// try: when this pass was that try and put none back (`none_back`), it is
+/// given up, and returned (as renamed) so the page says its demo keeps its
+/// new name. Says in the activity log how many wait or were given up.
 fn keep_for_next_undo(
     log: &mut RenameLog,
-    mut again: Vec<RenamePair>,
+    again: Vec<(RenamePair, Retry)>,
     none_back: bool,
     path: &Path,
-) {
+) -> Vec<RenamePair> {
     use crate::messages as m;
-    if again.is_empty() {
-        log.undone = true;
-    } else if log.retrying && none_back {
-        crate::log_markdown(&m::rename_undo_given_up(again.len(), path.display()));
+    let give_up = log.retrying && none_back;
+    let (given_up, mut waiting): (Vec<_>, Vec<_>) = again
+        .into_iter()
+        .partition(|(_, retry)| give_up && *retry == Retry::Unknown);
+    let given_up: Vec<RenamePair> = given_up.into_iter().map(|(p, _)| p).collect();
+    if !given_up.is_empty() {
+        crate::log_markdown(&m::rename_undo_given_up(given_up.len(), path.display()));
+    }
+    if waiting.is_empty() {
         log.undone = true;
     } else {
-        crate::log_markdown(&m::rename_undo_waiting(again.len(), path.display()));
+        crate::log_markdown(&m::rename_undo_waiting(waiting.len(), path.display()));
         // Back in the order they were renamed, for the next Undo's reverse.
-        again.reverse();
-        log.renames = again;
+        waiting.reverse();
+        log.renames = waiting.into_iter().map(|(p, _)| p).collect();
         log.retrying = true;
     }
+    given_up
 }
 
 #[cfg(test)]

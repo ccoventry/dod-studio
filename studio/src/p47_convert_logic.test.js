@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, summaryLine,
   scanProgressView, undoLastConfirm, recoveryToast, convertedNote, entryRefOf, undoOffTitle, forgetResultText,
+  waitingForgetResultText,
 } from './p47_convert_logic.js';
 import { samePath } from './path_display.js';
 
@@ -40,11 +41,11 @@ describe('entryRefOf', () => {
 describe('forgetResultText', () => {
   it('says what was forgotten when the backend found the entry', () => {
     expect(forgetResultText('a.dem', 1)).toBe('Undo no longer offered for a.dem.');
-    expect(forgetResultText('a.dem', 1, true)).toBe('No longer waiting to finish a.dem.');
+    expect(waitingForgetResultText('a.dem', 1)).toBe('No longer waiting to finish a.dem.');
   });
   it('says nothing was on record when the backend forgot nothing', () => {
-    for (const waiting of [false, true]) {
-      expect(forgetResultText('a.dem', 0, waiting))
+    for (const text of [forgetResultText, waitingForgetResultText]) {
+      expect(text('a.dem', 0))
         .toBe('Nothing on record for a.dem any more, so nothing was forgotten. Press Find to list again.');
     }
   });

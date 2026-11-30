@@ -150,6 +150,10 @@ export const AUDITOR_STRINGS = {
     renamedIn: (count, elapsed) => `Renamed ${count} demo${count === 1 ? '' : 's'} in ${elapsed}.`,
     putBackIn: (count, elapsed) => `Put back ${count} demo${count === 1 ? '' : 's'} in ${elapsed}.`,
     notRenamed: (count) => ` ${count} couldn't be renamed.`,
+    // Undo gave up renames refused twice for a cause not known to clear
+    // (demo_rename.rs `given_up`): their demos keep their new names.
+    givenUp: (count) => ` Gave up putting back ${count} rename${count === 1 ? '' : 's'}: ${count === 1 ? 'that demo keeps its' : 'those demos keep their'} new name${count === 1 ? '' : 's'}.`,
+    givenUpToast: (count, first) => `Gave up putting back ${count} rename${count === 1 ? '' : 's'} that failed twice; ${count === 1 ? 'it keeps its' : 'they keep their'} new name${count === 1 ? '' : 's'}. The first: ${first}`,
     povOnly: (raw) => `${raw}: an HLTV demo has no recording player, so it only works in the POV template.`,
     // Rename Demos' own meaning of a placeholder, where it isn't the one in
     // PLACEHOLDERS.DESCRIPTIONS.

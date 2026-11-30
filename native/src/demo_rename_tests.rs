@@ -547,11 +547,63 @@ fn a_rename_undo_blocked_by_another_record_moves_on_to_the_batch_before() {
     assert!(dir.join("x.dem").exists());
 }
 
-/// A rename refused for now on one Undo and again on the next (a cause
-/// that doesn't clear, here the record held both times) is given up then,
-/// so the Undo after reaches the batch before (#1561 review).
+/// A rename refused while a convert holds the record, Undo after Undo,
+/// is never given up: once the convert ends the next Undo puts it back
+/// (#1561 re-review).
 #[test]
-fn a_rename_undo_refused_twice_is_given_up() {
+fn a_rename_undo_waits_for_a_running_convert_however_often_it_is_pressed() {
+    let dir = Scratch::new("demo_rename_undo_waits_convert");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let (p48, p47) = p48_and_p47();
+    std::fs::write(dir.join("match.dem"), &p48).unwrap();
+    std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+    apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
+    for _ in 0..3 {
+        let undone = undo_last(&logs, &records);
+        assert_eq!(undone.failed.len(), 1, "{undone:?}");
+        assert!(undone.given_up.is_empty(), "{undone:?}");
+        assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
+    }
+    drop(held);
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed, vec![pair(&dir, "final.dem", "match.dem")]);
+    assert_eq!(std::fs::read(dir.join("match.dem")).unwrap(), p48);
+    assert_eq!(undoable(&logs), None);
+}
+
+/// A rename whose file another program has open waits for it to let go,
+/// however often Undo is pressed (#1561 re-review).
+#[cfg(windows)]
+#[test]
+fn a_rename_undo_waits_for_a_file_another_program_has_open() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_undo_waits_open");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("x.dem"), b"x").unwrap();
+    apply(&[pair(&dir, "x.dem", "y.dem")], &logs, &records);
+    // Readable, but not movable: a sharing violation.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(dir.join("y.dem"))
+        .unwrap();
+    for _ in 0..3 {
+        let undone = undo_last(&logs, &records);
+        assert_eq!(undone.failed.len(), 1, "{undone:?}");
+        assert!(undone.given_up.is_empty(), "{undone:?}");
+    }
+    drop(held);
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed, vec![pair(&dir, "y.dem", "x.dem")]);
+}
+
+/// A rename refused twice for a cause not known to clear (here the record
+/// can't be written) is given up on the second Undo, which says so; the
+/// Undo after reaches the batch before (#1561 review).
+#[test]
+fn a_rename_undo_refused_twice_for_an_unknown_cause_is_given_up() {
+    use crate::patch::protocol47_files::record::EntryState;
     let dir = Scratch::new("demo_rename_undo_given_up");
     let (logs, records) = (dir.join("logs"), dir.join("p47"));
     let (p48, p47) = p48_and_p47();
@@ -559,15 +611,28 @@ fn a_rename_undo_refused_twice_is_given_up() {
     apply(&[pair(&dir, "x.dem", "y.dem")], &logs, &records);
     std::fs::write(dir.join("match.dem"), &p48).unwrap();
     std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+    let batch = on_record(
+        &records,
+        &dir.join("match.dem"),
+        &dir.join("match_p47.dem"),
+        EntryState::Converted,
+    );
     apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
-    let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
-    assert_eq!(undo_last(&logs, &records).failed.len(), 1);
-    assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
-    assert_eq!(undo_last(&logs, &records).failed.len(), 1);
-    drop(held);
+    let readonly = |on: bool| {
+        let mut perms = std::fs::metadata(&batch).unwrap().permissions();
+        perms.set_readonly(on);
+        std::fs::set_permissions(&batch, perms).unwrap();
+    };
+    readonly(true);
+    let first = undo_last(&logs, &records);
+    let second = undo_last(&logs, &records);
+    readonly(false);
+    assert_eq!(first.failed.len(), 1, "{first:?}");
+    assert!(first.given_up.is_empty(), "{first:?}");
+    assert_eq!(second.given_up, vec![pair(&dir, "match.dem", "final.dem")]);
+    assert!(dir.join("final.dem").exists());
     let third = undo_last(&logs, &records);
     assert_eq!(third.renamed, vec![pair(&dir, "y.dem", "x.dem")]);
-    assert!(dir.join("final.dem").exists());
 }
 
 /// The log is written through a temporary file: none is left behind, and

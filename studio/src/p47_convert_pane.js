@@ -20,6 +20,7 @@ import { showToast } from './toast.js';
 import {
   rowNote, tickedByDefault, pickOf, convertResultText, undoResultText, progressView, scanProgressView,
   summaryLine, undoLastConfirm, recoveryToast, convertedNote, entryRefOf, undoOffTitle, forgetResultText,
+  waitingForgetResultText,
 } from './p47_convert_logic.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
@@ -133,7 +134,7 @@ export function createP47ConvertPane() {
         try {
           const count = await forgetProtocol47Convert([entryRefOf(w)]);
           line.remove();
-          status.textContent = forgetResultText(fileNameOf(w.path), count, true);
+          status.textContent = waitingForgetResultText(fileNameOf(w.path), count);
           if (!waitingEl.querySelector('.p47-waiting-row')) drawWaiting([]);
         } catch (err) {
           status.textContent = P.forgetFailed(err);

@@ -99,8 +99,9 @@ export function renameProgressView(kind, p, count = 0) {
 export function renameDoneLine(kind, outcome, secs) {
   const count = outcome?.renamed?.length ?? 0;
   const failed = outcome?.failed?.length ?? 0;
+  const givenUp = outcome?.given_up?.length ?? 0;
   const line = kind === 'undo' ? STRINGS.DEMO_RENAME.putBackIn(count, secs) : STRINGS.DEMO_RENAME.renamedIn(count, secs);
-  return failed ? line + STRINGS.DEMO_RENAME.notRenamed(failed) : line;
+  return line + (failed ? STRINGS.DEMO_RENAME.notRenamed(failed) : '') + (givenUp ? STRINGS.DEMO_RENAME.givenUp(givenUp) : '');
 }
 
 /** A file name made plain: letters, digits, `-` and `_` only. Anything
