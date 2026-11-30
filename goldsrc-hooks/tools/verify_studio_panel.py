@@ -31,7 +31,9 @@ GameUI builds its own Load Demo window (`CDemoPlayerFileDialog`):
      `deathmsg/font.rs`) of the font at `text_entry_font`, plus one.
 
 Usage:
-    python goldsrc-hooks/tools/verify_studio_panel.py [game-folder ...]
+    python goldsrc-hooks/tools/verify_studio_panel.py [game-folder ...] [--build-7561 <folder>]
+
+`--build-7561` also checks the 2017 build's DLLs (`build_7561.py`).
 
 Needs `pip install pefile capstone`.
 """
@@ -42,6 +44,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 import verify_window_layout as vwl  # noqa: E402  (shares the PE helpers)
 
 RUST = Path(__file__).resolve().parent.parent / "src" / "studio_panel.rs"
@@ -90,7 +93,7 @@ def verify(game, src):
         print(("OK   " if passed else "FAIL ") + message)
 
     print(f"\n==== {game} ====")
-    ui = vwl.Image(game / "valve" / "cl_dlls" / "GameUI.dll")
+    ui = vwl.Image(build_7561.dll(game, "GameUI.dll"))
     build = next((b for b in rust_builds(src)
                   if (b["time_date_stamp"], b["size_of_image"]) == ui.identity()), None)
     check(build, f"GameUI.dll {ui.identity()[0]:#x}/{ui.identity()[1]:#x} is in BUILDS ({build and build['name']})")
@@ -595,7 +598,7 @@ def verify(game, src):
     check(invalid[:2] == ["or eax, 0xffffffff", "ret"], f"ListPanel's InvalidItemID sits after NextItem: {invalid[:2]}")
 
     # 13: the two IPanel slots only this window uses (the rest are #410's).
-    vg = vwl.Image(game / "vgui2.dll")
+    vg = vwl.Image(build_7561.dll(game, "vgui2.dll"))
     wrapper = vg.vftable("VPanelWrapper")
     get_active = vwl.rust_usize(src, "SHEET_SLOT_GET_ACTIVE_PAGE")
     body = ui.body(ui.u32(sheet_vt + 4 * get_active) - ui.base, 0x10)
@@ -782,10 +785,13 @@ def constructor_of(ui, cls):
 
 
 def main():
+    extra = build_7561.take()
     games = [Path(a) for a in sys.argv[1:]] or [g for g in vwl.DEFAULT_GAMES if g.is_dir()]
     # The shared list slots (#796) live beside studio_panel.rs.
     src = RUST.read_text(encoding="utf-8") + (RUST.parent / "list_panel.rs").read_text(encoding="utf-8")
-    ok = all([verify(g, src) for g in games])
+    ok = all([verify(g, src) for g in games + ([extra] if extra else [])])
+    if not extra:
+        build_7561.skipped()
     print("\nOFFSETS VERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1
 

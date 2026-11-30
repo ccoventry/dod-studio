@@ -37,8 +37,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this
-    // file's one job.
-    ("goldsrc-hooks/src/demo_seek.rs", 1370),
+    // file's one job. Then to 1380 by #1569: a third DemoPlayer.dll build
+    // (2017, 7561) in its table.
+    ("goldsrc-hooks/src/demo_seek.rs", 1380),
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
 ];

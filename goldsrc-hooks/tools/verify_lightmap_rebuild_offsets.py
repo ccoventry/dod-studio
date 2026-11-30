@@ -14,7 +14,7 @@ Pre-Anniversary (the default), from the binary:
 
   - Both signatures match once and pin a `call rel32`; each call sits inside
     the function the module says (between its entry and its last `ret`), and
-    `lightmap_gamma.rs`' `BUILD_PATTERN`/`CHECK_PATTERN` find those entries.
+    `lightmap_gamma.rs`' `BUILD_PATTERN`/`CHECKS` find those entries.
   - The flush call comes after `V_CheckGamma`'s call to `BuildGammaTable` and
     after it stores the cvar values it compares next time, so the nested
     `V_CheckGamma` that `lightmap_gamma`'s detour runs finds nothing changed.
@@ -40,10 +40,14 @@ Pre-Anniversary (the default), from the binary:
     `V_CheckGamma` flush is `GL_BuildLightmaps` is checked by
     `verify_lightmap_gamma_offsets.py --anniversary`.)
 
+The 2017 build (7561, `--build-7561 <folder>`) is checked as a
+pre-Anniversary one, with its own flush signature and `V_CheckGamma` entry;
+its `V_CheckGamma` has no cvar clamp before `BuildGammaTable`.
+
 Every constant comes out of the Rust sources rather than being restated.
 
 Usage:
-    python goldsrc-hooks/tools/verify_lightmap_rebuild_offsets.py [path-to-hw.dll]
+    python goldsrc-hooks/tools/verify_lightmap_rebuild_offsets.py [path-to-hw.dll] [--build-7561 <folder>]
     python goldsrc-hooks/tools/verify_lightmap_rebuild_offsets.py --anniversary [path-to-hw.dll]
 
 Defaults to the pre-Anniversary movies install; `--anniversary` defaults to
@@ -54,6 +58,9 @@ the POST-Anniversary movies install (the same `hw.dll` as stock). Needs
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -81,29 +88,39 @@ def pattern_text(text):
     return " ".join(text.replace('"', " ").replace("\\", " ").split())
 
 
-def build_entry(src, name):
-    """The one `Build { pattern, at }` in a one-build table."""
-    body = rust_const(src, name, RUST.name)
-    pattern = pattern_text(re.search(r'pattern: (".*?"),\s*at', body, re.S).group(1))
-    at = int(re.search(r"at: (\d+)", body).group(1))
-    return pattern, at
+def build_entries(src, name, key="at", file=RUST.name):
+    """[(name, pattern, offset)] of a table of `{ name, pattern, <key> }`."""
+    body = rust_const(src, name, file)
+    return [(n, pattern_text(raw), int(at)) for n, raw, at in
+            re.findall(rf'name: "([^"]+)",\s*pattern: (".*?"),\s*{key}: (\d+)', body, re.S)]
 
 
 def main():
+    extra = build_7561.take()
     args = sys.argv[1:]
     anniversary = bool(args) and args[0] == "--anniversary"
     if anniversary:
         args = args[1:]
     dll = Path(args[0]) if args else ANNIVERSARY_DLL if anniversary else DEFAULT_DLL
+    code = verify(dll, anniversary)
+    if extra:
+        print(f"\n==== {build_7561.NAME} ====")
+        code = max(code, verify(build_7561.dll(extra, "hw.dll"), False))
+    else:
+        build_7561.skipped()
+    return code
+
+
+def verify(dll, anniversary):
     if not dll.is_file():
         return print(f"no hw.dll at {dll}") or 2
     src = RUST.read_text(encoding="utf-8")
     gamma_src = GAMMA_RUST.read_text(encoding="utf-8")
-    flush_pattern, flush_at = build_entry(src, "FLUSH_BUILDS")
-    list_pattern, list_at = build_entry(src, "DISPLAY_LIST_BUILDS")
+    flushes = build_entries(src, "FLUSH_BUILDS")
+    lists = build_entries(src, "DISPLAY_LIST_BUILDS")
     polys = int(rust_const(src, "SURFACE_POLYS_AT", RUST.name), 16)
     build_pattern = pattern_text(rust_const(gamma_src, "BUILD_PATTERN", GAMMA_RUST.name))
-    check_pattern = pattern_text(rust_const(gamma_src, "CHECK_PATTERN", GAMMA_RUST.name))
+    checks = build_entries(gamma_src, "CHECKS", "entry", GAMMA_RUST.name)
 
     pe = pefile.PE(str(dll), fast_load=True)
     base = pe.OPTIONAL_HEADER.ImageBase
@@ -155,7 +172,8 @@ def main():
     print(f"== {dll.name} ({dll.stat().st_size:,} bytes) ==")
     if anniversary:
         print("\n== 25th Anniversary: nothing to install ==")
-        for name, pattern in (("FLUSH_BUILDS", flush_pattern), ("DISPLAY_LIST_BUILDS", list_pattern)):
+        for name, pattern in [(f"FLUSH_BUILDS ({n})", p) for n, p, _ in flushes] + [
+                (f"DISPLAY_LIST_BUILDS ({n})", p) for n, p, _ in lists]:
             found = matches(pattern)
             check(not found, f"{name} matches nothing: {[hex(f) for f in found]}, so the module logs `not installed`")
         builders = set()
@@ -186,14 +204,19 @@ def main():
 
     print("\n== the signatures ==")
     found = {}
-    for name, pattern, at in (("flush", flush_pattern, flush_at), ("display list", list_pattern, list_at),
-                              ("GL_BuildLightmaps", build_pattern, 0), ("V_CheckGamma", check_pattern, 0)):
-        hits = matches(pattern)
-        check(len(hits) == 1, f"{name} matches once: {[hex(h) for h in hits]}")
-        if len(hits) != 1:
+    clamped = False
+    for name, table in (("flush", flushes), ("display list", lists),
+                        ("GL_BuildLightmaps", [("any", build_pattern, 0)]), ("V_CheckGamma", checks)):
+        hits = [(build, [h + at for h in matches(pattern)], at) for build, pattern, at in table]
+        hits = [h for h in hits if h[1]]
+        check(len(hits) == 1 and len(hits[0][1]) == 1,
+              f"{name}: one build's signature matches once: {[(b, [hex(x) for x in h]) for b, h, _ in hits]}")
+        if len(hits) != 1 or len(hits[0][1]) != 1:
             print("\nMISMATCH -- do not ship")
             return 1
-        found[name] = hits[0] + at
+        found[name] = hits[0][1][0]
+        if name == "V_CheckGamma":
+            clamped = hits[0][2] == 0
     flush_site, list_site = found["flush"], found["display list"]
     build, vcheck = found["GL_BuildLightmaps"], found["V_CheckGamma"]
     for name, site in (("flush", flush_site), ("display list", list_site)):
@@ -209,7 +232,8 @@ def main():
     at = next(n for n, i in enumerate(body) if i.address - base == flush_site)
     before = body[:at]
     gamma_calls = [i for i in before if i.mnemonic == "call"]
-    check(len(gamma_calls) >= 2, f"it comes after the clamp and BuildGammaTable: {[hex(c.operands[0].imm - base) for c in gamma_calls]}")
+    check(len(gamma_calls) >= (2 if clamped else 1),
+          f"it comes after {'the clamp and ' if clamped else ''}BuildGammaTable: {[hex(c.operands[0].imm - base) for c in gamma_calls]}")
     stores = [i for i in body[index[gamma_calls[-1].address - base] - index[vcheck]:at]
               if i.mnemonic == "mov" and i.op_str.startswith("dword ptr [0x")]
     check(len(stores) == 4, f"and after the four stores of the values compared next time ({len(stores)})")

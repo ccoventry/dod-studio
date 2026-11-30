@@ -16,14 +16,18 @@ SizeOfImage match a row of its `BUILDS`, this proves that the dialog's
 Values are read out of `vcr_sync.rs` rather than restated.
 
 Usage:
-    python goldsrc-hooks/tools/verify_vcr_sync_offsets.py [GameUI.dll ...]
+    python goldsrc-hooks/tools/verify_vcr_sync_offsets.py [GameUI.dll ...] [--build-7561 <folder>]
 
-Defaults to both movie installs. Needs `pip install pefile capstone`.
+Defaults to both movie installs; `--build-7561` adds the 2017 build's GameUI.dll
+(`build_7561.py`). Needs `pip install pefile capstone`.
 """
 
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -46,8 +50,8 @@ def builds():
                          r'\s*player: 0x([0-9a-f]+),\s*slider: 0x([0-9a-f]+),\s*last_value: 0x([0-9a-f]+)', text):
         name, *nums = m.groups()
         out.append((name, *[int(n.replace("_", ""), 16) for n in nums]))
-    if len(out) != 2:
-        sys.exit(f"expected 2 builds in {RUST}, found {len(out)}")
+    if len(out) != 3:
+        sys.exit(f"expected 3 builds in {RUST}, found {len(out)}")
     return out
 
 
@@ -98,7 +102,12 @@ def check(path, rows):
 
 
 def main():
+    extra = build_7561.take()
     dlls = [Path(p) for p in sys.argv[1:]] or DEFAULT_DLLS
+    if extra:
+        dlls = dlls + [build_7561.dll(extra, "GameUI.dll")]
+    else:
+        build_7561.skipped()
     rows = builds()
     ok = True
     for path in dlls:

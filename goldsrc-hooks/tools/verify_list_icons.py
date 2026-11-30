@@ -35,7 +35,7 @@ for each install:
 Every constant comes out of `list_icons.rs`.
 
 Usage:
-    python goldsrc-hooks/tools/verify_list_icons.py [game-folder ...]
+    python goldsrc-hooks/tools/verify_list_icons.py [game-folder ...] [--build-7561 <folder>]
 
 Needs `pip install pefile capstone`.
 """
@@ -44,6 +44,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -134,7 +137,7 @@ def verify(game, src):
         print(("OK   " if passed else "FAIL ") + message)
 
     print(f"\n==== {game} ====")
-    ui = Image(game / "valve" / "cl_dlls" / "GameUI.dll")
+    ui = Image(build_7561.dll(game, "GameUI.dll"))
     vft = ui.vftable(".?AVListPanel@vgui2@@")
     check(vft, f"GameUI.dll has ListPanel's vftable (+{vft or 0:#x})")
     if vft:
@@ -162,7 +165,7 @@ def verify(game, src):
         check("ret 8" in body and re.search(r"mov word ptr \[e\w\w \+ 0xc\], (2|ax)", text) and re.search(r"mov dword ptr \[e\w\w \+ 8\], eax", text),
               f"slot {set_int} (SetInt) at +{target:#x} stores the value at +8 and type 2 at +0xc")
 
-    v2 = Image(game / "vgui2.dll")
+    v2 = Image(build_7561.dll(game, "vgui2.dll"))
     bitmap = v2.vftable(".?AVBitmap@vgui2@@")
     check(bitmap, f"vgui2.dll has Bitmap's vftable (+{bitmap or 0:#x})")
     if bitmap:
@@ -195,17 +198,22 @@ def verify(game, src):
     else:
         print("     (no MemoryBitmap in this vgui2.dll: DrawSetTextureRGBA and DrawSetTexture come from the interface version)")
 
-    hw = (game / "hw.dll").read_bytes()
+    hw = (build_7561.dll(game, "hw.dll")).read_bytes()
     check(b"VGUI_Surface026\0" in hw, "hw.dll implements VGUI_Surface026, the one surface interface version")
     return ok
 
 
 def main():
+    extra = build_7561.take()
     games = [Path(a) for a in sys.argv[1:]] or DEFAULT_GAMES
+    if extra:
+        games = games + [extra]
+    else:
+        build_7561.skipped()
     src = RUST.read_text(encoding="utf-8")
     ok = True
     for game in games:
-        if not (game / "valve" / "cl_dlls" / "GameUI.dll").exists():
+        if not build_7561.dll(game, "GameUI.dll").exists():
             print(f"\n==== {game} ====\nSKIP no GameUI.dll here")
             continue
         ok &= verify(game, src)

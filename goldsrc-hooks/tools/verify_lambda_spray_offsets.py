@@ -40,7 +40,9 @@ import struct
 import sys
 from pathlib import Path
 
-import verify_hltv_spray_offsets as spray
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
+import verify_hltv_spray_offsets as spray  # noqa: E402
 
 import capstone
 import pefile
@@ -90,8 +92,19 @@ def pushed_values(instructions):
 
 
 def main():
+    extra = build_7561.take()
     arg = sys.argv[1] if len(sys.argv) > 1 else None
     dll = spray.ANNIVERSARY_DLL if arg == "--anniversary" else Path(arg) if arg else spray.DEFAULT_DLL
+    code = verify(dll)
+    if extra:
+        print(f"\n==== {build_7561.NAME} ====")
+        code = max(code, verify(build_7561.dll(extra, "hw.dll")))
+    else:
+        build_7561.skipped()
+    return code
+
+
+def verify(dll):
     if not dll.is_file():
         return print(f"no hw.dll at {dll}") or 2
 

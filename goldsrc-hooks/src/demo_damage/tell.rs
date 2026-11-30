@@ -31,8 +31,11 @@ const CENTRE_DAMAGED: &str = "This demo is damaged at {at}.\nDoD Studio can repa
 
 /// One engine build's `pfnCenterPrint` wrapper, by offset in `hw.dll`
 /// (`tools/verify_center_print_offsets.py`).
-const CENTRE_PRINT_AT: [(&str, usize); 2] =
-    [("pre-Anniversary", 0xb0e0), ("25th Anniversary", 0x195480)];
+const CENTRE_PRINT_AT: [(&str, usize); 3] = [
+    ("pre-Anniversary", 0xb0e0),
+    ("25th Anniversary", 0x195480),
+    ("pre-Anniversary 2017 (7561)", 0xb010),
+];
 
 /// Remembers the window's line for `demo` (as played).
 pub(super) fn remember_for_window(demo: &str, at_text: &str) {

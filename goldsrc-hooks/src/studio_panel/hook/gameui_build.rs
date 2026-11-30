@@ -31,14 +31,30 @@ pub(in super::super) fn gameui() -> Result<(usize, &'static Build), String> {
                     unknown()
                 ));
             }
-            BUILDS
+            let build = BUILDS
                 .iter()
                 .find(|b| identity == Some((b.time_date_stamp, b.size_of_image)))
-                .map(|b| (base, b))
-                .ok_or_else(unknown)
+                .ok_or_else(unknown)?;
+            // A cheap check that the table fits the image before the window
+            // calls into it: one vftable it names carries its class's RTTI.
+            // The 2017 build's entry was checked only offline.
+            // Safety: a module the loader mapped, for the session.
+            let fits = unsafe { crate::pe::mapped_image(base as *mut u8) }.is_some_and(|image| {
+                crate::pe::vftable_is(image, base, build.check_button_vftable, CHECK_BUTTON_RTTI)
+            });
+            if !fits {
+                return Err(format!(
+                    "GameUI.dll ({} build): +{:#x} is not CheckButton's vftable, so its table doesn't fit this file",
+                    build.name, build.check_button_vftable
+                ));
+            }
+            Ok((base, build))
         })
         .clone()
 }
+
+/// MSVC's type name for `vgui::CheckButton`.
+const CHECK_BUTTON_RTTI: &[u8] = b".?AVCheckButton@vgui2@@\0";
 
 /// Why the window can't open for the rest of the session (GameUI.dll a
 /// build it doesn't know), once [`gameui`] has checked it; None while it

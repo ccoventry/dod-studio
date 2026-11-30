@@ -4,9 +4,9 @@
 //! `vgui2.dll`, `DemoPlayer.dll` and parts of `hw.dll` by per-build tables
 //! keyed on each DLL's PE `TimeDateStamp` and `SizeOfImage`. On any other
 //! build the modules that need that DLL turn themselves off and say so only
-//! in the hook's log, so a player on, say, a 2017 install loses the in-game
-//! DoD Studio window without a word. Studio reads the same identities from
-//! the install's files (read only) and warns instead.
+//! in the hook's log, so a player on a build it doesn't know loses the
+//! in-game DoD Studio window without a word. Studio reads the same
+//! identities from the install's files (read only) and warns instead.
 //!
 //! [`EngineDll::accepted`] is the list Studio holds;
 //! `source-checks/tests/engine_builds.rs` checks it against every identity
@@ -101,8 +101,9 @@ impl EngineDll {
     }
 
     /// Every build of this DLL goldsrc-hooks accepts. Each list holds the
-    /// pre-Anniversary build (Steam's `steam_legacy` beta) and then the 25th
-    /// Anniversary one, as the hook's own `BUILDS` tables do.
+    /// pre-Anniversary build (Steam's `steam_legacy` beta), the 25th
+    /// Anniversary one and the 2017 pre-Anniversary build 7561, as the hook's
+    /// own `BUILDS` tables do.
     pub fn accepted(self) -> &'static [Identity] {
         match self {
             EngineDll::Hw => &[
@@ -114,6 +115,10 @@ impl EngineDll {
                     time_date_stamp: 0x6704_93da,
                     size_of_image: 0x014a_a000,
                 },
+                Identity {
+                    time_date_stamp: 0x595f_b268,
+                    size_of_image: 0x0125_8000,
+                },
             ],
             EngineDll::GameUi => &[
                 Identity {
@@ -123,6 +128,10 @@ impl EngineDll {
                 Identity {
                     time_date_stamp: 0x6704_99b2,
                     size_of_image: 0x000d_f000,
+                },
+                Identity {
+                    time_date_stamp: 0x595f_b3ff,
+                    size_of_image: 0x000e_2000,
                 },
             ],
             EngineDll::FileSystem => &[
@@ -134,6 +143,10 @@ impl EngineDll {
                     time_date_stamp: 0x6704_9a0a,
                     size_of_image: 0x0001_0000,
                 },
+                Identity {
+                    time_date_stamp: 0x595f_b404,
+                    size_of_image: 0x0001_f000,
+                },
             ],
             EngineDll::Vgui2 => &[
                 Identity {
@@ -144,6 +157,10 @@ impl EngineDll {
                     time_date_stamp: 0x6704_91ca,
                     size_of_image: 0x0002_e000,
                 },
+                Identity {
+                    time_date_stamp: 0x595f_b20d,
+                    size_of_image: 0x0003_d000,
+                },
             ],
             EngineDll::DemoPlayer => &[
                 Identity {
@@ -153,6 +170,10 @@ impl EngineDll {
                 Identity {
                     time_date_stamp: 0x6704_9a3c,
                     size_of_image: 0x0000_c000,
+                },
+                Identity {
+                    time_date_stamp: 0x595f_b412,
+                    size_of_image: 0x0002_8000,
                 },
             ],
         }
@@ -382,14 +403,13 @@ mod tests {
         (0x6704_91ca, 0x0002_e000),
         (0x6704_9a3c, 0x0000_c000),
     ];
-    /// A 2017 build (7561): its hw.dll, GameUI, file system and vgui2 differ.
-    /// Its DemoPlayer.dll wasn't measured; the pre-Anniversary one stands in.
+    /// The 2017 build (7561): every one of these DLLs is its own.
     const BUILD_7561: [(u32, u32); 5] = [
         (0x595f_b268, 0x0125_8000),
         (0x595f_b3ff, 0x000e_2000),
         (0x595f_b404, 0x0001_f000),
         (0x595f_b20d, 0x0003_d000),
-        (0x5f28_cf08, 0x0002_8000),
+        (0x595f_b412, 0x0002_8000),
     ];
 
     #[test]
@@ -402,15 +422,29 @@ mod tests {
         assert_eq!(classify(&build(ANNIVERSARY), None), EngineCheck::Supported);
     }
 
+    /// A build none of the tables know: the pre-Anniversary hw.dll, GameUI,
+    /// file system and vgui2 one second later, its DemoPlayer.dll as it is.
+    fn unknown() -> [(u32, u32); 5] {
+        let mut ids = PRE;
+        for id in &mut ids[..4] {
+            id.0 += 1;
+        }
+        ids
+    }
+
     #[test]
-    fn a_2017_build_lists_the_dlls_that_differ_and_what_stops_working() {
+    fn the_2017_build_is_supported() {
+        assert_eq!(classify(&build(BUILD_7561), None), EngineCheck::Supported);
+    }
+
+    #[test]
+    fn an_unknown_build_lists_the_dlls_that_differ_and_what_stops_working() {
         let exe = ExeBuild {
-            number: 7561,
-            date: "Jul 7 2017".into(),
+            number: 7000,
+            date: "Mar 1 2016".into(),
         };
-        let EngineCheck::Unsupported(found) = classify(&build(BUILD_7561), Some(exe.clone()))
-        else {
-            panic!("7561 classified as supported");
+        let EngineCheck::Unsupported(found) = classify(&build(unknown()), Some(exe.clone())) else {
+            panic!("an unknown build classified as supported");
         };
         assert_eq!(
             found.differing,
@@ -444,7 +478,7 @@ mod tests {
     #[test]
     fn a_supported_hw_dll_never_names_its_build_for_another_dlls_difference() {
         let mut found = build(PRE);
-        found[1].1 = Some(Identity::from(BUILD_7561[1]));
+        found[1].1 = Some(Identity::from(unknown()[1]));
         let pre_build = ExeBuild {
             number: 8684,
             date: "Aug 3 2020".into(),

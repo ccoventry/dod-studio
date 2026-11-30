@@ -266,9 +266,101 @@ pub fn unknown_build(dll: &str, identity: Option<(u32, u32)>) -> String {
     )
 }
 
+/// The loaded module at `base` as bytes, `SizeOfImage` long: what the table
+/// checks below read, so each is a plain function of the image.
+///
+/// # Safety
+///
+/// `base` must be the base of a PE image the loader mapped, which stays
+/// mapped while the slice is used.
+// Only the 32-bit modules that check a table call it.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+pub unsafe fn mapped_image<'a>(base: *mut u8) -> Option<&'a [u8]> {
+    unsafe {
+        let size = image_size(base)?;
+        Some(std::slice::from_raw_parts(base as *const u8, size))
+    }
+}
+
+/// The little-endian `u32` at `offset` in `image`, if it is all there.
+fn u32_at(image: &[u8], offset: usize) -> Option<usize> {
+    let bytes = image.get(offset..offset.checked_add(4)?)?;
+    Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
+}
+
+/// Whether the vftable at `vftable` (an offset in `image`, loaded at `base`)
+/// is `class`'s, by its MSVC RTTI: the complete-object locator just before it
+/// points at a type descriptor whose name (at +8) is `class`, NUL included.
+// Only the 32-bit modules that check a table call it.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+pub fn vftable_is(image: &[u8], base: usize, vftable: usize, class: &[u8]) -> bool {
+    let Some(locator) = vftable.checked_sub(4).and_then(|at| u32_at(image, at)) else {
+        return false;
+    };
+    let Some(descriptor) = locator
+        .checked_sub(base)
+        .and_then(|at| u32_at(image, at.checked_add(12)?))
+    else {
+        return false;
+    };
+    let Some(name) = descriptor
+        .checked_sub(base)
+        .and_then(|at| at.checked_add(8))
+    else {
+        return false;
+    };
+    name.checked_add(class.len())
+        .and_then(|end| image.get(name..end))
+        .is_some_and(|got| got == class)
+}
+
+/// Whether the pointer-sized slot at `slot` in `image` (loaded at `base`)
+/// holds an address inside the image.
+// Only the 32-bit modules that check a table call it.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+pub fn slot_points_inside(image: &[u8], base: usize, slot: usize) -> bool {
+    u32_at(image, slot)
+        .is_some_and(|held| held.checked_sub(base).is_some_and(|at| at < image.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A small image loaded at `BASE`: a vftable at 0x40 whose locator (at
+    /// 0x20) names the type descriptor at 0x60, `.?AVCheckButton@vgui2@@`.
+    const BASE: usize = 0x1000_0000;
+    fn rtti_image(name: &[u8]) -> Vec<u8> {
+        let mut image = vec![0u8; 0x100];
+        image[0x3c..0x40].copy_from_slice(&((BASE + 0x20) as u32).to_le_bytes());
+        image[0x2c..0x30].copy_from_slice(&((BASE + 0x60) as u32).to_le_bytes());
+        image[0x68..0x68 + name.len()].copy_from_slice(name);
+        image[0x40..0x44].copy_from_slice(&((BASE + 0x90) as u32).to_le_bytes());
+        image
+    }
+
+    #[test]
+    fn a_vftable_is_known_by_the_type_name_its_locator_points_at() {
+        let class = b".?AVCheckButton@vgui2@@\0";
+        let image = rtti_image(class);
+        assert!(vftable_is(&image, BASE, 0x40, class));
+        assert!(!vftable_is(&image, BASE, 0x40, b".?AVComboBox@vgui2@@\0"));
+        // A table entry a few bytes off, as one from the wrong build would be.
+        assert!(!vftable_is(&image, BASE, 0x44, class));
+        // Past the image, or pointing below its base.
+        assert!(!vftable_is(&image, BASE, 0x1000, class));
+        assert!(!vftable_is(&image, BASE + 0x10, 0x40, class));
+        assert!(!vftable_is(&image, BASE, 0, class));
+    }
+
+    #[test]
+    fn a_slot_must_point_inside_the_image() {
+        let image = rtti_image(b"x\0");
+        assert!(slot_points_inside(&image, BASE, 0x40));
+        assert!(!slot_points_inside(&image, BASE + 0x100, 0x40));
+        assert!(!slot_points_inside(&image, BASE, 0x48));
+        assert!(!slot_points_inside(&image, BASE, 0xfe));
+    }
 
     #[test]
     fn an_unknown_build_is_named_by_its_timestamp_and_size() {

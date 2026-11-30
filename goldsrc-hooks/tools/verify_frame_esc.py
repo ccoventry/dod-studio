@@ -27,7 +27,7 @@ Every constant comes out of `frame_esc.rs` rather than being restated here,
 for the reason in `verify_deathmsg_offsets.py`.
 
 Usage:
-    python goldsrc-hooks/tools/verify_frame_esc.py [anniversary-GameUI.dll [pre-GameUI.dll]]
+    python goldsrc-hooks/tools/verify_frame_esc.py [anniversary-GameUI.dll [pre-GameUI.dll]] [--build-7561 <folder>]
 
 Defaults to the two movie installs. Needs `pip install pefile capstone`.
 """
@@ -36,6 +36,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -110,8 +113,10 @@ class Image:
 
 
 def main():
-    anni_path = Path(sys.argv[1]) if len(sys.argv) > 1 else ANNIVERSARY
-    pre_path = Path(sys.argv[2]) if len(sys.argv) > 2 else PRE
+    extra = build_7561.take()
+    args = sys.argv[1:]
+    anni_path = Path(args[0]) if args else ANNIVERSARY
+    pre_path = Path(args[1]) if len(args) > 1 else PRE
     src = RUST.read_text(encoding="utf-8")
     key = int(rust_const(src, "KEY_ESCAPE"), 0)
     close_block = int(rust_const(src, "CLOSE_BLOCK"), 0)
@@ -175,16 +180,20 @@ def main():
     check(any("CDemoPlayerDialog" in n for n in reached) and any("CGameConsoleDialog" in n for n in reached),
           "including the VCR bar and the console")
 
-    print(f"\n== {pre_path} ==")
-    pre = Image(pre_path)
-    check(not pre.matches(pattern), "the signature doesn't match here: the module refuses")
-    pre_tables = pre.vftables()
-    pre_frame = next(vt for vt, n in pre_tables.items() if n == ".?AVFrame@vgui2@@")
-    pre_fn = pre.rva(pre.u32(pre_frame + 4 * SLOT))
-    close = pre.img.find(b"CloseFrameButtonPressed\0")
-    pushes_close = close >= 0 and struct.pack("<BI", 0x68, pre.base + close) in pre.img[pre_fn:pre_fn + 0x100]
-    check(not pushes_close, f"its Frame::OnKeyCodePressed (+{pre_fn:#x}) doesn't post CloseFrameButtonPressed: nothing to fix")
+    pres = [pre_path] + ([build_7561.dll(extra, "GameUI.dll")] if extra else [])
+    for pre_path in pres:
+        print(f"\n== {pre_path} ==")
+        pre = Image(pre_path)
+        check(not pre.matches(pattern), "the signature doesn't match here: the module refuses")
+        pre_tables = pre.vftables()
+        pre_frame = next(vt for vt, n in pre_tables.items() if n == ".?AVFrame@vgui2@@")
+        pre_fn = pre.rva(pre.u32(pre_frame + 4 * SLOT))
+        close = pre.img.find(b"CloseFrameButtonPressed\0")
+        pushes_close = close >= 0 and struct.pack("<BI", 0x68, pre.base + close) in pre.img[pre_fn:pre_fn + 0x100]
+        check(not pushes_close, f"its Frame::OnKeyCodePressed (+{pre_fn:#x}) doesn't post CloseFrameButtonPressed: nothing to fix")
 
+    if not extra:
+        build_7561.skipped()
     print("\nVERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1
 
