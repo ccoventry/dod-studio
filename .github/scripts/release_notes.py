@@ -119,7 +119,7 @@ def extract_release_note(body: str | None) -> str | None:
     """
     if not body:
         return None
-    text = _HTML_COMMENT_RE.sub("", body.replace("\r\n", "\n"))
+    text = _HTML_COMMENT_RE.sub("", body.replace("\ufeff", "").replace("\r\n", "\n"))
     match = _NOTE_RE.search(text)
     if not match:
         return None
@@ -169,7 +169,7 @@ def extract_superseded(body: str | None) -> list[int]:
     """
     if not body:
         return []
-    text = _HTML_COMMENT_RE.sub("", body.replace("\r\n", "\n"))
+    text = _HTML_COMMENT_RE.sub("", body.replace("\ufeff", "").replace("\r\n", "\n"))
     numbers: list[int] = []
     for match in _SUPERSEDES_RE.finditer(text):
         for token in re.split(r"[,\s]+", match.group(1)):
@@ -365,13 +365,14 @@ def render(
         version, new_prs = since
         out += [f"## New since {version}", ""]
         new_lines = _notes_lines(new_prs, "###")
-        out += new_lines or [
-            f"No release notes were written for the {len(new_prs)} change(s) since {version}.",
-            "",
-        ]
+        if new_lines:
+            out += new_lines
+        elif new_prs:
+            out += [f"No release notes were written for the {len(new_prs)} change(s) since {version}.", ""]
+        else:
+            out += [f"Nothing new since {version}.", ""]
         out += [
-            f"<details><summary>Everything since {previous_tag}: {noted} notes, "
-            f"{len(ordered)} pull requests</summary>",
+            f"<details><summary>Everything since {previous_tag}</summary>",
             "",
         ]
         out += _notes_lines(prs, "###")
@@ -549,6 +550,8 @@ def main(argv: list[str] | None = None) -> int:
         if path.is_file():
             summary = path.read_text(encoding="utf-8")
 
+    if args.since_version and not args.since_commit:
+        raise SystemExit("--since-version needs --since-commit")
     since = None
     previous_build = None
     if args.since_commit:

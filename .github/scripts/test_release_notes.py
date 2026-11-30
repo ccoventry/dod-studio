@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -335,7 +336,7 @@ class SinceExperimental(unittest.TestCase):
         self.assertTrue(text.startswith("Built.\n\n## New since 0.2.1-15\n\n### Fixed\n\n- Fresh fix (#5)\n"))
         head, _, rest = text.partition("<details>")
         self.assertNotIn("Old feature", head)
-        self.assertIn("Everything since v0.2.0: 2 notes, 3 pull requests</summary>", rest)
+        self.assertIn("Everything since v0.2.0</summary>", rest)
         self.assertIn("### New\n\n- Old feature (#2)", rest)
         self.assertIn("### All 3 pull requests", rest)
         self.assertEqual(text.count("<details>"), 1)
@@ -344,8 +345,46 @@ class SinceExperimental(unittest.TestCase):
     def test_render_nothing_new(self):
         prs = [PullRequest(2, "Old thing", "Release note: New: Old feature")]
         text = render(prs, "o/r", "v0.2.0", "abc", since=("0.2.1-16", []))
-        self.assertIn("## New since 0.2.1-16\n\nNo release notes were written for the 0 change(s)", text)
+        self.assertIn("## New since 0.2.1-16\n\nNothing new since 0.2.1-16.", text)
         self.assertIn("Old feature (#2)", text)
+
+    def test_bom_does_not_hide_the_notes(self):
+        bom = "\ufeff"
+        self.assertEqual(extract_release_note(bom + "Release note: New: X"), "New: X")
+        self.assertEqual(extract_superseded(bom + "Supersedes release note: #5, #6"), [5, 6])
+
+    def test_main_wiring_filters_to_prs_after_the_previous_build(self):
+        import release_notes as rn
+
+        prs = [
+            PullRequest(2, "Old", "Release note: New: Old feature"),
+            PullRequest(5, "Fresh", "Release note: Fixed: Fresh fix"),
+        ]
+
+        def subjects(previous, target):
+            # Only #5 merged after the previous build; #2 and #5 since the stable tag.
+            if previous == "v0.2.0":
+                return ["Merge pull request #2 from o/a", "Merge pull request #5 from o/b"], []
+            return ["Merge pull request #5 from o/b"], []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "notes.md")
+            argv = ["--from", "v0.2.0", "--target", "T", "--repo", "o/r", "--output", out]
+            with mock.patch.object(rn, "git", return_value="deadbeef"),                     mock.patch.object(rn, "range_subjects", side_effect=subjects),                     mock.patch.object(rn, "fetch_prs", return_value=prs),                     mock.patch.object(rn, "is_ancestor", return_value=True):
+                rn.main(argv + ["--since-commit", "abc", "--since-version", "0.2.1-15"])
+                with open(out, encoding="utf-8") as f:
+                    text = f.read()
+                head, _, rest = text.partition("<details>")
+                self.assertIn("## New since 0.2.1-15", head)
+                self.assertIn("Fresh fix (#5)", head)
+                self.assertNotIn("Old feature", head)
+                self.assertIn("Old feature (#2)", rest)
+                with self.assertRaises(SystemExit):
+                    rn.main(argv + ["--since-version", "0.2.1-15"])
+            with mock.patch.object(rn, "git", return_value="deadbeef"),                     mock.patch.object(rn, "range_subjects", side_effect=subjects),                     mock.patch.object(rn, "fetch_prs", return_value=prs),                     mock.patch.object(rn, "is_ancestor", return_value=False):
+                rn.main(argv + ["--since-commit", "abc", "--since-version", "0.2.1-15"])
+                with open(out, encoding="utf-8") as f:
+                    self.assertNotIn("New since", f.read())
 
     def test_render_without_since_is_unchanged(self):
         prs = [PullRequest(2, "Old thing", "Release note: New: Old feature")]

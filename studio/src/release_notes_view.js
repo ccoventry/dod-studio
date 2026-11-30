@@ -3,16 +3,23 @@
 // new window and the update window (#1013). Pure: whats_new.js draws them.
 //
 // The body is: a line for GitHub's page ("See assets below to download."),
-// the hand-written "What's new" summary, `## New` / `## Fixed` / `## Changed`
-// bullets, a <details> list of every PR title, and a "Full diff" link. The
-// app shows the summary and the grouped notes; the PR titles stay folded
-// under "everything else", and the GitHub-only lines are left out.
+// the hand-written "What's new" summary, then one of two layouts:
+// - stable / plain: `## New` / `## Fixed` / `## Changed` bullets, then a
+//   <details> list of every PR title;
+// - experimental: `## New since <build>` with `### New` / `### Fixed` /
+//   `### Changed` bullets, then one <details> ("Everything since vX.Y.Z")
+//   holding those same groups for the whole range and a final
+//   `### All N pull requests` title list.
+// and a "Full diff" link. The app shows the summary and the grouped notes; the
+// <details> stays folded ("everything else"; in the experimental layout its
+// groups keep their headings and the PR titles are left out), and the
+// GitHub-only lines are left out.
 
 /**
  * @typedef {{ type: 'heading', level: number, text: string }
  *         | { type: 'list', items: string[] }
  *         | { type: 'para', text: string }} Block
- * @returns {{ blocks: Block[], more: { summary: string, items: string[] } | null }}
+ * @returns {{ blocks: Block[], more: { summary: string, items: string[], groups: { heading: string, items: string[] }[] } | null }}
  */
 export function parseReleaseNotes(markdown) {
   let text = String(markdown || '').replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
@@ -25,8 +32,15 @@ export function parseReleaseNotes(markdown) {
     // (every one of them, noted or not) are left out.
     const inner = parseBlocks(details[2]);
     const titles = inner.findIndex((b) => b.type === 'heading' && /^all \d+ pull requests$/i.test(b.text));
-    const items = (titles === -1 ? inner : inner.slice(0, titles)).flatMap((b) => (b.type === 'list' ? b.items : []));
-    more = { summary: details[1].trim(), items };
+    const kept = titles === -1 ? inner : inner.slice(0, titles);
+    const items = kept.flatMap((b) => (b.type === 'list' ? b.items : []));
+    // Sub-headings inside the fold (the experimental layout) name its groups.
+    const groups = [];
+    for (const b of kept) {
+      if (b.type === 'heading') groups.push({ heading: b.text, items: [] });
+      else if (b.type === 'list' && groups.length) groups[groups.length - 1].items.push(...b.items);
+    }
+    more = { summary: details[1].trim(), items, groups };
     text = text.slice(0, details.index) + text.slice(details.index + details[0].length);
   }
 

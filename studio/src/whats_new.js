@@ -55,8 +55,20 @@ export function renderNotesInto(container, markdown, emptyText = STRINGS.WHATS_N
     const details = document.createElement('details');
     details.className = 'release-notes-more';
     const summary = document.createElement('summary');
-    summary.textContent = STRINGS.WHATS_NEW.everythingElse(more.summary);
-    details.append(summary, listOf(more.items));
+    // The experimental layout's fold is already named ("Everything since …")
+    // and keeps its New / Fixed / Changed headings.
+    const grouped = more.groups.length > 0;
+    summary.textContent = grouped ? more.summary : STRINGS.WHATS_NEW.everythingElse(more.summary);
+    details.append(summary);
+    if (grouped) {
+      for (const g of more.groups) {
+        const h = document.createElement('h5');
+        h.textContent = g.heading;
+        details.append(h, listOf(g.items));
+      }
+    } else {
+      details.append(listOf(more.items));
+    }
     container.appendChild(details);
   }
   return true;
