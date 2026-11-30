@@ -27,12 +27,36 @@
 //! `svc_clientdata` in place of the recorded view. Flipping the byte, or the
 //! server's own copy, mid-demo changes none of that, and changing it would
 //! mean sending the client a new server info, which is a reconnect: a reload
-//! by another name. So the switch here reloads, with the engine's own
-//! `viewdemo`, and seeks back with `ds_demo_seek_to` (a seek typed with its
-//! `viewdemo` waits for the demo to load, #928). The demo is paused through
-//! the load, so it holds its first frame rather than playing from its start
-//! (with sound) for the 10-25 s the load takes, and plays on once back, or
-//! stays paused if it was ([`switch_line`]).
+//! by another name. So the switch reloads, with the engine's own `viewdemo`.
+//!
+//! ## The switch, frame by frame ([`Stage`])
+//!
+//! 1. The handler decides ([`decide`]) and notes the switch. The reload goes
+//!    out on the next frame, not from the handler: on `dem_forcehltv 1;
+//!    viewdemo other` the `viewdemo` runs first and drops the switch, rather
+//!    than the old demo being loaded over the new one. [`poll`] runs before
+//!    the commands Studio sends over the pipe for the same reason. The
+//!    demo's time, pause and speed are read then, once a seek typed on the
+//!    same line has landed, so `dem_forcehltv 1; ds_demo_seek_to 5:00` comes
+//!    back at 5:00.
+//! 2. Once its `viewdemo` has run, the switch pauses the demo.
+//!    `ReadDemoMessage` (slot 45) un-pauses it and sets the speed to 1 when
+//!    it starts to play (PRE `+0x4139`/`+0x4141`, POST `+0x36d6`..`+0x36e6`),
+//!    part-way through the load, so the switch pauses it again on every
+//!    frame it finds it playing until the load ends: the demo holds a frame
+//!    instead of playing from its start, with sound, for the 10-25 s of the
+//!    load. Then, still paused, it seeks back with `ds_demo_seek_to`'s seek,
+//!    which lands while paused and starts at the recording's first frame
+//!    rather than stepping through the gap before it. A seek typed during the
+//!    load moves where it lands ([`retarget`]) instead of being refused.
+//! 3. Once landed, going to HLTV, it puts the camera in-eye on the recorder
+//!    and watches `g_iUser1`/`g_iUser2` (`spectator_target`) until they have
+//!    held for [`CAMERA_STABLE`] frames, sending the line again whenever they
+//!    are lost ([`camera_step`]). In 3 of 6 early test runs one `spec_mode 4`
+//!    did not hold: the player in the viewer's slot put `g_iUser1` back to 0
+//!    with every packet, which `forcehltv_camera` now stops. Then it gives
+//!    the demo back its pause and speed: from typing to there, the demo
+//!    stands still.
 //!
 //! ## When it acts
 //!
@@ -42,15 +66,9 @@
 //! engine's handler has stored the value, it switches only when a
 //! `viewdemo` demo is playing and the value differs from the one that demo
 //! was loaded with ([`forces_hltv`], read straight after each `viewdemo`).
-//! Not while a review or a capture batch runs (their
-//! demo must not move under them; the value waits for their next
-//! `viewdemo`, as stock), and not for an HLTV demo loaded with `0`, which
-//! plays as HLTV already.
-//!
-//! The reload goes out on the next frame, not from the handler: on a line
-//! like `dem_forcehltv 1; viewdemo other`, the `viewdemo` runs first and
-//! [`demo_loaded`] drops the switch, rather than the old demo being loaded
-//! over the new one.
+//! Not while a review or a capture batch runs (their demo must not move
+//! under them; the value waits for their next `viewdemo`, as stock), and not
+//! for an HLTV demo, which plays as HLTV either way.
 //!
 //! On by default: typed during a demo, `dem_forcehltv` otherwise looks as if
 //! it did nothing. `ds_demo_forcehltv_now 0` gives back the stock wait.
@@ -60,6 +78,7 @@
 #![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use lock_recover::lock_or_recover;
 
@@ -90,19 +109,128 @@ const UNKNOWN: u8 = 2;
 static NEXT_LOOK: AtomicU32 = AtomicU32::new(0);
 const LOOK_EVERY: u32 = 60;
 
-/// A switch noticed in the handler, waiting for the next frame.
-static WAITING: std::sync::Mutex<Option<Switch>> = std::sync::Mutex::new(None);
+/// The switch under way, if any.
+static STAGE: std::sync::Mutex<Option<Stage>> = std::sync::Mutex::new(None);
 
-/// One switch: load the demo again with `to`, and go back to `at`.
+/// How long a seek typed on the handler's line may hold the reload back.
+const SEEK_FIRST_WAIT: Duration = Duration::from_secs(10);
+/// How long the reload's `viewdemo` may take to run once sent.
+const SENT_WAIT: Duration = Duration::from_secs(5);
+/// How long the load and the seek back may take.
+const LOAD_WAIT: Duration = Duration::from_secs(180);
+/// Frames between two tries at the in-eye camera, how many tries, and how
+/// many frames in a row it must hold to count.
+const CAMERA_EVERY: u32 = 15;
+const CAMERA_TRIES: u32 = 8;
+const CAMERA_STABLE: u32 = 60;
+/// How far from the switch's time a landing may be and still be its own.
+const LANDED_SLACK: f64 = 3.0;
+/// Where the demo was when the switch was asked for, and how to come back.
 #[derive(Debug, Clone, PartialEq)]
-struct Switch {
-    to: bool,
+struct Back {
     /// The world clock to go back to.
     at: f64,
+    paused: bool,
+    speed: f32,
     /// The recording player's entity, for the in-eye camera going to HLTV.
     recorder: Option<i32>,
-    /// Paused when typed: paused again once back.
-    paused: bool,
+}
+
+/// One switch under way.
+#[derive(Debug, Clone, PartialEq)]
+struct Plan {
+    to: bool,
+    /// The `viewdemo` name, to know its own load from another.
+    name: String,
+    back: Back,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Stage {
+    /// Noticed by the handler, to go out on the next frame. `carry` is an
+    /// earlier switch's way back, when this one came while it was under way.
+    Noticed {
+        to: bool,
+        recorder: Option<i32>,
+        carry: Option<Back>,
+        since: Instant,
+    },
+    /// The reload's `viewdemo` is sent and has not run yet.
+    Sent { plan: Plan, since: Instant },
+    /// The demo loads, held paused.
+    Loading {
+        plan: Plan,
+        since: Instant,
+        repaused: u32,
+    },
+    /// The seek back steps, still paused.
+    Seeking { plan: Plan, repaused: u32 },
+    /// Landed: the camera, then the pause and speed.
+    Settling {
+        plan: Plan,
+        frames: u32,
+        camera: Camera,
+        repaused: u32,
+    },
+}
+
+/// The in-eye camera's settling: tries made, the frame of the last, and how
+/// many frames in a row it has held.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Camera {
+    tries: u32,
+    last_try: u32,
+    held: u32,
+}
+
+/// What the camera does on one settling frame.
+#[derive(Debug, PartialEq)]
+enum CameraStep {
+    /// Wait a frame.
+    Wait,
+    /// Send the line again.
+    Try,
+    /// It has held long enough, or the tries are used up.
+    Done,
+}
+
+/// One settling frame of the camera, `on_him` whether it is in-eye on the
+/// recorder now. A `spec_mode 4` sent right after the landing was undone a
+/// frame or two later before `forcehltv_camera` (PRE: `g_iUser1` back to 0
+/// eight times in a row), so it counts only once it has held
+/// [`CAMERA_STABLE`] frames in a row, and is sent again when lost.
+fn camera_step(c: &mut Camera, frame: u32, on_him: bool) -> CameraStep {
+    if on_him {
+        c.held += 1;
+        return if c.held >= CAMERA_STABLE {
+            CameraStep::Done
+        } else {
+            CameraStep::Wait
+        };
+    }
+    c.held = 0;
+    if c.tries >= CAMERA_TRIES {
+        return CameraStep::Done;
+    }
+    if c.tries == 0 || frame >= c.last_try + CAMERA_EVERY {
+        c.tries += 1;
+        c.last_try = frame;
+        return CameraStep::Try;
+    }
+    CameraStep::Wait
+}
+
+impl Stage {
+    /// The way back an earlier switch still holds, for one that replaces it.
+    fn carry(&self) -> Option<Back> {
+        match self {
+            Stage::Noticed { carry, .. } => carry.clone(),
+            Stage::Sent { plan, .. }
+            | Stage::Loading { plan, .. }
+            | Stage::Seeking { plan, .. }
+            | Stage::Settling { plan, .. } => Some(plan.back.clone()),
+        }
+    }
 }
 
 /// What the handler saw once the engine had stored the value.
@@ -119,93 +247,111 @@ struct Seen {
     wanted: Option<bool>,
     /// `IsSpectateOnly()`: the demo plays as HLTV.
     spectate_only: bool,
-    now: f64,
-    paused: bool,
     /// The local player's entity: the recorder in a POV demo.
     local: Option<i32>,
-    /// A seek still waiting for the demo to load (an earlier switch's).
-    waiting_target: Option<f64>,
 }
 
 #[derive(Debug, PartialEq)]
 enum Decision {
     Nothing,
     Say(String),
-    Switch(Switch),
+    Switch { to: bool, recorder: Option<i32> },
 }
 
 fn decide(s: &Seen) -> Decision {
     let Some(wanted) = s.wanted else {
         return Decision::Nothing;
     };
-    if !s.setting_on || !s.active || s.loaded_with == Some(wanted) {
+    if !s.setting_on || !s.active {
+        return Decision::Nothing;
+    }
+    // A demo started before the `viewdemo` wrap was in (from the launch
+    // line) has no noted value: one playing as POV was loaded with 0.
+    let loaded_with = s.loaded_with.or((!s.spectate_only).then_some(false));
+    if loaded_with == Some(wanted) || (loaded_with.is_none() && s.spectate_only && wanted) {
         return Decision::Nothing;
     }
     let value = u8::from(wanted);
     if s.review || s.batch {
-        let what = if s.review {
-            "a review is running"
-        } else {
-            "a capture batch is running"
-        };
-        return Decision::Say(format!(
-            "dem_forcehltv {value} applies to the next viewdemo ({what})"
-        ));
+        return Decision::Say(busy_note(value, s.review));
     }
-    if s.loaded_with == Some(false) && s.spectate_only {
+    if loaded_with == Some(false) && s.spectate_only {
         return Decision::Say(format!(
             "dem_forcehltv {value}: this is an HLTV demo, which plays as HLTV either way"
         ));
     }
-    Decision::Switch(Switch {
+    Decision::Switch {
         to: wanted,
-        at: s.waiting_target.unwrap_or(s.now),
         // Only a POV demo playing as POV has its recorder as the local player.
         recorder: if wanted && !s.spectate_only {
             s.local.filter(|i| *i > 0)
         } else {
             None
         },
-        paused: s.paused,
-    })
+    }
 }
 
-/// The console text that makes the switch: the `viewdemo` line, a pause, so
-/// the demo holds its first frame while it loads instead of playing from
-/// its start, then a seek back that waits for the load, with the camera and
-/// the pause or play after it. The player plays on by itself once the load
-/// ends (seen on PRE), so a demo paused when the user typed is paused again.
-fn switch_line(viewdemo: &str, switch: &Switch) -> String {
-    let mut then = Vec::new();
-    if let Some(recorder) = switch.recorder {
-        then.push("spec_mode 4".to_string());
-        then.push(format!(
-            "{} {recorder}",
-            crate::spectator_follow::TARGET_NAME
-        ));
+fn busy_note(value: u8, review: bool) -> String {
+    let what = if review {
+        "a review is running"
+    } else {
+        "a capture batch is running"
+    };
+    format!("dem_forcehltv {value} applies to the next viewdemo ({what})")
+}
+
+/// The way back for a switch: an earlier switch's, when one was under way
+/// (its demo is held paused at its start, so the clock now says nothing),
+/// else the clock's. Going to HLTV, the recorder is the one the handler saw,
+/// or the earlier switch's.
+fn way_back(
+    to: bool,
+    recorder: Option<i32>,
+    carry: Option<Back>,
+    now: f64,
+    paused: bool,
+    speed: f32,
+) -> Back {
+    let recorder = if to {
+        recorder.or(carry.as_ref().and_then(|c| c.recorder))
+    } else {
+        None
+    };
+    match carry {
+        Some(c) => Back { recorder, ..c },
+        None => Back {
+            at: now,
+            paused,
+            speed,
+            recorder,
+        },
     }
-    then.push(format!("dem_pause {}", u8::from(switch.paused)));
-    format!(
-        "{}dem_pause 1\n{} {:.3} \"{}\"\n",
-        viewdemo,
-        crate::demo_seek::SEEK_TO_NAME,
-        switch.at.max(0.0),
-        then.join("; ")
-    )
+}
+
+/// The line that puts the camera in-eye on `recorder`: the target first, so
+/// `spec_mode 4` has a player to go in-eye on, and again after it.
+fn camera_line(recorder: i32) -> String {
+    let target = crate::spectator_follow::TARGET_NAME;
+    format!("{target} {recorder}; spec_mode 4; {target} {recorder}\n")
 }
 
 /// What the console says as the switch starts.
-fn switch_note(switch: &Switch) -> String {
-    let how = if switch.to { "as HLTV" } else { "as POV" };
-    let camera = match switch.recorder {
+fn switch_note(plan: &Plan) -> String {
+    let how = if plan.to { "as HLTV" } else { "as POV" };
+    let camera = match plan.back.recorder {
         Some(n) => format!(", in-eye on the recording player ({n})"),
         None => String::new(),
     };
     format!(
         "dem_forcehltv {}: loading the demo again {how} and going back to {}{camera} ({NAME} 0 waits for the next viewdemo instead)",
-        u8::from(switch.to),
-        crate::demo_seek::clock_text(switch.at)
+        u8::from(plan.to),
+        crate::demo_seek::clock_text(plan.back.at)
     )
+}
+
+fn say(line: &str) {
+    console_print(&format!("{line}\n"));
+    unsafe { crate::debug::report(&format!("forcehltv_now: {line}")) };
 }
 
 /// Wraps `dem_forcehltv`, once `DemoPlayer.dll` has registered it.
@@ -226,12 +372,63 @@ fn try_wrap() -> bool {
     REAL.load(Ordering::Relaxed) != 0
 }
 
-/// Called by the `viewdemo` wrapper once the engine's handler has run:
-/// notes what this demo was loaded with and drops a switch of the last one.
-pub fn demo_loaded() {
+/// Called by the `viewdemo` wrapper once the engine's handler has loaded
+/// `name`: notes what it was loaded with, and moves the switch on when this
+/// is its own reload, or drops it when it is another load.
+pub fn demo_loaded(name: &str) {
     try_wrap();
-    lock_or_recover(&WAITING).take();
     LOADED_WITH.store(forces_hltv().map_or(UNKNOWN, u8::from), Ordering::Relaxed);
+    let mut stage = lock_or_recover(&STAGE);
+    match stage.take() {
+        Some(Stage::Sent { plan, .. }) if plan.name == name => {
+            hold_pause();
+            *stage = Some(Stage::Loading {
+                plan,
+                since: Instant::now(),
+                repaused: 0,
+            });
+        }
+        Some(other) => {
+            drop(stage);
+            dropped(&other, "another demo was loaded");
+        }
+        None => {}
+    }
+}
+
+/// A seek typed while a switch's demo loads (`ds_demo_seek_to`'s start):
+/// it becomes where the switch lands, from the switch's time when relative,
+/// and the line that says so. `None` with no switch loading.
+pub fn retarget(seconds: f64, relative: bool) -> Option<String> {
+    let mut stage = lock_or_recover(&STAGE);
+    let (Stage::Sent { plan, .. } | Stage::Loading { plan, .. }) = stage.as_mut()? else {
+        return None;
+    };
+    plan.back.at = moved_target(plan.back.at, seconds, relative);
+    Some(format!(
+        "will seek to {} once the demo has loaded (the dem_forcehltv switch goes there instead)",
+        crate::demo_seek::clock_text(plan.back.at)
+    ))
+}
+
+fn moved_target(at: f64, seconds: f64, relative: bool) -> f64 {
+    if relative { at + seconds } else { seconds }
+}
+
+/// Called by the `playdemo` and `timedemo` wrappers: a switch under way is
+/// for a demo that is no longer playing.
+pub fn other_demo_command() {
+    let taken = lock_or_recover(&STAGE).take();
+    if let Some(stage) = taken {
+        dropped(&stage, "another demo was loaded");
+    }
+}
+
+/// Says a switch was given up, unless it never went out.
+fn dropped(stage: &Stage, why: &str) {
+    if !matches!(stage, Stage::Noticed { .. }) {
+        say(&format!("dem_forcehltv: stopped the switch ({why})"));
+    }
 }
 
 /// What `dem_forcehltv` holds now: the value the next `viewdemo` loads with,
@@ -246,14 +443,30 @@ fn forces_hltv() -> Option<bool> {
 
 unsafe extern "C" fn wrapped() {
     unsafe { call_real(&REAL) };
+    // A bare `dem_forcehltv` only prints its usage.
+    if cmd_list::args().is_empty() {
+        return;
+    }
     let seen = see();
     match decide(&seen) {
-        Decision::Nothing => {}
-        Decision::Say(line) => {
-            console_print(&format!("{line}\n"));
-            unsafe { crate::debug::report(&format!("forcehltv_now: {line}")) };
+        Decision::Nothing => {
+            // Typed back before the reload went out: nothing to switch.
+            let mut stage = lock_or_recover(&STAGE);
+            if matches!(*stage, Some(Stage::Noticed { .. })) {
+                *stage = None;
+            }
         }
-        Decision::Switch(switch) => *lock_or_recover(&WAITING) = Some(switch),
+        Decision::Say(line) => say(&line),
+        Decision::Switch { to, recorder } => {
+            let mut stage = lock_or_recover(&STAGE);
+            let carry = stage.as_ref().and_then(Stage::carry);
+            *stage = Some(Stage::Noticed {
+                to,
+                recorder,
+                carry,
+                since: Instant::now(),
+            });
+        }
     }
 }
 
@@ -271,10 +484,7 @@ fn see() -> Seen {
         },
         wanted: forces_hltv(),
         spectate_only: engfuncs.is_some_and(|e| unsafe { (e.is_spectate_only)() } != 0),
-        now: clock.map_or(0.0, |c| c.now),
-        paused: clock.is_some_and(|c| c.paused),
         local: local_player(),
-        waiting_target: crate::demo_seek::waiting_seek_target(),
     }
 }
 
@@ -287,8 +497,17 @@ fn local_player() -> Option<i32> {
     (!local.is_null()).then(|| unsafe { (*local).index })
 }
 
-/// Each frame: wraps the command once it exists, and makes a switch the
-/// handler noticed last frame.
+/// Pauses the demo if it plays. True when it had to.
+fn hold_pause() -> bool {
+    let playing = crate::demo_seek::clock().is_some_and(|c| c.active && !c.paused);
+    if playing {
+        let _ = crate::demo_seek::set_paused(true);
+    }
+    playing
+}
+
+/// Each frame, before the pipe's commands: wraps the command once it exists,
+/// and moves a switch on by one stage.
 pub fn poll() {
     if REAL.load(Ordering::Relaxed) == 0 {
         if NEXT_LOOK.load(Ordering::Relaxed) == 0 {
@@ -299,28 +518,215 @@ pub fn poll() {
         }
         return;
     }
-    let Some(switch) = WAITING.try_lock().ok().and_then(|mut w| w.take()) else {
+    let Ok(mut guard) = STAGE.try_lock() else {
         return;
     };
-    let line = match crate::demo_reload::viewdemo_again() {
-        Some(viewdemo) => switch_line(&viewdemo, &switch),
-        None => {
-            let why = format!(
-                "dem_forcehltv {} applies to the next viewdemo (the demo playing was not started with a viewdemo DoD Studio can repeat)",
-                u8::from(switch.to)
-            );
-            console_print(&format!("{why}\n"));
-            unsafe { crate::debug::report(&format!("forcehltv_now: {why}")) };
-            return;
-        }
+    let Some(stage) = guard.take() else {
+        return;
     };
-    let note = switch_note(&switch);
-    console_print(&format!("{note}\n"));
-    unsafe { crate::debug::report(&format!("forcehltv_now: {note}; {}", line.trim_end())) };
-    let sent = std::ffi::CString::new(line).is_ok_and(|l| crate::engine::client_cmd(&l));
-    if !sent {
-        console_print("dem_forcehltv: the engine's function table is not available\n");
+    *guard = step(stage);
+}
+
+/// One frame of a switch: the stage it is at next, or `None` once done.
+fn step(stage: Stage) -> Option<Stage> {
+    match stage {
+        Stage::Noticed {
+            to,
+            recorder,
+            carry,
+            since,
+        } => send(to, recorder, carry, since),
+        Stage::Sent { plan, since } => {
+            if since.elapsed() > SENT_WAIT {
+                say(&format!(
+                    "dem_forcehltv {}: stopped the switch (its viewdemo never ran)",
+                    u8::from(plan.to)
+                ));
+                return None;
+            }
+            Some(Stage::Sent { plan, since })
+        }
+        Stage::Loading {
+            plan,
+            since,
+            mut repaused,
+        } => {
+            let Some(clock) = crate::demo_seek::clock().filter(|c| c.active) else {
+                say("dem_forcehltv: stopped the switch (the demo closed)");
+                return None;
+            };
+            if since.elapsed() > LOAD_WAIT {
+                say("dem_forcehltv: stopped the switch (the demo never finished loading)");
+                return None;
+            }
+            repaused += u32::from(hold_pause());
+            if clock.loading {
+                return Some(Stage::Loading {
+                    plan,
+                    since,
+                    repaused,
+                });
+            }
+            // A seek lands while paused, from the recording's first frame
+            // when the clock sits in the gap before it (`demo_seek`).
+            let seek = crate::demo_seek::seek_to_seconds(plan.back.at);
+            unsafe {
+                crate::debug::report(&format!(
+                    "forcehltv_now: loaded; seeking back from {:.2}: {seek:?}",
+                    clock.now
+                ))
+            };
+            if let Err(why) = seek {
+                say(&format!("dem_forcehltv: the seek back failed: {why}"));
+            }
+            Some(Stage::Seeking { plan, repaused })
+        }
+        Stage::Seeking { plan, repaused } => {
+            hold_pause();
+            if crate::demo_seek::seeking() {
+                return Some(Stage::Seeking { plan, repaused });
+            }
+            Some(Stage::Settling {
+                plan,
+                frames: 0,
+                camera: Camera::default(),
+                repaused,
+            })
+        }
+        Stage::Settling {
+            plan,
+            frames,
+            camera,
+            repaused,
+        } => settle(plan, frames + 1, camera, repaused),
     }
+}
+
+/// Sends the reload, once a seek typed on the handler's line has landed.
+fn send(to: bool, recorder: Option<i32>, carry: Option<Back>, since: Instant) -> Option<Stage> {
+    let value = u8::from(to);
+    if crate::review_lock::locked() || crate::batch::running() {
+        say(&busy_note(value, crate::review_lock::locked()));
+        return None;
+    }
+    if crate::demo_seek::seeking() && since.elapsed() < SEEK_FIRST_WAIT {
+        return Some(Stage::Noticed {
+            to,
+            recorder,
+            carry,
+            since,
+        });
+    }
+    let clock = crate::demo_seek::clock().filter(|c| c.active)?;
+    let Some(viewdemo) = crate::demo_reload::viewdemo_again() else {
+        say(&format!(
+            "dem_forcehltv {value} applies to the next viewdemo (the demo playing was not started with a viewdemo DoD Studio can repeat)"
+        ));
+        return None;
+    };
+    let name = crate::demo_reload::current_demo()?;
+    let back = way_back(
+        to,
+        recorder,
+        carry,
+        clock.now,
+        clock.paused,
+        clock.time_scale,
+    );
+    let plan = Plan { to, name, back };
+    say(&switch_note(&plan));
+    let sent = std::ffi::CString::new(viewdemo).is_ok_and(|l| crate::engine::client_cmd(&l));
+    if !sent {
+        say("dem_forcehltv: the engine's function table is not available");
+        return None;
+    }
+    Some(Stage::Sent {
+        plan,
+        since: Instant::now(),
+    })
+}
+
+/// One frame after the landing, still paused: the camera until it has held
+/// in-eye on the recorder (or the tries are used up), then the pause and
+/// speed, and done.
+fn settle(mut plan: Plan, frames: u32, mut camera: Camera, repaused: u32) -> Option<Stage> {
+    hold_pause();
+    // The recorder in the slot forcehltv gives the viewer (`maxclients -
+    // 1`, 6 of 36 `solifotw-*` demos): the HLTV world has no entity of his,
+    // and in-eye on him is a black screen, so the camera stays as it is.
+    if plan.back.recorder.is_some() && plan.back.recorder == local_player() {
+        say(&format!(
+            "dem_forcehltv 1: the recording player ({}) holds the slot dem_forcehltv gives the viewer, so this demo has no view of him as HLTV; the camera stays where it is",
+            plan.back.recorder.unwrap_or_default()
+        ));
+        plan.back.recorder = None;
+    }
+    if let Some(recorder) = plan.back.recorder {
+        let on_him = crate::spectator_target::in_eye_target() == Some(recorder);
+        match camera_step(&mut camera, frames, on_him) {
+            CameraStep::Done => {}
+            step => {
+                if step == CameraStep::Try {
+                    let line = camera_line(recorder);
+                    unsafe {
+                        crate::debug::report(&format!(
+                            "forcehltv_now: camera try {}: g_iUser1 {:?}, in-eye on {:?}; {}",
+                            camera.tries,
+                            crate::spectator_target::mode(),
+                            crate::spectator_target::in_eye_target(),
+                            line.trim_end()
+                        ))
+                    };
+                    if let Ok(line) = std::ffi::CString::new(line) {
+                        crate::engine::client_cmd(&line);
+                    }
+                }
+                return Some(Stage::Settling {
+                    plan,
+                    frames,
+                    camera,
+                    repaused,
+                });
+            }
+        }
+    }
+    finish(&plan, camera.tries, repaused);
+    None
+}
+
+/// Gives the demo back its pause and speed and says how the switch ended.
+fn finish(plan: &Plan, tries: u32, repaused: u32) {
+    let back = &plan.back;
+    if back.speed != 1.0 {
+        let _ = crate::demo_seek::set_time_scale(back.speed);
+    }
+    let _ = crate::demo_seek::set_paused(back.paused);
+    let now = crate::demo_seek::clock().map_or(f64::NAN, |c| c.now);
+    let landed = (now - back.at).abs() <= LANDED_SLACK;
+    let camera = match back.recorder {
+        Some(r) => match crate::spectator_target::in_eye_target() {
+            Some(t) if t == r => format!(
+                ", in-eye on player {r} (g_iUser1 4, g_iUser2 {r}, held {CAMERA_STABLE} frames, {tries} tries)"
+            ),
+            _ => format!(
+                ", but the camera is not in-eye on player {r} (g_iUser1 {:?})",
+                crate::spectator_target::mode()
+            ),
+        },
+        None => String::new(),
+    };
+    say(&format!(
+        "dem_forcehltv {}: {} {}{camera}; {}, speed {}; held the pause {repaused} time(s) through the load",
+        u8::from(plan.to),
+        if landed {
+            "back at"
+        } else {
+            "did not get back to"
+        },
+        crate::demo_seek::clock_text(if landed { now } else { back.at }),
+        if back.paused { "paused" } else { "playing" },
+        back.speed
+    ));
 }
 
 #[cfg(test)]

@@ -154,6 +154,7 @@ unsafe extern "C" fn wrapped_playdemo() {
     unsafe { call_real(&REAL_PLAYDEMO) };
     if named {
         crate::demo_seek::demo_started(crate::demo_seek::DemoCommand::Playdemo);
+        crate::forcehltv_now::other_demo_command();
     }
 }
 
@@ -191,9 +192,11 @@ unsafe extern "C" fn wrapped_viewdemo() {
     crate::demoplayer_dict_cache::keep_installed();
     // A seek later on this command line waits for this demo to load (#928).
     crate::demo_seek::demo_started(crate::demo_seek::DemoCommand::Viewdemo);
-    // Notes the dem_forcehltv this demo was loaded with, and drops a switch
-    // of the last demo still waiting.
-    crate::forcehltv_now::demo_loaded();
+    // Notes the dem_forcehltv this demo was loaded with, and moves a
+    // dem_forcehltv switch on (its own reload) or drops it (another demo).
+    if let Some(name) = &name {
+        crate::forcehltv_now::demo_loaded(name);
+    }
     // ds_ui_viewdemo_in_panel: the DoD Studio window stands in for the bar.
     crate::studio_panel::after_viewdemo();
 }
@@ -203,6 +206,7 @@ unsafe extern "C" fn wrapped_viewdemo() {
 unsafe extern "C" fn wrapped_timedemo() {
     if !crate::cmd_list::args().is_empty() {
         LAST.with(|last| *last.borrow_mut() = Last::Forgotten);
+        crate::forcehltv_now::other_demo_command();
     }
     unsafe { call_real(&REAL_TIMEDEMO) };
 }

@@ -440,6 +440,11 @@ pub fn poll() {
     // Every few frames, once GameUI, vgui2 and hw are found; a cvar read or
     // two while both of its settings are off.
     window_layout::poll();
+    // Wraps dem_forcehltv once DemoPlayer.dll has registered it, and moves a
+    // switch on a stage. Before the pipe's commands, so a viewdemo Studio
+    // sends right after a dem_forcehltv runs after the switch's reload and
+    // wins.
+    crate::forcehltv_now::poll();
     // Runs any console commands Studio has sent over the pipe.
     crate::remote::poll();
     // One step of a long forward seek, or a landed seek's follow-up command.
@@ -451,9 +456,6 @@ pub fn poll() {
     crate::demoplayer_dict_cache::keep_installed();
     // Only until playdemo is wrapped, normally already done at install.
     crate::demo_reload::poll();
-    // Wraps dem_forcehltv once DemoPlayer.dll has registered it, and makes
-    // a switch it noticed last frame.
-    crate::forcehltv_now::poll();
     // Only until connect is wrapped, normally already done at install.
     crate::connect_guard::poll();
     crate::events::poll();

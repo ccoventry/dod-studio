@@ -496,6 +496,10 @@ fn start(
     relative: bool,
     then: Option<String>,
 ) -> Result<String, String> {
+    // While a `dem_forcehltv` switch loads, a seek moves where it lands.
+    if let Some(line) = crate::forcehltv_now::retarget(seconds, relative) {
+        return Ok(line);
+    }
     cancel_queued("you started another seek");
     match ARMED.load(Ordering::Relaxed) {
         ARMED_VIEWDEMO => {
@@ -887,12 +891,6 @@ pub fn clock() -> Option<Clock> {
     return player::clock();
     #[cfg(not(target_arch = "x86"))]
     None
-}
-
-/// The time an absolute seek typed with its `viewdemo` waits to land on.
-pub fn waiting_seek_target() -> Option<f64> {
-    let queued = lock_or_recover(&QUEUED);
-    queued.as_ref().filter(|q| !q.relative).map(|q| q.seconds)
 }
 
 /// Pauses the demo player, or plays on.
@@ -1295,6 +1293,17 @@ mod player {
                     "{now:.2} -> {to:.2} s, going back: from {from_where} ({base:.2}) in steps of {STEP_SECONDS} s, so flags, scores and zoom are right (demo runs {start:.2} to {end:.2})"
                 ));
             }
+            // A forward seek from inside a POV demo's gap before its recording
+            // (a freshly loaded, paused demo, `forcehltv_now`) starts at the
+            // recording: the gap holds nothing to replay, and stepping
+            // through it took 137 steps, 7.5 s (PRE).
+            let now = match recording_start_in(player, start) {
+                Some(first) if chain.is_none() && now < first && first < to => {
+                    set_world_time(player, first, 0);
+                    first
+                }
+                _ => now,
+            };
             if steps(now, to, skip_between, chain) {
                 // Each frame from here moves the clock one step (`step`).
                 let lifetime = crate::deathmsg::notice_lifetime();

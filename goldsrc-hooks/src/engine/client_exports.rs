@@ -36,6 +36,9 @@ const SLOT_HUD_ADD_ENTITY: usize = 20;
 const SLOT_DRAW_TRANSPARENT_TRIANGLES: usize = 23;
 /// `F` stores `HUD_Shutdown` (`+0x2a570`) at slot 26.
 const SLOT_HUD_SHUTDOWN: usize = 26;
+/// `F` writes `HUD_ProcessPlayerState` (`+0x30dc0`) here;
+/// `tools/verify_forcehltv_camera.py` checks it.
+const SLOT_HUD_PROCESS_PLAYER_STATE: usize = 28;
 const SLOT_HUD_FRAME: usize = 33;
 const SLOT_HUD_KEY_EVENT: usize = 34;
 /// Re-checked 2026-09-29 against both installs' `client.dll` (byte-identical):
@@ -49,6 +52,7 @@ const _: () = assert!(
         && SLOT_HUD_ADD_ENTITY < CLDLL_FUNC_SLOTS
         && SLOT_DRAW_TRANSPARENT_TRIANGLES < CLDLL_FUNC_SLOTS
         && SLOT_HUD_SHUTDOWN < CLDLL_FUNC_SLOTS
+        && SLOT_HUD_PROCESS_PLAYER_STATE < CLDLL_FUNC_SLOTS
         && SLOT_HUD_FRAME < CLDLL_FUNC_SLOTS
         && SLOT_HUD_REDRAW < CLDLL_FUNC_SLOTS
         && SLOT_HUD_KEY_EVENT < CLDLL_FUNC_SLOTS
@@ -79,6 +83,8 @@ type HudShutdownFn = unsafe extern "C" fn();
 /// `void (*pfnDirectorMessage)(int iSize, void *pbuf)`: one `svc_director`
 /// message, with the opcode and length byte already stripped.
 type HudDirectorMessageFn = unsafe extern "C" fn(i32, *mut c_void);
+/// `HUD_ProcessPlayerState(entity_state_t *dst, const entity_state_t *src)`.
+type HudProcessPlayerStateFn = unsafe extern "C" fn(*mut c_void, *const c_void);
 /// The secured single-callback export: fills the caller-provided buffer with
 /// `CLDLL_FUNC_SLOTS` function pointers. `__cdecl`, one pointer argument --
 /// confirmed from `hw.dll`'s call site (`push edx; call eax; add esp, 4`).
@@ -95,6 +101,8 @@ pub(super) static REAL_HUD_FRAME: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::n
 pub(super) static REAL_HUD_REDRAW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_KEY_EVENT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_DIRECTOR_MESSAGE: AtomicPtr<c_void> =
+    AtomicPtr::new(std::ptr::null_mut());
+pub(super) static REAL_HUD_PROCESS_PLAYER_STATE: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_GET_STUDIO_MODEL_INTERFACE: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
@@ -409,6 +417,29 @@ pub(super) unsafe extern "C" fn tramp_hud_director_message(size: i32, buf: *mut 
     unsafe { real(size, buf) }
 }
 
+/// Runs `client.dll`'s own `HUD_ProcessPlayerState`, keeping the spectator
+/// camera of a POV demo played as HLTV from the player in the viewer's slot
+/// (`forcehltv_camera`).
+pub(super) unsafe extern "C" fn tramp_hud_process_player_state(
+    dst: *mut c_void,
+    src: *const c_void,
+) {
+    let real = REAL_HUD_PROCESS_PLAYER_STATE.load(Ordering::Acquire);
+    if real.is_null() {
+        return;
+    }
+    let real: HudProcessPlayerStateFn = unsafe { std::mem::transmute(real) };
+    let kept = crate::forcehltv_camera::before();
+    // Safety: the client's own export, called on the engine's thread with the
+    // engine's arguments.
+    unsafe { real(dst, src) };
+    if kept.is_some() && !dst.is_null() {
+        // Safety: `entity_state_t::number` is its second int.
+        let number = unsafe { *(dst as *const i32).add(1) };
+        crate::forcehltv_camera::after(kept, number);
+    }
+}
+
 /// Swaps one slot of the `cldll_func_t` table `F` just filled for our own
 /// trampoline, stashing the real pointer so the trampoline can chain to it.
 ///
@@ -443,7 +474,7 @@ unsafe fn swap_slot(
 
 /// Our stand-in for `client.dll`'s secured `F` export. Lets the real `F` fill
 /// the engine's `cldll_func_t` buffer exactly as it normally would, then
-/// replaces the ten slots we care about before the engine ever reads them.
+/// replaces the eleven slots we care about before the engine ever reads them.
 pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
     let real = REAL_F.load(Ordering::Acquire);
     if real.is_null() {
@@ -518,6 +549,13 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             &REAL_HUD_SHUTDOWN,
             tramp_hud_shutdown as *mut c_void,
             "HUD_Shutdown",
+        );
+        swap_slot(
+            table,
+            SLOT_HUD_PROCESS_PLAYER_STATE,
+            &REAL_HUD_PROCESS_PLAYER_STATE,
+            tramp_hud_process_player_state as *mut c_void,
+            "HUD_ProcessPlayerState",
         );
         swap_slot(
             table,
