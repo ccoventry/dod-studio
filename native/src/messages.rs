@@ -25,6 +25,7 @@ pub mod map_builds;
 pub mod menu_scale;
 pub mod movie_copy;
 pub mod player_overrides;
+pub mod problem_report;
 pub mod protocol47;
 pub mod render;
 pub mod repair;
@@ -125,6 +126,13 @@ pub fn split_part_not_written(part: usize, map: &str, err: impl Display) -> Stri
 
 pub fn not_a_file(path: impl Display) -> String {
     format!("{} is not a file", path)
+}
+
+pub fn hlae_already_has_ffmpeg(path: impl Display) -> String {
+    format!(
+        "HLAE already has its own FFmpeg at {} — left alone, since it works",
+        path
+    )
 }
 
 pub fn could_not_run(path: impl Display, err: impl Display) -> String {

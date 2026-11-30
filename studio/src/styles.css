@@ -4763,6 +4763,141 @@ button.setup-skip:hover:not(:disabled) {
   margin-top: 4px;
 }
 
+/* Report a problem / Suggest something (#934), report_problem.js. */
+.report-content {
+  max-width: 640px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.report-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  padding-right: 6px;
+}
+
+.report-scroll > h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+
+.report-choice {
+  border: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+/* display: flex above would otherwise win over the hidden attribute. */
+.report-choice[hidden] {
+  display: none;
+}
+
+.report-choice legend {
+  width: 100%;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+}
+
+.report-label {
+  display: block;
+  margin: 4px 0;
+  color: var(--text-muted);
+}
+
+.report-description {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.report-files,
+.report-versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.report-file {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.report-file label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.report-file-name {
+  overflow-wrap: anywhere;
+}
+
+.report-file-size {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.report-file-what {
+  grid-column: 1 / -1;
+  padding-left: 22px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.report-versions li {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.report-privacy {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.report-progress,
+.report-saved {
+  margin-top: 10px;
+}
+
+.report-send-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.report-too-big,
+.report-public,
+.report-next {
+  font-size: 12px;
+}
+
+.report-public {
+  color: var(--text-muted);
+}
+
+.report-too-big {
+  color: var(--warn);
+}
+
+.report-footer {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+
 .whats-new-status {
   margin: 0 0 8px;
   color: var(--text-muted);
