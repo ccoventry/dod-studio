@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseReleaseNotes, inlineSpans, releaseVersion, releasesForChannel, updatedSince, bundledNotesOrNull,
+  notesOpenWithHeading,
 } from './release_notes_view.js';
 
 // The shape release_notes.py writes (v0.2.0's body, cut down).
@@ -129,5 +130,44 @@ describe('bundledNotesOrNull', () => {
     expect(bundledNotesOrNull('## New\n- A')).toBe('## New\n- A');
     expect(bundledNotesOrNull('<!doctype html><html>')).toBeNull();
     expect(bundledNotesOrNull('  ')).toBeNull();
+  });
+});
+
+describe('notesOpenWithHeading', () => {
+  // v0.2.1's stable body and the experimental build's, cut down (#1579).
+  const STABLE = [
+    'See assets below to download.',
+    '',
+    "## What's new",
+    '',
+    '### Capture',
+    '- **Render while capturing** (off by default).',
+  ].join('\n');
+  const EXPERIMENTAL = [
+    'On-demand experimental build from `dev`. Built from commit bc86633.',
+    '',
+    '## New since 0.2.1-17',
+    '',
+    '### New',
+    '',
+    '- Help > Report a problem saves your description. (#1574)',
+    '',
+    '<details><summary>Everything since v0.2.0</summary>',
+    '',
+    '### New',
+    '',
+    '- finished takes can be deleted automatically. (#716)',
+    '',
+    '</details>',
+  ].join('\n');
+
+  it("is true for a stable body (its own What's new heading)", () => {
+    expect(notesOpenWithHeading(STABLE)).toBe(true);
+  });
+  it('is true for an experimental body (New since <build>)', () => {
+    expect(notesOpenWithHeading(EXPERIMENTAL)).toBe(true);
+  });
+  it('is false for notes with no heading at all', () => {
+    expect(notesOpenWithHeading('')).toBe(false);
   });
 });

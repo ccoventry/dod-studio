@@ -20,6 +20,7 @@ import { getAppVersion, releaseHistory, logFrontendEvent } from './ipc_bridge.js
 import { showToast } from './toast.js';
 import {
   parseReleaseNotes, inlineSpans, releaseVersion, releasesForChannel, updatedSince, bundledNotesOrNull,
+  notesOpenWithHeading,
 } from './release_notes_view.js';
 
 const SEEN_KEY = 'dodstudio.whatsNew.seenVersion';
@@ -101,6 +102,8 @@ export function showPendingNotes(notes) {
   const body = document.querySelector('#update-modal-notes-body');
   if (!box || !body) return;
   box.hidden = !notes || !renderNotesInto(body, notes);
+  const title = box.querySelector('#update-modal-notes-title');
+  if (title) title.hidden = Boolean(notes) && notesOpenWithHeading(notes);
 }
 
 function formatDate(iso) {

@@ -156,6 +156,8 @@ test("About's button opens it, and the update window shows a pending update's no
   });
   await expect(page.locator('#update-modal-notes')).not.toHaveAttribute('hidden', '');
   await expect(page.locator('#update-modal-notes-body li')).toHaveText('Previews open again (#999)');
+  // The notes open with their own heading, so the window's "What's in it" is out (#1579).
+  await expect(page.locator('#update-modal-notes-title')).toBeHidden();
   await page.evaluate(async () => (await import('/src/whats_new.js')).showPendingNotes(null));
   await expect(page.locator('#update-modal-notes')).toHaveAttribute('hidden', '');
 });
