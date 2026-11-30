@@ -489,6 +489,15 @@ struct Review {
     /// wins over the fast-forward over gaps until it ends; `None` plays at the
     /// review's own speeds.
     speed: Option<f32>,
+    /// Each highlight's demo and place in it (#1583), worked out at the start.
+    places: Vec<crate::review_progress::DemoPlace>,
+}
+
+impl Review {
+    /// Where the review is now, for the box and the Review tab (#1583).
+    fn progress(&self) -> Option<crate::review_progress::Progress> {
+        crate::review_progress::Progress::of(&self.queue, &self.places, self.at)
+    }
 }
 
 static REVIEW: Mutex<Option<Review>> = Mutex::new(None);
@@ -562,7 +571,7 @@ pub(crate) fn tab_view() -> Option<TabView> {
     let h = review.queue.get(review.at)?;
     Some(TabView {
         generation: GENERATION.load(Ordering::Relaxed),
-        heading: heading(&review.queue, review.at),
+        heading: crate::review_progress::tab_heading(&review.progress()?),
         detail: detail(h, &review.phase),
         from: h.from,
         to: h.to,
@@ -579,7 +588,7 @@ pub(crate) fn form_view() -> Option<crate::review_form::FormView> {
     let h = review.queue.get(review.at)?;
     Some(crate::review_form::FormView {
         key: h.key.clone(),
-        title: panel_title(&review.queue, review.at),
+        title: panel_title(review)?,
         from: h.from,
         to: h.to,
         kills: h.kills.len(),
@@ -615,33 +624,6 @@ fn apply_saved(saved: crate::review_form::Saved) {
         h.from,
         h.to
     ));
-}
-
-/// "Demo 2 of 5 | highlight 3 of 9 | 4 left to answer".
-fn heading(queue: &[Highlight], at: usize) -> String {
-    let mut demos: Vec<&str> = Vec::new();
-    for h in queue {
-        if demos.last() != Some(&h.demo.as_str()) {
-            demos.push(&h.demo);
-        }
-    }
-    let demo_at = queue[..=at]
-        .iter()
-        .fold((0, ""), |(n, last), h| {
-            if h.demo != last {
-                (n + 1, h.demo.as_str())
-            } else {
-                (n, last)
-            }
-        })
-        .0;
-    let left = queue.iter().filter(|h| h.verdict.is_none()).count();
-    format!(
-        "Demo {demo_at} of {} | highlight {} of {} | {left} left to answer",
-        demos.len(),
-        at + 1,
-        queue.len()
-    )
 }
 
 fn detail(h: &Highlight, phase: &Phase) -> String {
@@ -821,10 +803,11 @@ pub fn poll() {
     watch_menu(mode);
 }
 
-/// "Highlight 3 of 12 | m00cat | 4 kills".
-fn panel_title(queue: &[Highlight], at: usize) -> String {
-    let h = &queue[at];
-    let mut parts = vec![format!("Highlight {} of {}", at + 1, queue.len())];
+/// The kill range and note form's title: "Demo 2 of 3, highlight 1 of 4 |
+/// m00cat | 4 kills", its place in the words of `review_progress` (#1583).
+fn panel_title(review: &Review) -> Option<String> {
+    let h = review.queue.get(review.at)?;
+    let mut parts = vec![crate::review_progress::place_text(&review.progress()?)];
     if !h.player.is_empty() {
         parts.push(h.player.clone());
     }
@@ -835,7 +818,7 @@ fn panel_title(queue: &[Highlight], at: usize) -> String {
     if let Some(v) = h.verdict {
         parts.push(format!("answered {}", v.word()));
     }
-    parts.join(" | ")
+    Some(parts.join(" | "))
 }
 
 /// What the answer keys do in the review as it stands at `now`, with
@@ -884,7 +867,10 @@ fn panel_view(
     // The clock beside the kills' times, so the next kill's says how soon;
     // none while the demo loads.
     let panel = |clock: Option<f64>, status: &str| crate::review_keys::Panel {
-        header: crate::review_header::header(&review.queue, review.at, clock, speed),
+        header: review
+            .progress()
+            .map(|p| crate::review_header::header(h, &p, clock, speed))
+            .unwrap_or_default(),
         status: status.to_string(),
         keys,
         live: mode == KeyMode::Live,
@@ -1394,7 +1380,9 @@ fn start(path: &str) {
         Err(why) => format!("loading {demo}: {why}"),
     });
     let mut guard = lock();
+    let places = crate::review_progress::demo_places(&queue);
     let review = guard.insert(Review {
+        places,
         queue,
         options,
         at,

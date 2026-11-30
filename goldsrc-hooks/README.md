@@ -348,7 +348,8 @@ is the complete list):
   drawn from `HUD_Redraw` saying which highlight plays, whose, its kill range
   (with the scan's in grey beside it when it was changed) and its whole
   note, labels and values in two colours (#660, #1399, #1437,
-  `src/review_keys.rs`, `src/review_header.rs`); Up and Down step the speed
+  `src/review_keys.rs`, `src/review_header.rs`; where the review is, demo
+  and highlight and overall, in `src/review_progress.rs`, #1583); Up and Down step the speed
   through 0.25x to 4x while it plays (`src/review_speed.rs`).
   `ds_ui_review_keys 0` pauses on the Review tab instead.
 - **Refuses to join a server, except an HLTV proxy** (on by default):

@@ -3,7 +3,8 @@
 //! reads at a glance (#1437).
 //!
 //! ```text
-//! Highlight 3 of 12 | 4 kills | answered yes
+//! Demo 3 of 10, highlight 2 of 5 | 4 kills | answered yes
+//! 215 of 3,241 overall, 3,026 left to answer
 //! Player m00cat
 //! Kills 2-3 (was 1-4)
 //! Note: the whole note, wrapped onto as many lines as it
@@ -11,22 +12,25 @@
 //! Now 5:41 | Speed 2x
 //! ```
 //!
-//! The answer is coloured by what it says ([`Tone::Yes`], [`Tone::Maybe`],
+//! The first two lines say where the review is (`review_progress`, #1583),
+//! the second quieter. The answer is coloured by what it says ([`Tone::Yes`], [`Tone::Maybe`],
 //! [`Tone::No`]); the scan's kill range beside a changed one (#1399) and the
 //! separators are quieter. This file decides the words and their tones; the
 //! box's draw picks the colours.
 
 use crate::review::{Highlight, Verdict};
+use crate::review_progress::Progress;
 
 /// What a run of text is, which sets its colour on the box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
-    /// `Highlight`, `of`, `kills`, `answered`, `Player`, `Kills`, `Note:`,
-    /// `Now`, `Speed`.
+    /// `Demo`, `highlight`, `of`, `kills`, `answered`, `Player`, `Kills`,
+    /// `Note:`, `Now`, `Speed`.
     Label,
     /// The numbers, the player's name, the note, the clock.
     Value,
-    /// Separators and the scan's range beside a changed one.
+    /// Separators, the scan's range beside a changed one, and the line with
+    /// the place in the whole review (#1583).
     Quiet,
     /// The answer, by what it says.
     Yes,
@@ -51,7 +55,7 @@ pub(crate) struct Line {
 }
 
 impl Line {
-    fn of(spans: Vec<Span>) -> Line {
+    pub(crate) fn of(spans: Vec<Span>) -> Line {
         Line {
             spans,
             under_note: false,
@@ -74,12 +78,19 @@ fn span(text: impl Into<String>, tone: Tone) -> Span {
 
 const SEPARATOR: &str = " | ";
 
-/// The header for highlight `at` of `queue`: which one, whose, the kill range,
-/// the note, and the clock and speed when `clock` has one (none while the
-/// demo loads).
-pub(crate) fn header(queue: &[Highlight], at: usize, clock: Option<f64>, speed: f32) -> Vec<Line> {
-    let h = &queue[at];
-    let mut header = vec![title_line(at, queue.len(), h.kills.len(), h.verdict)];
+/// The header for highlight `h`, at `progress` in the review: where it is,
+/// whose, the kill range, the note, and the clock and speed when `clock` has
+/// one (none while the demo loads).
+pub(crate) fn header(
+    h: &Highlight,
+    progress: &Progress,
+    clock: Option<f64>,
+    speed: f32,
+) -> Vec<Line> {
+    let mut header = vec![
+        title_line(progress, h.kills.len(), h.verdict),
+        crate::review_progress::overall_line(progress),
+    ];
     header.extend(player_line(&h.player));
     header.push(range_line(h.from, h.to, h.kills.len()));
     header.extend(note_lines(&h.note));
@@ -87,17 +98,15 @@ pub(crate) fn header(queue: &[Highlight], at: usize, clock: Option<f64>, speed: 
     header
 }
 
-/// `Highlight 3 of 12 | 4 kills | answered yes`.
-pub(crate) fn title_line(at: usize, total: usize, kills: usize, verdict: Option<Verdict>) -> Line {
-    let mut spans = vec![
-        span("Highlight ", Tone::Label),
-        span(format!("{}", at + 1), Tone::Value),
-        span(" of ", Tone::Label),
-        span(format!("{total}"), Tone::Value),
+/// `Demo 3 of 10, highlight 2 of 5 | 4 kills | answered yes`: the place in
+/// the review (`review_progress`), then the kills and the answer.
+pub(crate) fn title_line(progress: &Progress, kills: usize, verdict: Option<Verdict>) -> Line {
+    let mut spans = crate::review_progress::place_spans(progress);
+    spans.extend([
         span(SEPARATOR, Tone::Quiet),
         span(format!("{kills}"), Tone::Value),
         span(if kills == 1 { " kill" } else { " kills" }, Tone::Label),
-    ];
+    ]);
     if let Some(v) = verdict {
         let tone = match v {
             Verdict::Yes => Tone::Yes,
@@ -247,9 +256,24 @@ mod tests {
         line.spans.iter().map(|s| s.tone).collect()
     }
 
+    /// Highlight `at` (from 0) of `total` in a review of one demo.
+    fn alone(at: usize, total: usize) -> Progress {
+        Progress {
+            place: crate::review_progress::DemoPlace {
+                demo: 1,
+                demos: 1,
+                in_demo: at + 1,
+                of_demo: total,
+            },
+            overall: at + 1,
+            total,
+            left: total,
+        }
+    }
+
     #[test]
     fn the_title_says_which_highlight_and_how_many_kills() {
-        let line = title_line(2, 12, 4, None);
+        let line = title_line(&alone(2, 12), 4, None);
         assert_eq!(line.text(), "Highlight 3 of 12 | 4 kills");
         assert_eq!(
             tones(&line),
@@ -264,8 +288,52 @@ mod tests {
             ]
         );
         assert_eq!(
-            title_line(0, 1, 1, None).text(),
+            title_line(&alone(0, 1), 1, None).text(),
             "Highlight 1 of 1 | 1 kill"
+        );
+    }
+
+    #[test]
+    fn the_title_puts_the_demo_first_and_the_next_line_the_whole_review() {
+        let progress = Progress {
+            place: crate::review_progress::DemoPlace {
+                demo: 3,
+                demos: 10,
+                in_demo: 2,
+                of_demo: 5,
+            },
+            overall: 215,
+            total: 3241,
+            left: 3026,
+        };
+        let mut h = Highlight {
+            demo: "a".into(),
+            key: "0".into(),
+            player: "m00cat".into(),
+            kills: vec![1.0, 2.0, 3.0, 4.0],
+            from: 1,
+            to: 4,
+            verdict: None,
+            note: String::new(),
+            spectate: None,
+            details: Vec::new(),
+        };
+        let lines: Vec<String> = header(&h, &progress, None, 1.0)
+            .iter()
+            .map(Line::text)
+            .collect();
+        assert_eq!(
+            lines[..3],
+            [
+                "Demo 3 of 10, highlight 2 of 5 | 4 kills",
+                "215 of 3,241 overall, 3,026 left to answer",
+                "Player m00cat",
+            ]
+        );
+        h.verdict = Some(Verdict::Yes);
+        assert_eq!(
+            title_line(&progress, 4, h.verdict).text(),
+            "Demo 3 of 10, highlight 2 of 5 | 4 kills | answered yes"
         );
     }
 
@@ -276,7 +344,7 @@ mod tests {
             (Verdict::Maybe, "maybe", Tone::Maybe),
             (Verdict::No, "no", Tone::No),
         ] {
-            let line = title_line(0, 2, 3, Some(verdict));
+            let line = title_line(&alone(0, 2), 3, Some(verdict));
             assert_eq!(
                 line.text(),
                 format!("Highlight 1 of 2 | 3 kills | answered {word}")
