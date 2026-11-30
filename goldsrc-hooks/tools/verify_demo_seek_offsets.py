@@ -44,6 +44,9 @@ import struct
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
+
 try:
     import pefile
     import capstone
@@ -189,7 +192,7 @@ def verify(game: Path, src: str) -> bool:
         print(("OK   " if passed else "FAIL ") + message)
 
     print(f"\n==== {game} ====")
-    dp = Image(game / "DemoPlayer.dll")
+    dp = Image(build_7561.dll(game, "DemoPlayer.dll"))
 
     # -- 1. the build ---------------------------------------------------------
     stamp, size = dp.pe.FILE_HEADER.TimeDateStamp, dp.pe.OPTIONAL_HEADER.SizeOfImage
@@ -280,6 +283,9 @@ def verify(game: Path, src: str) -> bool:
     users = sorted(f for f in dp.direct_calls(rdm) if any(0 < r - f < 0x400 for r in dp.refs(message)))[-1:]
     check(users, f"ReadDemoMessage calls ExecuteDemoFileCommands ({[hex(u) for u in users]})")
     wrapper_slots = None
+    # The 2017 build's player hands each command straight to the engine's
+    # one buffer: IEngineWrapper +0x54 (AddCommandText), the text then "\n".
+    direct_add = False
     if users:
         edfc = dp.body(users[0], 0x400)
         texts = [t for _, t in edfc]
@@ -288,13 +294,32 @@ def verify(game: Path, src: str) -> bool:
         # The 25th Anniversary build loads the slot into a register first.
         valid = next((t for t in window if re.fullmatch(r"(call|mov e\w\w,) dword ptr \[e\w\w \+ 0x6c\]", t)), None)
         add = next((t for t in window if re.fullmatch(r"call dword ptr \[e\w\w \+ 0x70\]", t)), None)
-        check("push 0x40" in window and valid and add,
-              "a ConsoleCommand frame's 64 bytes go to IEngineWrapper +0x6c (check), then +0x70 (add)")
-        wrapper_slots = (0x6C // 4, 0x70 // 4)
+        jump = next((k for k, t in enumerate(window) if t.startswith("jmp ")), len(window))
+        direct = [t for t in window[:jump] if re.fullmatch(r"call dword ptr \[e\w\w \+ 0x54\]", t)]
+        if "push 0x40" in window and valid and add:
+            check(True, "a ConsoleCommand frame's 64 bytes go to IEngineWrapper +0x6c (check), then +0x70 (add)")
+            wrapper_slots = (0x6C // 4, 0x70 // 4)
+        else:
+            direct_add = "push 0x40" in window and len(direct) == 2 and not valid
+            check(direct_add, "a ConsoleCommand frame's 64 bytes go to IEngineWrapper +0x6c (check), then +0x70 (add)"
+                              " -- or, on the 2017 build, twice to +0x54 (the text, then a newline)")
 
-    hw = Image(game / "hw.dll")
-    tables = hw.vftable("EngineWrapper", 29)
-    check(len(tables) == 1, f"one 29-slot EngineWrapper vftable in hw.dll: {[hex(t) for t, _ in tables]}")
+    hw = Image(build_7561.dll(game, "hw.dll"))
+    if direct_add:
+        # The 2017 engine: a 27-slot EngineWrapper whose slot 21 is a thunk to
+        # Cbuf_AddText (the function that prints "Cbuf_AddText: overflow").
+        tables = hw.vftable("EngineWrapper", 27)
+        tables = [(t, e) for t, e in tables if not hw.in_code(hw.u32(t + 4 * 27) - hw.base)]
+        check(len(tables) == 1, f"one 27-slot EngineWrapper vftable in hw.dll: {[hex(t) for t, _ in tables]}")
+        if tables:
+            thunk = hw.direct_calls(hw.body(tables[0][1][0x54 // 4], 0x20))
+            overflow = hw.string(b"Cbuf_AddText: overflow\n")
+            adds = len(thunk) == 1 and overflow > 0 and any(
+                f"push {hw.base + overflow:#x}" == t for _, t in hw.body(thunk[0], 0x60))
+            check(adds, f"its slot 21 calls Cbuf_AddText ({[hex(t) for t in thunk]}): one buffer, no filter")
+    else:
+        tables = hw.vftable("EngineWrapper", 29)
+        check(len(tables) == 1, f"one 29-slot EngineWrapper vftable in hw.dll: {[hex(t) for t, _ in tables]}")
     if tables and wrapper_slots:
         thunk = {k: hw.direct_calls(hw.body(tables[0][1][k], 0x20)) for k in wrapper_slots}
         check(all(len(v) == 1 for v in thunk.values()), f"slots {wrapper_slots} are one-call thunks")
@@ -338,7 +363,12 @@ def verify(game: Path, src: str) -> bool:
 
 
 def main() -> int:
+    extra = build_7561.take()
     games = [Path(a) for a in sys.argv[1:]] or [g for g in DEFAULT_GAMES if g.is_dir()]
+    if extra:
+        games = games + [extra]
+    else:
+        build_7561.skipped()
     if not games:
         return print("no game folders found; pass one") or 2
     src = RUST.read_text(encoding="utf-8")

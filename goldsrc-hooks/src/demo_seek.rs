@@ -293,7 +293,7 @@ pub struct Build {
     pub size_of_image: u32,
 }
 
-pub const BUILDS: [Build; 2] = [
+pub const BUILDS: [Build; 3] = [
     Build {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cf08,
@@ -303,6 +303,14 @@ pub const BUILDS: [Build; 2] = [
         name: "25th Anniversary",
         time_date_stamp: 0x6704_9a3c,
         size_of_image: 0xc000,
+    },
+    // The 2017 player has the same slots and fields; it hands a recorded
+    // command to the engine's `IEngineWrapper` slot 21 (`Cbuf_AddText`)
+    // rather than the 2020 check-then-add pair (slots 27 and 28).
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b412,
+        size_of_image: 0x2_8000,
     },
 ];
 

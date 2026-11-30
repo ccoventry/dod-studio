@@ -380,13 +380,11 @@ a `GOLDSRC_HOOKS_*` environment variable that sets the startup state.
 
 The hook runs on the pre-Anniversary (2020) and 25th Anniversary engines, and,
 best effort, on the older pre-Anniversary 2017 build (Half-Life build 7561),
-which some movie installs still use: what isn't mapped for it refuses. Its
-`Core.dll` and `DemoPlayer.dll` are its own and not yet read, so `demo_seek`
-(and what follows its clock) stays off there. The rest is the 2020 code at
-other addresses: the
+which some movie installs still use: what isn't mapped for it refuses. It is
+the 2020 code at other addresses (its `client.dll` is byte-identical): the
 modules keyed on a DLL's identity (`studio_panel`, `vcr_sync`,
 `engine_buttons`, `demo_list_folders`, `demo_other_drives`, `window_layout`,
-`map_light`) and a few pinned engine signatures (`engine_center_print`,
+`map_light`, `demo_seek`) and a few pinned engine signatures (`engine_center_print`,
 `plugin_text`, `lightmap_rebuild`, `lightmap_gamma`, the damaged-demo centre
 print) carry an entry for it, and the rest find it by their pre-Anniversary
 signatures. No install here has it, so its entries are checked against a

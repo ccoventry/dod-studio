@@ -209,9 +209,9 @@ def verify(game, src, builds_src):
         check(colon_at is None, "the pre-Anniversary Open never tests for ':'")
 
     if not build_7561.has(game, "Core.dll"):
-        # The 2017 build's Core.dll is its own and not yet read. The module
-        # takes no Core.dll address, only this behaviour (a demo opened with a
-        # null path ID), which stays unchecked on that build until it is.
+        # A folder of a build's DLLs without its Core.dll (build_7561.py). The
+        # module takes no Core.dll address, only this behaviour (a demo opened
+        # with a null path ID), which then goes unchecked.
         print("SKIP no Core.dll in this folder: DemoFile::LoadDemo's null path ID is unchecked for this build")
         return ok
     core = Image(build_7561.dll(game, "Core.dll"))

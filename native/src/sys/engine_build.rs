@@ -102,11 +102,8 @@ impl EngineDll {
 
     /// Every build of this DLL goldsrc-hooks accepts. Each list holds the
     /// pre-Anniversary build (Steam's `steam_legacy` beta), the 25th
-    /// Anniversary one and, but for `DemoPlayer.dll`, the 2017
-    /// pre-Anniversary build 7561, as the hook's own `BUILDS` tables do. That
-    /// build's `DemoPlayer.dll` is its own and not yet read (the 2020 one
-    /// calls `IEngineWrapper` slots its 27-slot `hw.dll` table doesn't have),
-    /// so demo seeking stays off there and Studio says so.
+    /// Anniversary one and the 2017 pre-Anniversary build 7561, as the hook's
+    /// own `BUILDS` tables do.
     pub fn accepted(self) -> &'static [Identity] {
         match self {
             EngineDll::Hw => &[
@@ -173,6 +170,10 @@ impl EngineDll {
                 Identity {
                     time_date_stamp: 0x6704_9a3c,
                     size_of_image: 0x0000_c000,
+                },
+                Identity {
+                    time_date_stamp: 0x595f_b412,
+                    size_of_image: 0x0002_8000,
                 },
             ],
         }
@@ -402,15 +403,13 @@ mod tests {
         (0x6704_91ca, 0x0002_e000),
         (0x6704_9a3c, 0x0000_c000),
     ];
-    /// The 2017 build (7561): its hw.dll, GameUI, file system and vgui2 are its
-    /// own and accepted. Its DemoPlayer.dll is its own too and not yet read: a
-    /// made-up identity stands in.
+    /// The 2017 build (7561): every one of these DLLs is its own.
     const BUILD_7561: [(u32, u32); 5] = [
         (0x595f_b268, 0x0125_8000),
         (0x595f_b3ff, 0x000e_2000),
         (0x595f_b404, 0x0001_f000),
         (0x595f_b20d, 0x0003_d000),
-        (0x595f_0000, 0x0002_8000),
+        (0x595f_b412, 0x0002_8000),
     ];
 
     #[test]
@@ -434,13 +433,8 @@ mod tests {
     }
 
     #[test]
-    fn the_2017_build_warns_only_about_its_demo_player() {
-        let EngineCheck::Unsupported(found) = classify(&build(BUILD_7561), None) else {
-            panic!("7561 with its own DemoPlayer.dll classified as supported");
-        };
-        assert_eq!(found.differing, ["DemoPlayer.dll"]);
-        assert_eq!(found.features, [HookFeature::DemoSeek]);
-        assert_eq!(found.exe_build, None);
+    fn the_2017_build_is_supported() {
+        assert_eq!(classify(&build(BUILD_7561), None), EngineCheck::Supported);
     }
 
     #[test]
