@@ -1,0 +1,142 @@
+//! When the DoD Studio window can't open for the whole session: GameUI.dll
+//! is a build its offsets were never checked against, so building the window
+//! would call into code at the wrong addresses. The ways into the window
+//! then leave the game's own windows in use: the console key keeps the stock
+//! console up and `viewdemo` the stock VCR bar. The reason is said once, in
+//! the console and the hook log. The console key used to hide the stock
+//! console before finding out, leaving a player with no console at all, and
+//! log the failure at every press.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use super::NAME;
+
+/// How many times a way into the window has met an install it can't open on.
+static TIMES: AtomicU32 = AtomicU32::new(0);
+
+/// What a way into the window says when the window can't open on this
+/// install.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Said {
+    /// The first time this session: the whole line, printed and logged.
+    First(String),
+    /// Every later time, with how many times it has come up in all.
+    Again(u32),
+}
+
+/// What to say the `nth` time (from 0) a way into the window (`way`, what it
+/// did instead) meets an install it can't open on, for reason `why`.
+fn said(nth: u32, way: &str, why: &str) -> Said {
+    if nth > 0 {
+        return Said::Again(nth.saturating_add(1));
+    }
+    Said::First(format!(
+        "{NAME}: {way} -- the DoD Studio window can't open on this install ({why}). \
+         The console key opens the game's own console and viewdemo its own VCR bar; \
+         this is said once a session"
+    ))
+}
+
+/// Counts one more meeting, prints and logs the line the first time, and
+/// returns what was said.
+pub(super) fn note(way: &str, why: &str) -> Said {
+    let said = said(TIMES.fetch_add(1, Ordering::Relaxed), way, why);
+    if let Said::First(line) = &said {
+        crate::commands::console_print(&format!("{line}\n"));
+        // Safety: the hook log's own writer, from the engine's thread.
+        unsafe { crate::debug::report(&format!("studio_panel: {line}")) };
+    }
+    said
+}
+
+/// What the console key did with the game's console window.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ConsoleKey {
+    /// Hidden, and the Console tab opened in its place.
+    Tab(String),
+    /// Never hidden: the window can't open on this install.
+    KeptStock(String),
+    /// Hidden, then shown again when the window failed to open.
+    StockBack(String),
+}
+
+/// The console key's swap of the game's console window for the Console tab.
+/// `lasting` is why the window can't open this session, if it can't;
+/// `set_stock_visible` shows or hides the console window and `open_tab`
+/// opens the Console tab. The stock console is hidden only to be replaced,
+/// and comes back when the tab doesn't open: the key never leaves the player
+/// without a console.
+pub(super) fn console_key(
+    lasting: Option<String>,
+    mut set_stock_visible: impl FnMut(bool),
+    open_tab: impl FnOnce() -> Result<String, String>,
+) -> ConsoleKey {
+    if let Some(why) = lasting {
+        return ConsoleKey::KeptStock(why);
+    }
+    set_stock_visible(false);
+    match open_tab() {
+        Ok(state) => ConsoleKey::Tab(state),
+        Err(why) => {
+            set_stock_visible(true);
+            ConsoleKey::StockBack(why)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_console_stays_up_when_the_window_cannot_open_on_this_install() {
+        let mut calls = Vec::new();
+        let mut tried = false;
+        let done = console_key(
+            Some("GameUI.dll is a build this was not checked against".into()),
+            |on| calls.push(on),
+            || {
+                tried = true;
+                Ok(String::new())
+            },
+        );
+        assert!(matches!(done, ConsoleKey::KeptStock(_)));
+        assert!(calls.is_empty(), "the stock console was touched: {calls:?}");
+        assert!(
+            !tried,
+            "the window was tried on an install it can't open on"
+        );
+    }
+
+    #[test]
+    fn the_console_comes_back_when_the_tab_fails_to_open() {
+        let mut calls = Vec::new();
+        let done = console_key(None, |on| calls.push(on), || Err("no menu".into()));
+        assert_eq!(done, ConsoleKey::StockBack("no menu".into()));
+        assert_eq!(calls, vec![false, true]);
+    }
+
+    #[test]
+    fn the_console_is_swapped_for_the_tab_when_the_window_opens() {
+        let mut calls = Vec::new();
+        let done = console_key(None, |on| calls.push(on), || Ok("open".into()));
+        assert_eq!(done, ConsoleKey::Tab("open".into()));
+        assert_eq!(calls, vec![false]);
+    }
+
+    #[test]
+    fn the_reason_is_said_in_full_only_the_first_time() {
+        let why = "GameUI.dll is a build this was not checked against (timestamp 0x1, size 0x2)";
+        let Said::First(line) = said(0, "the console key opened the game's own console", why)
+        else {
+            panic!("the first time says nothing");
+        };
+        assert!(line.contains(why), "{line}");
+        assert!(line.contains("the console key opened the game's own console"));
+        assert_eq!(
+            said(1, "viewdemo kept the game's own VCR bar", why),
+            Said::Again(2)
+        );
+        assert_eq!(said(14, "the console key", why), Said::Again(15));
+    }
+}

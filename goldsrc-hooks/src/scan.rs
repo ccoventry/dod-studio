@@ -107,7 +107,15 @@ pub unsafe fn find_unique(module: usize, pattern: &str) -> Result<usize, String>
             }
         }
     }
-    found.ok_or_else(|| "the pattern does not match this build".to_string())
+    // The build's identity in the line, so a user's log says which build of
+    // the module the signature missed. Safety: as above, the caller's image.
+    found.ok_or_else(|| {
+        let identity = unsafe { pe::image_identity(module as *mut u8) };
+        format!(
+            "the pattern does not match this build ({})",
+            pe::identity_text(identity)
+        )
+    })
 }
 
 /// Every address in `module`'s executable sections matching `pattern`, which
@@ -131,9 +139,11 @@ pub unsafe fn find_exactly(
         .map(|at| module + start + at)
         .collect();
     if found.len() != count {
+        let identity = unsafe { pe::image_identity(module as *mut u8) };
         return Err(format!(
-            "the pattern matches {} times, expected {count}",
-            found.len()
+            "the pattern matches {} times, expected {count} ({})",
+            found.len(),
+            pe::identity_text(identity)
         ));
     }
     Ok(found)

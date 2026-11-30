@@ -479,7 +479,7 @@ mod hook {
             .iter()
             .find(|(_, stamp, size)| identity == Some((*stamp, *size)))
             .map(|(name, _, _)| *name)
-            .ok_or_else(|| format!("{dll} is a build this was not checked against"))
+            .ok_or_else(|| crate::pe::unknown_build(dll, identity))
     }
 
     fn interface(module: usize, name: &CStr) -> Option<*mut c_void> {

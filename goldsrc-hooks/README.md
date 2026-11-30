@@ -279,7 +279,12 @@ is the complete list):
   (`ds_ui_viewdemo_in_panel 1`), `viewdemo` opens it on Playback and parks
   the bar off screen. A Console tab holds the real console's history and
   input line, and the console key opens it (`ds_ui_console_in_panel 1`,
-  also on by default; `0` brings back the stock console).
+  also on by default; `0` brings back the stock console). On a GameUI.dll
+  build the window wasn't checked against it can't open, so the console key
+  and `viewdemo` leave the stock console and VCR bar in use and say why once
+  a session, with the DLL's timestamp and size
+  (`src/studio_panel/unavailable.rs`). `GOLDSRC_HOOKS_DEBUG_PANEL_UNKNOWN_GAMEUI=1`
+  is a diagnostic that makes the window treat a known build that way.
   A Highlights tab lists the playing demo's streaks, from Studio's analyzer
   cache or analysed in the game (`src/streaks.rs`, which links the `analysis`
   crate; a demo too big for the game's address space is refused, not tried).
