@@ -6,7 +6,7 @@
 //! the user types stays until the review moves on. With no review running,
 //! From the start and From here ask DoD Studio for a review of the demo
 //! playing (#1142), greyed while that can't happen, and the second line says
-//! why or how the request is going ([`crate::review::IdleFacts`]).
+//! why or how the request is going ([`crate::review_ask::IdleFacts`]).
 
 use lock_recover::lock_or_recover;
 use std::ffi::{CString, c_char, c_void};
@@ -58,7 +58,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
         }
         let view = crate::review::tab_view();
         // Only looked at with no review running: it may look up the pipe.
-        let idle = view.is_none().then(crate::review::IdleFacts::now);
+        let idle = view.is_none().then(crate::review_ask::IdleFacts::now);
         let labels = match (&view, &idle) {
             (Some(v), _) => [
                 v.heading.clone(),
@@ -66,7 +66,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
                 format!("of {}", v.kills),
             ],
             (None, facts) => [
-                crate::review::IDLE_HEADING.to_string(),
+                crate::review_ask::IDLE_HEADING.to_string(),
                 facts.as_ref().map(|f| f.detail()).unwrap_or_default(),
                 String::new(),
             ],
@@ -81,7 +81,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
         drop(shown);
         enable_review_only(vgui, page, view.is_some());
         let can_ask = idle.as_ref().is_some_and(|f| f.can_ask());
-        enable(vgui, page, &crate::review::START_BUTTONS, can_ask);
+        enable(vgui, page, &crate::review_ask::START_BUTTONS, can_ask);
         if let Some(v) = view
             && FILLED.swap(v.generation, Ordering::AcqRel) != v.generation
         {

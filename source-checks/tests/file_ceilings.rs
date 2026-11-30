@@ -33,10 +33,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
     ("goldsrc-hooks/src/deathmsg.rs", 1750),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
-    // Raised from 1500 by #1400: a review of the demo already in the
-    // player seeks instead of loading it again, and the idle tab says when
-    // a demo is loading; both are how a review starts, this file's job.
-    ("goldsrc-hooks/src/review.rs", 1545),
+    ("goldsrc-hooks/src/review.rs", 1500),
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this

@@ -500,7 +500,12 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Review>> {
     lock_or_recover(&REVIEW)
 }
 
-fn say(line: &str) {
+/// Whether a review is running.
+pub(crate) fn running() -> bool {
+    lock().is_some()
+}
+
+pub(crate) fn say(line: &str) {
     crate::commands::console_print(&format!("{NAME}: {line}\n"));
     unsafe { crate::debug::report(&format!("review: {line}")) };
 }
@@ -511,7 +516,7 @@ const JUMP_SECONDS: f64 = 2.0;
 const HEARTBEAT: Duration = Duration::from_secs(10);
 
 /// To the hook's log only, not the console.
-fn trace(line: &str) {
+pub(crate) fn trace(line: &str) {
     unsafe { crate::debug::report(&format!("review: {line}")) };
 }
 
@@ -533,88 +538,6 @@ pub(crate) struct TabView {
     pub note: String,
 }
 
-/// The Review tab's text with no review running.
-pub(crate) const IDLE_HEADING: &str = "No review running.";
-
-/// The Review tab's two buttons that start a review of the demo playing
-/// (#1142), in `ui/Review.res`.
-pub(crate) const START_BUTTONS: [&str; 2] = ["FromStartButton", "FromHereButton"];
-
-/// What decides whether a review can start from the game, and what the idle
-/// tab says.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct IdleFacts {
-    /// DoD Studio serves its game pipe.
-    pub studio: bool,
-    /// A demo is loaded and readable.
-    pub demo: bool,
-    /// A demo is still being read: the buttons wait for it, and say so
-    /// (#1400).
-    pub loading: bool,
-    pub ask: crate::review_ask::Status,
-}
-
-/// The idle tab's line while the buttons wait for a demo to load (#1400).
-pub(crate) const DEMO_LOADING: &str =
-    "Demo is loading... From the start and From here work once it plays.";
-
-impl IdleFacts {
-    /// As they stand now. Only for the tab: it looks up the pipe at most once
-    /// a second.
-    pub(crate) fn now() -> IdleFacts {
-        IdleFacts {
-            studio: crate::review_ask::studio_running(),
-            demo: loaded_demo().is_some(),
-            loading: demo_now() == crate::review_ask::DemoNow::Loading,
-            ask: crate::review_ask::status(),
-        }
-    }
-
-    /// Whether From the start and From here may be pressed: not while a
-    /// request or a wait for the demo is on its way.
-    pub(crate) fn can_ask(&self) -> bool {
-        use crate::review_ask::Status;
-        self.studio && self.demo && !matches!(self.ask, Status::Asking(_) | Status::Sent(_))
-    }
-
-    /// The tab's second line with no review running.
-    pub(crate) fn detail(&self) -> String {
-        use crate::review_ask::Status;
-        match &self.ask {
-            Status::Asking(text) => return text.clone(),
-            Status::Sent(_) => return "DoD Studio sent the review: it starts in a moment.".into(),
-            Status::Failed(why) if self.studio => {
-                return format!("DoD Studio couldn't start it: {why}");
-            }
-            // The game gave up before asking: Studio never had the request.
-            Status::NotAsked(why) if self.studio => {
-                return format!("Not sent to DoD Studio: {why}");
-            }
-            Status::Failed(_) | Status::NotAsked(_) | Status::Idle => {}
-        }
-        // One line that fits the default window's 520-pixel label (about 85
-        // characters); the buttons' tooltips say the rest.
-        if !self.studio {
-            "Start DoD Studio to review the demo playing from here.".to_string()
-        } else if !self.demo && self.loading {
-            DEMO_LOADING.to_string()
-        } else if !self.demo {
-            "Play a demo to review it from here, or use Review highlights in DoD Studio."
-                .to_string()
-        } else {
-            "Review the demo playing: From the start, or From here (the next highlight from now on)."
-                .to_string()
-        }
-    }
-}
-
-/// The loaded demo's name and the demo player's clock now, while a demo is
-/// in the player and read.
-fn loaded_demo() -> Option<(String, f64)> {
-    let clock = crate::demo_seek::clock().filter(|c| c.active && !c.loading)?;
-    crate::demo_reload::current_demo().map(|name| (name, clock.now))
-}
-
 /// The file in the demo player, when `viewdemo` opened it and it is read:
 /// one a review can seek in instead of loading it again (#1400).
 fn demo_in_player() -> Option<std::path::PathBuf> {
@@ -627,91 +550,6 @@ fn demo_in_player() -> Option<std::path::PathBuf> {
 /// the review then counts it as already loaded.
 fn reuse_demo(queued: &str, playing: &std::path::Path) -> Option<String> {
     crate::review_ask::same_file(std::path::Path::new(queued), playing).then(|| queued.to_string())
-}
-
-/// The demo player as an ask sees it.
-fn demo_now() -> crate::review_ask::DemoNow {
-    use crate::review_ask::DemoNow;
-    match crate::demo_seek::clock() {
-        Some(c) if c.loading => DemoNow::Loading,
-        Some(c) if c.active => DemoNow::Playing,
-        _ => DemoNow::Absent,
-    }
-}
-
-/// `ask start` / `ask here`: asks DoD Studio to review the demo playing, or
-/// once the demo loading now plays.
-fn ask(what: &str) {
-    use crate::review_ask::Start;
-    if lock().is_some() {
-        say("a review is running already");
-        return;
-    }
-    // From here is the clock as asked, even while the demo still loads: it
-    // plays meanwhile, so the clock when it is read has moved on.
-    let now = crate::demo_seek::clock()
-        .filter(|c| c.active)
-        .map(|c| c.now);
-    let start = match (what, now) {
-        ("start", _) => Start::First,
-        ("here", Some(now)) => Start::At(now),
-        ("here", None) => Start::First,
-        _ => {
-            say(&format!("usage: {NAME} ask start | ask here"));
-            return;
-        }
-    };
-    if demo_now() == crate::review_ask::DemoNow::Loading {
-        match crate::review_ask::wait_for_demo(start) {
-            Ok(()) => say("the demo is still loading: DoD Studio is asked once it plays"),
-            Err(why) => say(&why),
-        }
-        return;
-    }
-    // An ask still waiting would go out a second time on the next frame.
-    if crate::review_ask::waiting().is_some() {
-        crate::review_ask::stop_waiting(None);
-    }
-    send_ask(start);
-}
-
-/// An ask waiting for its demo to load, every frame: sent once the demo
-/// plays, dropped when a review starts meanwhile or the demo goes.
-fn poll_waiting_ask() {
-    use crate::review_ask::WaitStep;
-    let Some((start, waited)) = crate::review_ask::waiting() else {
-        return;
-    };
-    if lock().is_some() {
-        crate::review_ask::stop_waiting(None);
-        trace("ask: a review started while the demo loaded; not asking");
-        return;
-    }
-    match crate::review_ask::wait_step(demo_now(), waited) {
-        WaitStep::Wait => {}
-        WaitStep::Ask => {
-            crate::review_ask::stop_waiting(None);
-            send_ask(start);
-        }
-        WaitStep::GiveUp(why) => {
-            say(&format!("not asking DoD Studio: {why}"));
-            crate::review_ask::stop_waiting(Some(why));
-        }
-    }
-}
-
-/// Sends the ask for the demo playing now.
-fn send_ask(start: crate::review_ask::Start) {
-    let Some((name, _)) = loaded_demo() else {
-        say("no demo is playing: play one with viewdemo first");
-        return;
-    };
-    match crate::review_ask::ask_target(crate::demo_locate::playing_found(&name), &name)
-        .and_then(|demo| crate::review_ask::send(demo.clone(), start).map(|()| demo))
-    {
-        Ok(demo) => say(&format!("asked DoD Studio to review {}", demo.display())),
-        Err(why) => say(&why),
-    }
 }
 
 /// Where a review starts: the first highlight whose first kill is at or
@@ -958,7 +796,7 @@ pub fn poll() {
     if let Some(saved) = crate::review_form::take_saved() {
         apply_saved(saved);
     }
-    poll_waiting_ask();
+    crate::review_ask::poll_waiting_ask();
     let mut guard = lock();
     step(&mut guard);
     let (panel, mode) = match guard.as_ref() {
@@ -1424,12 +1262,12 @@ pub unsafe extern "C" fn command() {
         "" => {
             let line = match tab_view() {
                 Some(v) => format!("{} -- {}", v.heading, v.detail),
-                None => format!("{IDLE_HEADING} {NAME} {USAGE}"),
+                None => format!("{} {NAME} {USAGE}", crate::review_ask::IDLE_HEADING),
             };
             say(&line);
         }
         "start" => start(rest_of_line(2).trim().trim_matches('"')),
-        "ask" => ask(&words.next().unwrap_or("").to_ascii_lowercase()),
+        "ask" => crate::review_ask::ask_command(&words.next().unwrap_or("").to_ascii_lowercase()),
         "yes" => answer(Verdict::Yes),
         "maybe" => answer(Verdict::Maybe),
         "no" => answer(Verdict::No),
