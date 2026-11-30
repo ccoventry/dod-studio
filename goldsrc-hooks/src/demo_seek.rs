@@ -964,7 +964,7 @@ pub unsafe extern "C" fn seek_by() {
 }
 
 #[cfg(target_arch = "x86")]
-mod player {
+pub(crate) mod player {
     use std::ffi::c_void;
 
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
@@ -990,7 +990,7 @@ mod player {
 
     /// The `IDemoPlayer` singleton, once `DemoPlayer.dll` is loaded and is a
     /// build in [`BUILDS`].
-    pub(super) fn find() -> Result<(*mut c_void, &'static Build), String> {
+    pub(crate) fn find() -> Result<(*mut c_void, &'static Build), String> {
         let module = unsafe { GetModuleHandleA(c"DemoPlayer.dll".as_ptr() as *const u8) };
         if module.is_null() {
             return Err("DemoPlayer.dll is not loaded; start the demo with viewdemo".into());

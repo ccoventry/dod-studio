@@ -5,7 +5,10 @@
 //!
 //! Studio writes the queue to a file and sends `ds_demo_review start
 //! "<file>"` over the game's pipe (#413). For each highlight the review loads
-//! its demo with `viewdemo` (unless it is the one already in the player),
+//! its demo with `viewdemo` (unless it is the one already in the player:
+//! the one the review loaded, or for the first highlight the demo the player
+//! had read when the review started, by the player's own name for it,
+//! `demo_player_file`, #1400),
 //! waits for the whole file to be read, seeks to [`LEAD`] seconds before the
 //! first kill, and plays at normal speed until [`TAIL`] seconds after the
 //! last. There it pauses and waits for an answer: on the game screen, from
@@ -472,7 +475,8 @@ struct Review {
     options: Options,
     at: usize,
     phase: Phase,
-    /// The demo the review last loaded.
+    /// The demo in the player, as the review names it: the one it last
+    /// loaded, or the one it found read already when it started (#1400).
     loaded: Option<String>,
     /// When the answer keys come on for the highlight playing ([`LOCKOUT`]).
     keys_from: Instant,
@@ -500,7 +504,12 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Review>> {
     lock_or_recover(&REVIEW)
 }
 
-fn say(line: &str) {
+/// Whether a review is running.
+pub(crate) fn running() -> bool {
+    lock().is_some()
+}
+
+pub(crate) fn say(line: &str) {
     crate::commands::console_print(&format!("{NAME}: {line}\n"));
     unsafe { crate::debug::report(&format!("review: {line}")) };
 }
@@ -511,7 +520,7 @@ const JUMP_SECONDS: f64 = 2.0;
 const HEARTBEAT: Duration = Duration::from_secs(10);
 
 /// To the hook's log only, not the console.
-fn trace(line: &str) {
+pub(crate) fn trace(line: &str) {
     unsafe { crate::debug::report(&format!("review: {line}")) };
 }
 
@@ -533,161 +542,46 @@ pub(crate) struct TabView {
     pub note: String,
 }
 
-/// The Review tab's text with no review running.
-pub(crate) const IDLE_HEADING: &str = "No review running.";
-
-/// The Review tab's two buttons that start a review of the demo playing
-/// (#1142), in `ui/Review.res`.
-pub(crate) const START_BUTTONS: [&str; 2] = ["FromStartButton", "FromHereButton"];
-
-/// What decides whether a review can start from the game, and what the idle
-/// tab says.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct IdleFacts {
-    /// DoD Studio serves its game pipe.
-    pub studio: bool,
-    /// A demo is loaded and readable.
-    pub demo: bool,
-    pub ask: crate::review_ask::Status,
-}
-
-impl IdleFacts {
-    /// As they stand now. Only for the tab: it looks up the pipe at most once
-    /// a second.
-    pub(crate) fn now() -> IdleFacts {
-        IdleFacts {
-            studio: crate::review_ask::studio_running(),
-            demo: loaded_demo().is_some(),
-            ask: crate::review_ask::status(),
-        }
-    }
-
-    /// Whether From the start and From here may be pressed: not while a
-    /// request or a wait for the demo is on its way.
-    pub(crate) fn can_ask(&self) -> bool {
-        use crate::review_ask::Status;
-        self.studio && self.demo && !matches!(self.ask, Status::Asking(_) | Status::Sent(_))
-    }
-
-    /// The tab's second line with no review running.
-    pub(crate) fn detail(&self) -> String {
-        use crate::review_ask::Status;
-        match &self.ask {
-            Status::Asking(text) => return text.clone(),
-            Status::Sent(_) => return "DoD Studio sent the review: it starts in a moment.".into(),
-            Status::Failed(why) if self.studio => {
-                return format!("DoD Studio couldn't start it: {why}");
-            }
-            // The game gave up before asking: Studio never had the request.
-            Status::NotAsked(why) if self.studio => {
-                return format!("Not sent to DoD Studio: {why}");
-            }
-            Status::Failed(_) | Status::NotAsked(_) | Status::Idle => {}
-        }
-        // One line that fits the default window's 520-pixel label (about 85
-        // characters); the buttons' tooltips say the rest.
-        if !self.studio {
-            "Start DoD Studio to review the demo playing from here.".to_string()
-        } else if !self.demo {
-            "Play a demo to review it from here, or use Review highlights in DoD Studio."
-                .to_string()
-        } else {
-            "Review the demo playing: From the start, or From here (the next highlight from now on)."
-                .to_string()
-        }
-    }
-}
-
-/// The loaded demo's name and the demo player's clock now, while a demo is
-/// in the player and read.
-fn loaded_demo() -> Option<(String, f64)> {
-    let clock = crate::demo_seek::clock().filter(|c| c.active && !c.loading)?;
-    crate::demo_reload::current_demo().map(|name| (name, clock.now))
-}
-
-/// The demo player as an ask sees it.
-fn demo_now() -> crate::review_ask::DemoNow {
-    use crate::review_ask::DemoNow;
+/// The file the demo player has read, by the player's own name for it: one
+/// a review can seek in instead of loading it again (#1400). `Err` says why
+/// there is none.
+fn demo_in_player() -> Result<std::path::PathBuf, String> {
     match crate::demo_seek::clock() {
-        Some(c) if c.loading => DemoNow::Loading,
-        Some(c) if c.active => DemoNow::Playing,
-        _ => DemoNow::Absent,
+        Some(c) if c.loading => return Err("the demo in the player is still loading".into()),
+        Some(c) if c.active => {}
+        _ => return Err("no viewdemo demo is in the player".into()),
+    }
+    let name = crate::demo_player_file::name()?;
+    crate::demo_locate::locate(&name)
+        .map(|p| crate::review_ask::demo_path(&p))
+        .map_err(|_| format!("the player's {name} is in none of the game's folders"))
+}
+
+/// The queued demo, as the review names it, when it is the file `playing`:
+/// the review then counts it as already loaded. `Err` says why not.
+fn reuse_demo(queued: &str, playing: Result<std::path::PathBuf, String>) -> Result<String, String> {
+    let playing = playing?;
+    if same_file(std::path::Path::new(queued), &playing) {
+        Ok(queued.to_string())
+    } else {
+        Err(format!(
+            "the player holds another file, {}",
+            playing.display()
+        ))
     }
 }
 
-/// `ask start` / `ask here`: asks DoD Studio to review the demo playing, or
-/// once the demo loading now plays.
-fn ask(what: &str) {
-    use crate::review_ask::Start;
-    if lock().is_some() {
-        say("a review is running already");
-        return;
-    }
-    // From here is the clock as asked, even while the demo still loads: it
-    // plays meanwhile, so the clock when it is read has moved on.
-    let now = crate::demo_seek::clock()
-        .filter(|c| c.active)
-        .map(|c| c.now);
-    let start = match (what, now) {
-        ("start", _) => Start::First,
-        ("here", Some(now)) => Start::At(now),
-        ("here", None) => Start::First,
-        _ => {
-            say(&format!("usage: {NAME} ask start | ask here"));
-            return;
-        }
+/// Whether two full paths name the same demo file: Studio's path for a
+/// queued highlight against `review_ask::demo_path`'s for the one the game
+/// opened (#1400). Windows paths: either slash, any case, `..` worked out.
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let key = |p: &std::path::Path| {
+        crate::review_ask::demo_path(p)
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase()
     };
-    if demo_now() == crate::review_ask::DemoNow::Loading {
-        match crate::review_ask::wait_for_demo(start) {
-            Ok(()) => say("the demo is still loading: DoD Studio is asked once it plays"),
-            Err(why) => say(&why),
-        }
-        return;
-    }
-    // An ask still waiting would go out a second time on the next frame.
-    if crate::review_ask::waiting().is_some() {
-        crate::review_ask::stop_waiting(None);
-    }
-    send_ask(start);
-}
-
-/// An ask waiting for its demo to load, every frame: sent once the demo
-/// plays, dropped when a review starts meanwhile or the demo goes.
-fn poll_waiting_ask() {
-    use crate::review_ask::WaitStep;
-    let Some((start, waited)) = crate::review_ask::waiting() else {
-        return;
-    };
-    if lock().is_some() {
-        crate::review_ask::stop_waiting(None);
-        trace("ask: a review started while the demo loaded; not asking");
-        return;
-    }
-    match crate::review_ask::wait_step(demo_now(), waited) {
-        WaitStep::Wait => {}
-        WaitStep::Ask => {
-            crate::review_ask::stop_waiting(None);
-            send_ask(start);
-        }
-        WaitStep::GiveUp(why) => {
-            say(&format!("not asking DoD Studio: {why}"));
-            crate::review_ask::stop_waiting(Some(why));
-        }
-    }
-}
-
-/// Sends the ask for the demo playing now.
-fn send_ask(start: crate::review_ask::Start) {
-    let Some((name, _)) = loaded_demo() else {
-        say("no demo is playing: play one with viewdemo first");
-        return;
-    };
-    match crate::review_ask::ask_target(crate::demo_locate::playing_found(&name), &name)
-        .and_then(|demo| crate::review_ask::send(demo.clone(), start).map(|()| demo))
-    {
-        Ok(demo) => say(&format!("asked DoD Studio to review {}", demo.display())),
-        Err(why) => say(&why),
-    }
+    key(a) == key(b)
 }
 
 /// Where a review starts: the first highlight whose first kill is at or
@@ -863,16 +757,29 @@ fn open_tab() {
     run(&format!("{} review\n", crate::studio_panel::NAME));
 }
 
+/// Why a highlight can't play in a demo that ends at `end`, the demo
+/// player's last read frame: its last kill is later. A damaged demo, or one
+/// whose load stopped at a map restart, ends early.
+fn ends_too_soon(end: f64, kills: &[f64]) -> Option<String> {
+    let last = kills.last().copied().unwrap_or(0.0);
+    (end < last)
+        .then(|| format!("the demo ends at {end:.0} s, before the last kill at {last:.0} s"))
+}
+
 /// Moves to highlight `at` and starts it: loads its demo, or plays it at
 /// once when that demo is the one in the player.
 fn go_to(review: &mut Review, at: usize) {
     review.at = at;
     GENERATION.fetch_add(1, Ordering::Relaxed);
     let demo = review.queue[at].demo.clone();
-    let in_player = review.loaded.as_deref() == Some(demo.as_str())
-        && crate::demo_seek::clock().is_some_and(|c| c.active && !c.loading);
-    if in_player {
-        play(review);
+    let read = crate::demo_seek::clock().filter(|c| c.active && !c.loading);
+    if review.loaded.as_deref() == Some(demo.as_str())
+        && let Some(clock) = read
+    {
+        match ends_too_soon(clock.end, &review.queue[at].kills) {
+            Some(why) => fail(review, why),
+            None => play(review),
+        }
         return;
     }
     let dod = crate::texture_hires::game_dir();
@@ -934,7 +841,7 @@ pub fn poll() {
     if let Some(saved) = crate::review_form::take_saved() {
         apply_saved(saved);
     }
-    poll_waiting_ask();
+    crate::review_ask::poll_waiting_ask();
     let mut guard = lock();
     step(&mut guard);
     let (panel, mode) = match guard.as_ref() {
@@ -1173,12 +1080,8 @@ fn step(guard: &mut Option<Review>) {
                 return;
             }
             let end = clock.map_or(0.0, |c| c.end);
-            let last = review.queue[review.at].kills.last().copied().unwrap_or(0.0);
-            if end < last {
-                fail(
-                    review,
-                    format!("the demo ends at {end:.0} s, before the last kill at {last:.0} s"),
-                );
+            if let Some(why) = ends_too_soon(end, &review.queue[review.at].kills) {
+                fail(review, why);
                 return;
             }
             play(review);
@@ -1400,12 +1303,12 @@ pub unsafe extern "C" fn command() {
         "" => {
             let line = match tab_view() {
                 Some(v) => format!("{} -- {}", v.heading, v.detail),
-                None => format!("{IDLE_HEADING} {NAME} {USAGE}"),
+                None => format!("{} {NAME} {USAGE}", crate::review_ask::IDLE_HEADING),
             };
             say(&line);
         }
         "start" => start(rest_of_line(2).trim().trim_matches('"')),
-        "ask" => ask(&words.next().unwrap_or("").to_ascii_lowercase()),
+        "ask" => crate::review_ask::ask_command(&words.next().unwrap_or("").to_ascii_lowercase()),
         "yes" => answer(Verdict::Yes),
         "maybe" => answer(Verdict::Maybe),
         "no" => answer(Verdict::No),
@@ -1484,13 +1387,27 @@ fn start(path: &str) {
     // Held for the whole review: it only matters on an HLTV highlight, and
     // it adds to the cvar rather than changing it (see the module docs).
     crate::spectator_follow::hold_for_review(true);
+    // The demo the game has read already is played from where it is, not
+    // loaded again (#1400): From the start seeks back, From here forward.
+    let loaded = match reuse_demo(&queue[at].demo, demo_in_player()) {
+        Ok(demo) => {
+            trace(&format!(
+                "{demo} is in the player already: seeking, not loading it again"
+            ));
+            Some(demo)
+        }
+        Err(why) => {
+            trace(&format!("loading {}: {why}", queue[at].demo));
+            None
+        }
+    };
     let mut guard = lock();
     let review = guard.insert(Review {
         queue,
         options,
         at,
         phase: Phase::Waiting,
-        loaded: None,
+        loaded,
         keys_from: Instant::now(),
         hushed: false,
         speed: None,

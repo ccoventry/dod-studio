@@ -305,78 +305,60 @@ fn from_here_on_the_header_starts_at_the_first_highlight_after_it() {
 }
 
 #[test]
-fn the_start_buttons_need_studio_a_demo_and_no_request_on_its_way() {
-    use crate::review_ask::Status;
-    let facts = |studio, demo, ask| IdleFacts { studio, demo, ask };
-    assert!(facts(true, true, Status::Idle).can_ask());
-    assert!(facts(true, true, Status::Failed("x".into())).can_ask());
-    assert!(facts(true, true, Status::NotAsked("x".into())).can_ask());
-    assert!(!facts(false, true, Status::Idle).can_ask());
-    assert!(!facts(true, false, Status::Idle).can_ask());
-    assert!(!facts(true, true, Status::Asking("Scanning".into())).can_ask());
-    assert!(!facts(true, true, Status::Sent(std::time::Instant::now())).can_ask());
+fn a_review_of_the_demo_in_the_player_seeks_instead_of_loading_it_again() {
+    let playing = || {
+        Ok(std::path::PathBuf::from(
+            r"C:\Steam\common\Half-Life\dod\match1.dem",
+        ))
+    };
+    // Studio's path for the queued demo, in its own spelling: the review keeps
+    // it, so every later highlight of that demo matches it too.
+    let queued = "c:/steam/common/half-life/dod/Match1.dem";
+    assert_eq!(reuse_demo(queued, playing()), Ok(queued.to_string()));
+    // Another demo, or a trimmed copy of this one (#207), is loaded.
+    let other = reuse_demo(r"C:\Steam\common\Half-Life\dod\match2.dem", playing());
+    assert!(
+        other
+            .unwrap_err()
+            .starts_with("the player holds another file")
+    );
+    assert!(reuse_demo(r"C:\dodstudio\review-copies\match1.dem", playing()).is_err());
+    // No demo to reuse: the reason is what the log says.
+    let why = "the demo in the player is still loading".to_string();
+    assert_eq!(reuse_demo(queued, Err(why.clone())), Err(why));
 }
 
 #[test]
-fn the_idle_tab_says_why_it_cant_start_or_how_the_request_goes() {
-    use crate::review_ask::Status;
-    let facts = |studio, demo, ask| IdleFacts { studio, demo, ask };
-    assert!(
-        facts(false, true, Status::Idle)
-            .detail()
-            .starts_with("Start DoD Studio")
-    );
-    assert!(
-        facts(true, false, Status::Idle)
-            .detail()
-            .starts_with("Play a demo")
-    );
-    assert!(
-        facts(true, true, Status::Idle)
-            .detail()
-            .contains("From here")
-    );
+fn a_highlight_past_the_end_of_the_demo_read_is_refused() {
+    assert_eq!(ends_too_soon(500.0, &[420.0, 430.0]), None);
+    assert_eq!(ends_too_soon(430.0, &[420.0, 430.0]), None);
     assert_eq!(
-        facts(true, true, Status::Asking("Scanning the demo...".into())).detail(),
-        "Scanning the demo..."
+        ends_too_soon(425.4, &[420.0, 430.0]).as_deref(),
+        Some("the demo ends at 425 s, before the last kill at 430 s")
     );
-    assert_eq!(
-        facts(true, true, Status::Failed("no highlights".into())).detail(),
-        "DoD Studio couldn't start it: no highlights"
-    );
-    // A wait that gave up in the game doesn't blame Studio.
-    let gave_up = "the demo did not finish loading in three minutes";
-    let line = facts(true, true, Status::NotAsked(gave_up.into())).detail();
-    assert_eq!(line, format!("Not sent to DoD Studio: {gave_up}"));
-    assert!(line.len() <= 88, "{line}");
-    // A failure from before Studio closed gives way to why nothing works.
-    assert!(
-        facts(false, true, Status::Failed("x".into()))
-            .detail()
-            .starts_with("Start DoD Studio")
-    );
-    // Each fits the default window's line; a longer one was cut off.
-    for studio in [false, true] {
-        for demo in [false, true] {
-            let line = facts(studio, demo, Status::Idle).detail();
-            assert!(line.len() <= 88, "{line}");
-        }
-    }
 }
 
 #[test]
-fn the_start_buttons_are_in_the_review_tab_and_ask_studio() {
-    let res = include_str!("../ui/Review.res");
-    for (name, what) in START_BUTTONS.iter().zip(["start", "here"]) {
-        let at = res
-            .find(&format!("\"fieldName\"\t\t\"{name}\""))
-            .expect(name);
-        let block = &res[at..at + res[at..].find('}').unwrap()];
-        assert!(
-            block.contains(&format!("\"engine {NAME} ask {what}\"")),
-            "{name}"
-        );
-    }
+fn the_same_demo_matches_whatever_its_slashes_case_or_dots() {
+    let game = std::path::Path::new(r"C:\Steam\common\Half-Life\dod\..\dod\Match1.dem");
+    assert!(same_file(
+        std::path::Path::new("c:/steam/common/half-life/dod/match1.dem"),
+        game
+    ));
+    assert!(same_file(
+        std::path::Path::new(r"C:\Steam\common\Half-Life\dod\match1.dem"),
+        game
+    ));
+    // Another folder, or a trimmed or converted copy (#207, #1549), is
+    // another file.
+    assert!(!same_file(
+        std::path::Path::new(r"C:\Steam\common\Half-Life\dod_addon\match1.dem"),
+        game
+    ));
+    assert!(!same_file(
+        std::path::Path::new(r"C:\Steam\common\Half-Life\dod\match1_trimmed.dem"),
+        game
+    ));
 }
 
 #[test]

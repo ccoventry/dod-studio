@@ -274,6 +274,6 @@ fn the_keys_follow_the_review_tabs_buttons() {
     // review from the game (#1142), which have none.
     assert_eq!(
         res.matches("\"Button\"").count(),
-        KEYS_LIST.len() + crate::review::START_BUTTONS.len()
+        KEYS_LIST.len() + crate::review_ask::START_BUTTONS.len()
     );
 }

@@ -432,7 +432,14 @@ review the demo playing: every highlight, from the first or from the first
 at or after the demo's clock now (`from=` on the queue's header; Back still
 reaches the ones before). Studio scans the demo first when it isn't in the
 Master Demo Queue, and the tab shows what it is doing. The buttons are
-greyed while DoD Studio isn't running or no demo plays. An `ask` typed while
+greyed while DoD Studio isn't running, a demo is still loading (the tab says
+"Demo is loading..."), or no demo plays. A review whose first highlight is in
+the demo the player has already read, by the player's own name for it
+(`IDemoPlayer::GetFileName`), seeks in it instead of loading it again (#1400):
+From the start seeks back, From here forward, and Studio's Review highlights
+does the same. The hook log says why when it loads instead (another file,
+still loading, no `viewdemo` demo, or the 2017 build, whose player was never
+checked for the name). An `ask` typed while
 the demo still loads waits for it to finish loading (three minutes at most),
 then asks; `ask here` keeps the clock it was typed at. A wait that gives up
 says so on the tab ("Not sent to DoD Studio: ..."), and one typed while an

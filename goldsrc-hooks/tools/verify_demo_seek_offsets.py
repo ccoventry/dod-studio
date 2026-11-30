@@ -29,9 +29,14 @@ pointed at (by default both movie installs):
      the command's handler stores it through `ForceHLTV` (slot 43),
      `LoadGame` (slot 41) hands it to the server, and nothing else but
      `NewGame` touches it -- so it takes effect only when a demo loads.
+  7. `demo_player_file.rs` reads the demo's name through `GetFileName`
+     (`SLOT_GET_FILE_NAME`), which returns `this+FIELD_FILE_NAME`, and
+     `LoadGame` (slot 41) copies the name there: on the builds in its
+     `CHECKED_BUILDS` only (#1400).
 
 Every constant comes out of `demo_seek.rs` (item 6's out of
-`forcehltv_now.rs`) rather than being restated here.
+`forcehltv_now.rs`, item 7's out of `demo_player_file.rs`) rather than
+being restated here.
 
 Usage:
     python goldsrc-hooks/tools/verify_demo_seek_offsets.py [game-folder ...]
@@ -60,6 +65,7 @@ DEFAULT_GAMES = [
 ]
 RUST = Path(__file__).resolve().parent.parent / "src" / "demo_seek.rs"
 RUST_FORCEHLTV = RUST.parent / "forcehltv_now.rs"
+RUST_FILE_NAME = RUST.parent / "demo_player_file.rs"
 
 SLOT_READ_DEMO_MESSAGE = 45
 SLOT_LOAD_GAME = 41
@@ -359,6 +365,24 @@ def verify(game: Path, src: str) -> bool:
     # The setter, LoadGame, and NewGame's sign-on line: none runs while a
     # demo plays, which is why the switch reloads.
     check(len(touches) == 3, f"this+{force:#x} is touched in exactly 3 places: {[hex(t) for t in touches]}")
+
+    # -- 7. GetFileName (demo_player_file.rs, #1400) ------------------------
+    file_src = RUST_FILE_NAME.read_text(encoding="utf-8")
+    checked = re.search(r"const CHECKED_BUILDS: \[&str; \d+\] = \[([^\]]*)\];", file_src)
+    checked = re.findall(r'"([^"]+)"', checked.group(1)) if checked else []
+    if build in checked:
+        get_name = rust_const(file_src, "SLOT_GET_FILE_NAME")
+        field = rust_const(file_src, "FIELD_FILE_NAME")
+        texts = [t for _, t in dp.body(entries[get_name], 0x10)][:2]
+        check(texts == [f"lea eax, [ecx + {field:#x}]", "ret"],
+              f"slot {get_name} GetFileName returns this+{field:#x}")
+        load = [t for _, t in dp.body(entries[SLOT_LOAD_GAME], 0x200)]
+        at = next((i for i, t in enumerate(load) if t == f"lea eax, [esi + {field:#x}]"), None)
+        check(at is not None and any(t.startswith("call") for t in load[at:at + 4]),
+              f"slot {SLOT_LOAD_GAME} LoadGame copies the name to this+{field:#x}")
+    else:
+        print(f"skip GetFileName: {build} is not in demo_player_file.rs's CHECKED_BUILDS, "
+              "so a review never trusts its name")
     return ok
 
 
