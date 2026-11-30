@@ -209,9 +209,10 @@ def verify(game, src, builds_src):
         check(colon_at is None, "the pre-Anniversary Open never tests for ':'")
 
     if not build_7561.has(game, "Core.dll"):
-        # A tester's folder of the 2017 build holds no Core.dll; its log shows
-        # fast_load matching the pre-Anniversary Core.dll there.
-        print("SKIP no Core.dll in this folder: DemoFile::LoadDemo is not checked here")
+        # The 2017 build's Core.dll is its own and not yet read. The module
+        # takes no Core.dll address, only this behaviour (a demo opened with a
+        # null path ID), which stays unchecked on that build until it is.
+        print("SKIP no Core.dll in this folder: DemoFile::LoadDemo's null path ID is unchecked for this build")
         return ok
     core = Image(build_7561.dll(game, "Core.dll"))
     rb = next((at for at in (m.start() for m in re.finditer(rb"rb\0", core.img)) if core.img[at - 1] == 0), None)

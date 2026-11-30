@@ -102,9 +102,11 @@ impl EngineDll {
 
     /// Every build of this DLL goldsrc-hooks accepts. Each list holds the
     /// pre-Anniversary build (Steam's `steam_legacy` beta), the 25th
-    /// Anniversary one and, but for `DemoPlayer.dll` (its 2020 one stands
-    /// in, as the hook's log of that build shows), the 2017 pre-Anniversary
-    /// build 7561, as the hook's own `BUILDS` tables do.
+    /// Anniversary one and, but for `DemoPlayer.dll`, the 2017
+    /// pre-Anniversary build 7561, as the hook's own `BUILDS` tables do. That
+    /// build's `DemoPlayer.dll` is its own and not yet read (the 2020 one
+    /// calls `IEngineWrapper` slots its 27-slot `hw.dll` table doesn't have),
+    /// so demo seeking stays off there and Studio says so.
     pub fn accepted(self) -> &'static [Identity] {
         match self {
             EngineDll::Hw => &[
@@ -401,13 +403,14 @@ mod tests {
         (0x6704_9a3c, 0x0000_c000),
     ];
     /// The 2017 build (7561): its hw.dll, GameUI, file system and vgui2 are its
-    /// own. Its DemoPlayer.dll wasn't measured; the pre-Anniversary one stands in.
+    /// own and accepted. Its DemoPlayer.dll is its own too and not yet read: a
+    /// made-up identity stands in.
     const BUILD_7561: [(u32, u32); 5] = [
         (0x595f_b268, 0x0125_8000),
         (0x595f_b3ff, 0x000e_2000),
         (0x595f_b404, 0x0001_f000),
         (0x595f_b20d, 0x0003_d000),
-        (0x5f28_cf08, 0x0002_8000),
+        (0x595f_0000, 0x0002_8000),
     ];
 
     #[test]
@@ -420,9 +423,10 @@ mod tests {
         assert_eq!(classify(&build(ANNIVERSARY), None), EngineCheck::Supported);
     }
 
-    /// A build none of the tables know: 7561's identities one second later.
+    /// A build none of the tables know: the pre-Anniversary hw.dll, GameUI,
+    /// file system and vgui2 one second later, its DemoPlayer.dll as it is.
     fn unknown() -> [(u32, u32); 5] {
-        let mut ids = BUILD_7561;
+        let mut ids = PRE;
         for id in &mut ids[..4] {
             id.0 += 1;
         }
@@ -430,8 +434,13 @@ mod tests {
     }
 
     #[test]
-    fn the_2017_build_is_supported() {
-        assert_eq!(classify(&build(BUILD_7561), None), EngineCheck::Supported);
+    fn the_2017_build_warns_only_about_its_demo_player() {
+        let EngineCheck::Unsupported(found) = classify(&build(BUILD_7561), None) else {
+            panic!("7561 with its own DemoPlayer.dll classified as supported");
+        };
+        assert_eq!(found.differing, ["DemoPlayer.dll"]);
+        assert_eq!(found.features, [HookFeature::DemoSeek]);
+        assert_eq!(found.exe_build, None);
     }
 
     #[test]

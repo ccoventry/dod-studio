@@ -7,7 +7,7 @@ use std::fmt::Display;
 
 use crate::sys::engine_build::{EngineCheck, Unsupported};
 
-/// "build 7561 from Jul 7 2017; hw.dll, GameUI.dll differ". The build is
+/// "build 7000 from Mar 1 2016; hw.dll, GameUI.dll differ". The build is
 /// named only when the check has one, which is only for an unknown hw.dll;
 /// otherwise just the DLLs.
 fn what_differs(found: &Unsupported) -> String {
@@ -67,14 +67,14 @@ mod tests {
             &unsupported(
                 vec!["hw.dll", "GameUI.dll"],
                 Some(ExeBuild {
-                    number: 7561,
-                    date: "Jul 7 2017".into(),
+                    number: 7000,
+                    date: "Mar 1 2016".into(),
                 }),
             ),
         );
         assert!(
             line.starts_with(
-                "[Engine] Movies/hl.exe has engine files DoD Studio wasn't checked against (build 7561 from Jul 7 2017; hw.dll, GameUI.dll differ)"
+                "[Engine] Movies/hl.exe has engine files DoD Studio wasn't checked against (build 7000 from Mar 1 2016; hw.dll, GameUI.dll differ)"
             ),
             "{line}"
         );

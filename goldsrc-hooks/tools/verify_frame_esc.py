@@ -113,8 +113,8 @@ class Image:
 
 
 def main():
-    extra_at = sys.argv.index(build_7561.FLAG) if build_7561.FLAG in sys.argv else None
-    args = sys.argv[1:extra_at] if extra_at else sys.argv[1:]
+    extra = build_7561.take()
+    args = sys.argv[1:]
     anni_path = Path(args[0]) if args else ANNIVERSARY
     pre_path = Path(args[1]) if len(args) > 1 else PRE
     src = RUST.read_text(encoding="utf-8")
@@ -180,7 +180,6 @@ def main():
     check(any("CDemoPlayerDialog" in n for n in reached) and any("CGameConsoleDialog" in n for n in reached),
           "including the VCR bar and the console")
 
-    extra = build_7561.take()
     pres = [pre_path] + ([build_7561.dll(extra, "GameUI.dll")] if extra else [])
     for pre_path in pres:
         print(f"\n== {pre_path} ==")

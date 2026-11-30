@@ -31,13 +31,55 @@ pub(in super::super) fn gameui() -> Result<(usize, &'static Build), String> {
                     unknown()
                 ));
             }
-            BUILDS
+            let build = BUILDS
                 .iter()
                 .find(|b| identity == Some((b.time_date_stamp, b.size_of_image)))
-                .map(|b| (base, b))
-                .ok_or_else(unknown)
+                .ok_or_else(unknown)?;
+            // A cheap check that the table fits the image before the window
+            // calls into it: one vftable it names carries its class's RTTI.
+            // The 2017 build's entry was checked only offline.
+            // Safety: a module the loader mapped; every read is bounded.
+            if !unsafe { vftable_is(base, build.check_button_vftable, CHECK_BUTTON_RTTI) } {
+                return Err(format!(
+                    "GameUI.dll ({} build): +{:#x} is not CheckButton's vftable, so its table doesn't fit this file",
+                    build.name, build.check_button_vftable
+                ));
+            }
+            Ok((base, build))
         })
         .clone()
+}
+
+/// MSVC's type name for `vgui::CheckButton`.
+const CHECK_BUTTON_RTTI: &[u8] = b".?AVCheckButton@vgui2@@\0";
+
+/// Whether the vftable at `base + vftable` is `class`'s: the complete-object
+/// locator just before it points at a type descriptor whose name (at +8) is
+/// `class`.
+///
+/// # Safety
+///
+/// `base` is a mapped PE image.
+unsafe fn vftable_is(base: usize, vftable: usize, class: &[u8]) -> bool {
+    unsafe {
+        let Some(size) = crate::pe::image_size(base as *mut u8) else {
+            return false;
+        };
+        let read = |off: usize| {
+            (off + 4 <= size).then(|| ((base + off) as *const u32).read_unaligned() as usize)
+        };
+        let Some(locator) = vftable.checked_sub(4).and_then(read) else {
+            return false;
+        };
+        let Some(descriptor) = locator.checked_sub(base).and_then(|at| read(at + 12)) else {
+            return false;
+        };
+        let Some(name) = descriptor.checked_sub(base).map(|at| at + 8) else {
+            return false;
+        };
+        name + class.len() <= size
+            && std::slice::from_raw_parts((base + name) as *const u8, class.len()) == class
+    }
 }
 
 /// Why the window can't open for the rest of the session (GameUI.dll a

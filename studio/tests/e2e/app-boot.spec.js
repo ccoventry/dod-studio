@@ -151,7 +151,7 @@ test("Browse for hl.exe saves it and warns about an engine build the hook wasn't
           status: 'unsupported',
           differing: ['hw.dll', 'GameUI.dll'],
           features: ['studio_window'],
-          exe_build: { number: 7561, date: 'Jul 7 2017' },
+          exe_build: { number: 7000, date: 'Mar 1 2016' },
         }
         : { status: 'supported' }),
     });
@@ -163,7 +163,7 @@ test("Browse for hl.exe saves it and warns about an engine build the hook wasn't
 
   await page.evaluate(() => document.querySelector('#hl-browse-btn').click());
   await expect(page.locator('#hl-path-input')).toHaveValue('C:/Movies/hl.exe');
-  await expect(warning).toHaveText(/build 7561 from Jul 7 2017.*the in-game DoD Studio window/);
+  await expect(warning).toHaveText(/build 7000 from Mar 1 2016.*the in-game DoD Studio window/);
   await expect.poll(() => page.evaluate(() => window.__mockInvocations
     .filter((c) => c.cmd === 'save_settings')
     .some((c) => JSON.stringify(c.args).includes('C:/Movies/hl.exe')))).toBe(true);

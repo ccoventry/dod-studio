@@ -2,30 +2,30 @@ import { describe, expect, it } from 'vitest';
 import { createOncePerInstall, installKey, unsupportedBuildText } from './engine_build_warning_logic.js';
 
 // The shapes native::sys::engine_build::EngineCheck serializes to.
-const build7561 = {
+const unknownBuild = {
   status: 'unsupported',
   differing: ['hw.dll', 'GameUI.dll', 'FileSystem_Stdio.dll', 'vgui2.dll'],
   features: ['studio_window', 'load_demo_folders', 'engine_buttons', 'window_resizing', 'other_drive_demos', 'map_lighting'],
-  exe_build: { number: 7561, date: 'Jul 7 2017' },
+  exe_build: { number: 7000, date: 'Mar 1 2016' },
 };
 
 describe('unsupportedBuildText', () => {
   it('names the build, what stops working and the fix', () => {
-    const text = unsupportedBuildText(build7561);
-    expect(text).toContain('(build 7561 from Jul 7 2017)');
+    const text = unsupportedBuildText(unknownBuild);
+    expect(text).toContain('(build 7000 from Mar 1 2016)');
     expect(text).toContain('the in-game DoD Studio window, folders in Load Demo, buttons in game windows that run commands');
     expect(text).toContain('playing a demo from another drive, the map lighting fixes.');
     expect(text).toContain('Half-Life → Properties → Betas → steam_legacy');
   });
 
   it('says which DLLs differ when hw.dll names no build', () => {
-    const text = unsupportedBuildText({ ...build7561, exe_build: null, differing: ['DemoPlayer.dll'], features: ['demo_seek'] });
+    const text = unsupportedBuildText({ ...unknownBuild, exe_build: null, differing: ['DemoPlayer.dll'], features: ['demo_seek'] });
     expect(text).toContain('(its DemoPlayer.dll differs from the supported builds)');
     expect(text).toContain("these won't work: jumping to each clip (Seek Between Clips).");
   });
 
   it('leaves out a feature it has no words for', () => {
-    const text = unsupportedBuildText({ ...build7561, features: ['some_new_thing', 'studio_window'] });
+    const text = unsupportedBuildText({ ...unknownBuild, features: ['some_new_thing', 'studio_window'] });
     expect(text).toContain("these won't work: the in-game DoD Studio window.");
     expect(text).not.toContain('some_new_thing');
   });

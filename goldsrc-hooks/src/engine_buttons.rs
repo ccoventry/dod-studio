@@ -242,9 +242,16 @@ mod tests {
 
     #[test]
     fn the_builds_are_told_apart() {
-        assert_ne!(
-            GAMEUI_BUILDS[0].time_date_stamp,
-            GAMEUI_BUILDS[1].time_date_stamp
-        );
+        for (i, a) in GAMEUI_BUILDS.iter().enumerate() {
+            for b in &GAMEUI_BUILDS[i + 1..] {
+                assert_ne!(
+                    (a.time_date_stamp, a.size_of_image),
+                    (b.time_date_stamp, b.size_of_image),
+                    "{} and {}",
+                    a.name,
+                    b.name
+                );
+            }
+        }
     }
 }

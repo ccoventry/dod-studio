@@ -1274,6 +1274,22 @@ mod hook {
 
     /// The selected row's `demoname`, as the window's own `load` reads it.
     unsafe fn selected_row(dialog: *mut c_void) -> Option<String> {
+        unsafe { selected_key(dialog, ROW_KEY) }
+    }
+
+    /// What `load` hands the demo bar for the selected row: its full path
+    /// when the list shows a short name ([`restore_selected_path`]), else
+    /// its `demoname`.
+    unsafe fn selected_load_name(dialog: *mut c_void) -> Option<String> {
+        unsafe {
+            selected_key(dialog, PATH_KEY)
+                .filter(|path| !path.is_empty())
+                .or_else(|| selected_row(dialog))
+        }
+    }
+
+    /// The selected row's string under `key`.
+    unsafe fn selected_key(dialog: *mut c_void, key: &CStr) -> Option<String> {
         unsafe {
             let list = *((dialog as *const u8).add(LIST_FIELD.load(Ordering::Relaxed))
                 as *const *mut c_void);
@@ -1292,14 +1308,31 @@ mod hook {
                 return None;
             }
             let get_string: GetStringFn = cast(slot(row, KEYVALUES_SLOT_GET_STRING));
-            let text = get_string(row, ROW_KEY.as_ptr(), c"".as_ptr());
+            let text = get_string(row, key.as_ptr(), c"".as_ptr());
             (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
         }
     }
 
     unsafe extern "thiscall" fn on_command(dialog: *mut c_void, command: *const c_char) {
         unsafe {
-            if !command.is_null() && CStr::from_ptr(command).to_bytes() == b"load" {
+            let load = !command.is_null() && CStr::from_ptr(command).to_bytes() == b"load";
+            // Before the row's name becomes its path, so a refused row
+            // keeps the name it shows.
+            let bar_line = BAR_LINE.load(Ordering::Relaxed);
+            if load
+                && bar_line != 0
+                && let Some(name) = selected_load_name(dialog)
+                && !name.ends_with('/')
+                && !super::bar_takes(bar_line, &name)
+            {
+                let line = format!(
+                    "demo_list_folders: {name} not loaded -- this game's demo bar can't take a name that long or with a `;` (its {bar_line}-byte viewdemo line is unchecked); rename the file or move it to a shorter path"
+                );
+                crate::debug::report(&line);
+                crate::commands::console_print(&format!("{line}\n"));
+                return;
+            }
+            if load {
                 restore_selected_path(dialog);
             }
             if enabled()
@@ -1322,18 +1355,6 @@ mod hook {
                 } else {
                     fill(dialog);
                 }
-                return;
-            }
-            let bar_line = BAR_LINE.load(Ordering::Relaxed);
-            if bar_line != 0
-                && !command.is_null()
-                && CStr::from_ptr(command).to_bytes() == b"load"
-                && let Some(row) = selected_row(dialog)
-                && !super::bar_takes(bar_line, &row)
-            {
-                crate::debug::report(&format!(
-                    "demo_list_folders: {row} not loaded -- this GameUI's demo bar runs `viewdemo` through a {bar_line}-byte buffer with no check, and the name is too long for it or has a `;`"
-                ));
                 return;
             }
             let original: OnCommandFn = cast(ON_COMMAND.load(Ordering::Relaxed));
@@ -1377,6 +1398,37 @@ mod hook {
         let fs = unsafe { create(c"VFileSystem009".as_ptr(), std::ptr::null_mut()) };
         if fs.is_null() {
             return Err("FileSystem_Stdio.dll did not hand out VFileSystem009".into());
+        }
+
+        // Two cheap checks that the table fits the image before anything is
+        // written: the wildcard is "*.dem" and the window's OnCommand slot
+        // holds code inside GameUI.dll. The 2017 build's entry was checked
+        // only offline, against a tester's copy.
+        // Safety: both reads are inside the image the loader mapped, whose
+        // size the header gives.
+        unsafe {
+            let size = crate::pe::image_size(gameui as *mut u8).unwrap_or(0);
+            let slot_off = ui.file_dialog_vftable + SLOT_ON_COMMAND * 4;
+            if ui.wildcard + 6 > size || slot_off + 4 > size {
+                return Err(format!(
+                    "{} GameUI: its table points past the image",
+                    ui.name
+                ));
+            }
+            let wildcard = std::slice::from_raw_parts((gameui + ui.wildcard) as *const u8, 6);
+            if wildcard != b"*.dem\0" {
+                return Err(format!(
+                    "{} GameUI: +{:#x} is not the \"*.dem\" wildcard",
+                    ui.name, ui.wildcard
+                ));
+            }
+            let held = ((gameui + slot_off) as *const usize).read_unaligned();
+            if !(gameui..gameui + size).contains(&held) {
+                return Err(format!(
+                    "{} GameUI: the Load Demo window's OnCommand slot holds {held:#x}, outside GameUI.dll",
+                    ui.name
+                ));
+            }
         }
 
         FILL.store(gameui + ui.fill, Ordering::Relaxed);
