@@ -97,6 +97,31 @@ pub fn mode() -> Option<i32> {
     read_i32(engine::client_module_base()?, MODE_RVA)
 }
 
+/// Where `g_iUser1` and `g_iUser2` are in the client loaded at `base`, for
+/// `forcehltv_camera` to check the code that writes them against.
+pub fn camera_addresses(base: usize) -> (usize, usize) {
+    (base + MODE_RVA, base + TARGET_RVA)
+}
+
+/// `g_iUser1` and `g_iUser2` together, for `forcehltv_camera` to keep.
+pub fn camera() -> Option<(i32, i32)> {
+    let base = engine::client_module_base()?;
+    Some((read_i32(base, MODE_RVA)?, read_i32(base, TARGET_RVA)?))
+}
+
+/// Puts `g_iUser1` and `g_iUser2` back to `camera`'s values.
+pub fn set_camera((mode, target): (i32, i32)) {
+    let Some(base) = engine::client_module_base() else {
+        return;
+    };
+    // Safety: the same two ints of client.dll's writable .data `camera`
+    // reads, written on the engine's thread like the client's own writes.
+    unsafe {
+        *((base + MODE_RVA) as *mut i32) = mode;
+        *((base + TARGET_RVA) as *mut i32) = target;
+    }
+}
+
 /// Called once per frame from `commands/poll.rs`'s per-frame prologue. Cheap: two
 /// pointer reads and three atomic loads when off, which is the common case.
 pub fn poll() {

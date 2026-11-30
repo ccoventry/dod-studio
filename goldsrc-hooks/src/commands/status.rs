@@ -238,6 +238,7 @@ fn status_text() -> String {
     if let Some(models) = crate::env_models::status_line() {
         lines.push(models);
     }
+    lines.push(crate::forcehltv_camera::status_line());
     if let Some(pmove) = crate::pmove_guard::status_line() {
         lines.push(pmove);
     }

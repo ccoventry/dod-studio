@@ -168,6 +168,14 @@
 //!   jump `viewdemo` playback to a time, as the demo editor's Goto does,
 //!   through `DemoPlayer.dll`'s own interface (issue #405). Nothing calls them
 //!   yet; they are there for a live test.
+//! - `forcehltv_now`: the `ds_demo_forcehltv_now` cvar -- `dem_forcehltv`
+//!   typed while a `viewdemo` demo plays loads it again that way and goes
+//!   back to the same time, in-eye on the recorder going to HLTV, instead of
+//!   waiting for the next `viewdemo`. On by default.
+//! - `forcehltv_camera`: a POV demo played as HLTV keeps its spectator
+//!   camera: the player who holds the viewer's slot no longer resets it
+//!   with every packet. On by default;
+//!   `GOLDSRC_HOOKS_FORCEHLTV_CAMERA=0` turns it off.
 //! - `frame_esc`: keep GameUI's windows -- the VCR bar, the events list, the
 //!   Load Demo window, the console -- open when ESC is pressed on the 25th
 //!   Anniversary build (issues #369, #408). Does nothing on the pre-Anniversary
@@ -332,6 +340,8 @@ mod fast_load;
 mod filtered_commands;
 mod fire_sounds;
 mod folder_counts;
+mod forcehltv_camera;
+mod forcehltv_now;
 mod frame_esc;
 mod frame_times;
 mod game_dir_check;
@@ -548,6 +558,12 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     // asked not to.
     env_models::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_ENV_MODELS", true),
+        Ordering::Relaxed,
+    );
+    // Only stops another player's state steering the viewer's camera, so on
+    // unless asked not to.
+    forcehltv_camera::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_FORCEHLTV_CAMERA", true),
         Ordering::Relaxed,
     );
     // A crash fix, so on unless asked not to.

@@ -50,8 +50,25 @@ matches what was seen in the game, the code paths were not re-derived from
 `Core.dll`.
 
 - `dem_forcehltv` is a command of `DemoPlayer.dll`, not a cvar. It only
-  matters at load: `LoadGame` passes it to `Server::LoadDemo`. Set it before
-  `viewdemo`. Studio's Review locks it (`review_lock.rs`).
+  matters at load, checked in
+  both builds: the handler (pre-Anniversary `DemoPlayer.dll+0x31e0`, 25th
+  Anniversary `+0x24c0`) calls `ForceHLTV(atoi(arg) == 1)`, vftable slot 43,
+  which stores the byte at `this+0x39e` and nothing else. Only `LoadGame`
+  (slot 41, `+0x4750` / `+0x3470`), which passes it to `Server::LoadDemo`,
+  and `NewGame` (`+0x4500` / `+0x3510`), which adds a 2-byte `svc_director`
+  to the world's sign-on data when it is set, read it. Studio's Review
+  locks it (`review_lock.rs`).
+- Stock, typing it while a demo plays does nothing until the next
+  `viewdemo`. The hook's `ds_demo_forcehltv_now` (off by default) makes it
+  switch the demo there and then: a flag flip cannot, since what the client
+  knows about being HLTV (its player slot from the server info, `svc_hltv`,
+  the sign-on data, the empty client data) all comes with the connect, so it
+  loads the demo again, held paused through the load, and seeks back to the
+  same time, pause and speed, in-eye on the recorder going to HLTV
+  (`goldsrc-hooks/src/forcehltv_now.rs`). `DemoPlayer.dll`'s
+  `ReadDemoMessage` un-pauses the demo and sets the speed to 1 when it starts
+  to play, part-way through a load (PRE `+0x4139`/`+0x4141`, POST
+  `+0x36d6`..`+0x36e6`), so the switch pauses it again until the load ends.
 - The world is marked HLTV and the client gets `svc_hltv HLTV_ACTIVE`, so
   `IsSpectateOnly()` is true and every hook module treats it as an HLTV demo
   (`anim_fix`, `missing_shots`, the spectator modules all ran).
@@ -62,6 +79,36 @@ matches what was seen in the game, the code paths were not re-derived from
   still drawn. In `tr2.dem` (maxclients 14) and the two wsod25 halves that
   slot is empty; in the other 6 demos surveyed below (maxclients 13) it is a
   real player.
+- That player also steered the spectator camera: `client.dll`'s
+  `HUD_ProcessPlayerState` (`+0x30dc0`) copies the local player's
+  `iuser1`/`iuser2` into `g_iUser1`/`g_iUser2` (`+0x31174`, `+0x31180`), so
+  every packet carrying him set the camera mode back to 0 (no spectator mode):
+  `spec_mode 4` held for one or two frames
+  (`solifotw-pb2`, player 13, PRE). The hook keeps the camera while a demo
+  plays as HLTV (`goldsrc-hooks/src/forcehltv_camera.rs`, on by default,
+  `GOLDSRC_HOOKS_FORCEHLTV_CAMERA=0` turns it off); a real HLTV demo never
+  sends its proxy, so nothing changes there.
+- The recorder can start out marked dead. The LOADING segment's sign-on
+  `ScoreInfo` gives him status 1, as a player not yet spawned
+  (`solifotw-pb2`: `[3, 0, 0, 0, 0, 3, 1]`), and the `PStatus 0` of his
+  spawn went out in the gap before `record`, so the client holds him dead
+  until his next death and respawn (88 s into that recording). Played as
+  POV nothing reads it; in-eye on him as HLTV, DoD's dead-target switch
+  moved the camera to the next player four seconds on, while he was alive.
+  The rest of his `PStatus` messages are there: 20-61 per demo over 36
+  `solifotw-*` and 4 KTP halves (`analysis/examples/pstatus_probe.rs`).
+  After a `ds_demo_forcehltv_now` switch the hook clears that mark once, if
+  his entity's health (2-100) says he lives; a real death after it marks
+  him dead again and the switch on it works (his death at 10:47: the
+  camera moved 4 s later with `ds_spec_lock 0`, PRE and POST), and so does
+  a switch landing on his body (10:49.5). Health is no rule to keep on
+  every packet: his body read 183, then 1, until his respawn. Anyone
+  else dead when the recorder joined keeps the stale mark.
+- When the recorder himself holds that slot, the HLTV world has no entity
+  of his: in-eye on him is a black screen. 6 of the 36 `solifotw-*` demos
+  (recorder slot 12, maxclients 13: khoi1/2, m00cat1/2, rolly, teamo), counted
+  by `forcehltv_pov_probe`'s `slot`/`max` columns. `ds_demo_forcehltv_now`
+  leaves the camera as it is there and says why (`solifotw-rolly`, PRE).
 - Every demo-only frame is dropped (`Server::ProcessMessage` keeps demo data
   only when not forcing HLTV), and so is the per-frame `demo_info_t` (the
   recorded view and view model). The client gets an empty `svc_clientdata`.
