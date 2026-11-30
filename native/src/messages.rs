@@ -25,6 +25,7 @@ pub mod map_builds;
 pub mod menu_scale;
 pub mod movie_copy;
 pub mod player_overrides;
+pub mod problem_report;
 pub mod protocol47;
 pub mod render;
 pub mod repair;

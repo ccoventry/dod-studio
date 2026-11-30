@@ -2089,3 +2089,51 @@ export async function demoSplitStatus(path, maps, minSeconds) {
       throw err;
     });
 }
+
+/** Help > Report a problem (#934): the files a report can attach,
+ *  `{ files: [{ path, name, kind, size_bytes, kept_bytes, modified_unix_secs }],
+ *  desktop_dir }`. An empty list on error, which the dialog says. */
+export async function reportFiles() {
+  return invoke("report_files").catch((err) => {
+    console.error("IPC Execution Error (report_files):", err);
+    return { files: [], desktop_dir: null };
+  });
+}
+
+/** Checks the ticked files at `paths` again just before a save:
+ *  `{ files: [...], missing: [name] }`, the files with their sizes now and
+ *  the names of any gone. Throws the backend's error, so the save says it
+ *  failed rather than saving a list it could not check. */
+export async function reportCheckFiles(paths) {
+  return invoke("report_check_files", { paths }).catch((err) => {
+    console.error("IPC Execution Error (report_check_files):", err);
+    throw err;
+  });
+}
+
+/** The versions a report carries: `{ studio, channel, engine, hlae,
+ *  windows }`, or null on error (the report then says unknown). */
+export async function reportVersions() {
+  return invoke("report_versions").catch((err) => {
+    console.error("IPC Execution Error (report_versions):", err);
+    return null;
+  });
+}
+
+/** Saves a report's zip to `dest` with the files at `paths`:
+ *  `{ zip_bytes, files, cut_logs }`. `onProgress` gets `{ done_bytes,
+ *  total_bytes, file }` while it runs. Throws the backend's error text. */
+export async function saveProblemReport({ reportText, paths, dest }, onProgress) {
+  // Without the listener the save still runs and its end is still shown;
+  // only the bar's steps are lost, so a failed listen is not worth failing
+  // the save over.
+  const unlisten = await listen('report_progress', (event) => onProgress?.(event.payload || {})).catch(() => null);
+  try {
+    return await invoke("save_problem_report", { reportText, paths, dest }).catch((err) => {
+      console.error("IPC Execution Error (save_problem_report):", err);
+      throw err;
+    });
+  } finally {
+    unlisten?.();
+  }
+}
