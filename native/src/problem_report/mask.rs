@@ -307,9 +307,9 @@ mod tests {
 
     #[test]
     fn a_json_path_with_doubled_backslashes_is_masked() {
-        let mut bytes = br#"{"dir":"C:\\Users\\Name\\AppData"}"#.to_vec();
+        let mut bytes = br#"{"dir":"D:\\Users\\Name\\AppData"}"#.to_vec();
         assert_eq!(mask_bytes(&mut bytes, &identity()), 1);
-        assert_eq!(&bytes, br#"{"dir":"C:\\Users\\xxxx\\AppData"}"#);
+        assert_eq!(&bytes, br#"{"dir":"D:\\Users\\xxxx\\AppData"}"#);
     }
 
     #[test]
@@ -348,25 +348,25 @@ mod tests {
     fn the_short_name_is_masked() {
         let ident = Identity {
             short_name: Some("NAMESO~1".to_string()),
-            ..Identity::from_profile(r"C:\Users\Name Someone")
+            ..Identity::from_profile(r"D:\Users\Name Someone")
         };
-        let mut bytes = wide(r"C:\Users\NAMESO~1\AppData\Local\Temp");
+        let mut bytes = wide(r"D:\Users\NAMESO~1\AppData\Local\Temp");
         assert_eq!(mask_bytes(&mut bytes, &ident), 1);
-        assert_eq!(bytes, wide(r"C:\Users\xxxxxxxx\AppData\Local\Temp"));
+        assert_eq!(bytes, wide(r"D:\Users\xxxxxxxx\AppData\Local\Temp"));
     }
 
     #[test]
     fn a_non_ascii_name_is_masked_in_its_ansi_form_and_in_utf16_any_case() {
         let ident = Identity {
             ansi_name: Some(b"Jos\xE9".to_vec()),
-            ..Identity::from_profile(r"C:\Users\José")
+            ..Identity::from_profile(r"D:\Users\José")
         };
-        let mut ansi = b"C:\\Users\\Jos\xE9\\x".to_vec();
+        let mut ansi = b"D:\\Users\\Jos\xE9\\x".to_vec();
         assert_eq!(mask_bytes(&mut ansi, &ident), 1);
-        assert_eq!(&ansi, b"C:\\Users\\xxxx\\x");
-        let mut upper = wide(r"C:\USERS\JOSÉ\x");
+        assert_eq!(&ansi, b"D:\\Users\\xxxx\\x");
+        let mut upper = wide(r"D:\USERS\JOSÉ\x");
         assert_eq!(mask_bytes(&mut upper, &ident), 1);
-        assert_eq!(upper, wide(r"C:\USERS\xxxx\x"));
+        assert_eq!(upper, wide(r"D:\USERS\xxxx\x"));
     }
 
     #[test]

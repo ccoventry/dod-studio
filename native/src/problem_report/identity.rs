@@ -4,7 +4,7 @@
 /// The names a report takes out of the files it attaches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Identity {
-    /// The profile folder, `C:\Users\<name>` (`%USERPROFILE%`).
+    /// The profile folder, `D:\Users\<name>` (`%USERPROFILE%`).
     pub profile: String,
     /// The profile folder's 8.3 short name (`JOHNSM~1`), which `%TEMP%` often
     /// uses for a name with a space or over 8 letters; `None` when it has

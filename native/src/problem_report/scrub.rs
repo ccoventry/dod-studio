@@ -1,7 +1,7 @@
 //! Takes the Windows user name out of a problem report's text files (#934).
 //!
 //! The logs print paths, and a path under a profile folder names a Windows
-//! account (`C:\Users\<name>\...`). The user's own profile becomes
+//! account (`D:\Users\<name>\...`). The user's own profile becomes
 //! `%USERPROFILE%`, however the path reaches it: with its drive, relative
 //! (`dod\../../Users/<name>`, Studio's own way of naming a demo on the
 //! game's drive), without a drive (`/Users/<name>`), through `\\?\`, a share
@@ -226,7 +226,7 @@ fn other_user_len(rest: &str) -> Option<usize> {
 }
 
 /// The byte length of the profile's `drive` (`C:` and its separators) at
-/// the end of `before`, so `C:\Users\<short name>` becomes the placeholder
+/// the end of `before`, so `D:\Users\<short name>` becomes the placeholder
 /// whole; 0 when `before` doesn't end with it.
 fn drive_len_before(before: &str, drive: &str) -> usize {
     let trimmed = before.trim_end_matches(['\\', '/']);
@@ -417,8 +417,8 @@ mod tests {
 
     #[test]
     fn a_profile_that_is_only_a_drive_replaces_nothing() {
-        let text = r"C:\Games\x and C:\Users\Other\y";
-        assert_eq!(scrub_text(text, &Identity::from_profile(r"C:\")), text);
+        let text = r"C:\Games\x and D:\Users\Other\y";
+        assert_eq!(scrub_text(text, &Identity::from_profile(r"D:\")), text);
         assert_eq!(scrub_text(text, &Identity::from_profile("")), text);
     }
 
@@ -521,14 +521,14 @@ mod tests {
     fn the_short_name_is_replaced_with_its_drive() {
         let identity = Identity {
             short_name: Some("NAMESO~1".to_string()),
-            ..Identity::from_profile(r"C:\Users\Name Someone")
+            ..Identity::from_profile(r"D:\Users\Name Someone")
         };
         assert_eq!(
-            scrub_text(r"temp C:\Users\NAMESO~1\AppData\Local\Temp\x", &identity),
+            scrub_text(r"temp D:\Users\NAMESO~1\AppData\Local\Temp\x", &identity),
             r"temp %USERPROFILE%\AppData\Local\Temp\x"
         );
         assert_eq!(
-            scrub_text(r"C:\Users\Name Someone\x", &identity),
+            scrub_text(r"D:\Users\Name Someone\x", &identity),
             r"%USERPROFILE%\x"
         );
     }
@@ -536,27 +536,27 @@ mod tests {
     #[test]
     fn another_accounts_profile_name_becomes_user() {
         assert_eq!(
-            scrub(r"C:\Users\Other\Desktop\a.dem"),
-            r"C:\Users\<user>\Desktop\a.dem"
+            scrub(r"D:\Users\Other\Desktop\a.dem"),
+            r"D:\Users\<user>\Desktop\a.dem"
         );
-        assert_eq!(scrub(r"C:\Users\Other Person\x"), r"C:\Users\<user>\x");
+        assert_eq!(scrub(r"D:\Users\Other Person\x"), r"D:\Users\<user>\x");
         assert_eq!(
-            scrub(r"home is C:\Users\other."),
-            r"home is C:\Users\<user>."
+            scrub(r"home is D:\Users\other."),
+            r"home is D:\Users\<user>."
         );
-        assert_eq!(scrub(r"C:\Users\other is gone"), r"C:\Users\<user> is gone");
+        assert_eq!(scrub(r"D:\Users\other is gone"), r"D:\Users\<user> is gone");
     }
 
     #[test]
     fn shared_profile_folders_are_kept() {
         let text =
-            r"C:\Users\Public\a C:\Users\Default\b C:\Users\All Users\c C:\Users\Default User\d";
+            r"D:\Users\Public\a D:\Users\Default\b D:\Users\All Users\c D:\Users\Default User\d";
         assert_eq!(scrub(text), text);
     }
 
     #[test]
     fn a_variable_or_a_bare_users_folder_is_kept() {
-        let text = r"C:\Users\%USERNAME%\x and C:\Users\ and the users said hi";
+        let text = r"D:\Users\%USERNAME%\x and D:\Users\ and the users said hi";
         assert_eq!(scrub(text), text);
     }
 }
