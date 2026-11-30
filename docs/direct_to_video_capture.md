@@ -218,8 +218,13 @@ The app already resolves an FFmpeg for Render Studio through the documented wate
 → Bundled Local → System Path). HLAE does not consult that. It looks in exactly two places, per
 `<HLAE>/ffmpeg/readme.advancedfx.txt`:
 
-- `<HLAE>/ffmpeg/bin/ffmpeg.exe`, or
-- a path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`.
+- a path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`, and only when the ini gives no
+  path (no file, no such key, empty, or longer than 260 characters),
+- `<HLAE>/ffmpeg/bin/ffmpeg.exe`.
+
+That order is HLAE's own (`COutFFMPEGVideoStream` in `shared/AfxOutStreams.cpp`, the same at v2.153.1
+and v2.192.4): the ini wins, so a stale ini beside a working bundled binary still records nothing.
+Studio reports it as a pointer to a missing file (#1571).
 
 **On the working install here, neither exists** — that folder contains only the readme. So this
 feature does nothing at all until that is addressed, and it will fail in the least helpful way: a

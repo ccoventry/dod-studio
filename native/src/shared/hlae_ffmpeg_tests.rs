@@ -70,22 +70,101 @@ fn a_bundled_binary_needs_nothing_and_is_never_offered_an_ini() {
     assert!(!state.can_link());
 }
 
-#[test]
-fn a_bundled_binary_wins_over_an_ini() {
-    // HLAE finds the binary without consulting the ini, so reporting the
-    // ini would describe something that has no effect on anything.
-    let (_dir, hlae) = install("both");
+/// An install with a bundled `ffmpeg/bin/ffmpeg.exe` (an empty stand-in) and
+/// the given `ffmpeg.ini` body.
+fn install_with_bundled_and_ini(name: &str, ini_body: &str) -> (Scratch, PathBuf) {
+    let (dir, hlae) = install(name);
     let folder = hlae.parent().unwrap().join(FFMPEG_DIR);
     let bin = folder.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
     std::fs::write(bin.join("ffmpeg.exe"), b"").expect("exe");
-    std::fs::write(
-        folder.join(INI_NAME),
-        "[Ffmpeg]\nPath=C:\\elsewhere\\ffmpeg.exe\n",
-    )
-    .expect("ini");
+    std::fs::write(folder.join(INI_NAME), ini_body).expect("ini");
+    (dir, hlae)
+}
 
-    assert!(matches!(detect(&hlae), HlaeFfmpeg::Bundled { .. }));
+#[test]
+fn an_ini_path_wins_over_a_bundled_binary() {
+    // HLAE reads the ini first (#1571), so the ini's FFmpeg is the one it runs.
+    let target_dir = scratch("both_target");
+    let target = a_real_ffmpeg(&target_dir);
+    let (_dir, hlae) =
+        install_with_bundled_and_ini("both", &format!("[Ffmpeg]\nPath={}\n", target.display()));
+
+    match detect(&hlae) {
+        HlaeFfmpeg::Linked {
+            target: found,
+            target_exists,
+            ..
+        } => {
+            assert_eq!(found, target);
+            assert!(target_exists);
+        }
+        other => panic!("{:?}", other),
+    }
+}
+
+#[test]
+fn a_stale_ini_beside_a_working_bundled_binary_is_a_problem() {
+    // HLAE runs the ini's missing path and records nothing, bundled binary or
+    // not, so Studio must not call this fine (#1571).
+    let (_dir, hlae) =
+        install_with_bundled_and_ini("both_stale", "[Ffmpeg]\nPath=C:\\gone\\ffmpeg.exe\n");
+
+    let state = detect(&hlae);
+    assert!(
+        matches!(
+            state,
+            HlaeFfmpeg::Linked {
+                target_exists: false,
+                ..
+            }
+        ),
+        "{:?}",
+        state
+    );
+    assert!(!state.is_usable());
+}
+
+#[test]
+fn an_ini_with_no_path_falls_back_to_the_bundled_binary() {
+    for body in [
+        "",
+        "; nothing\n",
+        "[Ffmpeg]\nPath=\n",
+        "[Other]\nPath=C:\\x.exe\n",
+    ] {
+        let (_dir, hlae) = install_with_bundled_and_ini("both_empty", body);
+        let state = detect(&hlae);
+        assert!(
+            matches!(state, HlaeFfmpeg::Bundled { .. }),
+            "{:?}: {:?}",
+            body,
+            state
+        );
+        assert!(state.is_usable());
+    }
+}
+
+#[test]
+fn a_stale_ini_of_ours_beside_a_bundled_binary_may_be_relinked() {
+    let (_dir, hlae) = install_with_bundled_and_ini(
+        "relink_ours",
+        "; Written by dod-studio\n[Ffmpeg]\nPath=C:\\gone\\ffmpeg.exe\n",
+    );
+    let ffmpeg = a_real_ffmpeg(hlae.parent().unwrap());
+
+    write_link(&hlae, &ffmpeg).expect("ours is corrected");
+    assert!(detect(&hlae).is_usable());
+}
+
+#[test]
+fn a_stale_ini_of_somebody_elses_beside_a_bundled_binary_is_refused() {
+    let (_dir, hlae) =
+        install_with_bundled_and_ini("relink_theirs", "[Ffmpeg]\nPath=C:\\gone\\ffmpeg.exe\n");
+    let ffmpeg = a_real_ffmpeg(hlae.parent().unwrap());
+
+    let err = write_link(&hlae, &ffmpeg).expect_err("must refuse");
+    assert!(matches!(err, LinkError::AlreadyLinked { .. }), "{:?}", err);
 }
 
 #[test]
@@ -180,6 +259,10 @@ fn an_ini_we_cannot_make_sense_of_reads_as_no_answer() {
         "[Ffmpeg]\n",
         "nonsense\n",
         "[Ffmpeg]\nPath=\n",
+        // Only a key inside [Ffmpeg] is HLAE's, and its first Path= is its answer.
+        "Path=C:\\a\\ffmpeg.exe\n",
+        "[Other]\nPath=C:\\a\\ffmpeg.exe\n",
+        "[Ffmpeg]\nPath=\nPath=C:\\a\\ffmpeg.exe\n",
     ] {
         assert_eq!(parse_ini_path(body), None, "parsed {:?}", body);
     }
@@ -196,6 +279,23 @@ fn the_ini_format_is_read_the_way_the_readme_writes_it() {
         parse_ini_path("[Ffmpeg]\n  path = \"C:\\a\\ffmpeg.exe\"  \n"),
         Some(PathBuf::from("C:\\a\\ffmpeg.exe"))
     );
+    // Section and key match in any case, as GetPrivateProfileString does.
+    assert_eq!(
+        parse_ini_path("[FFMPEG]\nPATH=C:\\b\\ffmpeg.exe\n"),
+        Some(PathBuf::from("C:\\b\\ffmpeg.exe"))
+    );
+    // A key in another section first does not hide the one in [Ffmpeg].
+    assert_eq!(
+        parse_ini_path("[Other]\nPath=C:\\no.exe\n[Ffmpeg]\nPath=C:\\c\\ffmpeg.exe\n"),
+        Some(PathBuf::from("C:\\c\\ffmpeg.exe"))
+    );
+}
+
+#[test]
+fn a_path_longer_than_max_path_reads_as_no_answer() {
+    // HLAE ignores it and falls back to the bundled binary.
+    let long = format!("[Ffmpeg]\nPath=C:\\{}\\ffmpeg.exe\n", "a".repeat(300));
+    assert_eq!(parse_ini_path(&long), None);
 }
 
 #[test]

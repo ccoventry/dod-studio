@@ -5,8 +5,11 @@
 //! the app's own resolution chain (User Override → Bundled → System Path). Per
 //! `<HLAE>/ffmpeg/readme.advancedfx.txt` it looks in exactly two places:
 //!
-//!   - `<HLAE>/ffmpeg/bin/ffmpeg.exe`, or
-//!   - the path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`.
+//!   - the path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`, and
+//!   - when the ini gives no path, `<HLAE>/ffmpeg/bin/ffmpeg.exe`.
+//!
+//! In that order: `COutFFMPEGVideoStream` in HLAE's `shared/AfxOutStreams.cpp`
+//! reads the ini first, so a stale ini beats a working bundled binary (#1571).
 //!
 //! With neither present the feature fails in the least helpful way available: a
 //! capture that runs to completion and produces no video. So the state is worth
@@ -55,10 +58,12 @@ const AUTHORED_MARKER_BEFORE_RENAME: &str = "Written by dod-tools";
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum HlaeFfmpeg {
-    /// A binary sits in HLAE's own folder. It wins over any ini, so nothing
-    /// else matters and nothing needs doing.
+    /// A binary sits in HLAE's own folder and no ini names a path, so HLAE
+    /// falls back to it and nothing needs doing. An ini that does name a path
+    /// wins over it and is `Linked` instead (#1571).
     Bundled { path: PathBuf },
-    /// An `ffmpeg.ini` names a path. `target_exists` is reported separately
+    /// An `ffmpeg.ini` names a path, which HLAE runs whether or not a bundled
+    /// binary is also there. `target_exists` is reported separately
     /// because a stale ini pointing at a moved FFmpeg looks configured and is
     /// not — exactly the case a "configured / not configured" boolean would
     /// hide.
@@ -95,7 +100,7 @@ impl HlaeFfmpeg {
     }
 
     /// Whether offering to link would make sense. False when a binary is
-    /// already bundled (an ini would be ignored anyway), when somebody else's
+    /// already bundled and working (left alone), when somebody else's
     /// ini is already there, and when there is no install to write into.
     pub fn can_link(&self) -> bool {
         match self {
@@ -118,7 +123,8 @@ pub enum LinkError {
         ini: PathBuf,
         target: PathBuf,
     },
-    /// A binary is already bundled, so an ini would be ignored anyway.
+    /// A binary is already bundled and no ini overrides it: HLAE has a working
+    /// answer, which is left alone.
     AlreadyBundled {
         path: PathBuf,
     },
@@ -155,7 +161,7 @@ impl std::fmt::Display for LinkError {
             ),
             LinkError::AlreadyBundled { path } => write!(
                 f,
-                "HLAE already has its own FFmpeg at {}, which takes precedence over any ini",
+                "HLAE already has its own FFmpeg at {} — left alone, since it works",
                 path.display()
             ),
             LinkError::NoSuchFfmpeg { path } => {
@@ -224,24 +230,28 @@ pub fn detect(hlae_exe: &Path) -> HlaeFfmpeg {
         return HlaeFfmpeg::NoInstall;
     };
 
-    // A bundled binary wins: HLAE finds it without consulting the ini at all,
-    // so reporting the ini here would describe something with no effect.
+    // HLAE reads the ini first and falls back to the bundled binary only when
+    // the ini gives no path (#1571), so a stale ini is a problem even with a
+    // working binary beside it.
+    let ini = folder.join(INI_NAME);
+    if let Ok(bytes) = std::fs::read(&ini) {
+        // Lossy: HLAE reads the file as ANSI, so a non-UTF-8 byte elsewhere in
+        // it must not hide a readable `Path=`.
+        let body = String::from_utf8_lossy(&bytes);
+        if let Some(target) = parse_ini_path(&body) {
+            let target_exists = target.is_file();
+            return HlaeFfmpeg::Linked {
+                ini,
+                target,
+                target_exists,
+                ours: authored_by_us(&body),
+            };
+        }
+    }
+
     let bundled = folder.join(BUNDLED_RELATIVE);
     if bundled.is_file() {
         return HlaeFfmpeg::Bundled { path: bundled };
-    }
-
-    let ini = folder.join(INI_NAME);
-    if let Ok(body) = std::fs::read_to_string(&ini)
-        && let Some(target) = parse_ini_path(&body)
-    {
-        let target_exists = target.is_file();
-        return HlaeFfmpeg::Linked {
-            ini,
-            target,
-            target_exists,
-            ours: authored_by_us(&body),
-        };
     }
 
     HlaeFfmpeg::Missing { folder }
@@ -614,25 +624,45 @@ fn strip_extended_prefix(path: &Path) -> PathBuf {
     }
 }
 
-/// The `Path=` value from an `ffmpeg.ini`, if there is one.
+/// HLAE's `GetPrivateProfileStringW` limit: a longer value is ignored.
+const MAX_PATH: usize = 260;
+
+/// The `[Ffmpeg] Path=` value from an `ffmpeg.ini`, if HLAE would use one.
 ///
-/// Deliberately lenient about the section header and whitespace and strict
-/// about nothing: this is reading somebody else's file to report on it, so a
-/// shape we do not recognise should read as "no answer" rather than an error.
+/// Follows what HLAE's `GetPrivateProfileStringW("Ffmpeg", "Path", ...)` does:
+/// the section and key match in any case, only a key inside `[Ffmpeg]` counts
+/// (a `Path=` under another section is not HLAE's), `;` starts a comment line,
+/// a pair of quotes around the value is dropped, and an empty or longer than
+/// `MAX_PATH` value means "no path", so HLAE falls back to its bundled binary.
+/// A UTF-8 byte-order mark spoils the first line the same way it does for HLAE,
+/// since that file is read as ANSI. Anything unrecognised reads as "no answer"
+/// rather than an error: this reports on somebody else's file.
 fn parse_ini_path(body: &str) -> Option<PathBuf> {
+    let mut in_ffmpeg = false;
     for line in body.lines() {
         let line = line.trim();
-        if line.starts_with(';') || line.starts_with('#') {
+        if line.starts_with(';') {
+            continue;
+        }
+        if let Some(section) = line.strip_prefix('[').and_then(|l| l.split_once(']')) {
+            in_ffmpeg = section.0.trim().eq_ignore_ascii_case("ffmpeg");
+            continue;
+        }
+        if !in_ffmpeg {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
         if key.trim().eq_ignore_ascii_case("path") {
-            let value = value.trim().trim_matches('"');
-            if !value.is_empty() {
-                return Some(PathBuf::from(value));
-            }
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(value);
+            // First `Path=` wins, as in HLAE: an empty one is its answer too.
+            return (!value.is_empty() && value.chars().count() <= MAX_PATH)
+                .then(|| PathBuf::from(value));
         }
     }
     None
