@@ -76,6 +76,7 @@ export function createProblemReport(deps) {
   let ticked = new Set();
   let busy = false;
   let saved = null; // { path, text, url } of the last saved zip
+  let loading = Promise.resolve(); // the open's read of the files and versions
 
   const kind = () => document.querySelector('input[name="report-kind"]:checked')?.value || 'problem';
   const where = () => document.querySelector('input[name="report-where"]:checked')?.value || 'studio';
@@ -167,26 +168,37 @@ export function createProblemReport(deps) {
     if (next) next.textContent = '';
   }
 
-  async function saveReport() {
-    if (busy || !canSave(description())) return;
-    const dest = await deps.pickSavePath(defaultReportPath(desktopDir, defaultReportName(deps.now())));
-    if (!dest) return;
+  /** Writes the zip of what is picked now to `dest`, with progress, and
+   *  shows the ways to send it. */
+  async function writeZip(dest) {
     const picked = files.filter((f) => ticked.has(f.path) && visibleFiles([f], kind()).length);
     const details = { kind: kind(), where: where(), description: description(), versions };
     const text = reportText({ ...details, files: picked });
-    setBusy(true);
     const savedPanel = $('#report-saved');
     if (savedPanel) savedPanel.hidden = true;
     setProgress({ indeterminate: true, text: R.STATUS_STARTING });
     try {
       const summary = await deps.saveZip({ reportText: text, paths: picked.map((f) => f.path), dest }, onProgress);
-      setProgress({ pct: 100, text: '' });
-      $('#report-progress').hidden = true;
+      const progress = $('#report-progress');
+      if (progress) progress.hidden = true;
       saved = { path: dest, text, url: issueUrl(details) };
       showSaved(dest, summary);
     } catch (err) {
       setProgress({ pct: 0, text: R.saveFailed(err) });
       showToast(R.saveFailed(err), 'error');
+    }
+  }
+
+  /** Save report…: busy from the click, so a second click while the save
+   *  dialog is up does nothing. */
+  async function saveReport() {
+    if (busy || !canSave(description())) return;
+    setBusy(true);
+    try {
+      // A quick Save right after opening still gets the Desktop and versions.
+      await loading;
+      const dest = await deps.pickSavePath(defaultReportPath(desktopDir, defaultReportName(deps.now())));
+      if (dest) await writeZip(dest);
     } finally {
       setBusy(false);
     }
@@ -244,12 +256,14 @@ export function createProblemReport(deps) {
     resetForm();
     deps.log(R.openedLog);
     $('#report-description')?.focus();
-    const [listing, read] = await Promise.all([deps.listFiles(), deps.readVersions()]);
-    files = listing?.files || [];
-    desktopDir = listing?.desktop_dir || null;
-    versions = read;
-    applyPreticks();
-    drawVersions();
+    loading = Promise.all([deps.listFiles(), deps.readVersions()]).then(([listing, read]) => {
+      files = listing?.files || [];
+      desktopDir = listing?.desktop_dir || null;
+      versions = read;
+      applyPreticks();
+      drawVersions();
+    });
+    await loading;
   }
 
   function close() {
