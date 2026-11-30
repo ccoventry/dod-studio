@@ -64,8 +64,10 @@ pub struct ConvertedDemo {
     pub path: PathBuf,
     pub kept: PathBuf,
     pub twin: Option<PathBuf>,
-    /// The record it is in.
+    /// The record it is in, and its place there: Undo and Forget name this
+    /// entry, never another stick's at the same path (#1561).
     pub record: PathBuf,
+    pub index: usize,
     /// The converted demo is not at its recorded name (renamed or moved
     /// outside Studio); its kept original still is. Undo brings the
     /// original back under that name and leaves the converted demo wherever
@@ -242,6 +244,7 @@ fn converted_in(folder: &Path, recursive: bool, entries: &[Live]) -> Vec<Convert
             kept: l.entry.kept.clone(),
             twin: l.entry.twin.clone(),
             record: l.record.clone(),
+            index: l.index,
             missing: !l.entry.path.is_file(),
             away: record::away(&l.entry).map(|a| a.to_string()),
         })

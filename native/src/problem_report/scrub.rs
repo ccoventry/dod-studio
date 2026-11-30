@@ -1,0 +1,647 @@
+//! Takes the Windows user name out of a problem report's text files (#934).
+//!
+//! The logs print paths, and a path under a profile folder names a Windows
+//! account (`D:\Users\<name>\...`). The user's own profile becomes
+//! `%USERPROFILE%`, however the path reaches it: with its drive, relative
+//! (`dod\../../Users/<name>`, Studio's own way of naming a demo on the
+//! game's drive), without a drive (`/Users/<name>`), through `\\?\`, a share
+//! (`\\PC\c$\Users\<name>`), MSYS or WSL (`/c/`, `/mnt/c/`), with doubled
+//! (JSON, `{:?}`) or URL-encoded (`%5C`, `%2F`) separators, or by its 8.3
+//! short name. Another account's profile folder name becomes `<user>`.
+//! Crash dumps are binary and masked instead ([`super::mask`]).
+//!
+//! Only path forms are replaced: the same word as a player's spray or clip
+//! name stays, and so do player names and SteamIDs, which are public in
+//! every demo (#934's decisions). Folder paths stay too; only the name goes.
+
+use super::identity::{Identity, USERS_FOLDER};
+
+/// What the user's profile folder is replaced with in a text file.
+pub const PROFILE_PLACEHOLDER: &str = "%USERPROFILE%";
+
+/// What another account's profile folder name is replaced with.
+pub const OTHER_USER_PLACEHOLDER: &str = "<user>";
+
+/// Folders under `Users` that are not an account: kept as they are.
+const SHARED_PROFILES: [&str; 4] = ["Public", "Default", "All Users", "Default User"];
+
+/// URL-encoded `\` and `/`.
+const ENCODED_SEPARATORS: [&str; 2] = ["%5c", "%2f"];
+
+/// The byte length of one separator at the start of `text`: `\`, `/`, or
+/// URL-encoded `%5C` / `%2F` in any case; 0 when there is none.
+fn separator_len(text: &str) -> usize {
+    match text.as_bytes().first() {
+        Some(b'\\' | b'/') => 1,
+        Some(b'%') => ENCODED_SEPARATORS
+            .iter()
+            .find(|e| {
+                text.get(..3)
+                    .is_some_and(|head| head.eq_ignore_ascii_case(e))
+            })
+            .map_or(0, |e| e.len()),
+        _ => 0,
+    }
+}
+
+/// The byte length of the run of separators at the start of `text` (a JSON
+/// or `{:?}` path doubles its backslashes): 0 when it starts with none.
+fn separators_len(text: &str) -> usize {
+    let mut len = 0;
+    loop {
+        let one = separator_len(&text[len..]);
+        if one == 0 {
+            return len;
+        }
+        len += one;
+    }
+}
+
+fn same_letter(a: char, b: char) -> bool {
+    a == b || a.to_lowercase().eq(b.to_lowercase())
+}
+
+/// The byte length of `word` at the start of `text`, in any case, or `None`.
+fn match_word(text: &str, word: &str) -> Option<usize> {
+    let mut chars = text.char_indices();
+    for want in word.chars() {
+        let (_, got) = chars.next()?;
+        if !same_letter(got, want) {
+            return None;
+        }
+    }
+    Some(chars.next().map_or(text.len(), |(at, _)| at))
+}
+
+/// Whether a folder name ends before `rest`: `D:\Users\name` must not match
+/// the start of `D:\Users\names` or `D:\Users\name.old`, but does match
+/// before a separator, a quote, a space, the end, or a full stop that ends
+/// a sentence.
+fn ends_a_name(rest: &str) -> bool {
+    if separator_len(rest) > 0 {
+        return true;
+    }
+    let mut chars = rest.chars();
+    match chars.next() {
+        None => true,
+        Some('.') => !chars.next().is_some_and(char::is_alphanumeric),
+        Some(c) => !(c.is_alphanumeric() || c == '_' || c == '-' || c == '$' || c == '~'),
+    }
+}
+
+/// The profile folder split into its parts (`C:`, `Users`, `<name>`), or
+/// `None` when it is too short to replace safely: a bare drive would turn
+/// every path on it into the placeholder.
+fn profile_parts(profile: &str) -> Option<Vec<&str>> {
+    let parts: Vec<&str> = profile
+        .split(['\\', '/'])
+        .filter(|p| !p.is_empty())
+        .collect();
+    (parts.len() >= 2).then_some(parts)
+}
+
+/// The byte length of the whole profile folder (`parts`) at the start of
+/// `text`, any case, with any run of separators between parts, or `None`.
+/// Covers a profile kept outside `Users` too.
+fn match_profile(text: &str, parts: &[&str]) -> Option<usize> {
+    let mut pos = 0;
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            let seps = separators_len(&text[pos..]);
+            if seps == 0 {
+                return None;
+            }
+            pos += seps;
+        }
+        pos += match_word(&text[pos..], part)?;
+    }
+    ends_a_name(&text[pos..]).then_some(pos)
+}
+
+/// How a `Users` segment is written before the name that follows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UsersLead {
+    /// A path: separators after `Users` (`\Users\`, `/Users//`, `Users%5C`).
+    Path,
+    /// A path flattened into one folder name with `-` for each separator
+    /// (`c--Users-<name>-Repos`), as some tools name a folder after a path.
+    Flattened,
+}
+
+/// Whether `before` ends with `%5C` or `%2F`.
+fn ends_with_encoded_separator(before: &str) -> bool {
+    let tail = before
+        .len()
+        .checked_sub(3)
+        .and_then(|start| before.get(start..));
+    tail.is_some_and(|t| ENCODED_SEPARATORS.iter().any(|e| t.eq_ignore_ascii_case(e)))
+}
+
+/// Whether `at` in `text` starts a path segment: the start, after a
+/// character that can't be inside a folder name's word, or after an
+/// encoded separator.
+fn starts_a_segment(text: &str, at: usize) -> bool {
+    let before = &text[..at];
+    let Some(prev) = before.chars().next_back() else {
+        return true;
+    };
+    if !(prev.is_alphanumeric() || prev == '_') {
+        return true;
+    }
+    ends_with_encoded_separator(before)
+}
+
+/// `before` without the run of separators (plain or encoded) at its end.
+fn trim_trailing_separators(before: &str) -> &str {
+    let mut rest = before;
+    loop {
+        let trimmed = rest.trim_end_matches(['\\', '/']);
+        if trimmed.len() < rest.len() {
+            rest = trimmed;
+        } else if ends_with_encoded_separator(rest) {
+            rest = &rest[..rest.len() - 3];
+        } else {
+            return rest;
+        }
+    }
+}
+
+/// Whether `head` ends with a drive (`C:`, or URL-encoded `C%3A`) that
+/// starts its word.
+fn ends_with_drive(head: &str) -> bool {
+    let colon_len = if head.ends_with(':') {
+        1
+    } else if head.len() >= 3
+        && head
+            .get(head.len() - 3..)
+            .is_some_and(|t| t.eq_ignore_ascii_case("%3a"))
+    {
+        3
+    } else {
+        return false;
+    };
+    let mut chars = head[..head.len() - colon_len].chars().rev();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.next().is_none_or(|c| !c.is_alphanumeric())
+}
+
+/// Whether `before` ends at the root of a drive, so a `Users` folder after
+/// it is the profiles folder: `C:\`, `\\?\C:\`, `C%3A%5C`, MSYS's and
+/// WSL's `/c/` and `/mnt/c/`, or a share's `\\PC\c$\`. Only there is the
+/// next folder taken as another account's: `github.com/users/<name>` or a
+/// game's `dod\users\maps` is not a profile.
+fn follows_a_drive_root(before: &str) -> bool {
+    let head = trim_trailing_separators(before);
+    if head.len() == before.len() {
+        return false;
+    }
+    if ends_with_drive(head) {
+        return true;
+    }
+    let segment = head.rsplit(['\\', '/']).next().unwrap_or(head);
+    let mut chars = segment.chars();
+    let letter = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    letter && matches!(chars.as_str(), "" | "$")
+}
+
+/// The byte length of a `Users` segment and the separators after it at the
+/// start of `rest`, and how it is written; `None` when `rest` doesn't start
+/// one. `prev` is the character before `rest`.
+fn users_lead(rest: &str, prev: Option<char>) -> Option<(usize, UsersLead)> {
+    let head = rest.get(..USERS_FOLDER.len())?;
+    if !head.eq_ignore_ascii_case(USERS_FOLDER) {
+        return None;
+    }
+    let tail = &rest[USERS_FOLDER.len()..];
+    let seps = separators_len(tail);
+    if seps > 0 {
+        return Some((USERS_FOLDER.len() + seps, UsersLead::Path));
+    }
+    let flattened = prev == Some('-') && tail.starts_with('-') && !tail.starts_with("--");
+    flattened.then_some((USERS_FOLDER.len() + 1, UsersLead::Flattened))
+}
+
+/// The byte length of the user's own folder name (or its short name) at
+/// the start of `rest`, when it ends there.
+fn own_name_len(rest: &str, names: &[&str], lead: UsersLead) -> Option<usize> {
+    names.iter().find_map(|name| {
+        let len = match_word(rest, name)?;
+        let after = &rest[len..];
+        let ends = ends_a_name(after) || (lead == UsersLead::Flattened && after.starts_with('-'));
+        ends.then_some(len)
+    })
+}
+
+/// Whether `name` starts with a shared profile folder that ends there
+/// (`All Users.` at the end of a sentence).
+fn starts_with_shared_profile(name: &str) -> bool {
+    SHARED_PROFILES.iter().any(|shared| {
+        name.get(..shared.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(shared))
+            && !name[shared.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+/// The byte length of another account's folder name at the start of
+/// `rest`: up to the next separator, or, when no separator follows (the
+/// path ends in a sentence), up to the first space or punctuation. `None`
+/// for a shared profile folder (`Public`), a variable (`%USERNAME%`), a
+/// placeholder or nothing.
+fn other_user_len(rest: &str) -> Option<usize> {
+    let mut end = rest.len();
+    let mut ends_at_separator = false;
+    for (at, c) in rest.char_indices() {
+        if separator_len(&rest[at..]) > 0 {
+            end = at;
+            ends_at_separator = true;
+            break;
+        }
+        if matches!(c, '"' | '\'' | '<' | '>' | '|' | '*' | '?' | ':') || c.is_control() {
+            end = at;
+            break;
+        }
+    }
+    let mut name = &rest[..end];
+    if starts_with_shared_profile(name) {
+        return None;
+    }
+    if !ends_at_separator {
+        if let Some(cut) = name.find([' ', ',', ';', ')', ']', '}']) {
+            name = &name[..cut];
+        }
+        name = name.trim_end_matches('.');
+    }
+    let shared = SHARED_PROFILES.iter().any(|s| s.eq_ignore_ascii_case(name));
+    let skip = name.is_empty()
+        || shared
+        || name.starts_with(['%', '<'])
+        || name.starts_with(char::is_whitespace);
+    (!skip).then_some(name.len())
+}
+
+/// The byte length of the profile's `drive` (`C:` and its separators) at
+/// the end of `before`, so `D:\Users\<short name>` becomes the placeholder
+/// whole; 0 when `before` doesn't end with it.
+fn drive_len_before(before: &str, drive: &str) -> usize {
+    let trimmed = before.trim_end_matches(['\\', '/']);
+    if trimmed.len() == before.len() || !drive.ends_with(':') {
+        return 0;
+    }
+    let Some(start) = trimmed.len().checked_sub(drive.len()) else {
+        return 0;
+    };
+    let is_drive = trimmed
+        .get(start..)
+        .is_some_and(|t| t.eq_ignore_ascii_case(drive));
+    let starts_a_word = trimmed[..start]
+        .chars()
+        .next_back()
+        .is_none_or(|c| !c.is_alphanumeric());
+    if is_drive && starts_a_word {
+        before.len() - start
+    } else {
+        0
+    }
+}
+
+/// What replaces the text around `at`: `back` bytes before it (the
+/// profile's drive) and `len` bytes from it.
+struct Replacement {
+    back: usize,
+    len: usize,
+    with: String,
+}
+
+/// What the scrub looks for: the profile's parts and every name its folder
+/// goes by.
+struct Targets<'a> {
+    parts: Vec<&'a str>,
+    names: Vec<&'a str>,
+}
+
+/// The replacement for a `Users` segment at `at` followed by the user's own
+/// folder name (all of it, and the profile's drive before it, become the
+/// placeholder) or another account's (only that name becomes `<user>`).
+fn replace_users_path(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replacement> {
+    let before = &text[..at];
+    let rest = &text[at..];
+    let (lead_len, lead) = users_lead(rest, before.chars().next_back())?;
+    let after = &rest[lead_len..];
+    if let Some(len) = own_name_len(after, &targets.names, lead) {
+        return Some(Replacement {
+            back: drive_len_before(before, targets.parts[0]),
+            len: lead_len + len,
+            with: PROFILE_PLACEHOLDER.to_string(),
+        });
+    }
+    // Another account's name is only taken from a profiles folder: a
+    // flattened name has no end we can trust, `Users` after a space can be
+    // the end of `All Users`, and a `users` folder elsewhere is not one.
+    if lead == UsersLead::Flattened || !follows_a_drive_root(before) {
+        return None;
+    }
+    let len = other_user_len(after)?;
+    Some(Replacement {
+        back: 0,
+        len: lead_len + len,
+        with: format!("{}{OTHER_USER_PLACEHOLDER}", &rest[..lead_len]),
+    })
+}
+
+/// The replacement that starts at `at`, if any: the whole profile folder,
+/// or a `Users` segment and a name after it.
+fn replacement_at(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replacement> {
+    if let Some(len) = match_profile(&text[at..], &targets.parts) {
+        return Some(Replacement {
+            back: 0,
+            len,
+            with: PROFILE_PLACEHOLDER.to_string(),
+        });
+    }
+    if !starts_a_segment(text, at) {
+        return None;
+    }
+    replace_users_path(text, at, targets)
+}
+
+/// `text` with every path to the user's profile folder replaced by
+/// [`PROFILE_PLACEHOLDER`] and another account's folder name by
+/// [`OTHER_USER_PLACEHOLDER`], in any case and any separator form (see the
+/// module's comment). Text with no such path comes back unchanged; so does
+/// all text when the profile is only a drive.
+pub fn scrub_text(text: &str, identity: &Identity) -> String {
+    let Some(parts) = profile_parts(&identity.profile) else {
+        return text.to_string();
+    };
+    let mut names: Vec<&str> = parts.last().into_iter().copied().collect();
+    names.extend(identity.short_name.as_deref());
+    let targets = Targets { parts, names };
+    let mut out = String::with_capacity(text.len());
+    let mut copied_to = 0;
+    let mut at = 0;
+    while at < text.len() {
+        if let Some(r) = replacement_at(text, at, &targets) {
+            // Never reach back into text already replaced.
+            let start = at - r.back.min(at - copied_to);
+            out.push_str(&text[copied_to..start]);
+            out.push_str(&r.with);
+            at += r.len;
+            copied_to = at;
+            continue;
+        }
+        at += text[at..].chars().next().map_or(1, char::len_utf8);
+    }
+    out.push_str(&text[copied_to..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROFILE: &str = r"D:\Users\Name";
+
+    fn scrub(text: &str) -> String {
+        scrub_text(text, &Identity::from_profile(PROFILE))
+    }
+
+    #[test]
+    fn a_backslash_path_becomes_the_placeholder() {
+        assert_eq!(
+            scrub(r"saved D:\Users\Name\Videos\a.mp4"),
+            r"saved %USERPROFILE%\Videos\a.mp4"
+        );
+    }
+
+    #[test]
+    fn a_forward_slash_path_in_another_case_is_replaced_too() {
+        assert_eq!(
+            scrub("opened d:/users/NAME/Desktop/x.dem"),
+            "opened %USERPROFILE%/Desktop/x.dem"
+        );
+    }
+
+    #[test]
+    fn a_debug_printed_path_with_doubled_backslashes_is_replaced() {
+        assert_eq!(
+            scrub(r#"path: "D:\\Users\\Name\\AppData""#),
+            r#"path: "%USERPROFILE%\\AppData""#
+        );
+    }
+
+    #[test]
+    fn a_longer_name_that_starts_the_same_is_another_account() {
+        assert_eq!(
+            scrub(r"D:\Users\Names\a and D:\Users\Name.old\b"),
+            r"D:\Users\<user>\a and D:\Users\<user>\b"
+        );
+    }
+
+    #[test]
+    fn the_profile_itself_at_the_end_of_a_sentence_is_replaced() {
+        assert_eq!(scrub(r"Home is D:\Users\Name."), "Home is %USERPROFILE%.");
+    }
+
+    #[test]
+    fn every_occurrence_on_a_line_is_replaced() {
+        assert_eq!(
+            scrub(r"D:\Users\Name\a -> D:/Users/name/b"),
+            r"%USERPROFILE%\a -> %USERPROFILE%/b"
+        );
+    }
+
+    #[test]
+    fn text_around_non_ascii_letters_survives() {
+        assert_eq!(
+            scrub(r"Spieler Jürgen in D:\Users\Name\dod — ok"),
+            r"Spieler Jürgen in %USERPROFILE%\dod — ok"
+        );
+    }
+
+    #[test]
+    fn a_non_ascii_user_name_matches_in_any_case() {
+        assert_eq!(
+            scrub_text(
+                r"D:\USERS\JOSÉ\x",
+                &Identity::from_profile(r"D:\Users\josé")
+            ),
+            r"%USERPROFILE%\x"
+        );
+    }
+
+    #[test]
+    fn a_profile_that_is_only_a_drive_replaces_nothing() {
+        let text = r"C:\Games\x and D:\Users\Other\y";
+        assert_eq!(scrub_text(text, &Identity::from_profile(r"D:\")), text);
+        assert_eq!(scrub_text(text, &Identity::from_profile("")), text);
+    }
+
+    #[test]
+    fn player_names_and_steam_ids_are_kept() {
+        let line = "m00cat (STEAM_0:1:6155141) killed Name";
+        assert_eq!(scrub(line), line);
+    }
+
+    #[test]
+    fn the_same_word_as_a_spray_or_clip_name_is_kept() {
+        let line =
+            r"[hooks] spray: built name_teamwork.png; clip wh_ply3_m1_h1_Name_r10_6k_10.0.avi";
+        assert_eq!(scrub(line), line);
+    }
+
+    // The shapes below are taken from real logs, with a made-up name.
+
+    #[test]
+    fn studios_relative_viewdemo_path_is_replaced() {
+        assert_eq!(
+            scrub(
+                r#"[preview] in place: sent "viewdemo "../../../../../../Users/Name/Downloads/scrim.dem"" to the running game"#
+            ),
+            r#"[preview] in place: sent "viewdemo "../../../../../../%USERPROFILE%/Downloads/scrim.dem"" to the running game"#
+        );
+    }
+
+    #[test]
+    fn a_relative_path_after_the_games_folder_is_replaced() {
+        assert_eq!(
+            scrub(
+                r"Analysis server: the game asked for C:\Program Files (x86)\Steam\steamapps\common\Half-Life\dod\../../../../../../Users/Name/Downloads/a.dem"
+            ),
+            r"Analysis server: the game asked for C:\Program Files (x86)\Steam\steamapps\common\Half-Life\dod\../../../../../../%USERPROFILE%/Downloads/a.dem"
+        );
+    }
+
+    #[test]
+    fn a_hook_line_with_an_unquoted_relative_path_is_replaced() {
+        assert_eq!(
+            scrub(r"remote: Studio ran viewdemo ../../../../../../Users/name/Downloads/x"),
+            r"remote: Studio ran viewdemo ../../../../../../%USERPROFILE%/Downloads/x"
+        );
+    }
+
+    #[test]
+    fn a_path_with_its_drive_taken_off_is_replaced() {
+        assert_eq!(
+            scrub(r"fast_load: load /Users/Name/AppData/Local/Temp/x.dem"),
+            r"fast_load: load /%USERPROFILE%/AppData/Local/Temp/x.dem"
+        );
+    }
+
+    #[test]
+    fn a_json_path_with_doubled_backslashes_and_no_drive_is_replaced() {
+        assert_eq!(
+            scrub(r#"{"out":"\\Users\\Name\\Videos"}"#),
+            r#"{"out":"\\%USERPROFILE%\\Videos"}"#
+        );
+    }
+
+    #[test]
+    fn a_url_encoded_path_is_replaced() {
+        assert_eq!(
+            scrub("file=C%3A%5CUsers%5CName%5Cx and %2fusers%2fname%2fy"),
+            "file=C%3A%5C%USERPROFILE%%5Cx and %2f%USERPROFILE%%2fy"
+        );
+    }
+
+    #[test]
+    fn msys_wsl_unc_and_long_path_forms_are_replaced() {
+        assert_eq!(scrub("/c/Users/Name/x"), "/c/%USERPROFILE%/x");
+        assert_eq!(scrub("/mnt/c/Users/Name/x"), "/mnt/c/%USERPROFILE%/x");
+        assert_eq!(scrub(r"\\?\D:\Users\Name\x"), r"\\?\%USERPROFILE%\x");
+        assert_eq!(scrub(r"\\PC\c$\Users\Name\x"), r"\\PC\c$\%USERPROFILE%\x");
+        assert_eq!(
+            scrub(r"\Device\HarddiskVolume3\Users\Name\x"),
+            r"\Device\HarddiskVolume3\%USERPROFILE%\x"
+        );
+    }
+
+    #[test]
+    fn a_path_without_a_separator_before_users_is_replaced() {
+        assert_eq!(
+            scrub(r#""Users/Name/Downloads""#),
+            r#""%USERPROFILE%/Downloads""#
+        );
+    }
+
+    #[test]
+    fn a_path_flattened_into_a_folder_name_is_replaced() {
+        assert_eq!(
+            scrub(r"Temp\claude\c--Users-Name-Repos-x\scratch"),
+            r"Temp\claude\c--%USERPROFILE%-Repos-x\scratch"
+        );
+    }
+
+    #[test]
+    fn the_short_name_is_replaced_with_its_drive() {
+        let identity = Identity {
+            short_name: Some("NAMESO~1".to_string()),
+            ..Identity::from_profile(r"D:\Users\Name Someone")
+        };
+        assert_eq!(
+            scrub_text(r"temp D:\Users\NAMESO~1\AppData\Local\Temp\x", &identity),
+            r"temp %USERPROFILE%\AppData\Local\Temp\x"
+        );
+        assert_eq!(
+            scrub_text(r"D:\Users\Name Someone\x", &identity),
+            r"%USERPROFILE%\x"
+        );
+    }
+
+    #[test]
+    fn another_accounts_profile_name_becomes_user() {
+        assert_eq!(
+            scrub(r"D:\Users\Other\Desktop\a.dem"),
+            r"D:\Users\<user>\Desktop\a.dem"
+        );
+        assert_eq!(scrub(r"D:\Users\Other Person\x"), r"D:\Users\<user>\x");
+        assert_eq!(
+            scrub(r"home is D:\Users\other."),
+            r"home is D:\Users\<user>."
+        );
+        assert_eq!(scrub(r"D:\Users\other is gone"), r"D:\Users\<user> is gone");
+    }
+
+    #[test]
+    fn a_users_folder_that_is_not_the_profiles_folder_is_kept() {
+        for text in [
+            "https://github.com/users/someone/projects",
+            r"D:\Games\dod\users\maps\x.bsp",
+            "group:users/admins",
+        ] {
+            assert_eq!(scrub(text), text);
+        }
+    }
+
+    #[test]
+    fn another_account_after_a_share_msys_or_long_path_root_becomes_user() {
+        assert_eq!(scrub(r"\\PC\c$\Users\Other\x"), r"\\PC\c$\Users\<user>\x");
+        assert_eq!(scrub("/mnt/c/Users/Other/x"), "/mnt/c/Users/<user>/x");
+        assert_eq!(scrub(r"\\?\D:\Users\Other\x"), r"\\?\D:\Users\<user>\x");
+        assert_eq!(
+            scrub("D%3A%5CUsers%5COther%5Cx"),
+            "D%3A%5CUsers%5C<user>%5Cx"
+        );
+    }
+
+    #[test]
+    fn all_users_at_the_end_of_a_sentence_is_kept() {
+        let text = r"It is in D:\Users\All Users.";
+        assert_eq!(scrub(text), text);
+    }
+
+    #[test]
+    fn shared_profile_folders_are_kept() {
+        let text =
+            r"D:\Users\Public\a D:\Users\Default\b D:\Users\All Users\c D:\Users\Default User\d";
+        assert_eq!(scrub(text), text);
+    }
+
+    #[test]
+    fn a_variable_or_a_bare_users_folder_is_kept() {
+        let text = r"D:\Users\%USERNAME%\x and D:\Users\ and the users said hi";
+        assert_eq!(scrub(text), text);
+    }
+}

@@ -1,5 +1,6 @@
 // Realistic, awkward data for the widget-sizing checks (#46): long file names,
 // long paths, many rows, long player names. Mocked IPC only.
+import { waitForBoot } from './fixtures.js';
 
 const LONG_DIR = 'D:/Demos/Clan Matches/2026/Season 14 - Regular Season Playoff Round/Week 07 vs The Extraordinarily Long Clan Name Gaming';
 
@@ -108,6 +109,7 @@ export async function bootWithDemos(page, count, extra = {}) {
     };
   }, [demos, LONG_DIR, extra, LONG_SETTINGS]);
   await page.goto('/index.html');
+  await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
   await page.locator('#master-demo-table-body tr').nth(count - 1).waitFor();
 }

@@ -107,6 +107,7 @@ async function runRenames(kind, count, run, toast) {
     followRenames(outcome.renamed);
     if (outcome.renamed.length) showToast(toast(outcome.renamed.length), 'success');
     reportFailures(outcome.failed);
+    reportGivenUp(outcome.given_up ?? []);
   } catch {
     // ipc_bridge already said why.
   } finally {
@@ -344,6 +345,13 @@ function reportFailures(failed) {
   console.error('Demo renames that failed:', failed);
   const first = failed[0];
   showToast(STRINGS.DEMO_RENAME.failedToast(failed.length, `${first.from}: ${first.error}`), 'error');
+}
+
+/** Renames Undo gave up putting back: their demos keep their new names. */
+function reportGivenUp(givenUp) {
+  if (!givenUp.length) return;
+  const first = givenUp[0];
+  showToast(STRINGS.DEMO_RENAME.givenUpToast(givenUp.length, `${fileNameOf(first.to)} (was ${fileNameOf(first.from)})`), 'warning');
 }
 
 async function applyRenames() {

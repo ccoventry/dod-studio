@@ -53,6 +53,7 @@
                 <button class="menu-dropdown-item" id="update-check-btn" data-str="FOOTER.CHECK_UPDATES_BUTTON" data-str-title="FOOTER.CHECK_UPDATES_TITLE" title="Check for app updates">Check for Updates</button>
                 <!-- #1013: whats_new.js. -->
                 <button class="menu-dropdown-item" id="whats-new-menu-btn" data-str="WHATS_NEW.MENU_ITEM" data-str-title="WHATS_NEW.MENU_ITEM_TITLE">What's New</button>
+                <button class="menu-dropdown-item" id="report-menu-btn" data-str="REPORT.MENU_ITEM" data-str-title="REPORT.MENU_ITEM_TITLE">Report a problem / Suggest something…</button>
                 <button class="menu-dropdown-item" id="view-logs-btn" data-str="FOOTER.VIEW_LOGS_BUTTON" data-str-title="FOOTER.VIEW_LOGS_TITLE" title="Open today's activity log in Explorer">View Logs</button>
                 <button class="menu-dropdown-item" id="setup-menu-btn" data-str="SETUP.MENU_ITEM" data-str-title="SETUP.MENU_ITEM_TITLE">Setup…</button>
                 <button class="menu-dropdown-item" id="about-menu-btn" data-str="NAV.ABOUT_MENU">About</button>
@@ -2396,6 +2397,55 @@
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">
           <button id="whats-new-fetch-btn" data-str="WHATS_NEW.FETCH_BUTTON" data-str-title="WHATS_NEW.FETCH_TITLE" hidden>Read GitHub's list</button>
           <button id="whats-new-close-btn" data-str="UPDATE_MODAL.CLOSE_BUTTON">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Report a problem / Suggest something (#934), report_problem.js: the
+         file and version lists are drawn by the module. -->
+    <div id="report-modal" class="modal" style="display: none;">
+      <div class="modal-content report-content" role="dialog" aria-labelledby="report-title">
+        <h2 id="report-title" data-str="REPORT.TITLE">Report a problem or suggest something</h2>
+        <div class="report-scroll">
+          <fieldset class="report-choice">
+            <legend data-str="REPORT.KIND_LABEL">This is</legend>
+            <label><input type="radio" name="report-kind" value="problem" checked /> <span data-str="REPORT.KIND_PROBLEM">A problem</span></label>
+            <label><input type="radio" name="report-kind" value="suggestion" /> <span data-str="REPORT.KIND_SUGGESTION">A suggestion</span></label>
+          </fieldset>
+          <fieldset class="report-choice" id="report-where">
+            <legend data-str="REPORT.WHERE_LABEL">Where did it happen?</legend>
+            <label><input type="radio" name="report-where" value="studio" checked /> <span data-str="REPORT.WHERE_STUDIO">In Studio</span></label>
+            <label><input type="radio" name="report-where" value="game" /> <span data-str="REPORT.WHERE_GAME">In the game</span></label>
+            <label><input type="radio" name="report-where" value="capture" /> <span data-str="REPORT.WHERE_CAPTURE">A capture or a render</span></label>
+          </fieldset>
+          <label class="report-label" for="report-description" data-str="REPORT.DESCRIPTION_LABEL">What happened, or what would you like?</label>
+          <textarea id="report-description" class="report-description" rows="6"></textarea>
+          <h3 data-str="REPORT.FILES_LABEL">Attach</h3>
+          <ul id="report-files" class="report-files"></ul>
+          <!-- Looking for the logs / none found: drawn by report_problem.js. -->
+          <p id="report-files-status" class="status-text" hidden></p>
+          <h3 data-str="REPORT.VERSIONS_LABEL">Always included</h3>
+          <ul id="report-versions" class="report-versions"></ul>
+          <p class="report-privacy" data-str="REPORT.PRIVACY"></p>
+          <div id="report-progress" class="report-progress" hidden>
+            <div class="progress-bar-container"><div class="progress-bar-fill"></div></div>
+            <p id="report-progress-text" class="status-text"></p>
+          </div>
+          <div id="report-saved" class="report-saved" hidden>
+            <p id="report-saved-text"></p>
+            <p id="report-files-gone" class="report-too-big" hidden></p>
+            <p id="report-too-big" class="report-too-big" hidden></p>
+            <div class="report-send-buttons">
+              <button id="report-github-btn" data-str="REPORT.GITHUB_BUTTON" data-str-title="REPORT.GITHUB_TITLE">Open a GitHub issue</button>
+              <button id="report-other-way-btn" data-str="REPORT.OTHER_WAY_BUTTON" data-str-title="REPORT.OTHER_WAY_TITLE">Show the file and copy the text</button>
+            </div>
+            <p class="report-public" data-str="REPORT.GITHUB_PUBLIC"></p>
+            <p id="report-next" class="report-next"></p>
+          </div>
+        </div>
+        <div class="report-footer">
+          <button id="report-close-btn" data-str="REPORT.CLOSE_BUTTON">Close</button>
+          <button id="report-save-btn" class="primary-btn" data-str="REPORT.SAVE_BUTTON" disabled>Save report…</button>
         </div>
       </div>
     </div>

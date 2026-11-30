@@ -83,6 +83,11 @@ pub const MIGRATIONS: &[Migration] = &[
         to: 18,
         upgrade: v17_to_v18,
     },
+    Migration {
+        from: 18,
+        to: 19,
+        upgrade: v18_to_v19,
+    },
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
@@ -385,6 +390,48 @@ fn v17_to_v18(analysis: &mut Value) -> Upgrade {
     Upgrade::Done
 }
 
+/// #1555: `demo_info.playback_time` sums only the playback entries' track
+/// times, not the LOADING entry's too. An entry keeps the sum and not the
+/// entries behind it, but it also holds the server-clock span
+/// (`state.current_time.real_offset`), which a LOADING track time can't
+/// inflate. A sum well over that span, by a minute or more, is the doubled
+/// length, so that demo is read again; every other entry (all but 8 of 528
+/// measured, and a damaged demo among them just costs one re-parse) is what
+/// v19 writes. An entry with no span upgrades as it is.
+fn v18_to_v19(analysis: &mut Value) -> Upgrade {
+    let time = analysis
+        .pointer("/demo_info/playback_time")
+        .and_then(Value::as_f64);
+    let span = analysis
+        .pointer("/state/current_time/real_offset")
+        .and_then(duration_secs);
+    let (Some(time), Some(span)) = (time, span) else {
+        return Upgrade::Done;
+    };
+    if span > 0.0
+        && time / span > INFLATED_PLAYBACK_RATIO
+        && time - span > INFLATED_PLAYBACK_EXCESS_SECS
+    {
+        return Upgrade::NeedsReparse(INFLATED_PLAYBACK_TIME);
+    }
+    Upgrade::Done
+}
+
+/// A playback time over this many times the server-clock span is suspect.
+const INFLATED_PLAYBACK_RATIO: f64 = 1.5;
+
+/// ... and only when it exceeds the span by more than this many seconds.
+const INFLATED_PLAYBACK_EXCESS_SECS: f64 = 60.0;
+
+const INFLATED_PLAYBACK_TIME: &str = "its playback time counts the loading entry's track time too";
+
+/// A serialized `Duration` (`{"secs": .., "nanos": ..}`) in seconds.
+fn duration_secs(value: &Value) -> Option<f64> {
+    let secs = value.get("secs")?.as_u64()? as f64;
+    let nanos = value.get("nanos")?.as_u64()? as f64;
+    Some(secs + nanos / 1e9)
+}
+
 /// An entry [`v17_to_v18`] sends back to the demo: frames, but no playback
 /// time.
 fn has_no_playback_time(time: f64, frames: f64) -> bool {
@@ -517,15 +564,57 @@ mod tests {
     /// post-pause replay twice, and only the demo's frames tell which of its
     /// kills, chat and captures were the replay's.
     /// Nor v17 from anything older than v16 (#1539): a step exists only from
-    /// v16, so older entries stay a miss. v18 (#1541) has a step from v17.
+    /// v16, so older entries stay a miss. v18 (#1541) has a step from v17,
+    /// and v19 (#1555) one from v18.
     #[test]
-    fn only_v16_and_v17_entries_upgrade_to_18() {
-        assert_eq!(super::super::SCHEMA_VERSION, 18);
+    fn only_v16_to_v18_entries_upgrade_to_19() {
+        assert_eq!(super::super::SCHEMA_VERSION, 19);
         for version in 0..16 {
             assert!(!upgrades_from(version), "v{version}");
         }
         assert!(upgrades_from(16));
         assert!(upgrades_from(17));
+        assert!(upgrades_from(18));
+    }
+
+    #[test]
+    fn a_v18_entry_is_reparsed_only_when_its_time_is_far_over_the_server_clock_span() {
+        let entry = |time: f64, span: serde_json::Value| {
+            json!({"demo_info": {"playback_time": time},
+                   "state": {"current_time": {"real_offset": span}}})
+        };
+        let secs = |s: u64| json!({"secs": s, "nanos": 0});
+        // recovered_m3_h2_v10.dem (#1555): 2680.70 s over a 1345 s span.
+        assert_eq!(
+            v18_to_v19(&mut entry(2680.7, secs(1345))),
+            Upgrade::NeedsReparse(INFLATED_PLAYBACK_TIME)
+        );
+        // A normal demo, and one just under the ratio.
+        for (time, span) in [(1345.5, 1345), (2000.0, 1400)] {
+            let mut value = entry(time, secs(span));
+            let before = value.clone();
+            assert_eq!(v18_to_v19(&mut value), Upgrade::Done, "{time}/{span}");
+            assert_eq!(value, before);
+        }
+        // Over the ratio but not by a minute: a short demo, left alone.
+        assert_eq!(v18_to_v19(&mut entry(80.0, secs(30))), Upgrade::Done);
+        // Just over both thresholds.
+        assert_eq!(
+            v18_to_v19(&mut entry(121.0, secs(60))),
+            Upgrade::NeedsReparse(INFLATED_PLAYBACK_TIME)
+        );
+    }
+
+    #[test]
+    fn a_v18_entry_with_no_usable_server_clock_span_upgrades_as_it_is() {
+        for mut value in [
+            json!({"demo_info": {"playback_time": 2680.7}, "state": {"current_time": {"real_offset": {"secs": 0, "nanos": 0}}}}),
+            json!({"demo_info": {"playback_time": 2680.7}, "state": {"current_time": {}}}),
+            json!({"demo_info": {"playback_time": 2680.7}}),
+            json!({"state": {"current_time": {"real_offset": {"secs": 5, "nanos": 0}}}}),
+        ] {
+            assert_eq!(v18_to_v19(&mut value), Upgrade::Done);
+        }
     }
 
     #[test]

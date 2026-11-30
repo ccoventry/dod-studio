@@ -2,7 +2,7 @@
 // notes from the bundled file, the other versions from the backend's
 // release_history, the update window's pending notes, and the first-start
 // toast.
-import { test, expect } from './fixtures.js';
+import { test, expect, waitForBoot } from './fixtures.js';
 
 const BUNDLED = [
   'See assets below to download.',
@@ -56,6 +56,7 @@ const historyCalls = (page) => page.evaluate(() => window.__mockInvocations
 
 async function openFromHelp(page) {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   await page.evaluate(() => document.querySelector('#whats-new-menu-btn').click());
   await expect(page.locator('#whats-new-modal')).toBeVisible();
@@ -130,6 +131,7 @@ test('a failed GitHub read says so and keeps the saved copy', async ({ page }) =
 test("the first start after an update offers What's New in a toast", async ({ page }) => {
   await boot(page, { seen: '0.0.0-older' });
   await page.goto('/index.html');
+  await waitForBoot(page);
   const toast = page.locator('#toast-container .toast', { hasText: 'DoD Studio updated to v0.0.0-e2e.' });
   await expect(toast).toBeVisible();
   await toast.locator('button').click();
@@ -140,6 +142,7 @@ test("the first start after an update offers What's New in a toast", async ({ pa
 test("About's button opens it, and the update window shows a pending update's notes", async ({ page }) => {
   await boot(page);
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   await expect(page.locator('#toast-container .toast', { hasText: 'updated to' })).toHaveCount(0);
   await page.evaluate(() => document.querySelector('#about-menu-btn').click());
