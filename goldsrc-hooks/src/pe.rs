@@ -231,8 +231,6 @@ pub unsafe fn code_range(base: *mut u8) -> Option<(usize, usize)> {
 /// against.
 ///
 /// Safety: `base` must point at a fully-mapped, valid PE image.
-// Only `demo_seek`'s 32-bit half calls it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub unsafe fn image_identity(base: *mut u8) -> Option<(u32, u32)> {
     unsafe {
         let nt = nt_headers(base);
@@ -244,5 +242,47 @@ pub unsafe fn image_identity(base: *mut u8) -> Option<(u32, u32)> {
         let optional = &(*nt).optional_header as *const ImageOptionalHeader32 as *const u8;
         let size_of_image = std::ptr::read_unaligned(optional.add(56) as *const u32);
         Some(((*nt).file_header.time_date_stamp, size_of_image))
+    }
+}
+
+/// Which build a module is, for a log line: its `TimeDateStamp` and
+/// `SizeOfImage` (see [`image_identity`]), so a user's log names the build a
+/// signature or table didn't know.
+pub fn identity_text(identity: Option<(u32, u32)>) -> String {
+    match identity {
+        Some((stamp, size)) => format!("timestamp {stamp:#x}, size {size:#x}"),
+        None => "no readable PE header".to_string(),
+    }
+}
+
+/// The reason code that only trusts the builds it was checked against gives
+/// for any other build of `dll`, with that build's identity.
+// Only the 32-bit modules that check a build call it.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+pub fn unknown_build(dll: &str, identity: Option<(u32, u32)>) -> String {
+    format!(
+        "{dll} is a build this was not checked against ({})",
+        identity_text(identity)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_build_is_named_by_its_timestamp_and_size() {
+        assert_eq!(
+            unknown_build("GameUI.dll", Some((0x5f28_cefc, 0xe_3000))),
+            "GameUI.dll is a build this was not checked against (timestamp 0x5f28cefc, size 0xe3000)"
+        );
+    }
+
+    #[test]
+    fn a_module_without_a_readable_header_says_so() {
+        assert_eq!(
+            unknown_build("vgui2.dll", None),
+            "vgui2.dll is a build this was not checked against (no readable PE header)"
+        );
     }
 }

@@ -1296,21 +1296,26 @@ mod hook {
     }
 
     fn install(gameui: usize, filesystem: usize) -> Result<String, String> {
-        let ui = identity(gameui).and_then(|(stamp, size)| {
+        let ui_identity = identity(gameui);
+        let ui = ui_identity.and_then(|(stamp, size)| {
             GAMEUI_BUILDS
                 .iter()
                 .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
         });
         let Some(ui) = ui else {
-            return Err("GameUI.dll is a build this was not checked against".into());
+            return Err(crate::pe::unknown_build("GameUI.dll", ui_identity));
         };
-        let fs_build = identity(filesystem).and_then(|(stamp, size)| {
+        let fs_identity = identity(filesystem);
+        let fs_build = fs_identity.and_then(|(stamp, size)| {
             FILESYSTEM_BUILDS
                 .iter()
                 .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
         });
         let Some(fs_build) = fs_build else {
-            return Err("FileSystem_Stdio.dll is a build this was not checked against".into());
+            return Err(crate::pe::unknown_build(
+                "FileSystem_Stdio.dll",
+                fs_identity,
+            ));
         };
         let create =
             unsafe { GetProcAddress(filesystem as _, c"CreateInterface".as_ptr() as *const u8) }

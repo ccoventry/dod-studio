@@ -82,6 +82,12 @@ mod demos_tab;
 mod panel_toggles;
 /// The Settings tab's changes and the layout files, kept between launches.
 mod saved_settings;
+/// The game's own console and VCR bar kept in use where the window can't open.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit build has a window to open")
+)]
+mod unavailable;
 
 use demos_tab::*;
 pub(crate) use panel_toggles::viewdemo_in_panel;
@@ -1048,6 +1054,8 @@ mod hook {
     mod demos_tab;
     /// The Demos tab's counting bar (#409).
     mod folder_progress;
+    /// Which GameUI.dll build the window runs on, checked once (#1567).
+    mod gameui_build;
     /// The icons in the Demos tab's list (#779).
     mod list_icons;
     /// The Playback tab's loading progress (#465).
@@ -1070,6 +1078,8 @@ mod hook {
     mod vcr_sync;
 
     use demos_tab::*;
+    use gameui_build::gameui;
+    pub(super) use gameui_build::lasting_reason;
 
     type Vpanel = u32;
     type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;
@@ -1516,17 +1526,6 @@ mod hook {
                 )
             }
         }
-    }
-
-    fn gameui() -> Result<(usize, &'static Build), String> {
-        let base = module(c"GameUI.dll").ok_or("GameUI.dll is not loaded yet")?;
-        // Safety: a module handle the loader gave us.
-        let identity = unsafe { crate::pe::image_identity(base as *mut u8) };
-        BUILDS
-            .iter()
-            .find(|b| identity == Some((b.time_date_stamp, b.size_of_image)))
-            .map(|b| (base, b))
-            .ok_or_else(|| "GameUI.dll is a build this was not checked against".to_string())
     }
 
     /// The panel GameUI's own dialogs hang from: `TaskBar`, the parent of its
@@ -2607,7 +2606,8 @@ mod hook {
     }
 
     /// After the console key: once the console window is up, hides it and
-    /// opens our window on the Console tab, its input line focused.
+    /// opens our window on the Console tab, its input line focused. Where
+    /// the window can't open, the console window stays (`unavailable`).
     unsafe fn console_to_tab(vgui: &Vgui) {
         let pending = CONSOLE_PENDING.load(Ordering::Relaxed);
         if pending == 0 {
@@ -2619,17 +2619,34 @@ mod hook {
                 return;
             };
             CONSOLE_PENDING.store(0, Ordering::Relaxed);
-            vgui.set_visible(console, false);
-            CONSOLE_OPENED_BY_KEY.store(true, Ordering::Release);
-            let line = match ensure_window(vgui, false)
-                .and_then(|(object, vp, _)| show(vgui, object, vp, Some(CONSOLE_PAGE)))
-            {
-                Ok(state) => format!("the console key opened the Console tab -- {state}"),
-                Err(why) => format!("the console key could not open the Console tab -- {why}"),
+            let done = unavailable::console_key(
+                lasting_reason(),
+                |on| {
+                    vgui.set_visible(console, on);
+                    CONSOLE_OPENED_BY_KEY.store(!on, Ordering::Release);
+                },
+                || {
+                    ensure_window(vgui, false)
+                        .and_then(|(object, vp, _)| show(vgui, object, vp, Some(CONSOLE_PAGE)))
+                },
+            );
+            let line = match done {
+                unavailable::ConsoleKey::Tab(state) => {
+                    // The input line gets the keyboard once it is on the tab
+                    // and the window's own Activate has run: a few frames
+                    // from now.
+                    FOCUS_ENTRY.store(FOCUS_ENTRY_FRAMES, Ordering::Relaxed);
+                    format!("the console key opened the Console tab -- {state}")
+                }
+                unavailable::ConsoleKey::KeptStock(why) => {
+                    unavailable::note("the console key opened the game's own console", &why);
+                    return;
+                }
+                unavailable::ConsoleKey::StockBack(why) => {
+                    unavailable::note_back(&why);
+                    return;
+                }
             };
-            // The input line gets the keyboard once it is on the tab and the
-            // window's own Activate has run: a few frames from now.
-            FOCUS_ENTRY.store(FOCUS_ENTRY_FRAMES, Ordering::Relaxed);
             crate::debug::report(&format!("studio_panel: {line}"));
         }
     }
@@ -2789,6 +2806,10 @@ mod hook {
                 VIEWDEMO_PENDING.store(pending - 1, Ordering::Relaxed);
                 if vgui.bar().is_some_and(|bar| vgui.visible(bar)) {
                     VIEWDEMO_PENDING.store(0, Ordering::Relaxed);
+                    if let Some(why) = lasting_reason() {
+                        unavailable::note("viewdemo kept the game's own VCR bar", &why);
+                        return;
+                    }
                     let line = match ensure_window(&vgui, false)
                         .and_then(|(object, vp, _)| show(&vgui, object, vp, Some(PLAYBACK_PAGE)))
                     {
@@ -3407,6 +3428,17 @@ fn request(argument: Option<&str>) -> Result<Request, String> {
 /// `1` opens it, `0` closes it, `reset` writes the default layouts back and
 /// rebuilds it, a tab's name (`highlights`) opens it on that tab.
 pub unsafe extern "C" fn command() {
+    // Said in full once a session; after that, one short console line.
+    #[cfg(target_arch = "x86")]
+    if let Some(why) = hook::lasting_reason() {
+        if let unavailable::Said::Again(times) = unavailable::note("ds_ui_panel did nothing", &why)
+        {
+            crate::commands::console_print(&format!(
+                "{NAME}: the DoD Studio window can't open on this install (reason above; asked {times} times this session)\n"
+            ));
+        }
+        return;
+    }
     let result: Result<String, String> = request(argument().as_deref()).and_then(|request| {
         #[cfg(target_arch = "x86")]
         if let Request::Tab(page) = request {

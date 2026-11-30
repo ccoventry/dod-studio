@@ -151,7 +151,7 @@ mod hook {
         let build = GAMEUI_BUILDS
             .iter()
             .find(|b| identity == Some((b.time_date_stamp, b.size_of_image)))
-            .ok_or("GameUI.dll is a build this was not checked against")?;
+            .ok_or_else(|| crate::pe::unknown_build("GameUI.dll", identity))?;
         let site = base + build.call_site;
         let original = base + build.panel_on_command;
         // Safety: inside the identified image; checked before anything is written.
