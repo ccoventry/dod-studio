@@ -577,6 +577,26 @@ pub fn rename_bad_name(name: &str) -> String {
     format!("`{name}` isn't a usable demo name")
 }
 
+/// An Undo left renames it was refused for now, to try on the next Undo.
+pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
+    format!(
+        "[Rename Demos] {count} rename(s) could not be undone for now and are tried again on the next Undo (log {log})"
+    )
+}
+
+/// A second Undo put none of the waiting renames back, so they were given
+/// up and the next Undo reaches the batch before.
+pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
+    format!(
+        "[Rename Demos] {count} rename(s) still could not be undone and were given up; the next Undo reaches the batch before (log {log})"
+    )
+}
+
+/// A rename log could not be written.
+pub fn rename_log_not_saved(log: impl Display, err: impl Display) -> String {
+    format!("[Rename Demos] the undo log `{log}` could not be saved ({err})")
+}
+
 // ── capture_engine/watch.rs (#237) ────────────────────────────────────────
 // Activity-log lines and the reasons a batch fails with.
 

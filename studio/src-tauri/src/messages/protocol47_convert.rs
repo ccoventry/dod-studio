@@ -79,10 +79,10 @@ pub fn record_not_started(dir: impl Display, err: impl Display) -> String {
 pub fn undo_started(which: &UndoWhich) -> String {
     match which {
         UndoWhich::LastBatch => "[protocol 47] undoing the last convert".to_string(),
-        UndoWhich::Demos(paths) => {
+        UndoWhich::Demos(rows) => {
             format!(
                 "[protocol 47] putting back {} converted demo(s)",
-                paths.len()
+                rows.len()
             )
         }
     }

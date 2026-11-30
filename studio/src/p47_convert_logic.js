@@ -39,6 +39,32 @@ export function convertedNote(converted) {
   return null;
 }
 
+/** What a Converted here row's Undo or Forget sends: its path and the
+ *  record entry it was listed from, so two sticks used at one drive letter
+ *  with the same demo path are never confused (#1561). */
+export function entryRefOf(converted) {
+  return { path: converted.path, record: converted.record, index: converted.index };
+}
+
+/** The status line after Forget on the Converted here row for `name`: what
+ *  the backend forgot (`count`, how many entries it found), not what was
+ *  asked. */
+export function forgetResultText(name, count) {
+  return count ? STRINGS.P47.forgotten(name) : STRINGS.P47.forgetNothing(name);
+}
+
+/** The same for a cut-short row that waits to be finished. */
+export function waitingForgetResultText(name, count) {
+  return count ? STRINGS.P47.waitingForgotten(name) : STRINGS.P47.forgetNothing(name);
+}
+
+/** Why a Converted here row's Undo is off, for its tooltip, or null when it
+ *  can run: its files are away (the backend's `away`), so it would only be
+ *  refused (#1561). */
+export function undoOffTitle(converted) {
+  return converted?.away ? STRINGS.P47.undoAwayTitle(converted.away) : null;
+}
+
 /** Whether a listed demo starts ticked: not when a converted copy of it sits
  *  in another folder, so converting it again is a choice. */
 export function tickedByDefault(demo) {

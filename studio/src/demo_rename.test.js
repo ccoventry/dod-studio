@@ -270,6 +270,12 @@ describe('Rename and Undo progress (#958)', () => {
     expect(renameDoneLine('undo', { renamed: [{}], failed: [{}, {}] }, '0.1 s'))
       .toBe("Put back 1 demo in 0.1 s. 2 couldn't be renamed.");
   });
+  it('says when Undo gave up renames, and that their demos keep their new names', () => {
+    expect(renameDoneLine('undo', { renamed: [], failed: [{}], given_up: [{}] }, '0.1 s'))
+      .toBe("Put back 0 demos in 0.1 s. 1 couldn't be renamed. Gave up putting back 1 rename: that demo keeps its new name.");
+    expect(renameDoneLine('undo', { renamed: [], failed: [{}, {}], given_up: [{}, {}] }, '0.1 s'))
+      .toContain('Gave up putting back 2 renames: those demos keep their new names.');
+  });
 });
 
 describe('Use as names (#686)', () => {

@@ -100,7 +100,7 @@ test('Undo on a converted demo puts that one back', async ({ page }) => {
   await page.evaluate(() => {
     window.__listing = {
       old: [],
-      converted: [{ path: 'C:\\demos\\a.dem', kept: 'C:\\demos\\a_p47.dem', twin: null, record: 'r.json' }],
+      converted: [{ path: 'C:\\demos\\a.dem', kept: 'C:\\demos\\a_p47.dem', twin: null, record: 'r.json', index: 2 }],
     };
     window.__mockInvokeHandlers.undo_protocol47_convert_cmd = ({ request }) => {
       window.__request = request;
@@ -112,7 +112,7 @@ test('Undo on a converted demo puts that one back', async ({ page }) => {
   await expect(page.locator('#p47-converted-body tr')).toHaveCount(1);
   await page.click('#p47-converted-body .p47-undo-btn');
   await expect(page.locator('#p47-status')).toHaveText(/^Put back 1 demo in /);
-  expect(await page.evaluate(() => window.__request)).toEqual({ kind: 'demos', paths: ['C:\\demos\\a.dem'] });
+  expect(await page.evaluate(() => window.__request)).toEqual({ kind: 'demos', demos: [{ path: 'C:\\demos\\a.dem', record: 'r.json', index: 2 }] });
   await expect(page.locator('#p47-body tr')).toHaveCount(1);
   await expect(page.locator('#p47-converted-wrap')).toBeHidden();
 });
@@ -195,10 +195,10 @@ test('a check of converts cut short shows its toast and the steps that wait, eac
       window.__recovery = null;
       return s;
     };
-    window.__mockInvokeHandlers.forget_protocol47_convert_cmd = ({ paths }) => { window.__forgot = paths; return 1; };
+    window.__mockInvokeHandlers.forget_protocol47_convert_cmd = ({ demos }) => { window.__forgot = demos; return 1; };
     window.__recovery = {
       converted: 1, put_back: 0, changed: 0,
-      waiting: [{ path: STICK, why: 'its files are not there now' }],
+      waiting: [{ path: STICK, why: 'its files are not there now', record: 'r.json', index: 0 }],
     };
   }, STICK);
   // A Find runs the check, and the backend says one is ready.
@@ -208,7 +208,7 @@ test('a check of converts cut short shows its toast and the steps that wait, eac
   await expect(waiting).toBeVisible();
   await expect(waiting).toContainText(`${STICK}: its files are not there now`);
   await waiting.locator('.p47-waiting-forget-btn').click();
-  await expect.poll(() => page.evaluate(() => window.__forgot)).toEqual([STICK]);
+  await expect.poll(() => page.evaluate(() => window.__forgot)).toEqual([{ path: STICK, record: 'r.json', index: 0 }]);
   await expect(waiting).toBeHidden();
 });
 
@@ -235,4 +235,9 @@ test('a converted demo whose files are away says why its Undo waits', async ({ p
   });
   await page.click('#repair-find-btn');
   await expect(page.locator('#p47-converted-body .p47-away-note')).toContainText('Undo waits: another drive is at its letter now');
+  // Its Undo is off and says why; Forget still works (#1561).
+  const undoBtn = page.locator('#p47-converted-body .p47-undo-btn');
+  await expect(undoBtn).toBeDisabled();
+  await expect(undoBtn).toHaveAttribute('title', /^Undo is off: another drive is at its letter now/);
+  await expect(page.locator('#p47-converted-body .p47-forget-btn')).toBeEnabled();
 });

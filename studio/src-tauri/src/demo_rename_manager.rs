@@ -248,6 +248,7 @@ mod tests {
             renamed: vec![],
             failed: vec![],
             log: Some("logs/1.json".into()),
+            given_up: vec![],
         };
         assert_eq!(
             outcome_log("renamed", 0, &outcome),
