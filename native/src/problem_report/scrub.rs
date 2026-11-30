@@ -73,7 +73,7 @@ fn match_profile(text: &str, parts: &[&str]) -> Option<usize> {
     ends_a_name(&text[pos..]).then_some(pos)
 }
 
-/// `text` with every path to the `profile` folder (`C:\Users\<name>`) replaced
+/// `text` with every path to the `profile` folder (`C:\Users\<name>\...`) replaced
 /// by [`PROFILE_PLACEHOLDER`], in any case and with either slash. Text with no
 /// such path comes back unchanged.
 pub fn scrub_text(text: &str, profile: &str) -> String {
