@@ -28,6 +28,17 @@ What it does:
 5. Prints Markdown: an optional hand-written summary, the grouped notes, a
    collapsed list of every merged PR, and a compare link.
 
+New since the previous experimental build (`--since-experimental`, the
+experimental workflow only): the notes of the PRs merged after the commit the
+current `experimental-latest` release was built from open the body under
+"New since <its version>", and the full since-the-stable-tag notes and PR list
+fold into one `<details>` below. The commit and version come from that
+release's body ("Built from commit <sha>") and name ("DoD Studio 0.2.1-15
+(experimental)"), read before the workflow deletes the release. No such
+release, no readable commit, or a commit that is not an ancestor of the target
+leaves the section out, with a note on stderr. `--since-commit` and
+`--since-version` give them by hand for a local dry run.
+
 Hand-written summary: when `.github/release_notes/<version>.md` exists for the
 version being released (`--version`; a leading `v` and any `-N` experimental
 suffix are dropped, so an experimental `0.2.0-57` build and the stable 0.2.0
@@ -108,7 +119,7 @@ def extract_release_note(body: str | None) -> str | None:
     """
     if not body:
         return None
-    text = _HTML_COMMENT_RE.sub("", body.replace("\r\n", "\n"))
+    text = _HTML_COMMENT_RE.sub("", body.replace("\ufeff", "").replace("\r\n", "\n"))
     match = _NOTE_RE.search(text)
     if not match:
         return None
@@ -158,7 +169,7 @@ def extract_superseded(body: str | None) -> list[int]:
     """
     if not body:
         return []
-    text = _HTML_COMMENT_RE.sub("", body.replace("\r\n", "\n"))
+    text = _HTML_COMMENT_RE.sub("", body.replace("\ufeff", "").replace("\r\n", "\n"))
     numbers: list[int] = []
     for match in _SUPERSEDES_RE.finditer(text):
         for token in re.split(r"[,\s]+", match.group(1)):
@@ -298,6 +309,34 @@ def find_pr_numbers(merges: list[str], first_parent: list[str]) -> list[int]:
     return sorted(numbers)
 
 
+_EXPERIMENTAL_NAME_RE = re.compile(r"(\d+\.\d+\.\d+-\d+)")
+_BUILT_FROM_RE = re.compile(r"Built from commit ([0-9a-f]{40})")
+
+
+def parse_previous_experimental(name: str | None, body: str | None) -> tuple[str, str] | None:
+    """(version, commit) of an experimental release from its name and body, or None.
+
+    The name reads "DoD Studio 0.2.1-15 (experimental)"; the body's first line
+    ends "Built from commit <40 hex>."
+    """
+    name_match = _EXPERIMENTAL_NAME_RE.search(name or "")
+    sha_match = _BUILT_FROM_RE.search(body or "")
+    if not name_match or not sha_match:
+        return None
+    return name_match.group(1), sha_match.group(1)
+
+
+def _notes_lines(prs: list[PullRequest], heading: str) -> list[str]:
+    out: list[str] = []
+    groups = group_notes(prs)
+    for name in GROUPS:
+        if groups[name]:
+            out += [f"{heading} {name}", ""]
+            out += [f"- {text} (#{number})" for text, number in groups[name]]
+            out.append("")
+    return out
+
+
 def _escape_title(title: str) -> str:
     return title.replace("<", "&lt;").replace(">", "&gt;").strip()
 
@@ -309,7 +348,11 @@ def render(
     target_sha: str,
     summary: str | None = None,
     header: str | None = None,
+    since: tuple[str, list[PullRequest]] | None = None,
 ) -> str:
+    """The release body. `since` is (previous experimental version, the PRs
+    merged after that build): when given, their notes come first and the full
+    list folds into one `<details>`."""
     out: list[str] = []
     if header:
         out += [header, ""]
@@ -317,19 +360,33 @@ def render(
         out += ["## What's new", "", summary.strip(), ""]
     groups = group_notes(prs)
     noted = sum(len(items) for items in groups.values())
-    for name in GROUPS:
-        if not groups[name]:
-            continue
-        out += [f"## {name}", ""]
-        out += [f"- {text} (#{number})" for text, number in groups[name]]
-        out.append("")
-    if noted == 0 and not (summary and summary.strip()):
-        out += ["No release notes were written for these changes; the full list is below.", ""]
     ordered = sorted(prs, key=lambda p: p.number)
-    out.append(f"<details><summary>All {len(ordered)} pull requests</summary>")
-    out.append("")
-    out += [f"- {_escape_title(pr.title)} (#{pr.number})" for pr in ordered]
-    out += ["", "</details>", ""]
+    if since is not None:
+        version, new_prs = since
+        out += [f"## New since {version}", ""]
+        new_lines = _notes_lines(new_prs, "###")
+        if new_lines:
+            out += new_lines
+        elif new_prs:
+            out += [f"No release notes were written for the {len(new_prs)} change(s) since {version}.", ""]
+        else:
+            out += [f"Nothing new since {version}.", ""]
+        out += [
+            f"<details><summary>Everything since {previous_tag}</summary>",
+            "",
+        ]
+        out += _notes_lines(prs, "###")
+        out += [f"### All {len(ordered)} pull requests", ""]
+        out += [f"- {_escape_title(pr.title)} (#{pr.number})" for pr in ordered]
+        out += ["", "</details>", ""]
+    else:
+        out += _notes_lines(prs, "##")
+        if noted == 0 and not (summary and summary.strip()):
+            out += ["No release notes were written for these changes; the full list is below.", ""]
+        out.append(f"<details><summary>All {len(ordered)} pull requests</summary>")
+        out.append("")
+        out += [f"- {_escape_title(pr.title)} (#{pr.number})" for pr in ordered]
+        out += ["", "</details>", ""]
     out.append(
         f"**Full diff:** https://github.com/{repo}/compare/{previous_tag}...{target_sha}"
     )
@@ -379,6 +436,28 @@ def range_subjects(previous_tag: str, target: str) -> tuple[list[str], list[str]
     merges = git("log", "--merges", "--format=%s", span).splitlines()
     first_parent = git("log", "--first-parent", "--no-merges", "--format=%s", span).splitlines()
     return merges, first_parent
+
+
+def is_ancestor(commit: str, target: str) -> bool:
+    """Whether `commit` exists here and is an ancestor of (or equal to) `target`."""
+    if _run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], check=False).returncode != 0:
+        return False
+    return _run(["git", "merge-base", "--is-ancestor", commit, target], check=False).returncode == 0
+
+
+def latest_experimental_release(repo: str) -> tuple[str, str] | None:
+    """(name, body) of the `experimental-latest` release, or None when there is none."""
+    result = _run(
+        ["gh", "release", "view", "experimental-latest", "--repo", repo, "--json", "name,body"],
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+    return data.get("name") or "", data.get("body") or ""
 
 
 _PR_FIELDS = (
@@ -441,6 +520,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--header", help="line printed above the notes")
     parser.add_argument("--repo", help="owner/name (default: GITHUB_REPOSITORY, else the remote's URL)")
     parser.add_argument("--remote", default="origin", help="remote whose tags count (default origin)")
+    parser.add_argument(
+        "--since-experimental",
+        action="store_true",
+        help="open with the notes merged since the current experimental-latest build",
+    )
+    parser.add_argument("--since-commit", help="commit of the previous experimental build (dry runs)")
+    parser.add_argument("--since-version", help="version of the previous experimental build (dry runs)")
     parser.add_argument("--output", help="write here (UTF-8) instead of stdout")
     args = parser.parse_args(argv)
 
@@ -464,13 +550,37 @@ def main(argv: list[str] | None = None) -> int:
         if path.is_file():
             summary = path.read_text(encoding="utf-8")
 
-    text = render(prs, repo, previous, target_sha, summary=summary, header=args.header)
+    if args.since_version and not args.since_commit:
+        raise SystemExit("--since-version needs --since-commit")
+    since = None
+    previous_build = None
+    if args.since_commit:
+        previous_build = (args.since_version or args.since_commit[:10], args.since_commit)
+    elif args.since_experimental:
+        release = latest_experimental_release(repo)
+        previous_build = parse_previous_experimental(*release) if release else None
+        if previous_build is None:
+            print("release notes: no previous experimental build found; no 'New since' section", file=sys.stderr)
+    if previous_build:
+        since_version, since_sha = previous_build
+        if is_ancestor(since_sha, target_sha):
+            new_numbers = set(find_pr_numbers(*range_subjects(since_sha, target_sha)))
+            since = (since_version, [pr for pr in prs if pr.number in new_numbers])
+        else:
+            print(
+                f"release notes: {since_sha[:10]} (build {since_version}) is not an ancestor of the target; "
+                f"no 'New since' section",
+                file=sys.stderr,
+            )
+
+    text = render(prs, repo, previous, target_sha, summary=summary, header=args.header, since=since)
     noted = sum(len(v) for v in group_notes(prs).values())
     dropped = sum(" dropped: " in line for line in supersede_log)
     print(
         f"release notes: {previous}..{target_sha[:10]}: {len(prs)} PRs, {noted} with a release note"
         + (f", summary {version}.md" if summary else "")
-        + (f", {dropped} superseded" if dropped else ""),
+        + (f", {dropped} superseded" if dropped else "")
+        + (f", {len(since[1])} since {since[0]}" if since else ""),
         file=sys.stderr,
     )
     if args.output:
