@@ -260,16 +260,23 @@ impl From<&Demo> for DemoInfo {
     }
 }
 
-/// The demo's playback length in seconds: its directory's track times,
-/// summed. A directory that gives none takes the length from the frames
-/// instead: each playback entry's last frame time, which is what the engine
-/// writes as that entry's track time (1887.04 s both ways on a 2004 HLTV
-/// demo, 2205.08 s and 1503.61 s on two 2026 ones). HLAE's demo tools write
-/// every track time as 0 (#1541), which left such a demo with no length and
-/// the capture scanner with a guessed tick rate.
+/// The demo's playback length in seconds: its playback entries' track times,
+/// summed. The LOADING entry's is left out: it is the server's clock, 0 in
+/// every game-written demo, but a recovered one can carry the loading time
+/// (1335 s ahead of a 1345 s playback in two salvage outputs, #1555).
+/// A directory that gives none takes the length from the frames instead:
+/// each playback entry's last frame time, which is what the engine writes as
+/// that entry's track time (1887.04 s both ways on a 2004 HLTV demo,
+/// 2205.08 s and 1503.61 s on two 2026 ones).
+/// HLAE's demo tools write every track time as 0 (#1541), which left such a
+/// demo with no length and the capture scanner with a guessed tick rate.
 fn playback_time(demo: &Demo) -> f32 {
     let entries = &demo.directory.entries;
-    let directory: f32 = entries.iter().map(|e| e.track_time).sum();
+    let directory: f32 = entries
+        .iter()
+        .filter(|e| e.type_ == PLAYBACK_ENTRY)
+        .map(|e| e.track_time)
+        .sum();
     if directory.is_finite() && directory > 0.0 {
         return directory;
     }
@@ -385,6 +392,22 @@ mod tests {
         let directory: f32 = demo.directory.entries.iter().map(|e| e.track_time).sum();
         assert!(directory > 0.0);
         assert_eq!(playback_time(&demo), directory);
+    }
+
+    #[test]
+    fn a_loading_entrys_track_time_is_not_playback_time() {
+        // As two salvage outputs lay their directory out (#1555): a LOADING
+        // entry with a track time of its own ahead of the playback entry.
+        let mut demo = fixture_demo();
+        let playback = playback_time(&demo);
+        let mut loading = demo.directory.entries[0].clone();
+        loading.type_ = 0;
+        loading.track_time = 1335.19;
+        loading.frames.clear();
+        demo.directory.entries.insert(0, loading);
+
+        assert_eq!(playback_time(&demo), playback);
+        assert_eq!(DemoInfo::from(&demo).playback_time, playback);
     }
 
     #[test]
