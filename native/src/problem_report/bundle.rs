@@ -5,11 +5,13 @@
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use chrono::{Datelike, Timelike};
 use serde::Serialize;
 use zip::write::SimpleFileOptions;
 
 use super::files::{ReportFile, ReportFileKind};
-use super::scrub;
+use super::identity::Identity;
+use super::{mask, scrub};
 use crate::messages::problem_report as msg;
 
 /// The report's own text inside the zip.
@@ -23,8 +25,8 @@ pub struct ReportBundle<'a> {
     /// What the user wrote, the versions and the file list.
     pub report_text: &'a str,
     pub files: &'a [ReportFile],
-    /// The Windows profile folder to take out (`%USERPROFILE%`).
-    pub profile: &'a str,
+    /// The Windows account to take out ([`Identity`]).
+    pub identity: &'a Identity,
 }
 
 /// How far a zip is, in bytes of the files read.
@@ -106,8 +108,8 @@ fn read_kept(file: &ReportFile) -> std::io::Result<(Vec<u8>, u64)> {
 
 /// The text of a log as it goes in: the user name taken out, and a first
 /// line saying how much of the start was left out, when any was.
-fn prepared_log(bytes: &[u8], left_out: u64, profile: &str) -> Vec<u8> {
-    let text = scrub::scrub_text(&String::from_utf8_lossy(bytes), profile);
+fn prepared_log(bytes: &[u8], left_out: u64, identity: &Identity) -> Vec<u8> {
+    let text = scrub::scrub_text(&String::from_utf8_lossy(bytes), identity);
     if left_out == 0 {
         return text.into_bytes();
     }
@@ -116,15 +118,37 @@ fn prepared_log(bytes: &[u8], left_out: u64, profile: &str) -> Vec<u8> {
     out
 }
 
-/// Writes `bytes` as the entry `name`, calling `progress` every
-/// [`PROGRESS_CHUNK_BYTES`]; `done` is the running count for the whole zip.
+/// `unix_secs` as a zip entry's date, in local time as zip tools read it,
+/// or `None` outside the years a zip can hold (1980-2107).
+fn zip_date(unix_secs: i64) -> Option<zip::DateTime> {
+    let local = chrono::DateTime::from_timestamp(unix_secs, 0)?.with_timezone(&chrono::Local);
+    let part = |n: u32| u8::try_from(n).ok();
+    zip::DateTime::from_date_and_time(
+        u16::try_from(local.year()).ok()?,
+        part(local.month())?,
+        part(local.day())?,
+        part(local.hour())?,
+        part(local.minute())?,
+        part(local.second())?,
+    )
+    .ok()
+}
+
+/// Writes `bytes` as the entry `name` dated `modified` (the file's own
+/// date, so whoever opens the report sees when a log was last written),
+/// calling `progress` every [`PROGRESS_CHUNK_BYTES`].
 fn add_entry<W: Write + Seek>(
     zip: &mut zip::ZipWriter<W>,
     name: &str,
+    modified: Option<zip::DateTime>,
     bytes: &[u8],
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), std::io::Error> {
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut options =
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    if let Some(date) = modified {
+        options = options.last_modified_time(date);
+    }
     zip.start_file(name, options)
         .map_err(std::io::Error::other)?;
     for chunk in bytes.chunks(PROGRESS_CHUNK_BYTES) {
@@ -144,7 +168,7 @@ fn partial_path(dest: &Path) -> PathBuf {
 
 /// Writes `bundle` to `dest` as a zip: `report.txt` at the top, the logs
 /// under `logs/`, a crash dump under `crash dump/`. Every text file has the
-/// profile folder replaced and every dump the user name masked. Calls
+/// user name replaced and every dump its account masked. Calls
 /// `progress` as the files are read and compressed. Replaces a file already
 /// at `dest` (the save dialog asked). Fails on the first file that can't be
 /// read or the zip that can't be written, leaving nothing at `dest`.
@@ -187,8 +211,16 @@ fn write_zip_to(
         .sum();
     let mut done_bytes = 0u64;
 
-    let text = scrub::scrub_text(bundle.report_text, bundle.profile);
-    add_entry(&mut zip, REPORT_TEXT_NAME, text.as_bytes(), &mut |_| {}).map_err(write_err)?;
+    let text = scrub::scrub_text(bundle.report_text, bundle.identity);
+    let now = zip_date(chrono::Local::now().timestamp());
+    add_entry(
+        &mut zip,
+        REPORT_TEXT_NAME,
+        now,
+        text.as_bytes(),
+        &mut |_| {},
+    )
+    .map_err(write_err)?;
 
     let mut cut_logs = 0;
     for file in bundle.files {
@@ -203,13 +235,13 @@ fn write_zip_to(
         })?;
         let read_len = bytes.len() as u64;
         let contents = if file.kind == ReportFileKind::CrashDump {
-            scrub::mask_bytes(&mut bytes, bundle.profile);
+            mask::mask_bytes(&mut bytes, bundle.identity);
             bytes
         } else {
             if left_out > 0 {
                 cut_logs += 1;
             }
-            prepared_log(&bytes, left_out, bundle.profile)
+            prepared_log(&bytes, left_out, bundle.identity)
         };
         // Progress counts the file's bytes read; the scrubbed text can be a
         // little longer or shorter, so it is scaled to them.
@@ -217,7 +249,10 @@ fn write_zip_to(
         let start = done_bytes;
         let mut written = 0u64;
         let entry = format!("{}/{}", file.kind.zip_folder(), file.name);
-        add_entry(&mut zip, &entry, &contents, &mut |n| {
+        let modified = i64::try_from(file.modified_unix_secs)
+            .ok()
+            .and_then(zip_date);
+        add_entry(&mut zip, &entry, modified, &contents, &mut |n| {
             written += n;
             progress(BundleProgress {
                 done_bytes: start + (written as f64 * scale) as u64,
@@ -247,17 +282,25 @@ fn write_zip_to(
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
+    use chrono::TimeZone;
 
     const PROFILE: &str = r"D:\Users\Name";
 
     fn report_file(path: PathBuf, kind: ReportFileKind, kept_bytes: Option<u64>) -> ReportFile {
+        let modified_unix_secs = std::fs::metadata(&path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         ReportFile {
             name: path.file_name().unwrap().to_string_lossy().to_string(),
             size_bytes: std::fs::metadata(&path).unwrap().len(),
             path,
             kind,
             kept_bytes,
-            modified_unix_secs: 0,
+            modified_unix_secs,
         }
     }
 
@@ -289,7 +332,7 @@ mod tests {
         let bundle = ReportBundle {
             report_text: r"It broke in D:\Users\Name\Desktop",
             files: &files,
-            profile: PROFILE,
+            identity: &Identity::from_profile(PROFILE),
         };
         let summary = write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
         assert_eq!(summary.files, 1);
@@ -319,7 +362,7 @@ mod tests {
         let bundle = ReportBundle {
             report_text: "x",
             files: &files,
-            profile: PROFILE,
+            identity: &Identity::from_profile(PROFILE),
         };
         let summary = write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
         assert_eq!(summary.cut_logs, 1);
@@ -340,7 +383,7 @@ mod tests {
         let bundle = ReportBundle {
             report_text: "x",
             files: &files,
-            profile: PROFILE,
+            identity: &Identity::from_profile(PROFILE),
         };
         write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
         assert_eq!(
@@ -359,7 +402,7 @@ mod tests {
         let bundle = ReportBundle {
             report_text: "x",
             files: &files,
-            profile: PROFILE,
+            identity: &Identity::from_profile(PROFILE),
         };
         let mut seen = Vec::new();
         write_report_zip(&bundle, &dest, &mut |p| seen.push(p)).unwrap();
@@ -380,12 +423,52 @@ mod tests {
         let bundle = ReportBundle {
             report_text: "x",
             files: &files,
-            profile: PROFILE,
+            identity: &Identity::from_profile(PROFILE),
         };
         let err = write_report_zip(&bundle, &dest, &mut |_| {}).unwrap_err();
         assert!(matches!(err, ReportError::Read { .. }));
         assert!(!dest.exists());
         assert!(!partial_path(&dest).exists());
+    }
+
+    #[test]
+    fn an_entry_carries_its_files_modified_date() {
+        let dir = Scratch::new("report_zip_date");
+        let log = dir.path().join("activity_20261130.md");
+        std::fs::write(&log, "x").unwrap();
+        let when = chrono::Local
+            .with_ymd_and_hms(2026, 11, 29, 21, 14, 6)
+            .unwrap();
+        filetime::set_file_mtime(
+            &log,
+            filetime::FileTime::from_unix_time(when.timestamp(), 0),
+        )
+        .unwrap();
+        let files = [report_file(log, ReportFileKind::ActivityLog, None)];
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&dest).unwrap()).unwrap();
+        let date = archive
+            .by_name("logs/activity_20261130.md")
+            .unwrap()
+            .last_modified()
+            .unwrap();
+        assert_eq!(
+            (
+                date.year(),
+                date.month(),
+                date.day(),
+                date.hour(),
+                date.minute(),
+                date.second()
+            ),
+            (2026, 11, 29, 21, 14, 6)
+        );
     }
 
     #[test]
@@ -396,7 +479,7 @@ mod tests {
         let bundle = ReportBundle {
             report_text: "new",
             files: &[],
-            profile: PROFILE,
+            identity: &Identity::from_profile(PROFILE),
         };
         write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
         assert_eq!(entry(&dest, "report.txt"), b"new");

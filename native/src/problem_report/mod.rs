@@ -3,17 +3,25 @@
 //! sends themselves. Nothing here sends anything anywhere.
 //!
 //! - [`files`]: the last two days' logs and the newest crash dump.
-//! - [`scrub`]: the Windows user name out of every attached file.
+//! - [`identity`]: the profile folder and the other names that give the
+//!   Windows account away.
+//! - [`scrub`]: the Windows user name out of every attached text file.
+//! - [`mask`]: the account, the PC and the Steam sign-in masked in a crash
+//!   dump.
 //! - [`bundle`]: the zip, with a long log cut to its end.
 //! - [`versions`]: Studio, channel, engine build, HLAE, Windows.
 
 pub mod bundle;
 pub mod files;
+pub mod identity;
+pub mod mask;
 pub mod scrub;
 pub mod versions;
 
 pub use bundle::{BundleProgress, BundleSummary, ReportBundle, ReportError, write_report_zip};
 pub use files::{
-    ReportFile, ReportFileKind, ReportSources, list_report_files, list_report_files_today,
+    CheckedFiles, ReportFile, ReportFileKind, ReportSources, check_report_files,
+    check_report_files_today, list_report_files, list_report_files_today,
 };
+pub use identity::Identity;
 pub use versions::{ReportVersions, VersionSources, report_versions};
