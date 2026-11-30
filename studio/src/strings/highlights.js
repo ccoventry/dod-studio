@@ -404,4 +404,18 @@ export const HIGHLIGHTS_STRINGS = {
     DONE_TITLE: 'Unpins the unticked folders and keeps the ticked ones. This list doesn\'t come up again.',
     answeredLog: (kept, unpinned) => `[pinned folders] the one-time look: kept ${kept}, unpinned ${unpinned}`,
   },
+  // ── The same highlight in two copies of one recording (#1584) ─────────────
+  SAME_HIGHLIGHT: {
+    badge: (number, demoName) => `Same as highlight ${number} in ${demoName}`,
+    badgeTitle: (number, demoName, folder, piece) => (piece
+      ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`
+      : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`),
+    CHECKBOX_TITLE: 'Another copy of this recording in the queue has this highlight, so Select All and Review leave it out. Ticking it captures it from this demo anyway.',
+    onlyRepeats: (count) =>
+      `Nothing to review: the ${count === 1 ? 'one highlight is' : `${count} highlights are`} also in another copy of the same recording in the queue (a Split Maps piece or a copy), and that copy's are the ones reviewed. Review that demo, or tick a highlight here to review it anyway.`,
+    foundLog: (highlights, demos, pieces, ms) =>
+      `[same highlight] ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'} also in another copy of the recording (${pieces} in a Split Maps piece); Review and Select All leave them out (${ms} ms)`,
+    carriedLog: (count) =>
+      `[same highlight] carried Review marks, notes and Kill Ranges onto ${count} highlight${count === 1 ? '' : 's'} kept in their copies' place`,
+  },
 };

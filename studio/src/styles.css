@@ -3769,6 +3769,15 @@ input[type="checkbox"].hd-box-pattern {
   cursor: help;
 }
 
+/* A highlight another copy of its recording holds (#1584,
+   queue_same_highlights.js): under the kill count. */
+.same-highlight-badge {
+  margin-top: 2px;
+  font-size: 0.75em;
+  color: var(--text-subtle);
+  cursor: help;
+}
+
 .streak-notes-input {
   display: block;
   box-sizing: border-box;

@@ -10,7 +10,7 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { startHighlightReview, stopHighlightReview } from './ipc_bridge.js';
-import { buildReviewQueue, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
+import { buildReviewQueue, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { watchPreviewTrim } from './preview_trim_status.js';
@@ -35,10 +35,12 @@ const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Se
  *  - settleMissingDemos(demos): review_missing_demos.js's, which asks what to
  *    do about each of a review's demos whose file is gone (Locate, Use found
  *    copy, Remove, Skip, or cancel the review)
+ *  - reviewSkipKeys(): the keys of the highlights another copy of their
+ *    recording holds (queue_same_highlights.js, #1584), left out
  * Returns `{ startReview }`, which review_from_game.js starts the game's own
  * requests with (#1142).
  */
-export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING }) {
+export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, reviewSkipKeys = () => new Set() }) {
   const btn = document.querySelector('#review-highlights-btn');
   if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED };
   let answers = 0;
@@ -121,10 +123,13 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     const picked = hltvPick?.players() || [];
     const hltvPlayers = hltvPlayersFor(hltvSelect?.value, getRecorders?.() || [], { demos: getDemos(), recorderOf, picked });
     const order = document.querySelector('#review-order-select')?.value;
-    let { highlights, skipped, notChosen } = buildReviewQueue(getDemos(), paths, covers, hltvPlayers, order);
+    // The repeats of a highlight another copy holds are left out (#1584).
+    const build = (demos, demoPaths) => dropRepeats(buildReviewQueue(demos, demoPaths, covers, hltvPlayers, order), reviewSkipKeys());
+    let { highlights, skipped, notChosen, repeats } = build(getDemos(), paths);
     if (highlights.length === 0) {
       let why = STRINGS.REVIEW.NOTHING_TO_REVIEW;
       if (skipped > 0) why = STRINGS.REVIEW.ONLY_OLD_HIGHLIGHTS;
+      else if (repeats > 0) why = STRINGS.SAME_HIGHLIGHT.onlyRepeats(repeats);
       else if (notChosen > 0) why = STRINGS.REVIEW.hltvNoneChosen(hltvSelect?.value, notChosen, picked.length);
       else if (paths.length > 0) why = STRINGS.REVIEW.nothingCovered(covers, tickedAny);
       showToast(why, 'info');
@@ -142,7 +147,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       if (settled.touched) {
         const now = getDemos();
         const keptPaths = asked.filter((d) => now.includes(d) && !settled.dropped.has(d)).map((d) => d.path);
-        ({ highlights, skipped, notChosen } = buildReviewQueue(now, keptPaths, covers, hltvPlayers, order));
+        ({ highlights, skipped, notChosen, repeats } = build(now, keptPaths));
         if (highlights.length === 0) {
           showToast(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP, 'info');
           return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;

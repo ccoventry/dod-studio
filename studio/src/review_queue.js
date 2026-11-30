@@ -141,6 +141,18 @@ export function reviewKills(streak) {
 }
 
 /**
+ * Takes the repeats out of a built review (#1584): rows whose key is in
+ * `skipKeys` (queue_same_highlights.js's reviewSkipKeys) are the same
+ * highlight as one another copy of the recording holds, which is reviewed
+ * instead. Returns buildReviewQueue's result with them gone and counted in
+ * `repeats`.
+ */
+export function dropRepeats(built, skipKeys) {
+  const highlights = built.highlights.filter((h) => !skipKeys?.has(h.key));
+  return { ...built, highlights, repeats: built.highlights.length - highlights.length };
+}
+
+/**
  * The highlights to review, in queue order: each ticked demo's highlights
  * with a Review mark `covers` takes in, in `order` (sortReviewRows); in an HLTV demo, only `hltvPlayers`' (#822: a
  * list, a function of the demo giving one, or null = everyone's), each with

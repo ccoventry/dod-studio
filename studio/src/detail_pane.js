@@ -19,7 +19,7 @@ import { escapeHtml } from './html.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
 import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, folderOf } from './path_display.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 
@@ -49,14 +49,18 @@ let captureHistory = null;
 // demo_file_recheck.js's ensurePresent: Launch Preview and the analyzer button
 // look at the demo's file first, so one renamed away says so (#21).
 let currentEnsureDemoFiles = async () => true;
+// queue_same_highlights.js's repeatOf (#1584): the highlight another copy of
+// the recording holds in this one's place, or null.
+let currentRepeatOf = () => null;
 
 // The first argument (every demo) names the highlights a take is shared with
 // (capture_history.js).
-export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles } = {}) {
+export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, repeatOf } = {}) {
   currentOnSelectionChange = onSelectionChange || null;
   currentOnDirty = onDirty || null;
   if (getProjectTeams) currentGetProjectTeams = getProjectTeams;
   if (ensureDemoFiles) currentEnsureDemoFiles = ensureDemoFiles;
+  if (repeatOf) currentRepeatOf = repeatOf;
   captureHistory = getTakeIndex
     ? createCaptureHistory({ getTakeIndex, getDemos: getAllDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer })
     : null;
@@ -138,6 +142,13 @@ function updatePreviewButtonStates() {
   if (currentOnSelectionChange) currentOnSelectionChange();
 }
 
+/** The "Same as highlight N in <demo>" note on a repeat's row (#1584). */
+function sameHighlightBadge(repeat) {
+  const name = fileNameOf(repeat.keptDemo.path);
+  const title = STRINGS.SAME_HIGHLIGHT.badgeTitle(repeat.number, name, folderOf(repeat.keptDemo.path), repeat.piece);
+  return `<div class="same-highlight-badge" title="${escapeHtml(title)}">${escapeHtml(STRINGS.SAME_HIGHLIGHT.badge(repeat.number, name))}</div>`;
+}
+
 // Re-exported: the recompute lives in streak_visuals.js so the pure Review code can call it too.
 export { updateStreakVisuals };
 
@@ -151,8 +162,9 @@ function selectAllVisibleStreaks() {
   if (!currentDemo || !currentDemo.streaks) return 0;
   let changed = 0;
   currentDemo.streaks.forEach(s => {
-    // A Skip row stays unticked: it's locked out of every batch (#44).
-    if (isVisibleStreak(currentDemo, s) && !isSkipped(s) && !s.selected) {
+    // A Skip row stays unticked: it's locked out of every batch (#44). A
+    // repeat of a highlight another copy holds is left for a tick by hand (#1584).
+    if (isVisibleStreak(currentDemo, s) && !isSkipped(s) && !currentRepeatOf(s) && !s.selected) {
       s.selected = true;
       changed += 1;
     }
@@ -491,6 +503,12 @@ export function renderDetailView(demo, selectedDemoIdx) {
       ? `<span title="${STRINGS.HIGHLIGHTS.mergedBadgeTitle(streak.mergedCount)}" style="margin-left:6px;font-size:0.75em;color:var(--warn-deep);border:1px solid var(--warn-deep);border-radius:2px;padding:1px 4px;cursor:help;">${escapeHtml(STRINGS.HIGHLIGHTS.mergedTakeBadge(streak.mergedTakeKey.split('/').pop()))}</span>`
       : '';
 
+    // The same highlight in another copy of the recording (#1584): dimmed and
+    // named, but its checkbox stays free for a tick on purpose.
+    const repeat = currentRepeatOf(streak);
+    if (repeat && !skipped) tr.style.opacity = '0.6';
+    const repeatBadge = repeat ? sameHighlightBadge(repeat) : '';
+
     const byHandMark = streak.statusByHand
       ? `<span class="status-by-hand-mark" title="${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_TITLE}" style="margin-left:4px;color:var(--text-subtle);cursor:help;">${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_MARK}</span>`
       : '';
@@ -498,7 +516,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     tr.innerHTML = `
       <td>${rowNum}</td>
       <td>
-        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : ''} />
+        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : (repeat ? `title="${escapeHtml(STRINGS.SAME_HIGHLIGHT.CHECKBOX_TITLE)}"` : '')} />
       </td>
       <td>
         <div style="display:flex;align-items:center;gap:4px;${isRangeModified ? 'color:var(--warn-deep);' : ''}">
@@ -510,7 +528,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
           ${isRangeModified ? `<button type="button" class="kr-reset-btn" title="${STRINGS.HIGHLIGHTS.KR_RESET_TITLE}" style="background:transparent;border:1px solid var(--border-accent);border-radius:2px;color:var(--text-subtle);cursor:pointer;">↺</button>` : ''}
         </div>
       </td>
-      <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}</td>
+      <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}${repeatBadge}</td>
       <td class="streak-headshots">${headshotsCell(streak)}</td>
       ${showPlayer ? `<td class="streak-player col-wide">${escapeHtml(streak.target_player || '')}</td>` : ''}
       <td class="col-wide">${timeStr}</td>
