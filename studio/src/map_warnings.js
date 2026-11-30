@@ -9,13 +9,44 @@
 //
 // Grouped by map rather than by demo: twenty demos short of one map is one
 // download, and a list of twenty rows saying the same thing is not a list.
+//
+// A demo recorded on an old build of its map plays right when Studio's map
+// builds hold that build (#1547): it is no problem, and the note under the
+// banner says which build it plays on. A problem row offers to add a build.
 
+import { listen } from '@tauri-apps/api/event';
 import { checkDemoMaps, downloadMap } from './ipc_bridge.js';
+import { mapDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { escapeHtml } from './html.js';
+import { createMapBuilds, startMapBuildWarnings } from './map_builds.js';
+import { addLibraryUse, buildKey, buildText, fileName } from './map_builds_logic.js';
 
-/** Map name -> { mapName, expectedChecksum, state, demos: [names], detail }. */
+/** Problem key -> { mapName, expectedChecksum, state, demos: [names], detail,
+ *  copyBeside }. */
 let problems = new Map();
+/** Build key -> { mapName, checksum, demos }: demos playing on a library build. */
+let libraryUses = new Map();
+/** The banner's map-build actions, once wired. */
+let mapBuilds = null;
+
+/** One problem per map AND wanted build: two demos of a map recorded on
+ *  different builds are different questions, and a demo that is fine must not
+ *  clear the warning for one that is not (#1539). */
+function problemKey(row) {
+  return buildKey(row.mapName, row.expectedChecksum);
+}
+
+/** The problems on the banner, for tests. */
+export function listMapProblems() {
+  return [...problems.values()];
+}
+
+/** The demos playing on a library build, for tests. */
+export function listLibraryUses() {
+  return [...libraryUses.values()];
+}
 let dismissed = false;
 
 function bannerEl() {
@@ -37,26 +68,39 @@ export async function refreshMapWarnings(demoPaths, gamePath) {
   if (!Array.isArray(rows)) return;
 
   for (const row of rows) {
-    // `unverifiable` is an HLTV demo, whose header records no build. The map is
-    // present; there is simply nothing to compare. Not a problem to report.
+    if (row.mapName && row.state !== 'fromLibrary') libraryUses.delete(problemKey(row));
+    // Plays right, on the build Studio puts in place (#1547).
+    if (row.state === 'fromLibrary') {
+      problems.delete(problemKey(row));
+      addLibraryUse(libraryUses, row.mapName, row.expectedChecksum, row.demoName);
+      continue;
+    }
+    // `unverifiable` is a demo that states no build (an HLTV demo states it in
+    // its server info since #1539, so this is a cut-short or unknown one). The
+    // map is present; there is simply nothing to compare. Not a problem to report.
     if (row.state === 'ok' || row.state === 'unverifiable') {
       // A map that has since been fixed should stop being listed.
-      if (row.mapName) problems.delete(row.mapName);
+      if (row.mapName) problems.delete(problemKey(row));
       continue;
     }
     if (row.state === 'unreadableDemo') continue;
 
-    const existing = problems.get(row.mapName);
+    const key = problemKey(row);
+    const existing = problems.get(key);
     if (existing) {
       if (!existing.demos.includes(row.demoName)) existing.demos.push(row.demoName);
+      if (!existing.demoPaths.includes(row.demoPath)) existing.demoPaths.push(row.demoPath);
       continue;
     }
-    problems.set(row.mapName, {
+    problems.set(key, {
       mapName: row.mapName,
       expectedChecksum: row.expectedChecksum ?? null,
       state: row.state,
       detail: row.detail,
       demos: [row.demoName],
+      demoPaths: [row.demoPath],
+      copyBeside: row.copyBeside ?? null,
+      addonFile: row.addonFile ?? null,
     });
   }
 
@@ -67,8 +111,45 @@ export async function refreshMapWarnings(demoPaths, gamePath) {
 /** Forget everything — used when the queue is cleared. */
 export function resetMapWarnings() {
   problems = new Map();
+  libraryUses = new Map();
   dismissed = false;
   render();
+}
+
+/** The note under the banner: which demos play on a library build (#1547). */
+function renderLibraryNote() {
+  const note = document.querySelector('#map-builds-note');
+  if (!note) return;
+  note.hidden = libraryUses.size === 0;
+  note.title = STRINGS.MAP_BUILDS.NOTE_HELP;
+  note.innerHTML = [...libraryUses.values()]
+    .map((use) => {
+      const line = STRINGS.MAP_BUILDS.libraryNote(use.mapName, buildText(use.checksum), use.demos.length);
+      return `<div class="map-builds-note-row">${escapeHtml(line)}</div>`;
+    })
+    .join('');
+}
+
+/** A problem row's map-build buttons: add a picked file, and use the copy
+ *  found beside the map when there is one. */
+function buildButtons(p) {
+  const copy = p.copyBeside
+    ? `<button class="map-use-copy-btn" data-key="${escapeHtml(p.key)}"
+         title="${escapeHtml(STRINGS.MAP_BUILDS.useCopyTitle(p.copyBeside))}">
+         ${escapeHtml(STRINGS.MAP_BUILDS.useCopyButton(fileName(p.copyBeside)))}
+       </button>`
+    : '';
+  return `${copy}
+    <button class="map-add-build-btn" data-key="${escapeHtml(p.key)}"
+      title="${escapeHtml(STRINGS.MAP_BUILDS.ADD_BUTTON_TITLE)}">${STRINGS.MAP_BUILDS.ADD_BUTTON}</button>`;
+}
+
+/** The row's note that a file of the user's in dod_addon\maps is what the
+ *  game plays, so Studio's builds can't help (#1547). */
+function addonFileNote(p) {
+  if (!p.addonFile) return '';
+  return `<span class="map-addon-file" title="${escapeHtml(STRINGS.MAP_BUILDS.addonFileTitle(p.addonFile))}"
+    style="opacity:.75">, ${escapeHtml(STRINGS.MAP_BUILDS.addonFileLabel)}</span>`;
 }
 
 function label(state) {
@@ -78,6 +159,7 @@ function label(state) {
 }
 
 function render() {
+  renderLibraryNote();
   const el = bannerEl();
   if (!el) return;
 
@@ -87,13 +169,13 @@ function render() {
     return;
   }
 
-  const entries = [...problems.values()];
+  const entries = [...problems].map(([key, p]) => ({ ...p, key }));
   const demoCount = entries.reduce((n, p) => n + p.demos.length, 0);
 
   el.hidden = false;
   el.style.cssText =
-    'margin: 8px 0; padding: 10px 12px; border: 1px solid #b58900; ' +
-    'border-radius: 4px; background: #2a2410; color: #e8dCB0; font-size: 12px;';
+    'margin: 8px 0; padding: 10px 12px; border: 1px solid var(--warn-note-border); ' +
+    'border-radius: 4px; background: var(--warn-note-bg); color: var(--warn-note-text); font-size: 12px;';
 
   const rows = entries
     .map((p) => {
@@ -104,8 +186,10 @@ function render() {
           <span style="flex:1">
             <strong>${p.mapName}</strong>
             <span style="opacity:.75"> — ${label(p.state)}, ${demos}</span>
+            ${addonFileNote(p)}
           </span>
-          <button class="map-download-btn" data-map="${p.mapName}">
+          ${buildButtons(p)}
+          <button class="map-download-btn" data-key="${p.key}">
             ${STRINGS.MAPS.DOWNLOAD_BUTTON}
           </button>
         </div>`;
@@ -122,15 +206,65 @@ function render() {
     ${rows}`;
 }
 
+/** A problem row's Add a build… or Use <copy> click (#1547): adds the file to
+ *  Studio's map builds, the banner disabled meanwhile, then checks the row's
+ *  demos again: those it helps move from the problems to the note. */
+async function addBuildFor(el, button, getGamePath) {
+  const key = button.dataset.key;
+  const problem = problems.get(key);
+  if (!problem || !mapBuilds) return;
+  let source = problem.copyBeside;
+  if (button.classList.contains('map-add-build-btn')) {
+    try {
+      source = await mapBuilds.pickFile();
+    } catch (err) {
+      console.error('Error opening the map file dialog:', err);
+      return;
+    }
+  }
+  if (!source) return;
+
+  el.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  button.textContent = STRINGS.MAP_BUILDS.ADDING;
+  const added = await mapBuilds.add({
+    mapName: problem.mapName,
+    wanted: problem.expectedChecksum,
+    source,
+    statusEl: el,
+  });
+  if (added) {
+    // What the map check says now, not what the add suggests: a file of the
+    // user's in dod_addon\maps, say, still keeps the build out.
+    await refreshMapWarnings(problem.demoPaths, getGamePath());
+  }
+  render();
+}
+
 /**
  * Wire the banner's buttons once, at start-up.
  *
  * `getGamePath` is read at click time rather than captured, because the hl.exe
  * path can be set after a scan has already run.
  */
-export function initMapWarnings(getGamePath) {
+export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
   const el = bannerEl();
   if (!el) return;
+  mapBuilds = mapBuildActions ?? createMapBuilds({ getGamePath });
+  startMapBuildWarnings();
+
+  // The map being downloaded, for the banner's step line and bar (#957).
+  let active = null;
+  const showStep = (event) => {
+    const line = el.querySelector('#map-download-line');
+    const bar = el.querySelector('#map-download-bar');
+    if (!active || !line) return;
+    line.textContent = mapDownloadLine(active.map, active.index, active.count, event);
+    if (event?.step === 'downloading' && event.total) showBytes(bar, event.downloaded, event.total);
+    else showSliding(bar);
+  };
+  listen('map_download_progress', (event) => {
+    if (active && event.payload?.map === active.map) showStep(event.payload);
+  }).catch((err) => console.error('Failed to listen for map_download_progress:', err));
 
   el.addEventListener('click', async (event) => {
     const target = event.target;
@@ -142,11 +276,16 @@ export function initMapWarnings(getGamePath) {
       return;
     }
 
+    if (target.classList.contains('map-add-build-btn') || target.classList.contains('map-use-copy-btn')) {
+      await addBuildFor(el, target, getGamePath);
+      return;
+    }
+
     const wanted =
       target.id === 'map-download-all-btn'
         ? [...problems.keys()]
         : target.classList.contains('map-download-btn')
-          ? [target.dataset.map]
+          ? [target.dataset.key]
           : [];
     if (wanted.length === 0) return;
 
@@ -162,12 +301,23 @@ export function initMapWarnings(getGamePath) {
     const previous = target.textContent;
     target.textContent = STRINGS.MAPS.DOWNLOADING;
 
-    for (const mapName of wanted) {
-      const problem = problems.get(mapName);
+    el.insertAdjacentHTML(
+      'beforeend',
+      `<div id="map-download-status" style="display:flex; align-items:center; gap:8px; margin-top:6px;">
+        <span id="map-download-line" style="flex:1"></span>
+        <progress id="map-download-bar" style="width:160px;"></progress>
+      </div>`
+    );
+
+    for (const [i, key] of wanted.entries()) {
+      const problem = problems.get(key);
       if (!problem) continue;
+      const mapName = problem.mapName;
+      active = { map: mapName, index: i + 1, count: wanted.length };
+      showStep(null);
       try {
         const result = await downloadMap(mapName, problem.expectedChecksum, gamePath);
-        problems.delete(mapName);
+        problems.delete(key);
         showToast(
           result.alreadyCorrect
             ? STRINGS.MAPS.alreadyCorrectToast(mapName)
@@ -182,6 +332,7 @@ export function initMapWarnings(getGamePath) {
       }
     }
 
+    active = null;
     target.textContent = previous;
     render();
   });

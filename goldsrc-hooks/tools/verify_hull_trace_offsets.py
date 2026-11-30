@@ -36,13 +36,16 @@ Usage:
     python goldsrc-hooks/tools/verify_hull_trace_offsets.py [path-to-hw.dll]
     python goldsrc-hooks/tools/verify_hull_trace_offsets.py --anniversary
 
-Defaults to the pre-Anniversary movies install; `--anniversary` is the stock
-25th Anniversary one. Needs `pip install pefile capstone`.
+Defaults to the pre-Anniversary movies install; `--anniversary` is the POST-Anniversary
+movies install. Needs `pip install pefile capstone`.
 """
 
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -55,7 +58,7 @@ DEFAULT_DLL = Path(
     r"C:\Program Files (x86)\Steam\steamapps\common"
     r"\Half-Life - PRE-Anniversary for Movies\hw.dll"
 )
-ANNIVERSARY_DLL = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life\hw.dll")
+ANNIVERSARY_DLL = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - POST-Anniversary for Movies\hw.dll")
 RUST = Path(__file__).resolve().parent.parent / "src" / "hull_trace_guard.rs"
 
 # Instructions the stub relies on, in the order the function runs them, as
@@ -167,8 +170,19 @@ def function_body(image, base, md, start, limit=0x600):
 
 
 def main() -> int:
+    extra = build_7561.take()
     arg = sys.argv[1] if len(sys.argv) > 1 else None
     dll = ANNIVERSARY_DLL if arg == "--anniversary" else Path(arg) if arg else DEFAULT_DLL
+    code = verify(dll)
+    if extra:
+        print(f"\n==== {build_7561.NAME} ====")
+        code = max(code, verify(build_7561.dll(extra, "hw.dll")))
+    else:
+        build_7561.skipped()
+    return code
+
+
+def verify(dll) -> int:
     if not dll.is_file():
         return print(f"no hw.dll at {dll}") or 2
 
@@ -286,9 +300,15 @@ def main() -> int:
 
     # -- 6. the constants -----------------------------------------------------
     print("\n== constants ==")
-    exe = pefile.PE(str(dll.with_name("hl.exe")), fast_load=True)
-    stack = exe.OPTIONAL_HEADER.SizeOfStackReserve
-    check(margin <= stack // 8, f"STACK_MARGIN {margin:#x} is at most an eighth of hl.exe's {stack:#x} stack")
+    if dll.with_name("hl.exe").is_file():
+        exe = pefile.PE(str(dll.with_name("hl.exe")), fast_load=True)
+        stack = exe.OPTIONAL_HEADER.SizeOfStackReserve
+        check(margin <= stack // 8, f"STACK_MARGIN {margin:#x} is at most an eighth of hl.exe's {stack:#x} stack")
+    else:
+        # A folder of the 2017 build's DLLs alone (build_7561.py) has no hl.exe;
+        # the 1 MB default stands in for the levels printed below.
+        stack = 0x100000
+        print(f"SKIP no hl.exe beside {dll.name}: the stack size is not checked here")
     first_branch = next(i for i, ins in enumerate(body) if ins.mnemonic.startswith("j"))
     saved = sum(1 for ins in body[:first_branch] if ins.mnemonic == "push") - 1  # not ebp
     frame = stolen[5] + saved * 4 + 4 + 4 + 7 * 4  # locals, saved regs, ebp, return address, arguments

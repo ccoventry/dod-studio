@@ -9,21 +9,29 @@
 //! or is the wrong build, verifying each one against the demo that wants it
 //! before it is installed.
 
-use native::patch::map_check::{MapStatus, check_demo};
-use native::patch::map_fetch::{DEFAULT_MIRROR, fetch_map, map_url};
+use native::maps::build_plan::with_library;
+use native::maps::map_check::{MapStatus, check_demo};
+use native::maps::map_fetch::{DEFAULT_MIRROR, fetch_map, map_url};
+use native::messages;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let fetch = args.iter().any(|a| a == "--fetch");
     let mut args = args.into_iter().filter(|a| !a.starts_with("--"));
-    let target = std::path::PathBuf::from(
-        args.next()
-            .expect("usage: check_maps <demo-or-folder> [maps-dir] [--fetch]"),
-    );
+    let Some(target) = args.next().map(std::path::PathBuf::from) else {
+        eprintln!("{}", messages::CHECK_MAPS_USAGE);
+        std::process::exit(1);
+    };
 
     let demos: Vec<std::path::PathBuf> = if target.is_dir() {
-        let mut found: Vec<_> = std::fs::read_dir(&target)
-            .expect("read folder")
+        let entries = match std::fs::read_dir(&target) {
+            Ok(entries) => entries,
+            Err(e) => {
+                eprintln!("{}", messages::maps_read_folder_failed(target.display(), e));
+                std::process::exit(1);
+            }
+        };
+        let mut found: Vec<_> = entries
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dem")))
             .collect();
@@ -45,8 +53,8 @@ fn main() {
             base.join("maps")
         });
 
-    println!("maps: {}", maps_dir.display());
-    println!("demos: {}\n", demos.len());
+    println!("{}", messages::maps_dir_line(maps_dir.display()));
+    println!("{}", messages::maps_demo_count(demos.len()));
 
     let (mut ok, mut wrong, mut missing, mut unverifiable, mut unreadable, mut failed) =
         (0, 0, 0, 0, 0, 0);
@@ -56,12 +64,23 @@ fn main() {
     let mut needed: std::collections::BTreeMap<String, (usize, Option<u32>)> =
         std::collections::BTreeMap::new();
 
+    // Studio's map builds of the install the maps folder belongs to (#1547):
+    // a demo whose build is there plays right from Studio, and needs no fetch.
+    let library = maps_dir
+        .parent()
+        .and_then(std::path::Path::parent)
+        .map(native::maps::build_library::library_dir);
+
     for demo in &demos {
         let name = demo.file_name().unwrap_or_default().to_string_lossy();
         match check_demo(demo, &maps_dir) {
             Ok((reference, status)) => {
+                let status = match &library {
+                    Some(library) => with_library(status, &reference, library),
+                    None => status,
+                };
                 match &status {
-                    MapStatus::Ok { .. } => ok += 1,
+                    MapStatus::Ok { .. } | MapStatus::FromLibrary { .. } => ok += 1,
                     MapStatus::WrongBuild { .. } => {
                         wrong += 1;
                         let e = needed.entry(reference.map_name.clone()).or_default();
@@ -78,57 +97,59 @@ fn main() {
                     MapStatus::Unreadable { .. } => unreadable += 1,
                 }
                 if !matches!(status, MapStatus::Ok { .. }) {
-                    println!("{:<52} {}", name, status.summary(&reference.map_name));
+                    println!(
+                        "{}",
+                        messages::maps_demo_status(&name, status.summary(&reference.map_name))
+                    );
                 }
             }
             Err(e) => {
                 failed += 1;
-                println!("{:<52} unreadable demo: {}", name, e);
+                println!("{}", messages::maps_unreadable_demo(&name, e));
             }
         }
     }
 
     println!(
-        "\nok {}  wrong-build {}  missing {}  unverifiable {}  unreadable-map {}  unreadable-demo {}",
-        ok, wrong, missing, unverifiable, unreadable, failed
+        "{}",
+        messages::maps_totals(ok, wrong, missing, unverifiable, unreadable, failed)
     );
     if needed.is_empty() {
         return;
     }
 
-    println!("\nmaps to fetch:");
+    println!("{}", messages::MAPS_TO_FETCH);
     for (map, (count, want)) in &needed {
         let url = map_url(DEFAULT_MIRROR, map).unwrap_or_else(|e| e);
         match want {
-            Some(sum) => println!(
-                "  {:<24} build {:08x}, {} demo(s)  {}",
-                map, sum, count, url
-            ),
-            None => println!("  {:<24} build unstated, {} demo(s)  {}", map, count, url),
+            Some(sum) => println!("{}", messages::maps_to_fetch_row(map, *sum, *count, url)),
+            None => println!("{}", messages::maps_to_fetch_row_unstated(map, *count, url)),
         }
     }
 
     if !fetch {
-        println!("\npass --fetch to download these.");
+        println!("{}", messages::MAPS_PASS_FETCH);
         return;
     }
 
     println!();
     for (map, (_, want)) in &needed {
         match fetch_map(map, *want, &maps_dir, DEFAULT_MIRROR) {
-            Ok(o) if o.already_correct => println!("  {:<24} already correct", map),
+            Ok(o) if o.already_correct => println!("{}", messages::maps_already_correct(map)),
             Ok(o) => {
                 println!(
-                    "  {:<24} installed {:08x} ({:.1} MB){}",
-                    map,
-                    o.checksum,
-                    o.bytes as f64 / (1024.0 * 1024.0),
-                    o.replaced
-                        .map(|p| format!(", previous kept at {}", p.display()))
-                        .unwrap_or_default()
+                    "{}",
+                    messages::maps_installed(
+                        map,
+                        o.checksum,
+                        o.bytes as f64 / (1024.0 * 1024.0),
+                        &o.replaced
+                            .map(|p| messages::maps_previous_kept_at(p.display()))
+                            .unwrap_or_default()
+                    )
                 );
             }
-            Err(e) => println!("  {:<24} FAILED: {}", map, e),
+            Err(e) => println!("{}", messages::maps_fetch_failed(map, e)),
         }
     }
 }

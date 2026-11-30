@@ -54,21 +54,101 @@ pub const MIGRATIONS: &[Migration] = &[
         to: 11,
         upgrade: v10_to_v11,
     },
+    Migration {
+        from: 11,
+        to: 12,
+        upgrade: v11_to_v12,
+    },
+    Migration {
+        from: 12,
+        to: 13,
+        upgrade: v12_to_v13,
+    },
+    // No step to 14 (#1128): a kill's headshot comes from the demo's helmet
+    // events, which no entry keeps, so every entry with a kill would need a
+    // re-parse anyway. With no step, older entries are a plain miss: the
+    // rescan estimate counts them as full reads (an "upgradable" entry is
+    // estimated at milliseconds), and the stale-cache sweep can delete the
+    // old folders. The steps below still run in tests.
+    // No step to 15 either (#1132): who was capping at a kill comes from the
+    // demo's ClientAreas messages, which no entry keeps.
+    // No step to 16 (no entry keeps a KTP HLTV demo's post-pause replay).
+    Migration {
+        from: 16,
+        to: 17,
+        upgrade: v16_to_v17,
+    },
+    Migration {
+        from: 17,
+        to: 18,
+        upgrade: v17_to_v18,
+    },
+    Migration {
+        from: 18,
+        to: 19,
+        upgrade: v18_to_v19,
+    },
 ];
 
+const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
 const MALFORMED: &str = "the entry is not laid out as its schema writes it";
 const LEFT: &str = "a player with kills left before the demo ended";
 const RECONNECTED: &str = "a player with kills reconnected";
 
+/// The steps the cache runs: [`MIGRATIONS`], or in a test the table it set
+/// with [`use_steps`].
+#[cfg(not(test))]
+fn steps() -> &'static [Migration] {
+    MIGRATIONS
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_STEPS: std::cell::Cell<&'static [Migration]> = const { std::cell::Cell::new(MIGRATIONS) };
+}
+
+#[cfg(test)]
+fn steps() -> &'static [Migration] {
+    TEST_STEPS.with(std::cell::Cell::get)
+}
+
+/// Puts back the steps a test replaced, when it ends.
+#[cfg(test)]
+pub(crate) struct StepsGuard(&'static [Migration]);
+
+#[cfg(test)]
+impl Drop for StepsGuard {
+    fn drop(&mut self) {
+        TEST_STEPS.with(|t| t.set(self.0));
+    }
+}
+
+/// Makes the cache use `table` for its steps on this thread until the guard
+/// drops. The cache's own tests need a schema that upgrades, which the real
+/// table lacks right after a bump with no step (v14, #1128).
+#[cfg(test)]
+pub(crate) fn use_steps(table: &'static [Migration]) -> StepsGuard {
+    StepsGuard(TEST_STEPS.with(|t| t.replace(table)))
+}
+
+/// v7 upgraded by the real steps as far as they go (v13), standing in for a
+/// step to the current schema: what the cache's plumbing tests upgrade with.
+#[cfg(test)]
+pub(crate) const V7_UPGRADES: &[Migration] = &[Migration {
+    from: 7,
+    to: super::SCHEMA_VERSION,
+    upgrade: |analysis| upgrade_with(MIGRATIONS, 7, 13, analysis),
+}];
+
 /// Whether an entry from schema `version` can be upgraded to the current one.
 pub fn upgrades_from(version: u32) -> bool {
-    version < super::SCHEMA_VERSION && chain(MIGRATIONS, version, super::SCHEMA_VERSION).is_some()
+    version < super::SCHEMA_VERSION && chain(steps(), version, super::SCHEMA_VERSION).is_some()
 }
 
 /// Runs every step from schema `from` to the current one on `analysis` (an
 /// entry's `analysis` object).
 pub fn upgrade(from: u32, analysis: &mut Value) -> Upgrade {
-    upgrade_with(MIGRATIONS, from, super::SCHEMA_VERSION, analysis)
+    upgrade_with(steps(), from, super::SCHEMA_VERSION, analysis)
 }
 
 fn upgrade_with(migrations: &[Migration], from: u32, to: u32, analysis: &mut Value) -> Upgrade {
@@ -215,6 +295,191 @@ fn v10_to_v11(analysis: &mut Value) -> Upgrade {
     }
 }
 
+/// More frames than this per second of playback means the frame clock barely
+/// moves. Recorded demos run at a few hundred frames a second (457 for the CI
+/// fixture, 478 for a WSOD25 POV demo); both files found with no camera data
+/// (#920) ran 236,586 frames in 0.001 s.
+const STALLED_FRAMES_PER_SECOND: f64 = 20_000.0;
+
+const STALLED_CLOCK: &str = "its frame clock barely moves, as in a demo with no camera data";
+
+/// #920: `demo_info.no_camera_data`. Telling needs every frame's view, which
+/// the entry doesn't hold, but every demo found without one also has a frame
+/// clock that never moves, and the entry holds the clock: such a demo is
+/// read again, and any other is taken to have a camera.
+fn v11_to_v12(analysis: &mut Value) -> Upgrade {
+    let Some(info) = analysis.get_mut("demo_info").and_then(Value::as_object_mut) else {
+        return Upgrade::NeedsReparse(MALFORMED);
+    };
+    let time = info.get("playback_time").and_then(Value::as_f64);
+    let frames = info.get("playback_frames").and_then(Value::as_f64);
+    let (Some(time), Some(frames)) = (time, frames) else {
+        return Upgrade::NeedsReparse(MALFORMED);
+    };
+    if frames > time * STALLED_FRAMES_PER_SECOND {
+        return Upgrade::NeedsReparse(STALLED_CLOCK);
+    }
+    info.insert("no_camera_data".into(), false.into());
+    Upgrade::Done
+}
+
+const ROCKET_OPENS_STREAK: &str = "a kill streak starts with a rocket kill";
+
+/// #1091: a rocket kill after its shooter's death joins the life it was
+/// fired in. v12 put it first in the next life's streak, so only an entry
+/// with a streak that starts with a rocket kill can differ; every other entry
+/// is what v13 writes.
+fn v12_to_v13(analysis: &mut Value) -> Upgrade {
+    let Some(players) = analysis.pointer("/state/players").and_then(Value::as_array) else {
+        return Upgrade::NeedsReparse(MALFORMED);
+    };
+    for player in players {
+        let Some(streaks) = player.get("kill_streaks").and_then(Value::as_array) else {
+            return Upgrade::NeedsReparse(MALFORMED);
+        };
+        for streak in streaks {
+            let Some(kills) = streak.get("kills").and_then(Value::as_array) else {
+                return Upgrade::NeedsReparse(MALFORMED);
+            };
+            let Some(first) = kills.first() else {
+                continue;
+            };
+            let Some(Ok(weapon)) = first.get(1).map(dod::Weapon::deserialize) else {
+                return Upgrade::NeedsReparse(MALFORMED);
+            };
+            if weapon.is_rocket() {
+                return Upgrade::NeedsReparse(ROCKET_OPENS_STREAK);
+            }
+        }
+    }
+    Upgrade::Done
+}
+
+/// #1539: `demo_info.server_info_map_checksum` is read for a demo whose header
+/// has no map checksum (an HLTV demo), from a message no entry keeps. Every
+/// other entry is what v17 writes, the field being `None` there.
+fn v16_to_v17(analysis: &mut Value) -> Upgrade {
+    match analysis
+        .pointer("/demo_info/map_checksum")
+        .and_then(Value::as_u64)
+    {
+        Some(0) => Upgrade::NeedsReparse(NO_HEADER_CHECKSUM),
+        Some(_) => Upgrade::Done,
+        None => Upgrade::NeedsReparse(MALFORMED),
+    }
+}
+
+const NO_PLAYBACK_TIME: &str = "its directory gives no playback time";
+
+/// #1541: `demo_info.playback_time` comes from the frames when the demo's
+/// directory gives none (HLAE's demo tools write every track time as 0, and
+/// so do unfinished or recovered recordings). Only an entry with no playback
+/// time and some frames can differ; every other entry is what v18 writes.
+fn v17_to_v18(analysis: &mut Value) -> Upgrade {
+    let Some(info) = analysis.get("demo_info") else {
+        return Upgrade::NeedsReparse(MALFORMED);
+    };
+    let time = info.get("playback_time").and_then(Value::as_f64);
+    let frames = info.get("playback_frames").and_then(Value::as_f64);
+    let (Some(time), Some(frames)) = (time, frames) else {
+        return Upgrade::NeedsReparse(MALFORMED);
+    };
+    if has_no_playback_time(time, frames) {
+        return Upgrade::NeedsReparse(NO_PLAYBACK_TIME);
+    }
+    Upgrade::Done
+}
+
+/// #1555: `demo_info.playback_time` sums only the playback entries' track
+/// times, not the LOADING entry's too. An entry keeps the sum and not the
+/// entries behind it, but it also holds the server-clock span
+/// (`state.current_time.real_offset`), which a LOADING track time can't
+/// inflate. A sum well over that span, by a minute or more, is the doubled
+/// length, so that demo is read again; every other entry (all but 8 of 528
+/// measured, and a damaged demo among them just costs one re-parse) is what
+/// v19 writes. An entry with no span upgrades as it is.
+fn v18_to_v19(analysis: &mut Value) -> Upgrade {
+    let time = analysis
+        .pointer("/demo_info/playback_time")
+        .and_then(Value::as_f64);
+    let span = analysis
+        .pointer("/state/current_time/real_offset")
+        .and_then(duration_secs);
+    let (Some(time), Some(span)) = (time, span) else {
+        return Upgrade::Done;
+    };
+    if span > 0.0
+        && time / span > INFLATED_PLAYBACK_RATIO
+        && time - span > INFLATED_PLAYBACK_EXCESS_SECS
+    {
+        return Upgrade::NeedsReparse(INFLATED_PLAYBACK_TIME);
+    }
+    Upgrade::Done
+}
+
+/// A playback time over this many times the server-clock span is suspect.
+const INFLATED_PLAYBACK_RATIO: f64 = 1.5;
+
+/// ... and only when it exceeds the span by more than this many seconds.
+const INFLATED_PLAYBACK_EXCESS_SECS: f64 = 60.0;
+
+const INFLATED_PLAYBACK_TIME: &str = "its playback time counts the loading entry's track time too";
+
+/// A serialized `Duration` (`{"secs": .., "nanos": ..}`) in seconds.
+fn duration_secs(value: &Value) -> Option<f64> {
+    let secs = value.get("secs")?.as_u64()? as f64;
+    let nanos = value.get("nanos")?.as_u64()? as f64;
+    Some(secs + nanos / 1e9)
+}
+
+/// An entry [`v17_to_v18`] sends back to the demo: frames, but no playback
+/// time.
+fn has_no_playback_time(time: f64, frames: f64) -> bool {
+    time <= 0.0 && frames > 0.0
+}
+
+/// How much of an entry's start [`needs_full_parse_from_head`] reads: the
+/// stamp, `file_info` (a path) and the first fields of `demo_info`.
+pub const HEAD_PEEK_LEN: usize = 4096;
+
+/// Whether an entry from schema `version` is known, from its first
+/// [`HEAD_PEEK_LEN`] bytes, to need a full parse instead of an upgrade, so an
+/// estimate can price it right without reading megabytes (#1539). Two steps
+/// re-parse what the head shows, both from fields `demo_info` writes before
+/// the first 4 KB ends:
+/// - a v16 HLTV entry (`demo_info.map_checksum` 0), re-parsed by
+///   [`v16_to_v17`];
+/// - a v16 or v17 entry with frames but no playback time, re-parsed by
+///   [`v17_to_v18`] (#1541).
+pub fn needs_full_parse_from_head(version: u32, head: &[u8]) -> bool {
+    const ZERO_HEADER_CHECKSUM: &[u8] = b"\"map_checksum\":0,";
+    let hltv_without_checksum = || {
+        head.windows(ZERO_HEADER_CHECKSUM.len())
+            .any(|w| w == ZERO_HEADER_CHECKSUM)
+    };
+    let without_playback_time = || match (
+        head_number(head, b"\"playback_time\":"),
+        head_number(head, b"\"playback_frames\":"),
+    ) {
+        (Some(time), Some(frames)) => has_no_playback_time(time, frames),
+        _ => false,
+    };
+    match version {
+        16 => hltv_without_checksum() || without_playback_time(),
+        17 => without_playback_time(),
+        _ => false,
+    }
+}
+
+/// The number after `key` in an entry's head (compact JSON), when it is
+/// there whole.
+fn head_number(head: &[u8], key: &[u8]) -> Option<f64> {
+    let at = head.windows(key.len()).position(|w| w == key)? + key.len();
+    let rest = head.get(at..)?;
+    let end = rest.iter().position(|&b| b == b',' || b == b'}')?;
+    std::str::from_utf8(&rest[..end]).ok()?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,16 +544,192 @@ mod tests {
     }
 
     #[test]
-    fn the_real_chain_goes_7_9_10_11_and_8_has_none() {
-        let hops: Vec<_> = chain(MIGRATIONS, 7, 11)
+    fn the_real_chain_goes_7_9_10_11_12_13_and_8_has_none() {
+        let hops: Vec<_> = chain(MIGRATIONS, 7, 13)
             .unwrap()
             .iter()
             .map(|m| (m.from, m.to))
             .collect();
-        assert_eq!(hops, [(7, 9), (9, 10), (10, 11)]);
-        assert!(upgrades_from(7) && upgrades_from(9) && upgrades_from(10));
+        assert_eq!(hops, [(7, 9), (9, 10), (10, 11), (11, 12), (12, 13)]);
         assert!(!upgrades_from(8) && !upgrades_from(6));
         assert!(!upgrades_from(super::super::SCHEMA_VERSION));
+    }
+
+    /// v14 (#1128) has no step: a v13 entry has no helmet events to tell a
+    /// headshot from, so it, and every older one, is a miss. An "upgradable"
+    /// entry would be estimated at milliseconds by the rescan prompt while
+    /// it re-parses in full, and would keep its old folder from the sweep.
+    /// Nor v15 (#1132): a v14 entry has no `ClientAreas` to tell who was
+    /// capping at a kill. Nor v16: a v15 entry counts a KTP HLTV demo's
+    /// post-pause replay twice, and only the demo's frames tell which of its
+    /// kills, chat and captures were the replay's.
+    /// Nor v17 from anything older than v16 (#1539): a step exists only from
+    /// v16, so older entries stay a miss. v18 (#1541) has a step from v17,
+    /// and v19 (#1555) one from v18.
+    #[test]
+    fn only_v16_to_v18_entries_upgrade_to_19() {
+        assert_eq!(super::super::SCHEMA_VERSION, 19);
+        for version in 0..16 {
+            assert!(!upgrades_from(version), "v{version}");
+        }
+        assert!(upgrades_from(16));
+        assert!(upgrades_from(17));
+        assert!(upgrades_from(18));
+    }
+
+    #[test]
+    fn a_v18_entry_is_reparsed_only_when_its_time_is_far_over_the_server_clock_span() {
+        let entry = |time: f64, span: serde_json::Value| {
+            json!({"demo_info": {"playback_time": time},
+                   "state": {"current_time": {"real_offset": span}}})
+        };
+        let secs = |s: u64| json!({"secs": s, "nanos": 0});
+        // recovered_m3_h2_v10.dem (#1555): 2680.70 s over a 1345 s span.
+        assert_eq!(
+            v18_to_v19(&mut entry(2680.7, secs(1345))),
+            Upgrade::NeedsReparse(INFLATED_PLAYBACK_TIME)
+        );
+        // A normal demo, and one just under the ratio.
+        for (time, span) in [(1345.5, 1345), (2000.0, 1400)] {
+            let mut value = entry(time, secs(span));
+            let before = value.clone();
+            assert_eq!(v18_to_v19(&mut value), Upgrade::Done, "{time}/{span}");
+            assert_eq!(value, before);
+        }
+        // Over the ratio but not by a minute: a short demo, left alone.
+        assert_eq!(v18_to_v19(&mut entry(80.0, secs(30))), Upgrade::Done);
+        // Just over both thresholds.
+        assert_eq!(
+            v18_to_v19(&mut entry(121.0, secs(60))),
+            Upgrade::NeedsReparse(INFLATED_PLAYBACK_TIME)
+        );
+    }
+
+    #[test]
+    fn a_v18_entry_with_no_usable_server_clock_span_upgrades_as_it_is() {
+        for mut value in [
+            json!({"demo_info": {"playback_time": 2680.7}, "state": {"current_time": {"real_offset": {"secs": 0, "nanos": 0}}}}),
+            json!({"demo_info": {"playback_time": 2680.7}, "state": {"current_time": {}}}),
+            json!({"demo_info": {"playback_time": 2680.7}}),
+            json!({"state": {"current_time": {"real_offset": {"secs": 5, "nanos": 0}}}}),
+        ] {
+            assert_eq!(v18_to_v19(&mut value), Upgrade::Done);
+        }
+    }
+
+    #[test]
+    fn a_v16_entrys_head_says_whether_it_is_an_hltv_one() {
+        let head = |checksum: u32| {
+            serde_json::to_string(
+                &json!({"demo_info": {"demo_type": "HLTV", "map_checksum": checksum, "x": 1}}),
+            )
+            .unwrap()
+        };
+        assert!(needs_full_parse_from_head(16, head(0).as_bytes()));
+        assert!(!needs_full_parse_from_head(16, head(7).as_bytes()));
+        assert!(!needs_full_parse_from_head(15, head(0).as_bytes()));
+        // v17 already has the server info's checksum: no re-parse for it.
+        assert!(!needs_full_parse_from_head(17, head(0).as_bytes()));
+    }
+
+    #[test]
+    fn a_v16_entry_with_a_header_checksum_upgrades_and_an_hltv_one_is_reparsed() {
+        let mut pov = json!({"demo_info": {"map_checksum": 2_149_000_000u64}});
+        assert_eq!(v16_to_v17(&mut pov), Upgrade::Done);
+
+        let mut hltv = json!({"demo_info": {"map_checksum": 0}});
+        assert_eq!(
+            v16_to_v17(&mut hltv),
+            Upgrade::NeedsReparse(NO_HEADER_CHECKSUM)
+        );
+
+        let mut odd = json!({"state": {}});
+        assert_eq!(v16_to_v17(&mut odd), Upgrade::NeedsReparse(MALFORMED));
+    }
+
+    #[test]
+    fn a_v17_entry_needs_the_demo_only_when_it_has_frames_and_no_playback_time() {
+        // rr1-dice-xeno-1 (#1541): HLAE's demo tools left every track time 0.
+        let mut value = json!({"demo_info": {"playback_time": 0.0, "playback_frames": 46_449}});
+        assert_eq!(
+            v17_to_v18(&mut value),
+            Upgrade::NeedsReparse(NO_PLAYBACK_TIME)
+        );
+        for mut value in [
+            json!({"demo_info": {"playback_time": 1887.04, "playback_frames": 55_181}}),
+            json!({"demo_info": {"playback_time": 0.0, "playback_frames": 0}}),
+        ] {
+            assert_eq!(v17_to_v18(&mut value), Upgrade::Done);
+        }
+        for mut value in [
+            json!({}),
+            json!({"demo_info": {"playback_frames": 10}}),
+            json!({"demo_info": {"playback_time": null, "playback_frames": 10}}),
+        ] {
+            assert_eq!(v17_to_v18(&mut value), Upgrade::NeedsReparse(MALFORMED));
+        }
+    }
+
+    #[test]
+    fn an_entrys_head_says_whether_it_has_no_playback_time() {
+        // As the cache writes an entry: compact JSON, `playback_time` before
+        // `playback_frames` and `map_checksum`.
+        let head = |time: f32, frames: i32, checksum: u32| {
+            serde_json::to_string(&json!({"demo_info": {
+                "playback_time": time,
+                "playback_frames": frames,
+                "map_checksum": checksum,
+            }}))
+            .unwrap()
+        };
+        for version in [16, 17] {
+            assert!(needs_full_parse_from_head(
+                version,
+                head(0.0, 46_449, 7).as_bytes()
+            ));
+            assert!(!needs_full_parse_from_head(
+                version,
+                head(1325.6, 46_449, 7).as_bytes()
+            ));
+            assert!(!needs_full_parse_from_head(
+                version,
+                head(0.0, 0, 7).as_bytes()
+            ));
+        }
+        assert!(!needs_full_parse_from_head(
+            15,
+            head(0.0, 46_449, 7).as_bytes()
+        ));
+        // A head cut off inside the number says nothing.
+        let cut = head(0.0, 46_449, 7);
+        let cut = &cut.as_bytes()[..cut.find("46").unwrap() + 1];
+        assert!(!needs_full_parse_from_head(17, cut));
+    }
+
+    /// What the analysis writes: `playback_time` and `playback_frames` come
+    /// early enough in `demo_info` for the head peek to see them.
+    #[test]
+    fn the_fixtures_entry_shows_its_playback_time_in_the_head() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let mut analysis = Analysis::try_from_bytes(&bytes).unwrap();
+        let head = serde_json::to_string(&analysis).unwrap();
+        let head = &head.as_bytes()[..HEAD_PEEK_LEN.min(head.len())];
+        assert!(!needs_full_parse_from_head(17, head));
+        analysis.demo_info.playback_time = 0.0;
+        let head = serde_json::to_string(&analysis).unwrap();
+        let head = &head.as_bytes()[..HEAD_PEEK_LEN.min(head.len())];
+        assert!(needs_full_parse_from_head(17, head));
+    }
+
+    /// The chain up to v13, where the first run of steps ends (v14 to v16
+    /// have none): what the fixture's entries still upgrade through, so
+    /// those steps stay tested.
+    fn upgrade_to_13(from: u32, analysis: &mut Value) -> Upgrade {
+        upgrade_with(MIGRATIONS, from, 13, analysis)
     }
 
     fn player(id: &str, connection: Value, reconnected: bool, streaks: Value) -> Value {
@@ -362,7 +803,7 @@ mod tests {
         ] {
             for from in [7, 8, 9] {
                 assert!(
-                    matches!(upgrade(from, &mut value), Upgrade::NeedsReparse(_)),
+                    matches!(upgrade_to_13(from, &mut value), Upgrade::NeedsReparse(_)),
                     "{from}: {value}"
                 );
             }
@@ -400,7 +841,7 @@ mod tests {
         let fresh = Analysis::try_from_bytes(&bytes).unwrap();
         let mut old = as_v7(&fresh);
         assert_ne!(old, serde_json::to_value(&fresh).unwrap());
-        assert_eq!(upgrade(7, &mut old), Upgrade::Done);
+        assert_eq!(upgrade_to_13(7, &mut old), Upgrade::Done);
         let upgraded: Analysis = serde_json::from_value(old).unwrap();
         assert_eq!(
             serde_json::to_value(&upgraded).unwrap(),
@@ -473,7 +914,7 @@ mod tests {
         let fresh = Analysis::try_from_bytes(&bytes).unwrap();
         let mut old = serde_json::to_value(&fresh).unwrap();
         old["demo_info"].as_object_mut().unwrap().remove("damage");
-        assert_eq!(upgrade(10, &mut old), Upgrade::Done);
+        assert_eq!(upgrade_to_13(10, &mut old), Upgrade::Done);
         let upgraded: Analysis = serde_json::from_value(old).unwrap();
         assert_eq!(upgraded.demo_info.damage, None);
         assert_eq!(
@@ -481,9 +922,94 @@ mod tests {
             serde_json::to_value(&fresh).unwrap()
         );
         assert_eq!(
-            upgrade(10, &mut json!({"state": {}})),
+            upgrade_to_13(10, &mut json!({"state": {}})),
             Upgrade::NeedsReparse(MALFORMED)
         );
+    }
+
+    #[test]
+    fn a_v11_entry_with_a_running_clock_loads_as_a_demo_with_a_camera() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let fresh = Analysis::try_from_bytes(&bytes).unwrap();
+        assert!(!fresh.demo_info.no_camera_data);
+        let mut old = serde_json::to_value(&fresh).unwrap();
+        old["demo_info"]
+            .as_object_mut()
+            .unwrap()
+            .remove("no_camera_data");
+        assert_eq!(upgrade_to_13(11, &mut old), Upgrade::Done);
+        let upgraded: Analysis = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            serde_json::to_value(&upgraded).unwrap(),
+            serde_json::to_value(&fresh).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_v11_entry_whose_clock_never_moves_needs_the_demo() {
+        // The #920 file's directory: 236,586 frames lasting 0.001 s.
+        let mut value = json!({"demo_info": {"playback_time": 0.001, "playback_frames": 236_586}});
+        assert_eq!(v11_to_v12(&mut value), Upgrade::NeedsReparse(STALLED_CLOCK));
+        let mut value = json!({"demo_info": {"playback_time": 0.0, "playback_frames": 3}});
+        assert_eq!(v11_to_v12(&mut value), Upgrade::NeedsReparse(STALLED_CLOCK));
+        // No frames at all: nothing to read again.
+        let mut value = json!({"demo_info": {"playback_time": 0.0, "playback_frames": 0}});
+        assert_eq!(v11_to_v12(&mut value), Upgrade::Done);
+        assert_eq!(value["demo_info"]["no_camera_data"], json!(false));
+        for mut value in [
+            json!({}),
+            json!({"demo_info": {"playback_frames": 10}}),
+            json!({"demo_info": {"playback_time": "x", "playback_frames": 10}}),
+        ] {
+            assert_eq!(v11_to_v12(&mut value), Upgrade::NeedsReparse(MALFORMED));
+        }
+    }
+
+    #[test]
+    fn a_v12_entry_needs_the_demo_only_when_a_streak_starts_with_a_rocket() {
+        use crate::kill::KillStreak;
+        let streak = |weapons: &[dod::Weapon]| {
+            let mut s = KillStreak::default();
+            for w in weapons {
+                let victim = serde_json::from_value(json!("STEAM_0:0:1")).unwrap();
+                s.kills.push((Default::default(), w.clone(), victim));
+            }
+            serde_json::to_value(&s).unwrap()
+        };
+        let entry =
+            |streaks: Vec<Value>| json!({"state": {"players": [{"kill_streaks": streaks}]}});
+
+        let mut value = entry(vec![
+            streak(&[]),
+            streak(&[dod::Weapon::K98, dod::Weapon::Bazooka]),
+            streak(&[dod::Weapon::StickGrenade]),
+        ]);
+        assert_eq!(v12_to_v13(&mut value), Upgrade::Done);
+        for rocket in [
+            dod::Weapon::Bazooka,
+            dod::Weapon::Panzerschreck,
+            dod::Weapon::Piat,
+        ] {
+            let mut value = entry(vec![
+                streak(&[dod::Weapon::K98]),
+                streak(&[rocket, dod::Weapon::K98]),
+            ]);
+            assert_eq!(
+                v12_to_v13(&mut value),
+                Upgrade::NeedsReparse(ROCKET_OPENS_STREAK)
+            );
+        }
+        for mut value in [
+            json!({}),
+            json!({"state": {"players": [{}]}}),
+            json!({"state": {"players": [{"kill_streaks": [{"kills": [[0, "Laser", 1]]}]}]}}),
+        ] {
+            assert_eq!(v12_to_v13(&mut value), Upgrade::NeedsReparse(MALFORMED));
+        }
     }
 
     #[test]

@@ -4,8 +4,10 @@ How `ds_map_clear_decals` works, and why the pipeline's existing decal
 hygiene had to be so much more elaborate. Answers the R&D question in #290.
 
 > **Status 2026-10:** shipped in PR #297 (`goldsrc-hooks/src/decals.rs`).
-> Pre-Anniversary only on `dev`; Anniversary support is the open PR #398. The
-> capture pipeline does not call it yet (§6), and #290 is still open.
+> Both engine builds since PR #398. #290 is closed. The Seek Between Clips
+> batch calls it (`native/src/patch/runtime_batch.rs`, `CLEAR_DECALS`) when
+> Flush Decals is on, so §6 is the state when the command first shipped; a
+> patched batch still uses the injected flush.
 
 Everything here is from offline analysis of the pre-Anniversary `hw.dll`
 (`pefile` + `capstone`, the house method in
@@ -30,7 +32,7 @@ cvar mid-demo strands every decal sitting above the new limit — the index can
 no longer reach them, so they stay on the wall permanently while new decals
 churn through the small surviving window.
 
-That is the whole reason for `native/src/patch/decal_strip/`: pin the ring
+That is the whole reason for `native/src/decals/decal_strip/`: pin the ring
 small at demo load, then inject a full revolution's worth of synthetic decals
 into the gap before each clip so the index walks past every real one. It works.
 It also costs a demo rewrite per capture, forces `r_decals` to be set exactly
@@ -89,7 +91,7 @@ gDecalCount = 0;
 
 Nothing is invented — it is byte-for-byte what `hw+0x4a000` does, minus
 `if (flags & mask)`. Dropping that test is deliberate: a decal whose flags are
-zero would survive `R_DecalRemoveAll(0xffff)`, and "clear all" that leaves some
+zero would survive `R_DecalRemoveWithFlag(0xffff)`, and "clear all" that leaves some
 behind is worse than not having it.
 
 The flag test being dropped also means **permanent decals go too**

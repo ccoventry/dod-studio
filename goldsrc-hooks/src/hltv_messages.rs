@@ -18,14 +18,14 @@
 //!
 //! ## What this does
 //!
-//! `engine.rs` swaps slot 38 for a trampoline that asks [`should_drop`]
+//! `engine/client_exports.rs` swaps slot 38 for a trampoline that asks [`should_drop`]
 //! first. With the cvar at 1, a message whose command byte is 6 never reaches
 //! `client.dll`; every other command goes through untouched. That includes
 //! `DRC_CMD_STUFFTEXT` (10), which is what the pipeline's own highlight
 //! labels are, and the camera, mode and event commands.
 //!
 //! Nothing is patched and no address is involved: the slot is found the same
-//! way as the other four `engine.rs` swaps, and `client.dll` is byte-identical
+//! way as the other four `engine/client_exports.rs` swaps, and `client.dll` is byte-identical
 //! in the pre-Anniversary and 25th Anniversary installs, so this works on
 //! both.
 //!
@@ -37,10 +37,10 @@
 //!
 //! Default 0, like every other `ds_` switch.
 
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::engine::CvarSPartial;
 use crate::names::console_name;
+use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("spec_hide_hltv_messages");
 
@@ -53,19 +53,12 @@ const DRC_CMD_MESSAGE: u8 = 6;
 /// `native::patch::build_director_message` writes.
 const TEXT_OFFSET: usize = 30;
 
-static CVAR: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
+pub static CVAR: Cvar = Cvar::new();
 /// How many messages have been dropped this session.
 static DROPPED: AtomicU32 = AtomicU32::new(0);
 
-/// Called by `commands.rs` once the cvar is registered.
-pub fn set_cvar(cvar: *mut CvarSPartial) {
-    CVAR.store(cvar, Ordering::Release);
-}
-
 fn enabled() -> bool {
-    let cvar = CVAR.load(Ordering::Acquire);
-    // Safety: a cvar the engine registered for us, alive for the session.
-    !cvar.is_null() && unsafe { (*cvar).value } != 0.0
+    CVAR.on()
 }
 
 /// Whether a director message buffer, as `HUD_DirectorMessage` receives it,
@@ -90,7 +83,7 @@ fn decide(enabled: bool, buf: &[u8]) -> bool {
     enabled && is_text_message(buf)
 }
 
-/// Called by `engine.rs`'s `HUD_DirectorMessage` trampoline for every director
+/// Called by `engine/client_exports.rs`'s `HUD_DirectorMessage` trampoline for every director
 /// message. True means "don't pass this one on".
 pub fn should_drop(buf: &[u8]) -> bool {
     if !decide(enabled(), buf) {

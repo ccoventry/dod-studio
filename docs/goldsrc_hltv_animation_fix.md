@@ -4,7 +4,8 @@
 > Lives in `goldsrc-hooks/src/anim_fix/`, on `dev`. Built under
 > [#204](https://github.com/ccoventry/dod-studio/issues/204) (closed).
 > Defaults **on** (0.2.0). It is one of the things `ds_spec_match_pov` turns
-> on (with the lost gunshots and the POV crosshair): `ds_spec_match_pov 1` in
+> on (with the POV crosshair; the lost gunshots are `ds_sound_restore_gunshots`
+> since #1036): `ds_spec_match_pov 1` in
 > the console, `+ds_spec_match_pov 1` on the launch line, or from any `.cfg`
 > the session execs. It had a cvar of its own,
 > `dodstudio_hltv_show_viewmodel_animations`, until 2026-10-01.
@@ -231,9 +232,10 @@ Three things are *not* missing from the fix, and are settled rather than open:
   appears in no demo's `svc_sound`, POV included — it is played client-side for
   the local player only, exactly like the animation it accompanies. The
   animation plays at the release instead, about 0.1 s late (§13).
-- **Sprint does nothing to the viewmodel.** DoD 1.3 does not lower or hide the
-  first-person weapon while sprinting; what changes is the *body*, which the
-  engine already animates. See `goldsrc_client_dll_internals.md` §8.
+- **Sprint lowers the gun, and the fix copies that (§14), but it plays no
+  viewmodel sequence.** DoD lowers the first-person weapon's *position* for a
+  sprint (`DoDGunGoOnOffScreen`, below); what the engine already animates is
+  the *body*. See `goldsrc_client_dll_internals.md` §8.
 - **The `exploding_` grenade family is a primed grenade**: one rolled out and
   caught again with USE. The held model and body token are the plain
   grenade's, but the catch is visible in the world, and the family is played
@@ -254,7 +256,8 @@ the viewmodel snaps to the new family's idle rather than playing the model's own
 
 ## 11. How to check it is working
 
-1. Build for `i686-pc-windows-msvc` and inject into the **PRE-Anniversary for
+1. Build for `i686-pc-windows-msvc` and load it through DoD Studio or HLAE's
+   custom loader (`goldsrc-hooks/README.md`) into the **PRE-Anniversary for
    Movies** install (never the stock Half-Life one — see
    `docs/goldsrc_dod_quirks.md` and the two-installs rule).
 2. `ds_spec_match_pov 1`, `ds_debug_log_weapon_model 1`.
@@ -393,3 +396,13 @@ hand 0.70 s later (the file: caught after 0.656 s), `exploding_idle`, wind-up,
 rifle up 3.17 s after the catch (the file: 3.170 s). Frame by frame it reads
 as the POV recordings do: pin pull, a grenade back in the hand, the arm drawn
 back out of view, the rifle.
+
+## 14. Gun lowering
+
+Separate from the animations above: DoD lowers the viewmodel's *position*. `DoDGunGoOnOffScreen` (dod13-client `cl_dll/dod_common.cpp`, called once a frame from `V_CalcRefdef`) pushes the gun off the bottom of the screen for sprint keys, a jump (until landing), the prone transition, crawling, a ladder and being underwater: the counter goes up by 1 a frame to 55 and back down by 3 a frame. It is skipped while spectating, which is why `spectator_gun.rs` copies it for `ds_spec_match_pov` (#559, #560). The reconstructed dod13-client source misses an `else offscreen = 0`; ported as it stands, the gun sat 1 unit low. Sprint is `+speed`; `entity_state_t.fuser4` is stamina. A POV demo does lower the gun on a jump.
+
+`ds_debug_log_gun_lowered` (#704) logs client.dll's lowering state (`g_ihidexhair`, set by that function), not the gun as drawn: judge the look from drawn frames, never from that log.
+
+**Survey (#704, 19 POV demos from 19 players).** A POV demo's recorded viewmodel offset from the view origin *is* DoD's lowering counter, so the drawn gun can be read offline. POV timing runs on wall time (down median 0.28 s, up 0.10 s). Stepping once per playback frame tied the HLTV ramp to the capture rate (0.18 s at 300 fps, 0.46 s at 120, 0.92 s at 60), the main mismatch, so the hook steps by time at a 200 fps recorder's rate (`STEPS_PER_SECOND` in `spectator_gun.rs`: 0.275 s down, 0.09 s up at any rate). HLTV cannot see sprint let go mid-air, or sprint held while blocked; a duck-held jump shows no jump body in 11 of 21 cases; the crawl gait ends about 0.6 s late. Water and a deployed machine gun are unsurveyed.
+
+Traps: the replicated `weaponmodel` lags the client by about 1.25 s after a throw, delta field names arrive NUL-padded (`weaponmodel` followed by a NUL byte), and an entity index is the client slot plus 1.

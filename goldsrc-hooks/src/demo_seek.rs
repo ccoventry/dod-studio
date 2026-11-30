@@ -33,7 +33,8 @@
 //!   it sent (`this+0x3d8`) up to the new one.
 //!
 //! A backward seek runs nothing: both walks start past their end. So "events
-//! between the old and new position do not fire" holds only going back.
+//! between the old and new position do not fire" holds only going back
+//! (an HLTV demo goes back differently, see below).
 //!
 //! By default these commands do exactly what the engine does. Set
 //! `ds_demo_seek_skip_between 1` to make a seek land clean instead: it moves
@@ -67,6 +68,16 @@
 //! would play on for tens of seconds after the landing. A stepped seek drops
 //! them and lets go of the keys once it lands (`filtered_commands.rs`, #702).
 //!
+//! ## A backward seek starts over (#830, #1085)
+//!
+//! Going back replays nothing, so the client keeps what the later position
+//! left it: zoom in an HLTV demo, flags and scores in a POV one. So every
+//! backward seek but a `ds_demo_seek_skip_between` one sets the clock back and
+//! steps forward to the target; `rewind.rs` says why, where it starts over
+//! and how it empties the kill feed on the way, as every stepped seek does. A
+//! seek made while another is on its way counts from that one's target
+//! (`chain.rs`).
+//!
 //! A command after the time (`ds_demo_seek_to <seconds> <command ...>`) runs
 //! one frame after the seek lands, once the landing frame has reached the
 //! client: the Highlights tab's Go uses it to put the camera on a player who
@@ -92,6 +103,33 @@
 //! (slot 28, "is the loader still connected") is the gate; the console prints
 //! `Demo file completely loaded.` when it clears.
 //!
+//! ## The gap before a POV demo's first frame (#893)
+//!
+//! A POV demo's LOADING segment holds the connection's sign-on, from when the
+//! recorder joined the server; its playback starts when they typed `record`,
+//! often minutes later (median 103 s over 469 POV demos). The player's clock
+//! starts at the LOADING frames, so the first stretch of it has no frames.
+//!
+//! The player means to jump such a gap: `DemoPlayer::RunClocks` (PRE
+//! `DemoPlayer.dll+0x42b0`; inlined into `DemoPlayer::RunFrame`, `+0x3c00`, in
+//! the Anniversary build) moves the clock to 0.01 s before the next
+//! frame when the frame after the last one sent is more than 2 s on. But it
+//! looks only from the last frame *sent*, and `WriteDatagram` sends the first
+//! frame at or after the clock. The LOADING frames span about 14 ms of server
+//! time, so an engine frame longer than that (a loading frame often is) steps
+//! the clock past them, sends the first playback frame straight away, and the
+//! check then compares that frame with the one after it: no gap. The clock
+//! then crawls through the whole gap at normal speed while `GetDemoViewInfo`
+//! interpolates the view from the LOADING frame's position to the first
+//! playback frame's: the view floats from where the recorder joined to where
+//! the recording starts, for as long as the gap.
+//!
+//! [`skip_gap`] does the jump the player missed: whenever the frame at or after
+//! the clock is the one already sent and more than [`GAP_SECONDS`] ahead of it,
+//! the clock goes to 0.01 s before that frame, as `RunClocks` would have put
+//! it. Never while paused (the player's clock doesn't run then either) or
+//! while a seek is on its way.
+//!
 //! ## Finding the player
 //!
 //! `DemoPlayer.dll` exports only `CreateInterface`, and `demoplayer001` is a
@@ -113,12 +151,17 @@
 // for the tests alone.
 #![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 
+use lock_recover::lock_or_recover;
 use std::ffi::{CStr, c_char};
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::Ordering;
 
 use crate::commands::console_print;
-use crate::engine::{self, CvarSPartial};
+use crate::engine::{self};
 use crate::names::console_name;
+use crate::setting::Setting;
+
+mod chain;
+mod rewind;
 
 pub const SEEK_TO_NAME: &str = console_name!("demo_seek_to");
 pub const SEEK_BY_NAME: &str = console_name!("demo_seek_by");
@@ -140,6 +183,12 @@ struct Pending {
     landed: bool,
     /// The clock value the last step set.
     last_set: f64,
+    /// A backward seek first goes back to the start ([`rewinds`](rewind::rewinds)):
+    /// `m_LastFrameTime` before it, until the player has sent the start
+    /// frame.
+    rewind_from: Option<f64>,
+    /// How a stepped seek empties the kill feed on its way ([`chain::Feed`]).
+    feed: chain::Feed,
     /// Frames spent waiting for the player to send the last step.
     waited: u32,
     steps: u32,
@@ -162,12 +211,29 @@ fn sent(last_frame_time: f64, last_set: f64) -> bool {
 
 static PENDING: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 
+/// Drops a seek still on its way, returning its target. A newly loaded demo
+/// must not inherit the last one's steps: they would move the clock of a demo
+/// still loading, where a seek is refused, and run the old seek's follow-up
+/// in it. An HLTV backward seek steps for a second or two (#830), so a review
+/// moving on to another demo can land inside one. `try_lock`: only `poll` and
+/// a seek starting hold it, both on this thread and never across this call.
+fn cancel_pending() -> Option<f64> {
+    crate::deathmsg::seek_restamp::cancel();
+    PENDING
+        .try_lock()
+        .ok()
+        .and_then(|mut p| p.take())
+        .map(|p| p.target)
+}
+
 /// One frame of a stepped seek: move the clock to `To`, or set it to the
 /// target and land.
 #[derive(Debug, PartialEq)]
 enum Step {
     To(f64),
     Land(f64),
+    /// Empty the kill feed before stepping on (`chain.rs`).
+    ClearFeed,
 }
 
 fn next_step(now: f64, target: f64) -> Step {
@@ -183,38 +249,39 @@ fn stepped(now: f64, to: f64, skip_between: bool) -> bool {
     !skip_between && to - now > STEP_SECONDS
 }
 
+impl Pending {
+    /// A seek to `target` whose clock was last set to `last_set`.
+    fn new(target: f64, then: Option<String>, last_set: f64) -> Self {
+        Pending {
+            target,
+            then,
+            landed: false,
+            last_set,
+            rewind_from: None,
+            feed: chain::Feed::default(),
+            waited: 0,
+            steps: 0,
+            dropped: 0,
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
+/// Whether the player has sent the frame a rewind set the clock to: it
+/// records the clock it sent at, which falls below where it was.
+fn rewound(last_frame_time: f64, from: f64) -> bool {
+    last_frame_time < from - 0.001
+}
+
 /// `ds_demo_seek_skip_between`: 1 lands a seek without running the director
 /// events and console commands it jumps over. Off by default, so a seek does
 /// what the engine's own Goto does until asked otherwise.
 ///
-/// Read from the cvar when a seek runs, so it needs no per-frame poll. The flag
-/// is the fallback path's, set by a plain toggle command when cvars could not
-/// be registered.
-pub static SKIP_BETWEEN: AtomicBool = AtomicBool::new(false);
-static SKIP_BETWEEN_CVAR: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
-
-/// Called by `commands.rs` once `ds_demo_seek_skip_between` is registered.
-pub fn set_skip_between_cvar(cvar: *mut CvarSPartial) {
-    SKIP_BETWEEN_CVAR.store(cvar, Ordering::Release);
-}
+/// Read from the cvar when a seek runs, so it needs no per-frame poll.
+pub static SKIP_BETWEEN: Setting = Setting::new(SKIP_BETWEEN_NAME, false);
 
 fn skip_between() -> bool {
-    let cvar = SKIP_BETWEEN_CVAR.load(Ordering::Acquire);
-    if cvar.is_null() {
-        SKIP_BETWEEN.load(Ordering::Relaxed)
-    } else {
-        // Safety: the engine owns the cvar for the session.
-        unsafe { (*cvar).value != 0.0 }
-    }
-}
-
-/// For the fallback toggle command's bare-name query.
-pub fn status() -> String {
-    if skip_between() {
-        "seeks skip the events and commands between the old and new position".to_string()
-    } else {
-        "seeks run the events and commands they jump over, like the editor's Goto".to_string()
-    }
+    SKIP_BETWEEN.on()
 }
 
 /// One `DemoPlayer.dll` build this module was checked against.
@@ -226,7 +293,7 @@ pub struct Build {
     pub size_of_image: u32,
 }
 
-pub const BUILDS: [Build; 2] = [
+pub const BUILDS: [Build; 3] = [
     Build {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cf08,
@@ -236,6 +303,14 @@ pub const BUILDS: [Build; 2] = [
         name: "25th Anniversary",
         time_date_stamp: 0x6704_9a3c,
         size_of_image: 0xc000,
+    },
+    // The 2017 player has the same slots and fields; it hands a recorded
+    // command to the engine's `IEngineWrapper` slot 21 (`Cbuf_AddText`)
+    // rather than the 2020 check-then-add pair (slots 27 and 28).
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b412,
+        size_of_image: 0x2_8000,
     },
 ];
 
@@ -265,16 +340,98 @@ const FIELD_LAST_FRAME_SEQ_NR: usize = 0x3d8;
 /// `frame_t` fields: the server time as a float, then the sequence number.
 const FRAME_SEQ_NR: usize = 4;
 
-/// Parses a seek argument: seconds, fractional or negative.
-fn parse_seconds(raw: &str) -> Result<f64, String> {
-    let value: f64 = raw
-        .trim()
-        .parse()
-        .map_err(|_| format!("expected a number of seconds, got \"{raw}\""))?;
+/// What a seek's time may look like, for the refusal line.
+const TIME_FORMS: &str = "seconds (610), m:ss (10:10) or h:mm:ss (1:02:03)";
+
+/// Parses a seek's time (#928): seconds (`610`, `610.5`, `-30`), `m:ss`
+/// (`10:10`, `-0:30`) or `h:mm:ss` (`1:02:03`). The last field may have a
+/// fraction; a field after the first is below 60.
+fn parse_time(raw: &str) -> Result<f64, String> {
+    let refuse = || format!("expected {TIME_FORMS}, got \"{raw}\"");
+    let text = raw.trim();
+    let value = if !text.contains(':') {
+        text.parse::<f64>().map_err(|_| refuse())?
+    } else {
+        let (negative, body) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let fields: Vec<&str> = body.split(':').collect();
+        if fields.len() > 3 {
+            return Err(refuse());
+        }
+        let (last, whole) = fields.split_last().ok_or_else(refuse)?;
+        let mut total = 0.0;
+        for (i, field) in whole.iter().enumerate() {
+            if field.is_empty() || !field.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(refuse());
+            }
+            let n: f64 = field.parse().map_err(|_| refuse())?;
+            // Minutes under hours are below 60; the first field is any size.
+            if i > 0 && n >= 60.0 {
+                return Err(refuse());
+            }
+            total = total * 60.0 + n;
+        }
+        // Seconds: digits, then maybe a fraction; no sign, no exponent.
+        let (int, frac) = last.split_once('.').unwrap_or((last, "0"));
+        if int.is_empty()
+            || frac.is_empty()
+            || !int.bytes().all(|b| b.is_ascii_digit())
+            || !frac.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(refuse());
+        }
+        let seconds: f64 = last.parse().map_err(|_| refuse())?;
+        if seconds >= 60.0 {
+            return Err(refuse());
+        }
+        let total = total * 60.0 + seconds;
+        if negative { -total } else { total }
+    };
     if value.is_finite() {
         Ok(value)
     } else {
-        Err(format!("expected a number of seconds, got \"{raw}\""))
+        Err(refuse())
+    }
+}
+
+/// The time at the front of a seek's arguments, and the words after it. The
+/// console splits unquoted text at `:`, so `10:10` arrives as `10`, `:`, `10`
+/// and is joined back here; a quoted `"10:10"` arrives whole.
+fn split_time(words: &[String]) -> Option<(String, &[String])> {
+    let (first, mut rest) = words.split_first()?;
+    let mut time = first.clone();
+    while let [colon, field, after @ ..] = rest
+        && colon == ":"
+    {
+        time.push(':');
+        time.push_str(field);
+        rest = after;
+    }
+    Some((time, rest))
+}
+
+/// A time as the demo bar shows it: `m:ss`, `h:mm:ss` from an hour, with
+/// hundredths when it has them, and a minus when negative.
+pub(crate) fn clock_text(seconds: f64) -> String {
+    let sign = if seconds < 0.0 { "-" } else { "" };
+    let hundredths = (seconds.abs() * 100.0).round() as u64;
+    let (h, m, s, cs) = (
+        hundredths / 360_000,
+        hundredths / 6000 % 60,
+        hundredths / 100 % 60,
+        hundredths % 100,
+    );
+    let secs = if cs == 0 {
+        format!("{s:02}")
+    } else {
+        format!("{s:02}.{cs:02}")
+    };
+    if h > 0 {
+        format!("{sign}{h}:{m:02}:{secs}")
+    } else {
+        format!("{sign}{m}:{secs}")
     }
 }
 
@@ -298,7 +455,8 @@ fn skip_mark(last_sent_seq: u32, landing_seq: u32) -> Option<u32> {
 /// What the console command reads: the time, and the command to run once the
 /// seek lands, if one follows it.
 fn arguments(name: &str) -> Result<(String, Option<String>), String> {
-    let usage = || format!("usage: {name} <seconds> [command to run once there]");
+    let usage =
+        || format!("usage: {name} <time> [command to run once there]; the time is {TIME_FORMS}");
     let engfuncs = engine::engfuncs().ok_or_else(|| "the engine is not ready".to_string())?;
     // Cmd_Argc counts the command name itself.
     let argc = unsafe { (engfuncs.cmd_argc)() };
@@ -317,8 +475,8 @@ fn arguments(name: &str) -> Result<(String, Option<String>), String> {
                 .into_owned(),
         );
     }
-    let then = follow_up(&args[1..]);
-    Ok((args.swap_remove(0), then))
+    let (time, rest) = split_time(&args).ok_or_else(usage)?;
+    Ok((time, follow_up(rest)))
 }
 
 /// The words after the time, as one command line, or `None` when there are none.
@@ -326,10 +484,9 @@ fn follow_up(words: &[String]) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-fn run(name: &str, relative: bool) {
+fn run(name: &'static str, relative: bool) {
     let result = arguments(name).and_then(|(raw, then)| {
-        parse_seconds(&raw)
-            .and_then(|seconds| player::seek(seconds, relative, skip_between(), then))
+        parse_time(&raw).and_then(|seconds| start(name, seconds, relative, then))
     });
     let line = match result {
         Ok(done) => format!("{name}: {done}"),
@@ -337,6 +494,264 @@ fn run(name: &str, relative: bool) {
     };
     console_print(&format!("{line}\n"));
     unsafe { crate::debug::report(&format!("demo_seek: {line}")) };
+}
+
+/// Starts a typed seek: drops one still waiting for its demo, then waits
+/// with this one when it came on the same line as `viewdemo`, or runs it.
+fn start(
+    name: &'static str,
+    seconds: f64,
+    relative: bool,
+    then: Option<String>,
+) -> Result<String, String> {
+    // While a `dem_forcehltv` switch loads, a seek moves where it lands.
+    if let Some(line) = crate::forcehltv_now::retarget(seconds, relative, then.clone()) {
+        return Ok(line);
+    }
+    cancel_queued("you started another seek");
+    match ARMED.load(Ordering::Relaxed) {
+        ARMED_VIEWDEMO => {
+            let line = format!(
+                "will seek {} {} once the demo has loaded",
+                if relative { "by" } else { "to" },
+                clock_text(seconds)
+            );
+            *lock_or_recover(&QUEUED) = Some(Queued {
+                name,
+                seconds,
+                relative,
+                then,
+                watch: Watch::default(),
+                queued: std::time::Instant::now(),
+                last_look: std::time::Instant::now(),
+            });
+            Ok(line)
+        }
+        ARMED_PLAYDEMO => Err("not viewing a demo (works under viewdemo, not playdemo)".into()),
+        _ => player::seek(seconds, relative, skip_between(), then),
+    }
+}
+
+/// ## A seek typed with the demo (#928)
+///
+/// `viewdemo <demo>; ds_demo_seek_to 10:05` reaches the seek while the demo
+/// has only begun to load, which takes 10-25 s while it already plays. Such a
+/// seek waits ([`Queued`]) and runs once the demo has loaded. "Typed with the
+/// demo" is "on the same command line": `viewdemo`'s wrapper
+/// (`demo_reload.rs`) sets [`ARMED`] after the engine's handler returns, the
+/// rest of the line runs in the same `Cbuf_Execute`, and the next [`poll`]
+/// clears it. A seek typed later during loading is refused as before.
+///
+/// Anything the user does to the demo first cancels the wait, with a console
+/// line: another seek, loading or closing a demo, pausing, a speed change, or
+/// a move of the clock that playback doesn't explain (a demo-bar click or
+/// drag). Only the last queued seek counts.
+const ARMED_NONE: u8 = 0;
+const ARMED_VIEWDEMO: u8 = 1;
+const ARMED_PLAYDEMO: u8 = 2;
+static ARMED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(ARMED_NONE);
+
+/// Which demo command just ran, for [`demo_started`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoCommand {
+    Viewdemo,
+    Playdemo,
+}
+
+/// Called by the `viewdemo` / `playdemo` wrappers once the engine's handler
+/// has run with a demo name: a seek waiting for the last demo is dropped, and
+/// a seek later on this line waits for this one.
+pub fn demo_started(command: DemoCommand) {
+    cancel_queued("you loaded another demo");
+    if let Some(target) = cancel_pending() {
+        say(&format!(
+            "{SEEK_TO_NAME}: stopped the seek to {} (you loaded another demo)",
+            clock_text(target)
+        ));
+    }
+    // The client keeps the last demo's zooms otherwise (#830); none of this
+    // demo's messages have arrived yet.
+    crate::hltv_fov::clear_logged("a demo was loaded");
+    let armed = match command {
+        DemoCommand::Viewdemo => ARMED_VIEWDEMO,
+        DemoCommand::Playdemo => ARMED_PLAYDEMO,
+    };
+    ARMED.store(armed, Ordering::Relaxed);
+}
+
+struct Queued {
+    name: &'static str,
+    seconds: f64,
+    relative: bool,
+    then: Option<String>,
+    watch: Watch,
+    queued: std::time::Instant,
+    last_look: std::time::Instant,
+}
+
+static QUEUED: std::sync::Mutex<Option<Queued>> = std::sync::Mutex::new(None);
+
+/// Drops a waiting seek, saying why.
+fn cancel_queued(why: &str) {
+    let queued = lock_or_recover(&QUEUED).take();
+    if let Some(q) = queued {
+        say(&cancelled_line(&q, why));
+    }
+}
+
+fn cancelled_line(q: &Queued, why: &str) -> String {
+    format!(
+        "{}: cancelled the seek {} {} ({why})",
+        q.name,
+        if q.relative { "by" } else { "to" },
+        clock_text(q.seconds)
+    )
+}
+
+fn say(line: &str) {
+    console_print(&format!("{line}\n"));
+    unsafe { crate::debug::report(&format!("demo_seek: {line}")) };
+}
+
+/// What a waiting seek sees of the player on one frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Look {
+    active: bool,
+    loading: bool,
+    paused: bool,
+    now: f64,
+    scale: f32,
+    /// The clock sits just before a frame, where the player's own gap jump
+    /// (`RunClocks`) and [`skip_gap`] put it.
+    before_frame: bool,
+}
+
+#[derive(Debug, Default)]
+struct Watch {
+    /// The new demo has been seen loading; until then the player may still
+    /// hold the last one.
+    seen_loading: bool,
+    frames: u32,
+    last: Option<Look>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Wait,
+    Fire,
+    Cancel(&'static str),
+}
+
+/// Frames after which a demo never seen loading counts as loaded: a small
+/// one can be read between two looks (as in `review.rs`).
+const UNSEEN_LOAD_FRAMES: u32 = 300;
+/// How long a seek waits for a demo player that never becomes active (a
+/// demo that failed to open).
+const GIVE_UP_SECONDS: f64 = 60.0;
+/// How far the clock may move back between two frames before it counts as
+/// the user moving it.
+const BACK_SLACK: f64 = 0.5;
+/// Frames after the seek is typed before a move of the clock counts: right
+/// after a second `viewdemo` the player still shows the last demo's clock,
+/// and the new one's jumps several seconds in its first frames (measured on
+/// PRE: 368.5 s, then 375.4 s a frame later).
+const SETTLE_FRAMES: u32 = 30;
+
+/// One frame of a waiting seek: `look` is the player now, `since_last` the
+/// seconds since the last look, `waited` since the seek was typed.
+fn judge(w: &mut Watch, look: Option<Look>, since_last: f64, waited: f64) -> Verdict {
+    w.frames = w.frames.saturating_add(1);
+    let Some(look) = look.filter(|l| l.active) else {
+        if w.seen_loading {
+            return Verdict::Cancel("you closed the demo");
+        }
+        if waited > GIVE_UP_SECONDS {
+            return Verdict::Cancel("the demo never started");
+        }
+        return Verdict::Wait;
+    };
+    if !w.seen_loading {
+        if look.loading {
+            w.seen_loading = true;
+            w.last = Some(look);
+            return Verdict::Wait;
+        }
+        return if w.frames > UNSEEN_LOAD_FRAMES {
+            Verdict::Fire
+        } else {
+            Verdict::Wait
+        };
+    }
+    if let Some(last) = w.last {
+        if look.paused && !last.paused {
+            return Verdict::Cancel("you paused");
+        }
+        if look.scale != last.scale {
+            return Verdict::Cancel("you changed the speed");
+        }
+        let moved = look.now - last.now;
+        let played = 1.0 + 2.0 * since_last * f64::from(look.scale.max(0.0));
+        if w.frames > SETTLE_FRAMES
+            && (moved < -BACK_SLACK || (moved > played && !look.before_frame))
+        {
+            return Verdict::Cancel("you moved the demo's clock");
+        }
+    }
+    w.last = Some(look);
+    if look.loading {
+        Verdict::Wait
+    } else {
+        Verdict::Fire
+    }
+}
+
+fn look() -> Option<Look> {
+    #[cfg(target_arch = "x86")]
+    return player::look();
+    #[cfg(not(target_arch = "x86"))]
+    None
+}
+
+/// One frame of a seek waiting for its demo: watches, cancels or runs it.
+fn poll_queued() {
+    let Ok(mut queued) = QUEUED.try_lock() else {
+        return;
+    };
+    let Some(q) = queued.as_mut() else {
+        return;
+    };
+    let since_last = q.last_look.elapsed().as_secs_f64();
+    q.last_look = std::time::Instant::now();
+    let verdict = judge(
+        &mut q.watch,
+        look(),
+        since_last,
+        q.queued.elapsed().as_secs_f64(),
+    );
+    match verdict {
+        Verdict::Wait => {}
+        Verdict::Cancel(why) => {
+            let line = cancelled_line(q, why);
+            *queued = None;
+            drop(queued);
+            say(&line);
+        }
+        Verdict::Fire => {
+            let Some(q) = queued.take() else { return };
+            drop(queued);
+            let what = format!(
+                "the demo has loaded; seeking {} {}",
+                if q.relative { "by" } else { "to" },
+                clock_text(q.seconds)
+            );
+            say(&format!("{}: {what}", q.name));
+            let line = match player::seek(q.seconds, q.relative, skip_between(), q.then) {
+                Ok(done) => format!("{}: {done}", q.name),
+                Err(why) => format!("{}: {why}", q.name),
+            };
+            say(&line);
+        }
+    }
 }
 
 /// While a `viewdemo` demo is still being read (#465): how many seconds of
@@ -348,13 +763,23 @@ pub fn buffered_while_loading() -> Option<f64> {
     None
 }
 
-/// Steps a long forward seek on by one frame, and runs a landed seek's
-/// follow-up command. Called every frame; one uncontended lock when idle.
+/// Steps a long forward seek on by one frame, runs a landed seek's
+/// follow-up command, and watches a seek waiting for its demo to load.
+/// Called every frame; two uncontended locks when idle.
 pub fn poll() {
+    poll_pending();
+    poll_queued();
+    // The command line that ran viewdemo has run whole by now (see `start`).
+    ARMED.store(ARMED_NONE, Ordering::Relaxed);
+}
+
+fn poll_pending() {
     let Ok(mut pending) = PENDING.try_lock() else {
         return;
     };
     let Some(seek) = pending.as_mut() else {
+        drop(pending);
+        skip_gap();
         return;
     };
     // A stepped seek drops the console commands each step replays: the
@@ -381,11 +806,16 @@ pub fn poll() {
             if let Some(then) = &seek.then
                 && let Ok(line) = std::ffi::CString::new(format!("{then}\n"))
             {
+                // Typed during a review, `ds_demo_seek_to` itself is
+                // refused, so a follow-up now is the review's camera line.
+                crate::review_lock::let_through(then);
                 engine::client_cmd(&line);
             }
+            let redated = crate::deathmsg::seek_restamp::land(seek.target);
             format!(
-                "{SEEK_TO_NAME}: at {:.2} s after {} step(s), {} ms, {} bytes of replayed commands dropped; client clock {:.2}",
+                "{SEEK_TO_NAME}: at {:.2} s{} after {} step(s), {} ms, {} bytes of replayed commands dropped; client clock {:.2}",
                 seek.target,
+                chain::feed_note(seek, redated),
                 seek.steps,
                 seek.started.elapsed().as_millis(),
                 seek.dropped,
@@ -395,7 +825,37 @@ pub fn poll() {
         Err(why) => format!("{SEEK_TO_NAME}: stopped stepping: {why}"),
     };
     *pending = None;
+    crate::deathmsg::seek_restamp::cancel();
     unsafe { crate::debug::report(&format!("demo_seek: {line}")) };
+}
+
+/// The demo player's own gap threshold (`RunClocks`): a stretch longer than
+/// this with no frames is jumped.
+const GAP_SECONDS: f64 = 2.0;
+/// Where `RunClocks` puts the clock ahead of the frame after a gap.
+const GAP_LANDING_BEFORE: f32 = 0.01;
+
+/// Where the clock should go when it sits in a gap the player failed to jump
+/// (see the module doc): `frame` is the frame at or after the clock, `sent`
+/// the last frame the player sent.
+fn gap_landing(now: f64, frame_time: f32, frame_seq: u32, sent_seq: u32) -> Option<f64> {
+    (frame_seq == sent_seq && f64::from(frame_time) - now > GAP_SECONDS)
+        .then(|| f64::from(frame_time - GAP_LANDING_BEFORE))
+}
+
+/// Jumps the clock over a gap the demo player missed (#893). Only once
+/// `Core.dll` is in: `viewdemo` loads it, and the player's world is null
+/// before.
+fn skip_gap() {
+    #[cfg(target_arch = "x86")]
+    if let Some((from, to)) = player::skip_gap() {
+        unsafe {
+            crate::debug::report(&format!(
+                "demo_seek: jumped {:.1} s with no frames ({from:.2} -> {to:.2} s), the gap the demo player meant to skip (#893)",
+                to - from
+            ))
+        };
+    }
 }
 
 /// Whether a seek is still on its way (a stepped one, or one waiting to land),
@@ -471,11 +931,23 @@ pub fn seek_to_seconds(seconds: f64) -> Result<String, String> {
 /// [`seek_to_seconds`], then runs `then` (a console line) once the seek has
 /// landed, as `ds_demo_seek_to <seconds> <command>` does.
 pub fn seek_to_seconds_then(seconds: f64, then: Option<String>) -> Result<String, String> {
+    seek_with(seconds, skip_between(), then)
+}
+
+/// A capture batch's `back` line (#1085): lands on `seconds` the way
+/// [`rewinds`](rewind::rewinds) goes back, whatever `ds_demo_seek_skip_between` says, since
+/// the take after it must look as if the demo had played up to there.
+pub fn rewind_to_seconds(seconds: f64) -> Result<String, String> {
+    seek_with(seconds, false, None)
+}
+
+fn seek_with(seconds: f64, skip_between: bool, then: Option<String>) -> Result<String, String> {
+    cancel_queued("you started another seek");
     #[cfg(target_arch = "x86")]
-    return player::seek(seconds, false, skip_between(), then);
+    return player::seek(seconds, false, skip_between, then);
     #[cfg(not(target_arch = "x86"))]
     {
-        let _ = (seconds, then);
+        let _ = (seconds, skip_between, then);
         Err("only the 32-bit build has a demo player".to_string())
     }
 }
@@ -492,11 +964,15 @@ pub unsafe extern "C" fn seek_by() {
 }
 
 #[cfg(target_arch = "x86")]
-mod player {
+pub(crate) mod player {
     use std::ffi::c_void;
 
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 
+    use super::chain::{counted_from, in_flight, stepped_seek, steps};
+    use super::rewind::{
+        FEED_CLEAR_FRAMES, feed_clear_at, recording_start, rewind_base, rewind_step, rewinds,
+    };
     use super::*;
 
     type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;
@@ -514,7 +990,7 @@ mod player {
 
     /// The `IDemoPlayer` singleton, once `DemoPlayer.dll` is loaded and is a
     /// build in [`BUILDS`].
-    pub(super) fn find() -> Result<(*mut c_void, &'static Build), String> {
+    pub(crate) fn find() -> Result<(*mut c_void, &'static Build), String> {
         let module = unsafe { GetModuleHandleA(c"DemoPlayer.dll".as_ptr() as *const u8) };
         if module.is_null() {
             return Err("DemoPlayer.dll is not loaded; start the demo with viewdemo".into());
@@ -526,8 +1002,9 @@ mod player {
             .iter()
             .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
         else {
-            return Err(format!(
-                "DemoPlayer.dll is a build this was not checked against (timestamp {stamp:#x}, size {size:#x})"
+            return Err(crate::pe::unknown_build(
+                "DemoPlayer.dll",
+                Some((stamp, size)),
             ));
         };
         let Some(create) =
@@ -599,6 +1076,73 @@ mod player {
         }
     }
 
+    /// What a waiting seek watches (#928): the clock, and whether it sits
+    /// just before a frame, where a gap jump lands it.
+    pub(super) fn look() -> Option<Look> {
+        let c = clock()?;
+        let mut before_frame = false;
+        if let Ok((player, _)) = find() {
+            // Safety: the field and slot `skip_gap` reads, checked against
+            // both builds by tools/verify_demo_seek_offsets.py.
+            unsafe {
+                let world = *((player as *const u8).add(FIELD_WORLD) as *const *mut c_void);
+                if !world.is_null() {
+                    let frame_by_time: FrameByTimeFn = slot(world, WORLD_SLOT_GET_FRAME_BY_TIME);
+                    let frame = frame_by_time(world, c.now);
+                    if !frame.is_null() {
+                        let ahead = f64::from((frame as *const f32).read_unaligned()) - c.now;
+                        before_frame = (0.0..=0.02).contains(&ahead);
+                    }
+                }
+            }
+        }
+        Some(Look {
+            active: c.active,
+            loading: c.loading,
+            paused: c.paused,
+            now: c.now,
+            scale: c.time_scale,
+            before_frame,
+        })
+    }
+
+    /// [`super::skip_gap`]'s look and jump: the clock before and after.
+    pub(super) fn skip_gap() -> Option<(f64, f64)> {
+        // Safety: a plain lookup of a loaded module by name.
+        if unsafe { GetModuleHandleA(c"Core.dll".as_ptr() as *const u8) }.is_null() {
+            return None;
+        }
+        let (player, _) = find().ok()?;
+        // Safety: the slots and fields `seek` uses, checked against both
+        // builds by tools/verify_demo_seek_offsets.py.
+        unsafe {
+            let is_active: ByteFn = slot(player, SLOT_IS_ACTIVE);
+            let is_paused: ByteFn = slot(player, SLOT_IS_PAUSED);
+            if !is_set(is_active(player)) || is_set(is_paused(player)) {
+                return None;
+            }
+            let world = *((player as *const u8).add(FIELD_WORLD) as *const *mut c_void);
+            if world.is_null() {
+                return None;
+            }
+            let get_now: TimeFn = slot(player, SLOT_GET_WORLD_TIME);
+            let now = get_now(player);
+            let frame_by_time: FrameByTimeFn = slot(world, WORLD_SLOT_GET_FRAME_BY_TIME);
+            let frame = frame_by_time(world, now);
+            if frame.is_null() {
+                return None;
+            }
+            let frame_time = (frame as *const f32).read_unaligned();
+            let frame_seq = (frame.add(FRAME_SEQ_NR) as *const u32).read_unaligned();
+            let sent_seq =
+                ((player as *const u8).add(FIELD_LAST_FRAME_SEQ_NR) as *const u32).read_unaligned();
+            let to = gap_landing(now, frame_time, frame_seq, sent_seq)?;
+            let set_world_time: SetWorldTimeFn = slot(player, SLOT_SET_WORLD_TIME);
+            set_world_time(player, to, 0);
+            Some((now, to))
+        }
+    }
+
     pub(super) fn set_paused(paused: bool) -> Result<(), String> {
         let (player, _) = find()?;
         // Safety: as in `clock`.
@@ -631,30 +1175,72 @@ mod player {
                 return Err("the demo stopped".into());
             }
             // One step per datagram: two steps sent together could overflow.
+            // A rewind's start frame goes first, or the first step would be
+            // a backward jump that replays nothing.
             let last_frame_time =
                 ((player as *const u8).add(FIELD_LAST_FRAME_TIME) as *const f64).read_unaligned();
-            if !sent(last_frame_time, seek.last_set) && seek.waited < MAX_WAIT_FRAMES {
+            let ready = match seek.rewind_from {
+                Some(from) => rewound(last_frame_time, from),
+                None => sent(last_frame_time, seek.last_set),
+            };
+            if !ready && seek.waited < MAX_WAIT_FRAMES {
                 seek.waited += 1;
                 return Ok(false);
             }
             seek.waited = 0;
+            seek.rewind_from = None;
             if seek.landed {
                 return Ok(true);
             }
             let get_now: TimeFn = slot(player, SLOT_GET_WORLD_TIME);
             let set_world_time: SetWorldTimeFn = slot(player, SLOT_SET_WORLD_TIME);
-            let t = match next_step(get_now(player), seek.target) {
+            let cleared = seek.feed.cleared >= FEED_CLEAR_FRAMES;
+            let t = match rewind_step(get_now(player), seek.target, seek.feed.at, cleared) {
                 Step::To(t) => t,
+                Step::ClearFeed => {
+                    // The kills the steps replayed too early to still be up
+                    // at the target (module doc).
+                    seek.feed.cleared += 1;
+                    if let Err(why) =
+                        crate::deathmsg::clear_for_rewind(seek.last_set, seek.feed.keep)
+                    {
+                        crate::debug::report(&format!(
+                            "demo_seek: could not empty the kill feed before the seek lands: {why}"
+                        ));
+                    }
+                    return Ok(false);
+                }
                 Step::Land(t) => {
                     seek.landed = true;
                     t
                 }
             };
+            crate::deathmsg::seek_restamp::step_to(t);
             set_world_time(player, t, 0);
             seek.last_set = t;
         }
         seek.steps += 1;
         Ok(false)
+    }
+
+    /// [`recording_start`] in `player`'s world, or `None` with no world.
+    ///
+    /// # Safety
+    /// `player` is the demo player [`find`] handed out.
+    unsafe fn recording_start_in(player: *mut c_void, start: f64) -> Option<f64> {
+        // Safety: the field and slot `skip_gap` reads, checked against both
+        // builds by tools/verify_demo_seek_offsets.py.
+        unsafe {
+            let world = *((player as *const u8).add(FIELD_WORLD) as *const *mut c_void);
+            if world.is_null() {
+                return None;
+            }
+            let frame_by_time: FrameByTimeFn = slot(world, WORLD_SLOT_GET_FRAME_BY_TIME);
+            recording_start(start, |t| {
+                let frame = frame_by_time(world, t);
+                (!frame.is_null()).then(|| (frame as *const f32).read_unaligned())
+            })
+        }
     }
 
     pub(super) fn seek(
@@ -683,38 +1269,70 @@ mod player {
             let get_now: TimeFn = slot(player, SLOT_GET_WORLD_TIME);
             let get_start: TimeFn = slot(player, SLOT_GET_START_TIME);
             let (now, start, end) = (get_now(player), get_start(player), get_end(player));
-            let to = landing(now, arg, relative, start, end);
-
             let set_world_time: SetWorldTimeFn = slot(player, SLOT_SET_WORLD_TIME);
-            let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-            if stepped(now, to, skip_between) {
-                // Each frame from here moves the clock one step (`step`).
-                *pending = Some(Pending {
-                    target: to,
-                    then,
-                    landed: false,
-                    last_set: now,
-                    waited: 0,
-                    steps: 0,
-                    dropped: 0,
-                    started: std::time::Instant::now(),
-                });
+            let mut pending = lock_or_recover(&PENDING);
+            crate::deathmsg::seek_restamp::cancel(); // a stepped one notes anew from its clear
+            // A seek on its way: count from where it is heading (`chain.rs`).
+            let chain = in_flight(pending.as_ref());
+            let to = landing(counted_from(now, chain), arg, relative, start, end);
+            if rewinds(now, to, skip_between) {
+                // Cleared first: a player with no `HLTV` message before the
+                // landing has no zoom there.
+                crate::hltv_fov::clear_logged("a backward seek");
+                let hltv = engine::engfuncs().is_some_and(|e| (e.is_spectate_only)() != 0);
+                let recording = if hltv {
+                    None
+                } else {
+                    recording_start_in(player, start)
+                };
+                let base = rewind_base(start, recording, to);
+                let from = ((player as *const u8).add(FIELD_LAST_FRAME_TIME) as *const f64)
+                    .read_unaligned();
+                set_world_time(player, base, 0);
+                let mut seek = Pending::new(to, then, base);
+                seek.rewind_from = Some(from);
+                seek.feed.at = Some(feed_clear_at(to, crate::deathmsg::notice_lifetime()));
+                *pending = Some(seek);
+                let from_where = if recording.is_some() {
+                    "the first recorded frame"
+                } else {
+                    "the start"
+                };
                 return Ok(format!(
-                    "{now:.2} -> {to:.2} s in steps of {STEP_SECONDS} s (demo runs {start:.2} to {end:.2})"
+                    "{now:.2} -> {to:.2} s, going back: from {from_where} ({base:.2}) in steps of {STEP_SECONDS} s, so flags, scores and zoom are right (demo runs {start:.2} to {end:.2})"
+                ));
+            }
+            // A forward seek from inside a POV demo's gap before its recording
+            // (a freshly loaded, paused demo, `forcehltv_now`) starts at the
+            // recording: the gap holds nothing to replay, and stepping
+            // through it took 137 steps, 7.5 s (PRE). Not gated to POV: an
+            // HLTV demo with a hole over 2 s in its first 30 s jumps it too,
+            // and the jump's first frame still carries the reliable data of
+            // the frames it passes, as any forward jump's does. A level change
+            // is never in that look: viewdemo stops loading where the clock
+            // turns back (#866).
+            let now = match recording_start_in(player, start) {
+                Some(first) if chain.is_none() && now < first && first < to => {
+                    set_world_time(player, first, 0);
+                    first
+                }
+                _ => now,
+            };
+            if steps(now, to, skip_between, chain) {
+                // Each frame from here moves the clock one step (`step`).
+                let lifetime = crate::deathmsg::notice_lifetime();
+                *pending = Some(stepped_seek(to, then, now, chain, lifetime));
+                return Ok(format!(
+                    "{now:.2} -> {to:.2} s in steps of {STEP_SECONDS} s, emptying the kill feed on the way (demo runs {start:.2} to {end:.2})"
                 ));
             }
             set_world_time(player, to, 0);
             // A follow-up still waits a frame, for the landing frame to reach
             // the client; a seek that was stepping is replaced by this one.
-            *pending = then.map(|then| Pending {
-                target: to,
-                then: Some(then),
-                landed: true,
-                last_set: to,
-                waited: 0,
-                steps: 0,
-                dropped: 0,
-                started: std::time::Instant::now(),
+            *pending = then.map(|then| {
+                let mut seek = Pending::new(to, Some(then), to);
+                seek.landed = true;
+                seek
             });
             drop(pending);
 
@@ -756,102 +1374,5 @@ mod player {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seconds_parse_as_numbers_and_nothing_else() {
-        assert_eq!(parse_seconds("1234.5"), Ok(1234.5));
-        assert_eq!(parse_seconds(" -30 "), Ok(-30.0));
-        assert!(parse_seconds("1:30").is_err());
-        assert!(parse_seconds("inf").is_err());
-        assert!(parse_seconds("NaN").is_err());
-    }
-
-    #[test]
-    fn a_seek_lands_inside_what_is_loaded() {
-        assert_eq!(landing(100.0, 250.0, false, 50.0, 900.0), 250.0);
-        assert_eq!(landing(100.0, -30.0, true, 50.0, 900.0), 70.0);
-        assert_eq!(landing(100.0, 5000.0, false, 50.0, 900.0), 900.0);
-        assert_eq!(landing(100.0, -500.0, true, 50.0, 900.0), 50.0);
-        // An empty world reports 0..0 or worse; leave the engine to clamp.
-        assert_eq!(landing(0.0, 42.0, false, 0.0, -1.0), 42.0);
-    }
-
-    /// The mark sits one frame before the landing, so `ReadDemoMessage`'s
-    /// "run every frame after the last one sent" runs the landing frame alone.
-    #[test]
-    fn a_clean_landing_runs_the_landing_frame_and_nothing_before_it() {
-        assert_eq!(skip_mark(100, 5000), Some(4999));
-        assert_eq!(skip_mark(5000, 100), Some(99));
-        assert_eq!(skip_mark(0, 1), Some(0));
-        assert_eq!(skip_mark(5000, 5000), None);
-    }
-
-    /// A long forward seek moves the clock one step per frame, then lands on
-    /// the target exactly, however the clock ran in between.
-    #[test]
-    fn a_long_forward_seek_steps_then_lands() {
-        assert_eq!(next_step(90.0, 1335.3), Step::To(95.0));
-        assert_eq!(next_step(1331.0, 1335.3), Step::Land(1335.3));
-        assert_eq!(next_step(1335.3, 1335.3), Step::Land(1335.3));
-        // The clock ran past the target while stepping: land anyway.
-        assert_eq!(next_step(1336.0, 1335.3), Step::Land(1335.3));
-        let (mut now, mut frames) = (90.1, 0);
-        while let Step::To(t) = next_step(now, 1335.3) {
-            now = t + 0.01; // the clock also runs a little each frame
-            frames += 1;
-        }
-        assert_eq!(frames, 248);
-    }
-
-    /// The player records the clock it sent at, which has run on a little
-    /// past what the step set.
-    #[test]
-    fn a_step_counts_as_sent_once_the_player_sent_at_or_after_it() {
-        assert!(sent(95.004, 95.0));
-        assert!(sent(95.0, 95.0));
-        assert!(!sent(90.1, 95.0));
-    }
-
-    #[test]
-    fn only_long_forward_seeks_without_the_skip_go_in_steps() {
-        assert!(stepped(90.0, 1335.3, false));
-        assert!(!stepped(90.0, 94.0, false), "a short hop fits in one frame");
-        assert!(
-            !stepped(1335.3, 90.0, false),
-            "backward runs nothing in between"
-        );
-        assert!(
-            !stepped(90.0, 1335.3, true),
-            "the skip jumps at once on purpose"
-        );
-    }
-
-    #[test]
-    fn the_words_after_the_time_are_one_command() {
-        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(follow_up(&words(&[])), None);
-        assert_eq!(
-            follow_up(&words(&["ds_spec_target", "13"])),
-            Some("ds_spec_target 13".to_string())
-        );
-    }
-
-    /// No name may be the whole start of another: the console's autocomplete
-    /// swaps the shorter one for the longer when space is pressed.
-    #[test]
-    fn no_name_is_the_start_of_another() {
-        let names = [SEEK_TO_NAME, SEEK_BY_NAME, SKIP_BETWEEN_NAME];
-        for a in names {
-            for b in names {
-                assert!(a == b || !b.starts_with(a), "{a} is the start of {b}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_builds_are_told_apart() {
-        assert_ne!(BUILDS[0].time_date_stamp, BUILDS[1].time_date_stamp);
-    }
-}
+#[path = "demo_seek_tests.rs"]
+mod tests;

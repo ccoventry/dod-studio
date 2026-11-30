@@ -1,9 +1,12 @@
 //! Launch Preview without patching (#434, step 2), the Studio half.
 //!
 //! When the game will run with the goldsrc-hooks DLL and can reach the demo
-//! by a relative path (`native::preview_in_place`), Launch Preview plays the
+//! by a relative path, or by its full path on another drive with a hook DLL
+//! from #779 on (`native::preview_in_place`), Launch Preview plays the
 //! original demo and opens the in-game DoD Studio window's Highlights tab,
-//! which lists the highlights with Go (#565). Nothing is written to disk. In
+//! which lists the highlights with Go (#565). Nothing is written to disk,
+//! except for a protocol-47 demo, which `viewdemo` refuses: it plays from a
+//! converted copy in Studio's own folder (#1549, `protocol48_demos`). In
 //! every other case Launch Preview patches a `<stem>_preview.dem` with a
 //! bookmark per highlight, as before.
 
@@ -11,10 +14,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use native::patch::PatcherConfig;
-use native::preview_in_place::{OPEN_HIGHLIGHTS, viewdemo_arg, viewdemo_line};
+use native::preview_in_place::{
+    OPEN_HIGHLIGHTS, hook_plays_other_drives, preview_lines, viewdemo_arg_any_drive,
+};
 use native::sys::game_remote::{Sent, send_console_commands};
-
-use crate::capture_manager::SerializedStreak;
 
 /// How long a launched game has to open its command pipe.
 const PIPE_WAIT: Duration = Duration::from_secs(90);
@@ -27,19 +30,42 @@ const SETTLE: Duration = Duration::from_secs(5);
 /// the same message loses to it.
 const TAB_AFTER: Duration = Duration::from_secs(3);
 
-/// The `viewdemo` argument for previewing `streaks`' demo in place, or
-/// `None` when this preview has to be patched.
-pub fn plan(
-    config: &PatcherConfig,
-    dod_dir: &Path,
-    streaks: &[SerializedStreak],
-) -> Option<String> {
-    config.goldsrc_hooks_dll()?;
-    let demo = Path::new(&streaks.first()?.source_demo);
+/// The `viewdemo` argument for previewing `demo` in place (the highlights'
+/// demo, or its trimmed copy, #207), or `None` when this preview has to be
+/// patched.
+pub fn plan(config: &PatcherConfig, dod_dir: &Path, demo: &Path) -> Option<String> {
+    let dll = config.goldsrc_hooks_dll()?;
     if !demo.is_file() {
         return None;
     }
-    viewdemo_arg(dod_dir, demo)
+    // The DLL file is only read for a demo on another drive.
+    viewdemo_arg_any_drive(dod_dir, demo, false)
+        .or_else(|| viewdemo_arg_any_drive(dod_dir, demo, hook_plays_other_drives(&dll)))
+}
+
+/// [`plan`] for the file the game plays for `demo`: a protocol-47 demo's
+/// converted copy, made now if there is none yet, since `viewdemo` refuses
+/// the original (#1549, `protocol48_demos`). Nothing is converted without the
+/// hook DLL: that preview is patched, and the patcher converts as it copies.
+/// `Err` when a protocol-47 demo's copy can't be made: the preview must not
+/// start.
+pub fn plan_playable(
+    app: &tauri::AppHandle,
+    config: &PatcherConfig,
+    dod_dir: &Path,
+    demo: &Path,
+) -> Result<Option<String>, String> {
+    if config.goldsrc_hooks_dll().is_none() || !demo.is_file() {
+        return Ok(None);
+    }
+    let playing = crate::protocol48_demos::for_preview(app, demo)?;
+    let arg = plan(config, dod_dir, &playing.file);
+    // Only a copy the game is really sent says so: one it can't reach falls
+    // back to a patched preview, which converts as it copies.
+    if arg.is_some() && playing.is_copy {
+        crate::protocol48_demos::preview_plays_copy(app, &playing.file);
+    }
+    Ok(arg)
 }
 
 /// Starts the game, then, once it takes commands, plays the original demo and
@@ -50,16 +76,16 @@ pub fn plan(
 /// ("Half-Life", "dod-studio", most demo names). Over the pipe, the line is
 /// the console's own, where a quoted argument keeps its dashes.
 pub fn launch(app: tauri::AppHandle, config: &PatcherConfig, arg: &str) -> Result<(), String> {
-    let before = crate::capture_manager::running_game_pids();
+    let before = crate::game_process_manager::running_game_pids();
     let mut cmd = config.build_hlae_process("");
-    let launcher = cmd
-        .spawn()
+    native::tool_versions::log_hlae_launch(config);
+    let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
         .map_err(crate::messages::failed_to_launch_hlae_for_preview)?;
-    log::info!("[preview] in place: launched the game for \"{arg}\" (no patched copy)");
-    crate::capture_manager::watch_for_error_dialogs(app, launcher);
-    let line = viewdemo_line(arg);
+    native::log_markdown(&crate::messages::preview::preview_launched_in_place(arg));
+    crate::game_process_manager::watch_for_error_dialogs(app, launcher);
+    let lines = preview_lines(arg);
     std::thread::spawn(move || {
-        if let Some(pid) = send_when_ready(&before, &[line]) {
+        if let Some(pid) = send_when_ready(&before, &lines) {
             open_highlights_later(pid);
         }
     });
@@ -71,24 +97,28 @@ pub fn launch(app: tauri::AppHandle, config: &PatcherConfig, arg: &str) -> Resul
 fn open_highlights_later(pid: u32) {
     std::thread::sleep(TAB_AFTER);
     let sent = send_console_commands(pid, &[OPEN_HIGHLIGHTS.to_string()]);
-    log::info!("[preview] in place: {OPEN_HIGHLIGHTS} -> pid {pid}: {sent:?}");
+    native::log_markdown(&crate::messages::preview::preview_sent_to_game(
+        OPEN_HIGHLIGHTS,
+        pid,
+        &sent,
+    ));
 }
 
 /// Sends the preview to a running game. `Ok(Some(line))` when one took it,
 /// `Ok(None)` when none takes commands.
 pub fn send_to_running(pids: &[u32], arg: &str) -> Result<Option<String>, String> {
-    let lines = [viewdemo_line(arg)];
+    let lines = preview_lines(arg);
+    let viewdemo = lines.last().cloned().unwrap_or_default();
     for &pid in pids {
         match send_console_commands(pid, &lines)
             .map_err(crate::messages::failed_to_send_to_running_game)?
         {
             Sent::Delivered => {
-                log::info!(
-                    "[preview] in place: sent \"{}\" to the running game (pid {pid})",
-                    lines[0]
-                );
+                native::log_markdown(&crate::messages::preview::preview_sent_to_running_game(
+                    &viewdemo, pid,
+                ));
                 std::thread::spawn(move || open_highlights_later(pid));
-                return Ok(Some(lines[0].clone()));
+                return Ok(Some(viewdemo));
             }
             Sent::NotListening => continue,
         }
@@ -103,7 +133,7 @@ pub(crate) fn send_when_ready(before: &[u32], lines: &[String]) -> Option<u32> {
     let started = Instant::now();
     while started.elapsed() < PIPE_WAIT {
         std::thread::sleep(Duration::from_millis(500));
-        let fresh: Vec<u32> = crate::capture_manager::running_game_pids()
+        let fresh: Vec<u32> = crate::game_process_manager::running_game_pids()
             .into_iter()
             .filter(|pid| !before.contains(pid))
             .collect();
@@ -114,13 +144,15 @@ pub(crate) fn send_when_ready(before: &[u32], lines: &[String]) -> Option<u32> {
                 // is what lets the Highlights tab know the demo.
                 std::thread::sleep(SETTLE);
                 let sent = send_console_commands(pid, lines);
-                log::info!("[preview] in place: {lines:?} -> pid {pid}: {sent:?}");
+                native::log_markdown(&crate::messages::preview::preview_sent_to_game(
+                    lines.join("; "),
+                    pid,
+                    &sent,
+                ));
                 return matches!(sent, Ok(Sent::Delivered)).then_some(pid);
             }
         }
     }
-    log::warn!(
-        "[preview] in place: the game never opened its command pipe; the preview was not started"
-    );
+    native::log_markdown(crate::messages::preview::PREVIEW_PIPE_NEVER_OPENED);
     None
 }

@@ -56,7 +56,12 @@
 //! [`GAMEUI_BUILDS`] and [`FILESYSTEM_BUILDS`] name each DLL build by PE
 //! timestamp and image size; anything else is refused.
 //! `tools/verify_demo_list_folders.py` checks every address and slot here
-//! against both movie installs.
+//! against both movie installs, and the 2017 build's DLLs when given them.
+//!
+//! The 2017 GameUI's demo bar formats `viewdemo %s` with a plain `sprintf`
+//! into a 0x110-byte buffer: no cut at `;`, no bound. A row too long for it
+//! would run past the buffer, and one with a `;` would run a second command,
+//! so on that build such a row is not loaded ([`GameUiBuild::bar_line`]).
 
 // The addresses are only used by the 32-bit build; a host build compiles
 // them for the tests alone.
@@ -64,63 +69,19 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::engine::CvarSPartial;
 use crate::names::console_name;
+use crate::setting::Setting;
 
 pub const NAME: &str = console_name!("ui_demo_list_folders");
 
-/// The fallback path's flag, when the cvar could not be registered.
-pub static ENABLED: AtomicBool = AtomicBool::new(true);
-static CVAR: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
-
-/// Called by `commands.rs` once `ds_ui_demo_list_folders` is registered.
-pub fn set_cvar(cvar: *mut CvarSPartial) {
-    CVAR.store(cvar, Ordering::Release);
-}
+/// `ds_ui_demo_list_folders`, or its default when the cvar could not be
+/// registered.
+pub static FOLDERS: Setting = Setting::new(NAME, true);
 
 pub(crate) fn enabled() -> bool {
-    let cvar = CVAR.load(Ordering::Acquire);
-    if cvar.is_null() {
-        ENABLED.load(Ordering::Relaxed)
-    } else {
-        // Safety: the engine owns the cvar for the session.
-        unsafe { (*cvar).value != 0.0 }
-    }
-}
-
-/// A second on/off setting of this module, a cvar or, when that couldn't be
-/// registered, the fallback toggle's flag.
-pub struct Setting {
-    pub name: &'static str,
-    pub fallback: AtomicBool,
-    cvar: AtomicPtr<CvarSPartial>,
-}
-
-impl Setting {
-    const fn new(name: &'static str, on: bool) -> Self {
-        Self {
-            name,
-            fallback: AtomicBool::new(on),
-            cvar: AtomicPtr::new(std::ptr::null_mut()),
-        }
-    }
-
-    /// Called by `commands.rs` once the cvar is registered.
-    pub fn set_cvar(&self, cvar: *mut CvarSPartial) {
-        self.cvar.store(cvar, Ordering::Release);
-    }
-
-    pub fn on(&self) -> bool {
-        let cvar = self.cvar.load(Ordering::Acquire);
-        if cvar.is_null() {
-            self.fallback.load(Ordering::Relaxed)
-        } else {
-            // Safety: the engine owns the cvar for the session.
-            unsafe { (*cvar).value != 0.0 }
-        }
-    }
+    FOLDERS.on()
 }
 
 /// `ds_ui_demo_list_hide_empty 1`: while folders are listed, a folder with
@@ -149,31 +110,6 @@ pub fn hides_empty(show_counts: bool, hide_empty: bool) -> bool {
 
 fn hides_empty_now() -> bool {
     hides_empty(SHOW_COUNTS.on(), HIDE_EMPTY.on())
-}
-
-pub fn show_counts_status() -> String {
-    if SHOW_COUNTS.on() {
-        "folders are counted, and folder rows on the Demos tab end in their demo count".to_string()
-    } else {
-        "folders aren't counted: no demo counts, and empty folders are listed".to_string()
-    }
-}
-
-/// For the fallback toggle commands' bare-name query.
-pub fn hide_empty_status() -> String {
-    if HIDE_EMPTY.on() {
-        "folders with no demo anywhere inside them aren't listed".to_string()
-    } else {
-        "every folder is listed, with or without demos".to_string()
-    }
-}
-
-pub fn count_subfolders_status() -> String {
-    if COUNT_SUBFOLDERS.on() {
-        "a folder's count includes its subfolders' demos".to_string()
-    } else {
-        "a folder's count is only the demos directly in it".to_string()
-    }
 }
 
 /// The folder the lists show: a path from `dod/` (`""` for `dod/`), or a
@@ -653,9 +589,9 @@ fn short_folder(folder: &str) -> String {
     }
 }
 
-/// Studio's demo folders, from its settings file: the Capture page's demo
-/// folder list (`pinned_folders`, what its Add Folder button grows) and the
-/// folders it scanned lately (`demo_folder_history`), as listing paths,
+/// Studio's demo folders, from its settings file: the pinned folders
+/// (`pinned_folders`) and the folders it scanned or browsed lately
+/// (`demo_folder_history`, what its + Add Folder button grows, #533), as listing paths,
 /// each once, those still on disk.
 pub fn studio_folders() -> Vec<String> {
     let Some(appdata) = std::env::var_os("APPDATA") else {
@@ -726,18 +662,6 @@ pub fn drives() -> Vec<char> {
     }
 }
 
-/// For the fallback toggle command's bare-name query.
-pub fn status() -> String {
-    if enabled() {
-        "the Load Demo window lists and opens folders".to_string()
-    } else {
-        format!(
-            "the Load Demo window lists only the demos in {}/",
-            crate::game_folder::name()
-        )
-    }
-}
-
 /// One `GameUI.dll` build: its identity and where the window's pieces are.
 pub struct GameUiBuild {
     pub name: &'static str,
@@ -751,9 +675,13 @@ pub struct GameUiBuild {
     pub wildcard: usize,
     /// The window's `ListPanel *`.
     pub list_field: usize,
+    /// The demo bar's buffer for `viewdemo %s\n` where it formats the name
+    /// into it unchecked (the 2017 build's `sprintf`), 0 where it cuts the
+    /// name at `;` and bounds the line itself.
+    pub bar_line: usize,
 }
 
-pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
+pub const GAMEUI_BUILDS: [GameUiBuild; 3] = [
     GameUiBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -762,6 +690,7 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         fill: 0x2_0910,
         wildcard: 0xa_ef14,
         list_field: 0x110,
+        bar_line: 0,
     },
     GameUiBuild {
         name: "25th Anniversary",
@@ -771,6 +700,17 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         fill: 0x2_7210,
         wildcard: 0x9_af10,
         list_field: 0x118,
+        bar_line: 0,
+    },
+    GameUiBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        file_dialog_vftable: 0x9_325c,
+        fill: 0x2_07c0,
+        wildcard: 0xa_df10,
+        list_field: 0x110,
+        bar_line: 0x110,
     },
 ];
 
@@ -781,7 +721,7 @@ pub struct FileSystemBuild {
     pub size_of_image: u32,
 }
 
-pub const FILESYSTEM_BUILDS: [FileSystemBuild; 2] = [
+pub const FILESYSTEM_BUILDS: [FileSystemBuild; 3] = [
     FileSystemBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_ceff,
@@ -792,7 +732,53 @@ pub const FILESYSTEM_BUILDS: [FileSystemBuild; 2] = [
         time_date_stamp: 0x6704_9a0a,
         size_of_image: 0x1_0000,
     },
+    FileSystemBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b404,
+        size_of_image: 0x1_f000,
+    },
 ];
+
+/// What the demo bar adds to a row: `viewdemo `, the newline and the NUL.
+const BAR_LINE_EXTRA: usize = "viewdemo \n".len() + 1;
+
+/// Whether a demo bar whose [`GameUiBuild::bar_line`] is `bar_line` runs
+/// `viewdemo <row>` as one whole command: always where it bounds and cuts the
+/// line itself (0); on the 2017 build only a row that fits its buffer and
+/// has no `;` or newline to split it.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+fn bar_takes(bar_line: usize, row: &str) -> bool {
+    bar_line == 0 || (row.len() + BAR_LINE_EXTRA <= bar_line && !row.contains([';', '\n']))
+}
+
+/// Whether `load` on `name` must be refused: it would reach the demo bar
+/// ([`bar_takes`]) and the bar can't take it. A folder row goes to the
+/// bar too while the folders are off, since only the hook opens one.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+fn refuse_load(bar_line: usize, name: &str, folders_on: bool) -> bool {
+    let opened_here = folders_on && name.ends_with('/');
+    !opened_here && !bar_takes(bar_line, name)
+}
+
+/// Whether `ui` fits the GameUI image (`image`, loaded at `base`): its
+/// wildcard reads "*.dem" and the Load Demo window's OnCommand slot holds
+/// code inside the image.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+fn table_fits(image: &[u8], base: usize, ui: &GameUiBuild) -> Result<(), String> {
+    if image.get(ui.wildcard..ui.wildcard + 6) != Some(&b"*.dem\0"[..]) {
+        return Err(format!(
+            "{} GameUI: +{:#x} is not the \"*.dem\" wildcard",
+            ui.name, ui.wildcard
+        ));
+    }
+    if !crate::pe::slot_points_inside(image, base, ui.file_dialog_vftable + SLOT_ON_COMMAND * 4) {
+        return Err(format!(
+            "{} GameUI: the Load Demo window's OnCommand slot doesn't hold code inside GameUI.dll",
+            ui.name
+        ));
+    }
+    Ok(())
+}
 
 /// `CDemoPlayerFileDialog`'s `OnCommand(const char *)`.
 const SLOT_ON_COMMAND: usize = 87;
@@ -933,6 +919,8 @@ mod hook {
     static FILL: AtomicUsize = AtomicUsize::new(0);
     static WILDCARD: AtomicUsize = AtomicUsize::new(0);
     static LIST_FIELD: AtomicUsize = AtomicUsize::new(0);
+    /// The build's [`GameUiBuild::bar_line`].
+    static BAR_LINE: AtomicUsize = AtomicUsize::new(0);
     static FIND_FIRST: AtomicUsize = AtomicUsize::new(0);
     static FIND_NEXT: AtomicUsize = AtomicUsize::new(0);
     static FIND_IS_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
@@ -1315,6 +1303,22 @@ mod hook {
 
     /// The selected row's `demoname`, as the window's own `load` reads it.
     unsafe fn selected_row(dialog: *mut c_void) -> Option<String> {
+        unsafe { selected_key(dialog, ROW_KEY) }
+    }
+
+    /// What `load` hands the demo bar for the selected row: its full path
+    /// when the list shows a short name ([`restore_selected_path`]), else
+    /// its `demoname`.
+    unsafe fn selected_load_name(dialog: *mut c_void) -> Option<String> {
+        unsafe {
+            selected_key(dialog, PATH_KEY)
+                .filter(|path| !path.is_empty())
+                .or_else(|| selected_row(dialog))
+        }
+    }
+
+    /// The selected row's string under `key`.
+    unsafe fn selected_key(dialog: *mut c_void, key: &CStr) -> Option<String> {
         unsafe {
             let list = *((dialog as *const u8).add(LIST_FIELD.load(Ordering::Relaxed))
                 as *const *mut c_void);
@@ -1333,14 +1337,30 @@ mod hook {
                 return None;
             }
             let get_string: GetStringFn = cast(slot(row, KEYVALUES_SLOT_GET_STRING));
-            let text = get_string(row, ROW_KEY.as_ptr(), c"".as_ptr());
+            let text = get_string(row, key.as_ptr(), c"".as_ptr());
             (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
         }
     }
 
     unsafe extern "thiscall" fn on_command(dialog: *mut c_void, command: *const c_char) {
         unsafe {
-            if !command.is_null() && CStr::from_ptr(command).to_bytes() == b"load" {
+            let load = !command.is_null() && CStr::from_ptr(command).to_bytes() == b"load";
+            // Before the row's name becomes its path, so a refused row
+            // keeps the name it shows.
+            let bar_line = BAR_LINE.load(Ordering::Relaxed);
+            if load
+                && bar_line != 0
+                && let Some(name) = selected_load_name(dialog)
+                && super::refuse_load(bar_line, &name, enabled())
+            {
+                let line = format!(
+                    "demo_list_folders: {name} not loaded -- this game's demo bar can't take a name that long or with a `;` (its {bar_line}-byte viewdemo line is unchecked); rename the file or move it to a shorter path"
+                );
+                crate::debug::report(&line);
+                crate::commands::console_print(&format!("{line}\n"));
+                return;
+            }
+            if load {
                 restore_selected_path(dialog);
             }
             if enabled()
@@ -1377,21 +1397,26 @@ mod hook {
     }
 
     fn install(gameui: usize, filesystem: usize) -> Result<String, String> {
-        let ui = identity(gameui).and_then(|(stamp, size)| {
+        let ui_identity = identity(gameui);
+        let ui = ui_identity.and_then(|(stamp, size)| {
             GAMEUI_BUILDS
                 .iter()
                 .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
         });
         let Some(ui) = ui else {
-            return Err("GameUI.dll is a build this was not checked against".into());
+            return Err(crate::pe::unknown_build("GameUI.dll", ui_identity));
         };
-        let fs_build = identity(filesystem).and_then(|(stamp, size)| {
+        let fs_identity = identity(filesystem);
+        let fs_build = fs_identity.and_then(|(stamp, size)| {
             FILESYSTEM_BUILDS
                 .iter()
                 .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
         });
         let Some(fs_build) = fs_build else {
-            return Err("FileSystem_Stdio.dll is a build this was not checked against".into());
+            return Err(crate::pe::unknown_build(
+                "FileSystem_Stdio.dll",
+                fs_identity,
+            ));
         };
         let create =
             unsafe { GetProcAddress(filesystem as _, c"CreateInterface".as_ptr() as *const u8) }
@@ -1403,9 +1428,17 @@ mod hook {
             return Err("FileSystem_Stdio.dll did not hand out VFileSystem009".into());
         }
 
+        // Two cheap checks that the table fits the image before anything is
+        // written; the 2017 build's entry was checked only offline.
+        // Safety: GameUI.dll stays mapped for the session.
+        let image = unsafe { crate::pe::mapped_image(gameui as *mut u8) }
+            .ok_or("GameUI.dll has no readable PE header")?;
+        super::table_fits(image, gameui, ui)?;
+
         FILL.store(gameui + ui.fill, Ordering::Relaxed);
         WILDCARD.store(gameui + ui.wildcard, Ordering::Relaxed);
         LIST_FIELD.store(ui.list_field, Ordering::Relaxed);
+        BAR_LINE.store(ui.bar_line, Ordering::Relaxed);
         // Safety: slots of vftables checked by tools/verify_demo_list_folders.py
         // on exactly these builds.
         unsafe {
@@ -1506,341 +1539,5 @@ pub fn poll() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn empty_folders_are_hidden_only_while_folders_are_counted() {
-        assert!(hides_empty(true, true));
-        assert!(!hides_empty(true, false));
-        assert!(!hides_empty(false, true), "no counts, no way to know");
-        assert!(!hides_empty(false, false));
-        assert!(!SHOW_COUNTS.on(), "nothing is counted by default");
-        assert!(!HIDE_EMPTY.on() && !COUNT_SUBFOLDERS.on());
-    }
-
-    #[test]
-    fn a_drive_rooted_listing_path_is_told_from_one_under_dod() {
-        assert!(is_drive_path("D:/"));
-        assert!(is_drive_path("d:\\demos\\"));
-        assert!(is_drive_path("\"C:/Program Files (x86)/x/\""));
-        assert!(!is_drive_path(""));
-        assert!(!is_drive_path("demos/"));
-        assert!(!is_drive_path("../"));
-        assert!(!is_drive_path("D:"));
-        assert!(is_drive_root("D:/"));
-        assert!(is_drive_root("\"d:/\""));
-        assert!(!is_drive_root("D:/demos/"));
-        let dod = Path::new("C:/games/dod");
-        assert_eq!(full_path(dod, "demos/x.dem"), dod.join("demos/x.dem"));
-        assert_eq!(
-            full_path(dod, "\"temp demos/x.dem\""),
-            dod.join("temp demos/x.dem")
-        );
-        assert_eq!(full_path(dod, "D:/x/y.dem"), PathBuf::from("D:/x/y.dem"));
-        assert_eq!(full_path(dod, ""), dod);
-    }
-
-    #[test]
-    fn drive_paths_resolve_and_climb_back_to_dod() {
-        assert_eq!(resolve("D:/"), "D:/");
-        assert_eq!(resolve("D:/a/b/../"), "D:/a/");
-        assert_eq!(resolve("D:/../"), "");
-    }
-
-    #[test]
-    fn studios_analysed_demos_are_one_list_whose_up_row_goes_to_dod() {
-        assert!(is_studio_place("studio:/"));
-        assert!(is_studio_place("\"studio:/\""));
-        assert!(!is_studio_place("studio:/../"));
-        assert!(!is_drive_path(STUDIO_PLACE));
-        assert_eq!(resolve("studio:/../"), "");
-        let paths = [
-            "D:\\demos\\b.dem".to_string(),
-            "D:/demos/A.dem".to_string(),
-            "D:/gone/x.dem".to_string(),
-            "D:/demos/A.dem".to_string(),
-            "relative/x.dem".to_string(),
-        ];
-        assert_eq!(
-            studio_rows(paths.clone(), |path| !path.contains("gone"), true),
-            vec!["studio:/../", "\"D:/demos/A.dem\"", "\"D:/demos/b.dem\""]
-        );
-        assert_eq!(
-            studio_rows(paths, |_| true, false),
-            vec![
-                "\"D:/demos/A.dem\"",
-                "\"D:/demos/b.dem\"",
-                "\"D:/gone/x.dem\""
-            ]
-        );
-    }
-
-    #[test]
-    fn drive_rows_follow_the_up_row_and_drive_demos_are_quoted() {
-        let listed = with_drives(
-            vec!["../".to_string(), "demos/".to_string()],
-            &['c', 'D'],
-            true,
-        );
-        assert_eq!(listed, vec!["../", "C:/", "D:/", "demos/"]);
-        assert_eq!(with_drives(Vec::new(), &['D'], true), vec!["D:/"]);
-        // The Demos tab's list has no up row: the drives come first.
-        assert_eq!(
-            with_drives(vec!["demos/".to_string()], &['D'], false),
-            vec!["D:/", "demos/"]
-        );
-        let entries = [("x.dem".to_string(), false), ("sub".to_string(), true)];
-        assert_eq!(
-            rows("D:/demos/", entries.clone(), |_, _| true, true),
-            vec!["D:/demos/../", "D:/demos/sub/", "\"D:/demos/x.dem\""]
-        );
-        assert_eq!(
-            rows("D:/demos/", entries, |_, _| true, false),
-            vec!["D:/demos/sub/", "\"D:/demos/x.dem\""]
-        );
-    }
-
-    #[test]
-    fn back_and_forward_walk_the_folders_visited() {
-        let mut nav = Nav::new();
-        assert!(nav.go(""));
-        assert!(!nav.go(""), "the same folder again is not a step");
-        assert!(nav.go("demos/"));
-        assert!(!nav.can_go_forward());
-        assert!(nav.go("D:/"));
-        assert!(nav.can_go_back());
-        assert!(nav.back());
-        assert!(nav.can_go_forward());
-        assert_eq!(nav.current(), "demos/");
-        assert!(nav.back());
-        assert_eq!(nav.current(), "");
-        assert!(!nav.back());
-        assert!(nav.forward());
-        assert_eq!(nav.current(), "demos/");
-        // A new folder from here forgets what was Forward.
-        assert!(nav.go("E:/"));
-        assert!(!nav.forward());
-        assert_eq!(nav.recent(5), vec!["demos/", ""]);
-        assert_eq!(nav.recent(1), vec!["demos/"]);
-    }
-
-    #[test]
-    fn the_game_window_shows_short_names() {
-        assert_eq!(short_row_name("H:/DoD Demos/Philly LAN/"), " Philly LAN/");
-        assert_eq!(short_row_name("H:/DoD Demos/../"), " ../");
-        assert_eq!(short_row_name("D:/"), " D:/");
-        assert_eq!(short_row_name("../"), " ../");
-        assert_eq!(short_row_name("temp demos/"), " temp demos/");
-        assert_eq!(short_row_name("temp demos/x.dem"), "x.dem");
-        assert_eq!(short_row_name("\"H:/DoD Demos/a b.dem\""), "a b.dem");
-        assert_eq!(short_row_name("x.dem"), "x.dem");
-    }
-
-    #[test]
-    fn this_pc_lists_every_drive() {
-        assert_eq!(drives_rows(&['C', 'd'], false), vec!["C:/", "D:/"]);
-        assert_eq!(
-            drives_rows(&['C'], true),
-            vec!["drives:/../".to_string(), "C:/".to_string()]
-        );
-        // Its up row goes to dod/.
-        assert_eq!(resolve("drives:/../"), "");
-        assert!(is_place(DRIVES_PLACE) && is_place(STUDIO_PLACE));
-        assert!(!is_drive_path(DRIVES_PLACE) && !is_place("D:/"));
-    }
-
-    #[test]
-    fn climbing_to_a_drive_root_lands_on_the_drive() {
-        let dod = Path::new("C:/Steam/common/HL/dod");
-        assert_eq!(drive_root_of(dod, "../../../../"), Some("C:/".to_string()));
-        // Past the root, as a saved state from before this could hold.
-        assert_eq!(
-            drive_root_of(dod, "../../../../../../../"),
-            Some("C:/".to_string())
-        );
-        assert_eq!(drive_root_of(dod, "../../../"), None);
-        assert_eq!(drive_root_of(dod, "temp demos/"), None);
-        assert_eq!(drive_root_of(dod, ""), None);
-        assert_eq!(drive_root_of(dod, "D:/"), None);
-        assert_eq!(drive_root_of(dod, STUDIO_PLACE), None);
-        assert_eq!(drive_root_of(dod, DRIVES_PLACE), None);
-        // Up from a drive's root is This PC, and stops there.
-        assert_eq!(up_from("C:/"), DRIVES_PLACE);
-        assert_eq!(up_from(DRIVES_PLACE), DRIVES_PLACE);
-        assert_eq!(up_from("D:/demos/"), "D:/");
-        assert_eq!(up_from("temp demos/"), "");
-        assert_eq!(up_from(STUDIO_PLACE), "");
-    }
-
-    #[test]
-    fn the_state_file_round_trips() {
-        let text = state_text("D:/demos/", &["".to_string(), "temp demos/".to_string()]);
-        assert_eq!(text, "folder=D:/demos/\nrecent=\nrecent=temp demos/\n");
-        assert_eq!(
-            parse_state(&text),
-            ("D:/demos/".to_string(), vec!["temp demos/".to_string()])
-        );
-        assert_eq!(parse_state(""), (String::new(), Vec::new()));
-    }
-
-    #[test]
-    fn the_go_to_list_names_each_place_once() {
-        let studio = [
-            "C:/Games/Half-Life/dod/".to_string(),
-            "D:/demos/".to_string(),
-        ];
-        let recent = [
-            "D:/demos/".to_string(),
-            "temp demos/".to_string(),
-            "../../".to_string(),
-            "../".to_string(),
-            "../../Half-Life/dod/".to_string(),
-        ];
-        let dod = Path::new("C:/Steam/common/HL/dod");
-        let places = build_places(dod, "dod", &['C', 'D'], &studio, &recent);
-        let labels: Vec<&str> = places.iter().map(|p| p.label.as_str()).collect();
-        assert_eq!(
-            labels,
-            vec![
-                "Game: dod/",
-                "Studio's analysed demos",
-                "This PC (every drive)",
-                "Drive: C:/",
-                "Drive: D:/",
-                "Studio: C:/.../Half-Life/dod/",
-                "Studio: D:/demos/",
-                "Recent: C:/.../dod/temp demos/",
-                "Recent: C:/Steam/common/",
-                "Recent: C:/.../common/HL/",
-                "Recent: C:/.../Half-Life/dod/",
-            ]
-        );
-        assert_eq!(places[1].folder, STUDIO_PLACE);
-        assert_eq!(places[2].folder, DRIVES_PLACE);
-        assert_eq!(places[5].folder, "C:/Games/Half-Life/dod/");
-        // Two different folders with the same drive and last two names stay
-        // apart; on different drives the drive tells them apart.
-        let twins = ["C:/a/x/dod/".to_string(), "C:/b/x/dod/".to_string()];
-        let places = build_places(dod, "dod", &[], &twins, &[]);
-        assert_eq!(places[3].label, "Studio: C:/.../x/dod/");
-        assert_eq!(places[4].label, "Studio: C:/.../x/dod/ (2)");
-        let apart = ["C:/a/x/dod/".to_string(), "D:/b/x/dod/".to_string()];
-        let places = build_places(dod, "dod", &[], &apart, &[]);
-        assert_eq!(places[4].label, "Studio: D:/.../x/dod/");
-    }
-
-    #[test]
-    fn studios_folders_come_out_of_its_settings_file() {
-        let json = r#"{"pinned_folders": ["C:\\Games\\Half-Life\\dod", "D:\\demos\\"],
-            "demo_folder_history": ["D:\\demos", "\\\\server\\share", "C:\\x"], "other": 1}"#;
-        assert_eq!(
-            studio_folders_from(json),
-            vec!["C:/Games/Half-Life/dod/", "D:/demos/", "C:/x/"]
-        );
-        assert!(studio_folders_from("not json").is_empty());
-        assert!(studio_folders_from("{}").is_empty());
-    }
-
-    #[test]
-    fn folders_resolve_to_clean_paths_from_dod() {
-        assert_eq!(resolve("test/"), "test/");
-        assert_eq!(resolve("test/sub/"), "test/sub/");
-        assert_eq!(resolve("test/../"), "");
-        assert_eq!(resolve("../"), "../");
-        assert_eq!(resolve("../../"), "../../");
-        assert_eq!(resolve("../../dod/test/"), "../../dod/test/");
-        assert_eq!(resolve("test/sub/../../../"), "../");
-        assert_eq!(resolve("temp demos/"), "temp demos/");
-    }
-
-    #[test]
-    fn rows_are_parent_folders_then_demos_with_spaces_quoted() {
-        let entries = [
-            (".".to_string(), true),
-            ("..".to_string(), true),
-            ("temp demos".to_string(), true),
-            ("a.dem".to_string(), false),
-            ("B.DEM".to_string(), false),
-            ("notes.txt".to_string(), false),
-            ("my clip.dem".to_string(), false),
-        ];
-        assert_eq!(
-            rows("test/", entries, |_, _| true, true),
-            vec![
-                "test/../",
-                "test/temp demos/",
-                "test/a.dem",
-                "test/B.DEM",
-                "\"test/my clip.dem\"",
-            ]
-        );
-    }
-
-    #[test]
-    fn a_name_in_two_search_paths_is_listed_once() {
-        let entries = [
-            ("a.dem".to_string(), false),
-            ("sub".to_string(), true),
-            ("A.dem".to_string(), false),
-            ("sub".to_string(), true),
-        ];
-        assert_eq!(
-            rows("", entries, |_, _| true, true),
-            vec!["../", "sub/", "a.dem"]
-        );
-    }
-
-    #[test]
-    fn only_what_is_on_disk_under_dod_is_listed() {
-        let entries = [
-            ("valve".to_string(), true),
-            ("WindowsCrashDumps".to_string(), true),
-            ("temp demos".to_string(), true),
-            ("root.dem".to_string(), false),
-            ("mine.dem".to_string(), false),
-        ];
-        let on_disk = |path: &str, _: bool| matches!(path, "temp demos" | "mine.dem");
-        assert_eq!(
-            rows("", entries, on_disk, true),
-            vec!["../", "temp demos/", "mine.dem"]
-        );
-    }
-
-    #[test]
-    fn this_folder_and_the_one_above_are_never_asked_about() {
-        let entries = [
-            (".".to_string(), true),
-            ("..".to_string(), true),
-            ("sub".to_string(), true),
-        ];
-        let asked = std::cell::RefCell::new(Vec::new());
-        let listed = rows(
-            "test/",
-            entries,
-            |path, _| {
-                asked.borrow_mut().push(path.to_string());
-                true
-            },
-            true,
-        );
-        assert_eq!(listed, vec!["test/../", "test/sub/"]);
-        assert_eq!(
-            *asked.borrow(),
-            vec!["test/sub"],
-            "only the real subfolder is checked or counted"
-        );
-    }
-
-    #[test]
-    fn the_builds_are_told_apart() {
-        assert_ne!(
-            GAMEUI_BUILDS[0].time_date_stamp,
-            GAMEUI_BUILDS[1].time_date_stamp
-        );
-        assert_ne!(
-            FILESYSTEM_BUILDS[0].time_date_stamp,
-            FILESYSTEM_BUILDS[1].time_date_stamp
-        );
-    }
-}
+#[path = "demo_list_folders_tests.rs"]
+mod tests;

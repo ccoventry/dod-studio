@@ -1,8 +1,8 @@
 // patch/types.rs
 // Pure data layer: structs, enums, and their direct impl blocks.
-// No file I/O, no thread spawning. All types except PatchEvent and
-// CaptureWorker are WASM-safe.
+// No file I/O, no thread spawning.
 
+use crate::shared::paths::default_goldsrc_hooks_dll_path;
 use std::sync::{Arc, atomic::AtomicBool};
 
 pub const MAX_PAYLOAD_LIMIT_BYTES: usize = 2_097_152;
@@ -191,6 +191,7 @@ impl CaptureStreak {
         self.end_tick = slice[slice.len() - 1].0;
         self.kill_count = slice.len();
 
+        #[expect(clippy::unwrap_used, reason = "the slice has at least one kill")]
         let total_secs = (slice.last().unwrap().1 - slice[0].1).max(0.0).round() as i32;
         self.duration_string = format!("{}:{:02}", total_secs / 60, total_secs % 60);
 
@@ -245,6 +246,17 @@ pub struct CaptureBlock {
     /// any end-of-demo clamp.
     #[serde(default)]
     pub record_stop_tick: i32,
+    /// How many gaps between kills this take records sped up (#831,
+    /// `builder::kill_gaps`): its frames are fewer than its record window's.
+    /// 0 for a take recorded at real time throughout, which is every take of
+    /// a patched batch.
+    #[serde(default)]
+    pub ramped_gaps: usize,
+    /// What this recording is planned to hold, in seconds on the `viewdemo` clock (#1084):
+    /// written beside the take so its length and kills can be checked.
+    /// `None` when the highlight's kills have no `viewdemo` times to plan from.
+    #[serde(default)]
+    pub plan: Option<crate::hlcr::take_plan::TakePlan>,
 }
 
 #[derive(Debug, Clone)]
@@ -339,6 +351,67 @@ impl CaptureMode {
     }
 }
 
+/// What a capture does with a long gap between two kills inside one clip
+/// (#831): Configuration's "Gaps between kills over N s".
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum KillGapMode {
+    /// Recorded at real time, like the rest of the clip.
+    #[default]
+    Keep,
+    /// Recorded at `KillGaps::speed` (`dem_speed`), so the clip plays the
+    /// gap sped up. Seek Between Clips only: a patched demo has no demo
+    /// player clock to speed up (`builder::kill_gaps`).
+    FastForward,
+}
+
+/// Configuration's "Gaps between kills over [N] s: Keep / Fast-forward [4]x"
+/// (#831). Off (`Keep`) unless the user picks Fast-forward.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KillGaps {
+    pub mode: KillGapMode,
+    /// A gap counts when two kills are more than this far apart.
+    pub over_seconds: f32,
+    /// How many times real time a fast-forwarded gap plays at.
+    pub speed: f32,
+}
+
+/// Review's own "Fast-forward gaps over 8 s" default (#665,
+/// `review_settings.js`), so the two settings start from the same idea of a
+/// long gap.
+pub const DEFAULT_KILL_GAP_SECONDS: f32 = 8.0;
+/// Review's default fast-forward speed (`review.rs`), the speed #831's
+/// capture probe measured.
+pub const DEFAULT_KILL_GAP_SPEED: f32 = 4.0;
+/// The fastest a gap may play: Review's own clamp (`review.rs` options).
+pub const MAX_KILL_GAP_SPEED: f32 = 16.0;
+
+impl Default for KillGaps {
+    fn default() -> Self {
+        Self {
+            mode: KillGapMode::Keep,
+            over_seconds: DEFAULT_KILL_GAP_SECONDS,
+            speed: DEFAULT_KILL_GAP_SPEED,
+        }
+    }
+}
+
+impl KillGaps {
+    /// The speed gaps are recorded at, or `None` when gaps are kept: mode
+    /// Keep, or a gap length or speed that can't fast-forward anything
+    /// (not a positive number, or a speed of 1x or less). Clamped to
+    /// [`MAX_KILL_GAP_SPEED`].
+    pub fn ramp_speed(&self) -> Option<f32> {
+        let usable = self.mode == KillGapMode::FastForward
+            && self.over_seconds.is_finite()
+            && self.over_seconds > 0.0
+            && self.speed.is_finite()
+            && self.speed > 1.0;
+        usable.then(|| self.speed.min(MAX_KILL_GAP_SPEED))
+    }
+}
+
 /// Minimum gap between one take's stop and the next one's start, for OBS.
 ///
 /// `builder::MIN_TAKE_SEPARATION_SECONDS` is HLAE's, 0.5 s from HLAE's
@@ -350,9 +423,16 @@ impl CaptureMode {
 /// container, the cost of being wrong is a lost take, and the cost of being
 /// generous is a second of connective footage inside a merged clip.
 ///
-/// Lives here rather than beside the client so the patcher can read it on every
-/// target — `patch` compiles for wasm32, `obs` does not.
+/// Lives here rather than beside the client so the patcher can read it without
+/// depending on the `obs` module.
 pub const OBS_TAKE_SEPARATION_SECONDS: f32 = 2.0;
+
+/// The rate AGR mode records at when `PatcherConfig::agr_fps` is 0 or absent.
+/// AGR's own rate rather than Capture FPS: an AGR take is rebuilt in Blender,
+/// and a high recorded rate makes those renders far slower, so following a
+/// 300 fps Capture FPS was the wrong default for it. Studio's
+/// `DEFAULT_AGR_FPS` in `studio/src/agr_rate.js` mirrors it (a test checks).
+pub const DEFAULT_AGR_FPS: i32 = 30;
 
 /// Where OBS is and how to talk to it.
 ///
@@ -365,6 +445,9 @@ pub struct ObsConfig {
     pub port: u16,
     /// Empty when OBS has authentication switched off.
     pub password: String,
+    /// How DoD Studio's OBS profile encodes (`obs::encoder`).
+    #[serde(default)]
+    pub recording_quality: ObsRecordingQuality,
 }
 
 impl Default for ObsConfig {
@@ -373,6 +456,44 @@ impl Default for ObsConfig {
             host: "127.0.0.1".to_string(),
             port: 4455,
             password: String::new(),
+            recording_quality: ObsRecordingQuality::default(),
+        }
+    }
+}
+
+/// The recording quality a user picks for OBS mode (#1060). Every NVENC
+/// choice is single-pass with no lookahead and no B-frames, which is what
+/// holds 120 fps at 1440p on an RTX 3070 Ti; they differ in codec and
+/// quantiser. Any other encoder records with OBS's own Simple-mode
+/// settings whatever is picked here (see `obs::encoder`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObsRecordingQuality {
+    /// H.264 at QP 16: what Simple mode's "Indistinguishable" asks for, at a
+    /// speed that holds 120 fps.
+    /// H.264 at QP 20: about half Standard's size.
+    Small,
+    #[default]
+    Standard,
+    /// H.264 at QP 12: about 1.7x Standard's size.
+    High,
+    /// H.264 4:4:4 at QP 12: full colour resolution.
+    Max,
+    /// OBS's own Simple-mode "Indistinguishable" setup, as before #1060:
+    /// smaller files, but at 1440p it can't keep up with 120 fps on an RTX
+    /// 3070 Ti.
+    ObsSimple,
+}
+
+impl ObsRecordingQuality {
+    /// From the settings file's id; anything unknown is the default.
+    pub fn from_str_id(id: &str) -> Self {
+        match id {
+            "small" => Self::Small,
+            "high" => Self::High,
+            "max" => Self::Max,
+            "obs_simple" => Self::ObsSimple,
+            _ => Self::Standard,
         }
     }
 }
@@ -418,7 +539,7 @@ pub struct PatcherConfig {
     /// dropped (confirmed live: 300fps @ 2560x1440 lost 98.5% of frames).
     pub obs_capture_fps: i32,
     /// AGR mode's recorded rate, in frames per game second. `0` (the default)
-    /// means "the same as `capture_fps`" — see `effective_agr_fps`. Its own
+    /// means `DEFAULT_AGR_FPS` — see `effective_agr_fps`. Its own
     /// setting because the cost is different: an AGR frame is a few KB, so a
     /// preview can drop to 30 while a slow-motion take wants 300.
     #[serde(default)]
@@ -471,6 +592,15 @@ pub struct PatcherConfig {
     /// (`ds_capture_run_in_background`).
     #[serde(default = "default_keep_game_behind")]
     pub keep_game_behind: bool,
+    /// Render While Capturing (#861): takes render and go while the batch
+    /// runs, and the batch holds between clips until they have freed the
+    /// room. So the planner may route more blocks to a drive than it holds
+    /// now, rather than refusing the batch.
+    #[serde(default)]
+    pub render_while_capturing: bool,
+    /// Gaps between kills inside a clip: kept, or recorded sped up (#831).
+    #[serde(default)]
+    pub kill_gaps: KillGaps,
     /// Configuration > Players' "Use in the game" box (#428), sent to the
     /// game as `ds_player_overrides` when its pipe first answers.
     /// `None` sends nothing: a config not built from the saved settings.
@@ -484,7 +614,7 @@ pub struct PatcherConfig {
     /// workspace crate's companion DLL for DoD/GoldSrc-specific fixes --
     /// sound/animation corrections while spectating; see that crate's
     /// README). Falls back to `<install dir>/goldsrc-hooks/dodstudio_goldsrc_hooks.dll`
-    /// (see `default_goldsrc_hooks_dll_path`) when unset, mirroring
+    /// (see `shared::paths::default_goldsrc_hooks_dll_path`) when unset, mirroring
     /// `ffmpeg_override_path`'s "override, else bundled" shape. Injected
     /// alongside `AfxHookGoldSrc.dll` by `build_hlae_process` only if the
     /// resolved file actually exists, so its absence never breaks a capture.
@@ -494,7 +624,7 @@ pub struct PatcherConfig {
     pub auto_clear_temp_demos: bool,
     /// Clear accumulated wall decals ahead of every recorded clip, so the
     /// second and later takes cut from one demo don't start dirty. Runs as a
-    /// pre-pass inside `StreamPatcher::patch` — see `patch::decal_strip`.
+    /// pre-pass inside `StreamPatcher::patch` — see `decals::decal_strip`.
     #[serde(default = "default_decal_flush")]
     pub decal_flush: bool,
     /// Decal ring size the flush pins `r_decals` to. A sweep costs one injected
@@ -533,41 +663,6 @@ fn default_decal_ring_limit() -> u32 {
 
 fn default_capture_fov() -> f32 {
     90.0
-}
-
-/// Where `dodstudio_goldsrc_hooks.dll` lives if nothing overrides it:
-/// `studio/src-tauri/tauri.conf.json` maps this crate's release build to
-/// `goldsrc-hooks/dodstudio_goldsrc_hooks.dll` among `bundle.resources`, and
-/// Tauri v2's NSIS installer puts those beside the app's own executable
-/// (Tauri's `resource_dir`). Installs made before that kept them under a
-/// `resources` folder there, so that spot is checked second. Looking only
-/// in `resources` found no DLL in a current install, which went unnoticed
-/// while the override was set; once installed releases ignored the override
-/// (#912) the game launched without the hook. In a dev build
-/// (`npm run tauri dev`) neither exists -- Studio -> Configuration -> Paths'
-/// override points at `target/i686-pc-windows-msvc/release/` there. Either
-/// way, `build_hlae_process` treats a missing file as "not installed" and
-/// doesn't inject it, same as any other optional path.
-pub fn default_goldsrc_hooks_dll_path() -> Option<std::path::PathBuf> {
-    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    Some(bundled_hooks_dll_in(&dir))
-}
-
-/// The bundled DLL under an install folder: the first spot that has it, else
-/// the current layout's (so a message names where it should be).
-fn bundled_hooks_dll_in(install_dir: &std::path::Path) -> std::path::PathBuf {
-    let current = install_dir
-        .join("goldsrc-hooks")
-        .join("dodstudio_goldsrc_hooks.dll");
-    let older = install_dir
-        .join("resources")
-        .join("goldsrc-hooks")
-        .join("dodstudio_goldsrc_hooks.dll");
-    if !current.exists() && older.exists() {
-        older
-    } else {
-        current
-    }
 }
 
 impl PatcherConfig {
@@ -610,13 +705,14 @@ impl PatcherConfig {
             })
     }
 
-    /// The rate AGR mode records at: `agr_fps` when set, otherwise the
-    /// capture FPS, and never below 1 so `1 / fps` always has a meaning.
+    /// The rate AGR mode records at: `agr_fps` when set, otherwise
+    /// `DEFAULT_AGR_FPS`. Never `capture_fps`: AGR's rate is its own, and
+    /// following a 300 fps Capture FPS made Blender renders far slower.
     pub fn effective_agr_fps(&self) -> i32 {
         if self.agr_fps > 0 {
             self.agr_fps
         } else {
-            self.capture_fps.max(1)
+            DEFAULT_AGR_FPS
         }
     }
 
@@ -652,6 +748,15 @@ impl PatcherConfig {
             goldsrc_hooks_dll,
         } = self.launch_settings();
 
+        // The demo bar's layout with the loading progress controls goes into
+        // `<game folder>_addon` here, rather than in any one caller, so every
+        // way the app starts the game (a batch, Launch Preview, Launch Game)
+        // ships it, and from the user's own layout as it is now (#465).
+        crate::demo_bar_res::prepare(&hl_exe, &game_folder);
+        // The same for the louder headshot sounds, from the install's own
+        // (#1353).
+        crate::headshot_louder::prepare(&hl_exe, &game_folder);
+
         let hook_dll_str = dll_path.to_string_lossy().replace("/", "\\\\");
 
         // `-hookDllPath` is repeatable on HLAE's `-customLoader` command line
@@ -665,9 +770,13 @@ impl PatcherConfig {
         // env vars (GOLDSRC_HOOKS_*) are set, which nothing here sets yet --
         // see the crate's README for what it needs to do anything.
         //
-        // Resolution order: see `goldsrc_hooks_dll`.
-        let goldsrc_hooks_dll_str =
-            goldsrc_hooks_dll.map(|p| p.to_string_lossy().replace("/", "\\\\"));
+        // Resolution order: see `goldsrc_hooks_dll`. The game loads a copy
+        // of that file, never the file itself (#1146).
+        let goldsrc_hooks_dll_str = goldsrc_hooks_dll.map(|p| {
+            crate::sys::hook_copy::for_launch(&p)
+                .to_string_lossy()
+                .replace("/", "\\\\")
+        });
 
         let program_path_str = hl_exe.replace("/", "\\\\");
 
@@ -741,15 +850,44 @@ impl PatcherConfig {
         // The engine names the addon folder after `-game`'s, so another game
         // folder gets its own `<folder>_addon`.
         //
+        // `-dodstudio_pipe` names this Studio's own game pipe, so with two
+        // Studios open the game asks the one that started it (#1235). The
+        // engine skips a flag it doesn't know, and its value, which starts
+        // with neither `-` nor `+`.
+        //
         // `-demoedit` turns on the demo player's edit row (Master, Events,
         // Save). Both hw.dll builds pass `COM_CheckParm("-demoedit")` to
         // GameUI, which otherwise sizes the bar so that row is cut off. It
         // was on the command line once and fell off when the launchers were
         // unified in 02b43c1; an install with a custom
         // `dod/resource/DemoPlayerDialog.res` shows the row either way.
+        //
+        // `-noborder` only on the pre-Anniversary build, and only when the
+        // window wouldn't fit the screen with its title bar: its client area
+        // then loses the caption's rows and every frame gets a black band on
+        // top (#1337). The Anniversary build's window isn't capped, and this
+        // line also serves Launch Game, Review and Launch Preview, where a
+        // borderless window would only lose its title bar.
+        let window_args =
+            if !crate::sys::packet_limit::is_anniversary(std::path::Path::new(&hl_exe))
+                && crate::sys::screen::needs_borderless_window(
+                    (width, height),
+                    crate::sys::screen::primary_screen_size(),
+                )
+            {
+                crate::log_markdown(&crate::messages::game_window_borderless(width, height));
+                "-windowed -noborder"
+            } else {
+                "-windowed"
+            };
         let cmd_line_str = format!(
-            "-game {} -insecure -addons -demoedit -windowed -w {} -h {} -afxForceAlpha8 1 -condebug {}",
-            game_folder, width, height, extra_engine_args
+            "-game {} -insecure -addons -demoedit {} -w {} -h {} -afxForceAlpha8 1 -condebug {} {}",
+            game_folder,
+            window_args,
+            width,
+            height,
+            crate::sys::studio_pipe::launch_arg(),
+            extra_engine_args
         );
 
         let mut cmd = std::process::Command::new(hlae_exe);
@@ -768,18 +906,23 @@ impl PatcherConfig {
         // path that was tried.
         match &goldsrc_hooks_dll_str {
             Some(extra_dll) => {
-                log::info!("goldsrc-hooks: injecting {extra_dll}");
+                crate::log_markdown(&crate::messages::hooks_injecting(extra_dll));
                 cmd.args(["-hookDllPath", extra_dll]);
             }
-            None => log::warn!(
-                "goldsrc-hooks: no dodstudio_goldsrc_hooks.dll found, so the sound/animation fixes and the \
-                 ds_* console commands will be absent this session. Tried: override={:?}, \
-                 bundled default={:?}, legacy spot beside hlae.exe={:?}. In a dev build only the \
-                 override is ever present -- set Studio -> Configuration -> Paths -> GoldSrc Hooks DLL.",
-                self.goldsrc_hooks_dll_path,
-                default_goldsrc_hooks_dll_path(),
-                hlae_dir.map(|parent| parent.join("dodstudio_goldsrc_hooks.dll")),
-            ),
+            None => {
+                let shown = |p: Option<std::path::PathBuf>| {
+                    p.map_or_else(|| "none".to_string(), |p| p.display().to_string())
+                };
+                crate::log_markdown(&crate::messages::hook_dll::not_found(
+                    shown(
+                        self.goldsrc_hooks_dll_path
+                            .as_ref()
+                            .map(std::path::PathBuf::from),
+                    ),
+                    shown(default_goldsrc_hooks_dll_path()),
+                    shown(hlae_dir.map(|parent| parent.join("dodstudio_goldsrc_hooks.dll"))),
+                ));
+            }
         }
         cmd.args(["-programPath", &program_path_str, "-cmdLine", &cmd_line_str]);
         cmd.env("SteamAppId", "30");
@@ -826,6 +969,8 @@ impl Default for PatcherConfig {
             save_local_patched_copy: false,
             hook_runs_batch: default_hook_runs_batch(),
             keep_game_behind: default_keep_game_behind(),
+            render_while_capturing: false,
+            kill_gaps: KillGaps::default(),
             player_overrides: None,
             session_id: String::new(),
             hlae_path: String::new(),
@@ -851,7 +996,6 @@ pub struct HighlightRules {
 
 // ── Worker event channel types (native-only: require std threading) ───────────
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
 pub enum PatchEvent {
     Starting(usize),
@@ -861,7 +1005,6 @@ pub enum PatchEvent {
     Error(String),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub struct CaptureWorker {
     pub receiver: std::sync::mpsc::Receiver<PatchEvent>,
     pub is_running: bool,
@@ -870,256 +1013,9 @@ pub struct CaptureWorker {
 }
 
 #[cfg(test)]
-mod capture_codec_tests {
-    use super::CaptureCodec;
-
-    const ALL: [CaptureCodec; 4] = [
-        CaptureCodec::UtVideo,
-        CaptureCodec::Ffv1,
-        CaptureCodec::X264Lossless,
-        CaptureCodec::RawVideo,
-    ];
-
-    #[test]
-    fn test_str_id_round_trips_through_every_codec() {
-        // Settings persist the string id, so these must stay inverses or a
-        // saved choice silently reverts to the default on next launch.
-        for codec in ALL {
-            assert_eq!(CaptureCodec::from_str_id(codec.to_str_id()), codec);
-        }
-    }
-
-    #[test]
-    fn test_unknown_id_falls_back_to_default() {
-        // A settings file naming a codec this build does not have must not
-        // stop a capture.
-        assert_eq!(CaptureCodec::from_str_id("h265"), CaptureCodec::default());
-        assert_eq!(CaptureCodec::from_str_id(""), CaptureCodec::default());
-    }
-
-    #[test]
-    fn test_every_codec_pins_an_explicit_pixel_format() {
-        // hudAlpha carries the HUD matte in its red channel and the renderer
-        // reads it with extractplanes=r. Leaving pix_fmt to FFmpeg's
-        // negotiation is what would silently destroy that.
-        for codec in ALL {
-            assert!(
-                codec.args().contains("-pix_fmt"),
-                "{:?} must pin a pixel format",
-                codec
-            );
-        }
-    }
-
-    #[test]
-    fn test_no_codec_uses_chroma_subsampling() {
-        // Any yuv420p/yuv422p entry would wreck the HUD alpha with no error
-        // anywhere — the failure would only show up in a finished render.
-        for codec in ALL {
-            let args = codec.args();
-            assert!(
-                !args.contains("yuv420") && !args.contains("yuv422"),
-                "{:?} must stay RGB/4:4:4, got {}",
-                codec,
-                args
-            );
-        }
-    }
-
-    #[test]
-    fn test_no_codec_is_lossy() {
-        // The render pass always re-encodes, so a lossy capture codec costs
-        // quality for no benefit. x264 is admitted only at -qp 0.
-        for codec in ALL {
-            let args = codec.args();
-            if args.contains("libx264") {
-                assert!(args.contains("-qp 0"), "x264 must be lossless: {}", args);
-            }
-        }
-    }
-
-    #[test]
-    fn test_default_is_the_one_proven_in_a_real_capture() {
-        assert_eq!(CaptureCodec::default(), CaptureCodec::UtVideo);
-    }
-}
+#[path = "types_capture_codec_tests.rs"]
+mod capture_codec_tests;
 
 #[cfg(test)]
-mod bundled_hooks_dll_tests {
-    use super::bundled_hooks_dll_in;
-
-    fn install(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "dodstudio_bundled_dll_{name}_{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("install dir");
-        dir
-    }
-
-    fn put(dir: &std::path::Path, rel: &[&str]) -> std::path::PathBuf {
-        let path = rel.iter().fold(dir.to_path_buf(), |p, part| p.join(part));
-        std::fs::create_dir_all(path.parent().unwrap()).expect("folders");
-        std::fs::write(&path, b"").expect("dll");
-        path
-    }
-
-    #[test]
-    fn a_current_install_finds_the_dll_beside_the_exe() {
-        // Tauri v2's installer: resources beside the exe, no `resources` folder.
-        let dir = install("current");
-        let dll = put(&dir, &["goldsrc-hooks", "dodstudio_goldsrc_hooks.dll"]);
-        assert_eq!(bundled_hooks_dll_in(&dir), dll);
-    }
-
-    #[test]
-    fn an_older_install_finds_it_under_resources() {
-        let dir = install("older");
-        let dll = put(
-            &dir,
-            &["resources", "goldsrc-hooks", "dodstudio_goldsrc_hooks.dll"],
-        );
-        assert_eq!(bundled_hooks_dll_in(&dir), dll);
-    }
-
-    #[test]
-    fn with_neither_it_names_the_current_spot() {
-        let dir = install("neither");
-        assert_eq!(
-            bundled_hooks_dll_in(&dir),
-            dir.join("goldsrc-hooks")
-                .join("dodstudio_goldsrc_hooks.dll")
-        );
-    }
-}
-
-#[cfg(test)]
-mod launch_args_tests {
-    use super::PatcherConfig;
-
-    /// The `-cmdLine` string `build_hlae_process` hands to HLAE.
-    ///
-    /// Read back off the built `Command` rather than reconstructed, so the test
-    /// fails if the flag stops reaching the argument that actually carries it.
-    fn cmd_line_of(cfg: &PatcherConfig, extra: &str) -> String {
-        let cmd = cfg.build_hlae_process(extra);
-        let args: Vec<String> = cmd
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        let at = args
-            .iter()
-            .position(|a| a == "-cmdLine")
-            .expect("build_hlae_process must pass -cmdLine");
-        args[at + 1].clone()
-    }
-
-    #[test]
-    fn test_alpha_flags_are_sent_on_every_launch_shape() {
-        // The three call sites, by their `extra_engine_args`: a capture batch,
-        // Launch Preview, and the standalone "Launch Game (HLAE)" button. The
-        // last two used to get no alpha flags at all, so a hand-driven session
-        // that enabled separate HUD in the console wrote an all-white
-        // `hudalpha` — an opaque matte, silently unusable. Pin all three.
-        for extra in [
-            "-condebug +exec dodstudio_helper.cfg +playdemo dodstudio_primer",
-            "+viewdemo stem",
-            "",
-        ] {
-            let line = cmd_line_of(&PatcherConfig::default(), extra);
-            assert!(
-                line.contains("-afxForceAlpha8 1"),
-                "alpha flag missing for extra={extra:?}: {line}"
-            );
-            // The flags #69's bisect showed change nothing stay off.
-            for unneeded in ["-gl", "-32bpp", "-afxRenderMode"] {
-                assert!(
-                    !line.split(' ').any(|token| token == unneeded),
-                    "{unneeded} is sent again for extra={extra:?}: {line}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_condebug_is_passed_on_every_launch() {
-        // The Studio reads the engine's console log for per-demo progress,
-        // fast-forward-to-clip progress, crash detection and OBS markers, and
-        // none of those fail loudly without it — they silently never fire. It
-        // used to be a checkbox; there is deliberately no longer any way to
-        // launch without it. See #226.
-        let cfg = PatcherConfig::default();
-        for extra in [
-            "",
-            "+viewdemo foo",
-            "+exec dodstudio_helper.cfg +playdemo dodstudio_primer",
-        ] {
-            let line = cmd_line_of(&cfg, extra);
-            assert!(
-                line.contains("-condebug"),
-                "launch args must carry -condebug, got: {line}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_addons_is_passed_on_every_launch() {
-        // DoD Studio's UI files live in dod_addon, which the engine only
-        // searches with -addons; without it they silently don't load.
-        for extra in ["", "+viewdemo foo", "+playdemo dodstudio_primer"] {
-            let line = cmd_line_of(&PatcherConfig::default(), extra);
-            let addons = line.find("-addons").expect("-addons present");
-            assert!(
-                line.find('+').is_none_or(|plus| addons < plus),
-                "-addons must precede any +command: {line}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_demoedit_is_passed_on_every_launch() {
-        // Without it the demo player's Master/Events/Save row is hidden on any
-        // install lacking a custom DemoPlayerDialog.res, which is how it went
-        // missing unnoticed once before.
-        for extra in ["", "+viewdemo foo", "+playdemo dodstudio_primer"] {
-            let line = cmd_line_of(&PatcherConfig::default(), extra);
-            let demoedit = line.find("-demoedit").expect("-demoedit present");
-            assert!(
-                line.find('+').is_none_or(|plus| demoedit < plus),
-                "-demoedit must precede any +command: {line}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_engine_flags_precede_console_commands() {
-        // GoldSrc parses `-` switches off the command line and queues `+`
-        // commands after; an alpha flag landing after a `+` would be read as
-        // an argument to that command instead of a switch.
-        let line = cmd_line_of(&PatcherConfig::default(), "+playdemo dodstudio_primer");
-        let first_plus = line.find('+').expect("the console command is present");
-        let alpha = line
-            .find("-afxForceAlpha8")
-            .expect("the alpha flag is present");
-        assert!(
-            alpha < first_plus,
-            "alpha flag must precede any +command: {line}"
-        );
-    }
-
-    #[test]
-    fn test_condebug_precedes_the_callers_own_args() {
-        // `+exec`/`+playdemo` are commands the engine runs at startup, so a
-        // switch placed after them is parsed as their argument rather than as a
-        // switch. Keeping -condebug ahead of `extra_engine_args` is what stops
-        // that, and nothing else in the process would report it.
-        let line = cmd_line_of(&PatcherConfig::default(), "+playdemo dodstudio_primer");
-        let condebug = line.find("-condebug").expect("-condebug present");
-        let playdemo = line.find("+playdemo").expect("+playdemo present");
-        assert!(
-            condebug < playdemo,
-            "-condebug must come before the caller's own args, got: {line}"
-        );
-    }
-}
+#[path = "types_launch_args_tests.rs"]
+mod launch_args_tests;

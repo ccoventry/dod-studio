@@ -1,0 +1,568 @@
+//! Trimmed copies of demos the configured engine can't play (#207).
+//!
+//! Before a capture batch, a Launch Preview or a review plays a demo, Studio checks the
+//! most entities any of its snapshots holds (the scan's
+//! `peak_packet_entities`, from the analyzer cache) against the engine's
+//! `MAX_PACKET_ENTITIES` (`sys::packet_limit`: 256 pre-Anniversary, 1024 on
+//! the 25th Anniversary build). A demo over it would close the game the moment
+//! it got there, so the game plays a copy trimmed under the limit instead
+//! (`patch::entity_trim`), and the original is never touched.
+//!
+//! Copies live in Studio's own local folder, `%LOCALAPPDATA%\dod-studio\
+//! trimmed_demos\<key>\<stem>_trimmed.dem`, never in the game's folders. The
+//! key is the demo's size-and-header key (`utils::demo_hasher`), the trim's
+//! target and [`TRIM_VERSION`], so a copy is made once per demo and reused by
+//! every later batch, preview and review, and a different file under the same name
+//! gets its own. Beside each copy, a marker names the map `.bsp` it was made
+//! with ([`map_tag`]): when the map changes (or appears, or goes), the copy
+//! is made again, since the trim's drop set depends on it. The newest
+//! [`KEEP_COPIES`] stay (`copy_cache::prune`), and a copy a running batch
+//! plays is never removed, however many it plays (`copy_cache::Pins`). Before
+//! a copy is saved, its drive must have room for it with
+//! [`FREE_SPACE_HEADROOM_BYTES`](crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES) to spare.
+//!
+//! A new copy gets the original's analyzer cache entry, so the in-game DoD
+//! Studio window lists its highlights at once instead of asking Studio to
+//! read the copy again. The entry keeps the original's file info, so Studio's
+//! list of analysed demos shows the demo once, by its own name.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use crate::patch::copy_cache::{mark_used, save_copy, seed_analysis};
+use crate::patch::entity_trim::{
+    MapProps, Outcome, Step, Tier, TrimError, TrimRequest, Trimmed, target_for, trim_demo,
+};
+
+/// Under `%LOCALAPPDATA%\dod-studio`.
+pub const COPIES_DIR: &str = "trimmed_demos";
+/// Bumped when the trim changes what it writes, so older copies are made
+/// again rather than reused.
+pub const TRIM_VERSION: u32 = 1;
+/// Copies kept, newest first by when a batch, preview or review last used them. Each
+/// is about the size of its original (40-50 MB for a WSOD25 HLTV half).
+pub const KEEP_COPIES: usize = 8;
+/// Written beside each copy: the [`map_tag`] of the map it was made with.
+const MAP_MARKER: &str = "map";
+/// [`map_tag`] when the map's `.bsp` isn't there to read.
+const NO_MAP_TAG: &str = "none";
+/// Each copy's name: the original's stem with this after it.
+const COPY_SUFFIX: &str = "_trimmed";
+
+/// The engine a demo is going to: its limit, and where its maps are.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    pub limit: u32,
+    pub maps_dir: Option<PathBuf>,
+}
+
+impl Engine {
+    /// The engine beside `game_exe` (`hl.exe`). A `hw.dll` that can't be read
+    /// counts as pre-Anniversary, as the Highlights page's warning does.
+    pub fn of(game_exe: &Path) -> Self {
+        Self {
+            limit: crate::sys::packet_limit::packet_entity_limit(game_exe)
+                .unwrap_or(crate::sys::packet_limit::PRE_ANNIVERSARY_PACKET_ENTITIES),
+            maps_dir: crate::maps::map_check::maps_dir_for_exe(game_exe),
+        }
+    }
+
+    /// The engine's name in a log line.
+    pub fn name(&self) -> &'static str {
+        if self.limit <= crate::sys::packet_limit::PRE_ANNIVERSARY_PACKET_ENTITIES {
+            "pre-Anniversary"
+        } else {
+            "25th Anniversary"
+        }
+    }
+}
+
+/// What the game should play for a demo.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Playable {
+    /// The original: no snapshot is over the engine's limit.
+    Original,
+    /// A trimmed copy at `path`. `made` is false when an earlier batch or
+    /// preview made it.
+    Copy { path: PathBuf, made: bool },
+}
+
+/// Where [`prepare_playable`] is, for its status line, with how far through
+/// the step it is (0.0-1.0).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Progress {
+    /// Reading a demo with no peak in the analyzer cache, to learn whether it
+    /// needs a copy at all: most such demos don't.
+    Counting(f32),
+    /// Reading a demo known to need a copy.
+    Reading(f32),
+    /// Writing the copy.
+    Writing,
+    /// Reading the copy back to check it.
+    Checking(f32),
+}
+
+/// The [`Progress`] of a trim's `step`, for a demo whose cached peak is
+/// `peak` (`None` when the cache has none, so the read decides).
+fn progress_of(peak: Option<u32>, step: Step) -> Progress {
+    match step {
+        Step::Reading(f) if peak.is_none() => Progress::Counting(f),
+        Step::Reading(f) => Progress::Reading(f),
+        Step::Writing => Progress::Writing,
+        Step::Checking(f) => Progress::Checking(f),
+    }
+}
+
+/// Where `demo`'s trimmed copy for `limit` goes under `root`, or `None` when
+/// the demo can't be read for its key.
+pub fn copy_path(root: &Path, demo: &Path, limit: u32) -> Option<PathBuf> {
+    let key = crate::utils::demo_hasher::demo_key_text(demo)?;
+    let stem = demo.file_stem()?.to_string_lossy();
+    Some(
+        root.join(format!("v{TRIM_VERSION}-{}-{key}", target_for(limit)))
+            .join(format!("{stem}{COPY_SUFFIX}.dem")),
+    )
+}
+
+/// The folder copies live in.
+pub fn copies_root() -> PathBuf {
+    crate::shared::paths::get_local_appdata_dir().join(COPIES_DIR)
+}
+
+/// The most entities one of `demo`'s snapshots holds, from its analyzer cache
+/// entry. `None` when it has none (not scanned, or scanned before the count
+/// existed).
+pub fn cached_peak(demo: &Path) -> Option<u32> {
+    analysis::cache::load(&crate::analyzer_cache_root(), demo)?
+        .1
+        .demo_info
+        .peak_packet_entities
+}
+
+/// What the game should play for `demo` on `engine`: the original, or a
+/// trimmed copy, made now if there is none yet or the one there was made
+/// with another map. Reports each step through `progress`. Writes the copy,
+/// its analyzer cache entry and its markers, and logs what it did to the
+/// activity log.
+///
+/// `Err` when the demo is over the limit and can't be trimmed safely, or its
+/// copy has no room on the drive; the caller must not play it then.
+pub fn prepare_playable(
+    demo: &Path,
+    engine: &Engine,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Playable, TrimError> {
+    let peak = cached_peak(demo);
+    if peak.is_some_and(|p| p <= engine.limit) {
+        return Ok(Playable::Original);
+    }
+    let root = copies_root();
+    let Some(path) = copy_path(&root, demo, engine.limit) else {
+        return Err(TrimError::Unreadable(format!(
+            "{} could not be opened",
+            demo.display()
+        )));
+    };
+    let map = read_map(demo, engine);
+    match copy_state(&path, &map.tag) {
+        CopyState::Current => {
+            reuse_copy(demo, engine, &path);
+            return Ok(Playable::Copy { path, made: false });
+        }
+        CopyState::MadeWithAnotherMap => {
+            crate::log_markdown(&crate::messages::trimmed_copy_map_changed(&file_name(demo)));
+        }
+        CopyState::Missing => {}
+    }
+    let started = Instant::now();
+    let bytes = std::fs::read(demo)
+        .map_err(|e| TrimError::Unreadable(format!("{}: {e}", demo.display())))?;
+    let props = map.props(demo);
+    let outcome = trim_demo(
+        &bytes,
+        TrimRequest {
+            limit: engine.limit,
+            target: target_for(engine.limit),
+            map: props.as_ref(),
+            cancel,
+            progress: &mut |step| progress(progress_of(peak, step)),
+        },
+    )?;
+    drop(bytes);
+    let trimmed = match outcome {
+        Outcome::Unneeded { .. } => return Ok(Playable::Original),
+        Outcome::Trimmed(t) => t,
+    };
+    check_room(&path, trimmed.bytes.len() as u64)?;
+    store_copy(&path, &trimmed.bytes, &map.tag)?;
+    seed_analysis(
+        &crate::analyzer_cache_root(),
+        demo,
+        &path,
+        Some(trimmed.peak_after),
+    );
+    mark_used(&path);
+    crate::log_markdown(&made_message(
+        demo,
+        engine,
+        &trimmed,
+        &path,
+        started.elapsed(),
+    ));
+    Ok(Playable::Copy { path, made: true })
+}
+
+/// Plays the copy already at `path`: seeds its cache entry if it has none
+/// yet or it names another demo (`copy_cache::needs_seed`), stamps it used,
+/// and logs it.
+fn reuse_copy(demo: &Path, engine: &Engine, path: &Path) {
+    // A copy made while the original had no current cache entry gets one
+    // now, if the original has one since; one made for a demo since moved,
+    // or for an identical file elsewhere, is seeded for this one, keeping
+    // the trimmed peak its entry has.
+    let cache = crate::analyzer_cache_root();
+    if crate::patch::copy_cache::needs_seed(&cache, demo, path) {
+        let peak = analysis::cache::load(&cache, path)
+            .and_then(|(_, analysis)| analysis.demo_info.peak_packet_entities);
+        seed_analysis(&cache, demo, path, peak);
+    }
+    mark_used(path);
+    crate::log_markdown(&crate::messages::trimmed_copy_in_use(
+        file_name(demo),
+        engine.name(),
+        engine.limit,
+        path.display(),
+    ));
+}
+
+fn file_name(demo: &Path) -> String {
+    demo.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| demo.display().to_string())
+}
+
+/// A demo's map as the trim sees it: the `.bsp`'s bytes, when the engine's
+/// maps folder has it, and their [`map_tag`].
+struct MapFile {
+    tag: String,
+    /// `Err` says why the `.bsp` couldn't be read; `Ok(None)`: no map to look for.
+    bytes: Result<Option<Vec<u8>>, String>,
+}
+
+impl MapFile {
+    /// The map's props for the trim; `None` (logged) when it isn't there or
+    /// doesn't read, which leaves the decorative props out. Logged here, when
+    /// a copy is made, not on every use of one already made.
+    fn props(&self, demo: &Path) -> Option<MapProps> {
+        let parsed = match &self.bytes {
+            Ok(bytes) => MapProps::parse(bytes.as_deref()?),
+            Err(why) => Err(why.clone()),
+        };
+        match parsed {
+            Ok(props) => Some(props),
+            Err(e) => {
+                crate::log_markdown(&crate::messages::trimmed_copy_map_unreadable(
+                    file_name(demo),
+                    e,
+                ));
+                None
+            }
+        }
+    }
+}
+
+/// Reads `demo`'s map from the engine's maps folder. Read on every use, a
+/// few milliseconds for a `.bsp`, so a changed map is always noticed.
+fn read_map(demo: &Path, engine: &Engine) -> MapFile {
+    let bytes = match map_file(demo, engine) {
+        None => Ok(None),
+        Some(path) => std::fs::read(&path)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display())),
+    };
+    MapFile {
+        tag: map_tag(bytes.as_ref().ok().and_then(|b| b.as_deref())),
+        bytes,
+    }
+}
+
+/// Where `demo`'s map's `.bsp` would be, or `None` when its map name can't be
+/// read or used, or the engine has no maps folder.
+fn map_file(demo: &Path, engine: &Engine) -> Option<PathBuf> {
+    let name = crate::maps::map_check::map_name(demo).ok()?;
+    if !crate::maps::map_check::is_safe_map_name(&name) {
+        return None;
+    }
+    Some(crate::maps::map_check::map_path(
+        engine.maps_dir.as_ref()?,
+        &name,
+    ))
+}
+
+/// Names a map's `.bsp` by its contents (`None`: no map to read). The trim
+/// leaves out decorations only when it has the map, and picks them by where
+/// the map puts them, so a copy is only reused with the map it was made with.
+pub fn map_tag(bsp: Option<&[u8]>) -> String {
+    match bsp {
+        Some(bytes) => format!("{:016x}", crate::utils::demo_hasher::fnv1a_hash(bytes)),
+        None => NO_MAP_TAG.to_string(),
+    }
+}
+
+/// Whether the copy at `path` can be played as it is.
+#[derive(Debug, PartialEq)]
+enum CopyState {
+    Missing,
+    /// Made with the map `map_tag` names (its marker says so).
+    Current,
+    /// Made with another map, or before copies carried a map marker: it is
+    /// made again.
+    MadeWithAnotherMap,
+}
+
+fn copy_state(path: &Path, map_tag: &str) -> CopyState {
+    if !path.is_file() {
+        return CopyState::Missing;
+    }
+    let marker = path.parent().map(|dir| dir.join(MAP_MARKER));
+    match marker.and_then(|m| std::fs::read_to_string(m).ok()) {
+        Some(tag) if tag == map_tag => CopyState::Current,
+        _ => CopyState::MadeWithAnotherMap,
+    }
+}
+
+/// Records which map the copy at `path` was made with. Best-effort: a copy
+/// whose marker couldn't be written is only made again next time.
+fn save_map_marker(path: &Path, map_tag: &str) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::write(dir.join(MAP_MARKER), map_tag);
+    }
+}
+
+/// Saves the copy made with the map `map_tag` names, and its map marker.
+/// The marker is written only when these bytes became the copy: a copy the
+/// game held open stays the one made with its own map, and a marker naming
+/// the new map beside it would have it reused with the wrong map for good.
+fn store_copy(path: &Path, bytes: &[u8], map_tag: &str) -> Result<(), TrimError> {
+    let saved = save_copy(path, bytes).map_err(|e| {
+        TrimError::CheckFailed(format!("it could not be saved to {}: {e}", path.display()))
+    })?;
+    if saved {
+        save_map_marker(path, map_tag);
+    }
+    Ok(())
+}
+
+/// `Err` when the drive `copy` goes on hasn't `needed_bytes` free with
+/// [`FREE_SPACE_HEADROOM_BYTES`](crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES) to spare. A drive whose free space can't be
+/// told is let through: the write itself still fails cleanly.
+fn check_room(copy: &Path, needed_bytes: u64) -> Result<(), TrimError> {
+    // The free-space query wants a folder that exists.
+    let Some(folder) = copy.ancestors().skip(1).find(|p| p.is_dir()) else {
+        return Ok(());
+    };
+    room_for(
+        folder,
+        crate::sys::disk::get_available_bytes(folder),
+        needed_bytes,
+    )
+}
+
+/// [`check_room`]'s rule, for `free` bytes on `folder`'s drive.
+fn room_for(folder: &Path, free: Option<u64>, needed_bytes: u64) -> Result<(), TrimError> {
+    if crate::shared::movie_copy::fits(needed_bytes, free) {
+        return Ok(());
+    }
+    Err(TrimError::NoRoom {
+        folder: folder.to_path_buf(),
+        free_bytes: free.unwrap_or(0),
+        needed_bytes,
+    })
+}
+
+/// The activity log's line for a copy just made, `took` after it started.
+fn made_message(
+    demo: &Path,
+    engine: &Engine,
+    t: &Trimmed,
+    path: &Path,
+    took: std::time::Duration,
+) -> String {
+    format!(
+        "✂️ **Trimmed copy** — `{}` has up to {} entities in one snapshot, and the {} engine closes at more than {}. \
+         The game plays a copy with {} static entities left out of every snapshot (up to {} now): \
+         {} invisible, {} sprites (fog and glows), {} decorations far from where anyone played. \
+         Saved as `{}` in {:.1} s; the original is unchanged.",
+        file_name(demo),
+        t.peak_before,
+        engine.name(),
+        engine.limit,
+        t.dropped.len(),
+        t.peak_after,
+        t.count_of(Tier::Invisible),
+        t.count_of(Tier::Sprite),
+        t.count_of(Tier::Decoration),
+        path.display(),
+        took.as_secs_f64()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn a_copy_is_named_for_its_demo_key_and_target() {
+        let dir = Scratch::new("trimmed_copy_path");
+        let demo = dir.join("wsod25_grp3_h1_hltv.dem");
+        std::fs::write(&demo, b"HLDEMO\0\0 some bytes").unwrap();
+        let path = copy_path(&dir.join("root"), &demo, 256).unwrap();
+        let key = crate::utils::demo_hasher::demo_key_text(&demo).unwrap();
+        assert_eq!(
+            path,
+            dir.join("root")
+                .join(format!("v{TRIM_VERSION}-246-{key}"))
+                .join("wsod25_grp3_h1_hltv_trimmed.dem")
+        );
+        assert_eq!(
+            copy_path(&dir.join("root"), &dir.join("missing.dem"), 256),
+            None
+        );
+    }
+
+    #[test]
+    fn a_different_file_under_the_same_name_gets_its_own_copy() {
+        let dir = Scratch::new("trimmed_copy_key");
+        let demo = dir.join("a.dem");
+        std::fs::write(&demo, b"HLDEMO\0\0 first").unwrap();
+        let first = copy_path(&dir, &demo, 256).unwrap();
+        std::fs::write(&demo, b"HLDEMO\0\0 second, longer").unwrap();
+        assert_ne!(copy_path(&dir, &demo, 256).unwrap(), first);
+    }
+
+    #[test]
+    fn a_copy_made_with_the_same_map_is_reused() {
+        let dir = Scratch::new("trimmed_copy_state_current");
+        let copy = dir.join("key").join("a_trimmed.dem");
+        save_copy(&copy, b"HLDEMO copy").unwrap();
+        let tag = map_tag(Some(b"BSP v30"));
+        save_map_marker(&copy, &tag);
+        assert_eq!(copy_state(&copy, &tag), CopyState::Current);
+    }
+
+    #[test]
+    fn a_copy_is_made_again_when_its_map_changes_appears_or_goes() {
+        let dir = Scratch::new("trimmed_copy_state_map");
+        let copy = dir.join("key").join("a_trimmed.dem");
+        save_copy(&copy, b"HLDEMO copy").unwrap();
+        save_map_marker(&copy, &map_tag(Some(b"BSP v30")));
+        assert_eq!(
+            copy_state(&copy, &map_tag(Some(b"BSP v30, edited"))),
+            CopyState::MadeWithAnotherMap
+        );
+        assert_eq!(
+            copy_state(&copy, &map_tag(None)),
+            CopyState::MadeWithAnotherMap
+        );
+        save_map_marker(&copy, &map_tag(None));
+        assert_eq!(
+            copy_state(&copy, &map_tag(Some(b"BSP v30"))),
+            CopyState::MadeWithAnotherMap
+        );
+    }
+
+    #[test]
+    fn a_copy_with_no_map_marker_is_made_again() {
+        let dir = Scratch::new("trimmed_copy_state_unmarked");
+        let copy = dir.join("key").join("a_trimmed.dem");
+        assert_eq!(copy_state(&copy, NO_MAP_TAG), CopyState::Missing);
+        save_copy(&copy, b"HLDEMO copy").unwrap();
+        assert_eq!(copy_state(&copy, NO_MAP_TAG), CopyState::MadeWithAnotherMap);
+    }
+
+    #[test]
+    fn a_new_copy_gets_its_maps_marker() {
+        let dir = Scratch::new("trimmed_copy_store");
+        let copy = dir.join("key").join("a_trimmed.dem");
+        let tag = map_tag(Some(b"BSP v30"));
+        store_copy(&copy, b"HLDEMO copy", &tag).unwrap();
+        assert_eq!(copy_state(&copy, &tag), CopyState::Current);
+    }
+
+    /// The game opens a demo with the C runtime's `fopen`, which shares it
+    /// for reading and writing but not deleting, so a rename can't replace it.
+    #[cfg(windows)]
+    #[test]
+    fn a_copy_the_game_holds_open_keeps_its_old_maps_marker() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+        let dir = Scratch::new("trimmed_copy_store_open");
+        let copy = dir.join("key").join("a_trimmed.dem");
+        let old_map = map_tag(Some(b"BSP v30"));
+        let new_map = map_tag(Some(b"BSP v30, edited"));
+        store_copy(&copy, b"HLDEMO old copy", &old_map).unwrap();
+        let playing = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ_WRITE)
+            .open(&copy)
+            .unwrap();
+        store_copy(&copy, b"HLDEMO new copy", &new_map).unwrap();
+        drop(playing);
+        assert_eq!(std::fs::read(&copy).unwrap(), b"HLDEMO old copy");
+        assert_eq!(
+            copy_state(&copy, &new_map),
+            CopyState::MadeWithAnotherMap,
+            "the old copy is made again next time, not reused with the new map"
+        );
+    }
+
+    #[test]
+    fn a_copy_that_would_leave_its_drive_too_full_is_refused() {
+        let folder = Path::new("C:/copies");
+        let copy = 50 * 1024 * 1024;
+        let enough = copy + crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
+        assert_eq!(room_for(folder, Some(enough), copy), Ok(()));
+        assert_eq!(
+            room_for(folder, Some(enough - 1), copy),
+            Err(TrimError::NoRoom {
+                folder: folder.to_path_buf(),
+                free_bytes: enough - 1,
+                needed_bytes: copy,
+            })
+        );
+        assert_eq!(room_for(folder, None, copy), Ok(()), "unknown: let through");
+    }
+
+    #[test]
+    fn reading_a_demo_with_no_cached_peak_says_it_is_counting_not_copying() {
+        assert_eq!(
+            progress_of(None, Step::Reading(0.5)),
+            Progress::Counting(0.5)
+        );
+        assert_eq!(
+            progress_of(Some(300), Step::Reading(0.5)),
+            Progress::Reading(0.5)
+        );
+        assert_eq!(progress_of(None, Step::Writing), Progress::Writing);
+        assert_eq!(
+            progress_of(None, Step::Checking(0.2)),
+            Progress::Checking(0.2)
+        );
+    }
+
+    #[test]
+    fn the_engine_is_named_by_its_limit() {
+        let pre = Engine {
+            limit: 256,
+            maps_dir: None,
+        };
+        let anniversary = Engine {
+            limit: 1024,
+            maps_dir: None,
+        };
+        assert_eq!(pre.name(), "pre-Anniversary");
+        assert_eq!(anniversary.name(), "25th Anniversary");
+    }
+}

@@ -43,7 +43,9 @@
 //!   lays itself out.
 //! - **Remembered:** each time a window becomes visible, it is moved to where
 //!   it was saved under its module and panel name (and resized, when it is
-//!   resizable) -- every time, not just the first, because the VCR bar comes
+//!   resizable, by as much as it had been resized from its `.res` size, so
+//!   another install's layout of the same window keeps its own rows, #1020)
+//!   -- every time, not just the first, because the VCR bar comes
 //!   back centred whenever it is closed and reopened, by `viewdemo <demo>` or
 //!   a bare `viewdemo` (tested live). While it stays open its place is
 //!   recorded, and written to `%APPDATA%\dod-studio\goldsrc_hooks_windows.txt`
@@ -62,59 +64,24 @@
 #![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-use crate::engine::CvarSPartial;
 use crate::names::console_name;
+use crate::setting::Setting;
 
 pub const RESIZABLE_NAME: &str = console_name!("ui_resizable_windows");
 pub const REMEMBER_NAME: &str = console_name!("ui_remember_layout");
 
-/// The fallback path's flags, when the cvars could not be registered.
-pub static RESIZABLE: AtomicBool = AtomicBool::new(true);
-pub static REMEMBER: AtomicBool = AtomicBool::new(true);
-static RESIZABLE_CVAR: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
-static REMEMBER_CVAR: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
-
-/// Called by `commands.rs` once the two cvars are registered.
-pub fn set_cvars(resizable: *mut CvarSPartial, remember: *mut CvarSPartial) {
-    RESIZABLE_CVAR.store(resizable, Ordering::Release);
-    REMEMBER_CVAR.store(remember, Ordering::Release);
-}
-
-fn flag(cvar: &AtomicPtr<CvarSPartial>, fallback: &AtomicBool) -> bool {
-    let cvar = cvar.load(Ordering::Acquire);
-    if cvar.is_null() {
-        fallback.load(Ordering::Relaxed)
-    } else {
-        // Safety: the engine owns the cvar for the session.
-        unsafe { (*cvar).value != 0.0 }
-    }
-}
+/// The two cvars, or their defaults (on) when they could not be
+/// registered.
+pub static RESIZABLE: Setting = Setting::new(RESIZABLE_NAME, true);
+pub static REMEMBER: Setting = Setting::new(REMEMBER_NAME, true);
 
 fn resizable() -> bool {
-    flag(&RESIZABLE_CVAR, &RESIZABLE)
+    RESIZABLE.on()
 }
 
 fn remember() -> bool {
-    flag(&REMEMBER_CVAR, &REMEMBER)
-}
-
-/// For the fallback toggle commands' bare-name query.
-pub fn resizable_status() -> String {
-    if resizable() {
-        "GameUI's windows can be resized".to_string()
-    } else {
-        "only the windows the game makes resizable can be resized".to_string()
-    }
-}
-
-pub fn remember_status() -> String {
-    if remember() {
-        "GameUI's windows come back where they were left".to_string()
-    } else {
-        "GameUI's windows open where the game puts them".to_string()
-    }
+    REMEMBER.on()
 }
 
 /// One DLL build: its identity.
@@ -136,7 +103,7 @@ pub struct GameUiBuild {
     pub is_sizeable: usize,
 }
 
-pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
+pub const GAMEUI_BUILDS: [GameUiBuild; 3] = [
     GameUiBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -151,9 +118,16 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         set_sizeable: 0x5_5970,
         is_sizeable: 0x5_4520,
     },
+    GameUiBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        set_sizeable: 0x4_c6c0,
+        is_sizeable: 0x4_c6f0,
+    },
 ];
 
-pub const VGUI2_BUILDS: [DllBuild; 2] = [
+pub const VGUI2_BUILDS: [DllBuild; 3] = [
     DllBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cd68,
@@ -164,9 +138,14 @@ pub const VGUI2_BUILDS: [DllBuild; 2] = [
         time_date_stamp: 0x6704_91ca,
         size_of_image: 0x2_e000,
     },
+    DllBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b20d,
+        size_of_image: 0x3_d000,
+    },
 ];
 
-pub const HW_BUILDS: [DllBuild; 2] = [
+pub const HW_BUILDS: [DllBuild; 3] = [
     DllBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f3d_8dcc,
@@ -176,6 +155,11 @@ pub const HW_BUILDS: [DllBuild; 2] = [
         name: "25th Anniversary",
         time_date_stamp: 0x6704_93da,
         size_of_image: 0x14a_a000,
+    },
+    DllBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b268,
+        size_of_image: 0x125_8000,
     },
 ];
 
@@ -314,8 +298,41 @@ fn frame_part(name: &str) -> bool {
     name.is_empty() || name.starts_with("frame_")
 }
 
-/// `module/name<TAB>x y w h`, one window per line.
-fn parse(text: &str) -> BTreeMap<String, Rect> {
+/// One window's saved place, and the size its `.res` laid it out for when it
+/// was saved.
+///
+/// The file is shared by every install, and the same window can have a
+/// different layout in each: PRE's demo bar is 128 tall (the user's own
+/// `DemoPlayerDialog.res`), POST's is 96. Its size alone, saved on one and
+/// put back on the other, squashed PRE's bar by 32 px, and the fit then moved
+/// the button row onto the time slider's and hid the time under it (#1020).
+/// So the size is put back as a change from the design, not as it stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Saved {
+    at: Rect,
+    /// `None` on lines written before #1020, and for windows that lay
+    /// themselves out (the console), whose design isn't recorded.
+    design: Option<(i32, i32)>,
+}
+
+/// The size to give a window being put back at `saved`, whose `.res` laid it
+/// out for `design` this time (`None` when its design isn't recorded):
+/// the design plus however much it had been resized from the design it was
+/// saved with. A line that doesn't say what that design was gives no size
+/// when this window's design is known, since it may come from another layout;
+/// the window keeps its own, and the next save records it properly.
+fn restored_size(saved: Saved, design: Option<(i32, i32)>) -> Option<(i32, i32)> {
+    match (saved.design, design) {
+        (Some((dw, dh)), Some((w, h))) => {
+            Some(((w + saved.at.w - dw).max(1), (h + saved.at.h - dh).max(1)))
+        }
+        (None, Some(_)) => None,
+        (_, None) => Some((saved.at.w, saved.at.h)),
+    }
+}
+
+/// `module/name<TAB>x y w h [design_w design_h]`, one window per line.
+fn parse(text: &str) -> BTreeMap<String, Saved> {
     let mut out = BTreeMap::new();
     for line in text.lines() {
         let Some((key, numbers)) = line.split_once('\t') else {
@@ -325,20 +342,28 @@ fn parse(text: &str) -> BTreeMap<String, Rect> {
             .split_whitespace()
             .filter_map(|v| v.parse().ok())
             .collect();
-        if let [x, y, w, h] = n[..]
-            && w > 0
-            && h > 0
-        {
-            out.insert(key.to_string(), Rect { x, y, w, h });
+        let (at, design) = match n[..] {
+            [x, y, w, h] => (Rect { x, y, w, h }, None),
+            [x, y, w, h, dw, dh] if dw > 0 && dh > 0 => (Rect { x, y, w, h }, Some((dw, dh))),
+            _ => continue,
+        };
+        if at.w > 0 && at.h > 0 {
+            out.insert(key.to_string(), Saved { at, design });
         }
     }
     out
 }
 
-fn render(saved: &BTreeMap<String, Rect>) -> String {
+fn render(saved: &BTreeMap<String, Saved>) -> String {
     saved
         .iter()
-        .map(|(key, r)| format!("{key}\t{} {} {} {}\n", r.x, r.y, r.w, r.h))
+        .map(|(key, s)| {
+            let r = s.at;
+            match s.design {
+                Some((dw, dh)) => format!("{key}\t{} {} {} {} {dw} {dh}\n", r.x, r.y, r.w, r.h),
+                None => format!("{key}\t{} {} {} {}\n", r.x, r.y, r.w, r.h),
+            }
+        })
         .collect()
 }
 
@@ -429,7 +454,7 @@ mod hook {
     struct State {
         install: Install,
         frame: u64,
-        saved: Option<BTreeMap<String, Rect>>,
+        saved: Option<BTreeMap<String, Saved>>,
         windows: BTreeMap<Vpanel, Window>,
         changed_at: Option<u64>,
     }
@@ -471,7 +496,7 @@ mod hook {
             .iter()
             .find(|(_, stamp, size)| identity == Some((*stamp, *size)))
             .map(|(name, _, _)| *name)
-            .ok_or_else(|| format!("{dll} is a build this was not checked against"))
+            .ok_or_else(|| crate::pe::unknown_build(dll, identity))
     }
 
     fn interface(module: usize, name: &CStr) -> Option<*mut c_void> {
@@ -723,23 +748,32 @@ mod hook {
                     if let Some(&want) = saved.get(&window.key) {
                         let (mut sw, mut sh) = (0, 0);
                         screen(api.surface, &mut sw, &mut sh);
-                        let at = on_screen(want, sw, sh);
-                        if api.sizeable(frame) {
-                            set_size(api.panel, vp, at.w, at.h);
+                        let at = on_screen(want.at, sw, sh);
+                        let size = restored_size(want, window.design.as_ref().map(|d| d.size))
+                            .filter(|_| api.sizeable(frame));
+                        if let Some((w, h)) = size {
+                            set_size(api.panel, vp, w, h);
                             if let Some(design) = &window.design {
                                 api.fit_children(vp, design);
                             }
                         }
                         set_pos(api.panel, vp, at.x, at.y);
+                        let size = match size {
+                            Some((w, h)) => format!("{w}x{h}"),
+                            None => "at its own size".to_string(),
+                        };
                         crate::debug::report(&format!(
-                            "window_layout: put {} back at {},{} {}x{}",
-                            window.key, at.x, at.y, at.w, at.h
+                            "window_layout: put {} back at {},{} {size}",
+                            window.key, at.x, at.y
                         ));
                     }
                     continue;
                 }
-                let now = api.rect(vp);
-                if now.w > 0 && now.h > 0 && saved.get(&window.key) != Some(&now) {
+                let now = Saved {
+                    at: api.rect(vp),
+                    design: window.design.as_ref().map(|d| d.size),
+                };
+                if now.at.w > 0 && now.at.h > 0 && saved.get(&window.key) != Some(&now) {
                     saved.insert(window.key.clone(), now);
                     state.changed_at = Some(state.frame);
                 }
@@ -813,225 +847,5 @@ pub fn poll() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// #609: the Console tab, drawn for 536x240, came out 60 px taller. Its
-    /// input line must still follow the bottom when the window grows, and
-    /// the history above it stretch.
-    #[test]
-    fn a_taller_tab_still_keeps_the_bottom_row_at_the_bottom() {
-        let controls = [(8, 6, 520, 196), (8, 208, 436, 24), (452, 208, 76, 24)];
-        let (design, now) = content_frame(&controls, (536, 300), (536, 400));
-        assert_eq!(design, (536, 240));
-        assert_eq!(now, (536, 340));
-        assert_eq!(fit_rect(controls[1], design, now), (8, 308, 436, 24));
-        assert_eq!(fit_rect(controls[0], design, now), (8, 6, 520, 296));
-        // Without it, the line stays put and the history runs under it.
-        assert_eq!(
-            fit_rect(controls[1], (536, 300), (536, 400)),
-            (8, 208, 436, 24)
-        );
-    }
-
-    #[test]
-    fn a_layout_that_fills_its_tab_is_unchanged() {
-        let controls = [(8, 6, 520, 226)];
-        assert_eq!(
-            content_frame(&controls, (536, 240), (700, 500)),
-            ((536, 240), (700, 500))
-        );
-    }
-
-    /// The Studio tab's two rows end far above its bottom on purpose: its
-    /// height is left as drawn. (Its width ends 40 px short, which is margin.)
-    #[test]
-    fn a_short_layout_is_left_as_drawn() {
-        let controls = [(8, 8, 160, 24), (8, 44, 480, 24)];
-        let ((_, design_h), (_, now_h)) = content_frame(&controls, (536, 240), (536, 400));
-        assert_eq!((design_h, now_h), (240, 400));
-    }
-
-    #[test]
-    fn a_tab_list_takes_the_height_whatever_its_share() {
-        // Under half the design height: the half rule leaves it alone...
-        assert_eq!(fit_rect((8, 106, 520, 96), (536, 240), (900, 600)).3, 96);
-        // ...the list rule doesn't, and keeps its top and the width rule.
-        let r = fit_rect_tall((8, 106, 520, 96), (536, 240), (900, 600));
-        assert_eq!(r, (8, 106, 520 + 364, 96 + 360));
-        // Shrinking never goes below a pixel.
-        assert_eq!(fit_rect_tall((8, 106, 520, 96), (536, 240), (536, 10)).3, 1);
-    }
-
-    #[test]
-    fn the_layout_file_round_trips() {
-        let mut saved = BTreeMap::new();
-        saved.insert(
-            "GameUI/DemoPlayerDialog".to_string(),
-            Rect {
-                x: 10,
-                y: -4,
-                w: 700,
-                h: 120,
-            },
-        );
-        saved.insert(
-            "GameUI/GameConsole".to_string(),
-            Rect {
-                x: 0,
-                y: 0,
-                w: 640,
-                h: 480,
-            },
-        );
-        assert_eq!(parse(&render(&saved)), saved);
-    }
-
-    #[test]
-    fn a_bad_line_is_skipped_not_fatal() {
-        let parsed = parse("junk\nGameUI/A\t1 2 3\nGameUI/B\t1 2 0 5\nGameUI/C\t1 2 3 4\n");
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(
-            parsed["GameUI/C"],
-            Rect {
-                x: 1,
-                y: 2,
-                w: 3,
-                h: 4
-            }
-        );
-    }
-
-    #[test]
-    fn a_window_saved_off_screen_comes_back_on() {
-        let r = |x, y| Rect {
-            x,
-            y,
-            w: 700,
-            h: 120,
-        };
-        // Inside: untouched.
-        assert_eq!(on_screen(r(100, 100), 1920, 1080), r(100, 100));
-        // Past the right edge of a smaller screen: pulled back, keeping 48 px.
-        assert_eq!(on_screen(r(2400, 100), 1280, 720), r(1280 - 48, 100));
-        // Off the left: at least 48 px stay visible.
-        assert_eq!(on_screen(r(-5000, 100), 1920, 1080), r(48 - 700, 100));
-        // Title bar above the top, or below the bottom: pulled back.
-        assert_eq!(on_screen(r(100, -30), 1920, 1080), r(100, 0));
-        assert_eq!(on_screen(r(100, 5000), 1920, 1080), r(100, 1080 - 48));
-    }
-
-    #[test]
-    fn a_control_spanning_the_window_grows_with_it() {
-        // The Load Demo list: 5..665 of a 692-wide, 380-tall window.
-        let list = Rect {
-            x: 5,
-            y: 40,
-            w: 660,
-            h: 300,
-        };
-        assert_eq!(
-            fit(list, (692, 380), (900, 520)),
-            Rect {
-                x: 5,
-                y: 40,
-                w: 868,
-                h: 440
-            }
-        );
-    }
-
-    #[test]
-    fn a_control_near_the_far_edge_keeps_its_distance_from_it() {
-        // The Load button: bottom left. It follows the bottom, not the right.
-        let load = Rect {
-            x: 15,
-            y: 350,
-            w: 60,
-            h: 24,
-        };
-        assert_eq!(
-            fit(load, (692, 380), (900, 520)),
-            Rect {
-                x: 15,
-                y: 490,
-                w: 60,
-                h: 24
-            }
-        );
-        // A button in the top right follows the right edge only.
-        let corner = Rect {
-            x: 600,
-            y: 30,
-            w: 60,
-            h: 24,
-        };
-        assert_eq!(
-            fit(corner, (692, 380), (900, 520)),
-            Rect {
-                x: 808,
-                y: 30,
-                w: 60,
-                h: 24
-            }
-        );
-    }
-
-    #[test]
-    fn a_row_of_buttons_stays_together() {
-        // The VCR bar (464 wide): the transport buttons run 12..276, the time
-        // label 284..426 and the stop button 426..450. Only the last two are
-        // near the right edge.
-        let at = |x, w| fit(Rect { x, y: 64, w, h: 24 }, (464, 128), (600, 128)).x;
-        for x in [12, 56, 84, 112, 140, 168, 196, 224, 252] {
-            assert_eq!(at(x, 24), x, "button at {x} moved");
-        }
-        assert_eq!(at(284, 142), 284 + 136);
-        assert_eq!(at(426, 24), 426 + 136);
-    }
-
-    #[test]
-    fn the_design_size_changes_nothing_and_shrinking_never_inverts() {
-        let list = Rect {
-            x: 5,
-            y: 40,
-            w: 660,
-            h: 300,
-        };
-        assert_eq!(fit(list, (692, 380), (692, 380)), list);
-        let tiny = fit(list, (692, 380), (10, 10));
-        assert!(tiny.w >= 1 && tiny.h >= 1);
-    }
-
-    #[test]
-    fn only_the_frame_s_own_pieces_are_left_to_it() {
-        assert!(frame_part(""));
-        assert!(frame_part("frame_close"));
-        assert!(frame_part("frame_brGrip"));
-        assert!(!frame_part("Load"));
-        assert!(!frame_part("FileList"));
-    }
-
-    #[test]
-    fn no_name_is_the_start_of_another() {
-        assert!(!RESIZABLE_NAME.starts_with(REMEMBER_NAME));
-        assert!(!REMEMBER_NAME.starts_with(RESIZABLE_NAME));
-    }
-
-    #[test]
-    fn the_builds_are_told_apart() {
-        for pair in [
-            (
-                GAMEUI_BUILDS[0].time_date_stamp,
-                GAMEUI_BUILDS[1].time_date_stamp,
-            ),
-            (
-                VGUI2_BUILDS[0].time_date_stamp,
-                VGUI2_BUILDS[1].time_date_stamp,
-            ),
-            (HW_BUILDS[0].time_date_stamp, HW_BUILDS[1].time_date_stamp),
-        ] {
-            assert_ne!(pair.0, pair.1);
-        }
-    }
-}
+#[path = "window_layout_tests.rs"]
+mod tests;

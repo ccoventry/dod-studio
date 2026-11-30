@@ -10,7 +10,7 @@ use nom::{
 
 use crate::{
     nom_helper::{Result, nom_fail, take_point_float},
-    parse_netmsg,
+    parse_netmsg, parse_netmsg_without_sounds,
     types::{
         Aux, AuxRefCell, ClientData, ConsoleCommand, Demo, DemoBuffer, DemoInfo, Directory,
         DirectoryEntry, Event, EventArgs, Frame, FrameData, Header, MessageData,
@@ -426,6 +426,13 @@ pub fn parse_header(i: &[u8]) -> Result<Header> {
         return nom_fail(format!("magic is not HLDEMO: `{:?}`", magic));
     }
 
+    // Refused here, by number, before a frame is read with rules that may
+    // not hold for it (#239, `protocol.rs`).
+    let (_, network_protocol) = nom::sequence::preceded(le_i32, le_i32).parse(i)?;
+    if let Err(unsupported) = crate::protocol::check_network_protocol(network_protocol) {
+        return nom_fail(unsupported.to_string());
+    }
+
     map(
         (
             le_i32,
@@ -813,6 +820,12 @@ pub fn parse_network_messages(
             // otherwise, it might spill outside, which it will
             let (_, netmessages) = parse_netmsg(netmessage_data_chunk, aux)?;
 
+            MessageData::Parsed(netmessages)
+        }
+        // No `source_span`: this list is not the payload's messages, so no
+        // writer may stand it in for those bytes.
+        MessageDataParseMode::ParseWithoutSounds => {
+            let (_, netmessages) = parse_netmsg_without_sounds(netmessage_data_chunk, aux)?;
             MessageData::Parsed(netmessages)
         }
         MessageDataParseMode::Raw => MessageData::Raw(netmessage_data_chunk.to_vec()),

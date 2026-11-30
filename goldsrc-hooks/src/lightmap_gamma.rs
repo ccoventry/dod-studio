@@ -14,8 +14,12 @@
 //!   defaults (brightness 0, lightgamma 2.5).
 //! - `config.cfg` and `movie.cfg` change the cvars later. The table only
 //!   follows in `V_CheckGamma` (+0xc19b0), which runs at the start of every
-//!   `SCR_UpdateScreen`, and it never rebuilds lightmaps when it does: the
-//!   call it makes for that (+0x4703e) is an empty `ret`.
+//!   `SCR_UpdateScreen`, and the stock engine never rebuilds lightmaps when
+//!   it does: the call it makes for that (`D_FlushCaches`, +0x4703e) is an
+//!   empty `ret`.
+//!   `lightmap_rebuild` (#662) points that call at `GL_BuildLightmaps`
+//!   while a map is loaded; this detour is still what makes a map load
+//!   build from the current table in the first place.
 //! - A demo named on the command line loads its map before the first screen
 //!   update. So the first map's lightmaps come from the default-cvar table:
 //!   with the movie install's brightness 10 (clamped to 2 in multiplayer) and
@@ -36,8 +40,11 @@
 //! first map would still get those at the default `texgamma` (2.0). Nothing
 //! here changes that; the movie install doesn't set `texgamma`.
 //!
-//! Pre-Anniversary `hw.dll` only (1,641,376 bytes); elsewhere the signatures
-//! don't match and it logs "not installed". On by default, since it only
+//! Pre-Anniversary `hw.dll` only (1,641,376 bytes), and the 2017 build's
+//! (build 7561, 1,622,704 bytes: the same code a little lower, `V_CheckGamma`
+//! at +0xbf790 without the 2020 build's cvar clamp, `GL_BuildLightmaps`
+//! +0x48a50); elsewhere the signatures don't match and it logs "not
+//! installed". On by default, since it only
 //! makes the first map match every later one;
 //! `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` turns it off.
 //! `tools/verify_lightmap_gamma_offsets.py` checks every fact above against
@@ -47,18 +54,18 @@
 //!
 //! The Anniversary `hw.dll` (3,598,176 bytes) has the same setup -- `V_Init`
 //! (+0x231770) builds the table once with the constant 2.5, `V_CheckGamma`
-//! (+0x231470, and a copy inlined into the palette pass at +0x232360) runs
-//! from the screen update (+0x24d550) and compares the cvars with the values
-//! it saw last time -- but its flush is no longer empty: it is a `jmp` thunk
-//! (+0x245a70) to `GL_BuildLightmaps` itself (+0x246f80, the function the map
-//! load calls at +0x2465e7, with `R_BuildLightMap` at +0x247b50 reading
-//! `lightgammatable` +0xf6d560). So on that build a gamma change rebuilds
-//! every lightmap, and the first screen update puts the first map right
-//! before its first frame draws; the texture loader (+0x23c0d0) calls
-//! `V_CheckGamma` too, which covers `texgamma` as well. There is nothing to
-//! detour. `tools/verify_lightmap_gamma_offsets.py --anniversary` derives all
-//! of this from the binary and proves the signatures above match nothing in
-//! it.
+//! (+0x231470, and a copy inlined into the palette pass, `V_UpdatePalette`, at
+//! +0x232360) runs from the screen update (+0x24d550) and compares the cvars
+//! with the values it saw last time -- but its flush is no longer empty: it is a
+//! `jmp` thunk (`D_FlushCaches`, +0x245a70) to `GL_BuildLightmaps` itself
+//! (+0x246f80, the function the map load calls at +0x2465e7, with
+//! `R_BuildLightMap` at +0x247b50 reading `lightgammatable` +0xf6d560). So on
+//! that build a gamma change rebuilds every lightmap, and the first screen
+//! update puts the first map right before its first frame draws; the texture
+//! loader (+0x23c0d0) calls `V_CheckGamma` too, which covers `texgamma` as well.
+//! There is nothing to detour. `tools/verify_lightmap_gamma_offsets.py
+//! --anniversary` derives all of this from the binary and proves the signatures
+//! above match nothing in it.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -68,17 +75,41 @@ use crate::scan;
 
 /// `GL_BuildLightmaps`' entry: the prologue the stub reproduces, then the
 /// `memset` of the lightmap allocation blocks (0x8000 bytes). Unique.
-const BUILD_PATTERN: &str = "55 8B EC 51 53 56 57 68 00 80 00 00 6A 00 68 ?? ?? ?? ?? \
+/// `lightmap_rebuild` finds the function with it too, before the detour.
+pub(crate) const BUILD_PATTERN: &str = "55 8B EC 51 53 56 57 68 00 80 00 00 6A 00 68 ?? ?? ?? ?? \
                              E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 83 C4 0C BF 01 00 00 00 85 C0 89 3D";
 
 /// `push ebp; mov ebp, esp; push ecx; push ebx`: the five bytes the jump
 /// overwrites. Not relative, and none reads the flags.
 const STOLEN: [u8; 5] = [0x55, 0x8b, 0xec, 0x51, 0x53];
 
-/// `V_CheckGamma`: its call to the cvar clamp, then the first two of its four
-/// "changed since last time?" compares (gamma, lightgamma). Unique.
-const CHECK_PATTERN: &str = "E8 ?? ?? ?? ?? D9 05 ?? ?? ?? ?? D8 1D ?? ?? ?? ?? DF E0 F6 C4 44 7A ?? \
-                             D9 05 ?? ?? ?? ?? D8 1D ?? ?? ?? ?? DF E0 F6 C4 44 7A ?? D9 05";
+/// One build's `V_CheckGamma`: a signature unique in its `hw.dll`, and where
+/// the function starts in it.
+struct Check {
+    name: &'static str,
+    pattern: &'static str,
+    entry: usize,
+}
+
+/// Pre-Anniversary: its call to the cvar clamp (`FilterLightParams`), then
+/// the first two of its four "changed since last time?" compares (gamma,
+/// lightgamma). The 2017 build has no clamp, so its function starts with
+/// the first compare, found after the padding before it: that `nop` keeps
+/// the signature off the same compares inside the 2020 function.
+const CHECKS: [Check; 2] = [
+    Check {
+        name: "pre-Anniversary",
+        pattern: "E8 ?? ?? ?? ?? D9 05 ?? ?? ?? ?? D8 1D ?? ?? ?? ?? DF E0 F6 C4 44 7A ?? \
+                  D9 05 ?? ?? ?? ?? D8 1D ?? ?? ?? ?? DF E0 F6 C4 44 7A ?? D9 05",
+        entry: 0,
+    },
+    Check {
+        name: "pre-Anniversary 2017 (7561)",
+        pattern: "90 D9 05 ?? ?? ?? ?? D8 1D ?? ?? ?? ?? DF E0 F6 C4 44 7A ?? \
+                  D9 05 ?? ?? ?? ?? D8 1D ?? ?? ?? ?? DF E0 F6 C4 44 7A ?? D9 05",
+        entry: 1,
+    },
+];
 
 /// Whether to install at all -- `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` turns it off.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -161,8 +192,7 @@ fn install_at(base: usize) -> Result<(detour::Detour, usize, usize), String> {
     // Safety: `base` is a module handle the loader gave us.
     let build = unsafe { scan::find_unique(base, BUILD_PATTERN) }
         .map_err(|e| format!("GL_BuildLightmaps: {e}"))?;
-    let check = unsafe { scan::find_unique(base, CHECK_PATTERN) }
-        .map_err(|e| format!("V_CheckGamma: {e}"))?;
+    let check = find_check(base)?;
     // Safety: the match is inside the code section and longer than STOLEN.
     let present = unsafe { std::slice::from_raw_parts(build as *const u8, STOLEN.len()) };
     if present != STOLEN {
@@ -182,6 +212,19 @@ fn install_at(base: usize) -> Result<(detour::Detour, usize, usize), String> {
     // into it -- checked by tools/verify_lightmap_gamma_offsets.py.
     let detour = unsafe { detour::install(build, STOLEN.len(), &code) }?;
     Ok((detour, build - base, check - base))
+}
+
+/// `V_CheckGamma`'s address, by the first of [`CHECKS`] that matches.
+fn find_check(base: usize) -> Result<usize, String> {
+    let mut misses = Vec::new();
+    for check in &CHECKS {
+        // Safety: `base` is a module handle the loader gave us.
+        match unsafe { scan::find_unique(base, check.pattern) } {
+            Ok(found) => return Ok(found + check.entry),
+            Err(e) => misses.push(format!("{}: {e}", check.name)),
+        }
+    }
+    Err(format!("V_CheckGamma: {}", misses.join("; ")))
 }
 
 /// Logs when a lightmap build found the tables stale, the first time and
@@ -238,6 +281,20 @@ mod tests {
             .map(|t| u8::from_str_radix(t, 16).expect("no wildcards in the stolen bytes"))
             .collect();
         assert_eq!(head, STOLEN);
-        assert!(scan::Pattern::parse(CHECK_PATTERN).is_ok());
+    }
+
+    #[test]
+    fn each_check_starts_at_the_first_compare_or_the_clamp_call() {
+        for check in &CHECKS {
+            assert!(
+                scan::Pattern::parse(check.pattern).is_ok(),
+                "{}",
+                check.name
+            );
+            let tokens: Vec<&str> = check.pattern.split_whitespace().collect();
+            // `call FilterLightParams`, or `fld dword ptr [gamma.value]`.
+            let first = &tokens[check.entry..check.entry + 2];
+            assert!(first[0] == "E8" || first == ["D9", "05"], "{}", check.name);
+        }
     }
 }

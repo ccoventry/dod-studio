@@ -5,8 +5,11 @@
 //! the app's own resolution chain (User Override → Bundled → System Path). Per
 //! `<HLAE>/ffmpeg/readme.advancedfx.txt` it looks in exactly two places:
 //!
-//!   - `<HLAE>/ffmpeg/bin/ffmpeg.exe`, or
-//!   - the path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`.
+//!   - the path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`, and
+//!   - when the ini gives no path, `<HLAE>/ffmpeg/bin/ffmpeg.exe`.
+//!
+//! In that order: `COutFFMPEGVideoStream` in HLAE's `shared/AfxOutStreams.cpp`
+//! reads the ini first, so a stale ini beats a working bundled binary (#1571).
 //!
 //! With neither present the feature fails in the least helpful way available: a
 //! capture that runs to completion and produces no video. So the state is worth
@@ -20,7 +23,7 @@
 //! **Somebody else's ini is never overwritten.** HLAE is shared with Source work
 //! and other projects, so silently repointing it would break someone else's
 //! workflow to fix ours. Where one exists and disagrees, that is reported and
-//! left alone — the same discipline `patch::cfg_scan` applies to the game's own
+//! left alone — the same discipline `game_config::cfg_scan` applies to the game's own
 //! `.cfg` files.
 //!
 //! What is protected is a *configuration*, not a filename. An ini with no
@@ -34,8 +37,6 @@
 //! the app's FFmpeg afterwards and HLAE stays pointed at the old one, with no
 //! way back through the UI and a folder that usually needs administrator rights
 //! to edit by hand. See `docs/direct_to_video_capture.md`.
-
-#![cfg(not(target_arch = "wasm32"))]
 
 use std::path::{Path, PathBuf};
 
@@ -57,10 +58,12 @@ const AUTHORED_MARKER_BEFORE_RENAME: &str = "Written by dod-tools";
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum HlaeFfmpeg {
-    /// A binary sits in HLAE's own folder. It wins over any ini, so nothing
-    /// else matters and nothing needs doing.
+    /// A binary sits in HLAE's own folder and no ini names a path, so HLAE
+    /// falls back to it and nothing needs doing. An ini that does name a path
+    /// wins over it and is `Linked` instead (#1571).
     Bundled { path: PathBuf },
-    /// An `ffmpeg.ini` names a path. `target_exists` is reported separately
+    /// An `ffmpeg.ini` names a path, which HLAE runs whether or not a bundled
+    /// binary is also there. `target_exists` is reported separately
     /// because a stale ini pointing at a moved FFmpeg looks configured and is
     /// not — exactly the case a "configured / not configured" boolean would
     /// hide.
@@ -97,7 +100,7 @@ impl HlaeFfmpeg {
     }
 
     /// Whether offering to link would make sense. False when a binary is
-    /// already bundled (an ini would be ignored anyway), when somebody else's
+    /// already bundled and working (left alone), when somebody else's
     /// ini is already there, and when there is no install to write into.
     pub fn can_link(&self) -> bool {
         match self {
@@ -120,7 +123,8 @@ pub enum LinkError {
         ini: PathBuf,
         target: PathBuf,
     },
-    /// A binary is already bundled, so an ini would be ignored anyway.
+    /// A binary is already bundled and no ini overrides it: HLAE has a working
+    /// answer, which is left alone.
     AlreadyBundled {
         path: PathBuf,
     },
@@ -155,11 +159,13 @@ impl std::fmt::Display for LinkError {
                 ini.display(),
                 target.display()
             ),
-            LinkError::AlreadyBundled { path } => write!(
-                f,
-                "HLAE already has its own FFmpeg at {}, which takes precedence over any ini",
-                path.display()
-            ),
+            LinkError::AlreadyBundled { path } => {
+                write!(
+                    f,
+                    "{}",
+                    crate::messages::hlae_already_has_ffmpeg(path.display())
+                )
+            }
             LinkError::NoSuchFfmpeg { path } => {
                 write!(f, "no FFmpeg at {}", path.display())
             }
@@ -221,29 +227,49 @@ pub fn missing_hook_dll(hlae_exe: &Path) -> Option<PathBuf> {
     if dll.is_file() { None } else { Some(dll) }
 }
 
+/// What HLAE would find right now, with no game folder to resolve a relative
+/// `Path=` against (see [`detect_in`]).
 pub fn detect(hlae_exe: &Path) -> HlaeFfmpeg {
+    detect_in(hlae_exe, None)
+}
+
+/// What HLAE would find right now: `ffmpeg.ini`'s `[Ffmpeg] Path=` first, the
+/// bundled `bin/ffmpeg.exe` only when the ini names none (#1571).
+///
+/// `game_dir` is the folder `hl.exe` sits in. HLAE hands the ini's value to
+/// `CreateProcessW` as the program to start, so a relative `Path=` is resolved
+/// against that folder and not against Studio's. With `None` (the caller has no
+/// `hl.exe` path) a relative path is checked against Studio's own working
+/// folder, which may disagree with HLAE.
+pub fn detect_in(hlae_exe: &Path, game_dir: Option<&Path>) -> HlaeFfmpeg {
     let Some(folder) = ffmpeg_dir(hlae_exe) else {
         return HlaeFfmpeg::NoInstall;
     };
 
-    // A bundled binary wins: HLAE finds it without consulting the ini at all,
-    // so reporting the ini here would describe something with no effect.
+    // HLAE reads the ini first and falls back to the bundled binary only when
+    // the ini gives no path, so a stale ini is a problem even with a working
+    // binary beside it.
+    let ini = folder.join(INI_NAME);
+    if let Ok(bytes) = std::fs::read(&ini) {
+        let body = decode_ini(&bytes);
+        if let Some(target) = parse_ini_path(&body) {
+            let target = match game_dir {
+                Some(dir) if target.is_relative() => dir.join(target),
+                _ => target,
+            };
+            let target_exists = target.is_file();
+            return HlaeFfmpeg::Linked {
+                ini,
+                target,
+                target_exists,
+                ours: authored_by_us(&body),
+            };
+        }
+    }
+
     let bundled = folder.join(BUNDLED_RELATIVE);
     if bundled.is_file() {
         return HlaeFfmpeg::Bundled { path: bundled };
-    }
-
-    let ini = folder.join(INI_NAME);
-    if let Ok(body) = std::fs::read_to_string(&ini)
-        && let Some(target) = parse_ini_path(&body)
-    {
-        let target_exists = target.is_file();
-        return HlaeFfmpeg::Linked {
-            ini,
-            target,
-            target_exists,
-            ours: authored_by_us(&body),
-        };
     }
 
     HlaeFfmpeg::Missing { folder }
@@ -302,7 +328,7 @@ fn write_link(hlae_exe: &Path, ffmpeg_exe: &Path) -> Result<PathBuf, LinkError> 
 
     let folder = ffmpeg_dir(hlae_exe).ok_or(LinkError::NoInstall)?;
     let ini = folder.join(INI_NAME);
-    let body = ini_body(ffmpeg_exe);
+    let body = ini_bytes(ffmpeg_exe);
 
     if let Err(e) = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&ini, &body)) {
         // HLAE can live anywhere — it ships as a zip as well as an installer —
@@ -329,6 +355,24 @@ fn ini_body(ffmpeg_exe: &Path) -> String {
          Path={}\n",
         ffmpeg_exe.display()
     )
+}
+
+/// The bytes `link` writes. HLAE reads the file with
+/// `GetPrivateProfileStringW`, which takes a file without a byte-order mark as
+/// the system ANSI code page, so a path with a character outside ASCII
+/// written as UTF-8 reads as other characters there and names no file.
+/// An all-ASCII path keeps the plain ASCII file (the same bytes every earlier
+/// build wrote); any other is written as UTF-16 LE with a byte-order mark,
+/// which Windows reads as Unicode (measured), and which [`decode_ini`] reads
+/// back.
+fn ini_bytes(ffmpeg_exe: &Path) -> Vec<u8> {
+    let body = ini_body(ffmpeg_exe);
+    if body.is_ascii() {
+        return body.into_bytes();
+    }
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(body.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
 }
 
 /// The same write, through a UAC prompt.
@@ -366,7 +410,7 @@ pub fn link_elevated(hlae_exe: &Path, ffmpeg_exe: &Path) -> Result<PathBuf, Link
     let scratch = std::env::temp_dir().join("dodstudio_hlae_ffmpeg");
     std::fs::create_dir_all(&scratch).map_err(LinkError::Io)?;
     let staged = scratch.join(INI_NAME);
-    std::fs::write(&staged, ini_body(ffmpeg_exe)).map_err(LinkError::Io)?;
+    std::fs::write(&staged, ini_bytes(ffmpeg_exe)).map_err(LinkError::Io)?;
 
     let script = scratch.join("link.ps1");
     std::fs::write(
@@ -616,531 +660,146 @@ fn strip_extended_prefix(path: &Path) -> PathBuf {
     }
 }
 
-/// The `Path=` value from an `ffmpeg.ini`, if there is one.
+/// HLAE's `GetPrivateProfileStringW` limit: a longer value is ignored.
+const MAX_PATH: usize = 260;
+
+/// An `ffmpeg.ini`'s text, decoded the way `GetPrivateProfileStringW` does
+/// (measured on Windows 11): UTF-16 LE, with a byte-order mark or without one
+/// (every second byte of the first few is zero), is read as Unicode; anything
+/// else, a UTF-8 byte-order mark included, as the system ANSI code page. A
+/// UTF-8 mark is therefore not dropped: it spoils a `[Ffmpeg]` on the first
+/// line and nothing after a comment or blank line. A UTF-16 BE file reads as
+/// no path on Windows, and decodes here to text with no section in it.
+fn decode_ini(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return utf16_le(rest);
+    }
+    let head = &bytes[..bytes.len().min(64)];
+    let nul_after_each = head.len() >= 2
+        && head.as_chunks::<2>().0.iter().all(|pair| pair[1] == 0)
+        && head.as_chunks::<2>().0.iter().any(|pair| pair[0] != 0);
+    if nul_after_each {
+        return utf16_le(bytes);
+    }
+    ansi(bytes)
+}
+
+fn utf16_le(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Bytes in the system ANSI code page, which is what Windows reads a file
+/// with no byte-order mark as. Off Windows, and for bytes the code page can't
+/// map, lossy UTF-8 is as good a guess as any.
+fn ansi(bytes: &[u8]) -> String {
+    #[cfg(windows)]
+    if !bytes.is_ascii()
+        && let Some(text) = windows_ansi(bytes)
+    {
+        return text;
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[cfg(windows)]
+fn windows_ansi(bytes: &[u8]) -> Option<String> {
+    unsafe extern "system" {
+        fn MultiByteToWideChar(
+            code_page: u32,
+            flags: u32,
+            source: *const u8,
+            source_len: i32,
+            dest: *mut u16,
+            dest_len: i32,
+        ) -> i32;
+    }
+    const CP_ACP: u32 = 0;
+    let len = i32::try_from(bytes.len()).ok()?;
+    // SAFETY: `bytes` is valid for `len` bytes. The first call only measures
+    // (null destination); the second writes at most `needed` units into a
+    // buffer of that size.
+    unsafe {
+        let needed = MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0);
+        if needed <= 0 {
+            return None;
+        }
+        let mut units = vec![0u16; needed as usize];
+        let written =
+            MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, units.as_mut_ptr(), needed);
+        if written <= 0 {
+            return None;
+        }
+        units.truncate(written as usize);
+        Some(String::from_utf16_lossy(&units))
+    }
+}
+
+/// The `[Ffmpeg] Path=` value from an `ffmpeg.ini`, if HLAE would use one.
 ///
-/// Deliberately lenient about the section header and whitespace and strict
-/// about nothing: this is reading somebody else's file to report on it, so a
-/// shape we do not recognise should read as "no answer" rather than an error.
+/// Follows what HLAE's `GetPrivateProfileStringW("Ffmpeg", "Path", ...)` does,
+/// as measured on Windows 11:
+/// - the section and key match in any case, with spaces around either;
+/// - only the first `[Ffmpeg]` section is searched, and a `Path=` under another
+///   section, or before any, is not HLAE's;
+/// - a section header with no closing `]` still names a section (`[Ffmpeg`);
+/// - `;` starts a comment line, `#` does not, and a `;` inside a value stays;
+/// - one matched pair of quotes, `"` or `'`, around the value is dropped;
+/// - the first `Path=` is the answer, and an empty one, or a value over
+///   `MAX_PATH`, means "no path", so HLAE falls back to its bundled binary.
+///
+/// Anything unrecognised reads as "no answer" rather than an error: this
+/// reports on somebody else's file.
 fn parse_ini_path(body: &str) -> Option<PathBuf> {
+    let mut in_ffmpeg = false;
     for line in body.lines() {
         let line = line.trim();
-        if line.starts_with(';') || line.starts_with('#') {
+        if line.starts_with(';') {
+            continue;
+        }
+        if let Some(header) = line.strip_prefix('[') {
+            if in_ffmpeg {
+                // The first `[Ffmpeg]` section ended without a `Path=`.
+                return None;
+            }
+            let name = header.split_once(']').map_or(header, |(name, _)| name);
+            in_ffmpeg = name.trim().eq_ignore_ascii_case("ffmpeg");
+            continue;
+        }
+        if !in_ffmpeg {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
         if key.trim().eq_ignore_ascii_case("path") {
-            let value = value.trim().trim_matches('"');
-            if !value.is_empty() {
-                return Some(PathBuf::from(value));
-            }
+            let value = unquote(value.trim());
+            // First `Path=` wins, as in HLAE: an empty one is its answer too.
+            return (!value.is_empty() && value.chars().count() <= MAX_PATH)
+                .then(|| PathBuf::from(value));
         }
     }
     None
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("dod_hlae_ffmpeg_{}", name));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("scratch");
-        dir
-    }
-
-    /// An HLAE install: the exe, and the `ffmpeg` folder its readme lives in.
-    fn install(name: &str) -> PathBuf {
-        let root = scratch(name);
-        std::fs::create_dir_all(root.join(FFMPEG_DIR)).expect("ffmpeg dir");
-        let exe = root.join("HLAE.exe");
-        std::fs::write(&exe, b"").expect("exe");
-        exe
-    }
-
-    fn a_real_ffmpeg(dir: &Path) -> PathBuf {
-        let exe = dir.join("ffmpeg.exe");
-        std::fs::write(&exe, b"").expect("ffmpeg");
-        exe
-    }
-
-    #[test]
-    fn the_working_install_shape_is_reported_as_missing() {
-        // What is actually on this machine: an ffmpeg folder holding nothing
-        // but the readme. It looks set up and is not.
-        let hlae = install("missing");
-        std::fs::write(
-            hlae.parent()
-                .unwrap()
-                .join(FFMPEG_DIR)
-                .join("readme.advancedfx.txt"),
-            b"install ffmpeg here",
-        )
-        .expect("readme");
-
-        let state = detect(&hlae);
-        assert!(matches!(state, HlaeFfmpeg::Missing { .. }), "{:?}", state);
-        assert!(!state.is_usable());
-        assert!(
-            state.can_link(),
-            "this is exactly the case worth offering to fix"
-        );
-    }
-
-    #[test]
-    fn an_ini_written_before_the_rename_is_still_ours() {
-        // #357: `link` wrote "Written by dod-tools" before #260; such a file
-        // must still be offered for re-linking.
-        assert!(authored_by_us(
-            "; Written by dod-tools: points HLAE at FFmpeg\n[Ffmpeg]\nPath=C:\\x\\ffmpeg.exe\n"
-        ));
-        assert!(authored_by_us("; Written by dod-studio\n"));
-        assert!(!authored_by_us("[Ffmpeg]\nPath=C:\\x\\ffmpeg.exe\n"));
-    }
-
-    #[test]
-    fn a_bundled_binary_needs_nothing_and_is_never_offered_an_ini() {
-        let hlae = install("bundled");
-        let bin = hlae.parent().unwrap().join(FFMPEG_DIR).join("bin");
-        std::fs::create_dir_all(&bin).expect("bin");
-        std::fs::write(bin.join("ffmpeg.exe"), b"").expect("exe");
-
-        let state = detect(&hlae);
-        assert!(matches!(state, HlaeFfmpeg::Bundled { .. }), "{:?}", state);
-        assert!(state.is_usable());
-        assert!(!state.can_link());
-    }
-
-    #[test]
-    fn a_bundled_binary_wins_over_an_ini() {
-        // HLAE finds the binary without consulting the ini, so reporting the
-        // ini would describe something that has no effect on anything.
-        let hlae = install("both");
-        let folder = hlae.parent().unwrap().join(FFMPEG_DIR);
-        let bin = folder.join("bin");
-        std::fs::create_dir_all(&bin).expect("bin");
-        std::fs::write(bin.join("ffmpeg.exe"), b"").expect("exe");
-        std::fs::write(
-            folder.join(INI_NAME),
-            "[Ffmpeg]\nPath=C:\\elsewhere\\ffmpeg.exe\n",
-        )
-        .expect("ini");
-
-        assert!(matches!(detect(&hlae), HlaeFfmpeg::Bundled { .. }));
-    }
-
-    #[test]
-    fn a_stale_ini_reads_as_linked_but_not_usable() {
-        // The case a "configured / not configured" boolean would hide: HLAE has
-        // an answer, and the answer is wrong.
-        let hlae = install("stale");
-        let folder = hlae.parent().unwrap().join(FFMPEG_DIR);
-        std::fs::write(
-            folder.join(INI_NAME),
-            "[Ffmpeg]\nPath=C:\\gone\\ffmpeg.exe\n",
-        )
-        .expect("ini");
-
-        match detect(&hlae) {
-            HlaeFfmpeg::Linked { target_exists, .. } => assert!(!target_exists),
-            other => panic!("{:?}", other),
-        }
-        assert!(!detect(&hlae).is_usable());
-        assert!(
-            !detect(&hlae).can_link(),
-            "an existing ini is reported, never replaced"
-        );
-    }
-
-    #[test]
-    fn linking_writes_an_ini_hlae_can_read_back() {
-        let hlae = install("link");
-        let ffmpeg = a_real_ffmpeg(hlae.parent().unwrap());
-
-        let ini = write_link(&hlae, &ffmpeg).expect("link");
-        assert!(ini.is_file());
-
-        match detect(&hlae) {
-            HlaeFfmpeg::Linked {
-                target,
-                target_exists,
-                ..
-            } => {
-                assert!(target_exists);
-                assert_eq!(target, ffmpeg);
-            }
-            other => panic!("{:?}", other),
-        }
-        assert!(detect(&hlae).is_usable());
-    }
-
-    #[test]
-    fn an_existing_ini_is_refused_not_overwritten() {
-        // HLAE is shared with Source work. Repointing it silently would break
-        // somebody else's workflow to fix ours.
-        let hlae = install("refuse");
-        let folder = hlae.parent().unwrap().join(FFMPEG_DIR);
-        let original = "[Ffmpeg]\nPath=D:\\someone-elses\\ffmpeg.exe\n";
-        std::fs::write(folder.join(INI_NAME), original).expect("ini");
-        let ffmpeg = a_real_ffmpeg(hlae.parent().unwrap());
-
-        let err = write_link(&hlae, &ffmpeg).expect_err("must refuse");
-        assert!(matches!(err, LinkError::AlreadyLinked { .. }), "{:?}", err);
-        assert_eq!(
-            std::fs::read_to_string(folder.join(INI_NAME)).unwrap(),
-            original,
-            "the existing file was modified"
-        );
-    }
-
-    #[test]
-    fn linking_refuses_an_ffmpeg_that_is_not_there() {
-        let hlae = install("no_ffmpeg");
-        let err = link(&hlae, Path::new("C:/nowhere/ffmpeg.exe")).expect_err("must refuse");
-        assert!(matches!(err, LinkError::NoSuchFfmpeg { .. }), "{:?}", err);
-    }
-
-    #[test]
-    fn a_path_whose_folder_exists_but_whose_exe_does_not_is_no_install() {
-        // `hlae_path` names HLAE.exe, not the folder — the same convention
-        // `game_path` follows, and the same one-level-too-high trap. Checking
-        // only the parent would accept a typo'd exe name, or the folder typed
-        // in place of the exe, and then offer to write an ini into somewhere
-        // that is not an HLAE install.
-        let root = scratch("folder_given");
-        assert_eq!(detect(&root.join("HLAE.exe")), HlaeFfmpeg::NoInstall);
-        assert_eq!(detect(&root), HlaeFfmpeg::NoInstall, "the folder itself");
-        assert!(!detect(&root).can_link());
-    }
-
-    #[test]
-    fn an_ini_we_cannot_make_sense_of_reads_as_no_answer() {
-        for body in [
-            "",
-            "; just a comment\n",
-            "[Ffmpeg]\n",
-            "nonsense\n",
-            "[Ffmpeg]\nPath=\n",
-        ] {
-            assert_eq!(parse_ini_path(body), None, "parsed {:?}", body);
+/// `value` without one matched pair of `"` or `'` around it.
+fn unquote(value: &str) -> &str {
+    for quote in ['"', '\''] {
+        if let Some(inner) = value
+            .strip_prefix(quote)
+            .and_then(|v| v.strip_suffix(quote))
+        {
+            return inner;
         }
     }
-
-    #[test]
-    fn the_ini_format_is_read_the_way_the_readme_writes_it() {
-        assert_eq!(
-            parse_ini_path("[Ffmpeg]\nPath=C:\\Users\\x\\ffmpeg\\bin\\ffmpeg.exe\n"),
-            Some(PathBuf::from("C:\\Users\\x\\ffmpeg\\bin\\ffmpeg.exe"))
-        );
-        // Tolerating what a human might reasonably have typed instead.
-        assert_eq!(
-            parse_ini_path("[Ffmpeg]\n  path = \"C:\\a\\ffmpeg.exe\"  \n"),
-            Some(PathBuf::from("C:\\a\\ffmpeg.exe"))
-        );
-    }
-
-    #[test]
-    fn a_configured_path_that_exists_resolves_to_itself() {
-        let dir = scratch("resolve");
-        let ffmpeg = a_real_ffmpeg(&dir);
-        let got = resolve_absolute(&ffmpeg.to_string_lossy()).expect("resolve");
-        assert!(got.is_file());
-    }
-
-    #[test]
-    fn a_configured_path_that_is_wrong_is_not_quietly_swapped_for_another() {
-        // Falling back to a PATH search here would hand HLAE a different binary
-        // than the one Render Studio was told to use.
-        assert_eq!(resolve_absolute("C:/nowhere/at/all/ffmpeg.exe"), None);
-        assert_eq!(resolve_absolute("   "), None);
-    }
-
-    #[test]
-    fn a_path_is_quoted_so_powershell_expands_nothing_in_it() {
-        // These end up inside a script this code generates, and they are
-        // user-supplied paths. Single quotes stop PowerShell expanding `$`,
-        // backticks or anything else, and doubling is the only escape needed.
-        assert_eq!(
-            ps_literal(Path::new(r"C:\Program Files (x86)\HLAE")),
-            r"'C:\Program Files (x86)\HLAE'"
-        );
-        assert_eq!(
-            ps_literal(Path::new(r"C:\it's\$env:PATH")),
-            r"'C:\it''s\$env:PATH'"
-        );
-    }
-
-    #[test]
-    fn elevation_still_refuses_everything_a_plain_link_refuses() {
-        // Elevation buys permission to write, not permission to clobber. If it
-        // skipped these checks, the never-overwrite rule would have a hole in
-        // it that only opens on the machines where the button is most useful.
-        let hlae = install("elevated_refuse");
-        let folder = hlae.parent().unwrap().join(FFMPEG_DIR);
-        let original = "[Ffmpeg]\nPath=D:\\someone-elses\\ffmpeg.exe\n";
-        std::fs::write(folder.join(INI_NAME), original).expect("ini");
-
-        // A real FFmpeg, so the refusal under test is the ini rule and not the
-        // is-it-FFmpeg check that now runs before it. Skipped where none is
-        // installed rather than asserting about the environment.
-        let Some(ffmpeg) = resolve_absolute("ffmpeg") else {
-            eprintln!("no ffmpeg on PATH; skipping");
-            return;
-        };
-
-        let err = link_elevated(&hlae, &ffmpeg).expect_err("must refuse");
-        assert!(matches!(err, LinkError::AlreadyLinked { .. }), "{:?}", err);
-        assert_eq!(
-            std::fs::read_to_string(folder.join(INI_NAME)).unwrap(),
-            original,
-            "no UAC prompt should have been raised, and nothing written"
-        );
-    }
-
-    #[test]
-    fn a_wrong_executable_is_refused_before_any_prompt_or_write() {
-        // The ordering matters: raising a UAC prompt to install a program that
-        // cannot record would be worse than not offering at all, and the ini
-        // must be untouched either way.
-        let hlae = install("elevated_not_ffmpeg");
-        let folder = hlae.parent().unwrap().join(FFMPEG_DIR);
-        let not_ffmpeg = a_real_ffmpeg(hlae.parent().unwrap()); // a zero-byte stand-in
-
-        for err in [
-            link(&hlae, &not_ffmpeg).expect_err("plain must refuse"),
-            link_elevated(&hlae, &not_ffmpeg).expect_err("elevated must refuse"),
-        ] {
-            assert!(matches!(err, LinkError::NotFfmpeg { .. }), "{:?}", err);
-        }
-        assert!(
-            !folder.join(INI_NAME).exists(),
-            "nothing should have been written"
-        );
-    }
-
-    #[test]
-    fn elevation_refuses_an_ffmpeg_that_is_not_there_before_prompting() {
-        // No point raising a UAC prompt to copy a file that does not exist.
-        let hlae = install("elevated_no_ffmpeg");
-        let err = link_elevated(&hlae, Path::new("C:/nowhere/ffmpeg.exe")).expect_err("refuse");
-        assert!(matches!(err, LinkError::NoSuchFfmpeg { .. }), "{:?}", err);
-    }
-
-    #[test]
-    fn a_canonical_path_loses_the_extended_length_prefix() {
-        // `canonicalize` always adds `\\?\`. It is a correct path and not a
-        // universally accepted one — it turns off the normalisation a lot of
-        // software assumes — and this value gets handed to HLAE to spawn a
-        // process with, so keeping it risks a silent launch failure.
-        assert_eq!(
-            strip_extended_prefix(Path::new(r"\\?\C:\Program Files (x86)\FFmpeg\ffmpeg.exe")),
-            PathBuf::from(r"C:\Program Files (x86)\FFmpeg\ffmpeg.exe")
-        );
-        // The network form maps back to a plain UNC path.
-        assert_eq!(
-            strip_extended_prefix(Path::new(r"\\?\UNC\server\share\ffmpeg.exe")),
-            PathBuf::from(r"\\server\share\ffmpeg.exe")
-        );
-        // Anything else is left exactly as it is.
-        assert_eq!(
-            strip_extended_prefix(Path::new(r"C:\plain\ffmpeg.exe")),
-            PathBuf::from(r"C:\plain\ffmpeg.exe")
-        );
-    }
-
-    #[test]
-    fn resolving_never_hands_back_an_extended_length_path() {
-        // The end-to-end version of the above: whatever `canonicalize` does,
-        // what reaches the ini has to be a path HLAE will accept.
-        let dir = scratch("resolve_prefix");
-        let ffmpeg = a_real_ffmpeg(&dir);
-        let got = resolve_absolute(&ffmpeg.to_string_lossy()).expect("resolve");
-        assert!(
-            !got.to_string_lossy().starts_with(r"\?\"),
-            "{} still carries the prefix",
-            got.display()
-        );
-    }
-
-    #[test]
-    fn our_own_ini_is_rewritten_rather_than_treated_as_untouchable() {
-        // Without this the first link is permanent: change the app's FFmpeg and
-        // HLAE stays pointed at the old one, with no way back through the UI and
-        // a folder that usually needs administrator rights to edit by hand.
-        let hlae = install("relink");
-        let first = a_real_ffmpeg(hlae.parent().unwrap());
-        write_link(&hlae, &first).expect("first link");
-        assert!(
-            detect(&hlae).can_link(),
-            "our own file must stay correctable"
-        );
-
-        let second_dir = hlae.parent().unwrap().join("other");
-        std::fs::create_dir_all(&second_dir).expect("dir");
-        let second = a_real_ffmpeg(&second_dir);
-        write_link(&hlae, &second).expect("relink");
-
-        match detect(&hlae) {
-            HlaeFfmpeg::Linked { target, ours, .. } => {
-                assert_eq!(target, second);
-                assert!(ours);
-            }
-            other => panic!("{:?}", other),
-        }
-    }
-
-    #[test]
-    fn an_empty_or_contentless_ini_is_replaced_rather_than_protected() {
-        // The rule protects a *configuration*, not a filename. A file with no
-        // `Path=` in it expresses nothing, so refusing to write would strand
-        // somebody behind a file that does nothing — and there is no data in it
-        // to lose. A zero-length file is the case that actually turns up, from
-        // an interrupted write or a hand-created placeholder.
-        for body in ["", "\n\n", "; notes to self\n", "[Ffmpeg]\n"] {
-            let hlae = install("contentless");
-            let folder = hlae.parent().unwrap().join(FFMPEG_DIR);
-            std::fs::write(folder.join(INI_NAME), body).expect("ini");
-
-            assert!(
-                detect(&hlae).can_link(),
-                "an ini containing {:?} should not be treated as somebody's setup",
-                body
-            );
-            let ffmpeg = a_real_ffmpeg(hlae.parent().unwrap());
-            write_link(&hlae, &ffmpeg).expect("should write over a file with nothing in it");
-            assert_eq!(read_target(&hlae), Some(ffmpeg));
-        }
-    }
-
-    fn read_target(hlae: &Path) -> Option<PathBuf> {
-        match detect(hlae) {
-            HlaeFfmpeg::Linked { target, .. } => Some(target),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn a_file_without_our_header_is_still_untouchable() {
-        // The distinction the rewrite rule rests on. Somebody else's file is
-        // left alone however much we would like to correct it.
-        let hlae = install("not_ours");
-        let folder = hlae.parent().unwrap().join(FFMPEG_DIR);
-        let theirs = "[Ffmpeg]\nPath=D:\\theirs\\ffmpeg.exe\n";
-        std::fs::write(folder.join(INI_NAME), theirs).expect("ini");
-
-        match detect(&hlae) {
-            HlaeFfmpeg::Linked { ours, .. } => assert!(!ours),
-            other => panic!("{:?}", other),
-        }
-        assert!(!detect(&hlae).can_link());
-
-        let ffmpeg = a_real_ffmpeg(hlae.parent().unwrap());
-        assert!(matches!(
-            write_link(&hlae, &ffmpeg).expect_err("must refuse"),
-            LinkError::AlreadyLinked { .. }
-        ));
-        assert_eq!(
-            std::fs::read_to_string(folder.join(INI_NAME)).unwrap(),
-            theirs
-        );
-    }
-
-    #[test]
-    fn a_file_that_is_not_a_program_is_not_ffmpeg() {
-        let dir = scratch("verify_junk");
-        let fake = dir.join("ffmpeg.exe");
-        std::fs::write(&fake, b"not actually a program").expect("write");
-        // Named exactly right, and still not FFmpeg — which is the whole reason
-        // the name is not the test.
-        assert!(verify_is_ffmpeg(&fake).is_err());
-        assert!(verify_is_ffmpeg(&dir.join("absent.exe")).is_err());
-    }
-
-    #[test]
-    fn a_program_not_named_ffmpeg_is_refused_without_running_it() {
-        let dir = scratch("verify_not_named");
-        // A real program would start if it were run: this one is a stand-in,
-        // so the test is that the refusal names it and never gets to running.
-        for name in ["HLAE.exe", "ffplay.exe", "setup.exe"] {
-            let exe = dir.join(name);
-            std::fs::write(&exe, b"MZ").expect("write");
-            let why = verify_is_ffmpeg(&exe).expect_err(name);
-            assert!(why.contains(name), "{why}");
-            assert!(why.contains("wasn't started"), "{why}");
-        }
-        assert!(named_like_ffmpeg(Path::new("C:/tools/ffmpeg.exe")));
-        assert!(named_like_ffmpeg(Path::new("C:/tools/FFmpeg-7.1.exe")));
-        assert!(!named_like_ffmpeg(Path::new("C:/tools/ffprobe.exe")));
-    }
-
-    #[test]
-    fn a_real_ffmpeg_identifies_itself() {
-        // Skipped rather than failed where FFmpeg is not installed: this asserts
-        // about the environment, not the code, and CI need not have one.
-        let Some(ffmpeg) = resolve_absolute("ffmpeg") else {
-            eprintln!("no ffmpeg on PATH; skipping");
-            return;
-        };
-        let banner = verify_is_ffmpeg(&ffmpeg).expect("the real thing must pass");
-        assert!(
-            banner.to_lowercase().starts_with("ffmpeg version"),
-            "{}",
-            banner
-        );
-    }
-
-    #[test]
-    fn a_sibling_ffmpeg_tool_is_rejected_by_name_of_what_it_actually_is() {
-        // The mistake that prompted this: ffplay.exe sits in the same folder as
-        // ffmpeg.exe and is one click away in a picker. Both exist; only one can
-        // record. Skipped where the tools are not installed.
-        let Some(ffmpeg) = resolve_absolute("ffmpeg") else {
-            eprintln!("no ffmpeg on PATH; skipping");
-            return;
-        };
-        let ffplay = ffmpeg.with_file_name("ffplay.exe");
-        if !ffplay.is_file() {
-            eprintln!("no ffplay beside ffmpeg; skipping");
-            return;
-        }
-        let why = verify_is_ffmpeg(&ffplay).expect_err("ffplay cannot record");
-        assert!(
-            why.to_lowercase().contains("ffplay"),
-            "the message should name what it actually found: {}",
-            why
-        );
-    }
-
-    #[test]
-    fn an_install_carrying_the_hook_dll_has_nothing_to_say() {
-        let hlae = install("hook_present");
-        std::fs::write(hlae.parent().unwrap().join(HOOK_DLL), b"").expect("dll");
-        assert_eq!(missing_hook_dll(&hlae), None);
-    }
-
-    #[test]
-    fn an_executable_with_no_hook_dll_beside_it_is_reported() {
-        // The wrong exe picked in a file dialog, or a folder that is not an
-        // HLAE install at all.
-        let hlae = install("hook_absent");
-        let missing = missing_hook_dll(&hlae).expect("nothing beside it");
-        assert!(missing.ends_with(HOOK_DLL), "{}", missing.display());
-    }
-
-    #[test]
-    fn a_real_hlae_missing_its_dll_is_still_reported() {
-        // What metadata could not catch: the executable is genuine and the
-        // install is broken anyway, because antivirus quarantined the DLL or
-        // somebody deleted it. The capture would fail either way, so the check
-        // that matters is whether the file the pipeline passes is there.
-        let hlae = install("hook_quarantined");
-        let dll = hlae.parent().unwrap().join(HOOK_DLL);
-        std::fs::write(&dll, b"").expect("dll");
-        assert_eq!(missing_hook_dll(&hlae), None);
-
-        std::fs::remove_file(&dll).expect("quarantine it");
-        assert_eq!(missing_hook_dll(&hlae), Some(dll));
-    }
+    value
 }
+
+#[cfg(test)]
+#[path = "hlae_ffmpeg_tests.rs"]
+mod tests;

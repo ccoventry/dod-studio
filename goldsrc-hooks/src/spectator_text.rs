@@ -3,14 +3,14 @@
 //! just above the bottom bar ("Locked Chase Cam", "Free Look", ...), and the
 //! green "Press DUCK for Spectator Menu" written out above it.
 //!
-//! Neither has a narrow switch of its own. `ds_hud_hide_element
-//! vgui2print 1` takes the mode name with every other centre-print, and
-//! `message 1` takes the green line with map text, clan prompts and HLTV
-//! director text.
+//! Neither had a narrow switch of its own before this: the retired (#342)
+//! `ds_hud_hide_element vgui2print 1` took the mode name with every other
+//! centre-print, and `message 1` the green line with map text, clan prompts
+//! and HLTV director text.
 //!
 //! ## The camera mode name
 //!
-//! `CHudSpectator::SetMode` (`+0x38850`), after a real mode change, builds
+//! `CHudSpectator::SetModes` (`+0x38850`), after a real mode change, builds
 //! `"%c%s"` with `HUD_PRINTCENTER` and `#Spec_Mode1`..`4`, then calls
 //! `CHudTextMessage::MsgFunc_TextMsg` (`+0x4c250`) **directly**, not through
 //! the engine's user-message dispatcher -- which is why a `TextMsg` hook
@@ -35,7 +35,7 @@
 //! A demo also carries the mode name as an ordinary `TextMsg` from the
 //! server: destination 4 with the key `#Spec_Mode1`..`4`, at every POV death
 //! and HLTV mode change. That one goes through the engine's message
-//! dispatcher, not `SetMode`, so the patch above never sees it, and in game it
+//! dispatcher, not `SetModes`, so the patch above never sees it, and in game it
 //! showed with the patch in place. `clan_text`'s `TextMsg` filter asks
 //! [`hide_text_msg`] for it, the same way it asks `center_text`.
 //!
@@ -59,11 +59,12 @@
 //! its `ret 0xc`, the three pushes, every `#Spec_Duck` caller popping its own
 //! argument, and nothing branching into either span.
 
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use crate::engine::{self, CvarSPartial};
+use crate::engine::{self};
 use crate::names::console_name;
 use crate::scan;
+use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("spec_hide_text");
 
@@ -79,7 +80,7 @@ struct Site {
     hidden: &'static [u8],
 }
 
-/// `CHudSpectator::SetMode`, from `push 4` (`HUD_PRINTCENTER`) to the
+/// `CHudSpectator::SetModes`, from `push 4` (`HUD_PRINTCENTER`) to the
 /// instruction after the call to `MsgFunc_TextMsg`.
 const MODE_NAME: Site = Site {
     what: "the camera mode name",
@@ -131,7 +132,7 @@ impl State {
 
 static STATES: [State; 2] = [State::new(), State::new()];
 
-static CVAR: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
+pub static CVAR: Cvar = Cvar::new();
 /// Set the first time the cvar is on, so a session that never asks for it
 /// never scans.
 static TOUCHED: AtomicBool = AtomicBool::new(false);
@@ -144,11 +145,6 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 const HUD_PRINTCENTER: u8 = 4;
 /// The start of the mode names' `titles.txt` keys.
 const MODE_KEY: &[u8] = b"#Spec_Mode";
-
-/// Called by `commands.rs` once the cvar is registered.
-pub fn set_cvar(cvar: *mut CvarSPartial) {
-    CVAR.store(cvar, Ordering::Release);
-}
 
 /// Whether a `TextMsg` payload (destination byte, then the key) is the
 /// server's copy of the camera mode name.
@@ -234,11 +230,9 @@ fn apply(site: &Site, state: &State, base: usize, hidden: bool) -> Result<bool, 
 
 /// Follows the cvar. Called every frame from `commands::poll`.
 pub fn poll() {
-    let cvar = CVAR.load(Ordering::Acquire);
-    if cvar.is_null() {
+    let Some(wanted) = CVAR.try_on() else {
         return;
-    }
-    let wanted = unsafe { (*cvar).value } != 0.0;
+    };
     WANTED.store(wanted, Ordering::Relaxed);
     if wanted {
         TOUCHED.store(true, Ordering::Relaxed);

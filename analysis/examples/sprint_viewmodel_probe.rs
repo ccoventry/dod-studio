@@ -23,6 +23,11 @@
 //! `in_speed.state`, nor `pparams->cmd`, nor the stamina global.)
 //!
 //!     cargo run --release -p analysis --example sprint_viewmodel_probe -- <pov-demo>
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "dev-only probe run by hand: a panic on bad input is its error report (#1179)"
+)]
 
 use dem::open_demo_from_bytes;
 use dem::types::{EngineMessage, FrameData, MessageData, NetMessage};
@@ -32,7 +37,7 @@ fn field(delta: &dem::types::Delta, name: &str) -> Option<Vec<u8>> {
     delta
         .iter()
         .find(|(k, _)| k.trim_matches(|c: char| c == '\0' || c.is_whitespace()) == name)
-        .map(|(_, v)| v.clone())
+        .map(|(_, v)| v.to_vec())
 }
 
 fn as_i32(v: &[u8]) -> Option<i32> {

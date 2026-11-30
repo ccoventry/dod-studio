@@ -10,9 +10,8 @@ Written for the question behind #405: can the capture batch move from
 
 > **Status 2026-10:** the jump is built as `ds_demo_seek_to` / `_by` /
 > `ds_demo_seek_skip_between` (`goldsrc-hooks/src/demo_seek.rs`), and #405
-> (batch under `viewdemo`) is still open. Long forward jumps drop joins and team
-> picks (#596); a fix that steps them 5 s per frame is the open PR #601, not yet
-> on `dev`.
+> (batch under `viewdemo`) is closed. Long forward jumps dropped joins and team
+> picks (#596); PR #601 fixed that by stepping them 5 s per frame.
 
 `goldsrc-hooks/tools/verify_demo_seek_offsets.py` re-checks every binary fact
 below that code depends on.
@@ -67,6 +66,12 @@ Caveats:
 - **`dem_forcehltv 1` drops them.** `Server::ProcessMessage` keeps demo data
   only when not forcing HLTV. Default is 0. (ReHLDS source; not re-derived from
   the binary.)
+- **A POV demo played with `dem_forcehltv 1` never runs `CHud::Think`**
+  (measured, PRE, `tr2.dem`, #1462): the recorder's `ResetHUD`, `YouDied` and
+  `SetFOV` messages still set the HUD's FOV, and nothing resets it, so from the
+  recorder's spawn to his death it sits at 0 and DoD's `StudioDrawModel` skips
+  the in-eye viewmodel (it does under 90, the scoped-in rule).
+  `goldsrc-hooks/src/hltv_fov.rs` puts `Think`'s spectator FOV back each frame.
 
 ## 2. The trailing directory: followed, and ours is right
 
@@ -128,8 +133,10 @@ three demos, and the engine frames that takes:
 | `bandits-ktps5w10-map2-anzio-over-allies-milo` | 91 MB | 21 min | 113,764 | 3,447 | 34 s | 11 s |
 | `wsod25_ply2_m3_h2_dyelife` | 450 MB | 125 min | 672,418 | 20,376 | 204 s | 68 s |
 
-What frame rate the engine holds while it loads is not measured, and neither is
-memory: the world keeps every frame (`SetBufferSize(-1)`), inside a 32-bit
+`wsod25_ply2_m3_h2_dyelife` holds seven maps, and `viewdemo` stops at the
+first map change (`docs/features.md`, #217), so it loads only its first:
+1,372 s of demo, 121,513 packets (#1295). The frame rate while loading is
+measured below; memory is not: the world keeps every frame (`SetBufferSize(-1)`), inside a 32-bit
 process. The console prints `Demo file completely loaded.` when the loader
 disconnects, which is what `IsLoading()` reports.
 
@@ -149,6 +156,41 @@ at least 33 packets. `0` returns `0x20` every time, the engine's own decision.
 by signature; `tools/verify_fast_load_offsets.py` checks both builds' loops
 (the count's init, the span, what follows the `jg`). The hook log has one
 `fast_load:` line per load with its time, packets and frame times.
+
+**Which budget (#1295).** Measured 2026-10-31 on both builds with
+`game_probe`, the hook DLL from dev, `wsod25_ply2_m3_h2_dyelife` (its first
+map, 121,513 packets), 2560x1440 windowed behind other windows
+(`ds_capture_run_in_background 1`), `fps_max 164.5`, two runs each (shown
+`run 1 / run 2`). Load time is the hook's `fast_load:` figure; it includes
+the map's own load, one frame of 3-5 s, so the reading column takes that
+frame out. Frame rates while loading are 1000 / the median and 99th
+percentile frame times of the same line.
+
+| build | budget | load time | reading | median fps while loading | 1% low while loading |
+| --- | --- | --- | --- | --- | --- |
+| PRE | Off (`0`) | 27.7 / 25.7 s | 23.3 / 22.5 s | 164 / 164 | 75 / 139 |
+| PRE | 8 ms (`1`) | 12.7 / 12.4 s | 9.3 / 9.2 s | 110 / 110 | 100 / 101 |
+| PRE | 16 ms | 13.9 / 12.0 s | 10.6 / 8.7 s | 57 / 58 | 22 / 54 |
+| PRE | 33 ms | 11.8 / 14.0 s | 8.5 / 10.2 s | 29 / 29 | 17 / 10 |
+| PRE | 50 ms | 15.0 / 11.8 s | 11.7 / 8.3 s | 19 / 19 | 9 / 13 |
+| PRE | 100 ms | 15.6 / 11.4 s | 12.2 / 8.1 s | 10 / 10 | 5 / 5 |
+| POST | Off (`0`) | 35.1 / 26.9 s | 26.1 / 22.5 s | 164 / 164 | 45 / 143 |
+| POST | 8 ms (`1`) | 13.8 / 13.9 s | 9.3 / 9.5 s | 109 / 109 | 98 / 80 |
+| POST | 16 ms | 13.2 / 13.2 s | 8.8 / 8.7 s | 58 / 58 | 54 / 51 |
+| POST | 33 ms | 13.0 / 12.9 s | 8.6 / 8.4 s | 29 / 29 | 17 / 18 |
+| POST | 50 ms | 12.8 / 12.8 s | 8.4 / 8.2 s | 19 / 19 | 13 / 13 |
+| POST | 100 ms | 13.5 / 13.0 s | 8.6 / 8.3 s | 10 / 10 | 4 / 4 |
+
+Once loaded, every run played at 164-165 fps (the `fps_max`), whatever the
+budget. 8 ms reads the demo in about 40% of stock's time and holds about
+110 fps while it does. Every larger budget reads it within about a second of
+8 ms (half a second sooner on POST), because a 9 ms frame is already almost
+all reading: the extra time per frame only means fewer frames. And the frame
+rate falls with the budget, to about 58 fps at 16 ms and 29 at 33, which is
+visibly choppy until the demo has loaded. So 8 ms stays the default, and the
+Settings tab's choices say which way is faster and which are choppier. Run 2
+of PRE 33 ms overlapped a compile; the spread between runs elsewhere is
+other agents' games and builds on the same PC.
 
 `Core.dll` also holds 256 entities per frame on the pre-Anniversary build
 (1024 on the Anniversary one); see the entity-limit entry in
@@ -176,6 +218,25 @@ camera state is visible.
 The engine already has `dem_jump <seconds>` (relative, then pauses),
 `dem_start`, `dem_pause <0|1>`, `dem_speed <rate>` and `dem_save`, all from
 `DemoPlayer.dll`.
+
+**`dem_jump` is relative, and past the end it shows the start (#1465).**
+`dem_jump 293` typed at 4:50 goes to 9:43, not to 4:53 (ReHLDS
+`DemoPlayer::CMD_Jump` is `SetWorldTime(atof(arg), true)`). Measured on
+both builds with `ktps8w3-dyelife_ih_anzio_h2` (POV, the demo runs 0:05 to
+22:27): `dem_jump 20` at 5:36 landed at 5:56, `dem_jump -30` from there
+landed at 5:26 and played on from it, and `dem_jump 590` at 5:35 landed at
+15:25. `dem_jump 9000` put the clock at 165:25; the player then held it at
+the demo's last frame (22:27), but the view froze on the demo's first frames
+(warm-up, "Clan Match Begins in : 142 mins") and the client clock went to
+-8,524 s. That is what looked like "a jump back lands at the start" in
+#1452's probe: it typed absolute times into `dem_jump`, so its third jump
+ran past the end of an 18-minute demo. It is the engine, not the hook:
+nothing in the hook moves the clock on a `dem_jump` (the #893 gap skip
+logged nothing). So to go back by an amount, `dem_jump -<seconds>` (it
+pauses); to go to a time, `ds_demo_seek_to <seconds>` (it doesn't pause, and
+going back in an HLTV demo it replays from the start so names, teams and
+zooms are right).
+A jump past the end is undone with `ds_demo_seek_to`.
 
 `ds_demo_seek_to <seconds>` and `ds_demo_seek_by <seconds>`
 (`goldsrc-hooks/src/demo_seek.rs`) jump without pausing and refuse while the
@@ -209,9 +270,65 @@ So `ds_demo_seek_to`/`_by` take a forward jump of more than 5 seconds in
 5-second steps, one per sent frame (each step waits for `m_LastFrameTime` to
 reach it). Measured with `analysis/examples/seek_burst.rs` on four HLTV
 demos: no 5-second window held more than 55 KB of network data, entities
-included, and the catch-up leaves entities out. Backward jumps replay nothing
-either way, so going back past a join or a team change still shows the later
-state. `ds_demo_seek_skip_between 1` jumps at once, as before.
+included, and the catch-up leaves entities out. `ds_demo_seek_skip_between 1`
+jumps at once, as before.
+
+### Backward jumps in an HLTV demo (#830)
+
+A backward jump replays nothing: `WriteDatagram` moves the "last sent" mark
+to the frame before the landing, so only the landing frame goes out, and the
+client keeps whatever the later position left it. In a POV demo that is
+mostly harmless (the zoom, for one, is in every frame's client payload). In
+an HLTV demo each player's zoom comes only from the `HLTV` user message,
+sent once per change and kept by `client.dll` in a 64-slot table nothing
+else resets (`goldsrc-hooks/src/hltv_fov.rs`): after Review's Replay a sniper
+scoped in at the landing showed unzoomed, because he had unscoped by the old
+position. Teams, scores and names had the same staleness.
+
+So in an HLTV demo `ds_demo_seek_to`/`_by` take a backward jump as: clear the
+zoom table, set the clock to the demo's start, wait for that frame to be
+sent, then step forward to the target as above. Every message before the
+landing arrives in order. On `wsod25_grp2_h1_hltv` a jump back to 15:40
+took 182 steps, 1.4 s on PRE and 1.7 s on POST. The table is also cleared
+whenever a demo is loaded, since `client.dll` stays loaded between demos.
+
+### Backward jumps in a POV demo (#1085)
+
+A POV demo is not harmless either: a jump back kept the later position's
+flags, capture icons and scoreboard (an Allied star on a flag the Axis held,
+later kills and deaths in every row; PRE and POST, tested 2026-11-06 on 4 POV
+demos from 4 players). So every backward jump now starts over, POV included;
+only `ds_demo_seek_skip_between 1` still jumps back at once.
+
+A POV demo starts over from its first recorded frame, not the clock's start:
+its clock starts at the LOADING frames, often minutes before the recording
+(#893, `demo_seek.rs`), and stepping through that gap costs 10 waited frames per 5 s
+step with nothing to send (7-15 s a rewind). Jumping to 0.01 s before the
+first frame after the gap, as the player's own gap jump would, skips no
+message (the LOADING frames' sign-on was read at load) and took 1.0-2.6 s on
+5 POV demos from 5 players. Each rewind steps to exactly `hud_deathnotice_time`
+before the landing, empties the kill feed there and steps on, so the feed
+shows only the kills of that last notice lifetime, not the last few the steps
+replayed from earlier (`demo_seek/rewind.rs`). A forward stepped seek does the
+same: without it, a jump from 878.7 to 978.6 s in `solifotw-pb2` landed with three
+kills from before the last 10 s still up, on PRE and POST. A seek made while
+another is still stepping (two quick presses of the Playback tab's -10, Review's
+Next twice) counts a relative time from that seek's target, not from the clock
+mid-steps, and steps even when short, so the feed is emptied of what the first
+one's steps replayed (`demo_seek/chain.rs`). The kills replayed after the
+clear need their time put right too: the HUD stamps each notice with its own
+clock (`gHUD.m_flTime`), which runs in real time and ignores the demo clock's
+jumps, so every kill of those last 10 s came out stamped as new and stayed up a
+full 10 s past the landing (PRE, rr2/thunder/pb2: 9.97-9.99 s left on every
+notice, where playing in leaves 0.05-7.5 s). So after the clear the steps are
+0.5 s, each notice is noted with the step it arrived in, and the landing
+re-stamps it to its kill's demo time plus the lifetime, counted in the HUD's
+seconds from the engine's client clock (`deathmsg/seek_restamp.rs`, #1392).
+`m_flTime` stands still while the console or the game menu is up, so a seek
+typed there stamps every kill alike; equal stamps are matched to the kills by
+order. A plain forward stepped seek shorter than a lifetime keeps the kills
+already up and re-dates them too, rather than emptying the feed. A capture batch goes back with its
+`back` line (`goldsrc-hooks/src/batch.rs`).
 
 ### The replayed console commands (#702)
 
@@ -234,7 +351,7 @@ same as reaching it by fast-forward.
 and nothing else. Where that comes from, read out of both installs' DLLs
 (#776): every demo open ends in the file system's `Open(name, "rb", pathID
 = 0)` -- `hw.dll`'s `FS_Open` for `playdemo`, `Core.dll`'s
-`DemoFile::LoadDemo` (through `DemoPlayer.dll`'s `IDemoPlayer::LoadDemo`,
+`DemoFile::LoadDemo` (through `DemoPlayer.dll`'s `IDemoPlayer::LoadGame(char*)`,
 slot 41) for `viewdemo` -- and `FileSystem_Stdio.dll`'s `Open` only tries
 `<search path> + name` for each search path in turn. Nothing on the way
 checks the name (the "Relative pathnames are not allowed" test belongs to
@@ -251,26 +368,22 @@ named (`AddSearchPath` takes a path with a drive letter as it is and
 appends it last; its own path ID keeps the engine's `GAME` lookups out of
 it) and opens `folder/demo.dem` under it, before the original `Open` and
 its assert. `tools/verify_demo_other_drives.py` checks the slots and the
-assert on both installs.
+assert on both installs. Studio uses it (#779): a Seek Between Clips
+batch, Review highlights and Launch Preview play a demo on another drive
+by its full path (the hook's `review::viewdemo_line`, Studio's
+`native::preview_in_place`), with `ds_demo_other_drives 1` sent first.
+Studio knows a DLL can by the marker `demo_other_drives::FULL_PATH_MARKER`
+in the DLL file; for an older DLL a batch copies such a demo into `dod\`
+(`native::patch::source_copies`) and a preview is patched.
 
-**Without it**, a demo on `D:\` needs a path under `dod\`. A directory
-junction gives it one with no copy and no engine change: Studio's + Link
-Folder to Game makes `dod\demos\<name>` point at the folder
-(`native::demo_links`), and the game follows it like any folder, for
-opening and for the Load Demo list (#409).
-
-The link's rules, each there so no folder walk can loop through it: it
-points at the folder picked, never a drive root; a folder that holds the
-install or is inside it is refused, as are links and network paths; Remove
-unlinks the junction only (`RemoveDirectoryW` on the link, never a
-recursive delete). Studio's own walks skip every junction and symlink and
-stop at a depth cap (`native::sys::folder_walk`); the hook's walks read the
-entry kind from the listing, which never follows a link.
-
-Checked in game on the Anniversary install (#764): `viewdemo
-"demos/<link>/<demo>"` from the console, and the link's folder and demos in
-the Load Demo window. Still unchecked: the same path on the launch line
-(`+viewdemo "demos/<link>/<demo>"`).
+**Without it**, a demo on `D:\` needs a path under `dod\`, so Studio copies it
+there or patches a copy (above). Studio used to offer + Link Folder to Game, a
+directory junction at `dod\demos\<name>` (#376, #764); it was removed once the
+hook played demos in place (#779). A link made earlier still works: the game
+follows it like any folder, for opening and for the Load Demo list (#409).
+Studio's own walks skip every junction and symlink and stop at a depth cap
+(`native::sys::folder_walk`); the hook's walks read the entry kind from the
+listing, which never follows a link.
 
 ## What this means for moving the batch
 

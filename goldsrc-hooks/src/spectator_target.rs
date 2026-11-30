@@ -14,7 +14,7 @@
 //! all read and write.
 //!
 //! A from-scratch static pass (chasing #206 after #269's survey
-//! found the mode global's real writer, `CHudSpectator::SetMode`)
+//! found the mode global's real writer, `CHudSpectator::SetModes`)
 //! exhaustively found **every** site in `client.dll` that writes
 //! `g_iUser2` -- a whole-image byte search, not a guess -- and every one of
 //! the seven is either gated on the auto-director cvar (`DRC_CMD_EVENT`,
@@ -44,7 +44,7 @@
 //! when using this to investigate #206 --
 //! `g_iUser1`/`g_iUser2` are read directly here either way.
 //!
-//! This module's `poll` runs from `commands.rs`'s per-frame *prologue*,
+//! This module's `poll` runs from `commands/poll.rs`'s per-frame *prologue*,
 //! which fires before `anim_fix::apply()` (the crate's one per-frame
 //! callback slot) on the same frame -- so the viewmodel-entity value it logs
 //! is `apply()`'s *previous* frame's result, up to one frame stale. Good
@@ -97,7 +97,32 @@ pub fn mode() -> Option<i32> {
     read_i32(engine::client_module_base()?, MODE_RVA)
 }
 
-/// Called once per frame from `commands.rs`'s per-frame prologue. Cheap: two
+/// Where `g_iUser1` and `g_iUser2` are in the client loaded at `base`, for
+/// `forcehltv_camera` to check the code that writes them against.
+pub fn camera_addresses(base: usize) -> (usize, usize) {
+    (base + MODE_RVA, base + TARGET_RVA)
+}
+
+/// `g_iUser1` and `g_iUser2` together, for `forcehltv_camera` to keep.
+pub fn camera() -> Option<(i32, i32)> {
+    let base = engine::client_module_base()?;
+    Some((read_i32(base, MODE_RVA)?, read_i32(base, TARGET_RVA)?))
+}
+
+/// Puts `g_iUser1` and `g_iUser2` back to `camera`'s values.
+pub fn set_camera((mode, target): (i32, i32)) {
+    let Some(base) = engine::client_module_base() else {
+        return;
+    };
+    // Safety: the same two ints of client.dll's writable .data `camera`
+    // reads, written on the engine's thread like the client's own writes.
+    unsafe {
+        *((base + MODE_RVA) as *mut i32) = mode;
+        *((base + TARGET_RVA) as *mut i32) = target;
+    }
+}
+
+/// Called once per frame from `commands/poll.rs`'s per-frame prologue. Cheap: two
 /// pointer reads and three atomic loads when off, which is the common case.
 pub fn poll() {
     if !LOG.load(Ordering::Relaxed) {
@@ -144,7 +169,7 @@ mod tests {
     #[test]
     fn offsets_are_four_bytes_apart() {
         // g_iUser1 and g_iUser2 are adjacent dwords -- confirmed independently
-        // across CHudSpectator::Reset, ::SetMode and the DRC_CMD_EVENT
+        // across CHudSpectator::Reset, ::SetModes and the DRC_CMD_EVENT
         // handler, not just asserted once.
         assert_eq!(TARGET_RVA - MODE_RVA, 4);
     }

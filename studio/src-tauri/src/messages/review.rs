@@ -1,0 +1,71 @@
+// messages/review.rs
+// Activity-log lines of a review from the game (`review_manager.rs`) (#237).
+
+use std::fmt::Display;
+
+pub fn game_closed(pid: u32) -> String {
+    format!("[review] game {pid} has closed; no more answers to read")
+}
+
+pub fn reading_answers(pid: u32) -> String {
+    format!("[review] reading answers from game {pid}")
+}
+
+/// One answer line the game sent, trimmed.
+pub fn answer_line(line: impl Display) -> String {
+    format!("[review] {line}")
+}
+
+pub fn highlights_sent(count: impl Display, pid: u32, launched: bool) -> String {
+    format!("[review] {count} highlight(s) sent to game {pid} (launched: {launched})")
+}
+
+/// A review starts making the copies its demos play from (`review_copies`).
+pub fn checking_demos(demos: usize, engine: &str, limit: u32) -> String {
+    format!(
+        "[review] checking {demos} demo(s) for the copies the game plays: trimmed over the {engine} engine's {limit} entities, converted if protocol 47"
+    )
+}
+
+pub fn demos_checked(demos: usize, with_copy: usize, took: std::time::Duration) -> String {
+    let took = native::utils::duration_text::duration_text(took.as_secs_f64());
+    format!("[review] {demos} demo(s) checked in {took}: {with_copy} play a copy")
+}
+
+/// A review that didn't start because a demo can't play: `line` says which
+/// and why.
+pub fn not_started(line: impl Display, took: std::time::Duration) -> String {
+    let took = native::utils::duration_text::duration_text(took.as_secs_f64());
+    format!("[review] not started after {took}: {line}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_lines_keep_their_wording() {
+        assert_eq!(
+            game_closed(4),
+            "[review] game 4 has closed; no more answers to read"
+        );
+        assert_eq!(reading_answers(4), "[review] reading answers from game 4");
+        assert_eq!(answer_line("ended"), "[review] ended");
+        assert_eq!(
+            highlights_sent(2, 4, true),
+            "[review] 2 highlight(s) sent to game 4 (launched: true)"
+        );
+        assert_eq!(
+            checking_demos(3, "pre-Anniversary", 256),
+            "[review] checking 3 demo(s) for the copies the game plays: trimmed over the pre-Anniversary engine's 256 entities, converted if protocol 47"
+        );
+        let took = std::time::Duration::from_millis(2500);
+        assert!(
+            demos_checked(3, 1, took).starts_with("[review] 3 demo(s) checked in "),
+            "{}",
+            demos_checked(3, 1, took)
+        );
+        assert!(demos_checked(3, 1, took).ends_with(": 1 play a copy"));
+        assert!(not_started("a.dem can't play", took).ends_with(": a.dem can't play"));
+    }
+}

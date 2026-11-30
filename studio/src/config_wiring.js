@@ -4,12 +4,13 @@
 // OBS buttons and the HLAE FFmpeg link. Moved out of main.js (#683); main.js
 // calls initConfigWiring once the settings are in the form.
 
-import { open, confirm } from '@tauri-apps/plugin-dialog';
-import { invoke } from '@tauri-apps/api/core';
-import { checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs } from './ipc_bridge.js';
-import { refreshLaunchGuard, runObsConnectionTest } from './capture_pane.js';
+import { confirm } from '@tauri-apps/plugin-dialog';
+import { pickPath } from './pick_path.js';
+import { hlaeFfmpegStatus } from './hlae_ffmpeg_status.js';
+import { checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan } from './ipc_bridge.js';
+import { refreshLaunchGuard } from './capture_pane.js';
+import { runObsConnectionTest } from './obs_connection_ui.js';
 import { showToast } from './toast.js';
-import { numberField } from './number_field.js';
 // The Steam-install and program-name checks (#373) are shared with the
 // Setup window (#599).
 import { EXE_NAMES, usesPlayFolder, sameDriveFolders, wrongExeName } from './setup_checklist.js';
@@ -17,6 +18,11 @@ import { STRINGS } from './strings.js';
 import { createGameFolderUi, getGameFolder } from './game_folder_ui.js';
 import { wireReviewSettings } from './review_settings.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
+import { initHookDllPicker, refreshHookDllPicker } from './hook_dll_picker.js';
+import { createInstallPicker } from './install_picker.js';
+import { createMenuScaleSetting } from './menu_scale_setting.js';
+import { startWindowsDriveKeepFree } from './windows_drive_setting.js';
+import { startResumableRenders } from './resumable_renders_setting.js';
 
 // ── Path Routing: does each configured path point at a real file? ────────────
 // These fields accepted anything. `validate_paths` only ran at capture launch,
@@ -110,7 +116,7 @@ function obsSettingsFromForm() {
 export async function checkObsOrphanOnStartup() {
   if (currentCaptureMode() !== 'obs') return;
 
-  const report = await invoke('obs_check_orphan', obsSettingsFromForm()).catch((err) => {
+  const report = await obsCheckOrphan(obsSettingsFromForm()).catch((err) => {
     console.error('OBS orphan check failed:', err);
     return null;
   });
@@ -124,7 +130,7 @@ export async function checkObsOrphanOnStartup() {
   }).catch(() => false);
   if (!stop) return;
 
-  await invoke('obs_recover_orphan', obsSettingsFromForm())
+  await obsRecoverOrphan(obsSettingsFromForm())
     .then((video) => {
       showToast(
         video
@@ -176,15 +182,14 @@ export function applyCaptureModeUI() {
   const captureFpsGroup = document.querySelector('#capture-fps-group');
   if (captureFpsGroup) captureFpsGroup.style.display = obs || agr ? 'none' : '';
 
-  // AGR mode records no video, so Capture FPS gives way to its own rate. An
-  // empty AGR FPS still means "the same as Capture FPS", so the placeholder
-  // shows the number that will actually be used.
+  // AGR mode records no video, so Capture FPS gives way to its own rate, which
+  // is required there (refreshLaunchGuard blocks Start while it is empty). The
+  // placeholder is a hint ("e.g. 30"), not a value: the box stays empty and
+  // saves 0, so the settings never hold a number the user did not type.
   const agrFpsGroup = document.querySelector('#agr-fps-group');
   if (agrFpsGroup) agrFpsGroup.style.display = agr ? '' : 'none';
   const agrFpsInput = document.querySelector('#config-agr-fps');
-  if (agrFpsInput) {
-    agrFpsInput.placeholder = String(numberField('#config-capture-fps', 300, { integer: true, positive: true }));
-  }
+  if (agrFpsInput) agrFpsInput.placeholder = STRINGS.CAPTURE_CONFIG.AGR_FPS_PLACEHOLDER;
 
   // The OBS block follows the same rule: hidden rather than disabled,
   // because showing a dead connection form in frame-sequence mode would
@@ -195,16 +200,20 @@ export function applyCaptureModeUI() {
 
 // ── HLAE's own FFmpeg ─────────────────────────────────────────────────────────
 // `mirv_movie_ffmpeg` makes HLAE spawn FFmpeg itself, and it does not consult
-// the app's FFmpeg setting — it looks only in its own folder or at an ffmpeg.ini
-// beside it. With neither present, direct-to-video capture runs to completion
-// and produces no video, so the state is surfaced here rather than discovered
-// after a batch. See docs/direct_to_video_capture.md.
+// the app's FFmpeg setting. It reads the path in an ffmpeg.ini beside it first,
+// and only when the ini names none does it use the FFmpeg in its own folder.
+// With neither, or an ini naming a file that isn't there, direct-to-video
+// capture runs to completion and produces no video, so the state is surfaced
+// here rather than discovered after a batch. See docs/direct_to_video_capture.md.
 export async function refreshHlaeFfmpegStatus() {
   const statusEl = document.querySelector('#hlae-ffmpeg-status');
   const linkBtn = document.querySelector('#hlae-ffmpeg-link-btn');
   if (!statusEl || !linkBtn) return;
 
   const hlaePath = document.querySelector('#hlae-path-input')?.value?.trim() || "";
+  // hl.exe's folder is where HLAE starts FFmpeg from, so a relative path in
+  // the ini is checked against it.
+  const hlPath = document.querySelector('#hl-path-input')?.value?.trim() || "";
   const unknown = () => {
     statusEl.textContent = STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_UNKNOWN;
     linkBtn.style.display = 'none';
@@ -218,67 +227,22 @@ export async function refreshHlaeFfmpegStatus() {
 
   let result;
   try {
-    result = await checkHlaeFfmpeg(hlaePath, ffmpegPath);
+    result = await checkHlaeFfmpeg(hlaePath, ffmpegPath, hlPath);
   } catch {
     // Already logged by the bridge. Say nothing rather than assert a state.
     return unknown();
   }
 
-  const s = result?.state || {};
-  // Outranks every message below it, because it questions the thing they are
-  // all about: if the hook DLL is not there, capture cannot work regardless of
-  // what HLAE's ffmpeg folder contains. Still only a note — an unusual layout
-  // should not stop someone who knows their install works.
-  if (result.missing_hook_dll) {
-    statusEl.textContent =
-      STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_NO_HOOK_DLL(result.missing_hook_dll);
-    linkBtn.style.display = result?.can_link ? '' : 'none';
-    return;
-  }
-
-  // The toggle is on and HLAE has nothing to pipe to. Worth saying more
-  // sharply than the generic "no FFmpeg" line below, because this is the
-  // combination that produces a capture which runs to completion and records
-  // no video at all.
-  if (document.querySelector('#config-ffmpeg-capture')?.checked && !result.usable) {
-    statusEl.textContent = STRINGS.CAPTURE_CONFIG.FFMPEG_CAPTURE_UNAVAILABLE;
-    linkBtn.style.display = result?.can_link ? '' : 'none';
-    return;
-  }
-
-  switch (s.state) {
-    case 'bundled':
-      statusEl.textContent = STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_BUNDLED(s.path);
-      break;
-    case 'linked':
-      // Outranks everything below: if the override is not FFmpeg, saying the
-      // two "disagree" describes a real difference and hides the actual
-      // problem, and the button would only write the wrong program in.
-      if (result.app_ffmpeg_problem) {
-        statusEl.textContent =
-          STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_BAD_OVERRIDE(result.app_ffmpeg_problem);
-      } else if (!s.target_exists) {
-        // A stale pointer outranks a disagreement: it is not pointed at
-        // anything at all, so which build it disagrees with is moot.
-        statusEl.textContent = STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_STALE(s.target);
-      } else if (result.agrees_with_app === false && result.app_ffmpeg) {
-        statusEl.textContent =
-          STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_DIVERGED(s.target, result.app_ffmpeg);
-      } else {
-        statusEl.textContent = STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_LINKED(s.target);
-      }
-      break;
-    case 'missing':
-      statusEl.textContent = result.app_ffmpeg_problem
-        ? STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_BAD_OVERRIDE(result.app_ffmpeg_problem)
-        : STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_MISSING;
-      break;
-    default:
-      return unknown();
-  }
+  const line = hlaeFfmpegStatus(result, {
+    ffmpegCapture: !!document.querySelector('#config-ffmpeg-capture')?.checked,
+    agr: currentCaptureMode() === 'agr',
+  });
+  if (!line) return unknown();
+  statusEl.textContent = line.text;
   // Offered only where it can actually be acted on: never over a bundled
-  // binary, and never over an existing ini, which is left alone on purpose.
-  linkBtn.style.display = result?.can_link ? '' : 'none';
+  // binary, and never over an ini that is not ours, which is left alone on
+  // purpose. An ini of ours is rewritten, bundled binary or not.
+  linkBtn.style.display = line.showLink ? '' : 'none';
 }
 
 /**
@@ -335,6 +299,12 @@ export async function linkHlaeToFfmpeg() {
  */
 export function initConfigWiring({ persistAppSettings }) {
   wireReviewSettings(persistAppSettings);
+  initHookDllPicker();
+  // Keep free on the Windows drive (#1430): the space check before a capture
+  // counts the Windows drive by it, so it is run again once saved.
+  startWindowsDriveKeepFree({ persist: persistAppSettings, onSaved: () => refreshLaunchGuard() });
+  // Resumable renders (#1451): read by the backend as each render batch starts.
+  startResumableRenders({ persist: persistAppSettings });
   // Game Folder (#402): its list comes from the folder holding hl.exe, so it
   // is re-read whenever that path changes.
   const gameFolderUi = createGameFolderUi({
@@ -344,15 +314,30 @@ export function initConfigWiring({ persistAppSettings }) {
   gameFolderUi.refresh();
   document.querySelector('#hl-path-input')
     ?.addEventListener('change', () => { gameFolderUi.refresh(); });
+  // The Half-Life Executable's install list (#931); it re-lists on the
+  // field's change event itself.
+  const installPicker = createInstallPicker({ persist: persistAppSettings });
+  installPicker.refresh();
+  // Menu size (#985): what's in this install's addon folder, so it is read
+  // again for another hl.exe or game folder.
+  const menuScale = createMenuScaleSetting({
+    getHlPath: () => document.querySelector('#hl-path-input')?.value?.trim() || '',
+    getGameFolder,
+  });
+  menuScale.refresh();
+  document.querySelector('#hl-path-input')
+    ?.addEventListener('change', () => { menuScale.refresh(); });
   // The Half-Life Executable's movie-copy note depends on the game folder too.
   document.querySelector('#config-game-folder')
-    ?.addEventListener('change', () => { refreshPathWarnings(); });
+    ?.addEventListener('change', () => { refreshPathWarnings(); menuScale.refresh(); });
 
   const hlaeBrowseBtn = document.querySelector('#hlae-browse-btn');
   if (hlaeBrowseBtn) {
     hlaeBrowseBtn.addEventListener('click', async () => {
       try {
-        const selected = await open({
+        const selected = await pickPath({
+          field: 'config.hlae',
+          current: document.querySelector('#hlae-path-input')?.value?.trim(),
           multiple: false,
           filters: [{ name: STRINGS.MAIN.EXECUTABLE_FILTER_NAME, extensions: ['exe'] }],
           title: STRINGS.MAIN.SELECT_HLAE_EXE_TITLE
@@ -425,7 +410,9 @@ export function initConfigWiring({ persistAppSettings }) {
   if (obsBrowseBtn) {
     obsBrowseBtn.addEventListener('click', async () => {
       try {
-        const selected = await open({
+        const selected = await pickPath({
+          field: 'config.obs',
+          current: document.querySelector('#config-obs-exe-path')?.value?.trim(),
           multiple: false,
           filters: [{ name: STRINGS.MAIN.EXECUTABLE_FILTER_NAME, extensions: ['exe'] }],
           title: STRINGS.MAIN.SELECT_OBS_EXE_TITLE
@@ -475,7 +462,9 @@ export function initConfigWiring({ persistAppSettings }) {
   if (hlBrowseBtn) {
     hlBrowseBtn.addEventListener('click', async () => {
       try {
-        const selected = await open({
+        const selected = await pickPath({
+          field: 'config.hl',
+          current: document.querySelector('#hl-path-input')?.value?.trim(),
           multiple: false,
           filters: [{ name: STRINGS.MAIN.EXECUTABLE_FILTER_NAME, extensions: ['exe'] }],
           title: STRINGS.MAIN.SELECT_HL_EXE_TITLE
@@ -483,10 +472,13 @@ export function initConfigWiring({ persistAppSettings }) {
         if (selected) {
           const path = Array.isArray(selected) ? selected[0] : selected;
           const inputEl = document.querySelector('#hl-path-input');
-          if (inputEl) inputEl.value = path;
-          await persistAppSettings();
-          await refreshPathWarnings();
-          await gameFolderUi.refresh();
+          if (!inputEl) return;
+          inputEl.value = path;
+          // As an install picked from the list does (install_picker.js): the
+          // change event saves, re-checks the path, re-lists the Game Folder
+          // and the installs, and refreshes every other hl.exe reader
+          // (menu size, entity-limit marks, the engine build warning).
+          inputEl.dispatchEvent(new Event('change'));
         }
       } catch (err) {
         console.error("Error selecting Half-Life executable:", err);
@@ -498,7 +490,9 @@ export function initConfigWiring({ persistAppSettings }) {
   if (ffmpegBrowseBtn) {
     ffmpegBrowseBtn.addEventListener('click', async () => {
       try {
-        const selected = await open({
+        const selected = await pickPath({
+          field: 'config.ffmpeg',
+          current: document.querySelector('#ffmpeg-override-path-input')?.value?.trim(),
           multiple: false,
           filters: [{ name: STRINGS.MAIN.EXECUTABLE_FILTER_NAME, extensions: ['exe'] }],
           title: STRINGS.MAIN.SELECT_FFMPEG_EXE_TITLE
@@ -524,7 +518,9 @@ export function initConfigWiring({ persistAppSettings }) {
   if (goldsrcHooksBrowseBtn) {
     goldsrcHooksBrowseBtn.addEventListener('click', async () => {
       try {
-        const selected = await open({
+        const selected = await pickPath({
+          field: 'config.hook_dll',
+          current: document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim(),
           multiple: false,
           filters: [{ name: STRINGS.MAIN.DLL_FILTER_NAME, extensions: ['dll'] }],
           title: STRINGS.MAIN.SELECT_GOLDSRC_HOOKS_DLL_TITLE
@@ -534,6 +530,7 @@ export function initConfigWiring({ persistAppSettings }) {
           const inputEl = document.querySelector('#goldsrc-hooks-dll-path-input');
           if (inputEl) inputEl.value = path;
           await persistAppSettings();
+          await refreshHookDllPicker();
         }
       } catch (err) {
         console.error("Error selecting dodstudio_goldsrc_hooks.dll:", err);

@@ -1,765 +1,130 @@
+mod activity_log_cmd;
+mod analyzer_cmd;
+mod audit_cmd;
 mod audit_manager;
+mod batch_catch_up;
+mod batch_close;
+mod batch_copies;
 mod batch_eta;
 mod blender_manager;
+mod builtin_profiles;
+mod capture_batch_cmd;
+mod capture_guards;
+mod capture_history_manager;
 mod capture_manager;
+mod capture_room_manager;
+mod catch_up_takes;
+mod clip_relink_manager;
+mod clip_verdicts;
 mod combine_manager;
+mod config_checks_cmd;
 mod crash_maps_manager;
+mod damaged_demo_notices;
+mod dem_open_with;
 mod demo_cache_cmd;
-mod demo_links_manager;
+mod demo_preview;
 mod demo_rename_manager;
+mod demo_repair_manager;
 mod demo_split_manager;
 mod dir_browser;
+mod download_progress;
+mod drop_paths;
+mod executable_paths_cmd;
+mod export_space_cmd;
+mod file_replace;
+mod game_process_manager;
 mod hd_manager;
 mod hook_batch;
+mod hook_dll_list;
+mod installs_manager;
 mod manifest_file;
+mod map_builds_manager;
 mod map_manager;
 mod match_group_cmd;
+mod menu_scale_manager;
 mod messages;
+mod movie_copy_manager;
+mod obs_manager;
+mod obs_test_manager;
+mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
+mod pick_paths;
+mod player_index_cmd;
 mod players_tab;
 mod preview_in_place;
+mod project_convert;
+mod project_session_cmd;
+mod protocol47_convert_manager;
+mod protocol48_demos;
+mod render_export_dirs;
+mod render_live_resumable;
 mod render_manager;
+mod report_cmd;
+mod review_copies;
+mod review_library;
 mod review_manager;
+mod scan_cmd;
+mod scan_manager;
+mod settings_cmd;
 mod settings_manager;
+mod settings_migrations;
+mod take_checks_manager;
+mod take_cleanup_manager;
 mod take_delete_manager;
+mod take_preview_manager;
+mod trimmed_demos;
+mod unreached_clips;
 mod updater_manager;
+mod vegas_manager;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
 #[cfg(test)]
 mod test_support;
 
-use audit_manager::{AuditManager, AuditOutcome, DeleteOutcome};
-use capture_manager::{
-    CaptureManager, CapturePayload, check_engine_processes, delete_orphaned_previews,
-    kill_engine_processes, launch_demo_preview, launch_obs, launch_standalone_game,
-    read_cfg_commands, scan_orphaned_previews, send_preview_to_running_game, start_steam,
-    steam_state,
+use audit_manager::AuditManager;
+use capture_manager::{CaptureManager, read_cfg_commands};
+use demo_preview::{
+    delete_orphaned_previews, launch_demo_preview, scan_orphaned_previews,
+    send_preview_to_running_game,
 };
+use game_process_manager::{
+    check_engine_processes, kill_engine_processes, launch_standalone_game, start_steam, steam_state,
+};
+use obs_manager::launch_obs;
 use render_manager::{
-    RenderManager, cancel_render_batch, cancel_render_job, cancel_render_jobs,
-    check_render_autosave, clear_render_queue, discard_render_autosave, get_export_pool_free_gb,
-    get_render_jobs, get_render_required_estimate_gb, queue_render_batch, recover_render_batch,
-    remove_non_rendering_render_jobs, remove_render_job, remove_render_jobs, reset_all_render_jobs,
-    reset_render_job, reset_render_jobs, set_render_job_codec, start_queued_render,
+    RenderManager, cancel_queued_render_jobs, cancel_render_batch, cancel_render_job,
+    cancel_render_jobs, check_render_autosave, clear_render_queue, discard_render_autosave,
+    get_export_pool_free_gb, get_render_jobs, get_render_required_estimate_gb, queue_render_batch,
+    recover_render_batch, remove_non_rendering_render_jobs, remove_render_job, remove_render_jobs,
+    reset_all_render_jobs, reset_render_job, reset_render_jobs, set_render_job_codec,
+    start_queued_render,
 };
-use settings_manager::{AppSettings, SettingsManager};
-use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-
-// ── ScanManager ────────────────────────────────────────────────────────────────
-
-pub struct ScanManager {
-    pub is_scanning: Arc<AtomicBool>,
-    pub cancel_token: Arc<AtomicBool>,
-}
-
-impl Default for ScanManager {
-    fn default() -> Self {
-        Self {
-            is_scanning: Arc::new(AtomicBool::new(false)),
-            cancel_token: Arc::new(AtomicBool::new(false)),
-        }
-    }
-}
-
-// ── Settings IPC Commands ──────────────────────────────────────────────────────
-
-#[tauri::command]
-async fn get_settings(state: tauri::State<'_, SettingsManager>) -> Result<AppSettings, String> {
-    let inner_arc = Arc::clone(&state.inner);
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let guard = inner_arc.lock().unwrap_or_else(|p| p.into_inner());
-        Ok(guard.clone())
-    }))
-    .await
-}
-
-#[tauri::command]
-async fn save_settings(
-    state: tauri::State<'_, SettingsManager>,
-    settings: AppSettings,
-) -> Result<(), String> {
-    let inner_arc = Arc::clone(&state.inner);
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let mut settings = settings;
-        // Refused before anything is written: a game folder that is a path
-        // would put the launch and every file Studio writes somewhere other
-        // than beside hl.exe (#402).
-        native::shared::paths::validate_game_folder(&settings.game_folder)?;
-        let mut guard = inner_arc.lock().unwrap_or_else(|p| p.into_inner());
-        // The frontend doesn't carry this field; the loaded value stands, or a
-        // migration would run again at every start.
-        settings.settings_migrations = guard.settings_migrations.max(settings.settings_migrations);
-        settings.save()?;
-        settings_manager::apply_game_folder(&settings);
-        players_tab::mirror_table(&settings);
-        *guard = settings;
-        Ok(())
-    }))
-    .await
-}
-
-// ── Project Session IPC Commands ───────────────────────────────────────────────
-// File I/O for paths the user picked happens here in Rust (std::fs), same as
-// `save_settings`/`get_settings` above. Tauri's fs plugin was dropped: its
-// default scope covers only the app's own config/data dirs, so it could never
-// reach a path a save/open dialog returns.
-
-#[tauri::command]
-async fn save_project_session(path: String, contents: String) -> Result<(), String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        std::fs::write(&path, contents).map_err(|e| messages::failed_to_write_file(&path, e))
-    }))
-    .await
-}
-
-/// `Documents\dod-studio\projects`, made if it's missing: where Save and
-/// Load Project start (#354), so project files don't land wherever the last
-/// file dialog happened to be.
-#[tauri::command]
-async fn default_projects_dir() -> Result<String, String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(|| {
-        let dir = dirs::document_dir()
-            .ok_or_else(|| messages::NO_DOCUMENTS_FOLDER.to_string())?
-            .join("dod-studio")
-            .join("projects");
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| messages::failed_to_write_file(&dir.to_string_lossy(), e))?;
-        Ok(dir.to_string_lossy().to_string())
-    }))
-    .await
-}
-
-/// Which of a loaded project's demos are missing, and where each one moved,
-/// if a file with the same key turns up in `search_dirs` (#21).
-#[tauri::command]
-async fn locate_missing_demos(
-    demos: Vec<capture_manager::KnownDemo>,
-    search_dirs: Vec<String>,
-) -> Result<Vec<capture_manager::MissingDemo>, String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let dirs: Vec<std::path::PathBuf> =
-            search_dirs.iter().map(std::path::PathBuf::from).collect();
-        Ok(capture_manager::locate_missing_demos(&demos, &dirs))
-    }))
-    .await
-}
-
-/// Which demos are no longer the file they were scanned from (#21).
-#[tauri::command]
-async fn changed_demos(demos: Vec<capture_manager::KnownDemo>) -> Result<Vec<String>, String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        Ok(capture_manager::changed_demos(&demos))
-    }))
-    .await
-}
-
-#[tauri::command]
-async fn load_project_session(path: String) -> Result<String, String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        std::fs::read_to_string(&path).map_err(|e| messages::failed_to_read_file(&path, e))
-    }))
-    .await
-}
-
-// ── Auditor IPC Commands ───────────────────────────────────────────────────────
-
-/// `paths` plus every fixed drive when `all_drives`, in one key pass (#844).
-/// `queued` is the project's queue: copies there, or in the install's game
-/// folder, are kept first.
-#[tauri::command]
-async fn run_demo_audit(
-    app_handle: tauri::AppHandle,
-    state: tauri::State<'_, AuditManager>,
-    settings: tauri::State<'_, SettingsManager>,
-    paths: Vec<String>,
-    all_drives: bool,
-    queued: Vec<String>,
-) -> Result<AuditOutcome, String> {
-    let hl_path = settings
-        .inner
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .hl_path
-        .clone();
-    let game_folders: Vec<PathBuf> = native::shared::paths::mod_dir_for_exe(Path::new(&hl_path))
-        .filter(|_| !hl_path.trim().is_empty())
-        .into_iter()
-        .collect();
-    audit_manager::run_demo_audit_impl(
-        app_handle,
-        Arc::clone(&state.is_running),
-        Arc::clone(&state.cancel_token),
-        paths,
-        all_drives,
-        (game_folders, queued),
-    )
-    .await
-}
-
-/// The roots "All drives" walks, for its label.
-#[tauri::command]
-async fn list_fixed_drives() -> Result<Vec<String>, String> {
-    crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(
-        audit_manager::fixed_drive_roots,
-    ))
-    .await
-}
-
-/// To the Recycle Bin, or for good when `permanent` (#844), each copy only
-/// once it matches its group's kept copy byte for byte.
-#[tauri::command]
-async fn delete_audit_files(
-    app_handle: tauri::AppHandle,
-    copies: Vec<audit_manager::DeleteCopy>,
-    permanent: bool,
-) -> Result<DeleteOutcome, String> {
-    crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
-        audit_manager::delete_audit_files_impl(&app_handle, copies, permanent)
-    }))
-    .await
-}
-
-#[tauri::command]
-fn cancel_audit(state: tauri::State<'_, AuditManager>) -> Result<(), String> {
-    state.cancel_token.store(true, Ordering::SeqCst);
-    Ok(())
-}
-
-#[tauri::command]
-fn reveal_in_explorer(path: String) -> Result<(), String> {
-    audit_manager::reveal_in_explorer_impl(path)
-}
-
-// ── Tauri commands ─────────────────────────────────────────────────────────────
-
-/// Triggers a batch capture run from the Vite frontend.
-///
-/// Async so the Tauri dispatcher never blocks the main thread.
-/// The heavy lifting is delegated inside `start_capture_batch_impl`
-/// via `tokio::task::spawn_blocking`.
-#[tauri::command]
-async fn start_capture_batch(
-    app_handle: tauri::AppHandle,
-    state: tauri::State<'_, CaptureManager>,
-    payload: CapturePayload,
-) -> Result<(), String> {
-    capture_manager::start_capture_batch_impl(app_handle, &state, payload).await
-}
-
-/// Cancel a running capture batch.
-#[tauri::command]
-async fn cancel_capture_batch(state: tauri::State<'_, CaptureManager>) -> Result<(), String> {
-    native::log_markdown(&format!(
-        "[capture] Cancel requested (is_running={})",
-        state.is_running()
-    ));
-    state
-        .cancel_token
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-    Ok(())
-}
-
-/// Writes one line to today's activity log from the frontend. Exists for
-/// events that have no other Tauri command to piggyback logging on — the
-/// Master Demo Queue's Clear Untracked/Selected/All and row-delete actions
-/// are pure frontend array mutations with nothing else calling into Rust.
-#[tauri::command]
-fn log_frontend_event(message: String) {
-    native::log_markdown(&message);
-}
-
-/// Absolute path to today's activity log, for the top nav's "View Logs"
-/// button — most users won't know to go looking under AppData on their own.
-#[tauri::command]
-fn get_activity_log_path() -> String {
-    native::activity_log_path().to_string_lossy().to_string()
-}
-
-#[tauri::command]
-async fn scan_directory(
-    app_handle: tauri::AppHandle,
-    scan_state: tauri::State<'_, ScanManager>,
-    paths: Vec<String>,
-    known: Option<Vec<capture_manager::KnownDemo>>,
-    workers: Option<usize>,
-) -> Result<capture_manager::ScanOutcome, String> {
-    capture_manager::scan_directory_impl(
-        app_handle,
-        Arc::clone(&scan_state.is_scanning),
-        Arc::clone(&scan_state.cancel_token),
-        paths,
-        known.unwrap_or_default(),
-        workers.unwrap_or(capture_manager::SCAN_CONCURRENCY),
-    )
-    .await
-}
-
-/// Total physical RAM in bytes, for the scan worker box's hint line (#246).
-#[tauri::command]
-async fn system_memory_bytes() -> Result<u64, String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(|| {
-        let mut sys = sysinfo::System::new();
-        sys.refresh_memory();
-        Ok(sys.total_memory())
-    }))
-    .await
-}
-
-#[tauri::command]
-fn cancel_scan(scan_state: tauri::State<'_, ScanManager>) -> Result<(), String> {
-    scan_state.cancel_token.store(true, Ordering::SeqCst);
-    Ok(())
-}
-
-/// The drive (`c:`) or share (`\\server\share`) a path is on, lowercased;
-/// `None` for a path with no prefix.
-fn volume_key(path: &std::path::Path) -> Option<String> {
-    match path.components().next()? {
-        std::path::Component::Prefix(prefix) => {
-            Some(prefix.as_os_str().to_string_lossy().to_lowercase())
-        }
-        _ => None,
-    }
-}
-
-/// Free space across the capture folders, each drive counted once: two
-/// folders on one drive share its space. On the blocking pool (#853): a
-/// cache miss re-lists every volume, which can wait on a sleeping or network
-/// drive, and start-up asks for this alongside the other disk queries.
-#[tauri::command]
-async fn calculate_export_pool_space(paths: Vec<String>) -> Result<u64, String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        export_pool_space(paths)
-    }))
-    .await
-}
-
-fn export_pool_space(paths: Vec<String>) -> Result<u64, String> {
-    let mut total: u64 = 0;
-    let mut seen = std::collections::HashSet::new();
-    for path_str in paths {
-        let p = std::path::PathBuf::from(path_str);
-        if let Some(key) = volume_key(&p)
-            && !seen.insert(key)
-        {
-            continue;
-        }
-        let space = native::sys::disk::get_available_bytes(&p);
-        if space != u64::MAX {
-            total += space;
-        }
-    }
-    Ok(total)
-}
-
-#[derive(serde::Serialize)]
-struct CaptureOutputDiagnostic {
-    path: String,
-    status: &'static str, // "ok" | "not_absolute" | "malformed" | "not_found" | "not_a_directory"
-    // Whether get_available_bytes (the same function backing the aggregate
-    // sum/footer) would actually count this path — a "not_found" path whose
-    // drive is real and mounted still passes (many output folders are
-    // auto-created at write time), while one on an unmounted/nonexistent
-    // drive doesn't. Reusing that exact check here, rather than deriving a
-    // second opinion from `status` alone, is what keeps this list and the
-    // footer's byte total from disagreeing about the same path.
-    usable: bool,
-}
-
-/// On the blocking pool for the same reason as `calculate_export_pool_space`.
-#[tauri::command]
-async fn diagnose_capture_output_paths(
-    paths: Vec<String>,
-) -> Result<Vec<CaptureOutputDiagnostic>, String> {
-    messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
-        capture_output_diagnostics(paths)
-    }))
-    .await
-}
-
-fn capture_output_diagnostics(paths: Vec<String>) -> Vec<CaptureOutputDiagnostic> {
-    paths
-        .into_iter()
-        .map(|path_str| {
-            let p = std::path::PathBuf::from(&path_str);
-            let status = match native::sys::disk::diagnose_path(&p) {
-                native::sys::disk::PathStatus::Ok => "ok",
-                native::sys::disk::PathStatus::NotAbsolute => "not_absolute",
-                native::sys::disk::PathStatus::Malformed => "malformed",
-                native::sys::disk::PathStatus::NotFound => "not_found",
-                native::sys::disk::PathStatus::NotADirectory => "not_a_directory",
-            };
-            let usable = native::sys::disk::get_available_bytes(&p) != u64::MAX;
-            CaptureOutputDiagnostic {
-                path: path_str,
-                status,
-                usable,
-            }
-        })
-        .collect()
-}
-
-#[tauri::command]
-async fn validate_paths(hlae_path: String, hl_path: String) -> Result<bool, String> {
-    let hlae_p = std::path::Path::new(&hlae_path);
-    let hl_p = std::path::Path::new(&hl_path);
-
-    if !hlae_p.exists() || !hlae_p.is_file() {
-        return Err(messages::HLAE_EXECUTABLE_NOT_FOUND.into());
-    }
-    if !hl_p.exists() || !hl_p.is_file() {
-        return Err(messages::HL_EXECUTABLE_NOT_FOUND.into());
-    }
-    Ok(true)
-}
-
-/// Whether HLAE can reach an FFmpeg of its own, which is a different question
-/// from whether Render Studio can.
-///
-/// `mirv_movie_ffmpeg` makes HLAE spawn FFmpeg itself and it does not consult
-/// the app's resolution chain, so this has to be reported before a batch rather
-/// than discovered after one — the failure is a capture that runs to completion
-/// and produces no video. See `native::shared::hlae_ffmpeg`.
-///
-/// On the blocking pool (#853): it searches PATH and runs `ffmpeg -version`,
-/// polling for up to 5 s, and start-up calls it twice.
-#[tauri::command]
-async fn check_hlae_ffmpeg(
-    hlae_path: String,
-    ffmpeg_path: Option<String>,
-) -> Result<serde_json::Value, String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        hlae_ffmpeg_report(hlae_path, ffmpeg_path)
-    }))
-    .await
-}
-
-fn hlae_ffmpeg_report(
-    hlae_path: String,
-    ffmpeg_path: Option<String>,
-) -> Result<serde_json::Value, String> {
-    use native::shared::hlae_ffmpeg as hf;
-
-    let state = hf::detect(std::path::Path::new(&hlae_path));
-
-    // "HLAE is pointed somewhere" and "HLAE is pointed at the same FFmpeg
-    // Render Studio uses" are different questions, and only the second keeps
-    // both halves of the pipeline encoding with the same build — which was the
-    // stated reason for writing an ini instead of copying the binary. Nothing
-    // was checking it stayed true, so changing the app's FFmpeg silently left
-    // HLAE on the old one.
-    let app_ffmpeg = hf::resolve_absolute(ffmpeg_path.as_deref().unwrap_or("ffmpeg"));
-    let agrees_with_app = match (&state, &app_ffmpeg) {
-        (hf::HlaeFfmpeg::Linked { target, .. }, Some(app)) => Some(hf::same_file(target, app)),
-        // A bundled binary is HLAE's own and is meant to differ; with nothing
-        // linked there is nothing to disagree with.
-        _ => None,
-    };
-
-    // "It exists" was the only test the picker applied, and ffplay.exe and
-    // ffprobe.exe sit in the same folder as ffmpeg.exe. Checking here as well as
-    // at link time means the row says so before the button is pressed, instead
-    // of reporting a disagreement between two paths one of which cannot record.
-    //
-    // Chaining this off `app_ffmpeg` was a hole: a path that does not resolve
-    // produces `None`, so the check never ran and a typo'd override said
-    // nothing at all. Failing to resolve is itself the problem worth reporting.
-    let configured = ffmpeg_path.as_deref().unwrap_or("").trim().to_string();
-    // The frontend sends the bare default `ffmpeg` when no override is set, so
-    // that is "no override" too, not a file called ffmpeg that went missing.
-    let no_override = configured.is_empty() || configured.eq_ignore_ascii_case("ffmpeg");
-    let app_ffmpeg_problem = match &app_ffmpeg {
-        Some(p) => hf::verify_is_ffmpeg(p).err(),
-        None if no_override => {
-            Some("no ffmpeg.exe was found on PATH, and no override is set".to_string())
-        }
-        None => Some(format!("there is no file at \"{}\"", configured)),
-    };
-
-    // Whether the HLAE Executable above is a working HLAE install, answered by
-    // the file the pipeline actually consumes rather than by what the exe calls
-    // itself: `build_hlae_process` passes this DLL as `-hookDllPath`, so its
-    // absence means a capture cannot work whatever the exe is named. Advisory —
-    // reported, never enforced.
-    let missing_hook_dll = hf::missing_hook_dll(std::path::Path::new(&hlae_path))
-        .map(|p| p.to_string_lossy().into_owned());
-
-    Ok(serde_json::json!({
-        "state": state,
-        "usable": state.is_usable(),
-        "can_link": state.can_link(),
-        "app_ffmpeg": app_ffmpeg.map(|p| p.to_string_lossy().into_owned()),
-        "agrees_with_app": agrees_with_app,
-        "app_ffmpeg_problem": app_ffmpeg_problem,
-        "missing_hook_dll": missing_hook_dll,
-    }))
-}
-
-/// Whether each configured executable path actually points at a file.
-///
-/// The Path Routing fields accepted anything: `validate_paths` only ran at
-/// capture launch, so a typo sat there looking fine until a batch failed
-/// minutes later. Returns a state per path rather than a message, so the
-/// wording stays in `strings.js` with every other user-facing string.
-#[tauri::command]
-async fn diagnose_executable_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
-    Ok(paths
-        .iter()
-        .map(|raw| {
-            let path = raw.trim();
-            if path.is_empty() {
-                // Not a complaint: these fields are legitimately blank before
-                // they are filled in, and the FFmpeg override is optional.
-                return "empty";
-            }
-            let p = std::path::Path::new(path);
-            if p.is_file() {
-                "ok"
-            } else if p.is_dir() {
-                // The classic mistake these fields invite — the folder rather
-                // than the executable inside it.
-                "not_a_file"
-            } else {
-                "not_found"
-            }
-        })
-        .map(str::to_string)
-        .collect())
-}
-
-/// Points HLAE at an FFmpeg by writing `ffmpeg.ini`, on request only.
-///
-/// Never overwrites an existing ini: HLAE installs are shared with Source work
-/// and other projects, so silently repointing one would break somebody else's
-/// setup to fix ours. `link` refuses in that case and the error says so.
-/// `elevated` retries the same write through a UAC prompt. The HLAE installer
-/// puts the target under `Program Files`, so an unelevated write fails for most
-/// people — the frontend asks first, then calls back with this set.
-#[tauri::command]
-async fn link_hlae_ffmpeg(
-    hlae_path: String,
-    ffmpeg_path: String,
-    elevated: Option<bool>,
-) -> Result<serde_json::Value, String> {
-    use native::shared::hlae_ffmpeg::{self, LinkError};
-
-    let ffmpeg = hlae_ffmpeg::resolve_absolute(&ffmpeg_path)
-        .ok_or_else(|| messages::ffmpeg_could_not_be_resolved(&ffmpeg_path))?;
-
-    let hlae = std::path::Path::new(&hlae_path);
-    let result = if elevated.unwrap_or(false) {
-        hlae_ffmpeg::link_elevated(hlae, &ffmpeg)
-    } else {
-        hlae_ffmpeg::link(hlae, &ffmpeg)
-    };
-
-    match result {
-        Ok(ini) => {
-            native::log_markdown(&format!(
-                "[hlae-ffmpeg] wrote {} pointing at {} — HLAE can now spawn FFmpeg for \
-                 `mirv_movie_ffmpeg`.",
-                ini.display(),
-                ffmpeg.display()
-            ));
-            Ok(serde_json::json!({ "ini": ini.to_string_lossy() }))
-        }
-        // Reported as data, not an error string: the frontend has to tell this
-        // apart from a real failure so it can offer the prompt rather than show
-        // somebody "Access is denied. (os error 5)" and leave them there.
-        Err(LinkError::NeedsElevation { ini }) => Ok(serde_json::json!({
-            "needs_elevation": true,
-            "ini": ini.to_string_lossy(),
-        })),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-// ── Full-fidelity analysis payload for the standalone Demo Analyzer tab ─────────
-// Passes the typed `analysis::DemoInfo`/`AnalyzerState` straight through so the frontend can
-// reconstruct every report sub-view (Summary/Scoreboard/Player Details/Team
-// Details/Timeline/Rounds/Chat) with full fidelity, matching the data the
-// egui report views on `dev` were built from.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct AnalyzerReportPayload {
-    pub file_name: String,
-    pub file_path: String,
-    pub file_dir: String,
-    pub file_size_mb: f64,
-    pub file_created_unix_secs: f64,
-    pub demo_info: analysis::DemoInfo,
-    pub state: analysis::AnalyzerState,
-}
-
-/// Which request `index_demo_players` is serving, per lane; a newer one stops
-/// an older one between demos (the Demo Analyzer moved to another folder).
-/// One lane each, so the Master Queue's and Configuration > Players' lookups
-/// never cancel the Analyzer's or each other's.
-static PLAYER_INDEX_ANALYZER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static PLAYER_INDEX_QUEUE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static PLAYER_INDEX_PLAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Who is in each demo (#437, #174), one `demo_players` event per demo as it
-/// is read: from the small player index when it is current (milliseconds), or
-/// from the analyzer cache or a full parse (about a second) when it is not.
-/// Resolves with how many demos were read.
-#[tauri::command]
-async fn index_demo_players(
-    app_handle: tauri::AppHandle,
-    paths: Vec<String>,
-    request_id: u64,
-    lane: String,
-) -> Result<usize, String> {
-    let current: &'static std::sync::atomic::AtomicU64 = match lane.as_str() {
-        "queue" => &PLAYER_INDEX_QUEUE,
-        "players" => &PLAYER_INDEX_PLAYERS,
-        _ => &PLAYER_INDEX_ANALYZER,
-    };
-    current.store(request_id, Ordering::SeqCst);
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        use tauri::Emitter;
-        let mut done = 0;
-        for path in paths {
-            if current.load(Ordering::SeqCst) != request_id {
-                break;
-            }
-            let result = native::player_index::demo_players(std::path::Path::new(&path));
-            let payload = match result {
-                Ok((demo, _)) => serde_json::json!({
-                    "lane": lane,
-                    "requestId": request_id,
-                    "path": path,
-                    "demoType": demo.demo_type,
-                    "players": demo.players,
-                }),
-                Err(e) => serde_json::json!({
-                    "lane": lane,
-                    "requestId": request_id,
-                    "path": path,
-                    "error": e,
-                }),
-            };
-            let _ = app_handle.emit("demo_players", payload);
-            done += 1;
-        }
-        Ok(done)
-    }))
-    .await
-}
-
-#[tauri::command]
-async fn analyze_demo_full(
-    app_handle: tauri::AppHandle,
-    demo_path: String,
-) -> Result<AnalyzerReportPayload, String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        use tauri::Emitter;
-
-        let path = std::path::PathBuf::from(&demo_path);
-
-        if !path.exists() || !path.is_file() {
-            return Err(messages::demo_file_not_found(&demo_path));
-        }
-
-        // Throttled to ~30fps per CLAUDE.md's telemetry-throttling guardrail —
-        // `try_from_bytes_with_progress` calls back every ~500 frames, which
-        // can be 1000+ times for a large demo.
-        let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
-        let progress_cb = |processed: usize, total: usize| {
-            let now = std::time::Instant::now();
-            if now.duration_since(last_emit) >= std::time::Duration::from_millis(33)
-                || processed == total
-            {
-                last_emit = now;
-                let _ = app_handle.emit(
-                    "analyzer_progress",
-                    // The path lets the page ignore an earlier click's
-                    // analysis still running beside this one.
-                    serde_json::json!({ "processed": processed, "total": total, "path": demo_path }),
-                );
-            }
-        };
-
-        match native::run_analyzer_cached(&path, progress_cb) {
-            Ok((file_info, analysis, _from_cache)) => {
-                // Independent metadata lookup (not `file_info.created_at`) to avoid
-                // depending on `web_time::SystemTime`'s exact type identity here.
-                let created_unix_secs = std::fs::metadata(&path)
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs_f64())
-                    .unwrap_or(0.0);
-
-                let file_dir = std::path::Path::new(&file_info.path)
-                    .parent()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_default();
-
-                Ok(AnalyzerReportPayload {
-                    file_name: file_info.name,
-                    file_path: file_info.path,
-                    file_dir,
-                    file_size_mb: file_info.size_bytes as f64 / 1_048_576.0,
-                    file_created_unix_secs: created_unix_secs,
-                    demo_info: analysis.demo_info,
-                    state: analysis.state,
-                })
-            }
-            Err(e) => Err(messages::analyzer_error(e)),
-        }
-    }))
-    .await
-}
-
-/// Every `Weapon` variant's resolved display name, keyed by its raw JSON tag
-/// (e.g. `"ScopedK98"` -> "Scoped Kar98k") — the same names
-/// `native::patch::scanner` bakes into a kill streak's timeline text, so the
-/// frontend's weapon tables (analyzer_pane.js) can show identical text
-/// instead of independently re-deriving a name from the raw enum tag.
-///
-/// On the blocking pool (#853): the first call at every boot loads the
-/// localization files from disk.
-#[tauri::command]
-async fn get_weapon_display_names() -> Result<std::collections::HashMap<String, String>, String> {
-    messages::spawn_blocking_result(tokio::task::spawn_blocking(
-        analysis::all_weapon_display_names,
-    ))
-    .await
-}
-
-/// The overview image for `map_name` and how it lies over the world, for the
-/// Demo Analyzer's kill map (#448). `None` when no `overviews/` folder near
-/// the game or the demo has one the app can show -- not an error, since
-/// custom maps often ship without.
-#[tauri::command]
-async fn load_map_overview(
-    game_path: Option<String>,
-    demo_path: String,
-    map_name: String,
-) -> Result<Option<native::map_overview::MapOverview>, String> {
-    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let game = game_path
-            .filter(|p| !p.trim().is_empty())
-            .map(std::path::PathBuf::from);
-        let dirs = native::map_overview::overview_search_dirs(
-            game.as_deref(),
-            std::path::Path::new(&demo_path),
-        );
-        Ok(native::map_overview::find_map_overview(&dirs, &map_name))
-    }))
-    .await
-}
+use scan_cmd::ScanManager;
+use settings_manager::SettingsManager;
 
 // ── App entry point ────────────────────────────────────────────────────────────
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A project or demo Windows asked this copy to open (#528). When this
+    // exe is already running, that copy opens it instead and this one exits
+    // before anything else starts.
+    let launch_files = open_files::openable_paths(
+        std::env::args_os(),
+        &std::env::current_dir().unwrap_or_default(),
+    );
+    #[cfg(windows)]
+    let open_pipe = open_files::own_pipe_name();
+    #[cfg(windows)]
+    if let Some(pipe) = &open_pipe
+        && !launch_files.is_empty()
+        && open_files::forward_to_running(pipe, &launch_files)
+    {
+        return;
+    }
+
     // Before the builder, not in `.setup()`: `SettingsManager::new()` below is
     // a `.manage(..)` argument, so it is constructed -- and reads settings.json
     // -- before any setup hook runs. Migrating after that would read the new,
@@ -787,24 +152,45 @@ pub fn run() {
         ));
     }
 
-    tauri::Builder::default()
+    // The render manager starts from the export folders settings.json has,
+    // so the first save of some other setting isn't taken for a change of
+    // them by a running batch (#1430).
+    let settings_manager = SettingsManager::new();
+    let render_manager = RenderManager::new();
+    {
+        let loaded = lock_recover::lock_or_recover(&settings_manager.inner);
+        render_manager
+            .export_dirs()
+            .saved(&loaded.render_export_dirs);
+        // As loaded, not a change: nothing to log.
+        render_manager.resumable().saved(loaded.render_resumable);
+    }
+
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(CaptureManager::new())
-        .manage(RenderManager::new())
+        .manage(render_manager)
+        .manage(take_preview_manager::TakePreviewManager::default())
+        .manage(take_checks_manager::TakeChecksManager::default())
         .manage(ScanManager::default())
-        .manage(SettingsManager::new())
+        .manage(settings_manager)
         .manage(AuditManager::default())
         .manage(demo_split_manager::DemoSplitManager::default())
+        .manage(demo_repair_manager::DemoRepairManager::default())
+        .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
+        .manage(movie_copy_manager::MovieCopyManager::default())
         .manage(combine_manager::CombineManager::default())
+        .manage(obs_test_manager::ObsTestManager::default())
         .manage(demo_rename_manager::DemoRenameManager::default())
         .manage(match_group_cmd::MatchGroupManager::default())
         .manage(hd_manager::HdManager::default())
         .manage(blender_manager::BlenderManager::default())
         .manage(updater_manager::UpdaterState::default())
-        .setup(|app| {
+        .manage(open_files::PendingOpenFiles::new(&launch_files))
+        .setup(move |app| {
             // Dev/debug builds find the repo-root `localizations/` folder via
             // analysis::translate_key's own walk-up-from-exe search, since the
             // exe runs from inside the source tree. A packaged install runs from
@@ -819,50 +205,119 @@ pub fn run() {
             // for the game's own memory (#565).
             #[cfg(windows)]
             native::sys::analysis_server::start();
+            // Hook DLL copies an earlier run left, which nothing else would
+            // remove until the next game launch (#1146).
+            #[cfg(windows)]
+            {
+                let settings = app.state::<SettingsManager>().inner.clone();
+                std::thread::spawn(move || {
+                    let configured = settings
+                        .lock()
+                        .ok()
+                        .and_then(|s| s.goldsrc_hooks_dll_path.clone())
+                        .map(std::path::PathBuf::from);
+                    native::sys::hook_copy::clean_at_start(configured.as_deref());
+                });
+            }
+            // Map builds an earlier run left in place, once no game runs
+            // (#1547).
+            {
+                let settings = app.state::<SettingsManager>().inner.clone();
+                std::thread::spawn(move || {
+                    let game_path = settings.lock().ok().map(|s| s.hl_path.clone());
+                    map_builds_manager::clean_leftovers_at_start(game_path);
+                });
+            }
+            // A protocol-47 convert or Undo an earlier run left half done
+            // (#1553).
+            protocol47_convert_manager::put_right_at_start(app.handle());
+            // ...and its Review tab to review the demo it has loaded (#1142).
+            review_manager::serve_game_requests(app.handle().clone());
+            // A review sent before a restart keeps its copies (converted and
+            // trimmed) while a game still runs (#1549, #207).
+            review_copies::keep_earlier_review();
+            // ...and to say a demo it plays is damaged, for a toast with
+            // Repair (#1373).
+            damaged_demo_notices::serve_damage_notices(app.handle().clone());
+            // Files a later double-click hands this copy (#528): queued, then
+            // the page is told and the window comes to the front.
+            #[cfg(windows)]
+            if let Some(pipe) = open_pipe.clone() {
+                use tauri::Emitter;
+                let handle = app.handle().clone();
+                open_files::serve(pipe, move |files| {
+                    handle.state::<open_files::PendingOpenFiles>().push(&files);
+                    let _ = handle.emit(open_files::OPEN_FILES_EVENT, ());
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             demo_cache_cmd::cache_demos,
+            drop_paths::sort_dropped_paths,
             demo_cache_cmd::cancel_demo_cache,
-            log_frontend_event,
-            get_activity_log_path,
-            validate_paths,
-            check_hlae_ffmpeg,
-            diagnose_executable_paths,
+            activity_log_cmd::log_frontend_event,
+            activity_log_cmd::get_activity_log_path,
+            executable_paths_cmd::validate_paths,
+            executable_paths_cmd::check_hlae_ffmpeg,
+            executable_paths_cmd::diagnose_executable_paths,
             settings_manager::list_game_folders,
+            settings_manager::game_folder_language_file,
+            movie_copy_manager::movie_copy_plan,
+            movie_copy_manager::start_movie_copy,
+            movie_copy_manager::cancel_movie_copy,
             players_tab::list_logo_pngs,
             players_tab::list_crosshair_sprites,
             players_tab::crosshair_sprite_image,
             players_tab::add_crosshair_file,
             players_tab::set_player_overrides,
-            link_hlae_ffmpeg,
-            analyze_demo_full,
-            get_weapon_display_names,
-            load_map_overview,
-            start_capture_batch,
+            players_tab::take_pov_own_spray_notice,
+            executable_paths_cmd::link_hlae_ffmpeg,
+            analyzer_cmd::analyze_demo_full,
+            analyzer_cmd::get_weapon_display_names,
+            analyzer_cmd::load_map_overview,
+            capture_batch_cmd::start_capture_batch,
             launch_demo_preview,
-            capture_manager::obs_test_connection,
-            capture_manager::obs_check_orphan,
-            capture_manager::obs_recover_orphan,
+            obs_manager::obs_test_connection,
+            obs_manager::obs_check_orphan,
+            obs_manager::obs_recover_orphan,
+            obs_test_manager::obs_test_clip,
+            obs_test_manager::obs_test_watch_start,
+            obs_test_manager::obs_test_analyze,
+            obs_test_manager::obs_test_cancel,
+            obs_test_manager::obs_test_delete_take,
             launch_obs,
             launch_standalone_game,
             read_cfg_commands,
             check_engine_processes,
+            batch_catch_up::catch_up_unwatched_batches,
+            batch_close::wait_for_batch_start,
             kill_engine_processes,
-            capture_manager::check_running_game,
-            capture_manager::close_running_game,
+            game_process_manager::check_running_game,
+            game_process_manager::running_game_for_batch,
+            game_process_manager::close_running_game,
             steam_state,
             start_steam,
             send_preview_to_running_game,
             review_manager::start_highlight_review,
             review_manager::stop_highlight_review,
+            review_manager::game_review_progress,
+            review_manager::game_review_finished,
+            review_library::review_library_get,
+            review_library::review_library_update,
             scan_orphaned_previews,
             delete_orphaned_previews,
-            cancel_capture_batch,
-            scan_directory,
-            cancel_scan,
-            calculate_export_pool_space,
-            diagnose_capture_output_paths,
+            capture_batch_cmd::cancel_capture_batch,
+            scan_cmd::scan_directory,
+            scan_cmd::estimate_rescan,
+            scan_cmd::cancel_scan,
+            export_space_cmd::calculate_export_pool_space,
+            export_space_cmd::capture_pool_room,
+            export_space_cmd::diagnose_capture_output_paths,
             queue_render_batch,
             start_queued_render,
             cancel_render_batch,
@@ -872,11 +327,21 @@ pub fn run() {
             remove_render_job,
             remove_non_rendering_render_jobs,
             cancel_render_jobs,
+            cancel_queued_render_jobs,
             reset_render_jobs,
             remove_render_jobs,
             clear_render_queue,
+            capture_history_manager::take_capture_states,
+            capture_history_manager::locate_rendered_videos,
+            clip_relink_manager::relink_rendered_clips,
+            clip_relink_manager::cancel_relink_rendered_clips,
             take_delete_manager::measure_take_folders,
             take_delete_manager::delete_take_folders,
+            take_preview_manager::take_preview_thumb,
+            take_preview_manager::take_preview_sheet,
+            take_preview_manager::cancel_take_previews,
+            take_checks_manager::take_checks,
+            take_checks_manager::cancel_take_checks,
             set_render_job_codec,
             get_export_pool_free_gb,
             get_render_required_estimate_gb,
@@ -884,31 +349,53 @@ pub fn run() {
             discard_render_autosave,
             recover_render_batch,
             get_render_jobs,
-            get_settings,
-            save_settings,
-            save_project_session,
-            load_project_session,
-            index_demo_players,
-            default_projects_dir,
-            locate_missing_demos,
-            changed_demos,
-            system_memory_bytes,
-            run_demo_audit,
+            settings_cmd::get_settings,
+            settings_cmd::save_settings,
+            settings_cmd::builtin_command_profiles,
+            project_session_cmd::save_project_session,
+            project_session_cmd::load_project_session,
+            project_session_cmd::files_exist,
+            player_index_cmd::index_demo_players,
+            player_index_cmd::lookup_demo_players,
+            project_session_cmd::default_projects_dir,
+            project_session_cmd::locate_missing_demos,
+            project_session_cmd::changed_demos,
+            scan_cmd::system_memory_bytes,
+            audit_cmd::run_demo_audit,
             demo_split_manager::find_multi_map_demos_cmd,
             demo_split_manager::cancel_multi_map_scan,
             demo_split_manager::demo_map_segments,
             demo_split_manager::split_demo_maps,
             demo_split_manager::cancel_demo_split,
             demo_split_manager::split_demo_auto,
-            delete_audit_files,
-            list_fixed_drives,
-            cancel_audit,
+            demo_repair_manager::find_damaged_demos_cmd,
+            demo_repair_manager::cancel_damaged_scan,
+            demo_repair_manager::repair_demo_cmd,
+            demo_repair_manager::cancel_demo_repair,
+            demo_repair_manager::demo_repairable,
+            protocol47_convert_manager::find_protocol47_demos_cmd,
+            protocol47_convert_manager::cancel_protocol47_scan,
+            protocol47_convert_manager::cancel_protocol47_run,
+            protocol47_convert_manager::forget_protocol47_convert_cmd,
+            protocol47_convert_manager::convert_protocol47_demos_cmd,
+            protocol47_convert_manager::undo_protocol47_convert_cmd,
+            protocol47_convert_manager::protocol47_undoable_cmd,
+            protocol47_convert_manager::take_protocol47_recovery_cmd,
+            demo_split_manager::demo_split_status,
+            audit_cmd::delete_audit_files,
+            audit_cmd::list_fixed_drives,
+            audit_cmd::cancel_audit,
             crash_maps_manager::crash_map_warnings,
             crash_maps_manager::forget_crash_map,
-            demo_links_manager::list_demo_links,
-            demo_links_manager::add_demo_link,
-            demo_links_manager::remove_demo_link,
+            report_cmd::report_files,
+            report_cmd::report_check_files,
+            report_cmd::report_versions,
+            report_cmd::save_problem_report,
             packet_limit_manager::engine_packet_entity_limit,
+            menu_scale_manager::menu_scale_status,
+            menu_scale_manager::set_menu_scale,
+            installs_manager::find_installs,
+            installs_manager::check_engine_build,
             combine_manager::combine_plan,
             combine_manager::combine_clips,
             combine_manager::combine_cancel,
@@ -919,15 +406,23 @@ pub fn run() {
             demo_rename_manager::demo_rename_undoable,
             match_group_cmd::queue_match_groups,
             match_group_cmd::queue_match_groups_cancel,
-            reveal_in_explorer,
+            audit_cmd::reveal_in_explorer,
+            audit_cmd::open_recycle_bin,
             dir_browser::browse_directory,
+            dir_browser::read_demo_heads,
             dir_browser::default_browse_dir,
+            pick_paths::pick_path_states,
+            pick_paths::pick_user_folders,
+            pick_paths::file_dialog_shown,
             dir_browser::count_demo_files_in_folder,
             dir_browser::scan_demo_folders,
             map_manager::check_demo_maps,
             map_manager::download_map,
-            map_manager::scan_game_configs,
-            map_manager::roll_floors,
+            map_builds_manager::add_map_build,
+            map_builds_manager::plan_map_builds,
+            map_builds_manager::open_game_map_warnings,
+            config_checks_cmd::scan_game_configs,
+            config_checks_cmd::roll_floors,
             hd_manager::hd_status,
             hd_manager::hd_setup_tools,
             hd_manager::hd_cancel,
@@ -954,37 +449,43 @@ pub fn run() {
             blender_manager::blender_set_exe,
             blender_manager::blender_run,
             blender_manager::blender_cancel,
+            vegas_manager::vegas_install_script,
             updater_manager::check_for_update,
             updater_manager::download_and_install_update,
             updater_manager::restart_app,
+            updater_manager::release_history,
             updater_manager::is_debug_build,
             updater_manager::local_git_branch,
             updater_manager::hook_dll_override_allowed,
+            hook_dll_list::list_hook_dlls,
+            open_files::take_open_files,
+            dem_open_with::dem_open_with_status,
+            dem_open_with::set_dem_open_with,
+            project_convert::project_convert_offer,
+            project_convert::convert_project_file,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
-}
-
-#[cfg(test)]
-mod pool_space_tests {
-    use super::volume_key;
-    use std::path::Path;
-
-    #[cfg(windows)]
-    #[test]
-    fn folders_on_one_drive_share_a_key() {
-        assert_eq!(
-            volume_key(Path::new(r"C:\captures")),
-            volume_key(Path::new(r"c:\Programs\HLAE"))
-        );
-        assert_ne!(
-            volume_key(Path::new(r"C:\captures")),
-            volume_key(Path::new(r"D:\captures"))
-        );
-        assert_eq!(
-            volume_key(Path::new(r"\\nas\movies\a")),
-            volume_key(Path::new(r"\\NAS\Movies\b"))
-        );
-        assert_eq!(volume_key(Path::new("relative")), None);
-    }
+        .build(tauri::generate_context!());
+    // A release build has no console, so a panic here would leave no trace:
+    // the activity log is the one place a user can see why Studio closed.
+    // This covers `Builder::build` failing (event loop, plugin, menu, tray);
+    // the windows are created later, inside `app.run()`.
+    let app = match app {
+        Ok(app) => app,
+        Err(err) => {
+            native::log_markdown(&messages::studio_start_failed(&err));
+            std::process::exit(1);
+        }
+    };
+    app.run(|_app, event| {
+        // Every FFmpeg Studio starts (renders, combines, take checks, the
+        // OBS benchmark) ends with Studio's process anyway (their job
+        // object, #1496); this ends them first and removes the unfinished
+        // renders and combines they were writing (#1439).
+        if let tauri::RunEvent::Exit = event {
+            native::hlcr::renderer::stop_renders_for_exit();
+            // Map builds in place for a game that has closed come out now;
+            // with a game running they stay for the next start (#1547).
+            native::maps::build_placement::release_at_exit();
+        }
+    });
 }

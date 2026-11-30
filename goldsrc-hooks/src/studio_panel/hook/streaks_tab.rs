@@ -8,10 +8,12 @@
 //! Every life with a kill is listed. A POV demo lists only the recording
 //! player's (the footage follows no one else), named in a greyed-out Player
 //! box. An HLTV demo lists everyone's, the Player box narrows them, and Go
-//! also puts the camera on the streak's player (`ds_spec_target`).
+//! also puts the camera on the streak's player, in first person (`spec_mode 4`
+//! and `ds_spec_target`).
 //! The hint line under the list says when there is nothing to list, and why;
 //! how far the analysis has got is the loading strip's and the progress bar's.
 
+use lock_recover::lock_or_recover;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -38,7 +40,7 @@ static BOXED_FOR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new()
 const SEEK_KEY: &CStr = c"seek";
 const TARGET_KEY: &CStr = c"target";
 /// The columns past the row number (which is the window's own `demoname`
-/// column, retitled), as the Capture page's Highlights table names them:
+/// column, retitled), as the Highlights page's Highlight Details table names them:
 /// key, heading, width. The Player column is hidden for a POV demo.
 const COLUMNS: [(&CStr, &CStr, i32); 5] = [
     (c"player", c"Player", 140),
@@ -84,12 +86,9 @@ pub(super) unsafe fn build(
             Ordering::Release,
         );
         DIALOG.store(dialog as usize, Ordering::Release);
-        SHOWN_STATUS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-        SHOWN_ROWS.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        BOXED_FOR.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        lock_or_recover(&SHOWN_STATUS).clear();
+        lock_or_recover(&SHOWN_ROWS).clear();
+        lock_or_recover(&BOXED_FOR).clear();
 
         let list = *((dialog as *const u8).add(build.frame_size) as *const *mut c_void);
         if list.is_null() {
@@ -98,16 +97,8 @@ pub(super) unsafe fn build(
         // Columns change only while the list is empty (see add_demo_columns).
         let delete_all: ListVoidFn = slot(list, LIST_SLOT_DELETE_ALL_ITEMS);
         delete_all(list);
-        let add: AddColumnFn = slot(list, LIST_SLOT_ADD_COLUMN_HEADER);
         for (index, (key, heading, width)) in COLUMNS.iter().enumerate() {
-            add(
-                list,
-                index as i32 + 1,
-                key.as_ptr(),
-                heading.as_ptr(),
-                *width,
-                0,
-            );
+            add_column(list, index as i32 + 1, key, heading, *width, 0);
         }
         let sortable: ListIntBoolFn = slot(list, LIST_SLOT_SET_COLUMN_SORTABLE);
         for index in 0..=COLUMNS.len() as i32 {
@@ -158,8 +149,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
             show_filters(vgui, page, None);
             return;
         };
-        let game_dir = dod_dir();
-        let path = streaks::demo_path(&game_dir, &name);
+        let path = crate::demo_locate::playing(&name);
         streaks::request(&path);
         let Some((generation, status, percent)) = streaks::status() else {
             return;
@@ -189,7 +179,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
                 show(vgui, page, build, (&text, &text), None);
                 let demo_key = format!("{generation}:ready");
                 {
-                    let mut boxed = BOXED_FOR.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut boxed = lock_or_recover(&BOXED_FOR);
                     if *boxed != demo_key {
                         fill_player_box(vgui, page, &found);
                         *boxed = demo_key.clone();
@@ -296,7 +286,7 @@ unsafe fn show(
     percent: Option<u32>,
 ) {
     unsafe {
-        let mut shown = SHOWN_STATUS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut shown = lock_or_recover(&SHOWN_STATUS);
         if *shown == key {
             return;
         }
@@ -334,7 +324,7 @@ unsafe fn fill(
     player: &str,
 ) {
     unsafe {
-        let mut shown = SHOWN_ROWS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut shown = lock_or_recover(&SHOWN_ROWS);
         if *shown == key {
             return;
         }
@@ -452,17 +442,41 @@ unsafe extern "thiscall" fn on_command(this: *mut c_void, raw: *const c_char) {
     }
 }
 
-/// What Go runs: the seek, then the camera onto the streak's player when the
-/// row names one. The camera command rides on the seek and runs once it has
-/// landed: a long seek steps there over a few hundred frames, and the player
-/// may only exist once it has caught up (#596).
+/// What Go runs: the seek, then the camera onto the streak's player in first
+/// person when the row names one, as Review does. An HLTV demo's camera
+/// starts in chase and nothing else sets the mode, so without `spec_mode 4`
+/// the streak plays from behind the player. The camera line rides on the
+/// seek and runs once it has landed: a long seek steps there over a few
+/// hundred frames, and the player may only exist once it has caught up
+/// (#596). It is quoted so the console keeps its `;` among the seek's
+/// arguments instead of running the second command before the seek lands.
 fn go_line(secs: &str, target: Option<&str>) -> String {
     match target.filter(|t| !t.is_empty()) {
         Some(number) => format!(
-            "{} {secs} {} {number}\n",
+            "{} {secs} \"spec_mode 4; {} {number}\"\n",
             crate::demo_seek::SEEK_TO_NAME,
             crate::spectator_follow::TARGET_NAME
         ),
         None => format!("{} {secs}\n", crate::demo_seek::SEEK_TO_NAME),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_hltv_row_lands_in_first_person_on_its_player() {
+        assert_eq!(
+            go_line("596.66", Some("9")),
+            "ds_demo_seek_to 596.66 \"spec_mode 4; ds_spec_target 9\"\n"
+        );
+    }
+
+    #[test]
+    fn a_pov_row_only_seeks() {
+        for target in [None, Some("")] {
+            assert_eq!(go_line("596.66", target), "ds_demo_seek_to 596.66\n");
+        }
     }
 }

@@ -1,11 +1,11 @@
-// setup_card.js and setup_window.js — the Capture page's setup checklist and
+// setup_card.js and setup_window.js — the Highlights page's setup checklist and
 // the Setup window (#599).
 //
 // Pins what a new user sees: the card's count and one fix button per row, the
 // card going away once the required steps are set, the window's Steam-install
 // warning and build chip, folders listed with their free space, Skip and
 // Finish.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 async function loadHarness(page) {
   await page.goto('/tests/e2e/setup.html');
@@ -58,6 +58,24 @@ test("the Half-Life step warns about Steam's own install and names the build", a
   expect(await calls(page)).toContainEqual(['openHlaePage']);
 });
 
+test('the Half-Life step offers Make a movie copy once hl.exe has a dod beside it (#939)', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => window.__win.open(0));
+  // No folders listed yet: nothing to copy.
+  await expect(page.locator('#setup-hl-movie-copy')).toHaveCount(0);
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, { gameFolder: 'dod', gameFolders: ['dod', 'valve'] });
+    window.__win.render();
+  });
+  await page.locator('#setup-hl-movie-copy').click();
+  expect(await calls(page)).toContainEqual(['openMovieCopy']);
+  await page.evaluate(() => {
+    window.__snapshot.hlState = 'not_found';
+    window.__win.render();
+  });
+  await expect(page.locator('#setup-hl-movie-copy')).toHaveCount(0);
+});
+
 test("the Half-Life step picks a copy of the dod folder, and the note goes once it's picked", async ({ page }) => {
   await loadHarness(page);
   await page.evaluate(() => {
@@ -73,6 +91,20 @@ test("the Half-Life step picks a copy of the dod folder, and the note goes once 
   });
   await expect(page.locator('#setup-hl-play-warning')).toHaveCount(0);
   await expect(page.locator('#setup-game-folder')).toHaveValue('dod_movies');
+});
+
+test('a saved Game Folder this install lacks is named as missing, with no language warning', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, { gameFolder: 'dod_movies', gameFolders: ['dod'], gameFolderLanguage: null });
+    window.__win.open(0);
+  });
+  await expect(page.locator('#setup-hl-folder-missing')).toContainText('no "dod_movies" folder beside hl.exe');
+  await expect(page.locator('#setup-game-folder')).toHaveValue('dod_movies');
+  await expect(page.locator('#setup-game-folder option:checked')).toHaveText('dod_movies (not found beside hl.exe)');
+  await expect(page.locator('#setup-hl-language-warning')).toHaveCount(0);
+  await page.locator('#setup-game-folder').selectOption('dod');
+  expect(await calls(page)).toContainEqual(['setGameFolder', 'dod']);
 });
 
 test('the FFmpeg step lets a fresh install pick ffmpeg.exe before pointing HLAE at it', async ({ page }) => {

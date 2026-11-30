@@ -1,0 +1,77 @@
+// hlae_ffmpeg_status.js
+// What Configuration's "HLAE's FFmpeg" row says, from a `check_hlae_ffmpeg`
+// reply and the capture settings. Pure, so a test can reach every case
+// (#1571); config_wiring.js only writes the answer into the row.
+
+import { STRINGS } from './strings.js';
+
+const C = STRINGS.CAPTURE_CONFIG;
+
+/**
+ * The ini that makes HLAE run a missing FFmpeg: HLAE reads it before its
+ * bundled binary, so it is a problem whatever else is installed.
+ * @returns {{ ini: string, target: string } | null}
+ */
+export function staleIni(result) {
+  const s = result?.state;
+  if (s?.state !== 'linked' || s.target_exists) return null;
+  return { ini: s.ini, target: s.target };
+}
+
+/**
+ * @param {object} result  the `check_hlae_ffmpeg` reply
+ * @param {{ ffmpegCapture: boolean, agr: boolean }} mode  Video capture is
+ *   ticked / AGR mode is selected
+ * @returns {{ text: string, showLink: boolean } | null}  null: state unknown
+ */
+export function hlaeFfmpegStatus(result, { ffmpegCapture, agr }) {
+  const s = result?.state || {};
+  const showLink = !!result?.can_link;
+  // Outranks every message below it, because it questions the thing they are
+  // all about: if the hook DLL is not there, capture cannot work regardless of
+  // what HLAE's ffmpeg folder contains. Still only a note — an unusual layout
+  // should not stop someone who knows their install works.
+  if (result?.missing_hook_dll) {
+    return { text: C.HLAE_FFMPEG_NO_HOOK_DLL(result.missing_hook_dll), showLink };
+  }
+  // Next, because the "HLAE has no FFmpeg" lines below are wrong for it: HLAE
+  // may well have one, and an ini it reads first points somewhere else. Name
+  // the file so there is something to fix or delete.
+  const stale = staleIni(result);
+  if (stale) return { text: C.HLAE_FFMPEG_STALE(stale.ini, stale.target), showLink };
+
+  // The toggle is on and HLAE has nothing to pipe to. Worth saying more
+  // sharply than the generic "no FFmpeg" line below, because this is the
+  // combination that produces a capture which runs to completion and records
+  // no video at all.
+  if (ffmpegCapture && !result?.usable) {
+    return { text: C.FFMPEG_CAPTURE_UNAVAILABLE, showLink };
+  }
+  // AGR mode's sound goes through HLAE's FFmpeg too (#450).
+  if (agr && !result?.usable) return { text: C.AGR_SOUND_UNAVAILABLE, showLink };
+
+  switch (s.state) {
+    case 'bundled':
+      return { text: C.HLAE_FFMPEG_BUNDLED(s.path), showLink };
+    case 'linked':
+      // If the override is not FFmpeg, saying the two "disagree" describes a
+      // real difference and hides the actual problem, and the button would
+      // only write the wrong program in.
+      if (result.app_ffmpeg_problem) {
+        return { text: C.HLAE_FFMPEG_BAD_OVERRIDE(result.app_ffmpeg_problem), showLink };
+      }
+      if (result.agrees_with_app === false && result.app_ffmpeg) {
+        return { text: C.HLAE_FFMPEG_DIVERGED(s.target, result.app_ffmpeg), showLink };
+      }
+      return { text: C.HLAE_FFMPEG_LINKED(s.target), showLink };
+    case 'missing':
+      return {
+        text: result.app_ffmpeg_problem
+          ? C.HLAE_FFMPEG_BAD_OVERRIDE(result.app_ffmpeg_problem)
+          : C.HLAE_FFMPEG_MISSING,
+        showLink,
+      };
+    default:
+      return null;
+  }
+}

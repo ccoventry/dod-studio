@@ -1,0 +1,262 @@
+// strings/repair.js: the app's text for splitting and repairing demo files.
+// Part of the STRINGS catalog that ../strings.js assembles (#604).
+
+export const REPAIR_STRINGS = {
+  // ── Demo Auditor pane + auditor_pane.js ──────────────────────────────────
+  // Demo Auditor's Split Maps tab (#624).
+  SPLIT: {
+    COL_NUM: '#',
+    COL_MAP: 'Map',
+    COL_WHEN: 'Length',
+    COL_DONE: 'Already split',
+    ALREADY_SPLIT_CHIP: 'Already split',
+    ALREADY_SPLIT_TITLE: 'A split already wrote this map next to the demo, so it starts unticked. Tick it to write it again (as a new file beside the old one).',
+    footer: (demos, split) => `Multi-map demos: ${demos} | Already split: ${split}`,
+    // split_progress.js: a split's progress line (#217).
+    progressReading: (pct) => `Reading the demo… ${pct}%`,
+    progressWriting: (map, part, parts, pct) => `Writing ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
+    progressChecking: (map, part, parts, pct) => `Checking ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
+    TITLE: 'Demos With More Than One Map',
+    HINT: "A demo that kept recording through a map change holds every map, but viewdemo only shows the first. Tick the maps to keep: each becomes its own demo next to the original, which is never changed.",
+    RECURSIVE: 'Include subfolders',
+    FIND_BUTTON: 'Find Multi-Map Demos',
+    CANCEL_BUTTON: 'Cancel',
+    CHOOSE_FOLDER_FIRST: 'Choose a folder first.',
+    scanning: (done, total, demo) => `Finding demos: ${done} of ${total} checked${demo ? ` (${demo})` : ''}`,
+    readingLengths: (n, total, demo) => `Reading map lengths: ${n} of ${total} demos (${demo})`,
+    cancelledListed: (listed, total) => `Cancelled: ${listed} of ${total} demos with more than one map listed.`,
+    CANCELLING: 'Cancelling...',
+    found: (n, total) => n === 0
+      ? 'No demo here has more than one map.'
+      : `${n} demo${n === 1 ? '' : 's'} with more than one map${total ? ` (of the ones checked)` : ''}.`,
+    scanFailed: (e) => `Couldn't check the folder: ${e}`,
+    mapsCount: (n) => `${n} maps`,
+    detailsFailed: (e) => `Couldn't read this demo's maps: ${e}`,
+    SHORT_MAP_TITLE: 'Under a minute: probably the next map loading as the recording stopped. Unticked.',
+    SPLIT_BUTTON: 'Split Checked Maps',
+    CANCEL_SPLIT_BUTTON: 'Cancel',
+    CANCELLING_SPLIT: 'Cancelling after this step…',
+    cancelledSplit: (n) => n === 0 ? 'Cancelled. Nothing was written.' : `Cancelled after ${n} demo${n === 1 ? '' : 's'}:`,
+    SHOW_IN_FOLDER: 'Show in folder',
+    NOTHING_TICKED: 'Tick at least one map to split.',
+    wrote: (n) => `Wrote ${n} demo${n === 1 ? '' : 's'}:`,
+    writtenLine: (name, length, mb) => `${name} (${length}, ${mb} MB)`,
+    splitFailed: (e) => `Split failed: ${e}`,
+    SOURCE_TITLE: { cache: 'Remembered from an earlier check', analyzer: 'From the analyzer cache', scan: 'Read from the demo' },
+  },
+  // #15: repairing a demo damaged partway (repair_view.js, repair_pane.js,
+  // queue_repair.js, analyzer_damage.js).
+  REPAIR: {
+    TAB: 'Damaged Demos',
+    TITLE: 'Damaged Demos',
+    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins the rest so it plays to the end. The repair is saved next to the original as <name>_repaired.dem; the original is never changed.',
+    RECURSIVE: 'Include subfolders',
+    FIND_BUTTON: 'Find Damaged Demos',
+    CANCEL_BUTTON: 'Cancel',
+    REPAIR_CHECKED_BUTTON: 'Repair Checked',
+    REPAIR_BUTTON: 'Repair',
+    CHOOSE_FOLDER_FIRST: 'Choose a folder first.',
+    CANCELLING: 'Cancelling…',
+    COL_DEMO: 'Demo',
+    COL_BREAKS: 'Breaks at',
+    COL_SIZE: 'Size',
+    COL_RESULT: 'Repair',
+    BREAKS_TITLE: 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.',
+    breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
+    scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
+    cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
+    scanFailed: (e) => `Couldn't check the folder: ${e}`,
+    footer: (damaged, repaired) => `Damaged demos: ${damaged} | Repaired: ${repaired}`,
+    ALREADY_REPAIRED_CHIP: 'Repaired before',
+    alreadyRepairedTitle: (name) => `A repair is already saved next to it: ${name}. Repairing again saves a new copy beside it.`,
+    NOTHING_TICKED: 'Tick at least one demo to repair.',
+    repairingN: (i, n, name) => `Repairing ${i} of ${n}: ${name}`,
+    repairedN: (done, n) => `Repaired ${done} of ${n} demo${n === 1 ? '' : 's'}.`,
+    // A repair's progress line, one per step (analysis::repair::RepairStep).
+    STEP: {
+      finding_holes: 'Finding the gaps',
+      reading: 'Reading the recording',
+      rebuilding_joins: 'Joining the recording across the gaps',
+      writing: 'Writing the repaired demo',
+      checking: 'Checking the repaired demo',
+    },
+    progressLine: (step, pct) => `${step}… ${pct}%`,
+    // What a repair came to.
+    gap: (from, to, lost) => `${from}–${to} (${lost} s)`,
+    repaired: (gaps, lost, kept, name) => `Repaired: ${gaps} gap${gaps === 1 ? '' : 's'} cut out (${gaps === 1 ? '' : 'in all '}${lost} s of recording lost, ${kept}% kept). Saved as ${name}.`,
+    gapsTitle: (list) => `Gaps, in time since the recording started: ${list}`,
+    ENDS_AT_LAST_GAP: 'After that the recording breaks once more and never resumes, so the repair ends at that break.',
+    repairedEndCutOff: (kept, name) => `Repaired: the recording breaks and never resumes, so the repair ends at the break (${kept}% kept). Saved as ${name}.`,
+    NOT_DAMAGED: 'Not damaged: nothing to repair, nothing saved.',
+    refused: (reasons) => `Not saved: the repaired demo failed a check (${reasons.join('; ')}).`,
+    CANCELLED: 'Cancelled. Nothing was saved.',
+    failed: (e) => `Repair failed: ${e}`,
+    SHOW_IN_FOLDER: 'Show in folder',
+    // The Master Queue's row button (queue_repair.js).
+    QUEUE_BUTTON: 'Damaged · Repair',
+    queueButtonTitle: (clock) => `This demo is damaged at ${clock} on the playback clock: it plays, and its highlights cover it, up to there. Repair cuts the damage out and swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
+    queueHead: (name) => `Repairing ${name}`,
+    QUEUE_ADDING: 'adding the repaired demo to the queue',
+    queueDoneLine: (elapsed) => `Done in ${elapsed}: repaired 1 demo`,
+    queueFailed: (name, err) => `Could not repair ${name}: ${err}`,
+    queueNotSaved: (name, why) => `${name} was not repaired: ${why}`,
+    carryToast: (name, kept, total) => kept === total
+      ? `${name}: kept the marks, notes, status and kill ranges of all ${total} highlight${total === 1 ? '' : 's'} with work on them.`
+      : `${name}: kept the work on ${kept} of ${total} highlights. The other ${total - kept} couldn't be found in the repaired demo; their marks and notes are listed in the activity log (View Logs).`,
+    carryLog: (name, kept, total, repaired) => `[repair] ${name} -> ${repaired}: kept the work on ${kept} of ${total} highlight(s)`,
+    narrowedLog: (time, player, piece) => `[repair]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
+    uncarriedLog: (time, player, timeline, reason, work) => `[repair]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,
+    UNCARRIED_REASON: {
+      'no-piece': 'the repaired demo did not scan',
+      'not-found': 'no highlight in the repaired demo has the same player and kills',
+      ambiguous: 'the same player and kills fit more than one highlight',
+      taken: "another highlight's work went to the same highlight",
+    },
+    // The game's damaged-demo notice (#1373, damaged_demo_toast.js).
+    gameDamaged: (name, clock) => (clock
+      ? `${name} is damaged at ${clock}: the game stops playing it there.`
+      : `${name} is damaged: the game stops playing it partway.`),
+    gameDamagedDuringBatch: (name, clock) => `${name} is damaged${clock ? ` at ${clock}` : ''}: the game stops playing it there. Repair it once the capture batch has ended (its row's Repair in the Master Demo Queue, or Damaged Demos).`,
+    GAME_DAMAGED_ACTION: 'Repair',
+    gameDamagedWorkingCopyLog: (name) => `[repair] no toast for ${name}: it is one of DoD Studio's own working copies`,
+    gameDamagedLog: (path, clock, reason) => `[repair] the game says ${path} is damaged${clock ? ` at ${clock}` : ''} (${reason})`,
+    gameRepairStartLog: (name) => `[repair] from the game's notice: repairing ${name}`,
+    gameRepairEndLog: (name, verdict, elapsed) => `[repair] from the game's notice: ${name}: ${verdict} in ${elapsed}`,
+    queueStartLog: (name) => `[repair] queue: repairing ${name}`,
+    queueEndLog: (name, elapsed) => `[repair] queue: ${name} swapped for its repair in ${elapsed}`,
+    // The Demo Analyzer's damaged-demo notice (analyzer_damage.js).
+    ANALYZER_BUTTON: 'Repair now',
+    ANALYZER_BUTTON_TITLE: 'Cut the damage out and save the repaired demo next to this one (<name>_repaired.dem), then open it. This demo is not changed.',
+    analyzerDone: (name) => `Repaired, saved as ${name}`,
+    // A demo both damaged and multi-map: repair first, then split (#15).
+    SPLIT_NEEDS_REPAIR: 'Repair it first: the damage stops a split. Repair & Split does both.',
+    // A damaged demo with no break for the repair to cut out (repair_status.js):
+    // the damage is inside a frame, so Repair is not offered.
+    CANNOT_REPAIR: "Repair can't fix this one: the damage is inside the recording rather than a break in it, so there is no gap to cut out.",
+    // Its Split stays greyed out too: the split parses the whole demo and
+    // stops at the same damage.
+    SPLIT_DAMAGE_CANNOT_REPAIR: "The damage stops a split, and Repair can't cut it out.",
+    // The Demo Analyzer's damage notice once the repair's maps were split
+    // next to the demo (analyzer_damage.js): nothing is left to repair.
+    analyzerAlreadySplit: (maps) => `Already repaired and split into its ${maps.length} maps (${maps.join(', ')}) next to it.`,
+    cannotRepairLog: (path) => `Repair: ${path} is damaged inside a frame, with no gap to cut out; Repair is not offered for it, and Split stays greyed out (the damage stops a split too)`,
+    // The analyzer's map list stops at the damage; the repair check's byte
+    // scan found the maps after it (repair_status.js).
+    mapsPastDamageLog: (path, maps) => `Repair: ${path} recorded ${maps.length} maps (${maps.join(', ')}), some after its damage; Repair & Split is offered for it`,
+    REPAIR_SPLIT_BUTTON: 'Repair & Split',
+    REPAIR_SPLIT_TITLE: 'Repair the damage, then split the repaired demo into one demo per map. Both are saved next to this one, which is not changed.',
+    repairSplitRepairing: (text) => `Repairing: ${text}`,
+    repairSplitSplitting: (text) => `Splitting the repaired demo: ${text}`,
+    repairSplitDone: (gaps, names) => `Repaired (${gaps} gap${gaps === 1 ? '' : 's'} cut out) and split into ${names.length} demo${names.length === 1 ? '' : 's'}: ${names.join(', ')}`,
+    queueRepairSplitHead: (name) => `Repairing and splitting ${name}`,
+    QUEUE_REPAIR_SPLIT_ADDING: 'adding its maps to the queue',
+    queueRepairSplitDoneLine: (elapsed, pieces) => `Done in ${elapsed}: repaired 1 demo and split it into ${pieces}`,
+    repairSplitFailed: (e) => `Repair & Split failed: ${e}`,
+    mapsCount: (n) => `${n} maps`,
+  },
+  // #1553: converting old protocol-47 demos in place, in the Damaged Demos
+  // tab (p47_convert_pane.js, p47_convert_logic.js).
+  P47: {
+    TITLE: 'Old Protocol-47 Demos',
+    HINT: "Demos recorded in 2004 or so are protocol 47: the game's viewdemo (previews, Load Demo) won't play them, and other tools may not either. Convert changes only the protocol number, so the recording is the same. The original is kept beside it as <name>_p47.dem and the converted demo takes its name, so projects find it where they always did. Undo puts the original back. Find Damaged Demos above finds these too.",
+    CONVERT_BUTTON: 'Convert Checked',
+    UNDO_LAST_BUTTON: 'Undo Last Convert',
+    NOTHING_TO_UNDO: 'No convert to undo.',
+    undoLastTitle: (count, when) => `Put back the ${count} demo${count === 1 ? '' : 's'} converted ${when}`,
+    COL_DEMO: 'Demo',
+    COL_SIZE: 'Size',
+    COL_NOTE: 'Already converted',
+    COL_RESULT: 'Convert',
+    CONVERTED_TITLE: 'Converted here',
+    COL_KEPT: 'Original kept as',
+    UNDO_BUTTON: 'Undo',
+    none: 'No protocol-47 demo here.',
+    found: (n, converted) => `${n} protocol-47 demo${n === 1 ? '' : 's'}${converted ? `, ${converted} converted one${converted === 1 ? '' : 's'} Undo can put back` : ''}.`,
+    cancelledFound: (n) => `Cancelled: ${n} protocol-47 demo${n === 1 ? '' : 's'} found before it stopped.`,
+    scanning: (done, total, demo) => `Checking for protocol-47 demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    scanFailed: (e) => `Couldn't check the folder for protocol-47 demos: ${e}`,
+    // A converted copy found by its contents (find.rs).
+    twinBeside: (name) => `Yes, as ${name}: Convert gives it this demo's name, writing nothing new`,
+    twinBesideTitle: (path) => `${path} holds exactly this demo converted. Convert renames this one to <name>_p47.dem and gives that one this demo's name.`,
+    twinElsewhere: (path) => `Already converted: ${path}`,
+    TWIN_ELSEWHERE_TITLE: 'That copy is in another folder, so it is left where it is. Tick this demo to convert it here anyway.',
+    unrelatedP48: (name) => `${name} is not this demo converted: left alone`,
+    NOTHING_TICKED: 'Tick at least one demo to convert.',
+    CONFIRM_TITLE: (n) => `Convert ${n} demo${n === 1 ? '' : 's'}?`,
+    CONFIRM_MESSAGE: 'Each original is kept beside it as <name>_p47.dem, and the converted demo takes its name. Undo Last Convert puts them back. This renames files in the folder, the game\'s own dod folder included.',
+    CONFIRM_OK: 'Convert',
+    converting: (done, total, demo) => `Converting ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    puttingBack: (done, total, demo) => `Putting back ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    STARTING: 'Starting…',
+    convertedLine: (done, skipped, secs) => `Converted ${done} demo${done === 1 ? '' : 's'} in ${secs}${skipped ? `; ${skipped} skipped (see their rows)` : ''}.`,
+    undoneLine: (done, skipped, secs) => `Put back ${done} demo${done === 1 ? '' : 's'} in ${secs}${skipped ? `; ${skipped} left as they are (see the activity log)` : ''}.`,
+    CONVERTED: 'Converted',
+    adopted: (name) => `Converted: took ${name}`,
+    skipped: (why) => `Not converted: ${why}`,
+    PUT_BACK: 'Put back',
+    notPutBack: (why) => `Not put back: ${why}`,
+    failed: (e) => `Convert failed: ${e}`,
+    undoFailed: (e) => `Undo failed: ${e}`,
+    convertedToast: (n) => `Converted ${n} demo${n === 1 ? '' : 's'} to protocol 48.`,
+    undoneToast: (n) => `Put back ${n} demo${n === 1 ? '' : 's'}.`,
+    // Steps the bar names (native protocol47_files::Step).
+    twinsStep: (done, total, demo) => `Looking for converted copies: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
+    KEYS_STEP: 'Saving what changed for the Duplicates audit…',
+    // Cancel, between two demos (protocol47_convert_manager.rs).
+    CANCEL_BUTTON: 'Cancel',
+    CANCEL_TITLE: 'Stop after the demo it is on. The demos done stay done, and Undo can put them back.',
+    CANCELLING: 'Stopping after this demo…',
+    cancelledConvertLine: (done, secs) => `Cancelled after converting ${done} demo${done === 1 ? '' : 's'} in ${secs}; the rest are as they were.`,
+    cancelledUndoLine: (done, secs) => `Cancelled after putting back ${done} demo${done === 1 ? '' : 's'} in ${secs}.`,
+    NOT_REACHED: 'Not converted: the convert stopped before this demo',
+    // The Undo record couldn't be saved mid-batch: the batch stops.
+    stoppedLine: (done, why) => `Stopped after ${done} demo${done === 1 ? '' : 's'}: ${why}`,
+    stoppedToast: (done) => `Convert stopped after ${done} demo${done === 1 ? '' : 's'}: its Undo record could not be saved. See the status line.`,
+    // Undo Last Convert's confirm: which folder and how many.
+    UNDO_LAST_CONFIRM_TITLE: (n) => `Put back ${n} demo${n === 1 ? '' : 's'}?`,
+    undoLastConfirmMessage: (n, folders, when) => {
+      const where = folders.length === 1 ? `in ${folders[0]}` : `in ${folders.length} folders (${folders.join(', ')})`;
+      return `The ${n} demo${n === 1 ? '' : 's'} converted ${when} ${where} go back to protocol 47: each original takes its name again, and the converted demo is removed.`;
+    },
+    UNDO_LAST_CONFIRM_OK: 'Put back',
+    // Forget: stop offering Undo for one converted demo.
+    FORGET_BUTTON: 'Forget',
+    FORGET_TITLE: 'Stop offering Undo for this demo. Its files stay as they are: the converted demo under its name, the original beside it.',
+    forgotten: (name) => `Undo no longer offered for ${name}.`,
+    // Forget found no record entry for the row any more (undone, forgotten
+    // or converted again since the list was made).
+    forgetNothing: (name) => `Nothing on record for ${name} any more, so nothing was forgotten. Press Find to list again.`,
+    forgetFailed: (e) => `Couldn't stop offering Undo: ${e}`,
+    // Closing Studio while a Convert or Undo runs (close_guard.js).
+    CLOSE_TITLE: (kind) => (kind === 'undo' ? 'Undo running' : 'Convert running'),
+    closeMessage: (kind) => `${kind === 'undo' ? 'An Undo' : 'A convert'} of protocol-47 demos is running. Closing stops it after the demo it is on; every demo done stays done, and Undo can put it back.`,
+    CLOSE_BUTTON: 'Stop and close',
+    KEEP_OPEN_BUTTON: 'Keep Studio open',
+    closeLogLine: (kind, closed) => `Close asked while a protocol-47 ${kind} ran: ${closed ? 'stopping it, then closing' : 'kept Studio open'}`,
+    STOPPING_MESSAGE: 'Stopping after this demo… Studio closes as soon as it is done.',
+    STILL_STOPPING_MESSAGE: 'Still stopping after this demo (a slow or busy drive?). Close anyway? The demo it is on is finished or put back as it was the next time Studio starts.',
+    CLOSE_ANYWAY_BUTTON: 'Close anyway',
+    closeStopLogLine: (kind, anyway) => `Protocol-47 ${kind} took over 10 s to stop: ${anyway ? 'closed anyway (the next start-up puts the demo it was on right)' : 'it ended, then Studio closed'}`,
+    // Studio's check of converts cut short (start-up, Find, Convert):
+    // protocol47_convert_manager.rs.
+    recoveredToast: ({ converted = 0, put_back: putBack = 0, changed = 0 }) => {
+      const parts = [];
+      if (converted) parts.push(`${converted} finished (converted)`);
+      if (putBack) parts.push(`${putBack} put back as ${putBack === 1 ? 'it was' : 'they were'}`);
+      if (changed) parts.push(`${changed} left as ${changed === 1 ? 'it is' : 'they are'}: ${changed === 1 ? 'its' : 'their'} files changed since`);
+      const n = converted + putBack + changed;
+      return `Put right ${n} protocol-47 convert${n === 1 ? '' : 's'} or Undo${n === 1 ? '' : 's'} cut short last time: ${parts.join('; ')}.`;
+    },
+    waitingTitle: (n) => `${n} protocol-47 convert${n === 1 ? '' : 's'} or Undo${n === 1 ? '' : 's'} cut short ${n === 1 ? 'waits' : 'wait'} to be finished:`,
+    WAITING_FORGET_TITLE: "Stop waiting for this one: Studio no longer tries to finish it. Its files stay as they are; if the drive is back, look for <name>_p47.dem beside it, which is the original.",
+    waitingForgotten: (name) => `No longer waiting to finish ${name}.`,
+    // A converted demo renamed or moved outside Studio (find.rs).
+    MISSING_NOTE: 'not at its recorded name',
+    // A converted demo whose files Undo can't tell now (find.rs `away`).
+    awayNote: (why) => `Undo waits: ${why}`,
+    undoAwayTitle: (why) => `Undo is off: ${why}. Plug in the drive with these files and press Find again to turn it back on.`,
+    AWAY_TITLE: 'Studio tells its files by their contents, never by name. Undo does nothing until the drive with these files is back; Forget stops offering it if they are gone for good.',
+    MISSING_TITLE: "The converted demo is not at this name any more (renamed or moved outside Studio, which the record can't follow). Its original is still kept beside it. Undo brings the original back under this name and leaves the converted demo wherever it went.",
+  },
+};

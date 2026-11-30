@@ -1,0 +1,586 @@
+//! Running one FFmpeg render: spawning it, turning its `-progress` lines
+//! into updates, stopping it on Cancel, and reporting how it ended. FFmpeg
+//! is polled, never waited on blindly: the cancel flag is checked every
+//! 200 ms while it reads frames and while it exits.
+
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::Ordering;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdout, Command};
+use tokio::task::JoinHandle;
+use tokio::time::Interval;
+
+use super::partial_output::{self, Reserved};
+use super::{RenderJob, RenderUpdate, is_exiting, record_output_size, remove_partial_output};
+
+/// Runs FFmpeg with `args` for `job` and sends every update up to its
+/// `Finished`. `output.partial` is the file the last argument names: renamed
+/// to `output.out_file` when FFmpeg succeeds, removed if the render is
+/// cancelled or fails. FFmpeg ends with Studio, however Studio exits; once
+/// Studio is closing, the job sends nothing and renames nothing, and Studio's
+/// way out removes its file (#1439).
+pub(super) async fn run_ffmpeg(job: &RenderJob, args: Vec<String>, output: &Reserved<'_>) {
+    job.send(RenderUpdate::Status(
+        job.job_id.clone(),
+        "Rendering".to_string(),
+    ));
+    let whole_take = ProgressScale {
+        frames_before: 0,
+        total_frames: job.clip.frame_count,
+        max_percent: 100,
+    };
+    match run_to_end(job, args, &job.take_folder, Some(whole_take)).await {
+        RunEnd::Succeeded { .. } => finish_render(job, output),
+        RunEnd::Exiting => {}
+        RunEnd::NotStarted(reason) => job.refuse(reason),
+        RunEnd::Cancelled => {
+            remove_partial_output(&output.partial).await;
+            job.finish_cancelled();
+        }
+        RunEnd::Failed(message) => {
+            remove_partial_output(&output.partial).await;
+            job.finish_error(message);
+        }
+        RunEnd::Lost(message) => job.finish_error(message),
+    }
+}
+
+/// Ends a render whose FFmpeg wrote `output.partial` successfully: names
+/// it ([`name_output`]) and sends the job's last updates.
+pub(super) fn finish_render(job: &RenderJob, output: &Reserved<'_>) {
+    send_named(job, name_output(job, output));
+}
+
+/// Learns a finished render's size for later reservations and gives it its
+/// real name: where it is, or the error to finish the job with. The render
+/// itself is good either way: on a failed rename it stays under its partial
+/// name for the user to rename, and the error says where.
+pub(super) fn name_output(job: &RenderJob, output: &Reserved<'_>) -> Result<String, String> {
+    let partial = output.partial.as_path();
+    if let Ok(meta) = std::fs::metadata(partial) {
+        record_output_size(
+            &job.clip,
+            job.config.target_codec,
+            &job.config.custom_codec_args,
+            meta.len(),
+        );
+    }
+    partial_output::in_flight()
+        .finish(output)
+        .map(|done| done.to_string_lossy().into_owned())
+        .map_err(|e| {
+            crate::messages::render::rename_failed(partial.display(), output.out_file.display(), e)
+        })
+}
+
+/// Sends a named render's last updates: [`name_output`]'s result.
+pub(super) fn send_named(job: &RenderJob, named: Result<String, String>) {
+    match named {
+        Ok(done) => job.finish_ok(done),
+        Err(message) => job.finish_error(message),
+    }
+}
+
+/// How one FFmpeg run's `frame=` lines become the job's percentage: the
+/// frames rendered before it (by earlier segments, #1451) plus its own, over
+/// the take's, up to `max_percent` (99 for segments: the join is still to
+/// come, and the job's `Finished` sends 100).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ProgressScale {
+    pub(super) frames_before: usize,
+    pub(super) total_frames: usize,
+    pub(super) max_percent: u32,
+}
+
+/// How one FFmpeg run ended.
+#[derive(Debug)]
+pub(super) enum RunEnd {
+    /// It exited with success, having written `last_frame` frames by its
+    /// last `frame=` line (`None` if it printed none).
+    Succeeded { last_frame: Option<usize> },
+    /// Cancel was seen; FFmpeg was ended.
+    Cancelled,
+    /// Studio is closing (#1439): send nothing, rename nothing.
+    Exiting,
+    /// It could not be started: why, for the job's refusal.
+    NotStarted(String),
+    /// It exited with an error: the message with its exit code and log.
+    Failed(String),
+    /// Waiting for it failed; whatever it wrote is left as it is.
+    Lost(String),
+}
+
+/// Runs FFmpeg with `args` for `job`, in folder `cwd` (relative inputs are
+/// read from it), until it exits or Cancel ends it, sending progress (scaled
+/// by `progress`) and speed updates on the way, or none at all when
+/// `progress` is `None` (the join, whose row says it is joining), and says
+/// how it ended. Sends no status of its own.
+pub(super) async fn run_to_end(
+    job: &RenderJob,
+    args: Vec<String>,
+    cwd: &Path,
+    progress: Option<ProgressScale>,
+) -> RunEnd {
+    let mut cmd = ffmpeg_command(job, args, cwd);
+    if is_exiting() {
+        return RunEnd::Exiting;
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return RunEnd::NotStarted(spawn_error_text(&e)),
+    };
+    if let Err(e) = crate::sys::child_job::end_with_studio(&child, crate::messages::FFMPEG_RENDER) {
+        crate::log_markdown(&crate::messages::render::not_tied_to_studio(&job.job_id, e));
+    }
+
+    // Both pipes are set to piped by `ffmpeg_command`, so `take()` has them.
+    // Stderr is read on its own task so a full pipe can't stall FFmpeg.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "ffmpeg_command pipes stderr and stdout, so take() has them"
+    )]
+    let stderr_log = collect_stderr(child.stderr.take().unwrap());
+    // Held until the job ends: FFmpeg's stdout stays open while it exits.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "ffmpeg_command pipes stderr and stdout, so take() has them"
+    )]
+    let mut reader = BufReader::new(child.stdout.take().unwrap()).lines();
+
+    let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(200));
+
+    let mut last_frame = None;
+    let exit_status = match read_progress(job, &mut reader, &mut interval, progress).await {
+        Polled::Cancelled => None,
+        Polled::Done(frame) => match wait_for_exit(job, &mut child, &mut interval).await {
+            Polled::Cancelled => None,
+            Polled::Done(status) => {
+                last_frame = frame;
+                Some(status)
+            }
+        },
+    };
+    if is_exiting() {
+        return RunEnd::Exiting;
+    }
+    let Some(exit_status) = exit_status else {
+        // Cancelled: the child is ended here, its exit says nothing more.
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return RunEnd::Cancelled;
+    };
+
+    let err_log = finished_stderr(stderr_log).await;
+
+    match exit_status {
+        Ok(status) if status.success() => RunEnd::Succeeded { last_frame },
+        Ok(status) => {
+            let exit_code = status
+                .code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "Unknown".to_string());
+            RunEnd::Failed(format!(
+                "FFmpeg failed with exit code: {}. Log: {}",
+                exit_code,
+                err_log.as_deref().unwrap_or("")
+            ))
+        }
+        Err(e) => RunEnd::Lost(format!("Failed to wait for FFmpeg: {}", e)),
+    }
+}
+
+/// The FFmpeg process for `args`: run in `cwd` (the take folder for a render,
+/// whose inputs are relative to it), no console window, both pipes read, and
+/// killed if the job is dropped.
+fn ffmpeg_command(job: &RenderJob, args: Vec<String>, cwd: &Path) -> Command {
+    let mut cmd = Command::new(&job.config.ffmpeg_path);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    cmd.kill_on_drop(true);
+    cmd.args(args);
+    cmd.current_dir(cwd);
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+    cmd
+}
+
+/// What the user is told when FFmpeg won't start: where to set it up when
+/// there is no FFmpeg at all, the OS error otherwise.
+fn spawn_error_text(e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        "FFmpeg not found. Please install FFmpeg or set a custom path in Settings.".to_string()
+    } else {
+        format!("Failed to spawn FFmpeg process: {}", e)
+    }
+}
+
+/// The most stderr kept for the failure log: FFmpeg prints its reason last,
+/// so a long run keeps the tail, not the banner.
+const STDERR_TAIL_BYTES: usize = 16 * 1024;
+
+/// How long to wait for the stderr task after FFmpeg has exited. The pipe
+/// closes with the process, so this only guards a grandchild holding it open.
+const STDERR_DRAIN_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Collects FFmpeg's stderr on a task of its own, so a full pipe can never
+/// deadlock the render. The task returns the last [`STDERR_TAIL_BYTES`] as
+/// raw bytes, decoded once at the end so a character split across two reads
+/// is not lost. Any reader, so the tests can feed it a pipe of their own.
+fn collect_stderr(
+    mut stderr_handle: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+) -> JoinHandle<Vec<u8>> {
+    tokio::spawn(async move {
+        let mut tail: Vec<u8> = Vec::new();
+        let mut buf = vec![0u8; 4096];
+        while let Ok(n) = stderr_handle.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            push_tail(&mut tail, &buf[..n]);
+        }
+        tail
+    })
+}
+
+/// Appends `chunk` to `tail`, dropping the oldest bytes past the cap.
+fn push_tail(tail: &mut Vec<u8>, chunk: &[u8]) {
+    tail.extend_from_slice(chunk);
+    if tail.len() > STDERR_TAIL_BYTES {
+        tail.drain(..tail.len() - STDERR_TAIL_BYTES);
+    }
+}
+
+/// Waits for the stderr task to finish reading (FFmpeg has exited, so the
+/// pipe is closed) and returns its log; whatever was read is lost only if
+/// the task is stuck past [`STDERR_DRAIN_WAIT`].
+async fn finished_stderr(task: JoinHandle<Vec<u8>>) -> Option<String> {
+    let bytes = tokio::time::timeout(STDERR_DRAIN_WAIT, task)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    stderr_text(&bytes)
+}
+
+/// The collected stderr as text, `None` when it is blank.
+fn stderr_text(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(text.into_owned())
+    }
+}
+
+/// How a polling loop ended: its result, or Cancel seen on a tick.
+enum Polled<T> {
+    Done(T),
+    Cancelled,
+}
+
+/// Sends progress (scaled by `scale`) and speed updates from FFmpeg's
+/// `-progress` output until it closes, checking the cancel flag on every
+/// tick of `interval`. Done with the last `frame=` value it read. Reads by
+/// `Lines::next_line`, which keeps a half-read line when the tick wins the
+/// `select!` (`read_line` would drop it, and with it maybe the last
+/// `frame=`).
+async fn read_progress(
+    job: &RenderJob,
+    lines: &mut Lines<BufReader<ChildStdout>>,
+    interval: &mut Interval,
+    scale: Option<ProgressScale>,
+) -> Polled<Option<usize>> {
+    let mut progress = ProgressLines::default();
+    loop {
+        tokio::select! {
+            _ = interval.tick() => {
+                if job.cancel.load(Ordering::Relaxed) {
+                    return Polled::Cancelled;
+                }
+            }
+            read_res = lines.next_line() => {
+                match read_res {
+                    Ok(Some(line)) => {
+                        if let Some(update) = progress.update_for(&job.job_id, &line, scale) {
+                            job.send(update);
+                        }
+                    }
+                    // EOF, or a pipe that can't be read any more.
+                    Ok(None) | Err(_) => break,
+                }
+            }
+        }
+    }
+    Polled::Done(progress.last_frame)
+}
+
+/// Waits for FFmpeg to exit, checking the cancel flag on every tick of
+/// `interval`.
+async fn wait_for_exit(
+    job: &RenderJob,
+    child: &mut Child,
+    interval: &mut Interval,
+) -> Polled<std::io::Result<std::process::ExitStatus>> {
+    loop {
+        tokio::select! {
+            res = child.wait() => {
+                return Polled::Done(res);
+            }
+            _ = interval.tick() => {
+                if job.cancel.load(Ordering::Relaxed) {
+                    return Polled::Cancelled;
+                }
+            }
+        }
+    }
+}
+
+/// Reads FFmpeg's `-progress` lines (`key=value`): `frame` becomes a
+/// percentage of the take's frames (with the frames earlier segments
+/// rendered), `fps` and `speed` one speed line that shows the latest of
+/// both. Remembers the last `frame` value, which the join is checked by.
+struct ProgressLines {
+    fps: String,
+    speed: String,
+    last_frame: Option<usize>,
+}
+
+impl Default for ProgressLines {
+    fn default() -> Self {
+        Self {
+            fps: "0".to_string(),
+            speed: "0x".to_string(),
+            last_frame: None,
+        }
+    }
+}
+
+impl ProgressLines {
+    /// The update one line makes, if any. A take with no frame count gets no
+    /// percentage; a run with no `scale` (the join of segments) gets no
+    /// updates at all.
+    fn update_for(
+        &mut self,
+        job_id: &str,
+        line: &str,
+        scale: Option<ProgressScale>,
+    ) -> Option<RenderUpdate> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let pos = trimmed.find('=')?;
+        let key = trimmed[..pos].trim();
+        let val = trimmed[pos + 1..].trim();
+        if key == "frame" {
+            self.last_frame = val.parse::<usize>().ok();
+        }
+        let scale = scale?;
+        match key {
+            "frame" => {
+                let current_frame = self.last_frame? + scale.frames_before;
+                let ratio = (current_frame * 100).checked_div(scale.total_frames)?;
+                let percent = std::cmp::min(scale.max_percent as usize, ratio) as u32;
+                Some(RenderUpdate::Progress(job_id.to_string(), percent))
+            }
+            "fps" => {
+                self.fps = val.to_string();
+                Some(self.speed_update(job_id))
+            }
+            "speed" => {
+                self.speed = val.to_string();
+                Some(self.speed_update(job_id))
+            }
+            _ => None,
+        }
+    }
+
+    fn speed_update(&self, job_id: &str) -> RenderUpdate {
+        RenderUpdate::Speed(
+            job_id.to_string(),
+            format!("{} fps ({})", self.fps, self.speed),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(lines: &[&str], frame_count: usize) -> Vec<String> {
+        read_scaled(
+            lines,
+            Some(ProgressScale {
+                frames_before: 0,
+                total_frames: frame_count,
+                max_percent: 100,
+            }),
+        )
+    }
+
+    fn read_scaled(lines: &[&str], scale: Option<ProgressScale>) -> Vec<String> {
+        let mut progress = ProgressLines::default();
+        lines
+            .iter()
+            .filter_map(|l| progress.update_for("3", l, scale))
+            .map(|u| match u {
+                RenderUpdate::Progress(id, p) => format!("{id} progress {p}"),
+                RenderUpdate::Speed(id, s) => format!("{id} speed {s}"),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn frame_lines_become_a_percentage_capped_at_100() {
+        assert_eq!(
+            read(
+                &["frame=0\n", "frame=25", " frame = 50 \r\n", "frame=120"],
+                100
+            ),
+            [
+                "3 progress 0",
+                "3 progress 25",
+                "3 progress 50",
+                "3 progress 100"
+            ]
+        );
+        // 2 of 3 frames rounds down.
+        assert_eq!(read(&["frame=2"], 3), ["3 progress 66"]);
+    }
+
+    /// A later segment (#1451) counts on from the frames before it, so the
+    /// bar runs once across the whole take.
+    #[test]
+    fn a_segments_frames_count_on_from_the_frames_before_it() {
+        let second_of_four = Some(ProgressScale {
+            frames_before: 250,
+            total_frames: 1000,
+            max_percent: 99,
+        });
+        assert_eq!(
+            read_scaled(&["frame=0", "frame=125", "frame=250"], second_of_four),
+            ["3 progress 25", "3 progress 37", "3 progress 50"]
+        );
+    }
+
+    /// The last segment stops at 99%: the join is still to come.
+    #[test]
+    fn a_segments_percentage_stops_at_its_cap() {
+        let last = Some(ProgressScale {
+            frames_before: 900,
+            total_frames: 1000,
+            max_percent: 99,
+        });
+        assert_eq!(read_scaled(&["frame=100"], last), ["3 progress 99"]);
+    }
+
+    /// The join sends nothing (its row says it is joining) but keeps the
+    /// frame count it reached, which it is checked by.
+    #[test]
+    fn a_run_with_no_scale_sends_nothing_and_keeps_its_last_frame() {
+        let mut progress = ProgressLines::default();
+        for line in ["frame=300", "fps=900", "speed=30x", "frame=1000"] {
+            assert!(progress.update_for("3", line, None).is_none());
+        }
+        assert_eq!(progress.last_frame, Some(1000));
+    }
+
+    #[test]
+    fn a_take_with_no_frame_count_or_a_bad_frame_gets_no_percentage() {
+        assert!(read(&["frame=10"], 0).is_empty());
+        assert!(read(&["frame=N/A", "frame=-1"], 100).is_empty());
+    }
+
+    #[test]
+    fn fps_and_speed_each_send_the_latest_of_both() {
+        assert_eq!(
+            read(&["fps=0.0", "speed=1.5x", "fps=240"], 100),
+            [
+                "3 speed 0.0 fps (0x)",
+                "3 speed 0.0 fps (1.5x)",
+                "3 speed 240 fps (1.5x)",
+            ]
+        );
+    }
+
+    #[test]
+    fn other_keys_blank_lines_and_lines_without_a_value_are_ignored() {
+        assert!(
+            read(
+                &[
+                    "",
+                    "  \n",
+                    "progress=continue",
+                    "out_time=00:00:01",
+                    "frame"
+                ],
+                100
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_missing_ffmpeg_points_at_settings() {
+        let not_found = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert_eq!(
+            spawn_error_text(&not_found),
+            "FFmpeg not found. Please install FFmpeg or set a custom path in Settings."
+        );
+        let other = std::io::Error::other("boom");
+        assert_eq!(
+            spawn_error_text(&other),
+            "Failed to spawn FFmpeg process: boom"
+        );
+    }
+
+    #[test]
+    fn a_blank_stderr_is_no_log() {
+        assert_eq!(stderr_text(b" \n"), None);
+        assert_eq!(
+            stderr_text(b"Unknown encoder\n"),
+            Some("Unknown encoder\n".to_string())
+        );
+    }
+
+    #[test]
+    fn a_long_stderr_keeps_its_last_lines() {
+        let mut tail = Vec::new();
+        for i in 0..5000 {
+            push_tail(&mut tail, format!("line {i}\n").as_bytes());
+        }
+        assert_eq!(tail.len(), STDERR_TAIL_BYTES);
+        let text = stderr_text(&tail).unwrap();
+        assert!(text.ends_with("line 4999\n"));
+        assert!(!text.contains("line 0\n"));
+    }
+
+    #[test]
+    fn a_character_split_across_reads_is_kept() {
+        let bytes = "Fehler: \u{fc}bergr\u{f6}\u{df}e".as_bytes();
+        let mut tail = Vec::new();
+        // Split inside the two-byte u-umlaut.
+        push_tail(&mut tail, &bytes[..9]);
+        push_tail(&mut tail, &bytes[9..]);
+        assert_eq!(
+            stderr_text(&tail).unwrap(),
+            "Fehler: \u{fc}bergr\u{f6}\u{df}e"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_log_is_complete_when_the_pipe_closes_after_the_last_write() {
+        let (mut tx, rx) = tokio::io::duplex(64);
+        let task = collect_stderr(rx);
+        tokio::io::AsyncWriteExt::write_all(&mut tx, b"Error: no such filter\n")
+            .await
+            .unwrap();
+        drop(tx);
+        assert_eq!(
+            finished_stderr(task).await.as_deref(),
+            Some("Error: no such filter\n")
+        );
+    }
+}

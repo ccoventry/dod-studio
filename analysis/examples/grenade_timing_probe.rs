@@ -19,6 +19,11 @@
 //!
 //! Add `--list` to print every throw (demo time, thrower's entity index,
 //! wind-up) -- the places to seek to when checking a throw in the game.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "dev-only probe run by hand: a panic on bad input is its error report (#1179)"
+)]
 
 use dem::bit::BitSliceCast;
 use dem::open_demo_from_bytes;
@@ -44,6 +49,7 @@ fn delta_u32(delta: &dem::types::Delta, field: &str) -> Option<u32> {
         .and_then(|(_, v)| (v.len() >= 4).then(|| u32::from_le_bytes([v[0], v[1], v[2], v[3]])))
 }
 
+// R&D probe, not shipped code.
 #[allow(clippy::too_many_arguments)]
 fn note_sequence(
     entity: u16,

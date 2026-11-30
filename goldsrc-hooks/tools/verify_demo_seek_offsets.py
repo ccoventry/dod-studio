@@ -25,8 +25,18 @@ pointed at (by default both movie installs):
      command buffer (`IEngineWrapper` slots 27 and 28), and in `hw.dll` those
      two slots are the very functions `playdemo`'s own type-3 reader calls. So
      a command that runs under `playdemo` runs under `viewdemo`.
+  6. `forcehltv_now.rs` reads `dem_forcehltv`'s value at `FIELD_FORCE_HLTV`:
+     the command's handler stores it through `ForceHLTV` (slot 43),
+     `LoadGame` (slot 41) hands it to the server, and nothing else but
+     `NewGame` touches it -- so it takes effect only when a demo loads.
+  7. `demo_player_file.rs` reads the demo's name through `GetFileName`
+     (`SLOT_GET_FILE_NAME`), which returns `this+FIELD_FILE_NAME`, and
+     `LoadGame` (slot 41) copies the name there: on the builds in its
+     `CHECKED_BUILDS` only (#1400).
 
-Every constant comes out of `demo_seek.rs` rather than being restated here.
+Every constant comes out of `demo_seek.rs` (item 6's out of
+`forcehltv_now.rs`, item 7's out of `demo_player_file.rs`) rather than
+being restated here.
 
 Usage:
     python goldsrc-hooks/tools/verify_demo_seek_offsets.py [game-folder ...]
@@ -38,6 +48,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -51,8 +64,12 @@ DEFAULT_GAMES = [
     STEAM / "Half-Life - POST-Anniversary for Movies",
 ]
 RUST = Path(__file__).resolve().parent.parent / "src" / "demo_seek.rs"
+RUST_FORCEHLTV = RUST.parent / "forcehltv_now.rs"
+RUST_FILE_NAME = RUST.parent / "demo_player_file.rs"
 
 SLOT_READ_DEMO_MESSAGE = 45
+SLOT_LOAD_GAME = 41
+SLOT_FORCE_HLTV = 43
 DEMOPLAYER_SLOTS = 47
 
 
@@ -181,7 +198,7 @@ def verify(game: Path, src: str) -> bool:
         print(("OK   " if passed else "FAIL ") + message)
 
     print(f"\n==== {game} ====")
-    dp = Image(game / "DemoPlayer.dll")
+    dp = Image(build_7561.dll(game, "DemoPlayer.dll"))
 
     # -- 1. the build ---------------------------------------------------------
     stamp, size = dp.pe.FILE_HEADER.TimeDateStamp, dp.pe.OPTIONAL_HEADER.SizeOfImage
@@ -272,6 +289,9 @@ def verify(game: Path, src: str) -> bool:
     users = sorted(f for f in dp.direct_calls(rdm) if any(0 < r - f < 0x400 for r in dp.refs(message)))[-1:]
     check(users, f"ReadDemoMessage calls ExecuteDemoFileCommands ({[hex(u) for u in users]})")
     wrapper_slots = None
+    # The 2017 build's player hands each command straight to the engine's
+    # one buffer: IEngineWrapper +0x54 (AddCommandText), the text then "\n".
+    direct_add = False
     if users:
         edfc = dp.body(users[0], 0x400)
         texts = [t for _, t in edfc]
@@ -280,13 +300,32 @@ def verify(game: Path, src: str) -> bool:
         # The 25th Anniversary build loads the slot into a register first.
         valid = next((t for t in window if re.fullmatch(r"(call|mov e\w\w,) dword ptr \[e\w\w \+ 0x6c\]", t)), None)
         add = next((t for t in window if re.fullmatch(r"call dword ptr \[e\w\w \+ 0x70\]", t)), None)
-        check("push 0x40" in window and valid and add,
-              "a ConsoleCommand frame's 64 bytes go to IEngineWrapper +0x6c (check), then +0x70 (add)")
-        wrapper_slots = (0x6C // 4, 0x70 // 4)
+        jump = next((k for k, t in enumerate(window) if t.startswith("jmp ")), len(window))
+        direct = [t for t in window[:jump] if re.fullmatch(r"call dword ptr \[e\w\w \+ 0x54\]", t)]
+        if "push 0x40" in window and valid and add:
+            check(True, "a ConsoleCommand frame's 64 bytes go to IEngineWrapper +0x6c (check), then +0x70 (add)")
+            wrapper_slots = (0x6C // 4, 0x70 // 4)
+        else:
+            direct_add = "push 0x40" in window and len(direct) == 2 and not valid
+            check(direct_add, "a ConsoleCommand frame's 64 bytes go to IEngineWrapper +0x6c (check), then +0x70 (add)"
+                              " -- or, on the 2017 build, twice to +0x54 (the text, then a newline)")
 
-    hw = Image(game / "hw.dll")
-    tables = hw.vftable("EngineWrapper", 29)
-    check(len(tables) == 1, f"one 29-slot EngineWrapper vftable in hw.dll: {[hex(t) for t, _ in tables]}")
+    hw = Image(build_7561.dll(game, "hw.dll"))
+    if direct_add:
+        # The 2017 engine: a 27-slot EngineWrapper whose slot 21 is a thunk to
+        # Cbuf_AddText (the function that prints "Cbuf_AddText: overflow").
+        tables = hw.vftable("EngineWrapper", 27)
+        tables = [(t, e) for t, e in tables if not hw.in_code(hw.u32(t + 4 * 27) - hw.base)]
+        check(len(tables) == 1, f"one 27-slot EngineWrapper vftable in hw.dll: {[hex(t) for t, _ in tables]}")
+        if tables:
+            thunk = hw.direct_calls(hw.body(tables[0][1][0x54 // 4], 0x20))
+            overflow = hw.string(b"Cbuf_AddText: overflow\n")
+            adds = len(thunk) == 1 and overflow > 0 and any(
+                f"push {hw.base + overflow:#x}" == t for _, t in hw.body(thunk[0], 0x60))
+            check(adds, f"its slot 21 calls Cbuf_AddText ({[hex(t) for t in thunk]}): one buffer, no filter")
+    else:
+        tables = hw.vftable("EngineWrapper", 29)
+        check(len(tables) == 1, f"one 29-slot EngineWrapper vftable in hw.dll: {[hex(t) for t, _ in tables]}")
     if tables and wrapper_slots:
         thunk = {k: hw.direct_calls(hw.body(tables[0][1][k], 0x20)) for k in wrapper_slots}
         check(all(len(v) == 1 for v in thunk.values()), f"slots {wrapper_slots} are one-call thunks")
@@ -300,11 +339,60 @@ def verify(game: Path, src: str) -> bool:
         check(len(readers) == 1,
               f"playdemo's type-3 reader ({[hex(r) for r in readers]}) calls the same check "
               f"({valid:#x}) and filtered add ({add:#x}) as viewdemo does")
+
+    # -- 6. dem_forcehltv (forcehltv_now.rs) ----------------------------------
+    force = rust_const(RUST_FORCEHLTV.read_text(encoding="utf-8"), "FIELD_FORCE_HLTV")
+    setter = dp.body(entries[SLOT_FORCE_HLTV], 0x20)
+    check(has(setter, rf"mov byte ptr \[ecx \+ {force:#x}\], al") and first_ret(setter) == "ret 4",
+          f"slot {SLOT_FORCE_HLTV} ForceHLTV(bool) stores the byte at this+{force:#x}")
+    usage = dp.string(b"dem_forcehltv <0|1>\n")
+    handler = []
+    for ref in dp.refs(usage):
+        handler += [t for _, t in dp.body(ref + 4, 0x60)]
+    check(any(re.fullmatch(rf"call dword ptr \[e\w\w \+ {4 * SLOT_FORCE_HLTV:#x}\]", t) for t in handler),
+          f"the dem_forcehltv handler sets the value through slot {SLOT_FORCE_HLTV}")
+    load = [t for _, t in dp.body(entries[SLOT_LOAD_GAME], 0x80)]
+    at = next((i for i, t in enumerate(load)
+               if re.fullmatch(rf"(mov \w\w|movzx eax), byte ptr \[esi \+ {force:#x}\]", t)), None)
+    check(at is not None and any(re.fullmatch(r"(call|mov e\w\w,) dword ptr \[e\w\w \+ 0x40\]", t)
+                                 for t in load[at:at + 12]),
+          f"slot {SLOT_LOAD_GAME} LoadGame hands this+{force:#x} to the server's LoadDemo (+0x40)")
+    touches = []
+    for lo, hi in dp.code:
+        for ins in dp.md.disasm(dp.image[lo:hi], dp.base + lo):
+            if f"+ {force:#x}]" in ins.op_str:
+                touches.append(ins.address - dp.base)
+    # The setter, LoadGame, and NewGame's sign-on line: none runs while a
+    # demo plays, which is why the switch reloads.
+    check(len(touches) == 3, f"this+{force:#x} is touched in exactly 3 places: {[hex(t) for t in touches]}")
+
+    # -- 7. GetFileName (demo_player_file.rs, #1400) ------------------------
+    file_src = RUST_FILE_NAME.read_text(encoding="utf-8")
+    checked = re.search(r"const CHECKED_BUILDS: \[&str; \d+\] = \[([^\]]*)\];", file_src)
+    checked = re.findall(r'"([^"]+)"', checked.group(1)) if checked else []
+    if build in checked:
+        get_name = rust_const(file_src, "SLOT_GET_FILE_NAME")
+        field = rust_const(file_src, "FIELD_FILE_NAME")
+        texts = [t for _, t in dp.body(entries[get_name], 0x10)][:2]
+        check(texts == [f"lea eax, [ecx + {field:#x}]", "ret"],
+              f"slot {get_name} GetFileName returns this+{field:#x}")
+        load = [t for _, t in dp.body(entries[SLOT_LOAD_GAME], 0x200)]
+        at = next((i for i, t in enumerate(load) if t == f"lea eax, [esi + {field:#x}]"), None)
+        check(at is not None and any(t.startswith("call") for t in load[at:at + 4]),
+              f"slot {SLOT_LOAD_GAME} LoadGame copies the name to this+{field:#x}")
+    else:
+        print(f"skip GetFileName: {build} is not in demo_player_file.rs's CHECKED_BUILDS, "
+              "so a review never trusts its name")
     return ok
 
 
 def main() -> int:
+    extra = build_7561.take()
     games = [Path(a) for a in sys.argv[1:]] or [g for g in DEFAULT_GAMES if g.is_dir()]
+    if extra:
+        games = games + [extra]
+    else:
+        build_7561.skipped()
     if not games:
         return print("no game folders found; pass one") or 2
     src = RUST.read_text(encoding="utf-8")

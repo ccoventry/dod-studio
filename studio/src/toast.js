@@ -1,9 +1,29 @@
+import { logFrontendEvent } from './ipc_bridge.js';
+import { STRINGS } from './strings.js';
+
+/** The activity-log line for a toast (#873): its kind and its text on one
+ *  line, so a log shows what the user was told. */
+export function toastLogLine(message, type = 'info') {
+  return `[toast ${type}] ${String(message).replace(/\s*\n\s*/g, ' ').trim()}`;
+}
+
 /**
  * `action` ({ label, onClick }) adds a button to the toast, e.g. Undo.
  * Clicking it runs onClick and dismisses the toast at once.
+ * Every toast is also written to the activity log (#873).
+ * The same text and kind already on screen isn't shown a second time (#1097).
+ * `sticky` keeps it up until its action or its close button is clicked
+ * (`duration` is then ignored), for one the user has to act on (#1373).
  */
-export function showToast(message, type = 'info', duration = 3000, { action } = {}) {
+export function showToast(message, type = 'info', duration = 3000, { action, sticky = false } = {}) {
   let container = document.querySelector('#toast-container');
+  const className = `toast toast-${type}`;
+  if (!action && container && [...container.children].some(
+    (t) => t.className === className && t.textContent === String(message),
+  )) return;
+
+  logFrontendEvent(toastLogLine(message, type));
+
   if (!container) {
     container = document.createElement('div');
     container.id = 'toast-container';
@@ -12,26 +32,42 @@ export function showToast(message, type = 'info', duration = 3000, { action } = 
   }
 
   const toast = document.createElement('div');
-  toast.className = `toast toast-${type}`;
+  toast.className = className;
   toast.textContent = message;
 
-  let bg = '#2196f3';
-  if (type === 'success') bg = '#4caf50';
-  if (type === 'error') bg = '#f44336';
-  if (type === 'warning') bg = '#ff9800';
+  let bg = 'var(--info-bright)';
+  if (type === 'success') bg = 'var(--ok)';
+  if (type === 'error') bg = 'var(--danger)';
+  if (type === 'warning') bg = 'var(--warn-deep)';
 
-  toast.style.cssText = `background: ${bg}; color: #fff; padding: 10px 16px; border-radius: 4px; font-family: sans-serif; font-size: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); transition: all 0.3s ease; opacity: 1;`;
+  toast.style.cssText = `background: ${bg}; color: var(--text-strong); padding: 10px 16px; border-radius: 4px; font-family: sans-serif; font-size: 14px; box-shadow: 0 4px 12px var(--shade-30); transition: all 0.3s ease; opacity: 1;`;
 
   if (action) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = action.label;
-    button.style.cssText = 'margin-left: 12px; background: transparent; color: #fff; border: 1px solid rgba(255,255,255,0.7); border-radius: 3px; padding: 2px 8px; cursor: pointer; font-size: 13px;';
+    button.style.cssText = 'margin-left: 12px; background: transparent; color: var(--text-strong); border: 1px solid var(--wash-70); border-radius: 3px; padding: 2px 8px; cursor: pointer; font-size: 13px;';
     button.addEventListener('click', () => {
       action.onClick();
       if (toast.parentNode === container) container.removeChild(toast);
     });
     toast.appendChild(button);
+  }
+
+  if (sticky) {
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'toast-close';
+    close.textContent = '×';
+    close.title = STRINGS.TOAST_DISMISS;
+    close.setAttribute('aria-label', STRINGS.TOAST_DISMISS);
+    close.style.cssText = 'margin-left: 8px; background: transparent; color: var(--text-strong); border: none; cursor: pointer; font-size: 15px; line-height: 1;';
+    close.addEventListener('click', () => {
+      if (toast.parentNode === container) container.removeChild(toast);
+    });
+    toast.appendChild(close);
+    container.appendChild(toast);
+    return toast;
   }
 
   container.appendChild(toast);

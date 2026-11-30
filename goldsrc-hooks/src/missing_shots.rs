@@ -39,9 +39,49 @@
 //!   `_shoot` sample with its entity. A restart waits one frame for its own
 //!   event; one that arrives, either side of it, cancels the stand-in.
 //!
-//! Only while an HLTV demo plays (`IsSpectateOnly()`), and only with
-//! `ds_spec_match_pov 1`. Off by default. `2` also logs every round it
-//! plays, not only the first twenty.
+//! ## One switch, a path per kind of demo
+//!
+//! [`NAME`] (`ds_sound_restore_gunshots`, default 1; `2` also logs every
+//! round played, not only the first twenty) picks what runs from what is
+//! playing ([`Playing::paths`]), the way `ds_map_hide_asset` picks its hook
+//! from what it hides (#1036):
+//!
+//! - **HLTV demo** (`IsSpectateOnly()`): this module, every player.
+//! - **POV demo, other players:** this module, every player but the
+//!   recorder (below).
+//! - **POV demo, the recorder:** `pov_recorder_shots`, from the clip count
+//!   the server sends him (#1029). His rounds are his client's own predicted
+//!   events, which never pass `EV_PlaySound` before the restart is seen.
+//! - **Live play:** nothing.
+//!
+//! It was part of `ds_spec_match_pov` until #1036, which keeps the rest of
+//! matching POV (viewmodel animations, crosshair, eye height, gun lowering)
+//! and has no say over gunshots any more.
+//!
+//! ## POV demos: the other players
+//!
+//! A POV demo loses other players' rounds the same way: about one in seven
+//! that the recorder saw fired has no fire event (14.4% of 518,947 rounds in
+//! view, 361 demos from 27 recorders, #1036), and in game they play nothing.
+//! So while a POV demo plays, the same detection runs for every player but
+//! the recorder, with two differences:
+//!
+//! - **Only players in the latest update.** A POV recording carries only the
+//!   players the recorder could see; one out of view keeps the state it was
+//!   last sent, and coming back into view would look like a restart. A
+//!   player whose `messagenum` is not the newest is forgotten until seen
+//!   again.
+//! - **A slightly wider window for an event that came first.** Over the same
+//!   361 demos, 97.2% of the rounds that kept their event had it in the very
+//!   message the restart came in, and 0.2% one message (1-20 ms) before it;
+//!   6 of 444,099 came after. So a real shot heard up to
+//!   [`POV_HEARD_BEFORE_SECONDS`] before the restart, or on the frame before
+//!   it, is that round's (see [`had_its_event`]). Anything further away is a
+//!   neighbouring round of the burst (80-200 ms), and does not count.
+//!
+//! The recorder's own rounds are left alone here: they reach the demo as the
+//! client's own predicted events, not from the server, and need another
+//! signal, the clip count (`pov_recorder_shots`, #1029).
 //!
 //! ## What it cannot do
 //!
@@ -61,29 +101,36 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
-use crate::engine::{
-    self, ClEngineFuncsPartial, ClEntityS, CvarSPartial, EventHandlerFn, ModelSPartial,
-};
+use crate::engine::{self, ClEngineFuncsPartial, ClEntityS, EventHandlerFn, ModelSPartial};
+use crate::names::console_name;
+use crate::setting::Setting;
 
-/// The cvar this follows, for its own messages. Registered in `commands.rs`.
-const NAME: &str = crate::names::SPEC_MATCH_POV;
+/// The one switch for every path (see the module docs). Registered in
+/// `commands/install.rs`; `pov_recorder_shots` reads it through [`level`].
+pub const NAME: &str = console_name!("sound_restore_gunshots");
+
+/// How long before its restart a real shot can be heard and still be that
+/// round's, in a POV demo. The measured spread is 1-20 ms (see the module
+/// docs); a neighbouring round of a burst is 80 ms or more away.
+const POV_HEARD_BEFORE_SECONDS: f64 = 0.025;
 
 /// `event_args_t` (`common/event_args.h`), what a fire handler is passed.
+/// `pov_recorder_shots` builds them too.
 #[repr(C)]
 #[derive(Default)]
-struct EventArgs {
-    flags: i32,
-    entindex: i32,
-    origin: [f32; 3],
-    angles: [f32; 3],
-    velocity: [f32; 3],
-    ducking: i32,
-    fparam1: f32,
-    fparam2: f32,
-    iparam1: i32,
-    iparam2: i32,
-    bparam1: i32,
-    bparam2: i32,
+pub(crate) struct EventArgs {
+    pub(crate) flags: i32,
+    pub(crate) entindex: i32,
+    pub(crate) origin: [f32; 3],
+    pub(crate) angles: [f32; 3],
+    pub(crate) velocity: [f32; 3],
+    pub(crate) ducking: i32,
+    pub(crate) fparam1: f32,
+    pub(crate) fparam2: f32,
+    pub(crate) iparam1: i32,
+    pub(crate) iparam2: i32,
+    pub(crate) bparam1: i32,
+    pub(crate) bparam2: i32,
 }
 
 const _: () = assert!(size_of::<EventArgs>() == 72);
@@ -232,18 +279,126 @@ const SPREAD: f32 = 0.04;
 /// was being tracked no longer follows from what is seen now.
 const TRACKING_GAP_SECONDS: f64 = 0.5;
 
-static CVAR: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
 static WANTED: AtomicBool = AtomicBool::new(false);
-/// `ds_spec_match_pov 2`: a log line for every round, not only the first
-/// few. For checking a session against the offline probe.
+/// [`NAME`] `2`: a log line for every round, not only the first few. For
+/// checking a session against the offline probe.
 static EVERY_ROUND: AtomicBool = AtomicBool::new(false);
-/// What to do when there is no cvar to read: the fallback command's value.
-static WITHOUT_A_CVAR: AtomicBool = AtomicBool::new(false);
+/// [`NAME`]'s cvar, or, when it could not be one, on, as the cvar's
+/// default is.
+pub static SETTING: Setting = Setting::new(NAME, true);
 
-/// Sets the switch on the path where cvar registration failed and the
-/// command handler holds the value instead.
-pub fn set_without_a_cvar(wanted: bool) {
-    WITHOUT_A_CVAR.store(wanted, Ordering::Relaxed);
+/// [`NAME`]'s value: its cvar, or its default (on) without one. `0` off,
+/// `1` on, `2` on and logging every round.
+pub(crate) fn level() -> f32 {
+    SETTING
+        .value()
+        .unwrap_or_else(|| f32::from(u8::from(SETTING.on())))
+}
+
+/// Whether [`NAME`] is on, for `ds_debug_status`.
+pub fn enabled() -> bool {
+    level() != 0.0
+}
+
+/// Whether a [`level`] asks for a log line for every round.
+pub(crate) fn logs_every_round(level: f32) -> bool {
+    level >= 2.0
+}
+
+/// What kind of demo is playing, which decides the paths and the players.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Playing {
+    /// Live play, no demo, or a POV demo whose recorder can't be named.
+    Nothing,
+    /// An HLTV demo.
+    Hltv,
+    /// A POV demo recorded by player `recorder`.
+    Pov { recorder: usize },
+}
+
+/// Which restorations run for a kind of demo, with [`NAME`] on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Paths {
+    /// This module's body-restart path, for the players [`Playing::tracks`]
+    /// names.
+    pub(crate) bodies: bool,
+    /// `pov_recorder_shots`' clip-drop path, for the recorder.
+    pub(crate) recorders_clip: bool,
+}
+
+impl Playing {
+    /// For noticing a change between frames.
+    fn code(self) -> i32 {
+        match self {
+            Playing::Nothing => 0,
+            Playing::Hltv => 1,
+            Playing::Pov { recorder } => 100 + recorder as i32,
+        }
+    }
+
+    /// The paths this kind of demo runs (the module docs say why).
+    pub(crate) fn paths(self) -> Paths {
+        match self {
+            Playing::Nothing => Paths {
+                bodies: false,
+                recorders_clip: false,
+            },
+            Playing::Hltv => Paths {
+                bodies: true,
+                recorders_clip: false,
+            },
+            Playing::Pov { .. } => Paths {
+                bodies: true,
+                recorders_clip: true,
+            },
+        }
+    }
+
+    /// Whether player `slot`'s rounds are the body path's to restore.
+    fn tracks(self, slot: usize) -> bool {
+        match self {
+            Playing::Nothing => false,
+            Playing::Hltv => true,
+            // The recorder's own rounds are the client's predicted events,
+            // which this signal can't pair: `pov_recorder_shots`' (#1029).
+            Playing::Pov { recorder } => slot != recorder,
+        }
+    }
+
+    /// The POV recorder whose rounds the clip-drop path restores, if any.
+    pub(crate) fn clip_recorder(self) -> Option<usize> {
+        match self {
+            Playing::Pov { recorder } if self.paths().recorders_clip => Some(recorder),
+            _ => None,
+        }
+    }
+}
+
+static PLAYING: AtomicI32 = AtomicI32::new(0);
+
+/// Whether a restart seen on frame `now` (at playback time `now_at`) came
+/// with its own fire event: a real shot of that player's heard on frame
+/// `heard` (zero for none) at `heard_at`. A restart this says no to waits one
+/// more frame for an event behind it (`on_shot_sound`), then gets its
+/// stand-in.
+///
+/// Either side of one frame, as in an HLTV demo; in a POV demo also anything
+/// up to [`POV_HEARD_BEFORE_SECONDS`] before, the measured spread of an event
+/// that came a message ahead of its restart.
+fn had_its_event(playing: Playing, heard: u32, heard_at: f64, now: u32, now_at: f64) -> bool {
+    if heard_with(heard, now) {
+        return true;
+    }
+    matches!(playing, Playing::Pov { .. })
+        && heard != 0
+        && (0.0..=POV_HEARD_BEFORE_SECONDS).contains(&(now_at - heard_at))
+}
+
+/// Whether a player is in the update the client last read: an entity left
+/// out of it keeps the state it was last sent (`messagenum` is the update it
+/// came in).
+fn in_latest_update(messagenum: i32, latest: i32) -> bool {
+    messagenum == latest
 }
 
 // What each player's body was last seen doing.
@@ -257,6 +412,8 @@ static PENDING: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
 /// The frame number a real shot was heard on and not yet paired with a
 /// restart. Zero for none.
 static HEARD: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
+/// The playback time (`engine::client_time`, as bits) [`HEARD`] was set at.
+static HEARD_AT: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
 /// The weapon each player holds, and the one before it, as [`WEAPONS`]
 /// indices, or -1.
 static HELD_NOW: [AtomicI32; SLOTS] = [const { AtomicI32::new(-1) }; SLOTS];
@@ -278,11 +435,6 @@ static SPREAD_SEED: AtomicU32 = AtomicU32::new(0x2545_f491);
 static PLAYED: AtomicU32 = AtomicU32::new(0);
 static HAD_EVENT: AtomicU32 = AtomicU32::new(0);
 static UNKNOWN_WEAPON: AtomicU32 = AtomicU32::new(0);
-
-/// Called by `commands.rs` once the cvar is registered.
-pub fn set_cvar(cvar: *mut CvarSPartial) {
-    CVAR.store(cvar, Ordering::Release);
-}
 
 /// `"events/weapons/mp40.sc"` -> the index of `mp40` in [`WEAPONS`].
 fn weapon_for_script(script: &[u8]) -> Option<usize> {
@@ -327,7 +479,7 @@ fn restarted(before: (i32, f32), now: (i32, f32)) -> bool {
 /// ones: each wrapped into +-180, and the pitch turned back from the third
 /// of it, negated, that a player's entity state carries. The engine's own
 /// `CL_ParseEvent` does the same.
-fn event_angles(state: [f32; 3]) -> [f32; 3] {
+pub(crate) fn event_angles(state: [f32; 3]) -> [f32; 3] {
     let wrap = |a: f32| {
         let a = a % 360.0;
         if a > 180.0 {
@@ -349,13 +501,45 @@ fn heard_with(heard: u32, now: u32) -> bool {
 
 /// The next stand-in spread value, in `-SPREAD..=SPREAD`. A xorshift step:
 /// nothing here needs to be unpredictable, only not the same every round.
-fn next_spread() -> f32 {
+pub(crate) fn next_spread() -> f32 {
     let mut x = SPREAD_SEED.load(Ordering::Relaxed);
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
     SPREAD_SEED.store(x, Ordering::Relaxed);
     ((x >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * SPREAD
+}
+
+/// Calls `client.dll`'s own fire handler for the `event` script (a name in
+/// [`WEAPONS`]) with `args`, as a stand-in: the sound it makes is not taken
+/// for a recorded round, here or in `pov_recorder_shots`. False when the client
+/// registered no handler for that script.
+pub(crate) fn play_fire_event(event: &str, args: &mut EventArgs) -> bool {
+    let Some(weapon) = WEAPONS.iter().position(|(e, _)| *e == event) else {
+        return false;
+    };
+    let handler = HANDLERS[weapon].load(Ordering::Acquire);
+    if handler.is_null() {
+        return false;
+    }
+    // Safety: a handler `client.dll` registered for exactly this script,
+    // called on the engine thread with the argument block it expects.
+    let handler: EventHandlerFn = unsafe { std::mem::transmute(handler) };
+    STANDING_IN.store(true, Ordering::Relaxed);
+    unsafe { handler((args as *mut EventArgs).cast()) };
+    STANDING_IN.store(false, Ordering::Relaxed);
+    true
+}
+
+/// Whether `event` names one of [`WEAPONS`].
+#[cfg(test)]
+pub(crate) fn is_known_script(event: &str) -> bool {
+    WEAPONS.iter().any(|(e, _)| *e == event)
+}
+
+/// Whether a stand-in's handler is running right now.
+pub(crate) fn standing_in() -> bool {
+    STANDING_IN.load(Ordering::Relaxed)
 }
 
 /// The engine's own `pfnHookEvent`, while it is wrapped.
@@ -438,6 +622,7 @@ pub fn on_shot_sound(entity: i32) {
         return;
     }
     HEARD[slot].store(FRAME_NUMBER.load(Ordering::Relaxed), Ordering::Relaxed);
+    HEARD_AT[slot].store(engine::client_time().to_bits(), Ordering::Relaxed);
 }
 
 fn forget(slot: usize) {
@@ -456,24 +641,55 @@ fn forget_everyone() {
     }
 }
 
-fn playing_hltv_demo(engfuncs: &ClEngineFuncsPartial) -> bool {
+/// What is playing now. For `pov_recorder_shots` too, whose callbacks run
+/// between frames.
+pub(crate) fn playing_now() -> Playing {
+    engine::engfuncs().map_or(Playing::Nothing, playing)
+}
+
+fn playing(engfuncs: &ClEngineFuncsPartial) -> Playing {
     let api = engfuncs.p_demo_api;
-    !api.is_null()
-        && unsafe { ((*api).is_playingback)() } != 0
-        && unsafe { (engfuncs.is_spectate_only)() } != 0
+    if api.is_null() || unsafe { ((*api).is_playingback)() } == 0 {
+        return Playing::Nothing;
+    }
+    if unsafe { (engfuncs.is_spectate_only)() } != 0 {
+        return Playing::Hltv;
+    }
+    // Safety: the engine's own accessor; a demo is playing, so a level is
+    // loaded, and the pointer is checked before it is read.
+    let local = unsafe { (engfuncs.get_local_player)() } as usize;
+    if local == 0 || !crate::crash::readable(local, 4) {
+        return Playing::Nothing;
+    }
+    // Safety: `cl_entity_t` starts with its index, readable as checked.
+    let recorder = unsafe { *(local as *const i32) };
+    usize::try_from(recorder)
+        .ok()
+        .filter(|i| (1..SLOTS).contains(i))
+        .map_or(Playing::Nothing, |recorder| Playing::Pov { recorder })
+}
+
+/// The newest update any player came in, in a POV demo: the recorder's own
+/// entity is in every one.
+fn latest_update(engfuncs: &ClEngineFuncsPartial) -> i32 {
+    (1..SLOTS)
+        .filter_map(|slot| {
+            // Safety: the engine's own accessor, null for an empty slot.
+            let entity = unsafe { (engfuncs.get_entity_by_index)(slot as i32).as_ref() }?;
+            (entity.player != 0).then_some(entity.curstate.messagenum)
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Called every frame from `commands::poll`.
 pub fn poll() {
-    let cvar = CVAR.load(Ordering::Acquire);
-    let value = if cvar.is_null() {
-        f32::from(u8::from(WITHOUT_A_CVAR.load(Ordering::Relaxed)))
-    } else {
-        unsafe { (*cvar).value }
-    };
+    let playing = playing_now();
+    let value = level();
     let wanted = value != 0.0;
-    EVERY_ROUND.store(value >= 2.0, Ordering::Relaxed);
-    if WANTED.swap(wanted, Ordering::Relaxed) != wanted {
+    EVERY_ROUND.store(logs_every_round(value), Ordering::Relaxed);
+    let switched = WANTED.swap(wanted, Ordering::Relaxed) != wanted;
+    if switched {
         unsafe {
             crate::debug::report(&format!(
                 "missing_shots: {} ({NAME})",
@@ -484,6 +700,10 @@ pub fn poll() {
                 }
             ))
         };
+    }
+    // A different kind of demo, or another recorder: nothing tracked carries.
+    let changed = PLAYING.swap(playing.code(), Ordering::Relaxed) != playing.code();
+    if switched || changed {
         forget_everyone();
     }
     if !wanted {
@@ -495,13 +715,19 @@ pub fn poll() {
 
     let now = engine::client_time();
     let last = f64::from_bits(LAST_POLL.swap(now.to_bits(), Ordering::Relaxed));
-    if !playing_hltv_demo(engfuncs) || now - last > TRACKING_GAP_SECONDS {
+    if !playing.paths().bodies || now - last > TRACKING_GAP_SECONDS {
         forget_everyone();
         return;
     }
     let frame_number = FRAME_NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
+    let pov = matches!(playing, Playing::Pov { .. });
+    let latest = if pov { latest_update(engfuncs) } else { 0 };
 
     for slot in 1..SLOTS {
+        if !playing.tracks(slot) {
+            forget(slot);
+            continue;
+        }
         // Safety: the engine's own accessor, null for an empty slot.
         let entity: *mut ClEntityS = unsafe { (engfuncs.get_entity_by_index)(slot as i32) };
         if entity.is_null() {
@@ -512,6 +738,12 @@ pub fn poll() {
         // this is the engine's own thread.
         let entity = unsafe { &*entity };
         if entity.player == 0 {
+            forget(slot);
+            continue;
+        }
+        // Out of the recorder's view: what it shows is old, and coming back
+        // must not look like a restart.
+        if pov && !in_latest_update(entity.curstate.messagenum, latest) {
             forget(slot);
             continue;
         }
@@ -580,7 +812,14 @@ pub fn poll() {
                         CLIP_ROUND[slot].store(round + 1, Ordering::Relaxed);
                     }
                 }
-                if heard_with(HEARD[slot].swap(0, Ordering::Relaxed), frame_number) {
+                let heard_at = f64::from_bits(HEARD_AT[slot].load(Ordering::Relaxed));
+                if had_its_event(
+                    playing,
+                    HEARD[slot].swap(0, Ordering::Relaxed),
+                    heard_at,
+                    frame_number,
+                    now,
+                ) {
                     HAD_EVENT.fetch_add(1, Ordering::Relaxed);
                 } else {
                     let held = [
@@ -685,214 +924,5 @@ pub fn status_line() -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_script_name_finds_its_weapon() {
-        let mp40 = weapon_for_script(b"events/weapons/mp40.sc").unwrap();
-        assert_eq!(WEAPONS[mp40].0, "mp40");
-        // The scripts with no bullet in them are not in the table.
-        assert_eq!(weapon_for_script(b"events/weapons/melee.sc"), None);
-        assert_eq!(weapon_for_script(b"events/weapons/bazooka.sc"), None);
-        assert_eq!(weapon_for_script(b"events/misc/pain.sc"), None);
-    }
-
-    /// Every script named in the table is one the game ships.
-    #[test]
-    fn every_weapon_is_a_real_script() {
-        const SHIPPED: &[&str] = &[
-            "30cal",
-            "bar",
-            "bazooka",
-            "bren",
-            "colt",
-            "enfield",
-            "fg42",
-            "garand",
-            "gewehr",
-            "greasegun",
-            "k43",
-            "kar",
-            "knife",
-            "luger",
-            "m1carbine",
-            "melee",
-            "mg34",
-            "mg42",
-            "mortar",
-            "mp40",
-            "mp44",
-            "piat",
-            "pschreck",
-            "scopedenfield",
-            "scopedkar",
-            "spring",
-            "sten",
-            "thompson",
-            "webley",
-        ];
-        for (event, _) in WEAPONS {
-            assert!(SHIPPED.contains(event), "{event} is not a shipped script");
-        }
-    }
-
-    /// element's quick switch in `monday-wsod25_r07_m1_h1_hltv`: a K98 round
-    /// whose update already has the Luger in hand plays the K98, not the
-    /// Luger.
-    #[test]
-    fn a_round_fired_just_before_a_switch_is_the_old_weapons() {
-        let index = |event: &str| WEAPONS.iter().position(|(e, _)| *e == event);
-        let (kar, luger) = (index("kar"), index("luger"));
-        assert_eq!(fired_with("stand_bolt_shoot", [luger, kar]), kar);
-        assert_eq!(fired_with("stand_bolt_shoot", [kar, luger]), kar);
-        assert_eq!(fired_with("crouch_pistol_shoot", [luger, kar]), luger);
-        // Nothing fires as `rifle` here: the weapon in hand it is.
-        assert_eq!(fired_with("stand_rifle_shoot", [luger, kar]), luger);
-        // The M1 carbine fires as `rifle` held one way and `fcarb` the other.
-        let carbine = index("m1carbine");
-        assert_eq!(fired_with("prone_fcarb_shoot", [luger, carbine]), carbine);
-        assert_eq!(
-            fired_with("bipod_tommy_shoot", [luger, index("fg42")]),
-            index("fg42")
-        );
-    }
-
-    /// Every weapon fires as some body token, and every token the player
-    /// model has for a bullet weapon belongs to one.
-    #[test]
-    fn every_weapon_has_its_body_token() {
-        for (event, _) in WEAPONS {
-            assert!(!fires_as(event).is_empty(), "{event}");
-        }
-        for token in [
-            "rifle", "bolt", "tommy", "fcarb", "mp40", "stg44", "sten", "grease", "pistol", "mg",
-            "bren", "30cal",
-        ] {
-            assert!(
-                WEAPONS
-                    .iter()
-                    .any(|(event, _)| fires_as(event).contains(&token)),
-                "{token}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_held_model_finds_its_weapon() {
-        let name = |model: &str| weapon_for_held_model(model).map(|i| WEAPONS[i].0);
-        assert_eq!(name("models/p_k98.mdl"), Some("kar"));
-        assert_eq!(name("models/p_k98s.mdl"), Some("scopedkar"));
-        assert_eq!(name("models/p_k98s_l.mdl"), Some("scopedkar"));
-        assert_eq!(name("models/p_barbu.mdl"), Some("bar"));
-        assert_eq!(name("models/p_stg44.mdl"), Some("mp44"));
-        assert_eq!(name("models/p_mg42pr.mdl"), Some("mg42"));
-        assert_eq!(name("models/p_enfields.mdl"), Some("scopedenfield"));
-        // `p_barricade` starts with "bar" and is not a BAR.
-        assert_eq!(name("models/p_barricade.mdl"), None);
-        assert_eq!(name("models/p_grenade.mdl"), None);
-        assert_eq!(name("models/p_spade.mdl"), None);
-        assert_eq!(name("models/v_k98.mdl"), None);
-    }
-
-    /// No model stem is claimed by two weapons.
-    #[test]
-    fn no_held_model_is_listed_twice() {
-        let mut seen = std::collections::HashSet::new();
-        for (_, held) in WEAPONS {
-            for stem in *held {
-                assert!(seen.insert(*stem), "{stem} is listed twice");
-            }
-        }
-    }
-
-    /// An all-zero Garand event is the round that pings, which is how every
-    /// restored Garand round came to ping.
-    #[test]
-    fn an_ordinary_round_carries_what_a_recorded_one_does() {
-        assert_eq!(ordinary_args("garand"), [0, 1, 0]);
-        assert_eq!(ordinary_args("k43"), [0, 1, 0]);
-        assert_eq!(ordinary_args("m1carbine"), [0, 1, 0]);
-        assert_eq!(ordinary_args("scopedkar"), [0, 0, 1]);
-        assert_eq!(ordinary_args("bar")[0], 10);
-        assert_eq!(ordinary_args("mp40"), [0, 0, 0]);
-        assert_eq!(ordinary_args("colt"), [0, 0, 0]);
-        assert_eq!(ordinary_args("kar"), [0, 0, 0]);
-        // Every name it knows is a weapon in the table.
-        for event in [
-            "garand",
-            "k43",
-            "m1carbine",
-            "scopedkar",
-            "bar",
-            "mg42",
-            "30cal",
-        ] {
-            assert!(WEAPONS.iter().any(|(e, _)| *e == event), "{event}");
-        }
-    }
-
-    #[test]
-    fn a_reload_or_a_death_means_a_full_clip() {
-        assert!(refills_the_clip("stand_garand_reload"));
-        assert!(refills_the_clip("prone_garand_reload"));
-        assert!(refills_the_clip("die_headshot"));
-        assert!(refills_the_clip("deadback"));
-        assert!(!refills_the_clip("stand_k43_reload"));
-        assert!(!refills_the_clip("stand_pistol_reload"));
-        assert!(!refills_the_clip("stand_rifle_shoot"));
-        assert!(!refills_the_clip(""));
-    }
-
-    #[test]
-    fn only_bullet_weapons_count_as_firing() {
-        assert!(is_bullet_shoot("stand_mp40_shoot"));
-        assert!(is_bullet_shoot("crouch_rifle_shoot"));
-        assert!(is_bullet_shoot("prone_30cal_shoot"));
-        assert!(is_bullet_shoot("sandbag_mg_shoot"));
-        assert!(!is_bullet_shoot("stand_gren_shoot"));
-        assert!(!is_bullet_shoot("crouch_stick_shoot"));
-        assert!(!is_bullet_shoot("stand_knife_shoot"));
-        assert!(!is_bullet_shoot("prone_pschreck_shoot"));
-        assert!(!is_bullet_shoot("stand_mp40_aim"));
-        assert!(!is_bullet_shoot("stand_bolt_stab"));
-        assert!(!is_bullet_shoot("crouch_gren_roll"));
-        assert!(!is_bullet_shoot("hs_covering_fire"));
-    }
-
-    /// The MP40 sawtooth from a real HLTV half: 3, 34, 58, then back to 3.
-    #[test]
-    fn a_frame_stepping_back_or_a_new_sequence_is_a_restart() {
-        assert!(!restarted((52, 3.0), (52, 34.0)));
-        assert!(!restarted((52, 34.0), (52, 58.0)));
-        assert!(restarted((52, 58.0), (52, 3.0)));
-        // A finished animation sits on 255 until the next round.
-        assert!(restarted((52, 255.0), (52, 0.0)));
-        assert!(!restarted((52, 255.0), (52, 255.0)));
-        assert!(restarted((118, 40.0), (52, 11.0)));
-    }
-
-    #[test]
-    fn pitch_is_turned_back_from_the_replicated_third() {
-        // Looking 30 degrees down is replicated as -10.
-        assert_eq!(event_angles([-10.0, 90.0, 0.0]), [30.0, 90.0, 0.0]);
-        // Angles arrive unwrapped.
-        assert_eq!(event_angles([350.0, 270.0, 0.0]), [30.0, -90.0, 0.0]);
-    }
-
-    #[test]
-    fn a_shot_is_paired_with_a_restart_one_frame_either_side() {
-        assert!(heard_with(10, 10));
-        assert!(heard_with(10, 11));
-        assert!(!heard_with(10, 12), "an older shot is another round");
-        assert!(!heard_with(0, 1), "zero is no shot at all");
-    }
-
-    #[test]
-    fn the_spread_stays_inside_its_bound() {
-        for _ in 0..1000 {
-            let s = next_spread();
-            assert!((-SPREAD..=SPREAD).contains(&s), "{s}");
-        }
-    }
-}
+#[path = "missing_shots_tests.rs"]
+mod tests;

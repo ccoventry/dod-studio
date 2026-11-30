@@ -65,7 +65,7 @@ pub struct GameUiBuild {
     pub panel_on_command: usize,
 }
 
-pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
+pub const GAMEUI_BUILDS: [GameUiBuild; 3] = [
     GameUiBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -80,9 +80,16 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         call_site: 0x5_4832,
         panel_on_command: 0x1_c570,
     },
+    GameUiBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        call_site: 0x4_cf7d,
+        panel_on_command: 0x4_69a0,
+    },
 ];
 
-/// `pfnClientCmd`'s slot in `cl_enginefunc_t` (`engine.rs` has the same).
+/// `pfnClientCmd`'s slot in `cl_enginefunc_t` (`engine/client_cmd.rs` has the same).
 const ENGFUNCS_SLOT_CLIENT_CMD: usize = 20;
 
 /// The console command in `command`, if it is `engine <something>`.
@@ -116,7 +123,7 @@ mod hook {
         let Ok(line) = CString::new(line) else {
             return;
         };
-        // Safety: a slot of the engine's function table, as engine.rs reads it.
+        // Safety: a slot of the engine's function table, as engine/client_cmd.rs reads it.
         unsafe {
             let slot = *(engfuncs as *const _ as *const usize).add(ENGFUNCS_SLOT_CLIENT_CMD);
             if slot == 0 {
@@ -151,7 +158,7 @@ mod hook {
         let build = GAMEUI_BUILDS
             .iter()
             .find(|b| identity == Some((b.time_date_stamp, b.size_of_image)))
-            .ok_or("GameUI.dll is a build this was not checked against")?;
+            .ok_or_else(|| crate::pe::unknown_build("GameUI.dll", identity))?;
         let site = base + build.call_site;
         let original = base + build.panel_on_command;
         // Safety: inside the identified image; checked before anything is written.
@@ -235,9 +242,16 @@ mod tests {
 
     #[test]
     fn the_builds_are_told_apart() {
-        assert_ne!(
-            GAMEUI_BUILDS[0].time_date_stamp,
-            GAMEUI_BUILDS[1].time_date_stamp
-        );
+        for (i, a) in GAMEUI_BUILDS.iter().enumerate() {
+            for b in &GAMEUI_BUILDS[i + 1..] {
+                assert_ne!(
+                    (a.time_date_stamp, a.size_of_image),
+                    (b.time_date_stamp, b.size_of_image),
+                    "{} and {}",
+                    a.name,
+                    b.name
+                );
+            }
+        }
     }
 }

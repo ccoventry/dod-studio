@@ -1,8 +1,12 @@
 // strings.js — subset of studio/src/strings.js's STRINGS.ANALYZER,
 // copied verbatim so render.js can be a faithful, low-diff port of
-// analyzer_pane.js's render functions. Keep in sync by hand; there is no
+// analyzer_report.js's render functions. Keep in sync by hand; there is no
 // shared build step between this static site and the desktop app.
 // studio/src/web_analyzer_copy.test.js fails when the two disagree (#238).
+/** The network protocol of older game builds' demos (#239): the game's
+ *  viewdemo refuses one, so DoD Studio plays a converted copy (#1549). */
+const OLDER_BUILD_NETWORK_PROTOCOL = 47;
+
 export const STRINGS = {
   ANALYZER: {
     ANALYZER_TITLE: 'Demo Analyzer',
@@ -48,12 +52,6 @@ export const STRINGS = {
 
     scoreboardHeading: (alliesLabel, alliesScore, cmp, axisScore) => `Scoreboard: ${alliesLabel} (${alliesScore}) ${cmp} Axis (${axisScore})`,
     compareGlyph: (a, b) => (a > b ? '>' : (a === b ? '=' : '<')),
-    durationLong: (h, m, s) => {
-      if (h > 0) return `${h}h ${m}m ${s}s`;
-      if (m > 0) return `${m}m ${s}s`;
-      return `${s}s`;
-    },
-    secondsSuffix: (n) => `${n}s`,
     megabytesLabel: (mb) => `${mb} MB`,
     KD_BADGE_LABEL: 'K/D',
     partialRecordingBoth: (fmt) => `Partial recording — demo started with ${fmt} remaining and ended before the match concluded.`,
@@ -98,7 +96,7 @@ export const STRINGS = {
     KILLS_TITLE: 'Kills',
     DEATHS_TITLE: 'Deaths',
     AVG_LIFESPAN_TITLE: 'Avg. Lifespan',
-    minMaxBadge: (min, max) => `Min: ${min}s / Max: ${max}s`,
+    minMaxBadge: (min, max) => `Min: ${min} / Max: ${max}`,
     WEAPON_BREAKDOWN_TITLE: 'Weapon Breakdown',
     COL_WEAPON: 'Weapon',
     COL_PCT_TOTAL: '% of Total',
@@ -107,6 +105,14 @@ export const STRINGS = {
     COL_WAVE: 'Wave',
     COL_TIME: 'Time',
     COL_DURATION: 'Duration',
+    // #448: engagement distance in the kill list and the player's tables.
+    COL_DISTANCE: 'Distance',
+    COL_AVG_DISTANCE: 'Avg. distance',
+    AVG_DISTANCE_TITLE: 'Avg. Distance',
+    DISTANCE_UNKNOWN_TITLE: 'Position unknown',
+    DISTANCE_AVERAGE_NOTE: 'Averaged over the kills where the position of both players is known; team kills are left out.',
+    distanceMeasured: (measured, total) => `${measured} of ${total} kills`,
+    metres: (m) => `${m.toFixed(1)} m`,
     WEAPON_CATEGORY_GRENADES: 'Grenades',
     WEAPON_CATEGORY_MELEE: 'Melee',
     WEAPON_CATEGORY_ALLIED: 'Allied',
@@ -167,6 +173,14 @@ export const STRINGS = {
     GAME_MOD_LABEL: 'Game mod',
     MAP_NAME_LABEL: 'Map name',
     MAP_CHECKSUM_LABEL: 'Map checksum',
+    // #1539: an HLTV demo's header has no map checksum; its server info does.
+    mapChecksumValue: (info) => {
+      if (info.map_checksum === 0 && Number.isInteger(info.server_info_map_checksum)) {
+        const hex = info.server_info_map_checksum.toString(16).padStart(8, '0');
+        return `${info.server_info_map_checksum} (${hex}), from the server info`;
+      }
+      return String(info.map_checksum);
+    },
     SERVER_INFO_SECTION: 'Server Information',
     SERVER_NAME_LABEL: 'Server name',
     SERVER_ADDRESS_LABEL: 'Server address',
@@ -179,6 +193,10 @@ export const STRINGS = {
     TECH_SPECS_SECTION: 'Technical Specifications',
     DEMO_PROTOCOL_LABEL: 'Demo protocol',
     NETWORK_PROTOCOL_LABEL: 'Network protocol',
+    // #239, #1549: protocol 47 is an older build's; viewdemo refuses it.
+    networkProtocolValue: (protocol) => (protocol === OLDER_BUILD_NETWORK_PROTOCOL
+      ? `${protocol} (older protocol): DoD Studio converts a copy when it plays it`
+      : String(protocol)),
     // #207: what decides whether the pre-Anniversary engine can play it.
     PEAK_ENTITIES_LABEL: 'Most entities in one snapshot',
     peakEntitiesValue: (peak) => (peak > 256

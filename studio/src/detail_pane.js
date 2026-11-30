@@ -1,6 +1,6 @@
 import { switchNavTab } from './nav.js';
 import { openAnalyzerDemo } from './analyzer_pane.js';
-import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame } from './ipc_bridge.js';
+import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer } from './ipc_bridge.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { ensureSteamReady } from './steam_guard.js';
@@ -8,13 +8,20 @@ import { isRangeModified as isKillRangeModified, setStatusByHand, restoreStatus,
 import { STRINGS } from './strings.js';
 import { automaticClipName } from './clip_name.js';
 import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
-import { confirmOverLimit } from './packet_entity_limit.js';
+import { watchPreviewTrim } from './preview_trim_status.js';
+import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
+import { confirmNoCameraData } from './camera_data.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
-import { clockFloor, clockRound } from './time_format.js';
+import { clockFloor, durationText } from './time_format.js';
 import { refreshAfterTyping } from './input_refresh.js';
 import { statusColor as colorOfStatus } from './status_colors.js';
 import { escapeHtml } from './html.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
+import { headshotsCell } from './headshots.js';
+import { flagTagChips } from './flag_tags.js';
+import { fileNameOf } from './path_display.js';
+import { createCaptureHistory } from './capture_history.js';
+import { updateStreakVisuals } from './streak_visuals.js';
 
 let currentDemo = null;
 let currentDemoIdx = null;
@@ -37,13 +44,22 @@ let currentOnDirty = null;
 // The project's Teams list (#445), for the automatic clip name's
 // {team_name} and {opponent}.
 let currentGetProjectTeams = () => null;
+// Each row's capture history (#439), made once the project's take index is known.
+let captureHistory = null;
+// demo_file_recheck.js's ensurePresent: Launch Preview and the analyzer button
+// look at the demo's file first, so one renamed away says so (#21).
+let currentEnsureDemoFiles = async () => true;
 
-// The first argument (every demo) fed Generate All Previews, which a preview
-// that plays the demo in place made unnecessary; main.js still passes it.
-export function initDetailPane(_getAllDemos, onSelectionChange, onDirty, { getProjectTeams } = {}) {
+// The first argument (every demo) names the highlights a take is shared with
+// (capture_history.js).
+export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles } = {}) {
   currentOnSelectionChange = onSelectionChange || null;
   currentOnDirty = onDirty || null;
   if (getProjectTeams) currentGetProjectTeams = getProjectTeams;
+  if (ensureDemoFiles) currentEnsureDemoFiles = ensureDemoFiles;
+  captureHistory = getTakeIndex
+    ? createCaptureHistory({ getTakeIndex, getDemos: getAllDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer })
+    : null;
 }
 
 // ── Running Process Guard (Half-Life Preview Detector) ────────────────────────
@@ -60,7 +76,7 @@ export function initDetailPane(_getAllDemos, onSelectionChange, onDirty, { getPr
 let pendingLaunch = null;
 
 function demoStemFromPath(path) {
-  const base = String(path || '').split(/[\\/]/).pop() || '';
+  const base = fileNameOf(path) || '';
   return base.replace(/\.dem$/i, '');
 }
 
@@ -122,60 +138,27 @@ function updatePreviewButtonStates() {
   if (currentOnSelectionChange) currentOnSelectionChange();
 }
 
-/**
- * Recomputes start_tick/end_tick/kill_count/duration_string/timeline_string
- * from streak.kills[start_index..=end_index]. Mirrors
- * `CaptureStreak::update_visuals` in native/src/patch/types.rs — must be
- * called after any mutation of start_index/end_index so the display and the
- * eventual capture payload (which is built from these same fields) agree.
- */
-export function updateStreakVisuals(streak) {
-  if (!streak.kills || streak.kills.length === 0) return;
+// Re-exported: the recompute lives in streak_visuals.js so the pure Review code can call it too.
+export { updateStreakVisuals };
 
-  // A session saved before start_index/end_index existed (or a streak never
-  // touched by the range editor) may have either as undefined.
-  if (streak.end_index === undefined) streak.end_index = streak.kills.length - 1;
-  if (streak.start_index === undefined) streak.start_index = 0;
-
-  const end = Math.min(streak.end_index, streak.kills.length - 1);
-  const start = Math.min(streak.start_index, end);
-  streak.start_index = start;
-  streak.end_index = end;
-
-  const slice = streak.kills.slice(start, end + 1);
-  streak.start_tick = slice[0][0];
-  streak.end_tick = slice[slice.length - 1][0];
-  streak.kill_count = slice.length;
-
-  const totalSecs = Math.round(Math.max(slice[slice.length - 1][1] - slice[0][1], 0));
-  streak.duration_string = clockRound(totalSecs);
-
-  const parts = slice.map(([, absTime, weapon], i) => {
-    // Falls back to a labelled placeholder rather than an empty string so an
-    // unresolved weapon name (e.g. a missing localization key) can never
-    // leave a blank array element — `Array.prototype.join` would otherwise
-    // render that as an orphaned leading/embedded separator with no name.
-    const weaponClean = String(weapon || '').replace(/^Weapon::/, '').trim() || STRINGS.ANALYZER.WEAPON_UNKNOWN;
-    if (i === 0) return weaponClean;
-    const gapSec = Math.round(Math.max(absTime - slice[i - 1][1], 0));
-    return `(+${clockRound(gapSec)}) ${weaponClean}`;
-  });
-  streak.timeline_string = parts.join(', ');
-}
-
-/** Selects every currently-visible (Player + Min Kills filtered) streak in
+/** Selects every currently-visible (Player filtered) streak in
  *  `currentDemo` — the header checkbox's checked state. Only the rows on
  *  screen: selecting the raw list once checked highlights that were never
  *  rendered and could not be unchecked. The batch groups by (demo, target player), so
  *  each of those became its own chained demo: one 15-row table produced five
  *  passes over the same file. */
 function selectAllVisibleStreaks() {
-  if (!currentDemo || !currentDemo.streaks) return;
+  if (!currentDemo || !currentDemo.streaks) return 0;
+  let changed = 0;
   currentDemo.streaks.forEach(s => {
     // A Skip row stays unticked: it's locked out of every batch (#44).
-    if (isVisibleStreak(currentDemo, s) && !isSkipped(s)) s.selected = true;
+    if (isVisibleStreak(currentDemo, s) && !isSkipped(s) && !s.selected) {
+      s.selected = true;
+      changed += 1;
+    }
   });
   renderDetailView(currentDemo, currentDemoIdx);
+  return changed;
 }
 
 /** Deselects every streak in `currentDemo` — the header checkbox's
@@ -184,21 +167,21 @@ function selectAllVisibleStreaks() {
  *  not show, this is what clears it. Erring wide costs nothing here; erring
  *  narrow leaves a capture running that nobody asked for. */
 function deselectAllStreaks() {
-  if (!currentDemo || !currentDemo.streaks) return;
-  currentDemo.streaks.forEach(s => { s.selected = false; });
+  if (!currentDemo || !currentDemo.streaks) return 0;
+  let changed = 0;
+  currentDemo.streaks.forEach(s => {
+    if (s.selected) {
+      s.selected = false;
+      changed += 1;
+    }
+  });
   renderDetailView(currentDemo, currentDemoIdx);
+  return changed;
 }
 
 // Initialize event listeners for detail pane buttons
 window.addEventListener("DOMContentLoaded", () => {
-  const inputMinKills = document.querySelector('#input-min-kills');
   const btnLaunchPreview = document.querySelector('#btn-launch-preview');
-
-  if (inputMinKills) {
-    inputMinKills.addEventListener('input', () => {
-      renderDetailView(currentDemo, currentDemoIdx);
-    });
-  }
 
   /** Actually invokes launch_demo_preview — shared by the direct click path
    *  (no conflicting process) and the modal's Force Relaunch path. */
@@ -207,12 +190,17 @@ window.addEventListener("DOMContentLoaded", () => {
     const originalLabel = btnLaunchPreview.textContent;
     btnLaunchPreview.textContent = STRINGS.HIGHLIGHTS.LAUNCHING;
     const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
+    // A demo over the engine's entity limit plays a trimmed copy (#207),
+    // made first: the button shows its steps.
+    const stopTrimStatus = await watchPreviewTrim(btnLaunchPreview);
     try {
       await launchDemoPreview(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       showToast(STRINGS.HIGHLIGHTS.PREVIEW_LAUNCHING_TOAST, 'info');
-    } catch (err) {
+      warnUnsupportedEngineBuild();
+    } catch {
       // Already toasted by ipc_bridge.js.
     } finally {
+      stopTrimStatus();
       btnLaunchPreview.textContent = originalLabel;
       updatePreviewButtonStates();
     }
@@ -226,6 +214,7 @@ window.addEventListener("DOMContentLoaded", () => {
     const originalLabel = btnLaunchPreview.textContent;
     btnLaunchPreview.textContent = STRINGS.HIGHLIGHTS.LAUNCHING;
     const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
+    const stopTrimStatus = await watchPreviewTrim(btnLaunchPreview);
     try {
       const sent = await sendPreviewToRunningGame(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       if (sent) {
@@ -233,10 +222,11 @@ window.addEventListener("DOMContentLoaded", () => {
         return true;
       }
       return false;
-    } catch (err) {
+    } catch {
       // Already toasted by ipc_bridge.js; the prompt still offers a way on.
       return false;
     } finally {
+      stopTrimStatus();
       btnLaunchPreview.textContent = originalLabel;
       updatePreviewButtonStates();
     }
@@ -251,9 +241,14 @@ window.addEventListener("DOMContentLoaded", () => {
         return;
       }
       if (!currentDemo || !currentDemo.streaks) return;
+      // Disabled while it looks: a file on a sleeping drive can take a while.
+      btnLaunchPreview.disabled = true;
+      const present = await currentEnsureDemoFiles([currentDemo]);
+      updatePreviewButtonStates();
+      if (!present) return;
       const highlights = allPreviewableStreaks(currentDemo);
-      // The game closes on a demo over its entity limit (#207).
-      if (!(await confirmOverLimit([currentDemo], hlPath, { preview: true }))) return;
+      // A demo with no camera data plays as a frozen view (#920).
+      if (!(await confirmNoCameraData([currentDemo], { preview: true }))) return;
       // A game started with other launch settings is never sent the preview
       // (#666): asked to close it, or stop here.
       const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
@@ -263,7 +258,7 @@ window.addEventListener("DOMContentLoaded", () => {
       let engineAlreadyRunning = false;
       try {
         engineAlreadyRunning = await checkEngineProcesses();
-      } catch (err) {
+      } catch {
         // Already toasted by ipc_bridge.js — fail open rather than blocking
         // a legitimate launch just because the detector itself errored.
       }
@@ -290,7 +285,7 @@ window.addEventListener("DOMContentLoaded", () => {
       processModalForceRelaunchBtn.disabled = true;
       try {
         await killEngineProcesses();
-      } catch (err) {
+      } catch {
         // Already toasted by ipc_bridge.js.
       }
       await new Promise(resolve => setTimeout(resolve, 500));
@@ -333,21 +328,17 @@ window.addEventListener("DOMContentLoaded", () => {
  * Whose highlights `demo.streaks` holds is the scan's decision, the same one
  * the in-game Highlights tab makes (`analysis::highlights`: a POV demo's
  * recorder's, an HLTV demo's everyone's; #247 D18, #573). The table only
- * narrows them, and both filters matter to anything that acts on "all" rows:
- *
- *  1. **The Player filter,** shown when the rows are every player's.
- *  2. **Min Kills.**
+ * narrows them by the Player filter, shown when the rows are every player's,
+ * and that matters to anything that acts on "all" rows.
  *
  * Select All uses this too. When it did not, it checked highlights that were
  * never rendered and could not be unchecked — and since the batch builder
  * groups by (demo, target player), each of those became its own chained demo.
  * One fifteen-row table turned into five passes over the same file.
  */
-function isVisibleStreak(demo, streak, minKills) {
+function isVisibleStreak(demo, streak) {
   if (!demo || !streak) return false;
-  if (listsEveryPlayer(demo) && !matchesPlayer(demo, streak, detailPlayer)) return false;
-  const threshold = minKills ?? parseInt(document.querySelector('#input-min-kills')?.value || "1", 10);
-  return streak.kill_count >= threshold;
+  return !listsEveryPlayer(demo) || matchesPlayer(demo, streak, detailPlayer);
 }
 
 /** The rows are every player's, each naming whose it is: the demo has no
@@ -357,15 +348,12 @@ function listsEveryPlayer(demo) {
   return demo.local_player_index === null || demo.local_player_index === undefined;
 }
 
-/** Every one of `demo`'s highlights, regardless of
- *  Min Kills or checkbox selection (minKills 0 bypasses that half of
- *  isVisibleStreak's filter, keeping only the player filter). Previewing is
- *  how you decide what's worth checking in the first place, not a view of
- *  what's already checked — the bookmark-preview patch has nothing to do
- *  with either filter (see #128). */
+/** Every one of `demo`'s highlights the Player filter shows, ticked or not.
+ *  Previewing is how you decide what's worth checking in the first place,
+ *  not a view of what's already checked (see #128). */
 function allPreviewableStreaks(demo) {
   if (!demo || !demo.streaks) return [];
-  return demo.streaks.filter(s => isVisibleStreak(demo, s, 0));
+  return demo.streaks.filter(s => isVisibleStreak(demo, s));
 }
 
 export function renderDetailView(demo, selectedDemoIdx) {
@@ -383,7 +371,8 @@ export function renderDetailView(demo, selectedDemoIdx) {
       telemetryBtn.onclick = null;
     } else {
       telemetryBtn.disabled = false;
-      telemetryBtn.onclick = () => {
+      telemetryBtn.onclick = async () => {
+        if (!(await currentEnsureDemoFiles([demo]))) return;
         switchNavTab('demo-analyzer');
         openAnalyzerDemo(demo.path);
       };
@@ -397,11 +386,10 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // says exactly that; repeating it in the title was pure redundancy.
     titleEl.textContent = STRINGS.HIGHLIGHTS.DEFAULT_TITLE;
     titleEl.title = '';
-    container.innerHTML = `<p style="color: #888;">${STRINGS.HIGHLIGHTS.EMPTY_SELECT_DEMO}</p>`;
+    container.innerHTML = `<p style="color: var(--text-muted);">${STRINGS.HIGHLIGHTS.EMPTY_SELECT_DEMO}</p>`;
     return;
   }
 
-  const minKills = parseInt(document.querySelector('#input-min-kills')?.value || "1", 10);
   titleEl.textContent = STRINGS.HIGHLIGHTS.detailTitle(demo.name);
   // CSS truncates this with an ellipsis at narrow widths (same treatment as
   // the Master Queue's demo-name column) — the title attribute keeps the
@@ -410,7 +398,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
   container.innerHTML = '';
 
   if (!demo.streaks || demo.streaks.length === 0) {
-    container.innerHTML = `<p style="color: #888;">${STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`;
+    container.innerHTML = `<p style="color: var(--text-muted);">${STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`;
     return;
   }
 
@@ -429,14 +417,16 @@ export function renderDetailView(demo, selectedDemoIdx) {
         <th>${STRINGS.HIGHLIGHTS.COL_SEL} <input type="checkbox" id="detail-select-all-cb" title="${STRINGS.HIGHLIGHTS.SELECT_ALL_CB_TITLE}" /></th>
         <th>${STRINGS.HIGHLIGHTS.COL_KILL_RANGE}</th>
         <th>${STRINGS.HIGHLIGHTS.COL_KILLS}</th>
-        ${showPlayer ? `<th title="${STRINGS.HIGHLIGHTS.COL_PLAYER_TITLE}">${STRINGS.HIGHLIGHTS.COL_PLAYER}</th>` : ''}
-        <th>${STRINGS.HIGHLIGHTS.COL_TIME}</th>
-        <th>${STRINGS.HIGHLIGHTS.COL_DUR}</th>
+        <th title="${STRINGS.HIGHLIGHTS.COL_HEADSHOTS_TITLE}">${STRINGS.HIGHLIGHTS.COL_HEADSHOTS}</th>
+        ${showPlayer ? `<th class="col-wide" title="${STRINGS.HIGHLIGHTS.COL_PLAYER_TITLE}">${STRINGS.HIGHLIGHTS.COL_PLAYER}</th>` : ''}
+        <th class="col-wide">${STRINGS.HIGHLIGHTS.COL_TIME}</th>
+        <th class="col-wide">${STRINGS.HIGHLIGHTS.COL_DUR}</th>
+        <th class="col-stack">${showPlayer ? STRINGS.HIGHLIGHTS.COL_STACK_PLAYER : STRINGS.HIGHLIGHTS.COL_STACK}</th>
         <th>${STRINGS.HIGHLIGHTS.COL_STATUS}</th>
-        <th>${STRINGS.HIGHLIGHTS.COL_CLIP_NAME}</th>
+        <th class="col-clip-name">${STRINGS.HIGHLIGHTS.COL_CLIP_NAME}</th>
         <th title="${STRINGS.HIGHLIGHTS.COL_REVIEW_TITLE}">${STRINGS.HIGHLIGHTS.COL_REVIEW}</th>
         <th class="col-notes">${STRINGS.HIGHLIGHTS.COL_NOTES}</th>
-        <th>${STRINGS.HIGHLIGHTS.COL_DETAILS}</th>
+        <th class="col-details">${STRINGS.HIGHLIGHTS.COL_DETAILS}</th>
       </tr>
     </thead>
     <tbody></tbody>
@@ -444,16 +434,16 @@ export function renderDetailView(demo, selectedDemoIdx) {
   const tbody = table.querySelector('tbody');
 
   // Sequential display numbering is tracked separately from the streak's
-  // position in demo.streaks — POV/min-kills filtering below skips entries,
+  // position in demo.streaks — the Player filter below skips entries,
   // and Row # must count only rows actually rendered (matches dev's
   // `filtered_indices` + `row_idx + 1` behavior), not the raw array index.
   let renderedRowNum = 0;
 
   demo.streaks.forEach((streak, streakIdx) => {
-    // Both filters live in isVisibleStreak so Select All applies exactly the
+    // The filter lives in isVisibleStreak so Select All applies exactly the
     // same rule. They disagreed once, and the result was five chained demos
     // from a fifteen-row table.
-    if (!isVisibleStreak(demo, streak, minKills)) {
+    if (!isVisibleStreak(demo, streak)) {
       return;
     }
 
@@ -470,7 +460,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     const rowNum = renderedRowNum;
 
     const tr = document.createElement('tr');
-    tr.style.borderBottom = '1px solid #333';
+    tr.style.borderBottom = '1px solid var(--border-soft)';
     // #44: a Skip row is dimmed, unticked and locked.
     const skipped = isSkipped(streak);
     if (skipped) {
@@ -479,7 +469,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     }
 
     // Time matches the demo player's clock; see highlight_time.js (#464).
-    const durSecs = highlightDurationSeconds(streak, demo.tickrate).toFixed(1);
+    const durSecs = highlightDurationSeconds(streak, demo.tickrate);
     const timeStr = clockFloor(highlightStartSeconds(streak, demo.tickrate));
 
     // Details: precomputed weapon/timing chain from the backend
@@ -495,36 +485,41 @@ export function renderDetailView(demo, selectedDemoIdx) {
 
     // Set by capture_pane.js's capture_takes_verified handler when this
     // highlight's take was an overlap merge covering more than one highlight
-    // (builder.rs's merge loop) — surfaced so it's obvious at a glance why
+    // (builder/blocks.rs's cut_blocks) — surfaced so it's obvious at a glance why
     // two rows flipped to Captured together instead of independently.
     const mergedBadge = streak.mergedTakeKey
-      ? `<span title="${STRINGS.HIGHLIGHTS.mergedBadgeTitle(streak.mergedCount)}" style="margin-left:6px;font-size:0.75em;color:#ff9800;border:1px solid #ff9800;border-radius:2px;padding:1px 4px;cursor:help;">${escapeHtml(STRINGS.HIGHLIGHTS.mergedTakeBadge(streak.mergedTakeKey.split('/').pop()))}</span>`
+      ? `<span title="${STRINGS.HIGHLIGHTS.mergedBadgeTitle(streak.mergedCount)}" style="margin-left:6px;font-size:0.75em;color:var(--warn-deep);border:1px solid var(--warn-deep);border-radius:2px;padding:1px 4px;cursor:help;">${escapeHtml(STRINGS.HIGHLIGHTS.mergedTakeBadge(streak.mergedTakeKey.split('/').pop()))}</span>`
       : '';
 
     const byHandMark = streak.statusByHand
-      ? `<span class="status-by-hand-mark" title="${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_TITLE}" style="margin-left:4px;color:#aaa;cursor:help;">${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_MARK}</span>`
+      ? `<span class="status-by-hand-mark" title="${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_TITLE}" style="margin-left:4px;color:var(--text-subtle);cursor:help;">${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_MARK}</span>`
       : '';
 
     tr.innerHTML = `
-      <td style="padding: 8px;">${rowNum}</td>
-      <td style="padding: 8px;">
+      <td>${rowNum}</td>
+      <td>
         <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : ''} />
       </td>
-      <td style="padding: 8px;">
-        <div style="display:flex;align-items:center;gap:4px;${isRangeModified ? 'color:#ff9800;' : ''}">
+      <td>
+        <div style="display:flex;align-items:center;gap:4px;${isRangeModified ? 'color:var(--warn-deep);' : ''}">
           <input type="number" class="kr-start-input" min="1" max="${maxKillIdx + 1}"
-                 value="${streak.start_index + 1}" style="width:38px;background:#1a1a1a;color:inherit;border:1px solid #444;border-radius:2px;" />
+                 value="${streak.start_index + 1}" style="width:38px;background:var(--surface-inset);color:inherit;border:1px solid var(--border-mid);border-radius:2px;" />
           <span>-</span>
           <input type="number" class="kr-end-input" min="1" max="${maxKillIdx + 1}"
-                 value="${streak.end_index + 1}" style="width:38px;background:#1a1a1a;color:inherit;border:1px solid #444;border-radius:2px;" />
-          ${isRangeModified ? `<button type="button" class="kr-reset-btn" title="${STRINGS.HIGHLIGHTS.KR_RESET_TITLE}" style="background:transparent;border:1px solid #555;border-radius:2px;color:#aaa;cursor:pointer;">↺</button>` : ''}
+                 value="${streak.end_index + 1}" style="width:38px;background:var(--surface-inset);color:inherit;border:1px solid var(--border-mid);border-radius:2px;" />
+          ${isRangeModified ? `<button type="button" class="kr-reset-btn" title="${STRINGS.HIGHLIGHTS.KR_RESET_TITLE}" style="background:transparent;border:1px solid var(--border-accent);border-radius:2px;color:var(--text-subtle);cursor:pointer;">↺</button>` : ''}
         </div>
       </td>
-      <td style="padding: 8px; font-weight: bold;">${streak.kill_count}</td>
-      ${showPlayer ? `<td class="streak-player" style="padding: 8px;">${escapeHtml(streak.target_player || '')}</td>` : ''}
-      <td style="padding: 8px;">${timeStr}</td>
-      <td style="padding: 8px;">${STRINGS.HIGHLIGHTS.secondsSuffix(durSecs)}</td>
-      <td style="padding: 8px;">
+      <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}</td>
+      <td class="streak-headshots">${headshotsCell(streak)}</td>
+      ${showPlayer ? `<td class="streak-player col-wide">${escapeHtml(streak.target_player || '')}</td>` : ''}
+      <td class="col-wide">${timeStr}</td>
+      <td class="streak-duration col-wide">${durationText(durSecs)}</td>
+      <td class="col-stack streak-stack" title="${escapeHtml(timelineText)}">
+        ${showPlayer ? `<div class="streak-stack-player" title="${escapeHtml(STRINGS.HIGHLIGHTS.stackedPlayerTitle(streak.target_player || '', timelineText))}">${escapeHtml(streak.target_player || '')}</div>` : ''}
+        <div class="streak-stack-when">${STRINGS.HIGHLIGHTS.stackedWhen(timeStr, durationText(durSecs))}</div>
+      </td>
+      <td>
         <select class="streak-status-select" style="color: ${statusColor}; font-size: 0.85em;">
           ${STRINGS.HIGHLIGHTS.STATUS_OPTIONS.map(s =>
             // Each option in its own colour, not the selected one's (#527).
@@ -532,10 +527,10 @@ export function renderDetailView(demo, selectedDemoIdx) {
           ).join('')}
         </select>${byHandMark}${mergedBadge}
       </td>
-      <td style="padding: 8px;">
-        <input type="text" class="streak-clip-name-input" spellcheck="false" title="${STRINGS.HIGHLIGHTS.CLIP_NAME_INPUT_TITLE}" style="background: #1a1a1a; color: #fff; border: 1px solid #444; border-radius: 3px; padding: 2px; width: 100%; min-width: 14em;" />
+      <td>
+        <input type="text" class="streak-clip-name-input" spellcheck="false" title="${STRINGS.HIGHLIGHTS.CLIP_NAME_INPUT_TITLE}" style="background: var(--surface-inset); color: var(--text-strong); border: 1px solid var(--border-mid); border-radius: 3px; padding: 2px; width: 100%;" />
       </td>
-      <td style="padding: 8px;">
+      <td>
         <select class="streak-curation-select" style="font-size: 0.85em;">
           <option value="" ${!streak.curation ? 'selected' : ''}>${STRINGS.HIGHLIGHTS.CURATION_UNREVIEWED}</option>
           <option value="${CURATION.KEEP}" ${streak.curation === CURATION.KEEP ? 'selected' : ''}>${STRINGS.HIGHLIGHTS.CURATION_KEEP}</option>
@@ -543,10 +538,10 @@ export function renderDetailView(demo, selectedDemoIdx) {
           <option value="${CURATION.SKIP}" ${skipped ? 'selected' : ''}>${STRINGS.HIGHLIGHTS.CURATION_SKIP}</option>
         </select>
       </td>
-      <td style="padding: 8px;">
+      <td>
         <textarea class="streak-notes-input" rows="2" placeholder="${escapeHtml(STRINGS.HIGHLIGHTS.NOTES_PLACEHOLDER)}">${escapeHtml(streak.notes)}</textarea>
       </td>
-      <td class="details-cell" title="${escapeHtml(timelineText)}">${escapeHtml(timelineText)}</td>
+      <td class="details-cell col-details" title="${escapeHtml(timelineText)}">${escapeHtml(timelineText)}</td>
     `;
 
     const cb = tr.querySelector('.streak-select-cb');
@@ -651,6 +646,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     });
 
     tbody.appendChild(tr);
+    captureHistory?.attach(tr, demo, streak);
   });
 
   // Header checkbox tri-state, reflecting only the same visible rows the
@@ -659,36 +655,39 @@ export function renderDetailView(demo, selectedDemoIdx) {
   const selectAllHeaderCb = table.querySelector('#detail-select-all-cb');
   if (selectAllHeaderCb) {
     // Skip rows can't be ticked, so they don't count toward "all ticked".
-    const visibleStreaks = demo.streaks.filter(s => isVisibleStreak(demo, s, minKills) && !isSkipped(s));
+    const visibleStreaks = demo.streaks.filter(s => isVisibleStreak(demo, s) && !isSkipped(s));
     const selectedVisible = visibleStreaks.filter(s => s.selected).length;
     selectAllHeaderCb.checked = visibleStreaks.length > 0 && selectedVisible === visibleStreaks.length;
     selectAllHeaderCb.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;
     selectAllHeaderCb.addEventListener('change', (e) => {
-      if (e.target.checked) selectAllVisibleStreaks();
-      else deselectAllStreaks();
+      const changed = e.target.checked ? selectAllVisibleStreaks() : deselectAllStreaks();
+      // Ticks are saved in the project, so they mark it unsaved as a row's
+      // own checkbox does; without this a quiet save (#1346, #1347) wrote
+      // them with no "unsaved" shown first.
+      if (changed > 0 && currentOnDirty) currentOnDirty();
     });
   }
 
-  if (showPlayer) container.appendChild(playerFilterRow(demo, minKills));
+  if (showPlayer) container.appendChild(playerFilterRow(demo));
   tableWrapper.appendChild(table);
   container.appendChild(tableWrapper);
 }
 
 /** The Player filter above an HLTV demo's table: everyone, or one player's
- *  highlights, each with how many Min Kills keeps. */
-function playerFilterRow(demo, minKills) {
-  const players = playersOf(demo, minKills);
+ *  highlights, each with how many they have. */
+function playerFilterRow(demo) {
+  const players = playersOf(demo);
   const row = document.createElement('div');
   row.className = 'detail-player-filter-row';
   // Sticky: an HLTV table runs to 150+ rows, and the filter is what shortens it.
-  row.style.cssText = 'display:flex;align-items:center;gap:6px;margin:4px 0 6px;padding:4px 0;position:sticky;top:0;z-index:2;background:#1e1e1e;';
+  row.style.cssText = 'display:flex;align-items:center;gap:6px;margin:4px 0 6px;padding:4px 0;position:sticky;top:0;z-index:2;background:var(--bg-panel);';
   const label = document.createElement('label');
   label.htmlFor = 'detail-player-filter';
   label.textContent = STRINGS.HIGHLIGHTS.PLAYER_FILTER_LABEL;
   const select = document.createElement('select');
   select.id = 'detail-player-filter';
   select.title = STRINGS.HIGHLIGHTS.PLAYER_FILTER_TITLE;
-  select.style.cssText = 'padding:3px 6px;font-size:12px;background:#1a1a1a;color:#fff;border:1px solid #444;border-radius:3px;max-width:260px;';
+  select.style.cssText = 'padding:3px 6px;font-size:12px;background:var(--surface-inset);color:var(--text-strong);border:1px solid var(--border-mid);border-radius:3px;max-width:260px;';
   const total = players.reduce((n, p) => n + p.count, 0);
   const all = new Option(STRINGS.HIGHLIGHTS.playerFilterAll(total), '');
   select.append(all, ...players.map((p) => new Option(STRINGS.HIGHLIGHTS.playerFilterOption(p.name, p.count), p.name)));

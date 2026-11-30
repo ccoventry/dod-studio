@@ -10,7 +10,7 @@ where it lands.
 `spectator_text.rs`, the camera mode name:
 
   1. The signature matches exactly once, a few instructions after
-     `push "#Spec_Mode%d"` (so it is `CHudSpectator::SetMode`).
+     `push "#Spec_Mode%d"` (so it is `CHudSpectator::SetModes`).
   2. The patched span is one `call`, to the function the `TextMsg` message
      thunk (`msglog.rs`'s table) calls: `MsgFunc_TextMsg`.
   3. Every `ret` in that function is `ret 0xc`, and exactly three arguments
@@ -30,6 +30,8 @@ where it lands.
   8. The signature matches once; `JE_AT` and `SKIP_AT` are short `je`s; the
      skip follows `test esi, esi`, the draw after it starts with `fld`, and its
      target is the function's epilogue (no x87 instruction before the `ret`).
+     `TEAM_OPERAND_AT` is the address operand of a 7-byte `cmp [imm32], 2`,
+     the team test #907 points at the watched player's team.
 
 `overview_speaker.rs`:
 
@@ -44,7 +46,7 @@ where it lands.
  11. `MsgFunc_TextMsg`'s destination-4 case posts to the same object whose
      hold `clan_text::end_center_line` clears.
 
-All five patched spans:
+All six patched spans:
 
  12. Nothing in `.text` branches into the middle of one.
 
@@ -233,7 +235,7 @@ def main() -> int:
         start = hits[0]
         spec_mode = im.cstr_rva(b"#Spec_Mode%d")
         pushes = [i for i in im.dis(start - 0x40, 0x40) if i.mnemonic == "push" and i.op_str == hex(spec_mode + im.base)]
-        check(pushes, 'it follows `push "#Spec_Mode%d"` (CHudSpectator::SetMode)', 'no `push "#Spec_Mode%d"` in the 0x40 bytes before it')
+        check(pushes, 'it follows `push "#Spec_Mode%d"` (CHudSpectator::SetModes)', 'no `push "#Spec_Mode%d"` in the 0x40 bytes before it')
         site = start + at
         ins = im.one(site)
         check(ins.mnemonic == "call" and ins.size == len(hidden) and im.target(ins) == textmsg,
@@ -320,6 +322,12 @@ def main() -> int:
         check(tail and tail[-1].mnemonic == "ret" and not fpu and all(i.mnemonic in ("pop", "mov", "ret") for i in tail),
               f"its target +{exit_:#x} is the epilogue: {' / '.join(i.mnemonic + ' ' + i.op_str for i in tail)}",
               f"its target +{exit_:#x}: {[(i.mnemonic, i.op_str) for i in tail]}")
+        team_at = rust_usize(osrc, "TEAM_OPERAND_AT")
+        cmp = im.one(start + team_at - 2)
+        check(cmp.mnemonic == "cmp" and cmp.op_str.endswith(", 2") and cmp.size == 7,
+              f"+{start + team_at - 2:#x} is `cmp {cmp.op_str}` (the team test whose address #907 points at the watched player's team)",
+              f"+{start + team_at - 2:#x} is `{cmp.mnemonic} {cmp.op_str}`")
+        spans.append(("the camera team test's address", start + team_at, 4))
         spans.append(("the camera sprite je", start + je_at, 2))
         spans.append(("the camera draw je", start + skip_at, 2))
 
