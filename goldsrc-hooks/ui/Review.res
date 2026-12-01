@@ -12,7 +12,7 @@
 		"enabled"		"1"
 		"labelText"		"No review running."
 		"textAlignment"		"west"
-		"helptext"		"Which highlight this is, and how many are left to answer."
+		"helptext"		"Which demo and highlight this is, its place in the whole review, and how many are left to answer."
 	}
 	"ReviewDetail"
 	{

@@ -152,6 +152,7 @@ fn the_box_shows_the_header_in_every_phase() {
     let mut review = review_of(vec![h, highlight("a", None)], playing());
     let expected = vec![
         "Highlight 1 of 2 | 4 kills | answered yes",
+        "1 left to answer",
         "Player m00cat",
         "Kills 2-3 (was 1-4)",
         "Note: nice flick",
@@ -177,9 +178,10 @@ fn a_long_note_takes_more_lines_in_the_header() {
     h.note = "word ".repeat(30);
     let review = review_of(vec![h], playing());
     let header = header_text(&review, None, 1.0);
-    // Title, range and three note lines; no player in the queue.
-    assert_eq!(header.len(), 5);
-    assert!(header[2].starts_with("Note: word"));
+    // Title, what is left, range and three note lines; no player in the
+    // queue.
+    assert_eq!(header.len(), 6);
+    assert!(header[3].starts_with("Note: word"));
 }
 
 #[test]
@@ -475,41 +477,56 @@ fn a_demo_on_another_drive_goes_by_its_full_path_when_the_hook_opens_it() {
 
 #[test]
 fn the_heading_counts_demos_and_what_is_left() {
-    let queue = vec![
-        highlight("a", Some(Verdict::Yes)),
-        highlight("a", None),
-        highlight("b", None),
-    ];
-    assert_eq!(
-        heading(&queue, 2),
-        "Demo 2 of 2 | highlight 3 of 3 | 2 left to answer"
+    let mut review = review_of(
+        vec![
+            highlight("a", Some(Verdict::Yes)),
+            highlight("a", None),
+            highlight("b", None),
+        ],
+        Phase::Waiting,
     );
+    review.at = 2;
     assert_eq!(
-        heading(&queue, 0),
-        "Demo 1 of 2 | highlight 1 of 3 | 2 left to answer"
+        tab_heading(&review),
+        "Demo 2 of 2, highlight 1 of 1 | 3 of 3 overall, 2 left"
+    );
+    review.at = 0;
+    assert_eq!(
+        tab_heading(&review),
+        "Demo 1 of 2, highlight 1 of 2 | 1 of 3 overall, 2 left"
     );
 }
 
+fn tab_heading(review: &Review) -> String {
+    crate::review_progress::tab_heading(&review.progress().expect("a highlight"))
+}
+
 #[test]
-fn the_panel_title_names_the_highlight_the_player_and_the_kills() {
-    let mut queue = vec![highlight("a", None), highlight("a", None)];
-    queue[1].player = "gorilla".to_string();
-    queue[1].kills = vec![1.0, 2.0, 3.0, 4.0];
-    assert_eq!(panel_title(&queue, 0), "Highlight 1 of 2 | 1 kill");
-    assert_eq!(
-        panel_title(&queue, 1),
-        "Highlight 2 of 2 | gorilla | 4 kills"
+fn the_form_title_names_the_highlight_the_player_and_the_kills() {
+    let mut review = review_of(
+        vec![highlight("a", None), highlight("a", None)],
+        Phase::Waiting,
     );
-    queue[1].verdict = Some(Verdict::Maybe);
+    review.queue[1].player = "gorilla".to_string();
+    review.queue[1].kills = vec![1.0, 2.0, 3.0, 4.0];
     assert_eq!(
-        panel_title(&queue, 1),
-        "Highlight 2 of 2 | gorilla | 4 kills | answered maybe"
+        form_title(&review).as_deref(),
+        Some("Highlight 1 of 2 | 1 kill")
+    );
+    review.at = 1;
+    assert_eq!(
+        form_title(&review).as_deref(),
+        Some("Highlight 2 of 2 | gorilla | 4 kills")
+    );
+    review.queue[1].verdict = Some(Verdict::Maybe);
+    assert_eq!(
+        form_title(&review).as_deref(),
+        Some("Highlight 2 of 2 | gorilla | 4 kills | answered maybe")
     );
 }
 
 fn review_of(queue: Vec<Highlight>, phase: Phase) -> Review {
     Review {
-        queue,
         options: Options::default(),
         at: 0,
         phase,
@@ -517,6 +534,9 @@ fn review_of(queue: Vec<Highlight>, phase: Phase) -> Review {
         keys_from: Instant::now(),
         hushed: true,
         speed: None,
+        places: crate::review_progress::demo_places(&queue),
+        left: unanswered(&queue),
+        queue,
     }
 }
 
@@ -694,4 +714,50 @@ fn a_load_that_stops_while_the_review_waits_fails_at_once() {
         load_now(SETTLE_FRAMES, false, Some(&stopped)),
         LoadNow::Waiting
     );
+}
+
+#[test]
+fn a_long_player_name_is_cut_short_to_fit_the_form_title() {
+    let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
+    // The owner's whole project: 426 demos, three-digit counts in a demo.
+    review.places[0] = crate::review_progress::DemoPlace {
+        demo: 426,
+        demos: 426,
+        in_demo: 140,
+        of_demo: 140,
+    };
+    review.queue[0].player = "dicE | m00cat [WSOD25 grand final MVP]".to_string();
+    review.queue[0].kills = vec![1.0; 12];
+    review.queue[0].verdict = Some(Verdict::Maybe);
+    let title = form_title(&review).expect("a title");
+    assert_eq!(
+        title,
+        "Demo 426 of 426, highlight 140 of 140 | dicE | m0... | 12 kills | answered maybe"
+    );
+    // The form's title label holds about 80 characters.
+    assert!(title.chars().count() <= 80, "{title}");
+    // A name that fits is whole.
+    review.queue[0].player = "m00cat".to_string();
+    assert!(form_title(&review).expect("a title").contains("| m00cat |"));
+}
+
+#[test]
+fn an_answer_lowers_the_count_left_once() {
+    let mut review = review_of(
+        vec![highlight("a", None), highlight("a", None)],
+        Phase::Waiting,
+    );
+    assert_eq!(review.left, 2);
+    set_verdict(&mut review, Verdict::Yes);
+    assert_eq!(review.left, 1);
+    // A second answer to the same highlight leaves the count as it is.
+    set_verdict(&mut review, Verdict::No);
+    assert_eq!(review.left, 1);
+    assert_eq!(review.queue[0].verdict, Some(Verdict::No));
+}
+
+/// The form's title for the highlight `review` is on.
+fn form_title(review: &Review) -> Option<String> {
+    let h = review.queue.get(review.at)?;
+    Some(crate::review_form::title(h, &review.progress()?))
 }

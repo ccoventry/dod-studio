@@ -489,6 +489,23 @@ struct Review {
     /// wins over the fast-forward over gaps until it ends; `None` plays at the
     /// review's own speeds.
     speed: Option<f32>,
+    /// Each highlight's demo and place in it (#1583), worked out at the start.
+    places: Vec<crate::review_progress::DemoPlace>,
+    /// How many highlights have no answer yet: counted at the start and
+    /// lowered as answers come, not counted over the queue every frame.
+    left: usize,
+}
+
+impl Review {
+    /// Where the review is now, for the box and the Review tab (#1583).
+    fn progress(&self) -> Option<crate::review_progress::Progress> {
+        crate::review_progress::Progress::of(&self.places, self.at, self.left)
+    }
+}
+
+/// How many highlights of `queue` have no answer.
+fn unanswered(queue: &[Highlight]) -> usize {
+    queue.iter().filter(|h| h.verdict.is_none()).count()
 }
 
 static REVIEW: Mutex<Option<Review>> = Mutex::new(None);
@@ -562,7 +579,7 @@ pub(crate) fn tab_view() -> Option<TabView> {
     let h = review.queue.get(review.at)?;
     Some(TabView {
         generation: GENERATION.load(Ordering::Relaxed),
-        heading: heading(&review.queue, review.at),
+        heading: crate::review_progress::tab_heading(&review.progress()?),
         detail: detail(h, &review.phase),
         from: h.from,
         to: h.to,
@@ -579,7 +596,7 @@ pub(crate) fn form_view() -> Option<crate::review_form::FormView> {
     let h = review.queue.get(review.at)?;
     Some(crate::review_form::FormView {
         key: h.key.clone(),
-        title: panel_title(&review.queue, review.at),
+        title: crate::review_form::title(h, &review.progress()?),
         from: h.from,
         to: h.to,
         kills: h.kills.len(),
@@ -610,38 +627,11 @@ fn apply_saved(saved: crate::review_form::Saved) {
     GENERATION.fetch_add(1, Ordering::Relaxed);
     crate::events::send(&edit_label(h));
     say(&format!(
-        "highlight {}: kills {}-{} and the note saved",
+        "highlight {} overall: kills {}-{} and the note saved",
         at + 1,
         h.from,
         h.to
     ));
-}
-
-/// "Demo 2 of 5 | highlight 3 of 9 | 4 left to answer".
-fn heading(queue: &[Highlight], at: usize) -> String {
-    let mut demos: Vec<&str> = Vec::new();
-    for h in queue {
-        if demos.last() != Some(&h.demo.as_str()) {
-            demos.push(&h.demo);
-        }
-    }
-    let demo_at = queue[..=at]
-        .iter()
-        .fold((0, ""), |(n, last), h| {
-            if h.demo != last {
-                (n + 1, h.demo.as_str())
-            } else {
-                (n, last)
-            }
-        })
-        .0;
-    let left = queue.iter().filter(|h| h.verdict.is_none()).count();
-    format!(
-        "Demo {demo_at} of {} | highlight {} of {} | {left} left to answer",
-        demos.len(),
-        at + 1,
-        queue.len()
-    )
 }
 
 fn detail(h: &Highlight, phase: &Phase) -> String {
@@ -681,7 +671,7 @@ fn play(review: &mut Review) {
         Ok(seek) => {
             let now = crate::demo_seek::clock().map_or(-1.0, |c| c.now);
             trace(&format!(
-                "highlight {} of {}: playing {from:.1}..{until:.1} s, clock {now:.1} after the seek ({seek}){}",
+                "highlight {} of {} overall: playing {from:.1}..{until:.1} s, clock {now:.1} after the seek ({seek}){}",
                 review.at + 1,
                 review.queue.len(),
                 crate::review_speed::describe_spans(&spans, review.options.speed)
@@ -705,7 +695,7 @@ fn play(review: &mut Review) {
 
 fn fail(review: &mut Review, why: String) {
     say(&format!(
-        "highlight {} of {}: {why} -- {NAME} next skips it",
+        "highlight {} of {} overall: {why} -- {NAME} next skips it",
         review.at + 1,
         review.queue.len()
     ));
@@ -821,23 +811,6 @@ pub fn poll() {
     watch_menu(mode);
 }
 
-/// "Highlight 3 of 12 | m00cat | 4 kills".
-fn panel_title(queue: &[Highlight], at: usize) -> String {
-    let h = &queue[at];
-    let mut parts = vec![format!("Highlight {} of {}", at + 1, queue.len())];
-    if !h.player.is_empty() {
-        parts.push(h.player.clone());
-    }
-    parts.push(match h.kills.len() {
-        1 => "1 kill".to_string(),
-        n => format!("{n} kills"),
-    });
-    if let Some(v) = h.verdict {
-        parts.push(format!("answered {}", v.word()));
-    }
-    parts.join(" | ")
-}
-
 /// What the answer keys do in the review as it stands at `now`, with
 /// `ds_ui_review_keys` at `keys_on`: taken from the moment a highlight loads,
 /// answering once [`LOCKOUT`] has passed since it started playing (#1141).
@@ -884,7 +857,10 @@ fn panel_view(
     // The clock beside the kills' times, so the next kill's says how soon;
     // none while the demo loads.
     let panel = |clock: Option<f64>, status: &str| crate::review_keys::Panel {
-        header: crate::review_header::header(&review.queue, review.at, clock, speed),
+        header: review
+            .progress()
+            .map(|p| crate::review_header::header(h, &p, clock, speed))
+            .unwrap_or_default(),
         status: status.to_string(),
         keys,
         live: mode == KeyMode::Live,
@@ -956,7 +932,7 @@ fn change_speed(faster: bool, refuse: fn(&str)) {
     };
     let playing = matches!(review.phase, Phase::Playing { .. });
     match crate::review_speed::change(faster, playing, &mut review.speed) {
-        Ok(line) => trace(&format!("highlight {}: {line}", review.at + 1)),
+        Ok(line) => trace(&format!("highlight {} overall: {line}", review.at + 1)),
         Err(why) => refuse(&why),
     }
 }
@@ -1094,7 +1070,7 @@ fn step(guard: &mut Option<Review>) {
                     match crate::demo_seek::set_time_scale(speed) {
                         Ok(()) => {
                             trace(&format!(
-                                "highlight {}: clock {:.1}, speed {speed}",
+                                "highlight {} overall: clock {:.1}, speed {speed}",
                                 review.at + 1,
                                 c.now
                             ));
@@ -1102,7 +1078,7 @@ fn step(guard: &mut Option<Review>) {
                         }
                         Err(why) => {
                             trace(&format!(
-                                "highlight {}: speed {speed}: {why}",
+                                "highlight {} overall: speed {speed}: {why}",
                                 review.at + 1
                             ));
                             fast
@@ -1114,7 +1090,7 @@ fn step(guard: &mut Option<Review>) {
                 // A jump the review didn't make (#663's first ESC).
                 if (c.now - last).abs() > JUMP_SECONDS {
                     trace(&format!(
-                        "highlight {}: the clock jumped from {last:.1} to {:.1} s (playing until {until:.1})",
+                        "highlight {} overall: the clock jumped from {last:.1} to {:.1} s (playing until {until:.1})",
                         review.at + 1,
                         c.now
                     ));
@@ -1122,7 +1098,7 @@ fn step(guard: &mut Option<Review>) {
                 // Where a long highlight is, so a stop that never comes shows.
                 let beat = if beat.elapsed() >= HEARTBEAT {
                     trace(&format!(
-                        "highlight {}: clock {:.1}, playing until {until:.1}{}",
+                        "highlight {} overall: clock {:.1}, playing until {until:.1}{}",
                         review.at + 1,
                         c.now,
                         if c.paused { ", paused" } else { "" }
@@ -1141,7 +1117,7 @@ fn step(guard: &mut Option<Review>) {
             }
             Some(c) if c.active => {
                 trace(&format!(
-                    "highlight {}: clock {:.1} reached {until:.1} s, waiting for an answer",
+                    "highlight {} overall: clock {:.1} reached {until:.1} s, waiting for an answer",
                     review.at + 1,
                     c.now
                 ));
@@ -1176,6 +1152,16 @@ fn take_inputs(h: &mut Highlight) {
     h.note = clean_note(&note);
 }
 
+/// Puts `verdict` on the current highlight, keeping the count left to
+/// answer right: a second answer to one highlight doesn't lower it again.
+fn set_verdict(review: &mut Review, verdict: Verdict) {
+    let h = &mut review.queue[review.at];
+    if h.verdict.is_none() {
+        review.left = review.left.saturating_sub(1);
+    }
+    h.verdict = Some(verdict);
+}
+
 fn answer(verdict: Verdict) {
     let mut guard = lock();
     let Some(review) = guard.as_mut() else {
@@ -1183,12 +1169,12 @@ fn answer(verdict: Verdict) {
         return;
     };
     let at = review.at;
-    let h = &mut review.queue[at];
-    take_inputs(h);
-    h.verdict = Some(verdict);
+    take_inputs(&mut review.queue[at]);
+    set_verdict(review, verdict);
+    let h = &review.queue[at];
     let label = answer_label(h, verdict);
     say(&format!(
-        "highlight {} {}: kills {}-{}",
+        "highlight {} overall {}: kills {}-{}",
         at + 1,
         verdict.word(),
         h.from,
@@ -1394,7 +1380,10 @@ fn start(path: &str) {
         Err(why) => format!("loading {demo}: {why}"),
     });
     let mut guard = lock();
+    let places = crate::review_progress::demo_places(&queue);
     let review = guard.insert(Review {
+        places,
+        left: unanswered(&queue),
         queue,
         options,
         at,
