@@ -1,22 +1,23 @@
 //! What a save of `settings.json` keeps that this build can't read (#1580).
 //!
-//! A newer Studio writes fields and values an older one doesn't know. An
-//! older build that loaded only what it knows and saved its own copy wiped
-//! them: switching the update channel to stable (a downgrade) lost the
-//! recent projects, the Browse folders, half the Players table and more. So
-//! the file as loaded is kept beside the typed settings ([`KeptFields`]),
-//! and every save puts back:
+//! A newer Studio writes fields and values an older one doesn't know, and an
+//! older build that saved only what it knows wiped them (switching the
+//! update channel to stable is a downgrade). So the file as loaded is kept
+//! beside the typed settings ([`KeptFields`]), and every save puts back:
 //!
 //! - fields this build doesn't have, at the top level and inside the nested
 //!   tables a newer build extends (the Players table and its rows, the kill
 //!   gaps, the command profiles), matched by key since the frontend rebuilds
 //!   those from scratch;
 //! - values this build can't parse (an enum value it doesn't have), which
-//!   load as the default in their place: written back as they were until
-//!   the user changes that setting.
+//!   load as the default in their place: written back as they were until a
+//!   save writes something else there.
 //!
-//! Only builds with this code protect the file; older ones still drop what
-//! they don't know.
+//! After each save the kept copy is what was written ([`KeptFields::saved`]),
+//! so what the user replaced or removed stays gone.
+//!
+//! Only builds with this code protect the file; older ones drop what they
+//! don't know.
 
 use crate::settings_manager::AppSettings;
 use serde::Deserialize;
@@ -29,14 +30,14 @@ pub struct KeptFields {
     unread: Vec<Unread>,
 }
 
-/// A saved value this build couldn't parse, and the default it loaded in
-/// its place.
+/// A saved value this build couldn't parse, and what it loaded in its
+/// place: a default, or nothing for an entry of a map (`pick_folders`).
 #[derive(Debug, Clone)]
 struct Unread {
     /// A JSON pointer into the settings object.
     path: String,
     saved: Value,
-    stood_in: Value,
+    stood_in: Option<Value>,
 }
 
 impl KeptFields {
@@ -44,12 +45,21 @@ impl KeptFields {
     pub fn unread_paths(&self) -> Vec<&str> {
         self.unread.iter().map(|u| u.path.as_str()).collect()
     }
+
+    /// After a save of `written`: it is the copy later saves keep from, and
+    /// an unparsed value a save replaced is no longer put back.
+    pub fn saved(&mut self, written: &Value) {
+        if let Value::Object(map) = written {
+            self.raw = map.clone();
+        }
+        self.unread
+            .retain(|u| written.pointer(&u.path) == Some(&u.saved));
+    }
 }
 
-/// Reads a settings file. `None` when it isn't a JSON object or doesn't
-/// hold the fields every file has, as before. A value that fails to parse
-/// no longer fails the whole file (which reset every setting): it loads as
-/// the default and is kept for the save.
+/// Reads a settings file; `None` when it isn't a JSON object. A value that
+/// fails to parse doesn't fail the whole file: it loads as the default and
+/// is kept for the save, and the rest loads as saved.
 pub fn read(text: &str) -> Option<AppSettings> {
     let Ok(Value::Object(raw)) = serde_json::from_str::<Value>(text) else {
         return None;
@@ -63,13 +73,35 @@ pub fn read(text: &str) -> Option<AppSettings> {
     Some(settings)
 }
 
+/// `value` as the file writes it: through its text, so an `f32` keeps its
+/// short form (`0.05`, not `0.05000000074505806` as `to_value` widens it).
+fn as_written<T: serde::Serialize>(value: &T) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(&serde_json::to_string(value)?)
+}
+
 /// The defaults, with each saved value laid over them that still parses.
 /// A value that doesn't is left as the default; inside an object (the
-/// Players table) only the field that fails is.
+/// Players table) only the field that fails is. A field the file doesn't
+/// have then gets its serde default, as the strict parse gives it, not
+/// `Default`'s (which seeds a new install's init commands).
 fn read_leniently(raw: &Map<String, Value>) -> Option<(AppSettings, Vec<Unread>)> {
-    let mut root = serde_json::to_value(AppSettings::default()).ok()?;
+    let mut root = as_written(&AppSettings::default()).ok()?;
     let mut unread = Vec::new();
     overlay(&mut root, "", raw, &mut unread);
+    let absent: Vec<String> = root
+        .as_object()?
+        .keys()
+        .filter(|k| !raw.contains_key(*k))
+        .cloned()
+        .collect();
+    for key in absent {
+        let before = root.as_object_mut()?.remove(&key);
+        if AppSettings::deserialize(&root).is_err()
+            && let (Some(map), Some(before)) = (root.as_object_mut(), before)
+        {
+            map.insert(key, before);
+        }
+    }
     let settings = AppSettings::deserialize(&root).ok()?;
     Some((settings, unread))
 }
@@ -99,13 +131,18 @@ fn overlay(root: &mut Value, at: &str, saved: &Map<String, Value>, unread: &mut 
                 unread.push(Unread {
                     path,
                     saved: value.clone(),
-                    stood_in,
+                    stood_in: Some(stood_in),
                 });
             }
-            // A field this build doesn't have never fails the parse; the
-            // save puts it back from `raw`.
+            // An entry of a map (`pick_folders`) whose value doesn't parse:
+            // a key a struct doesn't have never fails the parse.
             None => {
                 parent.remove(key);
+                unread.push(Unread {
+                    path,
+                    saved: value.clone(),
+                    stood_in: None,
+                });
             }
         }
     }
@@ -116,25 +153,49 @@ fn pointer_escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
+/// The pointer to a path's parent, and its last key unescaped.
+fn split_pointer(path: &str) -> Option<(&str, String)> {
+    let (parent, last) = path.rsplit_once('/')?;
+    Some((parent, last.replace("~1", "/").replace("~0", "~")))
+}
+
 /// `settings` as the file's JSON, with what the load kept put back.
 /// `on_disk` is the file as it is now: an installed Studio and a dev one
 /// open at once share it, so fields the other one wrote since this load are
-/// kept too, and the load's copy covers fields an older build dropped since.
+/// kept too, and the kept copy covers fields an older build dropped since.
 pub fn to_value(settings: &AppSettings, on_disk: &str) -> Result<Value, serde_json::Error> {
-    let mut out = serde_json::to_value(settings)?;
+    let mut out = as_written(settings)?;
     if let Ok(now @ Value::Object(_)) = serde_json::from_str::<Value>(on_disk) {
         keep_unknown_fields(&mut out, &now);
     }
     let raw = Value::Object(settings.kept.raw.clone());
     keep_unknown_fields(&mut out, &raw);
     for u in &settings.kept.unread {
-        if let Some(now) = out.pointer_mut(&u.path)
-            && *now == u.stood_in
-        {
-            *now = u.saved.clone();
-        }
+        restore(&mut out, u);
     }
     Ok(out)
+}
+
+/// Puts an unparsed value back while what stands in its place is still what
+/// the load gave it.
+fn restore(out: &mut Value, u: &Unread) {
+    match &u.stood_in {
+        Some(stood_in) => {
+            if let Some(now) = out.pointer_mut(&u.path)
+                && now == stood_in
+            {
+                *now = u.saved.clone();
+            }
+        }
+        None => {
+            if let Some((parent, key)) = split_pointer(&u.path)
+                && let Some(Value::Object(map)) = out.pointer_mut(parent)
+                && !map.contains_key(&key)
+            {
+                map.insert(key, u.saved.clone());
+            }
+        }
+    }
 }
 
 /// The objects whose keys are struct fields a newer build may add to. Maps
@@ -171,14 +232,23 @@ fn copy_missing(out: &mut Value, saved: &Value) {
 }
 
 /// [`copy_missing`] for each row of a list, from the saved row with the
-/// same key. A row added since the load has none to take from.
+/// same key: the n-th row with a key takes from the n-th saved row with it.
+/// A row added since has none to take from, and a row whose key changed
+/// (a corrected SteamID, a renamed profile) loses its unknown fields.
 fn keep_in_rows(out: Option<&mut Value>, saved: Option<&Value>, key: fn(&Value) -> Option<String>) {
     let (Some(Value::Array(rows)), Some(Value::Array(saved))) = (out, saved) else {
         return;
     };
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for row in rows {
         let Some(k) = key(row) else { continue };
-        if let Some(old) = saved.iter().find(|s| key(s).as_deref() == Some(k.as_str())) {
+        let nth = seen.entry(k.clone()).or_insert(0);
+        let old = saved
+            .iter()
+            .filter(|s| key(s).as_deref() == Some(k.as_str()))
+            .nth(*nth);
+        *nth += 1;
+        if let Some(old) = old {
             copy_missing(row, old);
         }
     }

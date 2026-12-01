@@ -65,3 +65,12 @@ describe('select_keep (#1580)', () => {
     expect(selectValueKeeping(null, 'y')).toBe('y');
   });
 });
+
+describe('select_keep: a value set by code (#1580 review)', () => {
+  it('is saved as what the select shows', () => {
+    const s = fakeSelect(['prores', 'h264'], 'prores');
+    setSelectKeeping(s, 'av1_future', 'prores');
+    s.value = 'h264';
+    expect(selectValueKeeping(s, 'prores')).toBe('h264');
+  });
+});

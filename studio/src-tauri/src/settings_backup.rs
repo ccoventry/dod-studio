@@ -1,26 +1,47 @@
-//! A copy of `settings.json` the first time another version saves it (#1580):
-//! `settings.<version that wrote it>.json` beside it, so a downgrade, or an
-//! older build from before [`crate::settings_keep`], can be undone by hand.
-//! Each save stamps the file with the version that wrote it; a file without
-//! the stamp was written by a build from before this, and its copy is
-//! `settings.older.json`.
+//! Copies of `settings.json` beside it (#1580), so a downgrade can be undone
+//! by hand:
+//!
+//! - `settings.<version>.json`: the file as this version last saved it,
+//!   refreshed on each save. An older build that drops what it doesn't know
+//!   damages only `settings.json`: this copy is never replaced by one that
+//!   lacks a field it has.
+//! - `settings.older.json`: the file a build from before the stamp wrote,
+//!   copied before this build first saves over it (same rule).
+//! - `settings.unreadable.json`: a file that isn't a JSON object, copied
+//!   before a save replaces it.
+//!
+//! Each save stamps the file with the version that wrote it. The three
+//! newest version copies stay; the oldest are removed and logged. A name
+//! that isn't one of these (a copy someone made by hand) is never touched.
+//! The copies hold everything the settings do, the OBS password included.
 
-use serde_json::Value;
+use crate::file_replace::replace_file;
+use crate::messages::settings as msg;
+use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The field naming the version that last saved the file.
 pub const SAVED_BY: &str = "saved_by_version";
 
-/// The name a file without [`SAVED_BY`] is copied under.
+/// The copy of a file without [`SAVED_BY`].
 const OLDER: &str = "older";
+/// The copy of a file that isn't a JSON object.
+const UNREADABLE: &str = "unreadable";
 
-/// How many copies stay; the oldest beyond this are removed.
+/// How many version copies stay.
 const KEEP: usize = 3;
 
-/// This build's version, as the release workflows set it in Cargo.toml.
-pub fn this_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+/// This build's version, as the release workflows set it in Cargo.toml. A
+/// debug build says `-dev`, so a local build and an installed one of the
+/// same number keep apart copies, and its copy isn't read as a release's.
+pub fn this_version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    if cfg!(debug_assertions) {
+        format!("{version}-dev")
+    } else {
+        version.to_string()
+    }
 }
 
 /// Stamps `out` (the file about to be written) with `version`.
@@ -30,28 +51,59 @@ pub fn stamp(out: &mut Value, version: &str) {
     }
 }
 
-/// Copies the file at `path` before `version` first writes over another
-/// version's file, and trims the copies to [`KEEP`]. The copy's path when
-/// one was made. Nothing when the file is absent, unreadable as JSON, or
-/// already this version's.
-pub fn before_save(path: &Path, version: &str) -> std::io::Result<Option<PathBuf>> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Ok(None);
-    };
-    let Ok(Value::Object(on_disk)) = serde_json::from_str::<Value>(&text) else {
-        return Ok(None);
-    };
-    let wrote_it = on_disk
-        .get(SAVED_BY)
-        .and_then(Value::as_str)
-        .unwrap_or(OLDER);
-    if wrote_it == version {
+fn copy_path(settings: &Path, name: &str) -> PathBuf {
+    settings.with_file_name(format!("settings.{name}.json"))
+}
+
+/// Before a save replaces `on_disk` (the file at `path` now): copies a file
+/// from a build before the stamp, or one that isn't a JSON object. A
+/// stamped file is covered by its version's own copy. The copy's path when
+/// one was made.
+pub fn before_save(path: &Path, on_disk: &str) -> Result<Option<PathBuf>, String> {
+    if on_disk.trim().is_empty() {
         return Ok(None);
     }
-    let copy = path.with_file_name(format!("settings.{}.json", file_safe(wrote_it)));
-    fs::write(&copy, text)?;
-    trim_copies(path, &copy);
+    let copy = match serde_json::from_str::<Value>(on_disk) {
+        Ok(Value::Object(map)) if map.contains_key(SAVED_BY) => return Ok(None),
+        Ok(Value::Object(map)) => {
+            let copy = copy_path(path, OLDER);
+            if drops_a_field(&map, &copy) {
+                return Ok(None);
+            }
+            copy
+        }
+        _ => copy_path(path, UNREADABLE),
+    };
+    replace_file(&copy, on_disk)?;
     Ok(Some(copy))
+}
+
+/// After a save of `written` (the file's text, `out` its JSON) by
+/// `version`: refreshes that version's copy, unless the copy has a field
+/// the file lost (an older build dropped it), and trims the copies. False
+/// when the copy was kept as it was for that reason.
+pub fn after_save(path: &Path, out: &Value, written: &str, version: &str) -> Result<bool, String> {
+    let copy = copy_path(path, &file_safe(version));
+    let refreshed = match out.as_object() {
+        Some(map) if drops_a_field(map, &copy) => false,
+        _ => {
+            replace_file(&copy, written)?;
+            true
+        }
+    };
+    trim_copies(path, &copy);
+    Ok(refreshed)
+}
+
+/// Whether the copy at `copy` has a top-level field `map` lacks.
+fn drops_a_field(map: &Map<String, Value>, copy: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(copy) else {
+        return false;
+    };
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(old)) => old.keys().any(|k| k != SAVED_BY && !map.contains_key(k)),
+        _ => false,
+    }
 }
 
 /// Characters a version may hold in a file name; anything else is `_`.
@@ -68,16 +120,32 @@ fn file_safe(version: &str) -> String {
         .collect()
 }
 
-/// Whether `name` is one of the copies: `settings.<digit...>.json` or
-/// [`OLDER`]'s, never `settings.json` or another file.
-fn is_copy(name: &str) -> bool {
-    name.strip_prefix("settings.")
+/// Whether `name` is a version copy this code writes:
+/// `settings.<major>.<minor>.<patch>[-pre][+build].json`.
+fn is_version_copy(name: &str) -> bool {
+    let Some(version) = name
+        .strip_prefix("settings.")
         .and_then(|rest| rest.strip_suffix(".json"))
-        .is_some_and(|v| v == OLDER || v.starts_with(|c: char| c.is_ascii_digit()))
+    else {
+        return false;
+    };
+    let (core, build) = version.split_once('+').unwrap_or((version, ""));
+    let (core, pre) = core.split_once('-').unwrap_or((core, ""));
+    let label = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    };
+    let numbers: Vec<&str> = core.split('.').collect();
+    numbers.len() == 3
+        && numbers
+            .iter()
+            .all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        && label(pre)
+        && label(build)
 }
 
-/// Keeps the newest [`KEEP`] copies beside `settings`; `just_made` always
-/// stays.
+/// Keeps the newest [`KEEP`] version copies beside `settings`; `just_made`
+/// always stays. Each removal, or a failed one, is logged.
 fn trim_copies(settings: &Path, just_made: &Path) {
     let Some(dir) = settings.parent() else { return };
     let Ok(entries) = fs::read_dir(dir) else {
@@ -85,96 +153,19 @@ fn trim_copies(settings: &Path, just_made: &Path) {
     };
     let mut copies: Vec<(std::time::SystemTime, PathBuf)> = entries
         .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(is_copy))
+        .filter(|e| e.file_name().to_str().is_some_and(is_version_copy))
         .filter(|e| e.path() != just_made)
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     copies.sort_by_key(|c| std::cmp::Reverse(c.0));
     for (_, old) in copies.into_iter().skip(KEEP - 1) {
-        let _ = fs::remove_file(old);
+        match fs::remove_file(&old) {
+            Ok(()) => native::log_markdown(&msg::copy_removed(&old)),
+            Err(e) => native::log_markdown(&msg::copy_not_removed(&old, e)),
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::Scratch;
-
-    fn write_settings(dir: &Path, version: Option<&str>) -> PathBuf {
-        let path = dir.join("settings.json");
-        let mut v = serde_json::json!({ "language": "en" });
-        if let Some(version) = version {
-            stamp(&mut v, version);
-        }
-        fs::write(&path, v.to_string()).unwrap();
-        path
-    }
-
-    #[test]
-    fn another_versions_file_is_copied_once_under_its_version() {
-        let dir = Scratch::new("settings_backup_once");
-        let path = write_settings(dir.path(), Some("0.2.2"));
-        let copy = before_save(&path, "0.2.0").unwrap().expect("a copy");
-        assert_eq!(copy, dir.path().join("settings.0.2.2.json"));
-        assert_eq!(
-            fs::read_to_string(&copy).unwrap(),
-            fs::read_to_string(&path).unwrap()
-        );
-        // Once this version has saved, no more copies.
-        write_settings(dir.path(), Some("0.2.0"));
-        assert_eq!(before_save(&path, "0.2.0").unwrap(), None);
-    }
-
-    #[test]
-    fn a_file_from_before_the_stamp_is_copied_as_older() {
-        let dir = Scratch::new("settings_backup_older");
-        let path = write_settings(dir.path(), None);
-        let copy = before_save(&path, "0.2.2").unwrap().expect("a copy");
-        assert_eq!(copy, dir.path().join("settings.older.json"));
-    }
-
-    #[test]
-    fn no_file_or_a_broken_one_makes_no_copy() {
-        let dir = Scratch::new("settings_backup_none");
-        let path = dir.path().join("settings.json");
-        assert_eq!(before_save(&path, "0.2.2").unwrap(), None);
-        fs::write(&path, "not json").unwrap();
-        assert_eq!(before_save(&path, "0.2.2").unwrap(), None);
-    }
-
-    #[test]
-    fn only_the_newest_copies_stay_and_other_files_are_left_alone() {
-        let dir = Scratch::new("settings_backup_trim");
-        let other = dir.path().join("settings.notes.json");
-        fs::write(&other, "{}").unwrap();
-        let path = dir.path().join("settings.json");
-        for v in ["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4"] {
-            write_settings(dir.path(), Some(v));
-            before_save(&path, "9.9.9").unwrap();
-            // Distinct modified times on file systems with coarse clocks.
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let mut left: Vec<String> = fs::read_dir(dir.path())
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(
-            left,
-            [
-                "settings.0.1.2.json",
-                "settings.0.1.3.json",
-                "settings.0.1.4.json",
-                "settings.json",
-                "settings.notes.json"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_version_is_made_safe_for_a_file_name() {
-        assert_eq!(file_safe("0.2.1-18+h3"), "0.2.1-18+h3");
-        assert_eq!(file_safe("a/b:c"), "a_b_c");
-    }
-}
+#[path = "settings_backup_tests.rs"]
+mod tests;

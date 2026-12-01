@@ -276,8 +276,10 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
     const inputEl = document.querySelector('#config-obs-capture-fps');
     if (inputEl) inputEl.value = settings.obs_capture_fps;
   }
-  // Every select a newer Studio may add values to keeps a value it doesn't
-  // offer for the save (#1580, select_keep.js).
+  // The selects a newer Studio may add values to keep a value they don't
+  // offer for the save (#1580, select_keep.js): these, the finish codecs,
+  // ".dem files open in" and the Review controls. Not the capture mode,
+  // which must show a mode this build can run.
   setSelectKeeping(
     document.querySelector('#config-obs-recording-quality'), settings.obs_recording_quality, 'standard',
   );

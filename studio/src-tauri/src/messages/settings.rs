@@ -28,28 +28,46 @@ pub fn windows_drive_keep_free(bytes: u64) -> String {
     )
 }
 
-/// Saved values this build can't read (a newer build's), at these JSON
-/// pointers: they load as the default and are written back (#1580).
+/// Saved values this build can't read (a newer version's, or a damaged
+/// file's), at these JSON pointers: they load as the default and are
+/// written back until changed (#1580).
 pub fn values_kept_unread(paths: &[&str]) -> String {
     format!(
-        "[settings] {} saved value(s) from a newer version can't be read here and show the default; they stay in the file unless changed: {}",
+        "[settings] {} saved value(s) can't be read by this version (a newer version's, or a damaged file) and show the default; they stay in the file until changed: {}",
         paths.len(),
         paths.join(", ")
     )
 }
 
-/// The copy of another version's settings file made before this save (#1580).
+/// The copy made before this save replaced a file from an older build or
+/// an unreadable one (#1580, `settings_backup.rs`).
 pub fn backed_up(copy: &Path) -> String {
     format!(
-        "[settings] Another version saved the settings last: copied them to {} first",
+        "[settings] Copied the settings file to {} before saving over it",
         copy.display()
     )
 }
 
-pub fn backup_failed(path: &Path, err: impl Display) -> String {
+/// `err` is `file_replace`'s text, which names the path.
+pub fn backup_failed(err: impl Display) -> String {
+    format!("⚠️ **Settings** — couldn't write a copy of the settings: {err}")
+}
+
+/// This version's copy has fields the settings file lost (an older version
+/// dropped them), so it was kept as it was (#1580).
+pub const FULLER_COPY_KEPT: &str = "[settings] Kept this version's settings copy as it was: it has settings the file lost to an older version";
+
+pub fn copy_removed(copy: &Path) -> String {
     format!(
-        "⚠️ **Settings** — couldn't copy {} before saving over another version's settings: {err}",
-        path.display()
+        "[settings] Removed the old settings copy {}",
+        copy.display()
+    )
+}
+
+pub fn copy_not_removed(copy: &Path, err: impl Display) -> String {
+    format!(
+        "⚠️ **Settings** — couldn't remove the old settings copy {}: {err}",
+        copy.display()
     )
 }
 

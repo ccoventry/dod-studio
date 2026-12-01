@@ -518,3 +518,16 @@ fn a_clean_clips_copy_from_migration_2_is_dropped_or_kept_as_mine() {
     assert_eq!(older.command_profiles.len(), 1);
     assert_eq!(older.settings_migrations, MIGRATIONS);
 }
+
+/// A file a newer build saved has run more one-time changes than this build
+/// knows: loading it here never lowers the count, or the newer build would
+/// run its own again after going back up (#1580).
+#[test]
+fn an_older_build_never_lowers_the_migration_count() {
+    let mut settings = AppSettings {
+        settings_migrations: MIGRATIONS + 6,
+        ..AppSettings::default()
+    };
+    settings.migrate();
+    assert_eq!(settings.settings_migrations, MIGRATIONS + 6);
+}

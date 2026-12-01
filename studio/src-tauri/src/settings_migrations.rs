@@ -65,6 +65,9 @@ impl AppSettings {
             // "Their own spray" left the POV fallback (#1322).
             self.pov_own_spray_notice = self.players.retire_own_fallback();
         }
-        self.settings_migrations = MIGRATIONS;
+        // `max`: a file a newer build saved has run more of them, and
+        // lowering the count would run that build's again after an upgrade
+        // (#1580).
+        self.settings_migrations = self.settings_migrations.max(MIGRATIONS);
     }
 }

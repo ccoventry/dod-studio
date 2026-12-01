@@ -725,33 +725,40 @@ impl AppSettings {
         Self::default()
     }
 
-    pub fn save(&self) -> Result<(), String> {
-        self.save_to(&settings_path(), crate::settings_backup::this_version())
+    pub fn save(&mut self) -> Result<(), String> {
+        self.save_to(&settings_path(), &crate::settings_backup::this_version())
     }
 
-    /// Writes the file at `path` as `version`, with what the load kept that
-    /// this build can't read (#1580), after copying another version's file.
-    pub(crate) fn save_to(&self, path: &std::path::Path, version: &str) -> Result<(), String> {
+    /// Writes the file at `path` as `version`, whole (temp file and rename),
+    /// with what the load kept that this build can't read (#1580), and the
+    /// copies beside it (`settings_backup.rs`). What was written becomes
+    /// what later saves keep from.
+    pub(crate) fn save_to(&mut self, path: &std::path::Path, version: &str) -> Result<(), String> {
+        use crate::messages::settings as msg;
+        use crate::settings_backup as backup;
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         let on_disk = fs::read_to_string(path).unwrap_or_default();
         let mut out = crate::settings_keep::to_value(self, &on_disk)
             .map_err(crate::messages::failed_to_serialize_settings)?;
-        crate::settings_backup::stamp(&mut out, version);
+        backup::stamp(&mut out, version);
         let json = serde_json::to_string_pretty(&out)
             .map_err(crate::messages::failed_to_serialize_settings)?;
-        match crate::settings_backup::before_save(path, version) {
-            Ok(Some(copy)) => {
-                native::log_markdown(&crate::messages::settings::backed_up(&copy));
-            }
+        // A failed copy is logged and the save goes ahead: losing the copy
+        // is better than losing the change.
+        match backup::before_save(path, &on_disk) {
+            Ok(Some(copy)) => native::log_markdown(&msg::backed_up(&copy)),
             Ok(None) => {}
-            // The save still goes ahead: losing the copy is better than
-            // losing the change.
-            Err(e) => native::log_markdown(&crate::messages::settings::backup_failed(path, e)),
+            Err(e) => native::log_markdown(&msg::backup_failed(e)),
         }
-        fs::write(path, json)
-            .map_err(|e| crate::messages::failed_to_write_settings_file(path, e))?;
+        crate::file_replace::replace_file(path, &json)?;
+        match backup::after_save(path, &out, &json, version) {
+            Ok(true) => {}
+            Ok(false) => native::log_markdown(msg::FULLER_COPY_KEPT),
+            Err(e) => native::log_markdown(&msg::backup_failed(e)),
+        }
+        self.kept.saved(&out);
         Ok(())
     }
 }

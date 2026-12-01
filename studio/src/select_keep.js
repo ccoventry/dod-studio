@@ -3,8 +3,9 @@
 // wrote (a codec, an OBS quality, ...). Assigning it would blank the select,
 // and the next save wrote this build's default over it, which lost the
 // newer build's choice on a downgrade (#1580). The select shows `shown`
-// instead, and the saved value is what the save writes back until the user
-// picks an option.
+// instead, and the saved value is what the save writes back while the select
+// still shows that option: a pick by the user, or a value set by code (a
+// preset, a project's settings), replaces it.
 
 const kept = new WeakMap();
 const watched = new WeakSet();
@@ -26,8 +27,8 @@ export function setSelectKeeping(select, value, shown) {
   if (saved && offers(select, value)) {
     select.value = value;
   } else {
-    if (saved) kept.set(select, value);
     if (shown !== undefined) select.value = shown;
+    if (saved) kept.set(select, { saved: value, shown: select.value });
   }
   if (!watched.has(select)) {
     watched.add(select);
@@ -36,9 +37,12 @@ export function setSelectKeeping(select, value, shown) {
   }
 }
 
-/** What the save writes for `select`: the remembered value while the user
- *  hasn't changed it, else its own value, else `fallback`. */
+/** What the save writes for `select`: the remembered value while the select
+ *  shows what it showed in its place and the user hasn't picked, else its
+ *  own value, else `fallback`. */
 export function selectValueKeeping(select, fallback) {
   if (!select) return fallback;
-  return kept.get(select) ?? (select.value || fallback);
+  const k = kept.get(select);
+  if (k && select.value === k.shown) return k.saved;
+  return select.value || fallback;
 }

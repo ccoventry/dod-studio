@@ -793,10 +793,6 @@ pub fn failed_to_serialize_settings(err: impl Display) -> String {
     format!("Failed to serialize settings: {}", err)
 }
 
-pub fn failed_to_write_settings_file(path: &std::path::Path, err: impl Display) -> String {
-    format!("Failed to write settings file {}: {}", path.display(), err)
-}
-
 // ── native / analysis errors, named at the command boundary (#650) ──────────
 //
 // A `native` or `analysis` function returns its error as plain text, so a

@@ -147,35 +147,12 @@ fn a_file_that_is_not_settings_still_reads_as_none() {
 }
 
 #[test]
-fn a_missing_or_unreadable_required_field_no_longer_resets_the_rest() {
+fn an_unreadable_required_field_loads_the_rest() {
     let loaded = read(r#"{"hlae_path": 5, "capture_fps": 60}"#).expect("loads");
     assert_eq!(loaded.capture_fps, 60);
     assert_eq!(loaded.hlae_path, "");
     assert_eq!(loaded.kept.unread_paths(), ["/hlae_path"]);
     assert_eq!(saved(&loaded)["hlae_path"], json!(5));
-}
-
-#[test]
-fn save_to_keeps_the_fields_and_stamps_and_copies_another_versions_file() {
-    let dir = crate::test_support::Scratch::new("settings_keep_save_to");
-    let path = dir.path().join("settings.json");
-    let mut newer = newer_file();
-    crate::settings_backup::stamp(&mut newer, "0.3.0");
-    std::fs::write(&path, newer.to_string()).unwrap();
-
-    let loaded = read(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    through_the_frontend(&loaded)
-        .save_to(&path, "0.2.0")
-        .unwrap();
-
-    let out: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(out["future_top_level"], json!({ "a": 1 }));
-    assert_eq!(out[crate::settings_backup::SAVED_BY], json!("0.2.0"));
-    let copy: Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.path().join("settings.0.3.0.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(copy, newer);
 }
 
 #[test]
@@ -189,4 +166,203 @@ fn fields_another_copy_wrote_since_the_load_are_kept_too() {
     let out = to_value(&through_the_frontend(&loaded), &now.to_string()).unwrap();
     assert_eq!(out["written_meanwhile"], json!("yes"));
     assert_eq!(out["future_list"], json!(["x", "y"]));
+}
+
+/// A scratch folder with `file` as its settings.json, loaded.
+fn on_disk(
+    tag: &str,
+    file: &Value,
+) -> (
+    crate::test_support::Scratch,
+    std::path::PathBuf,
+    AppSettings,
+) {
+    let dir = crate::test_support::Scratch::new(tag);
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, file.to_string()).unwrap();
+    let loaded = read(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    (dir, path, loaded)
+}
+
+fn file_at(path: &std::path::Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn save_to_writes_the_fields_this_build_does_not_have() {
+    let (_dir, path, loaded) = on_disk("settings_keep_save_to", &newer_file());
+    through_the_frontend(&loaded)
+        .save_to(&path, "0.2.0")
+        .unwrap();
+    assert_eq!(file_at(&path)["future_top_level"], json!({ "a": 1 }));
+}
+
+#[test]
+fn save_to_stamps_the_version_that_saved() {
+    let (_dir, path, loaded) = on_disk("settings_keep_stamp", &newer_file());
+    through_the_frontend(&loaded)
+        .save_to(&path, "0.2.0")
+        .unwrap();
+    assert_eq!(
+        file_at(&path)[crate::settings_backup::SAVED_BY],
+        json!("0.2.0")
+    );
+}
+
+/// Each save as `save_settings` makes it: the frontend's payload, with the
+/// manager's `kept` carried over and the saved settings becoming the
+/// manager's.
+fn save_from_frontend(
+    manager: &mut AppSettings,
+    edit: impl FnOnce(&mut AppSettings),
+    path: &std::path::Path,
+) {
+    let mut next = through_the_frontend(manager);
+    edit(&mut next);
+    next.save_to(path, "0.2.0").unwrap();
+    *manager = next;
+}
+
+#[test]
+fn an_unread_value_the_user_replaced_does_not_come_back() {
+    use native::patch::types::KillGapMode;
+    let mut file = newer_file();
+    file["kill_gaps"]["mode"] = json!("slow_motion");
+    let (_dir, path, mut manager) = on_disk("settings_keep_replaced", &file);
+    save_from_frontend(
+        &mut manager,
+        |s| s.kill_gaps.mode = KillGapMode::FastForward,
+        &path,
+    );
+    assert_eq!(file_at(&path)["kill_gaps"]["mode"], json!("fast_forward"));
+    save_from_frontend(
+        &mut manager,
+        |s| s.kill_gaps.mode = KillGapMode::Keep,
+        &path,
+    );
+    assert_eq!(file_at(&path)["kill_gaps"]["mode"], json!("keep"));
+}
+
+#[test]
+fn players_rows_the_user_replaced_do_not_come_back() {
+    let mut file = newer_file();
+    // One row this build can't read makes the whole list unread.
+    file["players"]["players"][0]["crosshair_tile"] = json!(300);
+    let (_dir, path, mut manager) = on_disk("settings_keep_rows_replaced", &file);
+    assert!(manager.players.players.is_empty());
+    save_from_frontend(
+        &mut manager,
+        |s| {
+            s.players.players.push(native::player_overrides::PlayerRow {
+                name: "delta".into(),
+                ..Default::default()
+            })
+        },
+        &path,
+    );
+    save_from_frontend(&mut manager, |s| s.players.players.clear(), &path);
+    assert_eq!(file_at(&path)["players"]["players"], json!([]));
+}
+
+#[test]
+fn a_removed_rows_fields_do_not_pass_to_a_new_row_with_its_key() {
+    let (_dir, path, mut manager) = on_disk("settings_keep_rows_removed", &newer_file());
+    save_from_frontend(
+        &mut manager,
+        |s| {
+            s.players.players.remove(0);
+        },
+        &path,
+    );
+    save_from_frontend(
+        &mut manager,
+        |s| {
+            s.players.players.push(native::player_overrides::PlayerRow {
+                steam_id: "76561197960265729".into(),
+                name: "alpha".into(),
+                ..Default::default()
+            })
+        },
+        &path,
+    );
+    let rows = file_at(&path)["players"]["players"].clone();
+    assert!(rows[1].get("future_row_field").is_none(), "{rows}");
+}
+
+#[test]
+fn rows_with_the_same_key_keep_their_own_fields() {
+    let mut file = newer_file();
+    file["players"]["players"] = json!([
+        { "name": "bot", "future_row_field": "B1" },
+        { "name": "bot", "future_row_field": "B2" }
+    ]);
+    let loaded = read(&file.to_string()).unwrap();
+    let out = saved(&through_the_frontend(&loaded));
+    assert_eq!(
+        out["players"]["players"][0]["future_row_field"],
+        json!("B1")
+    );
+    assert_eq!(
+        out["players"]["players"][1]["future_row_field"],
+        json!("B2")
+    );
+}
+
+#[test]
+fn an_unreadable_entry_of_a_map_is_kept_and_listed() {
+    let mut file = newer_file();
+    file["pick_folders"]["players.nameplate"] = json!(5);
+    let loaded = read(&file.to_string()).unwrap();
+    assert_eq!(
+        loaded.kept.unread_paths(),
+        ["/pick_folders/players.nameplate"]
+    );
+    let out = saved(&through_the_frontend(&loaded));
+    assert_eq!(out["pick_folders"]["players.nameplate"], json!(5));
+    assert_eq!(out["pick_folders"]["config.obs"], json!("C:/Tools/OBS"));
+}
+
+#[test]
+fn a_lenient_load_gives_missing_fields_their_serde_defaults() {
+    // No init_commands and no settings_migrations, and one value that
+    // fails the strict parse.
+    let mut file = newer_file();
+    file["kill_gaps"]["mode"] = json!("slow_motion");
+    let loaded = read(&file.to_string()).unwrap();
+    assert!(
+        loaded.init_commands.is_empty(),
+        "{:?}",
+        loaded.init_commands
+    );
+    assert_eq!(loaded.settings_migrations, 0);
+}
+
+#[test]
+fn floats_keep_their_short_text() {
+    let mut file = newer_file();
+    file["fast_forward_speed"] = json!(0.05);
+    file["pre_roll_seconds"] = json!(2.3);
+    let loaded = read(&file.to_string()).unwrap();
+    let text = serde_json::to_string(&saved(&through_the_frontend(&loaded))).unwrap();
+    assert!(text.contains("\"fast_forward_speed\":0.05,"), "{text}");
+    assert!(text.contains("\"pre_roll_seconds\":2.3,"), "{text}");
+}
+
+/// `copy_missing` takes a key absent from this build's output for one it
+/// doesn't have: a field skipped when empty would come back after the user
+/// cleared it.
+#[test]
+fn every_field_of_the_kept_tables_is_written_even_when_empty() {
+    let row = serde_json::to_value(native::player_overrides::PlayerRow::default()).unwrap();
+    assert_eq!(row.as_object().unwrap().len(), 7, "{row}");
+    let settings = serde_json::to_value(AppSettings::default()).unwrap();
+    assert_eq!(settings["players"].as_object().unwrap().len(), 10);
+    assert_eq!(settings["kill_gaps"].as_object().unwrap().len(), 3);
+    let profile = serde_json::to_value(crate::settings_manager::CommandProfile {
+        name: String::new(),
+        init_commands: Vec::new(),
+        custom_commands: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(profile.as_object().unwrap().len(), 3);
 }
