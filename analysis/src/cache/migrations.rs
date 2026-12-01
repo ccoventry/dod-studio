@@ -12,7 +12,10 @@
 //! again, as if there were no older entry. A bump with no step simply has no
 //! upgrade: its old entries are a miss, as before upgrades existed.
 
+use crate::kill::lands_from_the_life_before;
+use crate::mortality::MortalityChange;
 use crate::objective::recount_cancels;
+use crate::time::GameTime;
 use crate::{CaptureAttempt, Connection, KillPosition, PlayerGlobalId};
 use serde::Deserialize;
 use serde_json::Value;
@@ -87,6 +90,11 @@ pub const MIGRATIONS: &[Migration] = &[
         from: 18,
         to: 19,
         upgrade: v18_to_v19,
+    },
+    Migration {
+        from: 19,
+        to: 20,
+        upgrade: v19_to_v20,
     },
 ];
 
@@ -417,6 +425,57 @@ fn v18_to_v19(analysis: &mut Value) -> Upgrade {
     Upgrade::Done
 }
 
+const PROJECTILE_AT_RESPAWN: &str =
+    "a kill streak starts with a grenade or rocket kill landing as its player respawned";
+
+/// #1591: a grenade or rocket kill landing right after its killer's respawn
+/// joins the life it was fired in. v19 put it first in the new life's streak, so only an entry
+/// with a streak opened by such a kill can differ; every other entry is what
+/// v20 writes. Moving the kill in place would mean redoing `kill.rs`'s slot
+/// split too, so the few entries that differ are read again.
+fn v19_to_v20(analysis: &mut Value) -> Upgrade {
+    let Some(players) = analysis.pointer("/state/players").and_then(Value::as_array) else {
+        return Upgrade::NeedsReparse(MALFORMED);
+    };
+    for player in players {
+        let mortality = player
+            .get("mortality")
+            .map(Vec::<MortalityChange>::deserialize);
+        let Some(Ok(mortality)) = mortality else {
+            return Upgrade::NeedsReparse(MALFORMED);
+        };
+        let Some(streaks) = player.get("kill_streaks").and_then(Value::as_array) else {
+            return Upgrade::NeedsReparse(MALFORMED);
+        };
+        for streak in streaks {
+            let Some(kills) = streak.get("kills").and_then(Value::as_array) else {
+                return Upgrade::NeedsReparse(MALFORMED);
+            };
+            let Some(first) = kills.first() else {
+                continue;
+            };
+            let time = first.get(0).map(GameTime::deserialize);
+            let weapon = first.get(1).map(dod::Weapon::deserialize);
+            let (Some(Ok(time)), Some(Ok(weapon))) = (time, weapon) else {
+                return Upgrade::NeedsReparse(MALFORMED);
+            };
+            if weapon.is_projectile() && lands_at_a_respawn(&mortality, &time) {
+                return Upgrade::NeedsReparse(PROJECTILE_AT_RESPAWN);
+            }
+        }
+    }
+    Upgrade::Done
+}
+
+/// Whether a kill at `time` lands right after one of the player's respawns,
+/// as `kill.rs` now puts in the life before.
+fn lands_at_a_respawn(mortality: &[MortalityChange], time: &GameTime) -> bool {
+    mortality.windows(2).any(|pair| match pair {
+        [death, spawn] => lands_from_the_life_before(death, spawn, time),
+        _ => false,
+    })
+}
+
 /// A playback time over this many times the server-clock span is suspect.
 const INFLATED_PLAYBACK_RATIO: f64 = 1.5;
 
@@ -565,16 +624,100 @@ mod tests {
     /// kills, chat and captures were the replay's.
     /// Nor v17 from anything older than v16 (#1539): a step exists only from
     /// v16, so older entries stay a miss. v18 (#1541) has a step from v17,
-    /// and v19 (#1555) one from v18.
+    /// v19 (#1555) one from v18, and v20 (#1591) one from v19.
     #[test]
-    fn only_v16_to_v18_entries_upgrade_to_19() {
-        assert_eq!(super::super::SCHEMA_VERSION, 19);
+    fn only_v16_to_v19_entries_upgrade_to_20() {
+        assert_eq!(super::super::SCHEMA_VERSION, 20);
         for version in 0..16 {
             assert!(!upgrades_from(version), "v{version}");
         }
         assert!(upgrades_from(16));
         assert!(upgrades_from(17));
         assert!(upgrades_from(18));
+        assert!(upgrades_from(19));
+    }
+
+    /// A v19 player entry: `mortality` as (seconds, alive) and streaks of
+    /// (seconds, weapon) kills.
+    fn v19_player(mortality: &[(f32, bool)], streaks: &[&[(f32, dod::Weapon)]]) -> Value {
+        use crate::mortality::Mortality;
+        let time = |secs: f32| {
+            let offset = std::time::Duration::from_secs_f32(secs);
+            GameTime {
+                real_offset: offset,
+                viewdemo_offset: offset,
+                frame_index: 0,
+            }
+        };
+        let mortality: Vec<_> = mortality
+            .iter()
+            .map(|&(secs, alive)| {
+                let state = if alive {
+                    Mortality::Alive
+                } else {
+                    Mortality::Dead
+                };
+                MortalityChange::new(time(secs), state)
+            })
+            .collect();
+        let streaks: Vec<Value> = streaks
+            .iter()
+            .map(|kills| {
+                let kills: Vec<_> = kills
+                    .iter()
+                    .map(|(secs, weapon)| json!([time(*secs), weapon, "victim"]))
+                    .collect();
+                json!({"kills": kills})
+            })
+            .collect();
+        json!({"mortality": mortality, "kill_streaks": streaks})
+    }
+
+    #[test]
+    fn a_v19_entry_is_reparsed_only_when_a_streak_opens_with_a_projectile_kill_at_a_respawn() {
+        use dod::Weapon::{K98, Stg44, StickGrenade};
+        let entry = |player: Value| json!({"state": {"players": [player]}});
+        // #1591: died 137.68 s, back 139.03 s, the Stick kill in that update.
+        let lives = [(100.0, true), (137.68, false), (139.03, true)];
+        assert_eq!(
+            v19_to_v20(&mut entry(v19_player(
+                &lives,
+                &[&[], &[(139.03, StickGrenade), (147.64, Stg44)]]
+            ))),
+            Upgrade::NeedsReparse(PROJECTILE_AT_RESPAWN)
+        );
+        for streaks in [
+            // Thrown after the respawn, a hitscan kill at it, or a grenade
+            // kill later in the life: what v20 writes too.
+            &[&[][..], &[(143.0, StickGrenade)][..]][..],
+            &[&[], &[(139.03, K98)]],
+            &[&[], &[(140.5, K98), (141.0, StickGrenade)]],
+            // The first spawn has no death before it.
+            &[&[(100.2, StickGrenade)]],
+        ] {
+            let mut value = entry(v19_player(&lives, streaks));
+            let before = value.clone();
+            assert_eq!(v19_to_v20(&mut value), Upgrade::Done);
+            assert_eq!(value, before);
+        }
+        for mut value in [
+            json!({}),
+            json!({"state": {"players": [{"kill_streaks": []}]}}),
+            json!({"state": {"players": [{"mortality": []}]}}),
+        ] {
+            assert_eq!(v19_to_v20(&mut value), Upgrade::NeedsReparse(MALFORMED));
+        }
+    }
+
+    /// The fixture's grenade kill lands while its thrower is still dead, and
+    /// no kill of it lands at a respawn, so v19 wrote what v20 writes: its
+    /// entry upgrades as it is, with no re-parse.
+    #[test]
+    fn the_fixtures_v19_entry_upgrades_unchanged() {
+        let fresh = serde_json::to_value(crate::tests_fixture::analysis()).unwrap();
+        let mut old = fresh.clone();
+        assert_eq!(v19_to_v20(&mut old), Upgrade::Done);
+        assert_eq!(old, fresh);
     }
 
     #[test]

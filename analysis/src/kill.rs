@@ -1,8 +1,12 @@
 use crate::{
-    AnalyzerEvent, AnalyzerState, mortality::MortalityState, player::PlayerGlobalId,
-    time::GameTime, wire_index::wire_slot,
+    AnalyzerEvent, AnalyzerState, Player,
+    mortality::{Mortality, MortalityChange, MortalityState},
+    player::PlayerGlobalId,
+    time::GameTime,
+    wire_index::wire_slot,
 };
 use dod::{RoundState, Team, UserMessage, Weapon};
+use std::time::Duration;
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct KillStreak {
@@ -66,8 +70,7 @@ pub fn use_kill_streak_updates(state: &mut AnalyzerState, event: &AnalyzerEvent)
                 killer.kill_streaks.push(KillStreak::default());
             }
 
-            let index = if killer.is_dead()
-                && death_msg.weapon.is_projectile()
+            let index = if fired_in_the_life_before(killer, &death_msg.weapon, &current_time)
                 && killer.kill_streaks.len() >= 2
             {
                 killer.kill_streaks.len() - 2
@@ -96,6 +99,53 @@ pub fn use_kill_streak_updates(state: &mut AnalyzerState, event: &AnalyzerEvent)
             player.kill_streaks.push(KillStreak::default());
         }
     }
+}
+
+/// How soon after its killer's respawn a grenade or rocket kill can still be
+/// one he fired before dying (#1591). DoD respawns in waves, so a player can
+/// be back 1-2 s after dying, and the `PStatus` of his respawn can come in the
+/// same update as, and just ahead of, the kill of a grenade he threw before.
+/// Over 480 demos (`examples/pstatus_status_probe.rs`), 200 projectile kills
+/// landed 0-1.5 s after their killer's respawn and 2 at 2.06 and 2.12 s, the
+/// latter with the recorder never switching to a grenade after his respawn.
+/// A grenade thrown after the respawn can't kill this soon: the switch to it,
+/// the pin pull (about 0.6 s) and a fuse of 1.5 s or more come first
+/// (`docs/goldsrc_hltv_animation_fix.md`).
+const RESPAWN_PROJECTILE_WINDOW: Duration = Duration::from_millis(2500);
+
+/// How long after its thrower's death a grenade or rocket can still kill: the
+/// longest of 2,900 measured over the same demos was 5.20 s, a full fuse.
+const PROJECTILE_LIFETIME_AFTER_DEATH: Duration = Duration::from_millis(5500);
+
+/// Whether a kill with `weapon` at `now` was fired in the killer's life before
+/// his current one: a grenade or rocket that lands after he died, or right
+/// after he respawned (#1091, #1591).
+fn fired_in_the_life_before(killer: &Player, weapon: &Weapon, now: &GameTime) -> bool {
+    if !weapon.is_projectile() {
+        return false;
+    }
+    if killer.is_dead() {
+        return true;
+    }
+    match killer.mortality.as_slice() {
+        [.., death, spawn] => lands_from_the_life_before(death, spawn, now),
+        _ => false,
+    }
+}
+
+/// Whether a grenade or rocket kill at `kill`, after a player's `death` and
+/// `spawn` (his last two mortality changes up to it), was fired before the
+/// death: close enough to both that it can't be the new life's.
+pub(crate) fn lands_from_the_life_before(
+    death: &MortalityChange,
+    spawn: &MortalityChange,
+    kill: &GameTime,
+) -> bool {
+    *death.mortality() == Mortality::Dead
+        && *spawn.mortality() == Mortality::Alive
+        && spawn.time().viewdemo_offset <= kill.viewdemo_offset
+        && kill - spawn.time() <= RESPAWN_PROJECTILE_WINDOW
+        && kill - death.time() <= PROJECTILE_LIFETIME_AFTER_DEATH
 }
 
 pub fn use_weapon_breakdown_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
@@ -286,6 +336,114 @@ mod tests {
         streak_death(&mut state, 2, 1, 10); // allies kills axis: no kills yet
         streak_death(&mut state, 1, 2, 30); // axis's panzerschreck round lands after
         assert_eq!(streak_sizes(&state.players[0]), [1, 0]);
+    }
+
+    /// One PStatus through mortality, as `run_analyzers` feeds it, at
+    /// `secs` into the demo.
+    fn p_status_at(state: &mut AnalyzerState, secs: f32, player: u8, status: u8) {
+        state.current_time.viewdemo_offset = Duration::from_secs_f32(secs);
+        let Ok(msg) = UserMessage::new(b"PStatus", &[player, status]) else {
+            panic!("PStatus did not parse");
+        };
+        crate::mortality::with_mortality_detection(state, &AnalyzerEvent::UserMessage(msg));
+    }
+
+    fn streak_death_at(state: &mut AnalyzerState, secs: f32, killer: u8, victim: u8, weapon: u8) {
+        state.current_time.viewdemo_offset = Duration::from_secs_f32(secs);
+        streak_death(state, killer, victim, weapon);
+    }
+
+    fn axis_and_allies() -> AnalyzerState {
+        let mut state = AnalyzerState::default();
+        for (slot, name, team) in [(0, "axis", Team::Axis), (1, "allies", Team::Allies)] {
+            let mut player = Player::new_mock(slot, name);
+            player.team = Some(team);
+            state.players.push(player);
+        }
+        state
+    }
+
+    /// #1591: k4-draft91325-nutty-saints-axis, m00cat killed at 137.68 s,
+    /// his respawn's `PStatus 0` at 139.03 s and his Stick kill in the same
+    /// update, after it.
+    #[test]
+    fn a_grenade_kill_landing_with_its_throwers_respawn_joins_the_life_it_was_thrown_in() {
+        let mut state = axis_and_allies();
+        p_status_at(&mut state, 100.0, 1, 0);
+        streak_death_at(&mut state, 130.0, 1, 2, 10); // axis kills allies
+        streak_death_at(&mut state, 137.68, 2, 1, 11); // allies kills axis
+        p_status_at(&mut state, 139.03, 1, 0); // axis respawns
+        streak_death_at(&mut state, 139.03, 1, 2, 14); // axis's grenade lands
+        streak_death_at(&mut state, 147.64, 1, 2, 8); // a STG44 kill in the new life
+        assert_eq!(streak_sizes(&state.players[0]), [2, 1]);
+    }
+
+    #[test]
+    fn a_grenade_kill_well_after_a_respawn_is_the_new_lifes() {
+        let mut state = axis_and_allies();
+        p_status_at(&mut state, 100.0, 1, 0);
+        streak_death_at(&mut state, 130.0, 1, 2, 10);
+        streak_death_at(&mut state, 137.68, 2, 1, 11);
+        p_status_at(&mut state, 139.03, 1, 0);
+        streak_death_at(&mut state, 143.0, 1, 2, 14); // thrown after the respawn
+        assert_eq!(streak_sizes(&state.players[0]), [1, 1]);
+    }
+
+    /// No grenade lives 7 s: one landing just after a respawn that late is
+    /// the new life's, however soon after the respawn.
+    #[test]
+    fn a_grenade_kill_right_after_a_late_respawn_is_the_new_lifes() {
+        let mut state = axis_and_allies();
+        p_status_at(&mut state, 100.0, 1, 0);
+        streak_death_at(&mut state, 130.0, 1, 2, 10);
+        streak_death_at(&mut state, 131.0, 2, 1, 11);
+        p_status_at(&mut state, 137.0, 1, 0);
+        streak_death_at(&mut state, 138.0, 1, 2, 14);
+        assert_eq!(streak_sizes(&state.players[0]), [1, 1]);
+    }
+
+    #[test]
+    fn a_hitscan_kill_right_after_a_respawn_is_the_new_lifes() {
+        let mut state = axis_and_allies();
+        p_status_at(&mut state, 100.0, 1, 0);
+        streak_death_at(&mut state, 130.0, 1, 2, 10);
+        streak_death_at(&mut state, 137.68, 2, 1, 11);
+        p_status_at(&mut state, 139.03, 1, 0);
+        streak_death_at(&mut state, 139.03, 1, 2, 10);
+        assert_eq!(streak_sizes(&state.players[0]), [1, 1]);
+    }
+
+    /// #1591 on the demo it was seen in: m00cat's Stick kill at 3:33.10 (his
+    /// first kill since dying, landing as he respawned) is a highlight of its
+    /// own, not one with his STG44 kill at 3:41.71. The demo is the owner's,
+    /// from `DOD_1591_DEMO` or the POST install's `dod` folder, where it is.
+    /// `cargo test -p analysis --release -- --ignored the_1591`.
+    #[test]
+    #[ignore]
+    fn the_1591_grenade_kill_is_not_joined_to_the_next_life() {
+        let path = std::env::var_os("DOD_1591_DEMO")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(
+                    r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - POST-Anniversary for Movies\dod\k4-draft91325-nutty-saints-axis.dem",
+                )
+            });
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("{}: {e} (set DOD_1591_DEMO)", path.display()));
+        let analysis = crate::Analysis::try_from_bytes(&bytes).expect("the demo analyses");
+        let found = crate::highlights::highlights(&analysis);
+        let with_kill_at = |secs: f32| {
+            found
+                .shown()
+                .find(|h| {
+                    h.kills
+                        .iter()
+                        .any(|k| (k.viewdemo_secs - secs).abs() < 0.05)
+                })
+                .map(|h| h.kills.iter().map(|k| k.weapon.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(with_kill_at(213.10), Some(vec![Weapon::StickGrenade]));
+        assert_eq!(with_kill_at(221.71), Some(vec![Weapon::Stg44]));
     }
 
     #[test]
