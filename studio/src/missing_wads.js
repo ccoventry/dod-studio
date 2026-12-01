@@ -1,0 +1,163 @@
+// missing_wads.js
+// A map that takes a texture from a WAD file the game can't find stops the
+// game with a Fatal Error as it loads ("WARNING: couldn't open anjou2.wad",
+// #1592). The backend finds such maps (native::maps::map_wads) and gets the
+// WADs into dod_addon (native::maps::wad_fetch); this asks before Launch
+// Preview and a capture batch, leaves the demos out of a Review, shows the
+// download's progress, and offers the fix when the game's error box appears
+// anyway.
+
+import { listen } from '@tauri-apps/api/event';
+import { demoMissingWads, getMissingWads, logFrontendEvent } from './ipc_bridge.js';
+import { themedConfirm } from './themed_confirm.js';
+import { showToast } from './toast.js';
+import { showBytes, showSliding } from './download_progress.js';
+import { STRINGS } from './strings.js';
+import { groupByMap, reviewLeftOutLine, stillMissing, wadFromErrorText, wadProgressLine, wadsOf } from './missing_wads_logic.js';
+
+const CHOICE = Object.freeze({ GET: 'get', ANYWAY: 'anyway' });
+
+/** The hl.exe path as typed in Configuration now. */
+const readHlPath = () => document.querySelector('#hl-path-input')?.value?.trim() || '';
+
+/** The panel that shows a download's step and bar, bottom left, made on
+ *  first use and removed when the download ends. */
+function progressPanel() {
+  const panel = document.createElement('div');
+  panel.id = 'wad-download-status';
+  panel.style.cssText =
+    'position: fixed; bottom: 20px; left: 20px; z-index: 9999; display: flex; align-items: center; gap: 8px; ' +
+    'padding: 8px 12px; border-radius: 4px; background: var(--warn-note-bg); color: var(--warn-note-text); ' +
+    'border: 1px solid var(--warn-note-border); font-size: 12px;';
+  panel.innerHTML = '<span id="wad-download-line"></span><progress id="wad-download-bar" style="width:160px;"></progress>';
+  document.body.appendChild(panel);
+  return panel;
+}
+
+let running = null;
+
+/**
+ * Gets `wads` into dod_addon for the install `gamePath` points at, showing
+ * each one's step and bar until the last ends, a toast per WAD, and log
+ * lines from the backend. One download at a time: a second call while one runs waits for it.
+ * Resolves to the WADs still missing (empty when every one arrived).
+ */
+export async function getWads(wads, gamePath, { get = (...a) => getMissingWads(...a), toast = showToast } = {}) {
+  // Two downloads of one WAD would race onto the same file.
+  while (running) await running.catch(() => {});
+  const job = runDownload(wads, gamePath, { get, toast });
+  running = job;
+  try {
+    return await job;
+  } finally {
+    running = null;
+  }
+}
+
+// The backend logs each WAD and how long it all took (wad_fetch::get_wads).
+async function runDownload(wads, gamePath, { get, toast }) {
+  if (!wads.length) return [];
+  const panel = typeof document !== 'undefined' ? progressPanel() : null;
+  const line = panel?.querySelector('#wad-download-line');
+  const bar = panel?.querySelector('#wad-download-bar');
+  const show = (event) => {
+    if (line) line.textContent = wadProgressLine(wads[0], 1, wads.length, event);
+    if (event?.total) showBytes(bar, event.done, event.total);
+    else showSliding(bar);
+  };
+  show(null);
+  let unlisten = null;
+  try {
+    unlisten = await listen('wad_download_progress', (event) => show(event.payload));
+  } catch (err) {
+    console.error('Failed to listen for wad_download_progress:', err);
+  }
+  let results = [];
+  try {
+    results = await get(wads, gamePath);
+  } catch (err) {
+    toast(STRINGS.MAP_WADS.failedToast(wads.join(', '), err), 'error');
+  } finally {
+    unlisten?.();
+    panel?.remove();
+  }
+  for (const r of results || []) {
+    if (r.error) toast(STRINGS.MAP_WADS.failedToast(r.name, r.error), 'error');
+    else toast(STRINGS.MAP_WADS.gotToast(r.name, r.source), 'success');
+  }
+  return stillMissing(wads, results);
+}
+
+/** What the backend says about `demoPaths`; an empty list when the check
+ *  itself fails, which never blocks a launch. */
+async function check(demoPaths, gamePath, find) {
+  if (!gamePath || !Array.isArray(demoPaths) || demoPaths.length === 0) return [];
+  try {
+    const found = await find(demoPaths, gamePath);
+    return Array.isArray(found) ? found : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Before Launch Preview or a capture batch: when a demo's map is missing a
+ * WAD, asks whether to get it first, go on anyway or cancel. Resolves true
+ * to go on: nothing is missing, the check failed, every WAD arrived, or the
+ * user chose to anyway.
+ */
+export async function confirmMissingWads(demoPaths, gamePath, { find = (...a) => demoMissingWads(...a), confirm = themedConfirm, get = getWads } = {}) {
+  const found = await check(demoPaths, gamePath, find);
+  if (found.length === 0) return true;
+  const S = STRINGS.MAP_WADS;
+  const maps = groupByMap(found);
+  const answer = await confirm(S.MESSAGE, {
+    title: S.title(maps.length),
+    cancelLabel: S.CANCEL,
+    choices: [
+      { id: CHOICE.GET, label: S.GET_AND_START },
+      { id: CHOICE.ANYWAY, label: S.START_ANYWAY },
+    ],
+    details: maps.map((m) => ({ primary: m.map, secondary: S.detail(m.wads, m.demos) })),
+  });
+  if (answer === CHOICE.ANYWAY) return true;
+  if (answer !== CHOICE.GET) return false;
+  const missing = await get(wadsOf(found), gamePath);
+  if (missing.length === 0) return true;
+  showToast(S.stillMissing(missing), 'error', 8000);
+  return false;
+}
+
+/**
+ * Before Review sends its list: the demos of `demoPaths` whose map is
+ * missing a WAD, which the review leaves out. Says which in a toast (with
+ * a Get WADs button) and the activity log. Resolves to their paths, an
+ * empty set when there are none or the check failed.
+ */
+export async function leaveOutOfReview(demoPaths, gamePath = readHlPath(), { find = (...a) => demoMissingWads(...a), toast = showToast, log = (...a) => logFrontendEvent(...a), get = getWads } = {}) {
+  const found = await check(demoPaths, gamePath, find);
+  const line = reviewLeftOutLine(found);
+  if (!line) return new Set();
+  log(line);
+  toast(line, 'warning', 12000, {
+    action: { label: STRINGS.MAP_WADS.GET_BUTTON, onClick: () => get(wadsOf(found), gamePath) },
+  });
+  return new Set(found.map((d) => d.demoPath));
+}
+
+/**
+ * The game's error box after a preview or Launch Game. When it is the
+ * missing-WAD Fatal Error, the toast names the WAD and offers to get it;
+ * any other box shows as it is. Returns whether it was a missing WAD.
+ */
+export function showErrorBox(text, { toast = showToast, get = getWads, gamePath = readHlPath } = {}) {
+  const wad = wadFromErrorText(text);
+  if (!wad) {
+    toast(String(text || ''), 'error', 15000);
+    return false;
+  }
+  toast(STRINGS.MAP_WADS.errorBoxToast(wad), 'error', 15000, {
+    action: { label: STRINGS.MAP_WADS.getOne(wad), onClick: () => get([wad], gamePath()) },
+  });
+  return true;
+}

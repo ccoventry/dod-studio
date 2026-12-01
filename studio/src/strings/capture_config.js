@@ -427,6 +427,40 @@ export const CAPTURE_CONFIG_STRINGS = {
     replacedNote: (path) => `Previous map kept at ${path}`,
     downloadFailedToast: (map, err) => `Could not install ${map}: ${err}`,
   },
+  // A map's WAD files (#1592): a map that takes a texture from a WAD the game
+  // can't find stops the game with a Fatal Error as it loads. DoD Studio
+  // puts the WAD in dod_addon, from the map mirror or another install.
+  MAP_WADS: {
+    // The banner row's label: "needs anjou2.wad", "needs a.wad, b.wad".
+    label: (wads) => `needs ${wads.join(', ')}`,
+    GET_BUTTON: 'Get WADs',
+    GET_BUTTON_TITLE:
+      'DoD Studio puts the WAD files in dod_addon: from the map mirror when it has them, else copied from another Half-Life install on this PC. Nothing in dod is changed.',
+    // The progress line: "Getting anjou2.wad (1 of 2): 3.2 of 14 MB".
+    gettingLine: (wad, index, count, bytes) =>
+      `Getting ${wad}${count > 1 ? ` (${index} of ${count})` : ''}${bytes ? `: ${bytes}` : '…'}`,
+    gotToast: (wad, source) =>
+      `${wad} is in dod_addon (${source === 'mirror' ? 'from the map mirror' : source === 'copy' ? 'copied from another install' : 'it was there already'})`,
+    failedToast: (wad, err) => `Could not get ${wad}: ${err}`,
+    // The ask before Launch Preview or a capture batch.
+    title: (count) => (count === 1 ? 'A map is missing a WAD file' : `${count} maps are missing WAD files`),
+    MESSAGE:
+      "The game stops with a Fatal Error (\"couldn't open … .wad\") when it loads a map whose WAD file it can't find. Get the WADs first, or go ahead anyway.",
+    detail: (wads, demos) => `Needs ${wads.join(', ')}: ${demos.join(', ')}`,
+    GET_AND_START: 'Get WADs and go on',
+    START_ANYWAY: 'Go on anyway',
+    CANCEL: 'Cancel',
+    // Some WADs could not be got: nothing is started.
+    stillMissing: (wads) => `Still missing ${wads.join(', ')}: nothing was started.`,
+    // Review leaves out a demo whose map lacks a WAD (said and logged).
+    reviewLeftOut: (demo, map, wads) =>
+      `Left out of the review: ${demo}. Its map ${map} needs ${wads.join(', ')}, which the game can't find.`,
+    reviewLeftOutMany: (count, wads) =>
+      `Left ${count} demos out of the review: their maps need ${wads.join(', ')}, which the game can't find.`,
+    // The game's own Fatal Error box, when it still happens.
+    errorBoxToast: (wad) => `The game stopped: it couldn't find ${wad}, a WAD file the map needs.`,
+    getOne: (wad) => `Get ${wad}`,
+  },
   // Studio's map builds (#1547): old builds of a map kept in dod_addon and put
   // in place for the demos recorded on them. Shown on the Maps needed banner.
   MAP_BUILDS: {
