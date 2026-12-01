@@ -104,7 +104,7 @@ describe('getting the WADs (#1592)', () => {
     ]);
     expect(await getWads(['a.wad', 'b.wad'], 'C:/g/hl.exe', { get, toast })).toEqual(['b.wad']);
     expect(toast).toHaveBeenCalledWith(STRINGS.MAP_WADS.gotToast('a.wad', 'copy'), 'success');
-    expect(toast).toHaveBeenCalledWith(STRINGS.MAP_WADS.failedToast('b.wad', 'not found'), 'error');
+    expect(toast).toHaveBeenCalledWith(STRINGS.MAP_WADS.failedToast('b.wad', 'not found'), 'error', 10000);
   });
 
   it('runs one download at a time', async () => {

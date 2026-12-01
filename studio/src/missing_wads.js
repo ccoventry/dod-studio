@@ -16,6 +16,8 @@ import { STRINGS } from './strings.js';
 import { groupByMap, reviewLeftOutLine, stillMissing, wadFromErrorText, wadProgressLine, wadsOf } from './missing_wads_logic.js';
 
 const CHOICE = Object.freeze({ GET: 'get', ANYWAY: 'anyway' });
+// A failure names the mirror's answer and where it looked: long enough to read.
+const ERROR_TOAST_MS = 10000;
 
 /** The hl.exe path as typed in Configuration now. */
 const readHlPath = () => document.querySelector('#hl-path-input')?.value?.trim() || '';
@@ -76,13 +78,13 @@ async function runDownload(wads, gamePath, { get, toast }) {
   try {
     results = await get(wads, gamePath);
   } catch (err) {
-    toast(STRINGS.MAP_WADS.failedToast(wads.join(', '), err), 'error');
+    toast(STRINGS.MAP_WADS.failedToast(wads.join(', '), err), 'error', ERROR_TOAST_MS);
   } finally {
     unlisten?.();
     panel?.remove();
   }
   for (const r of results || []) {
-    if (r.error) toast(STRINGS.MAP_WADS.failedToast(r.name, r.error), 'error');
+    if (r.error) toast(STRINGS.MAP_WADS.failedToast(r.name, r.error), 'error', ERROR_TOAST_MS);
     else toast(STRINGS.MAP_WADS.gotToast(r.name, r.source), 'success');
   }
   return stillMissing(wads, results);
