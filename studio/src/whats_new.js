@@ -39,7 +39,7 @@ export function renderNotesInto(container, markdown, emptyText = STRINGS.WHATS_N
   }
   for (const block of blocks) {
     if (block.type === 'heading') {
-      // The window has its own title; the body's ## and ### sit under it.
+      // The notes' own headings lead in both windows (the What's New window has its title above them).
       const h = document.createElement(block.level <= 2 ? 'h4' : 'h5');
       appendSpans(h, block.text);
       container.appendChild(h);
