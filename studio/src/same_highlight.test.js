@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   recordingKind, isSplitPieceOf, splitPieceStems, killsContainedAt, findSameHighlights,
-  hasKillClock, answeredDifferently, applyAnswerToOtherCopy, KILL_TIME_TOLERANCE_SECONDS,
+  hasKillClock, answeredDifferently, KILL_TIME_TOLERANCE_SECONDS,
 } from './same_highlight.js';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -340,22 +340,5 @@ describe('which copy is kept, round two', () => {
     damaged.streaks[0].curation = 'Keep';
     const clean = copy('clean.dem');
     expect(findSameHighlights([damaged, clean]).repeats.get(damaged.streaks[0]).keptDemo).toBe(clean);
-  });
-});
-
-describe('applyAnswerToOtherCopy', () => {
-  it('puts the mark and the note on the other copy, a Skip unticking it', () => {
-    const from = highlight(KILLS[0], { curation: 'Skip', notes: 'no' });
-    const to = highlight(KILLS[0], { curation: 'Keep', selected: true });
-    applyAnswerToOtherCopy(from, to);
-    expect(to).toMatchObject({ curation: 'Skip', notes: 'no', selected: false });
-    expect(answeredDifferently(from, to)).toBe(false);
-  });
-
-  it('clears the other copy\'s mark when this one has none', () => {
-    const to = highlight(KILLS[0], { curation: 'Keep' });
-    applyAnswerToOtherCopy(highlight(KILLS[0], { notes: 'only a note' }), to);
-    expect(to.curation).toBeUndefined();
-    expect(to.notes).toBe('only a note');
   });
 });

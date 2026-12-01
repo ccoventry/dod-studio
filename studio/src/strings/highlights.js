@@ -412,11 +412,13 @@ export const HIGHLIGHTS_STRINGS = {
       : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`),
     CHECKBOX_TITLE: 'Another copy of this recording in the queue has this highlight, so Select All and Review leave it out. Ticking it captures it from this demo anyway.',
     // Both copies were answered, differently: neither is left out.
-    conflictBadge: (demoName) => `Answered differently on the other copy (${demoName})`,
+    CONFLICT_BADGE: '⚠ Answered differently',
     conflictTitle: (demoName, folder, mark, notes) =>
-      `${demoName} (${folder}) has this highlight too, answered ${mark || 'with no mark'}${notes ? ` with the note "${notes}"` : ''}. While the two answers differ, both copies stay in Review and Select All. Give them the same answer, or press Use this answer on both, to keep just one.`,
-    USE_ON_BOTH: 'Use this answer on both',
-    USE_ON_BOTH_TITLE: "Puts this row's Review mark and note on the other copy too, so the two agree and only the kept copy is reviewed and ticked.",
+      `Answered differently on the other copy: ${demoName} (${folder}) has this highlight too, answered ${mark || 'with no mark'}${notes ? ` with the note "${notes}"` : ''}. While the two answers differ, both copies stay in Review and Select All. Give them the same answer, or press Use this answer on both, to keep just one.`,
+    USE_ON_BOTH: 'Use on both',
+    USE_ON_BOTH_TITLE: "Use this answer on both: puts this row's Review mark on the other copy too and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
+    usedOnBothToast: (other) => `Used this answer on the other copy too (${other}).`,
+    usedOnBothUndoneLog: (from, to) => `[same highlight] undid using ${from}'s answer on its other copy in ${to}`,
     usedOnBothLog: (from, to) => `[same highlight] used ${from}'s answer on its other copy in ${to}`,
     // Only the copy left out was answered: shown on the kept one, never copied onto it.
     answeredOn: (mark, demoName) => (mark ? `Answered ${mark} on ${demoName}` : `Note on ${demoName}`),

@@ -38,7 +38,6 @@
 // Pure: nothing here touches the page, the disk or the queue.
 
 import { hasWork } from './split_carry.js';
-import { setCuration } from './take_index.js';
 import { fileNameOf } from './path_display.js';
 
 /** Seconds two kill times may differ by and still be the same kill. Every
@@ -364,17 +363,6 @@ export function workSignature(groups) {
   return JSON.stringify(groups.map((group) => group.map(({ demo, streak }) => [
     hasWork(streak), streak.curation || '', (streak.notes || '').trim(), plays(demo),
   ])));
-}
-
-/**
- * The owner's "Use this answer on both" on a highlight answered differently
- * on two copies: puts `from`'s Review mark (through setCuration, so a Skip
- * unticks) and note on `to`. Only ever run by that click; the caller redraws
- * and marks the project unsaved.
- */
-export function applyAnswerToOtherCopy(from, to) {
-  setCuration(to, from.curation || '');
-  to.notes = from.notes || '';
 }
 
 /** matchCopies then resolveCopies: everything at once, for one-off callers and tests. */

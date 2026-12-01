@@ -72,9 +72,10 @@ test.describe('Same highlight in a Split Maps piece', () => {
     await page.evaluate(() => window.__show(0));
     await expect(badges(page)).toHaveText([
       `Same as highlight 1 in ${PIECE}`,
-      `Answered differently on the other copy (${PIECE})`,
+      '⚠ Answered differently',
       `Same as highlight 3 in ${PIECE}`,
     ]);
+    await expect(badges(page).nth(1)).toHaveAttribute('title', new RegExp(PIECE.replace(/\./g, '\\.')));
     const sent = await review(page);
     expect(sent.filter((h) => h.startsWith(`${ORIGINAL}:`))).toHaveLength(1);
     expect(sent.filter((h) => h.startsWith(`${PIECE}:`))).toHaveLength(3);
@@ -103,7 +104,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
     const sent = await review(page);
     expect(sent.filter((h) => h.startsWith(`${ORIGINAL}:`))).toHaveLength(1);
   });
-  test('a flag stands out in the warning colour, and Use this answer on both settles it', async ({ page }) => {
+  test('a flag stands out in the warning colour on one line, and Use on both settles it', async ({ page }) => {
     await gotoHarness(page);
     await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; });
     await page.evaluate(() => window.__show(0));
@@ -111,6 +112,11 @@ test.describe('Same highlight in a Split Maps piece', () => {
     await expect(flag).toHaveCount(1);
     const colours = await flag.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(document.querySelector('.same-highlight-badge:not(.same-highlight-conflict)')).color]);
     expect(colours[0]).not.toBe(colours[1]);
+    // The flag and its button share one line in the narrow Kills column.
+    const line = page.locator('#detail-streaks-table .same-highlight-conflict-line');
+    const box = await line.boundingBox();
+    const lineHeight = await flag.evaluate((el) => el.getBoundingClientRect().height);
+    expect(box.height).toBeLessThan(lineHeight * 2.5);
     await page.locator('#detail-streaks-table .same-highlight-use-btn').click();
     const piece = await page.evaluate(() => window.__demos[1].streaks[1]);
     expect(piece.curation).toBe('Keep');
@@ -132,5 +138,35 @@ test.describe('Same highlight in a Split Maps piece', () => {
     sent = await review(page);
     expect(sent.filter((h) => h.startsWith(`${PIECE}:`))).toHaveLength(2);
     expect(sent.filter((h) => h.startsWith(`${ORIGINAL}:`))).toEqual([]);
+  });
+
+  test('Use on both keeps the other copy\'s note, and Undo puts both back', async ({ page }) => {
+    await gotoHarness(page);
+    // The piece says Skip with no note; the original says Keep with "three K98".
+    await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; });
+    await page.evaluate(() => window.__show(1));
+    await page.locator('#detail-streaks-table .same-highlight-use-btn').click();
+    let [original, piece] = await page.evaluate(() => [window.__demos[0].streaks[1], window.__demos[1].streaks[1]]);
+    expect(original).toMatchObject({ curation: 'Skip', notes: 'three K98' });
+    expect(piece).toMatchObject({ curation: 'Skip', notes: 'three K98' });
+    await page.locator('#toast-container button', { hasText: 'Undo' }).click();
+    [original, piece] = await page.evaluate(() => [window.__demos[0].streaks[1], window.__demos[1].streaks[1]]);
+    expect(original).toMatchObject({ curation: 'Keep', notes: 'three K98' });
+    expect(piece.curation).toBe('Skip');
+    expect(piece.notes).toBeUndefined();
+    await expect(page.locator('#detail-streaks-table .same-highlight-conflict')).toHaveCount(1);
+    expect(await page.evaluate(() => window.__dirty)).toBe(2);
+  });
+
+  test('Select All leaves a kept row whose other copy says Skip; a hand tick still works', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__demos[0].streaks[0].curation = 'Skip'; });
+    await page.evaluate(() => window.__show(1));
+    await headerCb(page).click();
+    expect(await selected(page, 1)).toEqual([false, true, true]);
+    const first = page.locator('#detail-streaks-table .streak-select-cb').first();
+    await expect(first).toBeEnabled();
+    await first.check();
+    expect(await selected(page, 1)).toEqual([true, true, true]);
   });
 });

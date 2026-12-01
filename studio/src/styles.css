@@ -3778,14 +3778,23 @@ input[type="checkbox"].hd-box-pattern {
   cursor: help;
 }
 
-/* Two copies answered differently: the owner has to settle it. */
+/* Two copies answered differently: the owner has to settle it. The flag
+   and its button share one line in the narrow Kills column. */
+.same-highlight-conflict-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
 .same-highlight-badge.same-highlight-conflict {
+  margin-top: 0;
   color: var(--warn-deep);
   font-weight: bold;
 }
 
 .same-highlight-use-btn {
-  margin-top: 2px;
   font-size: 0.75em;
   padding: 1px 4px;
   background: transparent;

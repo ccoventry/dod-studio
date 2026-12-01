@@ -1,6 +1,6 @@
 import { switchNavTab } from './nav.js';
 import { openAnalyzerDemo } from './analyzer_pane.js';
-import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
+import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer } from './ipc_bridge.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { ensureSteamReady } from './steam_guard.js';
@@ -21,7 +21,7 @@ import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
 import { fileNameOf } from './path_display.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
-import { applyAnswerToOtherCopy } from './same_highlight.js';
+import { leftForHandTick, wireUseOnBoth } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -55,7 +55,6 @@ let currentEnsureDemoFiles = async () => true;
 // queue_same_highlights.js's lookups (#1584): the highlight another copy of
 // the recording holds in this one's place, and the answers on the other copy.
 let currentSame = NO_SAME_HIGHLIGHTS;
-const currentRepeatOf = (streak) => currentSame.repeatOf(streak);
 
 // The first argument (every demo) names the highlights a take is shared with
 // (capture_history.js).
@@ -146,13 +145,6 @@ function updatePreviewButtonStates() {
   if (currentOnSelectionChange) currentOnSelectionChange();
 }
 
-/** The row number Highlight Details shows `streak` under in `demo` with the
- *  current Player filter, or null when the filter hides it (#1584's note). */
-function shownRowNumber(demo, streak) {
-  const n = (demo.streaks || []).filter((s) => isVisibleStreak(demo, s)).indexOf(streak);
-  return n < 0 ? null : n + 1;
-}
-
 // Re-exported: the recompute lives in streak_visuals.js so the pure Review code can call it too.
 export { updateStreakVisuals };
 
@@ -166,9 +158,9 @@ function selectAllVisibleStreaks() {
   if (!currentDemo || !currentDemo.streaks) return 0;
   let changed = 0;
   currentDemo.streaks.forEach(s => {
-    // A Skip row stays unticked: it's locked out of every batch (#44). A
-    // repeat of a highlight another copy holds is left for a tick by hand (#1584).
-    if (isVisibleStreak(currentDemo, s) && !isSkipped(s) && !currentRepeatOf(s) && !s.selected) {
+    // A Skip row stays unticked: it's locked out of every batch (#44). A row
+    // another copy stands in for, or says Skip for, is left for a tick by hand (#1584).
+    if (isVisibleStreak(currentDemo, s) && !isSkipped(s) && !leftForHandTick(currentSame, s) && !s.selected) {
       s.selected = true;
       changed += 1;
     }
@@ -509,9 +501,9 @@ export function renderDetailView(demo, selectedDemoIdx) {
 
     // The same highlight in another copy of the recording (#1584): dimmed and
     // named, but its checkbox stays free for a tick on purpose.
-    const repeat = currentRepeatOf(streak);
+    const repeat = currentSame.repeatOf(streak);
     if (repeat && !skipped) tr.style.opacity = '0.6';
-    const repeatBadge = sameHighlightNote(streak, currentSame, shownRowNumber);
+    const repeatBadge = sameHighlightNote(streak, currentSame, isVisibleStreak);
 
     const byHandMark = streak.statusByHand
       ? `<span class="status-by-hand-mark" title="${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_TITLE}" style="margin-left:4px;color:var(--text-subtle);cursor:help;">${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_MARK}</span>`
@@ -605,19 +597,13 @@ export function renderDetailView(demo, selectedDemoIdx) {
       });
     }
 
-    // "Use this answer on both" on a highlight answered differently on two
-    // copies (#1584): the owner's click, the only write this feature makes.
-    // The copy as drawn: asking again in this click's turn would get the
-    // lookups' answer from before the change (checked once per turn).
-    const conflict = currentSame.conflictOf(streak);
-    tr.querySelector('.same-highlight-use-btn')?.addEventListener('click', () => {
-      if (!conflict) return;
-      applyAnswerToOtherCopy(streak, conflict.other);
-      logFrontendEvent(STRINGS.SAME_HIGHLIGHT.usedOnBothLog(demo.name || fileNameOf(demo.path), fileNameOf(conflict.otherDemo.path)));
+    // "Use on both" (#1584), with the other copy as drawn: asking
+    // in the click's own turn would get the lookups from before the change.
+    wireUseOnBoth(tr, { streak, demo, conflict: currentSame.conflictOf(streak), onChanged: () => {
       renderDetailView(currentDemo, currentDemoIdx);
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
-    });
+    } });
 
     tr.querySelector('.streak-curation-select').addEventListener('change', (e) => {
       setCuration(streak, e.target.value);
@@ -691,9 +677,9 @@ export function renderDetailView(demo, selectedDemoIdx) {
   const selectAllHeaderCb = table.querySelector('#detail-select-all-cb');
   if (selectAllHeaderCb) {
     // Skip rows can't be ticked, so they don't count toward "all ticked";
-    // nor do repeats Select All leaves alone (#1584), unless ticked by hand.
+    // nor do rows Select All leaves for a tick by hand (#1584), unless ticked.
     const visibleStreaks = demo.streaks.filter(s => isVisibleStreak(demo, s) && !isSkipped(s)
-      && (!currentRepeatOf(s) || s.selected));
+      && (!leftForHandTick(currentSame, s) || s.selected));
     const selectedVisible = visibleStreaks.filter(s => s.selected).length;
     selectAllHeaderCb.checked = visibleStreaks.length > 0 && selectedVisible === visibleStreaks.length;
     selectAllHeaderCb.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;
