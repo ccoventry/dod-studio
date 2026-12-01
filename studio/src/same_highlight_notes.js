@@ -4,18 +4,14 @@
 // in <demo>" on a repeat, "Answered differently on the other copy (<demo>)"
 // on both copies of a highlight answered differently, and "Answered Keep on
 // <demo>" on a kept highlight whose repeat was answered and it wasn't. Text
-// only: nothing here changes a highlight.
+// only, plus the "Use this answer on both" button on a highlight answered
+// differently, which detail_pane.js wires to applyAnswerToOtherCopy.
 
 import { escapeHtml } from './html.js';
 import { fileNameOf, folderOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
-/** No notes, for a pane wired without queue_same_highlights.js. */
-export const NO_SAME_HIGHLIGHTS = Object.freeze({
-  repeatOf: () => null, conflictOf: () => null, answeredElsewhereOf: () => null,
-});
-
-const line = (text, title) => `<div class="same-highlight-badge" title="${escapeHtml(title)}">${escapeHtml(text)}</div>`;
+const line = (text, title, extra = '') => `<div class="same-highlight-badge${extra}" title="${escapeHtml(title)}">${escapeHtml(text)}</div>`;
 
 /**
  * The note for `streak`, as HTML, or '' when it has none. `same` is
@@ -34,7 +30,8 @@ export function sameHighlightNote(streak, same, rowNumber) {
   const conflict = same.conflictOf(streak);
   if (conflict) {
     const name = fileNameOf(conflict.otherDemo.path);
-    return line(S.conflictBadge(name), S.conflictTitle(name, folderOf(conflict.otherDemo.path), conflict.other.curation, (conflict.other.notes || '').trim()));
+    return line(S.conflictBadge(name), S.conflictTitle(name, folderOf(conflict.otherDemo.path), conflict.other.curation, (conflict.other.notes || '').trim()), ' same-highlight-conflict')
+      + `<button type="button" class="same-highlight-use-btn" title="${escapeHtml(S.USE_ON_BOTH_TITLE)}">${escapeHtml(S.USE_ON_BOTH)}</button>`;
   }
   const elsewhere = same.answeredElsewhereOf(streak);
   if (elsewhere) {

@@ -2,6 +2,7 @@
 // Renders the Master Demo Queue table with live per-demo status columns,
 // selected-streak yield counts, and a functional delete action (M1-M4 parity).
 
+import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { isDemoTracked, isRangeModified } from './take_index.js';
 import { logFrontendEvent, indexDemoPlayers } from './ipc_bridge.js';
 import { listen } from '@tauri-apps/api/event';
@@ -223,13 +224,13 @@ export function setRepairDemoHandlers(handlers) {
   currentRepairHandlers = handlers;
 }
 
-// queue_same_highlights.js's repeatOf (#1584): a repeat Review never plays
-// isn't counted unmarked.
-let currentRepeatOf = () => null;
+// queue_same_highlights.js's lookups (#1584): a repeat Review never plays
+// isn't counted unmarked, and a mark shown from another copy counts as one.
+let currentSame = NO_SAME_HIGHLIGHTS;
 
-/** Sets the lookup for the highlights another copy of their recording holds. */
+/** Sets the lookups for the highlights another copy of their recording holds. */
 export function setSameHighlights(sameHighlights) {
-  currentRepeatOf = sameHighlights.repeatOf;
+  currentSame = sameHighlights;
 }
 
 export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLocateDemo, onUseFoundCopy, onSplitDemo) {
@@ -601,7 +602,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     // Col 5: Status, Pending / Captured / Rendered in one cell; col 6: Review,
     // unmarked / Keep / Maybe / Skip (queue_counts.js).
     const tdStatus = countsCell(statusCounts(ownStreaks));
-    const tdReview = countsCell(reviewCounts(ownStreaks, (s) => !!currentRepeatOf(s)));
+    const tdReview = countsCell(reviewCounts(ownStreaks, (s) => !!currentSame.repeatOf(s), currentSame.markOf));
 
     // Col 7: Actions — remove-from-queue only, no status badge  [M3]
     const tdActions = document.createElement('td');

@@ -16,15 +16,18 @@
 //
 // The time is the kill's seconds from the start of the recording
 // (`kills[i][1]`). A damaged or re-saved demo can carry one time on every
-// kill (the bad USB-stick copies, #920): with no clock, "same kill" would be
-// only "same victim and weapon", so such a demo matches nothing.
+// kill (the bad USB-stick copies, #920), or a few: with no clock, "same kill"
+// would be only "same victim and weapon", so a demo whose kills at different
+// ticks share their times matches nothing.
 //
 // Which one is kept: the most complete (most kills); then a Split Maps piece
 // over its original (it plays one map, with no level change, and is what a
-// batch captures anyway, #1374); then the copy holding the owner's work
-// (mark, note, Kill Range, status, tick); then one that plays (not damaged,
-// missing or without camera data); then the longer recording; then the older
-// file; then the path, so the choice never flips between runs. The others
+// batch captures anyway, #1374); then one that plays (not damaged, missing
+// or without camera data); then the copy holding the owner's work (mark,
+// note, Kill Range, status, tick); then the longer recording, lengths within
+// SAME_LENGTH_SHARE of each other counting as equal (so "longer" means a
+// cut-short copy, not a frame or two from a rewrite); then the older file;
+// then the path, so the choice never flips between runs. The others
 // are repeats: Review and Select All skip them, and they stay tickable by hand.
 //
 // Nothing is ever written onto a highlight here. When the two copies were
@@ -35,6 +38,7 @@
 // Pure: nothing here touches the page, the disk or the queue.
 
 import { hasWork } from './split_carry.js';
+import { setCuration } from './take_index.js';
 import { fileNameOf } from './path_display.js';
 
 /** Seconds two kill times may differ by and still be the same kill. Every
@@ -129,19 +133,28 @@ export function killsContainedAt(inner, outer) {
   return -1;
 }
 
+/** Share of a demo's kill ticks that may carry a time another tick also
+ *  carries before the demo counts as having no clock. A real clock gives
+ *  every tick its own time. */
+export const SHARED_TIME_SHARE = 0.5;
+
 /**
- * False when `demo`'s kill clock doesn't tick: kills at two or more ticks
- * that all carry one time (a damaged or re-saved demo, #920). True for a
- * demo with fewer than two kill ticks, which has nothing to contradict it.
+ * False when `demo`'s kill clock doesn't tick: half or more of its kills at
+ * different ticks carry a time another of them carries too (a damaged or
+ * re-saved demo, #920). Kills at one tick (a grenade's two) count once. True
+ * for a demo with fewer than two kill ticks, which has nothing to contradict it.
  */
 export function hasKillClock(demo) {
-  const ticks = new Set();
-  const times = new Set();
+  const timeOfTick = new Map();
   (demo?.streaks || []).forEach((s) => (s.kills || []).forEach((kill) => {
-    ticks.add(kill?.[0]);
-    times.add(kill?.[1]);
+    timeOfTick.set(kill?.[0], kill?.[1]);
   }));
-  return ticks.size < 2 || times.size > 1;
+  if (timeOfTick.size < 2) return true;
+  const ticksPerTime = new Map();
+  timeOfTick.forEach((time) => ticksPerTime.set(time, (ticksPerTime.get(time) || 0) + 1));
+  let shared = 0;
+  ticksPerTime.forEach((n) => { if (n > 1) shared += n; });
+  return shared < timeOfTick.size * SHARED_TIME_SHARE;
 }
 
 /** Every highlight with what matching needs, indexed by each kill. */
@@ -240,18 +253,30 @@ function plays(demo) {
   return !demo.damage && !demo.missing && demo.no_camera_data !== true;
 }
 
+/** Two recordings' lengths (frames) within this share of the longer count
+ *  as the same length: a rewritten copy (converted, patched, probed) gains
+ *  or loses a frame or two, a cut-short copy far more. */
+export const SAME_LENGTH_SHARE = 0.01;
+
+/** Longer first, with lengths within SAME_LENGTH_SHARE equal. */
+function byLength(a, b) {
+  const x = a.demo.playback_frames || 0;
+  const y = b.demo.playback_frames || 0;
+  return Math.abs(x - y) <= Math.max(x, y) * SAME_LENGTH_SHARE ? 0 : y - x;
+}
+
 /** Sorts a group best first (the file's header says why this order). */
 function keepOrder(group) {
   const isPiece = (e) => group.some((o) => o.demo !== e.demo && isSplitPieceOf(e.demo, o.demo));
   const first = (yes) => (a, b) => Number(yes(b)) - Number(yes(a));
   const byPiece = first(isPiece);
-  const byWork = first((e) => hasWork(e.streak));
   const byPlaying = first((e) => plays(e.demo));
+  const byWork = first((e) => hasWork(e.streak));
   return [...group].sort((a, b) => (b.streak.kills.length - a.streak.kills.length)
     || byPiece(a, b)
-    || byWork(a, b)
     || byPlaying(a, b)
-    || ((b.demo.playback_frames || 0) - (a.demo.playback_frames || 0))
+    || byWork(a, b)
+    || byLength(a, b)
     || (modifiedSecs(a.demo) - modifiedSecs(b.demo))
     || String(a.demo.path).localeCompare(String(b.demo.path)));
 }
@@ -339,6 +364,17 @@ export function workSignature(groups) {
   return JSON.stringify(groups.map((group) => group.map(({ demo, streak }) => [
     hasWork(streak), streak.curation || '', (streak.notes || '').trim(), plays(demo),
   ])));
+}
+
+/**
+ * The owner's "Use this answer on both" on a highlight answered differently
+ * on two copies: puts `from`'s Review mark (through setCuration, so a Skip
+ * unticks) and note on `to`. Only ever run by that click; the caller redraws
+ * and marks the project unsaved.
+ */
+export function applyAnswerToOtherCopy(from, to) {
+  setCuration(to, from.curation || '');
+  to.notes = from.notes || '';
 }
 
 /** matchCopies then resolveCopies: everything at once, for one-off callers and tests. */

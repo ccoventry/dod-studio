@@ -15,6 +15,16 @@ import { streakUid } from './take_index.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 
+/** The lookups with no copies known, for a pane or a review wired without
+ *  this module (tests, harnesses). */
+export const NO_SAME_HIGHLIGHTS = Object.freeze({
+  repeatOf: () => null,
+  conflictOf: () => null,
+  answeredElsewhereOf: () => null,
+  markOf: (streak) => streak.curation,
+  reviewSkips: () => new Map(),
+});
+
 const NONE = Object.freeze({
   repeats: new Map(), conflicts: new Map(), answeredElsewhere: new Map(), demos: 0, ms: 0,
 });
@@ -34,7 +44,7 @@ function sameShape(a, b) {
  *   getDemos() the queue;
  *   log(line) the activity log (tests pass their own);
  *   now() the clock in ms.
- * @returns {{ current, repeatOf, conflictOf, answeredElsewhereOf, reviewSkips, logChanges }}
+ * @returns {{ current, repeatOf, conflictOf, answeredElsewhereOf, markOf, reviewSkips, logChanges }}
  */
 export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, now = () => Date.now() }) {
   let shape = [];
@@ -79,14 +89,19 @@ export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, no
   /** The answer a repeat of this kept highlight was given, or null. */
   const answeredElsewhereOf = (streak) => current().answeredElsewhere.get(streak) || null;
 
-  /** Review key (streakUid) -> the kept copy's demo path, for every repeat
+  /** A highlight's Review mark as Review's box reads it: its own, else the
+   *  mark shown on it from another copy (answeredElsewhereOf), so a kept
+   *  highlight answered on its other copy isn't asked again. Writes nothing. */
+  const markOf = (streak) => streak.curation || answeredElsewhereOf(streak)?.curation || undefined;
+
+  /** Review key (streakUid) -> the kept highlight's key, for every repeat
    *  not ticked for capture: review_queue.js's dropRepeats leaves one out
-   *  only when that demo is in the same review. One ticked by hand is
-   *  reviewed on purpose. */
+   *  only when that kept highlight is in the same review. One ticked by
+   *  hand is reviewed on purpose. */
   function reviewSkips() {
     const skips = new Map();
     current().repeats.forEach((r, streak) => {
-      if (streak.selected !== true) skips.set(streakUid(r.demo.path, streak), r.keptDemo.path);
+      if (streak.selected !== true) skips.set(streakUid(r.demo.path, streak), streakUid(r.keptDemo.path, r.kept));
     });
     return skips;
   }
@@ -104,5 +119,5 @@ export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, no
     logged = nothing && logged === null ? null : key;
   }
 
-  return { current, repeatOf, conflictOf, answeredElsewhereOf, reviewSkips, logChanges };
+  return { current, repeatOf, conflictOf, answeredElsewhereOf, markOf, reviewSkips, logChanges };
 }

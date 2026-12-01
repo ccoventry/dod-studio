@@ -3778,6 +3778,23 @@ input[type="checkbox"].hd-box-pattern {
   cursor: help;
 }
 
+/* Two copies answered differently: the owner has to settle it. */
+.same-highlight-badge.same-highlight-conflict {
+  color: var(--warn-deep);
+  font-weight: bold;
+}
+
+.same-highlight-use-btn {
+  margin-top: 2px;
+  font-size: 0.75em;
+  padding: 1px 4px;
+  background: transparent;
+  color: var(--warn-deep);
+  border: 1px solid var(--warn-deep);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
 .streak-notes-input {
   display: block;
   box-sizing: border-box;

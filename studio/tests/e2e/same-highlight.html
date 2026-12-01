@@ -18,7 +18,7 @@
 </head>
 <body>
   <button id="review-highlights-btn">Review highlights</button>
-  <select id="review-covers-select"><option value="all">All</option></select>
+  <select id="review-covers-select"><option value="all">All</option><option value="unmarked">Unmarked</option><option value="keep">Keep</option></select>
   <select id="review-hltv-select"></select>
   <select id="review-order-select"><option value="time">Chronological</option></select>
   <h3 id="detail-demo-title"></h3>
@@ -75,7 +75,7 @@
       getRecorders: () => [{ id: RECORDER, names: ['PMC $$$ m00cat'], label: 'm00cat' }],
       recorderOf: (d) => (d.recorder_id ? { id: d.recorder_id, name: d.recorder_name } : null),
       onChanged: () => {},
-      reviewSkips: same.reviewSkips,
+      sameHighlights: same,
     });
     window.__logged = () => window.__mockInvocations
       .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message);

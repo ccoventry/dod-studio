@@ -15,6 +15,7 @@ import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { watchPreviewTrim } from './preview_trim_status.js';
 import { STRINGS } from './strings.js';
+import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 
 // What settleMissingDemos answers when nothing asks about missing demos.
 const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Set() });
@@ -35,13 +36,14 @@ const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Se
  *  - settleMissingDemos(demos): review_missing_demos.js's, which asks what to
  *    do about each of a review's demos whose file is gone (Locate, Use found
  *    copy, Remove, Skip, or cancel the review)
- *  - reviewSkips(): the highlights another copy of their recording holds,
- *    key -> that copy's demo path (queue_same_highlights.js, #1584), left
- *    out when that demo is in the review too
+ *  - sameHighlights: queue_same_highlights.js's lookups (#1584): reviewSkips()
+ *    (a repeat -> its kept highlight's key, left out when that is in the
+ *    review too) and markOf(streak) (a mark shown from another copy counts
+ *    for the Review box)
  * Returns `{ startReview }`, which review_from_game.js starts the game's own
  * requests with (#1142).
  */
-export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, reviewSkips = () => new Map() }) {
+export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS }) {
   const btn = document.querySelector('#review-highlights-btn');
   if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED };
   let answers = 0;
@@ -125,7 +127,10 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     const hltvPlayers = hltvPlayersFor(hltvSelect?.value, getRecorders?.() || [], { demos: getDemos(), recorderOf, picked });
     const order = document.querySelector('#review-order-select')?.value;
     // The repeats of a highlight another copy holds are left out (#1584).
-    const build = (demos, demoPaths) => dropRepeats(buildReviewQueue(demos, demoPaths, covers, hltvPlayers, order), reviewSkips(), demoPaths);
+    const build = (demos, demoPaths) => dropRepeats(
+      buildReviewQueue(demos, demoPaths, covers, hltvPlayers, { order, markOf: sameHighlights.markOf }),
+      sameHighlights.reviewSkips(),
+    );
     let { highlights, skipped, notChosen, repeats } = build(getDemos(), paths);
     if (highlights.length === 0) {
       let why = STRINGS.REVIEW.NOTHING_TO_REVIEW;

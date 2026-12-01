@@ -1,6 +1,6 @@
 import { switchNavTab } from './nav.js';
 import { openAnalyzerDemo } from './analyzer_pane.js';
-import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer } from './ipc_bridge.js';
+import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { ensureSteamReady } from './steam_guard.js';
@@ -20,7 +20,9 @@ import { playersOf, matchesPlayer } from './detail_player_filter.js';
 import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
 import { fileNameOf } from './path_display.js';
-import { sameHighlightNote, NO_SAME_HIGHLIGHTS } from './same_highlight_notes.js';
+import { sameHighlightNote } from './same_highlight_notes.js';
+import { applyAnswerToOtherCopy } from './same_highlight.js';
+import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 
@@ -602,6 +604,20 @@ export function renderDetailView(demo, selectedDemoIdx) {
         if (currentOnDirty) currentOnDirty();
       });
     }
+
+    // "Use this answer on both" on a highlight answered differently on two
+    // copies (#1584): the owner's click, the only write this feature makes.
+    // The copy as drawn: asking again in this click's turn would get the
+    // lookups' answer from before the change (checked once per turn).
+    const conflict = currentSame.conflictOf(streak);
+    tr.querySelector('.same-highlight-use-btn')?.addEventListener('click', () => {
+      if (!conflict) return;
+      applyAnswerToOtherCopy(streak, conflict.other);
+      logFrontendEvent(STRINGS.SAME_HIGHLIGHT.usedOnBothLog(demo.name || fileNameOf(demo.path), fileNameOf(conflict.otherDemo.path)));
+      renderDetailView(currentDemo, currentDemoIdx);
+      if (currentOnSelectionChange) currentOnSelectionChange();
+      if (currentOnDirty) currentOnDirty();
+    });
 
     tr.querySelector('.streak-curation-select').addEventListener('change', (e) => {
       setCuration(streak, e.target.value);

@@ -414,11 +414,14 @@ export const HIGHLIGHTS_STRINGS = {
     // Both copies were answered, differently: neither is left out.
     conflictBadge: (demoName) => `Answered differently on the other copy (${demoName})`,
     conflictTitle: (demoName, folder, mark, notes) =>
-      `${demoName} (${folder}) has this highlight too, answered ${mark || 'with no mark'}${notes ? ` with the note "${notes}"` : ''}. While the two answers differ, both copies stay in Review and Select All. Give them the same answer to keep just one.`,
+      `${demoName} (${folder}) has this highlight too, answered ${mark || 'with no mark'}${notes ? ` with the note "${notes}"` : ''}. While the two answers differ, both copies stay in Review and Select All. Give them the same answer, or press Use this answer on both, to keep just one.`,
+    USE_ON_BOTH: 'Use this answer on both',
+    USE_ON_BOTH_TITLE: "Puts this row's Review mark and note on the other copy too, so the two agree and only the kept copy is reviewed and ticked.",
+    usedOnBothLog: (from, to) => `[same highlight] used ${from}'s answer on its other copy in ${to}`,
     // Only the copy left out was answered: shown on the kept one, never copied onto it.
     answeredOn: (mark, demoName) => (mark ? `Answered ${mark} on ${demoName}` : `Note on ${demoName}`),
     answeredOnTitle: (demoName, folder, notes) =>
-      `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, so this row is the one to answer; your answer here is the one that counts.`,
+      `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, and Review's box counts this row as answered the same. Answering this row the same settles it; a different answer flags both rows until they agree.`,
     onlyRepeats: (count) =>
       `Nothing to review: the ${count === 1 ? 'one highlight left is' : `${count} highlights left are`} also in another copy of the same recording in this review (a Split Maps piece or a copy), and only that copy's are played. Set the Review box to take that copy's in, or tick a highlight here to review it anyway.`,
     foundLog: ({ highlights, demos, pieces, conflicts, ms }) =>

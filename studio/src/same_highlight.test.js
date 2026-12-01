@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   recordingKind, isSplitPieceOf, splitPieceStems, killsContainedAt, findSameHighlights,
-  hasKillClock, answeredDifferently, KILL_TIME_TOLERANCE_SECONDS,
+  hasKillClock, answeredDifferently, applyAnswerToOtherCopy, KILL_TIME_TOLERANCE_SECONDS,
 } from './same_highlight.js';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -294,5 +294,68 @@ describe('answers on the two copies', () => {
     expect(repeats.get(p.streaks[1]).kept).toBe(o.streaks[1]);
     expect(answeredElsewhere.get(o.streaks[1])).toMatchObject({ demo: p, curation: 'Keep', notes: 'two K98' });
     expect(o.streaks[1].curation).toBeUndefined();
+  });
+});
+
+describe('a demo whose kill clock barely ticks', () => {
+  // Kills at different ticks on two times only (0.0009 s and 0.0010 s).
+  const twoTimes = (name) => {
+    const d = piece(name, KILLS.map((k) => highlight(k)));
+    d.streaks.forEach((s, i) => s.kills.forEach((kill, j) => { kill[0] = 1000 * i + j; kill[1] = (i + j) % 2 ? 0.001 : 0.0009; }));
+    return d;
+  };
+
+  it('counts as having no clock when half or more of its kills share a time', () => {
+    expect(hasKillClock(twoTimes('bad.dem'))).toBe(false);
+  });
+
+  it('keeps its clock when only a few kills share a time', () => {
+    const d = piece('good.dem');
+    d.streaks[1].kills[1][1] = d.streaks[1].kills[0][1];
+    expect(hasKillClock(d)).toBe(true);
+  });
+
+  it('counts kills at one tick (a grenade\'s two) once', () => {
+    const d = piece('nade.dem', [highlight([[10, 'Grenade', 'a'], [10, 'Grenade', 'b']]), highlight([[50, 'K98', 'c']])]);
+    d.streaks[0].kills[1][0] = d.streaks[0].kills[0][0];
+    expect(hasKillClock(d)).toBe(true);
+  });
+
+  it('matches nothing', () => {
+    expect(findSameHighlights([twoTimes('a.dem'), twoTimes('b.dem')]).repeats.size).toBe(0);
+  });
+});
+
+describe('which copy is kept, round two', () => {
+  const copy = (name, extra = {}) => ({ ...piece(name), ...extra });
+
+  it('takes lengths within 1% as equal, so the older file wins over a copy a frame longer', () => {
+    const real = copy('k4-ktps9w3-ih-anzio-allies.dem', { modified_unix_secs: 1772418744, playback_frames: 729828 });
+    const probe = copy('probe_anzio_beach.dem', { modified_unix_secs: 1787699054, playback_frames: 729829 });
+    expect(findSameHighlights([probe, real]).repeats.get(probe.streaks[0]).keptDemo).toBe(real);
+  });
+
+  it('keeps a copy that plays over a damaged one holding the owner\'s work', () => {
+    const damaged = copy('damaged.dem', { damage: { after_secs: 900 } });
+    damaged.streaks[0].curation = 'Keep';
+    const clean = copy('clean.dem');
+    expect(findSameHighlights([damaged, clean]).repeats.get(damaged.streaks[0]).keptDemo).toBe(clean);
+  });
+});
+
+describe('applyAnswerToOtherCopy', () => {
+  it('puts the mark and the note on the other copy, a Skip unticking it', () => {
+    const from = highlight(KILLS[0], { curation: 'Skip', notes: 'no' });
+    const to = highlight(KILLS[0], { curation: 'Keep', selected: true });
+    applyAnswerToOtherCopy(from, to);
+    expect(to).toMatchObject({ curation: 'Skip', notes: 'no', selected: false });
+    expect(answeredDifferently(from, to)).toBe(false);
+  });
+
+  it('clears the other copy\'s mark when this one has none', () => {
+    const to = highlight(KILLS[0], { curation: 'Keep' });
+    applyAnswerToOtherCopy(highlight(KILLS[0], { notes: 'only a note' }), to);
+    expect(to.curation).toBeUndefined();
+    expect(to.notes).toBe('only a note');
   });
 });

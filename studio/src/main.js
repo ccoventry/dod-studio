@@ -407,7 +407,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // Review reaching a demo whose file is gone asks what to do: review_missing_demos.js.
     settleMissingDemos: createReviewMissingDemos({ getDemos: queue.getDemos, lookMissing, locateDemoByHand, useFoundCopies,
       confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo }),
-    reviewSkips: sameHighlights.reviewSkips,
+    sameHighlights,
   });
   // Right-click menu on the queue's rows: demo_context_menu.js.
   startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles });

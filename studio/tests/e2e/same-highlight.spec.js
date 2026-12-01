@@ -103,4 +103,34 @@ test.describe('Same highlight in a Split Maps piece', () => {
     const sent = await review(page);
     expect(sent.filter((h) => h.startsWith(`${ORIGINAL}:`))).toHaveLength(1);
   });
+  test('a flag stands out in the warning colour, and Use this answer on both settles it', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; });
+    await page.evaluate(() => window.__show(0));
+    const flag = page.locator('#detail-streaks-table .same-highlight-conflict');
+    await expect(flag).toHaveCount(1);
+    const colours = await flag.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(document.querySelector('.same-highlight-badge:not(.same-highlight-conflict)')).color]);
+    expect(colours[0]).not.toBe(colours[1]);
+    await page.locator('#detail-streaks-table .same-highlight-use-btn').click();
+    const piece = await page.evaluate(() => window.__demos[1].streaks[1]);
+    expect(piece.curation).toBe('Keep');
+    expect(piece.notes).toBe('three K98');
+    await expect(flag).toHaveCount(0);
+    await expect(badges(page).nth(1)).toHaveText(`Same as highlight 2 in ${PIECE}`);
+    expect(await page.evaluate(() => window.__dirty)).toBe(1);
+  });
+
+  test('a Keep review plays the piece row the original answered Keep; an Unmarked review skips it', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__checked = [window.__demos[0].path, window.__demos[1].path]; });
+    await page.locator('#review-covers-select').selectOption('keep');
+    let sent = await review(page);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(new RegExp(`^${PIECE.replace(/\./g, '\\.')}:`));
+    await page.evaluate(() => { window.__mockInvocations.length = 0; });
+    await page.locator('#review-covers-select').selectOption('unmarked');
+    sent = await review(page);
+    expect(sent.filter((h) => h.startsWith(`${PIECE}:`))).toHaveLength(2);
+    expect(sent.filter((h) => h.startsWith(`${ORIGINAL}:`))).toEqual([]);
+  });
 });

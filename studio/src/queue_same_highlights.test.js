@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 
 import { createQueueSameHighlights } from './queue_same_highlights.js';
-import { buildReviewQueue, dropRepeats } from './review_queue.js';
+import { buildReviewQueue, dropRepeats, REVIEW_COVERS } from './review_queue.js';
 import { streakUid } from './take_index.js';
 
 const RECORDER = '76561197972576011';
@@ -57,12 +57,12 @@ describe('createQueueSameHighlights', () => {
     expect(same.repeatOf(demos[0].streaks[0])).not.toBeNull();
   });
 
-  it('names each repeat\'s kept demo for Review, leaving a repeat ticked by hand in', () => {
+  it('names each repeat\'s kept highlight for Review, leaving a repeat ticked by hand in', () => {
     const { demos, same } = setUp();
     demos[0].streaks[0].selected = true;
     const skips = same.reviewSkips();
     expect(skips.has(streakUid(demos[0].path, demos[0].streaks[0]))).toBe(false);
-    expect(skips.get(streakUid(demos[0].path, demos[0].streaks[1]))).toBe(demos[1].path);
+    expect(skips.get(streakUid(demos[0].path, demos[0].streaks[1]))).toBe(streakUid(demos[1].path, demos[1].streaks[1]));
     expect(skips.size).toBe(1);
   });
 
@@ -119,13 +119,18 @@ describe('createQueueSameHighlights', () => {
 });
 
 describe('dropRepeats', () => {
-  it('takes the repeats out of a review that has their kept copy, and counts them', () => {
+  // A review the way review_mode.js builds one: Review's box reads marks
+  // through markOf, and repeats go only when their kept highlight is listed.
+  const reviewOf = (demos, same, paths, covers = REVIEW_COVERS.ALL) => dropRepeats(
+    buildReviewQueue(demos, paths, covers, null, { markOf: same.markOf }),
+    same.reviewSkips(),
+  );
+  const keyOf = (demo, i) => streakUid(demo.path, demo.streaks[i]);
+
+  it('takes the repeats out of a review that plays their kept highlight, and counts them', () => {
     const demos = queue();
     const { same } = setUp(demos);
-    const paths = demos.map((d) => d.path);
-    const built = buildReviewQueue(demos, paths);
-    expect(built.highlights).toHaveLength(4);
-    const { highlights, repeats } = dropRepeats(built, same.reviewSkips(), paths);
+    const { highlights, repeats } = reviewOf(demos, same, demos.map((d) => d.path));
     expect(repeats).toBe(2);
     expect(highlights.map((h) => h.demo)).toEqual([demos[1].path, demos[1].path]);
   });
@@ -133,9 +138,54 @@ describe('dropRepeats', () => {
   it('plays a repeat whose kept copy is not in the review', () => {
     const demos = queue();
     const { same } = setUp(demos);
-    const paths = [demos[0].path];
-    const { highlights, repeats } = dropRepeats(buildReviewQueue(demos, paths), same.reviewSkips(), paths);
+    const { highlights, repeats } = reviewOf(demos, same, [demos[0].path]);
     expect(repeats).toBe(0);
     expect(highlights).toHaveLength(2);
+  });
+
+  // The re-review's shapes: the answer sits only on the repeat (the
+  // original); the kept piece row is unmarked but shows it.
+  [['Keep', REVIEW_COVERS.KEEP], ['Maybe', REVIEW_COVERS.MAYBE], ['Skip', REVIEW_COVERS.SKIP]].forEach(([mark, covers]) => {
+    it(`a ${mark} review plays an answer shown from the other copy once, never dropping it`, () => {
+      const demos = queue();
+      demos[0].streaks[0].curation = mark;
+      const { same } = setUp(demos);
+      const { highlights, repeats } = reviewOf(demos, same, demos.map((d) => d.path), covers);
+      // The kept piece row counts as answered `mark`, so it plays; the repeat goes.
+      expect(highlights.map((h) => h.key)).toEqual([keyOf(demos[1], 0)]);
+      expect(repeats).toBe(1);
+    });
+
+    it(`a ${mark} review that lists no kept highlight drops nothing`, () => {
+      const demos = queue();
+      demos[0].streaks[0].curation = mark;
+      demos[1].streaks[0].curation = mark;
+      const { same } = setUp(demos);
+      const built = buildReviewQueue(demos, demos.map((d) => d.path), covers, null, { markOf: () => undefined });
+      // Nothing is listed, so nothing can be dropped with nothing in its place.
+      expect(dropRepeats(built, same.reviewSkips()).repeats).toBe(0);
+    });
+  });
+
+  it('an Unmarked review doesn\'t ask again a kept highlight answered on its other copy', () => {
+    const demos = queue();
+    demos[0].streaks[0].curation = 'Skip';
+    const { same } = setUp(demos);
+    const { highlights } = reviewOf(demos, same, demos.map((d) => d.path), REVIEW_COVERS.UNMARKED);
+    expect(highlights.map((h) => h.key)).toEqual([keyOf(demos[1], 1)]);
+    expect(demos[1].streaks[0].curation).toBeUndefined();
+  });
+
+  it('a repeat left out of a review always has its kept highlight in the list', () => {
+    const demos = queue();
+    demos[0].streaks[0].curation = 'Keep';
+    demos[0].streaks[1].curation = 'Maybe';
+    const { same } = setUp(demos);
+    Object.values(REVIEW_COVERS).forEach((covers) => {
+      const built = buildReviewQueue(demos, demos.map((d) => d.path), covers, null, { markOf: same.markOf });
+      const kept = dropRepeats(built, same.reviewSkips()).highlights.map((h) => h.key);
+      const dropped = built.highlights.filter((h) => !kept.includes(h.key));
+      dropped.forEach((h) => expect(kept).toContain(same.reviewSkips().get(h.key)));
+    });
   });
 });
