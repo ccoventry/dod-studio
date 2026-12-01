@@ -23,8 +23,9 @@ impl InPlayer {
 }
 
 /// The `viewdemo` file in the demo player, read or loading. `Err` says why
-/// there is none. `LoadGame` writes the name before the load begins, so a
-/// loading player already names the file it is reading.
+/// there is none. `LoadGame` writes the name once it has opened the file, in
+/// the same call that starts the load, so a loading player already names
+/// the file it is reading.
 pub(crate) fn demo_in_player() -> Result<InPlayer, String> {
     let loading = match crate::demo_seek::clock() {
         Some(c) if c.loading => true,

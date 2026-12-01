@@ -1006,6 +1006,32 @@ fn hush_once_landed(review: &mut Review) {
     }
 }
 
+/// Where a load the review waits for is, `frames` after it began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoadNow {
+    Waiting,
+    /// Read to its end: the highlight can play.
+    Read,
+    /// Seen loading, and now neither loading nor holding a demo: the load
+    /// stopped (a map that failed to load, a `disconnect`).
+    Stopped,
+}
+
+/// [`LoadNow`] from the demo player's `clock`, after [`SETTLE_FRAMES`]: before
+/// that the player may still show the previous demo.
+fn load_now(frames: u32, seen_loading: bool, clock: Option<&crate::demo_seek::Clock>) -> LoadNow {
+    if frames < SETTLE_FRAMES {
+        return LoadNow::Waiting;
+    }
+    match clock {
+        Some(c) if c.loading => LoadNow::Waiting,
+        Some(c) if c.active && (seen_loading || frames >= UNSEEN_LOAD_FRAMES) => LoadNow::Read,
+        Some(c) if c.active => LoadNow::Waiting,
+        _ if seen_loading => LoadNow::Stopped,
+        _ => LoadNow::Waiting,
+    }
+}
+
 /// The review's step for this frame.
 fn step(guard: &mut Option<Review>) {
     let Some(review) = guard.as_mut() else { return };
@@ -1028,16 +1054,22 @@ fn step(guard: &mut Option<Review>) {
                 fail(review, "the demo did not load in three minutes".into());
                 return;
             }
-            let ready = frames >= SETTLE_FRAMES
-                && (seen_loading || frames >= UNSEEN_LOAD_FRAMES)
-                && clock.is_some_and(|c| c.active && !c.loading);
-            if !ready {
-                review.phase = Phase::Loading {
-                    since,
-                    frames,
-                    seen_loading,
-                };
-                return;
+            match load_now(frames, seen_loading, clock.as_ref()) {
+                LoadNow::Read => {}
+                LoadNow::Waiting => {
+                    review.phase = Phase::Loading {
+                        since,
+                        frames,
+                        seen_loading,
+                    };
+                    return;
+                }
+                // As the in-game ask does (`review_ask::wait_step`): no
+                // three-minute wait for a load that has ended (#1578).
+                LoadNow::Stopped => {
+                    fail(review, "the demo stopped loading".into());
+                    return;
+                }
             }
             let end = clock.map_or(0.0, |c| c.end);
             if let Some(why) = ends_too_soon(end, &review.queue[review.at].kills) {
@@ -1378,11 +1410,18 @@ fn start(path: &str) {
     }
 }
 
+/// Why a seek waiting for the demo's load is dropped when a review takes
+/// that load over.
+const TOOK_OVER_LOAD: &str = "a review took over the demo's load";
+
 /// Starts the review's current highlight on the load already running in
 /// the player (#1578): the Loading phase as if the review had sent that
 /// `viewdemo`, past the frames a fresh one needs to reach the player.
 fn wait_for_load_in_progress(review: &mut Review) {
     GENERATION.fetch_add(1, Ordering::Relaxed);
+    // A seek queued with the user's `viewdemo` would fire on the review's
+    // demo when the load ends; the review's own `viewdemo` used to drop it.
+    crate::demo_seek::cancel_queued(TOOK_OVER_LOAD);
     review.phase = Phase::Loading {
         since: Instant::now(),
         frames: SETTLE_FRAMES,

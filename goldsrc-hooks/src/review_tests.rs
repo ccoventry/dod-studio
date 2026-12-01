@@ -652,3 +652,46 @@ fn the_detail_says_what_to_do() {
         "m00cat, 2 kills (answered no) -- can't play this one: gone"
     );
 }
+
+fn player_clock(active: bool, loading: bool) -> crate::demo_seek::Clock {
+    crate::demo_seek::Clock {
+        active,
+        loading,
+        paused: false,
+        now: 0.0,
+        start: 0.0,
+        end: 100.0,
+        time_scale: 1.0,
+    }
+}
+
+#[test]
+fn a_load_waited_for_is_read_once_the_player_holds_the_demo() {
+    let read = player_clock(true, false);
+    assert_eq!(load_now(SETTLE_FRAMES, true, Some(&read)), LoadNow::Read);
+    // Before the settle frames the player may still show the last demo.
+    assert_eq!(
+        load_now(SETTLE_FRAMES - 1, true, Some(&read)),
+        LoadNow::Waiting
+    );
+    let loading = player_clock(true, true);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, Some(&loading)),
+        LoadNow::Waiting
+    );
+}
+
+#[test]
+fn a_load_that_stops_while_the_review_waits_fails_at_once() {
+    let stopped = player_clock(false, false);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, Some(&stopped)),
+        LoadNow::Stopped
+    );
+    assert_eq!(load_now(SETTLE_FRAMES, true, None), LoadNow::Stopped);
+    // Never seen loading: it may not have begun yet, so the timeout decides.
+    assert_eq!(
+        load_now(SETTLE_FRAMES, false, Some(&stopped)),
+        LoadNow::Waiting
+    );
+}

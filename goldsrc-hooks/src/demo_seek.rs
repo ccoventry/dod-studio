@@ -591,8 +591,9 @@ struct Queued {
 
 static QUEUED: std::sync::Mutex<Option<Queued>> = std::sync::Mutex::new(None);
 
-/// Drops a waiting seek, saying why.
-fn cancel_queued(why: &str) {
+/// Drops a waiting seek, saying why: also a review taking over the load the
+/// seek waits for (#1578).
+pub(crate) fn cancel_queued(why: &str) {
     let queued = lock_or_recover(&QUEUED).take();
     if let Some(q) = queued {
         say(&cancelled_line(&q, why));
