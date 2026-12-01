@@ -19,7 +19,8 @@ import { escapeHtml } from './html.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
 import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
-import { fileNameOf, folderOf } from './path_display.js';
+import { fileNameOf } from './path_display.js';
+import { sameHighlightNote, NO_SAME_HIGHLIGHTS } from './same_highlight_notes.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 
@@ -49,18 +50,19 @@ let captureHistory = null;
 // demo_file_recheck.js's ensurePresent: Launch Preview and the analyzer button
 // look at the demo's file first, so one renamed away says so (#21).
 let currentEnsureDemoFiles = async () => true;
-// queue_same_highlights.js's repeatOf (#1584): the highlight another copy of
-// the recording holds in this one's place, or null.
-let currentRepeatOf = () => null;
+// queue_same_highlights.js's lookups (#1584): the highlight another copy of
+// the recording holds in this one's place, and the answers on the other copy.
+let currentSame = NO_SAME_HIGHLIGHTS;
+const currentRepeatOf = (streak) => currentSame.repeatOf(streak);
 
 // The first argument (every demo) names the highlights a take is shared with
 // (capture_history.js).
-export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, repeatOf } = {}) {
+export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, sameHighlights } = {}) {
   currentOnSelectionChange = onSelectionChange || null;
   currentOnDirty = onDirty || null;
   if (getProjectTeams) currentGetProjectTeams = getProjectTeams;
   if (ensureDemoFiles) currentEnsureDemoFiles = ensureDemoFiles;
-  if (repeatOf) currentRepeatOf = repeatOf;
+  if (sameHighlights) currentSame = sameHighlights;
   captureHistory = getTakeIndex
     ? createCaptureHistory({ getTakeIndex, getDemos: getAllDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer })
     : null;
@@ -142,11 +144,11 @@ function updatePreviewButtonStates() {
   if (currentOnSelectionChange) currentOnSelectionChange();
 }
 
-/** The "Same as highlight N in <demo>" note on a repeat's row (#1584). */
-function sameHighlightBadge(repeat) {
-  const name = fileNameOf(repeat.keptDemo.path);
-  const title = STRINGS.SAME_HIGHLIGHT.badgeTitle(repeat.number, name, folderOf(repeat.keptDemo.path), repeat.piece);
-  return `<div class="same-highlight-badge" title="${escapeHtml(title)}">${escapeHtml(STRINGS.SAME_HIGHLIGHT.badge(repeat.number, name))}</div>`;
+/** The row number Highlight Details shows `streak` under in `demo` with the
+ *  current Player filter, or null when the filter hides it (#1584's note). */
+function shownRowNumber(demo, streak) {
+  const n = (demo.streaks || []).filter((s) => isVisibleStreak(demo, s)).indexOf(streak);
+  return n < 0 ? null : n + 1;
 }
 
 // Re-exported: the recompute lives in streak_visuals.js so the pure Review code can call it too.
@@ -507,7 +509,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // named, but its checkbox stays free for a tick on purpose.
     const repeat = currentRepeatOf(streak);
     if (repeat && !skipped) tr.style.opacity = '0.6';
-    const repeatBadge = repeat ? sameHighlightBadge(repeat) : '';
+    const repeatBadge = sameHighlightNote(streak, currentSame, shownRowNumber);
 
     const byHandMark = streak.statusByHand
       ? `<span class="status-by-hand-mark" title="${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_TITLE}" style="margin-left:4px;color:var(--text-subtle);cursor:help;">${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_MARK}</span>`
@@ -672,8 +674,10 @@ export function renderDetailView(demo, selectedDemoIdx) {
   // for the Master Queue's own header checkbox.
   const selectAllHeaderCb = table.querySelector('#detail-select-all-cb');
   if (selectAllHeaderCb) {
-    // Skip rows can't be ticked, so they don't count toward "all ticked".
-    const visibleStreaks = demo.streaks.filter(s => isVisibleStreak(demo, s) && !isSkipped(s));
+    // Skip rows can't be ticked, so they don't count toward "all ticked";
+    // nor do repeats Select All leaves alone (#1584), unless ticked by hand.
+    const visibleStreaks = demo.streaks.filter(s => isVisibleStreak(demo, s) && !isSkipped(s)
+      && (!currentRepeatOf(s) || s.selected));
     const selectedVisible = visibleStreaks.filter(s => s.selected).length;
     selectAllHeaderCb.checked = visibleStreaks.length > 0 && selectedVisible === visibleStreaks.length;
     selectAllHeaderCb.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;

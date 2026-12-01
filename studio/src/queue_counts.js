@@ -22,11 +22,13 @@ export function statusCounts(streaks) {
   });
 }
 
-/** The Review column's parts, in display order: unmarked first. */
-export function reviewCounts(streaks) {
+/** The Review column's parts, in display order: unmarked first.
+ *  `isRepeat(streak)` marks the highlights another copy of their recording
+ *  holds (#1584): Review leaves them out, so they aren't counted unmarked. */
+export function reviewCounts(streaks, isRepeat = () => false) {
   const list = streaks || [];
   return [null, CURATION.KEEP, CURATION.MAYBE, CURATION.SKIP].map((mark) => {
-    const count = list.filter((s) => (s.curation || null) === mark).length;
+    const count = list.filter((s) => (s.curation || null) === mark && (mark || !isRepeat(s))).length;
     const key = mark || 'Unmarked';
     return { key, count, color: reviewCountColor(key, count), label: STRINGS.WORKSPACE.COUNT_LABELS[key] };
   });

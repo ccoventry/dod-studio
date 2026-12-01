@@ -5,8 +5,10 @@
   another folder, shaped like the owner's dod_tensions pair, plus an HLTV
   demo of the same match with the same kills (never a repeat). Highlight
   Details, the Review highlights button and queue_same_highlights.js are
-  wired the way main.js wires them. `window.__show(i)` shows demo i's
-  highlights; `window.__sent()` lists what a review sent, as demo:first kill.
+  wired the way main.js wires them. The original's second highlight was
+  answered Keep with a note. `window.__show(i)` shows demo i's highlights;
+  `window.__sent()` lists what a review sent, as demo:first kill;
+  `window.__logged()` the activity log lines.
 -->
 <html lang="en">
 <head>
@@ -57,8 +59,8 @@
     window.__demos = demos;
     window.__dirty = 0;
 
-    const same = createQueueSameHighlights({ getDemos: () => demos, onCarried: () => { window.__dirty += 1; } });
-    initDetailPane(() => demos, () => {}, () => { window.__dirty += 1; }, { repeatOf: same.repeatOf });
+    const same = createQueueSameHighlights({ getDemos: () => demos });
+    initDetailPane(() => demos, () => {}, () => { window.__dirty += 1; }, { sameHighlights: same });
     window.__show = (i) => renderDetailView(demos[i], i);
 
     window.__mockInvokeHandlers.start_highlight_review = ({ highlights }) => ({ count: highlights.length, launched: false });
@@ -73,10 +75,12 @@
       getRecorders: () => [{ id: RECORDER, names: ['PMC $$$ m00cat'], label: 'm00cat' }],
       recorderOf: (d) => (d.recorder_id ? { id: d.recorder_id, name: d.recorder_name } : null),
       onChanged: () => {},
-      reviewSkipKeys: same.reviewSkipKeys,
+      reviewSkips: same.reviewSkips,
     });
+    window.__logged = () => window.__mockInvocations
+      .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message);
     // What main.js runs after a load or a scan.
-    same.applyNewRepeats();
+    same.logChanges();
     window.__show(0);
     window.__harnessReady = true;
   </script>

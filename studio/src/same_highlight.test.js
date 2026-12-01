@@ -1,8 +1,13 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   recordingKind, isSplitPieceOf, splitPieceStems, killsContainedAt, findSameHighlights,
-  applyRepeatWork, hasReviewWork, KILL_TIME_TOLERANCE_SECONDS,
+  hasKillClock, answeredDifferently, KILL_TIME_TOLERANCE_SECONDS,
 } from './same_highlight.js';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // Shaped like a real project's demos (k4b00m7.dodstudio): `kills[i]` is
 // `[tick, seconds, weapon]`, `victims[i]` who died.
@@ -53,6 +58,17 @@ describe('isSplitPieceOf', () => {
   it('takes a one-map piece named after a two-map original, in any folder', () => {
     expect(isSplitPieceOf(piece(), original())).toBe(true);
     expect(isSplitPieceOf(piece('3v3-round2-tensions-allies_split1_tensions.dem'), original())).toBe(true);
+  });
+
+  it('builds the names native::demo_split writes (split_name_at, old_split_name_at)', () => {
+    // The Rust side's own format strings: a change there must change splitPieceStems too.
+    const rust = fs.readFileSync(path.join(repo, 'native', 'src', 'demo_split.rs'), 'utf8');
+    expect(rust).toContain('map.strip_prefix("dod_")');
+    expect(rust).toContain('format!("{demo_stem}_split{}_{short}", index + 1)');
+    expect(rust).toContain('format!("{demo_stem}_{map}_{}", index + 1)');
+    expect(rust).toContain('format!("{demo_stem}_{map}")');
+    expect(splitPieceStems('d', ['dod_anzio', 'dod_avalanche', 'dod_anzio'], 2)).toEqual(['d_split3_anzio', 'd_dod_anzio_3']);
+    expect(splitPieceStems('d', ['dod_anzio', 'dod_avalanche'], 1)).toEqual(['d_split2_avalanche', 'd_dod_avalanche']);
   });
 
   it('refuses a demo whose name is not a piece name, or an original with one map', () => {
@@ -145,9 +161,9 @@ describe('findSameHighlights', () => {
     rewritten.streaks.forEach((s) => expect(repeats.get(s).keptDemo).toBe(old));
   });
 
-  it('keeps the older file of two byte-different copies that are not pieces', () => {
-    const recorded = { ...piece('wsod25_grp2_h1_m00cat.dem'), modified_unix_secs: 1755142869 };
-    const patched = { ...piece('patched_m00cat.dem'), modified_unix_secs: 1791935932, playback_frames: 300000 };
+  it('keeps the older file of two byte-different copies of one length that are not pieces', () => {
+    const recorded = { ...piece('wsod25_grp2_h1_m00cat.dem'), modified_unix_secs: 1755142869, playback_frames: 532333 };
+    const patched = { ...piece('patched_m00cat.dem'), modified_unix_secs: 1791935932, playback_frames: 532333 };
     const { repeats } = findSameHighlights([patched, recorded]);
     patched.streaks.forEach((s) => expect(repeats.get(s).keptDemo).toBe(recorded));
     expect(repeats.get(patched.streaks[0]).piece).toBe(false);
@@ -177,46 +193,106 @@ describe('findSameHighlights', () => {
   });
 });
 
-describe('applyRepeatWork', () => {
-  const pair = () => {
-    const from = highlight(KILLS[1]);
-    const to = highlight(KILLS[1]);
-    return { from, repeat: { kept: to, at: 0 } };
-  };
+describe('a demo whose kill clock does not tick', () => {
+  // The bad USB-stick copy (#920) and its copy: every kill at 0.000932483 s.
+  const frozen = (name, kills) => piece(name, kills.map((k) => highlight(k.map(([, w, v]) => [0.000932483, w, v]))));
+  const ticks = (d) => { d.streaks.forEach((s, i) => s.kills.forEach((k, j) => { k[0] = 1000 * i + j; })); return d; };
 
-  it('carries the mark, the note and the Kill Range onto a kept highlight with none', () => {
-    const { from, repeat } = pair();
-    Object.assign(from, { curation: 'Keep', notes: 'flick', start_index: 1, end_index: 2 });
-    expect(applyRepeatWork(from, repeat)).toBe(true);
-    expect(repeat.kept).toMatchObject({ curation: 'Keep', notes: 'flick', start_index: 1, end_index: 2 });
+  it('is told apart from a demo with one kill or a ticking clock', () => {
+    expect(hasKillClock(ticks(frozen('bad.dem', KILLS)))).toBe(false);
+    expect(hasKillClock(piece('good.dem'))).toBe(true);
+    expect(hasKillClock(piece('one.dem', [highlight([[0.0009, 'BAR', 'x']])]))).toBe(true);
   });
 
-  it('never overwrites the kept highlight\'s own work', () => {
-    const { from, repeat } = pair();
-    from.curation = 'Keep';
-    repeat.kept.notes = 'mine';
-    expect(applyRepeatWork(from, repeat)).toBe(false);
-    expect(repeat.kept.curation).toBeUndefined();
+  it('matches nothing, even a frozen copy of itself with the same victims and weapons', () => {
+    const lone = [[[1, 'BAR', 'x']], [[2, 'BAR', 'x']], [[3, 'BAR', 'x']], KILLS[1]];
+    const a = ticks(frozen('wsod25_ply2_m3_h2_m00cat.dem', lone));
+    const b = ticks(frozen('primer_test.dem', [[[1, 'BAR', 'x'], [2, 'BAR', 'x'], [3, 'BAR', 'x'], [4, 'BAR', 'x']], KILLS[1]]));
+    expect(findSameHighlights([a, b]).repeats.size).toBe(0);
   });
 
-  it('moves the Kill Range by where the repeat sits in a longer kept highlight', () => {
-    const from = highlight(KILLS[1].slice(1, 3), { start_index: 1, end_index: 1 });
-    const repeat = { kept: highlight(KILLS[1]), at: 1 };
-    applyRepeatWork(from, repeat);
-    expect(repeat.kept.start_index).toBe(2);
-    expect(repeat.kept.end_index).toBe(2);
+  it('matches nothing against a good copy either', () => {
+    expect(findSameHighlights([ticks(frozen('bad.dem', KILLS)), piece('good-1.dem')]).repeats.size).toBe(0);
+  });
+});
+
+describe('the kill time tolerance', () => {
+  it('is tight enough to tell two recordings\' look-alike kills 0.034 s apart', () => {
+    expect(KILL_TIME_TOLERANCE_SECONDS).toBeLessThan(0.034);
+    const a = highlight([[70.44, 'Colt', 'Manner']]);
+    expect(killsContainedAt(a, highlight([[70.474, 'Colt', 'Manner']]))).toBe(-1);
+  });
+});
+
+describe('which copy is kept', () => {
+  const copy = (name, extra = {}) => ({ ...piece(name), ...extra });
+
+  it('keeps the copy holding the owner\'s work over an older one', () => {
+    const old = copy('old.dem', { modified_unix_secs: 1 });
+    const worked = copy('worked.dem');
+    worked.streaks[1].selected = true;
+    const { repeats } = findSameHighlights([old, worked]);
+    expect(repeats.get(old.streaks[1]).keptDemo).toBe(worked);
+    // Only that highlight: the others have no work on either side, so the older file keeps them.
+    expect(repeats.get(worked.streaks[0]).keptDemo).toBe(old);
   });
 
-  it('leaves an untouched range alone when only the mark carries', () => {
-    const from = highlight(KILLS[1].slice(0, 2), { curation: 'Maybe' });
-    const repeat = { kept: highlight(KILLS[1]), at: 0 };
-    applyRepeatWork(from, repeat);
-    expect(repeat.kept.end_index).toBe(3);
-    expect(hasReviewWork(repeat.kept)).toBe(true);
+  it('keeps a copy that plays over a damaged, missing or frozen-camera one', () => {
+    ['damage', 'missing', 'no_camera_data'].forEach((field) => {
+      const bad = copy('bad.dem', { modified_unix_secs: 1, [field]: field === 'damage' ? { after_secs: 900 } : true });
+      const good = copy('good.dem');
+      expect(findSameHighlights([bad, good]).repeats.get(bad.streaks[0]).keptDemo).toBe(good);
+    });
   });
 
-  it('does nothing for a repeat with no work', () => {
-    const { from, repeat } = pair();
-    expect(applyRepeatWork(from, repeat)).toBe(false);
+  it('keeps the longer recording over the older file', () => {
+    const old = copy('old.dem', { modified_unix_secs: 1, playback_frames: 1000 });
+    const longer = copy('longer.dem', { playback_frames: 2000 });
+    expect(findSameHighlights([old, longer]).repeats.get(old.streaks[0]).keptDemo).toBe(longer);
+  });
+});
+
+describe('answers on the two copies', () => {
+  it('keeps both copies of a highlight answered differently, each naming the other', () => {
+    const o = original();
+    const p = piece();
+    o.streaks[0].curation = 'Keep';
+    p.streaks[0].curation = 'Skip';
+    const { repeats, conflicts } = findSameHighlights([o, p]);
+    expect(repeats.has(o.streaks[0])).toBe(false);
+    expect(conflicts.get(o.streaks[0]).otherDemo).toBe(p);
+    expect(conflicts.get(p.streaks[0]).otherDemo).toBe(o);
+    expect(repeats.has(o.streaks[1])).toBe(true);
+  });
+
+  it('takes the same mark with different notes as answered differently', () => {
+    const a = { curation: 'Maybe', notes: 'idk' };
+    expect(answeredDifferently(a, { curation: 'Maybe', notes: '' })).toBe(true);
+    expect(answeredDifferently(a, { curation: 'Maybe', notes: ' idk ' })).toBe(false);
+    expect(answeredDifferently(a, {})).toBe(false);
+  });
+
+  it('shows the original\'s answer on its piece without writing it', () => {
+    const o = original();
+    const p = piece();
+    o.streaks[2].curation = 'Keep';
+    o.streaks[2].notes = 'pistols';
+    const { repeats, answeredElsewhere } = findSameHighlights([o, p]);
+    // The piece comes before the copy with work: the original is still the repeat.
+    expect(repeats.get(o.streaks[2]).kept).toBe(p.streaks[2]);
+    expect(answeredElsewhere.get(p.streaks[2])).toMatchObject({ demo: o, curation: 'Keep', notes: 'pistols' });
+    expect(p.streaks[2].curation).toBeUndefined();
+    expect(p.streaks[2].notes).toBeUndefined();
+  });
+
+  it('shows a lesser copy\'s answer on the kept highlight without writing it', () => {
+    const o = original();
+    const short = KILLS.map((k) => highlight(k));
+    short[1] = highlight(KILLS[1].slice(0, 2), { curation: 'Keep', notes: 'two K98' });
+    const p = piece(undefined, short);
+    const { repeats, answeredElsewhere } = findSameHighlights([o, p]);
+    expect(repeats.get(p.streaks[1]).kept).toBe(o.streaks[1]);
+    expect(answeredElsewhere.get(o.streaks[1])).toMatchObject({ demo: p, curation: 'Keep', notes: 'two K98' });
+    expect(o.streaks[1].curation).toBeUndefined();
   });
 });

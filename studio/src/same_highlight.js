@@ -14,21 +14,33 @@
 // HLTV of one match are two recordings, never repeats of each other, so they
 // never match, whatever their kills (the owner's call on #1584).
 //
+// The time is the kill's seconds from the start of the recording
+// (`kills[i][1]`). A damaged or re-saved demo can carry one time on every
+// kill (the bad USB-stick copies, #920): with no clock, "same kill" would be
+// only "same victim and weapon", so such a demo matches nothing.
+//
 // Which one is kept: the most complete (most kills); then a Split Maps piece
 // over its original (it plays one map, with no level change, and is what a
-// batch captures anyway, #1374); then the older file, the recording rather
-// than a copy rewritten later; then the longer recording; then the path, so
-// the choice never flips between runs. The others are repeats: Review and
-// Select All skip them, and they stay tickable by hand.
+// batch captures anyway, #1374); then the copy holding the owner's work
+// (mark, note, Kill Range, status, tick); then one that plays (not damaged,
+// missing or without camera data); then the longer recording; then the older
+// file; then the path, so the choice never flips between runs. The others
+// are repeats: Review and Select All skip them, and they stay tickable by hand.
+//
+// Nothing is ever written onto a highlight here. When the two copies were
+// answered differently (Review mark or note), neither is a repeat: both stay,
+// each flagged with the other. When only the repeat was answered, the kept
+// highlight shows that answer, read-only, until the owner answers it.
 //
 // Pure: nothing here touches the page, the disk or the queue.
 
-import { isRangeModified } from './take_index.js';
+import { hasWork } from './split_carry.js';
 import { fileNameOf } from './path_display.js';
 
-/** Seconds two kill times may differ by and still be the same kill. The
- *  owner's ~0.1 s; real piece/original pairs agree to the hundredth. */
-export const KILL_TIME_TOLERANCE_SECONDS = 0.1;
+/** Seconds two kill times may differ by and still be the same kill. Every
+ *  real piece/copy pair agrees to 0.0000 s; two different recordings' lone
+ *  look-alike kills were 0.034 s and 0.099 s apart. */
+export const KILL_TIME_TOLERANCE_SECONDS = 0.02;
 
 /** Kills two demos must share before they count as one recording, unless
  *  one is named as the other's Split Maps piece. One lone kill with the same
@@ -117,6 +129,21 @@ export function killsContainedAt(inner, outer) {
   return -1;
 }
 
+/**
+ * False when `demo`'s kill clock doesn't tick: kills at two or more ticks
+ * that all carry one time (a damaged or re-saved demo, #920). True for a
+ * demo with fewer than two kill ticks, which has nothing to contradict it.
+ */
+export function hasKillClock(demo) {
+  const ticks = new Set();
+  const times = new Set();
+  (demo?.streaks || []).forEach((s) => (s.kills || []).forEach((kill) => {
+    ticks.add(kill?.[0]);
+    times.add(kill?.[1]);
+  }));
+  return ticks.size < 2 || times.size > 1;
+}
+
 /** Every highlight with what matching needs, indexed by each kill. */
 function indexKills(demos) {
   const entries = [];
@@ -124,7 +151,7 @@ function indexKills(demos) {
   demos.forEach((demo) => {
     const kind = recordingKind(demo);
     const map = String(demo.map_name || '').toLowerCase();
-    if (!kind || !map) return;
+    if (!kind || !map || !hasKillClock(demo)) return;
     (demo.streaks || []).forEach((streak) => {
       const player = playerOf(streak);
       if (!player || !(streak.kills || []).length) return;
@@ -207,42 +234,91 @@ function modifiedSecs(demo) {
   return Number.isFinite(demo.modified_unix_secs) ? demo.modified_unix_secs : Number.MAX_SAFE_INTEGER;
 }
 
-/** Sorts a group best first: most kills, a split piece over its original,
- *  the older file (a rewritten copy, patched, converted or probed, is written
- *  after the recording it copies), the longer recording, then the path. */
+/** True when the demo plays as it is: not damaged partway (#811), not
+ *  missing from disk (#21), and with its camera data (#1134). */
+function plays(demo) {
+  return !demo.damage && !demo.missing && demo.no_camera_data !== true;
+}
+
+/** Sorts a group best first (the file's header says why this order). */
 function keepOrder(group) {
   const isPiece = (e) => group.some((o) => o.demo !== e.demo && isSplitPieceOf(e.demo, o.demo));
+  const first = (yes) => (a, b) => Number(yes(b)) - Number(yes(a));
+  const byPiece = first(isPiece);
+  const byWork = first((e) => hasWork(e.streak));
+  const byPlaying = first((e) => plays(e.demo));
   return [...group].sort((a, b) => (b.streak.kills.length - a.streak.kills.length)
-    || (Number(isPiece(b)) - Number(isPiece(a)))
-    || (modifiedSecs(a.demo) - modifiedSecs(b.demo))
+    || byPiece(a, b)
+    || byWork(a, b)
+    || byPlaying(a, b)
     || ((b.demo.playback_frames || 0) - (a.demo.playback_frames || 0))
+    || (modifiedSecs(a.demo) - modifiedSecs(b.demo))
     || String(a.demo.path).localeCompare(String(b.demo.path)));
 }
 
+/** A highlight's answer for comparing copies: its Review mark and note. */
+export function answerOf(streak) {
+  const notes = (streak?.notes || '').trim();
+  const curation = streak?.curation || null;
+  return curation || notes ? { curation, notes } : null;
+}
+
+/** True when both copies were answered and the answers differ. */
+export function answeredDifferently(a, b) {
+  const x = answerOf(a);
+  const y = answerOf(b);
+  return !!x && !!y && (x.curation !== y.curation || x.notes !== y.notes);
+}
+
 /**
- * Finds every highlight in `demos` (the queue) that another copy of its
- * recording also has, and which copy keeps it.
- *
- * Returns `{ repeats, demos }`: `repeats` maps each repeat highlight (the
- * streak object) to `{ demo, keptDemo, kept, number, at, piece }`: `kept` is
- * the highlight used instead, `number` its row in `keptDemo` (from 1), `at`
- * where the repeat's first kill sits among the kept one's kills, and `piece`
- * whether the kept demo is a Split Maps piece of the repeat's. `demos` counts
- * the demos holding a repeat.
+ * The highlights in `demos` (the queue) that are the same in two or more
+ * copies of a recording, as groups of `{ demo, streak }`: the slow half of
+ * findSameHighlights, which depends only on the demos' kills. Changes nothing.
  */
-export function findSameHighlights(demos) {
+export function matchCopies(demos) {
   const index = indexKills(demos || []);
   const pairs = containedPairs(index);
   const sameRecording = sameRecordingPairs(pairs);
-  const accepted = pairs.filter(({ inner, outer }) => sameRecording.has(inner.demo, outer.demo));
+  return groupsOf(pairs.filter(({ inner, outer }) => sameRecording.has(inner.demo, outer.demo)));
+}
+
+/**
+ * Which copy of each group (matchCopies) is kept, and what the others are:
+ * the quick half of findSameHighlights, which reads the owner's work and
+ * answers, so it is worked out again when those change. Changes nothing.
+ *
+ * Returns `{ repeats, conflicts, answeredElsewhere, demos }`:
+ * - `repeats` maps each repeat highlight (the streak object) to
+ *   `{ demo, keptDemo, kept, number, at, piece }`: `kept` is the highlight
+ *   used instead, `number` its place in `keptDemo.streaks` (from 1), `at`
+ *   where the repeat's first kill sits among the kept one's kills, `piece`
+ *   whether the kept demo is a Split Maps piece of the repeat's;
+ * - `conflicts` maps both highlights of a pair answered differently to
+ *   `{ otherDemo, other }`; neither is a repeat;
+ * - `answeredElsewhere` maps a kept highlight with no answer of its own to
+ *   `{ demo, streak, curation, notes }`, the repeat's answer;
+ * - `demos` counts the demos holding a repeat.
+ */
+export function resolveCopies(groups) {
   const repeats = new Map();
-  groupsOf(accepted).forEach((group) => {
+  const conflicts = new Map();
+  const answeredElsewhere = new Map();
+  groups.forEach((group) => {
     const [kept, ...rest] = keepOrder(group);
     rest.forEach((e) => {
       const at = killsContainedAt(e.streak, kept.streak);
       // A chain whose ends don't hold each other (never seen in real data)
       // is left alone rather than skipped on a guess.
       if (at < 0 || e.demo === kept.demo) return;
+      if (answeredDifferently(e.streak, kept.streak)) {
+        conflicts.set(e.streak, { otherDemo: kept.demo, other: kept.streak });
+        if (!conflicts.has(kept.streak)) conflicts.set(kept.streak, { otherDemo: e.demo, other: e.streak });
+        return;
+      }
+      const answer = answerOf(e.streak);
+      if (answer && !answerOf(kept.streak) && !answeredElsewhere.has(kept.streak)) {
+        answeredElsewhere.set(kept.streak, { demo: e.demo, streak: e.streak, ...answer });
+      }
       repeats.set(e.streak, {
         demo: e.demo,
         keptDemo: kept.demo,
@@ -254,31 +330,18 @@ export function findSameHighlights(demos) {
     });
   });
   const withRepeats = new Set([...repeats.values()].map((r) => r.demo));
-  return { repeats, demos: withRepeats.size };
+  return { repeats, conflicts, answeredElsewhere, demos: withRepeats.size };
 }
 
-/** True when the highlight carries Review work: a mark, a note or a Kill Range. */
-export function hasReviewWork(streak) {
-  return !!streak?.curation || !!(streak?.notes && streak.notes.trim()) || isRangeModified(streak || {});
+/** What resolveCopies reads from a group's highlights and demos: when it
+ *  changes, the answer may. */
+export function workSignature(groups) {
+  return JSON.stringify(groups.map((group) => group.map(({ demo, streak }) => [
+    hasWork(streak), streak.curation || '', (streak.notes || '').trim(), plays(demo),
+  ])));
 }
 
-/**
- * Puts a repeat's Review mark, note and Kill Range on the highlight kept in
- * its place, when the kept one has none of its own, so nothing is reviewed
- * twice. The range moves with the kills (`repeat.at`); an untouched range
- * stays untouched. Returns true when it changed `repeat.kept`; the caller
- * redraws it (updateStreakVisuals) and marks the project dirty.
- */
-export function applyRepeatWork(from, repeat) {
-  const to = repeat.kept;
-  if (!hasReviewWork(from) || hasReviewWork(to)) return false;
-  if (from.curation) to.curation = from.curation;
-  if (from.notes && from.notes.trim()) to.notes = from.notes;
-  if (isRangeModified(from)) {
-    const last = to.kills.length - 1;
-    const fromLast = from.kills.length - 1;
-    to.start_index = Math.min(repeat.at + (from.start_index ?? 0), last);
-    to.end_index = Math.min(repeat.at + (from.end_index ?? fromLast), last);
-  }
-  return true;
+/** matchCopies then resolveCopies: everything at once, for one-off callers and tests. */
+export function findSameHighlights(demos) {
+  return resolveCopies(matchCopies(demos));
 }

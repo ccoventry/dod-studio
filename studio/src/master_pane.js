@@ -223,6 +223,15 @@ export function setRepairDemoHandlers(handlers) {
   currentRepairHandlers = handlers;
 }
 
+// queue_same_highlights.js's repeatOf (#1584): a repeat Review never plays
+// isn't counted unmarked.
+let currentRepeatOf = () => null;
+
+/** Sets the lookup for the highlights another copy of their recording holds. */
+export function setSameHighlights(sameHighlights) {
+  currentRepeatOf = sameHighlights.repeatOf;
+}
+
 export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLocateDemo, onUseFoundCopy, onSplitDemo) {
   initCountLegends();
   if (onDeleteDemo) {
@@ -592,7 +601,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     // Col 5: Status, Pending / Captured / Rendered in one cell; col 6: Review,
     // unmarked / Keep / Maybe / Skip (queue_counts.js).
     const tdStatus = countsCell(statusCounts(ownStreaks));
-    const tdReview = countsCell(reviewCounts(ownStreaks));
+    const tdReview = countsCell(reviewCounts(ownStreaks, (s) => !!currentRepeatOf(s)));
 
     // Col 7: Actions — remove-from-queue only, no status badge  [M3]
     const tdActions = document.createElement('td');

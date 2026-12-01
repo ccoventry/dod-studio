@@ -411,11 +411,19 @@ export const HIGHLIGHTS_STRINGS = {
       ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`
       : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`),
     CHECKBOX_TITLE: 'Another copy of this recording in the queue has this highlight, so Select All and Review leave it out. Ticking it captures it from this demo anyway.',
+    // Both copies were answered, differently: neither is left out.
+    conflictBadge: (demoName) => `Answered differently on the other copy (${demoName})`,
+    conflictTitle: (demoName, folder, mark, notes) =>
+      `${demoName} (${folder}) has this highlight too, answered ${mark || 'with no mark'}${notes ? ` with the note "${notes}"` : ''}. While the two answers differ, both copies stay in Review and Select All. Give them the same answer to keep just one.`,
+    // Only the copy left out was answered: shown on the kept one, never copied onto it.
+    answeredOn: (mark, demoName) => (mark ? `Answered ${mark} on ${demoName}` : `Note on ${demoName}`),
+    answeredOnTitle: (demoName, folder, notes) =>
+      `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, so this row is the one to answer; your answer here is the one that counts.`,
     onlyRepeats: (count) =>
-      `Nothing to review: the ${count === 1 ? 'one highlight is' : `${count} highlights are`} also in another copy of the same recording in the queue (a Split Maps piece or a copy), and that copy's are the ones reviewed. Review that demo, or tick a highlight here to review it anyway.`,
-    foundLog: (highlights, demos, pieces, ms) =>
-      `[same highlight] ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'} also in another copy of the recording (${pieces} in a Split Maps piece); Review and Select All leave them out (${ms} ms)`,
-    carriedLog: (count) =>
-      `[same highlight] carried Review marks, notes and Kill Ranges onto ${count} highlight${count === 1 ? '' : 's'} kept in their copies' place`,
+      `Nothing to review: the ${count === 1 ? 'one highlight left is' : `${count} highlights left are`} also in another copy of the same recording in this review (a Split Maps piece or a copy), and only that copy's are played. Set the Review box to take that copy's in, or tick a highlight here to review it anyway.`,
+    foundLog: ({ highlights, demos, pieces, conflicts, ms }) =>
+      `[same highlight] ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'} also in another copy of the recording (${pieces} in a Split Maps piece), left out of Review and Select All; ${conflicts} highlight${conflicts === 1 ? '' : 's'} answered differently on two copies, both kept (${ms} ms)`,
+    reviewLeftOutLog: (count) =>
+      `[same highlight] review: ${count} highlight${count === 1 ? '' : 's'} left out, another copy in the same review has ${count === 1 ? 'it' : 'them'}`,
   },
 };

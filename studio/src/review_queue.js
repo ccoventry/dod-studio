@@ -141,14 +141,17 @@ export function reviewKills(streak) {
 }
 
 /**
- * Takes the repeats out of a built review (#1584): rows whose key is in
- * `skipKeys` (queue_same_highlights.js's reviewSkipKeys) are the same
- * highlight as one another copy of the recording holds, which is reviewed
- * instead. Returns buildReviewQueue's result with them gone and counted in
- * `repeats`.
+ * Takes the repeats out of a built review (#1584). `skips` maps a repeat's
+ * key to its kept copy's demo path (queue_same_highlights.js's reviewSkips);
+ * a repeat is left out only when that demo is one of `reviewedPaths`, this
+ * review's demos, so the kept copy is played in its place. A repeat whose
+ * kept copy isn't in the review (not ticked, filtered out, or skipped as
+ * missing) is played. Returns buildReviewQueue's result with them gone and
+ * counted in `repeats`.
  */
-export function dropRepeats(built, skipKeys) {
-  const highlights = built.highlights.filter((h) => !skipKeys?.has(h.key));
+export function dropRepeats(built, skips, reviewedPaths) {
+  const reviewed = new Set(reviewedPaths || []);
+  const highlights = built.highlights.filter((h) => !reviewed.has(skips?.get(h.key)));
   return { ...built, highlights, repeats: built.highlights.length - highlights.length };
 }
 

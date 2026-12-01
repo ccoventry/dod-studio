@@ -21,11 +21,14 @@ const queue = () => [
   demo('C:\\stock\\dod\\m_split1_tensions.dem', ['dod_tensions']),
 ];
 
+// The lookups are checked once per turn of the event loop; a change made
+// between two asks in one test waits for the next turn.
+const nextTurn = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+
 function setUp(demos = queue()) {
   const log = vi.fn();
-  const onCarried = vi.fn();
-  const same = createQueueSameHighlights({ getDemos: () => demos, log, onCarried, now: () => 0 });
-  return { demos, log, onCarried, same };
+  const same = createQueueSameHighlights({ getDemos: () => demos, log, now: () => 0 });
+  return { demos, log, same };
 }
 
 describe('createQueueSameHighlights', () => {
@@ -37,70 +40,102 @@ describe('createQueueSameHighlights', () => {
     expect(same.repeatOf(demos[1].streaks[1])).toBeNull();
   });
 
-  it('works the answer out again once a demo leaves the queue', () => {
+  it('works the answer out again once a demo leaves the queue', async () => {
     const { demos, same } = setUp();
     expect(same.repeatOf(demos[0].streaks[0])).not.toBeNull();
     demos.pop();
+    await nextTurn();
     expect(same.repeatOf(demos[0].streaks[0])).toBeNull();
   });
 
-  it('works the answer out again when a rescan replaces a demo\'s highlights', () => {
+  it('works the answer out again when a rescan replaces a demo\'s highlights', async () => {
     const { demos, same } = setUp();
     const old = demos[0].streaks[0];
     expect(same.repeatOf(old)).not.toBeNull();
     demos[0].streaks = [highlight(70), highlight(400)];
+    await nextTurn();
     expect(same.repeatOf(demos[0].streaks[0])).not.toBeNull();
   });
 
-  it('leaves a repeat ticked by hand in the review and the others out', () => {
+  it('names each repeat\'s kept demo for Review, leaving a repeat ticked by hand in', () => {
     const { demos, same } = setUp();
     demos[0].streaks[0].selected = true;
-    const keys = same.reviewSkipKeys();
-    expect(keys.has(streakUid(demos[0].path, demos[0].streaks[0]))).toBe(false);
-    expect(keys.has(streakUid(demos[0].path, demos[0].streaks[1]))).toBe(true);
-    expect(keys.size).toBe(1);
+    const skips = same.reviewSkips();
+    expect(skips.has(streakUid(demos[0].path, demos[0].streaks[0]))).toBe(false);
+    expect(skips.get(streakUid(demos[0].path, demos[0].streaks[1]))).toBe(demos[1].path);
+    expect(skips.size).toBe(1);
   });
 
-  it('carries the original\'s mark onto the piece once and says so', () => {
-    const { demos, same, onCarried, log } = setUp();
+  it('never writes onto a highlight, so nothing marks the project unsaved', () => {
+    const { demos, same } = setUp();
     demos[0].streaks[0].curation = 'Keep';
-    expect(same.applyNewRepeats()).toBe(1);
-    expect(demos[1].streaks[0].curation).toBe('Keep');
-    expect(onCarried).toHaveBeenCalledTimes(1);
-    // The user clears the piece's mark: it isn't put back.
-    delete demos[1].streaks[0].curation;
-    expect(same.applyNewRepeats()).toBe(0);
-    expect(demos[1].streaks[0].curation).toBeUndefined();
-    expect(log.mock.calls.filter(([line]) => line.includes('carried'))).toHaveLength(1);
+    demos[0].streaks[0].notes = 'flick';
+    const before = JSON.stringify(demos);
+    same.logChanges();
+    same.repeatOf(demos[0].streaks[0]);
+    same.reviewSkips();
+    expect(JSON.stringify(demos)).toBe(before);
+    expect(same.answeredElsewhereOf(demos[1].streaks[0])).toMatchObject({ curation: 'Keep', notes: 'flick' });
   });
 
-  it('logs what it found once per change of the queue', () => {
+  it('flags both copies answered differently and leaves neither out', () => {
+    const { demos, same } = setUp();
+    demos[0].streaks[0].curation = 'Keep';
+    demos[1].streaks[0].curation = 'Skip';
+    expect(same.repeatOf(demos[0].streaks[0])).toBeNull();
+    expect(same.conflictOf(demos[0].streaks[0]).otherDemo).toBe(demos[1]);
+    expect(same.conflictOf(demos[1].streaks[0]).otherDemo).toBe(demos[0]);
+  });
+
+  it('works the copies out again once an answer changes in place', async () => {
+    const { demos, same } = setUp();
+    expect(same.repeatOf(demos[0].streaks[0])).not.toBeNull();
+    demos[0].streaks[0].curation = 'Keep';
+    demos[1].streaks[0].curation = 'Skip';
+    await nextTurn();
+    expect(same.repeatOf(demos[0].streaks[0])).toBeNull();
+    expect(same.conflictOf(demos[0].streaks[0])).not.toBeNull();
+  });
+
+  it('logs what it found once per change of the queue', async () => {
     const { demos, same, log } = setUp();
-    same.applyNewRepeats();
-    same.applyNewRepeats();
+    same.logChanges();
+    await nextTurn();
+    same.logChanges();
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][0]).toContain('2 highlights in 1 demo');
     demos.pop();
-    same.applyNewRepeats();
+    await nextTurn();
+    same.logChanges();
     expect(log).toHaveBeenCalledTimes(2);
     expect(log.mock.calls[1][0]).toContain('0 highlights');
   });
 
   it('logs nothing for a queue with no repeats', () => {
     const { same, log } = setUp([demo('C:\\a.dem', ['dod_anzio'])]);
-    same.applyNewRepeats();
+    same.logChanges();
     expect(log).not.toHaveBeenCalled();
   });
 });
 
 describe('dropRepeats', () => {
-  it('takes the repeats out of a review and counts them', () => {
+  it('takes the repeats out of a review that has their kept copy, and counts them', () => {
     const demos = queue();
-    const same = createQueueSameHighlights({ getDemos: () => demos, log: () => {} });
-    const built = buildReviewQueue(demos, demos.map((d) => d.path));
+    const { same } = setUp(demos);
+    const paths = demos.map((d) => d.path);
+    const built = buildReviewQueue(demos, paths);
     expect(built.highlights).toHaveLength(4);
-    const { highlights, repeats } = dropRepeats(built, same.reviewSkipKeys());
+    const { highlights, repeats } = dropRepeats(built, same.reviewSkips(), paths);
     expect(repeats).toBe(2);
     expect(highlights.map((h) => h.demo)).toEqual([demos[1].path, demos[1].path]);
+  });
+
+  it('plays a repeat whose kept copy is not in the review', () => {
+    const demos = queue();
+    const { same } = setUp(demos);
+    const paths = [demos[0].path];
+    const { highlights, repeats } = dropRepeats(buildReviewQueue(demos, paths), same.reviewSkips(), paths);
+    expect(repeats).toBe(0);
+    expect(highlights).toHaveLength(2);
   });
 });
