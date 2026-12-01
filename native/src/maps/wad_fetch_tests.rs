@@ -1,0 +1,153 @@
+use super::*;
+use crate::test_support::Scratch;
+
+/// A mirror nothing answers on, so every fetch falls through to the PC.
+const NO_MIRROR: &str = "https://127.0.0.1:9/dod/";
+
+#[test]
+fn the_url_is_the_wad_beside_the_game_folders_files() {
+    assert_eq!(
+        wad_url(crate::maps::DEFAULT_MIRROR, "anjou2.wad").unwrap(),
+        "https://fastdl.ktpdod.com/dod/anjou2.wad"
+    );
+}
+
+#[test]
+fn a_wad_name_that_could_escape_the_url_or_the_folder_is_refused() {
+    for bad in [
+        "../x.wad", "a/b.wad", r"a\b.wad", "x.bsp", ".wad", "a b.wad", "",
+    ] {
+        assert!(!is_safe_wad_name(bad), "{bad}");
+        assert!(wad_url(crate::maps::DEFAULT_MIRROR, bad).is_err(), "{bad}");
+    }
+    assert!(is_safe_wad_name("kami-platinum.wad"));
+    assert!(is_safe_wad_name("De_Westwood_BTM2.WAD"));
+}
+
+#[test]
+fn only_a_wad2_or_wad3_header_is_a_wad() {
+    assert!(is_wad(b"WAD3\x01\0\0\0"));
+    assert!(is_wad(b"WAD2"));
+    assert!(!is_wad(b"<html>"));
+    assert!(!is_wad(b""));
+}
+
+#[test]
+fn an_install_with_the_wad_is_found_in_its_dod_folders_first() {
+    let dir = Scratch::new("wad_fetch_find");
+    let pre = dir.join("pre");
+    for folder in ["cstrike", "dod_movies"] {
+        std::fs::create_dir_all(pre.join(folder)).unwrap();
+        std::fs::write(pre.join(folder).join("Anjou2.WAD"), b"WAD3").unwrap();
+    }
+    let empty = dir.join("stock");
+    std::fs::create_dir_all(empty.join("dod")).unwrap();
+
+    assert_eq!(
+        find_wad_on_pc("anjou2.wad", &[empty.clone(), pre.clone()]),
+        Some(pre.join("dod_movies").join("Anjou2.WAD"))
+    );
+    assert_eq!(find_wad_on_pc("other.wad", &[empty, pre]), None);
+}
+
+#[test]
+fn a_wad_no_install_has_and_no_mirror_serves_is_not_found_and_nothing_is_written() {
+    let dir = Scratch::new("wad_fetch_none");
+    let addon = dir.join("dod_addon");
+    let sources = WadSources {
+        mirror: NO_MIRROR.into(),
+        installs: vec![dir.join("nowhere")],
+    };
+    let err = get_wad("gone.wad", &addon, &sources, &mut |_| {}).unwrap_err();
+    assert!(matches!(err, GetWadError::NotFound { .. }), "{err:?}");
+    assert!(!addon.exists());
+}
+
+#[test]
+fn a_wad_another_install_has_is_copied_into_the_addon_folder_with_its_progress() {
+    let dir = Scratch::new("wad_fetch_copy");
+    let other = dir.join("pre");
+    std::fs::create_dir_all(other.join("dod")).unwrap();
+    let mut body = b"WAD3".to_vec();
+    body.resize(200_000, 7);
+    std::fs::write(other.join("dod").join("anjou2.wad"), &body).unwrap();
+    let addon = dir.join("post").join("dod_addon");
+    let sources = WadSources {
+        mirror: NO_MIRROR.into(),
+        installs: vec![other.clone()],
+    };
+
+    let mut copied = 0;
+    let outcome = get_wad("anjou2.wad", &addon, &sources, &mut |step| {
+        if let WadStep::Copied { chunk, total } = step {
+            assert_eq!(total, Some(200_000));
+            copied += chunk;
+        }
+    })
+    .unwrap();
+
+    assert_eq!(copied, 200_000);
+    assert_eq!(
+        outcome.source,
+        WadSource::Copy(other.join("dod").join("anjou2.wad"))
+    );
+    assert_eq!(std::fs::read(addon.join("anjou2.wad")).unwrap(), body);
+    assert!(!addon.join("anjou2.wad.part").exists());
+}
+
+#[test]
+fn a_file_without_a_wad_header_is_not_installed() {
+    let dir = Scratch::new("wad_fetch_not_wad");
+    let other = dir.join("pre");
+    std::fs::create_dir_all(other.join("dod")).unwrap();
+    std::fs::write(other.join("dod").join("x.wad"), b"<html>not found</html>").unwrap();
+    let addon = dir.join("dod_addon");
+    let sources = WadSources {
+        mirror: NO_MIRROR.into(),
+        installs: vec![other],
+    };
+    let err = get_wad("x.wad", &addon, &sources, &mut |_| {}).unwrap_err();
+    assert!(matches!(err, GetWadError::NotAWad { .. }), "{err:?}");
+    assert!(!addon.join("x.wad").exists());
+}
+
+#[test]
+fn a_wad_already_in_the_addon_folder_is_left_alone() {
+    let dir = Scratch::new("wad_fetch_there");
+    let addon = dir.join("dod_addon");
+    std::fs::create_dir_all(&addon).unwrap();
+    std::fs::write(addon.join("ANJOU2.wad"), b"mine").unwrap();
+    let sources = WadSources {
+        mirror: NO_MIRROR.into(),
+        installs: vec![],
+    };
+    let outcome = get_wad("anjou2.wad", &addon, &sources, &mut |_| {}).unwrap();
+    assert_eq!(outcome.source, WadSource::AlreadyThere);
+    assert_eq!(std::fs::read(addon.join("ANJOU2.wad")).unwrap(), b"mine");
+}
+
+#[test]
+fn getting_several_wads_answers_each_in_order() {
+    let dir = Scratch::new("wad_fetch_several");
+    let other = dir.join("pre");
+    std::fs::create_dir_all(other.join("dod")).unwrap();
+    std::fs::write(other.join("dod").join("a.wad"), b"WAD3a").unwrap();
+    let addon = dir.join("dod_addon");
+    let sources = WadSources {
+        mirror: NO_MIRROR.into(),
+        installs: vec![other],
+    };
+    let mut indexes = Vec::new();
+    let results = get_wads(
+        &["a.wad".into(), "gone.wad".into()],
+        &addon,
+        &sources,
+        &mut |index, _| indexes.push(index),
+    );
+    assert!(results[0].is_ok());
+    assert!(results[1].is_err());
+    assert!(
+        indexes.iter().all(|i| *i == 0),
+        "only a.wad had chunks: {indexes:?}"
+    );
+}
