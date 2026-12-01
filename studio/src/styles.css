@@ -3769,6 +3769,41 @@ input[type="checkbox"].hd-box-pattern {
   cursor: help;
 }
 
+/* A highlight another copy of its recording holds (#1584,
+   queue_same_highlights.js): under the kill count. */
+.same-highlight-badge {
+  margin-top: 2px;
+  font-size: 0.75em;
+  color: var(--text-subtle);
+  cursor: help;
+}
+
+/* Two copies answered differently: the owner has to settle it. The flag
+   and its button share one line in the narrow Kills column. */
+.same-highlight-conflict-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.same-highlight-badge.same-highlight-conflict {
+  margin-top: 0;
+  color: var(--warn-deep);
+  font-weight: bold;
+}
+
+.same-highlight-use-btn {
+  font-size: 0.75em;
+  padding: 1px 4px;
+  background: transparent;
+  color: var(--warn-deep);
+  border: 1px solid var(--warn-deep);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
 .streak-notes-input {
   display: block;
   box-sizing: border-box;

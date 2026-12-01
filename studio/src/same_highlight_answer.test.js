@@ -1,0 +1,53 @@
+import { describe, it, expect } from 'vitest';
+import { applyAnswerToOtherCopy, mergedNotes, restoreAnswers } from './same_highlight_answer.js';
+import { answeredDifferently } from './same_highlight.js';
+
+const row = (extra = {}) => ({ kills: [[1, 1, 'K98']], ...extra });
+
+describe('mergedNotes', () => {
+  it('keeps either note alone, one copy of the same note, or both joined', () => {
+    expect(mergedNotes('', 'idk.. 3 pistol kills')).toBe('idk.. 3 pistol kills');
+    expect(mergedNotes('flick', '')).toBe('flick');
+    expect(mergedNotes(' flick ', 'flick')).toBe('flick');
+    expect(mergedNotes('note A', 'note B')).toBe('note A / note B');
+    expect(mergedNotes('', undefined)).toBe('');
+  });
+});
+
+describe('applyAnswerToOtherCopy', () => {
+  it('puts the mark on the other copy, a Skip unticking it', () => {
+    const from = row({ curation: 'Skip', notes: 'no' });
+    const to = row({ curation: 'Keep', selected: true });
+    applyAnswerToOtherCopy(from, to);
+    expect(to).toMatchObject({ curation: 'Skip', notes: 'no', selected: false });
+    expect(answeredDifferently(from, to)).toBe(false);
+  });
+
+  it('keeps the other copy\'s note when this row has none (the owner\'s real pair)', () => {
+    // The piece's row 3 (Skip, no note) against the original's Maybe with a note.
+    const piece = row({ curation: 'Skip' });
+    const original = row({ curation: 'Maybe', notes: 'idk.. its 3v3 lol.. but 3 pistol kills' });
+    applyAnswerToOtherCopy(piece, original);
+    expect(original).toMatchObject({ curation: 'Skip', notes: 'idk.. its 3v3 lol.. but 3 pistol kills' });
+    expect(piece.notes).toBe('idk.. its 3v3 lol.. but 3 pistol kills');
+    expect(answeredDifferently(piece, original)).toBe(false);
+  });
+
+  it('keeps both notes, joined, when they differ', () => {
+    const from = row({ curation: 'Keep', notes: 'note A' });
+    const to = row({ curation: 'Maybe', notes: 'note B' });
+    applyAnswerToOtherCopy(from, to);
+    expect(from.notes).toBe('note A / note B');
+    expect(to.notes).toBe('note A / note B');
+  });
+
+  it('is undone exactly, mark, note and tick on both', () => {
+    const from = row({ curation: 'Skip' });
+    const to = row({ curation: 'Maybe', notes: 'keep me', selected: true });
+    const copyFrom = { ...from };
+    const copyTo = { ...to };
+    restoreAnswers(applyAnswerToOtherCopy(from, to));
+    expect(from).toEqual(copyFrom);
+    expect(to).toEqual(copyTo);
+  });
+});
