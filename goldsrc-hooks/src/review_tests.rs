@@ -152,6 +152,7 @@ fn the_box_shows_the_header_in_every_phase() {
     let mut review = review_of(vec![h, highlight("a", None)], playing());
     let expected = vec![
         "Highlight 1 of 2 | 4 kills | answered yes",
+        "1 left to answer",
         "Player m00cat",
         "Kills 2-3 (was 1-4)",
         "Note: nice flick",
@@ -177,9 +178,10 @@ fn a_long_note_takes_more_lines_in_the_header() {
     h.note = "word ".repeat(30);
     let review = review_of(vec![h], playing());
     let header = header_text(&review, None, 1.0);
-    // Title, range and three note lines; no player in the queue.
-    assert_eq!(header.len(), 5);
-    assert!(header[2].starts_with("Note: word"));
+    // Title, what is left, range and three note lines; no player in the
+    // queue.
+    assert_eq!(header.len(), 6);
+    assert!(header[3].starts_with("Note: word"));
 }
 
 #[test]
@@ -305,27 +307,20 @@ fn from_here_on_the_header_starts_at_the_first_highlight_after_it() {
 }
 
 #[test]
-fn a_review_of_the_demo_in_the_player_seeks_instead_of_loading_it_again() {
-    let playing = || {
-        Ok(std::path::PathBuf::from(
-            r"C:\Steam\common\Half-Life\dod\match1.dem",
-        ))
-    };
-    // Studio's path for the queued demo, in its own spelling: the review keeps
-    // it, so every later highlight of that demo matches it too.
-    let queued = "c:/steam/common/half-life/dod/Match1.dem";
-    assert_eq!(reuse_demo(queued, playing()), Ok(queued.to_string()));
-    // Another demo, or a trimmed copy of this one (#207), is loaded.
-    let other = reuse_demo(r"C:\Steam\common\Half-Life\dod\match2.dem", playing());
-    assert!(
-        other
-            .unwrap_err()
-            .starts_with("the player holds another file")
-    );
-    assert!(reuse_demo(r"C:\dodstudio\review-copies\match1.dem", playing()).is_err());
-    // No demo to reuse: the reason is what the log says.
-    let why = "the demo in the player is still loading".to_string();
-    assert_eq!(reuse_demo(queued, Err(why.clone())), Err(why));
+fn waiting_for_a_load_in_progress_skips_the_frames_a_fresh_viewdemo_needs() {
+    let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
+    let before = generation();
+    wait_for_load_in_progress(&mut review);
+    assert!(matches!(
+        review.phase,
+        Phase::Loading {
+            frames: SETTLE_FRAMES,
+            seen_loading: true,
+            ..
+        }
+    ));
+    // The Review tab fills its boxes for the highlight.
+    assert_ne!(generation(), before);
 }
 
 #[test]
@@ -336,29 +331,6 @@ fn a_highlight_past_the_end_of_the_demo_read_is_refused() {
         ends_too_soon(425.4, &[420.0, 430.0]).as_deref(),
         Some("the demo ends at 425 s, before the last kill at 430 s")
     );
-}
-
-#[test]
-fn the_same_demo_matches_whatever_its_slashes_case_or_dots() {
-    let game = std::path::Path::new(r"C:\Steam\common\Half-Life\dod\..\dod\Match1.dem");
-    assert!(same_file(
-        std::path::Path::new("c:/steam/common/half-life/dod/match1.dem"),
-        game
-    ));
-    assert!(same_file(
-        std::path::Path::new(r"C:\Steam\common\Half-Life\dod\match1.dem"),
-        game
-    ));
-    // Another folder, or a trimmed or converted copy (#207, #1549), is
-    // another file.
-    assert!(!same_file(
-        std::path::Path::new(r"C:\Steam\common\Half-Life\dod_addon\match1.dem"),
-        game
-    ));
-    assert!(!same_file(
-        std::path::Path::new(r"C:\Steam\common\Half-Life\dod\match1_trimmed.dem"),
-        game
-    ));
 }
 
 #[test]
@@ -505,41 +477,56 @@ fn a_demo_on_another_drive_goes_by_its_full_path_when_the_hook_opens_it() {
 
 #[test]
 fn the_heading_counts_demos_and_what_is_left() {
-    let queue = vec![
-        highlight("a", Some(Verdict::Yes)),
-        highlight("a", None),
-        highlight("b", None),
-    ];
-    assert_eq!(
-        heading(&queue, 2),
-        "Demo 2 of 2 | highlight 3 of 3 | 2 left to answer"
+    let mut review = review_of(
+        vec![
+            highlight("a", Some(Verdict::Yes)),
+            highlight("a", None),
+            highlight("b", None),
+        ],
+        Phase::Waiting,
     );
+    review.at = 2;
     assert_eq!(
-        heading(&queue, 0),
-        "Demo 1 of 2 | highlight 1 of 3 | 2 left to answer"
+        tab_heading(&review),
+        "Demo 2 of 2, highlight 1 of 1 | 3 of 3 overall, 2 left"
+    );
+    review.at = 0;
+    assert_eq!(
+        tab_heading(&review),
+        "Demo 1 of 2, highlight 1 of 2 | 1 of 3 overall, 2 left"
     );
 }
 
+fn tab_heading(review: &Review) -> String {
+    crate::review_progress::tab_heading(&review.progress().expect("a highlight"))
+}
+
 #[test]
-fn the_panel_title_names_the_highlight_the_player_and_the_kills() {
-    let mut queue = vec![highlight("a", None), highlight("a", None)];
-    queue[1].player = "gorilla".to_string();
-    queue[1].kills = vec![1.0, 2.0, 3.0, 4.0];
-    assert_eq!(panel_title(&queue, 0), "Highlight 1 of 2 | 1 kill");
-    assert_eq!(
-        panel_title(&queue, 1),
-        "Highlight 2 of 2 | gorilla | 4 kills"
+fn the_form_title_names_the_highlight_the_player_and_the_kills() {
+    let mut review = review_of(
+        vec![highlight("a", None), highlight("a", None)],
+        Phase::Waiting,
     );
-    queue[1].verdict = Some(Verdict::Maybe);
+    review.queue[1].player = "gorilla".to_string();
+    review.queue[1].kills = vec![1.0, 2.0, 3.0, 4.0];
     assert_eq!(
-        panel_title(&queue, 1),
-        "Highlight 2 of 2 | gorilla | 4 kills | answered maybe"
+        form_title(&review).as_deref(),
+        Some("Highlight 1 of 2 | 1 kill")
+    );
+    review.at = 1;
+    assert_eq!(
+        form_title(&review).as_deref(),
+        Some("Highlight 2 of 2 | gorilla | 4 kills")
+    );
+    review.queue[1].verdict = Some(Verdict::Maybe);
+    assert_eq!(
+        form_title(&review).as_deref(),
+        Some("Highlight 2 of 2 | gorilla | 4 kills | answered maybe")
     );
 }
 
 fn review_of(queue: Vec<Highlight>, phase: Phase) -> Review {
     Review {
-        queue,
         options: Options::default(),
         at: 0,
         phase,
@@ -547,6 +534,9 @@ fn review_of(queue: Vec<Highlight>, phase: Phase) -> Review {
         keys_from: Instant::now(),
         hushed: true,
         speed: None,
+        places: crate::review_progress::demo_places(&queue),
+        left: unanswered(&queue),
+        queue,
     }
 }
 
@@ -681,4 +671,93 @@ fn the_detail_says_what_to_do() {
         detail(&h, &Phase::Failed("gone".into())),
         "m00cat, 2 kills (answered no) -- can't play this one: gone"
     );
+}
+
+fn player_clock(active: bool, loading: bool) -> crate::demo_seek::Clock {
+    crate::demo_seek::Clock {
+        active,
+        loading,
+        paused: false,
+        now: 0.0,
+        start: 0.0,
+        end: 100.0,
+        time_scale: 1.0,
+    }
+}
+
+#[test]
+fn a_load_waited_for_is_read_once_the_player_holds_the_demo() {
+    let read = player_clock(true, false);
+    assert_eq!(load_now(SETTLE_FRAMES, true, Some(&read)), LoadNow::Read);
+    // Before the settle frames the player may still show the last demo.
+    assert_eq!(
+        load_now(SETTLE_FRAMES - 1, true, Some(&read)),
+        LoadNow::Waiting
+    );
+    let loading = player_clock(true, true);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, Some(&loading)),
+        LoadNow::Waiting
+    );
+}
+
+#[test]
+fn a_load_that_stops_while_the_review_waits_fails_at_once() {
+    let stopped = player_clock(false, false);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, Some(&stopped)),
+        LoadNow::Stopped
+    );
+    assert_eq!(load_now(SETTLE_FRAMES, true, None), LoadNow::Stopped);
+    // Never seen loading: it may not have begun yet, so the timeout decides.
+    assert_eq!(
+        load_now(SETTLE_FRAMES, false, Some(&stopped)),
+        LoadNow::Waiting
+    );
+}
+
+#[test]
+fn a_long_player_name_is_cut_short_to_fit_the_form_title() {
+    let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
+    // The owner's whole project: 426 demos, three-digit counts in a demo.
+    review.places[0] = crate::review_progress::DemoPlace {
+        demo: 426,
+        demos: 426,
+        in_demo: 140,
+        of_demo: 140,
+    };
+    review.queue[0].player = "dicE | m00cat [WSOD25 grand final MVP]".to_string();
+    review.queue[0].kills = vec![1.0; 12];
+    review.queue[0].verdict = Some(Verdict::Maybe);
+    let title = form_title(&review).expect("a title");
+    assert_eq!(
+        title,
+        "Demo 426 of 426, highlight 140 of 140 | dicE | m0... | 12 kills | answered maybe"
+    );
+    // The form's title label holds about 80 characters.
+    assert!(title.chars().count() <= 80, "{title}");
+    // A name that fits is whole.
+    review.queue[0].player = "m00cat".to_string();
+    assert!(form_title(&review).expect("a title").contains("| m00cat |"));
+}
+
+#[test]
+fn an_answer_lowers_the_count_left_once() {
+    let mut review = review_of(
+        vec![highlight("a", None), highlight("a", None)],
+        Phase::Waiting,
+    );
+    assert_eq!(review.left, 2);
+    set_verdict(&mut review, Verdict::Yes);
+    assert_eq!(review.left, 1);
+    // A second answer to the same highlight leaves the count as it is.
+    set_verdict(&mut review, Verdict::No);
+    assert_eq!(review.left, 1);
+    assert_eq!(review.queue[0].verdict, Some(Verdict::No));
+}
+
+/// The form's title for the highlight `review` is on.
+fn form_title(review: &Review) -> Option<String> {
+    let h = review.queue.get(review.at)?;
+    Some(crate::review_form::title(h, &review.progress()?))
 }

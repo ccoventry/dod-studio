@@ -306,3 +306,18 @@ fn no_name_is_the_start_of_another() {
 fn the_builds_are_told_apart() {
     assert_ne!(BUILDS[0].time_date_stamp, BUILDS[1].time_date_stamp);
 }
+
+#[test]
+fn a_seek_waiting_for_its_demo_is_dropped_when_cancelled() {
+    *lock_or_recover(&QUEUED) = Some(Queued {
+        name: SEEK_TO_NAME,
+        seconds: 605.0,
+        relative: false,
+        then: None,
+        watch: Watch::default(),
+        queued: std::time::Instant::now(),
+        last_look: std::time::Instant::now(),
+    });
+    cancel_queued("a review took over the demo's load");
+    assert!(lock_or_recover(&QUEUED).is_none());
+}

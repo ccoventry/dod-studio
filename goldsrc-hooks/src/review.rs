@@ -8,7 +8,8 @@
 //! its demo with `viewdemo` (unless it is the one already in the player:
 //! the one the review loaded, or for the first highlight the demo the player
 //! had read when the review started, by the player's own name for it,
-//! `demo_player_file`, #1400),
+//! `demo_player_file`, #1400, or was still loading then, whose load it
+//! waits for rather than starting another, #1578),
 //! waits for the whole file to be read, seeks to [`LEAD`] seconds before the
 //! first kill, and plays at normal speed until [`TAIL`] seconds after the
 //! last. There it pauses and waits for an answer: on the game screen, from
@@ -81,6 +82,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::names::console_name;
+use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
 
 pub const NAME: &str = console_name!("demo_review");
@@ -487,6 +489,23 @@ struct Review {
     /// wins over the fast-forward over gaps until it ends; `None` plays at the
     /// review's own speeds.
     speed: Option<f32>,
+    /// Each highlight's demo and place in it (#1583), worked out at the start.
+    places: Vec<crate::review_progress::DemoPlace>,
+    /// How many highlights have no answer yet: counted at the start and
+    /// lowered as answers come, not counted over the queue every frame.
+    left: usize,
+}
+
+impl Review {
+    /// Where the review is now, for the box and the Review tab (#1583).
+    fn progress(&self) -> Option<crate::review_progress::Progress> {
+        crate::review_progress::Progress::of(&self.places, self.at, self.left)
+    }
+}
+
+/// How many highlights of `queue` have no answer.
+fn unanswered(queue: &[Highlight]) -> usize {
+    queue.iter().filter(|h| h.verdict.is_none()).count()
 }
 
 static REVIEW: Mutex<Option<Review>> = Mutex::new(None);
@@ -542,48 +561,6 @@ pub(crate) struct TabView {
     pub note: String,
 }
 
-/// The file the demo player has read, by the player's own name for it: one
-/// a review can seek in instead of loading it again (#1400). `Err` says why
-/// there is none.
-fn demo_in_player() -> Result<std::path::PathBuf, String> {
-    match crate::demo_seek::clock() {
-        Some(c) if c.loading => return Err("the demo in the player is still loading".into()),
-        Some(c) if c.active => {}
-        _ => return Err("no viewdemo demo is in the player".into()),
-    }
-    let name = crate::demo_player_file::name()?;
-    crate::demo_locate::locate(&name)
-        .map(|p| crate::review_ask::demo_path(&p))
-        .map_err(|_| format!("the player's {name} is in none of the game's folders"))
-}
-
-/// The queued demo, as the review names it, when it is the file `playing`:
-/// the review then counts it as already loaded. `Err` says why not.
-fn reuse_demo(queued: &str, playing: Result<std::path::PathBuf, String>) -> Result<String, String> {
-    let playing = playing?;
-    if same_file(std::path::Path::new(queued), &playing) {
-        Ok(queued.to_string())
-    } else {
-        Err(format!(
-            "the player holds another file, {}",
-            playing.display()
-        ))
-    }
-}
-
-/// Whether two full paths name the same demo file: Studio's path for a
-/// queued highlight against `review_ask::demo_path`'s for the one the game
-/// opened (#1400). Windows paths: either slash, any case, `..` worked out.
-fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let key = |p: &std::path::Path| {
-        crate::review_ask::demo_path(p)
-            .to_string_lossy()
-            .replace('/', "\\")
-            .to_ascii_lowercase()
-    };
-    key(a) == key(b)
-}
-
 /// Where a review starts: the first highlight whose first kill is at or
 /// after `from`, or the first when `from` is none. `Err` with the first when
 /// every highlight is before it.
@@ -602,7 +579,7 @@ pub(crate) fn tab_view() -> Option<TabView> {
     let h = review.queue.get(review.at)?;
     Some(TabView {
         generation: GENERATION.load(Ordering::Relaxed),
-        heading: heading(&review.queue, review.at),
+        heading: crate::review_progress::tab_heading(&review.progress()?),
         detail: detail(h, &review.phase),
         from: h.from,
         to: h.to,
@@ -619,7 +596,7 @@ pub(crate) fn form_view() -> Option<crate::review_form::FormView> {
     let h = review.queue.get(review.at)?;
     Some(crate::review_form::FormView {
         key: h.key.clone(),
-        title: panel_title(&review.queue, review.at),
+        title: crate::review_form::title(h, &review.progress()?),
         from: h.from,
         to: h.to,
         kills: h.kills.len(),
@@ -650,38 +627,11 @@ fn apply_saved(saved: crate::review_form::Saved) {
     GENERATION.fetch_add(1, Ordering::Relaxed);
     crate::events::send(&edit_label(h));
     say(&format!(
-        "highlight {}: kills {}-{} and the note saved",
+        "highlight {} overall: kills {}-{} and the note saved",
         at + 1,
         h.from,
         h.to
     ));
-}
-
-/// "Demo 2 of 5 | highlight 3 of 9 | 4 left to answer".
-fn heading(queue: &[Highlight], at: usize) -> String {
-    let mut demos: Vec<&str> = Vec::new();
-    for h in queue {
-        if demos.last() != Some(&h.demo.as_str()) {
-            demos.push(&h.demo);
-        }
-    }
-    let demo_at = queue[..=at]
-        .iter()
-        .fold((0, ""), |(n, last), h| {
-            if h.demo != last {
-                (n + 1, h.demo.as_str())
-            } else {
-                (n, last)
-            }
-        })
-        .0;
-    let left = queue.iter().filter(|h| h.verdict.is_none()).count();
-    format!(
-        "Demo {demo_at} of {} | highlight {} of {} | {left} left to answer",
-        demos.len(),
-        at + 1,
-        queue.len()
-    )
 }
 
 fn detail(h: &Highlight, phase: &Phase) -> String {
@@ -721,7 +671,7 @@ fn play(review: &mut Review) {
         Ok(seek) => {
             let now = crate::demo_seek::clock().map_or(-1.0, |c| c.now);
             trace(&format!(
-                "highlight {} of {}: playing {from:.1}..{until:.1} s, clock {now:.1} after the seek ({seek}){}",
+                "highlight {} of {} overall: playing {from:.1}..{until:.1} s, clock {now:.1} after the seek ({seek}){}",
                 review.at + 1,
                 review.queue.len(),
                 crate::review_speed::describe_spans(&spans, review.options.speed)
@@ -745,7 +695,7 @@ fn play(review: &mut Review) {
 
 fn fail(review: &mut Review, why: String) {
     say(&format!(
-        "highlight {} of {}: {why} -- {NAME} next skips it",
+        "highlight {} of {} overall: {why} -- {NAME} next skips it",
         review.at + 1,
         review.queue.len()
     ));
@@ -861,23 +811,6 @@ pub fn poll() {
     watch_menu(mode);
 }
 
-/// "Highlight 3 of 12 | m00cat | 4 kills".
-fn panel_title(queue: &[Highlight], at: usize) -> String {
-    let h = &queue[at];
-    let mut parts = vec![format!("Highlight {} of {}", at + 1, queue.len())];
-    if !h.player.is_empty() {
-        parts.push(h.player.clone());
-    }
-    parts.push(match h.kills.len() {
-        1 => "1 kill".to_string(),
-        n => format!("{n} kills"),
-    });
-    if let Some(v) = h.verdict {
-        parts.push(format!("answered {}", v.word()));
-    }
-    parts.join(" | ")
-}
-
 /// What the answer keys do in the review as it stands at `now`, with
 /// `ds_ui_review_keys` at `keys_on`: taken from the moment a highlight loads,
 /// answering once [`LOCKOUT`] has passed since it started playing (#1141).
@@ -924,7 +857,10 @@ fn panel_view(
     // The clock beside the kills' times, so the next kill's says how soon;
     // none while the demo loads.
     let panel = |clock: Option<f64>, status: &str| crate::review_keys::Panel {
-        header: crate::review_header::header(&review.queue, review.at, clock, speed),
+        header: review
+            .progress()
+            .map(|p| crate::review_header::header(h, &p, clock, speed))
+            .unwrap_or_default(),
         status: status.to_string(),
         keys,
         live: mode == KeyMode::Live,
@@ -996,7 +932,7 @@ fn change_speed(faster: bool, refuse: fn(&str)) {
     };
     let playing = matches!(review.phase, Phase::Playing { .. });
     match crate::review_speed::change(faster, playing, &mut review.speed) {
-        Ok(line) => trace(&format!("highlight {}: {line}", review.at + 1)),
+        Ok(line) => trace(&format!("highlight {} overall: {line}", review.at + 1)),
         Err(why) => refuse(&why),
     }
 }
@@ -1046,6 +982,32 @@ fn hush_once_landed(review: &mut Review) {
     }
 }
 
+/// Where a load the review waits for is, `frames` after it began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoadNow {
+    Waiting,
+    /// Read to its end: the highlight can play.
+    Read,
+    /// Seen loading, and now neither loading nor holding a demo: the load
+    /// stopped (a map that failed to load, a `disconnect`).
+    Stopped,
+}
+
+/// [`LoadNow`] from the demo player's `clock`, after [`SETTLE_FRAMES`]: before
+/// that the player may still show the previous demo.
+fn load_now(frames: u32, seen_loading: bool, clock: Option<&crate::demo_seek::Clock>) -> LoadNow {
+    if frames < SETTLE_FRAMES {
+        return LoadNow::Waiting;
+    }
+    match clock {
+        Some(c) if c.loading => LoadNow::Waiting,
+        Some(c) if c.active && (seen_loading || frames >= UNSEEN_LOAD_FRAMES) => LoadNow::Read,
+        Some(c) if c.active => LoadNow::Waiting,
+        _ if seen_loading => LoadNow::Stopped,
+        _ => LoadNow::Waiting,
+    }
+}
+
 /// The review's step for this frame.
 fn step(guard: &mut Option<Review>) {
     let Some(review) = guard.as_mut() else { return };
@@ -1068,16 +1030,22 @@ fn step(guard: &mut Option<Review>) {
                 fail(review, "the demo did not load in three minutes".into());
                 return;
             }
-            let ready = frames >= SETTLE_FRAMES
-                && (seen_loading || frames >= UNSEEN_LOAD_FRAMES)
-                && clock.is_some_and(|c| c.active && !c.loading);
-            if !ready {
-                review.phase = Phase::Loading {
-                    since,
-                    frames,
-                    seen_loading,
-                };
-                return;
+            match load_now(frames, seen_loading, clock.as_ref()) {
+                LoadNow::Read => {}
+                LoadNow::Waiting => {
+                    review.phase = Phase::Loading {
+                        since,
+                        frames,
+                        seen_loading,
+                    };
+                    return;
+                }
+                // As the in-game ask does (`review_ask::wait_step`): no
+                // three-minute wait for a load that has ended (#1578).
+                LoadNow::Stopped => {
+                    fail(review, "the demo stopped loading".into());
+                    return;
+                }
             }
             let end = clock.map_or(0.0, |c| c.end);
             if let Some(why) = ends_too_soon(end, &review.queue[review.at].kills) {
@@ -1102,7 +1070,7 @@ fn step(guard: &mut Option<Review>) {
                     match crate::demo_seek::set_time_scale(speed) {
                         Ok(()) => {
                             trace(&format!(
-                                "highlight {}: clock {:.1}, speed {speed}",
+                                "highlight {} overall: clock {:.1}, speed {speed}",
                                 review.at + 1,
                                 c.now
                             ));
@@ -1110,7 +1078,7 @@ fn step(guard: &mut Option<Review>) {
                         }
                         Err(why) => {
                             trace(&format!(
-                                "highlight {}: speed {speed}: {why}",
+                                "highlight {} overall: speed {speed}: {why}",
                                 review.at + 1
                             ));
                             fast
@@ -1122,7 +1090,7 @@ fn step(guard: &mut Option<Review>) {
                 // A jump the review didn't make (#663's first ESC).
                 if (c.now - last).abs() > JUMP_SECONDS {
                     trace(&format!(
-                        "highlight {}: the clock jumped from {last:.1} to {:.1} s (playing until {until:.1})",
+                        "highlight {} overall: the clock jumped from {last:.1} to {:.1} s (playing until {until:.1})",
                         review.at + 1,
                         c.now
                     ));
@@ -1130,7 +1098,7 @@ fn step(guard: &mut Option<Review>) {
                 // Where a long highlight is, so a stop that never comes shows.
                 let beat = if beat.elapsed() >= HEARTBEAT {
                     trace(&format!(
-                        "highlight {}: clock {:.1}, playing until {until:.1}{}",
+                        "highlight {} overall: clock {:.1}, playing until {until:.1}{}",
                         review.at + 1,
                         c.now,
                         if c.paused { ", paused" } else { "" }
@@ -1149,7 +1117,7 @@ fn step(guard: &mut Option<Review>) {
             }
             Some(c) if c.active => {
                 trace(&format!(
-                    "highlight {}: clock {:.1} reached {until:.1} s, waiting for an answer",
+                    "highlight {} overall: clock {:.1} reached {until:.1} s, waiting for an answer",
                     review.at + 1,
                     c.now
                 ));
@@ -1184,6 +1152,16 @@ fn take_inputs(h: &mut Highlight) {
     h.note = clean_note(&note);
 }
 
+/// Puts `verdict` on the current highlight, keeping the count left to
+/// answer right: a second answer to one highlight doesn't lower it again.
+fn set_verdict(review: &mut Review, verdict: Verdict) {
+    let h = &mut review.queue[review.at];
+    if h.verdict.is_none() {
+        review.left = review.left.saturating_sub(1);
+    }
+    h.verdict = Some(verdict);
+}
+
 fn answer(verdict: Verdict) {
     let mut guard = lock();
     let Some(review) = guard.as_mut() else {
@@ -1191,12 +1169,12 @@ fn answer(verdict: Verdict) {
         return;
     };
     let at = review.at;
-    let h = &mut review.queue[at];
-    take_inputs(h);
-    h.verdict = Some(verdict);
+    take_inputs(&mut review.queue[at]);
+    set_verdict(review, verdict);
+    let h = &review.queue[at];
     let label = answer_label(h, verdict);
     say(&format!(
-        "highlight {} {}: kills {}-{}",
+        "highlight {} overall {}: kills {}-{}",
         at + 1,
         verdict.word(),
         h.from,
@@ -1389,30 +1367,55 @@ fn start(path: &str) {
     crate::spectator_follow::hold_for_review(true);
     // The demo the game has read already is played from where it is, not
     // loaded again (#1400): From the start seeks back, From here forward.
-    let loaded = match reuse_demo(&queue[at].demo, demo_in_player()) {
-        Ok(demo) => {
-            trace(&format!(
-                "{demo} is in the player already: seeking, not loading it again"
-            ));
-            Some(demo)
+    // One it is still loading is waited for, then seeked in (#1578).
+    let demo = queue[at].demo.clone();
+    let held = review_in_player::reuse_demo(&demo, review_in_player::demo_in_player());
+    trace(&match &held {
+        Ok(review_in_player::InPlayer::Read(_)) => {
+            format!("{demo} is in the player already: seeking, not loading it again")
         }
-        Err(why) => {
-            trace(&format!("loading {}: {why}", queue[at].demo));
-            None
-        }
-    };
+        Ok(review_in_player::InPlayer::Loading(_)) => format!(
+            "{demo} is loading in the player already: waiting for that load, not starting another"
+        ),
+        Err(why) => format!("loading {demo}: {why}"),
+    });
     let mut guard = lock();
+    let places = crate::review_progress::demo_places(&queue);
     let review = guard.insert(Review {
+        places,
+        left: unanswered(&queue),
         queue,
         options,
         at,
         phase: Phase::Waiting,
-        loaded,
+        loaded: held.is_ok().then_some(demo),
         keys_from: Instant::now(),
         hushed: false,
         speed: None,
     });
-    go_to(review, at);
+    match held {
+        Ok(review_in_player::InPlayer::Loading(_)) => wait_for_load_in_progress(review),
+        _ => go_to(review, at),
+    }
+}
+
+/// Why a seek waiting for the demo's load is dropped when a review takes
+/// that load over.
+const TOOK_OVER_LOAD: &str = "a review took over the demo's load";
+
+/// Starts the review's current highlight on the load already running in
+/// the player (#1578): the Loading phase as if the review had sent that
+/// `viewdemo`, past the frames a fresh one needs to reach the player.
+fn wait_for_load_in_progress(review: &mut Review) {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    // A seek queued with the user's `viewdemo` would fire on the review's
+    // demo when the load ends; the review's own `viewdemo` used to drop it.
+    crate::demo_seek::cancel_queued(TOOK_OVER_LOAD);
+    review.phase = Phase::Loading {
+        since: Instant::now(),
+        frames: SETTLE_FRAMES,
+        seen_loading: true,
+    };
 }
 
 #[cfg(test)]
