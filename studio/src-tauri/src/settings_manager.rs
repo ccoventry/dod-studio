@@ -748,11 +748,19 @@ impl AppSettings {
             .map_err(crate::messages::failed_to_serialize_settings)?;
         // A failed copy is logged and the save goes ahead: losing the copy
         // is better than losing the change.
-        if let Err(e) = backup::before_save(path, &on_disk, version) {
+        let set_aside = backup::set_aside_if_dropped(path, &on_disk, version);
+        if let Err(e) = &set_aside {
+            native::log_markdown(&msg::backup_failed(e));
+        }
+        if let Err(e) = backup::before_save(path, &on_disk) {
             native::log_markdown(&msg::backup_failed(e));
         }
         crate::file_replace::replace_file(path, &json)?;
-        if let Err(e) = backup::after_save(path, &json, version) {
+        // A copy that couldn't be set aside is the full one: this save
+        // leaves it as it is.
+        if set_aside.is_ok()
+            && let Err(e) = backup::after_save(path, &json, version)
+        {
             native::log_markdown(&msg::backup_failed(e));
         }
         self.kept.saved(&out);

@@ -3,12 +3,13 @@
 //!
 //! - `settings.<version>.json`: the file as this version last saved it,
 //!   refreshed on each save.
-//! - `settings.<version>.before-<other>.json`: that copy as it was when this
-//!   version came back to a file another version (`older` for one from
+//! - `settings.<version>.before-<other>.<n>.json`: that copy as it was when
+//!   this version came back to a file another version (`older` for one from
 //!   before the stamp) had saved without a field the copy has, which is
 //!   what an older build does to what it doesn't know. Moved aside before
-//!   the save refreshes the copy, one per version: the next such return
-//!   replaces it.
+//!   the save refreshes the copy; `n` counts up, and the last three per
+//!   version stay, so going back down twice keeps the full one. When the
+//!   move fails, that save leaves the copy as it is.
 //! - `settings.older.json`: the file a build from before the stamp wrote,
 //!   copied before this build first saves over it. Never replaced by a
 //!   later such file that lacks a field it has, so it stays the first one.
@@ -17,7 +18,8 @@
 //!
 //! Each save stamps the file with the version that wrote it. The three
 //! newest version copies stay (with their set-aside copies); the oldest
-//! are removed and logged. Only a copy whose name and stamp agree is ever
+//! are removed and logged, with their set-aside copies except the newest
+//! set-aside copy of all, which always stays. Only a copy whose name and stamp agree is ever
 //! removed: a copy someone made by hand is never touched. The copies hold
 //! everything the settings do, the OBS password included.
 
@@ -37,6 +39,8 @@ const UNREADABLE: &str = "unreadable";
 
 /// How many version copies stay.
 const KEEP: usize = 3;
+/// How many set-aside copies stay per version.
+const KEEP_ASIDES: usize = 3;
 
 /// This build's version, as the release workflows set it in Cargo.toml. A
 /// debug build says `-dev`, so a local build and an installed one of the
@@ -66,22 +70,21 @@ fn aside_prefix(version: &str) -> String {
     format!("settings.{}.before-", file_safe(version))
 }
 
-/// Before `version` saves over `on_disk` (the file at `path` now, as read):
-/// copies a file from a build before the stamp, or one that isn't a JSON
-/// object, and sets this version's copy aside when the file lost a field
-/// the copy has. Each copy made is logged.
-pub fn before_save(path: &Path, on_disk: &[u8], version: &str) -> Result<(), String> {
-    if on_disk.iter().all(u8::is_ascii_whitespace) {
-        return Ok(());
+/// `on_disk` as a JSON object, or `None` when it isn't one.
+fn as_object(on_disk: &[u8]) -> Option<Map<String, Value>> {
+    match serde_json::from_slice::<Value>(on_disk) {
+        Ok(Value::Object(map)) => Some(map),
+        _ => None,
     }
-    let map = match std::str::from_utf8(on_disk).map(serde_json::from_str::<Value>) {
-        Ok(Ok(Value::Object(map))) => map,
-        _ => {
-            let copy = copy_path(path, UNREADABLE);
-            fs::write(&copy, on_disk).map_err(|e| msg::copy_not_written(&copy, e))?;
-            native::log_markdown(&msg::backed_up(&copy));
-            return Ok(());
-        }
+}
+
+/// Before `version` saves over `on_disk` (the file at `path` now, as read):
+/// sets this version's copy aside when another version saved the file
+/// without a field the copy has. An error means the copy wasn't moved, and
+/// this save must not refresh it.
+pub fn set_aside_if_dropped(path: &Path, on_disk: &[u8], version: &str) -> Result<(), String> {
+    let Some(map) = as_object(on_disk) else {
+        return Ok(());
     };
     let saved_by = map.get(SAVED_BY).and_then(Value::as_str);
     if saved_by == Some(version) {
@@ -91,7 +94,23 @@ pub fn before_save(path: &Path, on_disk: &[u8], version: &str) -> Result<(), Str
     if drops_a_field(&map, &own) {
         set_aside(path, &own, version, saved_by.unwrap_or(OLDER))?;
     }
-    if saved_by.is_none() {
+    Ok(())
+}
+
+/// Before a save over `on_disk` (the file at `path` now, as read): copies a
+/// file from a build before the stamp, or one that isn't a JSON object.
+/// Each copy made is logged.
+pub fn before_save(path: &Path, on_disk: &[u8]) -> Result<(), String> {
+    if on_disk.iter().all(u8::is_ascii_whitespace) {
+        return Ok(());
+    }
+    let Some(map) = as_object(on_disk) else {
+        let copy = copy_path(path, UNREADABLE);
+        fs::write(&copy, on_disk).map_err(|e| msg::copy_not_written(&copy, e))?;
+        native::log_markdown(&msg::backed_up(&copy));
+        return Ok(());
+    };
+    if !map.contains_key(SAVED_BY) {
         let older = copy_path(path, OLDER);
         if !drops_a_field(&map, &older) {
             // Parsed as a JSON object above, so the text is UTF-8.
@@ -102,18 +121,69 @@ pub fn before_save(path: &Path, on_disk: &[u8], version: &str) -> Result<(), Str
     Ok(())
 }
 
-/// Moves `own` to `settings.<version>.before-<other>.json`, after removing
-/// the version's earlier set-aside copy.
+/// Moves `own` to the version's next set-aside copy, then removes its
+/// set-aside copies beyond the last [`KEEP_ASIDES`]. Nothing is removed
+/// when the move fails.
 fn set_aside(path: &Path, own: &Path, version: &str, other: &str) -> Result<(), String> {
-    remove_asides(path, version);
+    let next = asides(path, version).first().map_or(1, |(n, _)| n + 1);
     let aside = path.with_file_name(format!(
-        "{}{}.json",
+        "{}{}.{next}.json",
         aside_prefix(version),
         file_safe(other)
     ));
     fs::rename(own, &aside).map_err(|e| msg::copy_not_written(&aside, e))?;
     native::log_markdown(&msg::copy_set_aside(&aside));
+    for (_, old) in asides(path, version).into_iter().skip(KEEP_ASIDES) {
+        remove_logged(&old);
+    }
     Ok(())
+}
+
+/// `version`'s set-aside copies beside `settings`, newest (highest `n`)
+/// first. Only files: a folder of that name is no copy.
+fn asides(settings: &Path, version: &str) -> Vec<(u64, PathBuf)> {
+    let Some(dir) = settings.parent() else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let prefix = aside_prefix(version);
+    let mut found: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let n = aside_number(name.strip_prefix(&prefix)?)?;
+            Some((n, e.path()))
+        })
+        .collect();
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    found
+}
+
+/// The `n` of `<other>.<n>.json`, the end of a set-aside copy's name.
+fn aside_number(rest: &str) -> Option<u64> {
+    let (_, n) = rest.strip_suffix(".json")?.rsplit_once('.')?;
+    n.parse().ok()
+}
+
+/// The newest set-aside copy of any version beside `settings`.
+fn newest_aside(settings: &Path) -> Option<PathBuf> {
+    let dir = settings.parent()?;
+    fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            e.file_name().to_str().is_some_and(|n| {
+                n.starts_with("settings.")
+                    && n.split_once(".before-")
+                        .is_some_and(|(_, rest)| aside_number(rest).is_some())
+            })
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .max_by_key(|(time, _)| *time)
+        .map(|(_, path)| path)
 }
 
 /// After a save of `written` (the file's text) by `version`: refreshes that
@@ -181,20 +251,11 @@ fn written_copy(path: &Path) -> Option<String> {
     (file_safe(saved_by) == version).then(|| version.to_string())
 }
 
-/// Removes `version`'s set-aside copies, logging each.
-fn remove_asides(settings: &Path, version: &str) {
-    let Some(dir) = settings.parent() else { return };
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let prefix = aside_prefix(version);
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name
-            .to_str()
-            .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".json"))
-        {
-            remove_logged(&entry.path());
+/// Removes `version`'s set-aside copies but `spare`, logging each.
+fn remove_asides(settings: &Path, version: &str, spare: Option<&Path>) {
+    for (_, aside) in asides(settings, version) {
+        if Some(aside.as_path()) != spare {
+            remove_logged(&aside);
         }
     }
 }
@@ -207,7 +268,8 @@ fn remove_logged(path: &Path) {
 }
 
 /// Keeps the newest [`KEEP`] version copies beside `settings`, each with
-/// its set-aside copy; `just_made` always stays. Each removal, or a failed
+/// its set-aside copies; `just_made` and the newest set-aside copy of all
+/// always stay. Each removal, or a failed
 /// one, is logged.
 fn trim_copies(settings: &Path, just_made: &Path) {
     let Some(dir) = settings.parent() else { return };
@@ -223,9 +285,10 @@ fn trim_copies(settings: &Path, just_made: &Path) {
         })
         .collect();
     copies.sort_by_key(|c| std::cmp::Reverse(c.0));
+    let newest_aside = newest_aside(settings);
     for (_, old, version) in copies.into_iter().skip(KEEP - 1) {
         remove_logged(&old);
-        remove_asides(settings, &version);
+        remove_asides(settings, &version, newest_aside.as_deref());
     }
 }
 
