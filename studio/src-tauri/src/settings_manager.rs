@@ -735,7 +735,8 @@ impl AppSettings {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let mut out = crate::settings_keep::to_value(self)
+        let on_disk = fs::read_to_string(path).unwrap_or_default();
+        let mut out = crate::settings_keep::to_value(self, &on_disk)
             .map_err(crate::messages::failed_to_serialize_settings)?;
         crate::settings_backup::stamp(&mut out, version);
         let json = serde_json::to_string_pretty(&out)

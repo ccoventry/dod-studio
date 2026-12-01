@@ -117,8 +117,14 @@ fn pointer_escape(key: &str) -> String {
 }
 
 /// `settings` as the file's JSON, with what the load kept put back.
-pub fn to_value(settings: &AppSettings) -> Result<Value, serde_json::Error> {
+/// `on_disk` is the file as it is now: an installed Studio and a dev one
+/// open at once share it, so fields the other one wrote since this load are
+/// kept too, and the load's copy covers fields an older build dropped since.
+pub fn to_value(settings: &AppSettings, on_disk: &str) -> Result<Value, serde_json::Error> {
     let mut out = serde_json::to_value(settings)?;
+    if let Ok(now @ Value::Object(_)) = serde_json::from_str::<Value>(on_disk) {
+        keep_unknown_fields(&mut out, &now);
+    }
     let raw = Value::Object(settings.kept.raw.clone());
     keep_unknown_fields(&mut out, &raw);
     for u in &settings.kept.unread {

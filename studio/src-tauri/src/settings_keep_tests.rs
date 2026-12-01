@@ -41,7 +41,7 @@ fn through_the_frontend(loaded: &AppSettings) -> AppSettings {
 }
 
 fn saved(settings: &AppSettings) -> Value {
-    to_value(settings).unwrap()
+    to_value(settings, "").unwrap()
 }
 
 #[test]
@@ -176,4 +176,17 @@ fn save_to_keeps_the_fields_and_stamps_and_copies_another_versions_file() {
     )
     .unwrap();
     assert_eq!(copy, newer);
+}
+
+#[test]
+fn fields_another_copy_wrote_since_the_load_are_kept_too() {
+    let loaded = read(&newer_file().to_string()).expect("loads");
+    // A newer copy open at the same time added a field after this load; an
+    // older one (before #1580) dropped `future_list` meanwhile.
+    let mut now = newer_file();
+    now["written_meanwhile"] = json!("yes");
+    now.as_object_mut().unwrap().remove("future_list");
+    let out = to_value(&through_the_frontend(&loaded), &now.to_string()).unwrap();
+    assert_eq!(out["written_meanwhile"], json!("yes"));
+    assert_eq!(out["future_list"], json!(["x", "y"]));
 }
