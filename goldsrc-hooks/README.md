@@ -340,7 +340,8 @@ is the complete list):
   `SetTimeScale`, checked by `tools/verify_demo_seek_offsets.py`. See
   `src/review.rs`; a review of the demo the player has already read seeks
   in it instead of loading it again, matched by `GetFileName`
-  (`src/demo_player_file.rs`, #1400), and the Review tab's From the start /
+  (`src/demo_player_file.rs`, #1400), one still loading is waited for
+  (#1578), and the Review tab's From the start /
   From here live in `src/review_ask.rs`. The answer comes from keys on the game screen (Y M N R B Space S,
   ESC for the Review tab), while a highlight plays (#1141) or at its end,
   through `client.dll`'s `HUD_Key_Event`, with a box

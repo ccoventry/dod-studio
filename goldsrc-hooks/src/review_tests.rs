@@ -305,27 +305,20 @@ fn from_here_on_the_header_starts_at_the_first_highlight_after_it() {
 }
 
 #[test]
-fn a_review_of_the_demo_in_the_player_seeks_instead_of_loading_it_again() {
-    let playing = || {
-        Ok(std::path::PathBuf::from(
-            r"C:\Steam\common\Half-Life\dod\match1.dem",
-        ))
-    };
-    // Studio's path for the queued demo, in its own spelling: the review keeps
-    // it, so every later highlight of that demo matches it too.
-    let queued = "c:/steam/common/half-life/dod/Match1.dem";
-    assert_eq!(reuse_demo(queued, playing()), Ok(queued.to_string()));
-    // Another demo, or a trimmed copy of this one (#207), is loaded.
-    let other = reuse_demo(r"C:\Steam\common\Half-Life\dod\match2.dem", playing());
-    assert!(
-        other
-            .unwrap_err()
-            .starts_with("the player holds another file")
-    );
-    assert!(reuse_demo(r"C:\dodstudio\review-copies\match1.dem", playing()).is_err());
-    // No demo to reuse: the reason is what the log says.
-    let why = "the demo in the player is still loading".to_string();
-    assert_eq!(reuse_demo(queued, Err(why.clone())), Err(why));
+fn waiting_for_a_load_in_progress_skips_the_frames_a_fresh_viewdemo_needs() {
+    let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
+    let before = generation();
+    wait_for_load_in_progress(&mut review);
+    assert!(matches!(
+        review.phase,
+        Phase::Loading {
+            frames: SETTLE_FRAMES,
+            seen_loading: true,
+            ..
+        }
+    ));
+    // The Review tab fills its boxes for the highlight.
+    assert_ne!(generation(), before);
 }
 
 #[test]
@@ -336,29 +329,6 @@ fn a_highlight_past_the_end_of_the_demo_read_is_refused() {
         ends_too_soon(425.4, &[420.0, 430.0]).as_deref(),
         Some("the demo ends at 425 s, before the last kill at 430 s")
     );
-}
-
-#[test]
-fn the_same_demo_matches_whatever_its_slashes_case_or_dots() {
-    let game = std::path::Path::new(r"C:\Steam\common\Half-Life\dod\..\dod\Match1.dem");
-    assert!(same_file(
-        std::path::Path::new("c:/steam/common/half-life/dod/match1.dem"),
-        game
-    ));
-    assert!(same_file(
-        std::path::Path::new(r"C:\Steam\common\Half-Life\dod\match1.dem"),
-        game
-    ));
-    // Another folder, or a trimmed or converted copy (#207, #1549), is
-    // another file.
-    assert!(!same_file(
-        std::path::Path::new(r"C:\Steam\common\Half-Life\dod_addon\match1.dem"),
-        game
-    ));
-    assert!(!same_file(
-        std::path::Path::new(r"C:\Steam\common\Half-Life\dod\match1_trimmed.dem"),
-        game
-    ));
 }
 
 #[test]
@@ -680,5 +650,48 @@ fn the_detail_says_what_to_do() {
     assert_eq!(
         detail(&h, &Phase::Failed("gone".into())),
         "m00cat, 2 kills (answered no) -- can't play this one: gone"
+    );
+}
+
+fn player_clock(active: bool, loading: bool) -> crate::demo_seek::Clock {
+    crate::demo_seek::Clock {
+        active,
+        loading,
+        paused: false,
+        now: 0.0,
+        start: 0.0,
+        end: 100.0,
+        time_scale: 1.0,
+    }
+}
+
+#[test]
+fn a_load_waited_for_is_read_once_the_player_holds_the_demo() {
+    let read = player_clock(true, false);
+    assert_eq!(load_now(SETTLE_FRAMES, true, Some(&read)), LoadNow::Read);
+    // Before the settle frames the player may still show the last demo.
+    assert_eq!(
+        load_now(SETTLE_FRAMES - 1, true, Some(&read)),
+        LoadNow::Waiting
+    );
+    let loading = player_clock(true, true);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, Some(&loading)),
+        LoadNow::Waiting
+    );
+}
+
+#[test]
+fn a_load_that_stops_while_the_review_waits_fails_at_once() {
+    let stopped = player_clock(false, false);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, Some(&stopped)),
+        LoadNow::Stopped
+    );
+    assert_eq!(load_now(SETTLE_FRAMES, true, None), LoadNow::Stopped);
+    // Never seen loading: it may not have begun yet, so the timeout decides.
+    assert_eq!(
+        load_now(SETTLE_FRAMES, false, Some(&stopped)),
+        LoadNow::Waiting
     );
 }

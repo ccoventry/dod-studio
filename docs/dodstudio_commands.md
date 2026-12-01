@@ -437,9 +437,10 @@ greyed while DoD Studio isn't running, a demo is still loading (the tab says
 the demo the player has already read, by the player's own name for it
 (`IDemoPlayer::GetFileName`), seeks in it instead of loading it again (#1400):
 From the start seeks back, From here forward, and Studio's Review highlights
-does the same. The hook log says why when it loads instead (another file,
-still loading, no `viewdemo` demo, or the 2017 build, whose player was never
-checked for the name). An `ask` typed while
+does the same. One the player is still loading is waited for, then seeked
+in, rather than loaded a second time (#1578). The hook log says why when it
+loads instead (another file, no `viewdemo` demo, or the 2017 build, whose
+player was never checked for the name). An `ask` typed while
 the demo still loads waits for it to finish loading (three minutes at most),
 then asks; `ask here` keeps the clock it was typed at. A wait that gives up
 says so on the tab ("Not sent to DoD Studio: ..."), and one typed while an
