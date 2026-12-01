@@ -7,6 +7,7 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 const {
   AFTER_FINISH, normalizeChoice, whenNeededAvailable, makesRoomBeforeCapture, settingHint, needsConfirm,
   progressText, doneToast, createTakeCleanupSetting, createTakeCleanupReports,
+  setTakeCleanupSetting, getTakeCleanupSetting,
 } = await import('./take_cleanup.js');
 const { STRINGS } = await import('./strings.js');
 
@@ -156,5 +157,18 @@ describe('the reports', () => {
     handlers.take_cleanup_done({ payload: { reason: 'finished', method: 'delete', deleted: [take(1073741824)], failed: [] } });
     expect(showProgress).toHaveBeenLastCalledWith(null);
     expect(toast).toHaveBeenCalledWith('Deleted a finished take for good (1.0 GB).', 'success');
+  });
+});
+
+describe('a newer build\'s choice (#1580)', () => {
+  it('runs as Keep and is saved back as it was', () => {
+    setTakeCleanupSetting('archive_somewhere', true);
+    expect(getTakeCleanupSetting()).toEqual({
+      take_after_finish: 'archive_somewhere', take_delete_only_when_space_needed: true,
+    });
+    setTakeCleanupSetting(AFTER_FINISH.DELETE, false);
+    expect(getTakeCleanupSetting().take_after_finish).toBe(AFTER_FINISH.DELETE);
+    setTakeCleanupSetting(undefined, false);
+    expect(getTakeCleanupSetting().take_after_finish).toBe(AFTER_FINISH.KEEP);
   });
 });

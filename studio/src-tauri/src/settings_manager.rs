@@ -398,6 +398,11 @@ pub struct AppSettings {
     /// plus the highlight detection version. Empty until it has run once.
     #[serde(default)]
     pub rescan_offered_for: String,
+    /// The file as loaded, so a save keeps what this build can't read: a
+    /// newer build's fields and values (#1580, `settings_keep.rs`). Never
+    /// sent to the frontend; `save_settings` carries the loaded one over.
+    #[serde(skip)]
+    pub kept: crate::settings_keep::KeptFields,
 }
 
 fn default_true() -> bool {
@@ -669,6 +674,7 @@ impl Default for AppSettings {
             scan_read_bytes_per_sec: 0.0,
             pick_folders: BTreeMap::new(),
             rescan_offered_for: String::new(),
+            kept: crate::settings_keep::KeptFields::default(),
         }
     }
 }
@@ -700,8 +706,12 @@ impl AppSettings {
         let path = settings_path();
         if path.exists()
             && let Ok(content) = fs::read_to_string(&path)
-            && let Ok(mut settings) = serde_json::from_str::<AppSettings>(&content)
+            && let Some(mut settings) = crate::settings_keep::read(&content)
         {
+            let unread = settings.kept.unread_paths();
+            if !unread.is_empty() {
+                native::log_markdown(&crate::messages::settings::values_kept_unread(&unread));
+            }
             let migrated = settings.settings_migrations < MIGRATIONS;
             settings.migrate();
             if settings.migrate_console_names() || migrated {
@@ -715,15 +725,45 @@ impl AppSettings {
         Self::default()
     }
 
-    pub fn save(&self) -> Result<(), String> {
-        let path = settings_path();
+    pub fn save(&mut self) -> Result<(), String> {
+        self.save_to(&settings_path(), &crate::settings_backup::this_version())
+    }
+
+    /// Writes the file at `path` as `version`, whole (temp file and rename),
+    /// with what the load kept that this build can't read (#1580), and the
+    /// copies beside it (`settings_backup.rs`). What was written becomes
+    /// what later saves keep from.
+    pub(crate) fn save_to(&mut self, path: &std::path::Path, version: &str) -> Result<(), String> {
+        use crate::messages::settings as msg;
+        use crate::settings_backup as backup;
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let json = serde_json::to_string_pretty(self)
+        let on_disk = fs::read(path).unwrap_or_default();
+        let text = std::str::from_utf8(&on_disk).unwrap_or_default();
+        let mut out = crate::settings_keep::to_value(self, text)
             .map_err(crate::messages::failed_to_serialize_settings)?;
-        fs::write(&path, json)
-            .map_err(|e| crate::messages::failed_to_write_settings_file(&path, e))?;
+        backup::stamp(&mut out, version);
+        let json = serde_json::to_string_pretty(&out)
+            .map_err(crate::messages::failed_to_serialize_settings)?;
+        // A failed copy is logged and the save goes ahead: losing the copy
+        // is better than losing the change.
+        let set_aside = backup::set_aside_if_dropped(path, &on_disk, version);
+        if let Err(e) = &set_aside {
+            native::log_markdown(&msg::backup_failed(e));
+        }
+        if let Err(e) = backup::before_save(path, &on_disk) {
+            native::log_markdown(&msg::backup_failed(e));
+        }
+        crate::file_replace::replace_file(path, &json)?;
+        // A copy that couldn't be set aside is the full one: this save
+        // leaves it as it is.
+        if set_aside.is_ok()
+            && let Err(e) = backup::after_save(path, &json, version)
+        {
+            native::log_markdown(&msg::backup_failed(e));
+        }
+        self.kept.saved(&out);
         Ok(())
     }
 }

@@ -45,6 +45,9 @@ pub async fn save_settings(
         // migration would run again at every start.
         settings.settings_migrations = guard.settings_migrations.max(settings.settings_migrations);
         settings.pov_own_spray_notice = guard.pov_own_spray_notice;
+        // Nor what this build can't read of the file, which the save puts
+        // back (#1580).
+        settings.kept = guard.kept.clone();
         settings.pinned_folders_reviewed |= settings_manager::pinned_review_done_on_disk();
         settings.save()?;
         settings_manager::apply_game_folder(&settings);

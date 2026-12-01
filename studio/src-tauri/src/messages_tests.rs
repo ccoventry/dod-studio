@@ -290,10 +290,6 @@ fn settings_manager_messages_match_their_original_inline_text() {
         failed_to_serialize_settings("bad value"),
         format!("Failed to serialize settings: {}", "bad value")
     );
-    assert_eq!(
-        failed_to_write_settings_file(std::path::Path::new("C:/settings.json"), "disk full"),
-        "Failed to write settings file C:/settings.json: disk full"
-    );
 }
 
 #[test]

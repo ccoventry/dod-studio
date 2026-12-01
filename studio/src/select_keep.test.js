@@ -1,0 +1,76 @@
+import { describe, it, expect } from 'vitest';
+import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
+
+/** Enough of a <select> for the module: options, a value that blanks when
+ *  set to one it doesn't offer, and change listeners. */
+function fakeSelect(values, initial = values[0]) {
+  const listeners = [];
+  let value = initial;
+  return {
+    options: values.map((v) => ({ value: v })),
+    get value() { return value; },
+    set value(v) { value = values.includes(v) ? v : ''; },
+    addEventListener(name, fn) { if (name === 'change') listeners.push(fn); },
+    pick(v) { this.value = v; listeners.forEach((fn) => fn()); },
+  };
+}
+
+describe('select_keep (#1580)', () => {
+  it('an offered value is set and saved as itself', () => {
+    const s = fakeSelect(['prores', 'prores_422', 'h264']);
+    setSelectKeeping(s, 'h264', 'prores_422');
+    expect(s.value).toBe('h264');
+    expect(selectValueKeeping(s, 'prores_422')).toBe('h264');
+  });
+
+  it("a newer build's value shows the fallback and is saved back", () => {
+    const s = fakeSelect(['prores', 'h264'], 'prores');
+    setSelectKeeping(s, 'av1_future', 'h264');
+    expect(s.value).toBe('h264');
+    expect(selectValueKeeping(s, 'prores')).toBe('av1_future');
+  });
+
+  it('without a fallback the select stays as it was', () => {
+    const s = fakeSelect(['render_tab', 'source_copy'], 'render_tab');
+    setSelectKeeping(s, 'future_codec');
+    expect(s.value).toBe('render_tab');
+    expect(selectValueKeeping(s, 'render_tab')).toBe('future_codec');
+  });
+
+  it("the user's pick replaces the kept value", () => {
+    const s = fakeSelect(['prores', 'h264'], 'prores');
+    setSelectKeeping(s, 'av1_future', 'prores');
+    s.pick('h264');
+    expect(selectValueKeeping(s, 'prores')).toBe('h264');
+  });
+
+  it('a later load forgets an earlier kept value', () => {
+    const s = fakeSelect(['prores', 'h264'], 'prores');
+    setSelectKeeping(s, 'av1_future', 'prores');
+    setSelectKeeping(s, 'h264', 'prores');
+    expect(selectValueKeeping(s, 'prores')).toBe('h264');
+  });
+
+  it('nothing saved shows the fallback and keeps nothing', () => {
+    const s = fakeSelect(['small', 'standard'], 'small');
+    setSelectKeeping(s, '', 'standard');
+    expect(s.value).toBe('standard');
+    expect(selectValueKeeping(s, '')).toBe('standard');
+    setSelectKeeping(s, undefined, 'standard');
+    expect(selectValueKeeping(s, '')).toBe('standard');
+  });
+
+  it('no select: the fallback', () => {
+    setSelectKeeping(null, 'x', 'y');
+    expect(selectValueKeeping(null, 'y')).toBe('y');
+  });
+});
+
+describe('select_keep: a value set by code (#1580 review)', () => {
+  it('is saved as what the select shows', () => {
+    const s = fakeSelect(['prores', 'h264'], 'prores');
+    setSelectKeeping(s, 'av1_future', 'prores');
+    s.value = 'h264';
+    expect(selectValueKeeping(s, 'prores')).toBe('h264');
+  });
+});

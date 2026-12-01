@@ -4,6 +4,8 @@
 // a restart. Defaults match settings_manager.rs: All, Chronological, Tick Yes
 // on, fast-forward on over 8 s.
 
+import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
+
 export const REVIEW_DEFAULTS = Object.freeze({
   review_covers: 'all',
   review_order: 'time',
@@ -20,17 +22,13 @@ const GAP = '#review-fast-forward-gap';
 
 const el = (selector) => document.querySelector(selector);
 
-/** Sets a select to `value` when it offers it; else leaves it as it is. */
-function setSelect(select, value) {
-  if (select && value && [...select.options].some((o) => o.value === value)) select.value = value;
-}
-
 /** The controls as settings fields, with the defaults for a missing control. */
 export function readReviewSettings() {
   const gap = parseInt(el(GAP)?.value, 10);
   return {
-    review_covers: el(COVERS)?.value || REVIEW_DEFAULTS.review_covers,
-    review_order: el(ORDER)?.value || REVIEW_DEFAULTS.review_order,
+    // A value a newer Studio saved that the select doesn't offer goes back as it was (#1580).
+    review_covers: selectValueKeeping(el(COVERS), REVIEW_DEFAULTS.review_covers),
+    review_order: selectValueKeeping(el(ORDER), REVIEW_DEFAULTS.review_order),
     review_tick_yes: el(TICK_YES)?.checked ?? REVIEW_DEFAULTS.review_tick_yes,
     review_fast_forward: el(FAST_FORWARD)?.checked ?? REVIEW_DEFAULTS.review_fast_forward,
     review_fast_forward_gap: Number.isFinite(gap) ? gap : REVIEW_DEFAULTS.review_fast_forward_gap,
@@ -52,8 +50,8 @@ export function reviewSettingsFrom(settings) {
  *  default. */
 export function applyReviewSettings(settings) {
   const s = reviewSettingsFrom(settings);
-  setSelect(el(COVERS), s.review_covers);
-  setSelect(el(ORDER), s.review_order);
+  setSelectKeeping(el(COVERS), s.review_covers);
+  setSelectKeeping(el(ORDER), s.review_order);
   if (el(TICK_YES)) el(TICK_YES).checked = s.review_tick_yes !== false;
   if (el(FAST_FORWARD)) el(FAST_FORWARD).checked = s.review_fast_forward !== false;
   if (el(GAP) && Number.isFinite(Number(s.review_fast_forward_gap))) el(GAP).value = String(s.review_fast_forward_gap);

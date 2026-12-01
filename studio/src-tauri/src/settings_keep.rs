@@ -1,0 +1,269 @@
+//! What a save of `settings.json` keeps that this build can't read (#1580).
+//!
+//! A newer Studio writes fields and values an older one doesn't know, and an
+//! older build that saved only what it knows wiped them (switching the
+//! update channel to stable is a downgrade). So the file as loaded is kept
+//! beside the typed settings ([`KeptFields`]), and every save puts back:
+//!
+//! - fields this build doesn't have, at the top level and inside the nested
+//!   tables a newer build extends (the Players table and its rows, the kill
+//!   gaps, the command profiles), matched by key since the frontend rebuilds
+//!   those from scratch;
+//! - values this build can't parse (an enum value it doesn't have), which
+//!   load as the default in their place: written back as they were until a
+//!   save writes something else there.
+//!
+//! After each save the kept copy is what was written ([`KeptFields::saved`]),
+//! so what the user replaced or removed stays gone.
+//!
+//! Only builds with this code protect the file; older ones drop what they
+//! don't know.
+
+use crate::settings_manager::AppSettings;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+/// The file as loaded, for the save to put back what this build drops.
+#[derive(Debug, Clone, Default)]
+pub struct KeptFields {
+    raw: Map<String, Value>,
+    unread: Vec<Unread>,
+}
+
+/// A saved value this build couldn't parse, and what it loaded in its
+/// place: a default, or nothing for an entry of a map (`pick_folders`).
+#[derive(Debug, Clone)]
+struct Unread {
+    /// A JSON pointer into the settings object.
+    path: String,
+    saved: Value,
+    stood_in: Option<Value>,
+}
+
+impl KeptFields {
+    /// Where the unparsed values sit, for the activity log.
+    pub fn unread_paths(&self) -> Vec<&str> {
+        self.unread.iter().map(|u| u.path.as_str()).collect()
+    }
+
+    /// After a save of `written`: it is the copy later saves keep from, and
+    /// an unparsed value a save replaced is no longer put back.
+    pub fn saved(&mut self, written: &Value) {
+        if let Value::Object(map) = written {
+            self.raw = map.clone();
+        }
+        self.unread
+            .retain(|u| written.pointer(&u.path) == Some(&u.saved));
+    }
+}
+
+/// Reads a settings file; `None` when it isn't a JSON object. A value that
+/// fails to parse doesn't fail the whole file: it loads as the default and
+/// is kept for the save, and the rest loads as saved.
+pub fn read(text: &str) -> Option<AppSettings> {
+    let Ok(Value::Object(raw)) = serde_json::from_str::<Value>(text) else {
+        return None;
+    };
+    let value = Value::Object(raw.clone());
+    let (mut settings, unread) = match AppSettings::deserialize(&value) {
+        Ok(settings) => (settings, Vec::new()),
+        Err(_) => read_leniently(&raw)?,
+    };
+    settings.kept = KeptFields { raw, unread };
+    Some(settings)
+}
+
+/// `value` as the file writes it: through its text, so an `f32` keeps its
+/// short form (`0.05`, not `0.05000000074505806` as `to_value` widens it).
+fn as_written<T: serde::Serialize>(value: &T) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(&serde_json::to_string(value)?)
+}
+
+/// The defaults, with each saved value laid over them that still parses.
+/// A value that doesn't is left as the default; inside an object (the
+/// Players table) only the field that fails is. A field the file doesn't
+/// have then gets its serde default, as the strict parse gives it, not
+/// `Default`'s (which seeds a new install's init commands).
+fn read_leniently(raw: &Map<String, Value>) -> Option<(AppSettings, Vec<Unread>)> {
+    let mut root = as_written(&AppSettings::default()).ok()?;
+    let mut unread = Vec::new();
+    overlay(&mut root, "", raw, &mut unread);
+    let absent: Vec<String> = root
+        .as_object()?
+        .keys()
+        .filter(|k| !raw.contains_key(*k))
+        .cloned()
+        .collect();
+    for key in absent {
+        let before = root.as_object_mut()?.remove(&key);
+        if AppSettings::deserialize(&root).is_err()
+            && let (Some(map), Some(before)) = (root.as_object_mut(), before)
+        {
+            map.insert(key, before);
+        }
+    }
+    let settings = AppSettings::deserialize(&root).ok()?;
+    Some((settings, unread))
+}
+
+fn overlay(root: &mut Value, at: &str, saved: &Map<String, Value>, unread: &mut Vec<Unread>) {
+    for (key, value) in saved {
+        let path = format!("{at}/{}", pointer_escape(key));
+        let Some(Value::Object(parent)) = root.pointer_mut(at) else {
+            return;
+        };
+        let before = parent.insert(key.clone(), value.clone());
+        if AppSettings::deserialize(&*root).is_ok() {
+            continue;
+        }
+        let Some(Value::Object(parent)) = root.pointer_mut(at) else {
+            return;
+        };
+        match before {
+            Some(stood_in @ Value::Object(_)) if value.is_object() => {
+                parent.insert(key.clone(), stood_in);
+                if let Value::Object(inner) = value {
+                    overlay(root, &path, inner, unread);
+                }
+            }
+            Some(stood_in) => {
+                parent.insert(key.clone(), stood_in.clone());
+                unread.push(Unread {
+                    path,
+                    saved: value.clone(),
+                    stood_in: Some(stood_in),
+                });
+            }
+            // An entry of a map (`pick_folders`) whose value doesn't parse:
+            // a key a struct doesn't have never fails the parse.
+            None => {
+                parent.remove(key);
+                unread.push(Unread {
+                    path,
+                    saved: value.clone(),
+                    stood_in: None,
+                });
+            }
+        }
+    }
+}
+
+/// RFC 6901: `~` and `/` in a key.
+fn pointer_escape(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+/// The pointer to a path's parent, and its last key unescaped.
+fn split_pointer(path: &str) -> Option<(&str, String)> {
+    let (parent, last) = path.rsplit_once('/')?;
+    Some((parent, last.replace("~1", "/").replace("~0", "~")))
+}
+
+/// `settings` as the file's JSON, with what the load kept put back.
+/// `on_disk` is the file as it is now: an installed Studio and a dev one
+/// open at once share it, so fields the other one wrote since this load are
+/// kept too, and the kept copy covers fields an older build dropped since.
+pub fn to_value(settings: &AppSettings, on_disk: &str) -> Result<Value, serde_json::Error> {
+    let mut out = as_written(settings)?;
+    if let Ok(now @ Value::Object(_)) = serde_json::from_str::<Value>(on_disk) {
+        keep_unknown_fields(&mut out, &now);
+    }
+    let raw = Value::Object(settings.kept.raw.clone());
+    keep_unknown_fields(&mut out, &raw);
+    for u in &settings.kept.unread {
+        restore(&mut out, u);
+    }
+    Ok(out)
+}
+
+/// Puts an unparsed value back while what stands in its place is still what
+/// the load gave it.
+fn restore(out: &mut Value, u: &Unread) {
+    match &u.stood_in {
+        Some(stood_in) => {
+            if let Some(now) = out.pointer_mut(&u.path)
+                && now == stood_in
+            {
+                *now = u.saved.clone();
+            }
+        }
+        None => {
+            if let Some((parent, key)) = split_pointer(&u.path)
+                && let Some(Value::Object(map)) = out.pointer_mut(parent)
+                && !map.contains_key(&key)
+            {
+                map.insert(key, u.saved.clone());
+            }
+        }
+    }
+}
+
+/// The objects whose keys are struct fields a newer build may add to. Maps
+/// keyed by data (`pick_folders`) and free-form lists (`render_presets`) are
+/// left out: the frontend sends those whole, and a key missing there was
+/// removed.
+fn keep_unknown_fields(out: &mut Value, raw: &Value) {
+    copy_missing(out, raw);
+    if let (Some(table), Some(saved)) = (out.get_mut("players"), raw.get("players")) {
+        copy_missing(table, saved);
+        keep_in_rows(table.get_mut("players"), saved.get("players"), player_key);
+    }
+    if let (Some(gaps), Some(saved)) = (out.get_mut("kill_gaps"), raw.get("kill_gaps")) {
+        copy_missing(gaps, saved);
+    }
+    keep_in_rows(
+        out.get_mut("command_profiles"),
+        raw.get("command_profiles"),
+        |row| row.get("name").and_then(Value::as_str).map(str::to_owned),
+    );
+}
+
+/// Adds the keys of `saved` that `out` lacks: `out` is this build's whole
+/// struct, so a key it lacks is one this build doesn't have.
+fn copy_missing(out: &mut Value, saved: &Value) {
+    let (Some(out), Some(saved)) = (out.as_object_mut(), saved.as_object()) else {
+        return;
+    };
+    for (key, value) in saved {
+        if !out.contains_key(key) {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+/// [`copy_missing`] for each row of a list, from the saved row with the
+/// same key: the n-th row with a key takes from the n-th saved row with it.
+/// A row added since has none to take from, and a row whose key changed
+/// (a corrected SteamID, a renamed profile) loses its unknown fields.
+fn keep_in_rows(out: Option<&mut Value>, saved: Option<&Value>, key: fn(&Value) -> Option<String>) {
+    let (Some(Value::Array(rows)), Some(Value::Array(saved))) = (out, saved) else {
+        return;
+    };
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for row in rows {
+        let Some(k) = key(row) else { continue };
+        let nth = seen.entry(k.clone()).or_insert(0);
+        let old = saved
+            .iter()
+            .filter(|s| key(s).as_deref() == Some(k.as_str()))
+            .nth(*nth);
+        *nth += 1;
+        if let Some(old) = old {
+            copy_missing(row, old);
+        }
+    }
+}
+
+/// A Players row is its SteamID, or its name when it has none.
+fn player_key(row: &Value) -> Option<String> {
+    let text = |field: &str| row.get(field).and_then(Value::as_str).unwrap_or_default();
+    match (text("steam_id"), text("name")) {
+        ("", "") => None,
+        ("", name) => Some(format!("name:{name}")),
+        (id, _) => Some(format!("id:{id}")),
+    }
+}
+
+#[cfg(test)]
+#[path = "settings_keep_tests.rs"]
+mod tests;
