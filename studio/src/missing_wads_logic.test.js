@@ -29,7 +29,8 @@ describe('the WADs a launch is missing (#1592)', () => {
   });
 
   it('reads the WAD out of the Fatal Error box and nothing out of any other box', () => {
-    expect(wadFromErrorText('Fatal Error: WARNING: couldn\'t open anjou2.wad')).toBe('anjou2.wad');
+    // What native::sys::dialogs' summary() sends for the box in #1592.
+    expect(wadFromErrorText('The game showed an error box, "Fatal Error": WARNING: couldn\'t open anjou2.wad')).toBe('anjou2.wad');
     expect(wadFromErrorText("WARNING: couldn't open \\half-life\\dod\\De_Aztec.WAD\n")).toBe('De_Aztec.WAD');
     expect(wadFromErrorText('Fatal Error: Could not load library client.dll')).toBeNull();
     expect(wadFromErrorText("Error: couldn't open demo.dem")).toBeNull();
