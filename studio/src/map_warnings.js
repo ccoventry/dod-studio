@@ -351,9 +351,6 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       </div>`
     );
 
-    // Demos whose map arrived: checked again, since a map can bring WADs
-    // of its own the game lacks (#1592).
-    const recheck = [];
     for (const [i, key] of wanted.entries()) {
       const problem = problems.get(key);
       if (!problem) continue;
@@ -367,7 +364,6 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       try {
         const result = await downloadMap(mapName, problem.expectedChecksum, gamePath);
         problems.delete(key);
-        recheck.push(...problem.demoPaths);
         showToast(
           result.alreadyCorrect
             ? STRINGS.MAPS.alreadyCorrectToast(mapName)
@@ -384,7 +380,6 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
 
     active = null;
     target.textContent = previous;
-    if (recheck.length > 0) await refreshMapWarnings(recheck, gamePath);
     render();
   });
 }

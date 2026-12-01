@@ -1,0 +1,62 @@
+// missing_wads.js and the Maps needed banner's WAD rows (#1592): a map that
+// takes a texture from a WAD the game can't find stops the game as it loads.
+import { test, expect } from './fixtures.js';
+
+const MB = 1024 * 1024;
+const ANJOU = { demoPath: 'C:/d/k4.dem', demoName: 'k4.dem', mapName: 'dod_anjou_a5', wads: ['anjou2.wad'] };
+
+async function loadHarness(page, handlers) {
+  await page.addInitScript((h) => {
+    window.__mockInvokeHandlers = {
+      demo_missing_wads: () => h.found,
+      check_demo_maps: () => h.rows,
+    };
+  }, handlers);
+  await page.goto('/tests/e2e/missing-wads.html');
+  await page.waitForFunction(() => window.__harnessReady === true);
+}
+
+test('the ask names the map, its WAD and its demo, gets the WAD with its progress, then goes on', async ({ page }) => {
+  await loadHarness(page, { found: [ANJOU], rows: [] });
+  page.evaluate(() => window.__confirm(['C:/d/k4.dem']));
+  await expect(page.locator('#themed-confirm-title')).toHaveText('A map is missing a WAD file');
+  await expect(page.locator('#themed-confirm-details')).toContainText('dod_anjou_a5');
+  await expect(page.locator('#themed-confirm-details')).toContainText('Needs anjou2.wad: k4.dem');
+  await page.getByRole('button', { name: 'Get WADs and go on' }).click();
+
+  const line = page.locator('#wad-download-line');
+  await expect(line).toHaveText('Getting anjou2.wad…');
+  await page.evaluate((mb) => window.__mockEmit('wad_download_progress', { wad: 'anjou2.wad', index: 1, count: 1, step: 'copying', done: 7 * mb, total: 14 * mb }), MB);
+  await expect(line).toHaveText('Getting anjou2.wad: 7 of 14 MB');
+  expect(await page.locator('#wad-download-bar').evaluate((b) => [b.value, b.max])).toEqual([7 * MB, 14 * MB]);
+
+  await page.evaluate(() => window.__finishWads());
+  await expect(page.locator('#result')).toHaveText('true');
+  await expect(page.locator('#wad-download-status')).toHaveCount(0);
+});
+
+test('Cancel stops the launch, and a map with all its WADs asks nothing', async ({ page }) => {
+  await loadHarness(page, { found: [ANJOU], rows: [] });
+  page.evaluate(() => window.__confirm(['C:/d/k4.dem']));
+  await page.click('#themed-confirm-cancel-btn');
+  await expect(page.locator('#result')).toHaveText('false');
+
+  await loadHarness(page, { found: [], rows: [] });
+  await page.evaluate(() => window.__confirm(['C:/d/ok.dem']));
+  await expect(page.locator('#result')).toHaveText('true');
+  await expect(page.locator('#themed-confirm-modal')).toBeHidden();
+});
+
+test('the banner lists the WAD a map needs and Get WADs clears it', async ({ page }) => {
+  await loadHarness(page, {
+    found: [],
+    rows: [{ state: 'ok', mapName: 'dod_anjou_a5', demoName: 'k4.dem', demoPath: 'C:/d/k4.dem', expectedChecksum: 1, missingWads: ['anjou2.wad'] }],
+  });
+  await page.evaluate(() => window.__banner(['C:/d/k4.dem']));
+  const row = page.locator('.map-warning-row[data-map="dod_anjou_a5"]');
+  await expect(row).toContainText('needs anjou2.wad, 1 demo');
+  await row.getByRole('button', { name: 'Get WADs' }).click();
+  await expect(page.locator('#wad-download-line')).toHaveText('Getting anjou2.wad…');
+  await page.evaluate(() => window.__finishWads());
+  await expect(page.locator('#map-warning-banner')).toBeHidden();
+});
