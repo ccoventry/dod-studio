@@ -82,6 +82,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::names::console_name;
+use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
 
 pub const NAME: &str = console_name!("demo_review");
@@ -541,73 +542,6 @@ pub(crate) struct TabView {
     pub to: usize,
     pub kills: usize,
     pub note: String,
-}
-
-/// The file in the demo player, by the player's own name for it, and whether
-/// it has been read yet: one a review seeks in, or waits for, instead of
-/// loading it again.
-#[derive(Debug, Clone, PartialEq)]
-enum InPlayer {
-    /// Read to its end: the review seeks in it at once (#1400).
-    Read(std::path::PathBuf),
-    /// Still loading: the review waits for that load, then seeks (#1578).
-    Loading(std::path::PathBuf),
-}
-
-impl InPlayer {
-    fn file(&self) -> &std::path::Path {
-        match self {
-            InPlayer::Read(file) | InPlayer::Loading(file) => file,
-        }
-    }
-}
-
-/// The `viewdemo` file in the demo player, read or loading. `Err` says why
-/// there is none. `LoadGame` writes the name before the load begins, so a
-/// loading player already names the file it is reading.
-fn demo_in_player() -> Result<InPlayer, String> {
-    let loading = match crate::demo_seek::clock() {
-        Some(c) if c.loading => true,
-        Some(c) if c.active => false,
-        _ => return Err("no viewdemo demo is in the player".into()),
-    };
-    let name = crate::demo_player_file::name()?;
-    let file = crate::demo_locate::locate(&name)
-        .map(|p| crate::review_ask::demo_path(&p))
-        .map_err(|_| format!("the player's {name} is in none of the game's folders"))?;
-    Ok(if loading {
-        InPlayer::Loading(file)
-    } else {
-        InPlayer::Read(file)
-    })
-}
-
-/// What the player holds when it is the queued demo's file: the review then
-/// counts that demo as loaded (or loading) and never sends its own
-/// `viewdemo` for it. `Err` says why not.
-fn reuse_demo(queued: &str, held: Result<InPlayer, String>) -> Result<InPlayer, String> {
-    let held = held?;
-    if same_file(std::path::Path::new(queued), held.file()) {
-        Ok(held)
-    } else {
-        Err(format!(
-            "the player holds another file, {}",
-            held.file().display()
-        ))
-    }
-}
-
-/// Whether two full paths name the same demo file: Studio's path for a
-/// queued highlight against `review_ask::demo_path`'s for the one the game
-/// opened (#1400). Windows paths: either slash, any case, `..` worked out.
-fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let key = |p: &std::path::Path| {
-        crate::review_ask::demo_path(p)
-            .to_string_lossy()
-            .replace('/', "\\")
-            .to_ascii_lowercase()
-    };
-    key(a) == key(b)
 }
 
 /// Where a review starts: the first highlight whose first kill is at or
@@ -1417,12 +1351,12 @@ fn start(path: &str) {
     // loaded again (#1400): From the start seeks back, From here forward.
     // One it is still loading is waited for, then seeked in (#1578).
     let demo = queue[at].demo.clone();
-    let held = reuse_demo(&demo, demo_in_player());
+    let held = review_in_player::reuse_demo(&demo, review_in_player::demo_in_player());
     trace(&match &held {
-        Ok(InPlayer::Read(_)) => {
+        Ok(review_in_player::InPlayer::Read(_)) => {
             format!("{demo} is in the player already: seeking, not loading it again")
         }
-        Ok(InPlayer::Loading(_)) => format!(
+        Ok(review_in_player::InPlayer::Loading(_)) => format!(
             "{demo} is loading in the player already: waiting for that load, not starting another"
         ),
         Err(why) => format!("loading {demo}: {why}"),
@@ -1439,7 +1373,7 @@ fn start(path: &str) {
         speed: None,
     });
     match held {
-        Ok(InPlayer::Loading(_)) => wait_for_load_in_progress(review),
+        Ok(review_in_player::InPlayer::Loading(_)) => wait_for_load_in_progress(review),
         _ => go_to(review, at),
     }
 }
