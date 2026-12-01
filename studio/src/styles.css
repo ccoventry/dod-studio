@@ -5019,11 +5019,6 @@ button.setup-skip:hover:not(:disabled) {
   padding-top: 8px;
 }
 
-.update-modal-notes h3 {
-  font-size: 13px;
-  margin-bottom: 4px;
-}
-
 /* A flex summary loses the browser's own triangle, so it draws one. */
 .whats-new-version > summary::before {
   content: '▸';

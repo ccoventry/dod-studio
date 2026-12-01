@@ -191,8 +191,6 @@ export const SHELL_STRINGS = {
     STATUS_OFFLINE_NONE: "Update checks are off, so only this version's notes show.",
     updatedTo: (v) => `DoD Studio updated to v${v}.`,
     TOAST_ACTION: "See what's new",
-    // The update window: the pending update's notes, before installing it.
-    PENDING_TITLE: "What's in it",
   },
   // ── Update check/install modal (issue #133) ──────────────────────────────
   UPDATE_MODAL: {
