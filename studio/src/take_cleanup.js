@@ -159,6 +159,9 @@ let setting = null;
 // Settings load before the page wiring runs (main.js's boot order), so a
 // value loaded early waits here for initTakeCleanup.
 let loaded = { choice: AFTER_FINISH.KEEP, whenNeeded: false };
+/** A saved choice this build doesn't have (a newer Studio's), which runs as
+ *  Keep and is saved back until the user picks one (#1580). */
+let keptChoice = null;
 
 function sizeText(bytes) {
   return renderSizeText(bytes, 2);
@@ -197,7 +200,7 @@ function showProgress(progress) {
 /** What settings_sync.js saves. */
 export function getTakeCleanupSetting() {
   const { choice, whenNeeded } = setting ? setting.get() : loaded;
-  return { take_after_finish: choice, take_delete_only_when_space_needed: whenNeeded };
+  return { take_after_finish: keptChoice ?? choice, take_delete_only_when_space_needed: whenNeeded };
 }
 
 /** Whether the current setting makes room before a capture (capture_pane.js's launch guard). */
@@ -209,6 +212,7 @@ export function takeCleanupMakesRoom() {
 /** What settings_sync.js loads. */
 export function setTakeCleanupSetting(choice, whenNeeded) {
   loaded = { choice: normalizeChoice(choice), whenNeeded: !!whenNeeded };
+  keptChoice = typeof choice === 'string' && choice && choice !== loaded.choice ? choice : null;
   setting?.set(loaded.choice, loaded.whenNeeded);
 }
 
@@ -225,7 +229,7 @@ export function initTakeCleanup({ onSettingsChange } = {}) {
   setting.set(loaded.choice, loaded.whenNeeded);
 
   document.querySelector('#config-take-after-finish')
-    ?.addEventListener('change', (e) => { setting.choose(e.target.value); });
+    ?.addEventListener('change', (e) => { keptChoice = null; setting.choose(e.target.value); });
   document.querySelector('#config-take-delete-when-needed')
     ?.addEventListener('change', (e) => setting.setWhenNeeded(e.target.checked));
 

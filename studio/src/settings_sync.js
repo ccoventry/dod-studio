@@ -26,9 +26,10 @@ import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
 import { getHiddenInstalls, setHiddenInstalls } from './install_picker.js';
 import { getPickFolders, setPickFolders } from './pick_path.js';
-import { getDemOpenTarget, applyDemOpenTarget } from './file_types_settings.js';
+import { savedDemOpenTarget, applyDemOpenTarget } from './file_types_settings.js';
 import { getKeptJsonProjects, setKeptJsonProjects } from './project_convert.js';
 import { getPinnedReviewed, setPinnedReviewed } from './pinned_review.js';
+import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
 
 /**
  * @param {object} app  What this needs from main.js: getState() the lists the
@@ -60,7 +61,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     // Derived from the mode, never read from the checkbox — the select is the
     // authority and the checkbox is a compatibility mirror.
     const ffmpegCapture = captureMode === 'direct_to_video';
-    const ffmpegCaptureCodec = document.querySelector('#config-capture-codec')?.value || 'utvideo';
+    const ffmpegCaptureCodec = selectValueKeeping(document.querySelector('#config-capture-codec'), 'utvideo');
     const obsHost = document.querySelector('#config-obs-host')?.value?.trim() || '127.0.0.1';
     const obsPort = parseInt(document.querySelector('#config-obs-port')?.value, 10) || 4455;
     const obsPassword = document.querySelector('#config-obs-password')?.value || '';
@@ -81,7 +82,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const notifyRendersDone = document.querySelector('#config-notify-renders-done')?.checked ?? true;
     const notifyError = document.querySelector('#config-notify-error')?.checked ?? true;
     const notifyUpdates = document.querySelector('#config-notify-updates')?.checked ?? true;
-    const updateChannel = document.querySelector('#config-update-channel')?.value || 'stable';
+    const updateChannel = selectValueKeeping(document.querySelector('#config-update-channel'), 'stable');
     const autoCheckUpdates = document.querySelector('#config-auto-check-updates')?.checked ?? true;
 
     const recordStartLead = numberField('#config-record-start-lead', 5.0);
@@ -95,16 +96,16 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const hookRunsBatch = document.querySelector('#config-hook-runs-batch')?.checked ?? true;
     const keepGameBehind = document.querySelector('#config-keep-game-behind')?.checked ?? true;
 
-    const renderCodec = document.querySelector('#render-codec-select')?.value || 'prores_422';
+    const renderCodec = selectValueKeeping(document.querySelector('#render-codec-select'), 'prores_422');
     const renderCustomCodecArgs = document.querySelector('#render-custom-codec-input')?.value || '';
     const renderFps = parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300;
     const renderMaxConcurrent = parseInt(document.querySelector('#render-max-concurrent-input')?.value, 10) || 2;
     const scanWorkers = state.scanWorkers;
     // "When a batch finishes" (#440). Off unless the select says otherwise.
     const finishClipsAfterBatch = document.querySelector('#config-finish-clips')?.value === 'finish';
-    const finishCodecObs = document.querySelector('#config-finish-codec-obs')?.value || 'source_copy';
-    const finishCodecVideo = document.querySelector('#config-finish-codec-video')?.value || 'render_tab';
-    const finishCodecFrames = document.querySelector('#config-finish-codec-frames')?.value || 'render_tab';
+    const finishCodecObs = selectValueKeeping(document.querySelector('#config-finish-codec-obs'), 'source_copy');
+    const finishCodecVideo = selectValueKeeping(document.querySelector('#config-finish-codec-video'), 'render_tab');
+    const finishCodecFrames = selectValueKeeping(document.querySelector('#config-finish-codec-frames'), 'render_tab');
 
     const { init_commands, custom_commands } = getCommandsState();
 
@@ -117,7 +118,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       pinned_folders: state.scanPaths,
       demo_folder_history: state.demoFolderHistory,
       recent_projects: state.recentProjects || [],
-      dem_open_target: getDemOpenTarget(),
+      dem_open_target: savedDemOpenTarget(),
       kept_json_projects: getKeptJsonProjects(),
       scan_folders_for_demos: state.scanFoldersForDemos,
       analyzer_explorer_width: state.analyzerExplorerWidth,
@@ -128,7 +129,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       language: "en",
       capture_fps: captureFps,
       obs_capture_fps: obsCaptureFps,
-      obs_recording_quality: document.querySelector('#config-obs-recording-quality')?.value || '',
+      obs_recording_quality: selectValueKeeping(document.querySelector('#config-obs-recording-quality'), ''),
       agr_fps: agrFps,
       pre_roll_seconds: preRoll,
       post_roll_seconds: postRoll,
@@ -275,10 +276,11 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
     const inputEl = document.querySelector('#config-obs-capture-fps');
     if (inputEl) inputEl.value = settings.obs_capture_fps;
   }
-  if (settings.obs_recording_quality) {
-    const selectEl = document.querySelector('#config-obs-recording-quality');
-    if (selectEl) selectEl.value = settings.obs_recording_quality;
-  }
+  // Every select a newer Studio may add values to keeps a value it doesn't
+  // offer for the save (#1580, select_keep.js).
+  setSelectKeeping(
+    document.querySelector('#config-obs-recording-quality'), settings.obs_recording_quality, 'standard',
+  );
   // 0 stays an empty box, whose placeholder is only a hint (config_wiring.js).
   if (settings.agr_fps > 0) {
     const inputEl = document.querySelector('#config-agr-fps');
@@ -306,8 +308,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   if (decalFlushEl) decalFlushEl.checked = settings.decal_flush !== false;
   const ffmpegCaptureEl = document.querySelector('#config-ffmpeg-capture');
   if (ffmpegCaptureEl) ffmpegCaptureEl.checked = !!settings.ffmpeg_capture;
-  const captureCodecEl = document.querySelector('#config-capture-codec');
-  if (captureCodecEl && settings.ffmpeg_capture_codec) captureCodecEl.value = settings.ffmpeg_capture_codec;
+  setSelectKeeping(document.querySelector('#config-capture-codec'), settings.ffmpeg_capture_codec, 'utvideo');
   const captureModeEl = document.querySelector('#config-capture-mode');
   if (captureModeEl) {
     // A settings file written before the selector existed has no
@@ -353,8 +354,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   if (notifyErrorEl) notifyErrorEl.checked = settings.notify_error !== false;
   const notifyUpdatesEl = document.querySelector('#config-notify-updates');
   if (notifyUpdatesEl) notifyUpdatesEl.checked = settings.notify_updates !== false;
-  const updateChannelEl = document.querySelector('#config-update-channel');
-  if (updateChannelEl) updateChannelEl.value = settings.update_channel || 'stable';
+  setSelectKeeping(document.querySelector('#config-update-channel'), settings.update_channel || 'stable', 'stable');
   const autoCheckUpdatesEl = document.querySelector('#config-auto-check-updates');
   if (autoCheckUpdatesEl) autoCheckUpdatesEl.checked = settings.auto_check_updates !== false;
   applyDemOpenTarget(settings.dem_open_target);
@@ -393,10 +393,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   renderTimingDiagram();
   const keepGameBehindEl = document.querySelector('#config-keep-game-behind');
   if (keepGameBehindEl) keepGameBehindEl.checked = settings.keep_game_behind !== false;
-  if (settings.render_codec) {
-    const inputEl = document.querySelector('#render-codec-select');
-    if (inputEl) inputEl.value = settings.render_codec;
-  }
+  setSelectKeeping(document.querySelector('#render-codec-select'), settings.render_codec, 'prores_422');
   if (settings.render_custom_codec_args) {
     const inputEl = document.querySelector('#render-custom-codec-input');
     if (inputEl) inputEl.value = settings.render_custom_codec_args;
@@ -422,9 +419,8 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   [['#config-finish-codec-obs', settings.finish_codec_obs],
    ['#config-finish-codec-video', settings.finish_codec_video],
    ['#config-finish-codec-frames', settings.finish_codec_frames]].forEach(([sel, value]) => {
-    const el = document.querySelector(sel);
-    // Only a value the select offers — assigning an unknown one blanks it.
-    if (el && value && [...el.options].some((o) => o.value === value)) el.value = value;
+    // A value it doesn't offer leaves the select as it is: assigning one blanks it.
+    setSelectKeeping(document.querySelector(sel), value);
   });
   setTakeCleanupSetting(settings.take_after_finish, settings.take_delete_only_when_space_needed);
   setRenderWhileCapturing(settings.render_while_capturing, settings.renders_while_capturing);

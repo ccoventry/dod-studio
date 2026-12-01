@@ -3,6 +3,7 @@
 // (`players_tab.rs`, `settings_manager.rs`, `project_convert.rs`) (#237).
 
 use std::fmt::Display;
+use std::path::Path;
 
 /// Settings migration 3 changed a used table's POV fallback (#1322).
 pub const POV_OWN_SPRAY_RETIRED: &str =
@@ -24,6 +25,31 @@ pub fn windows_drive_keep_free(bytes: u64) -> String {
     format!(
         "[settings] Keep free on the Windows drive: {} (captures and renders skip the Windows drive once it would drop to this)",
         native::hlcr::take_cleanup::format_gb(bytes)
+    )
+}
+
+/// Saved values this build can't read (a newer build's), at these JSON
+/// pointers: they load as the default and are written back (#1580).
+pub fn values_kept_unread(paths: &[&str]) -> String {
+    format!(
+        "[settings] {} saved value(s) from a newer version can't be read here and show the default; they stay in the file unless changed: {}",
+        paths.len(),
+        paths.join(", ")
+    )
+}
+
+/// The copy of another version's settings file made before this save (#1580).
+pub fn backed_up(copy: &Path) -> String {
+    format!(
+        "[settings] Another version saved the settings last: copied them to {} first",
+        copy.display()
+    )
+}
+
+pub fn backup_failed(path: &Path, err: impl Display) -> String {
+    format!(
+        "⚠️ **Settings** — couldn't copy {} before saving over another version's settings: {err}",
+        path.display()
     )
 }
 
