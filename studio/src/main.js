@@ -1,7 +1,7 @@
 import { configurePickPath } from './pick_path.js';
 import { getSettings, openActivityLog, builtinCommandProfiles } from './ipc_bridge.js';
 import { createQueueSplit } from './queue_split.js';
-import { renderMasterList, initMasterPane, setRepairDemoHandlers, removeQueuedDemo } from './master_pane.js';
+import { renderMasterList, initMasterPane, setRepairDemoHandlers, setSameHighlights, removeQueuedDemo } from './master_pane.js';
 import { startDemoContextMenu } from './demo_context_menu.js';
 import { resetMapWarnings } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
@@ -74,6 +74,7 @@ import { initReviewMode } from './review_mode.js';
 import { startReviewFromGame } from './review_from_game.js';
 import { startDamagedDemoToasts } from './damaged_demo_toast.js';
 import { createReviewLibrary } from './review_library.js';
+import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createHltvPicker } from './review_hltv_picker.js';
 import { createSetup } from './setup_wiring.js';
 import { offerPinnedReview } from './pinned_review.js';
@@ -116,7 +117,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     markDirty: () => markProjectDirty(),
     // Match and half per demo (#685), from the analyzer cache; declared
     // further down (queue_match_groups.js), reached through the closure.
-    afterLoad: () => { regroupMatches(); reviewLibrary.noteLoaded(); },
+    afterLoad: () => { regroupMatches(); reviewLibrary.noteLoaded(); sameHighlights.logChanges(); },
   });
   // The Setup window and the Highlights page's checklist (#599): setup_wiring.js,
   // created once everything it reads is wired, near the end of startup.
@@ -165,7 +166,10 @@ window.addEventListener("DOMContentLoaded", async () => {
     onStatusChange: () => { queue.renderQueue(); queue.redrawSelected(); },
   });
   const { markProjectDirty: markSessionDirty, saveProjectSession, needsSavePrompt, requestUnsavedChangesConfirmation, openProject } = projectSession;
-  const markProjectDirty = () => { markSessionDirty(); reviewLibrary.sync(); }; // the library sees every change
+  // The same highlight in two copies of one recording (#1584): queue_same_highlights.js.
+  const sameHighlights = createQueueSameHighlights({ getDemos: queue.getDemos });
+  setSameHighlights(sameHighlights); // the Review column's counts
+  const markProjectDirty = () => { markSessionDirty(); reviewLibrary.sync(); sameHighlights.logChanges(); }; // both see every change
   // File → Open Recent (#935), saved in the settings file.
   const recentProjects = createRecentProjects({ openProject, persistAppSettings: () => persistAppSettings(), heldReason: batchGuard.heldReason });
 
@@ -403,6 +407,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // Review reaching a demo whose file is gone asks what to do: review_missing_demos.js.
     settleMissingDemos: createReviewMissingDemos({ getDemos: queue.getDemos, lookMissing, locateDemoByHand, useFoundCopies,
       confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo }),
+    sameHighlights,
   });
   // Right-click menu on the queue's rows: demo_context_menu.js.
   startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles });
@@ -523,7 +528,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // kill range, status, notes) — all of it is part of the `demos` written
     // by saveProjectSession(), so all of it marks the project dirty.
     markProjectDirty();
-  }, { getProjectTeams: () => projectTeams, getTakeIndex: () => takeIndex, ensureDemoFiles });
+  }, { getProjectTeams: () => projectTeams, getTakeIndex: () => takeIndex, ensureDemoFiles, sameHighlights });
 
   // The Demo Analyzer's Explorer shares the pinned folders with Capture Studio.
   demoFolders.startAnalyzerPane();

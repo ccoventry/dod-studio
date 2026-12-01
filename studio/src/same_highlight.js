@@ -1,0 +1,371 @@
+// same_highlight.js
+// The same highlight in two files of one recording (#1584): a Split Maps
+// piece and its original, or a cut-short or rewritten copy. Their bytes
+// differ, so the file key (demo_copies.js) misses them, and every highlight
+// was reviewed twice.
+//
+// Same highlight = same recording type, same map, same player and the same
+// kills: each kill's victim and weapon, at the same time on the demo's clock
+// (within KILL_TIME_TOLERANCE_SECONDS). A highlight that holds only part of
+// another's kills, in a row (a copy cut short mid-highlight), is the same
+// highlight too, just less complete.
+//
+// Same recording type: both POV demos of one recorder, or both HLTV. POV and
+// HLTV of one match are two recordings, never repeats of each other, so they
+// never match, whatever their kills (the owner's call on #1584).
+//
+// The time is the kill's seconds from the start of the recording
+// (`kills[i][1]`). A damaged or re-saved demo can carry one time on every
+// kill (the bad USB-stick copies, #920), or a few: with no clock, "same kill"
+// would be only "same victim and weapon", so a demo whose kills at different
+// ticks share their times matches nothing.
+//
+// Which one is kept: the most complete (most kills); then a Split Maps piece
+// over its original (it plays one map, with no level change, and is what a
+// batch captures anyway, #1374); then one that plays (not damaged, missing
+// or without camera data); then the copy holding the owner's work (mark,
+// note, Kill Range, status, tick); then the longer recording, lengths within
+// SAME_LENGTH_SHARE of each other counting as equal (so "longer" means a
+// cut-short copy, not a frame or two from a rewrite); then the older file;
+// then the path, so the choice never flips between runs. The others
+// are repeats: Review and Select All skip them, and they stay tickable by hand.
+//
+// Nothing is ever written onto a highlight here. When the two copies were
+// answered differently (Review mark or note), neither is a repeat: both stay,
+// each flagged with the other. When only the repeat was answered, the kept
+// highlight shows that answer, read-only, until the owner answers it.
+//
+// Pure: nothing here touches the page, the disk or the queue.
+
+import { hasWork } from './split_carry.js';
+import { fileNameOf } from './path_display.js';
+
+/** Seconds two kill times may differ by and still be the same kill. Every
+ *  real piece/copy pair agrees to 0.0000 s; two different recordings' lone
+ *  look-alike kills were 0.034 s and 0.099 s apart. */
+export const KILL_TIME_TOLERANCE_SECONDS = 0.02;
+
+/** Kills two demos must share before they count as one recording, unless
+ *  one is named as the other's Split Maps piece. One lone kill with the same
+ *  victim, weapon and time in two different matches is unlikely, not
+ *  impossible; three is not a coincidence. */
+export const MIN_SHARED_KILLS = 3;
+
+/**
+ * Which recording `demo` is, for "same recording type": `pov:<recorder>`
+ * (SteamID, else the recorder's name), `hltv`, or null when the scan didn't
+ * say (an old project): such a demo never matches anything.
+ */
+export function recordingKind(demo) {
+  if (demo?.is_pov === false) return 'hltv';
+  if (demo?.is_pov !== true) return null;
+  if (demo.recorder_id) return `pov:${demo.recorder_id}`;
+  if (demo.recorder_name) return `pov-name:${demo.recorder_name}`;
+  return null;
+}
+
+/** The file name without its folder and `.dem`, lower case. */
+function fileStem(path) {
+  return fileNameOf(path).replace(/\.dem$/i, '').toLowerCase();
+}
+
+/**
+ * The names Split Maps gives map `index` of a demo whose file stem is `stem`
+ * and whose maps are `maps` (native::demo_split::split_name_at and
+ * old_split_name_at): `<stem>_split<N>_<map without dod_>`, and the older
+ * `<stem>_<map>` / `<stem>_<map>_<N>` when the map plays twice.
+ */
+export function splitPieceStems(stem, maps, index) {
+  const map = String(maps[index] || '').toLowerCase();
+  const short = map.replace(/^dod_/, '');
+  const repeats = maps.filter((m) => String(m || '').toLowerCase() === map).length > 1;
+  return [`${stem}_split${index + 1}_${short}`, repeats ? `${stem}_${map}_${index + 1}` : `${stem}_${map}`];
+}
+
+/**
+ * True when `piece` is a Split Maps piece of `original`: the piece plays one
+ * map, the original more than one, and the piece's file has the name a split
+ * of the original gives one of its maps. The folder doesn't count: the
+ * owner's pieces sit in another install than their originals.
+ */
+export function isSplitPieceOf(piece, original) {
+  const maps = original?.signon_maps || [];
+  if ((piece?.signon_maps || []).length !== 1 || maps.length < 2) return false;
+  const stem = fileStem(original.path);
+  const pieceStem = fileStem(piece.path);
+  return maps.some((_, i) => splitPieceStems(stem, maps, i).includes(pieceStem));
+}
+
+/** The player a highlight belongs to: SteamID, else name, else null. */
+function playerOf(streak) {
+  return streak.steam_id || streak.target_player || null;
+}
+
+/** What a kill must share with another to be the same kill, bar its time. */
+function killKey(base, streak, k) {
+  const kill = streak.kills[k];
+  return `${base}|${streak.victims?.[k] ?? ''}|${kill?.[2] ?? ''}`;
+}
+
+function sameKill(a, i, b, j) {
+  const x = a.kills[i];
+  const y = b.kills[j];
+  return (a.victims?.[i] ?? '') === (b.victims?.[j] ?? '')
+    && x?.[2] === y?.[2]
+    && Math.abs(Number(x?.[1]) - Number(y?.[1])) <= KILL_TIME_TOLERANCE_SECONDS;
+}
+
+/**
+ * Where `inner`'s kills sit, in a row, in `outer`'s: the index of `inner`'s
+ * first kill in `outer`, or -1 when they don't. Both highlights must already
+ * be the same recording, map and player; this compares the kills only.
+ */
+export function killsContainedAt(inner, outer) {
+  const n = (inner.kills || []).length;
+  const m = (outer.kills || []).length;
+  if (n === 0 || n > m) return -1;
+  for (let at = 0; at + n <= m; at++) {
+    let fits = true;
+    for (let i = 0; i < n && fits; i++) fits = sameKill(inner, i, outer, at + i);
+    if (fits) return at;
+  }
+  return -1;
+}
+
+/** Share of a demo's kill ticks that may carry a time another tick also
+ *  carries before the demo counts as having no clock. A real clock gives
+ *  every tick its own time. */
+export const SHARED_TIME_SHARE = 0.5;
+
+/**
+ * False when `demo`'s kill clock doesn't tick: half or more of its kills at
+ * different ticks carry a time another of them carries too (a damaged or
+ * re-saved demo, #920). Kills at one tick (a grenade's two) count once. True
+ * for a demo with fewer than two kill ticks, which has nothing to contradict it.
+ */
+export function hasKillClock(demo) {
+  const timeOfTick = new Map();
+  (demo?.streaks || []).forEach((s) => (s.kills || []).forEach((kill) => {
+    timeOfTick.set(kill?.[0], kill?.[1]);
+  }));
+  if (timeOfTick.size < 2) return true;
+  const ticksPerTime = new Map();
+  timeOfTick.forEach((time) => ticksPerTime.set(time, (ticksPerTime.get(time) || 0) + 1));
+  let shared = 0;
+  ticksPerTime.forEach((n) => { if (n > 1) shared += n; });
+  return shared < timeOfTick.size * SHARED_TIME_SHARE;
+}
+
+/** Every highlight with what matching needs, indexed by each kill. */
+function indexKills(demos) {
+  const entries = [];
+  const byKill = new Map();
+  demos.forEach((demo) => {
+    const kind = recordingKind(demo);
+    const map = String(demo.map_name || '').toLowerCase();
+    if (!kind || !map || !hasKillClock(demo)) return;
+    (demo.streaks || []).forEach((streak) => {
+      const player = playerOf(streak);
+      if (!player || !(streak.kills || []).length) return;
+      const entry = { demo, streak, base: `${kind}|${map}|${player}` };
+      entries.push(entry);
+      streak.kills.forEach((_, k) => {
+        const key = killKey(entry.base, streak, k);
+        if (!byKill.has(key)) byKill.set(key, []);
+        byKill.get(key).push({ entry, k });
+      });
+    });
+  });
+  return { entries, byKill };
+}
+
+/** Each highlight held whole in a highlight of another demo: `{ inner, outer, at }`. */
+function containedPairs({ entries, byKill }) {
+  const pairs = [];
+  entries.forEach((inner) => {
+    const candidates = byKill.get(killKey(inner.base, inner.streak, 0)) || [];
+    candidates.forEach(({ entry: outer, k }) => {
+      if (outer.demo === inner.demo || !sameKill(inner.streak, 0, outer.streak, k)) return;
+      if (killsContainedAt(inner.streak, outer.streak) === k) pairs.push({ inner, outer, at: k });
+    });
+  });
+  return pairs;
+}
+
+/** The demo pairs that are one recording: enough shared kills, or a piece
+ *  named as the other's. Keyed by both demos. */
+function sameRecordingPairs(pairs) {
+  const shared = new Map();
+  pairs.forEach(({ inner, outer }) => {
+    if (!shared.has(inner.demo)) shared.set(inner.demo, new Map());
+    const row = shared.get(inner.demo);
+    row.set(outer.demo, (row.get(outer.demo) || 0) + inner.streak.kills.length);
+  });
+  const accepted = new Map();
+  const accept = (a, b) => {
+    if (!accepted.has(a)) accepted.set(a, new Set());
+    accepted.get(a).add(b);
+  };
+  shared.forEach((row, a) => row.forEach((kills, b) => {
+    const back = shared.get(b)?.get(a) || 0;
+    if (Math.max(kills, back) >= MIN_SHARED_KILLS || isSplitPieceOf(a, b) || isSplitPieceOf(b, a)) {
+      accept(a, b);
+      accept(b, a);
+    }
+  }));
+  return { has: (a, b) => !!accepted.get(a)?.has(b) };
+}
+
+/** Joins matched highlights into groups (union-find over entries). */
+function groupsOf(pairs) {
+  const parent = new Map();
+  const find = (e) => {
+    while (parent.get(e) !== e) {
+      parent.set(e, parent.get(parent.get(e)));
+      e = parent.get(e);
+    }
+    return e;
+  };
+  pairs.forEach(({ inner, outer }) => {
+    [inner, outer].forEach((e) => { if (!parent.has(e)) parent.set(e, e); });
+    const a = find(inner);
+    const b = find(outer);
+    if (a !== b) parent.set(a, b);
+  });
+  const groups = new Map();
+  parent.forEach((_, e) => {
+    const root = find(e);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(e);
+  });
+  return [...groups.values()];
+}
+
+/** A file time to sort by: none sorts last. */
+function modifiedSecs(demo) {
+  return Number.isFinite(demo.modified_unix_secs) ? demo.modified_unix_secs : Number.MAX_SAFE_INTEGER;
+}
+
+/** True when the demo plays as it is: not damaged partway (#811), not
+ *  missing from disk (#21), and with its camera data (#1134). */
+function plays(demo) {
+  return !demo.damage && !demo.missing && demo.no_camera_data !== true;
+}
+
+/** Two recordings' lengths (frames) within this share of the longer count
+ *  as the same length: a rewritten copy (converted, patched, probed) gains
+ *  or loses a frame or two, a cut-short copy far more. */
+export const SAME_LENGTH_SHARE = 0.01;
+
+/** Longer first, with lengths within SAME_LENGTH_SHARE equal. */
+function byLength(a, b) {
+  const x = a.demo.playback_frames || 0;
+  const y = b.demo.playback_frames || 0;
+  return Math.abs(x - y) <= Math.max(x, y) * SAME_LENGTH_SHARE ? 0 : y - x;
+}
+
+/** Sorts a group best first (the file's header says why this order). */
+function keepOrder(group) {
+  const isPiece = (e) => group.some((o) => o.demo !== e.demo && isSplitPieceOf(e.demo, o.demo));
+  const first = (yes) => (a, b) => Number(yes(b)) - Number(yes(a));
+  const byPiece = first(isPiece);
+  const byPlaying = first((e) => plays(e.demo));
+  const byWork = first((e) => hasWork(e.streak));
+  return [...group].sort((a, b) => (b.streak.kills.length - a.streak.kills.length)
+    || byPiece(a, b)
+    || byPlaying(a, b)
+    || byWork(a, b)
+    || byLength(a, b)
+    || (modifiedSecs(a.demo) - modifiedSecs(b.demo))
+    || String(a.demo.path).localeCompare(String(b.demo.path)));
+}
+
+/** A highlight's answer for comparing copies: its Review mark and note. */
+export function answerOf(streak) {
+  const notes = (streak?.notes || '').trim();
+  const curation = streak?.curation || null;
+  return curation || notes ? { curation, notes } : null;
+}
+
+/** True when both copies were answered and the answers differ. */
+export function answeredDifferently(a, b) {
+  const x = answerOf(a);
+  const y = answerOf(b);
+  return !!x && !!y && (x.curation !== y.curation || x.notes !== y.notes);
+}
+
+/**
+ * The highlights in `demos` (the queue) that are the same in two or more
+ * copies of a recording, as groups of `{ demo, streak }`: the slow half of
+ * findSameHighlights, which depends only on the demos' kills. Changes nothing.
+ */
+export function matchCopies(demos) {
+  const index = indexKills(demos || []);
+  const pairs = containedPairs(index);
+  const sameRecording = sameRecordingPairs(pairs);
+  return groupsOf(pairs.filter(({ inner, outer }) => sameRecording.has(inner.demo, outer.demo)));
+}
+
+/**
+ * Which copy of each group (matchCopies) is kept, and what the others are:
+ * the quick half of findSameHighlights, which reads the owner's work and
+ * answers, so it is worked out again when those change. Changes nothing.
+ *
+ * Returns `{ repeats, conflicts, answeredElsewhere, demos }`:
+ * - `repeats` maps each repeat highlight (the streak object) to
+ *   `{ demo, keptDemo, kept, number, at, piece }`: `kept` is the highlight
+ *   used instead, `number` its place in `keptDemo.streaks` (from 1), `at`
+ *   where the repeat's first kill sits among the kept one's kills, `piece`
+ *   whether the kept demo is a Split Maps piece of the repeat's;
+ * - `conflicts` maps both highlights of a pair answered differently to
+ *   `{ otherDemo, other }`; neither is a repeat;
+ * - `answeredElsewhere` maps a kept highlight with no answer of its own to
+ *   `{ demo, streak, curation, notes }`, the repeat's answer;
+ * - `demos` counts the demos holding a repeat.
+ */
+export function resolveCopies(groups) {
+  const repeats = new Map();
+  const conflicts = new Map();
+  const answeredElsewhere = new Map();
+  groups.forEach((group) => {
+    const [kept, ...rest] = keepOrder(group);
+    rest.forEach((e) => {
+      const at = killsContainedAt(e.streak, kept.streak);
+      // A chain whose ends don't hold each other (never seen in real data)
+      // is left alone rather than skipped on a guess.
+      if (at < 0 || e.demo === kept.demo) return;
+      if (answeredDifferently(e.streak, kept.streak)) {
+        conflicts.set(e.streak, { otherDemo: kept.demo, other: kept.streak });
+        if (!conflicts.has(kept.streak)) conflicts.set(kept.streak, { otherDemo: e.demo, other: e.streak });
+        return;
+      }
+      const answer = answerOf(e.streak);
+      if (answer && !answerOf(kept.streak) && !answeredElsewhere.has(kept.streak)) {
+        answeredElsewhere.set(kept.streak, { demo: e.demo, streak: e.streak, ...answer });
+      }
+      repeats.set(e.streak, {
+        demo: e.demo,
+        keptDemo: kept.demo,
+        kept: kept.streak,
+        number: kept.demo.streaks.indexOf(kept.streak) + 1,
+        at,
+        piece: isSplitPieceOf(kept.demo, e.demo),
+      });
+    });
+  });
+  const withRepeats = new Set([...repeats.values()].map((r) => r.demo));
+  return { repeats, conflicts, answeredElsewhere, demos: withRepeats.size };
+}
+
+/** What resolveCopies reads from a group's highlights and demos: when it
+ *  changes, the answer may. */
+export function workSignature(groups) {
+  return JSON.stringify(groups.map((group) => group.map(({ demo, streak }) => [
+    hasWork(streak), streak.curation || '', (streak.notes || '').trim(), plays(demo),
+  ])));
+}
+
+/** matchCopies then resolveCopies: everything at once, for one-off callers and tests. */
+export function findSameHighlights(demos) {
+  return resolveCopies(matchCopies(demos));
+}

@@ -46,12 +46,17 @@ export function reviewDemoPaths(checkedPaths, shownPaths) {
   return checkedPaths?.length ? checkedPaths : shownPaths || [];
 }
 
-/** True when a review covering `covers` includes this highlight. */
-export function coveredByReview(streak, covers = REVIEW_COVERS.ALL) {
-  if (covers === REVIEW_COVERS.UNMARKED) return !streak.curation;
+/** A highlight's own Review mark: what a review's box reads by default. */
+const ownMark = (streak) => streak.curation;
+
+/** True when a review covering `covers` includes this highlight. `markOf`
+ *  gives its Review mark: its own, or (#1584) the answer shown on it from
+ *  another copy of the recording. */
+export function coveredByReview(streak, covers = REVIEW_COVERS.ALL, markOf = ownMark) {
+  if (covers === REVIEW_COVERS.UNMARKED) return !markOf(streak);
   if (covers === REVIEW_COVERS.TICKED) return !!streak.selected;
   const mark = MARK_FOR_COVERS[covers];
-  return mark ? streak.curation === mark : true;
+  return mark ? markOf(streak) === mark : true;
 }
 
 /** An HLTV demo's highlight: the camera follows no one by itself (#822).
@@ -141,14 +146,32 @@ export function reviewKills(streak) {
 }
 
 /**
+ * Takes the repeats out of a built review (#1584). `skips` maps a repeat's
+ * key to its kept highlight's key (queue_same_highlights.js's reviewSkips);
+ * a repeat is left out only when that kept highlight is in this review's own
+ * list, so it is played in the repeat's place. A repeat whose kept highlight
+ * isn't (its demo not in the review, another mark than the Review box takes,
+ * an HLTV player the box didn't pick, a missing demo skipped) is played.
+ * Returns buildReviewQueue's result with them gone and counted in `repeats`.
+ */
+export function dropRepeats(built, skips) {
+  const listed = new Set(built.highlights.map((h) => h.key));
+  const highlights = built.highlights.filter((h) => !listed.has(skips?.get(h.key)));
+  return { ...built, highlights, repeats: built.highlights.length - highlights.length };
+}
+
+/**
  * The highlights to review, in queue order: each ticked demo's highlights
  * with a Review mark `covers` takes in, in `order` (sortReviewRows); in an HLTV demo, only `hltvPlayers`' (#822: a
  * list, a function of the demo giving one, or null = everyone's), each with
  * the player the game's camera goes on. A highlight with no demo-player
  * times (a project saved before they existed) can't be found in the demo,
- * so it is counted in `skipped` instead.
+ * so it is counted in `skipped` instead. `how` is the order, or
+ * `{ order, markOf }` when the Review box reads marks through `markOf`
+ * (coveredByReview).
  */
-export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL, hltvPlayers = null, order = REVIEW_ORDER.TIME) {
+export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL, hltvPlayers = null, how = REVIEW_ORDER.TIME) {
+  const { order = REVIEW_ORDER.TIME, markOf = ownMark } = typeof how === 'object' && how ? how : { order: how };
   const checked = new Set(checkedPaths);
   const highlights = [];
   let skipped = 0;
@@ -158,7 +181,7 @@ export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL
     if (!checked.has(demo.path)) continue;
     const players = typeof hltvPlayers === 'function' ? hltvPlayers(demo) : hltvPlayers;
     const streaks = listedStreaks(demo)
-      .filter((s) => coveredByReview(s, covers))
+      .filter((s) => coveredByReview(s, covers, markOf))
       .filter((s) => {
         const keep = !isHltvHighlight(demo, s) || hltvPlayerChosen(s, players);
         if (!keep) notChosen += 1;

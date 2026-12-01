@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<!--
+  Harness for the same highlight in two copies of one recording (#1584,
+  same-highlight.spec.js): a two-map original and its Split Maps piece in
+  another folder, shaped like the owner's dod_tensions pair, plus an HLTV
+  demo of the same match with the same kills (never a repeat). Highlight
+  Details, the Review highlights button and queue_same_highlights.js are
+  wired the way main.js wires them. The original's second highlight was
+  answered Keep with a note. `window.__show(i)` shows demo i's highlights;
+  `window.__sent()` lists what a review sent, as demo:first kill;
+  `window.__logged()` the activity log lines.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>same highlight harness</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <button id="review-highlights-btn">Review highlights</button>
+  <select id="review-covers-select"><option value="all">All</option><option value="unmarked">Unmarked</option><option value="keep">Keep</option></select>
+  <select id="review-hltv-select"></select>
+  <select id="review-order-select"><option value="time">Chronological</option></select>
+  <h3 id="detail-demo-title"></h3>
+  <div id="detail-streaks-container" style="width: 1200px"></div>
+
+  <script type="module">
+    import { initDetailPane, renderDetailView } from '/src/detail_pane.js';
+    import { initReviewMode } from '/src/review_mode.js';
+    import { createQueueSameHighlights } from '/src/queue_same_highlights.js';
+
+    const RECORDER = '76561197972576011';
+    const highlight = (kills, extra = {}) => ({
+      steam_id: RECORDER, target_player: 'PMC $$$ m00cat', player_index: 4, status: 'None', selected: false,
+      kills: kills.map(([secs, weapon]) => [Math.round(secs * 392), secs, weapon]),
+      victims: kills.map(([, , victim]) => victim),
+      viewdemo_times: kills.map(([secs]) => secs + 85),
+      kill_count: kills.length, start_index: 0, end_index: kills.length - 1,
+      ...extra,
+    });
+    const KILLS = [
+      [[70.44, 'Colt', 'Manner']],
+      [[85.37, 'K98', 'Manner'], [92.71, 'K98', 'S4igon'], [134.73, 'K98', 'Manner']],
+      [[166.47, 'Bazooka', 'n1ghtm4r3'], [175.41, 'Colt', 'Manner']],
+    ];
+    const demo = (path, maps, extra = {}) => ({
+      path, name: path.split('\\').pop(), is_pov: true, recorder_id: RECORDER, recorder_name: 'PMC $$$ m00cat',
+      map_name: maps[0], signon_maps: maps, tickrate: 392, playback_frames: 290000, modified_unix_secs: 1700000000,
+      streaks: KILLS.map((k) => highlight(k)), ...extra,
+    });
+    const demos = [
+      demo('C:\\POST\\dod\\3v3-round2-tensions-allies.dem', ['dod_tensions', 'dod_harrington']),
+      demo('C:\\stock\\dod\\3v3-round2-tensions-allies_dod_tensions.dem', ['dod_tensions']),
+      demo('C:\\stock\\dod\\hltv-tensions.dem', ['dod_tensions'], { is_pov: false, recorder_id: undefined }),
+    ];
+    // The original's middle highlight was answered before the piece came in.
+    demos[0].streaks[1].curation = 'Keep';
+    demos[0].streaks[1].notes = 'three K98';
+    window.__demos = demos;
+    window.__dirty = 0;
+
+    const same = createQueueSameHighlights({ getDemos: () => demos });
+    initDetailPane(() => demos, () => {}, () => { window.__dirty += 1; }, { sameHighlights: same });
+    window.__show = (i) => renderDetailView(demos[i], i);
+
+    window.__mockInvokeHandlers.start_highlight_review = ({ highlights }) => ({ count: highlights.length, launched: false });
+    window.__sent = () => window.__mockInvocations
+      .filter((c) => c.cmd === 'start_highlight_review')
+      .map((c) => c.args.highlights.map((h) => `${h.demo.split('\\').pop()}:${h.kill_times[0]}`));
+    window.__checked = [];
+    initReviewMode({
+      getDemos: () => demos,
+      getCheckedPaths: () => window.__checked,
+      getShownPaths: () => demos.map((d) => d.path),
+      getRecorders: () => [{ id: RECORDER, names: ['PMC $$$ m00cat'], label: 'm00cat' }],
+      recorderOf: (d) => (d.recorder_id ? { id: d.recorder_id, name: d.recorder_name } : null),
+      onChanged: () => {},
+      sameHighlights: same,
+    });
+    window.__logged = () => window.__mockInvocations
+      .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message);
+    // What main.js runs after a load or a scan.
+    same.logChanges();
+    window.__show(0);
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

@@ -31,6 +31,14 @@ describe('Master Demo Queue Review counts', () => {
     ]);
   });
 
+  it('leaves a repeat Review never plays out of the unmarked count, not out of its mark (#1584)', () => {
+    // The first unmarked highlight and the Keep one are repeats.
+    const isRepeat = (s) => s === streaks[0] || s === streaks[1];
+    expect(reviewCounts(streaks, isRepeat).map((p) => [p.key, p.count])).toEqual([
+      ['Unmarked', 1], ['Keep', 1], ['Maybe', 1], ['Skip', 1],
+    ]);
+  });
+
   it('spells the numbers out for the tooltip', () => {
     expect(countsTitle(reviewCounts(streaks))).toBe('2 not reviewed, 1 Keep, 1 Maybe, 1 Skip');
     expect(countsTitle(statusCounts([]))).toBe('0 Pending, 0 Captured, 0 Rendered');
