@@ -119,10 +119,14 @@ pub async fn get_missing_wads(
     use tauri::Emitter;
     let root = game_root(&game_path)?;
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let installs = native::sys::installs::find(Some(Path::new(&game_path)))
-            .into_iter()
-            .map(|i| PathBuf::from(i.path))
-            .filter(|p| p != &root)
+        // This install first: its other game folders (a movie copy such as
+        // `dod_movies`) often hold a WAD its `dod` lacks.
+        let installs = std::iter::once(root.clone())
+            .chain(
+                native::sys::installs::find(Some(Path::new(&game_path)))
+                    .into_iter()
+                    .map(|i| PathBuf::from(i.path)),
+            )
             .collect();
         let sources = WadSources {
             mirror: native::maps::DEFAULT_MIRROR.to_string(),
