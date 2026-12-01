@@ -8,6 +8,9 @@
 //! 215 of 3,241 overall, 3,026 left to answer
 //! ```
 //!
+//! The Review tab's heading puts both on one line, with `left` for `left to
+//! answer` so a review of tens of thousands of highlights still fits it.
+//!
 //! Every word of it lives in this file's constants, so a change of wording
 //! is a change here only. Plain ASCII: the pre-Anniversary console font the
 //! box draws with has nothing else (`·` would not show).
@@ -15,7 +18,7 @@
 use std::collections::HashMap;
 
 use crate::review::Highlight;
-use crate::review_header::{Line, Span, Tone};
+use crate::review_header::{Line, Span, Tone, span};
 
 /// In front of the demo's place: `Demo 3 of 10`.
 const DEMO: &str = "Demo ";
@@ -33,6 +36,10 @@ const GROUP_SEP: &str = ", ";
 const OVERALL: &str = " overall";
 /// After how many are left: `3,026 left to answer`.
 const LEFT: &str = " left to answer";
+/// The same, shorter, on the Review tab's one-line heading, which has room
+/// for about 85 characters and must take a review of 426 demos and 29,043
+/// highlights (the owner's): `29,043 left`.
+const LEFT_SHORT: &str = " left";
 /// Between the box's two lines when the Review tab puts them on one.
 const TAB_SEP: &str = " | ";
 
@@ -92,27 +99,21 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    /// Where highlight `at` of `queue` is, with `places` from [`demo_places`].
-    /// `None` when `at` is past either.
-    pub(crate) fn of(queue: &[Highlight], places: &[DemoPlace], at: usize) -> Option<Progress> {
+    /// Where highlight `at` is, with `places` from [`demo_places`] (one per
+    /// highlight) and `left` of them unanswered. `None` when `at` is past
+    /// the places.
+    pub(crate) fn of(places: &[DemoPlace], at: usize, left: usize) -> Option<Progress> {
         Some(Progress {
             place: *places.get(at)?,
             overall: at + 1,
-            total: queue.len(),
-            left: queue.iter().filter(|h| h.verdict.is_none()).count(),
+            total: places.len(),
+            left,
         })
     }
 
     /// One demo: its place in the demo is its place overall.
     fn one_demo(&self) -> bool {
         self.place.demos <= 1
-    }
-}
-
-fn span(text: impl Into<String>, tone: Tone) -> Span {
-    Span {
-        text: text.into(),
-        tone,
     }
 }
 
@@ -156,6 +157,11 @@ pub(crate) fn place_spans(p: &Progress) -> Vec<Span> {
 /// to answer`; in a review of one demo, where the first line already says
 /// the place overall, only what is left.
 pub(crate) fn overall_line(p: &Progress) -> Line {
+    Line::of(overall_spans(p, LEFT))
+}
+
+/// The place overall and what is left, `left_word` after the count.
+fn overall_spans(p: &Progress, left_word: &str) -> Vec<Span> {
     let mut spans = Vec::new();
     if !p.one_demo() {
         spans.push(span(grouped(p.overall), Tone::Quiet));
@@ -165,8 +171,8 @@ pub(crate) fn overall_line(p: &Progress) -> Line {
         spans.push(span(GROUP_SEP, Tone::Quiet));
     }
     spans.push(span(grouped(p.left), Tone::Quiet));
-    spans.push(span(LEFT, Tone::Quiet));
-    Line::of(spans)
+    spans.push(span(left_word, Tone::Quiet));
+    spans
 }
 
 /// The words of `spans`, joined.
@@ -175,12 +181,12 @@ fn text(spans: &[Span]) -> String {
 }
 
 /// The Review tab's heading: the box's two lines on one, `Demo 3 of 10,
-/// highlight 2 of 5 | 215 of 3,241 overall, 3,026 left to answer`.
+/// highlight 2 of 5 | 215 of 3,241 overall, 3,026 left`.
 pub(crate) fn tab_heading(p: &Progress) -> String {
     format!(
         "{}{TAB_SEP}{}",
         text(&place_spans(p)),
-        text(&overall_line(p).spans)
+        text(&overall_spans(p, LEFT_SHORT))
     )
 }
 
@@ -214,7 +220,8 @@ mod tests {
     }
 
     fn progress(queue: &[Highlight], at: usize) -> Progress {
-        Progress::of(queue, &demo_places(queue), at).expect("a highlight")
+        let left = queue.iter().filter(|h| h.verdict.is_none()).count();
+        Progress::of(&demo_places(queue), at, left).expect("a highlight")
     }
 
     #[test]
@@ -272,7 +279,7 @@ mod tests {
         assert!(overall_line(&p).spans.iter().all(|s| s.tone == Tone::Quiet));
         assert_eq!(
             tab_heading(&p),
-            "Demo 2 of 3, highlight 2 of 2 | 3 of 4 overall, 3 left to answer"
+            "Demo 2 of 3, highlight 2 of 2 | 3 of 4 overall, 3 left"
         );
     }
 
@@ -282,11 +289,11 @@ mod tests {
         let p = progress(&q, 1);
         assert_eq!(text(&place_spans(&p)), "Highlight 2 of 5");
         assert_eq!(text(&overall_line(&p).spans), "5 left to answer");
-        assert_eq!(tab_heading(&p), "Highlight 2 of 5 | 5 left to answer");
+        assert_eq!(tab_heading(&p), "Highlight 2 of 5 | 5 left");
     }
 
     #[test]
-    fn big_reviews_get_thousands_separators_and_still_fit_the_tab() {
+    fn big_counts_get_thousands_separators() {
         let p = Progress {
             place: DemoPlace {
                 demo: 3,
@@ -298,30 +305,43 @@ mod tests {
             total: 3241,
             left: 3026,
         };
-        let heading = tab_heading(&p);
         assert_eq!(
-            heading,
-            "Demo 3 of 10, highlight 2 of 5 | 215 of 3,241 overall, 3,026 left to answer"
+            text(&overall_line(&p).spans),
+            "215 of 3,241 overall, 3,026 left to answer"
         );
-        // The tab's heading label fits about 85 characters (`review_ask`):
-        // a review of 120 demos and nearly 10,000 highlights still does.
+        assert_eq!(
+            tab_heading(&p),
+            "Demo 3 of 10, highlight 2 of 5 | 215 of 3,241 overall, 3,026 left"
+        );
+    }
+
+    #[test]
+    fn the_tab_heading_fits_the_owners_whole_project() {
+        // The tab's heading label fits about 85 characters (`review_ask`).
+        // A review of the owner's whole project: 426 demos, 29,043
+        // highlights, with three-digit counts inside a demo.
         let worst = Progress {
             place: DemoPlace {
-                demo: 120,
-                demos: 120,
-                in_demo: 140,
-                of_demo: 140,
+                demo: 426,
+                demos: 426,
+                in_demo: 999,
+                of_demo: 999,
             },
-            overall: 9_999,
-            total: 9_999,
-            left: 9_999,
+            overall: 29_043,
+            total: 29_043,
+            left: 29_043,
         };
-        assert!(tab_heading(&worst).len() <= 85, "{}", tab_heading(&worst));
+        let heading = tab_heading(&worst);
+        assert_eq!(
+            heading,
+            "Demo 426 of 426, highlight 999 of 999 | 29,043 of 29,043 overall, 29,043 left"
+        );
+        assert!(heading.len() <= 85, "{heading}");
     }
 
     #[test]
     fn a_place_past_the_queue_has_no_progress() {
         let q = queue(&["a"]);
-        assert_eq!(Progress::of(&q, &demo_places(&q), 1), None);
+        assert_eq!(Progress::of(&demo_places(&q), 1, 1), None);
     }
 }

@@ -69,7 +69,8 @@ impl Line {
     }
 }
 
-fn span(text: impl Into<String>, tone: Tone) -> Span {
+/// A run of `text` in `tone`.
+pub(crate) fn span(text: impl Into<String>, tone: Tone) -> Span {
     Span {
         text: text.into(),
         tone,
