@@ -176,6 +176,17 @@ describe('dropRepeats', () => {
     expect(demos[1].streaks[0].curation).toBeUndefined();
   });
 
+  it('plays a repeat whose kept highlight the review can\'t play, though its demo is in the review', () => {
+    const demos = queue();
+    // The piece's first highlight needs a rescan (no demo-player times), so
+    // the review skips it; its second still plays, so the demo is in the list.
+    delete demos[1].streaks[0].viewdemo_times;
+    const { same } = setUp(demos);
+    const { highlights } = reviewOf(demos, same, demos.map((d) => d.path));
+    expect(highlights.map((h) => h.key)).toContain(keyOf(demos[0], 0));
+    expect(highlights.map((h) => h.key)).not.toContain(keyOf(demos[0], 1));
+  });
+
   it('a repeat left out of a review always has its kept highlight in the list', () => {
     const demos = queue();
     demos[0].streaks[0].curation = 'Keep';
