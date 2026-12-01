@@ -53,9 +53,18 @@ pub fn backup_failed(err: impl Display) -> String {
     format!("⚠️ **Settings** — couldn't write a copy of the settings: {err}")
 }
 
-/// This version's copy has fields the settings file lost (an older version
-/// dropped them), so it was kept as it was (#1580).
-pub const FULLER_COPY_KEPT: &str = "[settings] Kept this version's settings copy as it was: it has settings the file lost to an older version";
+/// This version's copy, set aside before a save after another version
+/// saved the file without a field the copy has (#1580).
+pub fn copy_set_aside(aside: &Path) -> String {
+    format!(
+        "[settings] Another version saved the settings without some of this version's: kept this version's last copy as {}",
+        aside.display()
+    )
+}
+
+pub fn copy_not_written(copy: &Path, err: impl Display) -> String {
+    format!("couldn't write {}: {err}", copy.display())
+}
 
 pub fn copy_removed(copy: &Path) -> String {
     format!(

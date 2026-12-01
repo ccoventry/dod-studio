@@ -739,24 +739,21 @@ impl AppSettings {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let on_disk = fs::read_to_string(path).unwrap_or_default();
-        let mut out = crate::settings_keep::to_value(self, &on_disk)
+        let on_disk = fs::read(path).unwrap_or_default();
+        let text = std::str::from_utf8(&on_disk).unwrap_or_default();
+        let mut out = crate::settings_keep::to_value(self, text)
             .map_err(crate::messages::failed_to_serialize_settings)?;
         backup::stamp(&mut out, version);
         let json = serde_json::to_string_pretty(&out)
             .map_err(crate::messages::failed_to_serialize_settings)?;
         // A failed copy is logged and the save goes ahead: losing the copy
         // is better than losing the change.
-        match backup::before_save(path, &on_disk) {
-            Ok(Some(copy)) => native::log_markdown(&msg::backed_up(&copy)),
-            Ok(None) => {}
-            Err(e) => native::log_markdown(&msg::backup_failed(e)),
+        if let Err(e) = backup::before_save(path, &on_disk, version) {
+            native::log_markdown(&msg::backup_failed(e));
         }
         crate::file_replace::replace_file(path, &json)?;
-        match backup::after_save(path, &out, &json, version) {
-            Ok(true) => {}
-            Ok(false) => native::log_markdown(msg::FULLER_COPY_KEPT),
-            Err(e) => native::log_markdown(&msg::backup_failed(e)),
+        if let Err(e) = backup::after_save(path, &json, version) {
+            native::log_markdown(&msg::backup_failed(e));
         }
         self.kept.saved(&out);
         Ok(())

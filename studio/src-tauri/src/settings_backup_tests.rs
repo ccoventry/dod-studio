@@ -27,18 +27,24 @@ fn run_and_save(path: &Path, version: &str) {
 /// A full settings file from a build before the stamp (made-up values).
 fn full_unstamped() -> Value {
     let mut v = serde_json::to_value(AppSettings::default()).unwrap();
-    v["recent_projects"] = json!(["D:/Projects/one.dodstudio"]);
+    v["recent_projects"] = json!(["D:/Projects/one.dodstudio", "D:/Projects/two.dodstudio"]);
+    v["render_while_capturing"] = json!(true);
+    v["take_after_finish"] = json!("delete");
     v["future_field"] = json!("from a newer build");
     v
 }
 
-/// What an older build without #1580 makes of it: the fields it doesn't
-/// know are gone, and no stamp.
+/// What an older build without #1580 makes of it, as 0.2.0 did: fields it
+/// doesn't have are gone (`recent_projects` is one this build has), values
+/// it has no field for come back as defaults, and no stamp.
 fn damaged(full: &Value) -> Value {
     let mut v = full.clone();
     let map = v.as_object_mut().unwrap();
-    map.remove("future_field");
-    map.remove(SAVED_BY);
+    for gone in ["future_field", "recent_projects", SAVED_BY] {
+        map.remove(gone);
+    }
+    v["render_while_capturing"] = json!(false);
+    v["take_after_finish"] = json!("keep");
     v
 }
 
@@ -56,8 +62,8 @@ fn each_save_refreshes_this_versions_copy() {
 }
 
 /// The #1580 sequence: a build with this code starts on a 0.2.1 file, the
-/// channel goes to an older stable that drops what it doesn't know, then
-/// back. A full copy must survive.
+/// channel goes to an older stable that drops what it doesn't know and
+/// resets what it can't read, then back. This version's full copy survives.
 #[test]
 fn a_full_copy_survives_a_downgrade_and_back() {
     let dir = Scratch::new("settings_backup_1580");
@@ -73,12 +79,50 @@ fn a_full_copy_survives_a_downgrade_and_back() {
     run_and_save(&path, "0.3.0");
     run_and_save(&path, "0.3.0");
 
-    assert_eq!(read_json(&dir.path().join("settings.older.json")), full);
     assert_eq!(
-        read_json(&dir.path().join("settings.0.3.0.json")),
+        read_json(&dir.path().join("settings.0.3.0.before-older.json")),
         after_first_save
     );
-    assert!(read_json(&path).get("future_field").is_none());
+    assert_eq!(read_json(&dir.path().join("settings.older.json")), full);
+}
+
+/// After the set-aside, this version's copy follows its saves again.
+#[test]
+fn this_versions_copy_keeps_refreshing_after_a_downgrade() {
+    let dir = Scratch::new("settings_backup_refresh_after");
+    let path = dir.path().join("settings.json");
+    fs::write(&path, full_unstamped().to_string()).unwrap();
+    run_and_save(&path, "0.3.0");
+    fs::write(&path, damaged(&read_json(&path)).to_string()).unwrap();
+    run_and_save(&path, "0.3.0");
+
+    let mut settings = crate::settings_keep::read(&fs::read_to_string(&path).unwrap()).unwrap();
+    settings.capture_fps = 240;
+    settings.save_to(&path, "0.3.0").unwrap();
+    assert_eq!(
+        read_json(&dir.path().join("settings.0.3.0.json"))["capture_fps"],
+        json!(240)
+    );
+}
+
+/// A second return replaces the first set-aside copy: one per version.
+#[test]
+fn a_version_keeps_one_set_aside_copy() {
+    let dir = Scratch::new("settings_backup_one_aside");
+    let path = dir.path().join("settings.json");
+    fs::write(&path, full_unstamped().to_string()).unwrap();
+    run_and_save(&path, "0.3.0");
+    for older in ["0.2.0", "0.2.1"] {
+        let mut file = damaged(&read_json(&path));
+        stamp(&mut file, older);
+        fs::write(&path, file.to_string()).unwrap();
+        run_and_save(&path, "0.3.0");
+    }
+    let asides: Vec<String> = names(dir.path())
+        .into_iter()
+        .filter(|n| n.contains(".before-"))
+        .collect();
+    assert_eq!(asides, ["settings.0.3.0.before-0.2.1.json"]);
 }
 
 #[test]
@@ -86,9 +130,11 @@ fn a_file_from_before_the_stamp_is_copied_as_older() {
     let dir = Scratch::new("settings_backup_older");
     let path = dir.path().join("settings.json");
     let text = json!({ "language": "en" }).to_string();
-    let copy = before_save(&path, &text).unwrap().expect("a copy");
-    assert_eq!(copy, dir.path().join("settings.older.json"));
-    assert_eq!(fs::read_to_string(copy).unwrap(), text);
+    before_save(&path, text.as_bytes(), "0.3.0").unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("settings.older.json")).unwrap(),
+        text
+    );
 }
 
 #[test]
@@ -96,31 +142,58 @@ fn a_stamped_file_is_not_copied_before_the_save() {
     let dir = Scratch::new("settings_backup_stamped");
     let path = dir.path().join("settings.json");
     let text = json!({ SAVED_BY: "0.2.2" }).to_string();
-    assert_eq!(before_save(&path, &text).unwrap(), None);
+    before_save(&path, text.as_bytes(), "0.3.0").unwrap();
+    assert!(names(dir.path()).is_empty());
 }
 
 #[test]
 fn an_unreadable_file_is_copied_before_the_save() {
     let dir = Scratch::new("settings_backup_unreadable");
     let path = dir.path().join("settings.json");
-    let copy = before_save(&path, "{\"language\": \"e")
-        .unwrap()
-        .expect("a copy");
-    assert_eq!(copy, dir.path().join("settings.unreadable.json"));
-    assert_eq!(before_save(&path, "").unwrap(), None);
+    before_save(&path, b"{\"language\": \"e", "0.3.0").unwrap();
+    assert_eq!(
+        fs::read(dir.path().join("settings.unreadable.json")).unwrap(),
+        b"{\"language\": \"e"
+    );
+    let empty = Scratch::new("settings_backup_empty");
+    before_save(&empty.path().join("settings.json"), b" ", "0.3.0").unwrap();
+    assert!(names(empty.path()).is_empty());
+}
+
+#[test]
+fn a_file_that_is_not_utf8_is_copied_as_it_is() {
+    let dir = Scratch::new("settings_backup_not_utf8");
+    let path = dir.path().join("settings.json");
+    let bytes = [b'{', 0xff, 0xfe, b'}'];
+    before_save(&path, &bytes, "0.3.0").unwrap();
+    assert_eq!(
+        fs::read(dir.path().join("settings.unreadable.json")).unwrap(),
+        bytes
+    );
 }
 
 #[test]
 fn only_version_copies_are_trimmed_to_the_newest() {
     let dir = Scratch::new("settings_backup_trim");
     let path = dir.path().join("settings.json");
+    // Copies made by hand, a version-shaped one among them, and one whose
+    // stamp doesn't match its name.
     for keep in [
         "settings.2026-11-01 good.json",
+        "settings.2026.11.01.json",
+        "settings.1.2.3.json",
         "settings.older.json",
         "settings.1.2.json",
     ] {
         fs::write(dir.path().join(keep), "{}").unwrap();
     }
+    fs::write(
+        dir.path().join("settings.0.0.9.json"),
+        json!({ SAVED_BY: "0.1.0" }).to_string(),
+    )
+    .unwrap();
+    // 0.1.0's set-aside copy goes with it.
+    fs::write(dir.path().join("settings.0.1.0.before-older.json"), "{}").unwrap();
     for v in ["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4"] {
         fs::write(&path, json!({ SAVED_BY: v }).to_string()).unwrap();
         run_and_save(&path, v);
@@ -130,11 +203,14 @@ fn only_version_copies_are_trimmed_to_the_newest() {
     assert_eq!(
         names(dir.path()),
         [
+            "settings.0.0.9.json",
             "settings.0.1.2.json",
             "settings.0.1.3.json",
             "settings.0.1.4.json",
+            "settings.1.2.3.json",
             "settings.1.2.json",
             "settings.2026-11-01 good.json",
+            "settings.2026.11.01.json",
             "settings.json",
             "settings.older.json",
         ]
@@ -170,18 +246,19 @@ fn two_versions_saving_in_turn_keep_the_other_copies() {
 
 #[test]
 fn a_debug_build_says_dev_in_its_version() {
-    assert_eq!(this_version(), format!("{}-dev", env!("CARGO_PKG_VERSION")));
+    let dev = format!("{}-dev", env!("CARGO_PKG_VERSION"));
+    assert_eq!(this_version() == dev, cfg!(debug_assertions));
 }
 
 #[test]
-fn version_copy_names() {
+fn version_shaped_names() {
     for name in [
         "settings.0.2.1.json",
         "settings.0.2.1-18.json",
         "settings.0.2.1-18+h3.json",
         "settings.0.2.2-dev.json",
     ] {
-        assert!(is_version_copy(name), "{name}");
+        assert!(named_version(name).is_some(), "{name}");
     }
     for name in [
         "settings.json",
@@ -189,9 +266,10 @@ fn version_copy_names() {
         "settings.2026-11-01 good.json",
         "settings.1.2.json",
         "settings.0.2.x.json",
+        "settings.0.3.0.before-older.json",
         "settings.json.bak",
     ] {
-        assert!(!is_version_copy(name), "{name}");
+        assert!(named_version(name).is_none(), "{name}");
     }
 }
 
