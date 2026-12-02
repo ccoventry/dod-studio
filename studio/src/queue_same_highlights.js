@@ -45,7 +45,7 @@ function sameShape(a, b) {
  *   getDemos() the queue;
  *   log(line) the activity log (tests pass their own);
  *   now() the clock in ms.
- * @returns {{ current, repeatOf, conflictOf, answeredElsewhereOf, markOf, reviewSkips, logChanges }}
+ * @returns {{ current, repeatOf, conflictOf, answeredElsewhereOf, markOf, reviewSkips, logChanges, holds }}
  */
 export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, now = () => Date.now() }) {
   let shape = [];

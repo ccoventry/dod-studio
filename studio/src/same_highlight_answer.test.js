@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyAnswerToOtherCopy, mergedNotes, restoreAnswers } from './same_highlight_answer.js';
+import { applyAnswerToOtherCopy, mergedNotes, restoreAnswers, snapshotAnswers, unchangedSince } from './same_highlight_answer.js';
 import { answeredDifferently } from './same_highlight.js';
 
 const row = (extra = {}) => ({ kills: [[1, 1, 'K98']], ...extra });
@@ -41,11 +41,25 @@ describe('applyAnswerToOtherCopy', () => {
     expect(to.notes).toBe('note A / note B');
   });
 
-  it("keeps the other copy's mark when this row has only a note (#1590)", () => {
+  it("keeps the other copy's mark when this row has only a note, and the two agree (#1590)", () => {
     const from = row({ notes: 'flick' });
     const to = row({ curation: 'Keep', selected: true });
     applyAnswerToOtherCopy(from, to);
     expect(to).toMatchObject({ curation: 'Keep', notes: 'flick', selected: true });
+    expect(from).toMatchObject({ curation: 'Keep', notes: 'flick' });
+    expect(answeredDifferently(from, to)).toBe(false);
+  });
+
+  it('a tick then an untick still counts as unchanged for Undo (#1590)', () => {
+    const from = row({ curation: 'Keep' });
+    const to = row({ curation: 'Maybe' });
+    applyAnswerToOtherCopy(from, to);
+    const after = snapshotAnswers([from, to]);
+    to.selected = true;
+    to.selected = false;
+    expect(unchangedSince(after)).toBe(true);
+    to.curation = 'Skip';
+    expect(unchangedSince(after)).toBe(false);
   });
 
   it('is undone exactly, mark, note and tick on both', () => {

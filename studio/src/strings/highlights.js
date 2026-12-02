@@ -418,12 +418,12 @@ export const HIGHLIGHTS_STRINGS = {
     conflictTitle: (demoName, folder, mark, notes) =>
       `Answered differently on the other copy: ${demoName} (${folder}) has this highlight too, answered ${mark || 'with no mark'}${notes ? ` with the note "${notes}"` : ''}. While the two answers differ, both copies stay in Review and Select All. Give them the same answer, or press Use this answer on both, to keep just one.`,
     USE_ON_BOTH: 'Use on both',
-    USE_ON_BOTH_TITLE: "Use this answer on both: puts this row's Review mark on the other copy too and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
+    USE_ON_BOTH_TITLE: "Use this answer on both: puts this row's Review mark on the other copy too (or, when this row has only a note, the other copy's mark on this one) and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
     usedOnBothToast: (other) => `Used this answer on the other copy too (${other}).`,
     usedOnBothUndoneLog: (from, to) => `[same highlight] undid using ${from}'s answer on its other copy in ${to}`,
     // Undo refused (#1590): the rows were reloaded, or changed after the click.
-    UNDO_GONE: 'Nothing was undone: the queue was rescanned or reloaded since, so those highlights are not the ones shown now. Set them by hand if needed.',
-    undoGoneLog: (from, to) => `[same highlight] Undo of ${from}'s answer on ${to} changed nothing: the queue was rescanned or reloaded since`,
+    UNDO_GONE: 'Nothing was undone: the queue changed since (a rescan, a reload or a demo removed), so those highlights are not the ones shown now. Set them by hand if needed.',
+    undoGoneLog: (from, to) => `[same highlight] Undo of ${from}'s answer on ${to} changed nothing: a highlight left the queue since`,
     UNDO_CHANGED: 'Nothing was undone: one of the two highlights was changed after Use on both, and Undo would overwrite that. Set them by hand if needed.',
     undoChangedLog: (from, to) => `[same highlight] Undo of ${from}'s answer on ${to} changed nothing: a highlight was changed since`,
     usedOnBothLog: (from, to) => `[same highlight] used ${from}'s answer on its other copy in ${to}`,
