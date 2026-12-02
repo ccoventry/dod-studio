@@ -231,6 +231,28 @@ export async function downloadMap(mapName, expectedChecksum, gamePath) {
     });
 }
 
+/** The demos of `demoPaths` whose map names a WAD file the game opens and
+ *  can't find, so loading it stops the game (#1592): [{ demoPath, demoName,
+ *  mapName, wads }]. Rejects with the reason. */
+export async function demoMissingWads(demoPaths, gamePath) {
+  return invoke("demo_missing_wads", { demoPaths, gamePath })
+    .catch((err) => {
+      console.error("IPC Execution Error (demo_missing_wads):", err);
+      throw err;
+    });
+}
+
+/** Puts each of `wads` into the game folder's _addon, from the map mirror or
+ *  another Half-Life install on this PC (#1592): [{ name, source, from,
+ *  installedPath, error }], one per WAD. Sends `wad_download_progress`. */
+export async function getMissingWads(wads, gamePath) {
+  return invoke("get_missing_wads", { wads, gamePath })
+    .catch((err) => {
+      console.error("IPC Execution Error (get_missing_wads):", err);
+      throw err;
+    });
+}
+
 /** For a batch in the game that is open already: one line per map whose
  *  demos of `demoPaths` that game won't play on their version (#1547). */
 export async function openGameMapWarnings(demoPaths, gamePath) {

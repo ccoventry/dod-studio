@@ -22,6 +22,7 @@ pub mod headshot_louder;
 pub mod hook_dll;
 pub mod killfeed_layout;
 pub mod map_builds;
+pub mod map_wads;
 pub mod menu_scale;
 pub mod movie_copy;
 pub mod player_overrides;
