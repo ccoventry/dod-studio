@@ -67,6 +67,8 @@
     // The ticked demos; none ticked reviews every demo shown.
     window.__checked = [];
     window.__mockInvokeHandlers.start_highlight_review = ({ highlights }) => ({ count: highlights.length, launched: false });
+    // A game is running, as launched: false says, so no Steam check (#1598).
+    window.__mockInvokeHandlers.check_engine_processes = () => true;
     window.__sent = () => window.__mockInvocations
       .filter((c) => c.cmd === 'start_highlight_review')
       .map((c) => c.args.highlights.map((h) => `${h.demo}:${h.player}`));
