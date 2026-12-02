@@ -24,9 +24,8 @@
 //!   how [`is_custom_upload`] tells a spray from a wad decal; the name shape
 //!   is the fallback when the signature isn't found.
 //!
-//! The RVAs and the reading behind them are in `local/r-and-d/428/notes.md`
-//! (a working file, not in the tree); the summary is in
-//! `docs/dodstudio_commands.md`.
+//! The RVAs and the reading behind them are in `docs/goldsrc_sprays.md`;
+//! the summary is in `docs/dodstudio_commands.md`.
 //!
 //! ## Who gets which spray
 //!

@@ -3,7 +3,7 @@
 Copy this to the main checkout's `local\unattended\BRIEF.md` (gitignored), fill in every `{{...}}`,
 and point each agent's prompt at it. Placeholders:
 `{{DATE}}`, `{{RESULTS}}` (results folder), `{{SCRATCH}}` (the session scratchpad),
-`{{TEST_OUT}}` (one folder per pass on a data drive, e.g. `D:\dodstudio-tests\unattended-<date>`),
+`{{TEST_OUT}}` (one folder per pass on a data drive, e.g. `<data drive>:\dodstudio-tests\unattended-<date>`),
 `{{OFF_LIMITS}}` (PRs, issues, folders and set-ups that are the user's this pass).
 
 THIS PASS: each agent pushes its OWN branch and opens its OWN PR against dev (or a stacked base, if its
@@ -17,7 +17,8 @@ Before starting an issue: read its comments, `git branch -r | grep <issue number
 
 Repo: the main checkout (on branch dev; leave it).
 The USER'S STUDIO MAY BE RUNNING FROM IT with `npm run tauri dev` (Vite port 5173): never write tracked files
-there, never pull or switch it, never stop desktop-studio/node by name. Gitignored `local\` is fine to write.
+there, never pull or switch it, never stop desktop-studio/node by name. In gitignored `local\`, write only test DLLs (`local\test-<issue>\`),
+review stills (`local\review-images\<issue>\`) and your results file under `local\unattended\`; everything else goes in `{{TEST_OUT}}`.
 Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they apply. The user is away and
 can't test or answer. Decide the simple, safe option, write it in your results under "Decisions", and move on.
 Anything that truly needs the user goes in your results file. Decisions already made for your item are in
@@ -37,7 +38,7 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 ## Where to work
 - Your own git worktree OUTSIDE the repo: `git worktree add <repos>\wt-<topic> -b <type>/<slug>-<issue> origin/dev`
   (existing PR branch: `-b <branch> origin/<branch>`). Never switch branches in the main checkout.
-- Own CARGO_TARGET_DIR per worktree, outside the repo: `<repos>\wt-<topic>-target`. Set it for every cargo command.
+- Own CARGO_TARGET_DIR per worktree, outside the repo, beside the pass's test output: `{{TEST_OUT}}\targets\wt-<topic>`. Set it for every cargo command.
 - Studio builds need a hook DLL at `<worktree>\target\i686-pc-windows-msvc\release\dodstudio_goldsrc_hooks.dll`
   (your PR's own build, or a fresh `goldsrc-hooks` build from origin/dev). The main checkout's copy is STALE:
   fine only to satisfy the build script, never for a game test.
