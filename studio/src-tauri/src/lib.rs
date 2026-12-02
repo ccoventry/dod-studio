@@ -77,6 +77,7 @@ mod take_delete_manager;
 mod take_preview_manager;
 mod trimmed_demos;
 mod unreached_clips;
+mod update_leftovers;
 mod updater_manager;
 mod vegas_manager;
 
@@ -230,6 +231,9 @@ pub fn run() {
                     map_builds_manager::clean_leftovers_at_start(game_path);
                 });
             }
+            // The folders earlier in-app updates unpacked into the temp
+            // folder, which the updater keeps for its installer (#1595).
+            update_leftovers::clean_at_start(app.package_info().name.clone());
             // A protocol-47 convert or Undo an earlier run left half done
             // (#1553).
             protocol47_convert_manager::put_right_at_start(app.handle());

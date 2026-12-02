@@ -5,6 +5,29 @@
 
 use std::fmt::Display;
 
+/// The update folders earlier updates left in the temp folder, removed at
+/// start (`update_leftovers.rs`, #1595).
+pub fn leftovers_removed(
+    removed: usize,
+    failed: usize,
+    temp: &std::path::Path,
+    took: std::time::Duration,
+) -> String {
+    format!(
+        "[update] removed {removed} folder(s) earlier updates left in {} ({failed} could not be removed) in {} ms",
+        temp.display(),
+        took.as_millis()
+    )
+}
+
+/// One of those folders that could not be removed; the next start tries again.
+pub fn leftover_not_removed(path: &std::path::Path, err: impl Display) -> String {
+    format!(
+        "[update] could not remove {} (tried again at the next start): {err}",
+        path.display()
+    )
+}
+
 /// An update check that could not read the channel's feed.
 pub fn update_check_failed(channel: &str, err: impl Display) -> String {
     format!("[update] check on {channel} failed: {err}")
