@@ -221,23 +221,19 @@ mod tests {
         }
     }
 
-    /// A demo file that is there, removed when the test ends.
-    struct TempDemo(PathBuf);
+    /// A demo file that is there, its folder removed when the test ends
+    /// (removing only the file left one folder per run behind, #1595).
+    struct TempDemo {
+        path: PathBuf,
+        _dir: crate::test_support::Scratch,
+    }
 
     impl TempDemo {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir()
-                .join(format!("dodstudio-trimmed-demos-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = crate::test_support::Scratch::new(format_args!("trimmed_demos_{name}"));
             let path = dir.join(name);
             std::fs::write(&path, b"HLDEMO").unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDemo {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+            Self { path, _dir: dir }
         }
     }
 
@@ -265,7 +261,7 @@ mod tests {
         let demo = TempDemo::new("unreadable.dem");
         let e = TrimError::Unreadable("bad header".to_string());
         let line = cannot_play_line(
-            &demo.0,
+            &demo.path,
             &engine(ANNIVERSARY_PACKET_ENTITIES),
             &e,
             TrimmedFor::Capture,
@@ -282,7 +278,7 @@ mod tests {
     fn an_untrimmable_demo_on_pre_anniversary_is_told_to_use_the_anniversary_install() {
         let demo = TempDemo::new("big_pre.dem");
         let line = cannot_play_line(
-            &demo.0,
+            &demo.path,
             &engine(PRE_ANNIVERSARY_PACKET_ENTITIES),
             &not_enough(),
             TrimmedFor::Capture,
@@ -301,7 +297,7 @@ mod tests {
     fn an_untrimmable_demo_on_anniversary_is_never_told_to_switch_to_anniversary() {
         let demo = TempDemo::new("big_post.dem");
         let line = cannot_play_line(
-            &demo.0,
+            &demo.path,
             &engine(ANNIVERSARY_PACKET_ENTITIES),
             &not_enough(),
             TrimmedFor::Capture,
@@ -318,7 +314,12 @@ mod tests {
     fn a_review_says_to_review_without_the_demo_not_to_untick_highlights() {
         let demo = TempDemo::new("big_review.dem");
         for limit in [PRE_ANNIVERSARY_PACKET_ENTITIES, ANNIVERSARY_PACKET_ENTITIES] {
-            let line = cannot_play_line(&demo.0, &engine(limit), &not_enough(), TrimmedFor::Review);
+            let line = cannot_play_line(
+                &demo.path,
+                &engine(limit),
+                &not_enough(),
+                TrimmedFor::Review,
+            );
             assert!(line.contains("review without it"), "{line}");
             assert!(!line.contains("untick its highlights"), "{line}");
         }
@@ -333,7 +334,7 @@ mod tests {
             needed_bytes: 1,
         };
         let line = cannot_play_line(
-            &demo.0,
+            &demo.path,
             &engine(ANNIVERSARY_PACKET_ENTITIES),
             &e,
             TrimmedFor::Capture,

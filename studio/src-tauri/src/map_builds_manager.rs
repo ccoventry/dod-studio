@@ -19,7 +19,7 @@ use serde::Serialize;
 const PREVIEW_START_WAIT: Duration = Duration::from_secs(15);
 
 /// The folder holding `hl.exe` for a configured game path.
-fn game_root(game_path: &str) -> Result<PathBuf, String> {
+pub(crate) fn game_root(game_path: &str) -> Result<PathBuf, String> {
     Path::new(game_path)
         .parent()
         .filter(|root| native::shared::paths::mod_dir(root).is_dir())

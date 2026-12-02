@@ -11,6 +11,7 @@ import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { watchPreviewTrim } from './preview_trim_status.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { confirmMissingWads } from './missing_wads.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
 import { refreshAfterTyping } from './input_refresh.js';
@@ -257,6 +258,8 @@ window.addEventListener("DOMContentLoaded", () => {
       const highlights = allPreviewableStreaks(currentDemo);
       // A demo with no camera data plays as a frozen view (#920).
       if (!(await confirmNoCameraData([currentDemo], { preview: true }))) return;
+      // A map missing a WAD file stops the game as it loads (#1592).
+      if (!(await confirmMissingWads([currentDemo.path], hlPath))) return;
       // A game started with other launch settings is never sent the preview
       // (#666): asked to close it, or stop here.
       const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
