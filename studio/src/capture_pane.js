@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { pickPath } from './pick_path.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { confirmCrashMaps } from './crash_map_warnings.js';
+import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
@@ -930,8 +931,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // through capture_status instead.
   if (!listeningForExternalErrors) {
     listeningForExternalErrors = true;
+    // The missing-WAD Fatal Error names the WAD and offers it (#1592).
     listen('external_error', (event) => {
-      showToast(String(event.payload || ''), 'error', 15000);
+      showErrorBox(event.payload);
     });
     // Deleted takes free space on the Destinations drives: "Capture Output
     // Free" reads it again (the backend's free-space cache is already dropped).
@@ -1287,6 +1289,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         stopWith(String(err));
         return;
       }
+      // A map missing a WAD file stops the game as it loads (#1592).
+      if (!(await confirmMissingWads(pickedPaths, activePayload.game_path))) return precheck.stop(STRINGS.CAPTURE_PRECHECK.MAP_WADS);
 
       // Day of Defeat allows one instance, and the batch does not find that out
       // until after it has patched every demo in the queue — the engine's own

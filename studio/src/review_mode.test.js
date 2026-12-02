@@ -116,3 +116,37 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
     expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
   });
 });
+
+describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
+  const streak = () => ({ player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] });
+  const demos = () => ['a.dem', 'b.dem'].map((name) => ({ path: `C:/demos/${name}`, name, streaks: [streak()] }));
+
+  async function review(leaveOutMissingWads) {
+    const { startHighlightReview } = await import('./ipc_bridge.js');
+    startHighlightReview.mockReset();
+    startHighlightReview.mockResolvedValue({ count: 1, launched: true });
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const list = demos();
+    const button = { addEventListener: vi.fn(), disabled: false };
+    globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
+    const { startReview } = initReviewMode({
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), leaveOutMissingWads,
+    });
+    const result = await startReview(list.map((d) => d.path), { covers: 'all' });
+    return { result, sent: startHighlightReview.mock.calls[0]?.[0] };
+  }
+
+  it('asks about every reviewed demo and reviews the rest without it', async () => {
+    const leaveOut = vi.fn(async () => new Set(['C:/demos/a.dem']));
+    const { sent, result } = await review(leaveOut);
+    expect(leaveOut).toHaveBeenCalledWith(['C:/demos/a.dem', 'C:/demos/b.dem']);
+    expect(result).toBeNull();
+    expect(sent.map((h) => h.demo)).toEqual(['C:/demos/b.dem']);
+  });
+
+  it('sends nothing when every demo is left out', async () => {
+    const { sent, result } = await review(async () => new Set(['C:/demos/a.dem', 'C:/demos/b.dem']));
+    expect(sent).toBeUndefined();
+    expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
+  });
+});

@@ -6,7 +6,7 @@ vi.mock('./download_progress.js', () => ({ mapDownloadLine: vi.fn(), showBytes: 
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 import { checkDemoMaps } from './ipc_bridge.js';
-import { refreshMapWarnings, resetMapWarnings, listMapProblems, listLibraryUses } from './map_warnings.js';
+import { refreshMapWarnings, resetMapWarnings, listMapProblems, listLibraryUses, dropArrivedWads } from './map_warnings.js';
 
 const OLD = 0xbb690c32;
 const NEW = 0xe4d5f058;
@@ -101,5 +101,46 @@ describe('a file of the user\'s in dod_addon\maps (#1547)', () => {
     const [problem] = listMapProblems();
     expect(problem.addonFile).toBe('C:/g/dod_addon/maps/dod_chemille.bsp');
     expect(problem.demoPaths).toEqual(['C:/d/old.dem']);
+  });
+});
+
+describe('a map missing a WAD file is listed beside the map itself (#1592)', () => {
+  beforeEach(() => {
+    globalThis.document = { querySelector: () => null };
+    resetMapWarnings();
+  });
+
+  const withWads = (demoName, state, missingWads) => ({ ...row(demoName, state, NEW), demoPath: `C:/d/${demoName}`, missingWads });
+
+  it('lists the WADs of a map that is otherwise fine, once for all its demos', async () => {
+    checkDemoMaps.mockResolvedValue([withWads('a.dem', 'ok', ['anjou2.wad']), withWads('b.dem', 'ok', ['anjou2.wad'])]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    const problems = listMapProblems();
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatchObject({ state: 'missingWads', wads: ['anjou2.wad'], demos: ['a.dem', 'b.dem'] });
+  });
+
+  it('keeps it beside a different-version problem of the same map', async () => {
+    checkDemoMaps.mockResolvedValue([withWads('a.dem', 'wrongBuild', ['anjou2.wad'])]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    expect(listMapProblems().map((p) => p.state).sort()).toEqual(['missingWads', 'wrongBuild']);
+  });
+
+  it('clears it once the map check finds the WADs', async () => {
+    checkDemoMaps.mockResolvedValue([withWads('a.dem', 'ok', ['anjou2.wad'])]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    checkDemoMaps.mockResolvedValue([withWads('a.dem', 'ok', [])]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    expect(listMapProblems()).toHaveLength(0);
+  });
+
+  it('drops WADs got elsewhere (the ask, a toast), keeping the ones still missing (#1594 review)', async () => {
+    checkDemoMaps.mockResolvedValue([withWads('a.dem', 'ok', ['anjou2.wad', 'italy.wad'])]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    expect(dropArrivedWads(['Anjou2.WAD'])).toBe(true);
+    expect(listMapProblems()[0].wads).toEqual(['italy.wad']);
+    expect(dropArrivedWads(['other.wad'])).toBe(false);
+    expect(dropArrivedWads(['italy.wad'])).toBe(true);
+    expect(listMapProblems()).toHaveLength(0);
   });
 });

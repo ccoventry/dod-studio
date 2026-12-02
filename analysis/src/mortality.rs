@@ -158,7 +158,10 @@ pub fn with_mortality_detection(state: &mut AnalyzerState, event: &AnalyzerEvent
             Some((death_msg.victim_client_index, Mortality::Dead))
         }
 
-        AnalyzerEvent::UserMessage(UserMessage::PStatus(p_status)) => {
+        // Status 0 is a spawn. It is the only status the demos surveyed for
+        // #1591 carry in a `PStatus` (`examples/pstatus_status_probe.rs`);
+        // DoD's client reads 1 as dead, which is no spawn.
+        AnalyzerEvent::UserMessage(UserMessage::PStatus(p_status)) if p_status.status == 0 => {
             Some((p_status.client_index, Mortality::Alive))
         }
 
@@ -175,4 +178,26 @@ pub fn with_mortality_detection(state: &mut AnalyzerState, event: &AnalyzerEvent
 
         Some(())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p_status(state: &mut AnalyzerState, player: u8, status: u8) {
+        let Ok(msg) = UserMessage::new(b"PStatus", &[player, status]) else {
+            panic!("PStatus did not parse");
+        };
+        with_mortality_detection(state, &AnalyzerEvent::UserMessage(msg));
+    }
+
+    #[test]
+    fn only_a_status_0_p_status_is_a_spawn() {
+        let mut state = AnalyzerState::default();
+        state.players.push(Player::new_mock(0, "a"));
+        p_status(&mut state, 1, 1);
+        assert_eq!(state.players[0].mortality(), None);
+        p_status(&mut state, 1, 0);
+        assert!(state.players[0].is_alive());
+    }
 }
