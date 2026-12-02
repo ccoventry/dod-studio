@@ -2,7 +2,7 @@
 
 The engine reading behind `goldsrc-hooks/src/spray.rs` (HD sprays) and `goldsrc-hooks/src/spray_hltv.rs` (sprays in HLTV demos), from #428's offline pass (2026-10). How Studio and the console use it is in `docs/dodstudio_commands.md`; this file is the why.
 
-Bases: pre-Anniversary `hw.dll` 0x1d00000, 25th Anniversary `hw.dll` 0x10000000. Offsets below are `hw+`. [verified] = read in the disassembly of both builds; [inferred] = from the leaked-engine names and structure, not re-read. `tools/verify_hltv_spray_offsets.py` (with `--anniversary`) checks the HLTV offsets and registers against both builds. The 25th Anniversary movies install's `hw.dll` is byte-identical to stock's.
+Bases: pre-Anniversary `hw.dll` 0x1d00000, 25th Anniversary `hw.dll` 0x10000000. Offsets below are `hw+`. [verified] = read in the disassembly of both builds; [inferred] = from the leaked-engine names and structure, not re-read. `goldsrc-hooks/tools/verify_hltv_spray_offsets.py` (with `--anniversary`) checks the HLTV offsets and registers against both builds. The 25th Anniversary movies install's `hw.dll` is byte-identical to stock's.
 
 ## 1. Where a player's spray becomes a GL texture
 
@@ -22,7 +22,7 @@ What follows from it:
 
 - The spray is a `GLT_DECAL` upload like every decals.wad decal, iType 1 (`{`, blue 255 transparent) or 3 (gradient), so the HD decal path (#729) sees it.
 - Its name is per **slot**, not per player or content: the same player has a different name in every demo, and two players' sprays share a name across demos. **Key by content, never by name.**
-- `texture_t` (0x48 bytes) overlaps the miptex copy at +0x20: `Draw_MiptexTexture` zeroes +0x20..+0x34 and writes offsets at +0x34..+0x44, so the lump name and header are gone by upload time. The content key is therefore MD5(w, h, mip0, palette count, palette): `spray_key` in `spray.rs`, the same in `goldsrc-hooks/tools/spray_key.py`. The resource MD5 a demo and `custom.hpk` carry is over the whole WAD *file* and is not reachable at upload; `spray_key.py` prints both.
+- `texture_t` (0x48 bytes) overlaps the miptex copy at +0x20: `Draw_MiptexTexture` zeroes +0x20..+0x34 and writes offsets at +0x34..+0x44, so the lump name and header are gone by upload time. The content key is therefore MD5(w, h, mip0, palette count, palette): `spray_key` in `spray.rs`. The resource MD5 a demo and `custom.hpk` carry is over the whole WAD *file* and is not reachable at upload.
 - Telling a spray from a decals.wad decal: `gfCustomBuild == 1` during the upload [verified both builds], found by a signature in `Draw_CacheLoadFromCustom` (`68 ?? ?? ?? ?? 68 ?? ?? ?? ?? C7 05 <flag> 01 00 00 00 E8`); fallback: the 6-char `{%03i%02i` name shape.
 - `Draw_MiptexTexture` sets `tex->width/height` from the miptex header before the upload and `R_DecalShoot` sizes the decal from `texture_t` [inferred from #729], so a bigger GL texture draws at the spray's size.
 
@@ -30,7 +30,7 @@ What follows from it:
 
 - Team spray WADs: 112x112 `{LOGO` type 0x43, lump size 17470 = 40 + mips + 2 + 768 exactly, file 17520. The stock 64x64 `tempdecal.wad` carries 2 pad bytes inside `lump->size`; the team WADs none.
 - Container check (PRE `hw+0x2f490`): `WAD3`, exactly 1 lump, `infotableofs + 32 == size`, `disksize == size`, `filepos >= 12`, `filepos + disksize <= infotableofs`; the lump name is lowercased, its type isn't checked.
-- `custom.hpk`: every entry's stored resource MD5 equals the MD5 of its WAD bytes (checked over 216 entries with `spray_key.py --check`). Some entries carry a palette count of 0, which `Draw_ValidateCustomLogo` accepts and `GL_Upload8` ignores (it reads 768 bytes anyway): keyed as 256 on both sides. HPAK directory: `count`, then 144-byte entries, MD5 at +77, offset/length at +136.
+- `custom.hpk`: every entry's stored resource MD5 equals the MD5 of its WAD bytes (checked over 216 entries in #428's offline pass, with a one-off script that was not kept). Some entries carry a palette count of 0, which `Draw_ValidateCustomLogo` accepts and `GL_Upload8` ignores (it reads 768 bytes anyway): keyed as 256 on both sides. HPAK directory: `count`, then 144-byte entries, MD5 at +77, offset/length at +136.
 
 ## 2. HLTV: `TE_PLAYERDECAL` (112) in `CL_ParseTEnt`
 

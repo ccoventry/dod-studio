@@ -17,8 +17,8 @@ Before starting an issue: read its comments, `git branch -r | grep <issue number
 
 Repo: the main checkout (on branch dev; leave it).
 The USER'S STUDIO MAY BE RUNNING FROM IT with `npm run tauri dev` (Vite port 5173): never write tracked files
-there, never pull or switch it, never stop desktop-studio/node by name. In gitignored `local\`, write only test DLLs (`local\test-<issue>\`)
-and review stills (`local\review-images\<issue>\`); everything else goes in `{{TEST_OUT}}`.
+there, never pull or switch it, never stop desktop-studio/node by name. In gitignored `local\`, write only test DLLs (`local\test-<issue>\`),
+review stills (`local\review-images\<issue>\`) and your results file under `local\unattended\`; everything else goes in `{{TEST_OUT}}`.
 Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they apply. The user is away and
 can't test or answer. Decide the simple, safe option, write it in your results under "Decisions", and move on.
 Anything that truly needs the user goes in your results file. Decisions already made for your item are in
