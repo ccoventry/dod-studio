@@ -697,8 +697,8 @@ pub(super) fn streak_with_kills(
 /// the folder here put `dod_dir` one level too high, at the temp root, so
 /// the tests were writing to a single shared `%TEMP%/dod` regardless.
 /// Named after the running test, which the harness puts on the thread. That
-/// is unique per test and stable across runs, so folders are isolated
-/// without a counter that would leave a fresh one behind every run.
+/// is unique per test, so folders are isolated; `mock_config_in` removes
+/// each one when the test ends (#1595).
 fn mock_config() -> PatcherConfig {
     let tag = std::thread::current()
         .name()
@@ -916,8 +916,9 @@ fn build_agr_batch(
     ];
     let (jobs, _) = build_batch_queue(streaks, &config, &std::collections::HashMap::new()).unwrap();
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
-    // The route junction build_batch_queue made beside hl.exe: unlink it
-    // before anything deletes the tree, or the delete follows it.
+    // The route junction build_batch_queue made beside hl.exe, unlinked
+    // first so the folder's removal never has to deal with it (removing the
+    // tree drops only the link either way: test_support's junction test).
     let _ = std::fs::remove_dir(game.join("_route_0"));
     (jobs, cfg, drive, game)
 }

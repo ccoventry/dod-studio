@@ -5,7 +5,8 @@
 //! the folder when the test ends, failed test included.
 //!
 //! This is a ratchet over test code only: lines after a file's first
-//! `#[cfg(test)]`, and whole `*_tests.rs` files and `tests/` folders
+//! `#[cfg(test)]` (or `#[cfg(all(test, ...))]`), and whole `*_tests.rs` and
+//! `tests.rs` files and `tests/` folders
 //! (comments and strings blanked). Each file may have at most the
 //! `temp_dir()` calls `KNOWN` lists for it, the ones from before this check
 //! (most remove their folder themselves); a file whose count drops must lower
@@ -45,8 +46,12 @@ const KNOWN: &[(&str, usize)] = &[
     ("native/src/hlcr/take_delete.rs", 1),
     ("native/src/hlcr/take_frames.rs", 1),
     ("native/src/lib.rs", 2),
+    ("native/src/maps/bsp/tests.rs", 1),
     ("native/src/obs/encoder.rs", 1),
     ("native/src/obs/provision.rs", 1),
+    // Paths handed to code that never creates them, and the workspace
+    // guard's exit-trigger test.
+    ("native/src/patch/builder/tests.rs", 5),
     ("native/src/patch/scanner.rs", 1),
     ("native/src/player_index.rs", 1),
     ("native/src/preview_in_place.rs", 1),
@@ -80,11 +85,18 @@ const KNOWN: &[(&str, usize)] = &[
 /// How many `temp_dir()` calls the test code of `path` (relative) has.
 fn test_code_calls(rel: &str, src: &str) -> usize {
     let code = blank_comments_and_strings(src);
-    let whole = rel.ends_with("_tests.rs") || rel.contains("/tests/");
+    // A sibling `tests.rs` (`#[cfg(test)] mod tests;` in its parent) is all
+    // test code too, with no `#[cfg(test)]` line of its own.
+    let whole = rel.ends_with("_tests.rs") || rel.ends_with("/tests.rs") || rel.contains("/tests/");
     let from = if whole {
         0
     } else {
-        match code.find("#[cfg(test)]") {
+        // `#[cfg(test)]`, `#[cfg(all(test, windows))]` and the like.
+        match ["#[cfg(test)]", "#[cfg(all(test"]
+            .iter()
+            .filter_map(|marker| code.find(marker))
+            .min()
+        {
             Some(at) => at,
             None => return 0,
         }
@@ -145,6 +157,9 @@ fn only_test_code_is_counted() {
     assert_eq!(test_code_calls("native/src/x.rs", src), 1);
     assert_eq!(test_code_calls("native/src/x_tests.rs", src), 2);
     assert_eq!(test_code_calls("native/tests/x.rs", src), 2);
+    assert_eq!(test_code_calls("native/src/patch/builder/tests.rs", src), 2);
+    let windows_only = "fn app() { std::env::temp_dir(); }\n#[cfg(all(test, windows))]\nmod tests { fn t() { std::env::temp_dir(); } }\n";
+    assert_eq!(test_code_calls("native/src/z.rs", windows_only), 1);
     assert_eq!(
         test_code_calls("native/src/y.rs", "fn app() { std::env::temp_dir(); }"),
         0
