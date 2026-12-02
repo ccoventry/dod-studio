@@ -9,7 +9,8 @@
 // beside it (#828, review_hltv_picker.js).
 
 import { listen } from '@tauri-apps/api/event';
-import { startHighlightReview, stopHighlightReview, logFrontendEvent } from './ipc_bridge.js';
+import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkEngineProcesses } from './ipc_bridge.js';
+import { ensureSteamReady } from './steam_guard.js';
 import { buildReviewQueue, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
@@ -19,6 +20,17 @@ import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 
 // What settleMissingDemos answers when nothing asks about missing demos.
 const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Set() });
+
+// Whether the game (or HLAE) is running, so the review goes to it and no
+// launch needs Steam. A failed check (ipc_bridge has shown it) counts as no
+// game: the Steam check that follows is harmless when Steam is ready.
+async function gameRunning() {
+  try {
+    return await checkEngineProcesses();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Wires the Master Demo Queue's Review highlights button.
@@ -162,6 +174,11 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       // A game started with other launch settings is closed and started
       // again, if the user says so; otherwise nothing is sent (#666).
       if (!fromGame && !(await closeGameWithOtherSettings())) return STRINGS.REVIEW.NOT_STARTED;
+      // Starting the game needs Steam, as for a batch or a preview (#1598);
+      // a review sent to a running game doesn't.
+      if (!fromGame && !(await gameRunning()) && !(await ensureSteamReady())) {
+        return STRINGS.REVIEW.NOT_STARTED;
+      }
       const gap = fastForwardGap(
         document.querySelector('#review-fast-forward-cb')?.checked === true,
         document.querySelector('#review-fast-forward-gap')?.value,

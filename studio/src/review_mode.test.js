@@ -7,8 +7,10 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(()
 vi.mock('./ipc_bridge.js', () => ({
   startHighlightReview: vi.fn(),
   stopHighlightReview: vi.fn(() => Promise.resolve()),
+  checkEngineProcesses: vi.fn(() => Promise.resolve(false)),
 }));
 vi.mock('./running_game_guard.js', () => ({ closeGameWithOtherSettings: vi.fn() }));
+vi.mock('./steam_guard.js', () => ({ ensureSteamReady: vi.fn(() => Promise.resolve(true)) }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const { listen } = await import('@tauri-apps/api/event');
@@ -114,5 +116,55 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
     const { sent, result } = await review((list) => async () => ({ ok: true, touched: true, dropped: new Set(list) }));
     expect(sent).toBeUndefined();
     expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
+  });
+});
+
+describe('startReview and Steam (#1598)', () => {
+  const streak = { player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] };
+
+  async function review({ running, steamReady, fromGame = false }) {
+    const ipc = await import('./ipc_bridge.js');
+    const { ensureSteamReady } = await import('./steam_guard.js');
+    ipc.startHighlightReview.mockReset();
+    ipc.startHighlightReview.mockResolvedValue({ count: 1, launched: !running });
+    ipc.checkEngineProcesses.mockResolvedValue(running);
+    ensureSteamReady.mockReset();
+    ensureSteamReady.mockResolvedValue(steamReady);
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const list = [{ path: 'C:/demos/a.dem', name: 'a.dem', streaks: [streak] }];
+    const button = { addEventListener: vi.fn(), disabled: false };
+    globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
+    const { startReview } = initReviewMode({
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(),
+    });
+    const result = await startReview(['C:/demos/a.dem'], { covers: 'all', fromGame });
+    return { result, sent: ipc.startHighlightReview.mock.calls.length > 0, asked: ensureSteamReady.mock.calls.length, button };
+  }
+
+  it('checks Steam before it has to start the game, and starts nothing without it', async () => {
+    const { result, sent, asked, button } = await review({ running: false, steamReady: false });
+    expect(asked).toBe(1);
+    expect(sent).toBe(false);
+    expect(result).toBe(STRINGS.REVIEW.NOT_STARTED);
+    expect(button.disabled).toBe(false);
+  });
+
+  it('starts the game once Steam is ready', async () => {
+    const { result, sent, asked } = await review({ running: false, steamReady: true });
+    expect(asked).toBe(1);
+    expect(sent).toBe(true);
+    expect(result).toBeNull();
+  });
+
+  it('sends to a running game without asking about Steam', async () => {
+    const { sent, asked } = await review({ running: true, steamReady: false });
+    expect(asked).toBe(0);
+    expect(sent).toBe(true);
+  });
+
+  it("doesn't ask about Steam when the game itself asked for the review", async () => {
+    const { sent, asked } = await review({ running: false, steamReady: false, fromGame: true });
+    expect(asked).toBe(0);
+    expect(sent).toBe(true);
   });
 });
