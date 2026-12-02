@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use native::maps::build_plan;
 use native::maps::map_check::{self, MapStatus};
 use native::maps::map_fetch;
+use native::maps::map_wads;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +42,10 @@ pub struct MapCheckRow {
     /// `unreadableMap` | `unreadableDemo`
     pub state: String,
     pub detail: String,
+    /// The WAD files the map names that the game opens and can't find
+    /// (#1592): it stops with a Fatal Error loading the map. Empty when the
+    /// map has them all, embeds every texture, or is missing itself.
+    pub missing_wads: Vec<String>,
     /// Whether the demo can be played at all.
     pub playable: bool,
 }
@@ -70,7 +75,12 @@ pub async fn check_demo_maps(
     };
 
     tokio::task::spawn_blocking(move || {
-        let mut seen: HashMap<String, (MapStatus, Option<String>, Option<String>)> = HashMap::new();
+        let present_wads = map_wads::wads_in(&map_wads::wad_search_dirs(
+            &root,
+            &native::shared::paths::game_folder(),
+        ));
+        let mut seen: HashMap<String, (MapStatus, Option<String>, Option<String>, Vec<String>)> =
+            HashMap::new();
         let mut rows = Vec::with_capacity(demo_paths.len());
 
         for path in demo_paths {
@@ -94,6 +104,7 @@ pub async fn check_demo_maps(
                         addon_file: None,
                         state: "unreadableDemo".to_string(),
                         detail: e,
+                        missing_wads: Vec::new(),
                         playable: false,
                     });
                     continue;
@@ -107,14 +118,17 @@ pub async fn check_demo_maps(
                 reference.map_name,
                 reference.expected_checksum.unwrap_or(0)
             );
-            let (status, copy_beside, addon_file) = seen
+            let (status, copy_beside, addon_file, missing_wads) = seen
                 .entry(cache_key)
                 .or_insert_with(|| {
                     let status = build_plan::status_for_launch(&reference, &root);
                     let copy = copy_beside(&status, &reference, &dir);
                     let addon_file = build_plan::users_slot_file(&root, &reference.map_name)
                         .map(|p| p.to_string_lossy().into_owned());
-                    (status, copy, addon_file)
+                    let wads = map_wads::launch_map_file(&reference, &status, &root)
+                        .map(|file| map_wads::missing_for_map_file(&file, &present_wads))
+                        .unwrap_or_default();
+                    (status, copy, addon_file, wads)
                 })
                 .clone();
 
@@ -140,7 +154,8 @@ pub async fn check_demo_maps(
                 copy_beside,
                 addon_file,
                 detail: status.summary(&reference.map_name),
-                playable: status.is_playable(),
+                playable: status.is_playable() && missing_wads.is_empty(),
+                missing_wads,
                 map_name: reference.map_name,
                 expected_checksum: reference.expected_checksum,
                 state: state.to_string(),
