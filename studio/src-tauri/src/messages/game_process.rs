@@ -12,9 +12,9 @@ pub fn launch_error_box(pid: u32, text: impl Display) -> String {
 
 /// The game's Steam box was read, so the game is ended before its own exit
 /// can raise the Anniversary engine's `!m_bMounted` assert box (#1598).
-pub fn ended_game_after_steam_box(pids: &[u32]) -> String {
+pub fn ended_game_after_steam_box(pid: u32) -> String {
     format!(
-        "[launch] Steam isn't ready: ended the game (PID {pids:?}) so its exit leaves no second box"
+        "[launch] Steam isn't ready: ended the game (PID {pid}) so its exit leaves no second box"
     )
 }
 

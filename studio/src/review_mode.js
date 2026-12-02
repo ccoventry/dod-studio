@@ -9,7 +9,7 @@
 // beside it (#828, review_hltv_picker.js).
 
 import { listen } from '@tauri-apps/api/event';
-import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkEngineProcesses } from './ipc_bridge.js';
+import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunningGame } from './ipc_bridge.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { buildReviewQueue, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
@@ -21,15 +21,13 @@ import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 // What settleMissingDemos answers when nothing asks about missing demos.
 const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Set() });
 
-// Whether the game (or HLAE) is running, so the review goes to it and no
-// launch needs Steam. A failed check (ipc_bridge has shown it) counts as no
-// game: the Steam check that follows is harmless when Steam is ready.
+// Whether a game (hl.exe, as the backend decides whether to launch) is
+// running, so the review goes to it and no launch needs Steam. A failed
+// check (null) counts as no game: the Steam check that follows is harmless
+// when Steam is ready.
 async function gameRunning() {
-  try {
-    return await checkEngineProcesses();
-  } catch {
-    return false;
-  }
+  const check = await checkRunningGame();
+  return Boolean(check && check.state !== 'none');
 }
 
 /**

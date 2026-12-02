@@ -71,6 +71,28 @@ impl LaunchWatch {
     }
 }
 
+/// Ends a launch whose game showed the Steam box (#1598): the HLAE launcher
+/// and its injectors, then that game alone, `game_pid`, never another
+/// `hl.exe`.
+fn end_launch(
+    launcher: &mut native::sys::launcher::Launcher,
+    launcher_running: bool,
+    launcher_pids: &[u32],
+    game_pid: u32,
+) {
+    let launcher_pid = launcher.id();
+    if launcher_running {
+        launcher.kill();
+    }
+    for &pid in launcher_pids.iter().filter(|&&pid| pid != launcher_pid) {
+        native::sys::process::kill_pid(pid);
+    }
+    native::sys::process::kill_pid(game_pid);
+    log_markdown(&crate::messages::game_process::ended_game_after_steam_box(
+        game_pid,
+    ));
+}
+
 /// After a preview or Launch Game: reports any error box the game, the HLAE
 /// launcher or its injector shows (`native::sys::dialogs`) as an
 /// `external_error` event, each box once. Report only, unlike a batch: the
@@ -131,19 +153,8 @@ pub(crate) fn watch_for_error_dialogs(
                 let _ = app.emit("external_error", dialog.summary());
                 told.fail();
                 if dialog.is_steam_auth_failure() && game_pids.contains(&dialog.pid) {
-                    if launcher_running {
-                        launcher.kill();
-                    }
-                    for &pid in launcher_pids.iter().filter(|&&pid| pid != launcher_pid) {
-                        native::sys::process::kill_pid(pid);
-                    }
-                    for &pid in &game_pids {
-                        native::sys::process::kill_pid(pid);
-                    }
-                    log_markdown(&crate::messages::game_process::ended_game_after_steam_box(
-                        &game_pids,
-                    ));
-                    ended_for_steam.extend(&game_pids);
+                    end_launch(&mut launcher, launcher_running, &launcher_pids, dialog.pid);
+                    ended_for_steam.push(dialog.pid);
                 }
             }
             if !launcher_running

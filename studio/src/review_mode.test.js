@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(()
 vi.mock('./ipc_bridge.js', () => ({
   startHighlightReview: vi.fn(),
   stopHighlightReview: vi.fn(() => Promise.resolve()),
-  checkEngineProcesses: vi.fn(() => Promise.resolve(false)),
+  checkRunningGame: vi.fn(() => Promise.resolve({ state: "none" })),
 }));
 vi.mock('./running_game_guard.js', () => ({ closeGameWithOtherSettings: vi.fn() }));
 vi.mock('./steam_guard.js', () => ({ ensureSteamReady: vi.fn(() => Promise.resolve(true)) }));
@@ -127,7 +127,7 @@ describe('startReview and Steam (#1598)', () => {
     const { ensureSteamReady } = await import('./steam_guard.js');
     ipc.startHighlightReview.mockReset();
     ipc.startHighlightReview.mockResolvedValue({ count: 1, launched: !running });
-    ipc.checkEngineProcesses.mockResolvedValue(running);
+    ipc.checkRunningGame.mockResolvedValue({ state: running ? "match" : "none" });
     ensureSteamReady.mockReset();
     ensureSteamReady.mockResolvedValue(steamReady);
     (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
