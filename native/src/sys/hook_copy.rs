@@ -243,15 +243,17 @@ mod tests {
 
     const DLL_NAME: &str = "dodstudio_goldsrc_hooks.dll";
 
-    /// A fresh folder for one test, with a source DLL in a `build` folder.
-    fn setup(test: &str, dll: &[u8]) -> (PathBuf, PathBuf) {
-        let base = std::env::temp_dir().join(format!("hook_copy_{test}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+    /// A fresh folder for one test, with a source DLL in a `build` folder:
+    /// the folder's guard (hold it, it removes the folder, #1595), the
+    /// copies' root and the source DLL.
+    fn setup(test: &str, dll: &[u8]) -> (crate::test_support::Scratch, PathBuf, PathBuf) {
+        let base = crate::test_support::Scratch::new(format_args!("hook_copy_{test}"));
         let build = base.join("build");
         std::fs::create_dir_all(&build).unwrap();
         let source = build.join(DLL_NAME);
         std::fs::write(&source, dll).unwrap();
-        (base.join("copies"), source)
+        let root = base.join("copies");
+        (base, root, source)
     }
 
     fn copies(root: &Path) -> Vec<PathBuf> {
@@ -264,7 +266,7 @@ mod tests {
 
     #[test]
     fn a_launch_copy_has_the_source_s_bytes_name_and_path() {
-        let (root, source) = setup("copy", b"MZ DSHOOKBUILD:0.10.0+abc123\0 code");
+        let (_dir, root, source) = setup("copy", b"MZ DSHOOKBUILD:0.10.0+abc123\0 code");
         let copy = launch_copy_in(&root, &source).unwrap();
         assert_eq!(copy.file_name().unwrap(), DLL_NAME);
         assert_eq!(
@@ -290,7 +292,7 @@ mod tests {
     #[test]
     fn a_rebuild_while_a_game_holds_the_copy_gets_a_new_copy() {
         use std::os::windows::fs::OpenOptionsExt;
-        let (root, source) = setup("rebuild", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
+        let (_dir, root, source) = setup("rebuild", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
         let first = launch_copy_in(&root, &source).unwrap();
         // Open without delete or write sharing, as a loaded DLL is held.
         const FILE_SHARE_READ: u32 = 1;
@@ -317,7 +319,7 @@ mod tests {
 
     #[test]
     fn two_files_with_one_id_or_none_get_their_own_copies() {
-        let (root, source) = setup("same_id", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
+        let (_dir, root, source) = setup("same_id", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
         let a = launch_copy_in(&root, &source).unwrap();
         std::fs::write(&source, b"MZ DSHOOKBUILD:0.10.0+aaa\0 two").unwrap();
         let b = launch_copy_in(&root, &source).unwrap();
@@ -330,7 +332,7 @@ mod tests {
 
     #[test]
     fn the_copy_being_launched_and_recent_ones_are_kept() {
-        let (root, source) = setup("keep", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
+        let (_dir, root, source) = setup("keep", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
         let a = launch_copy_in(&root, &source).unwrap();
         std::fs::write(&source, b"MZ DSHOOKBUILD:0.10.0+bbb\0 two").unwrap();
         let b = launch_copy_in(&root, &source).unwrap();
@@ -350,7 +352,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_junction_among_the_copies_is_left_alone() {
-        let (root, source) = setup("junction", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
+        let (_dir, root, source) = setup("junction", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
         std::fs::create_dir_all(&root).unwrap();
         let link = root.join("link");
         let made = std::process::Command::new("cmd")
@@ -378,13 +380,13 @@ mod tests {
 
     #[test]
     fn a_dll_that_is_not_a_copy_has_no_source() {
-        let (_, source) = setup("not_a_copy", b"MZ");
+        let (_dir, _, source) = setup("not_a_copy", b"MZ");
         assert_eq!(source_of(&source), None);
     }
 
     #[test]
     fn an_idle_copy_the_setting_points_at_survives_the_start_up_clean_up() {
-        let (root, source) = setup("configured", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
+        let (_dir, root, source) = setup("configured", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
         let copy = launch_copy_in(&root, &source).unwrap();
         let later = SystemTime::now() + KEEP_AFTER_LAST_USE * 2;
         assert_eq!(remove_unused(&root, &folder_of(Some(&copy)), later), 0);
@@ -414,7 +416,7 @@ mod tests {
 
     #[test]
     fn a_labelled_copy_is_made_under_its_own_name_and_removed_when_idle() {
-        let (root, source) = setup("labelled", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
+        let (_dir, root, source) = setup("labelled", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
         let labelled = source.with_file_name("dodstudio_goldsrc_hooks_910.dll");
         std::fs::rename(&source, &labelled).unwrap();
         let copy = launch_copy_in(&root, &labelled).unwrap();
@@ -426,7 +428,7 @@ mod tests {
 
     #[test]
     fn a_missing_source_is_an_error_naming_it() {
-        let (root, source) = setup("missing", b"MZ");
+        let (_dir, root, source) = setup("missing", b"MZ");
         let missing = source.with_file_name("gone.dll");
         let err = launch_copy_in(&root, &missing).unwrap_err();
         assert!(err.contains("gone.dll"), "{err}");

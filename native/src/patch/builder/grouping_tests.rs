@@ -1,13 +1,14 @@
 use super::*;
+use crate::test_support::Scratch;
 use std::collections::HashMap;
 
 #[test]
 fn test_build_batch_queue_grouping() {
     let mut config = PatcherConfig::default();
-    let temp_game_path = std::env::temp_dir().join("dod_test_mock");
+    let temp_game_path = Scratch::new("test_mock_grouping");
     std::fs::create_dir_all(temp_game_path.join("dod")).expect("Failed to create dummy dod dir");
     config.game_path = temp_game_path.to_string_lossy().to_string();
-    config.primary_media_dir = Some(temp_game_path.clone());
+    config.primary_media_dir = Some(temp_game_path.to_path_buf());
 
     let streak1 = CaptureStreak {
         start_tick: 100,

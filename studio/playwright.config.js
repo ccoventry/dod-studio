@@ -12,6 +12,8 @@ export default defineConfig({
   // 4 workers on CI's 4-core runner (the default there is 2).
   workers: process.env.CI ? 4 : undefined,
   reporter: 'list',
+  // Removes the temp folders a stopped run left behind (#1595).
+  globalSetup: './tests/e2e/global-setup.js',
   use: {
     baseURL: 'http://localhost:5183',
     trace: 'retain-on-failure',
