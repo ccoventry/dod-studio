@@ -3,7 +3,7 @@
 // holds (#1584), kept out of detail_pane.js: which rows Select All leaves
 // for a tick by hand, and the "Use on both" click, with its Undo.
 
-import { applyAnswerToOtherCopy, restoreAnswers } from './same_highlight_answer.js';
+import { applyAnswerToOtherCopy, restoreAnswers, snapshotAnswers, unchangedSince } from './same_highlight_answer.js';
 import { CURATION } from './take_index.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { showToast } from './toast.js';
@@ -24,16 +24,26 @@ export function leftForHandTick(same, streak) {
   return !streak.curation && same.markOf(streak) === CURATION.SKIP;
 }
 
+/** The checkbox tooltip saying why Select All leaves `streak` out, or ''
+ *  when it doesn't (#1590). */
+export function handTickTitle(same, streak) {
+  if (same.repeatOf(streak)) return STRINGS.SAME_HIGHLIGHT.CHECKBOX_TITLE;
+  return leftForHandTick(same, streak) ? STRINGS.SAME_HIGHLIGHT.OTHER_COPY_SKIP_CHECKBOX_TITLE : '';
+}
+
 /**
  * Wires a row's "Use on both" button, when it has one.
  * `conflict` is the other copy as the row was drawn; `onChanged()` redraws
  * and marks the project unsaved, after the click and after an Undo.
+ * `stillInQueue(streak)`: false once a rescan or project load replaced the
+ * highlight, when Undo would change rows nobody sees (#1590).
  */
-export function wireUseOnBoth(tr, { streak, demo, conflict, onChanged }) {
+export function wireUseOnBoth(tr, { streak, demo, conflict, onChanged, stillInQueue = () => true }) {
   const button = tr.querySelector('.same-highlight-use-btn');
   if (!button || !conflict) return;
   button.addEventListener('click', () => {
     const before = applyAnswerToOtherCopy(streak, conflict.other);
+    const after = snapshotAnswers([streak, conflict.other]);
     const here = fileNameOf(demo.path);
     const there = fileNameOf(conflict.otherDemo.path);
     logFrontendEvent(STRINGS.SAME_HIGHLIGHT.usedOnBothLog(here, there));
@@ -41,12 +51,28 @@ export function wireUseOnBoth(tr, { streak, demo, conflict, onChanged }) {
     showToast(STRINGS.SAME_HIGHLIGHT.usedOnBothToast(there), 'info', UNDO_TOAST_MS, {
       action: {
         label: STRINGS.HIGHLIGHTS.UNDO,
-        onClick: () => {
-          restoreAnswers(before);
-          logFrontendEvent(STRINGS.SAME_HIGHLIGHT.usedOnBothUndoneLog(here, there));
-          onChanged();
-        },
+        onClick: () => undoUseOnBoth({ before, after, here, there, onChanged, stillInQueue }),
       },
     });
   });
+}
+
+/** The toast's Undo: puts both rows back, unless they left the queue or were
+ *  changed since the click, which it says instead of overwriting (#1590). */
+export function undoUseOnBoth({ before, after, here, there, onChanged, stillInQueue }) {
+  const S = STRINGS.SAME_HIGHLIGHT;
+  if (!after.every(({ streak }) => stillInQueue(streak))) {
+    logFrontendEvent(S.undoGoneLog(here, there));
+    showToast(S.UNDO_GONE, 'info');
+    return false;
+  }
+  if (!unchangedSince(after)) {
+    logFrontendEvent(S.undoChangedLog(here, there));
+    showToast(S.UNDO_CHANGED, 'info');
+    return false;
+  }
+  restoreAnswers(before);
+  logFrontendEvent(S.usedOnBothUndoneLog(here, there));
+  onChanged();
+  return true;
 }

@@ -1,13 +1,9 @@
 use super::bundled_hooks_dll_in;
+use crate::test_support::Scratch;
 
-fn install(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "dodstudio_bundled_dll_{name}_{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("install dir");
-    dir
+/// An empty install folder, removed when the test ends (#1595).
+fn install(name: &str) -> Scratch {
+    Scratch::new(format_args!("bundled_dll_{name}"))
 }
 
 fn put(dir: &std::path::Path, rel: &[&str]) -> std::path::PathBuf {

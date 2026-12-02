@@ -88,7 +88,8 @@ fn median(values: &mut [f64]) -> f64 {
 /// Pairs the kills of two analyses of one half and returns `b`'s clock
 /// offset from `a`'s, or `None` when fewer than [`MIN_PAIRS`] kills pair.
 ///
-/// The rule, from the script that measured WSOD25 (`local/r-and-d/708`):
+/// The rule, from the measurement over WSOD25 (#708; the finding is in
+/// `docs/goldsrc_dod_quirks.md`):
 /// kills are grouped by (killer, victim, weapon). A seed offset is the median
 /// of `b - a` for the keys whose kills count the same on both sides, paired
 /// in order of occurrence (when no key does, the densest cluster of all

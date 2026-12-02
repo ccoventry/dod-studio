@@ -411,14 +411,21 @@ export const HIGHLIGHTS_STRINGS = {
       ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`
       : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`),
     CHECKBOX_TITLE: 'Another copy of this recording in the queue has this highlight, so Select All and Review leave it out. Ticking it captures it from this demo anyway.',
+    // A kept row with no mark of its own whose other copy says Skip (#1590).
+    OTHER_COPY_SKIP_CHECKBOX_TITLE: 'Another copy of this recording says Skip for this highlight, so Select All leaves it out. Ticking it captures it anyway.',
     // Both copies were answered, differently: neither is left out.
     CONFLICT_BADGE: '⚠ Answered differently',
     conflictTitle: (demoName, folder, mark, notes) =>
       `Answered differently on the other copy: ${demoName} (${folder}) has this highlight too, answered ${mark || 'with no mark'}${notes ? ` with the note "${notes}"` : ''}. While the two answers differ, both copies stay in Review and Select All. Give them the same answer, or press Use this answer on both, to keep just one.`,
     USE_ON_BOTH: 'Use on both',
-    USE_ON_BOTH_TITLE: "Use this answer on both: puts this row's Review mark on the other copy too and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
+    USE_ON_BOTH_TITLE: "Use this answer on both: puts this row's Review mark on the other copy too (or, when this row has only a note, the other copy's mark on this one) and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
     usedOnBothToast: (other) => `Used this answer on the other copy too (${other}).`,
     usedOnBothUndoneLog: (from, to) => `[same highlight] undid using ${from}'s answer on its other copy in ${to}`,
+    // Undo refused (#1590): the rows were reloaded, or changed after the click.
+    UNDO_GONE: 'Nothing was undone: the queue changed since (a rescan, a reload or a demo removed), so those highlights are not the ones shown now. Set them by hand if needed.',
+    undoGoneLog: (from, to) => `[same highlight] Undo of ${from}'s answer on ${to} changed nothing: a highlight left the queue since`,
+    UNDO_CHANGED: 'Nothing was undone: one of the two highlights was changed after Use on both, and Undo would overwrite that. Set them by hand if needed.',
+    undoChangedLog: (from, to) => `[same highlight] Undo of ${from}'s answer on ${to} changed nothing: a highlight was changed since`,
     usedOnBothLog: (from, to) => `[same highlight] used ${from}'s answer on its other copy in ${to}`,
     // Only the copy left out was answered: shown on the kept one, never copied onto it.
     answeredOn: (mark, demoName) => (mark ? `Answered ${mark} on ${demoName}` : `Note on ${demoName}`),

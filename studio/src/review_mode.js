@@ -17,6 +17,7 @@ import { showToast } from './toast.js';
 import { watchPreviewTrim } from './preview_trim_status.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
+import { leaveOutOfReview } from './missing_wads.js';
 
 // What settleMissingDemos answers when nothing asks about missing demos.
 const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Set() });
@@ -50,10 +51,12 @@ async function gameRunning() {
  *    (a repeat -> its kept highlight's key, left out when that is in the
  *    review too) and markOf(streak) (a mark shown from another copy counts
  *    for the Review box)
+ *  - leaveOutMissingWads(paths): missing_wads.js's, resolving to the paths
+ *    whose map is missing a WAD file (#1592), said and logged there
  * Returns `{ startReview }`, which review_from_game.js starts the game's own
  * requests with (#1142).
  */
-export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS }) {
+export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview }) {
   const btn = document.querySelector('#review-highlights-btn');
   if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED };
   let answers = 0;
@@ -160,14 +163,24 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       const asked = getDemos().filter((d) => paths.includes(d.path));
       const settled = await settleMissingDemos(getDemos().filter((d) => reviewed.has(d.path)));
       if (!settled.ok) return STRINGS.REVIEW.NOT_STARTED;
+      let keptPaths = paths;
       if (settled.touched) {
         const now = getDemos();
-        const keptPaths = asked.filter((d) => now.includes(d) && !settled.dropped.has(d)).map((d) => d.path);
+        keptPaths = asked.filter((d) => now.includes(d) && !settled.dropped.has(d)).map((d) => d.path);
         ({ highlights, skipped, notChosen, repeats } = build(now, keptPaths));
         if (highlights.length === 0) {
           showToast(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP, 'info');
           return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;
         }
+      }
+      // A demo whose map is missing a WAD file stops the game as it loads
+      // (#1592): left out, with a line saying which, before the game is sent
+      // anything.
+      const noWads = await leaveOutMissingWads([...new Set(highlights.map((h) => h.demo))]);
+      if (noWads.size > 0) {
+        keptPaths = keptPaths.filter((p) => !noWads.has(p));
+        ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));
+        if (highlights.length === 0) return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;
       }
       // A game started with other launch settings is closed and started
       // again, if the user says so; otherwise nothing is sent (#666).

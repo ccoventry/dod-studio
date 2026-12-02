@@ -40,6 +40,7 @@ mod installs_manager;
 mod manifest_file;
 mod map_builds_manager;
 mod map_manager;
+mod map_wads_manager;
 mod match_group_cmd;
 mod menu_scale_manager;
 mod messages;
@@ -77,6 +78,7 @@ mod take_delete_manager;
 mod take_preview_manager;
 mod trimmed_demos;
 mod unreached_clips;
+mod update_leftovers;
 mod updater_manager;
 mod vegas_manager;
 
@@ -230,6 +232,9 @@ pub fn run() {
                     map_builds_manager::clean_leftovers_at_start(game_path);
                 });
             }
+            // The folders earlier in-app updates unpacked into the temp
+            // folder, which the updater keeps for its installer (#1595).
+            update_leftovers::clean_at_start(app.package_info().name.clone());
             // A protocol-47 convert or Undo an earlier run left half done
             // (#1553).
             protocol47_convert_manager::put_right_at_start(app.handle());
@@ -419,6 +424,8 @@ pub fn run() {
             dir_browser::count_demo_files_in_folder,
             dir_browser::scan_demo_folders,
             map_manager::check_demo_maps,
+            map_wads_manager::demo_missing_wads,
+            map_wads_manager::get_missing_wads,
             map_manager::download_map,
             map_builds_manager::add_map_build,
             map_builds_manager::plan_map_builds,

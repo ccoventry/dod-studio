@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // The game's `review_event`s as review_mode.js turns them into toasts and
 // row changes.
@@ -122,6 +122,12 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
 describe('startReview and Steam (#1598)', () => {
   const streak = { player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] };
 
+  // The other describes start reviews with Steam ready and no game running.
+  afterEach(async () => {
+    (await import('./steam_guard.js')).ensureSteamReady.mockResolvedValue(true);
+    (await import('./ipc_bridge.js')).checkRunningGame.mockResolvedValue({ state: 'none' });
+  });
+
   async function review({ running, steamReady, fromGame = false }) {
     const ipc = await import('./ipc_bridge.js');
     const { ensureSteamReady } = await import('./steam_guard.js');
@@ -166,5 +172,39 @@ describe('startReview and Steam (#1598)', () => {
     const { sent, asked } = await review({ running: false, steamReady: false, fromGame: true });
     expect(asked).toBe(0);
     expect(sent).toBe(true);
+  });
+});
+
+describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
+  const streak = () => ({ player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] });
+  const demos = () => ['a.dem', 'b.dem'].map((name) => ({ path: `C:/demos/${name}`, name, streaks: [streak()] }));
+
+  async function review(leaveOutMissingWads) {
+    const { startHighlightReview } = await import('./ipc_bridge.js');
+    startHighlightReview.mockReset();
+    startHighlightReview.mockResolvedValue({ count: 1, launched: true });
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const list = demos();
+    const button = { addEventListener: vi.fn(), disabled: false };
+    globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
+    const { startReview } = initReviewMode({
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), leaveOutMissingWads,
+    });
+    const result = await startReview(list.map((d) => d.path), { covers: 'all' });
+    return { result, sent: startHighlightReview.mock.calls[0]?.[0] };
+  }
+
+  it('asks about every reviewed demo and reviews the rest without it', async () => {
+    const leaveOut = vi.fn(async () => new Set(['C:/demos/a.dem']));
+    const { sent, result } = await review(leaveOut);
+    expect(leaveOut).toHaveBeenCalledWith(['C:/demos/a.dem', 'C:/demos/b.dem']);
+    expect(result).toBeNull();
+    expect(sent.map((h) => h.demo)).toEqual(['C:/demos/b.dem']);
+  });
+
+  it('sends nothing when every demo is left out', async () => {
+    const { sent, result } = await review(async () => new Set(['C:/demos/a.dem', 'C:/demos/b.dem']));
+    expect(sent).toBeUndefined();
+    expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
   });
 });

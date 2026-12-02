@@ -11,6 +11,7 @@ import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { watchPreviewTrim } from './preview_trim_status.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { confirmMissingWads } from './missing_wads.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
 import { refreshAfterTyping } from './input_refresh.js';
@@ -21,7 +22,7 @@ import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
 import { fileNameOf } from './path_display.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
-import { leftForHandTick, wireUseOnBoth } from './same_highlight_rows.js';
+import { leftForHandTick, handTickTitle, wireUseOnBoth } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -257,6 +258,8 @@ window.addEventListener("DOMContentLoaded", () => {
       const highlights = allPreviewableStreaks(currentDemo);
       // A demo with no camera data plays as a frozen view (#920).
       if (!(await confirmNoCameraData([currentDemo], { preview: true }))) return;
+      // A map missing a WAD file stops the game as it loads (#1592).
+      if (!(await confirmMissingWads([currentDemo.path], hlPath))) return;
       // A game started with other launch settings is never sent the preview
       // (#666): asked to close it, or stop here.
       const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
@@ -504,6 +507,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     const repeat = currentSame.repeatOf(streak);
     if (repeat && !skipped) tr.style.opacity = '0.6';
     const repeatBadge = sameHighlightNote(streak, currentSame, isVisibleStreak);
+    const handTitle = handTickTitle(currentSame, streak);
 
     const byHandMark = streak.statusByHand
       ? `<span class="status-by-hand-mark" title="${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_TITLE}" style="margin-left:4px;color:var(--text-subtle);cursor:help;">${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_MARK}</span>`
@@ -512,7 +516,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     tr.innerHTML = `
       <td>${rowNum}</td>
       <td>
-        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : (repeat ? `title="${escapeHtml(STRINGS.SAME_HIGHLIGHT.CHECKBOX_TITLE)}"` : '')} />
+        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : (handTitle ? `title="${escapeHtml(handTitle)}"` : '')} />
       </td>
       <td>
         <div style="display:flex;align-items:center;gap:4px;${isRangeModified ? 'color:var(--warn-deep);' : ''}">
@@ -599,7 +603,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
 
     // "Use on both" (#1584), with the other copy as drawn: asking
     // in the click's own turn would get the lookups from before the change.
-    wireUseOnBoth(tr, { streak, demo, conflict: currentSame.conflictOf(streak), onChanged: () => {
+    wireUseOnBoth(tr, { streak, demo, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
       renderDetailView(currentDemo, currentDemoIdx);
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
