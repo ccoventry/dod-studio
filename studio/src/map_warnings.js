@@ -22,6 +22,7 @@ import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 import { createMapBuilds, startMapBuildWarnings } from './map_builds.js';
 import { addLibraryUse, buildKey, buildText, fileName } from './map_builds_logic.js';
+import { getWads, onWadsArrived } from './missing_wads.js';
 
 /** Problem key -> { mapName, expectedChecksum, state, demos: [names], detail,
  *  copyBeside }. */
@@ -68,6 +69,7 @@ export async function refreshMapWarnings(demoPaths, gamePath) {
   if (!Array.isArray(rows)) return;
 
   for (const row of rows) {
+    if (row.mapName) syncWadProblem(row);
     if (row.mapName && row.state !== 'fromLibrary') libraryUses.delete(problemKey(row));
     // Plays right, on the build Studio puts in place (#1547).
     if (row.state === 'fromLibrary') {
@@ -108,6 +110,51 @@ export async function refreshMapWarnings(demoPaths, gamePath) {
   render();
 }
 
+/** Takes WADs that just arrived off every missing-WAD row, dropping a row
+ *  with none left. True when a row changed. */
+export function dropArrivedWads(names) {
+  const got = new Set(names.map((n) => n.toLowerCase()));
+  let changed = false;
+  for (const [key, problem] of problems) {
+    if (problem.state !== 'missingWads') continue;
+    const left = problem.wads.filter((w) => !got.has(w.toLowerCase()));
+    if (left.length === problem.wads.length) continue;
+    changed = true;
+    if (left.length === 0) problems.delete(key);
+    else problem.wads = left;
+  }
+  return changed;
+}
+
+/** A map missing WAD files is a problem of its own (#1592), beside any
+ *  about the map itself: listed while the map check finds one missing,
+ *  cleared once it finds none. */
+function syncWadProblem(row) {
+  const key = `${problemKey(row)}|wads`;
+  const wads = Array.isArray(row.missingWads) ? row.missingWads : [];
+  if (wads.length === 0) {
+    problems.delete(key);
+    return;
+  }
+  const existing = problems.get(key);
+  if (existing) {
+    existing.wads = wads;
+    if (!existing.demos.includes(row.demoName)) existing.demos.push(row.demoName);
+    if (!existing.demoPaths.includes(row.demoPath)) existing.demoPaths.push(row.demoPath);
+    return;
+  }
+  problems.set(key, {
+    mapName: row.mapName,
+    expectedChecksum: row.expectedChecksum ?? null,
+    state: 'missingWads',
+    wads,
+    demos: [row.demoName],
+    demoPaths: [row.demoPath],
+    copyBeside: null,
+    addonFile: null,
+  });
+}
+
 /** Forget everything — used when the queue is cleared. */
 export function resetMapWarnings() {
   problems = new Map();
@@ -144,6 +191,18 @@ function buildButtons(p) {
       title="${escapeHtml(STRINGS.MAP_BUILDS.ADD_BUTTON_TITLE)}">${STRINGS.MAP_BUILDS.ADD_BUTTON}</button>`;
 }
 
+/** A row's buttons: a map's builds and its download, or a map's WADs. */
+function rowButtons(p) {
+  if (p.state === 'missingWads') {
+    return `<button class="map-download-btn" data-key="${escapeHtml(p.key)}"
+      title="${escapeHtml(STRINGS.MAP_WADS.GET_BUTTON_TITLE)}">${STRINGS.MAP_WADS.GET_BUTTON}</button>`;
+  }
+  return `${buildButtons(p)}
+    <button class="map-download-btn" data-key="${p.key}">
+      ${STRINGS.MAPS.DOWNLOAD_BUTTON}
+    </button>`;
+}
+
 /** The row's note that a file of the user's in dod_addon\maps is what the
  *  game plays, so Studio's builds can't help (#1547). */
 function addonFileNote(p) {
@@ -152,7 +211,9 @@ function addonFileNote(p) {
     style="opacity:.75">, ${escapeHtml(STRINGS.MAP_BUILDS.addonFileLabel)}</span>`;
 }
 
-function label(state) {
+function label(p) {
+  const state = p.state;
+  if (state === 'missingWads') return STRINGS.MAP_WADS.label(p.wads);
   if (state === 'missing') return STRINGS.MAPS.MISSING_LABEL;
   if (state === 'wrongBuild') return STRINGS.MAPS.WRONG_BUILD_LABEL;
   return STRINGS.MAPS.UNREADABLE_LABEL;
@@ -185,13 +246,10 @@ function render() {
              style="display:flex; align-items:center; gap:8px; padding:3px 0;">
           <span style="flex:1">
             <strong>${p.mapName}</strong>
-            <span style="opacity:.75"> — ${label(p.state)}, ${demos}</span>
+            <span style="opacity:.75"> — ${escapeHtml(label(p))}, ${demos}</span>
             ${addonFileNote(p)}
           </span>
-          ${buildButtons(p)}
-          <button class="map-download-btn" data-key="${p.key}">
-            ${STRINGS.MAPS.DOWNLOAD_BUTTON}
-          </button>
+          ${rowButtons(p)}
         </div>`;
     })
     .join('');
@@ -251,6 +309,10 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
   if (!el) return;
   mapBuilds = mapBuildActions ?? createMapBuilds({ getGamePath });
   startMapBuildWarnings();
+  // WADs got from the ask before a launch, or a toast, fix rows here too.
+  onWadsArrived((names) => {
+    if (dropArrivedWads(names)) render();
+  });
 
   // The map being downloaded, for the banner's step line and bar (#957).
   let active = null;
@@ -309,15 +371,23 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       </div>`
     );
 
+    // A map that just arrived may need WADs of its own: its demos are checked
+    // again once the downloads end (#1594 review).
+    const recheck = new Set();
     for (const [i, key] of wanted.entries()) {
       const problem = problems.get(key);
       if (!problem) continue;
+      if (problem.state === 'missingWads') {
+        if ((await getWads(problem.wads, gamePath)).length === 0) problems.delete(key);
+        continue;
+      }
       const mapName = problem.mapName;
       active = { map: mapName, index: i + 1, count: wanted.length };
       showStep(null);
       try {
         const result = await downloadMap(mapName, problem.expectedChecksum, gamePath);
         problems.delete(key);
+        (problem.demoPaths || []).forEach((p) => recheck.add(p));
         showToast(
           result.alreadyCorrect
             ? STRINGS.MAPS.alreadyCorrectToast(mapName)
@@ -335,5 +405,6 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
     active = null;
     target.textContent = previous;
     render();
+    if (recheck.size > 0) await refreshMapWarnings([...recheck], gamePath);
   });
 }

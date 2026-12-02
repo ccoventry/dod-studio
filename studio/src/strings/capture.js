@@ -238,6 +238,7 @@ export const CAPTURE_STRINGS = {
     NOT_STARTED: 'Not started.',
     GAME_OPEN: 'Not started yet: the game is already open.',
     MAP_VERSIONS: 'Not started: some demos would play on another version of their map.',
+    MAP_WADS: 'Not started: a map is missing a WAD file the game needs.',
   },
   // ── capture_progress.js: the capture batch's footer line and bar (#952)
   CAPTURE_PROGRESS: {

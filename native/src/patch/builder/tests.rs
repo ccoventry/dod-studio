@@ -43,10 +43,10 @@ fn playdemo_safe_stem_disambiguates_names_sharing_a_long_prefix() {
 #[test]
 fn test_build_batch_queue_merging() {
     let mut config = PatcherConfig::default(); // pre = 200, post = 60
-    let temp_game_path = std::env::temp_dir().join("dod_test_mock");
+    let temp_game_path = Scratch::new("test_mock_merging");
     std::fs::create_dir_all(temp_game_path.join("dod")).expect("Failed to create dummy dod dir");
     config.game_path = temp_game_path.to_string_lossy().to_string();
-    config.primary_media_dir = Some(temp_game_path.clone());
+    config.primary_media_dir = Some(temp_game_path.to_path_buf());
     let raw_streaks = vec![
         CaptureStreak {
             start_tick: 1000,
@@ -391,10 +391,10 @@ fn in_obs_mode_normal_speed_puts_back_the_pinned_fps() {
 #[test]
 fn every_injected_command_fits_a_console_command_frame_and_passes_the_demo_filter() {
     let mut config = PatcherConfig::default();
-    let temp_game_path = std::env::temp_dir().join("dod_test_cbuf_len");
+    let temp_game_path = Scratch::new("test_cbuf_len");
     std::fs::create_dir_all(temp_game_path.join("dod")).expect("dummy dod dir");
     config.game_path = temp_game_path.to_string_lossy().to_string();
-    config.primary_media_dir = Some(temp_game_path.clone());
+    config.primary_media_dir = Some(temp_game_path.to_path_buf());
 
     let raw_streaks = vec![CaptureStreak {
         start_tick: 1000,
@@ -461,9 +461,9 @@ fn test_drive_headroom_omits_drive_0_when_no_block_is_routed_there() {
     // drive_headroom exactly like any other drive that received no
     // real recording block.
     let mut config = mock_config();
-    let temp_drive = std::env::temp_dir().join("dod_test_headroom_drive0_no_block");
+    let temp_drive = Scratch::new("test_headroom_drive0_no_block");
     std::fs::create_dir_all(&temp_drive).expect("failed to create dummy capture drive");
-    config.capture_directories = vec![temp_drive.clone()];
+    config.capture_directories = vec![temp_drive.to_path_buf()];
 
     let (jobs, drive_headroom) =
         build_batch_queue(Vec::new(), &config, &std::collections::HashMap::new()).unwrap();
@@ -479,9 +479,9 @@ fn test_drive_headroom_omits_drive_0_when_no_block_is_routed_there() {
 #[test]
 fn test_drive_headroom_includes_drive_0_when_a_block_actually_lands_there() {
     let mut config = mock_config();
-    let temp_drive = std::env::temp_dir().join("dod_test_headroom_drive0_with_block");
+    let temp_drive = Scratch::new("test_headroom_drive0_with_block");
     std::fs::create_dir_all(&temp_drive).expect("failed to create dummy capture drive");
-    config.capture_directories = vec![temp_drive.clone()];
+    config.capture_directories = vec![temp_drive.to_path_buf()];
     let raw_streaks = vec![streak_with_kills(1000, 1200, &[1000, 1200])];
 
     let (_jobs, drive_headroom) =
@@ -492,7 +492,7 @@ fn test_drive_headroom_includes_drive_0_when_a_block_actually_lands_there() {
         1,
         "the one real block routes to drive 0, so it should be reported"
     );
-    assert_eq!(drive_headroom[0].path, temp_drive);
+    assert_eq!(drive_headroom[0].path, *temp_drive);
     assert!(
         drive_headroom[0].free_bytes > 0 && drive_headroom[0].free_bytes < u64::MAX,
         "expected a real free-byte count for an existing directory, got {}",
@@ -506,9 +506,9 @@ fn clips_that_fit_one_at_a_time_are_planned_when_renders_free_space_while_captur
     // renders have freed the room, so two clips that only fit the drive one
     // at a time are planned rather than refused.
     let mut config = mock_config();
-    let temp_drive = std::env::temp_dir().join("dod_test_render_while_capturing_drive");
+    let temp_drive = Scratch::new("test_render_while_capturing_fits");
     std::fs::create_dir_all(&temp_drive).expect("failed to create dummy capture drive");
-    config.capture_directories = vec![temp_drive.clone()];
+    config.capture_directories = vec![temp_drive.to_path_buf()];
     let room = crate::sys::disk::get_available_bytes(&temp_drive)
         .expect("the temp drive's free space is readable")
         .saturating_sub(crate::sys::disk::MIN_DRIVE_HEADROOM_BYTES);
@@ -536,7 +536,7 @@ fn clips_that_fit_one_at_a_time_are_planned_when_renders_free_space_while_captur
     let blocks: usize = jobs.iter().map(|j| j.blocks.len()).sum();
     assert_eq!(blocks, 2);
     assert_eq!(headroom.len(), 1);
-    assert_eq!(headroom[0].path, temp_drive);
+    assert_eq!(headroom[0].path, *temp_drive);
     assert!(
         headroom[0].free_bytes >= crate::sys::disk::MIN_DRIVE_HEADROOM_BYTES,
         "the room beside one clip passes the pre-launch check"
@@ -548,9 +548,9 @@ fn a_clip_bigger_than_the_drive_is_refused_even_when_renders_free_space_while_ca
     // #861: deleting takes can't give a drive more room than it had, so a
     // clip that can't fit on its own would start a batch that can't finish.
     let mut config = mock_config();
-    let temp_drive = std::env::temp_dir().join("dod_test_render_while_capturing_drive");
+    let temp_drive = Scratch::new("test_render_while_capturing_refused");
     std::fs::create_dir_all(&temp_drive).expect("failed to create dummy capture drive");
-    config.capture_directories = vec![temp_drive.clone()];
+    config.capture_directories = vec![temp_drive.to_path_buf()];
     // Petabytes per second of footage: more than any drive has free.
     config.resolution_width = 20_000;
     config.resolution_height = 20_000;
@@ -572,7 +572,8 @@ fn test_patched_demos_land_directly_in_dod_not_on_a_capture_directory() {
     // the game's own dod/ folder (derived from game_path), regardless
     // of what capture_directories is configured to.
     let mut config = mock_config();
-    config.capture_directories = vec![std::env::temp_dir().join("dod_test_unused_capture_dir")];
+    let unused = Scratch::new("test_unused_capture_dir");
+    config.capture_directories = vec![unused.to_path_buf()];
     let raw_streaks = vec![streak_with_kills(1000, 1200, &[1000, 1200])];
 
     let (jobs, _drive_headroom) =
@@ -696,8 +697,8 @@ pub(super) fn streak_with_kills(
 /// the folder here put `dod_dir` one level too high, at the temp root, so
 /// the tests were writing to a single shared `%TEMP%/dod` regardless.
 /// Named after the running test, which the harness puts on the thread. That
-/// is unique per test and stable across runs, so folders are isolated
-/// without a counter that would leave a fresh one behind every run.
+/// is unique per test, so folders are isolated; `mock_config_in` removes
+/// each one when the test ends (#1595).
 fn mock_config() -> PatcherConfig {
     let tag = std::thread::current()
         .name()
@@ -706,8 +707,18 @@ fn mock_config() -> PatcherConfig {
     mock_config_in(&tag)
 }
 
+thread_local! {
+    /// The game folders `mock_config_in` made on this test's thread, removed
+    /// when the harness ends the thread, failed test included (#1595). The
+    /// config only carries paths, so the guards can't travel with it.
+    static GAME_FOLDERS: std::cell::RefCell<Vec<Scratch>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn mock_config_in(tag: &str) -> PatcherConfig {
-    let root = std::env::temp_dir().join(format!("dod_test_{}", tag));
+    let folder = Scratch::new(format_args!("test_{tag}"));
+    let root = folder.to_path_buf();
+    GAME_FOLDERS.with(|kept| kept.borrow_mut().push(folder));
     std::fs::create_dir_all(root.join("dod")).expect("Failed to create dummy dod dir");
     let mut config = PatcherConfig::default();
     config.game_path = root.join("hl.exe").to_string_lossy().to_string();
@@ -888,10 +899,6 @@ fn build_agr_batch(
     std::path::PathBuf,
     std::path::PathBuf,
 ) {
-    // A run that panicked last time left its folders behind.
-    let stale = std::env::temp_dir().join(format!("dod_test_{tag}"));
-    let _ = std::fs::remove_dir(stale.join("_route_0"));
-    let _ = std::fs::remove_dir_all(&stale);
     let mut config = mock_config_in(tag);
     let game = std::path::PathBuf::from(&config.game_path)
         .parent()
@@ -909,8 +916,9 @@ fn build_agr_batch(
     ];
     let (jobs, _) = build_batch_queue(streaks, &config, &std::collections::HashMap::new()).unwrap();
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
-    // The route junction build_batch_queue made beside hl.exe: unlink it
-    // before anything deletes the tree, or the delete follows it.
+    // The route junction build_batch_queue made beside hl.exe, unlinked
+    // first so the folder's removal never has to deal with it (removing the
+    // tree drops only the link either way: test_support's junction test).
     let _ = std::fs::remove_dir(game.join("_route_0"));
     (jobs, cfg, drive, game)
 }
@@ -2104,10 +2112,10 @@ fn dropping_the_workspace_guard_keeps_demos_when_a_local_copy_was_requested() {
 #[test]
 fn an_hltv_highlight_points_the_camera_at_its_player() {
     let mut config = PatcherConfig::default();
-    let temp_game_path = std::env::temp_dir().join("dod_test_mock_hltv_247");
+    let temp_game_path = Scratch::new("test_mock_hltv_247");
     std::fs::create_dir_all(temp_game_path.join("dod")).expect("Failed to create dummy dod dir");
     config.game_path = temp_game_path.to_string_lossy().to_string();
-    config.primary_media_dir = Some(temp_game_path.clone());
+    config.primary_media_dir = Some(temp_game_path.to_path_buf());
     let streak = |start: i32, spectated: bool| CaptureStreak {
         start_tick: start,
         end_tick: start,

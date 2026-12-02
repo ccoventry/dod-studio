@@ -22,15 +22,35 @@ function snapshotOf(streak) {
   return { streak, curation: streak.curation, notes: streak.notes, selected: streak.selected };
 }
 
+/** What `streaks` hold right after the button, so its Undo can tell they
+ *  were changed since (unchangedSince). */
+export function snapshotAnswers(streaks) {
+  return streaks.map(snapshotOf);
+}
+
+/** True while each highlight still holds what `snapshots` saw: an Undo then
+ *  puts back only what the button wrote, never a later change (#1590). */
+export function unchangedSince(snapshots) {
+  // No mark, no note and no tick each read the same however they are stored:
+  // a tick then an untick leaves `selected: false` where it was undefined.
+  return snapshots.every(({ streak, curation, notes, selected }) =>
+    (streak.curation || '') === (curation || '')
+    && (streak.notes || '') === (notes || '')
+    && Boolean(streak.selected) === Boolean(selected));
+}
+
 /**
- * Puts `from`'s Review mark on `to` (through setCuration, so a Skip unticks)
- * and the two notes, merged (mergedNotes), on both. Returns what Undo needs
- * (restoreAnswers). The caller redraws and marks the project unsaved.
+ * Makes the two copies agree: `from`'s Review mark goes on `to` (through
+ * setCuration, so a Skip unticks), or, when `from` has only a note, `to`'s
+ * mark goes on `from` instead of clearing it (#1590); the two notes, merged
+ * (mergedNotes), go on both. Returns what Undo needs (restoreAnswers). The
+ * caller redraws and marks the project unsaved.
  */
 export function applyAnswerToOtherCopy(from, to) {
   const before = [snapshotOf(from), snapshotOf(to)];
   const notes = mergedNotes(from.notes, to.notes);
-  setCuration(to, from.curation || '');
+  if (from.curation) setCuration(to, from.curation);
+  else if (to.curation) setCuration(from, to.curation);
   if (notes) {
     from.notes = notes;
     to.notes = notes;
