@@ -55,6 +55,11 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 - **Local branches** with no remote and no open PR, and local copies left behind their remote.
 - **Worktrees:** `git worktree list`. Remove each whose PR merged, together with its own `CARGO_TARGET_DIR`.
 - **Test files:** test DLL folders under `local\test-<n>\` whose PR merged, test output folders, and scratch files left beside the repo. `local\` and test folders are machine-specific, so this part runs on the machine that holds them.
+- **`local\` holds only what CLAUDE.md lists** (test DLLs, review stills, the demos tests read, the unattended pass's files, reference data). Propose for each top-level item outside that list: move it to the test folder, or delete it. Also flag:
+  - folders named after an issue or PR that has closed or merged, and backups of install files taken before a test whose PR is done;
+  - demos that are copies of a library demo (same size and checksum; a name alone isn't proof);
+  - a comment, doc or note that cites a file under `local\` other than a review still (CLAUDE.md: move what it relies on into `docs/`).
+- **Unattended pass files:** zip `local\unattended\results-*`, `BRIEF-*` copies and one-off scripts older than two weeks into one `archive-<from>-to-<to>.zip` there, check the zip's file count against the originals, then delete them. Keep `BRIEF.md`, `game_lock.py`, its queue, and any file a note still points at (update the note when the file moves into a zip).
 - **Leftover agent state:** the merge train's queue (`python -I tools/agent-kit/merge_train.py status`), a game lock left held (`tools/agent-kit/game_lock.py`), the agent-kit cache folder, and `git stash list`.
 - **Free space:** report free GB on the build drive and the size of each `target` folder. A full drive fails tests that check for room before they run.
 

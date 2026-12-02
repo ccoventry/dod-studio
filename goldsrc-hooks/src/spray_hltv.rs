@@ -79,7 +79,7 @@
 //!
 //! `tools/verify_hltv_spray_offsets.py` checks every offset and register
 //! above against both builds' `hw.dll`. The reading behind it is in
-//! `local/r-and-d/428/notes.md` (a working file, not in the tree).
+//! `docs/goldsrc_sprays.md`.
 
 use std::collections::HashMap;
 use std::ffi::CStr;
