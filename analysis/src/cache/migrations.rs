@@ -426,12 +426,13 @@ fn v18_to_v19(analysis: &mut Value) -> Upgrade {
 }
 
 const PROJECTILE_AT_RESPAWN: &str =
-    "a kill streak starts with a grenade or rocket kill landing as its player respawned";
+    "a kill streak holds a grenade or rocket kill landing as its player respawned";
 
 /// #1591: a grenade or rocket kill landing right after its killer's respawn
-/// joins the life it was fired in. v19 put it first in the new life's streak, so only an entry
-/// with a streak opened by such a kill can differ; every other entry is what
-/// v20 writes. Moving the kill in place would mean redoing `kill.rs`'s slot
+/// joins the life it was fired in. v19 put it in the new life's streak,
+/// anywhere in it (a kill made in the new life can come first), so an entry
+/// with such a kill in any streak can differ; every other entry is what v20
+/// writes. Moving the kill in place would mean redoing `kill.rs`'s slot
 /// split too, so the few entries that differ are read again.
 fn v19_to_v20(analysis: &mut Value) -> Upgrade {
     let Some(players) = analysis.pointer("/state/players").and_then(Value::as_array) else {
@@ -451,16 +452,15 @@ fn v19_to_v20(analysis: &mut Value) -> Upgrade {
             let Some(kills) = streak.get("kills").and_then(Value::as_array) else {
                 return Upgrade::NeedsReparse(MALFORMED);
             };
-            let Some(first) = kills.first() else {
-                continue;
-            };
-            let time = first.get(0).map(GameTime::deserialize);
-            let weapon = first.get(1).map(dod::Weapon::deserialize);
-            let (Some(Ok(time)), Some(Ok(weapon))) = (time, weapon) else {
-                return Upgrade::NeedsReparse(MALFORMED);
-            };
-            if weapon.is_projectile() && lands_at_a_respawn(&mortality, &time) {
-                return Upgrade::NeedsReparse(PROJECTILE_AT_RESPAWN);
+            for kill in kills {
+                let time = kill.get(0).map(GameTime::deserialize);
+                let weapon = kill.get(1).map(dod::Weapon::deserialize);
+                let (Some(Ok(time)), Some(Ok(weapon))) = (time, weapon) else {
+                    return Upgrade::NeedsReparse(MALFORMED);
+                };
+                if weapon.is_projectile() && lands_at_a_respawn(&mortality, &time) {
+                    return Upgrade::NeedsReparse(PROJECTILE_AT_RESPAWN);
+                }
             }
         }
     }
@@ -674,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn a_v19_entry_is_reparsed_only_when_a_streak_opens_with_a_projectile_kill_at_a_respawn() {
+    fn a_v19_entry_is_reparsed_only_when_a_streak_holds_a_projectile_kill_at_a_respawn() {
         use dod::Weapon::{K98, Stg44, StickGrenade};
         let entry = |player: Value| json!({"state": {"players": [player]}});
         // #1591: died 137.68 s, back 139.03 s, the Stick kill in that update.
@@ -686,12 +686,21 @@ mod tests {
             ))),
             Upgrade::NeedsReparse(PROJECTILE_AT_RESPAWN)
         );
+        // A kill in the new life before the old grenade lands: v19 had the
+        // grenade second, v20 moves it to the life before (#1593 review).
+        assert_eq!(
+            v19_to_v20(&mut entry(v19_player(
+                &lives,
+                &[&[], &[(140.5, K98), (141.0, StickGrenade)]]
+            ))),
+            Upgrade::NeedsReparse(PROJECTILE_AT_RESPAWN)
+        );
         for streaks in [
             // Thrown after the respawn, a hitscan kill at it, or a grenade
             // kill later in the life: what v20 writes too.
             &[&[][..], &[(143.0, StickGrenade)][..]][..],
             &[&[], &[(139.03, K98)]],
-            &[&[], &[(140.5, K98), (141.0, StickGrenade)]],
+            &[&[], &[(140.5, K98), (143.0, StickGrenade)]],
             // The first spawn has no death before it.
             &[&[(100.2, StickGrenade)]],
         ] {

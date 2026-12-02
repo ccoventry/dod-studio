@@ -106,8 +106,11 @@ pub fn use_kill_streak_updates(state: &mut AnalyzerState, event: &AnalyzerEvent)
 /// be back 1-2 s after dying, and the `PStatus` of his respawn can come in the
 /// same update as, and just ahead of, the kill of a grenade he threw before.
 /// Over 480 demos (`examples/pstatus_status_probe.rs`), 200 projectile kills
-/// landed 0-1.5 s after their killer's respawn and 2 at 2.06 and 2.12 s, the
-/// latter with the recorder never switching to a grenade after his respawn.
+/// landed 0-1.5 s after their killer's respawn, and one more moment at 2.06
+/// and 2.12 s (the same team kill seen in two recordings of one match, by a
+/// player who didn't record). No rocket kill landed near a respawn, so
+/// rockets share the grenades' bound untested. Across 494 demos no grenade
+/// kill by a living thrower fell between 1.5 and 6 s after a respawn.
 /// A grenade thrown after the respawn can't kill this soon: the switch to it,
 /// the pin pull (about 0.6 s) and a fuse of 1.5 s or more come first
 /// (`docs/goldsrc_hltv_animation_fix.md`).
