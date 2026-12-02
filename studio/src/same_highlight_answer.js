@@ -24,13 +24,14 @@ function snapshotOf(streak) {
 
 /**
  * Puts `from`'s Review mark on `to` (through setCuration, so a Skip unticks)
- * and the two notes, merged (mergedNotes), on both. Returns what Undo needs
+ * and the two notes, merged (mergedNotes), on both. A `from` with a note
+ * and no mark leaves `to`'s mark as it is (#1590). Returns what Undo needs
  * (restoreAnswers). The caller redraws and marks the project unsaved.
  */
 export function applyAnswerToOtherCopy(from, to) {
   const before = [snapshotOf(from), snapshotOf(to)];
   const notes = mergedNotes(from.notes, to.notes);
-  setCuration(to, from.curation || '');
+  if (from.curation) setCuration(to, from.curation);
   if (notes) {
     from.notes = notes;
     to.notes = notes;

@@ -41,6 +41,13 @@ describe('applyAnswerToOtherCopy', () => {
     expect(to.notes).toBe('note A / note B');
   });
 
+  it("keeps the other copy's mark when this row has only a note (#1590)", () => {
+    const from = row({ notes: 'flick' });
+    const to = row({ curation: 'Keep', selected: true });
+    applyAnswerToOtherCopy(from, to);
+    expect(to).toMatchObject({ curation: 'Keep', notes: 'flick', selected: true });
+  });
+
   it('is undone exactly, mark, note and tick on both', () => {
     const from = row({ curation: 'Skip' });
     const to = row({ curation: 'Maybe', notes: 'keep me', selected: true });

@@ -411,6 +411,8 @@ export const HIGHLIGHTS_STRINGS = {
       ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`
       : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`),
     CHECKBOX_TITLE: 'Another copy of this recording in the queue has this highlight, so Select All and Review leave it out. Ticking it captures it from this demo anyway.',
+    // A kept row with no mark of its own whose other copy says Skip (#1590).
+    OTHER_COPY_SKIP_CHECKBOX_TITLE: 'Another copy of this recording says Skip for this highlight, so Select All leaves it out. Ticking it captures it anyway.',
     // Both copies were answered, differently: neither is left out.
     CONFLICT_BADGE: '⚠ Answered differently',
     conflictTitle: (demoName, folder, mark, notes) =>

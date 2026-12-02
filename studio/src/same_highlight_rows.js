@@ -24,6 +24,13 @@ export function leftForHandTick(same, streak) {
   return !streak.curation && same.markOf(streak) === CURATION.SKIP;
 }
 
+/** The checkbox tooltip saying why Select All leaves `streak` out, or ''
+ *  when it doesn't (#1590). */
+export function handTickTitle(same, streak) {
+  if (same.repeatOf(streak)) return STRINGS.SAME_HIGHLIGHT.CHECKBOX_TITLE;
+  return leftForHandTick(same, streak) ? STRINGS.SAME_HIGHLIGHT.OTHER_COPY_SKIP_CHECKBOX_TITLE : '';
+}
+
 /**
  * Wires a row's "Use on both" button, when it has one.
  * `conflict` is the other copy as the row was drawn; `onChanged()` redraws

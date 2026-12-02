@@ -21,7 +21,7 @@ import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
 import { fileNameOf } from './path_display.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
-import { leftForHandTick, wireUseOnBoth } from './same_highlight_rows.js';
+import { leftForHandTick, handTickTitle, wireUseOnBoth } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -504,6 +504,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     const repeat = currentSame.repeatOf(streak);
     if (repeat && !skipped) tr.style.opacity = '0.6';
     const repeatBadge = sameHighlightNote(streak, currentSame, isVisibleStreak);
+    const handTitle = handTickTitle(currentSame, streak);
 
     const byHandMark = streak.statusByHand
       ? `<span class="status-by-hand-mark" title="${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_TITLE}" style="margin-left:4px;color:var(--text-subtle);cursor:help;">${STRINGS.HIGHLIGHTS.STATUS_BY_HAND_MARK}</span>`
@@ -512,7 +513,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     tr.innerHTML = `
       <td>${rowNum}</td>
       <td>
-        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : (repeat ? `title="${escapeHtml(STRINGS.SAME_HIGHLIGHT.CHECKBOX_TITLE)}"` : '')} />
+        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : (handTitle ? `title="${escapeHtml(handTitle)}"` : '')} />
       </td>
       <td>
         <div style="display:flex;align-items:center;gap:4px;${isRangeModified ? 'color:var(--warn-deep);' : ''}">
