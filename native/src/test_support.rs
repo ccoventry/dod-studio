@@ -180,6 +180,25 @@ pub(crate) fn ci_fixture_with_a_table_changed_at_the_end() -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// The builder tests' game folders hold route junctions to capture
+    /// folders (#1595): removing a scratch folder must drop the link, never
+    /// what it points at.
+    #[cfg(windows)]
+    #[test]
+    fn removing_a_scratch_folder_leaves_a_junctions_target_alone() {
+        let target = Scratch::new("test_support_junction_target");
+        std::fs::write(target.join("kept"), b"x").unwrap();
+        {
+            let holder = Scratch::new("test_support_junction_holder");
+            crate::sys::junction::create(&holder.join("_route_0"), &target).unwrap();
+            assert!(holder.join("_route_0").join("kept").exists());
+        }
+        assert!(
+            target.join("kept").exists(),
+            "the junction's target was emptied"
+        );
+    }
+
     #[test]
     fn a_scratch_directory_is_created_and_then_removed() {
         let path;
