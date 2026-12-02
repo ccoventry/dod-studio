@@ -23,8 +23,16 @@ pub fn leftovers_removed(
 /// One of those folders that could not be removed; the next start tries again.
 pub fn leftover_not_removed(path: &std::path::Path, err: impl Display) -> String {
     format!(
-        "[update] could not remove {} (tried again at the next start): {err}",
+        "[update] could not remove {} (Studio tries again at its next start): {err}",
         path.display()
+    )
+}
+
+/// The temp folder could not be listed, so no update folder was looked at.
+pub fn leftovers_unreadable(temp: &std::path::Path, err: impl Display) -> String {
+    format!(
+        "[update] could not list {} to remove earlier updates' folders: {err}",
+        temp.display()
     )
 }
 
