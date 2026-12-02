@@ -54,6 +54,8 @@
         search_stopped_early: !window.__renamed[d.path] && window.__stopped.includes(d.path),
       }));
     window.__mockInvokeHandlers.start_highlight_review = ({ highlights }) => ({ count: highlights.length, launched: false });
+    // A game is running, as launched: false says, so no Steam check (#1598).
+    window.__mockInvokeHandlers.check_running_game = () => ({ state: "match", pid: 1 });
     window.__sent = () => window.__mockInvocations
       .filter((c) => c.cmd === 'start_highlight_review')
       .map((c) => c.args.highlights.map((h) => h.demo));

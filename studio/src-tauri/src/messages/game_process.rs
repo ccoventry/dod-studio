@@ -10,6 +10,20 @@ pub fn launch_error_box(pid: u32, text: impl Display) -> String {
     format!("[launch] Error box from PID {pid}: {text}")
 }
 
+/// The game's Steam box was read, so the game is ended before its own exit
+/// can raise the Anniversary engine's `!m_bMounted` assert box (#1598).
+pub fn ended_game_after_steam_box(pid: u32) -> String {
+    format!(
+        "[launch] Steam isn't ready: ended the game (PID {pid}) so its exit leaves no second box"
+    )
+}
+
+/// A box left by a game already ended for its Steam box, answered Ignore so
+/// its exit finishes (#1598).
+pub fn answered_box_after_steam(text: impl Display) -> String {
+    format!("[launch] Answered Ignore on the game's box as it exited: {text}")
+}
+
 /// A running game that was started with other settings than Studio has now.
 /// `hook_note` is one of the `hook_*` notes below, or empty.
 #[allow(clippy::too_many_arguments)]

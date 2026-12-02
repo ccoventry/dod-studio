@@ -383,6 +383,10 @@ pub const REVIEW_GAME_NOT_FROM_STUDIO: &str = "Day of Defeat is open, but DoD St
 pub const REVIEW_GAME_LAUNCH_SETTINGS_DIFFER: &str = "Day of Defeat is open with other launch settings than DoD Studio's (another install or resolution). Close the game and press Review highlights again.";
 pub const GAME_DID_NOT_CLOSE: &str = "Day of Defeat didn't close within 10 seconds, so nothing was started. Close it yourself, then try again.";
 pub const REVIEW_GAME_DID_NOT_START: &str = "Day of Defeat didn't open within two minutes. Start it with Launch Game, then press Review highlights again.";
+/// The game Review started closed, or showed an error box, before it took the
+/// review (#1598); a box's own message, when there was one, has been shown
+/// already.
+pub const REVIEW_GAME_CLOSED_AT_START: &str = "The review didn't start: Day of Defeat closed, or showed an error box, as it opened. If it did show one, the message about it says what went wrong. Then press Review highlights again.";
 // ── review_library.rs (#848) ────────────────────────────────────────────────
 pub fn review_library_unreadable(path: &std::path::Path, e: impl Display) -> String {
     format!(

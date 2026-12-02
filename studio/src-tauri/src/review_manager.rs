@@ -85,6 +85,31 @@ fn send_to_any_game(lines: &[String]) -> Result<Option<u32>, String> {
     Ok(None)
 }
 
+/// Sends `lines` to the game DoD Studio just started once it takes commands.
+/// Gives up when `failed()` says the launch has failed (an error box, or the
+/// game gone, #1598), so the button doesn't stay disabled for the whole
+/// `wait`, or once `wait` has passed. A last send follows a failure, for a
+/// game that took commands just before its box was read.
+fn wait_and_send(
+    lines: &[String],
+    wait: Duration,
+    failed: impl Fn() -> bool,
+    send: impl Fn(&[String]) -> Result<Option<u32>, String>,
+) -> Result<u32, String> {
+    let since = Instant::now();
+    while since.elapsed() < wait {
+        let gave_up = failed();
+        if let Some(pid) = send(lines)? {
+            return Ok(pid);
+        }
+        if gave_up {
+            return Err(crate::messages::REVIEW_GAME_CLOSED_AT_START.to_string());
+        }
+        std::thread::sleep(RETRY);
+    }
+    Err(crate::messages::REVIEW_GAME_DID_NOT_START.to_string())
+}
+
 /// Starts reading `pid`'s answers, unless a thread already is.
 fn ensure_listener(app: AppHandle, pid: u32) {
     {
@@ -208,17 +233,10 @@ pub async fn start_highlight_review(
             if !native::sys::process::game_pids().is_empty() {
                 return Err(crate::messages::REVIEW_GAME_NOT_FROM_STUDIO.to_string());
             }
-            crate::game_process_manager::launch_standalone_game(app.clone()).await?;
+            let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
             let pid =
                 crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-                    let since = Instant::now();
-                    while since.elapsed() < LAUNCH_WAIT {
-                        if let Some(pid) = send_to_any_game(&line)? {
-                            return Ok(pid);
-                        }
-                        std::thread::sleep(RETRY);
-                    }
-                    Err(crate::messages::REVIEW_GAME_DID_NOT_START.to_string())
+                    wait_and_send(&line, LAUNCH_WAIT, || watch.failed(), send_to_any_game)
                 }))
                 .await?;
             (pid, true)
@@ -316,5 +334,48 @@ mod tests {
         for line in review_lines(queue, true) {
             assert!(game_remote::check_command(&line).is_ok(), "{line}");
         }
+    }
+
+    /// A launch that failed (Steam's box, the game gone) ends the wait at
+    /// once instead of after two minutes (#1598).
+    #[test]
+    fn the_wait_ends_as_soon_as_the_launch_has_failed() {
+        let started = Instant::now();
+        let result = wait_and_send(&[], LAUNCH_WAIT, || true, |_| Ok(None));
+        assert_eq!(
+            result,
+            Err(crate::messages::REVIEW_GAME_CLOSED_AT_START.to_string())
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// A game that took commands as its launch was marked failed still gets
+    /// the review; a healthy launch keeps waiting until the game listens.
+    #[test]
+    fn the_wait_sends_to_a_game_that_listens() {
+        assert_eq!(
+            wait_and_send(&[], LAUNCH_WAIT, || true, |_| Ok(Some(7))),
+            Ok(7)
+        );
+        let tries = std::cell::Cell::new(0);
+        let result = wait_and_send(
+            &[],
+            LAUNCH_WAIT,
+            || false,
+            |_| {
+                tries.set(tries.get() + 1);
+                Ok((tries.get() == 2).then_some(9))
+            },
+        );
+        assert_eq!(result, Ok(9));
+    }
+
+    #[test]
+    fn the_wait_gives_up_after_its_time() {
+        let result = wait_and_send(&[], Duration::ZERO, || false, |_| Ok(None));
+        assert_eq!(
+            result,
+            Err(crate::messages::REVIEW_GAME_DID_NOT_START.to_string())
+        );
     }
 }

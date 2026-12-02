@@ -24,6 +24,15 @@ pub struct ErrorDialog {
 }
 
 impl ErrorDialog {
+    /// The game's "Failed to initalize authentication interface" box: Steam
+    /// isn't running or isn't signed in, and the game exits once it's closed.
+    pub fn is_steam_auth_failure(&self) -> bool {
+        self.lines
+            .join(" ")
+            .to_lowercase()
+            .contains("authentication interface")
+    }
+
     /// The whole box on one line, for the log.
     pub fn full_text(&self) -> String {
         format!("\"{}\": {}", self.title, self.lines.join(" | "))
@@ -34,7 +43,7 @@ impl ErrorDialog {
     pub fn summary(&self) -> String {
         let text = self.lines.join(" ");
         let lower = text.to_lowercase();
-        if lower.contains("authentication interface") {
+        if self.is_steam_auth_failure() {
             "The game closed because Steam isn't running or isn't signed in (\"Failed to initalize authentication interface\"). Start Steam, sign in, and try again.".to_string()
         } else if lower.contains("only one instance") {
             "Day of Defeat is already running, and it only allows one copy at a time. Close it and try again.".to_string()
@@ -242,6 +251,7 @@ mod tests {
             &["Failed to initalize authentication interface. Exiting..."],
         );
         assert!(steam.summary().contains("Steam isn't running"));
+        assert!(steam.is_steam_auth_failure());
 
         let hlae = dialog(
             "HLAE Error",
@@ -270,6 +280,8 @@ mod tests {
             assert_box.summary(),
             "The game stopped on one of its own internal checks (\"Assertion failed\": !m_bMounted)."
         );
+        assert!(!hlae.is_steam_auth_failure());
+        assert!(!assert_box.is_steam_auth_failure());
     }
 
     #[test]

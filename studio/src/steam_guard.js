@@ -1,6 +1,6 @@
 // steam_guard.js
 // Checked before DoD Studio starts the game (capture batch, preview, the
-// debug Launch Game). hl.exe started without Steam exits straight away with
+// debug Launch Game, Review highlights #1598). hl.exe started without Steam exits straight away with
 // its own "Failed to initalize authentication interface" box, which doesn't
 // say Steam. Whether the account owns the game can't be checked ahead;
 // that failure is named in the batch's own error instead.
