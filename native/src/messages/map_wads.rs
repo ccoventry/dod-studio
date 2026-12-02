@@ -37,6 +37,11 @@ pub fn getting(count: usize, folder: impl Display) -> String {
     )
 }
 
+/// The mirror answered, but with something that isn't a WAD file.
+pub fn mirror_not_a_wad(url: &str) -> String {
+    format!("{url} sent something that isn't a WAD file")
+}
+
 pub fn mirror_failed(name: &str, err: &str) -> String {
     format!("- Map WADs: {name} not from the mirror ({err}); looking in the other installs")
 }

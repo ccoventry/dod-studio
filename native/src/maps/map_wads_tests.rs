@@ -139,6 +139,20 @@ fn a_texture_lump_cut_short_is_read_as_far_as_it_goes() {
     assert!(read_map_wads(&dir.join("gone.bsp")).is_err());
 }
 
+/// A web page saved as `.bsp` reads as an entity lump of ~1.95 GB; only the
+/// bytes the file has are reserved (#1594 review).
+#[test]
+fn a_lump_length_past_the_end_of_the_file_reserves_only_what_is_there() {
+    let dir = Scratch::new("map_wads_html");
+    let path = dir.join("a.bsp");
+    std::fs::write(&path, b"<!DOCTYPE html><html><body>not a map</body></html>").unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    let bytes = read_at(&mut file, 4, 1_952_981_061).unwrap();
+    assert!(bytes.capacity() < 4096, "{}", bytes.capacity());
+    // Whatever it answers for a file that isn't a map, it names no WAD.
+    assert!(read_map_wads(&path).map_or(true, |w| w.files.is_empty()));
+}
+
 #[test]
 fn every_listed_wad_counts_once_one_texture_is_outside() {
     // The engine opens the whole list, so a WAD the map takes no texture

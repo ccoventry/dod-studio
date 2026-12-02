@@ -107,12 +107,19 @@ pub fn is_safe_wad_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.'))
 }
 
-/// Where the mirror keeps a WAD: beside the game folder's own files.
+/// Where the mirror keeps a WAD: beside the game folder's own files, in
+/// lower case. The mirror's names are case-sensitive and lower case
+/// (`Anjou2.wad` is a 404 where `anjou2.wad` is there), while a map may spell
+/// the name either way (#1594 review).
 pub fn wad_url(mirror: &str, name: &str) -> Result<String, GetWadError> {
     if !is_safe_wad_name(name) {
         return Err(GetWadError::NotAWadName(name.to_string()));
     }
-    Ok(format!("{}/{}", mirror.trim_end_matches('/'), name))
+    Ok(format!(
+        "{}/{}",
+        mirror.trim_end_matches('/'),
+        name.to_ascii_lowercase()
+    ))
 }
 
 /// A file named `name` (any case) in a top-level folder of one of
@@ -173,7 +180,17 @@ pub fn get_wad(
             bytes: 0,
         });
     }
-    let (body, source) = match download(&url, on_step) {
+    // A reply that isn't a WAD (a captive portal's or an ISP's page sent as
+    // a 200) counts as the mirror failing, so another install's copy is
+    // still tried (#1594 review).
+    let from_mirror = download(&url, on_step).and_then(|body| {
+        if is_wad(&body) {
+            Ok(body)
+        } else {
+            Err(msg::mirror_not_a_wad(&url))
+        }
+    });
+    let (body, source) = match from_mirror {
         Ok(body) => (body, WadSource::Mirror(url)),
         Err(mirror_error) => {
             log_markdown(&msg::mirror_failed(name, &mirror_error));

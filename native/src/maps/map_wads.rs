@@ -146,10 +146,14 @@ pub fn read_map_wads(map: &Path) -> Result<MapWads, String> {
     Ok(MapWads { files, opened })
 }
 
-/// Up to `len` bytes at `offset`: fewer when the file ends first.
+/// Up to `len` bytes at `offset`: fewer when the file ends first. `len` comes
+/// from the file's own header, so memory is reserved only for what the file
+/// can hold: a file that isn't a BSP can claim gigabytes (#1594 review).
 fn read_at(file: &mut std::fs::File, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
+    let size = file.metadata()?.len();
+    let room = usize::try_from(size.saturating_sub(offset)).unwrap_or(usize::MAX);
     file.seek(SeekFrom::Start(offset))?;
-    let mut out = Vec::with_capacity(len);
+    let mut out = Vec::with_capacity(len.min(room));
     file.take(len as u64).read_to_end(&mut out)?;
     Ok(out)
 }

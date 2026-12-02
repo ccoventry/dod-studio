@@ -22,7 +22,7 @@ import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 import { createMapBuilds, startMapBuildWarnings } from './map_builds.js';
 import { addLibraryUse, buildKey, buildText, fileName } from './map_builds_logic.js';
-import { getWads } from './missing_wads.js';
+import { getWads, onWadsArrived } from './missing_wads.js';
 
 /** Problem key -> { mapName, expectedChecksum, state, demos: [names], detail,
  *  copyBeside }. */
@@ -108,6 +108,22 @@ export async function refreshMapWarnings(demoPaths, gamePath) {
 
   if (problems.size > 0) dismissed = false;
   render();
+}
+
+/** Takes WADs that just arrived off every missing-WAD row, dropping a row
+ *  with none left. True when a row changed. */
+export function dropArrivedWads(names) {
+  const got = new Set(names.map((n) => n.toLowerCase()));
+  let changed = false;
+  for (const [key, problem] of problems) {
+    if (problem.state !== 'missingWads') continue;
+    const left = problem.wads.filter((w) => !got.has(w.toLowerCase()));
+    if (left.length === problem.wads.length) continue;
+    changed = true;
+    if (left.length === 0) problems.delete(key);
+    else problem.wads = left;
+  }
+  return changed;
 }
 
 /** A map missing WAD files is a problem of its own (#1592), beside any
@@ -293,6 +309,10 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
   if (!el) return;
   mapBuilds = mapBuildActions ?? createMapBuilds({ getGamePath });
   startMapBuildWarnings();
+  // WADs got from the ask before a launch, or a toast, fix rows here too.
+  onWadsArrived((names) => {
+    if (dropArrivedWads(names)) render();
+  });
 
   // The map being downloaded, for the banner's step line and bar (#957).
   let active = null;
@@ -351,6 +371,9 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       </div>`
     );
 
+    // A map that just arrived may need WADs of its own: its demos are checked
+    // again once the downloads end (#1594 review).
+    const recheck = new Set();
     for (const [i, key] of wanted.entries()) {
       const problem = problems.get(key);
       if (!problem) continue;
@@ -364,6 +387,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       try {
         const result = await downloadMap(mapName, problem.expectedChecksum, gamePath);
         problems.delete(key);
+        (problem.demoPaths || []).forEach((p) => recheck.add(p));
         showToast(
           result.alreadyCorrect
             ? STRINGS.MAPS.alreadyCorrectToast(mapName)
@@ -381,5 +405,6 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
     active = null;
     target.textContent = previous;
     render();
+    if (recheck.size > 0) await refreshMapWarnings([...recheck], gamePath);
   });
 }

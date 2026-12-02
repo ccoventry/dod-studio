@@ -6,7 +6,7 @@ vi.mock('./download_progress.js', () => ({ mapDownloadLine: vi.fn(), showBytes: 
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 import { checkDemoMaps } from './ipc_bridge.js';
-import { refreshMapWarnings, resetMapWarnings, listMapProblems, listLibraryUses } from './map_warnings.js';
+import { refreshMapWarnings, resetMapWarnings, listMapProblems, listLibraryUses, dropArrivedWads } from './map_warnings.js';
 
 const OLD = 0xbb690c32;
 const NEW = 0xe4d5f058;
@@ -131,6 +131,16 @@ describe('a map missing a WAD file is listed beside the map itself (#1592)', () 
     await refreshMapWarnings(['x'], 'C:/g/hl.exe');
     checkDemoMaps.mockResolvedValue([withWads('a.dem', 'ok', [])]);
     await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    expect(listMapProblems()).toHaveLength(0);
+  });
+
+  it('drops WADs got elsewhere (the ask, a toast), keeping the ones still missing (#1594 review)', async () => {
+    checkDemoMaps.mockResolvedValue([withWads('a.dem', 'ok', ['anjou2.wad', 'italy.wad'])]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    expect(dropArrivedWads(['Anjou2.WAD'])).toBe(true);
+    expect(listMapProblems()[0].wads).toEqual(['italy.wad']);
+    expect(dropArrivedWads(['other.wad'])).toBe(false);
+    expect(dropArrivedWads(['italy.wad'])).toBe(true);
     expect(listMapProblems()).toHaveLength(0);
   });
 });

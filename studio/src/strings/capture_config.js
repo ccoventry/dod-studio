@@ -452,6 +452,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     CANCEL: 'Cancel',
     // Some WADs could not be got: nothing is started.
     stillMissing: (wads) => `Still missing ${wads.join(', ')}: nothing was started.`,
+    // The ask's answer, for the activity log (#1594 review).
+    askAnsweredLog: (maps, wads, answer) => `[map wads] asked before starting: ${maps.join(', ')} need ${wads.join(', ')}; answer: ${answer === 'get' ? 'get them and go on' : answer === 'anyway' ? 'go on anyway' : 'cancel'}`,
     // Review leaves out a demo whose map lacks a WAD (said and logged).
     reviewLeftOut: (demo, map, wads) =>
       `Left out of the review: ${demo}. Its map ${map} needs ${wads.join(', ')}, which the game can't find.`,

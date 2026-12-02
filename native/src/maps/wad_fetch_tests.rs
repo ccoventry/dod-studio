@@ -10,6 +10,51 @@ fn the_url_is_the_wad_beside_the_game_folders_files() {
         wad_url(crate::maps::DEFAULT_MIRROR, "anjou2.wad").unwrap(),
         "https://fastdl.ktpdod.com/dod/anjou2.wad"
     );
+    // The mirror's names are lower case, whatever spelling the map uses.
+    assert_eq!(
+        wad_url(crate::maps::DEFAULT_MIRROR, "Anjou2.WAD").unwrap(),
+        "https://fastdl.ktpdod.com/dod/anjou2.wad"
+    );
+}
+
+/// A mirror that answers every request with a 200 and a web page.
+fn page_mirror() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            let body = b"<html>captive portal</html>";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(body);
+        }
+    });
+    format!("http://127.0.0.1:{port}/dod/")
+}
+
+#[test]
+fn a_mirror_page_that_is_not_a_wad_falls_back_to_another_installs_copy() {
+    let dir = Scratch::new("wad_fetch_portal");
+    let other = dir.join("pre");
+    std::fs::create_dir_all(other.join("dod")).unwrap();
+    std::fs::write(other.join("dod").join("x.wad"), b"WAD3 good").unwrap();
+    let addon = dir.join("dod_addon");
+    let sources = WadSources {
+        mirror: page_mirror(),
+        installs: vec![other.clone()],
+    };
+    let outcome = get_wad("x.wad", &addon, &sources, &mut |_| {}).unwrap();
+    assert_eq!(
+        outcome.source,
+        WadSource::Copy(other.join("dod").join("x.wad"))
+    );
+    assert_eq!(std::fs::read(addon.join("x.wad")).unwrap(), b"WAD3 good");
 }
 
 #[test]

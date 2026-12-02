@@ -5,7 +5,7 @@ vi.mock('./ipc_bridge.js', () => ({ demoMissingWads: vi.fn(), getMissingWads: vi
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-import { confirmMissingWads, getWads, leaveOutOfReview, showErrorBox } from './missing_wads.js';
+import { confirmMissingWads, getWads, leaveOutOfReview, onWadsArrived, showErrorBox } from './missing_wads.js';
 import { STRINGS } from './strings.js';
 
 const found = (demoName, mapName, wads) => ({ demoPath: `C:/d/${demoName}`, demoName, mapName, wads });
@@ -102,9 +102,14 @@ describe('getting the WADs (#1592)', () => {
       { name: 'a.wad', source: 'copy', from: 'C:/pre/dod/a.wad', installedPath: 'C:/post/dod_addon/a.wad', error: null },
       { name: 'b.wad', source: null, error: 'not found' },
     ]);
+    const arrived = vi.fn();
+    const stop = onWadsArrived(arrived);
     expect(await getWads(['a.wad', 'b.wad'], 'C:/g/hl.exe', { get, toast })).toEqual(['b.wad']);
+    stop();
     expect(toast).toHaveBeenCalledWith(STRINGS.MAP_WADS.gotToast('a.wad', 'copy'), 'success');
     expect(toast).toHaveBeenCalledWith(STRINGS.MAP_WADS.failedToast('b.wad', 'not found'), 'error', 10000);
+    // The banner hears which arrived, whoever asked (#1594 review).
+    expect(arrived).toHaveBeenCalledWith(['a.wad']);
   });
 
   it('runs one download at a time', async () => {

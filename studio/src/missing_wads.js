@@ -19,6 +19,16 @@ const CHOICE = Object.freeze({ GET: 'get', ANYWAY: 'anyway' });
 // A failure names the mirror's answer and where it looked: long enough to read.
 const ERROR_TOAST_MS = 10000;
 
+// Told the names of the WADs each download got, whoever started it, so the
+// Maps needed banner drops rows the ask or a toast fixed (#1594 review).
+const arrivedListeners = new Set();
+
+/** Calls `fn(names)` with the WADs every later download gets. */
+export function onWadsArrived(fn) {
+  arrivedListeners.add(fn);
+  return () => arrivedListeners.delete(fn);
+}
+
 /** The hl.exe path as typed in Configuration now. */
 const readHlPath = () => document.querySelector('#hl-path-input')?.value?.trim() || '';
 
@@ -87,7 +97,10 @@ async function runDownload(wads, gamePath, { get, toast }) {
     if (r.error) toast(STRINGS.MAP_WADS.failedToast(r.name, r.error), 'error', ERROR_TOAST_MS);
     else toast(STRINGS.MAP_WADS.gotToast(r.name, r.source), 'success');
   }
-  return stillMissing(wads, results);
+  const missing = stillMissing(wads, results);
+  const arrived = wads.filter((w) => !missing.includes(w));
+  if (arrived.length) arrivedListeners.forEach((fn) => fn(arrived));
+  return missing;
 }
 
 /** What the backend says about `demoPaths`; an empty list when the check
@@ -122,6 +135,8 @@ export async function confirmMissingWads(demoPaths, gamePath, { find = (...a) =>
     ],
     details: maps.map((m) => ({ primary: m.map, secondary: S.detail(m.wads, m.demos) })),
   });
+  // A log from someone whose game then stopped shows they were warned.
+  logFrontendEvent(S.askAnsweredLog(maps.map((m) => m.map), wadsOf(found), answer));
   if (answer === CHOICE.ANYWAY) return true;
   if (answer !== CHOICE.GET) return false;
   const missing = await get(wadsOf(found), gamePath);
