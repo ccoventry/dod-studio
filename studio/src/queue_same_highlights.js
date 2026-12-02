@@ -23,6 +23,7 @@ export const NO_SAME_HIGHLIGHTS = Object.freeze({
   answeredElsewhereOf: () => null,
   markOf: (streak) => streak.curation,
   reviewSkips: () => new Map(),
+  holds: () => false,
 });
 
 const NONE = Object.freeze({
@@ -119,5 +120,9 @@ export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, no
     logged = nothing && logged === null ? null : key;
   }
 
-  return { current, repeatOf, conflictOf, answeredElsewhereOf, markOf, reviewSkips, logChanges };
+  /** Whether `streak` is still one of the queue's highlights: a rescan or a
+   *  project load replaces them all (#1590). */
+  const holds = (streak) => (getDemos() || []).some((d) => (d.streaks || []).includes(streak));
+
+  return { current, repeatOf, conflictOf, answeredElsewhereOf, markOf, reviewSkips, logChanges, holds };
 }

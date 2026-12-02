@@ -421,6 +421,11 @@ export const HIGHLIGHTS_STRINGS = {
     USE_ON_BOTH_TITLE: "Use this answer on both: puts this row's Review mark on the other copy too and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
     usedOnBothToast: (other) => `Used this answer on the other copy too (${other}).`,
     usedOnBothUndoneLog: (from, to) => `[same highlight] undid using ${from}'s answer on its other copy in ${to}`,
+    // Undo refused (#1590): the rows were reloaded, or changed after the click.
+    UNDO_GONE: 'Nothing was undone: the queue was rescanned or reloaded since, so those highlights are not the ones shown now. Set them by hand if needed.',
+    undoGoneLog: (from, to) => `[same highlight] Undo of ${from}'s answer on ${to} changed nothing: the queue was rescanned or reloaded since`,
+    UNDO_CHANGED: 'Nothing was undone: one of the two highlights was changed after Use on both, and Undo would overwrite that. Set them by hand if needed.',
+    undoChangedLog: (from, to) => `[same highlight] Undo of ${from}'s answer on ${to} changed nothing: a highlight was changed since`,
     usedOnBothLog: (from, to) => `[same highlight] used ${from}'s answer on its other copy in ${to}`,
     // Only the copy left out was answered: shown on the kept one, never copied onto it.
     answeredOn: (mark, demoName) => (mark ? `Answered ${mark} on ${demoName}` : `Note on ${demoName}`),

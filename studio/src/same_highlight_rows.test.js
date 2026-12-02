@@ -3,8 +3,48 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-const { handTickTitle } = await import('./same_highlight_rows.js');
+const { handTickTitle, undoUseOnBoth } = await import('./same_highlight_rows.js');
+const { applyAnswerToOtherCopy, snapshotAnswers } = await import('./same_highlight_answer.js');
+const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
+
+describe('Undo of Use on both (#1590)', () => {
+  function used() {
+    const from = { kills: [], curation: 'Skip' };
+    const to = { kills: [], curation: 'Keep', notes: 'mine', selected: true };
+    const before = applyAnswerToOtherCopy(from, to);
+    const after = snapshotAnswers([from, to]);
+    const onChanged = vi.fn();
+    const undo = (stillInQueue = () => true) =>
+      undoUseOnBoth({ before, after, here: 'a.dem', there: 'b.dem', onChanged, stillInQueue });
+    return { from, to, onChanged, undo };
+  }
+
+  it('puts both rows back when nothing changed since', () => {
+    const { to, onChanged, undo } = used();
+    expect(undo()).toBe(true);
+    expect(to).toMatchObject({ curation: 'Keep', notes: 'mine', selected: true });
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('changes nothing, and says so, once a rescan or load replaced the rows', () => {
+    showToast.mockClear();
+    const { to, onChanged, undo } = used();
+    expect(undo(() => false)).toBe(false);
+    expect(to.curation).toBe('Skip');
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.UNDO_GONE, 'info');
+  });
+
+  it('never overwrites a change made after the click', () => {
+    showToast.mockClear();
+    const { to, undo } = used();
+    to.curation = 'Maybe';
+    expect(undo()).toBe(false);
+    expect(to.curation).toBe('Maybe');
+    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.UNDO_CHANGED, 'info');
+  });
+});
 
 const same = ({ repeat = null, mark = null } = {}) => ({ repeatOf: () => repeat, markOf: () => mark });
 

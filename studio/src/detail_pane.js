@@ -600,7 +600,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
 
     // "Use on both" (#1584), with the other copy as drawn: asking
     // in the click's own turn would get the lookups from before the change.
-    wireUseOnBoth(tr, { streak, demo, conflict: currentSame.conflictOf(streak), onChanged: () => {
+    wireUseOnBoth(tr, { streak, demo, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
       renderDetailView(currentDemo, currentDemoIdx);
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();

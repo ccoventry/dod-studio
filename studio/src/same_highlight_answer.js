@@ -22,6 +22,19 @@ function snapshotOf(streak) {
   return { streak, curation: streak.curation, notes: streak.notes, selected: streak.selected };
 }
 
+/** What `streaks` hold right after the button, so its Undo can tell they
+ *  were changed since (unchangedSince). */
+export function snapshotAnswers(streaks) {
+  return streaks.map(snapshotOf);
+}
+
+/** True while each highlight still holds what `snapshots` saw: an Undo then
+ *  puts back only what the button wrote, never a later change (#1590). */
+export function unchangedSince(snapshots) {
+  return snapshots.every(({ streak, curation, notes, selected }) =>
+    streak.curation === curation && streak.notes === notes && streak.selected === selected);
+}
+
 /**
  * Puts `from`'s Review mark on `to` (through setCuration, so a Skip unticks)
  * and the two notes, merged (mergedNotes), on both. A `from` with a note
