@@ -353,6 +353,14 @@ class TrainTests(unittest.TestCase):
         self.assertIn("also #4", result.reason)
         self.assertEqual(result.untouched, [1, 2, 4])
 
+    def test_a_real_run_stops_before_anything_at_a_stacked_child_without_findings(self):
+        gh = FakeGh({1: pr([(GREEN, "")]), 2: pr([(GREEN, "")], base="feat/1", comments=[])})
+        gh.retarget_after_views(2, 3)
+        clock = FakeClock()
+        result = mt.Train(gh, mt.Options(interval_secs=30, timeout_secs=600), clock=clock, sleep=clock.sleep,
+                          out=lambda _l: None).run([1, 2])
+        self.assertEqual((result.stopped_at, result.merged, gh.calls), (2, [], []))
+
     def test_a_merged_pr_without_findings_is_not_reported(self):
         _gh, result, _lines = run_train({1: pr([(GREEN, "")], state="MERGED", comments=[])}, [1], dry_run=True)
         self.assertEqual(result.findings_missing, [])
