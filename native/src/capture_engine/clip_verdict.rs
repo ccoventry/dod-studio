@@ -336,6 +336,7 @@ mod tests {
             record_stop_tick: 0,
             ramped_gaps: 0,
             plan,
+            planned_bytes: 0,
         }
     }
 

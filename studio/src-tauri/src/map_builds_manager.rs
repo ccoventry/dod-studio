@@ -319,6 +319,7 @@ mod tests {
                     record_stop_tick: 1,
                     ramped_gaps: 0,
                     plan: None,
+                    planned_bytes: 0,
                 })
                 .collect(),
         }

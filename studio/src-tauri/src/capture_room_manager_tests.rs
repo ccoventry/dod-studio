@@ -14,12 +14,13 @@ fn block(start: i32, stop: i32) -> CaptureBlock {
         record_stop_tick: stop,
         ramped_gaps: 0,
         plan: None,
+        planned_bytes: 0,
     }
 }
 
 #[test]
 fn a_record_marker_finds_its_block_by_tick_past_a_skipped_demo() {
-    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)], 3000);
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
     let start = |b: &RoomBlock| b.start_tick;
     let stop = |b: &RoomBlock| b.stop_tick;
     assert_eq!(resolve_block(&blocks, 0, Some(100), start), 0);
@@ -206,14 +207,61 @@ fn a_rendered_take_cleanup_keeps_stops_counting() {
     assert!(!pending_take(&facts(Some(native::hlcr::capture_room::FINISHED_GRACE))).render_coming);
 }
 
+/// #1497: each block is checked against the bytes the planner routed it by,
+/// whatever its record span. A merged block and a block of a 30 fps demo
+/// came out of a share of the batch total by span at 1.10x and 0.55x of
+/// what the plan counted on, on the golden batch.
 #[test]
-fn each_block_gets_the_planners_share_by_its_record_span() {
-    let blocks = room_blocks(&[block(0, 100), block(200, 500)], 4000);
-    assert_eq!(blocks[0].ticks, 100);
-    assert_eq!(blocks[0].planned_bytes, 1000);
-    assert_eq!(blocks[1].planned_bytes, 3000);
-    // A block with no span still counts one tick rather than dividing by 0.
-    let blocks = room_blocks(&[block(5, 5)], 10);
-    assert_eq!(blocks[0].ticks, 1);
-    assert_eq!(blocks[0].planned_bytes, 10);
+fn each_block_keeps_the_figure_the_planner_routed_it_by() {
+    let mut short_span_big_clip = block(0, 100);
+    short_span_big_clip.planned_bytes = 5000;
+    let mut long_span_small_clip = block(200, 1200);
+    long_span_small_clip.planned_bytes = 2000;
+    let blocks = room_blocks(&[short_span_big_clip, long_span_small_clip]);
+    let planned: Vec<u64> = blocks.iter().map(|b| b.planned_bytes).collect();
+    assert_eq!(planned, vec![5000, 2000]);
+    // Nothing learned yet: a clip needs what the planner priced it at.
+    let state = State::default();
+    assert_eq!(state.sizes.estimate(blocks[0].planned_bytes), 5000);
+}
+
+/// #1497: the game passed the boundary before the hold reached it, so the
+/// block the watcher waited for starts recording. The watch moves to the
+/// block after it, where the hold now lands, instead of waiting on a clip
+/// already recording while the next one starts unchecked.
+#[test]
+fn a_clip_starting_during_a_watch_moves_the_watch_to_the_next_boundary() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = State {
+        watching: Some(1),
+        next_start: 1,
+        ..State::default()
+    };
+    assert_eq!(state.clip_started(&blocks, Some(300), true), None);
+    assert_eq!(state.recording, Some(1));
+    assert_eq!(state.watching, Some(2));
+    // The watcher that waited for block 1 doesn't end: it goes on with 2.
+    assert!(!state.end_watch(1));
+    assert_eq!(state.watching, Some(2));
+    assert!(state.end_watch(2));
+    assert_eq!(state.watching, None);
+    // With no watcher the caller checks the boundary after the clip itself.
+    assert_eq!(state.clip_started(&blocks, Some(500), true), Some(2));
+    // A batch the hook doesn't run can't hold: nothing to check.
+    let mut patched = State::default();
+    assert_eq!(patched.clip_started(&blocks, Some(100), false), None);
+}
+
+/// A clip from before the watched block (a marker naming an earlier tick
+/// resolves to the cursor) never moves the watch back.
+#[test]
+fn a_watch_never_moves_back() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = State {
+        watching: Some(2),
+        next_start: 1,
+        ..State::default()
+    };
+    assert_eq!(state.clip_started(&blocks, Some(300), true), None);
+    assert_eq!(state.watching, Some(2));
 }

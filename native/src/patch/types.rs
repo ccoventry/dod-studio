@@ -257,6 +257,14 @@ pub struct CaptureBlock {
     /// `None` when the highlight's kills have no `viewdemo` times to plan from.
     #[serde(default)]
     pub plan: Option<crate::hlcr::take_plan::TakePlan>,
+    /// What this recording is expected to need on its capture drive: the
+    /// figure `build_batch_queue` routed it to the drive by. Render While
+    /// Capturing checks each clip's room against this same figure, so a
+    /// running batch never holds for room the plan didn't count on (#1497).
+    /// Only the batch being built carries it: it is not saved with the take
+    /// (0 in a block read back from disk).
+    #[serde(skip)]
+    pub planned_bytes: u64,
 }
 
 #[derive(Debug, Clone)]

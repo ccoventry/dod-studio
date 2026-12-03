@@ -524,7 +524,10 @@ fn clips_that_fit_one_at_a_time_are_planned_when_renders_free_space_while_captur
         ]
     };
     config.capture_fps = 1;
-    let per_fps = estimate_batch_capture_bytes(&streaks()[..1], &config).max(1);
+    let per_fps = estimate_batch_capture_blocks(&streaks()[..1], &config)
+        .iter()
+        .sum::<u64>()
+        .max(1);
     config.capture_fps = ((room as f64 * 0.6) / per_fps as f64).ceil() as i32;
 
     let refused = build_batch_queue(streaks(), &config, &std::collections::HashMap::new());
@@ -2210,11 +2213,16 @@ fn the_batch_estimate_bills_each_highlight_and_never_under_counts_a_merge() {
     // Two seconds each at 100 ticks a second.
     let streaks = vec![streak(1000, 1200), streak(1100, 1300)];
     let one = crate::sys::disk::calculate_raw_sequence_bytes(100, 100, 10, 2.0);
-    assert_eq!(estimate_batch_capture_bytes(&streaks, &config), 2 * one);
+    let total = |s: &[CaptureStreak]| {
+        estimate_batch_capture_blocks(s, &config)
+            .iter()
+            .sum::<u64>()
+    };
+    assert_eq!(total(&streaks), 2 * one);
     // The two overlap and merge into one three-second block, which needs less.
     let merged = crate::sys::disk::calculate_raw_sequence_bytes(100, 100, 10, 3.0);
-    assert!(merged <= estimate_batch_capture_bytes(&streaks, &config));
-    assert_eq!(estimate_batch_capture_bytes(&[], &config), 0);
+    assert!(merged <= total(&streaks));
+    assert_eq!(total(&[]), 0);
 
     // Per drive (#716): the two that merge are one block, billed at both
     // estimates; one far later, and another player's, are blocks of their own.

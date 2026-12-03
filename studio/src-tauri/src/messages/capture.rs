@@ -238,6 +238,14 @@ pub fn room_going_on(clip: usize, free: impl Display, waited_secs: f64) -> Strin
     )
 }
 
+/// A clip started before the hold reached the game, so the hold lands before
+/// the clip after it (#1497). Clip numbers count from 1.
+pub fn room_hold_moved_on(started: usize, next: usize) -> String {
+    format!(
+        "[render-while-capturing] Clip {started} started before the hold reached the game; holding before clip {next} instead until it has room"
+    )
+}
+
 /// A hold starts: renders of the takes on the clip's drive go first (#1438).
 pub fn room_renders_first(drive: &str) -> String {
     format!(
