@@ -440,8 +440,6 @@ export const RENDER_STRINGS = {
     stoppedToast: (clip, reason) =>
       `The batch stopped before clip ${clip}: ${reason}. The clips recorded so far are kept.`,
     queueFailed: (err) => `Couldn't queue a recorded clip for rendering: ${err}`,
-    // `reason` comes from the backend's catalog (#1613): which clips have no planned size.
-    unplannedToast: (reason) => `Render While Capturing: ${reason}.`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {

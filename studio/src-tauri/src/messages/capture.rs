@@ -315,7 +315,7 @@ pub fn room_hold_unreadable(clip: usize, drive: &str, waited_secs: f64) -> Strin
 }
 
 /// Why some of a batch's clips are checked against another clip's figure
-/// (#1613): they carry no planned size. For the log line and the toast.
+/// (#1613): they carry no planned size. For the activity log.
 pub fn room_unplanned_borrowed_reason(unplanned: usize, total: usize) -> String {
     if unplanned == 1 {
         format!(
@@ -329,12 +329,12 @@ pub fn room_unplanned_borrowed_reason(unplanned: usize, total: usize) -> String 
 }
 
 /// Why a batch only holds to keep its drives' headroom free (#1613): none of
-/// its clips carries a planned size. For the log line and the toast.
+/// its clips carries a planned size. For the activity log.
 pub fn room_unplanned_headroom_reason(total: usize) -> String {
     let which = if total == 1 {
-        "the batch's one clip has no planned size".to_string()
+        "The batch's one clip has no planned size".to_string()
     } else {
-        format!("none of the batch's {total} clips has a planned size")
+        format!("None of the batch's {total} clips has a planned size")
     };
     format!(
         "{which}, so the batch holds only when a drive gets down to the space a capture keeps free; renders still run beside it"
@@ -494,11 +494,11 @@ mod tests {
         );
         assert_eq!(
             room_unplanned_headroom_reason(1),
-            "the batch's one clip has no planned size, so the batch holds only when a drive gets down to the space a capture keeps free; renders still run beside it"
+            "The batch's one clip has no planned size, so the batch holds only when a drive gets down to the space a capture keeps free; renders still run beside it"
         );
         assert!(
             room_unplanned_headroom_reason(4)
-                .starts_with("none of the batch's 4 clips has a planned size, so")
+                .starts_with("None of the batch's 4 clips has a planned size, so")
         );
         assert_eq!(room_unplanned_clips("x"), "[render-while-capturing] x");
     }

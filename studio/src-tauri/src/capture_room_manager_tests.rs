@@ -1,3 +1,4 @@
+use super::lines::slip_line;
 use super::*;
 
 fn block(start: i32, stop: i32) -> CaptureBlock {
@@ -284,7 +285,7 @@ fn a_batch_with_no_planned_sizes_still_checks_the_headroom() {
     assert!(matches!(decide(&inputs), RoomDecision::CannotFit { .. }));
 }
 
-/// #1613: the log and the toast say why a batch with unplanned clips is
+/// #1613: the log says why a batch with unplanned clips is
 /// checked less closely, in words that fit it.
 #[test]
 fn the_unplanned_line_fits_the_batch() {
@@ -338,17 +339,17 @@ fn a_slipped_clip_names_the_figures_and_drive_of_its_own_boundary() {
         drive: drive_label(&blocks[1].folder),
     };
     assert_eq!(
-        slip_line(&blocks, 1, 2, Some(&check(20 * GB, 16 * GB))),
+        slip_line(&blocks, 1, 1, Some(&check(20 * GB, 16 * GB))),
         crate::messages::capture::room_clip_slipped_short(2, look(20 * GB, 16 * GB))
     );
     // Not short: the hold waited for a clip to spare, or was lifting.
     assert_eq!(
-        slip_line(&blocks, 1, 2, Some(&check(20 * GB, 22 * GB))),
+        slip_line(&blocks, 1, 1, Some(&check(20 * GB, 22 * GB))),
         crate::messages::capture::room_clip_slipped_with_room(2, look(20 * GB, 22 * GB))
     );
     // The last clip slipping past says so too.
     assert_eq!(
-        slip_line(&blocks, 2, 3, Some(&check(20 * GB, 16 * GB))),
+        slip_line(&blocks, 2, 2, Some(&check(20 * GB, 16 * GB))),
         crate::messages::capture::room_clip_slipped_short(
             3,
             crate::messages::capture::RoomLook {
@@ -365,12 +366,73 @@ fn a_slipped_clip_names_the_figures_and_drive_of_its_own_boundary() {
 fn a_slipped_clip_without_its_own_look_names_no_figures() {
     let blocks = three_drives();
     let slipped = crate::messages::capture::room_clip_slipped(3);
-    assert_eq!(slip_line(&blocks, 0, 3, Some(&check(2, 1))), slipped);
-    assert_eq!(slip_line(&blocks, 2, 3, None), slipped);
+    assert_eq!(slip_line(&blocks, 0, 2, Some(&check(2, 1))), slipped);
+    assert_eq!(slip_line(&blocks, 2, 2, None), slipped);
     assert_eq!(
-        slip_line(&blocks, 7, 8, Some(&check(2, 1))),
+        slip_line(&blocks, 7, 7, Some(&check(2, 1))),
         crate::messages::capture::room_clip_slipped(8)
     );
+}
+
+/// #1613: the batch's last clip slipping past still gets its line, before
+/// anything about where the hold lands (here nothing: no clip is left).
+#[test]
+fn a_move_past_the_last_clip_still_names_the_clip_that_started() {
+    let blocks = three_drives();
+    let short = check(2, 1);
+    assert_eq!(
+        moved_lines(&blocks, 2, &[2], 3, Some(&short)),
+        vec![slip_line(&blocks, 2, 2, Some(&short))]
+    );
+    assert_eq!(
+        moved_lines(&blocks, 0, &[0], 1, Some(&short)),
+        vec![
+            slip_line(&blocks, 0, 0, Some(&short)),
+            crate::messages::capture::room_hold_moved_on(2),
+            crate::messages::capture::room_renders_first(&drive_label(&blocks[1].folder)),
+        ]
+    );
+}
+
+/// #1613: two clips that start between two looks each get a line, and only
+/// the one the look was for gets its figures.
+#[test]
+fn every_clip_that_slipped_gets_its_own_line() {
+    let blocks = three_drives();
+    let short = check(2, 1);
+    let lines = moved_lines(&blocks, 0, &[0, 1], 2, Some(&short));
+    assert_eq!(lines[0], slip_line(&blocks, 0, 0, Some(&short)));
+    assert_eq!(lines[1], crate::messages::capture::room_clip_slipped(2));
+    assert_eq!(lines[2], crate::messages::capture::room_hold_moved_on(3));
+}
+
+/// #1613: each clip that starts during a watch is kept for the watcher to
+/// log once; a new hold starts with none.
+#[test]
+fn clips_starting_during_a_watch_are_handed_to_the_watcher_once() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = State::default();
+    state.start_watch(1);
+    state.next_start = 1;
+    state.clip_started(&blocks, Some(300), true);
+    state.clip_started(&blocks, Some(500), true);
+    assert_eq!(state.take_slipped(), vec![1, 2]);
+    assert_eq!(state.take_slipped(), Vec::<usize>::new());
+    state.clip_started(&blocks, Some(500), true);
+    state.start_watch(0);
+    assert_eq!(state.take_slipped(), Vec::<usize>::new());
+}
+
+/// #1613: a finished watch clears the hold line only when no newer hold has
+/// started since.
+#[test]
+fn a_hold_line_is_stale_only_with_no_watch_running() {
+    let mut state = State::default();
+    assert!(state.hold_line_is_stale());
+    state.start_watch(2);
+    assert!(!state.hold_line_is_stale());
+    assert!(state.end_watch(2));
+    assert!(state.hold_line_is_stale());
 }
 
 #[test]

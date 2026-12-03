@@ -85,10 +85,14 @@ pub(super) trait WatchEnv {
     fn is_over(&self) -> bool;
     /// The block the hold waits to have room for; `None` ends the watch.
     fn watching(&self) -> Option<usize>;
-    /// A clip started meanwhile and moved the watch from block `from` on to
-    /// block `next`. `last` is the last look at `from`'s boundary, if any:
-    /// what the clip that started had to record with (#1613).
-    fn send_moved(&self, from: usize, next: usize, last: Option<&Check>);
+    /// The blocks that started since the last call while the watch waited
+    /// for their room, oldest first (#1613).
+    fn take_slipped(&self) -> Vec<usize>;
+    /// Clips started meanwhile (the blocks in `slipped`) and moved the watch
+    /// from block `from` on to block `next`. `last` is the last look at
+    /// `from`'s boundary, if any: what block `from`'s clip had to record
+    /// with (#1613).
+    fn send_moved(&self, from: usize, slipped: &[usize], next: usize, last: Option<&Check>);
     /// The first look at block `next`'s boundary after a move: what it
     /// needs (#1613). Once per move; the first hold's is said when it starts.
     fn send_boundary(&self, next: usize, check: &Check);
@@ -151,7 +155,8 @@ pub(super) fn run_watch(env: &impl WatchEnv) {
         };
         if watched != Some(next) {
             if let Some(from) = watched {
-                env.send_moved(from, next, measured.last_check.as_ref());
+                let slipped = env.take_slipped();
+                env.send_moved(from, &slipped, next, measured.last_check.as_ref());
                 measured = Measured {
                     unannounced: true,
                     ..Measured::default()
@@ -160,6 +165,14 @@ pub(super) fn run_watch(env: &impl WatchEnv) {
             watched = Some(next);
         }
         let look = env.look(next);
+        if env.watching() != Some(next) {
+            // A clip started during the look and moved the watch on. The
+            // look may have counted that clip twice, as the one recording and
+            // as the one after the boundary, so it neither makes room nor
+            // stands as what the clip started with: the next pass moves on
+            // (#1613).
+            continue;
+        }
         let Some(check) = look.check else {
             // Can't read the drive, or the clip recording is the last:
             // don't hold on a guess.
