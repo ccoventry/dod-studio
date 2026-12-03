@@ -57,8 +57,9 @@ struct RoomBlock {
     folder: PathBuf,
     /// What the planner routed this block to its drive by
     /// (`CaptureBlock::planned_bytes`), the figure the size model learns
-    /// against and never goes above (#1497).
-    planned_bytes: u64,
+    /// against and never goes above (#1497); `None` when the block was not
+    /// planned ([`unplanned_fallback`], #1613).
+    planned_bytes: Option<u64>,
     /// The ticks its `START_RECORD` and `STOP_RECORD` markers name.
     start_tick: i64,
     stop_tick: i64,
@@ -168,12 +169,13 @@ impl State {
 
     /// Block `index`'s take settled holding `settled` bytes (`None`: it
     /// didn't). A whole take is a pending one a render will free, and teaches
-    /// the size model; a partial one is never rendered or deleted from here,
-    /// so it stays out of both and a hold never waits for its space.
+    /// the size model when the planner priced it; a partial one is never
+    /// rendered or deleted from here, so it stays out of both and a hold
+    /// never waits for its space.
     fn take_settled(
         &mut self,
         index: usize,
-        planned_bytes: u64,
+        planned_bytes: Option<u64>,
         settled: Option<u64>,
         partial: bool,
     ) {
@@ -184,7 +186,10 @@ impl State {
         match settled {
             Some(bytes) if partial => self.partial.push((index, bytes)),
             Some(bytes) => {
-                self.sizes.learn(bytes, planned_bytes);
+                // An unplanned take has nothing to learn a share against.
+                if let Some(planned) = planned_bytes {
+                    self.sizes.learn(bytes, planned);
+                }
                 self.recorded.push((index, bytes));
                 self.handed_over.insert(index, Instant::now());
             }
@@ -256,6 +261,9 @@ fn pending_take(take: &TakeFacts) -> PendingTake {
 pub(crate) struct CaptureRoom {
     app: AppHandle,
     blocks: Vec<RoomBlock>,
+    /// What a block with no planned figure is checked against
+    /// ([`unplanned_fallback`]).
+    unplanned_bytes: Option<u64>,
     session_id: String,
     capture_fps: i32,
     capture_mode: String,
@@ -284,6 +292,29 @@ fn room_blocks(blocks: &[CaptureBlock]) -> Vec<RoomBlock> {
             source_streak_indices: b.source_streak_indices.clone(),
         })
         .collect()
+}
+
+/// What a block with no planned figure is checked against (#1613): the
+/// largest the planner gave any block of the batch, so an unplanned clip
+/// never starts unchecked and is never counted as needing nothing, while
+/// the hold stays on a figure the plan placed somewhere rather than a
+/// guess of its own (the guess was #1497's bug). `None` when no block has
+/// one: those clips' room is not checked, and the batch never holds for
+/// them.
+fn unplanned_fallback(blocks: &[RoomBlock]) -> Option<u64> {
+    blocks.iter().filter_map(|b| b.planned_bytes).max()
+}
+
+/// What `block`'s clip is expected to need: the size model's figure for its
+/// planned bytes, or for `unplanned_bytes` ([`unplanned_fallback`]) when it
+/// has none; `None` when neither is known.
+fn clip_estimate(
+    sizes: &ClipSizeModel,
+    block: &RoomBlock,
+    unplanned_bytes: Option<u64>,
+) -> Option<u64> {
+    let planned = block.planned_bytes.or(unplanned_bytes)?;
+    Some(sizes.estimate(planned))
 }
 
 fn policy(app: &AppHandle) -> CleanupPolicy {
@@ -344,9 +375,20 @@ impl CaptureRoom {
             renders,
             can_hold,
         ));
+        let blocks = room_blocks(blocks);
+        let unplanned_bytes = unplanned_fallback(&blocks);
+        let unplanned = blocks.iter().filter(|b| b.planned_bytes.is_none()).count();
+        if unplanned > 0 {
+            log_markdown(&crate::messages::capture::room_unplanned_clips(
+                unplanned,
+                blocks.len(),
+                unplanned_bytes.map(format_gb),
+            ));
+        }
         Arc::new(Self {
             app,
-            blocks: room_blocks(blocks),
+            blocks,
+            unplanned_bytes,
             session_id,
             capture_fps,
             capture_mode,
@@ -372,10 +414,11 @@ impl CaptureRoom {
         lock_or_recover(&self.state)
     }
 
-    /// What the next clip after `after` needs, or `None` after the last.
+    /// What block `index`'s clip is expected to need ([`clip_estimate`]);
+    /// `None` after the last block, or for an unplanned clip in a batch with
+    /// no planned figure at all.
     fn clip_bytes(&self, state: &State, index: usize) -> Option<u64> {
-        let block = self.blocks.get(index)?;
-        Some(state.sizes.estimate(block.planned_bytes))
+        clip_estimate(&state.sizes, self.blocks.get(index)?, self.unplanned_bytes)
     }
 
     /// The batch's pending takes on `volume`, priced from their renders.
@@ -655,16 +698,30 @@ impl WatchEnv for CaptureRoom {
         self.lock().watching
     }
 
-    /// Says so, and puts the renders of takes on block `next`'s drive first.
-    fn send_moved(&self, next: usize) {
+    /// Says so, with what the clip that started recorded with, and puts the
+    /// renders of takes on block `next`'s drive first.
+    fn send_moved(&self, from: usize, next: usize, last: Option<&Check>) {
         // Past the last block nothing is left to hold for: the next look
         // finds no clip and lets the batch go.
         let Some(block) = self.blocks.get(next) else {
             return;
         };
+        // The clip that slipped past the hold records without the room it
+        // was held for: the log says how far short, so a full drive later
+        // in the batch can be traced back to it (#1613).
+        let shortfall = last.map(|check| crate::messages::capture::RoomShortfall {
+            needed: format_gb(check.needed),
+            free: format_gb(check.free),
+            drive: self
+                .blocks
+                .get(from)
+                .map(|b| drive_label(&b.folder))
+                .unwrap_or_default(),
+        });
         log_markdown(&crate::messages::capture::room_hold_moved_on(
             next,
             next + 1,
+            shortfall,
         ));
         self.app
             .state::<RenderManager>()

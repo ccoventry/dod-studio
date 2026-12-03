@@ -329,10 +329,14 @@ fn each_block_carries_the_bytes_the_plan_routed_it_by() {
     let (jobs, _headroom) = build_golden_batch(&streaks, &config);
     let blocks: Vec<&crate::patch::types::CaptureBlock> =
         jobs.iter().flat_map(|job| job.blocks.iter()).collect();
-    let planned: Vec<u64> = plan_batch(&streaks, &config)
+    let planned: Vec<Option<u64>> = plan_batch(&streaks, &config)
         .iter()
         .zip(&jobs)
-        .flat_map(|(pass, job)| job.blocks.iter().map(|b| pass.block_bytes[b.block_index]))
+        .flat_map(|(pass, job)| {
+            job.blocks
+                .iter()
+                .map(|b| Some(pass.block_bytes[b.block_index]))
+        })
         .collect();
     assert_eq!(
         blocks.iter().map(|b| b.planned_bytes).collect::<Vec<_>>(),
@@ -347,17 +351,21 @@ fn each_block_carries_the_bytes_the_plan_routed_it_by() {
         .iter()
         .map(|&i| block_byte_estimate(&config, &streaks[i], FPS))
         .sum();
-    assert!(merged.planned_bytes > 0 && merged.planned_bytes < sum_of_parts);
+    assert!(
+        merged
+            .planned_bytes
+            .is_some_and(|b| b > 0 && b < sum_of_parts)
+    );
     let slow = blocks
         .iter()
         .find(|b| b.source_streak_indices == [7])
         .expect("charlie's block");
     assert_eq!(
         slow.planned_bytes,
-        block_byte_estimate(&config, &streaks[7], 30.0)
+        Some(block_byte_estimate(&config, &streaks[7], 30.0))
     );
     assert_ne!(
         slow.planned_bytes,
-        block_byte_estimate(&config, &streaks[7], FPS)
+        Some(block_byte_estimate(&config, &streaks[7], FPS))
     );
 }

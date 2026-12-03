@@ -14,7 +14,7 @@ fn block(start: i32, stop: i32) -> CaptureBlock {
         record_stop_tick: stop,
         ramped_gaps: 0,
         plan: None,
-        planned_bytes: 0,
+        planned_bytes: None,
     }
 }
 
@@ -57,8 +57,8 @@ fn a_partial_take_is_never_counted_on_to_free_space() {
         recording: Some(1),
         ..State::default()
     };
-    state.take_settled(0, 100, Some(4 * GB), false);
-    state.take_settled(1, 100, Some(5 * GB), true);
+    state.take_settled(0, Some(100), Some(4 * GB), false);
+    state.take_settled(1, Some(100), Some(5 * GB), true);
     assert_eq!(state.settling, 0);
     assert_eq!(state.recording, None);
     assert_eq!(state.recorded, vec![(0, 4 * GB)]);
@@ -86,7 +86,7 @@ fn a_partial_take_is_never_counted_on_to_free_space() {
 
     // A take that never settled is in neither list.
     state.settling = 1;
-    state.take_settled(2, 100, None, false);
+    state.take_settled(2, Some(100), None, false);
     assert_eq!((state.recorded.len(), state.partial.len()), (1, 1));
 }
 
@@ -214,15 +214,60 @@ fn a_rendered_take_cleanup_keeps_stops_counting() {
 #[test]
 fn each_block_keeps_the_figure_the_planner_routed_it_by() {
     let mut short_span_big_clip = block(0, 100);
-    short_span_big_clip.planned_bytes = 5000;
+    short_span_big_clip.planned_bytes = Some(5000);
     let mut long_span_small_clip = block(200, 1200);
-    long_span_small_clip.planned_bytes = 2000;
+    long_span_small_clip.planned_bytes = Some(2000);
     let blocks = room_blocks(&[short_span_big_clip, long_span_small_clip]);
-    let planned: Vec<u64> = blocks.iter().map(|b| b.planned_bytes).collect();
-    assert_eq!(planned, vec![5000, 2000]);
+    let planned: Vec<Option<u64>> = blocks.iter().map(|b| b.planned_bytes).collect();
+    assert_eq!(planned, vec![Some(5000), Some(2000)]);
     // Nothing learned yet: a clip needs what the planner priced it at.
     let state = State::default();
-    assert_eq!(state.sizes.estimate(blocks[0].planned_bytes), 5000);
+    assert_eq!(clip_estimate(&state.sizes, &blocks[0], None), Some(5000));
+}
+
+/// #1613: a block with no planned size is "not planned", never "needs
+/// nothing": it is checked as the batch's largest planned clip, so it
+/// can't start unchecked.
+#[test]
+fn an_unplanned_clip_is_checked_as_the_batch_largest_planned_clip() {
+    let mut big = block(0, 100);
+    big.planned_bytes = Some(5000);
+    let mut small = block(200, 300);
+    small.planned_bytes = Some(2000);
+    let blocks = room_blocks(&[big, small, block(400, 500)]);
+    let fallback = unplanned_fallback(&blocks);
+    assert_eq!(fallback, Some(5000));
+    let sizes = ClipSizeModel::default();
+    assert_eq!(clip_estimate(&sizes, &blocks[2], fallback), Some(5000));
+    // A planned block keeps its own figure.
+    assert_eq!(clip_estimate(&sizes, &blocks[1], fallback), Some(2000));
+}
+
+/// #1613: with no planned size anywhere there is nothing to check against,
+/// so no clip's room is checked (the batch never holds) rather than every
+/// clip counted as needing nothing or a guess the plan never made.
+#[test]
+fn a_batch_with_no_planned_sizes_checks_no_room() {
+    let blocks = room_blocks(&[block(0, 100), block(200, 300)]);
+    let fallback = unplanned_fallback(&blocks);
+    assert_eq!(fallback, None);
+    assert_eq!(
+        clip_estimate(&ClipSizeModel::default(), &blocks[0], fallback),
+        None
+    );
+}
+
+/// #1613: an unplanned take has no planned figure to learn a share against:
+/// it is still a pending take a render frees, but teaches the model nothing.
+#[test]
+fn an_unplanned_take_teaches_the_size_model_nothing() {
+    let mut state = State {
+        settling: 1,
+        ..State::default()
+    };
+    state.take_settled(0, None, Some(4000), false);
+    assert_eq!(state.recorded, vec![(0, 4000)]);
+    assert_eq!(state.sizes, ClipSizeModel::default());
 }
 
 /// #1497: the game passed the boundary before the hold reached it, so the

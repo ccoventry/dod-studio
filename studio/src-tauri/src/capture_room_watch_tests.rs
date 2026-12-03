@@ -41,6 +41,8 @@ struct Fake {
     looks: Cell<usize>,
     scene: Box<dyn Fn(usize, usize) -> Scene>,
     events: RefCell<Vec<Event>>,
+    /// Each move's block it left and the last look at it.
+    moves: RefCell<Vec<(usize, Option<Check>)>>,
 }
 
 fn block(start: i32) -> CaptureBlock {
@@ -57,7 +59,7 @@ fn block(start: i32) -> CaptureBlock {
         record_stop_tick: start + 100,
         ramped_gaps: 0,
         plan: None,
-        planned_bytes: 0,
+        planned_bytes: None,
     }
 }
 
@@ -80,6 +82,7 @@ impl Fake {
             looks: Cell::new(0),
             scene: Box::new(scene),
             events: RefCell::new(Vec::new()),
+            moves: RefCell::new(Vec::new()),
         }
     }
 
@@ -111,7 +114,8 @@ impl WatchEnv for Fake {
     fn watching(&self) -> Option<usize> {
         self.state.borrow().watching
     }
-    fn send_moved(&self, next: usize) {
+    fn send_moved(&self, from: usize, next: usize, last: Option<&Check>) {
+        self.moves.borrow_mut().push((from, last.cloned()));
         self.push(Event::Moved(next));
     }
     fn look(&self, next: usize) -> Look {
@@ -307,6 +311,52 @@ fn a_look_that_cannot_measure_while_a_clip_starts_moves_the_watch_on() {
             Event::GoingOn(2),
             Event::Cleared,
         ]
+    );
+}
+
+/// #1613: a clip that starts while the hold waits for its room records
+/// without it; the move hands on the last look at its boundary, for the log.
+#[test]
+fn a_clip_that_starts_short_of_room_hands_its_shortfall_to_the_move() {
+    let fake = Fake::new(|next, n| Scene {
+        look: if next == 1 { short_by_4_gb() } else { fits() },
+        clip_starts: (next == 1 && n == 2).then_some(300),
+    });
+    let events = fake.run();
+    assert!(events.contains(&Event::Moved(2)));
+    assert_eq!(*fake.moves.borrow(), vec![(1, short_by_4_gb().check)]);
+}
+
+/// A move before any look could measure the drive has no shortfall to say.
+#[test]
+fn a_move_with_nothing_measured_hands_no_shortfall() {
+    let fake = Fake::new(|next, _| Scene {
+        look: if next == 1 { unreadable() } else { fits() },
+        clip_starts: (next == 1).then_some(300),
+    });
+    fake.run();
+    assert_eq!(*fake.moves.borrow(), vec![(1, None)]);
+}
+
+/// #1613: the log says what the clip that slipped past a hold started with.
+#[test]
+fn the_moved_on_line_names_the_shortfall_and_drive() {
+    use crate::messages::capture::{RoomShortfall, room_hold_moved_on};
+    assert_eq!(
+        room_hold_moved_on(
+            2,
+            3,
+            Some(RoomShortfall {
+                needed: "20.0 GB",
+                free: "16.0 GB",
+                drive: "F:".into(),
+            })
+        ),
+        "[render-while-capturing] Clip 2 started before the hold reached the game, with 16.0 GB free on F: of the 20.0 GB the hold waited for; holding before clip 3 instead until it has room"
+    );
+    assert_eq!(
+        room_hold_moved_on::<&str>(2, 3, None),
+        "[render-while-capturing] Clip 2 started before the hold reached the game; holding before clip 3 instead until it has room"
     );
 }
 

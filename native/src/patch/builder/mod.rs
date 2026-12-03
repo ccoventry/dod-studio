@@ -568,7 +568,7 @@ fn capture_blocks(
             record_stop_tick: 0,
             ramped_gaps: 0,
             plan: None,
-            planned_bytes: block_bytes[block_index],
+            planned_bytes: Some(block_bytes[block_index]),
         });
     }
     blocks.sort_by_key(|b| b.block_index);

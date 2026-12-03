@@ -238,12 +238,51 @@ pub fn room_going_on(clip: usize, free: impl Display, waited_secs: f64) -> Strin
     )
 }
 
+/// What a clip that started during a hold recorded with (#1613): the room the
+/// hold waited for, what was free, and the drive.
+pub struct RoomShortfall<S> {
+    pub needed: S,
+    pub free: S,
+    pub drive: String,
+}
+
 /// A clip started before the hold reached the game, so the hold lands before
-/// the clip after it (#1497). Clip numbers count from 1.
-pub fn room_hold_moved_on(started: usize, next: usize) -> String {
+/// the clip after it (#1497), with what it started with when that was
+/// measured (#1613). Clip numbers count from 1.
+pub fn room_hold_moved_on<S: Display>(
+    started: usize,
+    next: usize,
+    shortfall: Option<RoomShortfall<S>>,
+) -> String {
+    let with = match shortfall {
+        Some(RoomShortfall {
+            needed,
+            free,
+            drive,
+        }) => format!(", with {free} free on {drive} of the {needed} the hold waited for"),
+        None => String::new(),
+    };
     format!(
-        "[render-while-capturing] Clip {started} started before the hold reached the game; holding before clip {next} instead until it has room"
+        "[render-while-capturing] Clip {started} started before the hold reached the game{with}; holding before clip {next} instead until it has room"
     )
+}
+
+/// Some of the batch's clips carry no planned size (#1613): each is checked as
+/// the batch's largest planned clip (`checked_as`), or with none planned at
+/// all, not checked.
+pub fn room_unplanned_clips(
+    unplanned: usize,
+    total: usize,
+    checked_as: Option<impl Display>,
+) -> String {
+    match checked_as {
+        Some(size) => format!(
+            "[render-while-capturing] {unplanned} of {total} clips have no planned size; each is checked for room as the batch's largest planned clip ({size})"
+        ),
+        None => format!(
+            "[render-while-capturing] None of the {total} clips has a planned size, so the batch never holds for room; renders still run beside it"
+        ),
+    }
 }
 
 /// A hold starts: renders of the takes on the clip's drive go first (#1438).

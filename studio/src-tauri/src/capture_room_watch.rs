@@ -54,8 +54,11 @@ pub(super) trait WatchEnv {
     fn is_over(&self) -> bool;
     /// The block the hold waits to have room for; `None` ends the watch.
     fn watching(&self) -> Option<usize>;
-    /// A clip started meanwhile and moved the watch on to block `next`.
-    fn send_moved(&self, next: usize);
+    /// A clip started meanwhile and moved the watch from block `from` on to
+    /// block `next`. `last` is the last look at `from`'s boundary, if any:
+    /// what the clip that started had to record with, against what the hold
+    /// waited for (#1613).
+    fn send_moved(&self, from: usize, next: usize, last: Option<&Check>);
     /// Measures the drive for block `next` (and learns from finished
     /// renders on the way).
     fn look(&self, next: usize) -> Look;
@@ -85,6 +88,8 @@ struct Measured {
     idle_since: Option<Instant>,
     cannot_fit: StopDebounce,
     first_free: Option<(Instant, u64)>,
+    /// The last look that could measure the drive.
+    last_check: Option<Check>,
 }
 
 /// Watches a held batch until it may go on, has to stop, or ends. Waits for
@@ -103,8 +108,8 @@ pub(super) fn run_watch(env: &impl WatchEnv) {
             break;
         };
         if watched != Some(next) {
-            if watched.is_some() {
-                env.send_moved(next);
+            if let Some(from) = watched {
+                env.send_moved(from, next, measured.last_check.as_ref());
                 measured = Measured::default();
             }
             watched = Some(next);
@@ -119,6 +124,7 @@ pub(super) fn run_watch(env: &impl WatchEnv) {
             }
             continue;
         };
+        measured.last_check = Some(check.clone());
         let free = check.free;
         let (at, free0) = *measured.first_free.get_or_insert((env.now(), free));
         let rate = (free > free0)

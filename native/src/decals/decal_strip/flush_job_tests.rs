@@ -31,7 +31,7 @@ fn block(block_index: usize, record_start_tick: i32, record_stop_tick: i32) -> C
         start_tick: record_start_tick,
         end_tick: record_stop_tick,
         plan: None,
-        planned_bytes: 0,
+        planned_bytes: None,
         record_start_tick,
         record_stop_tick,
         ramped_gaps: 0,
