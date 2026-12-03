@@ -25,6 +25,9 @@ export function demoMenuItems(demo, a) {
     a.split && { label: S.SPLIT_MAPS, onSelect: a.split, disabled: a.splitBlocked || false },
     a.useFound && { label: S.USE_FOUND_COPY, onSelect: a.useFound },
     a.locate && { label: S.LOCATE, onSelect: a.locate },
+    // One half split by reconnects (#1646): demo_groups.js.
+    a.groupHalf && { label: STRINGS.DEMO_GROUPS.MENU_GROUP, onSelect: a.groupHalf },
+    a.ungroupHalf && { label: STRINGS.DEMO_GROUPS.MENU_UNGROUP, onSelect: a.ungroupHalf },
     { separator: true },
     { label: S.COPY_NAME, onSelect: a.copyName },
     { label: S.COPY_PATH, onSelect: a.copyPath },

@@ -497,4 +497,30 @@ export const WORKSPACE_STRINGS = {
     SESSION_CHANGED: 'another session was opened while it scanned',
     SCAN_RUNNING_TOAST: 'A scan is running: rescan recent sessions once it ends.',
   },
+  // ── demo_groups.js: one half split where the recorder crashed and
+  //    reconnected, kept together as a demo group (#1646)
+  DEMO_GROUPS: {
+    offer: (count, player, map, server) => `These ${count} demos look like one half of a match`
+      + ` (${player || 'unknown player'}, ${map}${server ? `, ${server}` : ''}): group them?`,
+    // A set that rests on the server clock alone (a warm-up piece, no score
+    // carried on): said as less sure.
+    offerLikely: (count, player, map, server) => `These ${count} demos may be one half of a match`
+      + ` (${player || 'unknown player'}, ${map}${server ? `, ${server}` : ''}), going by the server clock alone`
+      + ' (one is a piece from before anyone scored): group them?',
+    GROUP: 'Group',
+    NOT_NOW: 'Not now',
+    NEVER: 'Never for these',
+    groupedToast: (count) => `Grouped ${count} demos as one half. Right-click one to ungroup.`,
+    ungroupedToast: (count) => `Ungrouped ${count} demos.`,
+    badge: (part, count) => `Part ${part}/${count}`,
+    badgeTitle: (names) => `One half split by reconnects, kept as a group:\n${names.join('\n')}`,
+    // Right-click menu items on a queue row.
+    MENU_UNGROUP: 'Ungroup this half',
+    MENU_GROUP: 'Group the parts of this half',
+    // Activity log (#873).
+    offerLog: (names, confidence, reason) => `[demo groups] offered (${confidence}): ${names.join(', ')} (${reason})`,
+    goneLog: (names) => `[demo groups] not saved: a part left the queue while asked about ${names.join(', ')}`,
+    NOT_NOW_LOG: 'not now',
+    decidedLog: (decision, names) => `[demo groups] ${decision}: ${names.join(', ')}`,
+  },
 };

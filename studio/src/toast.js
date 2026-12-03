@@ -8,17 +8,19 @@ export function toastLogLine(message, type = 'info') {
 }
 
 /**
- * `action` ({ label, onClick }) adds a button to the toast, e.g. Undo.
- * Clicking it runs onClick and dismisses the toast at once.
+ * `action` ({ label, onClick }) adds a button to the toast, e.g. Undo;
+ * `actions` adds several, in order (a question with Yes / Not now / Never,
+ * #1646). Clicking one runs its onClick and dismisses the toast at once.
  * Every toast is also written to the activity log (#873).
  * The same text and kind already on screen isn't shown a second time (#1097).
  * `sticky` keeps it up until its action or its close button is clicked
  * (`duration` is then ignored), for one the user has to act on (#1373).
  */
-export function showToast(message, type = 'info', duration = 3000, { action, sticky = false } = {}) {
+export function showToast(message, type = 'info', duration = 3000, { action, actions, sticky = false } = {}) {
+  const buttons = actions || (action ? [action] : []);
   let container = document.querySelector('#toast-container');
   const className = `toast toast-${type}`;
-  if (!action && container && [...container.children].some(
+  if (!buttons.length && container && [...container.children].some(
     (t) => t.className === className && t.textContent === String(message),
   )) return;
 
@@ -42,7 +44,7 @@ export function showToast(message, type = 'info', duration = 3000, { action, sti
 
   toast.style.cssText = `background: ${bg}; color: var(--text-strong); padding: 10px 16px; border-radius: 4px; font-family: sans-serif; font-size: 14px; box-shadow: 0 4px 12px var(--shade-30); transition: all 0.3s ease; opacity: 1;`;
 
-  if (action) {
+  for (const action of buttons) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = action.label;

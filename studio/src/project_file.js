@@ -23,10 +23,13 @@ export const SAVE_LEVEL = 1;
 
 const FILE_VERSION = '0.12.0';
 
-/** Top-level keys this build reads and writes itself. */
+/** Top-level keys this build reads and writes itself. `demoGroups` (#1646)
+ *  came without a schema step: it is optional (none = nothing decided), and
+ *  every build with this file writes keys it doesn't know back on save
+ *  (unknownKeysOf), so no older schema-2 build loses it. */
 const KNOWN_KEYS = new Set([
   'version', 'schema', 'saveNeeds', 'scanPaths', 'demos', 'takeIndex', 'takeCaptures',
-  'takeRenders', 'teams', 'review', 'mode',
+  'takeRenders', 'teams', 'review', 'mode', 'demoGroups',
 ]);
 
 /** Keys older builds wrote and this one drops on purpose: those paths are this

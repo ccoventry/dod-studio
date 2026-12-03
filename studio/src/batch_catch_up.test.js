@@ -4,6 +4,7 @@ import { streakUid } from './take_index.js';
 import { captureOf } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { STRINGS } from './strings.js';
+import { CURRENT_SCHEMA } from './project_migrations.js';
 
 const streak = (player, first, last, extra = {}) => ({
   player_index: player,
@@ -153,10 +154,10 @@ describe('createBatchCatchUp', () => {
     await c.applyBatches([batch(saved, { project_path: 'C:/projects/match.json' })]);
 
     const [[backup, backedUp], [path, written]] = io.writeProject.mock.calls;
-    expect(backup).toMatch(/^C:\/projects\/match\.before-v2-.*\.dodstudio$/);
+    expect(backup).toMatch(new RegExp(`^C:/projects/match\\.before-v${CURRENT_SCHEMA}-.*\\.dodstudio$`));
     expect(backedUp).toBe(file);
     expect(path).toBe('C:/projects/match.json');
-    expect(JSON.parse(written)).toMatchObject({ schema: 2, saveNeeds: 1, settings: { a: 1 }, profile: 'FOTW' });
+    expect(JSON.parse(written)).toMatchObject({ schema: CURRENT_SCHEMA, saveNeeds: 1, settings: { a: 1 }, profile: 'FOTW' });
     expect(io.toast).toHaveBeenCalledWith(expect.stringContaining(`Backup: ${backup}`), 'info');
   });
 

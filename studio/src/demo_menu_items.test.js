@@ -18,6 +18,13 @@ describe('demoMenuItems', () => {
     expect(items.every((i) => !i || !i.disabled)).toBe(true);
   });
 
+  it('adds Group or Ungroup this half only when the demo has one (#1646)', () => {
+    expect(labels(demoMenuItems({ name: 'a.dem' }, { ...fns(), groupHalf() {} }))).toContain('Group the parts of this half');
+    expect(labels(demoMenuItems({ name: 'a.dem' }, { ...fns(), ungroupHalf() {} }))).toContain('Ungroup this half');
+    const none = labels(demoMenuItems({ name: 'a.dem' }, { ...fns(), groupHalf: null, ungroupHalf: null }));
+    expect(none.some((l) => /group/i.test(l))).toBe(false);
+  });
+
   it('adds Split Maps only when the row has that button', () => {
     const items = demoMenuItems({ name: 'a.dem' }, { ...fns(), split() {} });
     expect(labels(items)).toContain('Split Maps');
