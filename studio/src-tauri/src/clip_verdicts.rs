@@ -140,6 +140,7 @@ mod tests {
                         kill_offsets_secs: vec![1.0],
                         sped_up: Vec::new(),
                     }),
+                    planned_bytes: None,
                 })
                 .collect(),
             capture_fps: 60,

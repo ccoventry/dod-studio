@@ -1472,11 +1472,6 @@ pub async fn start_capture_batch_impl(
         } else {
             Vec::new()
         };
-        let planned_capture_bytes = if render_while_capturing {
-            native::patch::estimate_batch_capture_bytes(&raw_streaks, &patcher_config)
-        } else {
-            0
-        };
         let (mut patch_jobs, drive_headroom) = match build_batch_queue(
             raw_streaks,
             &patcher_config,
@@ -1659,7 +1654,6 @@ pub async fn start_capture_batch_impl(
             crate::capture_room_manager::CaptureRoom::new(
                 app_handle_clone.clone(),
                 &blocks,
-                planned_capture_bytes,
                 patcher_config.session_id.clone(),
                 patcher_config.capture_fps,
                 patcher_config.capture_mode.to_str_id().to_string(),

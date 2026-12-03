@@ -162,17 +162,6 @@ fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps:
     }
 }
 
-/// What a whole batch is expected to need on its capture drives, before
-/// `build_batch_queue` runs: the automatic take cleanup (#644) makes room for
-/// this much. Each highlight is billed as its own block, so two highlights
-/// that `build_batch_queue` later merges into one recording count their
-/// shared footage twice: an upper bound, never an under-count.
-pub fn estimate_batch_capture_bytes(streaks: &[CaptureStreak], config: &PatcherConfig) -> u64 {
-    estimate_batch_capture_blocks(streaks, config)
-        .into_iter()
-        .fold(0u64, u64::saturating_add)
-}
-
 /// What each recording block of a batch is expected to need on the one
 /// capture drive it is written to, before `build_batch_queue` runs: the
 /// pieces the automatic take cleanup (#644) makes room for, drive by drive.
@@ -491,8 +480,14 @@ fn chain_job(
     let output_demo = batch.dod_dir.join(format!("{}.dem", demo_name));
 
     let assignments = drives.allocate(&block_bytes, config)?;
-    let (mut blocks, block_routes) =
-        capture_blocks(batch, &demo_name, &cut, &assignments, helper_cfg)?;
+    let (mut blocks, block_routes) = capture_blocks(
+        batch,
+        &demo_name,
+        &cut,
+        &block_bytes,
+        &assignments,
+        helper_cfg,
+    )?;
     helper_cfg.push_str(&next_alias_line(&demo_name, job_idx, batch.total_jobs));
 
     let spectated = spectate.is_some();
@@ -525,7 +520,8 @@ fn chain_job(
 }
 
 /// One [`CaptureBlock`](crate::patch::types::CaptureBlock) per block of
-/// `cut`, on the drive `assignments` gives it, sorted by block index, and
+/// `cut`, on the drive `assignments` gives it, sorted by block index, each
+/// carrying its figure from `block_bytes` (index-aligned with `cut`), and
 /// the job's `(start_tick, end_tick, drive)` block routes. Appends each
 /// block's route alias to `helper_cfg`, in allocation order. The record
 /// bounds and plan are left empty for [`schedule_clips`] to fill.
@@ -533,6 +529,7 @@ fn capture_blocks(
     batch: &BatchContext,
     demo_name: &str,
     cut: &Blocks,
+    block_bytes: &[u64],
     assignments: &[(usize, usize)],
     helper_cfg: &mut String,
 ) -> std::io::Result<(
@@ -571,6 +568,7 @@ fn capture_blocks(
             record_stop_tick: 0,
             ramped_gaps: 0,
             plan: None,
+            planned_bytes: Some(block_bytes[block_index]),
         });
     }
     blocks.sort_by_key(|b| b.block_index);
