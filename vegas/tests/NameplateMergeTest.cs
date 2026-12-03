@@ -124,6 +124,14 @@ public static class NameplateMergeTest
         CheckBool("the next clip's nameplate, starting where the run ends, stays", false, EntryPoint.StartsInside(4000, 1000, 3000));
         CheckBool("a nameplate starting before the run stays", false, EntryPoint.StartsInside(900, 1000, 3000));
 
+        // Replaces(oldStart, oldEnd, runStart, runEnd, tolerance, otherClips), run 1000-4000, 4 frames at 60 fps.
+        CheckBool("per-clip nameplate inside a joined run is replaced", true, EntryPoint.Replaces(2000, 3000, 1000, 4000, 66.7, false));
+        CheckBool("a stretched clip's old nameplate is replaced", true, EntryPoint.Replaces(1000, 3500, 1000, 4000, 66.7, false));
+        CheckBool("a nameplate ending within the join gap is replaced", true, EntryPoint.Replaces(1000, 4050, 1000, 4000, 66.7, false));
+        CheckBool("a crossfaded next clip's nameplate reaching past the run stays", false, EntryPoint.Replaces(3800, 7000, 1000, 4000, 66.7, false));
+        CheckBool("a joined nameplate over a partly selected run stays", false, EntryPoint.Replaces(1200, 7000, 1000, 4000, 66.7, false));
+        CheckBool("another clip's own nameplate stays", false, EntryPoint.Replaces(2000, 3000, 1000, 4000, 66.7, true));
+
         Console.WriteLine(failures == 0 ? "all passed" : failures + " failed");
         return failures == 0 ? 0 : 1;
     }
