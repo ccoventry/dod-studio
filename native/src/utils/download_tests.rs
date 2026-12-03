@@ -74,7 +74,11 @@ fn a_reply_that_stops_sending_midway_is_given_up_after_the_stall() {
     let err = download(&url, 1 << 20, control(stall, &|| false), &mut |_, _| {}).unwrap_err();
     assert!(matches!(err, DownloadError::Stalled { .. }), "{err}");
     assert!(err.to_string().contains(&url), "{err}");
-    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -89,7 +93,11 @@ fn a_server_that_never_replies_is_given_up_after_the_stall() {
     )
     .unwrap_err();
     assert!(matches!(err, DownloadError::Stalled { .. }), "{err}");
-    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// A slow line is not a stall: the whole download takes far longer than the
@@ -137,7 +145,11 @@ fn a_cancel_answers_at_once_even_while_the_server_is_silent() {
     )
     .unwrap_err();
     assert_eq!(err, DownloadError::Cancelled);
-    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[test]

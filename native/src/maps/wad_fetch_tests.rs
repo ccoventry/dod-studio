@@ -49,7 +49,14 @@ fn a_mirror_page_that_is_not_a_wad_falls_back_to_another_installs_copy() {
         mirror: page_mirror(),
         installs: vec![other.clone()],
     };
-    let outcome = get_wad("x.wad", &addon, &sources, Control::uncancellable(), &mut |_| {}).unwrap();
+    let outcome = get_wad(
+        "x.wad",
+        &addon,
+        &sources,
+        Control::uncancellable(),
+        &mut |_| {},
+    )
+    .unwrap();
     assert_eq!(
         outcome.source,
         WadSource::Copy(other.join("dod").join("x.wad"))
@@ -103,7 +110,14 @@ fn a_wad_no_install_has_and_no_mirror_serves_is_not_found_and_nothing_is_written
         mirror: NO_MIRROR.into(),
         installs: vec![dir.join("nowhere")],
     };
-    let err = get_wad("gone.wad", &addon, &sources, Control::uncancellable(), &mut |_| {}).unwrap_err();
+    let err = get_wad(
+        "gone.wad",
+        &addon,
+        &sources,
+        Control::uncancellable(),
+        &mut |_| {},
+    )
+    .unwrap_err();
     assert!(matches!(err, GetWadError::NotFound { .. }), "{err:?}");
     assert!(!addon.exists());
 }
@@ -123,12 +137,18 @@ fn a_wad_another_install_has_is_copied_into_the_addon_folder_with_its_progress()
     };
 
     let mut copied = 0;
-    let outcome = get_wad("anjou2.wad", &addon, &sources, Control::uncancellable(), &mut |step| {
-        if let WadStep::Copied { chunk, total } = step {
-            assert_eq!(total, Some(200_000));
-            copied += chunk;
-        }
-    })
+    let outcome = get_wad(
+        "anjou2.wad",
+        &addon,
+        &sources,
+        Control::uncancellable(),
+        &mut |step| {
+            if let WadStep::Copied { chunk, total } = step {
+                assert_eq!(total, Some(200_000));
+                copied += chunk;
+            }
+        },
+    )
     .unwrap();
 
     assert_eq!(copied, 200_000);
@@ -151,7 +171,14 @@ fn a_file_without_a_wad_header_is_not_installed() {
         mirror: NO_MIRROR.into(),
         installs: vec![other],
     };
-    let err = get_wad("x.wad", &addon, &sources, Control::uncancellable(), &mut |_| {}).unwrap_err();
+    let err = get_wad(
+        "x.wad",
+        &addon,
+        &sources,
+        Control::uncancellable(),
+        &mut |_| {},
+    )
+    .unwrap_err();
     assert!(matches!(err, GetWadError::NotAWad { .. }), "{err:?}");
     assert!(!addon.join("x.wad").exists());
 }
@@ -166,7 +193,14 @@ fn a_wad_already_in_the_addon_folder_is_left_alone() {
         mirror: NO_MIRROR.into(),
         installs: vec![],
     };
-    let outcome = get_wad("anjou2.wad", &addon, &sources, Control::uncancellable(), &mut |_| {}).unwrap();
+    let outcome = get_wad(
+        "anjou2.wad",
+        &addon,
+        &sources,
+        Control::uncancellable(),
+        &mut |_| {},
+    )
+    .unwrap();
     assert_eq!(outcome.source, WadSource::AlreadyThere);
     assert_eq!(std::fs::read(addon.join("ANJOU2.wad")).unwrap(), b"mine");
 }
@@ -239,7 +273,14 @@ fn a_mirror_that_stalls_is_given_up_and_another_installs_copy_is_used() {
         installs: vec![other.clone()],
     };
     let started = std::time::Instant::now();
-    let outcome = get_wad("x.wad", &addon, &sources, short_stall(&|| false), &mut |_| {}).unwrap();
+    let outcome = get_wad(
+        "x.wad",
+        &addon,
+        &sources,
+        short_stall(&|| false),
+        &mut |_| {},
+    )
+    .unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert_eq!(
         outcome.source,
@@ -256,7 +297,14 @@ fn a_mirror_that_stalls_and_no_install_has_it_says_it_stalled() {
         mirror: stalled_mirror(),
         installs: vec![],
     };
-    let err = get_wad("x.wad", &addon, &sources, short_stall(&|| false), &mut |_| {}).unwrap_err();
+    let err = get_wad(
+        "x.wad",
+        &addon,
+        &sources,
+        short_stall(&|| false),
+        &mut |_| {},
+    )
+    .unwrap_err();
     assert!(matches!(err, GetWadError::NotFound { .. }), "{err:?}");
     assert!(err.to_string().contains("sent nothing"), "{err}");
     assert!(!addon.join("x.wad").exists());

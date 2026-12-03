@@ -76,3 +76,19 @@ test('Cancel beside the bar stops Get WADs and the launch, with no error toast (
   expect(jobs.get).toHaveLength(1);
   expect(jobs.cancel).toEqual(jobs.get);
 });
+
+test("the banner's Cancel stops a WAD row's Get WADs too, and the row stays (#1616)", async ({ page }) => {
+  await loadHarness(page, {
+    found: [],
+    rows: [{ state: 'ok', mapName: 'dod_anjou_a5', demoName: 'k4.dem', demoPath: 'C:/d/k4.dem', expectedChecksum: 1, missingWads: ['anjou2.wad'] }],
+  });
+  await page.evaluate(() => window.__banner(['C:/d/k4.dem']));
+  const row = page.locator('.map-warning-row[data-map="dod_anjou_a5"]');
+  await row.getByRole('button', { name: 'Get WADs' }).click();
+  await expect(page.locator('#wad-download-line')).toHaveText('Getting anjou2.wad…');
+  await page.locator('#map-download-cancel-btn').click();
+  await expect(page.locator('#wad-download-status')).toHaveCount(0);
+  await expect(row).toContainText('needs anjou2.wad');
+  const jobs = await page.evaluate(() => window.__jobs);
+  expect(jobs.cancel).toEqual(jobs.get);
+});

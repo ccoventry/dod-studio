@@ -68,7 +68,9 @@ impl std::fmt::Display for DownloadError {
 /// What the reading thread hands back.
 enum Event {
     /// The reply's headers arrived; `total` is the size it stated.
-    Started { total: Option<u64> },
+    Started {
+        total: Option<u64>,
+    },
     Chunk(Vec<u8>),
     Done,
     Failed(String),
