@@ -237,6 +237,7 @@ def main(argv=None):
     install_dirs = {name: kit_paths.install_dir(name) for name in installs}
     demo_dir = args.demo_dir or kit_paths.install_dir("pre") / "dod"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    sys.path.insert(0, str(GAME_PROBE.parent))
     import game_probe
 
     base = args.out or game_probe.default_test_out() / "play-through"
