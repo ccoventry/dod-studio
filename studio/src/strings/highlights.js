@@ -208,6 +208,8 @@ export const HIGHLIGHTS_STRINGS = {
     LIBRARY_ASK_FOOTER: 'Only highlights with no mark, note or Kill Range in this project get them; the project\'s own stay as they are.',
     LIBRARY_BRING_IN: 'Bring them in',
     LIBRARY_NOT_NOW: 'Not now',
+    libraryGoneLog: (demos) =>
+      `[review library] saved marks not brought in: ${demos} demo${demos === 1 ? '' : 's'} left the queue while asked`,
     libraryDemoLine: (highlights) => `${highlights} highlight${highlights === 1 ? '' : 's'}`,
     libraryBroughtInToast: (demos, highlights) =>
       `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'}.`,

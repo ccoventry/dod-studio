@@ -18,9 +18,14 @@
 // their own get them. With no project file open they come in at once (they
 // are the user's own marks for this queue); with one open the user is
 // asked first. A loaded project's demos are only noted (noteLoaded()): the
-// project already holds what it wants.
+// project already holds what it wants. A rescan replaces each demo with a
+// new object at the same path (#1663): that is the same demo, whose work the
+// rescan carries itself (rescan_carry.js), so it is noted, not looked up.
+// While Rescan Recent Sessions opens projects in the background, nothing is
+// looked up at all: a question would open over a session the user isn't
+// looking at, and could outlive it.
 
-import { reviewLibraryGet, reviewLibraryUpdate } from './ipc_bridge.js';
+import { reviewLibraryGet, reviewLibraryUpdate, logFrontendEvent } from './ipc_bridge.js';
 import { matchRescanHighlights } from './rescan_carry.js';
 import { applyCarriedWork, hasWork } from './split_carry.js';
 import { isRangeModified } from './take_index.js';
@@ -35,6 +40,20 @@ export const SAVE_DELAY_MS = 400;
 /** The demo's contents key, the same on every highlight a scan made. */
 export function demoKey(demo) {
   return (demo?.streaks || []).find((s) => s.source_key)?.source_key || null;
+}
+
+/** What tells two scans of one path apart: the highlights' contents key,
+ *  and the demo's own file key, which a demo with no highlights still has. */
+export function contentKeys(demo) {
+  return { key: demoKey(demo), fileKey: demo?.file_key || null };
+}
+
+/** Whether two scans at one path read the same file: compared by whichever
+ *  key both have, and the same when neither pair can tell (an older scan). */
+export function sameContents(a, b) {
+  if (a.key && b.key) return a.key === b.key;
+  if (a.fileKey && b.fileKey) return a.fileKey === b.fileKey;
+  return true;
 }
 
 /** A highlight's id within its demo: player slot and first/last kill tick
@@ -101,6 +120,8 @@ export function createReviewLibrary({
   bridge = { get: reviewLibraryGet, update: reviewLibraryUpdate },
   ask = askToBringIn,
   saveDelayMs = SAVE_DELAY_MS,
+  isQuiet = () => false,
+  log = logFrontendEvent,
 }) {
   const seenDemos = new WeakSet();
   const signatures = new WeakMap();
@@ -112,6 +133,18 @@ export function createReviewLibrary({
   // The writes under way, one after another: a batch that started later must
   // not land before, and then under, an older one.
   let writing = Promise.resolve();
+  // Each queued demo's contents keys by path, as of the last sync or load:
+  // tells a rescanned demo (same path, same contents) from one just added.
+  let queuedKeys = new Map();
+
+  function rememberQueue() {
+    queuedKeys = new Map(getDemos().map((d) => [d.path, contentKeys(d)]));
+  }
+
+  /** A demo object not seen before that stands in for one already queued. */
+  function isRescanOf(demo) {
+    return queuedKeys.has(demo.path) && sameContents(queuedKeys.get(demo.path), contentKeys(demo));
+  }
 
   function note(demo) {
     seenDemos.add(demo);
@@ -121,6 +154,7 @@ export function createReviewLibrary({
   /** A loaded project's demos: noted as they are, nothing saved or offered. */
   function noteLoaded() {
     getDemos().forEach(note);
+    rememberQueue();
   }
 
   function queueChange(key, name, id, streak) {
@@ -160,7 +194,7 @@ export function createReviewLibrary({
     for (const demo of getDemos()) {
       if (!seenDemos.has(demo)) {
         note(demo);
-        arrived.push(demo);
+        if (!isRescanOf(demo) && !isQuiet()) arrived.push(demo);
         continue;
       }
       const key = demoKey(demo);
@@ -176,6 +210,7 @@ export function createReviewLibrary({
         queueChange(key, fileNameOf(demo.path), highlightId(streak), streak);
       }
     }
+    rememberQueue();
     if (pending.size > 0) {
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, saveDelayMs);
@@ -201,8 +236,13 @@ export function createReviewLibrary({
     if (plans.length === 0) return null;
     const highlights = plans.reduce((n, p) => n + p.carried.length, 0);
     if (hasProjectFile() && !(await ask(plans, highlights))) return { brought: 0, plans };
+    // Demos that left the queue while the question was open (another session
+    // opened) are left out: their marks would go nowhere.
+    const stillQueued = new Set(getDemos());
+    const kept = plans.filter((p) => stillQueued.has(p.demo));
+    if (kept.length < plans.length) log(STRINGS.REVIEW.libraryGoneLog(plans.length - kept.length));
     const changed = [];
-    plans.forEach(({ previous, carried }) => {
+    kept.forEach(({ previous, carried }) => {
       // Skips any highlight given work while the question was open.
       const still = carried.filter((c) => !hasWork(c.to));
       applyCarriedWork(previous, still);
@@ -212,7 +252,7 @@ export function createReviewLibrary({
       });
     });
     if (changed.length === 0) return { brought: 0, plans };
-    showToast(STRINGS.REVIEW.libraryBroughtInToast(plans.length, changed.length), 'success', 8000);
+    showToast(STRINGS.REVIEW.libraryBroughtInToast(kept.length, changed.length), 'success', 8000);
     onBroughtIn(changed);
     return { brought: changed.length, plans };
   }
