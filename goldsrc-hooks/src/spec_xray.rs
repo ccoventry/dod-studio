@@ -20,6 +20,11 @@
 //! the shell is drawn whatever the depth; the player then draws over its
 //! middle, which leaves a ring round him: an outline.
 //!
+//! "Already drawn" has to include every solid brush entity (crates, doors,
+//! `func_wall`s), which the engine draws in one pass with the players, in
+//! list order: so a player who glows is drawn after the solid entities
+//! instead (`defer`, #1603).
+//!
 //! The renderer draws a glow-shell entity twice, the model and then the
 //! shell. During our pass the engine's `StudioDrawPoints` (wrapped through
 //! the `engine_studio_api_t` the client copies, [`install`]) skips the model
@@ -47,7 +52,10 @@ use crate::player_info;
 use crate::setting::Setting;
 
 pub mod colour;
+mod defer;
 mod gl;
+
+pub use defer::{defer, flush as before_normal_triangles, mark_flush_hooked, mark_view_hooked};
 
 /// The setting: 0 off, 1 players behind walls glow, 2 and players in view
 /// get an outline too.
@@ -190,13 +198,74 @@ fn playing_demo(e: &engine::ClEngineFuncsPartial) -> bool {
 
 /// The entity the renderer is drawing, or null.
 fn current_entity(studio: &EngineStudioApiPartial) -> *mut ClEntityS {
-    let slot = studio.slots_before_view_info()[0];
+    let slot = studio.get_current_entity();
     if slot.is_null() {
         return std::ptr::null_mut();
     }
     // Safety: the engine's own accessor, called on its render thread.
     let current: CurrentEntityFn = unsafe { std::mem::transmute(slot) };
     unsafe { current() }
+}
+
+/// The player the renderer is about to draw, when he gets a glow.
+struct Glow {
+    ent: *mut ClEntityS,
+    e: &'static engine::ClEngineFuncsPartial,
+    studio: &'static EngineStudioApiPartial,
+    colour: [u8; 3],
+}
+
+/// The player a `StudioDrawPlayer` call with `flags` is about to draw, when
+/// he gets a glow: x-ray on and installed, a demo playing, a living player
+/// on a team, not the in-eye one.
+///
+/// Safety: on the engine's thread, inside the renderer's `StudioDrawPlayer`.
+unsafe fn glow_for(flags: i32) -> Option<Glow> {
+    if flags & STUDIO_RENDER == 0
+        || !enabled()
+        || REAL_DRAW_POINTS.load(Ordering::Acquire) == 0
+        || IN_PASS.load(Ordering::Relaxed)
+    {
+        return None;
+    }
+    let (e, studio, base) = (
+        engine::engfuncs()?,
+        engine::engine_studio()?,
+        engine::client_module_base()?,
+    );
+    if !playing_demo(e) {
+        return None;
+    }
+    let ent = current_entity(studio);
+    if ent.is_null() {
+        return None;
+    }
+    // Safety: the entity being drawn, valid for this call.
+    let index = unsafe { (*ent).index };
+    let team = player_info::team(base, index);
+    if !glows(
+        index,
+        team,
+        player_info::is_dead(base, index),
+        crate::spectator_target::in_eye_target(),
+    ) {
+        return None;
+    }
+    let colour = team.and_then(glow_colour)?;
+    Some(Glow {
+        ent,
+        e,
+        studio,
+        colour,
+    })
+}
+
+/// The player a `StudioDrawPlayer` call with `flags` is about to draw and the
+/// studio API, when he gets a glow ([`defer`]).
+///
+/// Safety: as [`glow_for`].
+unsafe fn glowing_player(flags: i32) -> Option<(*mut ClEntityS, &'static EngineStudioApiPartial)> {
+    unsafe { glow_for(flags) }.map(|glow| (glow.ent, glow.studio))
 }
 
 /// Draws the player the renderer is about to draw as a glow, when he gets
@@ -206,41 +275,17 @@ fn current_entity(studio: &EngineStudioApiPartial) -> *mut ClEntityS {
 /// Safety: on the engine's thread, inside the `StudioDrawPlayer` wrapper,
 /// with its arguments.
 pub unsafe fn before_player_drawn(real: DrawPlayerFn, flags: i32, pplayer: *mut c_void) {
-    if flags & STUDIO_RENDER == 0
-        || !enabled()
-        || REAL_DRAW_POINTS.load(Ordering::Acquire) == 0
-        || IN_PASS.load(Ordering::Relaxed)
-    {
-        return;
-    }
-    let (Some(e), Some(studio), Some(base)) = (
-        engine::engfuncs(),
-        engine::engine_studio(),
-        engine::client_module_base(),
-    ) else {
+    let Some(Glow {
+        ent,
+        e,
+        studio,
+        colour,
+    }) = (unsafe { glow_for(flags) })
+    else {
         return;
     };
-    if !playing_demo(e) {
-        return;
-    }
-    let ent = current_entity(studio);
-    if ent.is_null() {
-        return;
-    }
     // Safety: the entity being drawn, valid for this call.
-    let (index, origin) = unsafe { ((*ent).index, (*ent).origin) };
-    let team = player_info::team(base, index);
-    if !glows(
-        index,
-        team,
-        player_info::is_dead(base, index),
-        crate::spectator_target::in_eye_target(),
-    ) {
-        return;
-    }
-    let Some(colour) = team.and_then(glow_colour) else {
-        return;
-    };
+    let origin = unsafe { (*ent).origin };
     let everywhere = outlines_in_view(XRAY.value());
     let freq = glow_freq(e);
     // Safety: as above; put back below, before anything else reads it.
@@ -348,6 +393,7 @@ pub unsafe fn after_add_entity(drawn: bool, ent: *const ClEntityS) {
 /// Puts `dev_overview` back before the view is set up and drawn, in case the
 /// last entity added was a player [`after_add_entity`] let through.
 pub fn before_calc_refdef() {
+    defer::forget();
     let cvar = DEV_OVERVIEW.load(Ordering::Relaxed);
     if OVERVIEW_SET.swap(false, Ordering::Relaxed) && !cvar.is_null() {
         // Safety: `dev_overview`'s cvar_t, which the engine keeps for good.
@@ -395,8 +441,9 @@ pub fn status() -> String {
         return "not installed (the studio API was never handed over)".to_string();
     }
     format!(
-        "{} player glow(s) drawn so far",
-        PASSES.load(Ordering::Relaxed)
+        "{} player glow(s) drawn so far, {}",
+        PASSES.load(Ordering::Relaxed),
+        defer::status()
     )
 }
 

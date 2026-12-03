@@ -73,6 +73,35 @@ in `strafe_twitch.rs`), `spec_xray.rs` draws him once as a shell with:
   himself, so his own body never hides his other limbs. With `2` the depth
   test passes everywhere and the player then draws over the shell's middle,
   which leaves a ring: the outline;
+- after every solid entity (#1603). The engine draws the solid entities in
+  one pass over its visible list (`R_DrawEntitiesOnList`, PRE `hw+0x44860`,
+  inlined at POST `hw+0x244354`, 7561 `hw+0x43750`), brush entities and
+  players mixed in list order, so a crate, door or `func_wall` later in the
+  list wasn't in the depth buffer yet and hid a player with no glow. A player
+  who glows is held back from that pass (`spec_xray/defer.rs`) and drawn,
+  shell then body, at the start of `HUD_DrawNormalTriangles`, which the
+  engine calls right after it (PRE `hw+0x463cc`, POST `hw+0x244590`, 7561
+  `hw+0x4526c`), before the transparent entities and the view model. The
+  engine turns fog off for that call (DoD's `cl_fog`, on by default, leaves
+  `GL_FOG` on for the world and the solid entities); it is turned back on for
+  those players when it was on in the pass, with the plain `GL_FOG` switch:
+  the Anniversary engine's own fog switch (`hw+0x24c080`) also sets a uniform,
+  but only on its world shaders, which never draw a model. The renderer reads
+  the player from the engine's `currententity`, set for each one: its
+  address is read at run time from the engine's `GetCurrentEntity` (studio
+  API slot 6, `mov eax, [currententity]; ret` on every build: PRE
+  `hw+0x87d60`, POST `hw+0x1f3840`, 7561 `hw+0x864e0`) and kept only inside
+  `hw.dll`'s writable data; each held-back draw is checked against it and
+  against the `entity_state_t` the engine passed. When those bytes are
+  anything else players are drawn in place as before (walls and earlier
+  entities only). Should a view ever start with players still held back (the
+  flush never came), the hook log says so and nobody is held back for the
+  rest of the session; `ds_debug_status` shows `GAVE UP`.
+  `tools/verify_xray_draw_order.py [--build-7561 <folder>]` checks the
+  engine facts this rests on. A player in a transparent render mode is drawn
+  with the transparent entities, after every solid one, so he needs no
+  holding back. In outline mode (`2`) the shell ignores depth, so since #1603
+  the whole ring shows over crates and doors too, as it did over walls;
 - no depth writes, so nothing drawn later sees the shell;
 - only the shell: the client draws a glow-shell model twice (the model, then
   the shell), and the engine's `StudioDrawPoints`, wrapped in the
@@ -81,6 +110,11 @@ in `strafe_twitch.rs`), `spec_xray.rs` draws him once as a shell with:
   direction that turns with the clock (PRE `hw+0x8230c`), which shimmers.
   Held at 0 it stays the same frame to frame (#1297: movies at 300 fps);
 - no texture: a flat colour, lit by the engine's model light;
+- no fog: the shell is added to the picture, so with DoD's `cl_fog 1` (the
+  game's default; the movie installs' `config.cfg` set `0`) a fogged shell
+  added mid grey and both teams' glows faded to white with distance (seen
+  with `cl_fog_end 350` on both builds, #1629). The player himself keeps
+  his fog;
 - a thickness that grows with distance (`0.004` units per unit away, 1.5 to
   12.75 units), so the glow's edge stays about the same on screen.
 
@@ -96,6 +130,23 @@ nothing is drawn with it set. Only the value is written, never the string,
 and only when it is 0. No `hw.dll` code or address is touched: the same on
 both builds. A POV demo carries only the players the recorder's server sent
 him (his own PVS), so those are all it can show.
+
+### Limits
+
+- **See-through brush entities** (#1642): a brush entity in render mode 1,
+  2, 4 or 5 (fences, grates and foliage with `{` textures, glass, and walls
+  or doors in mode 2 at amount 255, which look solid) is drawn with the
+  transparent entities, after the glow, so it hides a player with no glow:
+  seen on both builds behind a bush in `wsod25_grp4_h2_hltv` (#1629). Mode 4
+  brush entities are on 226 of the 251 maps in the PRE install.
+- **A player behind another glowing player** (#1643): players are drawn
+  glow then body, one after the other, so the one behind glows through the
+  one in front only when the engine draws him second.
+- **HLAE 2.153.1's split streams** (#1654): that build files a draw under
+  the entity stream only inside its own `R_DrawEntitiesOnList` hook, so
+  with x-ray on the held-back players and their glows land in the world
+  stream (PRE; 2.153.1 doesn't run on the Anniversary engine). HLAE 2.192.4
+  files them by `GetCurrentEntity()` and gets them right.
 
 ### What a clean CS:GO outline would take
 
@@ -129,8 +180,22 @@ frame instead of one). Measured on `wsod25_grp1_h1_hltv` (`dod_armory_b6`,
 12 players), in-eye, `fps_max 1000`, 6 s samples alternating off and on
 (`ds_debug_record_frame_times`): PRE off 232.2 / 238.9 / 238.4, on 239.5 /
 237.4 / 238.7; POST off 238.9 / 239.5 / 239.8, on 238.6 / 238.2 / 238.6. Both
-sit on the same ~239 fps ceiling, so no cost shows below it; above it was not
-measured.
+sit on the same ~239 fps ceiling, so no cost shows below it.
+
+Measured again after #1603 drew the glowing players after the solid entities
+(#1629): same demo, in-eye, 6 s samples off/on, the dev DLL and the branch's
+in turn, two runs each, with no build or other game running (checked every
+5 s). At `fps_max 1000` every sample sits at 236-240 fps on both builds and
+both DLLs. Uncapped (`gl_vsync 0`), two pairs a run:
+
+| | dev | branch |
+| --- | --- | --- |
+| PRE | 796/663, 676/428; 706/725, 699/450 | 692/690, 666/471; 650/665, 636/475 |
+| POST | 923/854, 870/470; 759/732, 769/525 | 809/828, 812/479; 781/785, 780/527 |
+
+The two DLLs are within each other's spread, so holding the players back
+costs nothing measurable. The second pair's drop (x-ray on) is the same on
+both: where the camera is then, x-ray draws many more players.
 
 ### In a recording
 
