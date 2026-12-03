@@ -233,6 +233,14 @@ export function setSameHighlights(sameHighlights) {
   currentSame = sameHighlights;
 }
 
+// demo_groups.js's "Part n/N" badge for a demo kept in a group (#1646).
+let currentGroupBadge = () => null;
+
+/** Sets what draws a row's demo-group badge: `(demo) => element | null`. */
+export function setDemoGroupBadge(badge) {
+  currentGroupBadge = badge;
+}
+
 export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLocateDemo, onUseFoundCopy, onSplitDemo) {
   initCountLegends();
   if (onDeleteDemo) {
@@ -568,6 +576,10 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     // More than one map: only the first is used until it's split (#217).
     const multiMap = multiMapHint(demo, currentOnSplitDemo);
     if (multiMap) tdName.appendChild(multiMap);
+
+    // One half split by reconnects, kept as a group (#1646).
+    const groupBadge = currentGroupBadge(demo);
+    if (groupBadge) tdName.appendChild(groupBadge);
 
     // Damaged partway: it plays only up to its first gap (#15).
     const repairHint = damagedRepairHint(demo, currentRepairHandlers);

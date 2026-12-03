@@ -18,6 +18,7 @@ pub mod entity_replay;
 mod finalization;
 /// The 64-bit FNV-1a every crate hashes demo keys and file names with.
 pub mod fnv1a;
+mod half_parts;
 mod headshot;
 /// What a highlight is, and whose, for every list of them (#573).
 pub mod highlights;
@@ -88,6 +89,9 @@ pub use crate::{
     },
     chat::{ChatMessage, ChatType, translate_system_message},
     clock_offset::{ClockOffset, MIN_PAIRS, is_same_half, kill_clock_offset},
+    half_parts::{
+        HalfParts, MAX_GAP_SECS, NotJoined, PartsConfidence, check_join, find_half_parts,
+    },
     headshot::{Headshot, headshot_of},
     localization::{get_active_language, set_active_language, translate_key},
     match_group::{

@@ -497,4 +497,24 @@ export const WORKSPACE_STRINGS = {
     SESSION_CHANGED: 'another session was opened while it scanned',
     SCAN_RUNNING_TOAST: 'A scan is running: rescan recent sessions once it ends.',
   },
+  // ── demo_groups.js: one half split where the recorder crashed and
+  //    reconnected, kept together as a demo group (#1646)
+  DEMO_GROUPS: {
+    offer: (count, player, map, server) => `These ${count} demos look like one half of a match`
+      + ` (${player || 'unknown player'}, ${map}${server ? `, ${server}` : ''}): group them?`,
+    GROUP: 'Group',
+    NOT_NOW: 'Not now',
+    NEVER: 'Never for these',
+    groupedToast: (count) => `Grouped ${count} demos as one half. Right-click one to ungroup.`,
+    ungroupedToast: (count) => `Ungrouped ${count} demos.`,
+    badge: (part, count) => `Part ${part}/${count}`,
+    badgeTitle: (names) => `One half split by reconnects, kept as a group:\n${names.join('\n')}`,
+    // Right-click menu items on a queue row.
+    MENU_UNGROUP: 'Ungroup this half',
+    MENU_GROUP: 'Group the parts of this half',
+    // Activity log (#873).
+    foundLog: (halves, demos, ms) => `[demo groups] found ${halves} split half/halves (${demos} demos) in ${ms} ms`,
+    offerLog: (names, reason) => `[demo groups] offered: ${names.join(', ')} (${reason})`,
+    decidedLog: (decision, names) => `[demo groups] ${decision}: ${names.join(', ')}`,
+  },
 };

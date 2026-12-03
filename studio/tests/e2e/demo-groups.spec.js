@@ -1,0 +1,99 @@
+// Demo groups (#1646): one half split where the recorder crashed and
+// reconnected — driven against tests/e2e/demo-groups.html. See
+// tests/e2e/README.md.
+//
+// Pins that a found split half is asked about once, with Group / Not now /
+// Never for these; that Group badges the parts and saves the decision by file
+// key; that the right-click menu ungroups and groups back; and that a set
+// decided or put off isn't asked about again.
+import { test, expect } from './fixtures.js';
+
+const D = (name) => `C:\\demos\\${name}`;
+// native::match_groups::Grouping, as serde sends it.
+const GROUPING = {
+  matches: [],
+  demos: [],
+  split_halves: [{
+    paths: [D('h1_p1.dem'), D('h1_p2.dem'), D('h1_p3.dem')],
+    map: 'dod_saints2_b2', recorder: '76561197963360241', recorder_name: 'dicE[: :]stealthlol',
+    server: 'K@R - Atlanta', confidence: 'Strong',
+    reason: 'part 2 starts 15 s after part 1 on the server clock; scores 12-2 then 13-3',
+  }],
+};
+const PROMPT = 'These 3 demos look like one half of a match (dicE[: :]stealthlol, dod_saints2_b2, K@R - Atlanta): group them?';
+
+async function gotoHarness(page) {
+  await page.addInitScript((grouping) => {
+    window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+    window.__mockInvokeHandlers.queue_match_groups = () => grouping;
+  }, GROUPING);
+  await page.goto('/tests/e2e/demo-groups.html');
+  await page.waitForFunction(() => window.__harnessReady === true);
+  await page.evaluate(() => window.__regroup());
+}
+
+const prompt = (page) => page.locator('#toast-container .toast', { hasText: 'look like one half' });
+const row = (page, name) => page.locator('#master-demo-table-body tr', { hasText: name });
+const badges = (page) => page.locator('.demo-group-badge');
+const item = (page, label) => page.locator('.context-menu .context-menu-item', { hasText: label });
+const state = (page) => page.evaluate(() => window.__groups.getState());
+
+test('a found split half is asked about, and Group badges its parts in order', async ({ page }) => {
+  await gotoHarness(page);
+  await expect(prompt(page)).toHaveCount(1);
+  await expect(prompt(page)).toContainText(PROMPT);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(prompt(page)).toHaveCount(0);
+  await expect(badges(page)).toHaveText(['Part 1/3', 'Part 2/3', 'Part 3/3']);
+  await expect(row(page, 'whole.dem').locator('.demo-group-badge')).toHaveCount(0);
+  expect(await state(page)).toEqual([{ keys: ['1000-key0', '1001-key1', '1002-key2'], decision: 'grouped' }]);
+  expect(await page.evaluate(() => window.__dirty())).toBe(1);
+  // Decided: the next grouping asks nothing.
+  await page.evaluate(() => window.__regroup());
+  await expect(prompt(page)).toHaveCount(0);
+});
+
+test('Never for these is saved and never asked again', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Never for these' }).click();
+  await expect(badges(page)).toHaveCount(0);
+  expect(await state(page)).toEqual([{ keys: ['1000-key0', '1001-key1', '1002-key2'], decision: 'never' }]);
+  await page.evaluate(() => window.__regroup());
+  await expect(prompt(page)).toHaveCount(0);
+});
+
+test('Not now saves nothing and is not asked again in this window', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Not now' }).click();
+  expect(await state(page)).toBeUndefined();
+  await page.evaluate(() => window.__regroup());
+  await expect(prompt(page)).toHaveCount(0);
+});
+
+test('the right-click menu ungroups a grouped half and groups it back', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await row(page, 'h1_p2.dem').click({ button: 'right' });
+  await item(page, 'Ungroup this half').click();
+  await expect(badges(page)).toHaveCount(0);
+  expect((await state(page))[0].decision).toBe('never');
+  await row(page, 'h1_p3.dem').click({ button: 'right' });
+  await item(page, 'Group the parts of this half').click();
+  await expect(badges(page)).toHaveCount(3);
+  // A demo in no split half has neither item.
+  await row(page, 'whole.dem').click({ button: 'right' });
+  await expect(item(page, 'this half')).toHaveCount(0);
+});
+
+test('a renamed part keeps its group, found by its file key', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await page.evaluate(() => {
+    const d = window.__demos[1];
+    d.name = 'renamed.dem';
+    d.path = 'D:\\moved\\renamed.dem';
+    window.__groups.setState(window.__groups.getState());
+  });
+  await page.evaluate(() => window.__regroup());
+  await expect(row(page, 'renamed.dem').locator('.demo-group-badge')).toHaveText('Part 2/3');
+});

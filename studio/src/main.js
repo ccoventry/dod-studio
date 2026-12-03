@@ -62,6 +62,7 @@ import { createQueueScan } from './queue_scan.js';
 import { createProjectRescan } from './project_rescan.js';
 import { createRescanRecent } from './rescan_recent.js';
 import { createQueueMatchGroups } from './queue_match_groups.js';
+import { createDemoGroups } from './demo_groups.js';
 import { createQueueGroupBy, isGroupedByMatch } from './queue_group_by.js';
 import { createQueueSortBy } from './queue_sort_by.js';
 import { createProjectSession } from './project_session.js';
@@ -147,6 +148,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   // session indicator: project_session.js. checkMissingDemos is declared
   // further down this scope, so it's reached through a closure.
   const batchGuard = createBatchGuard({ isStarting: isCaptureStarting });
+  // One half split by reconnects, kept as a group in the project (#1646): demo_groups.js.
+  const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => queue.renderQueue() });
   const projectSession = createProjectSession({
     getDemos: queue.getDemos,
     replaceDemos: (demos) => queue.replace(demos),
@@ -164,6 +167,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     onProjectRenamed: (oldPath, newPath) => recentProjects.rename(oldPath, newPath),
     refuseDuringBatch: batchGuard.refuseDuringBatch,
     onStatusChange: () => { queue.renderQueue(); queue.redrawSelected(); },
+    getDemoGroups: demoGroups.getState, setDemoGroups: demoGroups.setState,
   });
   const { markProjectDirty: markSessionDirty, saveProjectSession, needsSavePrompt, requestUnsavedChangesConfirmation, openProject } = projectSession;
   // The same highlight in two copies of one recording (#1584): queue_same_highlights.js.
@@ -336,6 +340,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getDemos: queue.getDemos,
     renderQueue: () => queue.renderQueue(),
     parseMissingByDefault: isGroupedByMatch,
+    onGrouped: demoGroups.offer,
   });
   createQueueGroupBy({
     getDemos: queue.getDemos,
@@ -410,7 +415,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     sameHighlights,
   });
   // Right-click menu on the queue's rows: demo_context_menu.js.
-  startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles });
+  startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles, demoGroupActions: demoGroups.menuActions });
   // The in-game Review tab's From the start / From here (#1142).
   startReviewFromGame({ getDemos: queue.getDemos, startReview: reviewMode.startReview, isScanning,
     scan: (paths) => triggerAutoScan(paths, { pickedFiles: true }) });

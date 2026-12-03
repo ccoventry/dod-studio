@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!--
+  Minimal harness for demo groups (#1646: demo_groups.js with
+  queue_match_groups.js, master_pane.js and the queue's right-click menu):
+  the queue table, fed by a regroup whose `queue_match_groups` mock carries
+  `split_halves`. See tests/e2e/README.md for the general shape. The test
+  sets the mock before calling __regroup().
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>demo_groups.js test harness</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <input id="demo-search-input" />
+  <span id="scan-status">Status: Ready</span>
+  <table id="master-demo-table"><tbody id="master-demo-table-body"></tbody></table>
+
+  <script type="module">
+    import { initMasterPane, renderMasterList } from '/src/master_pane.js';
+    import { createQueueMatchGroups } from '/src/queue_match_groups.js';
+    import { createDemoGroups } from '/src/demo_groups.js';
+    import { startDemoContextMenu } from '/src/demo_context_menu.js';
+
+    const names = ['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem'];
+    const demos = names.map((name, i) => ({
+      name, path: `C:\\demos\\${name}`, file_key: `${1000 + i}-key${i}`,
+      map_name: 'dod_saints2_b2', is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'stealth', streaks: [],
+    }));
+    let dirty = 0;
+    initMasterPane();
+    const render = () => renderMasterList(demos, null, () => {});
+    const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => { dirty += 1; }, renderQueue: render });
+    const { regroup } = createQueueMatchGroups({ getDemos: () => demos, renderQueue: render, onGrouped: groups.offer });
+    startDemoContextMenu({ startReview: () => {}, demoGroupActions: groups.menuActions });
+    render();
+    window.__demos = demos;
+    window.__regroup = () => regroup();
+    window.__groups = groups;
+    window.__dirty = () => dirty;
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

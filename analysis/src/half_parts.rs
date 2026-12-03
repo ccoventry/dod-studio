@@ -1,0 +1,339 @@
+//! Several demos that are one recording of a match half, split where the
+//! recording player crashed and reconnected (#1646).
+//!
+//! Each reconnect starts a new demo file, so a half can come as three or
+//! four short POV demos. Parts of one half are:
+//!
+//! - **One recorder:** the same POV player (SteamID). HLTV demos and players
+//!   with a per-demo `CONNECTION_n` id are never joined.
+//! - **One server and map:** the same map, and the same hostname, allowing
+//!   for a suffix the server adds while a match runs (KTP's
+//!   `K@R - Atlanta` becomes `K@R - Atlanta - KTP Match In Progress`).
+//! - **One half of one match:** the clan-match grouping's same-half test
+//!   ([`relation`]): the same players on the same sides. At least one part
+//!   saw a clan match (`clan_match.rs`).
+//! - **Back to back on the server clock:** the next part starts at most
+//!   [`MAX_GAP_SECS`] after the last one ended. The server clock
+//!   (`svc_time`) restarts at every map load, so a half replayed after a map
+//!   reload, or the next half on a freshly loaded map, starts earlier on the
+//!   clock and is never a continuation. Overlapping parts (two recordings of
+//!   the same stretch) aren't either.
+//! - **The match carries on:** neither team's score goes down from one part
+//!   to the next, and the later part doesn't see the match go live again
+//!   once the earlier one was live (a restart, or the next half on the same
+//!   map). A warm-up piece followed by the part where the match goes live
+//!   joins.
+//!
+//! File names and file dates are never read: copies carry copy times, and
+//! names are whatever the recorder typed.
+//!
+//! Measured on KTP season 8 week 8 (dod_saints2_b2, recorders stealth and
+//! dyelife, three single-file recorders as controls) and WSOD25 and KTP
+//! week 7 negative controls: every split half found, nothing else joined
+//! (`half_parts_tests.rs`'s real-demo test, #1646). Untested: a server
+//! that keeps its clock and scores over a half-time without a map reload
+//! and without a new live (the same-half test's side check is then the
+//! only guard).
+
+use crate::Analysis;
+use crate::match_group::{Features, Relation, relation};
+use dod::Team;
+
+/// Longest wait on the server clock between one part's end and the next
+/// part's start. A crash, a game restart and a reconnect took 15-29 s in
+/// the KTP week 8 demos; this leaves room for a slow restart or a long
+/// queue at the server. A half replayed or the next one played on a fresh
+/// map load is caught by the clock going back, not by this.
+pub const MAX_GAP_SECS: f64 = 600.0;
+/// The next part may start this much before the last one ended on the
+/// server clock, for frame times rounded at either end. More is an overlap:
+/// two recordings of the same stretch, not one split in two.
+const OVERLAP_SLACK_SECS: f64 = 1.0;
+
+/// How sure the detection is that the parts are one half.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PartsConfidence {
+    /// Every join has both teams' scores carried on from one part to the
+    /// next, besides the server clock.
+    Strong,
+    /// At least one join rests on the server clock alone (a part with no
+    /// score yet, such as a warm-up piece).
+    Likely,
+}
+
+/// Demos that are one half split by reconnects, first part first.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HalfParts<I> {
+    /// Two or more, in server-clock order.
+    pub parts: Vec<I>,
+    /// Lower-cased map name.
+    pub map: String,
+    /// The recording player's global id (SteamID64 or `PLAYER_<fid>`).
+    pub recorder: String,
+    /// The recording player's name in the last part.
+    pub recorder_name: String,
+    /// The first part's hostname, if it had one.
+    pub server: Option<String>,
+    pub confidence: PartsConfidence,
+    /// What each join saw, for a tooltip or a log: "part 2 starts 15 s after
+    /// part 1 on the server clock; scores 12-2 then 13-3".
+    pub reason: String,
+}
+
+/// Why two demos of one recorder are not one half's parts in a row, for
+/// the tests and the real-demo report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotJoined {
+    OtherServer,
+    OtherHalf,
+    /// The later part starts before the earlier one ended on the server
+    /// clock: a map reload in between, or the same stretch twice.
+    ClockWentBack,
+    GapTooLong,
+    ScoreWentDown,
+    /// The later part saw the match go live after the earlier was live.
+    WentLiveAgain,
+}
+
+/// What one join saw.
+struct Join {
+    gap_secs: f64,
+    /// `(earlier's last, later's first)` as "allied-axis", when both parts
+    /// had scores.
+    scores: Option<(String, String)>,
+}
+
+/// The teams a score can be kept for. A map's Allied side is US or British,
+/// never both.
+const TEAMS: [Team; 3] = [Team::Allies, Team::British, Team::Axis];
+
+/// A hostname without its case and surrounding spaces.
+fn host_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+/// Same server: both hostnames known, and equal or one the other plus a
+/// suffix after " - " (a status the server appends while a match runs).
+/// Two known addresses that differ are two servers whatever the names say.
+fn same_server(a: &Analysis, b: &Analysis) -> bool {
+    if let (Some(x), Some(y)) = (&a.state.server_address, &b.state.server_address)
+        && x != y
+    {
+        return false;
+    }
+    let (Some(x), Some(y)) = (&a.state.server_name, &b.state.server_name) else {
+        return false;
+    };
+    let (x, y) = (host_key(x), host_key(y));
+    if x.is_empty() || y.is_empty() {
+        return false;
+    }
+    let (short, long) = if x.len() <= y.len() { (x, y) } else { (y, x) };
+    long == short
+        || long
+            .strip_prefix(&short)
+            .is_some_and(|rest| rest.starts_with(" - "))
+}
+
+/// Whether the demo saw the match live before its end: it saw it go live,
+/// or a team had scored.
+fn was_live(a: &Analysis) -> bool {
+    a.state.match_start_witnessed
+        || TEAMS
+            .iter()
+            .any(|t| a.state.team_scores.last_score(t).is_some_and(|s| s > 0))
+}
+
+/// "allied-axis" from `score(team)`, `None` unless both sides have one.
+fn score_text(score: impl Fn(&Team) -> Option<i32>) -> Option<String> {
+    let allied = score(&Team::Allies).or_else(|| score(&Team::British))?;
+    let axis = score(&Team::Axis)?;
+    Some(format!("{allied}-{axis}"))
+}
+
+/// Whether `b` carries on from `a` (both by one recorder on one map), and
+/// what that rests on.
+fn join(a: &Features, b: &Features) -> Result<Join, NotJoined> {
+    if !same_server(a.analysis, b.analysis) {
+        return Err(NotJoined::OtherServer);
+    }
+    if relation(a, b) != Relation::SameHalf {
+        return Err(NotJoined::OtherHalf);
+    }
+    let gap_secs = b.clock_start - a.clock_end;
+    if gap_secs < -OVERLAP_SLACK_SECS {
+        return Err(NotJoined::ClockWentBack);
+    }
+    if gap_secs > MAX_GAP_SECS {
+        return Err(NotJoined::GapTooLong);
+    }
+    let (sa, sb) = (&a.analysis.state, &b.analysis.state);
+    if sb.match_start_witnessed && was_live(a.analysis) {
+        return Err(NotJoined::WentLiveAgain);
+    }
+    for team in &TEAMS {
+        if let (Some(last), Some(first)) = (
+            sa.team_scores.last_score(team),
+            sb.team_scores.first_score(team),
+        ) && first < last
+        {
+            return Err(NotJoined::ScoreWentDown);
+        }
+    }
+    let last = score_text(|t| sa.team_scores.last_score(t));
+    let first = score_text(|t| sb.team_scores.first_score(t));
+    Ok(Join {
+        gap_secs: gap_secs.max(0.0),
+        scores: last.zip(first),
+    })
+}
+
+/// Whether `a` (earlier) and `b` (later) are one half's parts in a row.
+/// Exposed for the tests and the real-demo report.
+pub fn check_join(a: &Analysis, b: &Analysis) -> Result<(), NotJoined> {
+    join(&Features::of(a, None), &Features::of(b, None)).map(|_| ())
+}
+
+/// A join's scores show the match carrying on: the earlier part ended with
+/// a score the later one starts from. Ending at 0-0 (a warm-up) proves
+/// nothing, since any later score is at least that.
+fn has_score_evidence(j: &Join) -> bool {
+    j.scores.as_ref().is_some_and(|(last, _)| last != "0-0")
+}
+
+fn describe(joins: &[Join]) -> String {
+    joins
+        .iter()
+        .enumerate()
+        .map(|(k, j)| {
+            let mut s = format!(
+                "part {} starts {:.0} s after part {} on the server clock",
+                k + 2,
+                j.gap_secs,
+                k + 1
+            );
+            if let Some((last, first)) = &j.scores {
+                s.push_str(&format!("; scores {last} then {first}"));
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The POV recorder's id, `None` for HLTV demos and per-demo ids.
+fn pov_recorder(f: &Features) -> Option<String> {
+    let id = f.recorder.as_ref()?;
+    (f.analysis.demo_info.demo_type != "HLTV"
+        && !id.starts_with("hltv:")
+        && !id.starts_with("CONNECTION_"))
+    .then(|| id.clone())
+}
+
+/// The recorder's name in `a`.
+fn recorder_name(a: &Analysis, id: &str) -> String {
+    a.state
+        .players
+        .iter()
+        .find(|p| p.id.to_string() == id)
+        .map(|p| p.name.clone())
+        .unwrap_or_default()
+}
+
+/// A finished run of parts as a [`HalfParts`], when it is a clan match's
+/// half of two or more parts.
+fn run_to_parts<I: Clone>(
+    demos: &[(I, &Analysis, Option<u64>)],
+    features: &[Features],
+    run: &[usize],
+    joins: Vec<Join>,
+) -> Option<HalfParts<I>> {
+    if run.len() < 2
+        || !run
+            .iter()
+            .any(|&i| features[i].analysis.state.clan_match_detected)
+    {
+        return None;
+    }
+    let first = &features[run[0]];
+    let last = &features[run[run.len() - 1]];
+    let recorder = pov_recorder(first)?;
+    let confidence = if joins.iter().all(has_score_evidence) {
+        PartsConfidence::Strong
+    } else {
+        PartsConfidence::Likely
+    };
+    Some(HalfParts {
+        parts: run.iter().map(|&i| demos[i].0.clone()).collect(),
+        map: first.map.clone(),
+        recorder_name: recorder_name(last.analysis, &recorder),
+        recorder,
+        server: first.analysis.state.server_name.clone(),
+        confidence,
+        reason: describe(&joins),
+    })
+}
+
+/// Finds the demos that are one half split by reconnects (see the module
+/// docs for the rules). `demos` is `(id, analysis, file modified time)`, the
+/// input of [`crate::group_matches`]; the time is not read. Returns each
+/// split half with its parts in server-clock order, in the order of each
+/// one's first part in `demos`. A demo is in at most one result; demos
+/// that are whole halves are in none.
+pub fn find_half_parts<I: Clone>(demos: &[(I, &Analysis, Option<u64>)]) -> Vec<HalfParts<I>> {
+    let features: Vec<Features> = demos
+        .iter()
+        .map(|(_, a, _)| Features::of(a, None))
+        .collect();
+
+    // One recorder on one map, in server-clock order (input order on a tie).
+    let mut buckets: Vec<((String, String), Vec<usize>)> = Vec::new();
+    for (i, f) in features.iter().enumerate() {
+        let Some(recorder) = pov_recorder(f) else {
+            continue;
+        };
+        let key = (recorder, f.map.clone());
+        match buckets.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, members)) => members.push(i),
+            None => buckets.push((key, vec![i])),
+        }
+    }
+
+    let mut out: Vec<(usize, HalfParts<I>)> = Vec::new();
+    for (_, mut members) in buckets {
+        members.sort_by(|&x, &y| {
+            features[x]
+                .clock_start
+                .total_cmp(&features[y].clock_start)
+                .then(x.cmp(&y))
+        });
+        let mut run = vec![members[0]];
+        let mut joins = Vec::new();
+        for &next in &members[1..] {
+            let Some(&prev) = run.last() else { continue };
+            match join(&features[prev], &features[next]) {
+                Ok(j) => {
+                    run.push(next);
+                    joins.push(j);
+                }
+                Err(_) => {
+                    let done = std::mem::replace(&mut run, vec![next]);
+                    if let Some(parts) =
+                        run_to_parts(demos, &features, &done, std::mem::take(&mut joins))
+                    {
+                        out.push((done.iter().copied().min().unwrap_or(0), parts));
+                    }
+                }
+            }
+        }
+        if let Some(parts) = run_to_parts(demos, &features, &run, joins) {
+            out.push((run.iter().copied().min().unwrap_or(0), parts));
+        }
+    }
+    out.sort_by_key(|(first, _)| *first);
+    out.into_iter().map(|(_, parts)| parts).collect()
+}
+
+#[cfg(test)]
+#[path = "half_parts_tests.rs"]
+mod tests;

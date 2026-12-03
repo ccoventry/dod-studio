@@ -53,6 +53,8 @@ const UPDATE_TOAST_MS = 12000;
  *   when it did. refuseDuringBatch() from batch_guard.js says why a project
  *   can't be replaced now and returns true. onStatusChange() redraws the
  *   tables after highlights' status changed without a click (#1345).
+ *   getDemoGroups()/setDemoGroups(raw): the demo groups' decisions
+ *   (demo_groups.js, #1646).
  */
 export function createProjectSession({
   getDemos,
@@ -71,6 +73,8 @@ export function createProjectSession({
   onProjectRenamed = () => {},
   refuseDuringBatch = () => false,
   onStatusChange = () => {},
+  getDemoGroups = () => undefined,
+  setDemoGroups = () => {},
 }) {
   // The project session file last loaded or saved in this window, if any —
   // once set, "Save Session" writes straight back to it instead of asking
@@ -248,6 +252,8 @@ export function createProjectSession({
         teams: getProjectTeams(),
         // Whose highlights an HLTV demo's review plays (#828).
         review: getReviewSettings(),
+        // Which split halves to keep as one (#1646); left out when none.
+        demoGroups: getDemoGroups(),
         // Kept for older-file/older-version compatibility — nothing on the
         // reading side branches on it any more (Quick-Clip mode is gone).
         mode: 'workspace'
@@ -432,6 +438,8 @@ export function createProjectSession({
       // A project saved before #828 has no `review`: the HLTV box goes
       // back to its default, nobody picked.
       setReviewSettings(data.review);
+      // A project saved before #1646 has no `demoGroups`: nothing decided.
+      setDemoGroups(data.demoGroups);
       if (data.demos) {
         // timeline_string is a derived field, saved as a convenience
         // snapshot rather than the source of truth — recompute it from
@@ -508,6 +516,7 @@ export function createProjectSession({
     setTakeIndex({});
     setProjectTeams(emptyProjectTeams());
     setReviewSettings(null);
+    setDemoGroups(null);
     refreshTeamsPane();
     hasUnsavedChanges = false;
     updateSessionFileIndicator();
