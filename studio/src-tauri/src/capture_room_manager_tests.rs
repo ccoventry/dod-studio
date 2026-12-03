@@ -1,4 +1,5 @@
 use super::*;
+use native::hlcr::capture_room::{RoomInputs, decide};
 
 fn block(start: i32, stop: i32) -> CaptureBlock {
     CaptureBlock {
@@ -450,4 +451,36 @@ fn a_watch_never_moves_back() {
     };
     assert_eq!(state.clip_started(&blocks, Some(300), true), None);
     assert_eq!(state.watching, Some(2));
+}
+
+/// #1614: the room check after a clip starts runs off the event loop, so
+/// the batch can move on before it asks for a hold. The hold starts only
+/// when nothing changed: no clip started since (that clip brings its own
+/// check), the batch hasn't ended, and no other hold is on.
+#[test]
+fn a_hold_starts_only_when_the_batch_has_not_moved_on() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = State::default();
+    assert_eq!(state.clip_started(&blocks, Some(100), true), Some(0));
+    assert_eq!(state.begin_hold(1), HoldStart::Begun);
+    assert_eq!(state.watching, Some(1));
+
+    // Block 1 started while the check for its boundary walked the drive:
+    // the clip after it gets its own check, and this one starts nothing.
+    let mut state = State::default();
+    assert_eq!(state.clip_started(&blocks, Some(100), true), Some(0));
+    assert_eq!(state.clip_started(&blocks, Some(300), true), Some(1));
+    assert_eq!(state.begin_hold(1), HoldStart::Overtaken { next_start: 2 });
+    assert_eq!(state.watching, None);
+    assert_eq!(state.begin_hold(2), HoldStart::Begun);
+
+    // Another hold is already on.
+    assert_eq!(state.begin_hold(2), HoldStart::Over);
+
+    // The batch ended while the check ran: no hold after `finish`.
+    let mut state = State::default();
+    assert_eq!(state.clip_started(&blocks, Some(100), true), Some(0));
+    state.finished = true;
+    assert_eq!(state.begin_hold(1), HoldStart::Over);
+    assert_eq!(state.watching, None);
 }
