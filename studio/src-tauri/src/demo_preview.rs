@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use crate::capture_manager::SerializedStreak;
 use crate::game_process_manager::{
-    LaunchRequest, launch_config, running_game_pids, saved_settings, watch_for_error_dialogs,
+    LaunchRequest, launch_config, running_game_pids, saved_settings,
 };
+use crate::launch_error_boxes::watch_for_error_dialogs;
 use native::log_markdown;
 use native::patch::launch_settings::RunningGameCheck;
 use native::patch::{
@@ -234,9 +235,10 @@ fn launch_preview_game(
     };
     let mut cmd = patcher_config.build_hlae_process(&extra);
     native::tool_versions::log_hlae_launch(&patcher_config);
+    let before_launch = native::sys::process::games();
     let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
         .map_err(crate::messages::failed_to_launch_hlae_for_preview)?;
-    watch_for_error_dialogs(app, launcher);
+    watch_for_error_dialogs(app, launcher, before_launch);
     if over_pipe {
         std::thread::spawn(move || {
             crate::preview_in_place::send_when_ready(&before, &[line]);

@@ -79,10 +79,11 @@ pub fn launch(app: tauri::AppHandle, config: &PatcherConfig, arg: &str) -> Resul
     let before = crate::game_process_manager::running_game_pids();
     let mut cmd = config.build_hlae_process("");
     native::tool_versions::log_hlae_launch(config);
+    let before_launch = native::sys::process::games();
     let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
         .map_err(crate::messages::failed_to_launch_hlae_for_preview)?;
     native::log_markdown(&crate::messages::preview::preview_launched_in_place(arg));
-    crate::game_process_manager::watch_for_error_dialogs(app, launcher);
+    crate::launch_error_boxes::watch_for_error_dialogs(app, launcher, before_launch);
     let lines = preview_lines(arg);
     std::thread::spawn(move || {
         if let Some(pid) = send_when_ready(&before, &lines) {

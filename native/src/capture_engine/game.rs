@@ -5,46 +5,32 @@
 
 use super::processes::{GameProcess, Processes};
 use crate::log_markdown;
+use crate::sys::launched_game::LaunchedGame;
 
-/// Which hl.exe is the batch's: the open game it runs in (#725), or the first
-/// one to appear that wasn't running before the launch. Kept by pid and start
-/// time, so a pid Windows later gives another process is not taken for the
-/// game, the way `Launcher` tracks a launcher it doesn't own (#1198).
+/// Which hl.exe is the batch's (`sys::launched_game`), read from the
+/// batch's process list.
 #[derive(Debug, Default)]
-pub(super) struct BatchGame {
-    /// The games running before the launch: not the batch's.
-    before_launch: Vec<GameProcess>,
-    /// The open game the batch runs in instead of starting one.
-    reuse: Option<u32>,
-    /// The batch's game, from the first time it was found.
-    seen: Option<GameProcess>,
-}
+pub(super) struct BatchGame(LaunchedGame);
 
 impl BatchGame {
     pub(super) fn new(before_launch: Vec<GameProcess>, reuse: Option<u32>) -> Self {
-        Self {
-            before_launch,
-            reuse,
-            seen: None,
-        }
+        Self(LaunchedGame::new(before_launch, reuse))
     }
 
     /// The batch's game among `games`, when it is there. The first one found
     /// is the batch's from then on.
     pub(super) fn find(&mut self, games: &[GameProcess]) -> Option<GameProcess> {
-        if let Some(seen) = self.seen {
-            return games.contains(&seen).then_some(seen);
-        }
-        self.seen = games.iter().copied().find(|g| match self.reuse {
-            Some(pid) => g.pid == pid,
-            None => !self.before_launch.contains(g),
-        });
-        self.seen
+        self.0.find(games)
     }
 
     /// The batch's game's pid in the list as last read, when it is there.
     pub(super) fn pid_in(&mut self, procs: &dyn Processes) -> Option<u32> {
         self.find(&procs.games()).map(|g| g.pid)
+    }
+
+    /// The batch's game as first found, whether or not it still runs.
+    fn seen(&self) -> Option<GameProcess> {
+        self.0.seen()
     }
 }
 
@@ -66,7 +52,7 @@ impl BatchGame {
 /// A batch whose game was never seen ended nothing, so there is nothing to
 /// wait for.
 pub(super) fn wait_for_hl_exe_to_exit(procs: &mut dyn Processes, game: &BatchGame) {
-    let Some(own) = game.seen else {
+    let Some(own) = game.seen() else {
         return;
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -91,7 +77,7 @@ pub(super) fn wait_for_hl_exe_to_exit(procs: &mut dyn Processes, game: &BatchGam
 pub(super) fn kill_hl_exe_and_wait(procs: &mut dyn Processes, game: &mut BatchGame) {
     procs.refresh();
     let own = game.find(&procs.games());
-    match (own, game.seen) {
+    match (own, game.seen()) {
         (Some(own), _) => {
             procs.kill_pid(own.pid);
             wait_for_hl_exe_to_exit(procs, game);
@@ -125,37 +111,5 @@ pub(super) fn end_game(reuse_game: Option<u32>, procs: &mut dyn Processes, game:
     match reuse_game {
         Some(pid) => leave_game(pid),
         None => kill_hl_exe_and_wait(procs, game),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn game(pid: u32, started: u64) -> GameProcess {
-        GameProcess { pid, started }
-    }
-
-    /// The batch's game is the first one not running before the launch, and
-    /// stays that one: a later game is not taken for it, nor a new process
-    /// with its pid.
-    #[test]
-    fn the_batchs_game_is_the_first_new_one_and_stays_it() {
-        let theirs = game(8, 100);
-        let mut own = BatchGame::new(vec![theirs], None);
-        assert_eq!(own.find(&[theirs]), None, "only a game from before");
-        let ours = game(12, 200);
-        assert_eq!(own.find(&[theirs, ours]), Some(ours));
-        assert_eq!(own.find(&[game(16, 300), ours, theirs]), Some(ours));
-        assert_eq!(own.find(&[theirs, game(16, 300)]), None, "ours is gone");
-        assert_eq!(own.find(&[game(12, 400)]), None, "its pid, reused");
-    }
-
-    /// A batch in the open game (#725) has that game, by pid.
-    #[test]
-    fn a_batch_in_the_open_game_has_that_game() {
-        let open = game(20, 100);
-        let mut own = BatchGame::new(vec![open, game(24, 50)], Some(20));
-        assert_eq!(own.find(&[game(24, 50), open]), Some(open));
     }
 }

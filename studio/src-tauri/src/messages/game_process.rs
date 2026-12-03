@@ -1,5 +1,6 @@
 // messages/game_process.rs
-// Activity-log lines of the running-game commands (`game_process_manager.rs`):
+// Activity-log lines of the running-game commands (`game_process_manager.rs`,
+// `launch_error_boxes.rs`):
 // the error-box watch, the running-game check, closing the game and killing
 // the engine processes (#237). Each function returns the line only; the
 // caller still writes it to the log.
@@ -22,6 +23,15 @@ pub fn ended_game_after_steam_box(pid: u32) -> String {
 /// its exit finishes (#1598).
 pub fn answered_box_after_steam(text: impl Display) -> String {
     format!("[launch] Answered Ignore on the game's box as it exited: {text}")
+}
+
+/// The launch's game showed an assert box while Steam isn't ready: the
+/// player closed its Steam box before the watcher read it, and the box is
+/// the Anniversary assert of its exit, answered Ignore (#1627).
+pub fn answered_assert_without_steam(pid: u32) -> String {
+    format!(
+        "[launch] Steam isn't ready: ended the game (PID {pid}) and answered Ignore on the assert box of its exit"
+    )
 }
 
 /// A running game that was started with other settings than Studio has now.

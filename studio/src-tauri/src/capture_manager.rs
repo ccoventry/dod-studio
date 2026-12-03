@@ -2137,6 +2137,9 @@ pub async fn start_capture_batch_impl(
             }
         });
 
+        // The batch watches its own game's error boxes: an earlier Launch
+        // Game's watcher must not act on the same game beside it (#1627).
+        crate::launch_error_boxes::retire_error_box_watchers();
         // Delegate to the promoted library engine
         spawn_capture_engine(
             capture_jobs,

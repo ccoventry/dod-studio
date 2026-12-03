@@ -37,6 +37,7 @@ mod hd_manager;
 mod hook_batch;
 mod hook_dll_list;
 mod installs_manager;
+mod launch_error_boxes;
 mod manifest_file;
 mod map_builds_manager;
 mod map_manager;
