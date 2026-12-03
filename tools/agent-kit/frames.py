@@ -19,7 +19,7 @@ r"""The frame checks agents keep rewriting, on PNG/TGA/BMP/JPG frames or a video
         clock reads clip time in both, so "2.45 s" is the same frame in either.
         Draw it last, over the finished (stacked) video.
 
-Needs Pillow; `sheet` on a video and `clock` need FFmpeg (--ffmpeg, DS_FFMPEG,
+Needs Pillow; `sheet` on a video and `clock` need FFmpeg 5.1 or later (--ffmpeg, DS_FFMPEG,
 PATH, then Studio's ffmpeg_path setting). Whether a crosshair is drawn:
 goldsrc-hooks/tools/crosshair_frames.py.
 """
