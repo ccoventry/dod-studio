@@ -23,7 +23,7 @@
 
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
-use crate::take_delete_manager::capture_dirs;
+use crate::take_delete_manager::{capture_dirs, session_in_use};
 use crate::take_preview_manager::TakePreviewManager;
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::take_cleanup::{
@@ -31,7 +31,8 @@ use native::hlcr::take_cleanup::{
     plan_room,
 };
 use native::hlcr::take_delete::{
-    TakeDeletion, delete_take_permanently, plan_take_deletion, recycle_take,
+    TakeDeletion, Tidied, delete_take_permanently, plan_take_deletion, recycle_take,
+    remove_emptied_session,
 };
 use native::log_markdown;
 use serde::Serialize;
@@ -157,6 +158,9 @@ struct Done {
     deleted: Vec<Removed>,
     failed: Vec<Failure>,
     short: Option<Short>,
+    /// Counted for the activity log only (#1527).
+    #[serde(skip)]
+    tidied: Tidied,
 }
 
 impl Done {
@@ -171,24 +175,32 @@ impl Done {
             deleted: Vec::new(),
             failed: Vec::new(),
             short: None,
+            tidied: Tidied::default(),
         }
     }
 
+    /// Logs and lists one take's outcome. `in_use`: whether a capture batch
+    /// may still write into its emptied session folder, which then stays.
     fn record(
         &mut self,
         why: Why,
         method: AfterFinish,
         take_folder: &Path,
         outcome: Result<TakeDeletion, String>,
+        in_use: impl FnOnce(&Path) -> bool,
     ) {
         match outcome {
             Ok(plan) => {
+                if remove_emptied_session(&plan, in_use) {
+                    self.tidied.sessions_removed += 1;
+                }
                 log_markdown(&removed_line(
                     &plan.take_folder,
                     plan.size_bytes,
                     method,
                     why,
                 ));
+                self.tidied.add(&plan);
                 self.deleted.push(Removed {
                     take_folder: plan.take_folder.to_string_lossy().into_owned(),
                     take_key: plan.take_key,
@@ -202,6 +214,17 @@ impl Done {
                     error,
                 });
             }
+        }
+    }
+
+    /// One line of counts for the whole run, when any block folder went.
+    fn log_tidied(&self) {
+        if self.tidied.folders_removed > 0 {
+            log_markdown(&crate::messages::take_cleanup::take_cleanup_folders_tidied(
+                self.tidied.folders_removed,
+                self.tidied.sessions_removed,
+                self.tidied.records_kept,
+            ));
         }
     }
 
@@ -409,8 +432,9 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                     .and_then(|plan| recycle_take(&plan).map(|()| plan)),
                 _ => delete_take_permanently(path, &dirs),
             };
-            done.record(why, method, path, outcome);
+            done.record(why, method, path, outcome, |s| session_in_use(&app, s));
         }
+        done.log_tidied();
         if report {
             progress.report(step, total, total);
             // Sent even when nothing went, so the progress bar goes away.
@@ -533,8 +557,11 @@ pub(crate) fn make_room(
         }
         stop_take_pictures(app, &plan.take_folder);
         let outcome = delete_take_permanently(&plan.take_folder, &dirs);
-        done.record(why, AfterFinish::Delete, &plan.take_folder, outcome);
+        done.record(why, AfterFinish::Delete, &plan.take_folder, outcome, |s| {
+            session_in_use(app, s)
+        });
     }
+    done.log_tidied();
     // The job's own space check runs next, within the free-space cache's 2 s,
     // and would still see the deleted takes' bytes as taken.
     native::sys::disk::forget_free_space();

@@ -470,7 +470,7 @@ it launches the game the way Studio does (HLAE plus this DLL, windowed,
 remote pipe, waits, `waitfor`/`expect` checks against the console and hook
 logs, and screenshots (a frame recorded by HLAE, so the game can stay behind
 other windows). It always ends the game it started. Reports and screenshots
-go to `local/game-probe/<timestamp>/`.
+go to `game-probe/<timestamp>/` under the folder named by the `DS_TEST_OUT` environment variable (default: `dodstudio-tests` in the system temp folder), or to `--out`.
 
 It refuses to run unless Steam is signed into the one account in-game tests
 may use -- named in a local file outside the repo,
