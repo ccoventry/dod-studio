@@ -2,8 +2,9 @@
 // Demo groups (#1646): when a scan or a project load finds demos that are
 // one match half split where the recording player crashed and reconnected,
 // a toast asks whether to keep them together, with Group / Not now / Never
-// for these. The answer is saved in the project (`demoGroups`), by the
-// demos' file keys, so a rename keeps it. A grouped demo shows a "Part n/N"
+// for these (a set that rests on the server clock alone is worded as
+// less sure). The answer is saved in the project (`demoGroups`), by the
+// demos' file keys and paths, so a rename or a rewrite in place keeps it. A grouped demo shows a "Part n/N"
 // badge on its queue row, and its right-click menu ungroups it; a found set
 // that isn't grouped (Never, Not now, or a closed toast) is grouped from
 // the same menu. Nothing touches a demo on disk: the files stay as they are.
@@ -19,13 +20,19 @@ import { setDemoGroupBadge } from './master_pane.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import {
-  DECISION, foundSetOf, groupOf, normalizeDemoGroups, setId, setsToOffer, splitSets,
-  withDecision,
+  DECISION, decisionsToSave, foundSetOf, groupOf, isSetWhole, normalizeDemoGroups, reconcile,
+  setId, setsToOffer, splitSets, withDecision,
 } from './demo_groups_logic.js';
 
 /** The parts' names, for the log and the badge's tooltip. */
 function namesOf(demos) {
   return demos.map((d) => d.name || d.path);
+}
+
+/** The question for a found set, less sure when it rests on the clock. */
+function offerText(W, { half, demos }) {
+  const text = half.confidence === 'Strong' ? W.offer : W.offerLikely;
+  return text(demos.length, half.recorder_name, half.map, half.server);
 }
 
 /**
@@ -44,14 +51,17 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue }) {
   // project is opened again.
   const putOff = new Set();
   let prompt = null;
+  // The set the question on screen is about.
+  let asked = null;
 
   function badge(demo) {
-    const g = groupOf(decisions, demo);
+    const demos = getDemos();
+    const g = groupOf(decisions, demo, demos);
     if (!g) return null;
     const el = document.createElement('span');
     el.className = 'demo-group-badge';
     el.textContent = W.badge(g.part, g.count);
-    const byKey = new Map(getDemos().map((d) => [d.file_key, d]));
+    const byKey = new Map(demos.map((d) => [d.file_key, d]));
     el.title = W.badgeTitle(g.keys.map((k) => byKey.get(k)?.name || k));
     el.style.cssText = 'flex-shrink:0;font-size:0.75em;font-weight:normal;color:var(--info-light);border:1px solid var(--info-light);border-radius:2px;padding:0 4px;cursor:help;';
     return el;
@@ -59,7 +69,7 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue }) {
   setDemoGroupBadge(badge);
 
   function decide(set, decision) {
-    decisions = withDecision(decisions, set.keys, decision);
+    decisions = withDecision(decisions, set, decision);
     logFrontendEvent(W.decidedLog(decision, namesOf(set.demos)));
     markDirty();
     renderQueue();
@@ -75,19 +85,26 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue }) {
     if (prompt?.isConnected) return;
     const [set] = setsToOffer(found, decisions, putOff);
     if (!set) return;
-    const { half, demos } = set;
-    logFrontendEvent(W.offerLog(namesOf(demos), half.reason));
-    const answer = (run) => () => { prompt = null; run(); offerNext(); };
-    prompt = showToast(W.offer(demos.length, half.recorder_name, half.map, half.server), 'info', 0, {
+    asked = set;
+    logFrontendEvent(W.offerLog(namesOf(set.demos), set.half.confidence, set.half.reason));
+    // A part removed from the queue while the question was up: the answer
+    // would save a set that is no longer there.
+    const answer = (run) => () => {
+      prompt = null;
+      if (isSetWhole(set, getDemos())) run();
+      else logFrontendEvent(W.goneLog(namesOf(set.demos)));
+      offerNext();
+    };
+    prompt = showToast(offerText(W, set), 'info', 0, {
       sticky: true,
       actions: [
         { label: W.GROUP, onClick: answer(() => {
           decide(set, DECISION.GROUPED);
-          showToast(W.groupedToast(demos.length), 'success', 5000);
+          showToast(W.groupedToast(set.demos.length), 'success', 5000);
         }) },
         { label: W.NOT_NOW, onClick: answer(() => {
           putOff.add(setId(set.keys));
-          logFrontendEvent(W.decidedLog('not now', namesOf(demos)));
+          logFrontendEvent(W.decidedLog(W.NOT_NOW_LOG, namesOf(set.demos)));
         }) },
         { label: W.NEVER, onClick: answer(() => decide(set, DECISION.NEVER)) },
       ],
@@ -95,28 +112,36 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue }) {
   }
 
   function offer(grouping) {
-    const started = performance.now();
     found = splitSets(grouping?.split_halves, getDemos());
-    if (found.length) {
-      const demos = found.reduce((n, s) => n + s.demos.length, 0);
-      logFrontendEvent(W.foundLog(found.length, demos, Math.round(performance.now() - started)));
+    // Parts renamed, moved or rewritten in place since the decision.
+    const caught = reconcile(decisions, getDemos());
+    if (caught.changed) {
+      decisions = caught.decisions;
+      markDirty();
+      renderQueue();
     }
+    // The question's set may have lost a part since it was asked.
+    if (prompt?.isConnected && !found.some((f) => setId(f.keys) === setId(asked.keys))) closePrompt();
     offerNext();
   }
 
   function ungroup(demo) {
-    const g = groupOf(decisions, demo);
+    const demos = getDemos();
+    const g = groupOf(decisions, demo, demos);
     if (!g) return;
-    const byKey = new Map(getDemos().map((d) => [d.file_key, d]));
-    const demos = g.keys.map((k) => byKey.get(k) || { name: k });
+    const saved = decisions.find((d) => d.keys === g.keys);
+    const byKey = new Map(demos.map((d) => [d.file_key, d]));
     // Ungrouping is a no for this set: it isn't asked about again, and the
     // menu groups it back.
-    decide({ keys: g.keys, demos }, DECISION.NEVER);
+    decide({ keys: g.keys, paths: saved?.paths, demos: g.keys.map((k) => byKey.get(k) || { name: k }) }, DECISION.NEVER);
     showToast(W.ungroupedToast(g.count), 'info', 4000);
   }
 
   return {
-    getState: () => (decisions.length ? decisions.map((d) => ({ keys: [...d.keys], decision: d.decision })) : undefined),
+    getState() {
+      const keep = decisionsToSave(decisions, getDemos());
+      return keep.length ? keep.map((d) => ({ keys: [...d.keys], paths: [...d.paths], decision: d.decision })) : undefined;
+    },
     setState(raw) {
       decisions = normalizeDemoGroups(raw);
       found = [];
@@ -125,9 +150,9 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue }) {
     },
     offer,
     menuActions(demo) {
-      if (groupOf(decisions, demo)) return { ungroup: () => ungroup(demo), group: null };
+      if (groupOf(decisions, demo, getDemos())) return { ungroup: () => ungroup(demo), group: null };
       const set = foundSetOf(found, demo);
-      if (!set) return { ungroup: null, group: null };
+      if (!set || !isSetWhole(set, getDemos())) return { ungroup: null, group: null };
       return {
         ungroup: null,
         group: () => {

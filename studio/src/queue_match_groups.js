@@ -179,6 +179,8 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     if (!demos.length) {
       currentMatches = [];
       previous = new Map();
+      // Nothing left to group: a question about demos now gone goes too.
+      onGrouped({ demos: [], matches: [], split_halves: [] });
       return;
     }
     running = true;

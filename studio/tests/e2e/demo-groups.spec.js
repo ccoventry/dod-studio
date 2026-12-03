@@ -20,6 +20,8 @@ const GROUPING = {
     reason: 'part 2 starts 15 s after part 1 on the server clock; scores 12-2 then 13-3',
   }],
 };
+const KEYS = ['1000-key0', '1001-key1', '1002-key2'];
+const PATHS = [D('h1_p1.dem'), D('h1_p2.dem'), D('h1_p3.dem')];
 const PROMPT = 'These 3 demos look like one half of a match (dicE[: :]stealthlol, dod_saints2_b2, K@R - Atlanta): group them?';
 
 async function gotoHarness(page) {
@@ -32,7 +34,7 @@ async function gotoHarness(page) {
   await page.evaluate(() => window.__regroup());
 }
 
-const prompt = (page) => page.locator('#toast-container .toast', { hasText: 'look like one half' });
+const prompt = (page) => page.locator('#toast-container .toast', { hasText: 'one half of a match' });
 const row = (page, name) => page.locator('#master-demo-table-body tr', { hasText: name });
 const badges = (page) => page.locator('.demo-group-badge');
 const item = (page, label) => page.locator('.context-menu .context-menu-item', { hasText: label });
@@ -46,7 +48,7 @@ test('a found split half is asked about, and Group badges its parts in order', a
   await expect(prompt(page)).toHaveCount(0);
   await expect(badges(page)).toHaveText(['Part 1/3', 'Part 2/3', 'Part 3/3']);
   await expect(row(page, 'whole.dem').locator('.demo-group-badge')).toHaveCount(0);
-  expect(await state(page)).toEqual([{ keys: ['1000-key0', '1001-key1', '1002-key2'], decision: 'grouped' }]);
+  expect(await state(page)).toEqual([{ keys: KEYS, paths: PATHS, decision: 'grouped' }]);
   expect(await page.evaluate(() => window.__dirty())).toBe(1);
   // Decided: the next grouping asks nothing.
   await page.evaluate(() => window.__regroup());
@@ -57,7 +59,7 @@ test('Never for these is saved and never asked again', async ({ page }) => {
   await gotoHarness(page);
   await prompt(page).getByRole('button', { name: 'Never for these' }).click();
   await expect(badges(page)).toHaveCount(0);
-  expect(await state(page)).toEqual([{ keys: ['1000-key0', '1001-key1', '1002-key2'], decision: 'never' }]);
+  expect(await state(page)).toEqual([{ keys: KEYS, paths: PATHS, decision: 'never' }]);
   await page.evaluate(() => window.__regroup());
   await expect(prompt(page)).toHaveCount(0);
 });
@@ -96,4 +98,53 @@ test('a renamed part keeps its group, found by its file key', async ({ page }) =
   });
   await page.evaluate(() => window.__regroup());
   await expect(row(page, 'renamed.dem').locator('.demo-group-badge')).toHaveText('Part 2/3');
+});
+
+test('a set resting on the server clock alone is asked about as less sure', async ({ page }) => {
+  await page.addInitScript((grouping) => {
+    window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+    window.__mockInvokeHandlers.queue_match_groups = () => ({
+      ...grouping, split_halves: grouping.split_halves.map((h) => ({ ...h, confidence: 'Likely' })),
+    });
+  }, GROUPING);
+  await page.goto('/tests/e2e/demo-groups.html');
+  await page.waitForFunction(() => window.__harnessReady === true);
+  await page.evaluate(() => window.__regroup());
+  await expect(prompt(page)).toContainText('These 3 demos may be one half of a match');
+  await expect(prompt(page)).toContainText('going by the server clock alone');
+});
+
+test('a part removed while the question is up: the question goes and nothing is saved', async ({ page }) => {
+  await gotoHarness(page);
+  await expect(prompt(page)).toHaveCount(1);
+  // The queue empties: its regroup answers nothing, and the question goes.
+  await page.evaluate(() => { window.__demos.splice(0, window.__demos.length); return window.__regroup(); });
+  await expect(prompt(page)).toHaveCount(0);
+  expect(await state(page)).toBeUndefined();
+});
+
+test('a part removed while the question is up: Group then saves nothing', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__demos.splice(1, 1); });
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(badges(page)).toHaveCount(0);
+  expect(await state(page)).toBeUndefined();
+});
+
+test('a grouped half that grows a part replaces its group, never a second one', async ({ page }) => {
+  await page.addInitScript((grouping) => {
+    window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+    window.__mockInvokeHandlers.queue_match_groups = () => (window.__grown ? grouping : {
+      ...grouping, split_halves: [{ ...grouping.split_halves[0], paths: [grouping.split_halves[0].paths[0], grouping.split_halves[0].paths[2]] }],
+    });
+  }, GROUPING);
+  await page.goto('/tests/e2e/demo-groups.html');
+  await page.waitForFunction(() => window.__harnessReady === true);
+  await page.evaluate(() => window.__regroup());
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(badges(page)).toHaveText(['Part 1/2', 'Part 2/2']);
+  await page.evaluate(() => { window.__grown = true; return window.__regroup(); });
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(badges(page)).toHaveText(['Part 1/3', 'Part 2/3', 'Part 3/3']);
+  expect(await state(page)).toEqual([{ keys: KEYS, paths: PATHS, decision: 'grouped' }]);
 });

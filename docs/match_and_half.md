@@ -16,6 +16,8 @@
 - **Rename Demos:** `demo_rename_list` groups the listed folder, so `{match}` and `{half}` see every demo in it. `{half}` is `h1`, `h2`, or the `|fallback` (else `unknown`) — never a default first half.
 - **Master Demo Queue:** `queue_match_groups` runs after each scan and project load, from the analyzer cache. The answer stays on each demo for the clip name's `{match}` and `{half}` (`queue_match_groups.js`), not in the project file. Numbers stay put as the queue grows. "Group by: Match" (`queue_group_by.js`, #823) shows the queue in match order under one header line per match, and reads any demo the cache lacks, also on later regroups while it stays picked.
 
+- **Demo groups (#1646):** the same pass also returns `split_halves`: demos that are one half split where the recording player crashed and reconnected (`analysis::find_half_parts`, `analysis/src/half_parts.rs`, whose module doc lists the rules). Studio asks once per found set whether to group it (`demo_groups.js`) and keeps the answer in the project file as `demoGroups: [{ keys, paths, decision }]` (file keys and paths, first part first; `decision` is `grouped` or `never`). It is an optional key, added without a schema step: every schema-2 build writes unknown keys back on save.
+
 ## Grouping rules
 
 - **Same half:** same map name, at least 60% of the smaller roster's SteamIDs in both, at least 80% of those on the same side. Then the kill feeds must pair (`is_same_half`, #708): two recordings of one half carry the same kills, HLTV included. When the feeds don't pair or one demo has too few kills, the names must agree instead (75% of shared SteamIDs showing the same name). This covers pieces of one half recorded at different times.

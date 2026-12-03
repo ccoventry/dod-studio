@@ -17,17 +17,11 @@ import { STRINGS } from './strings.js';
  *  by project_file.js on save. Nothing already in the file changes. */
 function v1ToV2() {}
 
-/** Schema 3 adds `demoGroups` (#1646): which demos that are one half split
- *  by reconnects the user grouped, or said never to. A file without it has
- *  nothing decided, so nothing already in the file changes. */
-function v2ToV3() {}
-
 /** Every step there is, oldest first. `upgrade(data)` edits the parsed file
  *  in place. A step goes from one schema that was written to disk to the next
  *  one that was. */
 export const MIGRATIONS = [
   { from: 1, to: 2, upgrade: v1ToV2 },
-  { from: 2, to: 3, upgrade: v2ToV3 },
 ];
 
 /** The schema this build writes. */

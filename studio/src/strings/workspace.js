@@ -502,6 +502,11 @@ export const WORKSPACE_STRINGS = {
   DEMO_GROUPS: {
     offer: (count, player, map, server) => `These ${count} demos look like one half of a match`
       + ` (${player || 'unknown player'}, ${map}${server ? `, ${server}` : ''}): group them?`,
+    // A set that rests on the server clock alone (a warm-up piece, no score
+    // carried on): said as less sure.
+    offerLikely: (count, player, map, server) => `These ${count} demos may be one half of a match`
+      + ` (${player || 'unknown player'}, ${map}${server ? `, ${server}` : ''}), going by the server clock alone`
+      + ' (one is a piece from before anyone scored): group them?',
     GROUP: 'Group',
     NOT_NOW: 'Not now',
     NEVER: 'Never for these',
@@ -513,8 +518,9 @@ export const WORKSPACE_STRINGS = {
     MENU_UNGROUP: 'Ungroup this half',
     MENU_GROUP: 'Group the parts of this half',
     // Activity log (#873).
-    foundLog: (halves, demos, ms) => `[demo groups] found ${halves} split half/halves (${demos} demos) in ${ms} ms`,
-    offerLog: (names, reason) => `[demo groups] offered: ${names.join(', ')} (${reason})`,
+    offerLog: (names, confidence, reason) => `[demo groups] offered (${confidence}): ${names.join(', ')} (${reason})`,
+    goneLog: (names) => `[demo groups] not saved: a part left the queue while asked about ${names.join(', ')}`,
+    NOT_NOW_LOG: 'not now',
     decidedLog: (decision, names) => `[demo groups] ${decision}: ${names.join(', ')}`,
   },
 };

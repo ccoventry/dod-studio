@@ -17,7 +17,12 @@
 //!   (`svc_time`) restarts at every map load, so a half replayed after a map
 //!   reload, or the next half on a freshly loaded map, starts earlier on the
 //!   clock and is never a continuation. Overlapping parts (two recordings of
-//!   the same stretch) aren't either.
+//!   the same stretch) aren't either. A part's start is read from the first
+//!   server time it carried ([`start_clock`]), since a tech pause freezes
+//!   the clock while the recording runs on. After a part that never saw a
+//!   score (a warm-up piece) the gap must be short
+//!   ([`WARM_UP_MAX_GAP_SECS`]): nothing else ties it to the next part's
+//!   map load. Copies of one part (the same start) count once, the longest.
 //! - **The match carries on:** neither team's score goes down from one part
 //!   to the next, and the later part doesn't see the match go live again
 //!   once the earlier one was live (a restart, or the next half on the same
@@ -48,7 +53,12 @@ use dod::Team;
 /// the KTP week 8 demos; this leaves room for a slow restart or a long
 /// queue at the server. A half replayed or the next one played on a fresh
 /// map load is caught by the clock going back, not by this.
-pub const MAX_GAP_SECS: f64 = 600.0;
+const MAX_GAP_SECS: f64 = 600.0;
+/// Longest gap after a part that never saw a score (a warm-up piece). The
+/// clock restarts at every map load, so a scoreless piece from one night
+/// would otherwise join a half of the same teams on another; nothing but
+/// the clock ties the two. Measured warm-up joins: 1.4, 8.6 and 29 s.
+const WARM_UP_MAX_GAP_SECS: f64 = 60.0;
 /// The next part may start this much before the last one ended on the
 /// server clock, for frame times rounded at either end. More is an overlap:
 /// two recordings of the same stretch, not one split in two.
@@ -85,15 +95,18 @@ pub struct HalfParts<I> {
 }
 
 /// Why two demos of one recorder are not one half's parts in a row, for
-/// the tests and the real-demo report.
+/// the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotJoined {
+pub(crate) enum NotJoined {
     OtherServer,
     OtherHalf,
     /// The later part starts before the earlier one ended on the server
     /// clock: a map reload in between, or the same stretch twice.
     ClockWentBack,
     GapTooLong,
+    /// The earlier part never saw a score and the later one starts more
+    /// than [`WARM_UP_MAX_GAP_SECS`] after it.
+    WarmUpGapTooLong,
     ScoreWentDown,
     /// The later part saw the match go live after the earlier was live.
     WentLiveAgain,
@@ -139,13 +152,43 @@ fn same_server(a: &Analysis, b: &Analysis) -> bool {
             .is_some_and(|rest| rest.starts_with(" - "))
 }
 
+/// Whether a team had scored by the demo's end.
+fn has_scored(a: &Analysis) -> bool {
+    TEAMS
+        .iter()
+        .any(|t| a.state.team_scores.last_score(t).is_some_and(|s| s > 0))
+}
+
 /// Whether the demo saw the match live before its end: it saw it go live,
 /// or a team had scored.
 fn was_live(a: &Analysis) -> bool {
-    a.state.match_start_witnessed
-        || TEAMS
-            .iter()
-            .any(|t| a.state.team_scores.last_score(t).is_some_and(|s| s > 0))
+    a.state.match_start_witnessed || has_scored(a)
+}
+
+/// The server clock when the recording started, from the first time the
+/// demo carried (the first chat line, team score or round start): that
+/// time's server clock minus how far into the recording it came. The end
+/// clock minus the recording's length is only the fallback: a KTP tech
+/// pause freezes the server clock while the recording runs on, which puts
+/// that start a minute early (#1646 review: 63 s on a KTP season 9 demo).
+fn start_clock(f: &Features) -> f64 {
+    let s = &f.analysis.state;
+    let times = s
+        .chat_messages
+        .iter()
+        .map(|m| &m.time)
+        .chain(s.team_scores.iter().map(|(t, _, _)| t))
+        .chain(s.rounds.iter().map(|r| match r {
+            crate::Round::Active { start_time, .. }
+            | crate::Round::Completed { start_time, .. } => start_time,
+        }));
+    // A time read before the first `svc_time` has no server clock yet.
+    times
+        .filter(|t| t.viewdemo_offset.as_secs_f64() > 0.0)
+        .min_by_key(|t| t.real_offset)
+        .map_or(f.clock_start, |t| {
+            t.viewdemo_offset.as_secs_f64() - t.real_offset.as_secs_f64()
+        })
 }
 
 /// "allied-axis" from `score(team)`, `None` unless both sides have one.
@@ -156,20 +199,23 @@ fn score_text(score: impl Fn(&Team) -> Option<i32>) -> Option<String> {
 }
 
 /// Whether `b` carries on from `a` (both by one recorder on one map), and
-/// what that rests on.
-fn join(a: &Features, b: &Features) -> Result<Join, NotJoined> {
+/// what that rests on. `b_start` is `b`'s [`start_clock`].
+fn join(a: &Features, b: &Features, b_start: f64) -> Result<Join, NotJoined> {
     if !same_server(a.analysis, b.analysis) {
         return Err(NotJoined::OtherServer);
     }
     if relation(a, b) != Relation::SameHalf {
         return Err(NotJoined::OtherHalf);
     }
-    let gap_secs = b.clock_start - a.clock_end;
+    let gap_secs = b_start - a.clock_end;
     if gap_secs < -OVERLAP_SLACK_SECS {
         return Err(NotJoined::ClockWentBack);
     }
     if gap_secs > MAX_GAP_SECS {
         return Err(NotJoined::GapTooLong);
+    }
+    if gap_secs > WARM_UP_MAX_GAP_SECS && !has_scored(a.analysis) {
+        return Err(NotJoined::WarmUpGapTooLong);
     }
     let (sa, sb) = (&a.analysis.state, &b.analysis.state);
     if sb.match_start_witnessed && was_live(a.analysis) {
@@ -193,9 +239,10 @@ fn join(a: &Features, b: &Features) -> Result<Join, NotJoined> {
 }
 
 /// Whether `a` (earlier) and `b` (later) are one half's parts in a row.
-/// Exposed for the tests and the real-demo report.
-pub fn check_join(a: &Analysis, b: &Analysis) -> Result<(), NotJoined> {
-    join(&Features::of(a, None), &Features::of(b, None)).map(|_| ())
+#[cfg(test)]
+fn check_join(a: &Analysis, b: &Analysis) -> Result<(), NotJoined> {
+    let fb = Features::of(b, None);
+    join(&Features::of(a, None), &fb, start_clock(&fb)).map(|_| ())
 }
 
 /// A join's scores show the match carrying on: the earlier part ended with
@@ -289,6 +336,7 @@ pub fn find_half_parts<I: Clone>(demos: &[(I, &Analysis, Option<u64>)]) -> Vec<H
         .iter()
         .map(|(_, a, _)| Features::of(a, None))
         .collect();
+    let starts: Vec<f64> = features.iter().map(start_clock).collect();
 
     // One recorder on one map.
     let mut buckets: Vec<((String, String), Vec<usize>)> = Vec::new();
@@ -305,7 +353,7 @@ pub fn find_half_parts<I: Clone>(demos: &[(I, &Analysis, Option<u64>)]) -> Vec<H
 
     let mut out: Vec<(usize, HalfParts<I>)> = Vec::new();
     for (_, members) in buckets {
-        for (run, joins) in chains(&features, &members) {
+        for (run, joins) in chains(&features, &starts, &members) {
             if let Some(parts) = run_to_parts(demos, &features, &run, joins) {
                 out.push((run.iter().copied().min().unwrap_or(0), parts));
             }
@@ -315,19 +363,47 @@ pub fn find_half_parts<I: Clone>(demos: &[(I, &Analysis, Option<u64>)]) -> Vec<H
     out.into_iter().map(|(_, parts)| parts).collect()
 }
 
+/// `members` without the copies: demos that start within
+/// [`OVERLAP_SLACK_SECS`] of each other on the server clock are one
+/// recording (a damaged original and its repairs, or the same file twice).
+/// Of each set the one whose clock runs longest stays (the complete copy),
+/// the first listed on a tie. Without this, two copies would join each
+/// other and leave the half without a head (#1646 review).
+fn without_copies(starts: &[f64], features: &[Features], members: &[usize]) -> Vec<usize> {
+    let mut kept: Vec<usize> = Vec::new();
+    for &m in members {
+        match kept
+            .iter_mut()
+            .find(|k| (starts[**k] - starts[m]).abs() <= OVERLAP_SLACK_SECS)
+        {
+            Some(k) => {
+                if features[m].clock_end > features[*k].clock_end {
+                    *k = m;
+                }
+            }
+            None => kept.push(m),
+        }
+    }
+    kept
+}
+
 /// The chains of parts among one recorder's demos on one map, each part
 /// followed by the one that carries on from it soonest. Every pair is
 /// tried, not just neighbours in clock order: one player's demos of other
-/// matches on the same map (and copies of one recording) fall between a
-/// half's parts on the clock, since each map load restarts it. A part is
-/// taken by its closest predecessor; on a tie the earlier demo in the input
-/// wins, so of two copies of one part the first listed is used.
-fn chains(features: &[Features], members: &[usize]) -> Vec<(Vec<usize>, Vec<Join>)> {
+/// matches on the same map fall between a half's parts on the clock, since
+/// each map load restarts it. A part is taken by its closest predecessor;
+/// on a tie the earlier demo in the input wins.
+fn chains(
+    features: &[Features],
+    starts: &[f64],
+    members: &[usize],
+) -> Vec<(Vec<usize>, Vec<Join>)> {
+    let members = without_copies(starts, features, members);
     let mut links: Vec<(f64, usize, usize, Join)> = Vec::new();
-    for &a in members {
-        for &b in members {
+    for &a in &members {
+        for &b in &members {
             if a != b
-                && let Ok(j) = join(&features[a], &features[b])
+                && let Ok(j) = join(&features[a], &features[b], starts[b])
             {
                 links.push((j.gap_secs, a, b, j));
             }

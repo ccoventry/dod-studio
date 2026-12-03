@@ -29,6 +29,11 @@ struct Part {
     hltv: bool,
     /// `(allied, axis)` at the recording's start and end.
     scores: Option<((i32, i32), (i32, i32))>,
+    /// Seconds the server clock stood still inside the recording (a KTP
+    /// tech pause): the recording runs that much longer than the clock.
+    pause_secs: f64,
+    /// The recorder has a per-demo `CONNECTION_n` id, not a SteamID.
+    connection_recorder: bool,
 }
 
 impl Default for Part {
@@ -45,6 +50,8 @@ impl Default for Part {
             clan: true,
             hltv: false,
             scores: None,
+            pause_secs: 0.0,
+            connection_recorder: false,
         }
     }
 }
@@ -78,6 +85,9 @@ impl Part {
                     state.pov_player_index = Some(slot);
                 }
                 let mut p = Player::new_mock(slot, &key);
+                if key == self.recorder && self.connection_recorder {
+                    p.id = serde_json::from_str(&format!("\"CONNECTION_{slot}\"")).unwrap();
+                }
                 p.team = Some(team.clone());
                 state.players.push(p);
             }
@@ -98,7 +108,11 @@ impl Part {
         state.clan_match_detected = self.clan;
         state.server_name = Some(self.server.to_string());
         state.server_address = self.address.map(String::from);
-        state.current_time = at(end, self.clock_start);
+        state.current_time = GameTime {
+            real_offset: Duration::from_secs_f64(self.length + self.pause_secs),
+            viewdemo_offset: Duration::from_secs_f64(end),
+            frame_index: 0,
+        };
         Analysis {
             demo_info: crate::DemoInfo {
                 map_name: self.map.to_string(),
@@ -437,6 +451,7 @@ fn half_parts_on_real_demos() {
     println!("file\trecorder\tserver\tmap\tclock start-end\tgroup");
     for (n, a) in names.iter().zip(&analyses) {
         let f = Features::of(a, None);
+        let start = start_clock(&f);
         let group = found
             .iter()
             .position(|h| h.parts.contains(n))
@@ -446,7 +461,7 @@ fn half_parts_on_real_demos() {
             f.recorder.as_deref().unwrap_or("?"),
             a.state.server_name.as_deref().unwrap_or("?"),
             f.map,
-            f.clock_start,
+            start,
             f.clock_end,
         );
     }
@@ -545,4 +560,101 @@ fn of_two_copies_of_a_part_the_first_listed_is_used() {
     let found = find(&[("p1", p1), ("copy a", p2.clone()), ("copy b", p2)]);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].parts, ["p1", "copy a"]);
+}
+
+#[test]
+fn a_tech_pause_inside_the_later_part_does_not_hide_the_half() {
+    // The server clock stood still for 60 s while the recording ran on, so
+    // the end clock minus the recording's length lands before part 1 ended;
+    // the first score the part carried gives its real start (#1646 review).
+    let p1 = first_part();
+    let p2 = Part {
+        pause_secs: 60.0,
+        ..p1.then(11.0, 500.0)
+    };
+    assert_eq!(joined(&p1, &p2), Ok(()));
+    assert_eq!(find(&[("p1", p1), ("p2", p2)]).len(), 1);
+}
+
+#[test]
+fn a_warm_up_piece_far_from_the_next_part_is_not_a_part() {
+    // A scoreless piece from one map load against a half of the same teams
+    // from another: only the clock ties them, so it must be close.
+    let warm_up = Part {
+        live: false,
+        scores: Some(((0, 0), (0, 0))),
+        clock_start: 100.0,
+        length: 13.0,
+        ..Part::default()
+    };
+    let near = Part {
+        live: true,
+        scores: Some(((1, 0), (23, 11))),
+        ..warm_up.then(60.0, 400.0)
+    };
+    assert_eq!(joined(&warm_up, &near), Ok(()));
+    let far = Part {
+        live: true,
+        scores: Some(((1, 0), (40, 30))),
+        ..warm_up.then(387.0, 400.0)
+    };
+    assert_eq!(joined(&warm_up, &far), Err(NotJoined::WarmUpGapTooLong));
+}
+
+#[test]
+fn of_several_copies_of_a_part_the_longest_is_used() {
+    // A damaged original (its clock stops early) and two repaired copies.
+    let p1 = first_part();
+    let p2 = p1.then(6.0, 1290.0);
+    let damaged = Part {
+        length: 70.0,
+        ..p2.clone()
+    };
+    let found = find(&[
+        ("p1", p1),
+        ("damaged", damaged),
+        ("repair a", p2.clone()),
+        ("repair b", p2),
+    ]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].parts, ["p1", "repair a"]);
+}
+
+#[test]
+fn two_copies_of_a_short_piece_do_not_lose_the_half() {
+    // Scoreless and not live, so each copy would carry on from the other.
+    let piece = Part {
+        length: 0.5,
+        ..Part::default()
+    };
+    let next = piece.then(10.0, 500.0);
+    let found = find(&[("a", piece.clone()), ("b", piece), ("next", next)]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].parts, ["a", "next"]);
+}
+
+#[test]
+fn a_recorder_without_a_steam_id_is_never_joined() {
+    // A per-demo connection number identifies nobody across demos.
+    let p1 = Part {
+        connection_recorder: true,
+        ..first_part()
+    };
+    let p2 = p1.then(15.0, 500.0);
+    assert!(find(&[("p1", p1), ("p2", p2)]).is_empty());
+}
+
+#[test]
+fn a_part_that_scored_is_live_even_without_seeing_the_live() {
+    // Joined late (it never saw the match go live) but a team had scored:
+    // a later part that sees the match go live again is a restart.
+    let p1 = Part {
+        live: false,
+        ..first_part()
+    };
+    let p2 = Part {
+        live: true,
+        ..p1.then(15.0, 500.0)
+    };
+    assert_eq!(joined(&p1, &p2), Err(NotJoined::WentLiveAgain));
 }

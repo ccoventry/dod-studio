@@ -58,7 +58,6 @@ pub struct MatchSummary {
 pub struct SplitHalf {
     pub paths: Vec<String>,
     pub map: String,
-    pub recorder: String,
     pub recorder_name: String,
     pub server: Option<String>,
     pub confidence: PartsConfidence,
@@ -145,12 +144,19 @@ pub fn group_demos(demos: &[(String, &Analysis, Option<u64>)]) -> Grouping {
     }
     // Every demo lands in a group, so none is missing here.
     out.demos = per_demo.into_iter().flatten().collect();
-    out.split_halves = find_half_parts(&input)
+    let started = std::time::Instant::now();
+    let found = find_half_parts(&input);
+    crate::log_markdown(&crate::messages::demo_groups::split_halves_searched(
+        demos.len(),
+        found.len(),
+        found.iter().map(|h| h.parts.len()).sum(),
+        started.elapsed().as_millis(),
+    ));
+    out.split_halves = found
         .into_iter()
         .map(|h| SplitHalf {
             paths: h.parts.iter().map(|&i| path(i)).collect(),
             map: h.map,
-            recorder: h.recorder,
             recorder_name: h.recorder_name,
             server: h.server,
             confidence: h.confidence,
