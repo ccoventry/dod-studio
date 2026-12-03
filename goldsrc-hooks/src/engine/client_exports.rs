@@ -81,8 +81,9 @@ type GetStudioModelInterfaceFn =
 /// `ent` is passed as an opaque pointer; the modules that read it cast it to
 /// `ClEntityS`.
 type HudAddEntityFn = unsafe extern "C" fn(i32, *mut c_void, *const c_char) -> i32;
-/// `void HUD_DrawTransparentTriangles(void)`, and `HUD_DrawNormalTriangles`.
-type DrawTransparentTrianglesFn = unsafe extern "C" fn();
+/// `void HUD_DrawNormalTriangles(void)` and
+/// `void HUD_DrawTransparentTriangles(void)`.
+type DrawTrianglesFn = unsafe extern "C" fn();
 /// `void HUD_Shutdown(void)`.
 type HudShutdownFn = unsafe extern "C" fn();
 /// `void (*pfnDirectorMessage)(int iSize, void *pbuf)`: one `svc_director`
@@ -278,7 +279,7 @@ pub(super) unsafe extern "C" fn tramp_draw_normal_triangles() {
     if real.is_null() {
         return;
     }
-    let real: DrawTransparentTrianglesFn = unsafe { std::mem::transmute(real) };
+    let real: DrawTrianglesFn = unsafe { std::mem::transmute(real) };
     // Safety: the client's own export, called on the engine's thread.
     unsafe { real() };
 }
@@ -293,7 +294,7 @@ pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
     }
     crate::demo_scope::before_transparent_triangles();
     crate::pov_live_bob::before_view_model();
-    let real: DrawTransparentTrianglesFn = unsafe { std::mem::transmute(real) };
+    let real: DrawTrianglesFn = unsafe { std::mem::transmute(real) };
     // Safety: the client's own export, called on the engine's thread.
     crate::demo_scope::with_black_fill(|| unsafe { real() });
 }
@@ -566,7 +567,7 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
         );
         // A null slot (left alone above) keeps x-ray drawing players in place.
         if !REAL_DRAW_NORMAL_TRIANGLES.load(Ordering::Acquire).is_null() {
-            crate::spec_xray::flush_hooked();
+            crate::spec_xray::mark_flush_hooked();
         }
         swap_slot(
             table,

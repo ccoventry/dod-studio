@@ -138,7 +138,7 @@ unsafe extern "system" fn hook_get_proc_address(module: HMODULE, name: *const u8
     };
 
     // "F" is the secured single-callback export, and is what DoD 1.3 actually
-    // uses; the ten named entries below are the classic convention, kept so
+    // uses; the eleven named entries below are the classic convention, kept so
     // this works unchanged on a non-secured client.dll too.
     match requested {
         "F" => {
@@ -176,7 +176,7 @@ unsafe extern "system" fn hook_get_proc_address(module: HMODULE, name: *const u8
         }
         "HUD_DrawNormalTriangles" => {
             REAL_DRAW_NORMAL_TRIANGLES.store(result, Ordering::Release);
-            crate::spec_xray::flush_hooked();
+            crate::spec_xray::mark_flush_hooked();
             tramp_draw_normal_triangles as *mut c_void
         }
         "HUD_DrawTransparentTriangles" => {

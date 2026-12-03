@@ -209,8 +209,8 @@ unsafe extern "C" fn draw_player(flags: i32, pplayer: *mut c_void) -> i32 {
     // Safety: the renderer's own function, with its own arguments.
     let real: DrawPlayerFn = unsafe { std::mem::transmute(real) };
     // A player x-ray glows for is drawn after the solid entities, through
-    // this same function, so the hold below sees him then (#1603). The
-    // engine ignores the result.
+    // this same function (ours, which the renderer interface's slot holds),
+    // so the hold below sees him then (#1603). The engine ignores the result.
     // Safety: on the engine's thread, with the renderer's own arguments.
     if unsafe { crate::spec_xray::defer(draw_player, flags, pplayer) } {
         return 1;
@@ -221,7 +221,7 @@ unsafe extern "C" fn draw_player(flags: i32, pplayer: *mut c_void) -> i32 {
     let Some(studio) = engine::engine_studio() else {
         return unsafe { draw(real, flags, pplayer) };
     };
-    let current_slot = studio.slots_before_view_info()[0];
+    let current_slot = studio.get_current_entity();
     let times_slot = studio.slots_before_view_info()[4];
     if current_slot.is_null() || times_slot.is_null() {
         return unsafe { draw(real, flags, pplayer) };

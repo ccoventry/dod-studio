@@ -55,7 +55,7 @@ pub mod colour;
 mod defer;
 mod gl;
 
-pub use defer::{defer, flush as before_normal_triangles, flush_hooked};
+pub use defer::{defer, flush as before_normal_triangles, mark_flush_hooked};
 
 /// The setting: 0 off, 1 players behind walls glow, 2 and players in view
 /// get an outline too.
@@ -198,7 +198,7 @@ fn playing_demo(e: &engine::ClEngineFuncsPartial) -> bool {
 
 /// The entity the renderer is drawing, or null.
 fn current_entity(studio: &EngineStudioApiPartial) -> *mut ClEntityS {
-    let slot = studio.slots_before_view_info()[0];
+    let slot = studio.get_current_entity();
     if slot.is_null() {
         return std::ptr::null_mut();
     }
@@ -260,11 +260,11 @@ unsafe fn glow_for(flags: i32) -> Option<Glow> {
     })
 }
 
-/// The entity a `StudioDrawPlayer` call with `flags` is about to draw and the
+/// The player a `StudioDrawPlayer` call with `flags` is about to draw and the
 /// studio API, when he gets a glow ([`defer`]).
 ///
 /// Safety: as [`glow_for`].
-unsafe fn will_glow(flags: i32) -> Option<(*mut ClEntityS, &'static EngineStudioApiPartial)> {
+unsafe fn glowing_player(flags: i32) -> Option<(*mut ClEntityS, &'static EngineStudioApiPartial)> {
     unsafe { glow_for(flags) }.map(|glow| (glow.ent, glow.studio))
 }
 

@@ -20,21 +20,47 @@ pub(super) unsafe fn shell_pass(everywhere: bool, draw: impl FnOnce()) -> bool {
     }
 }
 
-/// Whether fog is on.
-///
-/// Safety: on the engine's thread, with its GL context current.
-pub(super) unsafe fn fog_enabled() -> bool {
-    imp::get().is_some_and(|gl| unsafe { gl.fog_enabled() })
+/// Fog as the solid entities had it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fog {
+    On,
+    Off,
 }
 
-/// Runs `draw` with fog turned on when `fog` is and it is off now, then
-/// turns it off again: the engine turns fog off around
-/// `HUD_DrawNormalTriangles`, and the players drawn there had it.
+impl Fog {
+    pub(super) fn from_on(on: bool) -> Self {
+        if on { Fog::On } else { Fog::Off }
+    }
+
+    pub(super) fn is_on(self) -> bool {
+        self == Fog::On
+    }
+}
+
+/// Fog now. GoldSrc's fog (DoD's `cl_fog`, a map's `env_fog`) is the fixed
+/// function `GL_FOG` for models on both builds: the Anniversary engine's fog
+/// switch (`hw+0x24c080`) also sets a uniform, but on its world shaders
+/// only, which never draw a model.
 ///
 /// Safety: on the engine's thread, with its GL context current.
-pub(super) unsafe fn with_fog(fog: bool, draw: impl FnOnce()) {
+pub(super) unsafe fn fog_now() -> Fog {
+    Fog::from_on(imp::get().is_some_and(|gl| unsafe { gl.fog_enabled() }))
+}
+
+/// Whether fog must be turned on to draw as the solid entities did: it was
+/// on for them and is off now (the engine turns it off around
+/// `HUD_DrawNormalTriangles`); fog turned on here is turned off afterwards,
+/// and fog already on is left alone.
+fn fog_to_turn_on(in_pass: Fog, now: Fog) -> bool {
+    in_pass.is_on() && !now.is_on()
+}
+
+/// Runs `draw` with fog as it was in the solid pass, then puts it back.
+///
+/// Safety: on the engine's thread, with its GL context current.
+pub(super) unsafe fn with_pass_fog(in_pass: Fog, draw: impl FnOnce()) {
     match imp::get() {
-        Some(gl) => unsafe { gl.with_fog(fog, draw) },
+        Some(gl) => unsafe { gl.with_pass_fog(in_pass, draw) },
         None => draw(),
     }
 }
@@ -110,8 +136,9 @@ mod imp {
             unsafe { (self.is_enabled)(GL_FOG) != 0 }
         }
 
-        pub(super) unsafe fn with_fog(&self, fog: bool, draw: impl FnOnce()) {
-            let turn_on = fog && !unsafe { self.fog_enabled() };
+        pub(super) unsafe fn with_pass_fog(&self, in_pass: super::Fog, draw: impl FnOnce()) {
+            let now = super::Fog::from_on(unsafe { self.fog_enabled() });
+            let turn_on = super::fog_to_turn_on(in_pass, now);
             if turn_on {
                 unsafe { (self.enable)(GL_FOG) };
             }
@@ -163,12 +190,31 @@ mod imp {
             false
         }
 
-        pub(super) unsafe fn with_fog(&self, _fog: bool, draw: impl FnOnce()) {
+        pub(super) unsafe fn with_pass_fog(&self, _in_pass: super::Fog, draw: impl FnOnce()) {
             draw()
         }
     }
 
     pub(super) fn get() -> Option<&'static Gl> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fog_is_turned_on_only_when_the_pass_had_it_and_it_is_off_now() {
+        assert!(
+            fog_to_turn_on(Fog::On, Fog::Off),
+            "the engine turned it off"
+        );
+        assert!(!fog_to_turn_on(Fog::On, Fog::On), "already on: leave it");
+        assert!(!fog_to_turn_on(Fog::Off, Fog::Off), "no fog in the pass");
+        assert!(
+            !fog_to_turn_on(Fog::Off, Fog::On),
+            "never turned off either"
+        );
     }
 }
