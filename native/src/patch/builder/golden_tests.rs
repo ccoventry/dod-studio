@@ -308,3 +308,64 @@ fn the_disk_estimate_bills_the_blocks_the_batch_records() {
     assert_eq!(billed.len(), 7);
     assert_eq!(estimate_batch_capture_blocks(&streaks, &config), billed);
 }
+
+/// #1497: every block carries the figure the planner routed it to its drive
+/// by, for Render While Capturing's room checks: a merged block its merged
+/// estimate (not the sum of its highlights'), and a 30 fps demo's block its
+/// estimate at 30 fps. The running batch used to split the batch total by
+/// record span, which put the merged block at 1.10x and the 30 fps block at
+/// 0.55x of these.
+#[test]
+fn each_block_carries_the_bytes_the_plan_routed_it_by() {
+    let root = Scratch::new("batch_golden_planned_bytes");
+    let config = config(&root, CaptureMode::DirectToVideo);
+    let mut streaks = payload();
+    for streak in streaks
+        .iter_mut()
+        .filter(|s| s.source_demo.contains("charlie"))
+    {
+        streak.demo_fps = 30.0;
+    }
+    let (jobs, _headroom) = build_golden_batch(&streaks, &config);
+    let blocks: Vec<&crate::patch::types::CaptureBlock> =
+        jobs.iter().flat_map(|job| job.blocks.iter()).collect();
+    let planned: Vec<Option<u64>> = plan_batch(&streaks, &config)
+        .iter()
+        .zip(&jobs)
+        .flat_map(|(pass, job)| {
+            job.blocks
+                .iter()
+                .map(|b| Some(pass.block_bytes[b.block_index]))
+        })
+        .collect();
+    assert_eq!(
+        blocks.iter().map(|b| b.planned_bytes).collect::<Vec<_>>(),
+        planned
+    );
+    let merged = blocks
+        .iter()
+        .find(|b| b.source_streak_indices.len() > 1)
+        .expect("the payload merges two highlights");
+    let sum_of_parts: u64 = merged
+        .source_streak_indices
+        .iter()
+        .map(|&i| block_byte_estimate(&config, &streaks[i], FPS))
+        .sum();
+    assert!(
+        merged
+            .planned_bytes
+            .is_some_and(|b| b > 0 && b < sum_of_parts)
+    );
+    let slow = blocks
+        .iter()
+        .find(|b| b.source_streak_indices == [7])
+        .expect("charlie's block");
+    assert_eq!(
+        slow.planned_bytes,
+        Some(block_byte_estimate(&config, &streaks[7], 30.0))
+    );
+    assert_ne!(
+        slow.planned_bytes,
+        Some(block_byte_estimate(&config, &streaks[7], FPS))
+    );
+}

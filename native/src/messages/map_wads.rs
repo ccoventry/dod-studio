@@ -61,3 +61,5 @@ pub fn failed(name: &str, err: impl Display) -> String {
 pub fn got_all(ok: usize, of: usize, ms: u128) -> String {
     format!("- Map WADs: {ok} of {of} in place in {ms} ms")
 }
+
+pub const CANCELLED: &str = "- Map WADs: cancelled; the WADs not yet in place were left out";

@@ -1,3 +1,4 @@
+use super::lines::slip_line;
 use super::*;
 
 fn block(start: i32, stop: i32) -> CaptureBlock {
@@ -14,12 +15,13 @@ fn block(start: i32, stop: i32) -> CaptureBlock {
         record_stop_tick: stop,
         ramped_gaps: 0,
         plan: None,
+        planned_bytes: None,
     }
 }
 
 #[test]
 fn a_record_marker_finds_its_block_by_tick_past_a_skipped_demo() {
-    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)], 3000);
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
     let start = |b: &RoomBlock| b.start_tick;
     let stop = |b: &RoomBlock| b.stop_tick;
     assert_eq!(resolve_block(&blocks, 0, Some(100), start), 0);
@@ -56,8 +58,8 @@ fn a_partial_take_is_never_counted_on_to_free_space() {
         recording: Some(1),
         ..State::default()
     };
-    state.take_settled(0, 100, Some(4 * GB), false);
-    state.take_settled(1, 100, Some(5 * GB), true);
+    state.take_settled(0, Some(100), Some(4 * GB), false);
+    state.take_settled(1, Some(100), Some(5 * GB), true);
     assert_eq!(state.settling, 0);
     assert_eq!(state.recording, None);
     assert_eq!(state.recorded, vec![(0, 4 * GB)]);
@@ -85,7 +87,7 @@ fn a_partial_take_is_never_counted_on_to_free_space() {
 
     // A take that never settled is in neither list.
     state.settling = 1;
-    state.take_settled(2, 100, None, false);
+    state.take_settled(2, Some(100), None, false);
     assert_eq!((state.recorded.len(), state.partial.len()), (1, 1));
 }
 
@@ -206,14 +208,308 @@ fn a_rendered_take_cleanup_keeps_stops_counting() {
     assert!(!pending_take(&facts(Some(native::hlcr::capture_room::FINISHED_GRACE))).render_coming);
 }
 
+/// #1497: each block is checked against the bytes the planner routed it by,
+/// whatever its record span. A merged block and a block of a 30 fps demo
+/// came out of a share of the batch total by span at 1.10x and 0.55x of
+/// what the plan counted on, on the golden batch.
 #[test]
-fn each_block_gets_the_planners_share_by_its_record_span() {
-    let blocks = room_blocks(&[block(0, 100), block(200, 500)], 4000);
-    assert_eq!(blocks[0].ticks, 100);
-    assert_eq!(blocks[0].planned_bytes, 1000);
-    assert_eq!(blocks[1].planned_bytes, 3000);
-    // A block with no span still counts one tick rather than dividing by 0.
-    let blocks = room_blocks(&[block(5, 5)], 10);
-    assert_eq!(blocks[0].ticks, 1);
-    assert_eq!(blocks[0].planned_bytes, 10);
+fn each_block_keeps_the_figure_the_planner_routed_it_by() {
+    let mut short_span_big_clip = block(0, 100);
+    short_span_big_clip.planned_bytes = Some(5000);
+    let mut long_span_small_clip = block(200, 1200);
+    long_span_small_clip.planned_bytes = Some(2000);
+    let blocks = room_blocks(&[short_span_big_clip, long_span_small_clip]);
+    let planned: Vec<Option<u64>> = blocks.iter().map(|b| b.planned_bytes).collect();
+    assert_eq!(planned, vec![Some(5000), Some(2000)]);
+    // Nothing learned yet: a clip needs what the planner priced it at.
+    let state = State::default();
+    assert_eq!(clip_estimate(&state.sizes, &blocks[0]), 5000);
+}
+
+fn on(folder: &str, planned_bytes: Option<u64>) -> CaptureBlock {
+    let mut b = block(0, 100);
+    b.take_folder = PathBuf::from(folder);
+    b.planned_bytes = planned_bytes;
+    b
+}
+
+/// #1613: a block with no planned size is "not planned", never "needs
+/// nothing": it borrows the largest planned figure on its own drive, so it
+/// can't start unchecked, nor be held for a larger clip routed to a drive
+/// this one never had room for.
+#[cfg(windows)]
+#[test]
+fn an_unplanned_clip_is_checked_as_the_largest_planned_clip_on_its_drive() {
+    let blocks = room_blocks(&[
+        on(r"Q:\s\b0", Some(80)),
+        on(r"R:\s\b1", Some(2)),
+        on(r"R:\s\b2", Some(3)),
+        on(r"R:\s\b3", None),
+    ]);
+    assert_eq!(blocks[3].figure, ClipFigure::Borrowed(3));
+    // A planned block keeps its own figure.
+    assert_eq!(blocks[1].figure, ClipFigure::Planned(2));
+    assert_eq!(clip_estimate(&ClipSizeModel::default(), &blocks[3]), 3);
+}
+
+/// #1613: on a drive with no planned clip, the batch's largest is the only
+/// figure the plan placed anywhere.
+#[cfg(windows)]
+#[test]
+fn an_unplanned_clip_on_a_drive_with_no_plan_borrows_the_batch_largest() {
+    let blocks = room_blocks(&[
+        on(r"Q:\s\b0", Some(80)),
+        on(r"R:\s\b1", Some(2)),
+        on(r"S:\s\b2", None),
+    ]);
+    assert_eq!(blocks[2].figure, ClipFigure::Borrowed(80));
+}
+
+/// #1613: with no planned size anywhere there is nothing to borrow, so each
+/// clip is checked for the headroom alone: the batch still holds before a
+/// drive fills past what a capture keeps free.
+#[test]
+fn a_batch_with_no_planned_sizes_still_checks_the_headroom() {
+    let blocks = room_blocks(&[block(0, 100), block(200, 300)]);
+    assert_eq!(blocks[0].figure, ClipFigure::Unknown);
+    assert_eq!(clip_estimate(&ClipSizeModel::default(), &blocks[0]), 0);
+    const GB: u64 = 1024 * 1024 * 1024;
+    let inputs = RoomInputs {
+        free_bytes: 10 * GB,
+        headroom_bytes: 15 * GB,
+        writing_bytes: 0,
+        next_clip_bytes: clip_estimate(&ClipSizeModel::default(), &blocks[1]),
+        pending: &[],
+        output_ratio: None,
+    };
+    assert!(matches!(decide(&inputs), RoomDecision::CannotFit { .. }));
+}
+
+/// #1613: the log says why a batch with unplanned clips is
+/// checked less closely, in words that fit it.
+#[test]
+fn the_unplanned_line_fits_the_batch() {
+    let none_planned = room_blocks(&[block(0, 100), block(200, 300)]);
+    assert_eq!(
+        unplanned_reason(&none_planned, true),
+        Some(crate::messages::capture::room_unplanned_headroom_reason(2))
+    );
+    // A patched batch checks no room, so says nothing about it.
+    assert_eq!(unplanned_reason(&none_planned, false), None);
+    let mut planned = block(0, 100);
+    planned.planned_bytes = Some(5);
+    let some_planned = room_blocks(&[planned.clone(), block(200, 300), planned.clone()]);
+    assert_eq!(
+        unplanned_reason(&some_planned, true),
+        Some(crate::messages::capture::room_unplanned_borrowed_reason(
+            1, 3
+        ))
+    );
+    assert_eq!(unplanned_reason(&room_blocks(&[planned]), true), None);
+}
+
+fn check(needed_bytes: u64, free_bytes: u64) -> Check {
+    Check {
+        decision: RoomDecision::Continue,
+        resume: false,
+        needed_bytes,
+        free_bytes,
+        next_clip_bytes: 0,
+        writing_bytes: 0,
+    }
+}
+
+fn three_drives() -> Vec<RoomBlock> {
+    room_blocks(&[
+        on(r"Q:\s\b0", Some(1)),
+        on(r"R:\s\b1", Some(1)),
+        on(r"S:\s\b2", Some(1)),
+    ])
+}
+
+/// #1613: a clip that slips past the hold logs what it started with, on the
+/// drive of the boundary the hold looked at.
+#[test]
+fn a_slipped_clip_names_the_figures_and_drive_of_its_own_boundary() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    let blocks = three_drives();
+    let look = |needed, free| crate::messages::capture::RoomLook {
+        needed: format_gb(needed),
+        free: format_gb(free),
+        drive: drive_label(&blocks[1].folder),
+    };
+    assert_eq!(
+        slip_line(&blocks, 1, 1, Some(&check(20 * GB, 16 * GB))),
+        crate::messages::capture::room_clip_slipped_short(2, look(20 * GB, 16 * GB))
+    );
+    // Not short: the hold waited for a clip to spare, or was lifting.
+    assert_eq!(
+        slip_line(&blocks, 1, 1, Some(&check(20 * GB, 22 * GB))),
+        crate::messages::capture::room_clip_slipped_with_room(2, look(20 * GB, 22 * GB))
+    );
+    // The last clip slipping past says so too.
+    assert_eq!(
+        slip_line(&blocks, 2, 2, Some(&check(20 * GB, 16 * GB))),
+        crate::messages::capture::room_clip_slipped_short(
+            3,
+            crate::messages::capture::RoomLook {
+                drive: drive_label(&blocks[2].folder),
+                ..look(20 * GB, 16 * GB)
+            }
+        )
+    );
+}
+
+/// #1613: figures from another clip's boundary (past a demo the hook
+/// skipped), or none at all, are left out rather than pinned on this clip.
+#[test]
+fn a_slipped_clip_without_its_own_look_names_no_figures() {
+    let blocks = three_drives();
+    let slipped = crate::messages::capture::room_clip_slipped(3);
+    assert_eq!(slip_line(&blocks, 0, 2, Some(&check(2, 1))), slipped);
+    assert_eq!(slip_line(&blocks, 2, 2, None), slipped);
+    assert_eq!(
+        slip_line(&blocks, 7, 7, Some(&check(2, 1))),
+        crate::messages::capture::room_clip_slipped(8)
+    );
+}
+
+/// #1613: the batch's last clip slipping past still gets its line, before
+/// anything about where the hold lands (here nothing: no clip is left).
+#[test]
+fn a_move_past_the_last_clip_still_names_the_clip_that_started() {
+    let blocks = three_drives();
+    let short = check(2, 1);
+    assert_eq!(
+        moved_lines(&blocks, 2, &[2], 3, Some(&short)),
+        vec![slip_line(&blocks, 2, 2, Some(&short))]
+    );
+    assert_eq!(
+        moved_lines(&blocks, 0, &[0], 1, Some(&short)),
+        vec![
+            slip_line(&blocks, 0, 0, Some(&short)),
+            crate::messages::capture::room_hold_moved_on(2),
+            crate::messages::capture::room_renders_first(&drive_label(&blocks[1].folder)),
+        ]
+    );
+}
+
+/// #1613: two clips that start between two looks each get a line, and only
+/// the one the look was for gets its figures.
+#[test]
+fn every_clip_that_slipped_gets_its_own_line() {
+    let blocks = three_drives();
+    let short = check(2, 1);
+    let lines = moved_lines(&blocks, 0, &[0, 1], 2, Some(&short));
+    assert_eq!(lines[0], slip_line(&blocks, 0, 0, Some(&short)));
+    assert_eq!(lines[1], crate::messages::capture::room_clip_slipped(2));
+    assert_eq!(lines[2], crate::messages::capture::room_hold_moved_on(3));
+}
+
+/// #1613: each clip that starts during a watch is kept for the watcher to
+/// log once; a new hold starts with none.
+#[test]
+fn clips_starting_during_a_watch_are_handed_to_the_watcher_once() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = State::default();
+    state.start_watch(1);
+    state.next_start = 1;
+    state.clip_started(&blocks, Some(300), true);
+    state.clip_started(&blocks, Some(500), true);
+    assert_eq!(state.take_slipped(), vec![1, 2]);
+    assert_eq!(state.take_slipped(), Vec::<usize>::new());
+    state.clip_started(&blocks, Some(500), true);
+    state.start_watch(0);
+    assert_eq!(state.take_slipped(), Vec::<usize>::new());
+}
+
+/// #1613: a finished watch clears the hold line only when no newer hold has
+/// started since.
+#[test]
+fn a_hold_line_is_stale_only_with_no_watch_running() {
+    let mut state = State::default();
+    assert!(state.hold_line_is_stale());
+    state.start_watch(2);
+    assert!(!state.hold_line_is_stale());
+    assert!(state.end_watch(2));
+    assert!(state.hold_line_is_stale());
+}
+
+#[test]
+fn a_stuck_hold_gives_the_reason_for_how_it_is_stuck() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    assert_eq!(
+        stuck_reason(
+            3,
+            "F:",
+            Stuck::CannotFit {
+                short_bytes: 4 * GB
+            }
+        ),
+        crate::messages::capture::room_cannot_fit_reason(3, "F:", format_gb(4 * GB))
+    );
+    assert_eq!(
+        stuck_reason(
+            3,
+            "F:",
+            Stuck::Idle {
+                short_bytes: 4 * GB
+            }
+        ),
+        crate::messages::capture::room_idle_reason(3, "F:", format_gb(4 * GB))
+    );
+}
+
+/// #1613: an unplanned take has no planned figure to learn a share against:
+/// it is still a pending take a render frees, but teaches the model nothing.
+#[test]
+fn an_unplanned_take_teaches_the_size_model_nothing() {
+    let mut state = State {
+        settling: 1,
+        ..State::default()
+    };
+    state.take_settled(0, None, Some(4000), false);
+    assert_eq!(state.recorded, vec![(0, 4000)]);
+    assert_eq!(state.sizes, ClipSizeModel::default());
+}
+
+/// #1497: the game passed the boundary before the hold reached it, so the
+/// block the watcher waited for starts recording. The watch moves to the
+/// block after it, where the hold now lands, instead of waiting on a clip
+/// already recording while the next one starts unchecked.
+#[test]
+fn a_clip_starting_during_a_watch_moves_the_watch_to_the_next_boundary() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = State {
+        watching: Some(1),
+        next_start: 1,
+        ..State::default()
+    };
+    assert_eq!(state.clip_started(&blocks, Some(300), true), None);
+    assert_eq!(state.recording, Some(1));
+    assert_eq!(state.watching, Some(2));
+    // The watcher that waited for block 1 doesn't end: it goes on with 2.
+    assert!(!state.end_watch(1));
+    assert_eq!(state.watching, Some(2));
+    assert!(state.end_watch(2));
+    assert_eq!(state.watching, None);
+    // With no watcher the caller checks the boundary after the clip itself.
+    assert_eq!(state.clip_started(&blocks, Some(500), true), Some(2));
+    // A batch the hook doesn't run can't hold: nothing to check.
+    let mut patched = State::default();
+    assert_eq!(patched.clip_started(&blocks, Some(100), false), None);
+}
+
+/// A clip from before the watched block (a marker naming an earlier tick
+/// resolves to the cursor) never moves the watch back.
+#[test]
+fn a_watch_never_moves_back() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = State {
+        watching: Some(2),
+        next_start: 1,
+        ..State::default()
+    };
+    assert_eq!(state.clip_started(&blocks, Some(300), true), None);
+    assert_eq!(state.watching, Some(2));
 }
