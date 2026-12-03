@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/src/styles.css" />
 </head>
 <body>
+  <button class="nav-tab-btn active" data-nav="workspace">Studio</button>
   <input id="demo-search-input" />
   <span id="scan-status">Status: Ready</span>
   <table id="master-demo-table"><tbody id="master-demo-table-body"></tbody></table>
@@ -26,11 +27,18 @@
     const names = ['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem'];
     const demos = names.map((name, i) => ({
       name, path: `C:\\demos\\${name}`, file_key: `${1000 + i}-key${i}`,
-      map_name: 'dod_saints2_b2', is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'stealth', streaks: [],
+      map_name: 'dod_saints2_b2', is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'stealth',
+      // Part n has n highlights, the first of them ticked in parts 2 and 3.
+      streaks: Array.from({ length: i + 1 }, (_, k) => ({ kill_count: 3, selected: k === 0 && i > 0 })),
     }));
     let dirty = 0;
     initMasterPane();
-    const render = () => renderMasterList(demos, null, (d) => { window.__selected = d?.name; });
+    let selectedIdx = null;
+    const render = () => renderMasterList(demos, selectedIdx, (d, i) => {
+      selectedIdx = i;
+      window.__selected = d?.name;
+      render();
+    });
     const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => { dirty += 1; }, renderQueue: render });
     const { regroup } = createQueueMatchGroups({ getDemos: () => demos, renderQueue: render, onGrouped: groups.offer });
     startDemoContextMenu({ startReview: () => {}, demoGroupActions: groups.menuActions });

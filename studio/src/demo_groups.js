@@ -17,12 +17,15 @@
 // capture plays every highlight from the part it is in (#1646 part 2).
 
 import { logFrontendEvent } from './ipc_bridge.js';
-import { setDemoGroupBadge, setQueueGroups } from './master_pane.js';
+import { setDemoGroupBadge, setQueueGroups, removeQueuedDemo } from './master_pane.js';
+import { createContextMenu } from './context_menu.js';
+import { isDemoTracked } from './take_index.js';
+import { themedConfirm } from './themed_confirm.js';
 import { setDetailGroupParts } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import {
-  DECISION, decisionsToSave, foundSetOf, groupOf, groupedParts, isSetWhole, normalizeDemoGroups, reconcile,
+  DECISION, decisionsToSave, foundSetOf, groupOf, groupView, isSetWhole, normalizeDemoGroups, reconcile,
   setId, setsToOffer, splitSets, withDecision,
 } from './demo_groups_logic.js';
 
@@ -39,7 +42,8 @@ function offerText(W, { half, demos }) {
 
 /**
  * Wires demo groups. `getDemos()` is the queue, `markDirty()` the project's,
- * `renderQueue()` redraws the queue (for the badges). Returns:
+ * `renderQueue()` redraws the queue and the selected demo's Highlight
+ * Details (a group's list changes with it). Returns:
  * `getState()` / `setState(raw)` for the project file, `offer(grouping)` for
  * each match grouping's answer, and `menuActions(demo)` for a queue row's
  * right-click menu (`{ group, ungroup }`, each a function or null).
@@ -72,19 +76,40 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue }) {
 
   // A group is one queue row and one Highlight Details list (part 2):
   // the parts stay separate demos, so capture plays each highlight from
-  // the part it is in. Which groups are open is this window's alone.
+  // the part it is in. Which groups are open is this window's alone, by the
+  // saved set, so a group stays open when one of its parts leaves the queue.
   const open = new Set();
-  const idOf = (parts) => setId(parts.map((d) => d.file_key));
-  const partsOf = (demo) => groupedParts(decisions, demo, getDemos());
+  const viewOf = (demo) => groupView(decisions, demo, getDemos());
+  const menu = createContextMenu();
   setQueueGroups({
-    partsOf,
-    isExpanded: (parts) => open.has(idOf(parts)),
-    toggle: (parts) => {
-      const id = idOf(parts);
-      if (!open.delete(id)) open.add(id);
+    viewOf,
+    isExpanded: (view) => open.has(view.id),
+    toggle: (view) => {
+      if (!open.delete(view.id)) open.add(view.id);
+    },
+    openMenu: (view, { at, row, fromKeyboard }) => {
+      row.classList.add('context-target');
+      menu.open({
+        at,
+        items: [
+          { label: W.MENU_UNGROUP, onSelect: () => ungroup(view.parts[0]) },
+          { separator: true },
+          { label: W.MENU_REMOVE_GROUP, onSelect: () => removeGroup(view), danger: true },
+        ],
+        label: W.groupMenuLabel(view.parts[0].name || view.parts[0].path),
+        focusFirst: fromKeyboard,
+        onClose: () => row.classList.remove('context-target'),
+      });
     },
   });
-  setDetailGroupParts(partsOf);
+  setDetailGroupParts(viewOf);
+
+  // Every part leaves the queue; with work on any of them, asked first.
+  async function removeGroup(view) {
+    if (view.parts.some(isDemoTracked)
+      && !(await themedConfirm(W.removeGroupConfirm(view.parts.length), { destructive: true }))) return;
+    view.parts.forEach((d) => removeQueuedDemo(d));
+  }
 
   function decide(set, decision) {
     decisions = withDecision(decisions, set, decision);

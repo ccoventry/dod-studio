@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  DECISION, arrangeQueueRows, decisionsToSave, foundSetOf, groupOf, groupedParts, isSetWhole,
+  DECISION, arrangeQueueRows, decisionsToSave, foundSetOf, groupOf, groupView, isSetWhole,
   normalizeDemoGroups, previewPartOf, reconcile, setId, setsToOffer, splitSets, withDecision,
 } from './demo_groups_logic.js';
 
@@ -220,59 +220,80 @@ describe('groupOf and foundSetOf', () => {
   });
 });
 
-describe('groupedParts (#1646 part 2)', () => {
+describe('groupView (#1646 part 2)', () => {
   it('lists the queued parts of a group first part first, from any part', () => {
     const demos = [demo(3), demo(1), demo(2)];
     const d = withDecision([], grouped(1, 2, 3), DECISION.GROUPED);
-    const parts = groupedParts(d, demos[0], demos);
-    expect(parts.map((x) => x.name)).toEqual(['p1.dem', 'p2.dem', 'p3.dem']);
+    const view = groupView(d, demos[0], demos);
+    expect(view.parts.map((x) => x.name)).toEqual(['p1.dem', 'p2.dem', 'p3.dem']);
+    expect(view.numbers).toEqual([1, 2, 3]);
+    expect(view.count).toBe(3);
+  });
+
+  it('numbers the parts by the saved set when one is out of the queue (review B8)', () => {
+    const demos = [demo(1), demo(3)];
+    const view = groupView(withDecision([], grouped(1, 2, 3), DECISION.GROUPED), demos[1], demos);
+    expect(view.numbers).toEqual([1, 3]);
+    expect(view.count).toBe(3);
+  });
+
+  it('keeps one id while a part is out of the queue, so an open group stays open (review B2)', () => {
+    const d = withDecision([], grouped(1, 2, 3), DECISION.GROUPED);
+    const all = [demo(1), demo(2), demo(3)];
+    const two = [all[0], all[2]];
+    expect(groupView(d, all[0], two).id).toBe(groupView(d, all[0], all).id);
   });
 
   it('a group with one part left in the queue is just a demo', () => {
     const demos = [demo(1)];
-    expect(groupedParts(withDecision([], grouped(1, 2), DECISION.GROUPED), demos[0], demos)).toBeNull();
+    expect(groupView(withDecision([], grouped(1, 2), DECISION.GROUPED), demos[0], demos)).toBeNull();
   });
 
   it('takes the part, not a copy of it', () => {
     const copy = demo(1, { path: 'D:/backup/p1.dem' });
     const demos = [copy, demo(1), demo(2)];
-    const parts = groupedParts(withDecision([], grouped(1, 2), DECISION.GROUPED), demos[2], demos);
-    expect(parts[0]).toBe(demos[1]);
+    const view = groupView(withDecision([], grouped(1, 2), DECISION.GROUPED), demos[2], demos);
+    expect(view.parts[0]).toBe(demos[1]);
   });
 });
 
 describe('arrangeQueueRows (#1646 part 2)', () => {
   const demos = [demo(1), demo(2), demo(3), demo(4)];
   const d = withDecision([], grouped(1, 3), DECISION.GROUPED);
-  const partsOf = (x) => groupedParts(d, x, demos);
+  const viewOf = (x) => groupView(d, x, demos);
   const rows = demos.map((x) => ({ demo: x }));
+  const label = (r) => (r.header ? 'header' : r.group ? `group ${r.shown.map((x) => x.name).join('+')}`
+    : `${r.demo.name}${r.part ? ` part ${r.part}` : ''}`);
 
   it('folds a group into one row where its first shown part was', () => {
-    const out = arrangeQueueRows(rows, partsOf, () => false);
-    expect(out.map((r) => (r.group ? `group ${r.group.map((x) => x.name).join('+')}` : r.demo.name)))
+    expect(arrangeQueueRows(rows, viewOf, () => false).map(label))
       .toEqual(['group p1.dem+p3.dem', 'p2.dem', 'p4.dem']);
   });
 
   it('lists the parts under an open group, numbered', () => {
-    const out = arrangeQueueRows(rows, partsOf, () => true);
-    expect(out.map((r) => (r.group ? 'group' : `${r.demo.name}${r.part ? ` part ${r.part}` : ''}`)))
-      .toEqual(['group', 'p1.dem part 1', 'p3.dem part 2', 'p2.dem', 'p4.dem']);
+    expect(arrangeQueueRows(rows, viewOf, () => true).map(label))
+      .toEqual(['group p1.dem+p3.dem', 'p1.dem part 1', 'p3.dem part 2', 'p2.dem', 'p4.dem']);
   });
 
-  it('keeps header rows and leaves a part a filter hid out of an open group', () => {
+  it('keeps header rows, and a group adds up only the parts a filter shows (review B9)', () => {
     const filtered = [{ header: { text: 'Match 1' } }, { demo: demos[2] }, { demo: demos[3] }];
-    const out = arrangeQueueRows(filtered, partsOf, () => true);
-    expect(out.map((r) => (r.header ? 'header' : r.group ? 'group' : `${r.demo.name}${r.part ? ` part ${r.part}` : ''}`)))
-      .toEqual(['header', 'group', 'p3.dem part 2', 'p4.dem']);
+    expect(arrangeQueueRows(filtered, viewOf, () => true).map(label))
+      .toEqual(['header', 'group p3.dem', 'p3.dem part 2', 'p4.dem']);
   });
 });
 
 describe('previewPartOf (#1646 part 2)', () => {
-  it('is the part holding the first ticked highlight, else the first', () => {
+  it('is the part holding the first ticked highlight', () => {
     const a = { streaks: [{ selected: false }] };
     const b = { streaks: [{ selected: true }] };
     expect(previewPartOf([a, b])).toBe(b);
-    expect(previewPartOf([a, { streaks: [] }])).toBe(a);
+  });
+
+  it('with nothing ticked, is the first part with a highlight, not an empty first part (review B4)', () => {
+    const empty = { streaks: [] };
+    const b = { streaks: [{ selected: false }] };
+    expect(previewPartOf([empty, b])).toBe(b);
+    expect(previewPartOf([empty, { streaks: [] }])).toBe(empty);
     expect(previewPartOf([])).toBeNull();
   });
 });

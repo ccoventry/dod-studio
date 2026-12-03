@@ -189,6 +189,84 @@ test('a scan that finds one half split by reconnects asks to group it, and the g
   await expect(page.locator('#master-demo-table-body .demo-group-badge')).toHaveText(['Part 1/2', 'Part 2/2']);
 });
 
+/** Boots with a scan that finds one half in two parts (one highlight each), groups it and selects the group. */
+async function groupedHalf(page) {
+  await page.addInitScript(() => {
+    const demo = (n) => ({
+      name: `h1_p${n}.dem`, path: `H:/added/h1_p${n}.dem`, file_key: `${100 + n}-k${n}`,
+      map_name: 'dod_saints2_b2', is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'stealth',
+      local_player_index: 1, tickrate: 100,
+      streaks: [{
+        player_index: 1, start_tick: 1000 * n, end_tick: 1000 * n + 500, kill_count: 3, kills: [],
+        timeline_string: `part ${n} streak`, source_demo: `H:/added/h1_p${n}.dem`,
+      }],
+    });
+    Object.assign(window.__mockInvokeHandlers, {
+      'plugin:dialog|open': () => 'H:/added',
+      scan_directory: () => ({ demos: [demo(1), demo(2)], unchanged: 0, copies: [], cancelled: false }),
+      queue_match_groups: () => ({ demos: [], matches: [], split_halves: [{
+        paths: ['H:/added/h1_p1.dem', 'H:/added/h1_p2.dem'], map: 'dod_saints2_b2',
+        recorder_name: 'stealth', server: 'K@R - Atlanta', confidence: 'Strong', reason: 'part 2 starts 15 s after part 1',
+      }] }),
+      scan_demo_folders: () => [],
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  await page.locator('#toast-container .toast', { hasText: 'one half' }).getByRole('button', { name: 'Group', exact: true }).click();
+  // The Setup window covers the page in this boot: clicks go by event.
+  await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('click');
+  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(2);
+}
+
+/** Which parts' highlights are ticked, from the queue's own demos. */
+const tickedParts = (page) => page.evaluate(async () => (await import('/src/master_pane.js')).getVisibleDemos()
+  .filter((d) => d.streaks.some((s) => s.selected === true)).map((d) => d.name));
+
+test('in a group, a row ticks its own part and Select All ticks every part (#1646)', async ({ page }) => {
+  await groupedHalf(page);
+  await page.locator('#detail-streaks-table tbody tr').nth(1).locator('.streak-select-cb').dispatchEvent('click');
+  await expect.poll(() => tickedParts(page)).toEqual(['h1_p2.dem']);
+  await page.locator('#detail-select-all-cb').dispatchEvent('click');
+  await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem', 'h1_p2.dem']);
+});
+
+test('Ungroup redraws Highlight Details at once, and Select All then ticks only the shown demo (#1646 review B2)', async ({ page }) => {
+  await groupedHalf(page);
+  await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('contextmenu', { clientX: 50, clientY: 50 });
+  await page.locator('.context-menu .context-menu-item', { hasText: 'Ungroup this half' }).dispatchEvent('click');
+  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(0);
+  await expect(page.locator('#detail-streaks-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('#detail-demo-title')).toHaveText('Highlight Details: h1_p1.dem');
+  await page.locator('#detail-select-all-cb').dispatchEvent('click');
+  await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem']);
+});
+
+test('Launch Preview on a group plays the part with the ticked highlight, says so, and Copy View Command names it (#1646 review B3)', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      files_exist: ({ paths }) => paths.map(() => true),
+      check_engine_processes: () => true,
+      send_preview_to_running_game: () => null,
+    });
+  });
+  await groupedHalf(page);
+  await page.evaluate(() => {
+    document.querySelector('#hlae-path-input').value = 'C:/HLAE/HLAE.exe';
+    document.querySelector('#hl-path-input').value = 'C:/Games/Half-Life/hl.exe';
+  });
+  await page.locator('#detail-streaks-table tbody tr').nth(1).locator('.streak-select-cb').dispatchEvent('click');
+  await page.locator('#btn-launch-preview').dispatchEvent('click');
+  await expect(page.locator('#toast-container')).toContainText('Previewing h1_p2.dem, one part of the group.');
+  const sent = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'send_preview_to_running_game')
+    .map((c) => c.args.streaks.map((s) => s.source_demo)));
+  expect(sent).toEqual([['H:/added/h1_p2.dem']]);
+  await page.locator('#process-modal-copy-command-btn').dispatchEvent('click');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('viewdemo h1_p2_preview');
+});
+
 test("Browse for hl.exe saves it and warns about an engine build the hook wasn't checked against", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {

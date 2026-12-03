@@ -87,9 +87,12 @@ export function createQueueState({
       } else {
         renderDetail(null, null);
       }
-    } else if (selectedIdx !== null && selectedIdx > deletedOriginalIdx) {
+    } else if (selectedIdx !== null) {
       // Shift selection index down if a demo above it was removed.
-      selectedIdx -= 1;
+      if (selectedIdx > deletedOriginalIdx) selectedIdx -= 1;
+      // The selected demo's details may list the removed one: a part of
+      // its demo group (#1646).
+      renderDetail(demos[selectedIdx], selectedIdx);
     }
     updateFooter(demos);
     return selectedIdx;

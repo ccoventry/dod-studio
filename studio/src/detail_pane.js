@@ -1,6 +1,6 @@
 import { switchNavTab } from './nav.js';
 import { openAnalyzerDemo } from './analyzer_pane.js';
-import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer } from './ipc_bridge.js';
+import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { ensureSteamReady } from './steam_guard.js';
@@ -26,7 +26,7 @@ import { leftForHandTick, handTickTitle, wireUseOnBoth } from './same_highlight_
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
-import { partChipHtml } from './queue_group_row.js';
+import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
 
 let currentDemo = null;
@@ -34,13 +34,24 @@ let currentDemoIdx = null;
 // The demos whose highlights the table lists: the selected demo, or every
 // part of its demo group first part first (#1646 part 2).
 let currentParts = [];
-// demo_groups.js's `partsOf(demo)`: the group's demos, or null.
-let currentPartsOf = () => null;
+// demo_groups.js's `viewOf(demo)`: the group's view, or null.
+let currentViewOf = () => null;
+// The demo the last Launch Preview played: for a group, one of its parts.
+let lastPreviewDemo = null;
 
 /** Sets how Highlight Details finds a demo's group (demo_groups.js, #1646):
- *  `partsOf(demo)` returns the group's demos first part first, or null. */
-export function setDetailGroupParts(partsOf) {
-  currentPartsOf = partsOf;
+ *  `viewOf(demo)` returns demo_groups_logic.js's groupView, or null. */
+export function setDetailGroupParts(viewOf) {
+  currentViewOf = viewOf;
+}
+
+/** The demos the selected demo's list covers as they are now: every part of
+ *  its group, or the demo alone. Read at the moment of a click, so a group
+ *  changed since the table was drawn can't send ticks to demos it no longer
+ *  lists. */
+function liveParts() {
+  if (!currentDemo) return [];
+  return currentViewOf(currentDemo)?.parts || [currentDemo];
 }
 // The Player filter's pick (a name, '' for everyone), for a demo with no
 // single recorder (#247). Kept across demos; a demo without that player
@@ -171,7 +182,7 @@ export { updateStreakVisuals };
 function selectAllVisibleStreaks() {
   if (!currentDemo) return 0;
   let changed = 0;
-  currentParts.forEach((part) => (part.streaks || []).forEach(s => {
+  liveParts().forEach((part) => (part.streaks || []).forEach(s => {
     // A Skip row stays unticked: it's locked out of every batch (#44). A row
     // another copy stands in for, or says Skip for, is left for a tick by hand (#1584).
     if (isVisibleStreak(part, s) && !isSkipped(s) && !leftForHandTick(currentSame, s) && !s.selected) {
@@ -191,7 +202,7 @@ function selectAllVisibleStreaks() {
 function deselectAllStreaks() {
   if (!currentDemo) return 0;
   let changed = 0;
-  currentParts.forEach((part) => (part.streaks || []).forEach(s => {
+  liveParts().forEach((part) => (part.streaks || []).forEach(s => {
     if (s.selected) {
       s.selected = false;
       changed += 1;
@@ -265,7 +276,13 @@ window.addEventListener("DOMContentLoaded", () => {
       if (!currentDemo || !currentDemo.streaks) return;
       // A group previews one part: the one holding the first ticked
       // highlight, else the first (#1646); a preview plays one demo file.
-      const previewDemo = previewPartOf(currentParts) || currentDemo;
+      const parts = liveParts();
+      const previewDemo = previewPartOf(parts) || currentDemo;
+      if (parts.length > 1) {
+        logFrontendEvent(STRINGS.DEMO_GROUPS.previewPartLog(previewDemo.name || previewDemo.path, parts.length));
+        showToast(STRINGS.DEMO_GROUPS.previewPartToast(previewDemo.name || previewDemo.path), 'info');
+      }
+      lastPreviewDemo = previewDemo;
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
       const present = await currentEnsureDemoFiles([previewDemo]);
@@ -326,7 +343,8 @@ window.addEventListener("DOMContentLoaded", () => {
   const processModalCopyCommandBtn = document.querySelector('#process-modal-copy-command-btn');
   if (processModalCopyCommandBtn) {
     processModalCopyCommandBtn.addEventListener('click', async () => {
-      const stem = demoStemFromPath(currentDemo?.path);
+      // The file the preview was built from: for a group, the part it played.
+      const stem = demoStemFromPath((lastPreviewDemo || currentDemo)?.path);
       const viewCommand = `viewdemo ${stem}_preview`;
       try {
         await navigator.clipboard.writeText(viewCommand);
@@ -386,8 +404,8 @@ function allPreviewableStreaks(demo) {
 export function renderDetailView(demo, selectedDemoIdx) {
   currentDemo = demo;
   currentDemoIdx = selectedDemoIdx;
-  const groupParts = demo ? currentPartsOf(demo) : null;
-  currentParts = groupParts || (demo ? [demo] : []);
+  const groupView = demo ? currentViewOf(demo) : null;
+  currentParts = groupView?.parts || (demo ? [demo] : []);
   updatePreviewButtonStates();
 
   const titleEl = document.querySelector('#detail-demo-title');
@@ -419,8 +437,8 @@ export function renderDetailView(demo, selectedDemoIdx) {
     return;
   }
 
-  const title = groupParts
-    ? STRINGS.HIGHLIGHTS.detailTitle(STRINGS.DEMO_GROUPS.groupName(groupParts[0].name, groupParts.length))
+  const title = groupView
+    ? STRINGS.HIGHLIGHTS.detailTitle(groupName(groupView))
     : STRINGS.HIGHLIGHTS.detailTitle(demo.name);
   titleEl.textContent = title;
   // CSS truncates this with an ellipsis at narrow widths (same treatment as
@@ -440,7 +458,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
 
   // A demo with no single recorder (an HLTV demo) lists every player's
   // highlights, so each row says whose it is (#247, D18).
-  const showPlayer = listsEveryPlayer(demo);
+  const showPlayer = currentParts.some(listsEveryPlayer);
 
   const tableWrapper = document.createElement('div');
   tableWrapper.className = 'table-wrapper';
@@ -507,7 +525,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // Time matches the demo player's clock; see highlight_time.js (#464).
     const durSecs = highlightDurationSeconds(streak, part.tickrate);
     const timeStr = clockFloor(highlightStartSeconds(streak, part.tickrate));
-    const partChip = groupParts ? partChipHtml(part, partIdx, groupParts.length) : '';
+    const partChip = groupView ? partChipHtml(part, groupView.numbers[partIdx], groupView.count) : '';
 
     // Details: precomputed weapon/timing chain from the backend
     // (e.g. "Rifle (+0:03) Rifle" — first kill weapon + gap + weapon chain).
@@ -722,7 +740,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     });
   }
 
-  if (showPlayer) container.appendChild(playerFilterRow(demo));
+  if (showPlayer) container.appendChild(playerFilterRow(currentParts.find(listsEveryPlayer)));
   tableWrapper.appendChild(table);
   container.appendChild(tableWrapper);
 }

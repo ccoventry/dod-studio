@@ -149,7 +149,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // further down this scope, so it's reached through a closure.
   const batchGuard = createBatchGuard({ isStarting: isCaptureStarting });
   // One half split by reconnects, kept as a group in the project (#1646): demo_groups.js.
-  const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => queue.renderQueue() });
+  const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); } });
   const projectSession = createProjectSession({
     getDemos: queue.getDemos,
     replaceDemos: (demos) => queue.replace(demos),
@@ -347,7 +347,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     renderQueue: () => queue.renderQueue(),
     regroupMatches: (opts) => regroupMatches(opts),
   });
-  createQueueSortBy({ renderQueue: () => queue.renderQueue() });
+  createQueueSortBy({ renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); } });
 
   // Add Demo Files / Add Folder, Cancel Scan and the scan itself:
   // queue_scan.js. Declared before anything can start a scan; the earlier
@@ -499,7 +499,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // it from there rather than keeping a second copy.
   initRollFloors(() => getCommandsState().custom_commands);
   // Map warnings, demo links and the checks that follow the hl.exe path: hl_path_watch.js.
-  startHlPathWatch({ renderQueue: () => queue.renderQueue() });
+  startHlPathWatch({ renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); } });
   // #441: the preview uses the selected demo's first checked highlight (its
   // first highlight when none is checked); a settled template change is
   // saved and redraws the automatic names in Highlight Details.

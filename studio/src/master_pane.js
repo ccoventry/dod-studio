@@ -23,7 +23,8 @@ import { makeClearable } from './clearable_input.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
 import { arrangeQueueRows } from './demo_groups_logic.js';
-import { groupRow } from './queue_group_row.js';
+import { groupRow, checkState } from './queue_group_row.js';
+import { partNeedsALook } from './queue_part_warning.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
@@ -238,15 +239,54 @@ export function setSameHighlights(sameHighlights) {
 // demo_groups.js's "Part n/N" badge for a demo kept in a group (#1646).
 let currentGroupBadge = () => null;
 // demo_groups.js's groups, shown as one row each (#1646 part 2):
-// `partsOf(demo)` the group's demos or null, `isExpanded(parts)` and
-// `toggle(parts)` for its ▸ / ▾.
-let currentGroups = { partsOf: () => null, isExpanded: () => false, toggle: () => {} };
+// `viewOf(demo)` the group's view (demo_groups_logic.js's groupView) or
+// null, `isExpanded(view)` and `toggle(view)` for its ▸ / ▾, and
+// `openMenu(view, { at, row, fromKeyboard })` for its right-click menu.
+let currentGroups = { viewOf: () => null, isExpanded: () => false, toggle: () => {}, openMenu: () => {} };
 
-/** Whether a queued demo shows a problem badge on its own row: missing,
- *  damaged, over the entity limit, no camera data, or several maps. */
-function needsALook(demo) {
-  return !!(demo.missing || overLimitBadge(demo) || noCameraDataBadge(demo)
-    || multiMapHint(demo, currentOnSplitDemo) || damagedRepairHint(demo, currentRepairHandlers));
+/**
+ * A demo group's row (queue_group_row.js) wired to the queue: a click
+ * selects its first part, the checkbox ticks every part, and it stands for
+ * the selected demo only while folded (open, the selected part's own row
+ * does, so the arrow keys step through the parts).
+ */
+function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
+  const expanded = currentGroups.isExpanded(view);
+  const first = view.parts[0];
+  const tr = groupRow(view, {
+    shown,
+    same: currentSame,
+    selected: !expanded && view.parts.some((d) => currentDemos.indexOf(d) === selectedDemoIdx),
+    expanded,
+    // Parts with a warning of their own (missing, damaged, too many
+    // entities...) are flagged on the folded row.
+    attention: view.parts.filter((d) => partNeedsALook(d)).length,
+    checked: checkState(view.parts, (d) => checkedPaths.has(d.path)),
+    onSelect: () => {
+      tableBody.querySelectorAll('tr').forEach((r) => r.classList.remove('table-row-selected'));
+      quickFilters.keepPath = first.path;
+      if (expanded) {
+        renderMasterList(currentDemos, currentDemos.indexOf(first));
+      } else {
+        tr.classList.add('table-row-selected');
+      }
+      if (currentOnSelectDemo) currentOnSelectDemo(first, currentDemos.indexOf(first));
+    },
+    onToggle: () => {
+      currentGroups.toggle(view);
+      renderMasterList(currentDemos, selectedDemoIdx);
+    },
+    onCheck: (ticked) => {
+      view.parts.forEach((d) => (ticked ? checkedPaths.add(d.path) : checkedPaths.delete(d.path)));
+      renderMasterList(currentDemos, selectedDemoIdx);
+    },
+    onMenu: (e, fromKeyboard) => {
+      const box = tr.getBoundingClientRect();
+      const at = fromKeyboard ? { x: box.left + 32, y: box.bottom } : { x: e.clientX, y: e.clientY };
+      currentGroups.openMenu(view, { at, row: tr, fromKeyboard });
+    },
+  });
+  return tr;
 }
 
 /** Sets how the queue folds demo groups into one row each (demo_groups.js). */
@@ -499,29 +539,10 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     : sortedDemos.map((demo) => ({ demo }));
 
   // A demo group is one row, its parts under it while it is open (#1646).
-  const arranged = arrangeQueueRows(rows, currentGroups.partsOf, currentGroups.isExpanded);
-  arranged.forEach(({ header, demo, group, part }) => {
+  const arranged = arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
+  arranged.forEach(({ header, demo, group, shown, part }) => {
     if (group) {
-      const first = currentDemos.indexOf(group[0]);
-      const tr = groupRow(group, {
-        same: currentSame,
-        selected: group.some((d) => currentDemos.indexOf(d) === selectedDemoIdx),
-        expanded: currentGroups.isExpanded(group),
-        // Parts with a badge of their own (missing, damaged, too many
-        // entities...) are flagged on the folded row.
-        attention: group.filter(needsALook).length,
-        onSelect: () => {
-          tableBody.querySelectorAll('tr').forEach((r) => r.classList.remove('table-row-selected'));
-          tr.classList.add('table-row-selected');
-          quickFilters.keepPath = group[0].path;
-          if (currentOnSelectDemo) currentOnSelectDemo(group[0], first);
-        },
-        onToggle: () => {
-          currentGroups.toggle(group);
-          renderMasterList(currentDemos, selectedDemoIdx);
-        },
-      });
-      tableBody.appendChild(tr);
+      tableBody.appendChild(groupQueueRow(group, shown, selectedDemoIdx, tableBody));
       return;
     }
     if (header) {
