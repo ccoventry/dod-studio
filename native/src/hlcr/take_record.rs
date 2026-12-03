@@ -41,15 +41,32 @@ pub fn block_folder_of(take_folder: &Path) -> Option<&Path> {
     }
 }
 
-/// The record kept for the take at `take_folder`, when its block folder is
-/// gone and a record was kept. A folder that still exists describes itself,
-/// so a folder put back by hand is never overruled by an old record.
+/// The record kept for the take at `take_folder`, when its block folder no
+/// longer holds a `dodstudio_take.json` and a record was kept: the folder is
+/// gone, or a delete stopped partway after the file went (it goes last, but
+/// an emptied folder can still fail to go). A folder holding its own file
+/// always describes itself, so one put back from the Recycle Bin is never
+/// overruled by the record.
 pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
     let block = block_folder_of(take_folder)?;
-    if block.exists() {
+    if holds_take_file(take_folder) {
         return None;
     }
     read(block)
+}
+
+/// Whether the take folder or its block folder holds a `dodstudio_take.json`.
+pub fn holds_take_file(take_folder: &Path) -> bool {
+    let block = block_folder_of(take_folder).unwrap_or(take_folder);
+    [take_folder, block]
+        .iter()
+        .any(|dir| dir.join(super::take_meta::TAKE_FILE).exists())
+}
+
+/// Whether two paths name the same folder, spelled as records key them
+/// (either slash, any case, no trailing slash).
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    path_key(a) == path_key(b)
 }
 
 /// The record kept for `block_folder`, whether or not the folder exists.
@@ -166,14 +183,33 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_exists_describes_itself() {
+    fn a_folder_holding_its_own_file_describes_itself() {
         let store = Scratch::new("take_record_store_exists");
         use_store_for_test(store.path());
         let capture = Scratch::new("take_record_capture_exists");
         let block = capture.join("session_1").join("dodstudio_chain_01_b0");
         keep(&block, &meta()).unwrap();
         std::fs::create_dir_all(&block).unwrap();
+        std::fs::write(
+            block.join(super::super::take_meta::TAKE_FILE),
+            serde_json::to_vec(&SessionMeta::new("own", 60)).unwrap(),
+        )
+        .unwrap();
         assert_eq!(read_for_take(&block), None);
+        assert_eq!(read_for_take(&block.join("take0000")), None);
+    }
+
+    /// A delete that stopped partway, after the file went: the folder is
+    /// there, the file isn't, and the record answers.
+    #[test]
+    fn a_folder_left_without_its_file_reads_the_record() {
+        let store = Scratch::new("take_record_store_left");
+        use_store_for_test(store.path());
+        let capture = Scratch::new("take_record_capture_left");
+        let block = capture.join("session_1").join("dodstudio_chain_01_b0");
+        keep(&block, &meta()).unwrap();
+        std::fs::create_dir_all(block.join("take0000")).unwrap();
+        assert_eq!(read_for_take(&block.join("take0000")), Some(meta()));
     }
 
     #[test]

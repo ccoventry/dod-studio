@@ -125,21 +125,19 @@ fn whole_block_removal(
     {
         return Ok(None);
     }
-    let has_file = [take_folder, block]
-        .iter()
-        .any(|dir| dir.join(take_meta::TAKE_FILE).is_file());
-    let record = if has_file {
-        // Only the folder's own files count: a file further up stays.
-        match take_meta::read_on_disk(take_folder) {
-            Some(meta) => Some((block.to_path_buf(), meta)),
-            None => return Ok(None),
-        }
-    } else {
-        None
+    // Exactly the files that would go: a file further up stays, and one this
+    // build can't read keeps the old way, which leaves it in place.
+    let record = match take_meta::read_exact(&[take_folder, block]) {
+        Ok(meta) => meta.map(|meta| (block.to_path_buf(), meta)),
+        Err(_) => return Ok(None),
     };
     let session_folder = block
         .parent()
-        .filter(|session| !is_link(session) && strictly_inside(session, capture_dirs))
+        .filter(|session| {
+            !is_link(session)
+                && strictly_inside(session, capture_dirs)
+                && !is_a_capture_dir(session, capture_dirs)
+        })
         .map(Path::to_path_buf);
     Ok(Some(Removal {
         recycle: vec![block.to_path_buf()],
@@ -188,6 +186,18 @@ fn strictly_inside(path: &Path, capture_dirs: &[PathBuf]) -> bool {
         .iter()
         .filter_map(|dir| dir.canonicalize().ok())
         .any(|dir| canonical != dir && canonical.starts_with(&dir))
+}
+
+/// Whether `path` is itself one of `capture_dirs`: a Destinations folder
+/// configured inside another is never removed as a session folder.
+fn is_a_capture_dir(path: &Path, capture_dirs: &[PathBuf]) -> bool {
+    let Ok(canonical) = path.canonicalize() else {
+        return true;
+    };
+    capture_dirs
+        .iter()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .any(|dir| canonical == dir)
 }
 
 /// The safety check: `Ok` with the take's key only for a real take folder
@@ -306,12 +316,30 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
 
 /// Keeps the take's record in app data before its folder goes. A record that
 /// can't be kept stops the delete: the history must never go with the folder.
+///
+/// The file is read again here, with history writes held off, rather than
+/// trusting what the plan read: a render that ended since (its job marked
+/// Finished just before its history says so) must be kept as finished.
 fn keep_record(deletion: &TakeDeletion) -> Result<(), String> {
-    let Some((block, meta)) = &deletion.record else {
+    let Some((block, planned)) = &deletion.record else {
         return Ok(());
     };
-    take_record::keep(block, meta).map_err(|e| {
-        crate::messages::take_delete::could_not_keep_record(deletion.take_folder.display(), e)
+    let take_folder = deletion.take_folder.as_path();
+    take_meta::with_history_lock(|| {
+        let meta = match take_meta::read_exact(&[take_folder, block]) {
+            Ok(Some(meta)) => meta,
+            // Gone since the plan: what the plan read is the last word.
+            Ok(None) => planned.clone(),
+            Err(unreadable) => {
+                return Err(crate::messages::take_delete::could_not_keep_record(
+                    take_folder.display(),
+                    crate::messages::take_delete::became_unreadable(unreadable.display()),
+                ));
+            }
+        };
+        take_record::keep(block, &meta).map_err(|e| {
+            crate::messages::take_delete::could_not_keep_record(take_folder.display(), e)
+        })
     })
 }
 
@@ -321,12 +349,13 @@ fn keep_record(deletion: &TakeDeletion) -> Result<(), String> {
 /// nothing to send to the Recycle Bin. Best effort: a session folder left
 /// behind is only untidy.
 ///
-/// A separate call, not part of the delete, because only the caller knows
-/// whether a capture batch is running: a batch's session folder is the
-/// target of the game's session link, and its next block is written into it,
-/// so it must stay while the batch runs even when it is empty (#861 deletes
-/// takes mid-batch).
-pub fn remove_emptied_session(deletion: &TakeDeletion) -> bool {
+/// `in_use` is asked, once the folder is found empty, whether a capture
+/// batch may still write into it: a batch's session folder is the target of
+/// the game's session link, and its next block is written into it, so it must
+/// stay while the batch runs even when it is empty (#861 deletes takes
+/// mid-batch). Only the caller knows that (a batch of this Studio's, a game
+/// left running from before a restart, a manifest still "planned").
+pub fn remove_emptied_session(deletion: &TakeDeletion, in_use: impl FnOnce(&Path) -> bool) -> bool {
     let Some(session) = &deletion.session_folder else {
         return false;
     };
@@ -334,7 +363,7 @@ pub fn remove_emptied_session(deletion: &TakeDeletion) -> bool {
         return false;
     }
     let empty = std::fs::read_dir(session).is_ok_and(|mut entries| entries.next().is_none());
-    empty && std::fs::remove_dir(session).is_ok()
+    empty && !in_use(session) && std::fs::remove_dir(session).is_ok()
 }
 
 /// Deletes a take for good: the automatic mode's permanent choice (#644). The
@@ -353,10 +382,46 @@ pub fn delete_take_permanently(
     let plan = plan_take_deletion(take_folder, capture_dirs)?;
     keep_record(&plan)?;
     for path in &plan.recycle {
-        remove_path(path)
-            .map_err(|e| crate::messages::take_delete::could_not_delete(path.display(), e))?;
+        let removed = if plan.removes_block {
+            remove_take_file_last(path)
+        } else {
+            remove_path(path)
+        };
+        removed.map_err(|e| crate::messages::take_delete::could_not_delete(path.display(), e))?;
     }
     Ok(plan)
+}
+
+/// Removes a block folder with its `dodstudio_take.json` going last: a file
+/// locked partway (a player holding a frame) stops the delete with the file
+/// still beside what is left, so leftover frames still render at their own
+/// rate and a retry keeps a record of the real file, not a blank one.
+fn remove_take_file_last(block: &Path) -> std::io::Result<()> {
+    if is_link(block) {
+        return remove_path(block);
+    }
+    remove_all_but_take_files(block)?;
+    std::fs::remove_dir_all(block)
+}
+
+/// Removes everything under `dir` but `dodstudio_take.json` files, and the
+/// folders that leaves empty. Links are removed as links, never followed.
+fn remove_all_but_take_files(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() && !file_type.is_symlink() {
+            remove_all_but_take_files(&path)?;
+            // Still holds a take file when it can't go: that goes last.
+            let _ = std::fs::remove_dir(&path);
+        } else if file_type.is_symlink()
+            || !entry.file_name().eq_ignore_ascii_case(take_meta::TAKE_FILE)
+        {
+            remove_path(&path)?;
+        }
+    }
+    Ok(())
 }
 
 /// Removes one entry of a take's file list. A link is removed as a link,
@@ -521,7 +586,7 @@ mod tests {
         let other = session.join("dodstudio_chain_02_b0");
         std::fs::create_dir_all(&other).unwrap();
         let plan = delete_take_permanently(&take, &dirs(&capture)).unwrap();
-        assert!(!remove_emptied_session(&plan));
+        assert!(!remove_emptied_session(&plan, |_| false));
         assert!(session.is_dir(), "another block is still in it");
         std::fs::remove_dir(&other).unwrap();
 
@@ -532,9 +597,118 @@ mod tests {
             session.is_dir(),
             "the delete itself leaves the session folder"
         );
-        assert!(remove_emptied_session(&plan));
+        assert!(remove_emptied_session(&plan, |_| false));
         assert!(!session.exists(), "its last block went");
         assert!(capture.path().is_dir(), "the capture folder stays");
+    }
+
+    #[test]
+    fn an_emptied_session_a_batch_may_still_use_stays() {
+        let (capture, take) = capture_with_take("session_in_use");
+        let session = take.parent().unwrap().parent().unwrap().to_path_buf();
+        let plan = delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        let mut asked = None;
+        assert!(!remove_emptied_session(&plan, |s| {
+            asked = Some(s.to_path_buf());
+            true
+        }));
+        assert_eq!(asked.as_deref(), Some(session.as_path()));
+        assert!(session.is_dir());
+    }
+
+    #[test]
+    fn a_session_folder_that_is_itself_a_destinations_folder_stays() {
+        let (capture, take) = capture_with_take("session_is_capture");
+        let session = take.parent().unwrap().parent().unwrap().to_path_buf();
+        let both = vec![capture.path().to_path_buf(), session.clone()];
+        let plan = plan_take_deletion(&take, &both).unwrap();
+        assert!(plan.removes_block);
+        assert_eq!(plan.session_folder, None);
+    }
+
+    #[test]
+    fn an_unreadable_file_in_the_take_keeps_the_old_way_despite_a_readable_one_above() {
+        let (capture, take) = capture_with_take("unreadable_nearest");
+        let block = take.parent().unwrap().to_path_buf();
+        take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        std::fs::write(take.join(take_meta::TAKE_FILE), b"{not json").unwrap();
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert!(!plan.removes_block);
+        assert!(
+            plan.recycle
+                .iter()
+                .all(|p| !p.ends_with(take_meta::TAKE_FILE)),
+            "the unreadable file stays: {:?}",
+            plan.recycle
+        );
+    }
+
+    /// A render that ends between the plan and the delete (its job marked
+    /// Finished before its history says so) is kept as finished.
+    #[test]
+    fn the_record_kept_is_what_the_file_says_at_delete_time() {
+        let _records = records("reread");
+        let (capture, take) = capture_with_take("reread");
+        let block = take.parent().unwrap().to_path_buf();
+        let attempt = take_meta::RenderAttempt {
+            started_unix_ms: 7,
+            stream: "all".to_string(),
+            codec: "x264".to_string(),
+            custom_codec_args: String::new(),
+            fps: 120,
+            outcome: take_meta::RenderOutcome::Started,
+            output_path: String::new(),
+            output_size_bytes: None,
+            error: None,
+        };
+        take_meta::write(
+            &block,
+            &take_meta::SessionMeta {
+                renders: vec![attempt],
+                ..take_meta::SessionMeta::new("s", 120)
+            },
+        )
+        .unwrap();
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        take_meta::record_render_end(
+            &take,
+            7,
+            "all",
+            take_meta::RenderOutcome::Finished,
+            "D:/out.mp4",
+            None,
+            None,
+        )
+        .unwrap();
+        keep_record(&plan).unwrap();
+        let kept = take_record::read(&block).unwrap();
+        assert_eq!(kept.renders[0].outcome, take_meta::RenderOutcome::Finished);
+    }
+
+    /// A frame held open by another program stops a permanent delete partway:
+    /// the take's file is still beside what is left, so the rate holds, and
+    /// the record kept first is the real file's.
+    #[cfg(windows)]
+    #[test]
+    fn a_delete_stopped_by_a_locked_frame_keeps_the_take_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _records = records("locked");
+        let (capture, take) = capture_with_take("locked");
+        let block = take.parent().unwrap().to_path_buf();
+        take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(take.join("all").join("00001.bmp"))
+            .unwrap();
+        assert!(delete_take_permanently(&take, &dirs(&capture)).is_err());
+        assert!(
+            block.join(take_meta::TAKE_FILE).is_file(),
+            "the file goes last"
+        );
+        assert_eq!(take_meta::recorded_fps(&take), Some(120));
+        drop(held);
+        assert_eq!(take_record::read(&block).map(|m| m.capture_fps), Some(120));
     }
 
     #[test]

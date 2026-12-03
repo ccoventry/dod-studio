@@ -178,7 +178,7 @@ pub struct RenderAttempt {
 /// rendered and deleted while its batch ran (#861), has its record kept in
 /// app data instead, and that record is the one updated.
 pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
-    if !block_folder.exists() && super::take_record::read(block_folder).is_some() {
+    if !block_folder.join(TAKE_FILE).exists() && super::take_record::read(block_folder).is_some() {
         return super::take_record::keep(block_folder, meta);
     }
     let json = serde_json::to_vec_pretty(meta)
@@ -198,8 +198,40 @@ pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
     read_on_disk(take_folder).or_else(|| super::take_record::read_for_take(take_folder))
 }
 
+/// What exactly the files in `dirs` say, nearest first: `Ok(None)` when none
+/// of them holds a `dodstudio_take.json`, `Err` with the path of one that
+/// exists but this build can't read. Unlike `read_for_take`, an unreadable
+/// file is never passed over for one further up: a delete that would take
+/// it must know (#1527).
+pub fn read_exact(dirs: &[&Path]) -> Result<Option<SessionMeta>, PathBuf> {
+    let mut found = None;
+    for dir in dirs {
+        let candidate = dir.join(TAKE_FILE);
+        let Ok(bytes) = std::fs::read(&candidate) else {
+            if candidate.exists() {
+                return Err(candidate);
+            }
+            continue;
+        };
+        match serde_json::from_slice::<SessionMeta>(&bytes) {
+            Ok(meta) if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) => {
+                found.get_or_insert(meta);
+            }
+            _ => return Err(candidate),
+        }
+    }
+    Ok(found)
+}
+
+/// Holds off every history write while `f` runs, so what `f` reads is not
+/// overtaken by a render ending at the same moment.
+pub fn with_history_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = lock_or_recover(&HISTORY_WRITE);
+    f()
+}
+
 /// The nearest file beside the take, ignoring any kept record.
-pub fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
+fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
     for dir in search_path(take_folder) {
         let candidate = dir.join(TAKE_FILE);
         let Ok(bytes) = std::fs::read(&candidate) else {

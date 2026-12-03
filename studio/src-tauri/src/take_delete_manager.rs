@@ -85,13 +85,37 @@ pub(crate) fn capture_dirs(settings: &SettingsManager) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Whether a capture batch is running: then an emptied session folder stays,
-/// since the batch writes its next block into it
-/// (`take_delete::remove_emptied_session`).
-pub(crate) fn batch_running(app: &AppHandle) -> bool {
+/// Whether a capture batch may still write into `session`, so the emptied
+/// folder stays (`take_delete::remove_emptied_session`): a batch of this
+/// Studio's is running, a game with HLAE in it is running (a batch outlives a
+/// Studio restart, #545, and the reopened Studio isn't watching it: the same
+/// check the catch-up waits on), or a manifest still "planned" names it.
+pub(crate) fn session_in_use(app: &AppHandle, session: &Path) -> bool {
     use tauri::Manager;
     app.state::<crate::capture_manager::CaptureManager>()
         .is_running()
+        || !crate::batch_catch_up::games_that_may_be_capturing().is_empty()
+        || {
+            let planned =
+                crate::manifest_file::read_planned_in(&crate::manifest_file::manifests_dir());
+            captures_into(
+                planned
+                    .iter()
+                    .flat_map(|m| &m.blocks)
+                    .map(|b| b.take_folder.as_path()),
+                session,
+            )
+        }
+}
+
+/// Whether any of `take_folders` (the blocks of manifests whose batch never
+/// reached an outcome) lies in `session`.
+fn captures_into<'a>(take_folders: impl IntoIterator<Item = &'a Path>, session: &Path) -> bool {
+    take_folders.into_iter().any(|take| {
+        native::hlcr::take_record::block_folder_of(take)
+            .and_then(Path::parent)
+            .is_some_and(|s| native::hlcr::take_record::same_folder(s, session))
+    })
 }
 
 /// `take_delete_progress` events: which step, and takes done of total. At most
@@ -216,7 +240,7 @@ pub async fn delete_take_folders(
                     ));
                     result.deleted.push(TakeSize::of(folder, plan));
                     tidied.add(plan);
-                    if !batch_running(&app) && remove_emptied_session(plan) {
+                    if remove_emptied_session(plan, |s| session_in_use(&app, s)) {
                         tidied.sessions_removed += 1;
                     }
                 }
@@ -269,6 +293,17 @@ mod tests {
                 .unwrap()
                 .contains("isn't in the Render tab's list")
         );
+    }
+
+    #[test]
+    fn a_planned_batch_s_session_is_in_use_and_another_is_not() {
+        let blocks = [
+            Path::new("D:/cap/session_1/dodstudio_chain_01_b0"),
+            Path::new("D:/cap/session_1/dodstudio_chain_01_b1/take0000"),
+        ];
+        assert!(captures_into(blocks, Path::new("d:/CAP/session_1/")));
+        assert!(!captures_into(blocks, Path::new("D:/cap/session_2")));
+        assert!(!captures_into([], Path::new("D:/cap/session_1")));
     }
 
     #[test]

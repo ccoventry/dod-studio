@@ -62,6 +62,12 @@ pub fn could_not_keep_record(folder: impl Display, err: impl Display) -> String 
     )
 }
 
+/// The take's `dodstudio_take.json` could be read when the delete was
+/// planned but not when its record was to be kept.
+pub fn became_unreadable(file: impl Display) -> String {
+    format!("{file} can no longer be read")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +107,7 @@ mod tests {
             "Couldn't move t to the Recycle Bin: a; b"
         );
         assert_eq!(could_not_delete("p", "e"), "Couldn't delete p: e");
+        assert_eq!(became_unreadable("f"), "f can no longer be read");
         assert_eq!(
             could_not_keep_record("t", "e"),
             "Couldn't keep the record of t in Studio's app data, so it was not deleted: e"

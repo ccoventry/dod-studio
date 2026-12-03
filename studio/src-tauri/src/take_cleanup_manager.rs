@@ -23,7 +23,7 @@
 
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
-use crate::take_delete_manager::{batch_running, capture_dirs};
+use crate::take_delete_manager::{capture_dirs, session_in_use};
 use crate::take_preview_manager::TakePreviewManager;
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::take_cleanup::{
@@ -179,19 +179,19 @@ impl Done {
         }
     }
 
-    /// Logs and lists one take's outcome. `tidy_session`: whether its emptied
-    /// session folder may go (no capture batch running).
+    /// Logs and lists one take's outcome. `in_use`: whether a capture batch
+    /// may still write into its emptied session folder, which then stays.
     fn record(
         &mut self,
         why: Why,
         method: AfterFinish,
         take_folder: &Path,
         outcome: Result<TakeDeletion, String>,
-        tidy_session: bool,
+        in_use: impl FnOnce(&Path) -> bool,
     ) {
         match outcome {
             Ok(plan) => {
-                if tidy_session && remove_emptied_session(&plan) {
+                if remove_emptied_session(&plan, in_use) {
                     self.tidied.sessions_removed += 1;
                 }
                 log_markdown(&removed_line(
@@ -432,7 +432,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                     .and_then(|plan| recycle_take(&plan).map(|()| plan)),
                 _ => delete_take_permanently(path, &dirs),
             };
-            done.record(why, method, path, outcome, !batch_running(&app));
+            done.record(why, method, path, outcome, |s| session_in_use(&app, s));
         }
         done.log_tidied();
         if report {
@@ -557,13 +557,9 @@ pub(crate) fn make_room(
         }
         stop_take_pictures(app, &plan.take_folder);
         let outcome = delete_take_permanently(&plan.take_folder, &dirs);
-        done.record(
-            why,
-            AfterFinish::Delete,
-            &plan.take_folder,
-            outcome,
-            !batch_running(app),
-        );
+        done.record(why, AfterFinish::Delete, &plan.take_folder, outcome, |s| {
+            session_in_use(app, s)
+        });
     }
     done.log_tidied();
     // The job's own space check runs next, within the free-space cache's 2 s,
