@@ -160,6 +160,45 @@ describe('createReviewLibrary', () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it('a rescan of a queued demo (a new object at the same path) is not offered saved marks (#1663)', async () => {
+    const bridge = memoryBridge();
+    bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Keep' })) } };
+    const { queue, library, ask } = setup({ demos: [demo('C:/a.dem', [hl(KILLS_A)])], bridge, project: true });
+    library.noteLoaded();
+    queue.demos = [demo('C:/a.dem', [hl(KILLS_A)])]; // what a rescan puts in its place
+    expect(await library.sync()).toBeNull();
+    expect(bridge.get).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+    // A demo the scan adds at a new path is still looked up.
+    queue.demos = [...queue.demos, demo('E:/copy.dem', [hl(KILLS_A)])];
+    expect((await library.sync()).brought).toBe(1);
+  });
+
+  it('a demo rewritten in place with other contents is looked up like a new one', async () => {
+    const bridge = memoryBridge();
+    bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Keep' })) } };
+    const { queue, library } = setup({ demos: [demo('C:/a.dem', [{ ...hl(KILLS_A), source_key: 'old:key' }])], bridge });
+    library.noteLoaded();
+    queue.demos = [demo('C:/a.dem', [hl(KILLS_A)])];
+    expect((await library.sync()).brought).toBe(1);
+  });
+
+  it('marks answered after their demos left the queue (another session opened) go nowhere and say nothing', async () => {
+    const bridge = memoryBridge();
+    bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Keep' })) } };
+    let answer;
+    const ask = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    const target = hl(KILLS_A);
+    const { queue, library, onBroughtIn } = setup({ demos: [demo('C:/a.dem', [target])], bridge, project: true, ask });
+    const outcome = library.sync();
+    await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+    queue.demos = [];
+    answer(true);
+    expect((await outcome).brought).toBe(0);
+    expect(target.curation).toBeUndefined();
+    expect(onBroughtIn).not.toHaveBeenCalled();
+  });
+
   it('a write that starts later waits for the one under way, so the newer mark is the one kept', async () => {
     const a = hl(KILLS_A);
     const other = { ...hl(KILLS_B), source_key: 'other:key' };

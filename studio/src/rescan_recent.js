@@ -28,6 +28,18 @@ export const MIN_SESSIONS_AT_STARTUP = 2;
 /** Each session's backup: `<name>.before-rescan-<date>.json`. */
 const RESCAN_BACKUP = { label: 'rescan', extension: 'json' };
 
+// ── Whether a run is opening and rescanning sessions right now ─────────────
+
+let running = false;
+
+/** True while the batch opens, rescans and saves sessions, so questions
+ *  about the open session wait (demo_groups.js, #1663): an answer would land
+ *  on whichever session is open by then. Module-level, so main.js can hand
+ *  it to factories wired before this one. */
+export function isRescanRecentRunning() {
+  return running;
+}
+
 // ── Which update the start-up offer last ran for (settings file) ────────────
 
 let offeredFor = '';
@@ -214,9 +226,9 @@ export function createRescanRecent({
   const startBtn = document.querySelector('#rescan-recent-start-btn');
   const cancelBtn = document.querySelector('#rescan-recent-cancel-btn');
 
-  // An offer or run is under way (one at a time); `running`: the run itself.
+  // An offer or run is under way (one at a time); `running` (module-level):
+  // the run itself.
   let busy = false;
-  let running = false;
   let stopRequested = false;
   let currentIndex = 0;
   // The session being rescanned's place in the bar, for scan_progress.
@@ -393,7 +405,9 @@ export function createRescanRecent({
     if (stepEl) stepEl.textContent = S.STEP_REOPEN;
     if (cancelBtn) cancelBtn.disabled = true;
     // Back to what was open before: that session as saved (rescanned, if it
-    // was in the list), or the blank queue.
+    // was in the list), or the blank queue. No longer running, so its
+    // questions (demo groups) are asked again (#1663).
+    running = false;
     if (prior) await session.loadProjectFile(prior, { rescanOffer: false });
     else await session.newSession({ quiet: true });
     showToast(S.doneToast(result.done, result.total, result.failed), result.failed > 0 ? 'warning' : 'success', 8000);

@@ -15,7 +15,7 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 const {
   offerStamp, rescanOfferSettings, applyRescanOfferSettings, planRecent,
   sessionsToRescan, worthOfferingAtStartup, skipAllowed, overallFraction, rescanSessions,
-  createRescanRecent, SKIP_OVER_SECS,
+  createRescanRecent, isRescanRecentRunning, SKIP_OVER_SECS,
 } = await import('./rescan_recent.js');
 const { HIGHLIGHTS_VERSION } = await import('./scan_version.js');
 const { STRINGS } = await import('./strings.js');
@@ -242,5 +242,46 @@ describe('createRescanRecent', () => {
     await rr.offerAfterUpdate();
     expect(reads).toEqual([]);
     expect(app.persistAppSettings).toHaveBeenCalled();
+  });
+});
+
+describe('while the run opens sessions (#1663)', () => {
+  it('says it is running during each session, and not once it reopens the session that was open before', async () => {
+    const listeners = {};
+    const el = (id) => ({
+      id, style: {}, dataset: {}, classList: { toggle() {} }, hidden: false, disabled: false, textContent: '',
+      replaceChildren() {}, appendChild() {}, append() {}, setAttribute() {}, focus() {},
+      addEventListener: (type, fn) => { listeners[id] = fn; },
+    });
+    const els = {};
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    applyRescanOfferSettings({});
+    const seen = [];
+    let open = 'D:/p/prior.json';
+    const session = {
+      currentPath: () => open,
+      confirmReplaceProject: async () => true,
+      loadProjectFile: async (path) => { seen.push([`open ${path}`, isRescanRecentRunning()]); open = path; return true; },
+      saveProjectSession: async () => true,
+      newSession: async () => true,
+    };
+    const rr = createRescanRecent({
+      getRecent: () => ['D:/p/a.json'],
+      session,
+      getDemos: () => [old('D:/d/1.dem')],
+      scan: async () => { seen.push(['scan', isRescanRecentRunning()]); return true; },
+      persistAppSettings: async () => {},
+      exists: async (paths) => paths.map((p) => !p.includes('before-rescan')),
+      read: async () => project(old('D:/d/1.dem')),
+      write: async () => {},
+      estimate: async () => ({}),
+      log: () => {},
+    });
+    const done = rr.offer();
+    await vi.waitFor(() => expect(els['#rescan-recent-start-btn'].disabled).toBe(false));
+    listeners['#rescan-recent-start-btn']();
+    expect((await done).done).toBe(1);
+    expect(seen).toEqual([['open D:/p/a.json', true], ['scan', true], ['open D:/p/prior.json', false]]);
+    expect(isRescanRecentRunning()).toBe(false);
   });
 });

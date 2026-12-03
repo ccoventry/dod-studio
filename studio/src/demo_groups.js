@@ -47,8 +47,11 @@ function offerText(W, { half, demos }) {
  * `getState()` / `setState(raw)` for the project file, `offer(grouping)` for
  * each match grouping's answer, and `menuActions(demo)` for a queue row's
  * right-click menu (`{ group, ungroup }`, each a function or null).
+ * `isQuiet()` holds the question back while Rescan Recent Sessions opens
+ * projects in the background (#1663): an answer would land on whichever
+ * session is open by then. The session it reopens at the end asks again.
  */
-export function createDemoGroups({ getDemos, markDirty, renderQueue }) {
+export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = () => false }) {
   const W = STRINGS.DEMO_GROUPS;
   let decisions = [];
   // The sets the last grouping found among the queued demos.
@@ -125,7 +128,7 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue }) {
 
   // One question at a time: the next set is asked once this one is answered.
   function offerNext() {
-    if (prompt?.isConnected) return;
+    if (prompt?.isConnected || isQuiet()) return;
     const [set] = setsToOffer(found, decisions, putOff);
     if (!set) return;
     asked = set;

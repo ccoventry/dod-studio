@@ -18,7 +18,9 @@
 // their own get them. With no project file open they come in at once (they
 // are the user's own marks for this queue); with one open the user is
 // asked first. A loaded project's demos are only noted (noteLoaded()): the
-// project already holds what it wants.
+// project already holds what it wants. A rescan replaces each demo with a
+// new object at the same path (#1663): that is the same demo, whose work the
+// rescan carries itself (rescan_carry.js), so it is noted, not looked up.
 
 import { reviewLibraryGet, reviewLibraryUpdate } from './ipc_bridge.js';
 import { matchRescanHighlights } from './rescan_carry.js';
@@ -112,6 +114,21 @@ export function createReviewLibrary({
   // The writes under way, one after another: a batch that started later must
   // not land before, and then under, an older one.
   let writing = Promise.resolve();
+  // Each queued demo's contents key by path, as of the last sync or load:
+  // tells a rescanned demo (same path, same contents) from one just added.
+  let queuedKeys = new Map();
+
+  function rememberQueue() {
+    queuedKeys = new Map(getDemos().map((d) => [d.path, demoKey(d)]));
+  }
+
+  /** A demo object not seen before that stands in for one already queued. */
+  function isRescanOf(demo) {
+    if (!queuedKeys.has(demo.path)) return false;
+    const before = queuedKeys.get(demo.path);
+    const now = demoKey(demo);
+    return !before || !now || before === now;
+  }
 
   function note(demo) {
     seenDemos.add(demo);
@@ -121,6 +138,7 @@ export function createReviewLibrary({
   /** A loaded project's demos: noted as they are, nothing saved or offered. */
   function noteLoaded() {
     getDemos().forEach(note);
+    rememberQueue();
   }
 
   function queueChange(key, name, id, streak) {
@@ -160,7 +178,7 @@ export function createReviewLibrary({
     for (const demo of getDemos()) {
       if (!seenDemos.has(demo)) {
         note(demo);
-        arrived.push(demo);
+        if (!isRescanOf(demo)) arrived.push(demo);
         continue;
       }
       const key = demoKey(demo);
@@ -176,6 +194,7 @@ export function createReviewLibrary({
         queueChange(key, fileNameOf(demo.path), highlightId(streak), streak);
       }
     }
+    rememberQueue();
     if (pending.size > 0) {
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, saveDelayMs);
@@ -201,8 +220,11 @@ export function createReviewLibrary({
     if (plans.length === 0) return null;
     const highlights = plans.reduce((n, p) => n + p.carried.length, 0);
     if (hasProjectFile() && !(await ask(plans, highlights))) return { brought: 0, plans };
+    // Demos that left the queue while the question was open (another session
+    // opened) are left out: their marks would go nowhere.
+    const stillQueued = new Set(getDemos());
     const changed = [];
-    plans.forEach(({ previous, carried }) => {
+    plans.filter((p) => stillQueued.has(p.demo)).forEach(({ previous, carried }) => {
       // Skips any highlight given work while the question was open.
       const still = carried.filter((c) => !hasWork(c.to));
       applyCarriedWork(previous, still);

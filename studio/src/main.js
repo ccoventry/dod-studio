@@ -60,7 +60,7 @@ import { createReviewMissingDemos } from './review_missing_demos.js';
 import { createQueueState } from './queue_state.js';
 import { createQueueScan } from './queue_scan.js';
 import { createProjectRescan } from './project_rescan.js';
-import { createRescanRecent } from './rescan_recent.js';
+import { createRescanRecent, isRescanRecentRunning } from './rescan_recent.js';
 import { createQueueMatchGroups } from './queue_match_groups.js';
 import { createDemoGroups } from './demo_groups.js';
 import { createQueueGroupBy, isGroupedByMatch } from './queue_group_by.js';
@@ -149,7 +149,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // further down this scope, so it's reached through a closure.
   const batchGuard = createBatchGuard({ isStarting: isCaptureStarting });
   // One half split by reconnects, kept as a group in the project (#1646): demo_groups.js.
-  const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); } });
+  const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); }, isQuiet: isRescanRecentRunning });
   const projectSession = createProjectSession({
     getDemos: queue.getDemos,
     replaceDemos: (demos) => queue.replace(demos),
