@@ -1,7 +1,12 @@
+import contextlib
+import io
 import json
 import unittest
+from datetime import datetime, timedelta, timezone
 
+import merge_queue
 import merge_train as mt
+import review_findings as rf
 
 REQUIRED = ["Rust workspace tests", "Clippy", "Frontend e2e tests"]
 
@@ -13,7 +18,16 @@ def checks_json(**buckets):
 
 
 GREEN = checks_json(rust="pass", clippy="pass", e2e="pass")
-FINDINGS_OK = "## Review findings\n\n| Finding | Outcome |\n|---|---|\n| a | fixed in abc123 |\n"
+FINDINGS_OK = ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n"
+               "| 1 | a | low | Fixed in abc1234: x |\n")
+FINDINGS_OPEN = ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n"
+                 "| 1 | a | low | owner's call |\n")
+T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def comments(*bodies):
+    """Comments by the owner, one minute apart, in the order given."""
+    return [rf.Comment(T0 + timedelta(minutes=i), body) for i, body in enumerate(bodies)]
 NO_CHECKS = ("", "no checks reported on the 'feat/x' branch")
 
 
@@ -63,8 +77,13 @@ class FakeGh:
         if self.after_merge:
             self.after_merge(pr)
 
-    def comment_bodies(self, pr):
-        return self.prs[pr].get("comments", [FINDINGS_OK])
+    def comments(self, pr):
+        """The PR's `comments` bodies; a list of lists is handed out one read at a time
+        (the last repeats), for a comment posted while the train waits."""
+        bodies = self.prs[pr].get("comments", [FINDINGS_OK])
+        if bodies and isinstance(bodies[0], list):
+            bodies = bodies.pop(0) if len(bodies) > 1 else bodies[0]
+        return comments(*bodies)
 
     def disable_auto(self, pr):
         self.calls.append(("disable-auto", pr))
@@ -96,12 +115,12 @@ def pr(checks, **extra):
     return {"checks": checks, **extra}
 
 
-def run_train(prs, order, **options):
+def run_train(prs, order, waivers=(), **options):
     gh = FakeGh(prs)
     clock = FakeClock()
     lines = []
     result = mt.Train(gh, mt.Options(interval_secs=30, timeout_secs=600, **options),
-                      clock=clock, sleep=clock.sleep, out=lines.append).run(order)
+                      clock=clock, sleep=clock.sleep, out=lines.append).run(merge_queue.MemoryQueue(order, waivers))
     return gh, result, lines
 
 
@@ -159,34 +178,6 @@ class ProblemTests(unittest.TestCase):
 
     def test_unknown_mergeability_is_not_a_conflict(self):
         self.assertIsNone(mt.pr_problem(self.base(mergeable="UNKNOWN")))
-
-
-class FindingsTests(unittest.TestCase):
-    def test_table_with_outcomes_passes(self):
-        self.assertIsNone(mt.findings_problem(["hi", FINDINGS_OK]))
-
-    def test_none_passes_without_a_table(self):
-        self.assertIsNone(mt.findings_problem(["  ## Review findings\n\nnone"]))
-        self.assertIsNone(mt.findings_problem(["## Review findings: None."]))
-
-    def test_no_comment_fails(self):
-        self.assertIn("no `## Review findings` comment", mt.findings_problem(["looks good", ""]))
-        self.assertIn("no `## Review findings` comment", mt.findings_problem([]))
-
-    def test_heading_only_or_prose_without_none_fails(self):
-        self.assertIn("does not say", mt.findings_problem(["## Review findings\n\nsee above"]))
-
-    def test_a_row_without_an_outcome_fails(self):
-        body = "## Review findings\n| Finding | Outcome |\n|---|---|\n| a | fixed |\n| b |  |\n"
-        self.assertIn("no outcome", mt.findings_problem([body]))
-
-    def test_a_table_with_no_rows_fails(self):
-        self.assertIn("no finding rows", mt.findings_problem(["## Review findings\n| F | O |\n|---|---|\n"]))
-
-    def test_the_newest_findings_comment_counts(self):
-        bad = "## Review findings\nsee above"
-        self.assertIsNone(mt.findings_problem([bad, FINDINGS_OK]))
-        self.assertIsNotNone(mt.findings_problem([FINDINGS_OK, bad]))
 
 
 class TrainTests(unittest.TestCase):
@@ -333,22 +324,108 @@ class TrainTests(unittest.TestCase):
         self.assertEqual(gh.calls, [])
         self.assertEqual(result.untouched, [2])
 
-    def test_dry_run_reports_missing_findings(self):
-        _gh, result, _lines = run_train({1: pr([(GREEN, "")], comments=[])}, [1], dry_run=True)
-        self.assertEqual(result.stopped_at, 1)
+    def test_dry_run_reports_missing_findings_and_carries_on(self):
+        prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")])}
+        gh, result, _lines = run_train(prs, [1, 2], dry_run=True)
+        self.assertIsNone(result.stopped_at)
+        self.assertEqual([n for n, _p in result.findings_missing], [1])
+        self.assertIn("has no comment whose first line is `## Review findings`", result.findings_missing[0][1])
+        self.assertEqual(result.merged, [1, 2])
+        self.assertEqual(gh.calls, [])
 
-    def test_skip_findings_check_skips_only_the_named_pr(self):
+    def test_dry_run_names_every_pr_without_findings(self):
+        prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")]), 3: pr([(GREEN, "")], comments=[FINDINGS_OPEN])}
+        _gh, result, _lines = run_train(prs, [1, 2, 3], dry_run=True)
+        self.assertEqual([n for n, _p in result.findings_missing], [1, 3])
+
+    def test_dry_run_checks_a_stacked_child_too(self):
+        prs = {1: pr([(GREEN, "")]), 2: pr([(GREEN, "")], base="feat/1", comments=[])}
+        _gh, result, lines = run_train(prs, [1, 2], dry_run=True)
+        self.assertEqual([n for n, _p in result.findings_missing], [2])
+        self.assertTrue(any("would wait for GitHub to retarget" in line for line in lines))
+
+    def test_a_missing_comment_on_a_later_pr_stops_before_the_first_merge(self):
+        prs = {1: pr([(GREEN, "")]), 2: pr([(GREEN, "")]), 3: pr([(GREEN, "")], comments=[]),
+               4: pr([(GREEN, "")], comments=["lgtm"])}
+        gh, result, _lines = run_train(prs, [1, 2, 3, 4])
+        self.assertEqual(gh.calls, [])
+        self.assertEqual(result.stopped_at, 3)
+        self.assertIn("also #4", result.reason)
+        self.assertEqual(result.untouched, [1, 2, 4])
+
+    def test_a_merged_pr_without_findings_is_not_reported(self):
+        _gh, result, _lines = run_train({1: pr([(GREEN, "")], state="MERGED", comments=[])}, [1], dry_run=True)
+        self.assertEqual(result.findings_missing, [])
+
+    def test_waiver_skips_only_the_named_pr(self):
         prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")], comments=[])}
-        gh, result, lines = run_train(prs, [1, 2], skip_findings=(1,))
-        self.assertEqual(result.merged, [1])
+        gh, result, lines = run_train(prs, [1, 2], waivers=(1,))
+        self.assertEqual(result.merged, [])
         self.assertEqual(result.stopped_at, 2)
-        self.assertTrue(any("SKIPPED" in line for line in lines))
+        prs[2]["comments"] = [FINDINGS_OK]
+        gh, result, lines = run_train(prs, [1, 2], waivers=(1,))
+        self.assertEqual(result.merged, [1, 2])
+        self.assertTrue(any("#1 review-findings check WAIVED" in line for line in lines))
+
+    def test_the_stop_message_says_only_the_owner_waives(self):
+        _gh, result, _lines = run_train({1: pr([(GREEN, "")], comments=[])}, [1])
+        self.assertIn("Only the owner can waive it: --skip-findings-check 1", result.reason)
+
+    def test_a_newer_unfinished_comment_posted_during_the_wait_stops_before_the_merge(self):
+        prs = {1: pr([(GREEN, "")], comments=[[FINDINGS_OK], [FINDINGS_OK], [FINDINGS_OK, FINDINGS_OPEN]])}
+        gh, result, _lines = run_train(prs, [1])
+        self.assertEqual(result.stopped_at, 1)
+        self.assertIn("Outcome", result.reason)
+        self.assertEqual(gh.calls, [])
+
+    def test_a_waiver_for_a_pr_not_in_the_run_is_named(self):
+        _gh, result, _lines = run_train({1: pr([(GREEN, "")])}, [1], waivers=(1613,))
+        self.assertEqual(result.unused_waivers, [1613])
+        self.assertIn("--skip-findings-check named PRs not in this run (ignored): #1613",
+                      mt.summary([1], result))
 
     def test_summary_names_the_stop(self):
         result = mt.Result(merged=[1], stopped_at=2, reason="red required check: Clippy", untouched=[3])
         self.assertEqual(mt.summary([1, 2, 3], result),
                          ["Merged (1/3): #1", "Stopped at #2: red required check: Clippy", "Not touched: #3",
                           "The queue is kept: run merge_train.py with no PR numbers to continue; `status` shows it."])
+
+
+class CommandLineTests(unittest.TestCase):
+    """`main` with a fake gh and a memory-only queue (--dry-run writes nothing)."""
+
+    def run_main(self, argv, prs):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = mt.main(argv, store=merge_queue.QueueStore("unused-dir"), gh=FakeGh(prs))
+        return code, out.getvalue()
+
+    def test_the_waiver_flag_reaches_the_train_after_the_numbers(self):
+        prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")], comments=[])}
+        code, out = self.run_main(["1", "2", "--dry-run", "--skip-findings-check", "1"], prs)
+        self.assertEqual(code, 1)
+        self.assertIn("Would stop at #2 (review findings)", out)
+        self.assertNotIn("Would stop at #1", out)
+
+    def test_the_waiver_flag_takes_one_number_and_the_rest_are_prs(self):
+        prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")], comments=[])}
+        _code, out = self.run_main(["--dry-run", "--skip-findings-check", "1", "2"], prs)
+        self.assertIn("Would stop at #2", out, "2 is a PR to ride, not a second waiver")
+        self.assertIn("Would merge (0/1): none", out)
+        self.assertIn("not in this run (ignored): #1", out)
+
+    def test_a_comma_list_waives_both(self):
+        prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")], comments=[])}
+        code, out = self.run_main(["1", "2", "--dry-run", "--skip-findings-check", "1,2"], prs)
+        self.assertEqual(code, 0)
+        self.assertNotIn("Would stop", out)
+
+    def test_numbers_on_both_sides_of_the_waiver_flag_are_all_prs(self):
+        prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")], comments=[])}
+        code, out = self.run_main(["1", "--dry-run", "--skip-findings-check", "1", "2"], prs)
+        self.assertEqual(code, 1)
+        self.assertIn("Would stop at #2", out)
+        self.assertIn("Would merge (1/2): #1", out)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,9 @@
 Both live in `<git common dir>/merge-train/`: inside `.git`, so no worktree tracks them,
 every worktree of the repo shares them (they all report the same common dir), and a
 `git clean` can't remove them. Files there:
-  queue.json  {pending, done, skipped, current, stopped}: the train's state;
+  queue.json  {pending, done, skipped, current, stopped, skip_findings}: the train's state
+              (skip_findings: PRs whose review-findings check the owner waived, kept so a
+              continued or joined train still honours the waiver);
   lock.json   {pid, started}: the running train;
   mutex       held for a moment around every read-modify-write of the two above.
 
@@ -100,15 +102,24 @@ def process_start(pid):
 
 
 def empty_state():
-    return {"pending": [], "done": [], "skipped": [], "current": None, "stopped": None}
+    return {"pending": [], "done": [], "skipped": [], "current": None, "stopped": None, "skip_findings": []}
 
 
 class MemoryQueue:
     """A queue that lives in this process only: `--dry-run`, and the tests of the train."""
 
-    def __init__(self, prs):
+    def __init__(self, prs, skips=()):
         self.state = empty_state()
         self.state["pending"] = list(prs)
+        self.state["skip_findings"] = sorted(set(skips))
+
+    def pending(self):
+        """Every PR still to ride, in order (the current one first)."""
+        return list(self.state["pending"])
+
+    def skips(self):
+        """The PRs whose review-findings check is waived."""
+        return set(self.state["skip_findings"])
 
     def take(self):
         pending = self.state["pending"]
@@ -241,9 +252,9 @@ class QueueStore(MemoryQueue):
 
     # -- what the commands do ------------------------------------------------
 
-    def acquire(self, prs):
-        """Queue `prs` and become the running train. If another train is alive they are queued
-        for it instead. Returns (owned, added, ignored)."""
+    def acquire(self, prs, skips=()):
+        """Queue `prs` (and the findings-check waivers `skips`) and become the running train.
+        If another train is alive they are queued for it instead. Returns (owned, added, ignored)."""
         with self.mutex():
             holder = self._holder()
             owned = holder is None or holder == self.pid()
@@ -254,19 +265,20 @@ class QueueStore(MemoryQueue):
                 self.state["current"] = None
                 self.state["stopped"] = None
                 self._write_json(self.lock_file, {"pid": self.pid(), "start": self.start(self.pid()), "started": self.clock()})
-            added, ignored = self._append(prs)
+            added, ignored = self._append(prs, skips)
             self._save()
         return owned, added, ignored
 
-    def add(self, prs):
+    def add(self, prs, skips=()):
         """Append to the queue. Returns (added, ignored, pid of the running train or None)."""
         with self.mutex():
             self.state = self._load()
-            added, ignored = self._append(prs)
+            added, ignored = self._append(prs, skips)
             self._save()
             return added, ignored, self._holder()
 
-    def _append(self, prs):
+    def _append(self, prs, skips=()):
+        self.state["skip_findings"] = sorted(set(self.state["skip_findings"]) | set(skips))
         added, ignored = [], []
         for n in prs:
             known = self.state["pending"] + self.state["done"]
@@ -320,6 +332,16 @@ class QueueStore(MemoryQueue):
             self.state = self._load()
             return super().waiting()
 
+    def pending(self):
+        with self.mutex():
+            self.state = self._load()
+            return super().pending()
+
+    def skips(self):
+        with self.mutex():
+            self.state = self._load()
+            return super().skips()
+
     def merged(self, pr):
         self._update(lambda: super(QueueStore, self).merged(pr))
 
@@ -354,6 +376,8 @@ def status_lines(state, holder):
     lines.append(f"Merged: {nums(state['done'])}")
     if state["skipped"]:
         lines.append(f"Skipped (already merged or closed): {nums(state['skipped'])}")
+    if state.get("skip_findings"):
+        lines.append(f"Review-findings check waived for: {nums(state['skip_findings'])}")
     if state["stopped"]:
         s = state["stopped"]
         lines.append(f"Stopped at #{s['pr']}: {s['reason']}")

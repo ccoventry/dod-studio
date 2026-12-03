@@ -161,6 +161,48 @@ class QueueTrainTests(unittest.TestCase):
         self.assertIn("Ignored", text)
         self.assertIn("Queued: #4", text)
 
+    def test_a_waiver_is_kept_when_the_train_stops_and_is_continued(self):
+        red = checks_json(rust="pass", clippy="fail", e2e="pass")
+        prs = {1: pr([(red, "")]), 2: pr([(GREEN, "")], comments=[])}
+        _gh, code, _out = self.main(["1", "2", "--skip-findings-check", "2"], prs)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.store.snapshot()[0]["skip_findings"], [2])
+        prs[1]["checks"] = [(GREEN, "")]
+        gh, code, out = self.main([], prs)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([c[1] for c in gh.calls], [1, 2])
+
+    def test_add_with_a_waiver_reaches_the_running_train(self):
+        prs = {1: pr([(GREEN, "")]), 2: pr([(GREEN, "")], comments=[])}
+        gh = FakeGh(prs)
+        out = io.StringIO()
+
+        def add_late(n):
+            if n == 1:
+                with contextlib.redirect_stdout(out):
+                    mt.main(["add", "2", "--skip-findings-check", "2"], store=self.other(), gh=FakeGh({}))
+        gh.after_merge = add_late
+        self.store.acquire([1])
+        result = self.train(gh).run(self.store)
+        self.assertEqual(result.merged, [1, 2])
+        self.assertIn("waived (kept in the queue): #2", out.getvalue())
+
+    def test_joining_a_running_train_keeps_the_waiver(self):
+        self.store.acquire([1])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            mt.main(["2", "--skip-findings-check", "2"], store=self.other(), gh=FakeGh({}))
+        self.assertIn("review-findings check waived for #2", out.getvalue())
+        self.assertEqual(self.store.skips(), {2})
+        self.assertIn("Review-findings check waived for: #2",
+                      "\n".join(merge_queue.status_lines(*self.store.snapshot())))
+
+    def test_a_queue_file_from_before_waivers_still_loads(self):
+        Path(self.folder).mkdir(exist_ok=True)
+        (Path(self.folder) / "queue.json").write_text('{"pending": [3], "done": [], "skipped": [],'
+                                                      ' "current": null, "stopped": null}', encoding="utf-8")
+        self.assertEqual((self.store.pending(), self.store.skips()), ([3], set()))
+
     def test_a_reused_pid_with_another_start_time_is_a_dead_train(self):
         dead = merge_queue.QueueStore(self.folder, pid=lambda: 300, alive=lambda p: True, start=lambda p: 111)
         dead.acquire([7])
