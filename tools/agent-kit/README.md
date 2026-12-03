@@ -30,6 +30,7 @@ Tests: `python -m unittest discover -s .github/scripts -p "test_*.py"` runs them
 | `hook_log.py` | The hook DLL's log split into game runs (`--list`); a run picked by index, `--at HH:MM` or `--pid`; summary of demo-clock stretches, crashes (named from `crash_report.py`'s KNOWN table), error lines, capture start/stop and one status line per module; `--grep` / `--module` inside that run only. Also reads a game_probe `report.json`'s `hook_log` (`--report`). | `python -I tools/agent-kit/hook_log.py --run -1 --grep "seek_to: at"` |
 | `hlae_commands.py` + `hlae_commands.txt` | HLAE's `mirv_*` names, checked without the game: `--check NAME` against the tracked list (nearest names when missing), `--grep`, `--dump` to regenerate it from `AfxHookGoldSrc.dll` (`--dll`, `DS_HLAE_DLL`, or beside Studio's `hlae_path`). | `python -I tools/agent-kit/hlae_commands.py --check mirv_camexport_mode` |
 | `BRIEF.template.md` | The rules brief for an unattended multi-agent pass, with the session paths as placeholders. | copy to `local\unattended\BRIEF.md` and fill in |
+| `REVIEW_BRIEF.template.md` | The brief for a read-only review agent: verdict first, every finding as something to fix or test (CLAUDE.md, review findings), standards breaches apart, each untested item as a test step. | copy into the review prompt and fill in |
 
 ## A throwaway Studio, start to finish
 
