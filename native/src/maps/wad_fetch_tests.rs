@@ -49,7 +49,7 @@ fn a_mirror_page_that_is_not_a_wad_falls_back_to_another_installs_copy() {
         mirror: page_mirror(),
         installs: vec![other.clone()],
     };
-    let outcome = get_wad("x.wad", &addon, &sources, &mut |_| {}).unwrap();
+    let outcome = get_wad("x.wad", &addon, &sources, Control::uncancellable(), &mut |_| {}).unwrap();
     assert_eq!(
         outcome.source,
         WadSource::Copy(other.join("dod").join("x.wad"))
@@ -103,7 +103,7 @@ fn a_wad_no_install_has_and_no_mirror_serves_is_not_found_and_nothing_is_written
         mirror: NO_MIRROR.into(),
         installs: vec![dir.join("nowhere")],
     };
-    let err = get_wad("gone.wad", &addon, &sources, &mut |_| {}).unwrap_err();
+    let err = get_wad("gone.wad", &addon, &sources, Control::uncancellable(), &mut |_| {}).unwrap_err();
     assert!(matches!(err, GetWadError::NotFound { .. }), "{err:?}");
     assert!(!addon.exists());
 }
@@ -123,7 +123,7 @@ fn a_wad_another_install_has_is_copied_into_the_addon_folder_with_its_progress()
     };
 
     let mut copied = 0;
-    let outcome = get_wad("anjou2.wad", &addon, &sources, &mut |step| {
+    let outcome = get_wad("anjou2.wad", &addon, &sources, Control::uncancellable(), &mut |step| {
         if let WadStep::Copied { chunk, total } = step {
             assert_eq!(total, Some(200_000));
             copied += chunk;
@@ -151,7 +151,7 @@ fn a_file_without_a_wad_header_is_not_installed() {
         mirror: NO_MIRROR.into(),
         installs: vec![other],
     };
-    let err = get_wad("x.wad", &addon, &sources, &mut |_| {}).unwrap_err();
+    let err = get_wad("x.wad", &addon, &sources, Control::uncancellable(), &mut |_| {}).unwrap_err();
     assert!(matches!(err, GetWadError::NotAWad { .. }), "{err:?}");
     assert!(!addon.join("x.wad").exists());
 }
@@ -166,7 +166,7 @@ fn a_wad_already_in_the_addon_folder_is_left_alone() {
         mirror: NO_MIRROR.into(),
         installs: vec![],
     };
-    let outcome = get_wad("anjou2.wad", &addon, &sources, &mut |_| {}).unwrap();
+    let outcome = get_wad("anjou2.wad", &addon, &sources, Control::uncancellable(), &mut |_| {}).unwrap();
     assert_eq!(outcome.source, WadSource::AlreadyThere);
     assert_eq!(std::fs::read(addon.join("ANJOU2.wad")).unwrap(), b"mine");
 }
@@ -187,6 +187,7 @@ fn getting_several_wads_answers_each_in_order() {
         &["a.wad".into(), "gone.wad".into()],
         &addon,
         &sources,
+        Control::uncancellable(),
         &mut |index, _| indexes.push(index),
     );
     assert!(results[0].is_ok());
@@ -195,4 +196,109 @@ fn getting_several_wads_answers_each_in_order() {
         indexes.iter().all(|i| *i == 0),
         "only a.wad had chunks: {indexes:?}"
     );
+}
+
+/// A mirror that answers with headers, then sends nothing and keeps the
+/// connection open: the stall #1616 froze Get WADs on.
+fn stalled_mirror() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 4000000\r\nConnection: close\r\n\r\nWAD3"
+                );
+                std::thread::sleep(std::time::Duration::from_secs(10));
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}/dod/")
+}
+
+fn short_stall(is_cancelled: &dyn Fn() -> bool) -> Control<'_> {
+    Control {
+        stall: std::time::Duration::from_millis(300),
+        is_cancelled,
+    }
+}
+
+#[test]
+fn a_mirror_that_stalls_is_given_up_and_another_installs_copy_is_used() {
+    let dir = Scratch::new("wad_fetch_stall");
+    let other = dir.join("pre");
+    std::fs::create_dir_all(other.join("dod")).unwrap();
+    std::fs::write(other.join("dod").join("x.wad"), b"WAD3 good").unwrap();
+    let addon = dir.join("dod_addon");
+    let sources = WadSources {
+        mirror: stalled_mirror(),
+        installs: vec![other.clone()],
+    };
+    let started = std::time::Instant::now();
+    let outcome = get_wad("x.wad", &addon, &sources, short_stall(&|| false), &mut |_| {}).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(
+        outcome.source,
+        WadSource::Copy(other.join("dod").join("x.wad"))
+    );
+    assert_eq!(std::fs::read(addon.join("x.wad")).unwrap(), b"WAD3 good");
+}
+
+#[test]
+fn a_mirror_that_stalls_and_no_install_has_it_says_it_stalled() {
+    let dir = Scratch::new("wad_fetch_stall_none");
+    let addon = dir.join("dod_addon");
+    let sources = WadSources {
+        mirror: stalled_mirror(),
+        installs: vec![],
+    };
+    let err = get_wad("x.wad", &addon, &sources, short_stall(&|| false), &mut |_| {}).unwrap_err();
+    assert!(matches!(err, GetWadError::NotFound { .. }), "{err:?}");
+    assert!(err.to_string().contains("sent nothing"), "{err}");
+    assert!(!addon.join("x.wad").exists());
+}
+
+#[test]
+fn a_cancel_mid_stall_stops_without_trying_the_installs_or_writing() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = Scratch::new("wad_fetch_cancel");
+    let other = dir.join("pre");
+    std::fs::create_dir_all(other.join("dod")).unwrap();
+    std::fs::write(other.join("dod").join("x.wad"), b"WAD3 good").unwrap();
+    let addon = dir.join("dod_addon");
+    let sources = WadSources {
+        mirror: stalled_mirror(),
+        installs: vec![other],
+    };
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    let flip = std::sync::Arc::clone(&cancel);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        flip.store(true, Ordering::SeqCst);
+    });
+    let is_cancelled = || cancel.load(Ordering::SeqCst);
+    let control = Control {
+        stall: std::time::Duration::from_secs(30),
+        is_cancelled: &is_cancelled,
+    };
+    let started = std::time::Instant::now();
+    let results = get_wads(
+        &["x.wad".into(), "y.wad".into()],
+        &addon,
+        &sources,
+        control,
+        &mut |_, _| {},
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert!(
+        results
+            .iter()
+            .all(|r| matches!(r, Err(GetWadError::Cancelled))),
+        "{results:?}"
+    );
+    assert!(!addon.join("x.wad").exists());
 }

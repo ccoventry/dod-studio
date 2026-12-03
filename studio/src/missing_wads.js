@@ -4,14 +4,15 @@
 // #1592). The backend finds such maps (native::maps::map_wads) and gets the
 // WADs into dod_addon (native::maps::wad_fetch); this asks before Launch
 // Preview and a capture batch, leaves the demos out of a Review, shows the
-// download's progress, and offers the fix when the game's error box appears
-// anyway.
+// download's progress with a Cancel, and offers the fix when the game's
+// error box appears anyway. A mirror that sends nothing for a while gives up
+// by itself (wad_fetch, #1616), so a stall never holds the queue.
 
 import { listen } from '@tauri-apps/api/event';
-import { demoMissingWads, getMissingWads, logFrontendEvent } from './ipc_bridge.js';
+import { cancelWadDownload, demoMissingWads, getMissingWads, logFrontendEvent } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
-import { showBytes, showSliding } from './download_progress.js';
+import { downloadJobId, showBytes, showSliding } from './download_progress.js';
 import { STRINGS } from './strings.js';
 import { groupByMap, reviewLeftOutLine, stillMissing, wadFromErrorText, wadProgressLine, wadsOf } from './missing_wads_logic.js';
 
@@ -32,16 +33,21 @@ export function onWadsArrived(fn) {
 /** The hl.exe path as typed in Configuration now. */
 const readHlPath = () => document.querySelector('#hl-path-input')?.value?.trim() || '';
 
-/** The panel that shows a download's step and bar, bottom left, made on
- *  first use and removed when the download ends. */
-function progressPanel() {
+/** The panel that shows a download's step, bar and Cancel, bottom left,
+ *  made on first use and removed when the download ends. */
+function progressPanel(onCancel) {
   const panel = document.createElement('div');
   panel.id = 'wad-download-status';
   panel.style.cssText =
     'position: fixed; bottom: 20px; left: 20px; z-index: 9999; display: flex; align-items: center; gap: 8px; ' +
     'padding: 8px 12px; border-radius: 4px; background: var(--warn-note-bg); color: var(--warn-note-text); ' +
     'border: 1px solid var(--warn-note-border); font-size: 12px;';
-  panel.innerHTML = '<span id="wad-download-line"></span><progress id="wad-download-bar" style="width:160px;"></progress>';
+  panel.innerHTML =
+    '<span id="wad-download-line"></span><progress id="wad-download-bar" style="width:160px;"></progress>' +
+    '<button id="wad-download-cancel" type="button"></button>';
+  const cancel = panel.querySelector('#wad-download-cancel');
+  cancel.textContent = STRINGS.MAP_WADS.CANCEL_BUTTON;
+  cancel.addEventListener('click', onCancel);
   document.body.appendChild(panel);
   return panel;
 }
@@ -50,14 +56,17 @@ let running = null;
 
 /**
  * Gets `wads` into dod_addon for the install `gamePath` points at, showing
- * each one's step and bar until the last ends, a toast per WAD, and log
- * lines from the backend. One download at a time: a second call while one runs waits for it.
+ * each one's step, bar and a Cancel until the last ends, a toast per WAD,
+ * and log lines from the backend. One download at a time: a second call
+ * while one runs waits for it. `signal` (an AbortSignal) cancels this call
+ * like its Cancel button, or skips it when it fires while the call waits.
  * Resolves to the WADs still missing (empty when every one arrived).
  */
-export async function getWads(wads, gamePath, { get = (...a) => getMissingWads(...a), toast = showToast } = {}) {
+export async function getWads(wads, gamePath, { get = (...a) => getMissingWads(...a), toast = showToast, cancel = (...a) => cancelWadDownload(...a), signal = null } = {}) {
   // Two downloads of one WAD would race onto the same file.
   while (running) await running.catch(() => {});
-  const job = runDownload(wads, gamePath, { get, toast });
+  if (signal?.aborted) return [...wads];
+  const job = runDownload(wads, gamePath, { get, toast, cancel, signal });
   running = job;
   try {
     return await job;
@@ -67,12 +76,25 @@ export async function getWads(wads, gamePath, { get = (...a) => getMissingWads(.
 }
 
 // The backend logs each WAD and how long it all took (wad_fetch::get_wads).
-async function runDownload(wads, gamePath, { get, toast }) {
+async function runDownload(wads, gamePath, { get, toast, cancel, signal }) {
   if (!wads.length) return [];
-  const panel = typeof document !== 'undefined' ? progressPanel() : null;
+  const job = downloadJobId();
+  let cancelled = false;
+  const stop = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (line) line.textContent = STRINGS.MAP_WADS.CANCELLING_LINE;
+    if (button) button.disabled = true;
+    showSliding(bar);
+    cancel(job);
+  };
+  const panel = typeof document !== 'undefined' ? progressPanel(stop) : null;
   const line = panel?.querySelector('#wad-download-line');
   const bar = panel?.querySelector('#wad-download-bar');
+  const button = panel?.querySelector('#wad-download-cancel');
+  signal?.addEventListener('abort', stop);
   const show = (event) => {
+    if (cancelled) return;
     if (line) line.textContent = wadProgressLine(wads[0], 1, wads.length, event);
     if (event?.total) showBytes(bar, event.done, event.total);
     else showSliding(bar);
@@ -86,17 +108,21 @@ async function runDownload(wads, gamePath, { get, toast }) {
   }
   let results = [];
   try {
-    results = await get(wads, gamePath);
+    results = await get(wads, gamePath, job);
   } catch (err) {
     toast(STRINGS.MAP_WADS.failedToast(wads.join(', '), err), 'error', ERROR_TOAST_MS);
   } finally {
     unlisten?.();
+    signal?.removeEventListener('abort', stop);
     panel?.remove();
   }
+  const leftOut = (results || []).filter((r) => r.cancelled).map((r) => r.name);
   for (const r of results || []) {
+    if (r.cancelled) continue;
     if (r.error) toast(STRINGS.MAP_WADS.failedToast(r.name, r.error), 'error', ERROR_TOAST_MS);
     else toast(STRINGS.MAP_WADS.gotToast(r.name, r.source), 'success');
   }
+  if (leftOut.length) toast(STRINGS.MAP_WADS.cancelledToast(leftOut), 'info');
   const missing = stillMissing(wads, results);
   const arrived = wads.filter((w) => !missing.includes(w));
   if (arrived.length) arrivedListeners.forEach((fn) => fn(arrived));

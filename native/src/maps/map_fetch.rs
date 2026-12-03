@@ -15,11 +15,12 @@
 // to be the wrong build is still the map the user had, and it is not this
 // code's call to destroy it.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::bsp;
 use super::map_check::is_safe_map_name;
+use crate::utils::download::{Control, DownloadError};
 
 /// KTP's mirror. Every file under `dod/` at the same relative path.
 pub const DEFAULT_MIRROR: &str = "https://fastdl.ktpdod.com/dod/";
@@ -81,16 +82,26 @@ pub fn fetch_map(
     maps_dir: &Path,
     mirror: &str,
 ) -> Result<FetchOutcome, String> {
-    fetch_map_with_progress(map_name, expected, maps_dir, mirror, &mut |_| {})
+    fetch_map_with_progress(
+        map_name,
+        expected,
+        maps_dir,
+        mirror,
+        Control::uncancellable(),
+        &mut |_| {},
+    )
 }
 
 /// [`fetch_map`], telling `on_step` about every chunk read and when the check
-/// starts. Unthrottled: the caller decides how often to show it.
+/// starts. Unthrottled: the caller decides how often to show it. Gives up
+/// when the mirror sends nothing for `control.stall`, and stops when
+/// `control` is cancelled, before anything is written (#1616).
 pub fn fetch_map_with_progress(
     map_name: &str,
     expected: Option<u32>,
     maps_dir: &Path,
     mirror: &str,
+    control: Control<'_>,
     on_step: &mut dyn FnMut(FetchStep),
 ) -> Result<FetchOutcome, String> {
     let url = map_url(mirror, map_name)?;
@@ -114,7 +125,10 @@ pub fn fetch_map_with_progress(
     std::fs::create_dir_all(maps_dir)
         .map_err(|e| crate::messages::labeled(maps_dir.display(), e))?;
 
-    let body = download(&url, on_step)?;
+    let body = download(&url, control, on_step).map_err(|e| e.to_string())?;
+    if (control.is_cancelled)() {
+        return Err(DownloadError::Cancelled.to_string());
+    }
     on_step(FetchStep::Checking);
 
     // What arrived, not what was asked for. A mirror can serve an error page
@@ -169,38 +183,14 @@ pub fn fetch_map_with_progress(
     })
 }
 
-fn download(url: &str, on_step: &mut dyn FnMut(FetchStep)) -> Result<Vec<u8>, String> {
-    let mut response = crate::utils::http::get(url)?;
-    let total = response.body().content_length();
-    let reader = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_MAP_BYTES)
-        .reader();
-    read_counted(reader, total, on_step).map_err(|e| crate::messages::labeled(url, e))
-}
-
-/// Reads `reader` to the end, reporting each chunk as it arrives.
-fn read_counted(
-    mut reader: impl Read,
-    total: Option<u64>,
+fn download(
+    url: &str,
+    control: Control<'_>,
     on_step: &mut dyn FnMut(FetchStep),
-) -> std::io::Result<Vec<u8>> {
-    let mut body = Vec::with_capacity(total.unwrap_or(0).min(MAX_MAP_BYTES) as usize);
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = match reader.read(&mut buf) {
-            Ok(0) => return Ok(body),
-            Ok(n) => n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        body.extend_from_slice(&buf[..n]);
-        on_step(FetchStep::Downloaded {
-            chunk: n as u64,
-            total,
-        });
-    }
+) -> Result<Vec<u8>, DownloadError> {
+    crate::utils::download::download(url, MAX_MAP_BYTES, control, &mut |chunk, total| {
+        on_step(FetchStep::Downloaded { chunk, total })
+    })
 }
 
 #[cfg(test)]
@@ -238,31 +228,6 @@ mod tests {
         // The file lands in the folder the engine loads maps from, and a demo
         // that records no checksum has nothing else standing behind it.
         assert!(map_url("http://fastdl.ktpdod.com/dod/", "dod_anzio").is_err());
-    }
-
-    #[test]
-    fn reading_a_download_reports_every_chunk_and_keeps_every_byte() {
-        let data: Vec<u8> = (0..200_000u32).map(|i| i as u8).collect();
-        let mut steps = Vec::new();
-        let body = read_counted(
-            std::io::Cursor::new(data.clone()),
-            Some(200_000),
-            &mut |s| steps.push(s),
-        )
-        .unwrap();
-        assert_eq!(body, data);
-        let mut sum = 0;
-        for s in &steps {
-            match s {
-                FetchStep::Downloaded { chunk, total } => {
-                    assert_eq!(*total, Some(200_000));
-                    sum += chunk;
-                }
-                FetchStep::Checking => panic!("reading never reports the check"),
-            }
-        }
-        assert_eq!(sum, 200_000);
-        assert!(steps.len() >= 4, "64 KB chunks: {}", steps.len());
     }
 
     #[test]

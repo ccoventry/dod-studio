@@ -21,6 +21,29 @@ pub fn get_with_timeout(
     check(url, agent.get(url).call())
 }
 
+/// Like [`get`], but each wait on the network (the lookup, the connect,
+/// sending the request, the reply's headers, each read of the body) gives up
+/// after `limit` of silence, while the whole download may take as long as it
+/// keeps arriving. ureq measures its body limit from each read, not from the
+/// first (`utils::download`'s tests pin that). For a download's reading
+/// thread, so a stalled one ends by itself (#1616).
+pub fn get_with_read_limit(
+    url: &str,
+    limit: std::time::Duration,
+) -> Result<ureq::http::Response<ureq::Body>, String> {
+    // No `timeout_recv_response`: ureq would also count it against the body,
+    // from the moment the headers arrived. `timeout_send_request` bounds the
+    // wait for the headers instead.
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_resolve(Some(limit))
+        .timeout_connect(Some(limit))
+        .timeout_send_request(Some(limit))
+        .timeout_recv_body(Some(limit))
+        .build()
+        .into();
+    check(url, agent.get(url).call())
+}
+
 fn check(
     url: &str,
     result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,

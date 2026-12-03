@@ -132,3 +132,61 @@ describe('getting the WADs (#1592)', () => {
     expect(order).toEqual(['first', 'second']);
   });
 });
+
+describe('cancelling Get WADs (#1616)', () => {
+  it('tells the backend the job it started, and says once that the rest were left out', async () => {
+    globalThis.document = undefined;
+    const toast = vi.fn();
+    const cancel = vi.fn();
+    let finish;
+    const get = vi.fn((wads, gamePath, job) => new Promise((resolve) => {
+      finish = () => resolve([
+        { name: 'a.wad', source: 'mirror', error: null, cancelled: false },
+        { name: 'b.wad', source: null, error: 'cancelled', cancelled: true },
+      ]);
+      expect(job).toBeGreaterThan(0);
+    }));
+    const abort = new AbortController();
+    const done = getWads(['a.wad', 'b.wad'], 'g', { get, toast, cancel, signal: abort.signal });
+    await vi.waitFor(() => expect(get).toHaveBeenCalled());
+    abort.abort();
+    abort.abort();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledWith(get.mock.calls[0][2]);
+    finish();
+    expect(await done).toEqual(['b.wad']);
+    expect(toast).toHaveBeenCalledWith(STRINGS.MAP_WADS.gotToast('a.wad', 'mirror'), 'success');
+    expect(toast).toHaveBeenCalledWith(STRINGS.MAP_WADS.cancelledToast(['b.wad']), 'info');
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('Could not get'), 'error', expect.anything());
+  });
+
+  it('never starts a download whose signal fired while it waited its turn', async () => {
+    globalThis.document = undefined;
+    let release;
+    const first = vi.fn(() => new Promise((resolve) => {
+      release = () => resolve([{ name: 'a.wad', source: 'mirror' }]);
+    }));
+    const second = vi.fn(async () => []);
+    const abort = new AbortController();
+    const a = getWads(['a.wad'], 'g', { get: first, toast: vi.fn(), cancel: vi.fn() });
+    const b = getWads(['b.wad'], 'g', { get: second, toast: vi.fn(), cancel: vi.fn(), signal: abort.signal });
+    abort.abort();
+    await vi.waitFor(() => expect(first).toHaveBeenCalled());
+    release();
+    await a;
+    expect(await b).toEqual(['b.wad']);
+    expect(second).not.toHaveBeenCalled();
+  });
+
+  it('gives each download its own job id', async () => {
+    globalThis.document = undefined;
+    const jobs = [];
+    const get = vi.fn(async (wads, gamePath, job) => {
+      jobs.push(job);
+      return [];
+    });
+    await getWads(['a.wad'], 'g', { get, toast: vi.fn(), cancel: vi.fn() });
+    await getWads(['a.wad'], 'g', { get, toast: vi.fn(), cancel: vi.fn() });
+    expect(jobs[0]).not.toEqual(jobs[1]);
+  });
+});

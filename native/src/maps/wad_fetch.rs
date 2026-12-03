@@ -19,6 +19,7 @@ use std::time::Instant;
 use super::map_wads::wads_in;
 use crate::log_markdown;
 use crate::messages::map_wads as msg;
+use crate::utils::download::{Control, DownloadError};
 
 /// A WAD a map would name is far below this; the cap stops a mirror that
 /// serves something else from being read into memory without end.
@@ -70,6 +71,8 @@ pub enum GetWadError {
     Read { path: PathBuf, error: String },
     /// Writing it into the folder failed.
     Write { path: PathBuf, error: String },
+    /// The cancel was pressed before it was in place (#1616).
+    Cancelled,
 }
 
 impl std::fmt::Display for GetWadError {
@@ -80,6 +83,7 @@ impl std::fmt::Display for GetWadError {
             Self::NotAWad { from } => msg::not_a_wad(from),
             Self::Read { path, error } => msg::could_not_read(path.display(), error),
             Self::Write { path, error } => msg::could_not_write(path.display(), error),
+            Self::Cancelled => DownloadError::Cancelled.to_string(),
         };
         f.write_str(&text)
     }
@@ -164,11 +168,14 @@ fn file_named(dir: &Path, lower_name: &str) -> Option<PathBuf> {
 /// Puts the WAD `name` into `addon_dir`: from the mirror, else copied from
 /// an install in `sources`. Writes `<addon_dir>\<name>` (through a `.part`
 /// file beside it) and nothing else; a file by that name already there is
-/// left as it is. Tells `on_step` about every chunk.
+/// left as it is. Tells `on_step` about every chunk. A mirror that sends
+/// nothing for `control.stall` counts as failing; a cancel stops it without
+/// trying the other installs.
 pub fn get_wad(
     name: &str,
     addon_dir: &Path,
     sources: &WadSources,
+    control: Control<'_>,
     on_step: &mut dyn FnMut(WadStep),
 ) -> Result<WadOutcome, GetWadError> {
     let url = wad_url(&sources.mirror, name)?;
@@ -183,16 +190,18 @@ pub fn get_wad(
     // A reply that isn't a WAD (a captive portal's or an ISP's page sent as
     // a 200) counts as the mirror failing, so another install's copy is
     // still tried (#1594 review).
-    let from_mirror = download(&url, on_step).and_then(|body| {
+    let from_mirror = download(&url, control, on_step).and_then(|body| {
         if is_wad(&body) {
             Ok(body)
         } else {
-            Err(msg::mirror_not_a_wad(&url))
+            Err(DownloadError::Failed(msg::mirror_not_a_wad(&url)))
         }
     });
     let (body, source) = match from_mirror {
         Ok(body) => (body, WadSource::Mirror(url)),
+        Err(DownloadError::Cancelled) => return Err(GetWadError::Cancelled),
         Err(mirror_error) => {
+            let mirror_error = mirror_error.to_string();
             log_markdown(&msg::mirror_failed(name, &mirror_error));
             let Some(found) = find_wad_on_pc(name, &sources.installs) else {
                 return Err(GetWadError::NotFound {
@@ -207,6 +216,9 @@ pub fn get_wad(
         return Err(GetWadError::NotAWad {
             from: source_text(&source),
         });
+    }
+    if (control.is_cancelled)() {
+        return Err(GetWadError::Cancelled);
     }
     let installed = install(addon_dir, name, &body)?;
     Ok(WadOutcome {
@@ -230,18 +242,14 @@ fn source_text(source: &WadSource) -> String {
     }
 }
 
-fn download(url: &str, on_step: &mut dyn FnMut(WadStep)) -> Result<Vec<u8>, String> {
-    let mut response = crate::utils::http::get(url)?;
-    let total = response.body().content_length();
-    let reader = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_WAD_BYTES)
-        .reader();
-    read_counted(reader, total, &mut |chunk| {
+fn download(
+    url: &str,
+    control: Control<'_>,
+    on_step: &mut dyn FnMut(WadStep),
+) -> Result<Vec<u8>, DownloadError> {
+    crate::utils::download::download(url, MAX_WAD_BYTES, control, &mut |chunk, total| {
         on_step(WadStep::Downloaded { chunk, total })
     })
-    .map_err(|e| crate::messages::labeled(url, e))
 }
 
 fn copy_counted(from: &Path, on_step: &mut dyn FnMut(WadStep)) -> Result<Vec<u8>, GetWadError> {
@@ -302,11 +310,14 @@ fn install(addon_dir: &Path, name: &str, body: &[u8]) -> Result<PathBuf, GetWadE
 
 /// [`get_wad`] for each of `names` in turn, into `addon_dir`, logging the
 /// start, each WAD's outcome and the end with how long it took.
-/// `on_step(index, step)` hears each WAD's chunks (`index` from 0).
+/// `on_step(index, step)` hears each WAD's chunks (`index` from 0). Once
+/// `control` is cancelled, the WAD in hand and every later one answer
+/// [`GetWadError::Cancelled`].
 pub fn get_wads(
     names: &[String],
     addon_dir: &Path,
     sources: &WadSources,
+    control: Control<'_>,
     on_step: &mut dyn FnMut(usize, WadStep),
 ) -> Vec<Result<WadOutcome, GetWadError>> {
     let started = Instant::now();
@@ -315,7 +326,13 @@ pub fn get_wads(
         .iter()
         .enumerate()
         .map(|(index, name)| {
-            let result = get_wad(name, addon_dir, sources, &mut |step| on_step(index, step));
+            let result = if (control.is_cancelled)() {
+                Err(GetWadError::Cancelled)
+            } else {
+                get_wad(name, addon_dir, sources, control, &mut |step| {
+                    on_step(index, step)
+                })
+            };
             match &result {
                 Ok(outcome) => log_markdown(&msg::got(
                     name,
@@ -329,6 +346,12 @@ pub fn get_wads(
         })
         .collect();
     let ok = results.iter().filter(|r| r.is_ok()).count();
+    if results
+        .iter()
+        .any(|r| matches!(r, Err(GetWadError::Cancelled)))
+    {
+        log_markdown(msg::CANCELLED);
+    }
     log_markdown(&msg::got_all(
         ok,
         names.len(),

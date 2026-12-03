@@ -15,8 +15,8 @@
 // banner says which build it plays on. A problem row offers to add a build.
 
 import { listen } from '@tauri-apps/api/event';
-import { checkDemoMaps, downloadMap } from './ipc_bridge.js';
-import { mapDownloadLine, showBytes, showSliding } from './download_progress.js';
+import { cancelMapDownload, checkDemoMaps, downloadMap } from './ipc_bridge.js';
+import { downloadJobId, mapDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
@@ -309,17 +309,22 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
   if (!el) return;
   mapBuilds = mapBuildActions ?? createMapBuilds({ getGamePath });
   startMapBuildWarnings();
-  // WADs got from the ask before a launch, or a toast, fix rows here too.
-  onWadsArrived((names) => {
-    if (dropArrivedWads(names)) render();
-  });
-
   // The map being downloaded, for the banner's step line and bar (#957).
   let active = null;
+  // The click's downloads, for the Cancel beside the bar (#1616): its job
+  // id, whether Cancel was pressed, and the abort for a WAD row's Get WADs.
+  let run = null;
+
+  // WADs got from the ask before a launch, or a toast, fix rows here too.
+  // While the banner's own downloads run it draws once they end, so its
+  // step line and Cancel stay in place.
+  onWadsArrived((names) => {
+    if (dropArrivedWads(names) && !run) render();
+  });
   const showStep = (event) => {
     const line = el.querySelector('#map-download-line');
     const bar = el.querySelector('#map-download-bar');
-    if (!active || !line) return;
+    if (!active || !line || run?.cancelled) return;
     line.textContent = mapDownloadLine(active.map, active.index, active.count, event);
     if (event?.step === 'downloading' && event.total) showBytes(bar, event.downloaded, event.total);
     else showSliding(bar);
@@ -331,6 +336,18 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
   el.addEventListener('click', async (event) => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
+
+    if (target.id === 'map-download-cancel-btn') {
+      if (!run || run.cancelled) return;
+      run.cancelled = true;
+      target.disabled = true;
+      const line = el.querySelector('#map-download-line');
+      if (line) line.textContent = STRINGS.MAPS.CANCELLING_LINE;
+      showSliding(el.querySelector('#map-download-bar'));
+      run.wads.abort();
+      cancelMapDownload(run.job);
+      return;
+    }
 
     if (target.id === 'map-dismiss-btn') {
       dismissed = true;
@@ -368,24 +385,34 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       `<div id="map-download-status" style="display:flex; align-items:center; gap:8px; margin-top:6px;">
         <span id="map-download-line" style="flex:1"></span>
         <progress id="map-download-bar" style="width:160px;"></progress>
+        <button id="map-download-cancel-btn" type="button">${STRINGS.MAPS.CANCEL_BUTTON}</button>
       </div>`
     );
 
     // A map that just arrived may need WADs of its own: its demos are checked
     // again once the downloads end (#1594 review).
     const recheck = new Set();
+    // One job for the whole click: a Cancel stops the map in hand and every
+    // later one.
+    run = { job: downloadJobId(), cancelled: false, wads: new AbortController() };
+    const notInstalled = [];
     for (const [i, key] of wanted.entries()) {
       const problem = problems.get(key);
       if (!problem) continue;
+      if (run.cancelled) {
+        if (problem.state !== 'missingWads') notInstalled.push(problem.mapName);
+        continue;
+      }
       if (problem.state === 'missingWads') {
-        if ((await getWads(problem.wads, gamePath)).length === 0) problems.delete(key);
+        const missing = await getWads(problem.wads, gamePath, { signal: run.wads.signal });
+        if (missing.length === 0) problems.delete(key);
         continue;
       }
       const mapName = problem.mapName;
       active = { map: mapName, index: i + 1, count: wanted.length };
       showStep(null);
       try {
-        const result = await downloadMap(mapName, problem.expectedChecksum, gamePath);
+        const result = await downloadMap(mapName, problem.expectedChecksum, gamePath, run.job);
         problems.delete(key);
         (problem.demoPaths || []).forEach((p) => recheck.add(p));
         showToast(
@@ -398,10 +425,13 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
           showToast(STRINGS.MAPS.replacedNote(result.replacedPath), 'info');
         }
       } catch (err) {
-        showToast(STRINGS.MAPS.downloadFailedToast(mapName, err), 'error');
+        if (run.cancelled) notInstalled.push(mapName);
+        else showToast(STRINGS.MAPS.downloadFailedToast(mapName, err), 'error');
       }
     }
 
+    if (notInstalled.length) showToast(STRINGS.MAPS.cancelledToast(notInstalled), 'info');
+    run = null;
     active = null;
     target.textContent = previous;
     render();

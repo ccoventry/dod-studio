@@ -426,6 +426,10 @@ export const CAPTURE_CONFIG_STRINGS = {
     alreadyCorrectToast: (map) => `${map} was already the right build`,
     replacedNote: (path) => `Previous map kept at ${path}`,
     downloadFailedToast: (map, err) => `Could not install ${map}: ${err}`,
+    // The Cancel beside the download's bar (#1616).
+    CANCEL_BUTTON: 'Cancel',
+    CANCELLING_LINE: 'Cancelling…',
+    cancelledToast: (maps) => `Download cancelled: ${maps.join(', ')} not installed`,
   },
   // A map's WAD files (#1592): a map that takes a texture from a WAD the game
   // can't find stops the game with a Fatal Error as it loads. DoD Studio
@@ -442,6 +446,11 @@ export const CAPTURE_CONFIG_STRINGS = {
     gotToast: (wad, source) =>
       `${wad} is in dod_addon (${source === 'mirror' ? 'from the map mirror' : source === 'copy' ? 'copied from another install' : 'it was there already'})`,
     failedToast: (wad, err) => `Could not get ${wad}: ${err}`,
+    // The Cancel beside the bar (#1616); a mirror that sends nothing for a
+    // while gives up by itself.
+    CANCEL_BUTTON: 'Cancel',
+    CANCELLING_LINE: 'Cancelling…',
+    cancelledToast: (wads) => `Get WADs cancelled: ${wads.join(', ')} not in dod_addon`,
     // The ask before Launch Preview or a capture batch.
     title: (count) => (count === 1 ? 'A map is missing a WAD file' : `${count} maps are missing WAD files`),
     MESSAGE:

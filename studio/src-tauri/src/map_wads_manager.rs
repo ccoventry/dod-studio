@@ -4,10 +4,12 @@
 //! (`native::maps::wad_fetch`).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::map_builds_manager::game_root;
 use native::maps::map_wads;
 use native::maps::wad_fetch::{self, WadSource, WadSources, WadStep};
+use native::utils::download::{Control, STALL_LIMIT};
 use serde::Serialize;
 
 /// A demo whose map the game would stop on.
@@ -59,6 +61,9 @@ pub struct WadResult {
     pub from: Option<String>,
     pub installed_path: Option<String>,
     pub error: Option<String>,
+    /// Left out because the Cancel was pressed (#1616): the frontend says so
+    /// once rather than toasting each as a failure.
+    pub cancelled: bool,
 }
 
 fn wad_result(
@@ -78,6 +83,7 @@ fn wad_result(
                 from,
                 installed_path: Some(outcome.installed.to_string_lossy().into_owned()),
                 error: None,
+                cancelled: false,
             }
         }
         Err(e) => WadResult {
@@ -85,6 +91,7 @@ fn wad_result(
             source: None,
             from: None,
             installed_path: None,
+            cancelled: e == wad_fetch::GetWadError::Cancelled,
             error: Some(e.to_string()),
         },
     }
@@ -103,18 +110,33 @@ pub struct WadProgress {
     pub total: Option<u64>,
 }
 
+/// The `job` of the last Get WADs the Cancel was pressed on. A job id the
+/// frontend makes, not a flag reset at the start, so a Cancel pressed before
+/// the download reached the backend still counts (#1616).
+static CANCELLED_JOB: AtomicU64 = AtomicU64::new(0);
+
+/// Stops the Get WADs `job`: the WAD being fetched stops at once, and the
+/// rest are left out. A job that already ended is not touched.
+#[tauri::command]
+pub fn cancel_wad_download(job: u64) {
+    CANCELLED_JOB.store(job, Ordering::SeqCst);
+}
+
 /// Puts each of `wads` into the `_addon` folder of the install `game_path`
 /// points at: from the map mirror, else copied from another Half-Life install
 /// on this PC. Writes only `<game folder>_addon\<name>.wad`, never over a
 /// file there. Only ever reached from a click.
 ///
 /// Sends `wad_download_progress` ([`WadProgress`]) at most every ~33 ms per
-/// WAD, and its last count.
+/// WAD, and its last count. A mirror that sends nothing for
+/// [`STALL_LIMIT`] counts as failing; [`cancel_wad_download`] with the same
+/// `job` stops it, each WAD left out answering with the cancel's error.
 #[tauri::command]
 pub async fn get_missing_wads(
     app: tauri::AppHandle,
     wads: Vec<String>,
     game_path: String,
+    job: u64,
 ) -> Result<Vec<WadResult>, String> {
     use tauri::Emitter;
     let root = game_root(&game_path)?;
@@ -161,7 +183,12 @@ pub async fn get_missing_wads(
                 );
             }
         };
-        let results = wad_fetch::get_wads(&wads, &addon, &sources, &mut emit);
+        let is_cancelled = || CANCELLED_JOB.load(Ordering::SeqCst) == job;
+        let control = Control {
+            stall: STALL_LIMIT,
+            is_cancelled: &is_cancelled,
+        };
+        let results = wad_fetch::get_wads(&wads, &addon, &sources, control, &mut emit);
         Ok(wads
             .iter()
             .zip(results)
@@ -202,6 +229,15 @@ mod tests {
             Err(wad_fetch::GetWadError::NotAWadName("x".into())),
         );
         assert!(r.source.is_none());
+        assert!(r.error.is_some());
+        assert!(!r.cancelled);
+    }
+
+    #[test]
+    fn a_cancelled_wad_says_so_to_the_frontend() {
+        let r = wad_result("x.wad", Err(wad_fetch::GetWadError::Cancelled));
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["cancelled"], serde_json::json!(true));
         assert!(r.error.is_some());
     }
 }

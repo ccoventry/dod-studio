@@ -758,6 +758,18 @@ pub fn map_download_failed(err: impl Display) -> String {
     format!("Map download failed: {}", err)
 }
 
+pub fn map_download_started(map: &str, folder: impl Display) -> String {
+    format!("- Maps: downloading {map} into {folder}")
+}
+
+pub fn map_download_ended(map: &str, bytes: u64, ms: u128) -> String {
+    format!("- Maps: {map} in place ({bytes} bytes) in {ms} ms")
+}
+
+pub fn map_download_stopped(map: &str, err: impl Display, ms: u128) -> String {
+    format!("- Maps: {map} not downloaded after {ms} ms: {err}")
+}
+
 // ── map_builds_manager.rs ────────────────────────────────────────────────
 
 pub fn no_game_folder_beside(game_path: &str) -> String {

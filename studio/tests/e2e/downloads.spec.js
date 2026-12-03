@@ -59,3 +59,23 @@ test('Download all names each map, counts them, shows its MB and the check', asy
   // Both installed: the banner has nothing left to show.
   await expect(page.locator('#map-warning-banner')).toBeHidden();
 });
+
+test('Cancel stops the map in hand and every later one, and nothing is installed (#1616)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.locator('#map-download-all-btn').click();
+  const line = page.locator('#map-download-line');
+  await expect(line).toHaveText('Downloading dod_x (1 of 2)…');
+
+  const cancel = page.locator('#map-download-cancel-btn');
+  await expect(cancel).toBeEnabled();
+  await cancel.click();
+
+  // Both maps still listed, the step line and Cancel gone, the buttons back.
+  await expect(page.locator('#map-download-status')).toHaveCount(0);
+  await expect(page.locator('.map-warning-row')).toHaveCount(2);
+  await expect(page.locator('#map-download-all-btn')).toBeEnabled();
+  const jobs = await page.evaluate(() => window.__jobs);
+  expect(jobs.download).toHaveLength(1);
+  expect(jobs.cancel).toEqual(jobs.download);
+  expect(jobs.download[0]).toBeGreaterThan(0);
+});

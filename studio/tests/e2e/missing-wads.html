@@ -26,10 +26,19 @@
     import { initMapWarnings, refreshMapWarnings } from '/src/map_warnings.js';
 
     const GAME = 'C:/Games/Half-Life/hl.exe';
-    window.__mockInvokeHandlers.get_missing_wads = ({ wads }) =>
+    // The jobs each Get WADs and each Cancel named; a Cancel answers the
+    // download in hand with every WAD left out, as the backend does (#1616).
+    window.__jobs = { get: [], cancel: [] };
+    window.__mockInvokeHandlers.get_missing_wads = ({ wads, job }) =>
       new Promise((resolve) => {
-        window.__finishWads = () => resolve(wads.map((name) => ({ name, source: 'copy', from: 'C:/PRE/dod/' + name, installedPath: 'C:/POST/dod_addon/' + name, error: null })));
+        window.__jobs.get.push(job);
+        window.__finishWads = () => resolve(wads.map((name) => ({ name, source: 'copy', from: 'C:/PRE/dod/' + name, installedPath: 'C:/POST/dod_addon/' + name, error: null, cancelled: false })));
+        window.__cancelWads = () => resolve(wads.map((name) => ({ name, source: null, error: 'cancelled', cancelled: true })));
       });
+    window.__mockInvokeHandlers.cancel_wad_download = ({ job }) => {
+      window.__jobs.cancel.push(job);
+      window.__cancelWads?.();
+    };
     initThemedConfirm();
     initMapWarnings(() => GAME, { mapBuildActions: {} });
     window.__confirm = async (paths) => {
