@@ -12,6 +12,10 @@
 //! caller's. The one exception is `dismiss`, for a box whose process can't
 //! be ended any other way (see there).
 
+/// What the Steam box means, in plain words: also said for a game that
+/// exited for want of Steam before its Steam box was read (#1627).
+pub const STEAM_AUTH_FAILURE_SUMMARY: &str = "The game closed because Steam isn't running or isn't signed in (\"Failed to initalize authentication interface\"). Start Steam, sign in, and try again.";
+
 /// One error box, and the text on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorDialog {
@@ -33,6 +37,15 @@ impl ErrorDialog {
             .contains("authentication interface")
     }
 
+    /// A Visual C++ "Assertion failed!" box, such as the Anniversary
+    /// engine's `!m_bMounted` one raised as a game without Steam exits.
+    pub fn is_assertion_failure(&self) -> bool {
+        self.lines
+            .join(" ")
+            .to_lowercase()
+            .contains("assertion failed")
+    }
+
     /// The whole box on one line, for the log.
     pub fn full_text(&self) -> String {
         format!("\"{}\": {}", self.title, self.lines.join(" | "))
@@ -44,7 +57,7 @@ impl ErrorDialog {
         let text = self.lines.join(" ");
         let lower = text.to_lowercase();
         if self.is_steam_auth_failure() {
-            "The game closed because Steam isn't running or isn't signed in (\"Failed to initalize authentication interface\"). Start Steam, sign in, and try again.".to_string()
+            STEAM_AUTH_FAILURE_SUMMARY.to_string()
         } else if lower.contains("only one instance") {
             "Day of Defeat is already running, and it only allows one copy at a time. Close it and try again.".to_string()
         } else if lower.contains("afxhook error") || self.title.eq_ignore_ascii_case("HLAE Error") {
@@ -58,7 +71,7 @@ impl ErrorDialog {
             format!(
                 "HLAE couldn't attach to the game (AfxHook error{code}). Usually the game closed while HLAE was starting it: Steam not signed in, the game crashing at startup, or antivirus blocking HLAE."
             )
-        } else if lower.contains("assertion failed") {
+        } else if self.is_assertion_failure() {
             let expression = self
                 .lines
                 .iter()
@@ -282,6 +295,9 @@ mod tests {
         );
         assert!(!hlae.is_steam_auth_failure());
         assert!(!assert_box.is_steam_auth_failure());
+        assert!(assert_box.is_assertion_failure());
+        assert!(!steam.is_assertion_failure());
+        assert!(!hlae.is_assertion_failure());
     }
 
     #[test]

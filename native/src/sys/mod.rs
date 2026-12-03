@@ -45,6 +45,9 @@ pub mod job;
 /// Directory junctions, made and unlinked through Win32 (#376).
 #[cfg(windows)]
 pub mod junction;
+/// Which `hl.exe` a launch of Studio's started, by pid and start time
+/// (#1213, #1627).
+pub mod launched_game;
 /// Starts the HLAE launcher outside a dev Studio's job and tracks it (#545).
 pub mod launcher;
 pub mod minimize;
