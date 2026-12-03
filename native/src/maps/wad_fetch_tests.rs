@@ -43,7 +43,7 @@ fn a_mirror_page_that_is_not_a_wad_falls_back_to_another_installs_copy() {
     let dir = Scratch::new("wad_fetch_portal");
     let other = dir.join("pre");
     std::fs::create_dir_all(other.join("dod")).unwrap();
-    std::fs::write(other.join("dod").join("x.wad"), b"WAD3 good").unwrap();
+    std::fs::write(other.join("dod").join("x.wad"), wad(b"good")).unwrap();
     let addon = dir.join("dod_addon");
     let sources = WadSources {
         mirror: page_mirror(),
@@ -61,7 +61,7 @@ fn a_mirror_page_that_is_not_a_wad_falls_back_to_another_installs_copy() {
         outcome.source,
         WadSource::Copy(other.join("dod").join("x.wad"))
     );
-    assert_eq!(std::fs::read(addon.join("x.wad")).unwrap(), b"WAD3 good");
+    assert_eq!(std::fs::read(addon.join("x.wad")).unwrap(), wad(b"good"));
 }
 
 #[test]
@@ -76,10 +76,42 @@ fn a_wad_name_that_could_escape_the_url_or_the_folder_is_refused() {
     assert!(is_safe_wad_name("De_Westwood_BTM2.WAD"));
 }
 
+/// A whole WAD with no lumps and `tail` after its header.
+fn wad(tail: &[u8]) -> Vec<u8> {
+    let mut bytes = b"WAD3".to_vec();
+    bytes.extend_from_slice(&0i32.to_le_bytes());
+    bytes.extend_from_slice(&12i32.to_le_bytes());
+    bytes.extend_from_slice(tail);
+    bytes
+}
+
+/// A WAD with `lumps` directory entries, cut `short` bytes before its end.
+fn cut_wad(lumps: i32, short: usize) -> Vec<u8> {
+    let mut bytes = b"WAD2".to_vec();
+    bytes.extend_from_slice(&lumps.to_le_bytes());
+    bytes.extend_from_slice(&100i32.to_le_bytes());
+    bytes.resize(100 + 32 * lumps as usize - short, 0);
+    bytes
+}
+
+/// #1641 review: a WAD sent with no Content-Length and cut short reads as
+/// complete, so the check looks for its lump directory inside the bytes.
+#[test]
+fn a_wad_cut_before_the_end_of_its_directory_is_not_a_wad() {
+    assert!(is_wad(&cut_wad(3, 0)));
+    assert!(!is_wad(&cut_wad(3, 1)));
+    assert!(!is_wad(&cut_wad(3, 96)));
+    assert!(!is_wad(b"WAD3"));
+    let mut negative = wad(b"");
+    negative[4] = 0xff;
+    negative[7] = 0xff;
+    assert!(!is_wad(&negative));
+}
+
 #[test]
 fn only_a_wad2_or_wad3_header_is_a_wad() {
-    assert!(is_wad(b"WAD3\x01\0\0\0"));
-    assert!(is_wad(b"WAD2"));
+    assert!(is_wad(&wad(b"")));
+    assert!(is_wad(&cut_wad(0, 0)));
     assert!(!is_wad(b"<html>"));
     assert!(!is_wad(b""));
 }
@@ -127,7 +159,7 @@ fn a_wad_another_install_has_is_copied_into_the_addon_folder_with_its_progress()
     let dir = Scratch::new("wad_fetch_copy");
     let other = dir.join("pre");
     std::fs::create_dir_all(other.join("dod")).unwrap();
-    let mut body = b"WAD3".to_vec();
+    let mut body = wad(b"");
     body.resize(200_000, 7);
     std::fs::write(other.join("dod").join("anjou2.wad"), &body).unwrap();
     let addon = dir.join("post").join("dod_addon");
@@ -210,7 +242,7 @@ fn getting_several_wads_answers_each_in_order() {
     let dir = Scratch::new("wad_fetch_several");
     let other = dir.join("pre");
     std::fs::create_dir_all(other.join("dod")).unwrap();
-    std::fs::write(other.join("dod").join("a.wad"), b"WAD3a").unwrap();
+    std::fs::write(other.join("dod").join("a.wad"), wad(b"a")).unwrap();
     let addon = dir.join("dod_addon");
     let sources = WadSources {
         mirror: NO_MIRROR.into(),
@@ -266,7 +298,7 @@ fn a_mirror_that_stalls_is_given_up_and_another_installs_copy_is_used() {
     let dir = Scratch::new("wad_fetch_stall");
     let other = dir.join("pre");
     std::fs::create_dir_all(other.join("dod")).unwrap();
-    std::fs::write(other.join("dod").join("x.wad"), b"WAD3 good").unwrap();
+    std::fs::write(other.join("dod").join("x.wad"), wad(b"good")).unwrap();
     let addon = dir.join("dod_addon");
     let sources = WadSources {
         mirror: stalled_mirror(),
@@ -286,7 +318,7 @@ fn a_mirror_that_stalls_is_given_up_and_another_installs_copy_is_used() {
         outcome.source,
         WadSource::Copy(other.join("dod").join("x.wad"))
     );
-    assert_eq!(std::fs::read(addon.join("x.wad")).unwrap(), b"WAD3 good");
+    assert_eq!(std::fs::read(addon.join("x.wad")).unwrap(), wad(b"good"));
 }
 
 #[test]
@@ -316,7 +348,7 @@ fn a_cancel_mid_stall_stops_without_trying_the_installs_or_writing() {
     let dir = Scratch::new("wad_fetch_cancel");
     let other = dir.join("pre");
     std::fs::create_dir_all(other.join("dod")).unwrap();
-    std::fs::write(other.join("dod").join("x.wad"), b"WAD3 good").unwrap();
+    std::fs::write(other.join("dod").join("x.wad"), wad(b"good")).unwrap();
     let addon = dir.join("dod_addon");
     let sources = WadSources {
         mirror: stalled_mirror(),

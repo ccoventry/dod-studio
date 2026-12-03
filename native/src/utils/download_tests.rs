@@ -168,3 +168,24 @@ fn a_refused_connection_fails_with_the_url() {
     let err = download(url, 1000, Control::uncancellable(), &mut |_, _| {}).unwrap_err();
     assert!(err.to_string().contains(url), "{err}");
 }
+
+/// A Cancel stored before the call began never reaches the server.
+#[test]
+fn a_cancel_before_the_start_opens_no_connection() {
+    let connected = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&connected);
+    let url = serve(move |s| {
+        seen.store(true, Ordering::SeqCst);
+        drop(s);
+    });
+    let err = download(
+        &url,
+        1000,
+        control(Duration::from_secs(30), &|| true),
+        &mut |_, _| {},
+    )
+    .unwrap_err();
+    assert_eq!(err, DownloadError::Cancelled);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!connected.load(Ordering::SeqCst));
+}

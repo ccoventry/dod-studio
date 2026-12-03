@@ -92,3 +92,20 @@ test("the banner's Cancel stops a WAD row's Get WADs too, and the row stays (#16
   const jobs = await page.evaluate(() => window.__jobs);
   expect(jobs.cancel).toEqual(jobs.get);
 });
+
+test("the banner's cancelled toast names the WAD rows its Cancel skipped (#1641 review)", async ({ page }) => {
+  await loadHarness(page, {
+    found: [],
+    rows: [
+      { state: 'missing', mapName: 'dod_x', demoName: 'a.dem', demoPath: 'C:/d/a.dem', expectedChecksum: 1 },
+      { state: 'ok', mapName: 'dod_anjou_a5', demoName: 'k4.dem', demoPath: 'C:/d/k4.dem', expectedChecksum: 1, missingWads: ['anjou2.wad'] },
+    ],
+  });
+  await page.evaluate(() => window.__banner(['C:/d/a.dem', 'C:/d/k4.dem']));
+  await page.locator('#map-download-all-btn').click();
+  await expect(page.locator('#map-download-line')).toHaveText('Downloading dod_x (1 of 2)…');
+  await page.locator('#map-download-cancel-btn').click();
+  await expect(page.getByText('Download cancelled: dod_x, anjou2.wad not in place')).toBeVisible();
+  await expect(page.locator('#wad-download-status')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__jobs.get)).toHaveLength(0);
+});

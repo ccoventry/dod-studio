@@ -79,3 +79,26 @@ test('Cancel stops the map in hand and every later one, and nothing is installed
   expect(jobs.cancel).toEqual(jobs.download);
   expect(jobs.download[0]).toBeGreaterThan(0);
 });
+
+test('a scan ending mid-download keeps the step line, the Cancel and the disabled buttons (#1639, #1641 review)', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await gotoHarness(page);
+  await page.locator('#map-download-all-btn').click();
+  const line = page.locator('#map-download-line');
+  await expect(line).toHaveText('Downloading dod_x (1 of 2)…');
+
+  await page.evaluate(() => window.__refresh());
+  await expect(line).toHaveText('Downloading dod_x (1 of 2)…');
+  await expect(page.locator('#map-download-cancel-btn')).toBeEnabled();
+  await expect(page.locator('#map-download-all-btn')).toBeDisabled();
+
+  await page.evaluate(() => window.__finishMap());
+  await expect(line).toHaveText('Downloading dod_y (2 of 2)…');
+  await page.evaluate(() => window.__finishMap());
+  await expect(page.locator('#map-warning-banner')).toBeHidden();
+  const jobs = await page.evaluate(() => window.__jobs);
+  expect(jobs.download).toHaveLength(2);
+  expect(jobs.download[1]).toBe(jobs.download[0]);
+  expect(errors).toEqual([]);
+});

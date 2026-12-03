@@ -82,14 +82,23 @@ pub fn fetch_map(
     maps_dir: &Path,
     mirror: &str,
 ) -> Result<FetchOutcome, String> {
-    fetch_map_with_progress(
+    let request = MapRequest {
         map_name,
         expected,
         maps_dir,
         mirror,
-        Control::uncancellable(),
-        &mut |_| {},
-    )
+    };
+    fetch_map_with_progress(&request, Control::uncancellable(), &mut |_| {})
+}
+
+/// One map to fetch: its name, the build the demo wants (see [`fetch_map`]),
+/// the folder it goes into and the mirror's base URL.
+#[derive(Debug, Clone, Copy)]
+pub struct MapRequest<'a> {
+    pub map_name: &'a str,
+    pub expected: Option<u32>,
+    pub maps_dir: &'a Path,
+    pub mirror: &'a str,
 }
 
 /// [`fetch_map`], telling `on_step` about every chunk read and when the check
@@ -97,14 +106,28 @@ pub fn fetch_map(
 /// when the mirror sends nothing for `control.stall`, and stops when
 /// `control` is cancelled, before anything is written (#1616).
 pub fn fetch_map_with_progress(
-    map_name: &str,
-    expected: Option<u32>,
-    maps_dir: &Path,
-    mirror: &str,
+    request: &MapRequest<'_>,
     control: Control<'_>,
     on_step: &mut dyn FnMut(FetchStep),
 ) -> Result<FetchOutcome, String> {
-    let url = map_url(mirror, map_name)?;
+    let url = map_url(request.mirror, request.map_name)?;
+    fetch_from(&url, request, control, on_step)
+}
+
+/// The download, check and install behind [`fetch_map_with_progress`], from
+/// `url` (already checked to be https there; the tests give a local one).
+fn fetch_from(
+    url: &str,
+    request: &MapRequest<'_>,
+    control: Control<'_>,
+    on_step: &mut dyn FnMut(FetchStep),
+) -> Result<FetchOutcome, String> {
+    let MapRequest {
+        map_name,
+        expected,
+        maps_dir,
+        ..
+    } = *request;
     let target = maps_dir.join(format!("{}.bsp", map_name));
 
     // Already here and already right: say so and touch nothing.
@@ -125,7 +148,7 @@ pub fn fetch_map_with_progress(
     std::fs::create_dir_all(maps_dir)
         .map_err(|e| crate::messages::labeled(maps_dir.display(), e))?;
 
-    let body = download(&url, control, on_step).map_err(|e| e.to_string())?;
+    let body = download(url, control, on_step).map_err(|e| e.to_string())?;
     if (control.is_cancelled)() {
         return Err(DownloadError::Cancelled.to_string());
     }
@@ -134,13 +157,13 @@ pub fn fetch_map_with_progress(
     // What arrived, not what was asked for. A mirror can serve an error page
     // with a 200, and an error page is not a map.
     let checksum =
-        bsp::map_checksum(&body).map_err(|e| crate::messages::served_unreadable_bsp(&url, e))?;
-    bsp::Bsp::parse(&body).map_err(|e| crate::messages::served_unparseable_map(&url, e))?;
+        bsp::map_checksum(&body).map_err(|e| crate::messages::served_unreadable_bsp(url, e))?;
+    bsp::Bsp::parse(&body).map_err(|e| crate::messages::served_unparseable_map(url, e))?;
 
     if let Some(want) = expected
         && checksum != want
     {
-        return Err(crate::messages::served_wrong_build(&url, checksum, want));
+        return Err(crate::messages::served_wrong_build(url, checksum, want));
     }
 
     // Write beside the target so the rename cannot cross a volume, then move
@@ -247,5 +270,149 @@ mod tests {
         assert!(outcome.already_correct);
         assert_eq!(outcome.bytes, 0);
         assert!(outcome.replaced.is_none());
+    }
+
+    /// The smallest map the check reads: version 30 and fifteen empty lumps.
+    fn empty_map() -> Vec<u8> {
+        let mut bytes = vec![0u8; 4 + 15 * 8];
+        bytes[0] = 30;
+        bytes
+    }
+
+    /// A mirror on this PC: headers stating `length`, then `body`, then the
+    /// connection held open and silent (a stall when `body` is short).
+    fn local_mirror(length: usize, body: Vec<u8>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let body = body.clone();
+                std::thread::spawn(move || {
+                    let mut request = [0u8; 2048];
+                    let _ = stream.read(&mut request);
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n"
+                    );
+                    let _ = stream.write_all(&body);
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                });
+            }
+        });
+        format!("http://127.0.0.1:{port}/maps/dod_test.bsp")
+    }
+
+    /// A maps folder holding the user's own `dod_test.bsp` (a different build).
+    fn folder_with_own_map(name: &str) -> (Scratch, Vec<u8>) {
+        let dir = Scratch::new(name);
+        let mut own = empty_map();
+        own.push(1);
+        std::fs::write(dir.join("dod_test.bsp"), &own).unwrap();
+        (dir, own)
+    }
+
+    /// Only the user's own map, untouched: no new map, no scratch file, no backup.
+    fn assert_untouched(dir: &Path, own: &[u8]) {
+        let names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["dod_test.bsp"]);
+        assert_eq!(std::fs::read(dir.join("dod_test.bsp")).unwrap(), own);
+    }
+
+    fn request(dir: &Path) -> MapRequest<'_> {
+        MapRequest {
+            map_name: "dod_test",
+            expected: None,
+            maps_dir: dir,
+            mirror: DEFAULT_MIRROR,
+        }
+    }
+
+    fn stall_of(ms: u64, is_cancelled: &dyn Fn() -> bool) -> Control<'_> {
+        Control {
+            stall: std::time::Duration::from_millis(ms),
+            is_cancelled,
+        }
+    }
+
+    #[test]
+    fn a_mirror_that_stalls_installs_nothing_and_says_so() {
+        let (dir, own) = folder_with_own_map("map_fetch_stall");
+        let url = local_mirror(100_000, vec![0u8; 100]);
+        let err =
+            fetch_from(&url, &request(&dir), stall_of(300, &|| false), &mut |_| {}).unwrap_err();
+        assert!(err.contains("sent nothing"), "{err}");
+        assert_untouched(&dir, &own);
+    }
+
+    #[test]
+    fn a_cancel_mid_download_installs_nothing() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (dir, own) = folder_with_own_map("map_fetch_cancel");
+        let url = local_mirror(100_000, vec![0u8; 100]);
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flip = std::sync::Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            flip.store(true, Ordering::SeqCst);
+        });
+        let is_cancelled = || cancel.load(Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        let err = fetch_from(
+            &url,
+            &request(&dir),
+            stall_of(30_000, &is_cancelled),
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(err, DownloadError::Cancelled.to_string());
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert_untouched(&dir, &own);
+    }
+
+    /// A body that arrived whole but is cancelled before the check: nothing
+    /// is installed. A cancel once the check has begun is too late, and the
+    /// whole, checked map goes in with the user's moved aside, never half.
+    #[test]
+    fn a_cancel_after_the_body_installs_nothing_and_one_during_the_check_installs_it_whole() {
+        use std::cell::Cell;
+        let map = empty_map();
+        let (dir, own) = folder_with_own_map("map_fetch_cancel_late");
+        let url = local_mirror(map.len(), map.clone());
+        let after_body = Cell::new(false);
+        let is_cancelled = || after_body.get();
+        let err = fetch_from(
+            &url,
+            &request(&dir),
+            stall_of(5_000, &is_cancelled),
+            &mut |step| {
+                if let FetchStep::Downloaded { .. } = step {
+                    after_body.set(true);
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, DownloadError::Cancelled.to_string());
+        assert_untouched(&dir, &own);
+
+        let in_check = Cell::new(false);
+        let is_cancelled = || in_check.get();
+        let outcome = fetch_from(
+            &url,
+            &request(&dir),
+            stall_of(5_000, &is_cancelled),
+            &mut |step| {
+                if step == FetchStep::Checking {
+                    in_check.set(true);
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&outcome.installed).unwrap(), map);
+        assert!(outcome.replaced.is_some());
+        assert!(!dir.join("dod_test.bsp.part").exists());
     }
 }

@@ -254,7 +254,9 @@ export async function demoMissingWads(demoPaths, gamePath) {
 
 /** Puts each of `wads` into the game folder's _addon, from the map mirror or
  *  another Half-Life install on this PC (#1592): [{ name, source, from,
- *  installedPath, error }], one per WAD. Sends `wad_download_progress`. */
+ *  installedPath, error, cancelled }], one per WAD. Sends
+ *  `wad_download_progress`. `job` (download_progress.js `downloadJobId`) is
+ *  what `cancelWadDownload` stops it by (#1616). */
 export async function getMissingWads(wads, gamePath, job) {
   return invoke("get_missing_wads", { wads, gamePath, job })
     .catch((err) => {

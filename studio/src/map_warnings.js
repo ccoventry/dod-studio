@@ -49,6 +49,9 @@ export function listLibraryUses() {
   return [...libraryUses.values()];
 }
 let dismissed = false;
+/** The banner's own downloads while they run (#1616): their job id, whether
+ *  Cancel was pressed, and the abort for a WAD row's Get WADs. */
+let bannerRun = null;
 
 function bannerEl() {
   return document.querySelector('#map-warning-banner');
@@ -220,6 +223,10 @@ function label(p) {
 }
 
 function render() {
+  // While the banner's downloads run, a redraw (a scan ending, a WAD
+  // arriving) would drop the step line and Cancel and enable the buttons
+  // again; the click draws once its downloads end (#1639).
+  if (bannerRun) return;
   renderLibraryNote();
   const el = bannerEl();
   if (!el) return;
@@ -311,20 +318,15 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
   startMapBuildWarnings();
   // The map being downloaded, for the banner's step line and bar (#957).
   let active = null;
-  // The click's downloads, for the Cancel beside the bar (#1616): its job
-  // id, whether Cancel was pressed, and the abort for a WAD row's Get WADs.
-  let run = null;
 
   // WADs got from the ask before a launch, or a toast, fix rows here too.
-  // While the banner's own downloads run it draws once they end, so its
-  // step line and Cancel stay in place.
   onWadsArrived((names) => {
-    if (dropArrivedWads(names) && !run) render();
+    if (dropArrivedWads(names)) render();
   });
   const showStep = (event) => {
     const line = el.querySelector('#map-download-line');
     const bar = el.querySelector('#map-download-bar');
-    if (!active || !line || run?.cancelled) return;
+    if (!active || !line || bannerRun?.cancelled) return;
     line.textContent = mapDownloadLine(active.map, active.index, active.count, event);
     if (event?.step === 'downloading' && event.total) showBytes(bar, event.downloaded, event.total);
     else showSliding(bar);
@@ -338,6 +340,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
     if (!(target instanceof HTMLElement)) return;
 
     if (target.id === 'map-download-cancel-btn') {
+      const run = bannerRun;
       if (!run || run.cancelled) return;
       run.cancelled = true;
       target.disabled = true;
@@ -394,13 +397,15 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
     const recheck = new Set();
     // One job for the whole click: a Cancel stops the map in hand and every
     // later one.
-    run = { job: downloadJobId(), cancelled: false, wads: new AbortController() };
+    // Kept in a local so this click's loop never reads another click's run.
+    const run = { job: downloadJobId(), cancelled: false, wads: new AbortController() };
+    bannerRun = run;
     const notInstalled = [];
     for (const [i, key] of wanted.entries()) {
       const problem = problems.get(key);
       if (!problem) continue;
       if (run.cancelled) {
-        if (problem.state !== 'missingWads') notInstalled.push(problem.mapName);
+        notInstalled.push(...(problem.state === 'missingWads' ? problem.wads : [problem.mapName]));
         continue;
       }
       if (problem.state === 'missingWads') {
@@ -431,7 +436,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
     }
 
     if (notInstalled.length) showToast(STRINGS.MAPS.cancelledToast(notInstalled), 'info');
-    run = null;
+    if (bannerRun === run) bannerRun = null;
     active = null;
     target.textContent = previous;
     render();

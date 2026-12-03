@@ -54,6 +54,7 @@
     await initUpdater({ auto_check_updates: false }, null);
     initMapWarnings(() => 'C:/Games/Half-Life/hl.exe');
     await refreshMapWarnings(['a.dem', 'b.dem'], 'C:/Games/Half-Life/hl.exe');
+    window.__refresh = () => refreshMapWarnings(['a.dem', 'b.dem'], 'C:/Games/Half-Life/hl.exe');
     window.__harnessReady = true;
   </script>
 </body>

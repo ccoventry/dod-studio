@@ -54,6 +54,12 @@ function progressPanel(onCancel) {
 
 let running = null;
 
+/** Settles when `signal` fires; never without one. */
+function aborted(signal) {
+  if (!signal) return new Promise(() => {});
+  return new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+}
+
 /**
  * Gets `wads` into dod_addon for the install `gamePath` points at, showing
  * each one's step, bar and a Cancel until the last ends, a toast per WAD,
@@ -63,8 +69,9 @@ let running = null;
  * Resolves to the WADs still missing (empty when every one arrived).
  */
 export async function getWads(wads, gamePath, { get = (...a) => getMissingWads(...a), toast = showToast, cancel = (...a) => cancelWadDownload(...a), signal = null } = {}) {
-  // Two downloads of one WAD would race onto the same file.
-  while (running) await running.catch(() => {});
+  // Two downloads of one WAD would race onto the same file. A signal that
+  // fires while this waits ends the wait at once: nothing of it runs yet.
+  while (running && !signal?.aborted) await Promise.race([running.catch(() => {}), aborted(signal)]);
   if (signal?.aborted) return [...wads];
   const job = runDownload(wads, gamePath, { get, toast, cancel, signal });
   running = job;

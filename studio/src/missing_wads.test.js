@@ -190,3 +190,23 @@ describe('cancelling Get WADs (#1616)', () => {
     expect(jobs[0]).not.toEqual(jobs[1]);
   });
 });
+
+describe('a Get WADs waiting its turn (#1641 review)', () => {
+  it('answers its signal at once, while the download ahead of it still runs', async () => {
+    globalThis.document = undefined;
+    let release;
+    const first = vi.fn(() => new Promise((resolve) => {
+      release = () => resolve([{ name: 'a.wad', source: 'mirror' }]);
+    }));
+    const second = vi.fn(async () => []);
+    const abort = new AbortController();
+    const a = getWads(['a.wad'], 'g', { get: first, toast: vi.fn(), cancel: vi.fn() });
+    await vi.waitFor(() => expect(first).toHaveBeenCalled());
+    const b = getWads(['b.wad'], 'g', { get: second, toast: vi.fn(), cancel: vi.fn(), signal: abort.signal });
+    abort.abort();
+    expect(await b).toEqual(['b.wad']);
+    expect(second).not.toHaveBeenCalled();
+    release();
+    await a;
+  });
+});

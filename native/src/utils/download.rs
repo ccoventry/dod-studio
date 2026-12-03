@@ -6,8 +6,11 @@
 //! The limit is on silence, not on the whole download: a big file on a slow
 //! line keeps arriving and is fine, a connection that sends nothing for
 //! [`Control::stall`] is given up. The read runs on its own thread so a
-//! cancel answers at once even mid-stall; that thread ends by itself, at
-//! the latest when ureq's own per-read limit (twice the stall) runs out.
+//! cancel answers at once even mid-stall. That thread ends by itself at the
+//! next of its waits that runs out: ureq limits each wait (the lookup, the
+//! connect, sending the request, the headers, each read of the body) to
+//! twice the stall, so a thread left during a slow lookup that then
+//! connects slowly can live a few of those limits, never without end.
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -86,6 +89,10 @@ pub fn download(
     control: Control<'_>,
     on_chunk: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<Vec<u8>, DownloadError> {
+    // A Cancel pressed before the call began opens no connection at all.
+    if (control.is_cancelled)() {
+        return Err(DownloadError::Cancelled);
+    }
     let (tx, rx) = mpsc::channel();
     let owned_url = url.to_string();
     // ureq's own per-read limit only makes sure an abandoned thread ends;

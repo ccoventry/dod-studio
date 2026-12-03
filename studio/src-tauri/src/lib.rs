@@ -27,6 +27,7 @@ mod demo_rename_manager;
 mod demo_repair_manager;
 mod demo_split_manager;
 mod dir_browser;
+mod download_cancel;
 mod download_progress;
 mod drop_paths;
 mod executable_paths_cmd;

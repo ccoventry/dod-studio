@@ -26,6 +26,10 @@ use crate::utils::download::{Control, DownloadError};
 pub const MAX_WAD_BYTES: u64 = 128 * 1024 * 1024;
 /// The two headers `TEX_InitFromWad` accepts.
 const WAD_MAGICS: [&[u8; 4]; 2] = [b"WAD2", b"WAD3"];
+/// The header: magic, lump count, directory offset.
+const WAD_HEADER_BYTES: u64 = 12;
+/// One entry of the lump directory.
+const WAD_LUMP_BYTES: u64 = 32;
 const PART_SUFFIX: &str = ".part";
 const CHUNK_BYTES: usize = 64 * 1024;
 
@@ -229,9 +233,26 @@ pub fn get_wad(
     })
 }
 
-/// Whether `bytes` start with a header the engine reads as a WAD.
+/// Whether `bytes` are a whole WAD as far as its header says: a header the
+/// engine reads as a WAD, and the lump directory it points at inside the
+/// bytes. A download cut short with no Content-Length to catch it ends
+/// before its directory, which sits at the end of the file.
 pub fn is_wad(bytes: &[u8]) -> bool {
-    WAD_MAGICS.iter().any(|m| bytes.starts_with(*m))
+    if !WAD_MAGICS.iter().any(|m| bytes.starts_with(*m)) {
+        return false;
+    }
+    let field = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let (Some(lumps), Some(directory)) = (field(4), field(8)) else {
+        return false;
+    };
+    let (Ok(lumps), Ok(directory)) = (u64::try_from(lumps), u64::try_from(directory)) else {
+        return false;
+    };
+    directory >= WAD_HEADER_BYTES && directory + lumps * WAD_LUMP_BYTES <= bytes.len() as u64
 }
 
 fn source_text(source: &WadSource) -> String {

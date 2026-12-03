@@ -35,6 +35,12 @@
         window.__finishWads = () => resolve(wads.map((name) => ({ name, source: 'copy', from: 'C:/PRE/dod/' + name, installedPath: 'C:/POST/dod_addon/' + name, error: null, cancelled: false })));
         window.__cancelWads = () => resolve(wads.map((name) => ({ name, source: null, error: 'cancelled', cancelled: true })));
       });
+    // A map download that waits until its Cancel (#1641 review).
+    let stopMap = null;
+    window.__mockInvokeHandlers.download_map = () => new Promise((resolve, reject) => {
+      stopMap = () => reject('cancelled');
+    });
+    window.__mockInvokeHandlers.cancel_map_download = () => stopMap?.();
     window.__mockInvokeHandlers.cancel_wad_download = ({ job }) => {
       window.__jobs.cancel.push(job);
       window.__cancelWads?.();

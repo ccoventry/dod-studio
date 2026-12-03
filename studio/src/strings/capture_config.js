@@ -429,7 +429,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     // The Cancel beside the download's bar (#1616).
     CANCEL_BUTTON: 'Cancel',
     CANCELLING_LINE: 'Cancelling…',
-    cancelledToast: (maps) => `Download cancelled: ${maps.join(', ')} not installed`,
+    // Names the maps and the WADs of the rows the Cancel skipped.
+    cancelledToast: (names) => `Download cancelled: ${names.join(', ')} not in place`,
   },
   // A map's WAD files (#1592): a map that takes a texture from a WAD the game
   // can't find stops the game with a Fatal Error as it loads. DoD Studio

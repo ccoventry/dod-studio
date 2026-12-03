@@ -4,8 +4,8 @@
 //! (`native::maps::wad_fetch`).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::download_cancel::CancelledJob;
 use crate::map_builds_manager::game_root;
 use native::maps::map_wads;
 use native::maps::wad_fetch::{self, WadSource, WadSources, WadStep};
@@ -110,16 +110,14 @@ pub struct WadProgress {
     pub total: Option<u64>,
 }
 
-/// The `job` of the last Get WADs the Cancel was pressed on. A job id the
-/// frontend makes, not a flag reset at the start, so a Cancel pressed before
-/// the download reached the backend still counts (#1616).
-static CANCELLED_JOB: AtomicU64 = AtomicU64::new(0);
+/// The Get WADs job a Cancel was last pressed on (#1616).
+static CANCELLED: CancelledJob = CancelledJob::new();
 
 /// Stops the Get WADs `job`: the WAD being fetched stops at once, and the
 /// rest are left out. A job that already ended is not touched.
 #[tauri::command]
 pub fn cancel_wad_download(job: u64) {
-    CANCELLED_JOB.store(job, Ordering::SeqCst);
+    CANCELLED.cancel(job);
 }
 
 /// Puts each of `wads` into the `_addon` folder of the install `game_path`
@@ -183,7 +181,7 @@ pub async fn get_missing_wads(
                 );
             }
         };
-        let is_cancelled = || CANCELLED_JOB.load(Ordering::SeqCst) == job;
+        let is_cancelled = || CANCELLED.is_cancelled(job);
         let control = Control {
             stall: STALL_LIMIT,
             is_cancelled: &is_cancelled,
