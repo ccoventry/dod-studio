@@ -27,13 +27,17 @@
 //! File names and file dates are never read: copies carry copy times, and
 //! names are whatever the recorder typed.
 //!
-//! Measured on KTP season 8 week 8 (dod_saints2_b2, recorders stealth and
-//! dyelife, three single-file recorders as controls) and WSOD25 and KTP
-//! week 7 negative controls: every split half found, nothing else joined
-//! (`half_parts_tests.rs`'s real-demo test, #1646). Untested: a server
-//! that keeps its clock and scores over a half-time without a map reload
-//! and without a new live (the same-half test's side check is then the
-//! only guard).
+//! Measured with `half_parts_tests.rs`'s real-demo test (#1646): on KTP
+//! season 8 week 8 (dod_saints2_b2: stealth's halves in 3 and 2 parts,
+//! dyelife's first half in 2, five single-file recorders as controls) and
+//! WSOD25 and KTP week 7 negative controls, every split half found and
+//! nothing else joined. Over the movie install's `dod` folder (493 demos,
+//! 35 recorders) it adds three sets, each right by its contents: two 12-20 s
+//! warm-up pieces on the second half's map load joined to that half (their
+//! file names say h1), and a WSOD25 first half joined to the repaired copy
+//! of its second part. Untested: a server that keeps its clock and scores
+//! over a half-time without a map reload and without a new live (the
+//! same-half test's side check is then the only guard).
 
 use crate::Analysis;
 use crate::match_group::{Features, Relation, relation};
@@ -286,7 +290,7 @@ pub fn find_half_parts<I: Clone>(demos: &[(I, &Analysis, Option<u64>)]) -> Vec<H
         .map(|(_, a, _)| Features::of(a, None))
         .collect();
 
-    // One recorder on one map, in server-clock order (input order on a tie).
+    // One recorder on one map.
     let mut buckets: Vec<((String, String), Vec<usize>)> = Vec::new();
     for (i, f) in features.iter().enumerate() {
         let Some(recorder) = pov_recorder(f) else {
@@ -300,38 +304,65 @@ pub fn find_half_parts<I: Clone>(demos: &[(I, &Analysis, Option<u64>)]) -> Vec<H
     }
 
     let mut out: Vec<(usize, HalfParts<I>)> = Vec::new();
-    for (_, mut members) in buckets {
-        members.sort_by(|&x, &y| {
-            features[x]
-                .clock_start
-                .total_cmp(&features[y].clock_start)
-                .then(x.cmp(&y))
-        });
-        let mut run = vec![members[0]];
-        let mut joins = Vec::new();
-        for &next in &members[1..] {
-            let Some(&prev) = run.last() else { continue };
-            match join(&features[prev], &features[next]) {
-                Ok(j) => {
-                    run.push(next);
-                    joins.push(j);
-                }
-                Err(_) => {
-                    let done = std::mem::replace(&mut run, vec![next]);
-                    if let Some(parts) =
-                        run_to_parts(demos, &features, &done, std::mem::take(&mut joins))
-                    {
-                        out.push((done.iter().copied().min().unwrap_or(0), parts));
-                    }
-                }
+    for (_, members) in buckets {
+        for (run, joins) in chains(&features, &members) {
+            if let Some(parts) = run_to_parts(demos, &features, &run, joins) {
+                out.push((run.iter().copied().min().unwrap_or(0), parts));
             }
-        }
-        if let Some(parts) = run_to_parts(demos, &features, &run, joins) {
-            out.push((run.iter().copied().min().unwrap_or(0), parts));
         }
     }
     out.sort_by_key(|(first, _)| *first);
     out.into_iter().map(|(_, parts)| parts).collect()
+}
+
+/// The chains of parts among one recorder's demos on one map, each part
+/// followed by the one that carries on from it soonest. Every pair is
+/// tried, not just neighbours in clock order: one player's demos of other
+/// matches on the same map (and copies of one recording) fall between a
+/// half's parts on the clock, since each map load restarts it. A part is
+/// taken by its closest predecessor; on a tie the earlier demo in the input
+/// wins, so of two copies of one part the first listed is used.
+fn chains(features: &[Features], members: &[usize]) -> Vec<(Vec<usize>, Vec<Join>)> {
+    let mut links: Vec<(f64, usize, usize, Join)> = Vec::new();
+    for &a in members {
+        for &b in members {
+            if a != b
+                && let Ok(j) = join(&features[a], &features[b])
+            {
+                links.push((j.gap_secs, a, b, j));
+            }
+        }
+    }
+    links.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.2.cmp(&y.2)).then(x.1.cmp(&y.1)));
+    let mut next: std::collections::HashMap<usize, (usize, Join)> = Default::default();
+    let mut has_prev = std::collections::HashSet::new();
+    for (_, a, b, j) in links {
+        if next.contains_key(&a) || has_prev.contains(&b) {
+            continue;
+        }
+        has_prev.insert(b);
+        next.insert(a, (b, j));
+    }
+
+    let mut out = Vec::new();
+    let mut heads: Vec<usize> = members
+        .iter()
+        .copied()
+        .filter(|m| next.contains_key(m) && !has_prev.contains(m))
+        .collect();
+    heads.sort_unstable();
+    for head in heads {
+        let (mut run, mut joins) = (vec![head], Vec::new());
+        let mut at = head;
+        // A part is in one chain at most, so a chain ends within `members`.
+        while let Some((b, j)) = next.remove(&at) {
+            run.push(b);
+            joins.push(j);
+            at = b;
+        }
+        out.push((run, joins));
+    }
+    out
 }
 
 #[cfg(test)]

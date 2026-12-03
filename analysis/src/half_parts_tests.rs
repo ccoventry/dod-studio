@@ -518,3 +518,31 @@ fn half_parts_on_real_demos() {
         assert!(fs.windows(2).all(|w| w[0].clock_start <= w[1].clock_start));
     }
 }
+
+#[test]
+fn another_match_between_the_parts_on_the_clock_does_not_break_the_half() {
+    // One player's demo of another match on the same map: its own map load
+    // puts its clock between this half's parts (seen in the movie install's
+    // dod folder: dyelife's KTP week 8 parts around his other saints demos).
+    let p1 = first_part();
+    let p2 = p1.then(15.0, 500.0);
+    let other_match = Part {
+        clock_start: p1.clock_start + 50.0,
+        length: 1300.0,
+        live: true,
+        scores: Some(((0, 0), (40, 30))),
+        ..first_part()
+    };
+    let found = find(&[("p1", p1), ("other", other_match), ("p2", p2)]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].parts, ["p1", "p2"]);
+}
+
+#[test]
+fn of_two_copies_of_a_part_the_first_listed_is_used() {
+    let p1 = first_part();
+    let p2 = p1.then(15.0, 500.0);
+    let found = find(&[("p1", p1), ("copy a", p2.clone()), ("copy b", p2)]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].parts, ["p1", "copy a"]);
+}
