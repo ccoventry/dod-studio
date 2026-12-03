@@ -161,6 +161,35 @@ class QueueTrainTests(unittest.TestCase):
         self.assertIn("Ignored", text)
         self.assertIn("Queued: #4", text)
 
+    def test_a_waiver_for_a_pr_not_queued_is_not_saved_for_a_later_run(self):
+        prs = {10: pr([(GREEN, "")], draft=True), 11: pr([(GREEN, "")]), 12: pr([(GREEN, "")], comments=[])}
+        _gh, code, out = self.main(["10", "11", "--skip-findings-check", "12"], prs)
+        self.assertEqual(code, 1)
+        self.assertIn("not queued (ignored, not saved): #12", out)
+        self.assertEqual(self.store.skips(), set())
+        self.main(["remove", "10"], prs)
+        self.main(["remove", "11"], prs)
+        gh, code, _out = self.main(["12"], prs)
+        self.assertEqual((code, gh.calls), (1, []), "#12 stops: the earlier waiver was not kept")
+
+    def test_remove_drops_the_prs_waiver(self):
+        self.store.acquire([12, 13], [12])
+        self.store.release()
+        self.other().remove(12)
+        self.assertEqual(self.store.skips(), set())
+        prs = {12: pr([(GREEN, "")], comments=[]), 13: pr([(GREEN, "")])}
+        self.main(["remove", "13"], prs)
+        gh, code, _out = self.main(["12"], prs)
+        self.assertEqual((code, gh.calls), (1, []), "#12 queued again stops: its waiver went with remove")
+
+    def test_add_names_a_waiver_for_a_pr_it_did_not_queue(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            mt.main(["add", "4", "--skip-findings-check", "4,5"], store=self.store, gh=FakeGh({}))
+        self.assertIn("waived (kept in the queue): #4", out.getvalue())
+        self.assertIn("not queued (ignored, not saved): #5", out.getvalue())
+        self.assertEqual(self.store.skips(), {4})
+
     def test_a_waiver_is_kept_when_the_train_stops_and_is_continued(self):
         red = checks_json(rust="pass", clippy="fail", e2e="pass")
         prs = {1: pr([(red, "")]), 2: pr([(GREEN, "")], comments=[])}

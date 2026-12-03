@@ -5,7 +5,8 @@ every worktree of the repo shares them (they all report the same common dir), an
 `git clean` can't remove them. Files there:
   queue.json  {pending, done, skipped, current, stopped, skip_findings}: the train's state
               (skip_findings: PRs whose review-findings check the owner waived, kept so a
-              continued or joined train still honours the waiver);
+              continued or joined train still honours the waiver; only queued PRs keep
+              one, and a PR that leaves the queue takes its waiver with it);
   lock.json   {pid, started}: the running train;
   mutex       held for a moment around every read-modify-write of the two above.
 
@@ -101,6 +102,11 @@ def process_start(pid):
         k.CloseHandle(handle)
 
 
+def drop_waiver(state, pr):
+    """A PR that leaves the queue takes its findings-check waiver with it."""
+    state["skip_findings"] = [n for n in state["skip_findings"] if n != pr]
+
+
 def empty_state():
     return {"pending": [], "done": [], "skipped": [], "current": None, "stopped": None, "skip_findings": []}
 
@@ -111,7 +117,7 @@ class MemoryQueue:
     def __init__(self, prs, skips=()):
         self.state = empty_state()
         self.state["pending"] = list(prs)
-        self.state["skip_findings"] = sorted(set(skips))
+        self.state["skip_findings"] = sorted(set(skips) & set(prs))
 
     def pending(self):
         """Every PR still to ride, in order (the current one first)."""
@@ -143,6 +149,7 @@ class MemoryQueue:
     def _finish(self, pr, bucket):
         if pr in self.state["pending"]:
             self.state["pending"].remove(pr)
+        drop_waiver(self.state, pr)
         self.state[bucket].append(pr)
         self.state["current"] = None
 
@@ -278,7 +285,6 @@ class QueueStore(MemoryQueue):
             return added, ignored, self._holder()
 
     def _append(self, prs, skips=()):
-        self.state["skip_findings"] = sorted(set(self.state["skip_findings"]) | set(skips))
         added, ignored = [], []
         for n in prs:
             known = self.state["pending"] + self.state["done"]
@@ -287,6 +293,10 @@ class QueueStore(MemoryQueue):
             else:
                 added.append(n)
         self.state["pending"] += added
+        # A waiver is kept only for a queued PR: one saved for a PR queued later would let it
+        # through although the output called the waiver ignored.
+        self.state["skip_findings"] = sorted((set(self.state["skip_findings"]) | set(skips))
+                                             & set(self.state["pending"]))
         return added, ignored
 
     def remove(self, pr):
@@ -299,6 +309,7 @@ class QueueStore(MemoryQueue):
             if pr == self.state["current"] and self._holder():
                 return f"#{pr} is being merged right now; it can't be removed"
             pending.remove(pr)
+            drop_waiver(self.state, pr)
             if (self.state["stopped"] or {}).get("pr") == pr:
                 self.state["stopped"] = None
             self._save()

@@ -77,13 +77,14 @@ class FakeGh:
         if self.after_merge:
             self.after_merge(pr)
 
-    def comments(self, pr):
-        """The PR's `comments` bodies; a list of lists is handed out one read at a time
-        (the last repeats), for a comment posted while the train waits."""
+    def findings_inputs(self, pr):
+        """The PR's `comments` bodies and its `commits` (None: not checked); a list of lists
+        of bodies is handed out one read at a time (the last repeats), for a comment posted
+        while the train waits."""
         bodies = self.prs[pr].get("comments", [FINDINGS_OK])
         if bodies and isinstance(bodies[0], list):
             bodies = bodies.pop(0) if len(bodies) > 1 else bodies[0]
-        return comments(*bodies)
+        return comments(*bodies), self.prs[pr].get("commits")
 
     def disable_auto(self, pr):
         self.calls.append(("disable-auto", pr))
@@ -386,10 +387,34 @@ class TrainTests(unittest.TestCase):
         self.assertIn("Outcome", result.reason)
         self.assertEqual(gh.calls, [])
 
-    def test_a_waiver_for_a_pr_not_in_the_run_is_named(self):
-        _gh, result, _lines = run_train({1: pr([(GREEN, "")])}, [1], waivers=(1613,))
-        self.assertEqual(result.unused_waivers, [1613])
-        self.assertIn("--skip-findings-check named PRs not in this run (ignored): #1613",
+    def test_a_fixed_commit_that_is_not_in_the_pr_stops(self):
+        prs = {1: pr([(GREEN, "")], commits=["def5678" + "0" * 33])}
+        gh, result, _lines = run_train(prs, [1])
+        self.assertIn("commit abc1234, which is not one of this PR's commits", result.reason)
+        self.assertEqual(gh.calls, [])
+
+    def test_a_fixed_commit_in_the_pr_passes(self):
+        _gh, result, _lines = run_train({1: pr([(GREEN, "")], commits=["abc1234" + "0" * 33])}, [1])
+        self.assertEqual(result.merged, [1])
+
+    def test_gh_findings_inputs_reads_comments_and_commit_hashes(self):
+        class CannedGh(mt.Gh):
+            def _ok(self, args):
+                self.args = args
+                return json.dumps({"comments": [{"body": "x", "createdAt": "2026-12-01T10:00:00Z",
+                                                 "authorAssociation": "OWNER", "isMinimized": False}],
+                                   "commits": [{"oid": "a" * 40}, {"oid": "b" * 40}]})
+        gh = CannedGh()
+        found, commits = gh.findings_inputs(7)
+        self.assertEqual(([c.body for c in found], commits), (["x"], {"a" * 40, "b" * 40}))
+        self.assertEqual(gh.args, ["pr", "view", "7", "--json", "comments,commits"])
+
+    def test_a_waiver_for_a_pr_not_in_the_queue_is_dropped(self):
+        self.assertEqual(merge_queue.MemoryQueue([1], (1, 1613)).skips(), {1})
+
+    def test_the_summary_names_waivers_that_were_not_saved(self):
+        result = mt.Result(merged=[1], unused_waivers=[1613])
+        self.assertIn("--skip-findings-check named PRs that are not queued (ignored, not saved): #1613",
                       mt.summary([1], result))
 
     def test_summary_names_the_stop(self):
@@ -420,7 +445,7 @@ class CommandLineTests(unittest.TestCase):
         _code, out = self.run_main(["--dry-run", "--skip-findings-check", "1", "2"], prs)
         self.assertIn("Would stop at #2", out, "2 is a PR to ride, not a second waiver")
         self.assertIn("Would merge (0/1): none", out)
-        self.assertIn("not in this run (ignored): #1", out)
+        self.assertIn("not queued (ignored, not saved): #1", out)
 
     def test_a_comma_list_waives_both(self):
         prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")], comments=[])}

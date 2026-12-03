@@ -13,7 +13,8 @@ every merge puts the rest behind. Before the first PR it reads every queued PR's
 `## Review findings` comment (review_findings.py; CLAUDE.md, "Every review finding gets an
 outcome before merge") and stops before touching anything when one is missing or unfinished,
 naming them all; `--dry-run` lists them and carries on. `--skip-findings-check N` waives the
-check for PR N only, only when the owner says so; the waiver is kept in the queue. Then, for
+check for PR N only, only when the owner says so; the waiver is kept in the queue while N is
+queued (a waiver for a PR not queued is not saved, and says so). Then, for
 each PR in turn, this:
   1. checks it is open, not a draft, targets dev and has no conflicts, and that its findings
      comment is still finished (again right before the merge, in case a newer one was posted);
@@ -155,10 +156,11 @@ class Gh:
         out = self._ok(["api", f"repos/{{owner}}/{{repo}}/compare/{BASE}...{head_sha}", "--jq", ".behind_by"])
         return int(out.strip() or 0)
 
-    def comments(self, pr):
-        """Every comment and submitted review body on the PR, oldest first."""
-        return review_findings.comments_from_view(
-            json.loads(self._ok(["pr", "view", str(pr), "--json", "comments,reviews"])))
+    def findings_inputs(self, pr):
+        """(the PR's issue comments oldest first, its commit hashes): what the findings check reads."""
+        data = json.loads(self._ok(["pr", "view", str(pr), "--json", "comments,commits"]))
+        return (review_findings.comments_from_view(data),
+                {c["oid"] for c in data.get("commits") or [] if c.get("oid")})
 
     def checks(self, pr):
         # Exit codes: 0 all passed, 8 some pending, 1 some failed or none reported. The
@@ -193,7 +195,7 @@ class Result:
     untouched: list = field(default_factory=list)
     skipped: list = field(default_factory=list)
     findings_missing: list = field(default_factory=list)  # (pr, problem), reported by --dry-run
-    unused_waivers: list = field(default_factory=list)  # --skip-findings-check PRs not in this run
+    unused_waivers: list = field(default_factory=list)  # --skip-findings-check PRs not queued (not saved)
 
 
 class Skip(Exception):
@@ -221,14 +223,12 @@ class Train:
         result = Result()
         required = self.gh.required_checks()
         self.out(f"[{datetime.now():%H:%M:%S}] required checks on {BASE}: {', '.join(required)}")
-        seen = set(queue.pending())
         missing = self.findings_report(queue.pending())
         if missing and not self.opt.dry_run:
             self.stop_before_start(queue, result, missing)
         else:
             result.findings_missing = missing
         while result.stopped_at is None and (pr := queue.take()) is not None:
-            seen.add(pr)
             try:
                 self.ride(pr, required)
                 queue.merged(pr)
@@ -242,7 +242,6 @@ class Train:
                 result.stopped_at, result.reason, result.untouched = pr, str(e), queue.waiting()
                 self.log(pr, f"STOP: {e}")
                 break
-        result.unused_waivers = sorted(queue.skips() - seen - set(queue.state["done"]))
         return result
 
     def stop_before_start(self, queue, result, missing):
@@ -270,7 +269,7 @@ class Train:
         return missing
 
     def findings_problem(self, pr):
-        problem = review_findings.findings_problem(self.gh.comments(pr))
+        problem = review_findings.findings_problem(*self.gh.findings_inputs(pr))
         if problem:
             return (f"{problem}; post it (CLAUDE.md, review findings). Only the owner can waive it:"
                     f" --skip-findings-check {pr}")
@@ -433,7 +432,7 @@ def summary(prs, result, dry_run=False):
     for pr, problem in result.findings_missing:
         lines.append(f"Would stop at #{pr} (review findings): {problem}")
     if result.unused_waivers:
-        lines.append("--skip-findings-check named PRs not in this run (ignored): " + listed(result.unused_waivers))
+        lines.append(not_queued_line(result.unused_waivers))
     return lines
 
 
@@ -461,6 +460,15 @@ def add_waiver_flag(ap):
                          " (repeatable; kept in the queue)")
 
 
+def not_queued_line(waivers):
+    return "--skip-findings-check named PRs that are not queued (ignored, not saved): " + listed(waivers)
+
+
+def not_queued(waivers, pending):
+    """The waivers for PRs not in the queue: the queue drops them, so the output says so."""
+    return sorted(set(waivers) - set(pending))
+
+
 def queue_command(argv, store):
     """`add`, `remove` and `status`: they only touch the queue files, never GitHub."""
     ap = argparse.ArgumentParser(prog="merge_train.py", description="Manage the running merge train's queue")
@@ -475,8 +483,12 @@ def queue_command(argv, store):
         added, ignored, holder = store.add(args.prs, args.skip_findings_check)
         if added:
             print("Queued: " + listed(added))
-        if args.skip_findings_check:
-            print("Review-findings check waived (kept in the queue): " + listed(args.skip_findings_check))
+        dropped = not_queued(args.skip_findings_check, store.pending())
+        kept = sorted(set(args.skip_findings_check) - set(dropped))
+        if kept:
+            print("Review-findings check waived (kept in the queue): " + listed(kept))
+        if dropped:
+            print(not_queued_line(dropped))
         if ignored:
             print("Ignored (already queued or merged): " + listed(ignored))
         print(f"The train (pid {holder}) picks them up after its current PR." if holder
@@ -511,17 +523,23 @@ def main(argv=None, store=None, gh=None):
             # Nothing is written: the PRs given, or else the saved queue, run through a copy.
             saved = store.peek()
             queue = merge_queue.MemoryQueue(args.prs or saved["pending"], set(waivers) | set(saved["skip_findings"]))
+            dropped = not_queued(waivers, queue.pending())
         else:
             owned, added, ignored = store.acquire(args.prs, waivers)
+            dropped = not_queued(waivers, store.pending())
             if ignored:
                 print("Ignored (already queued or merged): " + listed(ignored))
             if not owned:
+                kept = sorted(set(waivers) - set(dropped))
                 print("A train is already running; " + ("queued " + listed(added) if added else "nothing new to queue")
-                      + (", review-findings check waived for " + listed(waivers) if waivers else "")
+                      + (", review-findings check waived for " + listed(kept) if kept else "")
                       + ". It picks them up after its current PR (`merge_train.py status`).")
+                if dropped:
+                    print(not_queued_line(dropped))
                 return 0
             queue = store
         result = Train(gh or Gh(), options).run(queue)
+        result.unused_waivers = dropped
     except ToolError as e:
         print(f"merge_train: {e}")
         return 2
