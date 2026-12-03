@@ -1,6 +1,7 @@
 //! The GL state around x-ray's shell pass (#1297): the depth test turned
 //! round (or off, for the outline round players in view), no depth writes and
-//! no texture, all put back afterwards. From `opengl32.dll`'s own exports,
+//! no texture, all put back afterwards; and fog for the players drawn after
+//! the solid entities (#1603). From `opengl32.dll`'s own exports,
 //! the engine's GL, on the engine's thread.
 
 /// Runs `draw` with the depth test passing only behind what is already
@@ -19,6 +20,25 @@ pub(super) unsafe fn shell_pass(everywhere: bool, draw: impl FnOnce()) -> bool {
     }
 }
 
+/// Whether fog is on.
+///
+/// Safety: on the engine's thread, with its GL context current.
+pub(super) unsafe fn fog_enabled() -> bool {
+    imp::get().is_some_and(|gl| unsafe { gl.fog_enabled() })
+}
+
+/// Runs `draw` with fog turned on when `fog` is and it is off now, then
+/// turns it off again: the engine turns fog off around
+/// `HUD_DrawNormalTriangles`, and the players drawn there had it.
+///
+/// Safety: on the engine's thread, with its GL context current.
+pub(super) unsafe fn with_fog(fog: bool, draw: impl FnOnce()) {
+    match imp::get() {
+        Some(gl) => unsafe { gl.with_fog(fog, draw) },
+        None => draw(),
+    }
+}
+
 #[cfg(target_arch = "x86")]
 mod imp {
     use std::sync::OnceLock;
@@ -28,6 +48,7 @@ mod imp {
     const GL_DEPTH_FUNC: u32 = 0x0b74;
     const GL_DEPTH_WRITEMASK: u32 = 0x0b72;
     const GL_TEXTURE_2D: u32 = 0x0de1;
+    const GL_FOG: u32 = 0x0b60;
     const GL_LESS: u32 = 0x0201;
     const GL_GREATER: u32 = 0x0204;
     const GL_GEQUAL: u32 = 0x0206;
@@ -84,6 +105,21 @@ mod imp {
                 (self.depth_func)(func as u32);
             }
         }
+
+        pub(super) unsafe fn fog_enabled(&self) -> bool {
+            unsafe { (self.is_enabled)(GL_FOG) != 0 }
+        }
+
+        pub(super) unsafe fn with_fog(&self, fog: bool, draw: impl FnOnce()) {
+            let turn_on = fog && !unsafe { self.fog_enabled() };
+            if turn_on {
+                unsafe { (self.enable)(GL_FOG) };
+            }
+            draw();
+            if turn_on {
+                unsafe { (self.disable)(GL_FOG) };
+            }
+        }
     }
 
     static GL: OnceLock<Option<Gl>> = OnceLock::new();
@@ -122,6 +158,14 @@ mod imp {
 
     impl Gl {
         pub(super) unsafe fn shell_pass(&self, _everywhere: bool, _draw: impl FnOnce()) {}
+
+        pub(super) unsafe fn fog_enabled(&self) -> bool {
+            false
+        }
+
+        pub(super) unsafe fn with_fog(&self, _fog: bool, draw: impl FnOnce()) {
+            draw()
+        }
     }
 
     pub(super) fn get() -> Option<&'static Gl> {

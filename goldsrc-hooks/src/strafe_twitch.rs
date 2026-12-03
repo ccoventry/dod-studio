@@ -208,6 +208,13 @@ unsafe extern "C" fn draw_player(flags: i32, pplayer: *mut c_void) -> i32 {
     }
     // Safety: the renderer's own function, with its own arguments.
     let real: DrawPlayerFn = unsafe { std::mem::transmute(real) };
+    // A player x-ray glows for is drawn after the solid entities, through
+    // this same function, so the hold below sees him then (#1603). The
+    // engine ignores the result.
+    // Safety: on the engine's thread, with the renderer's own arguments.
+    if unsafe { crate::spec_xray::defer(draw_player, flags, pplayer) } {
+        return 1;
+    }
     if !enabled() || crate::anim_fix::pov_demo_playing() {
         return unsafe { draw(real, flags, pplayer) };
     }

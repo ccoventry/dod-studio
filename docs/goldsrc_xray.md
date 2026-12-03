@@ -73,6 +73,23 @@ in `strafe_twitch.rs`), `spec_xray.rs` draws him once as a shell with:
   himself, so his own body never hides his other limbs. With `2` the depth
   test passes everywhere and the player then draws over the shell's middle,
   which leaves a ring: the outline;
+- after every solid entity (#1603). The engine draws the solid entities in
+  one pass over its visible list (`R_DrawEntitiesOnList`, PRE `hw+0x44860`,
+  inlined at POST `hw+0x244354`), brush entities and players mixed in list
+  order, so a crate, door or `func_wall` later in the list wasn't in the depth
+  buffer yet and hid a player with no glow. A player who glows is held back
+  from that pass (`spec_xray/defer.rs`) and drawn, shell then body, at the
+  start of `HUD_DrawNormalTriangles`, which the engine calls right after it
+  (PRE `hw+0x463cc`, POST `hw+0x244590`), before the transparent entities
+  and the view model. The engine turns fog off for that call; it is turned
+  back on for those players when it was on in the pass. The renderer reads
+  the player from the engine's `currententity`, set for each one: its
+  address is read at run time from the engine's `GetCurrentEntity` (studio
+  API slot 0, `mov eax, [currententity]; ret` on both builds: PRE
+  `hw+0x87d60`, POST `hw+0x1f3840`), and when those bytes are anything else
+  players are drawn in place as before (walls and earlier entities only).
+  A player in a transparent render mode is drawn with the transparent
+  entities, after every solid one, so he needs no holding back;
 - no depth writes, so nothing drawn later sees the shell;
 - only the shell: the client draws a glow-shell model twice (the model, then
   the shell), and the engine's `StudioDrawPoints`, wrapped in the

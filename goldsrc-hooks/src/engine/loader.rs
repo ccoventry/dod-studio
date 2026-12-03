@@ -10,12 +10,12 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
 use windows_sys::Win32::System::Threading::Sleep;
 
 use super::client_exports::{
-    REAL_CALC_REFDEF, REAL_DRAW_TRANSPARENT_TRIANGLES, REAL_F, REAL_GET_STUDIO_MODEL_INTERFACE,
-    REAL_HUD_ADD_ENTITY, REAL_HUD_DIRECTOR_MESSAGE, REAL_HUD_FRAME, REAL_HUD_KEY_EVENT,
-    REAL_HUD_REDRAW, REAL_HUD_SHUTDOWN, REAL_INITIALIZE, hook_f, tramp_calc_refdef,
-    tramp_draw_transparent_triangles, tramp_get_studio_model_interface, tramp_hud_add_entity,
-    tramp_hud_director_message, tramp_hud_key_event, tramp_hud_redraw, tramp_hud_shutdown,
-    tramp_initialize,
+    REAL_CALC_REFDEF, REAL_DRAW_NORMAL_TRIANGLES, REAL_DRAW_TRANSPARENT_TRIANGLES, REAL_F,
+    REAL_GET_STUDIO_MODEL_INTERFACE, REAL_HUD_ADD_ENTITY, REAL_HUD_DIRECTOR_MESSAGE,
+    REAL_HUD_FRAME, REAL_HUD_KEY_EVENT, REAL_HUD_REDRAW, REAL_HUD_SHUTDOWN, REAL_INITIALIZE,
+    hook_f, tramp_calc_refdef, tramp_draw_normal_triangles, tramp_draw_transparent_triangles,
+    tramp_get_studio_model_interface, tramp_hud_add_entity, tramp_hud_director_message,
+    tramp_hud_key_event, tramp_hud_redraw, tramp_hud_shutdown, tramp_initialize,
 };
 use super::frame::tramp_hud_frame;
 use crate::pe;
@@ -173,6 +173,11 @@ unsafe extern "system" fn hook_get_proc_address(module: HMODULE, name: *const u8
         "HUD_AddEntity" => {
             REAL_HUD_ADD_ENTITY.store(result, Ordering::Release);
             tramp_hud_add_entity as *mut c_void
+        }
+        "HUD_DrawNormalTriangles" => {
+            REAL_DRAW_NORMAL_TRIANGLES.store(result, Ordering::Release);
+            crate::spec_xray::flush_hooked();
+            tramp_draw_normal_triangles as *mut c_void
         }
         "HUD_DrawTransparentTriangles" => {
             REAL_DRAW_TRANSPARENT_TRIANGLES.store(result, Ordering::Release);

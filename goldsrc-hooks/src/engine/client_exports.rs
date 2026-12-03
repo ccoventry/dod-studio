@@ -31,6 +31,10 @@ const SLOT_HUD_REDRAW: usize = 3;
 /// (`pfnCalcRefdef` in Xash3D's `cldll_func_src_t`).
 const SLOT_CALC_REFDEF: usize = 19;
 const SLOT_HUD_ADD_ENTITY: usize = 20;
+/// `HUD_DrawNormalTriangles` (`docs/goldsrc_client_dll_internals.md`): the
+/// engine's call through it (PRE `hw+0xba90`, POST `hw+0x196d80`, both
+/// reading `cldll_func_t` + 0x58) comes right after the solid entities.
+const SLOT_DRAW_NORMAL_TRIANGLES: usize = 22;
 /// Checked 2026-10-11: `F` stores `HUD_DrawTransparentTriangles`
 /// (`+0x4c830`) at its table's slot 23.
 const SLOT_DRAW_TRANSPARENT_TRIANGLES: usize = 23;
@@ -50,6 +54,7 @@ const _: () = assert!(
     SLOT_INITIALIZE < CLDLL_FUNC_SLOTS
         && SLOT_CALC_REFDEF < CLDLL_FUNC_SLOTS
         && SLOT_HUD_ADD_ENTITY < CLDLL_FUNC_SLOTS
+        && SLOT_DRAW_NORMAL_TRIANGLES < CLDLL_FUNC_SLOTS
         && SLOT_DRAW_TRANSPARENT_TRIANGLES < CLDLL_FUNC_SLOTS
         && SLOT_HUD_SHUTDOWN < CLDLL_FUNC_SLOTS
         && SLOT_HUD_PROCESS_PLAYER_STATE < CLDLL_FUNC_SLOTS
@@ -76,7 +81,7 @@ type GetStudioModelInterfaceFn =
 /// `ent` is passed as an opaque pointer; the modules that read it cast it to
 /// `ClEntityS`.
 type HudAddEntityFn = unsafe extern "C" fn(i32, *mut c_void, *const c_char) -> i32;
-/// `void HUD_DrawTransparentTriangles(void)`.
+/// `void HUD_DrawTransparentTriangles(void)`, and `HUD_DrawNormalTriangles`.
 type DrawTransparentTrianglesFn = unsafe extern "C" fn();
 /// `void HUD_Shutdown(void)`.
 type HudShutdownFn = unsafe extern "C" fn();
@@ -93,6 +98,8 @@ type ClientApiFn = unsafe extern "C" fn(*mut *mut c_void);
 pub(super) static REAL_F: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_INITIALIZE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_ADD_ENTITY: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+pub(super) static REAL_DRAW_NORMAL_TRIANGLES: AtomicPtr<c_void> =
+    AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_DRAW_TRANSPARENT_TRIANGLES: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_SHUTDOWN: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -260,6 +267,20 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     unsafe { crate::spectator_gun::after_calc_refdef(pparams) };
     crate::screen_effects::after_calc_refdef();
     crate::pov_live_bob::after_calc_refdef(pparams);
+}
+
+/// Draws the players x-ray held back from the solid entities (#1603), then
+/// runs `client.dll`'s own `HUD_DrawNormalTriangles`.
+pub(super) unsafe extern "C" fn tramp_draw_normal_triangles() {
+    // Safety: the engine's thread, right after its solid entities.
+    unsafe { crate::spec_xray::before_normal_triangles() };
+    let real = REAL_DRAW_NORMAL_TRIANGLES.load(Ordering::Acquire);
+    if real.is_null() {
+        return;
+    }
+    let real: DrawTransparentTrianglesFn = unsafe { std::mem::transmute(real) };
+    // Safety: the client's own export, called on the engine's thread.
+    unsafe { real() };
 }
 
 /// Runs `client.dll`'s own `HUD_DrawTransparentTriangles` (where the sniper
@@ -474,7 +495,7 @@ unsafe fn swap_slot(
 
 /// Our stand-in for `client.dll`'s secured `F` export. Lets the real `F` fill
 /// the engine's `cldll_func_t` buffer exactly as it normally would, then
-/// replaces the eleven slots we care about before the engine ever reads them.
+/// replaces the slots we care about before the engine ever reads them.
 pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
     let real = REAL_F.load(Ordering::Acquire);
     if real.is_null() {
@@ -536,6 +557,17 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_hud_add_entity as *mut c_void,
             "HUD_AddEntity",
         );
+        swap_slot(
+            table,
+            SLOT_DRAW_NORMAL_TRIANGLES,
+            &REAL_DRAW_NORMAL_TRIANGLES,
+            tramp_draw_normal_triangles as *mut c_void,
+            "HUD_DrawNormalTriangles",
+        );
+        // A null slot (left alone above) keeps x-ray drawing players in place.
+        if !REAL_DRAW_NORMAL_TRIANGLES.load(Ordering::Acquire).is_null() {
+            crate::spec_xray::flush_hooked();
+        }
         swap_slot(
             table,
             SLOT_DRAW_TRANSPARENT_TRIANGLES,
