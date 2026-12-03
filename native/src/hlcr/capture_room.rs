@@ -249,39 +249,44 @@ pub fn hold_seconds(short_bytes: u64, freed_bytes_per_sec: Option<f64>) -> Optio
 /// What a clip is expected to need, learned from the takes this batch has
 /// already recorded.
 ///
-/// The planner's figure (`estimate_batch_capture_bytes`) is a fixed rate per
+/// The planner's figure (`CaptureBlock::planned_bytes`) is a fixed rate per
 /// pixel: the uncompressed size for frame sequences, a lossless-video guess for
-/// Video mode (#1103). Once a take has landed, its bytes per recorded frame
-/// give a closer figure; the largest seen, plus a margin, since footage
-/// varies (smoke and fast motion compress worse). Never above the planner's:
-/// the planner placed each block against its own figure, so a larger one
-/// could hold for room the drive never had. In Video mode that cap can trim
-/// the margin (1.66 B/px seen x 1.5 is above #1103's 2 B/px);
-/// `MIN_DRIVE_HEADROOM_BYTES` covers the difference.
+/// Video mode (#1103). Once a take has landed, what it wrote against what the
+/// planner priced it at gives a closer figure; the largest such share seen,
+/// plus a margin, since footage varies (smoke and fast motion compress
+/// worse). Never above the planner's: the planner placed each block against
+/// its own figure, so a larger one could hold for room the drive never had.
+/// In Video mode that cap can trim the margin (1.66 B/px seen x 1.5 is above
+/// #1103's 2 B/px); `MIN_DRIVE_HEADROOM_BYTES` covers the difference.
+///
+/// It learns against the planner's figure rather than per demo tick: a
+/// second of a 25 fps demo is 25 ticks and of a 100 fps demo 100, but both
+/// record the same frames, so a rate per tick learned from one demo
+/// under-counted a clip of the other (#1497).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipSizeModel {
-    bytes_per_frame: Option<f64>,
+    /// The largest take bytes per planned byte seen.
+    share_of_planned: Option<f64>,
 }
 
 /// Head-room over the largest take rate seen.
 pub const CLIP_SIZE_MARGIN: f64 = 1.5;
 
 impl ClipSizeModel {
-    /// A take of `frames` frames wrote `bytes`.
-    pub fn learn(&mut self, bytes: u64, frames: u64) {
-        if bytes == 0 || frames == 0 {
+    /// A take the planner priced at `planned_bytes` wrote `bytes`.
+    pub fn learn(&mut self, bytes: u64, planned_bytes: u64) {
+        if bytes == 0 || planned_bytes == 0 {
             return;
         }
-        let rate = bytes as f64 / frames as f64;
-        self.bytes_per_frame = Some(self.bytes_per_frame.map_or(rate, |r| r.max(rate)));
+        let share = bytes as f64 / planned_bytes as f64;
+        self.share_of_planned = Some(self.share_of_planned.map_or(share, |s| s.max(share)));
     }
 
-    /// The expected bytes of a clip of `frames` frames the planner priced at
-    /// `planned_bytes`.
-    pub fn estimate(&self, frames: u64, planned_bytes: u64) -> u64 {
-        match self.bytes_per_frame {
-            Some(rate) => {
-                ((rate * CLIP_SIZE_MARGIN * frames as f64).ceil() as u64).min(planned_bytes)
+    /// The expected bytes of a clip the planner priced at `planned_bytes`.
+    pub fn estimate(&self, planned_bytes: u64) -> u64 {
+        match self.share_of_planned {
+            Some(share) => {
+                ((share * CLIP_SIZE_MARGIN * planned_bytes as f64).ceil() as u64).min(planned_bytes)
             }
             None => planned_bytes,
         }
@@ -583,14 +588,29 @@ mod tests {
     #[test]
     fn the_clip_size_learns_from_landed_takes_and_never_passes_the_planner() {
         let mut model = ClipSizeModel::default();
-        assert_eq!(model.estimate(1000, 9 * GB), 9 * GB);
-        model.learn(GB, 1000);
-        model.learn(GB / 2, 1000);
-        // The largest rate, 1 MB per frame, times the margin.
-        assert_eq!(model.estimate(2000, 9 * GB), 3 * GB);
-        assert_eq!(model.estimate(20_000, 9 * GB), 9 * GB);
+        assert_eq!(model.estimate(9 * GB), 9 * GB);
+        model.learn(GB, 4 * GB);
+        model.learn(GB / 2, 4 * GB);
+        // The largest share, a quarter of the planned bytes, times the margin.
+        assert_eq!(model.estimate(8 * GB), 3 * GB);
         model.learn(0, 0);
-        assert_eq!(model.estimate(2000, 9 * GB), 3 * GB);
+        model.learn(GB, 0);
+        assert_eq!(model.estimate(8 * GB), 3 * GB);
+        // Never above the planner's figure.
+        model.learn(3 * GB, 4 * GB);
+        assert_eq!(model.estimate(8 * GB), 8 * GB);
+    }
+
+    /// #1497: a take from a 100 fps demo (1000 ticks for 10 s) teaches
+    /// nothing about ticks of a 25 fps demo (250 ticks for 10 s). Both 10 s
+    /// clips are planned at 4 GB; the first wrote 2 GB, so the second is
+    /// expected at about the same, not at a quarter of it, which a rate per
+    /// demo tick gave (0.75 GB).
+    #[test]
+    fn a_take_from_one_demo_rate_prices_a_clip_of_another_by_the_plan() {
+        let mut model = ClipSizeModel::default();
+        model.learn(2 * GB, 4 * GB);
+        assert_eq!(model.estimate(4 * GB), 3 * GB);
     }
 
     #[test]

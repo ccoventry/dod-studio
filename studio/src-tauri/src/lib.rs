@@ -27,6 +27,7 @@ mod demo_rename_manager;
 mod demo_repair_manager;
 mod demo_split_manager;
 mod dir_browser;
+mod download_cancel;
 mod download_progress;
 mod drop_paths;
 mod executable_paths_cmd;
@@ -427,7 +428,9 @@ pub fn run() {
             map_manager::check_demo_maps,
             map_wads_manager::demo_missing_wads,
             map_wads_manager::get_missing_wads,
+            map_wads_manager::cancel_wad_download,
             map_manager::download_map,
+            map_manager::cancel_map_download,
             map_builds_manager::add_map_build,
             map_builds_manager::plan_map_builds,
             map_builds_manager::open_game_map_warnings,

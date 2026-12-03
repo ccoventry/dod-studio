@@ -21,6 +21,29 @@ pub fn get_with_timeout(
     check(url, agent.get(url).call())
 }
 
+/// Like [`get`], but each wait on the network (the lookup, the connect,
+/// sending the request, the reply's headers, each read of the body) gives up
+/// after `limit` of silence, while the whole download may take as long as it
+/// keeps arriving. ureq measures its body limit from each read, not from the
+/// first (`utils::download`'s tests pin that). For a download's reading
+/// thread, so a stalled one ends by itself (#1616).
+pub fn get_with_read_limit(
+    url: &str,
+    limit: std::time::Duration,
+) -> Result<ureq::http::Response<ureq::Body>, String> {
+    // No `timeout_recv_response`: ureq would also count it against the body,
+    // from the moment the headers arrived. `timeout_send_request` bounds the
+    // wait for the headers instead.
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_resolve(Some(limit))
+        .timeout_connect(Some(limit))
+        .timeout_send_request(Some(limit))
+        .timeout_recv_body(Some(limit))
+        .build()
+        .into();
+    check(url, agent.get(url).call())
+}
+
 fn check(
     url: &str,
     result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
@@ -44,5 +67,51 @@ mod tests {
         let url = "http://127.0.0.1:1/nothing-listens-here";
         let err = get(url).unwrap_err();
         assert!(err.contains(url), "{err}");
+    }
+
+    /// A local server that reads the request, sends `reply` and then holds
+    /// the connection open, silent, far past any limit here.
+    fn silent_after(reply: &'static [u8]) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut request = [0u8; 2048];
+                    let _ = stream.read(&mut request);
+                    let _ = stream.write_all(reply);
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                });
+            }
+        });
+        format!("http://127.0.0.1:{port}/x")
+    }
+
+    const LIMIT: std::time::Duration = std::time::Duration::from_millis(300);
+
+    /// `utils::download` leaves its reading thread behind on a stall or a
+    /// cancel; these pin that the thread's own call ends by itself. A server
+    /// that never replies: ureq bounds the wait for the headers by
+    /// `timeout_send_request`, counted from when the request went out.
+    #[test]
+    fn a_server_that_never_replies_ends_the_call_by_itself() {
+        let url = silent_after(b"");
+        let started = std::time::Instant::now();
+        assert!(get_with_read_limit(&url, LIMIT).is_err());
+        assert!(started.elapsed() < LIMIT * 6, "{:?}", started.elapsed());
+    }
+
+    /// A body that stops midway: each read is limited, so the read errors.
+    #[test]
+    fn a_body_that_stops_ends_the_read_by_itself() {
+        use std::io::Read;
+        let url = silent_after(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nabc");
+        let started = std::time::Instant::now();
+        let mut response = get_with_read_limit(&url, LIMIT).unwrap();
+        let mut body = Vec::new();
+        let read = response.body_mut().as_reader().read_to_end(&mut body);
+        assert!(read.is_err(), "{read:?}");
+        assert!(started.elapsed() < LIMIT * 6, "{:?}", started.elapsed());
     }
 }
