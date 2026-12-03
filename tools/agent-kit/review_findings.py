@@ -1,0 +1,225 @@
+"""Reads a PR's `## Review findings` comment and says what is missing from it (CLAUDE.md,
+"Every review finding gets an outcome before merge"). Used by merge_train.py; pure, no `gh`.
+
+The comment's first line is exactly `## Review findings`. What follows is either the single
+word `none` and nothing else, or one table holding every finding, with notes before it if
+you like and only plain notes after it (no second table, stray row, list or code block):
+
+    | # | Finding | Severity | Outcome |
+    |---|---|---|---|
+    | 1 | Newest comment picked wrong | high | Fixed in 1a2b3c4: sorts by time, test test_newest |
+    | 2 | Bot comments count | low | Filed #1700 |
+    | 3 | A typo in the review report | nit | No effect: the typo is in the report, not the repo |
+
+Every cell is filled, and every Outcome is one of `Fixed in <commit>: <what>` (several
+commits as `Fixed in <a>, <b>: <what>`; each must be one of the PR's commits when the caller
+passes them), `Filed #<n>` or `No effect: <reason of three words or more>`. A severity or
+placeholder word ("low", "nit", "owner's call", "TBD") is not an outcome, nor a reason.
+Only issue comments count (review bodies never: GitHub does not say whether a review is
+hidden), by the repo's owner, members and collaborators, and never hidden (minimized) ones.
+Of those, the newest comment that has a findings heading of any shape is read: a newer one
+whose first line is not exactly the heading stops the check rather than being skipped.
+"""
+import re
+from dataclasses import dataclass
+from datetime import datetime
+
+HEADING = "## Review findings"
+HEADER = ("#", "finding", "severity", "outcome")
+# GitHub's authorAssociation values for people who can push to the repo.
+COUNTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+HASH = r"`?[0-9a-f]{7,40}`?"
+FIXED = re.compile(rf"fixed in ({HASH}(?:\s*(?:,|and)\s*{HASH})*)\s*:\s*\S", re.IGNORECASE)
+FILED = re.compile(r"filed #[1-9]\d*(?!\w)", re.IGNORECASE)
+NO_EFFECT = re.compile(r"no effect:\s*(.*)$", re.IGNORECASE)
+HEX = re.compile(r"[0-9a-f]{7,40}", re.IGNORECASE)
+# A reason that only restates a severity or puts off the answer says nothing.
+PLACEHOLDER_REASONS = frozenset({"nit", "low", "medium", "high", "tbd", "todo", "owner's call", "owners call",
+                                 "n/a", "none", "-", "later", "see above", "wording"})
+MIN_REASON_WORDS = 3
+OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason>`"
+# A heading someone meant as this one: any level, any case, any spacing, on any line.
+LOOSE_HEADING = re.compile(r"^\s*#{1,6}\s*review findings\b", re.IGNORECASE | re.MULTILINE)
+SEPARATOR_CELL = re.compile(r"^:?-+:?$")
+FENCE = re.compile(r"^\s*(```|~~~)")
+LIST_ITEM = re.compile(r"^\s*([-*+]|\d+[.)])\s+\S")
+UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+
+
+@dataclass(frozen=True)
+class Comment:
+    time: datetime
+    body: str
+    association: str = "OWNER"
+    minimized: bool = False
+
+
+def _when(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def comments_from_view(data):
+    """`gh pr view --json comments` as Comments, oldest first. Review bodies are not read.
+    A comment with no `isMinimized` key counts as hidden, so a gh that stops sending it
+    fails closed (the PR is refused) rather than counting hidden comments."""
+    found = []
+    for item in data.get("comments") or []:
+        stamp = item.get("createdAt")
+        if not stamp:
+            continue
+        found.append(Comment(_when(stamp), item.get("body") or "", item.get("authorAssociation") or "",
+                             bool(item.get("isMinimized", True))))
+    return sorted(found, key=lambda c: c.time)
+
+
+def counted(comments):
+    """The comments the check reads: by someone who can push, and not hidden."""
+    return [c for c in comments if c.association in COUNTED_ASSOCIATIONS and not c.minimized]
+
+
+def is_findings(body):
+    lines = (body or "").lstrip("﻿").splitlines()
+    return bool(lines) and lines[0].strip() == HEADING
+
+
+def looks_like_findings(body):
+    return is_findings(body) or bool(LOOSE_HEADING.search((body or "").lstrip("﻿")))
+
+
+def newest_findings(comments):
+    """Every counted comment with a findings heading of any shape at the newest such time
+    (usually one; two posted in the same second are both returned), or []."""
+    found = [c for c in counted(comments) if looks_like_findings(c.body)]
+    if not found:
+        return []
+    newest = max(c.time for c in found)
+    return [c for c in found if c.time == newest]
+
+
+def unfenced_lines(text):
+    """(line, fenced) for each line of `text`; fence markers count as fenced."""
+    lines, fenced = [], False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            lines.append((line, True))
+            fenced = not fenced
+            continue
+        lines.append((line, fenced))
+    return lines
+
+
+def split_table(lines):
+    """(table rows, the (line, fenced) pairs after the table) for the first run of
+    consecutive pipe lines outside fences; ([], []) when there is none."""
+    for start, (line, fenced) in enumerate(lines):
+        if not fenced and line.strip().startswith("|"):
+            end = start
+            while end < len(lines) and not lines[end][1] and lines[end][0].strip().startswith("|"):
+                end += 1
+            return [line.strip() for line, _f in lines[start:end]], lines[end:]
+    return [], []
+
+
+def cells(row):
+    """A table row's cells: one leading and one trailing pipe dropped, split on unescaped pipes."""
+    text = row.strip()
+    text = text[1:] if text.startswith("|") else text
+    if text.endswith("|") and not text.endswith("\\|"):
+        text = text[:-1]
+    return [cell.strip() for cell in UNESCAPED_PIPE.split(text)]
+
+
+def is_separator(row):
+    parts = cells(row)
+    return bool(parts) and all(SEPARATOR_CELL.match(p) for p in parts)
+
+
+def outcome_problem(cell, commits=None):
+    """What is wrong with one Outcome cell, or None. `commits`: the PR's commit hashes, or
+    None to skip that check."""
+    fixed = FIXED.match(cell)
+    if fixed:
+        if commits is not None:
+            for short in HEX.findall(fixed.group(1)):
+                if not any(full.lower().startswith(short.lower()) for full in commits):
+                    return f"Outcome names commit {short}, which is not one of this PR's commits"
+        return None
+    if FILED.match(cell):
+        return None
+    no_effect = NO_EFFECT.match(cell)
+    if no_effect:
+        reason = no_effect.group(1).strip().rstrip(".").strip()
+        if reason.lower() in PLACEHOLDER_REASONS or len(reason.split()) < MIN_REASON_WORDS:
+            return f"`No effect:` needs a reason of {MIN_REASON_WORDS} words or more, not a severity or placeholder"
+        return None
+    return f"Outcome is not {OUTCOME_HELP}"
+
+
+def row_problem(row, commits=None):
+    """What is wrong with one finding row, or None."""
+    parts = cells(row)
+    if len(parts) != len(HEADER):
+        return f"row has {len(parts)} cells, not {len(HEADER)}: {row[:80]}"
+    empty = [name for name, cell in zip(HEADER, parts) if not cell]
+    if empty:
+        return f"row has an empty {empty[0].capitalize()} cell: {row[:80]}"
+    problem = outcome_problem(parts[-1], commits)
+    if problem:
+        return f"row's {problem}: {row[:80]}"
+    return None
+
+
+def after_table_problem(rest):
+    """Only plain notes may follow the table: no second table or stray row, no list, no code
+    block, so no finding sits outside the table unchecked."""
+    for line, fenced in rest:
+        text = line.strip()
+        if fenced:
+            return "has a code block after the table (put notes above it, every finding in the table)"
+        if text.startswith("|"):
+            return "has a second table or a stray row after the table: put every finding in one table"
+        if LIST_ITEM.match(line):
+            return "has a list after the table: put every finding in the table"
+    return None
+
+
+def body_problem(body, commits=None):
+    """What is wrong with a findings comment's text (heading line included), or None."""
+    lines = unfenced_lines(body.lstrip("﻿"))[1:]
+    # "none" means nothing else at all, code blocks included.
+    content = [line.strip() for line, _f in lines if line.strip()]
+    if len(content) == 1 and content[0].rstrip(".").lower() == "none":
+        return None
+    rows, rest = split_table(lines)
+    if not rows:
+        return f"`{HEADING}` has no findings table and is not just the word \"none\""
+    if tuple(c.lower() for c in cells(rows[0])) != HEADER:
+        return f"`{HEADING}` table's header is not `| # | Finding | Severity | Outcome |`"
+    if len(rows) < 2 or not is_separator(rows[1]):
+        return f"`{HEADING}` table has no `|---|` separator row under its header"
+    data = rows[2:]
+    if not data:
+        return f"`{HEADING}` table has no finding rows (write just \"none\" if there were none)"
+    for row in data:
+        problem = row_problem(row, commits)
+        if problem:
+            return f"`{HEADING}` {problem}"
+    problem = after_table_problem(rest)
+    return f"`{HEADING}` {problem}" if problem else None
+
+
+def findings_problem(comments, commits=None):
+    """Why the PR's comments don't carry a finished review-findings comment, or None.
+    `commits`: the PR's commit hashes, checked against each `Fixed in`; None skips that."""
+    newest = newest_findings(comments)
+    if not newest:
+        return f"has no comment whose first line is `{HEADING}`"
+    for comment in newest:
+        if not is_findings(comment.body):
+            return (f"the newest comment with a findings heading does not have `{HEADING}` as its exact first"
+                    " line (another level, case or suffix, or a blank line or text above it); repost it in the"
+                    " exact form")
+        problem = body_problem(comment.body, commits)
+        if problem:
+            return problem
+    return None

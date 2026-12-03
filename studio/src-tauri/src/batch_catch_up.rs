@@ -144,7 +144,7 @@ fn console_log_of(app: &tauri::AppHandle) -> PathBuf {
 /// The running games that could be capturing a batch from before Studio
 /// closed: a game with no HLAE in it (started from Steam) can't be, so the
 /// catch-up doesn't wait for it, and Start Capture Batch isn't held up by it.
-fn games_that_may_be_capturing() -> Vec<u32> {
+pub(crate) fn games_that_may_be_capturing() -> Vec<u32> {
     crate::game_process_manager::running_game_pids()
         .into_iter()
         .filter(|&pid| {

@@ -1,0 +1,254 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+
+import review_findings as rf
+
+HEAD = "## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n"
+OK = HEAD + "| 1 | a | low | Fixed in abc1234: sorts by time |\n"
+UNFINISHED = HEAD + "| 1 | a | low | TODO |\n"
+T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def at(minute, body, association="OWNER", minimized=False):
+    return rf.Comment(T0 + timedelta(minutes=minute), body, association, minimized)
+
+
+def problem(*bodies, commits=None):
+    return rf.findings_problem([at(i, b) for i, b in enumerate(bodies)], commits)
+
+
+def row(cells_text, commits=None):
+    return problem(HEAD + cells_text + "\n", commits=commits)
+
+
+class OutcomeTests(unittest.TestCase):
+    def test_fixed_with_a_commit_and_what_passes(self):
+        self.assertIsNone(row("| 1 | a | high | Fixed in 1a2b3c4d: x, test test_x |"))
+
+    def test_fixed_with_a_commit_in_backticks_passes(self):
+        self.assertIsNone(row("| 1 | a | high | fixed in `1a2b3c4`: x |"))
+
+    def test_fixed_in_several_commits_passes(self):
+        self.assertIsNone(row("| 1 | a | high | Fixed in 1a2b3c4 and 5d6e7f8: x |"))
+
+    def test_filed_with_an_issue_passes(self):
+        self.assertIsNone(row("| 1 | a | low | Filed #1700 |"))
+
+    def test_no_effect_with_a_reason_passes(self):
+        self.assertIsNone(row("| 1 | a | nit | No effect: comment wording only |"))
+
+    def test_severity_words_and_placeholders_are_not_outcomes(self):
+        for cell in ("TODO", "low", "owner's call", "-", "&nbsp;", "fixed", "Fixed in this PR",
+                     "Filed", "Filed #", "No effect", "fixed in abc12: x"):
+            with self.subTest(cell=cell):
+                self.assertIn("Outcome is not", row(f"| 1 | a | low | {cell} |"))
+
+    def test_fixed_needs_what_after_the_hash(self):
+        for cell in ("Fixed in 1a2b3c4", "Fixed in 1a2b3c4 partly; rest is the owner's call",
+                     "Fixed in defaced build later"):
+            with self.subTest(cell=cell):
+                self.assertIn("Outcome is not", row(f"| 1 | a | low | {cell} |"))
+
+    def test_placeholder_reasons_and_issue_zero_are_refused(self):
+        for cell in ("No effect: nit", "No effect: low", "No effect: TBD", "No effect: owner's call",
+                     "No effect: -", "No effect: wording only"):
+            with self.subTest(cell=cell):
+                self.assertIn("needs a reason", row(f"| 1 | a | low | {cell} |"))
+        self.assertIn("Outcome is not", row("| 1 | a | low | Filed #0 |"))
+
+    def test_a_hash_not_among_the_prs_commits_is_refused(self):
+        self.assertIn("not one of this PR's commits",
+                      row("| 1 | a | low | Fixed in 0000000: x |", commits={"1a2b3c4" + "0" * 33}))
+
+    def test_every_hash_of_several_is_checked(self):
+        commits = {"1a2b3c4" + "0" * 33}
+        self.assertIn("commit 5d6e7f8", row("| 1 | a | low | Fixed in 1a2b3c4, 5d6e7f8: x |", commits=commits))
+
+    def test_a_hash_among_the_prs_commits_passes_in_any_case(self):
+        self.assertIsNone(row("| 1 | a | low | Fixed in 1A2B3C4: x |", commits={"1a2b3c4" + "0" * 33}))
+
+
+class RowShapeTests(unittest.TestCase):
+    def test_a_row_with_an_empty_outcome_fails(self):
+        self.assertIn("empty Outcome cell", row("| 1 | a | low |  |"))
+
+    def test_a_row_with_one_cell_fails(self):
+        self.assertIn("1 cells, not 4", row("| b |"))
+
+    def test_a_row_with_a_doubled_closing_pipe_fails(self):
+        self.assertIn("cells, not 4", row("| b ||"))
+
+    def test_a_row_without_its_closing_pipe_and_outcome_fails(self):
+        self.assertIn("cells, not 4", row("| 1 | b | low | "))
+
+    def test_an_extra_column_fails(self):
+        self.assertIn("5 cells, not 4", row("| 1 | a | low | Filed #1 | note |"))
+
+    def test_an_empty_finding_cell_fails(self):
+        self.assertIn("empty Finding cell", row("| 1 |  | low | Filed #1 |"))
+
+    def test_an_escaped_pipe_inside_a_cell_is_part_of_it(self):
+        self.assertIsNone(row("| 1 | a \\| b | low | No effect: see x \\| y here |"))
+
+    def test_every_row_is_checked(self):
+        self.assertIn("Outcome is not", problem(OK + "| 2 | b | low | later |\n"))
+
+
+class TableShapeTests(unittest.TestCase):
+    def test_a_different_header_fails(self):
+        self.assertIn("header is not", problem("## Review findings\n| Finding | Outcome |\n|---|---|\n| a | Filed #1 |"))
+
+    def test_a_missing_separator_fails(self):
+        body = "## Review findings\n| # | Finding | Severity | Outcome |\n| 1 | a | low | Filed #1 |"
+        self.assertIn("separator", problem(body))
+
+    def test_header_and_separator_only_fails(self):
+        self.assertIn("no finding rows", problem(HEAD))
+
+    def test_prose_before_the_table_is_fine(self):
+        self.assertIsNone(problem(OK.replace("\n\n", "\n\nRound 2 of the review.\n\n", 1)))
+
+    def test_plain_notes_after_the_table_are_fine(self):
+        self.assertIsNone(problem(OK + "\nNot yet run inside VEGAS: checked on the next run.\n"))
+
+    def test_a_fenced_example_before_the_table_is_ignored(self):
+        self.assertIsNone(problem(OK.replace("\n\n", "\n\n```\n| x | y |\n```\n\n", 1)))
+
+    def test_crlf_line_ends_work(self):
+        self.assertIsNone(problem(OK.replace("\n", "\r\n")))
+
+    def test_a_second_unfinished_table_fails(self):
+        second = "\n### Standards\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n| 2 | b | low | owner's call |\n"
+        self.assertIn("second table or a stray row", problem(OK + second))
+
+    def test_a_row_cut_off_by_a_blank_line_fails(self):
+        self.assertIn("second table or a stray row", problem(OK + "\n| 2 | b | low | nit |\n"))
+
+    def test_a_list_of_findings_under_the_table_fails(self):
+        self.assertIn("list after the table", problem(OK + "\nAlso:\n- c is left for later\n"))
+
+    def test_a_code_block_after_the_table_fails(self):
+        self.assertIn("code block after the table", problem(OK + "\n```\n| 2 | b | low |  |\n```\n"))
+
+
+class NoneTests(unittest.TestCase):
+    def test_the_single_word_none_passes(self):
+        self.assertIsNone(problem("## Review findings\n\nnone"))
+
+    def test_none_with_a_full_stop_and_capital_passes(self):
+        self.assertIsNone(problem("## Review findings\nNone."))
+
+    def test_none_with_a_fenced_block_beside_it_fails(self):
+        self.assertIsNotNone(problem("## Review findings\nnone\n```\n| a | b |\n```"))
+
+    def test_a_fenced_unfinished_table_before_none_fails(self):
+        self.assertIsNotNone(problem("## Review findings\n```\n| 1 | a | low |  |\n```\nnone"))
+
+    def test_none_inside_a_sentence_fails(self):
+        self.assertIn("not just the word", problem("## Review findings\nNone of the three findings are fixed yet."))
+
+    def test_a_word_that_starts_with_none_fails(self):
+        self.assertIn("not just the word", problem("## Review findings\nnonexistent"))
+
+    def test_heading_with_nothing_after_fails(self):
+        self.assertIn("not just the word", problem("## Review findings"))
+
+
+class HeadingTests(unittest.TestCase):
+    def test_no_comment_fails(self):
+        self.assertIn("has no comment whose first line", rf.findings_problem([]))
+
+    def test_an_unrelated_comment_fails_as_missing(self):
+        self.assertIn("has no comment whose first line", problem("looks good"))
+
+    def test_the_heading_after_other_text_fails(self):
+        self.assertIn("exact first line", problem("Round 2.\n" + OK))
+
+    def test_a_blank_first_line_fails(self):
+        self.assertIn("exact first line", problem("\n" + OK))
+
+    def test_another_level_case_or_spacing_fails(self):
+        for head in ("### Review findings", "## review findings", "##  Review findings"):
+            with self.subTest(head=head):
+                self.assertIn("exact first line", problem(OK.replace("## Review findings", head, 1)))
+
+    def test_a_suffix_on_the_heading_fails(self):
+        for head in ("## Review findingsX", "## Review findings (round 2)"):
+            with self.subTest(head=head):
+                self.assertIsNotNone(problem(OK.replace("## Review findings", head, 1)))
+
+    def test_trailing_spaces_on_the_heading_are_fine(self):
+        self.assertIsNone(problem(OK.replace("## Review findings", "## Review findings  ", 1)))
+
+
+class NewestTests(unittest.TestCase):
+    def test_a_newer_unfinished_comment_replaces_an_older_finished_one(self):
+        self.assertIsNotNone(problem(OK, "## Review findings\nsee above"))
+
+    def test_a_newer_finished_comment_replaces_an_older_unfinished_one(self):
+        self.assertIsNone(problem("## Review findings\nsee above", OK))
+
+    def test_order_is_by_time_not_by_position(self):
+        comments = [at(5, "## Review findings\nsee above"), at(1, OK)]
+        self.assertIsNotNone(rf.findings_problem(comments))
+
+    def test_a_newer_near_miss_heading_is_not_skipped(self):
+        for head in ("## Review findings (round 2)", "### Review findings", "## Review Findings",
+                     "\n## Review findings", "Round 2:\n## Review findings"):
+            with self.subTest(head=head):
+                newer = UNFINISHED.replace("## Review findings", head, 1)
+                self.assertIn("exact first line", problem(OK, newer))
+
+    def test_an_older_near_miss_before_a_finished_comment_is_fine(self):
+        self.assertIsNone(problem(UNFINISHED.replace("## Review findings", "## Review findings (round 1)", 1), OK))
+
+    def test_two_comments_in_the_same_second_are_both_checked(self):
+        for order in ((OK, UNFINISHED), (UNFINISHED, OK)):
+            with self.subTest(first=order[0][-12:]):
+                self.assertIsNotNone(rf.findings_problem([at(1, order[0]), at(1, order[1])]))
+
+    def test_outsiders_and_hidden_comments_do_not_count(self):
+        for comment in (at(9, "## Review findings\nnone", association="NONE"),
+                        at(9, "## Review findings\nnone", association="CONTRIBUTOR"),
+                        at(9, "## Review findings\nnone", minimized=True)):
+            with self.subTest(comment=comment):
+                self.assertIsNotNone(rf.findings_problem([at(1, "lgtm"), comment]))
+
+    def test_members_and_collaborators_count(self):
+        for association in ("MEMBER", "COLLABORATOR"):
+            self.assertIsNone(rf.findings_problem([at(1, OK, association=association)]))
+
+
+class ViewTests(unittest.TestCase):
+    """`gh pr view --json comments` into Comments."""
+
+    def comment(self, body, stamp, **extra):
+        return {"body": body, "createdAt": stamp, "authorAssociation": "OWNER", "isMinimized": False, **extra}
+
+    def test_comments_are_sorted_by_time(self):
+        data = {"comments": [self.comment("c2", "2026-12-01T12:00:00Z"), self.comment("c1", "2026-12-01T10:00:00Z")]}
+        self.assertEqual([c.body for c in rf.comments_from_view(data)], ["c1", "c2"])
+
+    def test_review_bodies_are_not_read(self):
+        data = {"comments": [self.comment("lgtm", "2026-12-01T10:00:00Z")],
+                "reviews": [{"body": OK, "submittedAt": "2026-12-02T00:00:00Z", "authorAssociation": "OWNER"}]}
+        self.assertEqual([c.body for c in rf.comments_from_view(data)], ["lgtm"])
+        self.assertIsNotNone(rf.findings_problem(rf.comments_from_view(data)))
+
+    def test_null_bodies_and_missing_times_are_handled(self):
+        data = {"comments": [self.comment(None, "2026-12-01T10:00:00Z"), self.comment("x", None)]}
+        self.assertEqual([c.body for c in rf.comments_from_view(data)], [""])
+
+    def test_hidden_flag_and_association_are_read(self):
+        data = {"comments": [self.comment("x", "2026-12-01T10:00:00Z", authorAssociation="NONE", isMinimized=True)]}
+        comment = rf.comments_from_view(data)[0]
+        self.assertEqual((comment.association, comment.minimized), ("NONE", True))
+
+    def test_a_comment_without_the_hidden_flag_counts_as_hidden(self):
+        data = {"comments": [{"body": OK, "createdAt": "2026-12-01T10:00:00Z", "authorAssociation": "OWNER"}]}
+        self.assertTrue(rf.comments_from_view(data)[0].minimized)
+        self.assertIsNotNone(rf.findings_problem(rf.comments_from_view(data)))
+
+
+if __name__ == "__main__":
+    unittest.main()

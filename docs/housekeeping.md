@@ -4,8 +4,8 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 ## When
 
-- **Light pass, at the end of every working session:** branches, worktrees and test files, published pages, and the agents' notes (sections 4, 10 and 11).
-- **Full pass, weekly:** every section below.
+- **Light pass, at the end of every working session:** branches, worktrees and test files, published pages, the agents' notes, and the lessons of the session (sections 4, 10, 11 and 12's first part).
+- **Full pass, weekly:** every section below. Nobody has to remember to ask: the main session (the one the owner is talking to; not subagents, reviews or unattended passes) reads the log at the end of section 12 when it starts, and when the last `full` row there is more than 7 days old, its first reply says so in one line and offers the pass (CLAUDE.md, housekeeping bullet). Only full passes are logged. A decline is not logged in the repo, since every row costs a docs PR: it is kept on the owner's machine for that day only, so the next day asks again.
 
 ## Rules for a pass
 
@@ -19,7 +19,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 `python -I tools/agent-kit/pr_board.py` lists open PRs oldest first, with CI, behind/conflict, draft, stacked base, test DLL and "waits on the owner" lines. `python -I tools/agent-kit/pr_files.py --stale-drafts` covers old drafts.
 
-- **Ready:** green, reviewed and tested. Propose a merge order, previewed with `python -I tools/agent-kit/merge_train.py --dry-run N M`.
+- **Ready:** green, reviewed and tested, with a finished `## Review findings` comment (CLAUDE.md). Propose a merge order, previewed with `python -I tools/agent-kit/merge_train.py --dry-run N M`.
 - **Behind:** leave it. `merge_train.py` updates each PR as it merges, and updating them all at once only wastes CI (each merge puts the rest behind again).
 - **Conflicting:** list the conflicting files and propose who resolves it.
 - **Red CI:** name the failing check and its cause, and propose a fix.
@@ -44,7 +44,8 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 - **Waiting on a decision:** one list across PRs, issues and the agents' notes, oldest first. Each item gets the question in one line, the options, and a recommendation.
 - **Not ready to start:** an issue too vague to work on gets a spec proposal: goal, scope, what is out of scope, how it will be tested, open questions.
-- **Missing issues:** work deliberately deferred and written down only in a PR comment, a review or an agent's notes. Propose filing it (CLAUDE.md: file only deferred work, not finished fixes).
+- **Missing issues:** work deliberately deferred and written down only in a PR comment or an agent's notes. Propose filing it (CLAUDE.md: file only deferred work, not finished fixes). Review findings are swept by the next bullet, so each is listed once.
+- **Review findings without an outcome:** for each PR merged since the last full pass, read its `## Review findings` comment, which is the record (CLAUDE.md, "Every review finding gets an outcome before merge"). The review files agents write under `local\` are extra, readable only on the machine that holds them, and zipped after two weeks (section 4). List each PR merged without the comment (or with the check waived), each finding whose Outcome is not one of the three forms, each `Filed #n` whose issue or PR was not open when the PR merged or was closed since without the work (the merge train checks the form, not the issue), and each "No effect" whose reason could change behaviour, docs or tests (a missing test or a rare case is never "no effect"). Propose a fix or an issue for each.
 
 ## 4. Branches, worktrees and test files
 
@@ -139,3 +140,20 @@ Coding agents keep their own notes between sessions (Claude Code's memory). They
 - **Size prompts:** the notes' index over about 100 lines, or the session-status note over about 150, is a prompt to prune. It is not a hard limit.
 - **Unfiled work:** deferred items found in the notes go to section 3's "missing issues" list.
 - **Backup:** if the notes are mirrored somewhere private, run the mirror after the pass.
+
+## 12. Lessons and this checklist
+
+The process has to learn from its own misses without the owner having to ask for a rules review.
+
+**Every session (light pass):**
+- List each correction the owner made this session, and each thing a review or audit found that an existing step should have caught. For each, name where the rule now lives (CLAUDE.md, a `docs/` file, this checklist, a test). A lesson that only exists in an agent's notes is not done.
+
+**Every full pass:**
+- **Lessons since the last pass:** the agents' notes added or changed since the last full pass in the log below (lessons and preferences especially). Each one that is a repo-wide rule moves to its home (section 11); each one that is personal stays. Check that the rules added since the last pass were followed since: a rule broken again needs a check, not more words.
+- **What this pass found late:** for each finding of this pass, ask which earlier step (a review, a test, a CI check, a section of this checklist) should have caught it, and propose that change. Things a later session turned up that the last pass missed count too.
+- **Read the rules end to end** once a month (every fourth pass): CLAUDE.md, this file and `coding_standards.md`, for contradictions, rules nobody follows, and rules a test could enforce (section 6).
+- **Log the pass** below, in the same docs PR as its section 7 numbers: the date, `full`, and what changed in the process. Only full passes get a row (a decline is not logged, section "When"). This log, not section 7's table, is the one the session-start check reads.
+
+| Date | Pass | What changed in the process |
+|---|---|---|
+| 2026-11-29 | full | (pass 2, before this log existed) |
