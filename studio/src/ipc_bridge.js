@@ -223,11 +223,21 @@ export async function checkDemoMaps(demoPaths, gamePath) {
     });
 }
 
-export async function downloadMap(mapName, expectedChecksum, gamePath) {
-  return invoke("download_map", { mapName, expectedChecksum, gamePath })
+/** Downloads one map; `job` (download_progress.js `downloadJobId`) is what
+ *  `cancelMapDownload` stops it by (#1616). */
+export async function downloadMap(mapName, expectedChecksum, gamePath, job) {
+  return invoke("download_map", { mapName, expectedChecksum, gamePath, job })
     .catch((err) => {
       console.error("IPC Execution Error (download_map):", err);
       throw err;
+    });
+}
+
+/** Stops the map download `job` at once (#1616). */
+export async function cancelMapDownload(job) {
+  return invoke("cancel_map_download", { job })
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_map_download):", err);
     });
 }
 
@@ -244,12 +254,23 @@ export async function demoMissingWads(demoPaths, gamePath) {
 
 /** Puts each of `wads` into the game folder's _addon, from the map mirror or
  *  another Half-Life install on this PC (#1592): [{ name, source, from,
- *  installedPath, error }], one per WAD. Sends `wad_download_progress`. */
-export async function getMissingWads(wads, gamePath) {
-  return invoke("get_missing_wads", { wads, gamePath })
+ *  installedPath, error, cancelled }], one per WAD. Sends
+ *  `wad_download_progress`. `job` (download_progress.js `downloadJobId`) is
+ *  what `cancelWadDownload` stops it by (#1616). */
+export async function getMissingWads(wads, gamePath, job) {
+  return invoke("get_missing_wads", { wads, gamePath, job })
     .catch((err) => {
       console.error("IPC Execution Error (get_missing_wads):", err);
       throw err;
+    });
+}
+
+/** Stops the Get WADs `job`: the WAD in hand at once, the rest left out
+ *  with `cancelled: true` (#1616). */
+export async function cancelWadDownload(job) {
+  return invoke("cancel_wad_download", { job })
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_wad_download):", err);
     });
 }
 

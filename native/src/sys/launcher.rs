@@ -58,8 +58,13 @@ pub struct Launcher {
 enum Kind {
     /// Studio's own child: waited on through its handle.
     Child(Child),
-    /// Started through WMI: found by pid and executable name.
-    Detached { pid: u32, exe_name: String },
+    /// Started through WMI: found by pid and executable name. `_hold` keeps
+    /// the pid from going to another process while Studio goes by it.
+    Detached {
+        pid: u32,
+        exe_name: String,
+        _hold: PidHold,
+    },
 }
 
 impl Launcher {
@@ -75,7 +80,7 @@ impl Launcher {
     pub fn spawn(cmd: &mut Command) -> std::io::Result<Self> {
         let launch = crate::sys::bring_forward::ThisLaunch::starting_now();
         let launcher = Self::spawn_unless_cancelled(cmd, &AtomicBool::new(false))?;
-        if let Kind::Detached { pid, exe_name } = &launcher.kind {
+        if let Kind::Detached { pid, exe_name, .. } = &launcher.kind {
             crate::sys::bring_forward::when_shown(launch, *pid, exe_name.clone());
         }
         Ok(launcher)
@@ -102,9 +107,14 @@ impl Launcher {
         let exe_name = crate::sys::wmi_launch::exe_name(cmd);
         match crate::sys::wmi_launch::spawn(cmd, cancel) {
             Ok(pid) => {
+                let hold = PidHold::open(pid);
                 crate::log_markdown(&crate::messages::launch_through_wmi(pid));
                 Ok(Self {
-                    kind: Kind::Detached { pid, exe_name },
+                    kind: Kind::Detached {
+                        pid,
+                        exe_name,
+                        _hold: hold,
+                    },
                 })
             }
             Err(crate::sys::wmi_launch::WmiLaunchError::Cancelled(started)) => {
@@ -149,7 +159,7 @@ impl Launcher {
     pub fn exit_status(&mut self, sys: &System) -> std::io::Result<Option<String>> {
         match &mut self.kind {
             Kind::Child(child) => Ok(child.try_wait()?.map(|status| status.to_string())),
-            Kind::Detached { pid, exe_name } => Ok((!is_running_in(sys, *pid, exe_name))
+            Kind::Detached { pid, exe_name, .. } => Ok((!is_running_in(sys, *pid, exe_name))
                 .then(|| "unknown: started through WMI".to_string())),
         }
     }
@@ -163,7 +173,7 @@ impl Launcher {
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            Kind::Detached { pid, exe_name } => kill_detached(*pid, exe_name),
+            Kind::Detached { pid, exe_name, .. } => kill_detached(*pid, exe_name),
         }
     }
 }
@@ -218,9 +228,65 @@ fn kill_detached(pid: u32, exe_name: &str) {
     ));
 }
 
+/// An open handle to a launcher Studio started through WMI and so has no
+/// handle to (#1627). Windows doesn't give a pid to another process while a
+/// handle to it is open, so a launcher that exits can't hand its pid, and
+/// with it the games and injectors Studio reads as that launcher's, to
+/// another `hlae.exe`. Null when the process couldn't be opened (gone
+/// already): the pid is then tracked by name alone, as before.
+struct PidHold(isize);
+
+impl PidHold {
+    #[cfg(windows)]
+    fn open(pid: u32) -> Self {
+        /// All a handle needs to keep the process object, and its pid.
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            // The signature `child_job.rs` declares: one per import.
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        }
+        // SAFETY: a plain open; the handle is closed in `Drop`.
+        Self(unsafe { OpenProcess(SYNCHRONIZE, 0, pid) } as isize)
+    }
+
+    #[cfg(not(windows))]
+    fn open(_pid: u32) -> Self {
+        Self(0)
+    }
+
+    /// Whether the handle is open.
+    #[cfg(test)]
+    fn is_held(&self) -> bool {
+        self.0 != 0
+    }
+}
+
+impl Drop for PidHold {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if self.0 != 0 {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+            }
+            // SAFETY: our own handle, closed once.
+            unsafe { CloseHandle(self.0 as *mut std::ffi::c_void) };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A WMI-started launcher's pid is held open from the start (#1627); a
+    /// pid with no process holds nothing.
+    #[test]
+    fn a_detached_launchers_pid_is_held() {
+        assert!(PidHold::open(std::process::id()).is_held());
+        assert!(!PidHold::open(u32::MAX - 2).is_held());
+    }
 
     /// A detached launcher is running while its pid has its name, and gone
     /// once the pid has another name: the test binary stands in for it.
@@ -233,6 +299,7 @@ mod tests {
             kind: Kind::Detached {
                 pid: std::process::id(),
                 exe_name: name,
+                _hold: PidHold::open(std::process::id()),
             },
         };
         assert_eq!(running.exit_status(&sys).unwrap(), None);
@@ -241,6 +308,7 @@ mod tests {
             kind: Kind::Detached {
                 pid: std::process::id(),
                 exe_name: "no-such-launcher-dodstudio.exe".to_string(),
+                _hold: PidHold::open(std::process::id()),
             },
         };
         assert!(renamed.exit_status(&sys).unwrap().is_some());

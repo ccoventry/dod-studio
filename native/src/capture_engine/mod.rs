@@ -23,6 +23,7 @@ mod processes;
 mod watch;
 mod workspace;
 
+pub use game::batch_game_pid;
 pub use markers::ClipSummary;
 use std::path::PathBuf;
 use std::sync::{
