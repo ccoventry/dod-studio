@@ -135,7 +135,7 @@ fn the_room_check_reads_the_drive_with_the_state_unlocked() {
     let state = Mutex::new(recorded_state());
     let blocks = blocks();
     let drive = FakeDrive::new(&state, &[("f/b0", 3 * GB), ("f/b1", 4 * GB)]);
-    let check = check_room(&state, &blocks, 2, 0, &drive).expect("a check");
+    let check = measure_room(&state, &blocks, 2, 0, &drive).expect("a check");
     // 16 free, 15 kept free, a 5 GB clip: 4 short, both takes count.
     assert_eq!(
         check.decision,
@@ -160,10 +160,10 @@ fn the_room_check_walks_only_the_checked_drive() {
     let state = Mutex::new(state);
     let blocks = blocks();
     let drive = FakeDrive::new(&state, &[("f/b0", GB), ("f/b1", GB), ("g/b3", GB)]);
-    assert!(check_room(&state, &blocks, 2, 0, &drive).is_some());
+    assert!(measure_room(&state, &blocks, 2, 0, &drive).is_some());
     assert!(!drive.walked.borrow().contains(&PathBuf::from("g/b3")));
     let walked = drive.walked.borrow().len();
-    assert_eq!(check_room(&state, &blocks, 4, 0, &drive), None);
+    assert_eq!(measure_room(&state, &blocks, 4, 0, &drive), None);
     assert_eq!(drive.walked.borrow().len(), walked);
 }
 
@@ -185,7 +185,7 @@ fn a_take_settling_during_the_walk_is_kept_and_counted_next_look() {
     *drive.meanwhile.borrow_mut() = Some(Box::new(|state: &Mutex<State>| {
         lock_or_recover(state).take_settled(1, None, Some(4 * GB), false);
     }));
-    let check = check_room(&state, &blocks, 2, 0, &drive).expect("a check");
+    let check = measure_room(&state, &blocks, 2, 0, &drive).expect("a check");
     assert_eq!(
         check.decision,
         RoomDecision::CannotFit {
@@ -193,7 +193,7 @@ fn a_take_settling_during_the_walk_is_kept_and_counted_next_look() {
         }
     );
     assert_eq!(lock_or_recover(&state).recorded.len(), 2);
-    let check = check_room(&state, &blocks, 2, 0, &drive).expect("a check");
+    let check = measure_room(&state, &blocks, 2, 0, &drive).expect("a check");
     assert_eq!(
         check.decision,
         RoomDecision::Hold {
@@ -203,19 +203,17 @@ fn a_take_settling_during_the_walk_is_kept_and_counted_next_look() {
     );
 }
 
-/// What the walk found about finished renders goes back into the state
-/// after it: a take seen all finished keeps the first time it was seen so,
-/// one a retry queued again is forgotten, and a deleted take is left as it
-/// was.
-#[test]
-fn the_walk_notes_finished_renders_after_it() {
-    let earlier = Instant::now() - Duration::from_secs(30);
+/// A state with takes 0 and 1 seen all finished 30 s ago, and a drive
+/// where take 0's renders are finished and take 1's queued again.
+fn seen_finished(earlier: Instant) -> Mutex<State> {
     let mut seeded = recorded_state();
     seeded.finished_seen.insert(0, earlier);
     seeded.finished_seen.insert(1, earlier);
-    let state = Mutex::new(seeded);
-    let blocks = blocks();
-    let mut drive = FakeDrive::new(&state, &[("f/b0", 3 * GB), ("f/b1", 4 * GB)]);
+    Mutex::new(seeded)
+}
+
+fn renders_drive(state: &Mutex<State>) -> FakeDrive<'_> {
+    let mut drive = FakeDrive::new(state, &[("f/b0", 3 * GB), ("f/b1", 4 * GB)]);
     drive
         .renders
         .insert(PathBuf::from("f/b0"), vec![finished()]);
@@ -226,17 +224,38 @@ fn the_walk_notes_finished_renders_after_it() {
             ..finished()
         }],
     );
-    check_room(&state, &blocks, 2, 0, &drive).expect("a check");
-    {
-        let state = lock_or_recover(&state);
-        assert_eq!(state.finished_seen.get(&0), Some(&earlier));
-        assert_eq!(state.finished_seen.get(&1), None);
-    }
+    drive
+}
 
-    // Take 0 deleted (its folder now under `GONE_BELOW_BYTES`): not walked
-    // into the decision, and its note is left alone.
+/// A take still seen all finished after the walk keeps the first time it was
+/// seen so.
+#[test]
+fn the_walk_keeps_when_a_finished_take_was_first_seen() {
+    let earlier = Instant::now() - Duration::from_secs(30);
+    let state = seen_finished(earlier);
+    measure_room(&state, &blocks(), 2, 0, &renders_drive(&state)).expect("a check");
+    assert_eq!(
+        lock_or_recover(&state).finished_seen.get(&0),
+        Some(&earlier)
+    );
+}
+
+/// A take a retry queued again is forgotten as finished.
+#[test]
+fn the_walk_forgets_a_take_queued_again() {
+    let state = seen_finished(Instant::now() - Duration::from_secs(30));
+    measure_room(&state, &blocks(), 2, 0, &renders_drive(&state)).expect("a check");
+    assert_eq!(lock_or_recover(&state).finished_seen.get(&1), None);
+}
+
+/// A deleted take (its folder now under `GONE_BELOW_BYTES`) is not walked
+/// into the decision, and its note is left alone.
+#[test]
+fn the_walk_leaves_a_deleted_take_as_it_was() {
+    let earlier = Instant::now() - Duration::from_secs(30);
+    let state = seen_finished(earlier);
     let drive = FakeDrive::new(&state, &[("f/b1", 4 * GB)]);
-    check_room(&state, &blocks, 2, 0, &drive).expect("a check");
+    measure_room(&state, &blocks(), 2, 0, &drive).expect("a check");
     assert_eq!(
         lock_or_recover(&state).finished_seen.get(&0),
         Some(&earlier)

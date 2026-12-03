@@ -106,11 +106,12 @@ impl State {
 /// or when the drive's free space can't be read. A clip with no figure at
 /// all (`ClipFigure::Unknown`) is still checked, for the headroom alone.
 ///
-/// Locks `state` twice, briefly: to copy out what the walk needs, and to
-/// note what it found about finished renders. The batch may move on in
+/// Measuring notes what it found about finished renders (`finished_seen`),
+/// which the next measure counts from. Locks `state` twice, briefly: to copy
+/// out what the walk needs, and to note that. The batch may move on in
 /// between (a clip starts, a take settles); the caller that acts on the
 /// decision re-checks under the lock (`State::begin_hold`, `State::end_watch`).
-pub(super) fn check_room(
+pub(super) fn measure_room(
     state: &Mutex<State>,
     blocks: &[RoomBlock],
     next: usize,

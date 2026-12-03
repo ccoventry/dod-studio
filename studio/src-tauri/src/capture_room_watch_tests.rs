@@ -36,11 +36,16 @@ enum Event {
 }
 
 /// What the drive shows at one look; may start a clip (its record tick) the
-/// way a `START_RECORD` racing the hold does, and may change whether
-/// anything is rendering.
+/// way a `START_RECORD` racing the hold does, during the look or just before
+/// the release that follows it, and may change whether anything is
+/// rendering.
 struct Scene {
     look: Look,
     clip_starts: Option<i64>,
+    /// A second clip starting in the same look, after `clip_starts`.
+    also_starts: Option<i64>,
+    /// A clip starting after the look, just before the release it leads to.
+    starts_before_release: Option<i64>,
     renders: Option<bool>,
 }
 
@@ -53,8 +58,14 @@ struct Fake {
     looks: Cell<usize>,
     scene: Box<dyn Fn(usize, usize) -> Scene>,
     events: RefCell<Vec<Event>>,
-    /// Each move's block it left and the last look at it.
-    moves: RefCell<Vec<(usize, Option<Check>)>>,
+    /// Each move's block it left, the blocks that started, and the last
+    /// look at the block it left.
+    moves: RefCell<Vec<(usize, Vec<usize>, Option<Check>)>>,
+    /// The tick of a clip that starts just before the next release.
+    start_at_release: Cell<Option<i64>>,
+    /// A newer hold that starts on this block as soon as this watch ends,
+    /// before the watcher clears its line.
+    hold_after_end: Cell<Option<usize>>,
 }
 
 fn block(start: i32) -> CaptureBlock {
@@ -95,6 +106,22 @@ impl Fake {
             scene: Box::new(scene),
             events: RefCell::new(Vec::new()),
             moves: RefCell::new(Vec::new()),
+            start_at_release: Cell::new(None),
+            hold_after_end: Cell::new(None),
+        }
+    }
+
+    fn start_clip(&self, tick: i64) {
+        self.state
+            .borrow_mut()
+            .clip_started(&self.blocks, Some(tick), true);
+    }
+
+    /// The watch ended: a newer hold may start right away, as a clip's
+    /// `START_RECORD` does once no watcher runs.
+    fn watch_ended(&self) {
+        if let Some(next) = self.hold_after_end.get() {
+            self.state.borrow_mut().start_watch(next);
         }
     }
 
@@ -114,8 +141,18 @@ impl Fake {
         self.events.borrow_mut().push(event);
     }
 
+    /// Runs a watch begun for the block the state waits on, its boundary
+    /// already said by the hold's first line.
     fn run(&self) -> Vec<Event> {
-        run_watch(self);
+        let next = self.state.borrow().watching.expect("a hold to watch");
+        self.run_from(WatchStart {
+            next,
+            announced: true,
+        })
+    }
+
+    fn run_from(&self, start: WatchStart) -> Vec<Event> {
+        run_watch(self, start);
         self.events.borrow().clone()
     }
 }
@@ -133,8 +170,13 @@ impl WatchEnv for Fake {
     fn watching(&self) -> Option<usize> {
         self.state.borrow().watching
     }
-    fn send_moved(&self, from: usize, next: usize, last: Option<&Check>) {
-        self.moves.borrow_mut().push((from, last.cloned()));
+    fn take_slipped(&self) -> Vec<usize> {
+        self.state.borrow_mut().take_slipped()
+    }
+    fn send_moved(&self, from: usize, slipped: &[usize], next: usize, last: Option<&Check>) {
+        self.moves
+            .borrow_mut()
+            .push((from, slipped.to_vec(), last.cloned()));
         self.push(Event::Moved(next));
     }
     fn send_boundary(&self, next: usize, _check: &Check) {
@@ -153,11 +195,12 @@ impl WatchEnv for Fake {
             self.cancelled.set(true);
         }
         let scene = (self.scene)(next, n);
-        if let Some(tick) = scene.clip_starts {
-            self.state
-                .borrow_mut()
-                .clip_started(&self.blocks, Some(tick), true);
-        }
+        scene
+            .clip_starts
+            .into_iter()
+            .chain(scene.also_starts)
+            .for_each(|tick| self.start_clip(tick));
+        self.start_at_release.set(scene.starts_before_release);
         if let Some(renders) = scene.renders {
             self.renders_pending.set(renders);
         }
@@ -167,12 +210,18 @@ impl WatchEnv for Fake {
         self.push(Event::MadeRoom(next));
     }
     fn release(&self, next: usize) -> bool {
+        if let Some(tick) = self.start_at_release.take() {
+            self.start_clip(tick);
+        }
         let ended = self.state.borrow_mut().end_watch(next);
         self.push(if ended {
             Event::Released(next)
         } else {
             Event::ReleaseRefused(next)
         });
+        if ended {
+            self.watch_ended();
+        }
         ended
     }
     fn has_pending_renders(&self) -> bool {
@@ -202,9 +251,12 @@ impl WatchEnv for Fake {
     fn end_unreleased(&self) {
         self.state.borrow_mut().watching = None;
         self.push(Event::EndUnreleased);
+        self.watch_ended();
     }
     fn send_cleared(&self) {
-        self.push(Event::Cleared);
+        if self.state.borrow().hold_line_is_stale() {
+            self.push(Event::Cleared);
+        }
     }
 }
 
@@ -277,6 +329,8 @@ fn scene(look: Look) -> Scene {
     Scene {
         look,
         clip_starts: None,
+        also_starts: None,
+        starts_before_release: None,
         renders: None,
     }
 }
@@ -357,7 +411,7 @@ fn a_hold_whose_drive_is_freeing_says_how_long_it_has_left() {
 #[test]
 fn a_release_refused_by_a_clip_starting_moves_the_watch_to_the_next_boundary() {
     let fake = Fake::new(|next, _| Scene {
-        clip_starts: (next == 1).then_some(300),
+        starts_before_release: (next == 1).then_some(300),
         ..scene(fits())
     });
     assert_eq!(
@@ -398,7 +452,7 @@ fn a_look_that_cannot_measure_lets_the_batch_go() {
 #[test]
 fn a_look_that_cannot_measure_while_a_clip_starts_moves_the_watch_on() {
     let fake = Fake::new(|next, _| Scene {
-        clip_starts: (next == 1).then_some(300),
+        starts_before_release: (next == 1).then_some(300),
         ..scene(if next == 1 { unreadable() } else { fits() })
     });
     assert_eq!(
@@ -428,7 +482,80 @@ fn a_clip_that_starts_short_of_room_hands_its_shortfall_to_the_move() {
     });
     let events = fake.run();
     assert!(events.contains(&Event::Moved(2)));
-    assert_eq!(*fake.moves.borrow(), vec![(1, short_by_4_gb().check)]);
+    assert_eq!(
+        *fake.moves.borrow(),
+        vec![(1, vec![1], short_by_4_gb().check)]
+    );
+}
+
+/// #1613: a look taken as the clip it waits for starts can count that clip
+/// twice (once as recording, once as the next): it makes no room and is not
+/// what the clip started with; the look before it is.
+#[test]
+fn a_look_overtaken_by_a_clip_starting_is_dropped() {
+    let fake = Fake::new(|next, n| match (next, n) {
+        (1, 0) => scene(short_by_4_gb()),
+        (1, _) => Scene {
+            clip_starts: Some(300),
+            // The doubled figure: 8 GB short.
+            ..scene(short_with_free(12 * GB))
+        },
+        _ => scene(fits()),
+    });
+    let events = fake.run();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::MadeRoom(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        *fake.moves.borrow(),
+        vec![(1, vec![1], short_by_4_gb().check)]
+    );
+}
+
+/// #1613: two clips that start between two looks each get their line: the
+/// move names both, the one the hold looked at first.
+#[test]
+fn two_clips_starting_in_one_look_are_both_named() {
+    let fake = Fake::new(|next, n| match (next, n) {
+        (1, 0) => scene(short_by_4_gb()),
+        (1, _) => Scene {
+            clip_starts: Some(300),
+            also_starts: Some(500),
+            ..scene(short_by_4_gb())
+        },
+        _ => scene(unreadable()),
+    });
+    fake.run();
+    assert_eq!(
+        *fake.moves.borrow(),
+        vec![(1, vec![1, 2], short_by_4_gb().check)]
+    );
+}
+
+/// #1613: a watch that ends as a newer hold starts leaves the newer hold's
+/// "holding" line up; with no newer hold, the line is cleared.
+#[test]
+fn a_finished_watch_never_clears_a_newer_holds_line() {
+    let fake = Fake::new(|_, _| scene(fits()));
+    fake.hold_after_end.set(Some(2));
+    let events = fake.run();
+    assert_eq!(
+        events.last(),
+        Some(&Event::GoingOn {
+            next: 1,
+            free: 30 * GB,
+            waited: Duration::ZERO
+        })
+    );
+    assert!(!events.contains(&Event::Cleared));
+
+    let stopped = Fake::new(|_, _| scene(cannot_fit()));
+    stopped.hold_after_end.set(Some(2));
+    assert!(!stopped.run().contains(&Event::Cleared));
 }
 
 /// A move before any look could measure the drive has no shortfall to say.
@@ -439,7 +566,7 @@ fn a_move_with_nothing_measured_hands_no_shortfall() {
         ..scene(if next == 1 { unreadable() } else { fits() })
     });
     fake.run();
-    assert_eq!(*fake.moves.borrow(), vec![(1, None)]);
+    assert_eq!(*fake.moves.borrow(), vec![(1, vec![1], None)]);
 }
 
 /// Each move hands on the look at the boundary it leaves: a second move
@@ -461,7 +588,7 @@ fn a_second_move_hands_on_only_its_own_boundary_look() {
     fake.run();
     assert_eq!(
         *fake.moves.borrow(),
-        vec![(1, short_by_4_gb().check), (2, None)]
+        vec![(1, vec![1], short_by_4_gb().check), (2, vec![2], None)]
     );
 }
 
@@ -637,4 +764,43 @@ fn a_hold_state_has_the_name_the_frontend_words_it_by() {
     assert_eq!(HoldState::of(true), HoldState::Held);
     assert_eq!(HoldState::Holding.wire_name(), "holding");
     assert_eq!(HoldState::Held.wire_name(), "held");
+}
+
+/// #1614: the room check begins the hold for block 1 and lets go of the
+/// lock; block 1's clip starts before the watcher's first look and moves
+/// the watch to block 2. The watcher, begun for block 1, reports that move
+/// with its lines instead of starting on block 2 as if nothing slipped.
+#[test]
+fn a_clip_starting_before_the_first_look_moves_the_watch_with_its_lines() {
+    let fake = Fake::new(|_, _| scene(fits()));
+    fake.start_clip(300);
+    assert_eq!(fake.state.borrow().watching, Some(2));
+    let events = fake.run_from(WatchStart {
+        next: 1,
+        announced: true,
+    });
+    assert_eq!(events[0], Event::Moved(2));
+    assert_eq!(*fake.moves.borrow(), vec![(1, vec![1], None)]);
+    assert_eq!(events[1], Event::Boundary(2));
+}
+
+/// #1614: a hold that landed past the boundary its check measured (clips
+/// slipped while it walked) says what its own boundary needs on the first
+/// look.
+#[test]
+fn a_hold_that_landed_further_on_says_its_boundary_on_the_first_look() {
+    let fake = Fake::new(|_, _| scene(fits()));
+    let events = fake.run_from(WatchStart {
+        next: 1,
+        announced: false,
+    });
+    assert_eq!(events[0], Event::Boundary(1));
+}
+
+/// A hold whose first line said its boundary doesn't say it again.
+#[test]
+fn a_hold_begun_where_it_was_measured_says_no_boundary_line() {
+    let fake = Fake::new(|_, _| scene(fits()));
+    let events = fake.run();
+    assert!(!events.contains(&Event::Boundary(1)));
 }

@@ -1,0 +1,127 @@
+//! What Render While Capturing writes to the activity log about a hold
+//! (#1613): the lines built from the batch's blocks and the watcher's looks,
+//! apart from the deciding and measuring in `capture_room_manager`.
+
+use super::watch::{Check, Stuck};
+use super::{ClipFigure, RoomBlock};
+use native::hlcr::take_cleanup::format_gb;
+use std::path::Path;
+
+/// What a hold that gives up adds about the partial takes on its drive:
+/// space it could never get back, since they are kept for the user.
+pub(super) fn partial_note(partial_bytes: u64, count: usize) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    format!(
+        " ({} of the drive is {count} partial take{} kept for you to check, which Studio never deletes)",
+        format_gb(partial_bytes),
+        if count == 1 { "" } else { "s" }
+    )
+}
+
+/// Why some of the batch's clips are checked against another figure than
+/// their own (#1613), for the activity log; `None` when every clip has its
+/// own, or the batch can't hold and so checks no room.
+pub(super) fn unplanned_reason(blocks: &[RoomBlock], can_hold: bool) -> Option<String> {
+    let unplanned = blocks.iter().filter(|b| b.planned_bytes.is_none()).count();
+    if !can_hold || unplanned == 0 {
+        return None;
+    }
+    if blocks.iter().any(|b| b.figure == ClipFigure::Unknown) {
+        Some(crate::messages::capture::room_unplanned_headroom_reason(
+            blocks.len(),
+        ))
+    } else {
+        Some(crate::messages::capture::room_unplanned_borrowed_reason(
+            unplanned,
+            blocks.len(),
+        ))
+    }
+}
+
+/// The activity-log lines for a watch that waited for block `from`'s room
+/// and moved to block `next` because the blocks in `slipped` started
+/// meanwhile (#1497, #1613): one line per clip that started, so a full
+/// drive later in the batch can be traced back to it, even when it is the
+/// batch's last clip; then, with a clip left to hold for, where the hold
+/// now lands.
+pub(super) fn moved_lines(
+    blocks: &[RoomBlock],
+    from: usize,
+    slipped: &[usize],
+    next: usize,
+    last: Option<&Check>,
+) -> Vec<String> {
+    let mut lines: Vec<String> = slipped
+        .iter()
+        .map(|&started| slip_line(blocks, from, started, last))
+        .collect();
+    if let Some(block) = blocks.get(next) {
+        lines.push(crate::messages::capture::room_hold_moved_on(next + 1));
+        lines.push(crate::messages::capture::room_renders_first(&drive_label(
+            &block.folder,
+        )));
+    }
+    lines
+}
+
+/// The line for block `started`, which started while the hold waited for
+/// block `from`'s room. `last` (the last look at `from`'s boundary) says what
+/// it started with only when it is that block: a clip past a demo the hook
+/// skipped, or the second of two that started between two looks, is another
+/// clip, maybe on another drive.
+pub(super) fn slip_line(
+    blocks: &[RoomBlock],
+    from: usize,
+    started: usize,
+    last: Option<&Check>,
+) -> String {
+    let clip = started + 1;
+    let measured = last.filter(|_| started == from).zip(blocks.get(from));
+    let Some((check, block)) = measured else {
+        return crate::messages::capture::room_clip_slipped(clip);
+    };
+    let look = room_look(check, &block.folder);
+    if check.free_bytes < check.needed_bytes {
+        crate::messages::capture::room_clip_slipped_short(clip, look)
+    } else {
+        crate::messages::capture::room_clip_slipped_with_room(clip, look)
+    }
+}
+
+/// A look's figures for a log line, on the drive of the block at `folder`.
+pub(super) fn room_look(
+    check: &Check,
+    folder: &Path,
+) -> crate::messages::capture::RoomLook<String> {
+    crate::messages::capture::RoomLook {
+        needed: format_gb(check.needed_bytes),
+        free: format_gb(check.free_bytes),
+        drive: drive_label(folder),
+    }
+}
+
+/// Why a hold that can't end on its own stops the batch before clip `clip`
+/// on `drive`.
+pub(super) fn stuck_reason(clip: usize, drive: &str, why: Stuck) -> String {
+    match why {
+        Stuck::CannotFit { short_bytes } => {
+            crate::messages::capture::room_cannot_fit_reason(clip, drive, format_gb(short_bytes))
+        }
+        Stuck::Idle { short_bytes } => {
+            crate::messages::capture::room_idle_reason(clip, drive, format_gb(short_bytes))
+        }
+    }
+}
+
+/// The drive a block records to, as the player knows it (`F:`), for a
+/// stopped batch's reason; the whole path when it has no drive letter.
+pub(super) fn drive_label(folder: &Path) -> String {
+    match folder.components().next() {
+        Some(std::path::Component::Prefix(prefix)) => {
+            prefix.as_os_str().to_string_lossy().into_owned()
+        }
+        _ => folder.display().to_string(),
+    }
+}
