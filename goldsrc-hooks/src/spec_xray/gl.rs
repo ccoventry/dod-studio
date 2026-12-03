@@ -1,13 +1,15 @@
 //! The GL state around x-ray's shell pass (#1297): the depth test turned
-//! round (or off, for the outline round players in view), no depth writes and
-//! no texture, all put back afterwards; and fog for the players drawn after
-//! the solid entities (#1603). From `opengl32.dll`'s own exports,
+//! round (or off, for the outline round players in view), no depth writes, no
+//! texture and no fog, all put back afterwards; and fog for the players drawn
+//! after the solid entities (#1603). From `opengl32.dll`'s own exports,
 //! the engine's GL, on the engine's thread.
 
 /// Runs `draw` with the depth test passing only behind what is already
-/// drawn (`everywhere`: passing everywhere), no depth writes and texturing
-/// off, then puts all three back. `false` when GL is not available (nothing
-/// drawn).
+/// drawn (`everywhere`: passing everywhere), no depth writes, texturing off
+/// and fog off, then puts all four back. `false` when GL is not available
+/// (nothing drawn). Fog off: the shell is added to the picture, so a fogged
+/// shell (DoD's `cl_fog 1`, the default, fogs towards mid grey) adds grey to
+/// whatever is behind it and every team's glow fades to white with distance.
 ///
 /// Safety: on the engine's thread, with its GL context current.
 pub(super) unsafe fn shell_pass(everywhere: bool, draw: impl FnOnce()) -> bool {
@@ -114,6 +116,7 @@ mod imp {
                 let mut mask = 1u8;
                 (self.get_booleanv)(GL_DEPTH_WRITEMASK, &mut mask);
                 let textured = (self.is_enabled)(GL_TEXTURE_2D) != 0;
+                let fogged = self.fog_enabled();
                 (self.depth_func)(if everywhere {
                     GL_ALWAYS
                 } else {
@@ -123,7 +126,13 @@ mod imp {
                 if textured {
                     (self.disable)(GL_TEXTURE_2D);
                 }
+                if fogged {
+                    (self.disable)(GL_FOG);
+                }
                 draw();
+                if fogged {
+                    (self.enable)(GL_FOG);
+                }
                 if textured {
                     (self.enable)(GL_TEXTURE_2D);
                 }

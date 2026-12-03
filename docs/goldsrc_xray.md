@@ -75,21 +75,33 @@ in `strafe_twitch.rs`), `spec_xray.rs` draws him once as a shell with:
   which leaves a ring: the outline;
 - after every solid entity (#1603). The engine draws the solid entities in
   one pass over its visible list (`R_DrawEntitiesOnList`, PRE `hw+0x44860`,
-  inlined at POST `hw+0x244354`), brush entities and players mixed in list
-  order, so a crate, door or `func_wall` later in the list wasn't in the depth
-  buffer yet and hid a player with no glow. A player who glows is held back
-  from that pass (`spec_xray/defer.rs`) and drawn, shell then body, at the
-  start of `HUD_DrawNormalTriangles`, which the engine calls right after it
-  (PRE `hw+0x463cc`, POST `hw+0x244590`), before the transparent entities
-  and the view model. The engine turns fog off for that call; it is turned
-  back on for those players when it was on in the pass. The renderer reads
+  inlined at POST `hw+0x244354`, 7561 `hw+0x43750`), brush entities and
+  players mixed in list order, so a crate, door or `func_wall` later in the
+  list wasn't in the depth buffer yet and hid a player with no glow. A player
+  who glows is held back from that pass (`spec_xray/defer.rs`) and drawn,
+  shell then body, at the start of `HUD_DrawNormalTriangles`, which the
+  engine calls right after it (PRE `hw+0x463cc`, POST `hw+0x244590`, 7561
+  `hw+0x4526c`), before the transparent entities and the view model. The
+  engine turns fog off for that call (DoD's `cl_fog`, on by default, leaves
+  `GL_FOG` on for the world and the solid entities); it is turned back on for
+  those players when it was on in the pass, with the plain `GL_FOG` switch:
+  the Anniversary engine's own fog switch (`hw+0x24c080`) also sets a uniform,
+  but only on its world shaders, which never draw a model. The renderer reads
   the player from the engine's `currententity`, set for each one: its
   address is read at run time from the engine's `GetCurrentEntity` (studio
-  API slot 0, `mov eax, [currententity]; ret` on both builds: PRE
-  `hw+0x87d60`, POST `hw+0x1f3840`), and when those bytes are anything else
-  players are drawn in place as before (walls and earlier entities only).
-  A player in a transparent render mode is drawn with the transparent
-  entities, after every solid one, so he needs no holding back;
+  API slot 6, `mov eax, [currententity]; ret` on every build: PRE
+  `hw+0x87d60`, POST `hw+0x1f3840`, 7561 `hw+0x864e0`) and kept only inside
+  `hw.dll`'s writable data; each held-back draw is checked against it and
+  against the `entity_state_t` the engine passed. When those bytes are
+  anything else players are drawn in place as before (walls and earlier
+  entities only). Should a view ever start with players still held back (the
+  flush never came), the hook log says so and nobody is held back for the
+  rest of the session; `ds_debug_status` shows `GAVE UP`.
+  `tools/verify_xray_draw_order.py [--build-7561 <folder>]` checks the
+  engine facts this rests on. A player in a transparent render mode is drawn
+  with the transparent entities, after every solid one, so he needs no
+  holding back. In outline mode (`2`) the shell ignores depth, so since #1603
+  the whole ring shows over crates and doors too, as it did over walls;
 - no depth writes, so nothing drawn later sees the shell;
 - only the shell: the client draws a glow-shell model twice (the model, then
   the shell), and the engine's `StudioDrawPoints`, wrapped in the
@@ -98,6 +110,11 @@ in `strafe_twitch.rs`), `spec_xray.rs` draws him once as a shell with:
   direction that turns with the clock (PRE `hw+0x8230c`), which shimmers.
   Held at 0 it stays the same frame to frame (#1297: movies at 300 fps);
 - no texture: a flat colour, lit by the engine's model light;
+- no fog: the shell is added to the picture, so with DoD's `cl_fog 1` (the
+  game's default; the movie installs' `config.cfg` set `0`) a fogged shell
+  added mid grey and both teams' glows faded to white with distance (seen
+  with `cl_fog_end 350` on both builds, #1629). The player himself keeps
+  his fog;
 - a thickness that grows with distance (`0.004` units per unit away, 1.5 to
   12.75 units), so the glow's edge stays about the same on screen.
 
