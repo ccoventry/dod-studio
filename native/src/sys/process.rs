@@ -108,9 +108,18 @@ pub struct GameAndParent {
 
 /// Every game in `sys`, with its start time and parent (#1627).
 pub fn games_and_parents_in(sys: &System) -> Vec<GameAndParent> {
+    named_with_parents_in(sys, &[GAME_EXE])
+}
+
+/// Every process in `sys` named one of `names`, with its start time and
+/// parent. The parent comes from the process list (Toolhelp's
+/// `th32ParentProcessID` in sysinfo 0.39), which keeps naming a parent that
+/// has exited: the launch error-box watcher relies on that to know a game as
+/// its launcher's after HLAE is gone.
+pub fn named_with_parents_in(sys: &System, names: &[&str]) -> Vec<GameAndParent> {
     sys.processes()
         .values()
-        .filter(|p| is_named(p, &[GAME_EXE]))
+        .filter(|p| is_named(p, names))
         .map(|p| GameAndParent {
             game: GameProcess {
                 pid: p.pid().as_u32(),
@@ -274,5 +283,25 @@ mod tests {
         assert!(!children_named_in(&sys, &[&name], me).contains(&me));
         assert!(children_named_in(&sys, &["no-such-process-dodstudio.exe"], parent).is_empty());
         assert!(pids_named_in(&sys, &[&name]).contains(&me));
+    }
+
+    /// The parent and start time read with a process are the ones Windows
+    /// has for it (#1627): the test binary and the process that ran it.
+    #[test]
+    fn reads_a_process_with_its_parent_and_start_time() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+        let sys = snapshot();
+        let me = std::process::id();
+        let found = named_with_parents_in(&sys, &[&name]);
+        let mine = found
+            .iter()
+            .find(|p| p.game.pid == me)
+            .expect("the test process is listed");
+        let process = sys.process(sysinfo::Pid::from_u32(me)).unwrap();
+        assert_eq!(mine.parent, process.parent().map(|p| p.as_u32()));
+        assert!(mine.parent.is_some());
+        assert!(mine.game.started > 0);
+        assert!(games_and_parents_in(&sys).iter().all(|g| g.game.pid != me));
     }
 }

@@ -39,6 +39,16 @@ pub fn error_box_watch_started(launcher_pid: u32) -> String {
     format!("[launch] Watching the launch (launcher PID {launcher_pid}) for error boxes")
 }
 
+/// A new game appeared while a launch was starting, but the launch's
+/// launcher didn't start it, so the watcher leaves its boxes alone
+/// (#1627 review).
+pub fn game_not_the_launchs(pid: u32, parent: Option<u32>, launcher_pid: u32) -> String {
+    let parent = parent.map_or_else(|| "unknown".to_string(), |p| format!("PID {p}"));
+    format!(
+        "[launch] A game (PID {pid}) started while launcher PID {launcher_pid} was starting one, but its parent is {parent}, not the launcher: its error boxes are left alone"
+    )
+}
+
 /// A launch's error-box watcher stopped: its launcher and game are gone.
 pub fn error_box_watch_ended(launcher_pid: u32, game_pid: Option<u32>) -> String {
     match game_pid {

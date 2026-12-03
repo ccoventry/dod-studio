@@ -6,21 +6,61 @@
 use super::processes::{GameProcess, Processes};
 use crate::log_markdown;
 use crate::sys::launched_game::LaunchedGame;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// The pid of the game the running batch is in, 0 while it has none. A
+/// Launch Game or preview watcher leaves that game's error boxes to the
+/// batch, and only that game's (#1627).
+static BATCH_GAME: AtomicU32 = AtomicU32::new(0);
+
+/// The game the running batch is in, once the batch knows it.
+pub fn batch_game_pid() -> Option<u32> {
+    Some(BATCH_GAME.load(Ordering::SeqCst)).filter(|&pid| pid != 0)
+}
+
+/// Says in `slot` that a batch is in game `pid`.
+fn publish(slot: &AtomicU32, pid: u32) {
+    slot.store(pid, Ordering::SeqCst);
+}
+
+/// Takes `pid` back out of `slot`, unless a newer batch has put its own
+/// game there since.
+fn withdraw(slot: &AtomicU32, pid: u32) {
+    let _ = slot.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
 
 /// Which hl.exe is the batch's (`sys::launched_game`), read from the
-/// batch's process list.
+/// batch's process list. Published in `BATCH_GAME` from the moment it is
+/// known until the batch lets go of it.
 #[derive(Debug, Default)]
-pub(super) struct BatchGame(LaunchedGame);
+pub(super) struct BatchGame {
+    game: LaunchedGame,
+    /// The pid this batch put in `BATCH_GAME`, 0 for none.
+    published: u32,
+}
 
 impl BatchGame {
     pub(super) fn new(before_launch: Vec<GameProcess>, reuse: Option<u32>) -> Self {
-        Self(LaunchedGame::new(before_launch, reuse))
+        let mut game = Self {
+            game: LaunchedGame::new(before_launch, reuse),
+            published: 0,
+        };
+        if let Some(pid) = reuse {
+            game.publish(pid);
+        }
+        game
     }
 
     /// The batch's game among `games`, when it is there. The first one found
     /// is the batch's from then on.
     pub(super) fn find(&mut self, games: &[GameProcess]) -> Option<GameProcess> {
-        self.0.find(games)
+        let found = self.game.find(games);
+        if let Some(game) = found
+            && self.published != game.pid
+        {
+            self.publish(game.pid);
+        }
+        found
     }
 
     /// The batch's game's pid in the list as last read, when it is there.
@@ -30,7 +70,20 @@ impl BatchGame {
 
     /// The batch's game as first found, whether or not it still runs.
     fn seen(&self) -> Option<GameProcess> {
-        self.0.seen()
+        self.game.seen()
+    }
+
+    fn publish(&mut self, pid: u32) {
+        publish(&BATCH_GAME, pid);
+        self.published = pid;
+    }
+}
+
+impl Drop for BatchGame {
+    fn drop(&mut self) {
+        if self.published != 0 {
+            withdraw(&BATCH_GAME, self.published);
+        }
     }
 }
 
@@ -111,5 +164,43 @@ pub(super) fn end_game(reuse_game: Option<u32>, procs: &mut dyn Processes, game:
     match reuse_game {
         Some(pid) => leave_game(pid),
         None => kill_hl_exe_and_wait(procs, game),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A batch's game is published while the batch has it, and taken back
+    /// only by the batch that put it there (#1627).
+    #[test]
+    fn a_batch_publishes_its_game_and_takes_only_its_own_back() {
+        let slot = AtomicU32::new(0);
+        publish(&slot, 12);
+        assert_eq!(slot.load(Ordering::SeqCst), 12);
+        withdraw(&slot, 16);
+        assert_eq!(
+            slot.load(Ordering::SeqCst),
+            12,
+            "another batch's game stays"
+        );
+        withdraw(&slot, 12);
+        assert_eq!(slot.load(Ordering::SeqCst), 0);
+    }
+
+    /// The batch publishes the game it runs in from the start, and the first
+    /// game it finds; dropping it takes the game back out.
+    #[test]
+    fn a_batch_game_is_published_while_the_batch_has_it() {
+        let reused = BatchGame::new(Vec::new(), Some(4_000_001));
+        assert_eq!(reused.published, 4_000_001);
+        let mut started = BatchGame::new(Vec::new(), None);
+        assert_eq!(started.published, 0);
+        let game = GameProcess {
+            pid: 4_000_002,
+            started: 1,
+        };
+        started.find(&[game]);
+        assert_eq!(started.published, 4_000_002);
     }
 }
