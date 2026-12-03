@@ -163,3 +163,18 @@ test('a grouped half that grows a part replaces its group, never a second one', 
   await expect(groupRows(page)).toHaveCount(1);
   expect(await state(page)).toEqual([{ keys: KEYS, paths: PATHS, decision: 'grouped' }]);
 });
+
+test('a folded group flags a part that shows a warning on its own row', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(groupRows(page).locator('.demo-group-attention')).toHaveCount(0);
+  await page.evaluate(() => { window.__demos[1].missing = true; return window.__regroup(); });
+  await expect(groupRows(page).locator('.demo-group-attention')).toHaveText('1 part to check');
+});
+
+test('Highlight Details lists every part of a group, each row naming its part', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await groupRows(page).click();
+  expect(await page.evaluate(() => window.__selected)).toBe('h1_p1.dem');
+});

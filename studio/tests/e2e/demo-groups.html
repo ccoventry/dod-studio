@@ -30,7 +30,7 @@
     }));
     let dirty = 0;
     initMasterPane();
-    const render = () => renderMasterList(demos, null, () => {});
+    const render = () => renderMasterList(demos, null, (d) => { window.__selected = d?.name; });
     const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => { dirty += 1; }, renderQueue: render });
     const { regroup } = createQueueMatchGroups({ getDemos: () => demos, renderQueue: render, onGrouped: groups.offer });
     startDemoContextMenu({ startReview: () => {}, demoGroupActions: groups.menuActions });

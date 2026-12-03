@@ -27,11 +27,12 @@ function cell(text, { center = true } = {}) {
 /**
  * The group's row. `parts` are its demos, first part first; `same` the
  * queue's same-highlight lookups (for the Review column); `selected`
- * whether a part is the selected demo; `expanded` whether its parts show.
+ * whether a part is the selected demo; `expanded` whether its parts show;
+ * `attention` how many parts show a problem badge on their own rows.
  * `onSelect()` runs on a click, `onToggle()` on the ▸ / ▾ (and not as a
  * select). Returns the `<tr>`.
  */
-export function groupRow(parts, { same, selected, expanded, onSelect, onToggle }) {
+export function groupRow(parts, { same, selected, expanded, attention = 0, onSelect, onToggle }) {
   const W = STRINGS.DEMO_GROUPS;
   const streaks = groupStreaks(parts);
   const tr = document.createElement('tr');
@@ -63,6 +64,14 @@ export function groupRow(parts, { same, selected, expanded, onSelect, onToggle }
   name.textContent = W.groupName(parts[0].name || parts[0].path, parts.length);
   name.title = W.badgeTitle(parts.map((d) => d.name || d.path));
   tdName.append(toggle, name);
+  if (attention > 0) {
+    const flag = document.createElement('span');
+    flag.className = 'demo-group-attention';
+    flag.textContent = W.attention(attention);
+    flag.title = W.ATTENTION_TITLE;
+    flag.style.cssText = 'flex-shrink:0;font-size:0.75em;font-weight:normal;color:var(--warn-deep);border:1px solid var(--warn-deep);border-radius:2px;padding:0 4px;cursor:help;';
+    tdName.appendChild(flag);
+  }
 
   const selectedCount = streaks.filter((s) => s.selected === true).length;
   const tdSelected = cell(String(selectedCount));

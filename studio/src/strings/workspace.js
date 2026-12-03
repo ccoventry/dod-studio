@@ -521,6 +521,8 @@ export const WORKSPACE_STRINGS = {
     HIDE_PARTS: 'Hide the parts',
     partChip: (part, count) => `part ${part}/${count}`,
     partChipTitle: (name) => `From ${name}: captured from this file`,
+    attention: (n) => `${n} part${n === 1 ? '' : 's'} to check`,
+    ATTENTION_TITLE: 'A part shows a warning on its own row (missing, damaged, or another problem): open the group to see it.',
     // Right-click menu items on a queue row.
     MENU_UNGROUP: 'Ungroup this half',
     MENU_GROUP: 'Group the parts of this half',

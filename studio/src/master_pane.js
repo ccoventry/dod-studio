@@ -242,6 +242,13 @@ let currentGroupBadge = () => null;
 // `toggle(parts)` for its ▸ / ▾.
 let currentGroups = { partsOf: () => null, isExpanded: () => false, toggle: () => {} };
 
+/** Whether a queued demo shows a problem badge on its own row: missing,
+ *  damaged, over the entity limit, no camera data, or several maps. */
+function needsALook(demo) {
+  return !!(demo.missing || overLimitBadge(demo) || noCameraDataBadge(demo)
+    || multiMapHint(demo, currentOnSplitDemo) || damagedRepairHint(demo, currentRepairHandlers));
+}
+
 /** Sets how the queue folds demo groups into one row each (demo_groups.js). */
 export function setQueueGroups(groups) {
   currentGroups = groups;
@@ -500,6 +507,9 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
         same: currentSame,
         selected: group.some((d) => currentDemos.indexOf(d) === selectedDemoIdx),
         expanded: currentGroups.isExpanded(group),
+        // Parts with a badge of their own (missing, damaged, too many
+        // entities...) are flagged on the folded row.
+        attention: group.filter(needsALook).length,
         onSelect: () => {
           tableBody.querySelectorAll('tr').forEach((r) => r.classList.remove('table-row-selected'));
           tr.classList.add('table-row-selected');
