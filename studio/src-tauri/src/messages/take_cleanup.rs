@@ -12,9 +12,9 @@ pub fn take_cleanup_recycled(take_folder: impl Display, size: &str, because: &st
 }
 
 /// How many block folders went whole and how many records were kept (#1527).
-pub fn take_cleanup_folders_tidied(folders: usize, records: usize) -> String {
+pub fn take_cleanup_folders_tidied(folders: usize, sessions: usize, records: usize) -> String {
     format!(
-        "[take-cleanup] Removed {folders} take folder(s) whole; kept {records} take record(s) in app data."
+        "[take-cleanup] Removed {folders} take folder(s) whole and {sessions} emptied session folder(s); kept {records} take record(s) in app data."
     )
 }
 
@@ -82,8 +82,8 @@ mod tests {
     #[test]
     fn take_cleanup_lines_match_their_original_inline_text() {
         assert_eq!(
-            take_cleanup_folders_tidied(3, 2),
-            "[take-cleanup] Removed 3 take folder(s) whole; kept 2 take record(s) in app data."
+            take_cleanup_folders_tidied(3, 0, 2),
+            "[take-cleanup] Removed 3 take folder(s) whole and 0 emptied session folder(s); kept 2 take record(s) in app data."
         );
         assert_eq!(
             take_cleanup_recycled("D:/takes/a", "1.5 GB", "the render finished"),

@@ -12,7 +12,9 @@
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
-use native::hlcr::take_delete::{TakeDeletion, Tidied, plan_take_deletion, recycle_take};
+use native::hlcr::take_delete::{
+    TakeDeletion, Tidied, plan_take_deletion, recycle_take, remove_emptied_session,
+};
 use native::log_markdown;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -81,6 +83,15 @@ pub(crate) fn capture_dirs(settings: &SettingsManager) -> Vec<PathBuf> {
         .filter(|d| !d.trim().is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+/// Whether a capture batch is running: then an emptied session folder stays,
+/// since the batch writes its next block into it
+/// (`take_delete::remove_emptied_session`).
+pub(crate) fn batch_running(app: &AppHandle) -> bool {
+    use tauri::Manager;
+    app.state::<crate::capture_manager::CaptureManager>()
+        .is_running()
 }
 
 /// `take_delete_progress` events: which step, and takes done of total. At most
@@ -189,7 +200,7 @@ pub async fn delete_take_folders(
     render.remove_take_rows(&app, &folders)?;
 
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
-        let mut progress = Progress::new(app, "recycling", plans.len());
+        let mut progress = Progress::new(app.clone(), "recycling", plans.len());
         let mut result = DeleteTakesResult {
             deleted: Vec::new(),
             failed: Vec::new(),
@@ -205,6 +216,9 @@ pub async fn delete_take_folders(
                     ));
                     result.deleted.push(TakeSize::of(folder, plan));
                     tidied.add(plan);
+                    if !batch_running(&app) && remove_emptied_session(plan) {
+                        tidied.sessions_removed += 1;
+                    }
                 }
                 Err(error) => {
                     log_markdown(&crate::messages::take_delete::delete_failed(&error));
@@ -219,6 +233,7 @@ pub async fn delete_take_folders(
         if tidied.folders_removed > 0 {
             log_markdown(&crate::messages::take_delete::folders_tidied(
                 tidied.folders_removed,
+                tidied.sessions_removed,
                 tidied.records_kept,
             ));
         }

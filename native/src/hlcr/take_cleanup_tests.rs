@@ -471,7 +471,11 @@ fn room_is_made_by_the_oldest_finished_takes_only_as_far_as_needed() {
     };
     let folders: Vec<_> = chosen.iter().map(|d| d.take_folder.clone()).collect();
     assert_eq!(folders, vec![oldest, second]);
-    assert!(chosen.iter().all(|d| d.size_bytes == freed_by(&d.take_folder)));
+    assert!(
+        chosen
+            .iter()
+            .all(|d| d.size_bytes == freed_by(&d.take_folder))
+    );
 }
 
 #[test]

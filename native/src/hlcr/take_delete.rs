@@ -58,6 +58,8 @@ pub struct Tidied {
     pub folders_removed: usize,
     /// Records kept in app data.
     pub records_kept: usize,
+    /// Session folders removed once emptied (`remove_emptied_session`).
+    pub sessions_removed: usize,
 }
 
 impl Tidied {
@@ -294,7 +296,6 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
         .flatten()
         .collect();
     if errors.is_empty() {
-        remove_emptied_session(deletion);
         return Ok(());
     }
     Err(crate::messages::take_delete::could_not_recycle(
@@ -314,21 +315,26 @@ fn keep_record(deletion: &TakeDeletion) -> Result<(), String> {
     })
 }
 
-/// Removes the session folder once its last block folder has gone. Only an
-/// empty real folder: `remove_dir` refuses one holding anything, so nothing
-/// goes with it, and there is nothing to send to the Recycle Bin. Best
-/// effort: a session folder left behind is only untidy.
-fn remove_emptied_session(deletion: &TakeDeletion) {
+/// Removes the session folder once its last block folder has gone, after a
+/// delete; `true` when it went. Only an empty real folder: `remove_dir`
+/// refuses one holding anything, so nothing goes with it, and there is
+/// nothing to send to the Recycle Bin. Best effort: a session folder left
+/// behind is only untidy.
+///
+/// A separate call, not part of the delete, because only the caller knows
+/// whether a capture batch is running: a batch's session folder is the
+/// target of the game's session link, and its next block is written into it,
+/// so it must stay while the batch runs even when it is empty (#861 deletes
+/// takes mid-batch).
+pub fn remove_emptied_session(deletion: &TakeDeletion) -> bool {
     let Some(session) = &deletion.session_folder else {
-        return;
+        return false;
     };
     if is_link(session) {
-        return;
+        return false;
     }
     let empty = std::fs::read_dir(session).is_ok_and(|mut entries| entries.next().is_none());
-    if empty {
-        let _ = std::fs::remove_dir(session);
-    }
+    empty && std::fs::remove_dir(session).is_ok()
 }
 
 /// Deletes a take for good: the automatic mode's permanent choice (#644). The
@@ -350,7 +356,6 @@ pub fn delete_take_permanently(
         remove_path(path)
             .map_err(|e| crate::messages::take_delete::could_not_delete(path.display(), e))?;
     }
-    remove_emptied_session(&plan);
     Ok(plan)
 }
 
@@ -515,13 +520,19 @@ mod tests {
         let session = block.parent().unwrap().to_path_buf();
         let other = session.join("dodstudio_chain_02_b0");
         std::fs::create_dir_all(&other).unwrap();
-        delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        let plan = delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        assert!(!remove_emptied_session(&plan));
         assert!(session.is_dir(), "another block is still in it");
         std::fs::remove_dir(&other).unwrap();
 
         let (capture, take) = capture_with_take("session_last");
         let session = take.parent().unwrap().parent().unwrap().to_path_buf();
-        delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        let plan = delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        assert!(
+            session.is_dir(),
+            "the delete itself leaves the session folder"
+        );
+        assert!(remove_emptied_session(&plan));
         assert!(!session.exists(), "its last block went");
         assert!(capture.path().is_dir(), "the capture folder stays");
     }

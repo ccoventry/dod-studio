@@ -19,9 +19,6 @@ use std::path::{Path, PathBuf};
 
 use super::take_meta::SessionMeta;
 
-/// The folder under app data that holds the records.
-const STORE_DIR: &str = "take_records";
-
 /// One kept record: the folder it described, and what its file said.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 struct KeptRecord {
@@ -67,7 +64,7 @@ pub fn keep(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
     let path = record_path(block_folder).ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "the folder has no name to keep a record under",
+            "the folder has no name to keep a record under, or there is no store",
         )
     })?;
     if let Some(dir) = path.parent() {
@@ -87,7 +84,7 @@ pub fn keep(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
 }
 
 /// `<store>/<session>/<block>-<hash>.json`, or `None` for a path without a
-/// block and session name.
+/// block name (or, in a test, no store).
 fn record_path(block_folder: &Path) -> Option<PathBuf> {
     let block = block_folder.file_name()?.to_string_lossy().to_lowercase();
     let session = block_folder
@@ -97,7 +94,7 @@ fn record_path(block_folder: &Path) -> Option<PathBuf> {
         .unwrap_or_else(|| "_".to_string());
     let hash = fnv1a64(path_key(block_folder).as_bytes());
     Some(
-        store_dir()
+        store_dir()?
             .join(session)
             .join(format!("{block}-{hash:016x}.json")),
     )
@@ -122,18 +119,18 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 #[cfg(not(test))]
-fn store_dir() -> PathBuf {
-    crate::shared::paths::get_appdata_dir().join(STORE_DIR)
+fn store_dir() -> Option<PathBuf> {
+    // The folder under app data that holds the records.
+    const STORE_DIR: &str = "take_records";
+    Some(crate::shared::paths::get_appdata_dir().join(STORE_DIR))
 }
 
-/// Tests never touch the real app data: each test points the store at its
-/// own scratch folder (`use_store_for_test`), and one that doesn't gets a
-/// folder of this run's own.
+/// Tests never touch the real app data: a test that keeps records points the
+/// store at a scratch folder of its own (`use_store_for_test`). In one that
+/// doesn't, there are no records and keeping one fails.
 #[cfg(test)]
-fn store_dir() -> PathBuf {
-    TEST_STORE.with(|s| s.borrow().clone()).unwrap_or_else(|| {
-        std::env::temp_dir().join(format!("dod_{STORE_DIR}_{}", std::process::id()))
-    })
+fn store_dir() -> Option<PathBuf> {
+    TEST_STORE.with(|s| s.borrow().clone())
 }
 
 #[cfg(test)]
