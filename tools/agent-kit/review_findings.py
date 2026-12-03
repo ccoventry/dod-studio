@@ -217,7 +217,8 @@ def findings_problem(comments, commits=None):
     for comment in newest:
         if not is_findings(comment.body):
             return (f"the newest comment with a findings heading does not have `{HEADING}` as its exact first"
-                    " line (another level, case, suffix or text above it); post it again in the exact form")
+                    " line (another level, case or suffix, or a blank line or text above it); repost it in the"
+                    " exact form")
         problem = body_problem(comment.body, commits)
         if problem:
             return problem

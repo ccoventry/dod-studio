@@ -271,7 +271,7 @@ class Train:
     def findings_problem(self, pr):
         problem = review_findings.findings_problem(*self.gh.findings_inputs(pr))
         if problem:
-            return (f"{problem}; post it (CLAUDE.md, review findings). Only the owner can waive it:"
+            return (f"{problem} (CLAUDE.md, review findings). Only the owner can waive it:"
                     f" --skip-findings-check {pr}")
         return None
 
