@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { megabytes, bytesText, updateDownloadLine, mapDownloadLine } from './download_progress.js';
+import { megabytes, bytesText, updateDownloadLine, mapDownloadLine, downloadJobId } from './download_progress.js';
 
 const MB = 1024 * 1024;
 
@@ -51,5 +51,16 @@ describe('mapDownloadLine', () => {
 
   it('says when it checks the map', () => {
     expect(mapDownloadLine('dod_x', 1, 3, { step: 'checking', downloaded: 6 * MB, total: 6 * MB })).toBe('Checking dod_x…');
+  });
+});
+
+describe('downloadJobId (#1616, #1641 review)', () => {
+  it('is new after a page reload: it starts from the clock, never from 0', () => {
+    const before = Date.now() * 1000;
+    const a = downloadJobId();
+    const b = downloadJobId();
+    expect(a).toBeGreaterThan(before);
+    expect(b).not.toBe(a);
+    expect(Number.isSafeInteger(a)).toBe(true);
   });
 });

@@ -60,3 +60,52 @@ test('the banner lists the WAD a map needs and Get WADs clears it', async ({ pag
   await page.evaluate(() => window.__finishWads());
   await expect(page.locator('#map-warning-banner')).toBeHidden();
 });
+
+test('Cancel beside the bar stops Get WADs and the launch, with no error toast (#1616)', async ({ page }) => {
+  await loadHarness(page, { found: [ANJOU], rows: [] });
+  page.evaluate(() => window.__confirm(['C:/d/k4.dem']));
+  await page.getByRole('button', { name: 'Get WADs and go on' }).click();
+  await expect(page.locator('#wad-download-line')).toHaveText('Getting anjou2.wad…');
+
+  await page.locator('#wad-download-cancel').click();
+  await expect(page.locator('#result')).toHaveText('false');
+  await expect(page.locator('#wad-download-status')).toHaveCount(0);
+  await expect(page.getByText('Get WADs cancelled: anjou2.wad not in dod_addon')).toBeVisible();
+  await expect(page.getByText('Could not get anjou2.wad')).toHaveCount(0);
+  const jobs = await page.evaluate(() => window.__jobs);
+  expect(jobs.get).toHaveLength(1);
+  expect(jobs.cancel).toEqual(jobs.get);
+});
+
+test("the banner's Cancel stops a WAD row's Get WADs too, and the row stays (#1616)", async ({ page }) => {
+  await loadHarness(page, {
+    found: [],
+    rows: [{ state: 'ok', mapName: 'dod_anjou_a5', demoName: 'k4.dem', demoPath: 'C:/d/k4.dem', expectedChecksum: 1, missingWads: ['anjou2.wad'] }],
+  });
+  await page.evaluate(() => window.__banner(['C:/d/k4.dem']));
+  const row = page.locator('.map-warning-row[data-map="dod_anjou_a5"]');
+  await row.getByRole('button', { name: 'Get WADs' }).click();
+  await expect(page.locator('#wad-download-line')).toHaveText('Getting anjou2.wad…');
+  await page.locator('#map-download-cancel-btn').click();
+  await expect(page.locator('#wad-download-status')).toHaveCount(0);
+  await expect(row).toContainText('needs anjou2.wad');
+  const jobs = await page.evaluate(() => window.__jobs);
+  expect(jobs.cancel).toEqual(jobs.get);
+});
+
+test("the banner's cancelled toast names the WAD rows its Cancel skipped (#1641 review)", async ({ page }) => {
+  await loadHarness(page, {
+    found: [],
+    rows: [
+      { state: 'missing', mapName: 'dod_x', demoName: 'a.dem', demoPath: 'C:/d/a.dem', expectedChecksum: 1 },
+      { state: 'ok', mapName: 'dod_anjou_a5', demoName: 'k4.dem', demoPath: 'C:/d/k4.dem', expectedChecksum: 1, missingWads: ['anjou2.wad'] },
+    ],
+  });
+  await page.evaluate(() => window.__banner(['C:/d/a.dem', 'C:/d/k4.dem']));
+  await page.locator('#map-download-all-btn').click();
+  await expect(page.locator('#map-download-line')).toHaveText('Downloading dod_x (1 of 2)…');
+  await page.locator('#map-download-cancel-btn').click();
+  await expect(page.getByText('Download cancelled: dod_x, anjou2.wad not in place')).toBeVisible();
+  await expect(page.locator('#wad-download-status')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__jobs.get)).toHaveLength(0);
+});
