@@ -119,6 +119,11 @@ public static class NameplateMergeTest
         CheckBool("a longer run is not covered by a shorter nameplate", false, EntryPoint.Covers(1000, 2000, 1000, 3000));
         CheckBool("a run starting before the nameplate is not covered", false, EntryPoint.Covers(1000, 3000, 500, 2000));
 
+        CheckBool("an old nameplate at the run's start is replaced", true, EntryPoint.StartsInside(1000, 1000, 3000));
+        CheckBool("an old per-clip nameplate inside a joined run is replaced", true, EntryPoint.StartsInside(2000, 1000, 3000));
+        CheckBool("the next clip's nameplate, starting where the run ends, stays", false, EntryPoint.StartsInside(4000, 1000, 3000));
+        CheckBool("a nameplate starting before the run stays", false, EntryPoint.StartsInside(900, 1000, 3000));
+
         Console.WriteLine(failures == 0 ? "all passed" : failures + " failed");
         return failures == 0 ? 0 : 1;
     }

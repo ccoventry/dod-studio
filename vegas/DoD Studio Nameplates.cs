@@ -156,18 +156,14 @@ public class EntryPoint
         VideoTrack existing = FindTrack(project);
         List<Run> todo = new List<Run>();
         int alreadyThere = 0;
-        int oldNameplates = 0;
         foreach (Run run in runs)
         {
             if (existing != null && HasNameplate(existing, run.Start, run.Length)) alreadyThere++;
-            else
-            {
-                todo.Add(run);
-                if (existing != null) oldNameplates += CountStartingInside(existing, run.Start, run.Length);
-            }
+            else todo.Add(run);
         }
 
         int added = 0;
+        int oldNameplates = 0;
         if (todo.Count > 0)
         {
             using (UndoBlock undo = new UndoBlock(project, UNDO_NAME))
@@ -180,7 +176,16 @@ public class EntryPoint
                 }
                 foreach (Run run in todo)
                 {
-                    if (AddNameplate(project, track, run.Start, run.Length, matched[run.Events[0]])) added++;
+                    // Nameplates an earlier run left inside this span (one per
+                    // clip before they were joined, or over a clip since
+                    // stretched) are replaced by the new one, not left under
+                    // it. Collected first, so the new event isn't among them,
+                    // and removed only once the new one is in.
+                    List<TrackEvent> old = StartingInside(track, run.Start, run.Length);
+                    if (!AddNameplate(project, track, run.Start, run.Length, matched[run.Events[0]])) continue;
+                    added++;
+                    foreach (TrackEvent ev in old) track.Events.Remove(ev);
+                    oldNameplates += old.Count;
                 }
                 // No picture opened: leave no empty track behind.
                 if (existing == null && added == 0) project.Tracks.Remove(track);
@@ -218,18 +223,24 @@ public class EntryPoint
         return outerStart <= start + 0.5 && outerEnd >= end - 0.5;
     }
 
-    /// How many events of `track` start inside the span: nameplates an earlier
-    /// run put over single clips, which a new joined one doesn't replace.
-    static int CountStartingInside(VideoTrack track, Timecode start, Timecode length)
+    /// The events of `track` that start inside the span: nameplates an earlier
+    /// run put there, which the new one replaces.
+    static List<TrackEvent> StartingInside(VideoTrack track, Timecode start, Timecode length)
     {
-        int n = 0;
-        double from = start.ToMilliseconds();
+        List<TrackEvent> found = new List<TrackEvent>();
         foreach (TrackEvent ev in track.Events)
         {
-            double at = ev.Start.ToMilliseconds();
-            if (at >= from - 0.5 && at < from + length.ToMilliseconds() - 0.5) n++;
+            if (StartsInside(ev.Start.ToMilliseconds(), start.ToMilliseconds(), length.ToMilliseconds())) found.Add(ev);
         }
-        return n;
+        return found;
+    }
+
+    /// True when `at` falls in [from, from + length), give or take half a
+    /// millisecond: an event starting right where the span ends is the next
+    /// clip's, not this one's.
+    internal static bool StartsInside(double at, double from, double length)
+    {
+        return at >= from - 0.5 && at < from + length - 0.5;
     }
 
     /// One nameplate's worth of events: one clip, several pieces of it, or
@@ -573,7 +584,7 @@ public class EntryPoint
         if (pieces > runCount) text.AppendLine(Count(runCount, "nameplate") + " for " + Count(pieces, "event") + ".");
         if (splitPieces > 0) text.AppendLine(Count(splitPieces, "split piece") + " joined into the clip before " + (splitPieces == 1 ? "it" : "them") + ".");
         if (samePlayerJoins > 0) text.AppendLine(Count(samePlayerJoins, "clip") + " of the same player joined into the clip before " + (samePlayerJoins == 1 ? "it" : "them") + ".");
-        if (added > 0 && oldNameplates > 0) text.AppendLine(Count(oldNameplates, "nameplate") + " from an earlier run start inside the new ones and stay for you to delete.");
+        if (oldNameplates > 0) text.AppendLine(Count(oldNameplates, "nameplate") + " from an earlier run under the new ones " + (oldNameplates == 1 ? "was" : "were") + " replaced (Ctrl+Z brings " + (oldNameplates == 1 ? "it" : "them") + " back).");
         if (alreadyThere > 0) text.AppendLine(Count(alreadyThere, "clip") + " already had a nameplate over its exact start and length, so " + (alreadyThere == 1 ? "it was" : "they were") + " left alone.");
         text.AppendLine();
         if (selectedOnly) text.AppendLine("Worked on the " + Count(clipCount, "selected clip") + " only. With nothing selected (Edit > Select None) it does every clip.");
