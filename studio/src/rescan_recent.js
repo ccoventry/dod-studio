@@ -33,9 +33,10 @@ const RESCAN_BACKUP = { label: 'rescan', extension: 'json' };
 let running = false;
 
 /** True while the batch opens, rescans and saves sessions, so questions
- *  about the open session wait (demo_groups.js, #1663): an answer would land
- *  on whichever session is open by then. Module-level, so main.js can hand
- *  it to factories wired before this one. */
+ *  about the open session wait (demo_groups.js, review_library.js, #1663):
+ *  they would open over sessions the user isn't looking at. Module-level, so
+ *  main.js can hand it to factories wired before this one, whose calls can
+ *  come before this one is declared. */
 export function isRescanRecentRunning() {
   return running;
 }

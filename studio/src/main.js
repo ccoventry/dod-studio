@@ -141,7 +141,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   // Review marks kept outside the project, for demos a scan adds (#848).
   const reviewLibrary = createReviewLibrary({
-    getDemos: queue.getDemos, hasProjectFile: () => !!projectSession.currentPath(),
+    getDemos: queue.getDemos, hasProjectFile: () => !!projectSession.currentPath(), isQuiet: isRescanRecentRunning,
     onBroughtIn: (streaks) => { streaks.forEach(updateStreakVisuals); queue.refreshAfterRelocation(true); },
   });
   // Save / Load / New Session, the unsaved-changes prompt and the header's

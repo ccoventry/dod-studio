@@ -48,8 +48,8 @@ function offerText(W, { half, demos }) {
  * each match grouping's answer, and `menuActions(demo)` for a queue row's
  * right-click menu (`{ group, ungroup }`, each a function or null).
  * `isQuiet()` holds the question back while Rescan Recent Sessions opens
- * projects in the background (#1663): an answer would land on whichever
- * session is open by then. The session it reopens at the end asks again.
+ * projects in the background (#1663): it would flash up and vanish with each
+ * session the user isn't looking at. The session it reopens asks again.
  */
 export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = () => false }) {
   const W = STRINGS.DEMO_GROUPS;
