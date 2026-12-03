@@ -212,6 +212,16 @@ pub struct MapDownloadProgress {
     pub total: Option<u64>,
 }
 
+/// The map download job the banner's Cancel was last pressed on (#1616).
+static CANCELLED: crate::download_cancel::CancelledJob =
+    crate::download_cancel::CancelledJob::new();
+
+/// Stops the map download `job` at once; nothing of it is installed.
+#[tauri::command]
+pub fn cancel_map_download(job: u64) {
+    CANCELLED.cancel(job);
+}
+
 /// Download one map and install it, verified against the build the demo wants.
 ///
 /// This writes into the user's game folder and talks to the network, so it is
@@ -219,18 +229,26 @@ pub struct MapDownloadProgress {
 /// a side effect of starting a capture.
 ///
 /// Sends `map_download_progress` ([`MapDownloadProgress`]) as it goes: bytes
-/// at most every ~33 ms, the last count, then the check (#957).
+/// at most every ~33 ms, the last count, then the check (#957). A mirror that
+/// sends nothing for `STALL_LIMIT` fails it; [`cancel_map_download`] with
+/// the same `job` stops it (#1616).
 #[tauri::command]
 pub async fn download_map(
     app: tauri::AppHandle,
     map_name: String,
     expected_checksum: Option<u32>,
     game_path: String,
+    job: u64,
 ) -> Result<MapFetchResult, String> {
     use tauri::Emitter;
     let dir = maps_dir(&game_path)?;
 
     tokio::task::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        native::log_markdown(&crate::messages::map_download_started(
+            &map_name,
+            dir.display(),
+        ));
         let mut meter = crate::download_progress::DownloadMeter::default();
         let emit = |step: &'static str, p: crate::download_progress::DownloadProgress| {
             let _ = app.emit(
@@ -243,12 +261,19 @@ pub async fn download_map(
                 },
             );
         };
-        map_fetch::fetch_map_with_progress(
-            &map_name,
-            expected_checksum,
-            &dir,
-            map_fetch::DEFAULT_MIRROR,
-            &mut |step| match step {
+        let is_cancelled = || CANCELLED.is_cancelled(job);
+        let control = native::utils::download::Control {
+            stall: native::utils::download::STALL_LIMIT,
+            is_cancelled: &is_cancelled,
+        };
+        let request = map_fetch::MapRequest {
+            map_name: &map_name,
+            expected: expected_checksum,
+            maps_dir: &dir,
+            mirror: map_fetch::DEFAULT_MIRROR,
+        };
+        let result =
+            map_fetch::fetch_map_with_progress(&request, control, &mut |step| match step {
                 map_fetch::FetchStep::Downloaded { chunk, total } => {
                     if let Some(p) = meter.chunk(chunk, total, std::time::Instant::now()) {
                         emit("downloading", p);
@@ -258,9 +283,13 @@ pub async fn download_map(
                     emit("downloading", meter.progress());
                     emit("checking", meter.progress());
                 }
-            },
-        )
-        .map(|o| MapFetchResult {
+            });
+        let ms = started.elapsed().as_millis();
+        native::log_markdown(&match &result {
+            Ok(o) => crate::messages::map_download_ended(&map_name, o.bytes, ms),
+            Err(e) => crate::messages::map_download_stopped(&map_name, e, ms),
+        });
+        result.map(|o| MapFetchResult {
             map_name: o.map_name,
             installed_path: o.installed.to_string_lossy().to_string(),
             checksum: o.checksum,

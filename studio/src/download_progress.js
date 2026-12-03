@@ -7,6 +7,16 @@ import { STRINGS } from './strings.js';
 
 const MB = 1024 * 1024;
 
+let jobCount = 0;
+
+/** A download's id for its Cancel (#1616): never 0 (the backend's "none"),
+ *  and new after a page reload too, since the backend outlives the page and
+ *  remembers the last id cancelled. */
+export function downloadJobId() {
+  jobCount = (jobCount + 1) % 1000;
+  return Date.now() * 1000 + jobCount;
+}
+
 /** Bytes as MB the way Explorer counts them: one decimal under 10, whole above. */
 export function megabytes(bytes) {
   const mb = Math.max(0, bytes || 0) / MB;

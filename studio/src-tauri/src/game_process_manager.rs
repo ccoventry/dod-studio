@@ -1,173 +1,16 @@
 // game_process_manager.rs
 // The game, HLAE and Steam as processes: Launch Game, reusing or closing a
-// game that is already running, the running-process guard, and watching a
-// launch for the game's error boxes.
+// game that is already running, and the running-process guard. Watching a
+// launch for the game's error boxes is `launch_error_boxes.rs`.
 
 use lock_recover::lock_or_recover;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use native::log_markdown;
 use native::patch::PatcherConfig;
 use native::patch::launch_settings::RunningGameCheck;
 use serde::Deserialize;
-use tauri::{Emitter, Manager};
-
-/// The newest launch's error-box watcher; every launch bumps it (#726).
-static CURRENT_ERROR_BOX_WATCH: AtomicU64 = AtomicU64::new(0);
-
-/// One launch's error-box watcher: which boxes it has reported, and whether a
-/// newer launch has taken over. The watcher sees every `hl.exe`, not just the
-/// one its launch started, and keeps going while any game runs, so a game
-/// closed and started again within 5 seconds (#666's "close and start
-/// again") kept the first launch's watcher alive beside the new one's, and
-/// each box was logged and toasted twice (#726). Only the newest watcher
-/// reports; an older one stops on its next look.
-struct ErrorBoxWatch {
-    generation: u64,
-    reported: Vec<isize>,
-}
-
-impl ErrorBoxWatch {
-    fn start(current: &AtomicU64) -> Self {
-        Self {
-            generation: current.fetch_add(1, Ordering::SeqCst) + 1,
-            reported: Vec::new(),
-        }
-    }
-
-    /// False once a newer launch's watcher has started.
-    fn is_current(&self, current: &AtomicU64) -> bool {
-        current.load(Ordering::SeqCst) == self.generation
-    }
-
-    /// True the first time this watcher sees box `window`.
-    fn first_sighting(&mut self, window: isize) -> bool {
-        if self.reported.contains(&window) {
-            return false;
-        }
-        self.reported.push(window);
-        true
-    }
-}
-
-/// What a launch's error-box watcher tells whoever waits on that launch
-/// (Review highlights waits for the game's pipe, #1598).
-#[derive(Clone, Default)]
-pub(crate) struct LaunchWatch {
-    failed: Arc<AtomicBool>,
-}
-
-impl LaunchWatch {
-    /// True once the launch has failed: an error box was read, or the
-    /// launcher and the game are both gone.
-    pub(crate) fn failed(&self) -> bool {
-        self.failed.load(Ordering::SeqCst)
-    }
-
-    fn fail(&self) {
-        self.failed.store(true, Ordering::SeqCst);
-    }
-}
-
-/// Ends a launch whose game showed the Steam box (#1598): the HLAE launcher
-/// and its injectors, then that game alone, `game_pid`, never another
-/// `hl.exe`.
-fn end_launch(
-    launcher: &mut native::sys::launcher::Launcher,
-    launcher_running: bool,
-    launcher_pids: &[u32],
-    game_pid: u32,
-) {
-    let launcher_pid = launcher.id();
-    if launcher_running {
-        launcher.kill();
-    }
-    for &pid in launcher_pids.iter().filter(|&&pid| pid != launcher_pid) {
-        native::sys::process::kill_pid(pid);
-    }
-    native::sys::process::kill_pid(game_pid);
-    log_markdown(&crate::messages::game_process::ended_game_after_steam_box(
-        game_pid,
-    ));
-}
-
-/// After a preview or Launch Game: reports any error box the game, the HLAE
-/// launcher or its injector shows (`native::sys::dialogs`) as an
-/// `external_error` event, each box once. Report only, unlike a batch: the
-/// user is at the game, so the box stays for them to close. The one
-/// exception is the game's Steam box (#1598): the game exits once it's
-/// closed anyway, and on the Anniversary engine that exit raises a second,
-/// "Assertion failed" box, so the game is ended at once instead and any box
-/// its exit still raises is answered Ignore. Stops once the launcher has
-/// exited and no game has been running for 5 seconds, or when a newer
-/// launch starts its own watcher.
-pub(crate) fn watch_for_error_dialogs(
-    app: tauri::AppHandle,
-    mut launcher: native::sys::launcher::Launcher,
-) -> LaunchWatch {
-    let mut watch = ErrorBoxWatch::start(&CURRENT_ERROR_BOX_WATCH);
-    let outcome = LaunchWatch::default();
-    let told = outcome.clone();
-    std::thread::spawn(move || {
-        let launcher_pid = launcher.id();
-        let mut launcher_running = true;
-        let mut last_game_seen = std::time::Instant::now();
-        // The games ended for their Steam box: a box they raise as they exit
-        // is answered, not reported.
-        let mut ended_for_steam: Vec<u32> = Vec::new();
-        let mut sys = native::sys::process::snapshot();
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            if !watch.is_current(&CURRENT_ERROR_BOX_WATCH) {
-                break;
-            }
-            native::sys::process::refresh(&mut sys);
-            if launcher_running && !matches!(launcher.exit_status(&sys), Ok(None)) {
-                launcher_running = false;
-            }
-            let game_pids = native::sys::process::game_pids_in(&sys);
-            let mut launcher_pids = native::sys::process::injector_pids_in(&sys, launcher_pid);
-            if launcher_running {
-                launcher_pids.push(launcher_pid);
-            }
-            if !game_pids.is_empty() {
-                last_game_seen = std::time::Instant::now();
-            }
-            for dialog in native::sys::dialogs::error_dialogs(&game_pids, &launcher_pids) {
-                if !watch.first_sighting(dialog.window) {
-                    continue;
-                }
-                if ended_for_steam.contains(&dialog.pid) {
-                    log_markdown(&crate::messages::game_process::answered_box_after_steam(
-                        dialog.full_text(),
-                    ));
-                    native::sys::dialogs::dismiss(&dialog);
-                    continue;
-                }
-                log_markdown(&crate::messages::game_process::launch_error_box(
-                    dialog.pid,
-                    dialog.full_text(),
-                ));
-                let _ = app.emit("external_error", dialog.summary());
-                told.fail();
-                if dialog.is_steam_auth_failure() && game_pids.contains(&dialog.pid) {
-                    end_launch(&mut launcher, launcher_running, &launcher_pids, dialog.pid);
-                    ended_for_steam.push(dialog.pid);
-                }
-            }
-            if !launcher_running
-                && launcher_pids.is_empty()
-                && last_game_seen.elapsed() > std::time::Duration::from_secs(5)
-            {
-                told.fail();
-                break;
-            }
-        }
-    });
-    outcome
-}
+use tauri::Manager;
 
 /// Process ids of every running `hl.exe` -- the games Studio could be talking
 /// to. `hlae.exe` is left out: it is the launcher, not the game.
@@ -197,7 +40,9 @@ pub async fn launch_standalone_game(app: tauri::AppHandle) -> Result<(), String>
 
 /// Launch Game's launch, and the watch on it, for a caller that waits on the
 /// game (Review highlights, #1598).
-pub(crate) async fn launch_game_watched(app: tauri::AppHandle) -> Result<LaunchWatch, String> {
+pub(crate) async fn launch_game_watched(
+    app: tauri::AppHandle,
+) -> Result<crate::launch_error_boxes::LaunchWatch, String> {
     let settings = saved_settings(&app);
 
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -214,9 +59,11 @@ pub(crate) async fn launch_game_watched(app: tauri::AppHandle) -> Result<LaunchW
         let patcher_config = launch_config(&settings, &LaunchRequest::default());
         let mut cmd = patcher_config.build_hlae_process("");
         native::tool_versions::log_hlae_launch(&patcher_config);
+        let before_launch = native::sys::process::games();
         let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
             .map_err(crate::messages::failed_to_launch_hlae)?;
-        let watch = watch_for_error_dialogs(app, launcher);
+        let watch =
+            crate::launch_error_boxes::watch_for_error_dialogs(app, launcher, before_launch);
         // Configuration > Players' box (#428), once the game takes commands.
         crate::players_tab::send_when_listening(settings.players.use_in_game);
 
@@ -487,26 +334,6 @@ pub fn kill_engine_processes() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// #726: a game closed and started again within 5 s left the first
-    /// launch's watcher running beside the new one's; both saw the new
-    /// game's box and it was logged and toasted twice. One box, one report.
-    #[test]
-    fn a_box_is_reported_once_when_a_relaunch_starts_a_second_watcher() {
-        let current = AtomicU64::new(0);
-        let mut first_launch = ErrorBoxWatch::start(&current);
-        let mut relaunch = ErrorBoxWatch::start(&current);
-        let new_games_box = 0x1234;
-        let mut reports = 0;
-        for watch in [&mut first_launch, &mut relaunch] {
-            if watch.is_current(&current) && watch.first_sighting(new_games_box) {
-                reports += 1;
-            }
-        }
-        assert_eq!(reports, 1);
-        assert!(relaunch.is_current(&current));
-        assert!(!relaunch.first_sighting(new_games_box));
-    }
 
     /// The running-game check compares against what a launch would use: the
     /// caller's unsaved values over the saved settings, blanks ignored (#666).

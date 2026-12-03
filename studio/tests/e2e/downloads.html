@@ -33,17 +33,28 @@
       { state: 'missing', mapName: 'dod_x', demoName: 'a.dem', demoPath: 'a.dem', expectedChecksum: 1 },
       { state: 'missing', mapName: 'dod_y', demoName: 'b.dem', demoPath: 'b.dem', expectedChecksum: 2 },
     ].map((row) => (installed.has(row.mapName) ? { ...row, state: 'ok' } : row));
-    window.__mockInvokeHandlers.download_map = ({ mapName }) =>
-      new Promise((resolve) => {
+    // The jobs each download and each Cancel named, and a Cancel stopping
+    // the download in hand as the backend does (#1616).
+    window.__jobs = { download: [], cancel: [] };
+    let stopCurrent = null;
+    window.__mockInvokeHandlers.download_map = ({ mapName, job }) =>
+      new Promise((resolve, reject) => {
+        window.__jobs.download.push(job);
+        stopCurrent = () => reject('cancelled');
         window.__finishMap = () => {
           installed.add(mapName);
           resolve({ alreadyCorrect: false, replacedPath: null });
         };
       });
+    window.__mockInvokeHandlers.cancel_map_download = ({ job }) => {
+      window.__jobs.cancel.push(job);
+      stopCurrent?.();
+    };
 
     await initUpdater({ auto_check_updates: false }, null);
     initMapWarnings(() => 'C:/Games/Half-Life/hl.exe');
     await refreshMapWarnings(['a.dem', 'b.dem'], 'C:/Games/Half-Life/hl.exe');
+    window.__refresh = () => refreshMapWarnings(['a.dem', 'b.dem'], 'C:/Games/Half-Life/hl.exe');
     window.__harnessReady = true;
   </script>
 </body>
