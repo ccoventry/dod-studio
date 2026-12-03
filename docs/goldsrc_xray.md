@@ -142,6 +142,11 @@ him (his own PVS), so those are all it can show.
 - **A player behind another glowing player** (#1643): players are drawn
   glow then body, one after the other, so the one behind glows through the
   one in front only when the engine draws him second.
+- **HLAE 2.153.1's split streams** (#1654): that build files a draw under
+  the entity stream only inside its own `R_DrawEntitiesOnList` hook, so
+  with x-ray on the held-back players and their glows land in the world
+  stream (PRE; 2.153.1 doesn't run on the Anniversary engine). HLAE 2.192.4
+  files them by `GetCurrentEntity()` and gets them right.
 
 ### What a clean CS:GO outline would take
 
@@ -178,15 +183,19 @@ frame instead of one). Measured on `wsod25_grp1_h1_hltv` (`dod_armory_b6`,
 sit on the same ~239 fps ceiling, so no cost shows below it.
 
 Measured again after #1603 drew the glowing players after the solid entities
-(#1629, same demo and samples, the dev DLL against the branch's, one run
-each): PRE at `fps_max 1000` dev off/on 213.9/172.2, 226.6/212.2,
-209.3/212.9, branch 234.0/227.0, 232.9/238.8, 239.5/239.2; uncapped
-(`gl_vsync 0`) dev 535.3/254.3, 455.7/282.1, branch 725.7/364.1,
-515.2/554.6. POST at `fps_max 1000`, branch: 238.7/220.6, 231.2/211.0,
-233.7/222.5. Other agents shared the machine, so single samples swing by
-tens of fps (a POST pair fell to 24-88 fps); no cost of the holding back
-shows beyond that noise. Uncapped, x-ray itself (every player of an HLTV
-demo drawn, twice) costs up to about half the frame rate on both DLLs.
+(#1629): same demo, in-eye, 6 s samples off/on, the dev DLL and the branch's
+in turn, two runs each, with no build or other game running (checked every
+5 s). At `fps_max 1000` every sample sits at 236-240 fps on both builds and
+both DLLs. Uncapped (`gl_vsync 0`), two pairs a run:
+
+| | dev | branch |
+| --- | --- | --- |
+| PRE | 796/663, 676/428; 706/725, 699/450 | 692/690, 666/471; 650/665, 636/475 |
+| POST | 923/854, 870/470; 759/732, 769/525 | 809/828, 812/479; 781/785, 780/527 |
+
+The two DLLs are within each other's spread, so holding the players back
+costs nothing measurable. The second pair's drop (x-ray on) is the same on
+both: where the camera is then, x-ray draws many more players.
 
 ### In a recording
 
