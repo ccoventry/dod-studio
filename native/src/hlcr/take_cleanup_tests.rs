@@ -428,6 +428,13 @@ fn room_too_short_for_the_segments_is_made_for_the_clip_alone() {
 /// Each test take is 1000 bytes on disk (a 100-byte wav, a 900-byte frame).
 const TAKE_BYTES: u64 = 1000;
 
+/// What deleting a test take frees: the take and, since its block folder
+/// goes whole (#1527), the history file beside it.
+fn freed_by(take: &Path) -> u64 {
+    let history = take.parent().unwrap().join(take_meta::TAKE_FILE);
+    TAKE_BYTES + std::fs::metadata(history).unwrap().len()
+}
+
 #[test]
 fn room_is_made_by_the_oldest_finished_takes_only_as_far_as_needed() {
     let capture = Scratch::new("take_cleanup_plan");
@@ -464,7 +471,11 @@ fn room_is_made_by_the_oldest_finished_takes_only_as_far_as_needed() {
     };
     let folders: Vec<_> = chosen.iter().map(|d| d.take_folder.clone()).collect();
     assert_eq!(folders, vec![oldest, second]);
-    assert!(chosen.iter().all(|d| d.size_bytes == TAKE_BYTES));
+    assert!(
+        chosen
+            .iter()
+            .all(|d| d.size_bytes == freed_by(&d.take_folder))
+    );
 }
 
 #[test]
@@ -534,7 +545,7 @@ fn nothing_is_planned_when_every_finished_take_is_still_not_enough() {
     else {
         panic!("expected short, got {plan:?}");
     };
-    assert_eq!((needed_bytes, available_bytes), (10_000, TAKE_BYTES));
+    assert_eq!((needed_bytes, available_bytes), (10_000, freed_by(&take)));
     assert_eq!(moved_takes, 0);
     assert!(take.join("sound.wav").is_file(), "planning deletes nothing");
 }
