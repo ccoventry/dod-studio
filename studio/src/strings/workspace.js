@@ -514,9 +514,26 @@ export const WORKSPACE_STRINGS = {
     ungroupedToast: (count) => `Ungrouped ${count} demos.`,
     badge: (part, count) => `Part ${part}/${count}`,
     badgeTitle: (names) => `One half split by reconnects, kept as a group:\n${names.join('\n')}`,
-    // Right-click menu items on a queue row.
+    // A group shown as one demo (#1646 part 2): the queue row, its toggle,
+    // and the part each highlight comes from in Highlight Details.
+    groupName: (firstName, count) => `${firstName} + ${count - 1} more (one half in ${count} parts)`,
+    SHOW_PARTS: 'Show the parts',
+    HIDE_PARTS: 'Hide the parts',
+    partChip: (part, count) => `part ${part}/${count}`,
+    partChipTitle: (name) => `From ${name}: captured from this file`,
+    attention: (n) => `${n} part${n === 1 ? '' : 's'} to check`,
+    ATTENTION_TITLE: 'A part shows a warning on its own row (missing, damaged, or another problem): open the group to see it.',
+    partsNotQueued: (n) => `· ${n} part${n === 1 ? '' : 's'} not in the queue`,
+    CHECK_TITLE: 'Tick every part of this half (for Clear Selected)',
+    // Launch Preview on a group plays one part (#1646).
+    previewPartToast: (name) => `Previewing ${name}, one part of the group.`,
+    previewPartLog: (name, count) => `[demo groups] Launch Preview plays one part of a ${count}-part group: ${name}`,
+    // Right-click menu items on a queue row, and on a group's row.
     MENU_UNGROUP: 'Ungroup this half',
     MENU_GROUP: 'Group the parts of this half',
+    MENU_REMOVE_GROUP: 'Remove all parts from Queue',
+    groupMenuLabel: (name) => `Actions for ${name}`,
+    removeGroupConfirm: (count) => `Remove all ${count} parts from the queue? Some have work on them (marks, notes, captures). The files stay on disk.`,
     // Activity log (#873).
     offerLog: (names, confidence, reason) => `[demo groups] offered (${confidence}): ${names.join(', ')} (${reason})`,
     goneLog: (names) => `[demo groups] not saved: a part left the queue while asked about ${names.join(', ')}`,

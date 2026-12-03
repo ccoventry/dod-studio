@@ -22,6 +22,9 @@ import { sortDemos, currentSortBy } from './queue_sort_by.js';
 import { makeClearable } from './clearable_input.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
+import { arrangeQueueRows } from './demo_groups_logic.js';
+import { groupRow, checkState } from './queue_group_row.js';
+import { partNeedsALook } from './queue_part_warning.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
@@ -235,6 +238,61 @@ export function setSameHighlights(sameHighlights) {
 
 // demo_groups.js's "Part n/N" badge for a demo kept in a group (#1646).
 let currentGroupBadge = () => null;
+// demo_groups.js's groups, shown as one row each (#1646 part 2):
+// `viewOf(demo)` the group's view (demo_groups_logic.js's groupView) or
+// null, `isExpanded(view)` and `toggle(view)` for its ▸ / ▾, and
+// `openMenu(view, { at, row, fromKeyboard })` for its right-click menu.
+let currentGroups = { viewOf: () => null, isExpanded: () => false, toggle: () => {}, openMenu: () => {} };
+
+/**
+ * A demo group's row (queue_group_row.js) wired to the queue: a click
+ * selects its first part, the checkbox ticks every part, and it stands for
+ * the selected demo only while folded (open, the selected part's own row
+ * does, so the arrow keys step through the parts).
+ */
+function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
+  const expanded = currentGroups.isExpanded(view);
+  const first = view.parts[0];
+  const tr = groupRow(view, {
+    shown,
+    same: currentSame,
+    selected: !expanded && view.parts.some((d) => currentDemos.indexOf(d) === selectedDemoIdx),
+    expanded,
+    // Parts with a warning of their own (missing, damaged, too many
+    // entities...) are flagged on the folded row.
+    attention: view.parts.filter((d) => partNeedsALook(d)).length,
+    checked: checkState(view.parts, (d) => checkedPaths.has(d.path)),
+    onSelect: () => {
+      tableBody.querySelectorAll('tr').forEach((r) => r.classList.remove('table-row-selected'));
+      quickFilters.keepPath = first.path;
+      if (expanded) {
+        renderMasterList(currentDemos, currentDemos.indexOf(first));
+      } else {
+        tr.classList.add('table-row-selected');
+      }
+      if (currentOnSelectDemo) currentOnSelectDemo(first, currentDemos.indexOf(first));
+    },
+    onToggle: () => {
+      currentGroups.toggle(view);
+      renderMasterList(currentDemos, selectedDemoIdx);
+    },
+    onCheck: (ticked) => {
+      view.parts.forEach((d) => (ticked ? checkedPaths.add(d.path) : checkedPaths.delete(d.path)));
+      renderMasterList(currentDemos, selectedDemoIdx);
+    },
+    onMenu: (e, fromKeyboard) => {
+      const box = tr.getBoundingClientRect();
+      const at = fromKeyboard ? { x: box.left + 32, y: box.bottom } : { x: e.clientX, y: e.clientY };
+      currentGroups.openMenu(view, { at, row: tr, fromKeyboard });
+    },
+  });
+  return tr;
+}
+
+/** Sets how the queue folds demo groups into one row each (demo_groups.js). */
+export function setQueueGroups(groups) {
+  currentGroups = groups;
+}
 
 /** Sets what draws a row's demo-group badge: `(demo) => element | null`. */
 export function setDemoGroupBadge(badge) {
@@ -480,7 +538,13 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
     : sortedDemos.map((demo) => ({ demo }));
 
-  rows.forEach(({ header, demo }) => {
+  // A demo group is one row, its parts under it while it is open (#1646).
+  const arranged = arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
+  arranged.forEach(({ header, demo, group, shown, part }) => {
+    if (group) {
+      tableBody.appendChild(groupQueueRow(group, shown, selectedDemoIdx, tableBody));
+      return;
+    }
     if (header) {
       const tr = document.createElement('tr');
       tr.className = 'queue-match-header';
@@ -536,6 +600,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     tdName.style.display = 'flex';
     tdName.style.alignItems = 'center';
     tdName.style.gap = '5px';
+    // A part listed under its group's row (#1646).
+    if (part) tdName.style.paddingLeft = '28px';
 
     // Name comes first (not the badge) so every row's text starts at the
     // same spot — a badge only some rows have would otherwise push the

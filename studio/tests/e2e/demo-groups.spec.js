@@ -38,6 +38,11 @@ const prompt = (page) => page.locator('#toast-container .toast', { hasText: 'one
 const row = (page, name) => page.locator('#master-demo-table-body tr', { hasText: name });
 const badges = (page) => page.locator('.demo-group-badge');
 const item = (page, label) => page.locator('.context-menu .context-menu-item', { hasText: label });
+const groupRows = (page) => page.locator('#master-demo-table-body .queue-group-row');
+// Opens every closed group, so its parts' rows (and badges) show.
+async function openGroups(page) {
+  for (const t of await page.locator('.demo-group-toggle[aria-expanded="false"]').all()) await t.click();
+}
 const state = (page) => page.evaluate(() => window.__groups.getState());
 
 test('a found split half is asked about, and Group badges its parts in order', async ({ page }) => {
@@ -46,6 +51,11 @@ test('a found split half is asked about, and Group badges its parts in order', a
   await expect(prompt(page)).toContainText(PROMPT);
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
   await expect(prompt(page)).toHaveCount(0);
+  // One row for the half, its parts folded under it until opened.
+  await expect(groupRows(page)).toHaveCount(1);
+  await expect(groupRows(page)).toContainText('h1_p1.dem + 2 more (one half in 3 parts)');
+  await expect(badges(page)).toHaveCount(0);
+  await openGroups(page);
   await expect(badges(page)).toHaveText(['Part 1/3', 'Part 2/3', 'Part 3/3']);
   await expect(row(page, 'whole.dem').locator('.demo-group-badge')).toHaveCount(0);
   expect(await state(page)).toEqual([{ keys: KEYS, paths: PATHS, decision: 'grouped' }]);
@@ -75,6 +85,7 @@ test('Not now saves nothing and is not asked again in this window', async ({ pag
 test('the right-click menu ungroups a grouped half and groups it back', async ({ page }) => {
   await gotoHarness(page);
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await openGroups(page);
   await row(page, 'h1_p2.dem').click({ button: 'right' });
   await item(page, 'Ungroup this half').click();
   await expect(badges(page)).toHaveCount(0);
@@ -97,6 +108,7 @@ test('a renamed part keeps its group, found by its file key', async ({ page }) =
     window.__groups.setState(window.__groups.getState());
   });
   await page.evaluate(() => window.__regroup());
+  await openGroups(page);
   await expect(row(page, 'renamed.dem').locator('.demo-group-badge')).toHaveText('Part 2/3');
 });
 
@@ -142,9 +154,96 @@ test('a grouped half that grows a part replaces its group, never a second one', 
   await page.waitForFunction(() => window.__harnessReady === true);
   await page.evaluate(() => window.__regroup());
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await openGroups(page);
   await expect(badges(page)).toHaveText(['Part 1/2', 'Part 2/2']);
   await page.evaluate(() => { window.__grown = true; return window.__regroup(); });
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await openGroups(page);
   await expect(badges(page)).toHaveText(['Part 1/3', 'Part 2/3', 'Part 3/3']);
+  await expect(groupRows(page)).toHaveCount(1);
   expect(await state(page)).toEqual([{ keys: KEYS, paths: PATHS, decision: 'grouped' }]);
+});
+
+test('a folded group flags a part that shows a warning on its own row', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(groupRows(page).locator('.demo-group-attention')).toHaveCount(0);
+  await page.evaluate(() => { window.__demos[1].missing = true; return window.__regroup(); });
+  await expect(groupRows(page).locator('.demo-group-attention')).toHaveText('1 part to check');
+});
+
+test('clicking a folded group selects its first part', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await groupRows(page).click();
+  expect(await page.evaluate(() => window.__selected)).toBe('h1_p1.dem');
+});
+
+const groupCells = (page) => groupRows(page).locator('td').evaluateAll((tds) => tds.map((td) => td.textContent.trim()));
+
+test('the group row adds up its parts: highlights and ticked ones', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  const cells = await groupCells(page);
+  // Parts 1-3 hold 1, 2 and 3 highlights; parts 2 and 3 have one ticked each.
+  expect(cells[2]).toBe('6');
+  expect(cells[3]).toBe('2');
+});
+
+test('the arrow keys step through an open group and past it (review B1)', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await openGroups(page);
+  await row(page, 'h1_p2.dem').click();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => page.evaluate(() => window.__selected)).toBe('h1_p3.dem');
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => page.evaluate(() => window.__selected)).toBe('whole.dem');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => page.evaluate(() => window.__selected)).toBe('h1_p3.dem');
+});
+
+test('the group row ticks every part, and shows a part ticked inside it (review B5)', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  const checked = () => page.evaluate(async () => (await import('/src/master_pane.js')).getCheckedDemoPaths().map((p) => p.split(/[\\/]/).pop()).sort());
+  await groupRows(page).locator('.demo-group-cb').check();
+  expect(await checked()).toEqual(['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem']);
+  await groupRows(page).locator('.demo-group-cb').uncheck();
+  expect(await checked()).toEqual([]);
+  // One part ticked inside the open group shows as a half tick on the folded row.
+  await openGroups(page);
+  await row(page, 'h1_p2.dem').locator('input[type=checkbox]').check();
+  await page.locator('.demo-group-toggle').click();
+  expect(await groupRows(page).locator('.demo-group-cb').evaluate((cb) => cb.indeterminate)).toBe(true);
+});
+
+test('the folded row has a menu: Ungroup, and Remove all parts (review B6)', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await groupRows(page).click({ button: 'right' });
+  await expect(item(page, 'Ungroup this half')).toBeVisible();
+  await item(page, 'Ungroup this half').click();
+  await expect(groupRows(page)).toHaveCount(0);
+  expect((await state(page))[0].decision).toBe('never');
+});
+
+test('Remove all parts from the folded row empties the group from the queue (review B6)', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await groupRows(page).click({ button: 'right' });
+  await item(page, 'Remove all parts from Queue').click();
+  await expect(page.locator('#master-demo-table-body tr')).toHaveCount(1);
+  await expect(row(page, 'whole.dem')).toHaveCount(1);
+});
+
+test('removing a part keeps the group open and says a part is out of the queue (review B2, B8)', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await openGroups(page);
+  await row(page, 'h1_p2.dem').locator('.list-editor-remove-btn').click();
+  await expect(groupRows(page)).toContainText('one half in 3 parts');
+  await expect(groupRows(page)).toContainText('1 part not in the queue');
+  await expect(page.locator('.demo-group-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(badges(page)).toHaveText(['Part 1/3', 'Part 3/3']);
 });
