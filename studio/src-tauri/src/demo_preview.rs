@@ -8,9 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::capture_manager::SerializedStreak;
-use crate::game_process_manager::{
-    LaunchRequest, launch_config, running_game_pids, saved_settings,
-};
+use crate::game_process_manager::{LaunchRequest, launch_config, saved_settings};
 use crate::launch_error_boxes::watch_for_error_dialogs;
 use native::log_markdown;
 use native::patch::launch_settings::RunningGameCheck;
@@ -227,7 +225,9 @@ fn launch_preview_game(
     // is no pipe, so the launch line keeps it.
     let line = format!("viewdemo {preview_stem}");
     let over_pipe = patcher_config.goldsrc_hooks_dll().is_some();
-    let before = running_game_pids();
+    // One read of the games before the launch, for the watcher and the pipe.
+    let before_launch = native::sys::process::games();
+    let before: Vec<u32> = before_launch.iter().map(|g| g.pid).collect();
     let extra = if over_pipe {
         String::new()
     } else {
@@ -235,7 +235,6 @@ fn launch_preview_game(
     };
     let mut cmd = patcher_config.build_hlae_process(&extra);
     native::tool_versions::log_hlae_launch(&patcher_config);
-    let before_launch = native::sys::process::games();
     let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
         .map_err(crate::messages::failed_to_launch_hlae_for_preview)?;
     watch_for_error_dialogs(app, launcher, before_launch);

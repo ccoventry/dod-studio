@@ -97,6 +97,30 @@ pub fn games_in(sys: &System) -> Vec<GameProcess> {
         .collect()
 }
 
+/// One game and the process that started it, as Windows recorded it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GameAndParent {
+    pub game: GameProcess,
+    /// The parent's pid. Windows keeps it after the parent exits, so the
+    /// HLAE launcher that started a game still names it once it has gone.
+    pub parent: Option<u32>,
+}
+
+/// Every game in `sys`, with its start time and parent (#1627).
+pub fn games_and_parents_in(sys: &System) -> Vec<GameAndParent> {
+    sys.processes()
+        .values()
+        .filter(|p| is_named(p, &[GAME_EXE]))
+        .map(|p| GameAndParent {
+            game: GameProcess {
+                pid: p.pid().as_u32(),
+                started: p.start_time(),
+            },
+            parent: p.parent().map(|pp| pp.as_u32()),
+        })
+        .collect()
+}
+
 /// Every running game, with its start time.
 pub fn games() -> Vec<GameProcess> {
     games_in(&snapshot())

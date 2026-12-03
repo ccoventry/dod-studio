@@ -76,10 +76,11 @@ pub fn plan_playable(
 /// ("Half-Life", "dod-studio", most demo names). Over the pipe, the line is
 /// the console's own, where a quoted argument keeps its dashes.
 pub fn launch(app: tauri::AppHandle, config: &PatcherConfig, arg: &str) -> Result<(), String> {
-    let before = crate::game_process_manager::running_game_pids();
+    // One read of the games before the launch, for the watcher and the pipe.
+    let before_launch = native::sys::process::games();
+    let before: Vec<u32> = before_launch.iter().map(|g| g.pid).collect();
     let mut cmd = config.build_hlae_process("");
     native::tool_versions::log_hlae_launch(config);
-    let before_launch = native::sys::process::games();
     let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
         .map_err(crate::messages::failed_to_launch_hlae_for_preview)?;
     native::log_markdown(&crate::messages::preview::preview_launched_in_place(arg));

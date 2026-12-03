@@ -34,6 +34,23 @@ pub fn answered_assert_without_steam(pid: u32) -> String {
     )
 }
 
+/// A launch's error-box watcher started (#1627 review).
+pub fn error_box_watch_started(launcher_pid: u32) -> String {
+    format!("[launch] Watching the launch (launcher PID {launcher_pid}) for error boxes")
+}
+
+/// A launch's error-box watcher stopped: its launcher and game are gone.
+pub fn error_box_watch_ended(launcher_pid: u32, game_pid: Option<u32>) -> String {
+    match game_pid {
+        Some(pid) => format!(
+            "[launch] Stopped watching the launch (launcher PID {launcher_pid}): it and its game (PID {pid}) are gone"
+        ),
+        None => format!(
+            "[launch] Stopped watching the launch (launcher PID {launcher_pid}): it is gone, and no game of its was seen"
+        ),
+    }
+}
+
 /// A running game that was started with other settings than Studio has now.
 /// `hook_note` is one of the `hook_*` notes below, or empty.
 #[allow(clippy::too_many_arguments)]
