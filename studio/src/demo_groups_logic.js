@@ -167,3 +167,55 @@ export function groupOf(decisions, demo, demos) {
 export function foundSetOf(sets, demo) {
   return sets.find((s) => s.demos.includes(demo)) ?? null;
 }
+
+/**
+ * The queued demos of the grouped set holding `demo`, first part first (one
+ * demo per part, as `groupOf` picks it), or null when `demo` is in no group
+ * or fewer than two of its parts are queued: a group of one is just a demo.
+ */
+export function groupedParts(decisions, demo, demos) {
+  const g = groupOf(decisions, demo, demos);
+  if (!g) return null;
+  const parts = g.keys
+    .map((k) => demos.find((q) => q.file_key === k && groupOf(decisions, q, demos)))
+    .filter(Boolean);
+  return parts.length >= 2 ? parts : null;
+}
+
+/**
+ * The queue's rows with each group folded into one: `rows` are the queue's
+ * `{ header }` and `{ demo }` entries in display order; `partsOf(demo)` is
+ * `groupedParts` for the queue. A group's row `{ group: parts }` takes the
+ * place of its first part shown, and its parts follow as `{ demo, part }`
+ * (part from 1) only while `isExpanded(parts)`; every other row of a part
+ * goes. Parts a filter hides stay hidden when the group is open.
+ */
+export function arrangeQueueRows(rows, partsOf, isExpanded) {
+  const shown = new Set(rows.filter((r) => r.demo).map((r) => r.demo));
+  const done = new Set();
+  const out = [];
+  for (const row of rows) {
+    const parts = row.demo ? partsOf(row.demo) : null;
+    if (!parts) {
+      out.push(row);
+      continue;
+    }
+    const id = parts[0];
+    if (done.has(id)) continue;
+    done.add(id);
+    out.push({ group: parts });
+    if (isExpanded(parts)) {
+      parts.forEach((demo, i) => {
+        if (shown.has(demo)) out.push({ demo, part: i + 1 });
+      });
+    }
+  }
+  return out;
+}
+
+/** The part of a group Launch Preview plays (a preview plays one demo
+ *  file): the one holding the first ticked highlight, else the first part;
+ *  null for no parts. */
+export function previewPartOf(parts) {
+  return parts.find((p) => (p.streaks || []).some((s) => s.selected === true)) || parts[0] || null;
+}

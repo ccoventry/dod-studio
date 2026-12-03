@@ -148,11 +148,16 @@ test("+ Add Folder's folder shows in the Explorer's Recent list straight away", 
   await expect(quickLinks).toContainText('Recent');
 });
 
-test('a scan that finds one half split by reconnects asks to group it, and Group badges the parts (#1646)', async ({ page }) => {
+test('a scan that finds one half split by reconnects asks to group it, and the group shows as one demo (#1646)', async ({ page }) => {
   await page.addInitScript(() => {
     const demo = (n) => ({
-      name: `h1_p${n}.dem`, path: `H:/added/h1_p${n}.dem`, file_key: `${100 + n}-k${n}`, streaks: [],
+      name: `h1_p${n}.dem`, path: `H:/added/h1_p${n}.dem`, file_key: `${100 + n}-k${n}`,
       map_name: 'dod_saints2_b2', is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'stealth',
+      local_player_index: 1, tickrate: 100,
+      streaks: [{
+        player_index: 1, start_tick: 1000 * n, end_tick: 1000 * n + 500, kill_count: 3, kills: [],
+        timeline_string: `part ${n} streak`, source_demo: `H:/added/h1_p${n}.dem`,
+      }],
     });
     Object.assign(window.__mockInvokeHandlers, {
       'plugin:dialog|open': () => 'H:/added',
@@ -170,6 +175,17 @@ test('a scan that finds one half split by reconnects asks to group it, and Group
   const prompt = page.locator('#toast-container .toast', { hasText: 'look like one half' });
   await expect(prompt).toContainText('These 2 demos look like one half of a match (stealth, dod_saints2_b2, K@R - Atlanta)');
   await prompt.getByRole('button', { name: 'Group', exact: true }).click();
+  // One row for the group, its parts folded under it.
+  const groupRow = page.locator('#master-demo-table-body .queue-group-row');
+  await expect(groupRow).toHaveCount(1);
+  await expect(groupRow).toContainText('h1_p1.dem + 1 more (one half in 2 parts)');
+  await expect(page.locator('#master-demo-table-body .demo-group-badge')).toHaveCount(0);
+  // Its highlights in one list, each naming its part.
+  // The Setup window covers the page in this boot: clicks go by event.
+  await groupRow.dispatchEvent('click');
+  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveText(['part 1/2', 'part 2/2']);
+  // Opened, the parts show under it with their badges.
+  await groupRow.locator('.demo-group-toggle').dispatchEvent('click');
   await expect(page.locator('#master-demo-table-body .demo-group-badge')).toHaveText(['Part 1/2', 'Part 2/2']);
 });
 

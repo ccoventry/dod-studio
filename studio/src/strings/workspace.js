@@ -514,6 +514,13 @@ export const WORKSPACE_STRINGS = {
     ungroupedToast: (count) => `Ungrouped ${count} demos.`,
     badge: (part, count) => `Part ${part}/${count}`,
     badgeTitle: (names) => `One half split by reconnects, kept as a group:\n${names.join('\n')}`,
+    // A group shown as one demo (#1646 part 2): the queue row, its toggle,
+    // and the part each highlight comes from in Highlight Details.
+    groupName: (firstName, count) => `${firstName} + ${count - 1} more (one half in ${count} parts)`,
+    SHOW_PARTS: 'Show the parts',
+    HIDE_PARTS: 'Hide the parts',
+    partChip: (part, count) => `part ${part}/${count}`,
+    partChipTitle: (name) => `From ${name}: captured from this file`,
     // Right-click menu items on a queue row.
     MENU_UNGROUP: 'Ungroup this half',
     MENU_GROUP: 'Group the parts of this half',

@@ -11,16 +11,18 @@
 //
 // The detection is the match grouping's (queue_match_groups.js, after every
 // scan and project load), which carries its own progress; this module only
-// reads its answer, so it adds no wait of its own. Showing the group as one
-// demo in the queue and Highlights, and capture playing the right part per
-// clip, is #1646's part 2.
+// reads its answer, so it adds no wait of its own. A grouped set shows as
+// one queue row (queue_group_row.js) with its parts under a ▸, and one
+// Highlight Details list (detail_pane.js); each part stays its own demo, so
+// capture plays every highlight from the part it is in (#1646 part 2).
 
 import { logFrontendEvent } from './ipc_bridge.js';
-import { setDemoGroupBadge } from './master_pane.js';
+import { setDemoGroupBadge, setQueueGroups } from './master_pane.js';
+import { setDetailGroupParts } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import {
-  DECISION, decisionsToSave, foundSetOf, groupOf, isSetWhole, normalizeDemoGroups, reconcile,
+  DECISION, decisionsToSave, foundSetOf, groupOf, groupedParts, isSetWhole, normalizeDemoGroups, reconcile,
   setId, setsToOffer, splitSets, withDecision,
 } from './demo_groups_logic.js';
 
@@ -67,6 +69,22 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue }) {
     return el;
   }
   setDemoGroupBadge(badge);
+
+  // A group is one queue row and one Highlight Details list (part 2):
+  // the parts stay separate demos, so capture plays each highlight from
+  // the part it is in. Which groups are open is this window's alone.
+  const open = new Set();
+  const idOf = (parts) => setId(parts.map((d) => d.file_key));
+  const partsOf = (demo) => groupedParts(decisions, demo, getDemos());
+  setQueueGroups({
+    partsOf,
+    isExpanded: (parts) => open.has(idOf(parts)),
+    toggle: (parts) => {
+      const id = idOf(parts);
+      if (!open.delete(id)) open.add(id);
+    },
+  });
+  setDetailGroupParts(partsOf);
 
   function decide(set, decision) {
     decisions = withDecision(decisions, set, decision);

@@ -22,6 +22,8 @@ import { sortDemos, currentSortBy } from './queue_sort_by.js';
 import { makeClearable } from './clearable_input.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
+import { arrangeQueueRows } from './demo_groups_logic.js';
+import { groupRow } from './queue_group_row.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
@@ -235,6 +237,15 @@ export function setSameHighlights(sameHighlights) {
 
 // demo_groups.js's "Part n/N" badge for a demo kept in a group (#1646).
 let currentGroupBadge = () => null;
+// demo_groups.js's groups, shown as one row each (#1646 part 2):
+// `partsOf(demo)` the group's demos or null, `isExpanded(parts)` and
+// `toggle(parts)` for its ▸ / ▾.
+let currentGroups = { partsOf: () => null, isExpanded: () => false, toggle: () => {} };
+
+/** Sets how the queue folds demo groups into one row each (demo_groups.js). */
+export function setQueueGroups(groups) {
+  currentGroups = groups;
+}
 
 /** Sets what draws a row's demo-group badge: `(demo) => element | null`. */
 export function setDemoGroupBadge(badge) {
@@ -480,7 +491,29 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
     : sortedDemos.map((demo) => ({ demo }));
 
-  rows.forEach(({ header, demo }) => {
+  // A demo group is one row, its parts under it while it is open (#1646).
+  const arranged = arrangeQueueRows(rows, currentGroups.partsOf, currentGroups.isExpanded);
+  arranged.forEach(({ header, demo, group, part }) => {
+    if (group) {
+      const first = currentDemos.indexOf(group[0]);
+      const tr = groupRow(group, {
+        same: currentSame,
+        selected: group.some((d) => currentDemos.indexOf(d) === selectedDemoIdx),
+        expanded: currentGroups.isExpanded(group),
+        onSelect: () => {
+          tableBody.querySelectorAll('tr').forEach((r) => r.classList.remove('table-row-selected'));
+          tr.classList.add('table-row-selected');
+          quickFilters.keepPath = group[0].path;
+          if (currentOnSelectDemo) currentOnSelectDemo(group[0], first);
+        },
+        onToggle: () => {
+          currentGroups.toggle(group);
+          renderMasterList(currentDemos, selectedDemoIdx);
+        },
+      });
+      tableBody.appendChild(tr);
+      return;
+    }
     if (header) {
       const tr = document.createElement('tr');
       tr.className = 'queue-match-header';
@@ -536,6 +569,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     tdName.style.display = 'flex';
     tdName.style.alignItems = 'center';
     tdName.style.gap = '5px';
+    // A part listed under its group's row (#1646).
+    if (part) tdName.style.paddingLeft = '28px';
 
     // Name comes first (not the badge) so every row's text starts at the
     // same spot — a badge only some rows have would otherwise push the

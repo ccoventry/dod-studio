@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  DECISION, decisionsToSave, foundSetOf, groupOf, isSetWhole, normalizeDemoGroups, reconcile, setId,
-  setsToOffer, splitSets, withDecision,
+  DECISION, arrangeQueueRows, decisionsToSave, foundSetOf, groupOf, groupedParts, isSetWhole,
+  normalizeDemoGroups, previewPartOf, reconcile, setId, setsToOffer, splitSets, withDecision,
 } from './demo_groups_logic.js';
 
 const demo = (n, extra = {}) => ({ path: `C:/demos/p${n}.dem`, name: `p${n}.dem`, file_key: `100${n}-abc${n}`, ...extra });
@@ -217,5 +217,62 @@ describe('groupOf and foundSetOf', () => {
     const sets = splitSets([half(1, 2)], demos);
     expect(foundSetOf(sets, demos[1])).toBe(sets[0]);
     expect(foundSetOf(sets, demos[2])).toBeNull();
+  });
+});
+
+describe('groupedParts (#1646 part 2)', () => {
+  it('lists the queued parts of a group first part first, from any part', () => {
+    const demos = [demo(3), demo(1), demo(2)];
+    const d = withDecision([], grouped(1, 2, 3), DECISION.GROUPED);
+    const parts = groupedParts(d, demos[0], demos);
+    expect(parts.map((x) => x.name)).toEqual(['p1.dem', 'p2.dem', 'p3.dem']);
+  });
+
+  it('a group with one part left in the queue is just a demo', () => {
+    const demos = [demo(1)];
+    expect(groupedParts(withDecision([], grouped(1, 2), DECISION.GROUPED), demos[0], demos)).toBeNull();
+  });
+
+  it('takes the part, not a copy of it', () => {
+    const copy = demo(1, { path: 'D:/backup/p1.dem' });
+    const demos = [copy, demo(1), demo(2)];
+    const parts = groupedParts(withDecision([], grouped(1, 2), DECISION.GROUPED), demos[2], demos);
+    expect(parts[0]).toBe(demos[1]);
+  });
+});
+
+describe('arrangeQueueRows (#1646 part 2)', () => {
+  const demos = [demo(1), demo(2), demo(3), demo(4)];
+  const d = withDecision([], grouped(1, 3), DECISION.GROUPED);
+  const partsOf = (x) => groupedParts(d, x, demos);
+  const rows = demos.map((x) => ({ demo: x }));
+
+  it('folds a group into one row where its first shown part was', () => {
+    const out = arrangeQueueRows(rows, partsOf, () => false);
+    expect(out.map((r) => (r.group ? `group ${r.group.map((x) => x.name).join('+')}` : r.demo.name)))
+      .toEqual(['group p1.dem+p3.dem', 'p2.dem', 'p4.dem']);
+  });
+
+  it('lists the parts under an open group, numbered', () => {
+    const out = arrangeQueueRows(rows, partsOf, () => true);
+    expect(out.map((r) => (r.group ? 'group' : `${r.demo.name}${r.part ? ` part ${r.part}` : ''}`)))
+      .toEqual(['group', 'p1.dem part 1', 'p3.dem part 2', 'p2.dem', 'p4.dem']);
+  });
+
+  it('keeps header rows and leaves a part a filter hid out of an open group', () => {
+    const filtered = [{ header: { text: 'Match 1' } }, { demo: demos[2] }, { demo: demos[3] }];
+    const out = arrangeQueueRows(filtered, partsOf, () => true);
+    expect(out.map((r) => (r.header ? 'header' : r.group ? 'group' : `${r.demo.name}${r.part ? ` part ${r.part}` : ''}`)))
+      .toEqual(['header', 'group', 'p3.dem part 2', 'p4.dem']);
+  });
+});
+
+describe('previewPartOf (#1646 part 2)', () => {
+  it('is the part holding the first ticked highlight, else the first', () => {
+    const a = { streaks: [{ selected: false }] };
+    const b = { streaks: [{ selected: true }] };
+    expect(previewPartOf([a, b])).toBe(b);
+    expect(previewPartOf([a, { streaks: [] }])).toBe(a);
+    expect(previewPartOf([])).toBeNull();
   });
 });

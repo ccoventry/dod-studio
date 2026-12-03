@@ -14,7 +14,7 @@ const CEILINGS = {
   'overviews_pane.js': 1150,
   'analyzer_report.js': 1150,
   'analyzer_browser.js': 900,
-  'detail_pane.js': 750,
+  'detail_pane.js': 775, // +25: a demo group's parts listed as one (#1646 part 2)
 };
 
 describe('hot frontend files', () => {

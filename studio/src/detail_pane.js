@@ -26,9 +26,22 @@ import { leftForHandTick, handTickTitle, wireUseOnBoth } from './same_highlight_
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
+import { partChipHtml } from './queue_group_row.js';
+import { previewPartOf } from './demo_groups_logic.js';
 
 let currentDemo = null;
 let currentDemoIdx = null;
+// The demos whose highlights the table lists: the selected demo, or every
+// part of its demo group first part first (#1646 part 2).
+let currentParts = [];
+// demo_groups.js's `partsOf(demo)`: the group's demos, or null.
+let currentPartsOf = () => null;
+
+/** Sets how Highlight Details finds a demo's group (demo_groups.js, #1646):
+ *  `partsOf(demo)` returns the group's demos first part first, or null. */
+export function setDetailGroupParts(partsOf) {
+  currentPartsOf = partsOf;
+}
 // The Player filter's pick (a name, '' for everyone), for a demo with no
 // single recorder (#247). Kept across demos; a demo without that player
 // shows everyone (detail_player_filter.js).
@@ -156,16 +169,16 @@ export { updateStreakVisuals };
  *  each of those became its own chained demo: one 15-row table produced five
  *  passes over the same file. */
 function selectAllVisibleStreaks() {
-  if (!currentDemo || !currentDemo.streaks) return 0;
+  if (!currentDemo) return 0;
   let changed = 0;
-  currentDemo.streaks.forEach(s => {
+  currentParts.forEach((part) => (part.streaks || []).forEach(s => {
     // A Skip row stays unticked: it's locked out of every batch (#44). A row
     // another copy stands in for, or says Skip for, is left for a tick by hand (#1584).
-    if (isVisibleStreak(currentDemo, s) && !isSkipped(s) && !leftForHandTick(currentSame, s) && !s.selected) {
+    if (isVisibleStreak(part, s) && !isSkipped(s) && !leftForHandTick(currentSame, s) && !s.selected) {
       s.selected = true;
       changed += 1;
     }
-  });
+  }));
   renderDetailView(currentDemo, currentDemoIdx);
   return changed;
 }
@@ -176,14 +189,14 @@ function selectAllVisibleStreaks() {
  *  not show, this is what clears it. Erring wide costs nothing here; erring
  *  narrow leaves a capture running that nobody asked for. */
 function deselectAllStreaks() {
-  if (!currentDemo || !currentDemo.streaks) return 0;
+  if (!currentDemo) return 0;
   let changed = 0;
-  currentDemo.streaks.forEach(s => {
+  currentParts.forEach((part) => (part.streaks || []).forEach(s => {
     if (s.selected) {
       s.selected = false;
       changed += 1;
     }
-  });
+  }));
   renderDetailView(currentDemo, currentDemoIdx);
   return changed;
 }
@@ -250,16 +263,19 @@ window.addEventListener("DOMContentLoaded", () => {
         return;
       }
       if (!currentDemo || !currentDemo.streaks) return;
+      // A group previews one part: the one holding the first ticked
+      // highlight, else the first (#1646); a preview plays one demo file.
+      const previewDemo = previewPartOf(currentParts) || currentDemo;
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
-      const present = await currentEnsureDemoFiles([currentDemo]);
+      const present = await currentEnsureDemoFiles([previewDemo]);
       updatePreviewButtonStates();
       if (!present) return;
-      const highlights = allPreviewableStreaks(currentDemo);
+      const highlights = allPreviewableStreaks(previewDemo);
       // A demo with no camera data plays as a frozen view (#920).
-      if (!(await confirmNoCameraData([currentDemo], { preview: true }))) return;
+      if (!(await confirmNoCameraData([previewDemo], { preview: true }))) return;
       // A map missing a WAD file stops the game as it loads (#1592).
-      if (!(await confirmMissingWads([currentDemo.path], hlPath))) return;
+      if (!(await confirmMissingWads([previewDemo.path], hlPath))) return;
       // A game started with other launch settings is never sent the preview
       // (#666): asked to close it, or stop here.
       const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
@@ -370,6 +386,8 @@ function allPreviewableStreaks(demo) {
 export function renderDetailView(demo, selectedDemoIdx) {
   currentDemo = demo;
   currentDemoIdx = selectedDemoIdx;
+  const groupParts = demo ? currentPartsOf(demo) : null;
+  currentParts = groupParts || (demo ? [demo] : []);
   updatePreviewButtonStates();
 
   const titleEl = document.querySelector('#detail-demo-title');
@@ -401,14 +419,21 @@ export function renderDetailView(demo, selectedDemoIdx) {
     return;
   }
 
-  titleEl.textContent = STRINGS.HIGHLIGHTS.detailTitle(demo.name);
+  const title = groupParts
+    ? STRINGS.HIGHLIGHTS.detailTitle(STRINGS.DEMO_GROUPS.groupName(groupParts[0].name, groupParts.length))
+    : STRINGS.HIGHLIGHTS.detailTitle(demo.name);
+  titleEl.textContent = title;
   // CSS truncates this with an ellipsis at narrow widths (same treatment as
   // the Master Queue's demo-name column) — the title attribute keeps the
   // full name reachable on hover once it's cut off.
-  titleEl.title = STRINGS.HIGHLIGHTS.detailTitle(demo.name);
+  titleEl.title = title;
   container.innerHTML = '';
 
-  if (!demo.streaks || demo.streaks.length === 0) {
+  // A group lists every part's highlights, first part first, each row
+  // working on the part it comes from (its clip name, uid and capture).
+  const rows = currentParts.flatMap((part, partIdx) =>
+    (part.streaks || []).map((streak, streakIdx) => ({ part, partIdx, streak, streakIdx })));
+  if (rows.length === 0) {
     container.innerHTML = `<p style="color: var(--text-muted);">${STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`;
     return;
   }
@@ -450,11 +475,11 @@ export function renderDetailView(demo, selectedDemoIdx) {
   // `filtered_indices` + `row_idx + 1` behavior), not the raw array index.
   let renderedRowNum = 0;
 
-  demo.streaks.forEach((streak, streakIdx) => {
+  rows.forEach(({ part, partIdx, streak, streakIdx }) => {
     // The filter lives in isVisibleStreak so Select All applies exactly the
     // same rule. They disagreed once, and the result was five chained demos
     // from a fifteen-row table.
-    if (!isVisibleStreak(demo, streak)) {
+    if (!isVisibleStreak(part, streak)) {
       return;
     }
 
@@ -480,8 +505,9 @@ export function renderDetailView(demo, selectedDemoIdx) {
     }
 
     // Time matches the demo player's clock; see highlight_time.js (#464).
-    const durSecs = highlightDurationSeconds(streak, demo.tickrate);
-    const timeStr = clockFloor(highlightStartSeconds(streak, demo.tickrate));
+    const durSecs = highlightDurationSeconds(streak, part.tickrate);
+    const timeStr = clockFloor(highlightStartSeconds(streak, part.tickrate));
+    const partChip = groupParts ? partChipHtml(part, partIdx, groupParts.length) : '';
 
     // Details: precomputed weapon/timing chain from the backend
     // (e.g. "Rifle (+0:03) Rifle" — first kill weapon + gap + weapon chain).
@@ -528,7 +554,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
           ${isRangeModified ? `<button type="button" class="kr-reset-btn" title="${STRINGS.HIGHLIGHTS.KR_RESET_TITLE}" style="background:transparent;border:1px solid var(--border-accent);border-radius:2px;color:var(--text-subtle);cursor:pointer;">↺</button>` : ''}
         </div>
       </td>
-      <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}${repeatBadge}</td>
+      <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}${repeatBadge}${partChip}</td>
       <td class="streak-headshots">${headshotsCell(streak)}</td>
       ${showPlayer ? `<td class="streak-player col-wide">${escapeHtml(streak.target_player || '')}</td>` : ''}
       <td class="col-wide">${timeStr}</td>
@@ -603,7 +629,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
 
     // "Use on both" (#1584), with the other copy as drawn: asking
     // in the click's own turn would get the lookups from before the change.
-    wireUseOnBoth(tr, { streak, demo, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
+    wireUseOnBoth(tr, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
       renderDetailView(currentDemo, currentDemoIdx);
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
@@ -641,7 +667,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // #441: the automatic name shows greyed until a typed one replaces it.
     const clipNameInput = tr.querySelector('.streak-clip-name-input');
     clipNameInput.value = streak.clipName || '';
-    clipNameInput.placeholder = automaticClipName(demo, streak, getClipNameTemplate(), {
+    clipNameInput.placeholder = automaticClipName(part, streak, getClipNameTemplate(), {
       projectTeams: currentGetProjectTeams(),
     }).name;
     clipNameInput.addEventListener('input', (e) => {
@@ -672,7 +698,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     });
 
     tbody.appendChild(tr);
-    captureHistory?.attach(tr, demo, streak);
+    captureHistory?.attach(tr, part, streak);
   });
 
   // Header checkbox tri-state, reflecting only the same visible rows the
@@ -682,8 +708,8 @@ export function renderDetailView(demo, selectedDemoIdx) {
   if (selectAllHeaderCb) {
     // Skip rows can't be ticked, so they don't count toward "all ticked";
     // nor do rows Select All leaves for a tick by hand (#1584), unless ticked.
-    const visibleStreaks = demo.streaks.filter(s => isVisibleStreak(demo, s) && !isSkipped(s)
-      && (!leftForHandTick(currentSame, s) || s.selected));
+    const visibleStreaks = rows.filter(({ part, streak: s }) => isVisibleStreak(part, s) && !isSkipped(s)
+      && (!leftForHandTick(currentSame, s) || s.selected)).map((r) => r.streak);
     const selectedVisible = visibleStreaks.filter(s => s.selected).length;
     selectAllHeaderCb.checked = visibleStreaks.length > 0 && selectedVisible === visibleStreaks.length;
     selectAllHeaderCb.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;
