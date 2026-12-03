@@ -21,8 +21,11 @@ READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUD
   the fix you propose, with the test that would catch it.
 - **Coding-standards breaches** in their own section, numbered on from the bugs.
 - **Not tested:** each thing you could not check becomes a concrete test step (what to run, on
-  which install, what to look for), not just "not tested".
+  which install, what to look for), not just "not tested", numbered on from the breaches, so it
+  gets a row of its own in the findings table.
 - **Checked and fine:** what you checked that held, so the fix round does not re-check it.
 
 Write the report to `{{OUT}}` and hand back a short summary. The fix round then posts the PR's
-`## Review findings` comment: one row per finding of this report, every Outcome filled.
+`## Review findings` comment in the form CLAUDE.md gives: ONE table with a row for every numbered
+item of this report (bugs, standards breaches and test steps alike), every Outcome filled, and
+only plain notes after the table.
