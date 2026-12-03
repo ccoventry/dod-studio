@@ -12,7 +12,7 @@
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
-use native::hlcr::take_delete::{TakeDeletion, plan_take_deletion, recycle_take};
+use native::hlcr::take_delete::{TakeDeletion, Tidied, plan_take_deletion, recycle_take};
 use native::log_markdown;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -194,6 +194,7 @@ pub async fn delete_take_folders(
             deleted: Vec::new(),
             failed: Vec::new(),
         };
+        let mut tidied = Tidied::default();
         for (i, (folder, plan)) in plans.iter().enumerate() {
             progress.report(i);
             match recycle_take(plan) {
@@ -203,6 +204,7 @@ pub async fn delete_take_folders(
                         plan.size_bytes,
                     ));
                     result.deleted.push(TakeSize::of(folder, plan));
+                    tidied.add(plan);
                 }
                 Err(error) => {
                     log_markdown(&crate::messages::take_delete::delete_failed(&error));
@@ -214,6 +216,12 @@ pub async fn delete_take_folders(
             }
         }
         progress.report(plans.len());
+        if tidied.folders_removed > 0 {
+            log_markdown(&crate::messages::take_delete::folders_tidied(
+                tidied.folders_removed,
+                tidied.records_kept,
+            ));
+        }
         result
     }))
     .await

@@ -11,6 +11,13 @@ pub fn delete_failed(error: impl Display) -> String {
     format!("[take-delete] {error}")
 }
 
+/// How many block folders went whole and how many records were kept (#1527).
+pub fn folders_tidied(folders: usize, records: usize) -> String {
+    format!(
+        "[take-delete] removed {folders} take folder(s) whole; kept {records} take record(s) in app data"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -22,5 +29,9 @@ mod tests {
             "[take-delete] moved D:/t (10 bytes) to the Recycle Bin"
         );
         assert_eq!(delete_failed("no"), "[take-delete] no");
+        assert_eq!(
+            folders_tidied(2, 1),
+            "[take-delete] removed 2 take folder(s) whole; kept 1 take record(s) in app data"
+        );
     }
 }

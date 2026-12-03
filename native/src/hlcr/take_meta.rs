@@ -173,7 +173,14 @@ pub struct RenderAttempt {
 /// Best-effort by design: a capture that succeeded must not be reported as
 /// failed because a metadata file could not be written, so callers log the
 /// error and carry on.
+///
+/// A block folder Studio already removed with its take (#1527), say one
+/// rendered and deleted while its batch ran (#861), has its record kept in
+/// app data instead, and that record is the one updated.
 pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
+    if !block_folder.exists() && super::take_record::read(block_folder).is_some() {
+        return super::take_record::keep(block_folder, meta);
+    }
     let json = serde_json::to_vec_pretty(meta)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     std::fs::write(block_folder.join(TAKE_FILE), json)
@@ -184,7 +191,15 @@ pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
 /// `None` is the normal answer for every take captured before this existed, and
 /// for any folder assembled by hand — so it must read as "nothing to say", never
 /// as a problem.
+///
+/// A take whose folder Studio removed (#1527) answers from the record kept in
+/// app data, so its history and capture rate outlive the folder.
 pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
+    read_on_disk(take_folder).or_else(|| super::take_record::read_for_take(take_folder))
+}
+
+/// The nearest file beside the take, ignoring any kept record.
+pub fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
     for dir in search_path(take_folder) {
         let candidate = dir.join(TAKE_FILE);
         let Ok(bytes) = std::fs::read(&candidate) else {
@@ -206,30 +221,39 @@ pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
 /// jobs at once, and both update the same file.
 static HISTORY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Where a take's history is saved.
+enum HistoryTarget {
+    /// A `dodstudio_take.json` on disk, existing or to be made.
+    File(PathBuf),
+    /// The record kept in app data for a block folder Studio removed (#1527).
+    Kept(PathBuf),
+}
+
 /// Where a take's file is, or would go: the nearest existing one, else the
-/// block folder (the folder given, or its parent for HLAE's nested `take*`).
-/// `None` when the nearest file exists but can't be read, so it is never
-/// overwritten with a fresh one.
-fn history_file(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
+/// kept record of a removed block folder, else the block folder (the folder
+/// given, or its parent for HLAE's nested `take*`). `None` when the nearest
+/// file exists but can't be read, so it is never overwritten with a fresh one.
+fn history_file(take_folder: &Path) -> Option<(HistoryTarget, SessionMeta)> {
     for dir in search_path(take_folder) {
         let candidate = dir.join(TAKE_FILE);
         let Ok(bytes) = std::fs::read(&candidate) else {
             continue;
         };
         return match serde_json::from_slice::<SessionMeta>(&bytes) {
-            Ok(meta) if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) => Some((candidate, meta)),
+            Ok(meta) if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) => {
+                Some((HistoryTarget::File(candidate), meta))
+            }
             _ => None,
         };
     }
-    let is_take_number_folder = take_folder
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("take"));
-    let block = if is_take_number_folder {
-        take_folder.parent()?
-    } else {
-        take_folder
-    };
-    Some((block.join(TAKE_FILE), SessionMeta::new(String::new(), 0)))
+    let block = super::take_record::block_folder_of(take_folder)?;
+    if let Some(meta) = super::take_record::read_for_take(take_folder) {
+        return Some((HistoryTarget::Kept(block.to_path_buf()), meta));
+    }
+    Some((
+        HistoryTarget::File(block.join(TAKE_FILE)),
+        SessionMeta::new(String::new(), 0),
+    ))
 }
 
 /// A take's render history, oldest first; empty when there is none.
@@ -246,7 +270,7 @@ fn update_history(
     change: impl FnOnce(&mut Vec<RenderAttempt>),
 ) -> std::io::Result<()> {
     let _guard = lock_or_recover(&HISTORY_WRITE);
-    let Some((path, mut meta)) = history_file(take_folder) else {
+    let Some((target, mut meta)) = history_file(take_folder) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "the take's dodstudio_take.json is unreadable or from a newer build; left as it is",
@@ -254,9 +278,14 @@ fn update_history(
     };
     meta.format = FORMAT;
     change(&mut meta.renders);
-    let json = serde_json::to_vec_pretty(&meta)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    std::fs::write(path, json)
+    match target {
+        HistoryTarget::Kept(block) => super::take_record::keep(&block, &meta),
+        HistoryTarget::File(path) => {
+            let json = serde_json::to_vec_pretty(&meta)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            std::fs::write(path, json)
+        }
+    }
 }
 
 /// Records an attempt as it starts (outcome `Started`).

@@ -11,14 +11,20 @@
 //!   take, inside a Destinations folder, before anything moves.
 //!   A wrong path must fail with a message, never delete a session, a block
 //!   holding several takes, or a drive.
-//! - **The take's history survives.** `dodstudio_take.json` (render history,
-//!   #438, and the capture FPS) stays where it is: in the block folder above a
-//!   `take0000`, which this never touches, or, when the take folder holds it
-//!   itself, by sending everything else in the folder and leaving the file.
+//! - **The take's history survives, and no empty-looking folder stays.**
+//!   `dodstudio_take.json` (render history, #438, the capture FPS) is kept as
+//!   a record in app data (`take_record`) and the whole block folder goes
+//!   (#1527), when the block holds nothing but the take and our own files.
+//!   A block holding anything else keeps its file where it is, as before: in
+//!   the block above a `take0000`, which this then never touches, or in the
+//!   take folder, by sending everything else and leaving the file. So does a
+//!   file this build can't read, which no record could copy. A session folder
+//!   left empty goes too.
 
 use std::path::{Path, PathBuf};
 
-use crate::hlcr::{scanner, take_meta};
+use crate::hlcr::take_meta::{self, SessionMeta};
+use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
@@ -27,12 +33,47 @@ pub struct TakeDeletion {
     pub take_folder: PathBuf,
     /// `<session>/<block>`, the key the take index and the clip names use.
     pub take_key: String,
-    /// What goes to the Recycle Bin: the folder itself (and the OBS state
-    /// file beside it), or everything in it but `dodstudio_take.json` when
-    /// the folder holds that file.
+    /// What goes to the Recycle Bin: the whole block folder when it holds
+    /// only the take and our own files; else the take folder (and the OBS
+    /// state file beside it), or everything in it but `dodstudio_take.json`
+    /// when the folder holds that file.
     pub recycle: Vec<PathBuf>,
     /// The size on disk of everything in `recycle`.
     pub size_bytes: u64,
+    /// Whether the whole block folder goes (#1527).
+    pub removes_block: bool,
+    /// The block folder and what its `dodstudio_take.json` says, kept in app
+    /// data before the folder goes. `None` when there's no file, or it stays.
+    pub record: Option<(PathBuf, SessionMeta)>,
+    /// The session folder above a block that goes, removed afterwards if
+    /// nothing is left in it. Only ever one strictly inside a Destinations
+    /// folder.
+    pub session_folder: Option<PathBuf>,
+}
+
+/// What a run of deletes tidied (#1527), for one activity-log line of counts.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Tidied {
+    /// Block folders that went whole.
+    pub folders_removed: usize,
+    /// Records kept in app data.
+    pub records_kept: usize,
+}
+
+impl Tidied {
+    /// Counts one take that went.
+    pub fn add(&mut self, deletion: &TakeDeletion) {
+        self.folders_removed += usize::from(deletion.removes_block);
+        self.records_kept += usize::from(deletion.record.is_some());
+    }
+}
+
+/// What deleting one take moves, before it is measured.
+struct Removal {
+    recycle: Vec<PathBuf>,
+    removes_block: bool,
+    record: Option<(PathBuf, SessionMeta)>,
+    session_folder: Option<PathBuf>,
 }
 
 /// Checks that `take_folder` is a take folder inside one of `capture_dirs`,
@@ -42,14 +83,109 @@ pub fn plan_take_deletion(
     capture_dirs: &[PathBuf],
 ) -> Result<TakeDeletion, String> {
     let key = check_take_folder(take_folder, capture_dirs)?;
-    let recycle = recycle_list(take_folder)?;
-    let size_bytes = recycle.iter().map(|p| size_on_disk(p)).sum();
+    let removal = match whole_block_removal(take_folder, capture_dirs)? {
+        Some(removal) => removal,
+        None => Removal {
+            recycle: recycle_list(take_folder)?,
+            removes_block: false,
+            record: None,
+            session_folder: None,
+        },
+    };
+    let size_bytes = removal.recycle.iter().map(|p| size_on_disk(p)).sum();
     Ok(TakeDeletion {
         take_folder: take_folder.to_path_buf(),
         take_key: key,
-        recycle,
+        recycle: removal.recycle,
         size_bytes,
+        removes_block: removal.removes_block,
+        record: removal.record,
+        session_folder: removal.session_folder,
     })
+}
+
+/// The whole block folder, record kept (#1527), when nothing in it but the
+/// take and our own files would go with it, it is a real folder strictly
+/// inside a Destinations folder, and any `dodstudio_take.json` it holds reads.
+/// `None` means delete the take the old way.
+fn whole_block_removal(
+    take_folder: &Path,
+    capture_dirs: &[PathBuf],
+) -> Result<Option<Removal>, String> {
+    let Some(block) = take_record::block_folder_of(take_folder) else {
+        return Ok(None);
+    };
+    let nested = block != take_folder;
+    if nested
+        && (is_link(block)
+            || !strictly_inside(block, capture_dirs)
+            || !holds_only_our_files_besides(block, take_folder)?)
+    {
+        return Ok(None);
+    }
+    let has_file = [take_folder, block]
+        .iter()
+        .any(|dir| dir.join(take_meta::TAKE_FILE).is_file());
+    let record = if has_file {
+        // Only the folder's own files count: a file further up stays.
+        match take_meta::read_on_disk(take_folder) {
+            Some(meta) => Some((block.to_path_buf(), meta)),
+            None => return Ok(None),
+        }
+    } else {
+        None
+    };
+    let session_folder = block
+        .parent()
+        .filter(|session| !is_link(session) && strictly_inside(session, capture_dirs))
+        .map(Path::to_path_buf);
+    Ok(Some(Removal {
+        recycle: vec![block.to_path_buf()],
+        removes_block: true,
+        record,
+        session_folder,
+    }))
+}
+
+/// Whether everything in `block` but `take_folder` is a file of ours
+/// (`take_meta::is_metadata`): then deleting the take leaves nothing a user
+/// put there.
+fn holds_only_our_files_besides(block: &Path, take_folder: &Path) -> Result<bool, String> {
+    let take_name = take_folder.file_name();
+    let entries = std::fs::read_dir(block)
+        .map_err(|e| crate::messages::take_delete::cant_be_listed(block.display(), e))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| crate::messages::take_delete::cant_be_listed(block.display(), e))?;
+        let name = entry.file_name();
+        if Some(name.as_os_str()) == take_name {
+            continue;
+        }
+        let is_file = entry.file_type().map(|t| t.is_file()).unwrap_or(false);
+        if !(is_file && take_meta::is_metadata(&name)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(true)
+}
+
+/// Whether `path` resolves to a folder strictly inside one of
+/// `capture_dirs`. Canonical on both sides, so `..`, a different case or a
+/// junction in the capture path can't place it somewhere it isn't.
+fn strictly_inside(path: &Path, capture_dirs: &[PathBuf]) -> bool {
+    let Ok(canonical) = path.canonicalize() else {
+        return false;
+    };
+    capture_dirs
+        .iter()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .any(|dir| canonical != dir && canonical.starts_with(&dir))
 }
 
 /// The safety check: `Ok` with the take's key only for a real take folder
@@ -75,16 +211,10 @@ pub fn check_take_folder(take_folder: &Path, capture_dirs: &[PathBuf]) -> Result
         ));
     }
 
-    // Canonical on both sides, so `..`, a different case or a junction in the
-    // capture path can't place the take somewhere it isn't.
-    let canonical = take_folder
+    take_folder
         .canonicalize()
         .map_err(|e| crate::messages::take_delete::cant_be_resolved(take_folder.display(), e))?;
-    let inside_a_capture_dir = capture_dirs
-        .iter()
-        .filter_map(|dir| dir.canonicalize().ok())
-        .any(|dir| canonical != dir && canonical.starts_with(&dir));
-    if !inside_a_capture_dir {
+    if !strictly_inside(take_folder, capture_dirs) {
         return Err(crate::messages::take_delete::outside_destinations(
             take_folder.display(),
         ));
@@ -156,13 +286,15 @@ pub fn size_on_disk(path: &Path) -> u64 {
         .sum()
 }
 
-/// Sends a checked take to the Recycle Bin.
+/// Sends a checked take to the Recycle Bin, its record kept first.
 pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
+    keep_record(deletion)?;
     let errors: Vec<String> = crate::sys::recycle_bin::recycle(deletion.recycle.clone(), |_| {})
         .into_iter()
         .flatten()
         .collect();
     if errors.is_empty() {
+        remove_emptied_session(deletion);
         return Ok(());
     }
     Err(crate::messages::take_delete::could_not_recycle(
@@ -171,12 +303,41 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
     ))
 }
 
+/// Keeps the take's record in app data before its folder goes. A record that
+/// can't be kept stops the delete: the history must never go with the folder.
+fn keep_record(deletion: &TakeDeletion) -> Result<(), String> {
+    let Some((block, meta)) = &deletion.record else {
+        return Ok(());
+    };
+    take_record::keep(block, meta).map_err(|e| {
+        crate::messages::take_delete::could_not_keep_record(deletion.take_folder.display(), e)
+    })
+}
+
+/// Removes the session folder once its last block folder has gone. Only an
+/// empty real folder: `remove_dir` refuses one holding anything, so nothing
+/// goes with it, and there is nothing to send to the Recycle Bin. Best
+/// effort: a session folder left behind is only untidy.
+fn remove_emptied_session(deletion: &TakeDeletion) {
+    let Some(session) = &deletion.session_folder else {
+        return;
+    };
+    if is_link(session) {
+        return;
+    }
+    let empty = std::fs::read_dir(session).is_ok_and(|mut entries| entries.next().is_none());
+    if empty {
+        let _ = std::fs::remove_dir(session);
+    }
+}
+
 /// Deletes a take for good: the automatic mode's permanent choice (#644). The
 /// Recycle Bin frees no space until it is emptied, so "only when space is
 /// needed" has to delete outright.
 ///
 /// Same check and same file list as `recycle_take`, so the render history
-/// stays and nothing outside a take folder goes. It plans again here, right
+/// stays (beside the take or kept in app data) and nothing outside a take's
+/// block folder goes. It plans again here, right
 /// before anything is removed, rather than trusting a plan made earlier: the
 /// disk may have changed, and a wrong path must still fail with a message.
 pub fn delete_take_permanently(
@@ -184,10 +345,12 @@ pub fn delete_take_permanently(
     capture_dirs: &[PathBuf],
 ) -> Result<TakeDeletion, String> {
     let plan = plan_take_deletion(take_folder, capture_dirs)?;
+    keep_record(&plan)?;
     for path in &plan.recycle {
         remove_path(path)
             .map_err(|e| crate::messages::take_delete::could_not_delete(path.display(), e))?;
     }
+    remove_emptied_session(&plan);
     Ok(plan)
 }
 
@@ -232,6 +395,18 @@ mod tests {
         vec![capture.path().to_path_buf()]
     }
 
+    /// Points the kept records at a scratch folder of the test's own.
+    fn records(tag: &str) -> Scratch {
+        let store = Scratch::new(format_args!("take_delete_records_{tag}"));
+        take_record::use_store_for_test(store.path());
+        store
+    }
+
+    /// Something of the user's in the block folder, so the block stays.
+    fn add_user_file(block: &Path) {
+        std::fs::write(block.join("notes.txt"), b"mine").unwrap();
+    }
+
     #[test]
     fn a_take_inside_a_capture_folder_is_planned_whole_with_its_size() {
         let (capture, take) = capture_with_take("whole");
@@ -240,33 +415,134 @@ mod tests {
             plan.take_key,
             "session_20261011_120000/dodstudio_chain_01_b0"
         );
-        assert_eq!(plan.recycle, vec![take.clone()]);
+        assert_eq!(plan.recycle, vec![take.parent().unwrap().to_path_buf()]);
+        assert!(plan.removes_block);
+        assert_eq!(plan.record, None, "no history file to keep");
         assert_eq!(plan.size_bytes, 7 + 3 + 3);
     }
 
     #[test]
-    fn the_history_file_in_the_block_folder_is_never_in_the_plan() {
+    fn a_block_holding_only_the_take_and_its_history_goes_whole_with_its_record() {
         let (capture, take) = capture_with_take("block_history");
         let block = take.parent().unwrap().to_path_buf();
-        take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        let meta = take_meta::SessionMeta::new("s", 120);
+        take_meta::write(&block, &meta).unwrap();
+        std::fs::write(block.join(crate::obs::take_state::FILE), b"{}").unwrap();
         let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
-        assert_eq!(plan.recycle, vec![take.clone()]);
-        assert!(
-            plan.recycle
-                .iter()
-                .all(|p| !block.join(take_meta::TAKE_FILE).starts_with(p))
-        );
+        assert_eq!(plan.recycle, vec![block.clone()]);
+        assert_eq!(plan.record, Some((block.clone(), meta)));
+        assert_eq!(plan.session_folder.as_deref(), block.parent());
     }
 
     #[test]
-    fn a_take_folder_holding_the_history_file_keeps_it() {
+    fn a_block_holding_anything_else_keeps_the_history_file_beside_it() {
+        let (capture, take) = capture_with_take("block_other");
+        let block = take.parent().unwrap().to_path_buf();
+        take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        add_user_file(&block);
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert_eq!(plan.recycle, vec![take.clone()]);
+        assert!(!plan.removes_block);
+        assert_eq!(plan.record, None);
+    }
+
+    #[test]
+    fn a_block_holding_a_second_take_stays() {
+        let (capture, take) = capture_with_take("block_two_takes");
+        let block = take.parent().unwrap().to_path_buf();
+        let second = block.join("take0001");
+        std::fs::create_dir_all(second.join("all")).unwrap();
+        std::fs::write(second.join("all").join("00000.bmp"), b"b").unwrap();
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert_eq!(plan.recycle, vec![take.clone()]);
+        assert!(!plan.removes_block);
+    }
+
+    #[test]
+    fn a_take_folder_holding_the_history_file_keeps_it_when_its_block_stays() {
         let (capture, take) = capture_with_take("own_history");
         take_meta::write(&take, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        add_user_file(take.parent().unwrap());
         let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
         let mut recycle = plan.recycle.clone();
         recycle.sort();
         assert_eq!(recycle, vec![take.join("all"), take.join("sound.wav")]);
         assert_eq!(plan.size_bytes, 7 + 3 + 3, "the history file was counted");
+    }
+
+    #[test]
+    fn a_history_file_this_build_cannot_read_stays_with_its_block() {
+        let (capture, take) = capture_with_take("unreadable_history");
+        let block = take.parent().unwrap().to_path_buf();
+        std::fs::write(block.join(take_meta::TAKE_FILE), b"{not json").unwrap();
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert_eq!(plan.recycle, vec![take.clone()]);
+        assert_eq!(plan.record, None);
+    }
+
+    #[test]
+    fn a_block_straight_inside_the_capture_folder_never_takes_the_capture_folder() {
+        let capture = Scratch::new("take_delete_flat");
+        let take = capture.join("dodstudio_chain_01_b0").join("take0000");
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(take.join("sound.wav"), b"wavdata").unwrap();
+        std::fs::write(take.join("all").join("00000.bmp"), b"bmp").unwrap();
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert_eq!(plan.recycle, vec![take.parent().unwrap().to_path_buf()]);
+        assert_eq!(
+            plan.session_folder, None,
+            "the capture folder is not a session"
+        );
+    }
+
+    #[test]
+    fn a_deleted_take_s_history_reads_from_its_kept_record() {
+        let _records = records("reads_back");
+        let (capture, take) = capture_with_take("reads_back");
+        let block = take.parent().unwrap().to_path_buf();
+        take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        assert!(!block.exists(), "the block folder is gone");
+        assert_eq!(take_meta::recorded_fps(&take), Some(120));
+        assert_eq!(take_meta::recorded_fps(&block), Some(120));
+    }
+
+    #[test]
+    fn the_emptied_session_folder_goes_and_one_with_another_block_stays() {
+        let _records = records("session");
+        let (capture, take) = capture_with_take("session");
+        let block = take.parent().unwrap().to_path_buf();
+        let session = block.parent().unwrap().to_path_buf();
+        let other = session.join("dodstudio_chain_02_b0");
+        std::fs::create_dir_all(&other).unwrap();
+        delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        assert!(session.is_dir(), "another block is still in it");
+        std::fs::remove_dir(&other).unwrap();
+
+        let (capture, take) = capture_with_take("session_last");
+        let session = take.parent().unwrap().parent().unwrap().to_path_buf();
+        delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        assert!(!session.exists(), "its last block went");
+        assert!(capture.path().is_dir(), "the capture folder stays");
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_kept_stops_the_delete() {
+        let store = Scratch::new("take_delete_records_blocked");
+        // A file where the store's folder would go: nothing can be kept.
+        let blocked = store.join("not_a_folder");
+        std::fs::write(&blocked, b"x").unwrap();
+        take_record::use_store_for_test(&blocked);
+        let (capture, take) = capture_with_take("record_blocked");
+        let block = take.parent().unwrap().to_path_buf();
+        take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        let err = delete_take_permanently(&take, &dirs(&capture)).unwrap_err();
+        assert!(err.contains("Couldn't keep the record"), "{err}");
+        assert!(
+            block.join(take_meta::TAKE_FILE).is_file(),
+            "nothing removed"
+        );
+        assert!(take.join("sound.wav").is_file(), "nothing removed");
     }
 
     #[test]
@@ -328,22 +604,37 @@ mod tests {
     }
 
     #[test]
-    fn a_permanent_delete_removes_the_take_and_keeps_its_history() {
+    fn a_permanent_delete_removes_the_block_and_keeps_its_history_in_app_data() {
+        let _records = records("permanent_whole");
         let (capture, take) = capture_with_take("permanent_whole");
         let block = take.parent().unwrap().to_path_buf();
-        take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        let meta = take_meta::SessionMeta::new("s", 120);
+        take_meta::write(&block, &meta).unwrap();
         let plan = delete_take_permanently(&take, &dirs(&capture)).expect("a real take");
-        assert_eq!(plan.size_bytes, 7 + 3 + 3);
-        assert!(!take.exists(), "the take folder is gone");
-        assert!(block.join(take_meta::TAKE_FILE).is_file(), "history kept");
+        assert!(plan.size_bytes > 7 + 3 + 3, "the history file was counted");
+        assert!(!block.exists(), "the block folder is gone");
+        assert_eq!(take_record::read(&block), Some(meta), "history kept");
     }
 
     #[test]
     fn deleting_a_take_removes_its_obs_state_and_keeps_the_history() {
+        let _records = records("obs_state");
         let (capture, take) = capture_with_take("obs_state");
         let block = take.parent().unwrap().to_path_buf();
         take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
         std::fs::write(block.join(crate::obs::take_state::FILE), b"{}").unwrap();
+        delete_take_permanently(&take, &dirs(&capture)).unwrap();
+        assert!(!block.exists());
+        assert!(take_record::read(&block).is_some(), "history kept");
+    }
+
+    #[test]
+    fn deleting_a_take_in_a_block_that_stays_removes_its_obs_state_and_keeps_the_file() {
+        let (capture, take) = capture_with_take("obs_state_stays");
+        let block = take.parent().unwrap().to_path_buf();
+        take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        std::fs::write(block.join(crate::obs::take_state::FILE), b"{}").unwrap();
+        add_user_file(&block);
         delete_take_permanently(&take, &dirs(&capture)).unwrap();
         assert!(!take.exists());
         assert!(!block.join(crate::obs::take_state::FILE).exists());
@@ -354,6 +645,7 @@ mod tests {
     fn a_permanent_delete_of_a_folder_holding_its_history_keeps_the_file() {
         let (capture, take) = capture_with_take("permanent_own_history");
         take_meta::write(&take, &take_meta::SessionMeta::new("s", 120)).unwrap();
+        add_user_file(take.parent().unwrap());
         delete_take_permanently(&take, &dirs(&capture)).unwrap();
         let left: Vec<_> = std::fs::read_dir(&take)
             .unwrap()

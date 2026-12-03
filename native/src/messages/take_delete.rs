@@ -55,6 +55,13 @@ pub fn could_not_delete(path: impl Display, err: impl Display) -> String {
     format!("Couldn't delete {path}: {err}")
 }
 
+/// The take's record couldn't be kept in app data (#1527), so its folder stays.
+pub fn could_not_keep_record(folder: impl Display, err: impl Display) -> String {
+    format!(
+        "Couldn't keep the record of {folder} in Studio's app data, so it was not deleted: {err}"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,5 +101,9 @@ mod tests {
             "Couldn't move t to the Recycle Bin: a; b"
         );
         assert_eq!(could_not_delete("p", "e"), "Couldn't delete p: e");
+        assert_eq!(
+            could_not_keep_record("t", "e"),
+            "Couldn't keep the record of t in Studio's app data, so it was not deleted: e"
+        );
     }
 }

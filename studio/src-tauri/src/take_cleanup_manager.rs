@@ -31,7 +31,7 @@ use native::hlcr::take_cleanup::{
     plan_room,
 };
 use native::hlcr::take_delete::{
-    TakeDeletion, delete_take_permanently, plan_take_deletion, recycle_take,
+    TakeDeletion, Tidied, delete_take_permanently, plan_take_deletion, recycle_take,
 };
 use native::log_markdown;
 use serde::Serialize;
@@ -157,6 +157,9 @@ struct Done {
     deleted: Vec<Removed>,
     failed: Vec<Failure>,
     short: Option<Short>,
+    /// Counted for the activity log only (#1527).
+    #[serde(skip)]
+    tidied: Tidied,
 }
 
 impl Done {
@@ -171,6 +174,7 @@ impl Done {
             deleted: Vec::new(),
             failed: Vec::new(),
             short: None,
+            tidied: Tidied::default(),
         }
     }
 
@@ -189,6 +193,7 @@ impl Done {
                     method,
                     why,
                 ));
+                self.tidied.add(&plan);
                 self.deleted.push(Removed {
                     take_folder: plan.take_folder.to_string_lossy().into_owned(),
                     take_key: plan.take_key,
@@ -202,6 +207,16 @@ impl Done {
                     error,
                 });
             }
+        }
+    }
+
+    /// One line of counts for the whole run, when any block folder went.
+    fn log_tidied(&self) {
+        if self.tidied.folders_removed > 0 {
+            log_markdown(&crate::messages::take_cleanup::take_cleanup_folders_tidied(
+                self.tidied.folders_removed,
+                self.tidied.records_kept,
+            ));
         }
     }
 
@@ -411,6 +426,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             };
             done.record(why, method, path, outcome);
         }
+        done.log_tidied();
         if report {
             progress.report(step, total, total);
             // Sent even when nothing went, so the progress bar goes away.
@@ -535,6 +551,7 @@ pub(crate) fn make_room(
         let outcome = delete_take_permanently(&plan.take_folder, &dirs);
         done.record(why, AfterFinish::Delete, &plan.take_folder, outcome);
     }
+    done.log_tidied();
     // The job's own space check runs next, within the free-space cache's 2 s,
     // and would still see the deleted takes' bytes as taken.
     native::sys::disk::forget_free_space();
