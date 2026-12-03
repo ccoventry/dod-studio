@@ -12,7 +12,9 @@
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
-use native::hlcr::take_delete::{TakeDeletion, plan_take_deletion, recycle_take};
+use native::hlcr::take_delete::{
+    TakeDeletion, Tidied, plan_take_deletion, recycle_take, remove_emptied_session,
+};
 use native::log_markdown;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -81,6 +83,39 @@ pub(crate) fn capture_dirs(settings: &SettingsManager) -> Vec<PathBuf> {
         .filter(|d| !d.trim().is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+/// Whether a capture batch may still write into `session`, so the emptied
+/// folder stays (`take_delete::remove_emptied_session`): a batch of this
+/// Studio's is running, a game with HLAE in it is running (a batch outlives a
+/// Studio restart, #545, and the reopened Studio isn't watching it: the same
+/// check the catch-up waits on), or a manifest still "planned" names it.
+pub(crate) fn session_in_use(app: &AppHandle, session: &Path) -> bool {
+    use tauri::Manager;
+    app.state::<crate::capture_manager::CaptureManager>()
+        .is_running()
+        || !crate::batch_catch_up::games_that_may_be_capturing().is_empty()
+        || {
+            let planned =
+                crate::manifest_file::read_planned_in(&crate::manifest_file::manifests_dir());
+            captures_into(
+                planned
+                    .iter()
+                    .flat_map(|m| &m.blocks)
+                    .map(|b| b.take_folder.as_path()),
+                session,
+            )
+        }
+}
+
+/// Whether any of `take_folders` (the blocks of manifests whose batch never
+/// reached an outcome) lies in `session`.
+fn captures_into<'a>(take_folders: impl IntoIterator<Item = &'a Path>, session: &Path) -> bool {
+    take_folders.into_iter().any(|take| {
+        native::hlcr::take_record::block_folder_of(take)
+            .and_then(Path::parent)
+            .is_some_and(|s| native::hlcr::take_record::same_folder(s, session))
+    })
 }
 
 /// `take_delete_progress` events: which step, and takes done of total. At most
@@ -189,11 +224,12 @@ pub async fn delete_take_folders(
     render.remove_take_rows(&app, &folders)?;
 
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
-        let mut progress = Progress::new(app, "recycling", plans.len());
+        let mut progress = Progress::new(app.clone(), "recycling", plans.len());
         let mut result = DeleteTakesResult {
             deleted: Vec::new(),
             failed: Vec::new(),
         };
+        let mut tidied = Tidied::default();
         for (i, (folder, plan)) in plans.iter().enumerate() {
             progress.report(i);
             match recycle_take(plan) {
@@ -203,6 +239,10 @@ pub async fn delete_take_folders(
                         plan.size_bytes,
                     ));
                     result.deleted.push(TakeSize::of(folder, plan));
+                    tidied.add(plan);
+                    if remove_emptied_session(plan, |s| session_in_use(&app, s)) {
+                        tidied.sessions_removed += 1;
+                    }
                 }
                 Err(error) => {
                     log_markdown(&crate::messages::take_delete::delete_failed(&error));
@@ -214,6 +254,13 @@ pub async fn delete_take_folders(
             }
         }
         progress.report(plans.len());
+        if tidied.folders_removed > 0 {
+            log_markdown(&crate::messages::take_delete::folders_tidied(
+                tidied.folders_removed,
+                tidied.sessions_removed,
+                tidied.records_kept,
+            ));
+        }
         result
     }))
     .await
@@ -246,6 +293,17 @@ mod tests {
                 .unwrap()
                 .contains("isn't in the Render tab's list")
         );
+    }
+
+    #[test]
+    fn a_planned_batch_s_session_is_in_use_and_another_is_not() {
+        let blocks = [
+            Path::new("D:/cap/session_1/dodstudio_chain_01_b0"),
+            Path::new("D:/cap/session_1/dodstudio_chain_01_b1/take0000"),
+        ];
+        assert!(captures_into(blocks, Path::new("d:/CAP/session_1/")));
+        assert!(!captures_into(blocks, Path::new("D:/cap/session_2")));
+        assert!(!captures_into([], Path::new("D:/cap/session_1")));
     }
 
     #[test]

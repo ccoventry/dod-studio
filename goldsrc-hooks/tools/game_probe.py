@@ -89,7 +89,9 @@ cuts its launch command line at every '-'; `--at-launch` plays a copy named
 dodstudio_probe.dem instead, deleted afterwards.
 
 The report (report.md + report.json) and screenshots go to
-local/game-probe/<timestamp>/. Exit code 0 when every expect passed and the
+<test folder>/game-probe/<timestamp>/, where the test folder is
+the DS_TEST_OUT environment variable, else the system temp
+folder's dodstudio-tests. Exit code 0 when every expect passed and the
 game neither crashed nor exited early; 1 otherwise; 2 when it refused to run.
 Needs Pillow for screenshots.
 """
@@ -102,6 +104,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import winreg
 from ctypes import wintypes
@@ -710,12 +713,19 @@ def find_new_hl(before, timeout=45):
     return None
 
 
+def default_test_out():
+    # Outside the repo so a probe's screenshots never land in a checkout.
+    env = os.environ.get("DS_TEST_OUT")
+    return (Path(env) if env else Path(tempfile.gettempdir()) / "dodstudio-tests").resolve()
+
+
 # ── Run ──────────────────────────────────────────────────────────────────────
 
 def run(args):
     install, hl, hlae, afx, dll = preflight(args)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = Path(args.out or REPO / "local" / "game-probe" / stamp)
+    # Absolute: the game resolves mirv_movie_filename against its own folder, Python against its cwd.
+    out = Path(args.out or default_test_out() / "game-probe" / stamp).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
     console = Tail(install / "qconsole.log")
@@ -1019,7 +1029,7 @@ def main():
                         "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059)")
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
-    p.add_argument("--out", help="report folder (default: local/game-probe/<timestamp>)")
+    p.add_argument("--out", help="report folder (default: $DS_TEST_OUT/game-probe/<timestamp>, else <system temp>/dodstudio-tests/game-probe/<timestamp>)")
     p.add_argument("--check", action="store_true", help="only run the refusal checks")
     args = p.parse_args()
     try:
