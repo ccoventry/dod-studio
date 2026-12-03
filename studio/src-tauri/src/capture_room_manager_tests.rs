@@ -1,5 +1,6 @@
 use super::lines::slip_line;
 use super::*;
+use native::hlcr::capture_room::{RoomDecision, RoomInputs, decide};
 
 fn block(start: i32, stop: i32) -> CaptureBlock {
     CaptureBlock {
@@ -512,4 +513,139 @@ fn a_watch_never_moves_back() {
     };
     assert_eq!(state.clip_started(&blocks, Some(300), true), None);
     assert_eq!(state.watching, Some(2));
+}
+
+/// A batch whose first clip started, its room check running.
+fn checking(blocks: &[RoomBlock]) -> State {
+    let mut state = State::default();
+    assert_eq!(state.clip_started(blocks, Some(100), true), Some(0));
+    assert_eq!(
+        state.next_check(&AtomicBool::new(false)),
+        Some(1),
+        "the worker checks the boundary after the clip"
+    );
+    state
+}
+
+/// #1614: nothing moved while the check measured: the hold starts where it
+/// was measured.
+#[test]
+fn a_hold_begins_where_it_was_measured() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = checking(&blocks);
+    assert_eq!(
+        state.begin_hold(1, 3, &AtomicBool::new(false)),
+        HoldStart::Begun {
+            at: 1,
+            slipped: vec![]
+        }
+    );
+    assert_eq!(state.watching, Some(1));
+}
+
+/// #1614 (B1 of #1637's review): block 1 started while the check for its
+/// boundary measured. The hold goes to the boundary after it, not nowhere.
+#[test]
+fn a_hold_overtaken_by_a_clip_begins_at_the_boundary_after_it() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = checking(&blocks);
+    assert_eq!(state.clip_started(&blocks, Some(300), true), None);
+    assert_eq!(
+        state.begin_hold(1, 3, &AtomicBool::new(false)),
+        HoldStart::Begun {
+            at: 2,
+            slipped: vec![1]
+        }
+    );
+    assert_eq!(state.watching, Some(2));
+    assert!(state.slipped.is_empty());
+}
+
+#[test]
+fn no_second_hold_begins_while_one_is_on() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = checking(&blocks);
+    state.start_watch(1);
+    assert_eq!(
+        state.begin_hold(1, 3, &AtomicBool::new(false)),
+        HoldStart::Over
+    );
+}
+
+/// The batch ended while the check measured: no hold after `finish`.
+#[test]
+fn no_hold_begins_after_the_batch_ended() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = checking(&blocks);
+    state.finished = true;
+    assert_eq!(
+        state.begin_hold(1, 3, &AtomicBool::new(false)),
+        HoldStart::Over
+    );
+    assert_eq!(state.watching, None);
+}
+
+/// B4 of #1637's review: the batch was cancelled (before `finish` runs)
+/// while the check measured: no hold.
+#[test]
+fn no_hold_begins_once_the_batch_is_cancelled() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = checking(&blocks);
+    assert_eq!(
+        state.begin_hold(1, 3, &AtomicBool::new(true)),
+        HoldStart::Over
+    );
+    assert_eq!(state.watching, None);
+}
+
+/// One room-check worker at a time (B3 of #1637's review): a clip starting
+/// while it runs starts none, and once it ends the next start does.
+#[test]
+fn one_room_check_runs_at_a_time() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = checking(&blocks);
+    assert_eq!(state.clip_started(&blocks, Some(300), true), None);
+    let cancel = AtomicBool::new(false);
+    assert_eq!(state.next_check(&cancel), Some(2), "the newest boundary");
+    assert_eq!(state.next_check(&cancel), None, "nothing new started");
+    assert!(!state.checking);
+    assert_eq!(state.clip_started(&blocks, Some(500), true), Some(2));
+}
+
+/// The worker stops once the batch is cancelled, even with a clip waiting.
+#[test]
+fn the_room_check_stops_once_the_batch_is_cancelled() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400), block(500, 600)]);
+    let mut state = checking(&blocks);
+    assert_eq!(state.clip_started(&blocks, Some(300), true), None);
+    assert_eq!(state.next_check(&AtomicBool::new(true)), None);
+    assert!(!state.checking);
+}
+
+/// A watcher waking after its batch ended leaves the Render tab's room
+/// volume alone: a newer batch may own it.
+#[test]
+fn an_ended_batch_no_longer_owns_the_room_volume() {
+    let mut state = State::default();
+    assert!(state.room_volume_is_ours());
+    state.finished = true;
+    assert!(!state.room_volume_is_ours());
+}
+
+/// Each block's drive key is read once, when the batch starts and before
+/// HLAE creates the block's folder. It is the key a live read gives once the
+/// folder exists, so the Render tab's room volume and the export drives,
+/// read live, agree with it (#1637's review asked).
+#[test]
+fn a_block_keeps_the_drive_key_its_folder_has_once_written() {
+    let root = crate::test_support::Scratch::new("rwc_drive_key");
+    let folder = root.path().join("session").join("clip_b0");
+    let blocks = room_blocks(&[CaptureBlock {
+        take_folder: folder.clone(),
+        ..block(100, 200)
+    }]);
+    std::fs::create_dir_all(&folder).unwrap();
+    let live = volume_of(&folder);
+    assert!(!live.is_empty());
+    assert_eq!(blocks[0].volume, live);
 }

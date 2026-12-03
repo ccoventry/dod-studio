@@ -156,9 +156,10 @@ export function matchesInQueue() {
  * Its progress goes on the queue's line and bar (queue_progress.js, #951):
  * `within` is a scan's place, when the grouping is the scan's last step;
  * otherwise it is a job of its own, unless something else has the line,
- * and the line it found comes back when it's done.
+ * and the line it found comes back when it's done. `onGrouped(grouping)` is
+ * handed each answer, for the split halves it carries (demo_groups.js, #1646).
  */
-export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDefault = () => false }) {
+export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDefault = () => false, onGrouped = () => {} }) {
   let previous = new Map();
   let running = false;
   let queued = null;
@@ -178,6 +179,8 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     if (!demos.length) {
       currentMatches = [];
       previous = new Map();
+      // Nothing left to group: a question about demos now gone goes too.
+      onGrouped({ demos: [], matches: [], split_halves: [] });
       return;
     }
     running = true;
@@ -192,6 +195,7 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
       currentMatches = applyGrouping(getDemos(), grouping, numbers);
       previous = new Map(getDemos().filter((d) => d.match_info).map((d) => [d.path, d.match_info.match]));
       renderQueue();
+      onGrouped(grouping);
     } catch {
       // ipc_bridge already said why.
     } finally {

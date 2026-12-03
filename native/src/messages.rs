@@ -16,6 +16,7 @@
 
 pub mod bsp;
 pub mod decal_probe;
+pub mod demo_groups;
 pub mod downloads;
 pub mod engine_build;
 pub mod game_reuse;

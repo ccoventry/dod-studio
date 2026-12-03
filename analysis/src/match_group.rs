@@ -222,10 +222,11 @@ pub fn trim_for_grouping(analysis: &mut Analysis) {
     s.objectives = Default::default();
 }
 
-/// What the grouping needs from one demo.
-struct Features<'a> {
-    analysis: &'a Analysis,
-    map: String,
+/// What the grouping needs from one demo. The split-half detection
+/// (`half_parts.rs`) reads it too.
+pub(crate) struct Features<'a> {
+    pub(crate) analysis: &'a Analysis,
+    pub(crate) map: String,
     modified_unix_secs: Option<u64>,
     playback_secs: f64,
     /// Global id → (name, side), for ids that name a player across demos.
@@ -237,7 +238,7 @@ struct Features<'a> {
     /// Kills after the match went live (`kill_streaks` restart at live).
     kills: usize,
     /// The recording player's id (POV), or `hltv:<proxy name>` (HLTV).
-    recorder: Option<String>,
+    pub(crate) recorder: Option<String>,
     /// Recording seconds (`real_offset`) when the match went live; 0 when it
     /// never did in this recording.
     live_secs: f64,
@@ -245,14 +246,14 @@ struct Features<'a> {
     /// go live (the scoreboard-zeroing Reset→Start).
     clock_at_live: Option<f64>,
     /// The server clock at the recording's first and last frame.
-    clock_start: f64,
-    clock_end: f64,
+    pub(crate) clock_start: f64,
+    pub(crate) clock_end: f64,
     /// The half the server announced, if it did.
     announced: Option<u8>,
 }
 
 impl<'a> Features<'a> {
-    fn of(analysis: &'a Analysis, modified_unix_secs: Option<u64>) -> Self {
+    pub(crate) fn of(analysis: &'a Analysis, modified_unix_secs: Option<u64>) -> Self {
         let s = &analysis.state;
         let mut map = analysis
             .demo_info
@@ -467,7 +468,7 @@ fn end_chat(demos: &[&Features]) -> (usize, usize) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Relation {
+pub(crate) enum Relation {
     SameHalf,
     OtherHalf,
     Unrelated,
@@ -518,7 +519,7 @@ fn tag_relation(a: &Features, b: &Features) -> Relation {
     }
 }
 
-fn relation(a: &Features, b: &Features) -> Relation {
+pub(crate) fn relation(a: &Features, b: &Features) -> Relation {
     if a.map != b.map {
         return Relation::Unrelated;
     }

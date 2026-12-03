@@ -148,6 +148,31 @@ test("+ Add Folder's folder shows in the Explorer's Recent list straight away", 
   await expect(quickLinks).toContainText('Recent');
 });
 
+test('a scan that finds one half split by reconnects asks to group it, and Group badges the parts (#1646)', async ({ page }) => {
+  await page.addInitScript(() => {
+    const demo = (n) => ({
+      name: `h1_p${n}.dem`, path: `H:/added/h1_p${n}.dem`, file_key: `${100 + n}-k${n}`, streaks: [],
+      map_name: 'dod_saints2_b2', is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'stealth',
+    });
+    Object.assign(window.__mockInvokeHandlers, {
+      'plugin:dialog|open': () => 'H:/added',
+      scan_directory: () => ({ demos: [demo(1), demo(2)], unchanged: 0, copies: [], cancelled: false }),
+      queue_match_groups: () => ({ demos: [], matches: [], split_halves: [{
+        paths: ['H:/added/h1_p1.dem', 'H:/added/h1_p2.dem'], map: 'dod_saints2_b2', recorder: '765',
+        recorder_name: 'stealth', server: 'K@R - Atlanta', confidence: 'Strong', reason: 'part 2 starts 15 s after part 1',
+      }] }),
+      scan_demo_folders: () => [],
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  const prompt = page.locator('#toast-container .toast', { hasText: 'look like one half' });
+  await expect(prompt).toContainText('These 2 demos look like one half of a match (stealth, dod_saints2_b2, K@R - Atlanta)');
+  await prompt.getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(page.locator('#master-demo-table-body .demo-group-badge')).toHaveText(['Part 1/2', 'Part 2/2']);
+});
+
 test("Browse for hl.exe saves it and warns about an engine build the hook wasn't checked against", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {

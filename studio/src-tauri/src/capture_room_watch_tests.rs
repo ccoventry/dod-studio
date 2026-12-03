@@ -141,8 +141,18 @@ impl Fake {
         self.events.borrow_mut().push(event);
     }
 
+    /// Runs a watch begun for the block the state waits on, its boundary
+    /// already said by the hold's first line.
     fn run(&self) -> Vec<Event> {
-        run_watch(self);
+        let next = self.state.borrow().watching.expect("a hold to watch");
+        self.run_from(WatchStart {
+            next,
+            announced: true,
+        })
+    }
+
+    fn run_from(&self, start: WatchStart) -> Vec<Event> {
+        run_watch(self, start);
         self.events.borrow().clone()
     }
 }
@@ -754,4 +764,43 @@ fn a_hold_state_has_the_name_the_frontend_words_it_by() {
     assert_eq!(HoldState::of(true), HoldState::Held);
     assert_eq!(HoldState::Holding.wire_name(), "holding");
     assert_eq!(HoldState::Held.wire_name(), "held");
+}
+
+/// #1614: the room check begins the hold for block 1 and lets go of the
+/// lock; block 1's clip starts before the watcher's first look and moves
+/// the watch to block 2. The watcher, begun for block 1, reports that move
+/// with its lines instead of starting on block 2 as if nothing slipped.
+#[test]
+fn a_clip_starting_before_the_first_look_moves_the_watch_with_its_lines() {
+    let fake = Fake::new(|_, _| scene(fits()));
+    fake.start_clip(300);
+    assert_eq!(fake.state.borrow().watching, Some(2));
+    let events = fake.run_from(WatchStart {
+        next: 1,
+        announced: true,
+    });
+    assert_eq!(events[0], Event::Moved(2));
+    assert_eq!(*fake.moves.borrow(), vec![(1, vec![1], None)]);
+    assert_eq!(events[1], Event::Boundary(2));
+}
+
+/// #1614: a hold that landed past the boundary its check measured (clips
+/// slipped while it walked) says what its own boundary needs on the first
+/// look.
+#[test]
+fn a_hold_that_landed_further_on_says_its_boundary_on_the_first_look() {
+    let fake = Fake::new(|_, _| scene(fits()));
+    let events = fake.run_from(WatchStart {
+        next: 1,
+        announced: false,
+    });
+    assert_eq!(events[0], Event::Boundary(1));
+}
+
+/// A hold whose first line said its boundary doesn't say it again.
+#[test]
+fn a_hold_begun_where_it_was_measured_says_no_boundary_line() {
+    let fake = Fake::new(|_, _| scene(fits()));
+    let events = fake.run();
+    assert!(!events.contains(&Event::Boundary(1)));
 }

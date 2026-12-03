@@ -60,7 +60,7 @@ const today = () => {
 
 /** A session as main.js wires it, on the in-memory disk. */
 function openSession() {
-  const app = { demos: [], takeIndex: {}, teams: null, review: null };
+  const app = { demos: [], takeIndex: {}, teams: null, review: null, demoGroups: undefined };
   const session = createProjectSession({
     getDemos: () => app.demos,
     replaceDemos: (demos) => { app.demos = demos; },
@@ -72,6 +72,8 @@ function openSession() {
     checkMissingDemos: async () => {},
     getReviewSettings: () => app.review,
     setReviewSettings: (review) => { app.review = review; },
+    getDemoGroups: () => app.demoGroups,
+    setDemoGroups: (raw) => { app.demoGroups = raw ?? undefined; },
   });
   return { app, session };
 }
@@ -445,3 +447,20 @@ describe('Rescan Recent Sessions', () => {
   });
 });
 
+
+describe('demo groups (#1646)', () => {
+  const groups = [{ keys: ['1001-a', '1002-b', '1003-c'], decision: 'grouped' }, { keys: ['2001-d', '2002-e'], decision: 'never' }];
+
+  it('are saved in the project and read back on open', async () => {
+    const { data } = await openAndSave({ ...projectSchema1(), demoGroups: groups });
+    expect(data.demoGroups).toEqual(groups);
+    const { app, session } = openSession();
+    await session.loadProjectFile(PATH);
+    expect(app.demoGroups).toEqual(groups);
+  });
+
+  it('a project without them saves none', async () => {
+    const { data } = await openAndSave(projectSchema1());
+    expect('demoGroups' in data).toBe(false);
+  });
+});
