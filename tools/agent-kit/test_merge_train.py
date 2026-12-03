@@ -13,6 +13,7 @@ def checks_json(**buckets):
 
 
 GREEN = checks_json(rust="pass", clippy="pass", e2e="pass")
+FINDINGS_OK = "## Review findings\n\n| Finding | Outcome |\n|---|---|\n| a | fixed in abc123 |\n"
 NO_CHECKS = ("", "no checks reported on the 'feat/x' branch")
 
 
@@ -61,6 +62,9 @@ class FakeGh:
         self.prs[pr]["state"] = "MERGED"
         if self.after_merge:
             self.after_merge(pr)
+
+    def comment_bodies(self, pr):
+        return self.prs[pr].get("comments", [FINDINGS_OK])
 
     def disable_auto(self, pr):
         self.calls.append(("disable-auto", pr))
@@ -155,6 +159,34 @@ class ProblemTests(unittest.TestCase):
 
     def test_unknown_mergeability_is_not_a_conflict(self):
         self.assertIsNone(mt.pr_problem(self.base(mergeable="UNKNOWN")))
+
+
+class FindingsTests(unittest.TestCase):
+    def test_table_with_outcomes_passes(self):
+        self.assertIsNone(mt.findings_problem(["hi", FINDINGS_OK]))
+
+    def test_none_passes_without_a_table(self):
+        self.assertIsNone(mt.findings_problem(["  ## Review findings\n\nnone"]))
+        self.assertIsNone(mt.findings_problem(["## Review findings: None."]))
+
+    def test_no_comment_fails(self):
+        self.assertIn("no `## Review findings` comment", mt.findings_problem(["looks good", ""]))
+        self.assertIn("no `## Review findings` comment", mt.findings_problem([]))
+
+    def test_heading_only_or_prose_without_none_fails(self):
+        self.assertIn("does not say", mt.findings_problem(["## Review findings\n\nsee above"]))
+
+    def test_a_row_without_an_outcome_fails(self):
+        body = "## Review findings\n| Finding | Outcome |\n|---|---|\n| a | fixed |\n| b |  |\n"
+        self.assertIn("no outcome", mt.findings_problem([body]))
+
+    def test_a_table_with_no_rows_fails(self):
+        self.assertIn("no finding rows", mt.findings_problem(["## Review findings\n| F | O |\n|---|---|\n"]))
+
+    def test_the_newest_findings_comment_counts(self):
+        bad = "## Review findings\nsee above"
+        self.assertIsNone(mt.findings_problem([bad, FINDINGS_OK]))
+        self.assertIsNotNone(mt.findings_problem([FINDINGS_OK, bad]))
 
 
 class TrainTests(unittest.TestCase):
@@ -291,6 +323,26 @@ class TrainTests(unittest.TestCase):
         self.assertEqual(gh.calls, [])
         self.assertTrue(any("would update-branch" in line for line in lines))
         self.assertTrue(any("would merge now" in line for line in lines))
+
+    def test_a_pr_without_findings_stops_the_train_before_anything_runs(self):
+        prs = {1: pr([(GREEN, "")], comments=["lgtm"]), 2: pr([(GREEN, "")])}
+        gh, result, _lines = run_train(prs, [1, 2])
+        self.assertEqual(result.stopped_at, 1)
+        self.assertIn("Review findings", result.reason)
+        self.assertIn("--skip-findings-check 1", result.reason)
+        self.assertEqual(gh.calls, [])
+        self.assertEqual(result.untouched, [2])
+
+    def test_dry_run_reports_missing_findings(self):
+        _gh, result, _lines = run_train({1: pr([(GREEN, "")], comments=[])}, [1], dry_run=True)
+        self.assertEqual(result.stopped_at, 1)
+
+    def test_skip_findings_check_skips_only_the_named_pr(self):
+        prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")], comments=[])}
+        gh, result, lines = run_train(prs, [1, 2], skip_findings=(1,))
+        self.assertEqual(result.merged, [1])
+        self.assertEqual(result.stopped_at, 2)
+        self.assertTrue(any("SKIPPED" in line for line in lines))
 
     def test_summary_names_the_stop(self):
         result = mt.Result(merged=[1], stopped_at=2, reason="red required check: Clippy", untouched=[3])

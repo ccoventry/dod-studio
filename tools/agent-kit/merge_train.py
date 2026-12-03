@@ -9,7 +9,8 @@
 
 dev's ruleset requires the branch to be up to date (CLAUDE.md, "Merging into dev"), so
 every merge puts the rest behind. For each PR in turn this:
-  1. checks it is open, not a draft, targets dev and has no conflicts;
+  1. checks it is open, not a draft, targets dev and has no conflicts, and carries a
+     `## Review findings` comment (CLAUDE.md; `--skip-findings-check N` skips it for PR N only);
   2. runs `gh pr update-branch` when it is behind dev;
   3. polls `gh pr checks` until every check the dev ruleset requires is green;
   4. merges with `gh pr merge --merge --match-head-commit <the commit that was checked>`;
@@ -24,6 +25,7 @@ train stops, the queue is kept; `status` says why. The required check names come
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -59,6 +61,9 @@ GREEN_BUCKETS = {"pass", "skipping"}
 RED_BUCKETS = {"fail", "cancel"}
 
 PASS, PENDING, FAIL = "pass", "pending", "fail"
+
+# CLAUDE.md, "Every review finding gets an outcome": the PR carries a comment with this heading.
+FINDINGS_HEADING = "## Review findings"
 
 
 # --- Decisions (pure; the tests drive these with faked `gh` output) ---------------
@@ -112,6 +117,31 @@ def pr_problem(view):
     return None
 
 
+def findings_problem(bodies):
+    """Why the PR's comments don't carry a finished review-findings comment, or None.
+
+    The newest body starting with `## Review findings` counts. It must hold a table whose
+    every data row has an outcome (the last cell), or no table and the word "none"."""
+    found = [b.strip() for b in bodies if (b or "").strip().lower().startswith(FINDINGS_HEADING.lower())]
+    if not found:
+        return f"has no `{FINDINGS_HEADING}` comment (a table of finding and outcome, or the heading and \"none\")"
+    text = found[-1][len(FINDINGS_HEADING):]
+    rows = [line.strip() for line in text.splitlines() if line.strip().startswith("|")]
+    if not rows:
+        if re.search(r"\bnone\b", text, re.IGNORECASE):
+            return None
+        return f"`{FINDINGS_HEADING}` has no table and does not say \"none\""
+    # The header is the first row and the separator the second; the rest are findings.
+    data = [row for row in rows[2:]]
+    if not data:
+        return f"`{FINDINGS_HEADING}` table has no finding rows (write \"none\" instead if there were none)"
+    for row in data:
+        cells = row.strip("|").split("|")
+        if not cells[-1].strip():
+            return f"`{FINDINGS_HEADING}` row has no outcome: {row[:80]}"
+    return None
+
+
 # --- gh ------------------------------------------------------------------------
 
 class Gh:
@@ -147,6 +177,11 @@ class Gh:
         out = self._ok(["api", f"repos/{{owner}}/{{repo}}/compare/{BASE}...{head_sha}", "--jq", ".behind_by"])
         return int(out.strip() or 0)
 
+    def comment_bodies(self, pr):
+        """Every comment and review body on the PR."""
+        data = json.loads(self._ok(["pr", "view", str(pr), "--json", "comments,reviews"]))
+        return [c.get("body") or "" for c in data.get("comments", []) + data.get("reviews", [])]
+
     def checks(self, pr):
         # Exit codes: 0 all passed, 8 some pending, 1 some failed or none reported. The
         # JSON says which, so the code is not trusted on its own.
@@ -170,6 +205,7 @@ class Options:
     interval_secs: float = POLL_INTERVAL_SECS
     timeout_secs: float = CHECKS_TIMEOUT_SECS
     dry_run: bool = False
+    skip_findings: tuple = ()  # PR numbers the review-findings check is skipped for
 
 
 @dataclass
@@ -229,6 +265,7 @@ class Train:
             problem = pr_problem({**view, "baseRefName": BASE})
             if problem:
                 raise Stop(problem)
+            self.check_findings(pr)
             self.log(pr, f"{view['title']}: targets {view['baseRefName']}; would wait for GitHub to retarget, then merge")
             self.merged_heads.add(view["headRefName"])
             return
@@ -243,6 +280,7 @@ class Train:
         problem = pr_problem(view)
         if problem:
             raise Stop(problem)
+        self.check_findings(pr)
         if self.opt.dry_run:
             self.dry_run(pr, view, required)
             self.merged_heads.add(view["headRefName"])
@@ -260,6 +298,16 @@ class Train:
         self.gh.merge(pr, head)
         self.confirm_merged(pr)
         self.merged_heads.add(view["headRefName"])
+
+    def check_findings(self, pr):
+        """Stops the train when the PR has no finished review-findings comment."""
+        if pr in self.opt.skip_findings:
+            self.log(pr, f"review-findings check SKIPPED (--skip-findings-check {pr})")
+            return
+        problem = findings_problem(self.gh.comment_bodies(pr))
+        if problem:
+            raise Stop(f"{problem}; post it, or rerun with --skip-findings-check {pr}")
+        self.log(pr, "review findings comment present")
 
     def is_stacked_on_merged(self, view):
         """True for an open PR whose base is the head branch of a PR this run merged: GitHub
@@ -407,8 +455,11 @@ def main(argv=None, store=None, gh=None):
     ap.add_argument("--interval", type=float, default=POLL_INTERVAL_SECS, help="seconds between check polls")
     ap.add_argument("--timeout", type=float, default=CHECKS_TIMEOUT_SECS / 60,
                     help="minutes to wait for one PR's checks")
+    ap.add_argument("--skip-findings-check", type=int, action="append", default=[], metavar="N",
+                    help="skip the review-findings comment check for PR N only (repeatable)")
     args = ap.parse_args(argv)
-    options = Options(interval_secs=args.interval, timeout_secs=args.timeout * 60, dry_run=args.dry_run)
+    options = Options(interval_secs=args.interval, timeout_secs=args.timeout * 60, dry_run=args.dry_run,
+                      skip_findings=tuple(args.skip_findings_check))
     owned = False
     try:
         if args.dry_run:
