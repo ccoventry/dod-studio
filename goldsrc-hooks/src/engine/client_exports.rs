@@ -551,6 +551,11 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_calc_refdef as *mut c_void,
             "V_CalcRefdef",
         );
+        // X-ray gives up on a missed flush from here; without it, nothing is
+        // held back.
+        if !REAL_CALC_REFDEF.load(Ordering::Acquire).is_null() {
+            crate::spec_xray::mark_view_hooked();
+        }
         swap_slot(
             table,
             SLOT_HUD_ADD_ENTITY,

@@ -29,11 +29,13 @@ so this checks the claims its docs make, on each `hw.dll`:
      wrapper, slot 23) is drawn after it.
 
 Usage:
-    python -I goldsrc-hooks/tools/verify_xray_draw_order.py [--build-7561 <folder>]
+    python -I goldsrc-hooks/tools/verify_xray_draw_order.py [--build-7561 <folder>] [--allow-missing]
 
 Checks both movie installs, and the 2017 build 7561 from a tester's DLLs when
 `--build-7561` (or `DODSTUDIO_BUILD_7561`) names them (`build_7561.py`).
-Exits non-zero when a check fails or when no build was found at all.
+Exits non-zero when a check fails or when an install is missing; with
+`--allow-missing` a missing install is named in the last line ("OK (not
+checked: post)") instead, but nothing found at all still fails.
 Needs `pip install pefile capstone`.
 """
 
@@ -147,6 +149,31 @@ def studio_tables(pe, img, base, getter):
     return tables
 
 
+def nonzero_render_mode_path(md, img, base, at):
+    """Where the pass goes for a non-zero render mode read at `at`: the
+    branch of the first `je`/`jne` after the read, or None if there is none."""
+    for ins in md.disasm(img[at : at + 0x14], base + at):
+        if ins.mnemonic in ("je", "jne"):
+            target = int(ins.op_str, 16) - base
+            fallthrough = ins.address - base + ins.size
+            return fallthrough if ins.mnemonic == "je" else target
+    return None
+
+
+def leaves_the_draw(md, img, base, at):
+    """Whether the code at `at` hands the entity on (a call: AddTEntity) and
+    jumps away before any `StudioDrawPlayer` (`+ 8]`) or brush draw."""
+    called = False
+    for ins in md.disasm(img[at : at + 0x20], base + at):
+        if ins.op_str.endswith(" + 8]"):
+            return False
+        if ins.mnemonic == "call":
+            called = True
+        elif ins.mnemonic == "jmp":
+            return called
+    return False
+
+
 def check(build):
     pe = pefile.PE(str(build["dll"]), fast_load=True)
     base = pe.OPTIONAL_HEADER.ImageBase
@@ -221,6 +248,10 @@ def check(build):
         fail(f"the StudioDrawPlayer calls go through {len(interfaces)} globals, not one interface pointer")
     if rendermode_read is None or (first_draw is not None and rendermode_read > first_draw):
         fail("the entity loop doesn't read the render mode before it draws")
+    else:
+        skip = nonzero_render_mode_path(md, img, base, rendermode_read)
+        if skip is None or not leaves_the_draw(md, img, base, skip):
+            fail("a non-zero render mode doesn't leave the solid draw (to the transparent list)")
     print(
         f"  entity loop: {stores} currententity store(s), render mode read at {rendermode_read or 0:#x}, "
         f"{draws} StudioDrawPlayer call(s) through {', '.join(f'{i - base:#x}' for i in sorted(interfaces))}"
@@ -299,15 +330,18 @@ def check(build):
 
 def main():
     folder = build_7561.take()
+    allow_missing = "--allow-missing" in sys.argv
     builds = dict(BUILDS)
     if folder is not None:
         builds["7561"] = {**BUILD_7561, "dll": build_7561.dll(folder, "hw.dll")}
     good = True
     checked = 0
+    missing = []
     for name, build in builds.items():
         print(name)
         if not build["dll"].is_file():
             print(f"  skipped: no {build['dll']}")
+            missing.append(name)
             continue
         checked += 1
         good &= check(build)
@@ -316,8 +350,18 @@ def main():
     if not checked:
         print("FAILED: nothing checked (no hw.dll found)")
         sys.exit(1)
-    print("OK" if good else "FAILED")
-    sys.exit(0 if good else 1)
+    if not good:
+        print("FAILED")
+        sys.exit(1)
+    if missing:
+        names = ", ".join(missing)
+        if not allow_missing:
+            print(f"FAILED: not checked: {names} (--allow-missing to accept)")
+            sys.exit(1)
+        print(f"OK (not checked: {names})")
+        sys.exit(0)
+    print("OK")
+    sys.exit(0)
 
 
 if __name__ == "__main__":

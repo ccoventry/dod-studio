@@ -193,6 +193,36 @@ pub(crate) fn readable(address: usize, len: usize) -> bool {
     address + len <= end
 }
 
+/// Whether `len` bytes at `address` are committed data a write can't fault
+/// on and that isn't code: writable and not executable, so a pointer stored
+/// there never lands in a code page someone left writable. Used by
+/// `spec_xray` before it writes the engine's `currententity`.
+pub(crate) fn writable_data(address: usize, len: usize) -> bool {
+    // Safety: as in `locate` — writes a struct we own, never faults.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let written = unsafe {
+        VirtualQuery(
+            address as *const c_void,
+            &mut info,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    let end = info.BaseAddress as usize + info.RegionSize;
+    written != 0
+        && info.State == MEM_COMMIT
+        && is_writable_data(info.Protect)
+        && address.checked_add(len).is_some_and(|last| last <= end)
+}
+
+/// Whether a page protection is writable data: read-write or write-copy,
+/// never an executable, guard or no-access page.
+fn is_writable_data(protect: u32) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        PAGE_GUARD, PAGE_NOACCESS, PAGE_READWRITE, PAGE_WRITECOPY,
+    };
+    protect & (PAGE_GUARD | PAGE_NOACCESS) == 0 && protect & (PAGE_READWRITE | PAGE_WRITECOPY) != 0
+}
+
 /// Whether `info` describes memory a read can't fault on.
 fn readable_region(info: &windows_sys::Win32::System::Memory::MEMORY_BASIC_INFORMATION) -> bool {
     use windows_sys::Win32::System::Memory::{
@@ -381,6 +411,31 @@ fn first_sighting(seen: &[AtomicUsize], address: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_read_write_and_write_copy_pages_are_writable_data() {
+        use windows_sys::Win32::System::Memory::{
+            PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD,
+            PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY,
+        };
+        assert!(is_writable_data(PAGE_READWRITE));
+        assert!(is_writable_data(PAGE_WRITECOPY));
+        assert!(!is_writable_data(PAGE_EXECUTE_READWRITE), "writable code");
+        assert!(!is_writable_data(PAGE_EXECUTE_WRITECOPY), "writable code");
+        assert!(!is_writable_data(PAGE_READONLY));
+        assert!(!is_writable_data(PAGE_EXECUTE_READ));
+        assert!(!is_writable_data(PAGE_NOACCESS));
+        assert!(!is_writable_data(PAGE_READWRITE | PAGE_GUARD), "guard page");
+    }
+
+    #[test]
+    fn our_own_static_is_writable_data_and_our_code_is_not() {
+        static mut SPOT: usize = 0;
+        let spot = std::ptr::addr_of_mut!(SPOT) as usize;
+        assert!(writable_data(spot, size_of::<usize>()));
+        let code = only_read_write_and_write_copy_pages_are_writable_data as *const () as usize;
+        assert!(!writable_data(code, 4));
+    }
+
     use super::*;
 
     #[test]

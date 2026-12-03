@@ -168,6 +168,7 @@ unsafe extern "system" fn hook_get_proc_address(module: HMODULE, name: *const u8
         }
         "V_CalcRefdef" => {
             REAL_CALC_REFDEF.store(result, Ordering::Release);
+            crate::spec_xray::mark_view_hooked();
             tramp_calc_refdef as *mut c_void
         }
         "HUD_AddEntity" => {

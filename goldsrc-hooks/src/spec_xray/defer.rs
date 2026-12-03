@@ -39,6 +39,8 @@
 //! the held-back players would vanish: so the first time a view starts with
 //! players still held back, x-ray reports it in the hook log, stops holding
 //! anyone back for the rest of the session and says so in `ds_debug_status`.
+//! That check runs from `V_CalcRefdef`, so nobody is held back unless both
+//! it and `HUD_DrawNormalTriangles` are hooked.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -114,10 +116,11 @@ impl HeldPass {
     }
 
     /// Whether another player may be held back now.
-    fn may_hold(&self, flush_hooked: bool) -> bool {
+    fn may_hold(&self, flush_hooked: bool, view_hooked: bool) -> bool {
         may_hold(
             self.flushing.load(Ordering::Relaxed),
             flush_hooked,
+            view_hooked,
             self.gave_up.load(Ordering::Relaxed),
             self.count.load(Ordering::Relaxed),
         )
@@ -201,6 +204,9 @@ static PASS: HeldPass = HeldPass::new();
 /// Whether `HUD_DrawNormalTriangles` is hooked: without the flush a held-back
 /// player would never be drawn.
 static FLUSH_HOOKED: AtomicBool = AtomicBool::new(false);
+/// Whether `V_CalcRefdef` is hooked: without it [`forget`] never runs, so a
+/// missed flush would neither give up nor clear the list.
+static VIEW_HOOKED: AtomicBool = AtomicBool::new(false);
 /// `currententity`'s address once looked up: `None` when `GetCurrentEntity`
 /// isn't the engine's getter.
 static CURRENT_ENTITY: OnceLock<Option<usize>> = OnceLock::new();
@@ -208,15 +214,27 @@ static CURRENT_ENTITY: OnceLock<Option<usize>> = OnceLock::new();
 /// passed named someone else, for `ds_debug_status`.
 static MISMATCHED: AtomicU32 = AtomicU32::new(0);
 
-/// Called once `HUD_DrawNormalTriangles` is hooked: holding back may start.
+/// Called once `HUD_DrawNormalTriangles` is hooked: the flush is in.
 pub fn mark_flush_hooked() {
     FLUSH_HOOKED.store(true, Ordering::Release);
 }
 
+/// Called once `V_CalcRefdef` is hooked: [`forget`] runs before each view.
+pub fn mark_view_hooked() {
+    VIEW_HOOKED.store(true, Ordering::Release);
+}
+
 /// Whether a pass may hold another player back: not while the held ones are
-/// drawn, not without the flush, not once given up, not past the list's end.
-fn may_hold(flushing: bool, flush_hooked: bool, gave_up: bool, held: usize) -> bool {
-    !flushing && flush_hooked && !gave_up && held < MAX_HELD
+/// drawn, not without the flush or the per-view [`forget`] that gives up on
+/// a missed flush, not once given up, not past the list's end.
+fn may_hold(
+    flushing: bool,
+    flush_hooked: bool,
+    view_hooked: bool,
+    gave_up: bool,
+    held: usize,
+) -> bool {
+    !flushing && flush_hooked && view_hooked && !gave_up && held < MAX_HELD
 }
 
 /// What to do with a glowing player's draw in the solid pass.
@@ -232,13 +250,23 @@ enum Verdict {
     Mismatch,
 }
 
-/// The [`Verdict`] for player `index` with `render_mode`, when the engine's
-/// `currententity` is (`current_is_him`) or isn't him and the state it
-/// passed has `state_number`.
-fn verdict(render_mode: i32, index: i32, current_is_him: bool, state_number: i32) -> Verdict {
-    if render_mode != RENDER_NORMAL {
+/// The values [`defer`] reads for one draw: the entity being drawn, its
+/// render mode and index, what `currententity` holds, and the `number` of
+/// the `entity_state_t` the engine passed.
+struct DrawRead {
+    ent: *mut ClEntityS,
+    render_mode: i32,
+    index: i32,
+    current: *mut ClEntityS,
+    state_number: i32,
+}
+
+/// The [`Verdict`] for one draw: held back only when he is drawn in the solid
+/// pass and both `currententity` and the state the engine passed name him.
+fn verdict(read: &DrawRead) -> Verdict {
+    if read.render_mode != RENDER_NORMAL {
         Verdict::Transparent
-    } else if !current_is_him || state_number != index {
+    } else if read.current != read.ent || read.state_number != read.index {
         Verdict::Mismatch
     } else {
         Verdict::Hold
@@ -260,18 +288,30 @@ fn inside(address: usize, base: usize, size: usize) -> bool {
     address >= base && address - base < size
 }
 
-/// Whether `address` is a pointer-sized, writable spot in `hw.dll`'s image.
-fn in_engine_data(address: usize) -> bool {
-    let Some(base) = crate::engine::engine_module_base() else {
-        return false;
-    };
+/// Whether `address` may be `currententity`: inside the engine's image
+/// (`base`, `size`, when it is loaded) and in writable, non-executable
+/// memory (`writable_data`), so the flush never writes over code.
+fn acceptable_global(
+    address: usize,
+    engine: Option<(usize, usize)>,
+    writable_data: impl FnOnce(usize) -> bool,
+) -> bool {
+    engine.is_some_and(|(base, size)| inside(address, base, size)) && writable_data(address)
+}
+
+/// `currententity`'s address from `GetCurrentEntity`'s first six bytes
+/// (`None`: no getter), kept only when `accepts` it.
+fn global_from_getter(code: Option<[u8; 6]>, accepts: impl FnOnce(usize) -> bool) -> Option<usize> {
+    code.and_then(getter_global)
+        .filter(|&address| accepts(address))
+}
+
+/// `hw.dll`'s base and image size, when it is loaded.
+fn engine_image() -> Option<(usize, usize)> {
+    let base = crate::engine::engine_module_base()?;
     // Safety: `engine_module_base` only returns a base for a mapped module.
-    let Some(size) = (unsafe { crate::pe::image_size(base as *mut u8) }) else {
-        return false;
-    };
-    inside(address, base, size)
-        && crate::map_light::world::Regions::default()
-            .writable(address, size_of::<*mut ClEntityS>())
+    let size = unsafe { crate::pe::image_size(base as *mut u8) }?;
+    Some((base, size))
 }
 
 /// `currententity`'s address, read once from `GetCurrentEntity`'s code.
@@ -284,10 +324,12 @@ fn look_up_current_entity(studio: &EngineStudioApiPartial) -> Option<usize> {
     let getter = studio.get_current_entity() as *const [u8; 6];
     // Safety: the engine's (or a hook's) function in the studio API; its first
     // six bytes are readable code.
-    let found = (!getter.is_null())
-        .then(|| unsafe { getter.read_unaligned() })
-        .and_then(getter_global)
-        .filter(|&address| in_engine_data(address));
+    let code = (!getter.is_null()).then(|| unsafe { getter.read_unaligned() });
+    let found = global_from_getter(code, |address| {
+        acceptable_global(address, engine_image(), |at| {
+            crate::crash::writable_data(at, size_of::<*mut ClEntityS>())
+        })
+    });
     let note = match found {
         Some(address) => format!(
             "x-ray: currententity at {address:#x}; glowing players draw after the solid entities"
@@ -307,7 +349,12 @@ fn look_up_current_entity(studio: &EngineStudioApiPartial) -> Option<usize> {
 /// Safety: on the engine's thread, inside the renderer's `StudioDrawPlayer`,
 /// with its arguments.
 pub unsafe fn defer(draw: DrawPlayerFn, flags: i32, pplayer: *mut c_void) -> bool {
-    if pplayer.is_null() || !PASS.may_hold(FLUSH_HOOKED.load(Ordering::Acquire)) {
+    if pplayer.is_null()
+        || !PASS.may_hold(
+            FLUSH_HOOKED.load(Ordering::Acquire),
+            VIEW_HOOKED.load(Ordering::Acquire),
+        )
+    {
         return false;
     }
     let Some((ent, studio)) = (unsafe { super::glowing_player(flags) }) else {
@@ -318,15 +365,16 @@ pub unsafe fn defer(draw: DrawPlayerFn, flags: i32, pplayer: *mut c_void) -> boo
     };
     // Safety: the entity being drawn and the state the engine passed for it,
     // valid for this call; `global` is `currententity`, checked at lookup.
-    let (render_mode, index, current, number) = unsafe {
-        (
-            (*ent).curstate.rendermode,
-            (*ent).index,
-            global.read_volatile(),
-            (*(pplayer as *const EntityStateS)).number,
-        )
+    let read = unsafe {
+        DrawRead {
+            ent,
+            render_mode: (*ent).curstate.rendermode,
+            index: (*ent).index,
+            current: global.read_volatile(),
+            state_number: (*(pplayer as *const EntityStateS)).number,
+        }
     };
-    match verdict(render_mode, index, current == ent, number) {
+    match verdict(&read) {
         Verdict::Hold => {}
         Verdict::Transparent => return false,
         Verdict::Mismatch => {
@@ -376,6 +424,9 @@ pub fn status() -> String {
         _ if !FLUSH_HOOKED.load(Ordering::Acquire) => {
             "not after brush entities (HUD_DrawNormalTriangles not hooked)".to_string()
         }
+        _ if !VIEW_HOOKED.load(Ordering::Acquire) => {
+            "not after brush entities (V_CalcRefdef not hooked)".to_string()
+        }
         _ if PASS.gave_up.load(Ordering::Relaxed) => format!(
             "{drawn} drawn after the solid entities, then GAVE UP (a pass was never flushed)"
         ),
@@ -409,6 +460,26 @@ mod tests {
     }
 
     #[test]
+    fn the_getter_global_is_kept_only_when_accepted() {
+        let pre = Some([0xa1, 0xfc, 0x98, 0xbc, 0x02, 0xc3]);
+        assert_eq!(global_from_getter(pre, |_| true), Some(0x02bc_98fc));
+        assert_eq!(global_from_getter(pre, |_| false), None, "refused");
+        assert_eq!(global_from_getter(None, |_| true), None, "no getter");
+    }
+
+    #[test]
+    fn currententity_must_be_writable_data_inside_the_engine() {
+        let engine = Some((0x1000, 0x100));
+        assert!(acceptable_global(0x1080, engine, |_| true));
+        assert!(
+            !acceptable_global(0x1080, engine, |_| false),
+            "read-only or code"
+        );
+        assert!(!acceptable_global(0x2000, engine, |_| true), "outside");
+        assert!(!acceptable_global(0x1080, None, |_| true), "no engine");
+    }
+
+    #[test]
     fn the_global_must_lie_inside_the_engine_image() {
         assert!(inside(0x1000, 0x1000, 0x10));
         assert!(inside(0x100f, 0x1000, 0x10));
@@ -418,25 +489,47 @@ mod tests {
 
     #[test]
     fn a_pass_holds_back_only_while_it_safely_can() {
-        assert!(may_hold(false, true, false, 0));
-        assert!(may_hold(false, true, false, MAX_HELD - 1));
-        assert!(!may_hold(true, true, false, 0), "while flushing: draw");
+        assert!(may_hold(false, true, true, false, 0));
+        assert!(may_hold(false, true, true, false, MAX_HELD - 1));
         assert!(
-            !may_hold(false, false, false, 0),
+            !may_hold(true, true, true, false, 0),
+            "while flushing: draw"
+        );
+        assert!(
+            !may_hold(false, true, false, false, 0),
+            "no V_CalcRefdef hook: a missed flush would never give up"
+        );
+        assert!(
+            !may_hold(false, false, true, false, 0),
             "no flush hook: never drawn"
         );
-        assert!(!may_hold(false, true, true, 0), "given up");
-        assert!(!may_hold(false, true, false, MAX_HELD), "the 33rd player");
+        assert!(!may_hold(false, true, true, true, 0), "given up");
+        assert!(
+            !may_hold(false, true, true, false, MAX_HELD),
+            "the 33rd player"
+        );
     }
 
     #[test]
     fn only_a_solid_player_named_by_both_the_global_and_the_state_is_held() {
-        assert_eq!(verdict(RENDER_NORMAL, 5, true, 5), Verdict::Hold);
+        let him: *mut ClEntityS = fake(0x100);
+        let read = |render_mode, current, state_number| DrawRead {
+            ent: him,
+            render_mode,
+            index: 5,
+            current,
+            state_number,
+        };
+        assert_eq!(verdict(&read(RENDER_NORMAL, him, 5)), Verdict::Hold);
         for mode in [1, 2, 4, 5] {
-            assert_eq!(verdict(mode, 5, true, 5), Verdict::Transparent);
+            assert_eq!(verdict(&read(mode, him, 5)), Verdict::Transparent);
         }
-        assert_eq!(verdict(RENDER_NORMAL, 5, false, 5), Verdict::Mismatch);
-        assert_eq!(verdict(RENDER_NORMAL, 5, true, 6), Verdict::Mismatch);
+        assert_eq!(
+            verdict(&read(RENDER_NORMAL, fake(0x200), 5)),
+            Verdict::Mismatch,
+            "currententity is someone else"
+        );
+        assert_eq!(verdict(&read(RENDER_NORMAL, him, 6)), Verdict::Mismatch);
     }
 
     /// What the recording draw function saw: flags, state, and
@@ -462,7 +555,7 @@ mod tests {
         GLOBAL.store(global as usize, Ordering::Relaxed);
         let mut fog_asked = 0;
         for (ent, state, flags) in [(0x100, 0x200, 3), (0x110, 0x210, 1), (0x120, 0x220, 3)] {
-            assert!(pass.may_hold(true));
+            assert!(pass.may_hold(true, true));
             assert!(
                 pass.hold(fake(ent), fake(state), flags, recording_draw, || {
                     fog_asked += 1;
@@ -502,7 +595,7 @@ mod tests {
         for i in 0..MAX_HELD {
             assert!(pass.hold(fake(0x100 + i), fake(0x200), 3, recording_draw, || Fog::Off));
         }
-        assert!(!pass.may_hold(true));
+        assert!(!pass.may_hold(true, true));
         assert!(!pass.hold(fake(0x999), fake(0x200), 3, recording_draw, || Fog::Off));
         assert_eq!(pass.count.load(Ordering::Relaxed), MAX_HELD);
     }
@@ -516,7 +609,7 @@ mod tests {
         assert_eq!(pass.count.load(Ordering::Relaxed), 0);
         assert!(pass.gave_up.load(Ordering::Relaxed));
         assert!(
-            !pass.may_hold(true),
+            !pass.may_hold(true, true),
             "players are drawn in place from now on"
         );
     }

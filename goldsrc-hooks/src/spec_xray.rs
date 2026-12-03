@@ -55,7 +55,7 @@ pub mod colour;
 mod defer;
 mod gl;
 
-pub use defer::{defer, flush as before_normal_triangles, mark_flush_hooked};
+pub use defer::{defer, flush as before_normal_triangles, mark_flush_hooked, mark_view_hooked};
 
 /// The setting: 0 off, 1 players behind walls glow, 2 and players in view
 /// get an outline too.
