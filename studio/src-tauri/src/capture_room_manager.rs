@@ -26,8 +26,8 @@ use crate::render_manager::TakeRender;
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
 use native::hlcr::capture_room::{
-    ClipSizeModel, OutputRatio, PendingTake, RoomDecision, RoomInputs, StopDebounce,
-    TakeRenderState, decide, hold_seconds, may_resume, render_coming,
+    ClipSizeModel, OutputRatio, PendingTake, RoomDecision, RoomInputs, TakeRenderState, decide,
+    may_resume, render_coming,
 };
 use native::hlcr::take_cleanup::{AfterFinish, CleanupPolicy, format_gb, volume_of};
 use native::log_markdown;
@@ -37,6 +37,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
+use watch::{Check, Look, Stuck, WatchEnv};
+
+#[path = "capture_room_watch.rs"]
+mod watch;
 
 /// How long a take may keep changing after `STOP_RECORD` before it is handed
 /// over anyway: HLAE's FFmpeg closes the video a moment after the stop.
@@ -46,8 +50,6 @@ const POLL: Duration = Duration::from_millis(500);
 const HOLD_POLL: Duration = Duration::from_secs(1);
 /// A block folder holding less than this has no take left in it.
 const GONE_BELOW_BYTES: u64 = 1024 * 1024;
-/// A hold with nothing queued or rendering this long can't end on its own.
-const IDLE_HOLD_LIMIT: Duration = Duration::from_secs(60);
 
 /// One block of the batch, in manifest order.
 #[derive(Debug, Clone)]
@@ -248,17 +250,6 @@ fn pending_take(take: &TakeFacts) -> PendingTake {
             deleting: take.deleting,
         }),
     }
-}
-
-/// One look at the drive before a clip boundary.
-#[derive(Debug, Clone, PartialEq)]
-struct Check {
-    decision: RoomDecision,
-    resume: bool,
-    needed: u64,
-    free: u64,
-    next_bytes: u64,
-    writing: u64,
 }
 
 /// What a running batch's Render While Capturing needs; one per batch.
@@ -509,7 +500,7 @@ impl CaptureRoom {
         self.lock().watching = Some(index + 1);
         self.emit_status(&STRINGS_HOLDING, None);
         let room = Arc::clone(self);
-        std::thread::spawn(move || room.watch());
+        std::thread::spawn(move || watch::run_watch(&*room));
     }
 
     /// `STOP_RECORD` naming `tick`: hand the take over once it settles.
@@ -604,201 +595,6 @@ impl CaptureRoom {
         }
     }
 
-    /// While held: learn from finished renders, make room if the setting
-    /// waits for need, and let the batch go once `may_resume` says so. Waits
-    /// for the block `State::watching` names, read at every look: a clip
-    /// that starts meanwhile moves it on.
-    fn watch(self: Arc<Self>) {
-        let started = Instant::now();
-        let mut idle_since: Option<Instant> = None;
-        let mut cannot_fit = StopDebounce::default();
-        let mut first_free: Option<(Instant, u64)> = None;
-        let mut watched: Option<usize> = None;
-        let mut released = false;
-        loop {
-            if self.cancel.load(Ordering::Relaxed) || !self.hold.load(Ordering::Relaxed) {
-                break;
-            }
-            let Some(next) = self.lock().watching else {
-                break;
-            };
-            if watched != Some(next) {
-                if watched.is_some() {
-                    // Another block, maybe on another drive: what was
-                    // measured for the last one says nothing about it.
-                    self.watch_moved(next);
-                    idle_since = None;
-                    cannot_fit = StopDebounce::default();
-                    first_free = None;
-                }
-                watched = Some(next);
-            }
-            self.learn_ratio();
-            let (held, settling) = {
-                let state = self.lock();
-                (state.held, state.settling > 0)
-            };
-            let writing = if held {
-                0
-            } else {
-                let state = self.lock();
-                match state.recording {
-                    Some(i) if self.same_drive(i, next) => {
-                        let est = self.clip_bytes(&state, i).unwrap_or(0);
-                        est.saturating_sub(folder_bytes(&self.blocks[i].folder))
-                    }
-                    _ => 0,
-                }
-            };
-            let Some(check) = self.check(next, writing) else {
-                // Can't read the drive, or the clip recording is the last:
-                // don't hold on a guess.
-                if self.release(next) {
-                    released = true;
-                    break;
-                }
-                continue;
-            };
-            let free = check.free;
-            let (at, free0) = *first_free.get_or_insert((Instant::now(), free));
-            let rate =
-                (free > free0).then(|| (free - free0) as f64 / at.elapsed().as_secs_f64().max(1.0));
-            let short = check.needed.saturating_sub(free);
-
-            if policy(&self.app).makes_room() && short > 0 {
-                crate::take_cleanup_manager::make_room(
-                    &self.app,
-                    crate::take_cleanup_manager::RoomFor::Capture,
-                    native::hlcr::take_cleanup::SpaceNeed {
-                        targets: vec![existing_ancestor(&self.blocks[next].folder).to_path_buf()],
-                        // One target drive, so one piece: the block being
-                        // written and the next one both land on it.
-                        pieces: vec![check.writing.saturating_add(check.next_bytes)],
-                        fallback_pieces: None,
-                        headroom_bytes: native::sys::disk::MIN_DRIVE_HEADROOM_BYTES,
-                    },
-                    Some(&self.cancel),
-                    |_, _, _| {},
-                );
-            }
-
-            if check.resume {
-                if !self.release(next) {
-                    continue;
-                }
-                log_markdown(&crate::messages::capture::room_going_on(
-                    next + 1,
-                    format_gb(free),
-                    started.elapsed().as_secs_f64(),
-                ));
-                released = true;
-                break;
-            }
-            let renders = self.app.state::<RenderManager>().has_pending_renders();
-            idle_since = if renders {
-                None
-            } else {
-                idle_since.or(Some(Instant::now()))
-            };
-            // "Can't fit" must last (`STOP_DEBOUNCE`): a take between losing
-            // its rows and its files, or a render that just errored, can say
-            // so for a moment.
-            let gave_up = cannot_fit.should_stop(
-                held && !settling && matches!(check.decision, RoomDecision::CannotFit { .. }),
-                free,
-                Instant::now(),
-            );
-            let stuck = held
-                && !settling
-                && (gave_up || idle_since.is_some_and(|t| t.elapsed() >= IDLE_HOLD_LIMIT));
-            if stuck {
-                let drive = drive_label(&self.blocks[next].folder);
-                let why = match check.decision {
-                    RoomDecision::CannotFit { short_bytes } => {
-                        crate::messages::capture::room_cannot_fit_reason(
-                            next + 1,
-                            &drive,
-                            format_gb(short_bytes),
-                        )
-                    }
-                    _ => crate::messages::capture::room_idle_reason(
-                        next + 1,
-                        &drive,
-                        format_gb(short),
-                    ),
-                };
-                let why = why
-                    + crate::messages::capture::ROOM_REPLAN_HINT
-                    + &self.partial_on_drive(next)
-                    + &windows_drive_note(&self.blocks[next].folder);
-                log_markdown(&crate::messages::capture::room_stopping_batch(
-                    next + 1,
-                    &why,
-                ));
-                let _ = self.app.emit(
-                    "capture_room_stopped",
-                    serde_json::json!({ "clip": next + 1, "reason": why }),
-                );
-                self.cancel.store(true, Ordering::Relaxed);
-                break;
-            }
-            let eta = hold_seconds(short, rate);
-            self.emit_status(
-                if held {
-                    &STRINGS_HELD
-                } else {
-                    &STRINGS_HOLDING
-                },
-                Some((short, eta)),
-            );
-            std::thread::sleep(HOLD_POLL);
-        }
-        if !released {
-            // The batch is ending (cancelled, stopped here, or finished).
-            let mut state = self.lock();
-            state.watching = None;
-            self.app.state::<RenderManager>().set_room_volume(None);
-        }
-        let _ = self
-            .app
-            .emit("capture_room_status", serde_json::Value::Null);
-    }
-
-    /// Ends the watch on block `next` and lets the batch go, unless a clip
-    /// started meanwhile and moved the watch on (`State::end_watch`): then
-    /// false, and the watcher goes on with the new block. The room volume
-    /// clears before the hold lifts, so a hold starting right after keeps
-    /// its own drive.
-    fn release(&self, next: usize) -> bool {
-        let mut state = self.lock();
-        if !state.end_watch(next) {
-            return false;
-        }
-        self.app.state::<RenderManager>().set_room_volume(None);
-        self.hold.store(false, Ordering::Relaxed);
-        true
-    }
-
-    /// The watch moved on to block `next` (`State::clip_started`): says so,
-    /// and puts the renders of takes on its drive first.
-    fn watch_moved(&self, next: usize) {
-        // Past the last block nothing is left to hold for: the next look
-        // finds no clip and lets the batch go.
-        let Some(block) = self.blocks.get(next) else {
-            return;
-        };
-        log_markdown(&crate::messages::capture::room_hold_moved_on(
-            next,
-            next + 1,
-        ));
-        self.app
-            .state::<RenderManager>()
-            .set_room_volume(Some(volume_of(&block.folder)));
-        log_markdown(&crate::messages::capture::room_renders_first(&drive_label(
-            &block.folder,
-        )));
-    }
-
     /// [`partial_note`] for the partial takes on block `next`'s drive.
     fn partial_on_drive(&self, next: usize) -> String {
         let state = self.lock();
@@ -837,6 +633,166 @@ impl CaptureRoom {
                 "eta_seconds": short.and_then(|s| s.1),
             }),
         );
+    }
+}
+
+/// The hold watcher's view of a running batch: its drive, its renders and
+/// the game's hold (`watch::run_watch` decides).
+impl WatchEnv for CaptureRoom {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn pause(&self) {
+        std::thread::sleep(HOLD_POLL);
+    }
+
+    fn is_over(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed) || !self.hold.load(Ordering::Relaxed)
+    }
+
+    fn watching(&self) -> Option<usize> {
+        self.lock().watching
+    }
+
+    /// Says so, and puts the renders of takes on block `next`'s drive first.
+    fn send_moved(&self, next: usize) {
+        // Past the last block nothing is left to hold for: the next look
+        // finds no clip and lets the batch go.
+        let Some(block) = self.blocks.get(next) else {
+            return;
+        };
+        log_markdown(&crate::messages::capture::room_hold_moved_on(
+            next,
+            next + 1,
+        ));
+        self.app
+            .state::<RenderManager>()
+            .set_room_volume(Some(volume_of(&block.folder)));
+        log_markdown(&crate::messages::capture::room_renders_first(&drive_label(
+            &block.folder,
+        )));
+    }
+
+    fn look(&self, next: usize) -> Look {
+        self.learn_ratio();
+        let (held, settling) = {
+            let state = self.lock();
+            (state.held, state.settling > 0)
+        };
+        let writing = if held {
+            0
+        } else {
+            let state = self.lock();
+            match state.recording {
+                Some(i) if self.same_drive(i, next) => {
+                    let est = self.clip_bytes(&state, i).unwrap_or(0);
+                    est.saturating_sub(folder_bytes(&self.blocks[i].folder))
+                }
+                _ => 0,
+            }
+        };
+        Look {
+            held,
+            settling,
+            check: self.check(next, writing),
+        }
+    }
+
+    fn make_room(&self, next: usize, check: &Check) {
+        if !policy(&self.app).makes_room() {
+            return;
+        }
+        crate::take_cleanup_manager::make_room(
+            &self.app,
+            crate::take_cleanup_manager::RoomFor::Capture,
+            native::hlcr::take_cleanup::SpaceNeed {
+                targets: vec![existing_ancestor(&self.blocks[next].folder).to_path_buf()],
+                // One target drive, so one piece: the block being written
+                // and the next one both land on it.
+                pieces: vec![check.writing.saturating_add(check.next_bytes)],
+                fallback_pieces: None,
+                headroom_bytes: native::sys::disk::MIN_DRIVE_HEADROOM_BYTES,
+            },
+            Some(&self.cancel),
+            |_, _, _| {},
+        );
+    }
+
+    /// The room volume clears before the hold lifts, so a hold starting
+    /// right after keeps its own drive. Under the state lock, so a
+    /// `START_RECORD` either moves the watch first (`State::end_watch`
+    /// refuses) or comes after and is checked by `clip_started` itself.
+    fn release(&self, next: usize) -> bool {
+        let mut state = self.lock();
+        if !state.end_watch(next) {
+            return false;
+        }
+        self.app.state::<RenderManager>().set_room_volume(None);
+        self.hold.store(false, Ordering::Relaxed);
+        true
+    }
+
+    fn has_pending_renders(&self) -> bool {
+        self.app.state::<RenderManager>().has_pending_renders()
+    }
+
+    fn send_going_on(&self, next: usize, free_bytes: u64, waited: Duration) {
+        log_markdown(&crate::messages::capture::room_going_on(
+            next + 1,
+            format_gb(free_bytes),
+            waited.as_secs_f64(),
+        ));
+    }
+
+    fn stop_batch(&self, next: usize, why: Stuck) {
+        let drive = drive_label(&self.blocks[next].folder);
+        let why = match why {
+            Stuck::CannotFit { short_bytes } => crate::messages::capture::room_cannot_fit_reason(
+                next + 1,
+                &drive,
+                format_gb(short_bytes),
+            ),
+            Stuck::Idle { short_bytes } => {
+                crate::messages::capture::room_idle_reason(next + 1, &drive, format_gb(short_bytes))
+            }
+        };
+        let why = why
+            + crate::messages::capture::ROOM_REPLAN_HINT
+            + &self.partial_on_drive(next)
+            + &windows_drive_note(&self.blocks[next].folder);
+        log_markdown(&crate::messages::capture::room_stopping_batch(
+            next + 1,
+            &why,
+        ));
+        let _ = self.app.emit(
+            "capture_room_stopped",
+            serde_json::json!({ "clip": next + 1, "reason": why }),
+        );
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    fn send_status(&self, held: bool, short_bytes: u64, eta_secs: Option<f64>) {
+        self.emit_status(
+            if held {
+                &STRINGS_HELD
+            } else {
+                &STRINGS_HOLDING
+            },
+            Some((short_bytes, eta_secs)),
+        );
+    }
+
+    fn end_unreleased(&self) {
+        let mut state = self.lock();
+        state.watching = None;
+        self.app.state::<RenderManager>().set_room_volume(None);
+    }
+
+    fn send_cleared(&self) {
+        let _ = self
+            .app
+            .emit("capture_room_status", serde_json::Value::Null);
     }
 }
 
