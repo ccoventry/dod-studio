@@ -131,6 +131,18 @@ and only when it is 0. No `hw.dll` code or address is touched: the same on
 both builds. A POV demo carries only the players the recorder's server sent
 him (his own PVS), so those are all it can show.
 
+### Limits
+
+- **See-through brush entities** (#1642): a brush entity in render mode 1,
+  2, 4 or 5 (fences, grates and foliage with `{` textures, glass, and walls
+  or doors in mode 2 at amount 255, which look solid) is drawn with the
+  transparent entities, after the glow, so it hides a player with no glow:
+  seen on both builds behind a bush in `wsod25_grp4_h2_hltv` (#1629). Mode 4
+  brush entities are on 226 of the 251 maps in the PRE install.
+- **A player behind another glowing player** (#1643): players are drawn
+  glow then body, one after the other, so the one behind glows through the
+  one in front only when the engine draws him second.
+
 ### What a clean CS:GO outline would take
 
 CS:GO draws its glow as a screen-space effect: each player into a stencil
@@ -163,8 +175,18 @@ frame instead of one). Measured on `wsod25_grp1_h1_hltv` (`dod_armory_b6`,
 12 players), in-eye, `fps_max 1000`, 6 s samples alternating off and on
 (`ds_debug_record_frame_times`): PRE off 232.2 / 238.9 / 238.4, on 239.5 /
 237.4 / 238.7; POST off 238.9 / 239.5 / 239.8, on 238.6 / 238.2 / 238.6. Both
-sit on the same ~239 fps ceiling, so no cost shows below it; above it was not
-measured.
+sit on the same ~239 fps ceiling, so no cost shows below it.
+
+Measured again after #1603 drew the glowing players after the solid entities
+(#1629, same demo and samples, the dev DLL against the branch's, one run
+each): PRE at `fps_max 1000` dev off/on 213.9/172.2, 226.6/212.2,
+209.3/212.9, branch 234.0/227.0, 232.9/238.8, 239.5/239.2; uncapped
+(`gl_vsync 0`) dev 535.3/254.3, 455.7/282.1, branch 725.7/364.1,
+515.2/554.6. POST at `fps_max 1000`, branch: 238.7/220.6, 231.2/211.0,
+233.7/222.5. Other agents shared the machine, so single samples swing by
+tens of fps (a POST pair fell to 24-88 fps); no cost of the holding back
+shows beyond that noise. Uncapped, x-ray itself (every player of an HLTV
+demo drawn, twice) costs up to about half the frame rate on both DLLs.
 
 ### In a recording
 
