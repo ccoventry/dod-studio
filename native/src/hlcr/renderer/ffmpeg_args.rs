@@ -202,8 +202,6 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
                 &hud_color_input,
                 "-i",
                 &hud_alpha_input,
-                "-thread_queue_size",
-                "512",
                 "-i",
                 wav,
                 "-filter_complex",
@@ -215,7 +213,7 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
             ]);
         } else if let Some(wav) = clip.wav_file.as_deref() {
             let video_input = format!("{}/{}", clip.img_folder, video);
-            push(&["-i", &video_input, "-thread_queue_size", "512", "-i", wav]);
+            push(&["-i", &video_input, "-i", wav]);
         } else {
             // An OBS take: the video already carries its own audio stream, so
             // there is nothing to mux against. A single input with no `-map`
@@ -236,13 +234,12 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
         let hud_color_input = format!("{}/%05d.bmp", clip.img_folder);
         let hud_alpha_input = format!("{}/%05d.bmp", alpha_folder);
         push(&[
-            // Skip probe/analyze on known BMP sequences; add read-ahead buffering.
+            // Skip probe/analyze on known BMP sequences. No input
+            // `-thread_queue_size`: FFmpeg 9 refuses it on an input.
             "-probesize",
             "32",
             "-analyzeduration",
             "0",
-            "-thread_queue_size",
-            "512",
             "-framerate",
             fps,
             "-i",
@@ -251,14 +248,10 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
             "32",
             "-analyzeduration",
             "0",
-            "-thread_queue_size",
-            "512",
             "-framerate",
             fps,
             "-i",
             &hud_alpha_input,
-            "-thread_queue_size",
-            "512",
             "-i",
             wav,
             "-filter_complex",
@@ -279,19 +272,15 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
             .expect("admitted by take_shape_is_renderable: BMP takes require a wav");
         let img_input = format!("{}/%05d.bmp", clip.img_folder);
         push(&[
-            // Skip probe/analyze on known BMP sequences; add read-ahead buffering.
+            // Skip probe/analyze on known BMP sequences.
             "-probesize",
             "32",
             "-analyzeduration",
             "0",
-            "-thread_queue_size",
-            "512",
             "-framerate",
             fps,
             "-i",
             &img_input,
-            "-thread_queue_size",
-            "512",
             "-i",
             wav,
         ]);
@@ -518,12 +507,12 @@ mod tests {
     /// `run_render_job` (captured from its command lines).
     #[test]
     fn each_take_shape_has_its_inputs() {
-        let bmp_in = "-probesize 32 -analyzeduration 0 -thread_queue_size 512 -framerate 30 -i";
+        let bmp_in = "-probesize 32 -analyzeduration 0 -framerate 30 -i";
         let merge = "-filter_complex [1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
         let cases = [
             (
                 clip("single", "all", Some("sound.wav"), None, None),
-                format!("{bmp_in} all/%05d.bmp -thread_queue_size 512 -i sound.wav"),
+                format!("{bmp_in} all/%05d.bmp -i sound.wav"),
             ),
             (
                 clip(
@@ -534,19 +523,19 @@ mod tests {
                     Some("hudalpha"),
                 ),
                 format!(
-                    "{bmp_in} hudcolor/%05d.bmp {bmp_in} hudalpha/%05d.bmp -thread_queue_size 512 -i sound.wav {merge}"
+                    "{bmp_in} hudcolor/%05d.bmp {bmp_in} hudalpha/%05d.bmp -i sound.wav {merge}"
                 ),
             ),
             // An older autosave with no alpha folder recorded.
             (
                 clip("hud_only", "hudcolor", Some("sound.wav"), None, None),
                 format!(
-                    "{bmp_in} hudcolor/%05d.bmp {bmp_in} hudalpha/%05d.bmp -thread_queue_size 512 -i sound.wav {merge}"
+                    "{bmp_in} hudcolor/%05d.bmp {bmp_in} hudalpha/%05d.bmp -i sound.wav {merge}"
                 ),
             ),
             (
                 clip("single", "all", Some("alt.wav"), Some("video.avi"), None),
-                "-i all/video.avi -thread_queue_size 512 -i alt.wav".to_string(),
+                "-i all/video.avi -i alt.wav".to_string(),
             ),
             (
                 clip(
@@ -556,9 +545,7 @@ mod tests {
                     Some("video.avi"),
                     Some("hudalpha"),
                 ),
-                format!(
-                    "-i hudcolor/video.avi -i hudalpha/video.avi -thread_queue_size 512 -i sound.wav {merge}"
-                ),
+                format!("-i hudcolor/video.avi -i hudalpha/video.avi -i sound.wav {merge}"),
             ),
             (
                 clip("single", "all", None, Some("video.mp4"), None),
@@ -587,7 +574,7 @@ mod tests {
             clip_tag: None,
         }
         .to_args();
-        let mut expected: Vec<String> = "-y -hide_banner -probesize 32 -analyzeduration 0 -thread_queue_size 512 -framerate 30 -i all/%05d.bmp -thread_queue_size 512 -i sound.wav -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -threads 8 -c:a aac -b:a 192k -shortest -progress pipe:1 -loglevel error"
+        let mut expected: Vec<String> = "-y -hide_banner -probesize 32 -analyzeduration 0 -framerate 30 -i all/%05d.bmp -i sound.wav -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -threads 8 -c:a aac -b:a 192k -shortest -progress pipe:1 -loglevel error"
             .split(' ')
             .map(str::to_string)
             .collect();
