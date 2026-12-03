@@ -222,38 +222,179 @@ fn each_block_keeps_the_figure_the_planner_routed_it_by() {
     assert_eq!(planned, vec![Some(5000), Some(2000)]);
     // Nothing learned yet: a clip needs what the planner priced it at.
     let state = State::default();
-    assert_eq!(clip_estimate(&state.sizes, &blocks[0], None), Some(5000));
+    assert_eq!(clip_estimate(&state.sizes, &blocks[0]), 5000);
+}
+
+fn on(folder: &str, planned_bytes: Option<u64>) -> CaptureBlock {
+    let mut b = block(0, 100);
+    b.take_folder = PathBuf::from(folder);
+    b.planned_bytes = planned_bytes;
+    b
 }
 
 /// #1613: a block with no planned size is "not planned", never "needs
-/// nothing": it is checked as the batch's largest planned clip, so it
-/// can't start unchecked.
+/// nothing": it borrows the largest planned figure on its own drive, so it
+/// can't start unchecked, nor be held for a larger clip routed to a drive
+/// this one never had room for.
+#[cfg(windows)]
 #[test]
-fn an_unplanned_clip_is_checked_as_the_batch_largest_planned_clip() {
-    let mut big = block(0, 100);
-    big.planned_bytes = Some(5000);
-    let mut small = block(200, 300);
-    small.planned_bytes = Some(2000);
-    let blocks = room_blocks(&[big, small, block(400, 500)]);
-    let fallback = unplanned_fallback(&blocks);
-    assert_eq!(fallback, Some(5000));
-    let sizes = ClipSizeModel::default();
-    assert_eq!(clip_estimate(&sizes, &blocks[2], fallback), Some(5000));
+fn an_unplanned_clip_is_checked_as_the_largest_planned_clip_on_its_drive() {
+    let blocks = room_blocks(&[
+        on(r"Q:\s\b0", Some(80)),
+        on(r"R:\s\b1", Some(2)),
+        on(r"R:\s\b2", Some(3)),
+        on(r"R:\s\b3", None),
+    ]);
+    assert_eq!(blocks[3].figure, ClipFigure::Borrowed(3));
     // A planned block keeps its own figure.
-    assert_eq!(clip_estimate(&sizes, &blocks[1], fallback), Some(2000));
+    assert_eq!(blocks[1].figure, ClipFigure::Planned(2));
+    assert_eq!(clip_estimate(&ClipSizeModel::default(), &blocks[3]), 3);
 }
 
-/// #1613: with no planned size anywhere there is nothing to check against,
-/// so no clip's room is checked (the batch never holds) rather than every
-/// clip counted as needing nothing or a guess the plan never made.
+/// #1613: on a drive with no planned clip, the batch's largest is the only
+/// figure the plan placed anywhere.
+#[cfg(windows)]
 #[test]
-fn a_batch_with_no_planned_sizes_checks_no_room() {
+fn an_unplanned_clip_on_a_drive_with_no_plan_borrows_the_batch_largest() {
+    let blocks = room_blocks(&[
+        on(r"Q:\s\b0", Some(80)),
+        on(r"R:\s\b1", Some(2)),
+        on(r"S:\s\b2", None),
+    ]);
+    assert_eq!(blocks[2].figure, ClipFigure::Borrowed(80));
+}
+
+/// #1613: with no planned size anywhere there is nothing to borrow, so each
+/// clip is checked for the headroom alone: the batch still holds before a
+/// drive fills past what a capture keeps free.
+#[test]
+fn a_batch_with_no_planned_sizes_still_checks_the_headroom() {
     let blocks = room_blocks(&[block(0, 100), block(200, 300)]);
-    let fallback = unplanned_fallback(&blocks);
-    assert_eq!(fallback, None);
+    assert_eq!(blocks[0].figure, ClipFigure::Unknown);
+    assert_eq!(clip_estimate(&ClipSizeModel::default(), &blocks[0]), 0);
+    const GB: u64 = 1024 * 1024 * 1024;
+    let inputs = RoomInputs {
+        free_bytes: 10 * GB,
+        headroom_bytes: 15 * GB,
+        writing_bytes: 0,
+        next_clip_bytes: clip_estimate(&ClipSizeModel::default(), &blocks[1]),
+        pending: &[],
+        output_ratio: None,
+    };
+    assert!(matches!(decide(&inputs), RoomDecision::CannotFit { .. }));
+}
+
+/// #1613: the log and the toast say why a batch with unplanned clips is
+/// checked less closely, in words that fit it.
+#[test]
+fn the_unplanned_line_fits_the_batch() {
+    let none_planned = room_blocks(&[block(0, 100), block(200, 300)]);
     assert_eq!(
-        clip_estimate(&ClipSizeModel::default(), &blocks[0], fallback),
-        None
+        unplanned_reason(&none_planned, true),
+        Some(crate::messages::capture::room_unplanned_headroom_reason(2))
+    );
+    // A patched batch checks no room, so says nothing about it.
+    assert_eq!(unplanned_reason(&none_planned, false), None);
+    let mut planned = block(0, 100);
+    planned.planned_bytes = Some(5);
+    let some_planned = room_blocks(&[planned.clone(), block(200, 300), planned.clone()]);
+    assert_eq!(
+        unplanned_reason(&some_planned, true),
+        Some(crate::messages::capture::room_unplanned_borrowed_reason(
+            1, 3
+        ))
+    );
+    assert_eq!(unplanned_reason(&room_blocks(&[planned]), true), None);
+}
+
+fn check(needed_bytes: u64, free_bytes: u64) -> Check {
+    Check {
+        decision: RoomDecision::Continue,
+        resume: false,
+        needed_bytes,
+        free_bytes,
+        next_clip_bytes: 0,
+        writing_bytes: 0,
+    }
+}
+
+fn three_drives() -> Vec<RoomBlock> {
+    room_blocks(&[
+        on(r"Q:\s\b0", Some(1)),
+        on(r"R:\s\b1", Some(1)),
+        on(r"S:\s\b2", Some(1)),
+    ])
+}
+
+/// #1613: a clip that slips past the hold logs what it started with, on the
+/// drive of the boundary the hold looked at.
+#[test]
+fn a_slipped_clip_names_the_figures_and_drive_of_its_own_boundary() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    let blocks = three_drives();
+    let look = |needed, free| crate::messages::capture::RoomLook {
+        needed: format_gb(needed),
+        free: format_gb(free),
+        drive: drive_label(&blocks[1].folder),
+    };
+    assert_eq!(
+        slip_line(&blocks, 1, 2, Some(&check(20 * GB, 16 * GB))),
+        crate::messages::capture::room_clip_slipped_short(2, look(20 * GB, 16 * GB))
+    );
+    // Not short: the hold waited for a clip to spare, or was lifting.
+    assert_eq!(
+        slip_line(&blocks, 1, 2, Some(&check(20 * GB, 22 * GB))),
+        crate::messages::capture::room_clip_slipped_with_room(2, look(20 * GB, 22 * GB))
+    );
+    // The last clip slipping past says so too.
+    assert_eq!(
+        slip_line(&blocks, 2, 3, Some(&check(20 * GB, 16 * GB))),
+        crate::messages::capture::room_clip_slipped_short(
+            3,
+            crate::messages::capture::RoomLook {
+                drive: drive_label(&blocks[2].folder),
+                ..look(20 * GB, 16 * GB)
+            }
+        )
+    );
+}
+
+/// #1613: figures from another clip's boundary (past a demo the hook
+/// skipped), or none at all, are left out rather than pinned on this clip.
+#[test]
+fn a_slipped_clip_without_its_own_look_names_no_figures() {
+    let blocks = three_drives();
+    let slipped = crate::messages::capture::room_clip_slipped(3);
+    assert_eq!(slip_line(&blocks, 0, 3, Some(&check(2, 1))), slipped);
+    assert_eq!(slip_line(&blocks, 2, 3, None), slipped);
+    assert_eq!(
+        slip_line(&blocks, 7, 8, Some(&check(2, 1))),
+        crate::messages::capture::room_clip_slipped(8)
+    );
+}
+
+#[test]
+fn a_stuck_hold_gives_the_reason_for_how_it_is_stuck() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    assert_eq!(
+        stuck_reason(
+            3,
+            "F:",
+            Stuck::CannotFit {
+                short_bytes: 4 * GB
+            }
+        ),
+        crate::messages::capture::room_cannot_fit_reason(3, "F:", format_gb(4 * GB))
+    );
+    assert_eq!(
+        stuck_reason(
+            3,
+            "F:",
+            Stuck::Idle {
+                short_bytes: 4 * GB
+            }
+        ),
+        crate::messages::capture::room_idle_reason(3, "F:", format_gb(4 * GB))
     );
 }
 

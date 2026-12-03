@@ -15,21 +15,33 @@ const MAX_LOOKS: usize = 500;
 #[derive(Debug, Clone, PartialEq)]
 enum Event {
     Moved(usize),
+    Boundary(usize),
     MadeRoom(usize),
     Released(usize),
     ReleaseRefused(usize),
-    GoingOn(usize),
+    GoingOn {
+        next: usize,
+        free: u64,
+        waited: Duration,
+    },
+    ReleasedUnmeasured(usize, Duration),
     Stopped(usize, Stuck),
-    Status { held: bool, short: u64 },
+    Status {
+        state: HoldState,
+        short: u64,
+        eta: Option<f64>,
+    },
     EndUnreleased,
     Cleared,
 }
 
 /// What the drive shows at one look; may start a clip (its record tick) the
-/// way a `START_RECORD` racing the hold does.
+/// way a `START_RECORD` racing the hold does, and may change whether
+/// anything is rendering.
 struct Scene {
     look: Look,
     clip_starts: Option<i64>,
+    renders: Option<bool>,
 }
 
 struct Fake {
@@ -37,7 +49,7 @@ struct Fake {
     state: RefCell<State>,
     clock: Cell<Instant>,
     cancelled: Cell<bool>,
-    renders_pending: bool,
+    renders_pending: Cell<bool>,
     looks: Cell<usize>,
     scene: Box<dyn Fn(usize, usize) -> Scene>,
     events: RefCell<Vec<Event>>,
@@ -78,7 +90,7 @@ impl Fake {
             }),
             clock: Cell::new(Instant::now()),
             cancelled: Cell::new(false),
-            renders_pending: true,
+            renders_pending: Cell::new(true),
             looks: Cell::new(0),
             scene: Box::new(scene),
             events: RefCell::new(Vec::new()),
@@ -86,9 +98,16 @@ impl Fake {
         }
     }
 
-    fn idle(mut self) -> Self {
-        self.renders_pending = false;
+    fn idle(self) -> Self {
+        self.renders_pending.set(false);
         self
+    }
+
+    fn statuses(events: &[Event]) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::Status { .. }))
+            .count()
     }
 
     fn push(&self, event: Event) {
@@ -118,9 +137,18 @@ impl WatchEnv for Fake {
         self.moves.borrow_mut().push((from, last.cloned()));
         self.push(Event::Moved(next));
     }
+    fn send_boundary(&self, next: usize, _check: &Check) {
+        self.push(Event::Boundary(next));
+    }
     fn look(&self, next: usize) -> Look {
         let n = self.looks.get();
         self.looks.set(n + 1);
+        // Cancels the batch at the limit; a watcher that looks on past it
+        // ignores the cancel, and fails here rather than running for ever.
+        assert!(
+            n <= MAX_LOOKS + 1,
+            "the watcher kept looking after the batch was cancelled"
+        );
         if n >= MAX_LOOKS {
             self.cancelled.set(true);
         }
@@ -129,6 +157,9 @@ impl WatchEnv for Fake {
             self.state
                 .borrow_mut()
                 .clip_started(&self.blocks, Some(tick), true);
+        }
+        if let Some(renders) = scene.renders {
+            self.renders_pending.set(renders);
         }
         scene.look
     }
@@ -145,19 +176,27 @@ impl WatchEnv for Fake {
         ended
     }
     fn has_pending_renders(&self) -> bool {
-        self.renders_pending
+        self.renders_pending.get()
     }
-    fn send_going_on(&self, next: usize, _free_bytes: u64, _waited: Duration) {
-        self.push(Event::GoingOn(next));
+    fn send_going_on(&self, next: usize, free_bytes: u64, waited: Duration) {
+        self.push(Event::GoingOn {
+            next,
+            free: free_bytes,
+            waited,
+        });
+    }
+    fn send_released_unmeasured(&self, next: usize, waited: Duration) {
+        self.push(Event::ReleasedUnmeasured(next, waited));
     }
     fn stop_batch(&self, next: usize, why: Stuck) {
         self.push(Event::Stopped(next, why));
         self.cancelled.set(true);
     }
-    fn send_status(&self, held: bool, short_bytes: u64, _eta_secs: Option<f64>) {
+    fn send_status(&self, state: HoldState, short_bytes: u64, eta_secs: Option<f64>) {
         self.push(Event::Status {
-            held,
+            state,
             short: short_bytes,
+            eta: eta_secs,
         });
     }
     fn end_unreleased(&self) {
@@ -169,14 +208,14 @@ impl WatchEnv for Fake {
     }
 }
 
-fn check(decision: RoomDecision, resume: bool, needed: u64, free: u64) -> Check {
+fn check(decision: RoomDecision, resume: bool, needed_bytes: u64, free_bytes: u64) -> Check {
     Check {
         decision,
         resume,
-        needed,
-        free,
-        next_bytes: GB,
-        writing: 0,
+        needed_bytes,
+        free_bytes,
+        next_clip_bytes: GB,
+        writing_bytes: 0,
     }
 }
 
@@ -188,23 +227,27 @@ fn fits() -> Look {
     }
 }
 
-fn short_by_4_gb() -> Look {
+fn short_with_free(free_bytes: u64) -> Look {
     Look {
         held: true,
         settling: false,
         check: Some(check(
             RoomDecision::Hold {
-                short_bytes: 4 * GB,
+                short_bytes: 20 * GB - free_bytes.min(20 * GB),
                 reclaimable_bytes: 10 * GB,
             },
             false,
             20 * GB,
-            16 * GB,
+            free_bytes,
         )),
     }
 }
 
-fn cannot_fit() -> Look {
+fn short_by_4_gb() -> Look {
+    short_with_free(16 * GB)
+}
+
+fn cannot_fit_with_free(free_bytes: u64) -> Look {
     Look {
         check: Some(check(
             RoomDecision::CannotFit {
@@ -212,10 +255,14 @@ fn cannot_fit() -> Look {
             },
             false,
             20 * GB,
-            16 * GB,
+            free_bytes,
         )),
         ..short_by_4_gb()
     }
+}
+
+fn cannot_fit() -> Look {
+    cannot_fit_with_free(16 * GB)
 }
 
 fn unreadable() -> Look {
@@ -230,6 +277,15 @@ fn scene(look: Look) -> Scene {
     Scene {
         look,
         clip_starts: None,
+        renders: None,
+    }
+}
+
+fn held_short(short: u64) -> Event {
+    Event::Status {
+        state: HoldState::Held,
+        short,
+        eta: None,
     }
 }
 
@@ -238,7 +294,15 @@ fn a_hold_that_has_room_lets_the_batch_go() {
     let fake = Fake::new(|_, _| scene(fits()));
     assert_eq!(
         fake.run(),
-        vec![Event::Released(1), Event::GoingOn(1), Event::Cleared]
+        vec![
+            Event::Released(1),
+            Event::GoingOn {
+                next: 1,
+                free: 30 * GB,
+                waited: Duration::ZERO
+            },
+            Event::Cleared
+        ]
     );
     assert_eq!(fake.state.borrow().watching, None);
 }
@@ -250,20 +314,41 @@ fn a_hold_short_of_room_makes_room_and_waits_until_renders_free_it() {
         fake.run(),
         vec![
             Event::MadeRoom(1),
-            Event::Status {
-                held: true,
-                short: 4 * GB
-            },
+            held_short(4 * GB),
             Event::MadeRoom(1),
-            Event::Status {
-                held: true,
-                short: 4 * GB
-            },
+            held_short(4 * GB),
             Event::Released(1),
-            Event::GoingOn(1),
+            // What was free when it went on, and how long it held.
+            Event::GoingOn {
+                next: 1,
+                free: 30 * GB,
+                waited: Duration::from_secs(2)
+            },
             Event::Cleared,
         ]
     );
+}
+
+/// The status line says about how long the hold lasts, from how fast
+/// renders are freeing the drive: 1 GB a second here.
+#[test]
+fn a_hold_whose_drive_is_freeing_says_how_long_it_has_left() {
+    let fake = Fake::new(|_, n| {
+        scene(if n < 3 {
+            short_with_free((10 + n as u64) * GB)
+        } else {
+            fits()
+        })
+    });
+    let etas: Vec<Option<f64>> = fake
+        .run()
+        .iter()
+        .filter_map(|e| match e {
+            Event::Status { eta, .. } => Some(*eta),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(etas, vec![None, Some(9.0), Some(8.0)]);
 }
 
 /// #1497: the block the hold waited for starts recording just before the
@@ -272,16 +357,21 @@ fn a_hold_short_of_room_makes_room_and_waits_until_renders_free_it() {
 #[test]
 fn a_release_refused_by_a_clip_starting_moves_the_watch_to_the_next_boundary() {
     let fake = Fake::new(|next, _| Scene {
-        look: fits(),
         clip_starts: (next == 1).then_some(300),
+        ..scene(fits())
     });
     assert_eq!(
         fake.run(),
         vec![
             Event::ReleaseRefused(1),
             Event::Moved(2),
+            Event::Boundary(2),
             Event::Released(2),
-            Event::GoingOn(2),
+            Event::GoingOn {
+                next: 2,
+                free: 30 * GB,
+                waited: Duration::ZERO
+            },
             Event::Cleared,
         ]
     );
@@ -289,26 +379,40 @@ fn a_release_refused_by_a_clip_starting_moves_the_watch_to_the_next_boundary() {
 }
 
 /// A drive that can't be read, or no clip left: the batch isn't held on a
-/// guess, and no "going on" line claims room was found.
+/// guess, no "going on" line claims room was found, and the end of the hold
+/// is still logged (#1613).
 #[test]
 fn a_look_that_cannot_measure_lets_the_batch_go() {
-    let fake = Fake::new(|_, _| scene(unreadable()));
-    assert_eq!(fake.run(), vec![Event::Released(1), Event::Cleared]);
+    let fake = Fake::new(|_, n| scene(if n < 2 { short_by_4_gb() } else { unreadable() }));
+    let events = fake.run();
+    assert_eq!(
+        events[events.len() - 3..],
+        [
+            Event::Released(1),
+            Event::ReleasedUnmeasured(1, Duration::from_secs(2)),
+            Event::Cleared
+        ]
+    );
 }
 
 #[test]
 fn a_look_that_cannot_measure_while_a_clip_starts_moves_the_watch_on() {
     let fake = Fake::new(|next, _| Scene {
-        look: if next == 1 { unreadable() } else { fits() },
         clip_starts: (next == 1).then_some(300),
+        ..scene(if next == 1 { unreadable() } else { fits() })
     });
     assert_eq!(
         fake.run(),
         vec![
             Event::ReleaseRefused(1),
             Event::Moved(2),
+            Event::Boundary(2),
             Event::Released(2),
-            Event::GoingOn(2),
+            Event::GoingOn {
+                next: 2,
+                free: 30 * GB,
+                waited: Duration::ZERO
+            },
             Event::Cleared,
         ]
     );
@@ -319,8 +423,8 @@ fn a_look_that_cannot_measure_while_a_clip_starts_moves_the_watch_on() {
 #[test]
 fn a_clip_that_starts_short_of_room_hands_its_shortfall_to_the_move() {
     let fake = Fake::new(|next, n| Scene {
-        look: if next == 1 { short_by_4_gb() } else { fits() },
         clip_starts: (next == 1 && n == 2).then_some(300),
+        ..scene(if next == 1 { short_by_4_gb() } else { fits() })
     });
     let events = fake.run();
     assert!(events.contains(&Event::Moved(2)));
@@ -331,33 +435,50 @@ fn a_clip_that_starts_short_of_room_hands_its_shortfall_to_the_move() {
 #[test]
 fn a_move_with_nothing_measured_hands_no_shortfall() {
     let fake = Fake::new(|next, _| Scene {
-        look: if next == 1 { unreadable() } else { fits() },
         clip_starts: (next == 1).then_some(300),
+        ..scene(if next == 1 { unreadable() } else { fits() })
     });
     fake.run();
     assert_eq!(*fake.moves.borrow(), vec![(1, None)]);
 }
 
-/// #1613: the log says what the clip that slipped past a hold started with.
+/// Each move hands on the look at the boundary it leaves: a second move
+/// with nothing measured at its block hands on nothing, not the first
+/// block's look.
 #[test]
-fn the_moved_on_line_names_the_shortfall_and_drive() {
-    use crate::messages::capture::{RoomShortfall, room_hold_moved_on};
+fn a_second_move_hands_on_only_its_own_boundary_look() {
+    let fake = Fake::new(|next, n| match next {
+        1 => Scene {
+            clip_starts: (n == 2).then_some(300),
+            ..scene(short_by_4_gb())
+        },
+        2 => Scene {
+            clip_starts: Some(500),
+            ..scene(unreadable())
+        },
+        _ => scene(unreadable()),
+    });
+    fake.run();
     assert_eq!(
-        room_hold_moved_on(
-            2,
-            3,
-            Some(RoomShortfall {
-                needed: "20.0 GB",
-                free: "16.0 GB",
-                drive: "F:".into(),
-            })
-        ),
-        "[render-while-capturing] Clip 2 started before the hold reached the game, with 16.0 GB free on F: of the 20.0 GB the hold waited for; holding before clip 3 instead until it has room"
+        *fake.moves.borrow(),
+        vec![(1, short_by_4_gb().check), (2, None)]
     );
-    assert_eq!(
-        room_hold_moved_on::<&str>(2, 3, None),
-        "[render-while-capturing] Clip 2 started before the hold reached the game; holding before clip 3 instead until it has room"
-    );
+}
+
+/// #1613: after a move, the log says once what the new boundary needs; the
+/// first hold's is said when it starts, so it isn't said again.
+#[test]
+fn a_moved_watch_says_once_what_the_new_boundary_needs() {
+    let fake = Fake::new(|next, n| Scene {
+        clip_starts: (next == 1 && n == 2).then_some(300),
+        ..scene(if n < 6 { short_by_4_gb() } else { fits() })
+    });
+    let events = fake.run();
+    let said: Vec<&Event> = events
+        .iter()
+        .filter(|e| matches!(e, Event::Boundary(_)))
+        .collect();
+    assert_eq!(said, vec![&Event::Boundary(2)]);
 }
 
 /// What a moved watch measured for the last block doesn't count for the
@@ -365,8 +486,8 @@ fn the_moved_on_line_names_the_shortfall_and_drive() {
 #[test]
 fn a_moved_watch_starts_its_cannot_fit_run_over() {
     let fake = Fake::new(|next, n| Scene {
-        look: cannot_fit(),
         clip_starts: (next == 1 && n == 15).then_some(300),
+        ..scene(cannot_fit())
     });
     let events = fake.run();
     let moved_at = events.iter().position(|e| *e == Event::Moved(2));
@@ -403,13 +524,26 @@ fn a_hold_that_cannot_fit_stops_the_batch_once_it_has_lasted() {
         ]
     );
     // Not on the first "can't fit": it must last `STOP_DEBOUNCE`.
-    let waited = events
-        .iter()
-        .filter(|e| matches!(e, Event::Status { .. }))
-        .count();
     assert_eq!(
-        waited as u64,
+        Fake::statuses(&events) as u64,
         native::hlcr::capture_room::STOP_DEBOUNCE.as_secs()
+    );
+}
+
+/// A drive whose free space keeps rising is being freed: "can't fit" starts
+/// its 20 s over at each rise, and only runs out once the rise stops.
+#[test]
+fn a_drive_that_keeps_freeing_restarts_the_cannot_fit_wait() {
+    let fake = Fake::new(|_, n| scene(cannot_fit_with_free((16 + n.min(30) as u64) * GB)));
+    let events = fake.run();
+    assert!(matches!(
+        events[events.len() - 3],
+        Event::Stopped(1, Stuck::CannotFit { .. })
+    ));
+    // Rising until look 30, then a full debounce from there.
+    assert_eq!(
+        Fake::statuses(&events) as u64,
+        30 + native::hlcr::capture_room::STOP_DEBOUNCE.as_secs()
     );
 }
 
@@ -426,11 +560,28 @@ fn a_hold_with_nothing_rendering_stops_the_batch_after_the_idle_limit() {
             }
         )
     );
-    let waited = events
-        .iter()
-        .filter(|e| matches!(e, Event::Status { .. }))
-        .count();
-    assert_eq!(waited as u64, IDLE_HOLD_LIMIT.as_secs());
+    assert_eq!(Fake::statuses(&events) as u64, IDLE_HOLD_LIMIT.as_secs());
+}
+
+/// A render that comes back (a retry queued) restarts the idle clock: the
+/// hold gives up only after a full minute with nothing rendering again.
+#[test]
+fn a_render_coming_back_restarts_the_idle_limit() {
+    let fake = Fake::new(|_, n| Scene {
+        renders: Some(n == 40),
+        ..scene(short_by_4_gb())
+    })
+    .idle();
+    let events = fake.run();
+    assert!(matches!(
+        events[events.len() - 3],
+        Event::Stopped(1, Stuck::Idle { .. })
+    ));
+    // Idle from look 41 on, so it gives up at look 41 + 60.
+    assert_eq!(
+        Fake::statuses(&events) as u64,
+        41 + IDLE_HOLD_LIMIT.as_secs()
+    );
 }
 
 /// A take still settling has an unlearned size: no hold gives up while one
@@ -466,8 +617,9 @@ fn a_hold_the_game_has_not_reached_never_gives_up() {
     let events = fake.run();
     assert!(!events.iter().any(|e| matches!(e, Event::Stopped(..))));
     assert!(events.contains(&Event::Status {
-        held: false,
-        short: 4 * GB
+        state: HoldState::Holding,
+        short: 4 * GB,
+        eta: None,
     }));
 }
 
@@ -477,4 +629,12 @@ fn a_cancelled_batch_ends_the_watch_with_the_hold_on() {
     fake.cancelled.set(true);
     assert_eq!(fake.run(), vec![Event::EndUnreleased, Event::Cleared]);
     assert_eq!(fake.state.borrow().watching, None);
+}
+
+#[test]
+fn a_hold_state_has_the_name_the_frontend_words_it_by() {
+    assert_eq!(HoldState::of(false), HoldState::Holding);
+    assert_eq!(HoldState::of(true), HoldState::Held);
+    assert_eq!(HoldState::Holding.wire_name(), "holding");
+    assert_eq!(HoldState::Held.wire_name(), "held");
 }

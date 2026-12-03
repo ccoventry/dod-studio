@@ -236,4 +236,9 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
   listen('capture_room_stopped', (event) => {
     showToast(STRINGS.RENDER_WHILE_CAPTURING.stoppedToast(event.payload?.clip, event.payload?.reason), 'warning', 15000);
   }).catch((err) => console.error('Failed to register capture_room_stopped listener:', err));
+
+  // A batch whose clips carry no planned size is checked less closely (#1613).
+  listen('capture_room_notice', (event) => {
+    showToast(STRINGS.RENDER_WHILE_CAPTURING.unplannedToast(event.payload?.reason), 'warning', 15000);
+  }).catch((err) => console.error('Failed to register capture_room_notice listener:', err));
 }

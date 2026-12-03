@@ -1,25 +1,32 @@
 //! Render While Capturing's hold watcher (#861, #1497): while a batch holds
-//! before a clip, it looks at the clip's drive every second and lets the
-//! batch go, stops it, or keeps waiting. The decisions live here; what they
-//! read and do (the drive, the Render tab, the game's hold) sits behind
-//! [`WatchEnv`], so tests run the loop without a game, a drive or the app
-//! (#1613).
+//! before a clip, it looks at the clip's drive once per [`WatchEnv::pause`]
+//! and lets the batch go, stops it, or keeps waiting. The decisions live
+//! here; what they read and do (the drive, the Render tab, the game's hold)
+//! sits behind [`WatchEnv`], so tests run the loop without a game, a drive or
+//! the app (#1613).
 
 use native::hlcr::capture_room::{RoomDecision, StopDebounce, hold_seconds};
 use std::time::{Duration, Instant};
 
 /// A hold with nothing queued or rendering this long can't end on its own.
-pub(super) const IDLE_HOLD_LIMIT: Duration = Duration::from_secs(60);
+const IDLE_HOLD_LIMIT: Duration = Duration::from_secs(60);
 
 /// One look at the drive before a clip boundary.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Check {
+    /// `capture_room::decide` for the boundary.
     pub decision: RoomDecision,
+    /// `capture_room::may_resume`: the batch may go on.
     pub resume: bool,
-    pub needed: u64,
-    pub free: u64,
-    pub next_bytes: u64,
-    pub writing: u64,
+    /// What the drive must have free for the clip to start: the clip, what
+    /// the one recording still writes there, and the headroom.
+    pub needed_bytes: u64,
+    /// What the drive had free.
+    pub free_bytes: u64,
+    /// What the clip after the boundary is expected to need.
+    pub next_clip_bytes: u64,
+    /// What the clip recording now still has to write to that drive.
+    pub writing_bytes: u64,
 }
 
 /// What one look of the watcher found.
@@ -45,10 +52,34 @@ pub(super) enum Stuck {
     Idle { short_bytes: u64 },
 }
 
+/// Where a hold stands, for the status line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum HoldState {
+    /// Asked for; the clip before the boundary is still recording.
+    Holding,
+    /// The game said it is holding.
+    Held,
+}
+
+impl HoldState {
+    pub(super) fn of(held: bool) -> Self {
+        if held { Self::Held } else { Self::Holding }
+    }
+
+    /// The name the frontend words the state by (`render_while_capturing.js`).
+    pub(super) fn wire_name(self) -> &'static str {
+        match self {
+            Self::Holding => "holding",
+            Self::Held => "held",
+        }
+    }
+}
+
 /// What the watcher reads and does. Block indexes are the batch's, from 0.
 pub(super) trait WatchEnv {
+    /// The clock the watch measures waits by.
     fn now(&self) -> Instant;
-    /// Waits until the next look.
+    /// Waits until the next look: the watch's cadence.
     fn pause(&self);
     /// The batch was cancelled, or its hold lifted elsewhere.
     fn is_over(&self) -> bool;
@@ -56,9 +87,11 @@ pub(super) trait WatchEnv {
     fn watching(&self) -> Option<usize>;
     /// A clip started meanwhile and moved the watch from block `from` on to
     /// block `next`. `last` is the last look at `from`'s boundary, if any:
-    /// what the clip that started had to record with, against what the hold
-    /// waited for (#1613).
+    /// what the clip that started had to record with (#1613).
     fn send_moved(&self, from: usize, next: usize, last: Option<&Check>);
+    /// The first look at block `next`'s boundary after a move: what it
+    /// needs (#1613). Once per move; the first hold's is said when it starts.
+    fn send_boundary(&self, next: usize, check: &Check);
     /// Measures the drive for block `next` (and learns from finished
     /// renders on the way).
     fn look(&self, next: usize) -> Look;
@@ -68,16 +101,23 @@ pub(super) trait WatchEnv {
     /// Ends the watch on block `next` and lifts the hold; false when a clip
     /// started meanwhile and moved the watch on, and nothing changed.
     fn release(&self, next: usize) -> bool;
+    /// Something is queued or rendering in the Render tab.
     fn has_pending_renders(&self) -> bool;
     /// The hold on block `next` ended with `free_bytes` free after `waited`.
     fn send_going_on(&self, next: usize, free_bytes: u64, waited: Duration);
+    /// The hold on block `next` ended after `waited` with nothing measured:
+    /// its drive can't be read, or no clip is left to hold for (#1613).
+    fn send_released_unmeasured(&self, next: usize, waited: Duration);
     /// Cancels the batch before block `next`, saying why.
     fn stop_batch(&self, next: usize, why: Stuck);
-    fn send_status(&self, held: bool, short_bytes: u64, eta_secs: Option<f64>);
+    /// Updates the hold's status line: `short_bytes` still short, and about
+    /// how long until renders free it (`None` before a rate is known).
+    fn send_status(&self, state: HoldState, short_bytes: u64, eta_secs: Option<f64>);
     /// The watch ends with the hold still on (cancelled, stopped here, or
     /// the batch finished): forgets the watch and the drive renders favour.
     fn end_unreleased(&self);
-    /// Clears the hold line in the frontend.
+    /// Clears the hold line in the frontend, unless a newer hold has
+    /// started since this one ended.
     fn send_cleared(&self);
 }
 
@@ -90,6 +130,8 @@ struct Measured {
     first_free: Option<(Instant, u64)>,
     /// The last look that could measure the drive.
     last_check: Option<Check>,
+    /// The watch moved here and hasn't said yet what this boundary needs.
+    unannounced: bool,
 }
 
 /// Watches a held batch until it may go on, has to stop, or ends. Waits for
@@ -110,7 +152,10 @@ pub(super) fn run_watch(env: &impl WatchEnv) {
         if watched != Some(next) {
             if let Some(from) = watched {
                 env.send_moved(from, next, measured.last_check.as_ref());
-                measured = Measured::default();
+                measured = Measured {
+                    unannounced: true,
+                    ..Measured::default()
+                };
             }
             watched = Some(next);
         }
@@ -119,17 +164,21 @@ pub(super) fn run_watch(env: &impl WatchEnv) {
             // Can't read the drive, or the clip recording is the last:
             // don't hold on a guess.
             if env.release(next) {
+                env.send_released_unmeasured(next, env.now().duration_since(started));
                 released = true;
                 break;
             }
             continue;
         };
+        if std::mem::take(&mut measured.unannounced) {
+            env.send_boundary(next, &check);
+        }
         measured.last_check = Some(check.clone());
-        let free = check.free;
+        let free = check.free_bytes;
         let (at, free0) = *measured.first_free.get_or_insert((env.now(), free));
         let rate = (free > free0)
             .then(|| (free - free0) as f64 / env.now().duration_since(at).as_secs_f64().max(1.0));
-        let short = check.needed.saturating_sub(free);
+        let short = check.needed_bytes.saturating_sub(free);
 
         if short > 0 {
             env.make_room(next, &check);
@@ -170,7 +219,7 @@ pub(super) fn run_watch(env: &impl WatchEnv) {
             env.stop_batch(next, why);
             break;
         }
-        env.send_status(look.held, short, hold_seconds(short, rate));
+        env.send_status(HoldState::of(look.held), short, hold_seconds(short, rate));
         env.pause();
     }
     if !released {

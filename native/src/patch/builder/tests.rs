@@ -2405,6 +2405,48 @@ fn an_obs_take_is_billed_by_its_quality_setting_not_as_raw_frames() {
     assert!(block_byte_estimate(&config, &streak, 100.0) > billed);
 }
 
+/// #1613: a block is priced at 0 bytes only when it records nothing: a
+/// one-kill highlight with Start Lead and Stop Trail both 0 starts and stops
+/// recording on the same tick. Render While Capturing then checks its room
+/// for the drive's headroom alone, which covers the frame or two such a
+/// clip can write, and its take teaches the size model nothing.
+#[test]
+fn a_block_that_records_no_time_is_priced_at_nothing() {
+    let mut config = PatcherConfig::default();
+    config.record_start_lead = 0.0;
+    config.record_stop_trail = 0.0;
+    config.resolution_width = 2560;
+    config.resolution_height = 1440;
+    let streak = CaptureStreak {
+        start_tick: 1000,
+        end_tick: 1000,
+        source_demo: "demo1.dem".to_string(),
+        target_player: None,
+        kill_count: 1,
+        timeline_string: String::new(),
+        duration_string: String::new(),
+        player_index: 0,
+        kills: Vec::new(),
+        start_index: 0,
+        end_index: 0,
+        total_demo_frames: 3000,
+        demo_fps: 100.0,
+        viewdemo_times: Vec::new(),
+        frame_times: std::sync::Arc::new(Vec::new()),
+        match_start_tick: None,
+        source_key: None,
+        spectated: false,
+        steam_id: None,
+        recorded_this_demo: false,
+        status: Default::default(),
+    };
+    assert_eq!(config.calculate_total_capture_duration(0.0), 0.0);
+    assert_eq!(block_byte_estimate(&config, &streak, 100.0), 0);
+    // Any lead or trail prices it above nothing.
+    config.record_stop_trail = 0.1;
+    assert!(block_byte_estimate(&config, &streak, 100.0) > 0);
+}
+
 // ── Fast-forwarded gaps between kills (#831) ─────────────────────────────
 
 fn fast_forward_gaps(config: &mut PatcherConfig) {
