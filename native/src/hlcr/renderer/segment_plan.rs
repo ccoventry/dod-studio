@@ -221,7 +221,7 @@ impl SegmentArgs<'_> {
         }
         // `plan` refuses a take without a wav, so there is one here.
         let wav = self.clip.wav_file.as_deref().unwrap_or("sound.wav");
-        args.extend(["-thread_queue_size", "512", "-i", wav].map(str::to_string));
+        args.extend(["-i", wav].map(str::to_string));
         args.extend([
             "-filter_complex".to_string(),
             self.graph(pictures.len()),
@@ -278,17 +278,9 @@ impl SegmentArgs<'_> {
         let mut args: Vec<String> = Vec::new();
         match self.plan.pictures {
             Pictures::Sequence => {
-                args.extend(
-                    [
-                        "-probesize",
-                        "32",
-                        "-analyzeduration",
-                        "0",
-                        "-thread_queue_size",
-                        "512",
-                    ]
-                    .map(str::to_string),
-                );
+                // No input `-thread_queue_size`: FFmpeg 9 refuses it on an
+                // input.
+                args.extend(["-probesize", "32", "-analyzeduration", "0"].map(str::to_string));
                 args.extend([
                     "-start_number".to_string(),
                     start.to_string(),
@@ -675,8 +667,8 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "-y -hide_banner -probesize 32 -analyzeduration 0 -thread_queue_size 512 -start_number 300 -framerate 300 -i all/%05d.bmp \
-                 -thread_queue_size 512 -i sound.wav \
+                "-y -hide_banner -probesize 32 -analyzeduration 0 -start_number 300 -framerate 300 -i all/%05d.bmp \
+                 -i sound.wav \
                  -filter_complex [0:v]null,trim=end_frame=300[v];[1:a]atrim=start=1.000000:end=2.000000,asetpts=PTS-STARTPTS[a] -map [v] -map [a] \
                  -c:v prores_ks -profile:v standard -pix_fmt yuv422p10le -threads 4 -c:a pcm_s16le -progress pipe:1 -loglevel error -f mov {}",
                 out.display()
@@ -688,9 +680,7 @@ mod tests {
     fn a_video_segment_seeks_a_quarter_frame_before_its_first_frame() {
         let line = args_line(&clip(Some("video.avi"), false), Pictures::Video, 2);
         assert!(
-            line.starts_with(
-                "-y -hide_banner -ss 1.999167 -i all/video.avi -thread_queue_size 512 -i sound.wav"
-            ),
+            line.starts_with("-y -hide_banner -ss 1.999167 -i all/video.avi -i sound.wav"),
             "{line}"
         );
         assert!(line.contains("atrim=start=2.000000:end=3.000000"), "{line}");
@@ -706,7 +696,9 @@ mod tests {
     fn a_hud_segment_starts_both_streams_and_merges_the_alpha_before_the_cut() {
         let line = args_line(&clip(Some("video.avi"), true), Pictures::Video, 1);
         assert!(
-            line.contains("-ss 0.999167 -i hudcolor/video.avi -ss 0.999167 -i hudalpha/video.avi -thread_queue_size 512 -i sound.wav"),
+            line.contains(
+                "-ss 0.999167 -i hudcolor/video.avi -ss 0.999167 -i hudalpha/video.avi -i sound.wav"
+            ),
             "{line}"
         );
         assert!(
