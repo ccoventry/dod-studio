@@ -716,7 +716,7 @@ def find_new_hl(before, timeout=45):
 def default_test_out():
     # Outside the repo so a probe's screenshots never land in a checkout.
     env = os.environ.get("DS_TEST_OUT")
-    return Path(env) if env else Path(tempfile.gettempdir()) / "dodstudio-tests"
+    return (Path(env) if env else Path(tempfile.gettempdir()) / "dodstudio-tests").resolve()
 
 
 # ── Run ──────────────────────────────────────────────────────────────────────
@@ -724,7 +724,8 @@ def default_test_out():
 def run(args):
     install, hl, hlae, afx, dll = preflight(args)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = Path(args.out or default_test_out() / "game-probe" / stamp)
+    # Absolute: the game resolves mirv_movie_filename against its own folder, Python against its cwd.
+    out = Path(args.out or default_test_out() / "game-probe" / stamp).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
     console = Tail(install / "qconsole.log")

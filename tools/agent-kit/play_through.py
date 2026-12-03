@@ -33,7 +33,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -238,7 +237,9 @@ def main(argv=None):
     install_dirs = {name: kit_paths.install_dir(name) for name in installs}
     demo_dir = args.demo_dir or kit_paths.install_dir("pre") / "dod"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    base = args.out or (Path(os.environ["DS_TEST_OUT"]) if os.environ.get("DS_TEST_OUT") else Path(tempfile.gettempdir()) / "dodstudio-tests") / "play-through"
+    import game_probe
+
+    base = args.out or game_probe.default_test_out() / "play-through"
     out_root = base / stamp if not args.out else base
     demo_files = [resolve_demo(d, demo_dir) for d in args.demos]
     missing = [str(d) for d in demo_files if not d.is_file()]
