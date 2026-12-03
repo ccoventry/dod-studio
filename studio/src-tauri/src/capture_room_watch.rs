@@ -138,13 +138,28 @@ struct Measured {
     unannounced: bool,
 }
 
+/// The block a hold began waiting for, as the room check left it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct WatchStart {
+    pub next: usize,
+    /// The hold's first line already said what this boundary needs; false
+    /// when clips slipped past the boundary the check measured and the hold
+    /// landed further on, where the first look says it (#1614).
+    pub announced: bool,
+}
+
 /// Watches a held batch until it may go on, has to stop, or ends. Waits for
 /// the block [`WatchEnv::watching`] names, read at every look: a clip that
-/// starts meanwhile moves it on.
-pub(super) fn run_watch(env: &impl WatchEnv) {
+/// starts meanwhile moves it on. Starts from the block the hold began for,
+/// so a clip that starts before the first look moves the watch like any
+/// other, with its lines (#1614).
+pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
     let started = env.now();
-    let mut measured = Measured::default();
-    let mut watched: Option<usize> = None;
+    let mut measured = Measured {
+        unannounced: !start.announced,
+        ..Measured::default()
+    };
+    let mut watched = Some(start.next);
     let mut released = false;
     loop {
         if env.is_over() {
