@@ -33,6 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -224,7 +225,7 @@ def main(argv=None):
     p.add_argument("--play", choices=["playdemo", "viewdemo"], default="playdemo")
     p.add_argument("--demo-dir", type=Path, help="where demo names are looked up (default: PRE's dod folder)")
     p.add_argument("--dll", help="hook DLL (default: game_probe's: Studio's setting, then the repo build)")
-    p.add_argument("--out", type=Path, help="output folder (default: DS_TEST_OUT or <main checkout>/local/play-through)")
+    p.add_argument("--out", type=Path, help="output folder (default: $DS_TEST_OUT/play-through/<timestamp>, else <system temp>/dodstudio-tests/play-through/<timestamp>)")
     p.add_argument("--budget", type=int, default=1500, help="wall seconds to wait for the end of each demo")
     p.add_argument("--bad", action="append", default=list(KNOWN_BAD), help="another known-bad console line")
     p.add_argument("--lock", type=Path, help="game lock file (default: game_lock.py's)")
@@ -237,7 +238,7 @@ def main(argv=None):
     install_dirs = {name: kit_paths.install_dir(name) for name in installs}
     demo_dir = args.demo_dir or kit_paths.install_dir("pre") / "dod"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    base = args.out or Path(os.environ.get("DS_TEST_OUT") or kit_paths.main_checkout() / "local" / "play-through")
+    base = args.out or (Path(os.environ["DS_TEST_OUT"]) if os.environ.get("DS_TEST_OUT") else Path(tempfile.gettempdir()) / "dodstudio-tests") / "play-through"
     out_root = base / stamp if not args.out else base
     demo_files = [resolve_demo(d, demo_dir) for d in args.demos]
     missing = [str(d) for d in demo_files if not d.is_file()]
