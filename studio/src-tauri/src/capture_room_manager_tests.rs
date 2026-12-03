@@ -638,16 +638,14 @@ fn an_ended_batch_no_longer_owns_the_room_volume() {
 /// read live, agree with it (#1637's review asked).
 #[test]
 fn a_block_keeps_the_drive_key_its_folder_has_once_written() {
-    let root = std::env::temp_dir().join("dod_test_rwc_drive_key");
-    let _ = std::fs::remove_dir_all(&root);
-    let folder = root.join("session").join("clip_b0");
+    let root = crate::test_support::Scratch::new("rwc_drive_key");
+    let folder = root.path().join("session").join("clip_b0");
     let blocks = room_blocks(&[CaptureBlock {
         take_folder: folder.clone(),
         ..block(100, 200)
     }]);
     std::fs::create_dir_all(&folder).unwrap();
     let live = volume_of(&folder);
-    let _ = std::fs::remove_dir_all(&root);
     assert!(!live.is_empty());
     assert_eq!(blocks[0].volume, live);
 }
