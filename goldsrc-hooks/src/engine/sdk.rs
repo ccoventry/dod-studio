@@ -615,6 +615,12 @@ impl EngineStudioApiPartial {
     pub fn slots_before_view_info(&self) -> &[*mut c_void; 6] {
         &self._slots_before_view_info
     }
+
+    /// `cl_entity_t *GetCurrentEntity(void)`, the table's slot 6, untyped:
+    /// the entity the renderer is drawing.
+    pub fn get_current_entity(&self) -> *mut c_void {
+        self._slots_before_view_info[0]
+    }
 }
 
 /// Partial, offset-accurate mirror of `cl_enginefuncs_s` (see

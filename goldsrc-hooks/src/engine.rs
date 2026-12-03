@@ -42,12 +42,13 @@
 //!
 //! - `"F"` (secured builds, what DoD 1.3 actually uses) -- we return our own
 //!   wrapper, which calls the real `F` to let it fill the caller's
-//!   `cldll_func_t` table, then swaps ten of its 43 slots for our
+//!   `cldll_func_t` table, then swaps twelve of its 43 slots for our
 //!   trampolines before handing it back to the engine.
 //! - `"Initialize"` / `"HUD_Frame"` / `"HUD_AddEntity"` / `"HUD_Redraw"` /
-//!   `"HUD_Key_Event"` / `"HUD_DirectorMessage"` /
-//!   `"HUD_GetStudioModelInterface"` (classic non-secured builds) -- we
-//!   return the trampoline directly.
+//!   `"HUD_Key_Event"` / `"V_CalcRefdef"` / `"HUD_DrawNormalTriangles"` /
+//!   `"HUD_DrawTransparentTriangles"` / `"HUD_Shutdown"` /
+//!   `"HUD_DirectorMessage"` / `"HUD_GetStudioModelInterface"` (classic
+//!   non-secured builds) -- we return the trampoline directly.
 //!
 //! Either way the trampolines receive what we need as ordinary arguments:
 //! `Initialize` hands us `pEnginefuncs`, `HUD_GetStudioModelInterface` hands
