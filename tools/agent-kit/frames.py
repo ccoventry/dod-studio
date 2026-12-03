@@ -19,7 +19,7 @@ r"""The frame checks agents keep rewriting, on PNG/TGA/BMP/JPG frames or a video
         clock reads clip time in both, so "2.45 s" is the same frame in either.
         Draw it last, over the finished (stacked) video.
 
-Needs Pillow; `sheet` on a video and `clock` need FFmpeg (--ffmpeg, DS_FFMPEG,
+Needs Pillow; `sheet` on a video and `clock` need FFmpeg 5.1 or later (--ffmpeg, DS_FFMPEG,
 PATH, then Studio's ffmpeg_path setting). Whether a crosshair is drawn:
 goldsrc-hooks/tools/crosshair_frames.py.
 """
@@ -178,7 +178,9 @@ def video_frames(video, count, ffmpeg, workdir):
     total = frames[-1] if frames else count
     picks = pick_evenly(total, count)
     select = "+".join(f"eq(n\\,{n})" for n in picks)
-    subprocess.run([ffmpeg, "-loglevel", "error", "-i", str(video), "-vf", f"select='{select}'", "-vsync", "0",
+    subprocess.run([ffmpeg, "-loglevel", "error", "-i", str(video), "-vf", f"select='{select}'",
+                    # `-fps_mode` (FFmpeg 5.1+), not `-vsync 0`, which FFmpeg 9 removed (#1659).
+                    "-fps_mode", "passthrough",
                     str(Path(workdir) / "f%05d.png")], check=True)
     return list(zip(picks, frames_in(workdir)))
 
