@@ -238,6 +238,115 @@ pub fn room_going_on(clip: usize, free: impl Display, waited_secs: f64) -> Strin
     )
 }
 
+/// One look at the drive before a clip boundary, as a log line words it.
+pub struct RoomLook<S> {
+    /// What the drive must have free for the clip to start: the clip, what
+    /// the one recording still writes there, and the headroom.
+    pub needed: S,
+    /// What the drive had free.
+    pub free: S,
+    /// The drive, as the player knows it (`F:`).
+    pub drive: String,
+}
+
+/// A clip started before the hold reached the game (#1497), with no look at
+/// its boundary to say what it started with. Clip numbers count from 1.
+pub fn room_clip_slipped(started: usize) -> String {
+    format!("[render-while-capturing] Clip {started} started before the hold reached the game")
+}
+
+/// A clip started before the hold reached the game, short of the room it
+/// needed (#1613): a full drive later in the batch can be traced back to it.
+pub fn room_clip_slipped_short<S: Display>(started: usize, look: RoomLook<S>) -> String {
+    let RoomLook {
+        needed,
+        free,
+        drive,
+    } = look;
+    format!(
+        "[render-while-capturing] Clip {started} started before the hold reached the game, short of room: {free} free on {drive} of the {needed} it needed"
+    )
+}
+
+/// A clip started before the hold reached the game with the room it needed,
+/// while the hold still waited for one more clip's worth (`may_resume`), or
+/// as the hold was lifting (#1613).
+pub fn room_clip_slipped_with_room<S: Display>(started: usize, look: RoomLook<S>) -> String {
+    let RoomLook {
+        needed,
+        free,
+        drive,
+    } = look;
+    format!(
+        "[render-while-capturing] Clip {started} started before the hold reached the game, with room: {free} free on {drive}, {needed} needed"
+    )
+}
+
+/// After a clip slipped past the hold, the hold lands before the clip after
+/// it (#1497).
+pub fn room_hold_moved_on(next: usize) -> String {
+    format!("[render-while-capturing] Holding before clip {next} instead until it has room")
+}
+
+/// The first look at the boundary a moved hold now waits on (#1613): what
+/// that clip needs, maybe on another drive.
+pub fn room_hold_boundary(clip: usize, look: RoomLook<impl Display>) -> String {
+    let RoomLook {
+        needed,
+        free,
+        drive,
+    } = look;
+    format!("[render-while-capturing] Clip {clip} needs {needed} free on {drive} (free {free})")
+}
+
+/// A hold ends with no clip left after the last one to hold for (#1613).
+pub fn room_hold_nothing_left(last_clip: usize, waited_secs: f64) -> String {
+    format!(
+        "[render-while-capturing] Clip {last_clip} is the batch's last, so there is nothing left to hold for; going on after {waited_secs:.0} s"
+    )
+}
+
+/// A hold ends because the drive's free space can't be read (an unplugged
+/// drive): the batch isn't held on a guess (#1613).
+pub fn room_hold_unreadable(clip: usize, drive: &str, waited_secs: f64) -> String {
+    format!(
+        "[render-while-capturing] Couldn't read the free space on {drive} for clip {clip}; going on without the hold after {waited_secs:.0} s"
+    )
+}
+
+/// Why some of a batch's clips are checked against another clip's figure
+/// (#1613): they carry no planned size. For the activity log.
+pub fn room_unplanned_borrowed_reason(unplanned: usize, total: usize) -> String {
+    if unplanned == 1 {
+        format!(
+            "1 of {total} clips has no planned size, so it is checked for room as the largest planned clip on its drive (or in the batch, when its drive has none)"
+        )
+    } else {
+        format!(
+            "{unplanned} of {total} clips have no planned size, so each is checked for room as the largest planned clip on its drive (or in the batch, when its drive has none)"
+        )
+    }
+}
+
+/// Why a batch only holds to keep its drives' headroom free (#1613): none of
+/// its clips carries a planned size. For the activity log.
+pub fn room_unplanned_headroom_reason(total: usize) -> String {
+    let which = if total == 1 {
+        "The batch's one clip has no planned size".to_string()
+    } else {
+        format!("None of the batch's {total} clips has a planned size")
+    };
+    format!(
+        "{which}, so the batch holds only when a drive gets down to the space a capture keeps free; renders still run beside it"
+    )
+}
+
+/// The activity-log line for [`room_unplanned_borrowed_reason`] or
+/// [`room_unplanned_headroom_reason`].
+pub fn room_unplanned_clips(reason: &str) -> String {
+    format!("[render-while-capturing] {reason}")
+}
+
 /// A hold starts: renders of the takes on the clip's drive go first (#1438).
 pub fn room_renders_first(drive: &str) -> String {
     format!(
@@ -318,5 +427,79 @@ mod tests {
             room_going_on(2, "5 GB", 12.4),
             "[render-while-capturing] Room for clip 2 (5 GB free); going on after 12 s"
         );
+    }
+
+    fn look() -> RoomLook<&'static str> {
+        RoomLook {
+            needed: "20.0 GB",
+            free: "16.0 GB",
+            drive: "F:".into(),
+        }
+    }
+
+    /// #1613: the log says what a clip that slipped past a hold started with.
+    #[test]
+    fn a_clip_that_slips_past_a_hold_says_what_it_started_with() {
+        assert_eq!(
+            room_clip_slipped_short(2, look()),
+            "[render-while-capturing] Clip 2 started before the hold reached the game, short of room: 16.0 GB free on F: of the 20.0 GB it needed"
+        );
+        assert_eq!(
+            room_clip_slipped_with_room(
+                2,
+                RoomLook {
+                    free: "22.0 GB",
+                    ..look()
+                }
+            ),
+            "[render-while-capturing] Clip 2 started before the hold reached the game, with room: 22.0 GB free on F:, 20.0 GB needed"
+        );
+        assert_eq!(
+            room_clip_slipped(2),
+            "[render-while-capturing] Clip 2 started before the hold reached the game"
+        );
+        assert_eq!(
+            room_hold_moved_on(3),
+            "[render-while-capturing] Holding before clip 3 instead until it has room"
+        );
+        assert_eq!(
+            room_hold_boundary(3, look()),
+            "[render-while-capturing] Clip 3 needs 20.0 GB free on F: (free 16.0 GB)"
+        );
+    }
+
+    /// #1613: a hold that ends without a measurement says why.
+    #[test]
+    fn a_hold_released_unmeasured_says_why() {
+        assert_eq!(
+            room_hold_nothing_left(5, 3.2),
+            "[render-while-capturing] Clip 5 is the batch's last, so there is nothing left to hold for; going on after 3 s"
+        );
+        assert_eq!(
+            room_hold_unreadable(2, "F:", 1.0),
+            "[render-while-capturing] Couldn't read the free space on F: for clip 2; going on without the hold after 1 s"
+        );
+    }
+
+    /// #1613: one clip or several, with a planned figure to borrow or none.
+    #[test]
+    fn unplanned_clips_are_counted_in_words() {
+        assert_eq!(
+            room_unplanned_borrowed_reason(1, 3),
+            "1 of 3 clips has no planned size, so it is checked for room as the largest planned clip on its drive (or in the batch, when its drive has none)"
+        );
+        assert!(
+            room_unplanned_borrowed_reason(2, 3)
+                .starts_with("2 of 3 clips have no planned size, so each is checked")
+        );
+        assert_eq!(
+            room_unplanned_headroom_reason(1),
+            "The batch's one clip has no planned size, so the batch holds only when a drive gets down to the space a capture keeps free; renders still run beside it"
+        );
+        assert!(
+            room_unplanned_headroom_reason(4)
+                .starts_with("None of the batch's 4 clips has a planned size, so")
+        );
+        assert_eq!(room_unplanned_clips("x"), "[render-while-capturing] x");
     }
 }

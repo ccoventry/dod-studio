@@ -524,7 +524,10 @@ fn clips_that_fit_one_at_a_time_are_planned_when_renders_free_space_while_captur
         ]
     };
     config.capture_fps = 1;
-    let per_fps = estimate_batch_capture_bytes(&streaks()[..1], &config).max(1);
+    let per_fps = estimate_batch_capture_blocks(&streaks()[..1], &config)
+        .iter()
+        .sum::<u64>()
+        .max(1);
     config.capture_fps = ((room as f64 * 0.6) / per_fps as f64).ceil() as i32;
 
     let refused = build_batch_queue(streaks(), &config, &std::collections::HashMap::new());
@@ -2210,11 +2213,16 @@ fn the_batch_estimate_bills_each_highlight_and_never_under_counts_a_merge() {
     // Two seconds each at 100 ticks a second.
     let streaks = vec![streak(1000, 1200), streak(1100, 1300)];
     let one = crate::sys::disk::calculate_raw_sequence_bytes(100, 100, 10, 2.0);
-    assert_eq!(estimate_batch_capture_bytes(&streaks, &config), 2 * one);
+    let total = |s: &[CaptureStreak]| {
+        estimate_batch_capture_blocks(s, &config)
+            .iter()
+            .sum::<u64>()
+    };
+    assert_eq!(total(&streaks), 2 * one);
     // The two overlap and merge into one three-second block, which needs less.
     let merged = crate::sys::disk::calculate_raw_sequence_bytes(100, 100, 10, 3.0);
-    assert!(merged <= estimate_batch_capture_bytes(&streaks, &config));
-    assert_eq!(estimate_batch_capture_bytes(&[], &config), 0);
+    assert!(merged <= total(&streaks));
+    assert_eq!(total(&[]), 0);
 
     // Per drive (#716): the two that merge are one block, billed at both
     // estimates; one far later, and another player's, are blocks of their own.
@@ -2395,6 +2403,48 @@ fn an_obs_take_is_billed_by_its_quality_setting_not_as_raw_frames() {
     );
     config.obs.recording_quality = Q::Max;
     assert!(block_byte_estimate(&config, &streak, 100.0) > billed);
+}
+
+/// #1613: a block is priced at 0 bytes only when it records nothing: a
+/// one-kill highlight with Start Lead and Stop Trail both 0 starts and stops
+/// recording on the same tick. Render While Capturing then checks its room
+/// for the drive's headroom alone, which covers the frame or two such a
+/// clip can write, and its take teaches the size model nothing.
+#[test]
+fn a_block_that_records_no_time_is_priced_at_nothing() {
+    let mut config = PatcherConfig::default();
+    config.record_start_lead = 0.0;
+    config.record_stop_trail = 0.0;
+    config.resolution_width = 2560;
+    config.resolution_height = 1440;
+    let streak = CaptureStreak {
+        start_tick: 1000,
+        end_tick: 1000,
+        source_demo: "demo1.dem".to_string(),
+        target_player: None,
+        kill_count: 1,
+        timeline_string: String::new(),
+        duration_string: String::new(),
+        player_index: 0,
+        kills: Vec::new(),
+        start_index: 0,
+        end_index: 0,
+        total_demo_frames: 3000,
+        demo_fps: 100.0,
+        viewdemo_times: Vec::new(),
+        frame_times: std::sync::Arc::new(Vec::new()),
+        match_start_tick: None,
+        source_key: None,
+        spectated: false,
+        steam_id: None,
+        recorded_this_demo: false,
+        status: Default::default(),
+    };
+    assert_eq!(config.calculate_total_capture_duration(0.0), 0.0);
+    assert_eq!(block_byte_estimate(&config, &streak, 100.0), 0);
+    // Any lead or trail prices it above nothing.
+    config.record_stop_trail = 0.1;
+    assert!(block_byte_estimate(&config, &streak, 100.0) > 0);
 }
 
 // ── Fast-forwarded gaps between kills (#831) ─────────────────────────────
