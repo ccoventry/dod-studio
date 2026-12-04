@@ -4933,6 +4933,11 @@ button.setup-skip:hover:not(:disabled) {
   justify-content: flex-end;
 }
 
+/* Start a new report sits apart from Close and Save, on the left (#1621). */
+.report-new-btn {
+  margin-right: auto;
+}
+
 .whats-new-status {
   margin: 0 0 8px;
   color: var(--text-muted);

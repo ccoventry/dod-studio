@@ -190,3 +190,13 @@ export const GITHUB_ATTACHMENT_LIMIT_BYTES = 25 * 1024 * 1024;
 export function tooBigForGitHub(zipBytes) {
   return (Number(zipBytes) || 0) > GITHUB_ATTACHMENT_LIMIT_BYTES;
 }
+
+/** Whether two snapshots of the dialog's form ({ description, kind, where,
+ *  ticked }) hold the same report: the text, both picks and the same
+ *  ticked files in any order. Start a new report shows only while the form
+ *  is what the last zip holds (#1621). */
+export function sameReportForm(a, b) {
+  if (!a || !b) return false;
+  const ticks = (f) => [...(f.ticked || [])].sort().join('\n');
+  return a.description === b.description && a.kind === b.kind && a.where === b.where && ticks(a) === ticks(b);
+}

@@ -4,6 +4,7 @@
 
 use super::watch::{Check, Stuck};
 use super::{ClipFigure, RoomBlock};
+use native::hlcr::capture_room::RoomDecision;
 use native::hlcr::take_cleanup::format_gb;
 use std::path::Path;
 
@@ -107,11 +108,40 @@ pub(super) fn room_look(
 pub(super) fn stuck_reason(clip: usize, drive: &str, why: Stuck) -> String {
     match why {
         Stuck::CannotFit { short_bytes } => {
-            crate::messages::capture::room_cannot_fit_reason(clip, drive, format_gb(short_bytes))
+            crate::messages::capture::room_cannot_fit_reason(clip, drive, format_short(short_bytes))
         }
         Stuck::Idle { short_bytes } => {
-            crate::messages::capture::room_idle_reason(clip, drive, format_gb(short_bytes))
+            crate::messages::capture::room_idle_reason(clip, drive, format_short(short_bytes))
         }
+    }
+}
+
+/// A shortfall as GB, never "0.0 GB": a stop or hold is only ever short by
+/// something, and a few MB short read as "needs 0.0 GB more" (#1684).
+fn format_short(short_bytes: u64) -> String {
+    format_gb(short_bytes.max(TENTH_GB))
+}
+
+/// The smallest figure [`format_gb`] prints as "0.1 GB".
+const TENTH_GB: u64 = 1_073_741_824 / 10;
+
+/// Why a hold began at the after-clip check, in words, for the holding line:
+/// the raw decision name read "CannotFit" for holds that went on seconds
+/// later (#1684).
+pub(super) fn hold_reason(decision: &RoomDecision) -> String {
+    match *decision {
+        RoomDecision::Hold {
+            short_bytes,
+            reclaimable_bytes,
+        } => crate::messages::capture::room_hold_short_reclaimable(
+            format_short(short_bytes),
+            format_gb(reclaimable_bytes),
+        ),
+        RoomDecision::CannotFit { short_bytes } => {
+            crate::messages::capture::room_hold_short_past_takes(format_short(short_bytes))
+        }
+        // A hold never begins on a clip that fits (`run_checks`).
+        RoomDecision::Continue => crate::messages::capture::ROOM_HOLD_FITS.to_string(),
     }
 }
 

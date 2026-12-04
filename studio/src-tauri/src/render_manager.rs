@@ -1565,8 +1565,9 @@ pub async fn start_queued_render(
                 crate::take_cleanup_manager::RoomFor::Finish,
                 need,
                 None,
+                crate::take_cleanup_manager::ShortReport::Report,
                 |_, _, _| {},
-            )
+            );
         }))
         .await;
     }

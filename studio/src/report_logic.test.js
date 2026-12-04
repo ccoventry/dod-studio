@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   visibleFiles, pretickedPaths, canSave, issueTitle, reportText, issueUrl, defaultReportName,
   defaultReportPath, tooBigForGitHub, fileDateText, MAX_ISSUE_URL_CHARS, MAX_TITLE_CHARS, ISSUE_NEW_URL,
-  REPORT_TEXT_NAME,
+  REPORT_TEXT_NAME, sameReportForm,
 } from './report_logic.js';
 
 const FILES = [
@@ -172,5 +172,24 @@ describe('a crash dump row', () => {
   it('shows no date when it is unknown', () => {
     expect(fileDateText(0)).toBe('');
     expect(fileDateText(undefined)).toBe('');
+  });
+});
+
+describe('whether the form is what the last zip holds (#1621)', () => {
+  const saved = { description: 'It froze', kind: 'problem', where: 'game', ticked: ['b', 'a'] };
+
+  it('is the same form with the ticks in another order', () => {
+    expect(sameReportForm(saved, { ...saved, ticked: ['a', 'b'] })).toBe(true);
+  });
+
+  it('differs on more text, another pick or another tick', () => {
+    expect(sameReportForm(saved, { ...saved, description: 'It froze. Then more.' })).toBe(false);
+    expect(sameReportForm(saved, { ...saved, kind: 'suggestion' })).toBe(false);
+    expect(sameReportForm(saved, { ...saved, where: 'studio' })).toBe(false);
+    expect(sameReportForm(saved, { ...saved, ticked: ['a'] })).toBe(false);
+  });
+
+  it('is never the same as no saved form', () => {
+    expect(sameReportForm(null, saved)).toBe(false);
   });
 });
