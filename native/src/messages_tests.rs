@@ -295,3 +295,16 @@ fn a_stop_for_room_line_names_the_clip_and_is_not_a_cancel() {
         "[HLAE] Cancelled by user after 6 min 19 s"
     );
 }
+
+#[test]
+fn long_limits_read_in_hours_and_minutes() {
+    assert_eq!(
+        take_checks_timed_out(1800),
+        "FFmpeg took over 30 min checking the take and was stopped"
+    );
+    assert_eq!(
+        take_checks_timed_out(19_800),
+        "FFmpeg took over 5 h 30 min checking the take and was stopped"
+    );
+    assert_eq!(minutes_or_hours(7200), "2 h");
+}

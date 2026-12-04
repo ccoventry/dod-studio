@@ -268,6 +268,45 @@ pub async fn run_ffmpeg_watched(
     args: &[String],
     cancel: &AtomicBool,
     timeout: Duration,
+    on_line: impl FnMut(&str),
+) -> Result<FfmpegRun, String> {
+    run_ffmpeg_stall_watched(ffmpeg, args, cancel, timeout, None, on_line).await
+}
+
+/// Whether a progress line says FFmpeg moved on: `frame=` or `out_time_us=`
+/// with a value other than the last one seen (`last`, updated). Other lines
+/// (and `N/A` times before the first frame) are not progress.
+pub fn progress_advanced(last: &mut (Option<String>, Option<String>), line: &str) -> bool {
+    let (slot, value) = if let Some(v) = line.strip_prefix("frame=") {
+        (&mut last.0, v)
+    } else if let Some(v) = line.strip_prefix("out_time_us=") {
+        (&mut last.1, v)
+    } else {
+        return false;
+    };
+    let value = value.trim();
+    if value == "N/A" || slot.as_deref() == Some(value) {
+        return false;
+    }
+    *slot = Some(value.to_string());
+    true
+}
+
+/// Whether a pass whose progress last advanced at `last_advance` has been
+/// quiet for longer than `limit` at `now`.
+pub fn stalled(last_advance: Instant, now: Instant, limit: Duration) -> bool {
+    now.saturating_duration_since(last_advance) > limit
+}
+
+/// [`run_ffmpeg_watched`] that also stops FFmpeg when its `-progress` report
+/// hasn't advanced for `stall` (a hung file), whatever time is left of
+/// `timeout` (#1682).
+pub async fn run_ffmpeg_stall_watched(
+    ffmpeg: &Path,
+    args: &[String],
+    cancel: &AtomicBool,
+    timeout: Duration,
+    stall: Option<Duration>,
     mut on_line: impl FnMut(&str),
 ) -> Result<FfmpegRun, String> {
     let mut cmd = Command::new(ffmpeg);
@@ -292,9 +331,14 @@ pub async fn run_ffmpeg_watched(
     let stdout = tokio::spawn(read_lines(child.stdout.take(), line_tx));
     let stderr = tokio::spawn(read_all(child.stderr.take()));
     let started = Instant::now();
+    let last_advance = std::cell::Cell::new(started);
+    let mut last_seen = (None, None);
     let mut out = String::new();
     let mut take_lines = |out: &mut String| {
         while let Ok(line) = line_rx.try_recv() {
+            if progress_advanced(&mut last_seen, &line) {
+                last_advance.set(Instant::now());
+            }
             on_line(&line);
             out.push_str(&line);
             out.push('\n');
@@ -309,6 +353,12 @@ pub async fn run_ffmpeg_watched(
         if started.elapsed() > timeout {
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_timed_out(timeout.as_secs()));
+        }
+        if let Some(limit) = stall
+            && stalled(last_advance.get(), Instant::now(), limit)
+        {
+            let _ = child.kill().await;
+            return Err(crate::messages::take_frames_stalled(limit.as_secs()));
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -365,7 +415,17 @@ pub async fn probe_video(
     let info = crate::hlcr::combine::parse_report(&video.to_string_lossy(), &run.stderr)
         .filter(|i| i.duration_secs > 0.0)
         .ok_or_else(|| crate::messages::take_frames_no_length(video.display()))?;
-    Ok((info.duration_secs, info.fps.parse::<f64>().ok()))
+    Ok((info.duration_secs, parse_rate(&info.fps)))
+}
+
+/// A frame rate as FFmpeg prints it: a number, or a whole thousand with a
+/// `k` (`1k` is 1000 fps).
+pub fn parse_rate(text: &str) -> Option<f64> {
+    let text = text.trim();
+    match text.strip_suffix('k') {
+        Some(thousands) => thousands.parse::<f64>().ok().map(|v| v * 1000.0),
+        None => text.parse().ok(),
+    }
 }
 
 /// Where one frame comes from.
@@ -542,6 +602,64 @@ pub fn frame_data_uri(path: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::test_support::test_ffmpeg;
+
+    #[test]
+    fn rates_as_ffmpeg_prints_them() {
+        assert_eq!(parse_rate("1k"), Some(1000.0));
+        assert_eq!(parse_rate("2k"), Some(2000.0));
+        assert_eq!(parse_rate("29.97"), Some(29.97));
+        assert_eq!(parse_rate("300"), Some(300.0));
+        assert_eq!(parse_rate(""), None);
+        assert_eq!(parse_rate("k"), None);
+    }
+
+    #[test]
+    fn only_a_changed_frame_or_time_is_progress() {
+        let mut last = (None, None);
+        assert!(!progress_advanced(&mut last, "out_time_us=N/A"));
+        assert!(progress_advanced(&mut last, "frame=10"));
+        assert!(!progress_advanced(&mut last, "frame=10"));
+        assert!(progress_advanced(&mut last, "out_time_us=500000"));
+        assert!(!progress_advanced(&mut last, "out_time_us=500000"));
+        assert!(!progress_advanced(&mut last, "speed=1x"));
+        assert!(progress_advanced(&mut last, "frame=11"));
+    }
+
+    #[test]
+    fn stalled_after_the_limit() {
+        let t = Instant::now();
+        let limit = Duration::from_secs(300);
+        assert!(!stalled(t, t + Duration::from_secs(299), limit));
+        assert!(stalled(t, t + Duration::from_secs(301), limit));
+    }
+
+    /// A child that reports once and then goes quiet is stopped by the stall
+    /// watch long before the total limit.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_quiet_child_is_stopped_as_stalled() {
+        let args: Vec<String> = [
+            "-NoProfile",
+            "-Command",
+            "Write-Output 'frame=1'; Start-Sleep -Seconds 60",
+        ]
+        .map(String::from)
+        .to_vec();
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let err = run_ffmpeg_stall_watched(
+            Path::new("powershell.exe"),
+            &args,
+            &cancel,
+            Duration::from_secs(120),
+            Some(Duration::from_secs(2)),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, crate::messages::take_frames_stalled(2));
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
 
     /// A frame check's FFmpeg ends with Studio (#1496): while it runs, it is
     /// in Studio's job. `waitfor` stands in for FFmpeg, since what's checked
