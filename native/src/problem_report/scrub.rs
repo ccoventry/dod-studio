@@ -973,6 +973,7 @@ mod tests {
             ("/e/Jane/x", "/%USERPROFILE%/x"),
             ("/mnt/e/Jane/x", "/mnt/%USERPROFILE%/x"),
             (r"Temp\e--Jane-Repos-x", r"Temp\%USERPROFILE%-Repos-x"),
+            (r"\\BOX\e$\Jane\x", r"\\BOX\%USERPROFILE%\x"),
             (r"E:\Jane\x", r"%USERPROFILE%\x"),
             (r"E:\Janet\x", r"E:\Janet\x"),
         ] {

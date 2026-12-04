@@ -70,7 +70,32 @@ fn identities() -> Vec<Identity> {
             ..Identity::from_profile(r"E:\Profiles\Jane Someone")
         },
         Identity::from_profile(r"E:\Jane"),
+        // A non-ASCII drive letter, and empty names where a name is set.
+        Identity::from_profile(r"É:\Jane"),
+        Identity {
+            computer_name: Some(String::new()),
+            short_name: Some(String::new()),
+            steam_logins: vec![String::new()],
+            ..Identity::from_profile(r"D:\Users\Name")
+        },
     ]
+}
+
+/// The forms a dump can hold text in: 8-bit, UTF-16, UTF-16 at an odd
+/// offset, cut short by 1 to 3 bytes, and with random bytes inserted.
+fn dump_forms(text: &str, rng: &mut Lcg) -> Vec<Vec<u8>> {
+    let narrow = text.as_bytes().to_vec();
+    let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut odd = vec![0xAB];
+    odd.extend(&utf16);
+    let mut short = utf16.clone();
+    short.truncate(short.len().saturating_sub(1 + rng.next() % 3));
+    let mut noisy = narrow.clone();
+    for _ in 0..1 + rng.next() % 4 {
+        let at = rng.next() % (noisy.len() + 1);
+        noisy.insert(at, rng.next() as u8);
+    }
+    vec![narrow, utf16, odd, short, noisy]
 }
 
 fn random_text(rng: &mut Lcg) -> String {
@@ -98,8 +123,7 @@ fn the_mask_never_panics_and_keeps_the_length() {
     let identities = identities();
     for _ in 0..5_000 {
         let text = random_text(&mut rng);
-        let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        for bytes in [text.into_bytes(), utf16] {
+        for bytes in dump_forms(&text, &mut rng) {
             for identity in &identities {
                 let mut copy = bytes.clone();
                 mask_bytes(&mut copy, identity);

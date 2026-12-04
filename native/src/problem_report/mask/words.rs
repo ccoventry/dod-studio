@@ -4,6 +4,7 @@
 use super::Ticker;
 use super::units::{
     Units, Width, encoded_separators, first_units, is_name_unit, match_literal, separators_before,
+    unit_is,
 };
 
 /// The shortest PC name or Steam sign-in masked as a bare word. A short or
@@ -33,6 +34,11 @@ enum WordPlace {
 pub(super) struct Word {
     units: Vec<u16>,
     place: WordPlace,
+    /// Whether this is the PC's name, which can be a share's host: a
+    /// share's host is never a module's name (`\\BOX7.exe\share`). A
+    /// sign-in is never a host, so a module named like it stays even after
+    /// a doubled separator (`D:\\Games [old]\\client.dll`).
+    names_a_host: bool,
 }
 
 impl Word {
@@ -44,7 +50,10 @@ impl Word {
         } else {
             WordPlace::ShareHost
         };
-        Self::new(name, width, place)
+        Self::new(name, width, place).map(|word| Self {
+            names_a_host: true,
+            ..word
+        })
     }
 
     /// A Steam sign-in: anywhere when it is long enough, else nowhere (it
@@ -57,7 +66,11 @@ impl Word {
 
     fn new(name: &str, width: Width, place: WordPlace) -> Option<Self> {
         let units = width.encode(name);
-        (!units.is_empty()).then_some(Self { units, place })
+        (!units.is_empty()).then_some(Self {
+            units,
+            place,
+            names_a_host: false,
+        })
     }
 }
 
@@ -107,11 +120,30 @@ fn follows_a_share_scheme(units: &Units<'_>, colon_at: usize) -> bool {
     })
 }
 
+/// Whether the `:` at `colon_at` is a drive's: one ASCII letter that
+/// starts a word stands before it (`D:`), not a word (`path:`).
+fn follows_a_drive_letter(units: &Units<'_>, colon_at: usize) -> bool {
+    let step = units.width.bytes();
+    let letter = units
+        .before(colon_at)
+        .is_some_and(|u| u8::try_from(u).is_ok_and(|b| b.is_ascii_alphabetic()));
+    letter && !units.before(colon_at - step).is_some_and(is_name_unit)
+}
+
+/// Whether the run of separators at `run_at` starts with a backslash
+/// (plain or `%5C`), as a Windows share does; forward slashes after a colon
+/// are a web address's (`https://store.example.com`).
+fn starts_with_backslash(units: &Units<'_>, run_at: usize, encoded_backslash: &[u16]) -> bool {
+    unit_is(units, run_at, b'\\') || match_literal(units, run_at, encoded_backslash).is_some()
+}
+
 /// Whether `at` starts a share's host: after `\\?\UNC\`, or after two or
 /// more separators (plain or URL-encoded) that do not follow a path's
-/// character ([`holds_a_path`]) or a drive's `:`, or that follow `file:`
-/// or `smb:`. Two separators deep in a path (`Files (x86)\\Steam`,
-/// `D://steam`) are not a share (#1621).
+/// character ([`holds_a_path`]) or a drive's `:`. After any other `:`
+/// (`path:\\PC\share`), backslashes start a share and forward slashes only
+/// after `file:` or `smb:`. Two separators deep in a path
+/// (`Files (x86)\\Steam`, `D://steam`, `D:\\steam`) are not a share
+/// (#1621).
 fn is_share_host(units: &Units<'_>, at: usize, encoded: &[Vec<u16>], unc: &[u16]) -> bool {
     let step = units.width.bytes();
     let after_unc = at
@@ -126,7 +158,12 @@ fn is_share_host(units: &Units<'_>, at: usize, encoded: &[Vec<u16>], unc: &[u16]
     }
     match units.before(run_at) {
         None => true,
-        Some(u) if u == u16::from(b':') => follows_a_share_scheme(units, run_at - step),
+        Some(u) if u == u16::from(b':') => {
+            let colon_at = run_at - step;
+            !follows_a_drive_letter(units, colon_at)
+                && (starts_with_backslash(units, run_at, &encoded[0])
+                    || follows_a_share_scheme(units, colon_at))
+        }
         Some(u) => !holds_a_path(u),
     }
 }
@@ -158,7 +195,7 @@ pub(super) fn mask_words(units: &mut Units<'_>, words: &[Word], ticker: &mut Tic
             let host = is_share_host(units, at, &encoded, &unc);
             let placed = w.place == WordPlace::Anywhere || host;
             let stands_alone = is_whole_word(units, at, end, &encoded)
-                && (host || !is_module_name(units, end, &extensions));
+                && ((host && w.names_a_host) || !is_module_name(units, end, &extensions));
             (placed && stands_alone).then_some((end, w.units.len()))
         });
         match hit {

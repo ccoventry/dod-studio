@@ -110,16 +110,76 @@ fn accounts_from(auto_login: Option<String>, loginusers: Option<&str>) -> Vec<St
     out
 }
 
-/// The value after every `"AccountName"` in a `loginusers.vdf`, read as
-/// one run of quoted tokens, so a file on one line or with a value on the
-/// line after its key gives its accounts too.
-fn account_names(vdf: &str) -> Vec<String> {
-    let tokens: Vec<&str> = vdf.split('"').skip(1).step_by(2).collect();
+/// A token of Steam's KeyValues text (`loginusers.vdf`).
+#[derive(Debug, PartialEq, Eq)]
+enum VdfToken {
+    /// A quoted string, with `\"` and `\\` read as the character escaped.
+    Text(String),
+    Open,
+    Close,
+}
+
+/// `vdf` as tokens. Line breaks mean nothing, so a file on one line or
+/// with a value on the line after its key reads the same; a quote escaped
+/// inside a profile name (`six\" tall`) does not end its string, so it
+/// cannot shift every token after it. An unclosed string ends the text.
+fn vdf_tokens(vdf: &str) -> Vec<VdfToken> {
+    let mut tokens = Vec::new();
+    let mut chars = vdf.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' => tokens.push(VdfToken::Open),
+            '}' => tokens.push(VdfToken::Close),
+            '"' => {
+                let mut text = String::new();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => text.extend(chars.next()),
+                        _ => text.push(c),
+                    }
+                }
+                tokens.push(VdfToken::Text(text));
+            }
+            _ => {}
+        }
+    }
     tokens
-        .windows(2)
-        .filter(|pair| pair[0].eq_ignore_ascii_case("AccountName"))
-        .map(|pair| pair[1].to_string())
-        .collect()
+}
+
+/// How deep an account's keys sit in `loginusers.vdf`: inside `"users"`
+/// and the account's own block.
+const ACCOUNT_DEPTH: usize = 2;
+
+/// The value of every `"AccountName"` key at the account level of a
+/// `loginusers.vdf`. Keys and values pair up in order (a key followed by
+/// `{` opens a block and has no value), so a profile named `AccountName`
+/// is a value, never a key.
+fn account_names(vdf: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut key: Option<String> = None;
+    for token in vdf_tokens(vdf) {
+        match token {
+            VdfToken::Open => {
+                depth += 1;
+                key = None;
+            }
+            VdfToken::Close => {
+                depth = depth.saturating_sub(1);
+                key = None;
+            }
+            VdfToken::Text(text) => match key.take() {
+                None => key = Some(text),
+                Some(k) => {
+                    if depth == ACCOUNT_DEPTH && k.eq_ignore_ascii_case("AccountName") {
+                        out.push(text);
+                    }
+                }
+            },
+        }
+    }
+    out
 }
 
 /// One value from `reg query`, as text. No new dependency for a few reads.
@@ -243,5 +303,38 @@ mod tests {
         assert_eq!(account_names(one_line), ["frag.lord_77", "other_login"]);
         let next_line = "\"users\"\n{\n\"1\"\n{\n\"AccountName\"\n\t\t\"frag.lord_77\"\n}\n}\n";
         assert_eq!(account_names(next_line), ["frag.lord_77"]);
+    }
+
+    /// A `loginusers.vdf` of three accounts whose first profile name is
+    /// `persona`, as Steam's KeyValues text writes it.
+    fn three_accounts(persona: &str) -> String {
+        format!(
+            "\"users\"\n{{\n\t\"1\"\n\t{{\n\t\t\"AccountName\"\t\t\"first_login\"\n\t\t\"PersonaName\"\t\t\"{persona}\"\n\t\t\"MostRecent\"\t\t\"1\"\n\t}}\n\t\"2\"\n\t{{\n\t\t\"AccountName\"\t\t\"second_login\"\n\t}}\n\t\"3\"\n\t{{\n\t\t\"AccountName\"\t\t\"third_login\"\n\t}}\n}}\n"
+        )
+    }
+
+    #[test]
+    fn an_escaped_quote_or_backslash_in_a_profile_name_loses_no_account() {
+        for persona in [r#"six\" tall"#, r#"the \"boss\""#, r"ends in \\"] {
+            assert_eq!(
+                account_names(&three_accounts(persona)),
+                ["first_login", "second_login", "third_login"],
+                "{persona}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_profile_named_account_name_is_a_value_not_a_key() {
+        assert_eq!(
+            account_names(&three_accounts("AccountName")),
+            ["first_login", "second_login", "third_login"]
+        );
+    }
+
+    #[test]
+    fn an_account_name_key_outside_an_accounts_block_is_not_an_account() {
+        let vdf = r#""users" { "AccountName" "top_level" "1" { "AccountName" "first_login" "x" { "AccountName" "too_deep" } } }"#;
+        assert_eq!(account_names(vdf), ["first_login"]);
     }
 }

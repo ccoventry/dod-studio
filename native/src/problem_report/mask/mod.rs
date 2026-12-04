@@ -586,6 +586,7 @@ mod tests {
             ("/e/Jane/x", "/e/xxxx/x"),
             ("/mnt/e/Jane/x", "/mnt/e/xxxx/x"),
             ("e--Jane-Repos-x", "e--xxxx-Repos-x"),
+            (r"\\BOX\e$\Jane\x", r"\\BOX\e$\xxxx\x"),
         ] {
             masks_to(&ident, text, want, 1);
         }
@@ -609,6 +610,32 @@ mod tests {
             ..identity()
         };
         masks_to(&short, r"\\BOX7.exe\share", r"\\xxxx.exe\share", 1);
+        // A sign-in is never a share's host: a module named like it stays
+        // after a doubled separator too.
+        let module = Identity {
+            steam_logins: vec!["client".to_string()],
+            ..identity()
+        };
+        let json = r"D:\\Games [old]\\client.dll D:\\Games\\client.dll";
+        masks_to(&module, json, json, 0);
+    }
+
+    #[test]
+    fn a_short_pc_names_share_after_a_colon_that_is_not_a_drives_is_masked() {
+        let ident = Identity {
+            computer_name: Some("BOX7".to_string()),
+            ..identity()
+        };
+        let text = r"path:\\BOX7\share profile:\\BOX7\s";
+        masks_to(&ident, text, r"path:\\xxxx\share profile:\\xxxx\s", 2);
+        for kept in [
+            r"D:\\steam\\BOX7",
+            "D://steam//x",
+            "https://box7/x",
+            "steam://box7/70",
+        ] {
+            masks_to(&ident, kept, kept, 0);
+        }
     }
 
     #[test]
