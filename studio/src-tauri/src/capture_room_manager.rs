@@ -24,6 +24,7 @@
 use crate::render_manager::RenderManager;
 use crate::render_manager::TakeRender;
 use crate::settings_manager::SettingsManager;
+use crate::take_cleanup_manager::Shortfall;
 use lines::{
     drive_label, hold_reason, moved_lines, partial_note, room_look, stuck_reason, unplanned_reason,
 };
@@ -925,7 +926,7 @@ impl WatchEnv for CaptureRoom {
 
     /// `take_cleanup_manager::make_room` itself does nothing unless take
     /// cleanup waits for need to delete.
-    fn make_room(&self, next: usize, check: &Check, report_short: bool) -> Asked {
+    fn make_room(&self, next: usize, check: &Check, said: Option<Shortfall>) -> Asked {
         use crate::take_cleanup_manager::{MadeRoom, ShortReport};
         let (pieces, fallback_pieces) = check.cleanup_pieces();
         let made = crate::take_cleanup_manager::make_room(
@@ -938,17 +939,12 @@ impl WatchEnv for CaptureRoom {
                 headroom_bytes: native::sys::disk::MIN_DRIVE_HEADROOM_BYTES,
             },
             Some(&self.cancel),
-            if report_short {
-                ShortReport::Report
-            } else {
-                ShortReport::Quiet
-            },
+            ShortReport::UnlessSaid(said),
             |_, _, _| {},
         );
-        if made == MadeRoom::Short {
-            Asked::Short
-        } else {
-            Asked::Other
+        match made {
+            MadeRoom::Short(fall) => Asked::Short(fall),
+            _ => Asked::Other,
         }
     }
 

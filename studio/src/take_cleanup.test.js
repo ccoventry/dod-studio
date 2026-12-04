@@ -176,19 +176,33 @@ describe('a held capture\'s room request (#1684)', () => {
   const take = (size) => ({ take_folder: 'D:\\cap\\s\\b\\take0000', take_key: 's/b', size_bytes: size });
   const empty = { reason: 'capture', method: 'delete', deleted: [], failed: [], short: null };
 
-  it('never takes down a bar it did not put up (Delete Take shares it)', () => {
+  // The sequence a held capture's room request sends: a progress line, then
+  // an empty report.
+  const roomRequest = (handlers) => {
+    handlers.take_cleanup_progress({ payload: { step: 'looking', done: 0, total: 0, reason: 'capture' } });
+    handlers.take_cleanup_done({ payload: empty });
+  };
+  const reports = (deleteTakeOwnsBar) => {
     const handlers = {};
     const showProgress = vi.fn();
     createTakeCleanupReports({
       listen: (name, handler) => { handlers[name] = handler; },
-      showProgress, toast: vi.fn(), formatSize: gb,
+      showProgress, toast: vi.fn(), formatSize: gb, deleteTakeOwnsBar,
     });
-    handlers.take_cleanup_done({ payload: empty });
-    expect(showProgress).not.toHaveBeenCalled();
-    handlers.take_cleanup_progress({ payload: { step: 'looking', done: 0, total: 0, reason: 'capture' } });
-    handlers.take_cleanup_done({ payload: empty });
-    expect(showProgress).toHaveBeenLastCalledWith(null);
+    return { handlers, showProgress };
+  };
+
+  it('puts its bar up and takes it down again', () => {
+    const { handlers, showProgress } = reports(() => false);
+    roomRequest(handlers);
     expect(showProgress).toHaveBeenCalledTimes(2);
+    expect(showProgress).toHaveBeenLastCalledWith(null);
+  });
+
+  it('leaves the bar to a Delete Take the user is running', () => {
+    const { handlers, showProgress } = reports(() => true);
+    roomRequest(handlers);
+    expect(showProgress).not.toHaveBeenCalled();
   });
 
   it('reads the drives again only after a report that says something', () => {

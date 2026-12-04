@@ -5,6 +5,7 @@
 //! sits behind [`WatchEnv`], so tests run the loop without a game, a drive or
 //! the app (#1613).
 
+use crate::take_cleanup_manager::Shortfall;
 use native::hlcr::capture_room::{FREEING_BYTES, RoomDecision, StopDebounce, hold_seconds};
 use std::time::{Duration, Instant};
 
@@ -95,8 +96,9 @@ pub(super) enum Stuck {
 /// What asking take clean-up for room came to, as the watch needs it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Asked {
-    /// No deletion makes room: said once per boundary.
-    Short,
+    /// No deletion makes room: said once per boundary, and again when its
+    /// figures change.
+    Short(Shortfall),
     /// Anything else: room made, nothing to do, or clean-up waits for no need.
     Other,
 }
@@ -105,21 +107,30 @@ pub(super) enum Asked {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct RoomAsk {
     at: Instant,
-    free_bytes: u64,
+    /// [`planned_free`] then.
+    planned_free: u64,
     finished_takes: usize,
+}
+
+/// Free space as clean-up plans by it: what the drive has once the clip
+/// recording has written the rest of its estimate. While that clip records,
+/// free space falls as fast as what it still has to write, and this stays
+/// level.
+fn planned_free(check: &Check) -> u64 {
+    check.free_bytes.saturating_sub(check.writing_bytes)
 }
 
 /// Whether a hold asks take clean-up for room on this look (#1684). Asking
 /// walks every Destinations folder, so it asks again only when the answer can
-/// have changed: a take newly finished, free space moved by
-/// [`FREEING_BYTES`] (a delete, or another program), or [`REASK_EVERY`]
-/// passed.
+/// have changed: a take newly finished, [`planned_free`] moved by
+/// [`FREEING_BYTES`] (a delete, another program, or a clip writing past its
+/// estimate), or [`REASK_EVERY`] passed.
 fn should_ask(last: Option<&RoomAsk>, check: &Check, now: Instant) -> bool {
     let Some(last) = last else {
         return true;
     };
     check.finished_takes > last.finished_takes
-        || check.free_bytes.abs_diff(last.free_bytes) >= FREEING_BYTES
+        || planned_free(check).abs_diff(last.planned_free) >= FREEING_BYTES
         || now.saturating_duration_since(last.at) >= REASK_EVERY
 }
 
@@ -172,9 +183,9 @@ pub(super) trait WatchEnv {
     fn look(&self, next: usize) -> Look;
     /// The hold can't go on yet: asks take clean-up (when it waits for need
     /// to delete) for the room [`Check::cleanup_pieces`] names on block
-    /// `next`'s drive. `report_short` says whether a shortfall is logged and
-    /// toasted.
-    fn make_room(&self, next: usize, check: &Check, report_short: bool) -> Asked;
+    /// `next`'s drive. `said` is the shortfall this boundary already logged
+    /// and toasted, so only a changed one is said again.
+    fn make_room(&self, next: usize, check: &Check, said: Option<Shortfall>) -> Asked;
     /// Ends the watch on block `next` and lifts the hold; false when a clip
     /// started meanwhile and moved the watch on, and nothing changed.
     fn release(&self, next: usize) -> bool;
@@ -216,8 +227,8 @@ struct Measured {
     unannounced: bool,
     /// The last time this boundary asked take clean-up for room.
     asked: Option<RoomAsk>,
-    /// This boundary has said once that no deletion makes room.
-    short_said: bool,
+    /// The last shortfall this boundary said (no deletion makes room).
+    short_said: Option<Shortfall>,
 }
 
 /// The block a hold began waiting for, as the room check left it.
@@ -294,11 +305,14 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         // room: with "Only when space is needed" nothing else deletes the
         // finished takes that figure counts on (#1684).
         if !check.resume() && should_ask(measured.asked.as_ref(), &check, env.now()) {
-            let asked = env.make_room(next, &check, !measured.short_said);
-            measured.short_said |= asked == Asked::Short;
+            if let Asked::Short(fall) = env.make_room(next, &check, measured.short_said)
+                && fall.worth_saying_after(measured.short_said.as_ref())
+            {
+                measured.short_said = Some(fall);
+            }
             measured.asked = Some(RoomAsk {
                 at: env.now(),
-                free_bytes: free,
+                planned_free: planned_free(&check),
                 finished_takes: check.finished_takes,
             });
             // Clean-up can take seconds: a cancel meanwhile ends the watch

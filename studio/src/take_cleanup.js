@@ -18,6 +18,7 @@ import { STRINGS } from './strings.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { renderSizeText } from './byte_size.js';
+import { DELETE_TAKE_OWNER } from './take_delete.js';
 
 export const AFTER_FINISH = { KEEP: 'keep', RECYCLE: 'recycle', DELETE: 'delete' };
 
@@ -149,22 +150,20 @@ export function createTakeCleanupSetting({ confirm, render, onChange }) {
 
 /**
  * Subscribes to the backend's reports. `showProgress(progress | null)` paints
- * the bar; `toast(message, level)` shows the end.
+ * the bar; `toast(message, level)` shows the end. `deleteTakeOwnsBar()` says
+ * a Delete Take the user started is running: the bar is shared, and while it
+ * runs clean-up neither paints it nor takes it down, so a held capture's room
+ * request can't hide the user's delete (#1684).
  */
-export function createTakeCleanupReports({ listen: subscribe, showProgress, toast, formatSize }) {
-  // The bar is shared with Delete Take: a report takes it down only when this
-  // clean-up put it up, so an empty report from a held capture's room request
-  // never hides a Delete Take the user is running (#1684).
-  let barIsOurs = false;
+export function createTakeCleanupReports({
+  listen: subscribe, showProgress, toast, formatSize, deleteTakeOwnsBar = () => false,
+}) {
   subscribe('take_cleanup_progress', (event) => {
     const progress = event?.payload;
-    if (!progress?.step) return;
-    barIsOurs = true;
-    showProgress(progress);
+    if (progress?.step && !deleteTakeOwnsBar()) showProgress(progress);
   });
   subscribe('take_cleanup_done', (event) => {
-    if (barIsOurs) showProgress(null);
-    barIsOurs = false;
+    if (!deleteTakeOwnsBar()) showProgress(null);
     const result = doneToast(event?.payload, formatSize);
     if (result) toast(result.message, result.level);
   });
@@ -268,5 +267,6 @@ export function initTakeCleanup({ onSettingsChange } = {}) {
     showProgress,
     toast: (message, level) => showToast(message, level, level === 'success' ? 6000 : 10000),
     formatSize: sizeText,
+    deleteTakeOwnsBar: () => document.querySelector('#render-take-delete-progress')?.dataset.owner === DELETE_TAKE_OWNER,
   });
 }

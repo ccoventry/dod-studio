@@ -4,6 +4,7 @@
 
 use super::super::{RoomBlock, State, room_blocks};
 use super::*;
+use crate::take_cleanup_manager::Shortfall;
 use native::patch::types::CaptureBlock;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -71,9 +72,11 @@ struct Fake {
     /// A newer hold that starts on this block as soon as this watch ends,
     /// before the watcher clears its line.
     hold_after_end: Cell<Option<usize>>,
-    /// What take clean-up answers: no deletion makes room.
-    cleanup_short: Cell<bool>,
-    /// Each clean-up request's `report_short`.
+    /// What take clean-up answers at look number `n` (from 0): `Some`, no
+    /// deletion makes room by that much.
+    cleanup_short: RefCell<Box<dyn Fn(usize) -> Option<Shortfall>>>,
+    /// Each clean-up request: whether it said its shortfall, as
+    /// `take_cleanup_manager::make_room` decides it.
     short_reports: RefCell<Vec<bool>>,
     /// The batch is cancelled while clean-up runs on this look (from 0).
     cancel_at_look: Cell<Option<usize>>,
@@ -119,7 +122,7 @@ impl Fake {
             moves: RefCell::new(Vec::new()),
             start_at_release: Cell::new(None),
             hold_after_end: Cell::new(None),
-            cleanup_short: Cell::new(false),
+            cleanup_short: RefCell::new(Box::new(|_| None)),
             short_reports: RefCell::new(Vec::new()),
             cancel_at_look: Cell::new(None),
         }
@@ -220,16 +223,20 @@ impl WatchEnv for Fake {
         }
         scene.look
     }
-    fn make_room(&self, next: usize, _check: &Check, report_short: bool) -> Asked {
+    fn make_room(&self, next: usize, _check: &Check, said: Option<Shortfall>) -> Asked {
         self.push(Event::MadeRoom(next));
-        self.short_reports.borrow_mut().push(report_short);
-        if self.cancel_at_look.get() == self.looks.get().checked_sub(1) {
+        let look = self.looks.get().saturating_sub(1);
+        if self.cancel_at_look.get() == Some(look) {
             self.cancelled.set(true);
         }
-        if self.cleanup_short.get() {
-            Asked::Short
-        } else {
-            Asked::Other
+        match (self.cleanup_short.borrow())(look) {
+            Some(fall) => {
+                self.short_reports
+                    .borrow_mut()
+                    .push(fall.worth_saying_after(said.as_ref()));
+                Asked::Short(fall)
+            }
+            None => Asked::Other,
         }
     }
     fn release(&self, next: usize) -> bool {
@@ -988,7 +995,7 @@ fn a_shortfall_is_said_once_per_boundary() {
         clip_starts: (next == 1 && n == 25).then_some(300),
         ..scene(short_with_free((16 + n as u64 % 2) * GB))
     });
-    fake.cleanup_short.set(true);
+    *fake.cleanup_short.borrow_mut() = Box::new(|_| Some(shortfall(GB)));
     fake.run();
     let reports = fake.short_reports.borrow();
     assert!(reports.len() > 3, "{reports:?}");
@@ -1026,4 +1033,54 @@ fn a_cancel_during_clean_up_says_nothing_more() {
         events[events.len() - 3..],
         [Event::MadeRoom(1), Event::EndUnreleased, Event::Cleared]
     );
+}
+
+fn shortfall(available_bytes: u64) -> Shortfall {
+    Shortfall {
+        needed_bytes: 2 * GB,
+        available_bytes,
+        moved_takes: 0,
+    }
+}
+
+/// #1684 round 2: a shortfall whose figures change during one hold is said
+/// again; the same figures are not.
+#[test]
+fn a_changed_shortfall_is_said_again() {
+    let fake = Fake::new(|_, n| scene(short_with_free((16 + n as u64 % 2) * GB)));
+    *fake.cleanup_short.borrow_mut() =
+        Box::new(|n| Some(shortfall(if n < 6 { GB } else { GB / 4 })));
+    fake.run();
+    let reports = fake.short_reports.borrow();
+    assert!(reports.len() > 8, "{reports:?}");
+    assert_eq!(reports.iter().filter(|&&r| r).count(), 2, "{reports:?}");
+    assert!(reports[0] && reports[6], "{reports:?}");
+}
+
+/// #1684 round 2: while the clip before the boundary records, free space
+/// falls as fast as what it still has to write. Clean-up plans by the two
+/// together, so that alone is no reason to ask again: asked at looks 0 and
+/// 10 only. Free space falling on its own (a clip writing past its
+/// estimate) asks again each time it passes `FREEING_BYTES`.
+#[test]
+fn a_clip_recording_is_no_reason_to_ask_clean_up_again() {
+    const STEP: u64 = 300 * 1024 * 1024;
+    let recording = |n: usize, writing_falls: bool| {
+        let mut look = waiting_for_extra(20 * GB);
+        if let Some(check) = look.check.as_mut() {
+            check.free_bytes = 20 * GB - n as u64 * STEP;
+            check.needed_bytes = check.free_bytes;
+            check.resume_bytes = check.free_bytes + GB;
+            check.writing_bytes = if writing_falls {
+                8 * GB - n as u64 * STEP
+            } else {
+                0
+            };
+        }
+        look
+    };
+    let fake = Fake::new(move |_, n| scene(if n < 20 { recording(n, true) } else { fits() }));
+    assert_eq!(made_room(&fake.run()), 2);
+    let fake = Fake::new(move |_, n| scene(if n < 20 { recording(n, false) } else { fits() }));
+    assert_eq!(made_room(&fake.run()), 20);
 }

@@ -26,6 +26,7 @@ use crate::settings_manager::SettingsManager;
 use crate::take_delete_manager::{capture_dirs, session_in_use};
 use crate::take_preview_manager::TakePreviewManager;
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
+use native::hlcr::capture_room::FREEING_BYTES;
 use native::hlcr::take_cleanup::{
     AfterFinish, CleanupPolicy, RoomPlan, RoomStep, SpaceNeed, finished_at, folder_key, format_gb,
     plan_room,
@@ -452,12 +453,44 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
     });
 }
 
+/// Why no deletion makes room, as the "No takes were deleted" line says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Shortfall {
+    pub needed_bytes: u64,
+    pub available_bytes: u64,
+    pub moved_takes: usize,
+}
+
+impl Shortfall {
+    /// Whether this is news after `last`, the shortfall said before: the
+    /// first one, or figures that moved by [`FREEING_BYTES`] or a different
+    /// count of takes kept because their clips moved (#1684).
+    pub(crate) fn worth_saying_after(&self, last: Option<&Shortfall>) -> bool {
+        last.is_none_or(|last| {
+            self.needed_bytes.abs_diff(last.needed_bytes) >= FREEING_BYTES
+                || self.available_bytes.abs_diff(last.available_bytes) >= FREEING_BYTES
+                || self.moved_takes != last.moved_takes
+        })
+    }
+}
+
 /// Whether [`make_room`] logs and toasts a plan that can't make room. A held
-/// capture asks again and again at one boundary, and says it once (#1684).
+/// capture asks again and again at one boundary, and says a shortfall only
+/// when it is news (#1684).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShortReport {
     Report,
-    Quiet,
+    /// Only when [`Shortfall::worth_saying_after`] the one given.
+    UnlessSaid(Option<Shortfall>),
+}
+
+impl ShortReport {
+    fn says(&self, fall: &Shortfall) -> bool {
+        match self {
+            Self::Report => true,
+            Self::UnlessSaid(last) => fall.worth_saying_after(last.as_ref()),
+        }
+    }
 }
 
 /// What a [`make_room`] call came to.
@@ -469,7 +502,7 @@ pub(crate) enum MadeRoom {
     /// Takes were chosen and deleted (or the delete was cancelled midway).
     Deleted,
     /// No deletion makes room.
-    Short,
+    Short(Shortfall),
 }
 
 /// What [`make_room`] sends when its plan deletes nothing.
@@ -486,9 +519,10 @@ enum EndReport {
 }
 
 /// What to send for a plan that deletes nothing: `short` when no deletion
-/// makes room, `shown` when its search put the progress bar up.
-fn end_report(short: bool, shown: bool, short_report: ShortReport) -> EndReport {
-    if short && short_report == ShortReport::Report {
+/// makes room, `shown` when its search put the progress bar up, `say_short`
+/// when a shortfall is to be said ([`ShortReport`]).
+fn end_report(short: bool, shown: bool, say_short: bool) -> EndReport {
+    if short && say_short {
         EndReport::Short
     } else if shown {
         EndReport::Empty
@@ -559,7 +593,7 @@ pub(crate) fn make_room(
     let mut done = Done::new(why, AfterFinish::Delete);
     let chosen = match plan {
         RoomPlan::Enough => {
-            if end_report(false, progress.shown(), short_report) == EndReport::Empty {
+            if end_report(false, progress.shown(), false) == EndReport::Empty {
                 done.emit(app);
             }
             return MadeRoom::Nothing;
@@ -575,7 +609,12 @@ pub(crate) fn make_room(
             available_bytes,
             moved_takes,
         } => {
-            match end_report(true, progress.shown(), short_report) {
+            let fall = Shortfall {
+                needed_bytes,
+                available_bytes,
+                moved_takes,
+            };
+            match end_report(true, progress.shown(), short_report.says(&fall)) {
                 EndReport::Short => {
                     log_markdown(&crate::messages::take_cleanup::take_cleanup_room_short(
                         why.job(),
@@ -593,7 +632,7 @@ pub(crate) fn make_room(
                 EndReport::Empty => done.emit(app),
                 EndReport::Nothing => {}
             }
-            return MadeRoom::Short;
+            return MadeRoom::Short(fall);
         }
         RoomPlan::Delete(chosen) => chosen,
     };
@@ -666,14 +705,45 @@ mod tests {
     /// put up, and a quiet caller's shortfall isn't said again.
     #[test]
     fn a_plan_that_deletes_nothing_sends_only_what_it_must() {
-        use ShortReport::{Quiet, Report};
-        assert_eq!(end_report(false, false, Report), EndReport::Nothing);
-        assert_eq!(end_report(false, true, Report), EndReport::Empty);
-        assert_eq!(end_report(true, true, Report), EndReport::Short);
-        assert_eq!(end_report(true, false, Report), EndReport::Short);
-        assert_eq!(end_report(true, true, Quiet), EndReport::Empty);
-        assert_eq!(end_report(true, false, Quiet), EndReport::Nothing);
-        assert_eq!(end_report(false, true, Quiet), EndReport::Empty);
+        assert_eq!(end_report(false, false, true), EndReport::Nothing);
+        assert_eq!(end_report(false, true, true), EndReport::Empty);
+        assert_eq!(end_report(true, true, true), EndReport::Short);
+        assert_eq!(end_report(true, false, true), EndReport::Short);
+        assert_eq!(end_report(true, true, false), EndReport::Empty);
+        assert_eq!(end_report(true, false, false), EndReport::Nothing);
+        assert_eq!(end_report(false, true, false), EndReport::Empty);
+    }
+
+    /// #1684 review: a shortfall is said again only when its figures change.
+    #[test]
+    fn a_shortfall_is_said_again_only_when_it_changed() {
+        const GB: u64 = 1 << 30;
+        let fall = Shortfall {
+            needed_bytes: 2 * GB,
+            available_bytes: GB,
+            moved_takes: 3,
+        };
+        let report = ShortReport::UnlessSaid(Some(fall));
+        assert!(ShortReport::Report.says(&fall));
+        assert!(ShortReport::UnlessSaid(None).says(&fall));
+        assert!(!report.says(&fall));
+        // A few MB either way is the same shortfall.
+        assert!(!report.says(&Shortfall {
+            available_bytes: GB + (16 << 20),
+            ..fall
+        }));
+        assert!(report.says(&Shortfall {
+            needed_bytes: 4 * GB,
+            ..fall
+        }));
+        assert!(report.says(&Shortfall {
+            available_bytes: GB / 2,
+            ..fall
+        }));
+        assert!(report.says(&Shortfall {
+            moved_takes: 5,
+            ..fall
+        }));
     }
 
     #[test]
