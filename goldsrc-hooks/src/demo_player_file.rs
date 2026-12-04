@@ -37,7 +37,7 @@ pub(crate) fn name() -> Result<String, String> {
     #[cfg(target_arch = "x86")]
     {
         use std::ffi::{CStr, c_char, c_void};
-        let (player, build) = crate::demo_seek::player::find()?;
+        let (player, build) = crate::demo_seek::player_and_build()?;
         if !checked(build.name) {
             return Err(format!(
                 "the {} demo player was never checked for its file name",

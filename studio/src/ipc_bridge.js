@@ -257,10 +257,10 @@ export async function demoMissingWads(demoPaths, gamePath) {
  *  installedPath, error, cancelled }], one per WAD. Sends
  *  `wad_download_progress`. `job` (download_progress.js `downloadJobId`) is
  *  what `cancelWadDownload` stops it by (#1616). */
-export async function getMissingWads(wads, gamePath, job) {
-  return invoke("get_missing_wads", { wads, gamePath, job })
+export async function fetchMissingWads(wads, gamePath, job) {
+  return invoke("fetch_missing_wads", { wads, gamePath, job })
     .catch((err) => {
-      console.error("IPC Execution Error (get_missing_wads):", err);
+      console.error("IPC Execution Error (fetch_missing_wads):", err);
       throw err;
     });
 }

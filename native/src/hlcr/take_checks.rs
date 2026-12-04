@@ -73,10 +73,34 @@ pub const CLIP_PEAK_DB: f64 = -0.1;
 /// thousandth (about 20 ms of a 20 s take), where a single loud shot that
 /// touches full scale is a handful of samples.
 pub const CLIP_SHARE: f64 = 0.001;
-/// Longest the pass may take. It decodes every frame, ~0.7x real time on a
-/// 300 fps 1280x1024 HLAE take read cold from disk; this only catches a file
-/// FFmpeg hangs on.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// The least time the pass is given however short the take. It decodes every
+/// frame, ~0.7x real time on a 300 fps 1280x1024 HLAE take read cold from
+/// disk; the limit only catches a file FFmpeg hangs on.
+const CHECK_TIMEOUT_FLOOR: Duration = Duration::from_secs(30 * 60);
+/// The slowest decode rate the limit allows for, in frames per second.
+/// Measured: a 2560x1440, 300 fps, 2 s `libx264rgb -qp 0` clip (long GOP,
+/// noisy synthetic frames) decoded at ~12 fps with [`DECODE_THREADS`] on
+/// FFmpeg 7.1.1 (RTX 3070 Ti PC, 2026-12, #1682). Real game frames and a busy
+/// PC may be slower (a noisier synthetic clip decoded at ~4.5 fps), so the
+/// limit assumes 2: a guess with margin, not a measured floor. The stall
+/// watch, not this limit, is what catches a hang (#1682).
+const CHECK_SLOWEST_FPS: u64 = 2;
+/// The most the limit ever grows to. The limit is a backstop for a hung
+/// FFmpeg (the stall check is the first line); a wrong length from a broken
+/// file must not turn it into days. 24 h covers a healthy 1440p lossless
+/// take of about an hour at 300 fps (at the 2 fps allowance); longer takes
+/// are cut off by it.
+const CHECK_TIMEOUT_CEILING: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long the pass may go without FFmpeg's progress advancing before it is
+/// stopped as hung. Once FFmpeg has begun (it prints its first report when
+/// every stream has produced a frame) it reports about twice a second while
+/// it works, and the slowest take decodes several frames a second, so
+/// minutes of nothing is a hang, not a slow file.
+pub const CHECK_STALL: Duration = Duration::from_secs(5 * 60);
+/// The frame rate assumed for a video whose rate FFmpeg didn't report: the
+/// usual HLAE capture rate. A take captured faster gets a shorter limit than
+/// its frames need, which the stall check, not this limit, then protects.
+const CHECK_ASSUMED_FPS: f64 = 300.0;
 /// Decoder threads for a video take. Unlimited, a 1440p 300 fps utvideo
 /// take decodes on ~9 cores; with 4 it takes ~5 and the same results, and a
 /// pass reading a take cold from disk is no slower, the disk being the
@@ -539,11 +563,65 @@ fn read_cached_for(
     usable.then_some(checks)
 }
 
+/// Longest the pass may run over a take of `frames` frames: the floor, plus
+/// time to decode every frame at [`CHECK_SLOWEST_FPS`], so a long take of a
+/// slow codec isn't stopped half way (#1682).
+/// Never more than [`CHECK_TIMEOUT_CEILING`].
+pub fn check_timeout(frames: u64) -> Duration {
+    (CHECK_TIMEOUT_FLOOR + Duration::from_secs(frames / CHECK_SLOWEST_FPS))
+        .min(CHECK_TIMEOUT_CEILING)
+}
+
+/// The limit for the pass over `media`: [`check_timeout`] of the frames it
+/// will decode (`secs` long at `video_fps` for a video).
+fn pass_timeout(media: &StreamMedia, secs: Option<f64>, video_fps: Option<f64>) -> Duration {
+    check_timeout(expected_frames(media, secs, video_fps))
+}
+
+/// The frames the pass will decode, for [`check_timeout`]: a sequence's
+/// files, or a video's length at its rate (or [`CHECK_ASSUMED_FPS`]).
+fn expected_frames(media: &StreamMedia, secs: Option<f64>, video_fps: Option<f64>) -> u64 {
+    match media {
+        StreamMedia::Sequence(files) => files.len() as u64,
+        StreamMedia::Video(_) => {
+            let rate = video_fps.filter(|f| f.is_finite() && *f > 0.0);
+            (secs.unwrap_or(0.0).max(0.0) * rate.unwrap_or(CHECK_ASSUMED_FPS)).ceil() as u64
+        }
+    }
+}
+
 /// Checks a take's stream and saves the results beside it, or reads back
 /// the results already made from what it holds now.
 /// `progress(done_secs, total_secs)` while FFmpeg runs.
 /// `fps` is a frame sequence's rate when the take doesn't record its own.
 pub async fn make_checks(
+    ffmpeg: &Path,
+    take_folder: &Path,
+    stream: &str,
+    fps: Option<f64>,
+    cancel: Arc<AtomicBool>,
+    progress: impl FnMut(f64, f64),
+) -> Result<(TakeChecks, bool), String> {
+    let started = std::time::Instant::now();
+    let result = run_checks(ffmpeg, take_folder, stream, fps, cancel, progress).await;
+    // A line on every way out of a pass that ran (a cached result is quiet).
+    match &result {
+        Ok((checks, false)) => crate::log_markdown(&crate::messages::take_checks_ended(
+            stream,
+            started.elapsed().as_secs(),
+            checks.frames,
+        )),
+        Err(e) => crate::log_markdown(&crate::messages::take_checks_failed(
+            stream,
+            started.elapsed().as_secs(),
+            e,
+        )),
+        Ok((_, true)) => {}
+    }
+    result
+}
+
+async fn run_checks(
     ffmpeg: &Path,
     take_folder: &Path,
     stream: &str,
@@ -583,12 +661,18 @@ pub async fn make_checks(
     let source = take_frames::source_stamp(&media);
     let sound = wav.as_deref().map(sound_stamp);
     let total_secs = total.unwrap_or(0.0);
+    let timeout = pass_timeout(&media, total, video_fps);
     let mut decoded_frames: Option<u64> = None;
-    let run = take_frames::run_ffmpeg_watched(
+    crate::log_markdown(&crate::messages::take_checks_started(
+        stream,
+        timeout.as_secs(),
+    ));
+    let run = take_frames::run_ffmpeg_stall_watched(
         ffmpeg,
         &pass_args(&picture, wav.as_deref()),
         &cancel,
-        CHECK_TIMEOUT,
+        timeout,
+        Some(CHECK_STALL),
         |line| {
             if let Some(done) = progress_secs(line) {
                 progress(done.min(total_secs), total_secs);
@@ -600,8 +684,10 @@ pub async fn make_checks(
     )
     .await
     .map_err(|e| {
-        if e == crate::messages::take_frames_timed_out(CHECK_TIMEOUT.as_secs()) {
-            crate::messages::take_checks_timed_out(CHECK_TIMEOUT.as_secs() / 60)
+        if e == crate::messages::take_frames_timed_out(timeout.as_secs()) {
+            crate::messages::take_checks_timed_out(timeout.as_secs())
+        } else if e == crate::messages::take_frames_stalled(CHECK_STALL.as_secs()) {
+            crate::messages::take_checks_stalled(CHECK_STALL.as_secs() / 60)
         } else {
             e
         }

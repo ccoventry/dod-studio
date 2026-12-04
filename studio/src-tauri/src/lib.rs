@@ -34,6 +34,7 @@ mod drop_paths;
 mod executable_paths_cmd;
 mod export_space_cmd;
 mod file_replace;
+mod game_folder;
 mod game_process_manager;
 mod hd_manager;
 mod hook_batch;
@@ -431,7 +432,7 @@ pub fn run() {
             dir_browser::scan_demo_folders,
             map_manager::check_demo_maps,
             map_wads_manager::demo_missing_wads,
-            map_wads_manager::get_missing_wads,
+            map_wads_manager::fetch_missing_wads,
             map_wads_manager::cancel_wad_download,
             map_manager::download_map,
             map_manager::cancel_map_download,

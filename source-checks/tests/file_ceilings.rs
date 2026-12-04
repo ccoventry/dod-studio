@@ -71,3 +71,21 @@ fn hot_files_stay_under_their_ceiling() {
         over.join("\n")
     );
 }
+
+#[test]
+fn a_cfg_test_item_in_the_middle_of_a_file_does_not_end_the_count() {
+    let path = workspace_root().join("goldsrc-hooks/src/example.rs");
+    let src = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "static LOCK: u8 = 0;",
+        "fn b() {}",
+        "#[cfg(test)]",
+        "#[path = \"x_tests.rs\"]",
+        "mod tests {",
+        "    fn t() {}",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &src), 4);
+}

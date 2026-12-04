@@ -84,6 +84,7 @@
     });
     window.__pick = hltvPick;
     initReviewMode({
+      getGamePath: () => "",
       getDemos: () => demos,
       getCheckedPaths: () => window.__checked,
       getShownPaths: () => demos.map((d) => d.path),

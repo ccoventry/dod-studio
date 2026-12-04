@@ -120,7 +120,7 @@ fn main() {
 
     println!("{}", messages::MAPS_TO_FETCH);
     for (map, (count, want)) in &needed {
-        let url = map_url(DEFAULT_MIRROR, map).unwrap_or_else(|e| e);
+        let url = map_url(DEFAULT_MIRROR, map).unwrap_or_else(|e| e.to_string());
         match want {
             Some(sum) => println!("{}", messages::maps_to_fetch_row(map, *sum, *count, url)),
             None => println!("{}", messages::maps_to_fetch_row_unstated(map, *count, url)),

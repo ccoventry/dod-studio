@@ -565,8 +565,49 @@ pub fn take_checks_unnumbered(take: impl Display) -> String {
     )
 }
 
-pub fn take_checks_timed_out(minutes: u64) -> String {
-    format!("FFmpeg took over {minutes} min checking the take and was stopped")
+/// `secs` as "45 min" or "5 h 30 min".
+pub fn minutes_or_hours(secs: u64) -> String {
+    let mins = secs / 60;
+    if mins < 60 {
+        format!("{mins} min")
+    } else if mins.is_multiple_of(60) {
+        format!("{} h", mins / 60)
+    } else {
+        format!("{} h {} min", mins / 60, mins % 60)
+    }
+}
+
+pub fn take_checks_timed_out(secs: u64) -> String {
+    format!(
+        "FFmpeg took over {} checking the take and was stopped",
+        minutes_or_hours(secs)
+    )
+}
+
+pub fn take_checks_stalled(minutes: u64) -> String {
+    format!("FFmpeg made no progress for {minutes} min checking the take and was stopped")
+}
+
+pub fn take_checks_started(stream: &str, limit_secs: u64) -> String {
+    format!(
+        "Checking take stream {stream}: FFmpeg may run up to {}",
+        minutes_or_hours(limit_secs)
+    )
+}
+
+pub fn take_checks_ended(stream: &str, secs: u64, frames: Option<u64>) -> String {
+    match frames {
+        Some(n) => format!("Checked take stream {stream}: {n} frames in {secs} s"),
+        None => format!("Checked take stream {stream} in {secs} s"),
+    }
+}
+
+pub fn take_checks_failed(stream: &str, secs: u64, error: &str) -> String {
+    format!("Take check of stream {stream} ended after {secs} s: {error}")
+}
+
+pub fn take_frames_stalled(secs: u64) -> String {
+    format!("FFmpeg made no progress for {secs} s and was stopped")
 }
 
 // ── demo_rename.rs (#469) ─────────────────────────────────────────────────
