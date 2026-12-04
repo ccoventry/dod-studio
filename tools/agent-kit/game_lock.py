@@ -34,12 +34,17 @@ One owner name per agent, never shared: two processes with the same name are one
 owner to the lock, so the second gets OK while the first one's game is starting
 (play_through.py builds `play-through-<pid>`).
 
-A long-running caller may pass its pid (`acquire --pid N`, play_through does): the
-pid goes on the lock's second line, and a lock whose pid is dead with no hl.exe
-running counts as free. The CLI's own pid is never recorded (it exits at once).
-A lock left by a gone agent otherwise stays until `release <owner>` (the BUSY
-message names the command and the lock's age); `release <owner> --force` also
-clears a lock file that names nobody.
+A long-running caller may pass its pid (`acquire --pid N`; play_through does, and
+should be the only one): the pid and the process start time go on the lock's
+second and third lines, and a lock whose process is gone, with no hl.exe running
+and the lock at least 60 s old (a game takes up to 45 s to show), counts as free.
+The pid must be a Windows process that stays alive for the whole game: never a
+shell's (in Git Bash `$$` is not a Windows pid); a pid that is not running is
+refused. The CLI's own pid is never recorded (it exits at once), and a caller that
+launches must do so straight after acquiring. A lock left by a gone agent
+otherwise stays until `release <owner>` (the BUSY message names the command and
+the lock's age); `release <owner> --force` also clears a lock file that names
+nobody; `status` shows the recorded pid and whether it is alive.
 
 What the lock can and cannot guarantee: it keeps cooperating agents apart and
 checks hl.exe twice, 2 s apart, around writing the lock and on a holder's
@@ -47,9 +52,9 @@ re-acquire. A failing `tasklist` counts as a game running and the message says
 so. Measured 12-04 with play_through on PRE and POST: hl.exe showed 1-3 s after
 the lock was taken, once 10 s after HLAE started, so a starting game can still be
 missed; a just-released holder's game or a Studio it started through WMI is the
-same case. It cannot stop a launch by something that
-does not call `acquire` (the user, a tool that skips it). Every launcher should
-look at hl.exe itself right before it starts one.
+same case. It cannot stop a launch by something that does not call `acquire` (the
+user, a tool that skips it). Every launcher should look at hl.exe itself right
+before it starts one.
 """
 import argparse
 import json
@@ -70,6 +75,7 @@ DROP_S = 3600       # a ticket not refreshed for this long is deleted
 QUEUE_TRIES = 5      # attempts at reading or replacing the queue file
 QUEUE_RETRY_S = 0.05
 SKEW_S = 60          # a clock stepping back this far does not discard tickets
+STALE_AGE_S = 60     # a dead-pid lock must be this old before it is taken over
 SETTLE_S = 2        # gap between the two hl.exe checks around taking the lock
 
 
@@ -121,9 +127,11 @@ def decide_release(holder, owner, hl_running, force, lock_exists=False):
     return OK, "released"
 
 
-def lock_is_stale(holder, pid, pid_alive, hl_running):
-    """A lock whose recorded pid is gone, with no game running, is nobody's."""
-    return bool(holder) and pid is not None and not pid_alive and not hl_running
+def lock_is_stale(holder, pid, pid_alive, hl_running, age_s=None):
+    """A lock whose recorded process is gone, with no game running, is nobody's once it
+    is old enough that a game it started would be visible by now."""
+    return (bool(holder) and pid is not None and not pid_alive and not hl_running
+            and age_s is not None and age_s >= STALE_AGE_S)
 
 
 def decide_queue(tickets, owner, now):
@@ -177,20 +185,66 @@ def hl_running():
     return tasklist_says_running(done.stdout, done.returncode)
 
 
-def pid_alive(pid):
-    """Whether a process with this pid exists; True when it cannot be told (never frees a lock on a guess)."""
+def _kernel32():
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    return ctypes, wintypes, kernel
+
+
+def process_start(pid):
+    """The process's creation time (FILETIME ticks), or None when it cannot be read."""
     try:
-        import ctypes
-        kernel = ctypes.windll.kernel32
+        ctypes, wintypes, kernel = _kernel32()
         handle = kernel.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
-            return ctypes.GetLastError() == 5  # access denied: it exists
-        code = ctypes.c_ulong()
-        ok = kernel.GetExitCodeProcess(handle, ctypes.byref(code))
-        kernel.CloseHandle(handle)
-        return (not ok) or code.value == 259  # STILL_ACTIVE
-    except (AttributeError, OSError, ValueError):
+            return None
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel.GetProcessTimes(handle, *[ctypes.byref(t) for t in times]):
+                return None
+            return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+        finally:
+            kernel.CloseHandle(handle)
+    except Exception:
+        return None
+
+
+def pid_alive(pid, start=None):
+    """False only when the process is known to be gone: no such pid (error 87), an exit code
+    other than STILL_ACTIVE, or a different creation time than `start` (the pid was reused).
+    Everything else, including every failure, counts as alive: a guess never frees a lock."""
+    try:
+        ctypes, wintypes, kernel = _kernel32()
+        pid = int(pid)
+        if pid <= 0 or pid > 0xFFFFFFFF:
+            return True
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER: no such process
+        try:
+            code = wintypes.DWORD()
+            if kernel.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:  # STILL_ACTIVE
+                return False
+        finally:
+            kernel.CloseHandle(handle)
+        now_start = process_start(pid) if start is not None else None
+        return now_start is None or now_start == start
+    except Exception:
         return True
+
+
+def pid_problem(pid):
+    """Why `pid` cannot go on a lock, or None."""
+    if pid is None:
+        return None
+    if pid <= 0 or not pid_alive(pid):
+        return (f"--pid {pid} is not a running process: pass the pid of a process that stays alive "
+                "for the whole game, never a shell's (in Git Bash $$ is not a Windows pid)")
+    return None
 
 
 def account_problem():
@@ -204,19 +258,29 @@ def account_problem():
     return None
 
 
-def read_holder(lock):
+def read_lock(lock):
+    """(holder, pid, start) from one read of the lock file; None for what is missing or unreadable."""
     try:
-        return lock.read_text(encoding="utf-8").strip().splitlines()[0] or None
-    except (OSError, IndexError):
-        return None
+        lines = lock.read_text(encoding="utf-8").strip().splitlines()
+    except OSError:
+        return None, None, None
+
+    def number(i):
+        try:
+            return int(lines[i])
+        except (IndexError, ValueError):
+            return None
+
+    return (lines[0] or None) if lines else None, number(1), number(2)
+
+
+def read_holder(lock):
+    return read_lock(lock)[0]
 
 
 def read_pid(lock):
     """The pid on the lock's second line, if the owner recorded one."""
-    try:
-        return int(lock.read_text(encoding="utf-8").strip().splitlines()[1])
-    except (OSError, IndexError, ValueError):
-        return None
+    return read_lock(lock)[1]
 
 
 def lock_age(lock):
@@ -246,7 +310,8 @@ def take_lock(lock, owner, pid=None):
     except FileExistsError:
         return False
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(owner if pid is None else f"{owner}\n{pid}")
+        start = None if pid is None else process_start(pid)
+        f.write(owner if pid is None else f"{owner}\n{pid}" + ("" if start is None else f"\n{start}"))
     return True
 
 
@@ -323,13 +388,27 @@ def commit_lock(lock, owner, took):
     return code, why
 
 
+def clear_stale_lock(lock, running):
+    """Removes a lock whose recorded process is gone (see lock_is_stale); returns the holder
+    that remains. The file is read again just before the delete so a lock another agent took
+    in between is never removed."""
+    seen = read_lock(lock)
+    holder, pid, start = seen
+    age = lock_age(lock)
+    if pid is None or not lock_is_stale(holder, pid, pid_alive(pid, start), running, age):
+        return holder
+    if read_lock(lock) != seen:
+        return read_holder(lock)
+    remove_lock(lock)
+    return read_holder(lock)
+
+
 def try_acquire(lock, owner, pid=None):
-    holder = read_holder(lock)
+    problem = pid_problem(pid)
+    if problem:
+        return REFUSED, f"REFUSED: {problem}"
     running = hl_running()
-    holder_pid = read_pid(lock)
-    if lock_is_stale(holder, holder_pid, holder_pid is None or pid_alive(holder_pid), running):
-        remove_lock(lock)
-        holder = None
+    holder = clear_stale_lock(lock, running)
     code, message = decide_acquire(holder, owner, running, account_problem(), lock_age(lock))
     if code == REFUSED:
         return code, message
@@ -376,6 +455,25 @@ def release(lock, owner, force=False):
     return code, message
 
 
+def lock_lines(lock):
+    """The `status` lines about the lock file itself: recorded pid and whether it lives, age."""
+    holder, pid, start = read_lock(lock)
+    lines = []
+    if pid is not None:
+        lines.append(f"  pid={pid} ({'alive' if pid_alive(pid, start) else 'gone'})")
+    age = lock_age(lock)
+    if age is not None:
+        lines.append(f"  lock age: {int(age)} s (if an acquire was cut off, run release <owner>)")
+    return lines
+
+
+def positive_int(text):
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be above 0")
+    return value
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--lock", type=Path, default=None, help="lock file (default: DS_GAME_LOCK or %%LOCALAPPDATA%%)")
@@ -383,7 +481,10 @@ def main(argv=None):
     s = sub.add_parser("acquire")
     s.add_argument("owner")
     s.add_argument("--wait", type=float, default=0, metavar="MINUTES")
-    s.add_argument("--pid", type=int, default=None, help="pid of your long-running process: the lock is free once it is gone")
+    s.add_argument("--pid", type=positive_int, default=None,
+                   help="only for a long-running process that outlives the game and launches it straight "
+                        "after acquiring: the lock counts as free once it is gone. Never a shell's pid "
+                        "(Git Bash's $$ is not a Windows pid)")
     s = sub.add_parser("release")
     s.add_argument("owner")
     s.add_argument("--force", action="store_true")
@@ -394,12 +495,7 @@ def main(argv=None):
         problem = account_problem()
         print(f"holder={read_holder(lock)} hl_running={hl_running()} "
               f"account={'ok' if problem is None else problem} lock={lock}")
-        now = time.time()
-        try:
-            print(f"  lock age: {int(now - lock.stat().st_mtime)} s (if an acquire was cut off, run release <owner>)")
-        except OSError:
-            pass
-        lines = queue_lines(read_queue(lock) or {}, now)
+        lines = lock_lines(lock) + queue_lines(read_queue(lock) or {}, time.time())
         if lines:
             print("\n".join(lines))
         return OK

@@ -16,16 +16,32 @@ class LockOwnerTests(unittest.TestCase):
 
 
 class RunOneLockTests(unittest.TestCase):
-    def run_one(self, acquire, release, owner=None):
+    def run_one(self, acquire, release, owner=None, report=False):
         import tempfile
         from types import SimpleNamespace
         from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
             run = {"install": "pre", "out": Path(tmp) / "out"}
+            if report:
+                run["out"].mkdir()
+                (run["out"] / "report.json").write_text("{}", encoding="utf-8")
             args = SimpleNamespace(lock=Path(tmp) / "game.lock", lock_wait=0, owner=owner, bad=[])
-            with mock.patch("game_lock.acquire", side_effect=acquire) as acq,                     mock.patch("game_lock.release", side_effect=release) as rel,                     mock.patch.object(pt.kit_paths, "install_dir", return_value=Path(tmp)),                     mock.patch.object(pt, "probe_command", return_value=["x"]),                     mock.patch.object(pt.subprocess, "run"),                     mock.patch.object(pt, "wait_for_no_game"):
+            with (
+                mock.patch("game_lock.acquire", side_effect=acquire) as acq,
+                mock.patch("game_lock.release", side_effect=release) as rel,
+                mock.patch.object(pt.kit_paths, "install_dir", return_value=Path(tmp)),
+                mock.patch.object(pt, "probe_command", return_value=["x"]),
+                mock.patch.object(pt.subprocess, "run"),
+                mock.patch.object(pt, "wait_for_no_game"),
+                mock.patch.object(pt, "summarize", return_value={}),
+            ):
                 result = pt.run_one(run, args)
         return result, acq, rel
+
+    def test_a_refused_release_lands_in_the_summary_when_there_is_a_report(self):
+        result, _, _ = self.run_one(lambda *a: (0, "OK"), lambda *a: (1, "hl.exe is still running"),
+                                    owner="mine", report=True)
+        self.assertIn("LOCK LEFT HELD by mine", result["lock_left_held"])
 
     def test_an_oserror_from_acquire_becomes_the_runs_error(self):
         result, _, _ = self.run_one(OSError("disk"), lambda *a: (0, "released"))

@@ -1,4 +1,8 @@
+import os
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -269,13 +273,19 @@ class StuckLockTests(unittest.TestCase):
         self.assertIn("game_lock.py release play-through-1", message)
 
     def test_a_lock_whose_pid_is_gone_and_no_game_runs_is_stale(self):
-        self.assertTrue(game_lock.lock_is_stale("a", 5, False, False))
+        self.assertTrue(game_lock.lock_is_stale("a", 5, False, False, age_s=61))
+
+    def test_a_dead_pid_lock_is_not_stale_until_it_is_60_s_old(self):
+        self.assertFalse(game_lock.lock_is_stale("a", 5, False, False, age_s=10))
+        self.assertFalse(game_lock.lock_is_stale("a", 5, False, False, age_s=59))
+        self.assertTrue(game_lock.lock_is_stale("a", 5, False, False, age_s=60))
+        self.assertFalse(game_lock.lock_is_stale("a", 5, False, False))
 
     def test_a_live_pid_a_running_game_or_no_pid_keeps_the_lock(self):
-        self.assertFalse(game_lock.lock_is_stale("a", 5, True, False))
-        self.assertFalse(game_lock.lock_is_stale("a", 5, False, True))
-        self.assertFalse(game_lock.lock_is_stale("a", 5, False, "tasklist failed (exit 1)"))
-        self.assertFalse(game_lock.lock_is_stale("a", None, False, False))
+        self.assertFalse(game_lock.lock_is_stale("a", 5, True, False, age_s=600))
+        self.assertFalse(game_lock.lock_is_stale("a", 5, False, True, age_s=600))
+        self.assertFalse(game_lock.lock_is_stale("a", 5, False, "tasklist failed (exit 1)", age_s=600))
+        self.assertFalse(game_lock.lock_is_stale("a", None, False, False, age_s=600))
 
     def test_the_pid_goes_on_the_second_line_only_when_given(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -296,24 +306,131 @@ class StuckLockTests(unittest.TestCase):
     def test_the_pid_a_caller_passes_reaches_the_lock_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / "game.lock"
-            with mock.patch.object(game_lock, "hl_running", return_value=False),                     mock.patch.object(game_lock, "account_problem", return_value=None),                     mock.patch.object(game_lock.time, "sleep"):
+            with (
+                mock.patch.object(game_lock, "hl_running", return_value=False),
+                mock.patch.object(game_lock, "account_problem", return_value=None),
+                mock.patch.object(game_lock, "pid_alive", return_value=True),
+                mock.patch.object(game_lock.time, "sleep"),
+            ):
                 self.assertEqual(game_lock.try_acquire(lock, "a", 4242)[0], OK)
             self.assertEqual(game_lock.read_pid(lock), 4242)
 
-    def test_a_lock_left_by_a_dead_process_is_taken_over(self):
+    def old_lock(self, lock, age_s, owner="play-through-1", pid=99):
+        game_lock.take_lock(lock, owner, pid)
+        os.utime(lock, (time.time() - age_s, time.time() - age_s))
+
+    def test_a_lock_left_by_a_dead_process_is_taken_over_once_it_is_61_s_old(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / "game.lock"
-            game_lock.take_lock(lock, "play-through-1", 99)
+            self.old_lock(lock, 61)
             self.assertEqual(self.acquire_with(lock, "play-through-2", False), OK)
             self.assertEqual(game_lock.read_holder(lock), "play-through-2")
+
+    def test_a_dead_pid_lock_10_s_old_stays_held_while_its_game_may_be_starting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            self.old_lock(lock, 10)
+            self.assertEqual(self.acquire_with(lock, "play-through-2", False), BUSY)
+            self.assertEqual(game_lock.read_holder(lock), "play-through-1")
 
     def test_a_lock_held_by_a_live_process_or_with_a_game_running_stays_busy(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / "game.lock"
-            game_lock.take_lock(lock, "play-through-1", 99)
+            self.old_lock(lock, 600)
             self.assertEqual(self.acquire_with(lock, "x", True), BUSY)
             self.assertEqual(self.acquire_with(lock, "x", False, hl=True), BUSY)
             self.assertEqual(game_lock.read_holder(lock), "play-through-1")
+
+    def test_a_lock_another_agent_took_during_the_check_is_not_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            self.old_lock(lock, 600)
+
+            def swap(pid, start=None):
+                lock.write_text("other\n123", encoding="utf-8")
+                return False
+
+            with mock.patch.object(game_lock, "pid_alive", side_effect=swap):
+                holder = game_lock.clear_stale_lock(lock, False)
+            self.assertEqual(holder, "other")
+            self.assertEqual(game_lock.read_holder(lock), "other")
+
+    def test_a_pid_that_is_not_running_is_refused_and_writes_no_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            with mock.patch.object(game_lock, "pid_alive", return_value=False):
+                code, message = game_lock.try_acquire(lock, "a", 99999)
+            self.assertEqual(code, REFUSED)
+            self.assertIn("not a running process", message)
+            self.assertFalse(lock.exists())
+
+    def test_the_cli_rejects_a_pid_of_zero_or_less(self):
+        for bad in ("0", "-5"):
+            with self.assertRaises(SystemExit):
+                game_lock.main(["acquire", "a", "--pid", bad])
+
+    def cli_acquire(self, lock, *extra):
+        with (
+            mock.patch.object(game_lock, "hl_running", return_value=False),
+            mock.patch.object(game_lock, "account_problem", return_value=None),
+            mock.patch.object(game_lock, "pid_alive", return_value=True),
+            mock.patch.object(game_lock.time, "sleep"),
+            mock.patch("builtins.print"),
+        ):
+            return game_lock.main(["--lock", str(lock), "acquire", "a", *extra])
+
+    def test_the_cli_without_pid_writes_a_one_line_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            self.assertEqual(self.cli_acquire(lock), OK)
+            self.assertEqual(lock.read_text(encoding="utf-8").strip().splitlines(), ["a"])
+
+    def test_the_cli_with_pid_records_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            self.assertEqual(self.cli_acquire(lock, "--pid", "4242"), OK)
+            self.assertEqual(game_lock.read_pid(lock), 4242)
+
+    def test_status_lines_give_the_pid_and_whether_it_lives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.take_lock(lock, "a", 4242)
+            with mock.patch.object(game_lock, "pid_alive", return_value=False):
+                self.assertIn("pid=4242 (gone)", game_lock.lock_lines(lock)[0])
+            with mock.patch.object(game_lock, "pid_alive", return_value=True):
+                self.assertIn("pid=4242 (alive)", game_lock.lock_lines(lock)[0])
+
+
+class PidAliveTests(unittest.TestCase):
+    def test_this_process_is_alive(self):
+        self.assertTrue(game_lock.pid_alive(os.getpid()))
+
+    def test_an_exited_process_is_gone(self):
+        done = subprocess.Popen([sys.executable, "-I", "-c", "pass"])
+        done.wait()
+        self.assertFalse(game_lock.pid_alive(done.pid))
+
+    def test_a_live_pid_with_another_start_time_is_a_reused_pid_and_not_alive(self):
+        child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(30)"])
+        try:
+            start = game_lock.process_start(child.pid)
+            self.assertIsNotNone(start)
+            self.assertTrue(game_lock.pid_alive(child.pid, start))
+            self.assertFalse(game_lock.pid_alive(child.pid, start + 10 ** 7))  # the pid was reused
+        finally:
+            child.kill()
+            child.wait()
+
+    def test_a_pid_beyond_32_bits_or_not_positive_never_raises_and_counts_as_alive(self):
+        self.assertTrue(game_lock.pid_alive(2 ** 40))
+        self.assertTrue(game_lock.pid_alive(0))
+
+    def test_a_failure_other_than_no_such_process_counts_as_alive(self):
+        for error, alive in ((5, True), (8, True), (87, False)):
+            with mock.patch("ctypes.get_last_error", return_value=error), \
+                    mock.patch("ctypes.WinDLL") as dll:
+                dll.return_value.OpenProcess.return_value = None
+                self.assertEqual(game_lock.pid_alive(4242), alive, error)
 
     def test_a_nameless_lock_file_is_cleared_by_release_force_only(self):
         with tempfile.TemporaryDirectory() as tmp:
