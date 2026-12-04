@@ -152,7 +152,10 @@ impl CombinedProgress {
     pub(super) fn frames(&self, index: usize, frames: usize) -> Option<u32> {
         let mut segments = lock_or_recover(&self.segments);
         if let Some((cut, live)) = segments.get_mut(index) {
-            live.frames = frames.min(*cut);
+            // A segment rendered again after its runner was given back
+            // counts what it reached before until it passes it: the bar
+            // never goes back.
+            live.frames = live.frames.max(frames.min(*cut));
             live.running = true;
         }
         let done: usize = segments.iter().map(|(_, l)| l.frames).sum();
@@ -200,6 +203,15 @@ impl CombinedProgress {
                 frames: *cut,
                 ..Live::default()
             };
+        }
+    }
+
+    /// Segment `index` was stopped to give its runner back: its frames still
+    /// count (it renders again from the start, and the bar holds until it
+    /// passes them), and its speed no longer does.
+    pub(super) fn given_back(&self, index: usize) {
+        if let Some((_, live)) = lock_or_recover(&self.segments).get_mut(index) {
+            live.running = false;
         }
     }
 
@@ -318,6 +330,18 @@ mod tests {
         assert_eq!(progress.frames(1, 5), Some(99));
         let empty = CombinedProgress::new(0, &[], &[]);
         assert_eq!(empty.frames(0, 5), None);
+    }
+
+    /// Review of #1512, step 13: a segment given back to a queued render
+    /// keeps its frames on the bar while it renders again from the start.
+    #[test]
+    fn a_segment_given_back_never_takes_the_bar_back() {
+        let progress = CombinedProgress::new(200, &segments(&[100, 100]), &[]);
+        assert_eq!(progress.frames(1, 60), Some(30));
+        progress.given_back(1);
+        assert_eq!(progress.frames(0, 0), Some(30));
+        assert_eq!(progress.frames(1, 10), Some(30));
+        assert_eq!(progress.frames(1, 80), Some(40));
     }
 
     #[test]

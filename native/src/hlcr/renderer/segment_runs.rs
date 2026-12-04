@@ -156,7 +156,7 @@ where
                     // Given back: rendered again once a runner is free.
                     _ if was_given_back => {
                         board.requeue(index);
-                        run.progress.dropped(index);
+                        run.progress.given_back(index);
                     }
                     Step::Ended(RunEnd::Cancelled) if was_stopped => {
                         run.progress.dropped(index);
