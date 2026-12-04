@@ -119,6 +119,10 @@ describe('finishSkipReason', () => {
     expect(finishSkipReason({ ...ok, outcome: 'cancelled' })).toBe('cancelled');
   });
 
+  it('leaves a batch the app stopped alone too (#1685)', () => {
+    expect(finishSkipReason({ ...ok, outcome: 'stopped' })).toBe('stopped');
+  });
+
   it('needs at least one renderable take and an export folder', () => {
     expect(finishSkipReason({ ...ok, folders: [] })).toBe('nothing');
     expect(finishSkipReason({ ...ok, exportDirs: [] })).toBe('no_export_dir');

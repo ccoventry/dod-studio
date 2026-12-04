@@ -972,3 +972,53 @@ fn a_skipped_demo_sharing_the_tick_does_not_take_the_cut() {
     let cut: Vec<_> = blocks.iter().map(|b| b.cut_short).collect();
     assert_eq!(cut, vec![false, false, true, false]);
 }
+
+/// #1685: a stop for room is not a Cancel: its own status, outcome and cut,
+/// with the clip and the reason for the footer and the toast.
+#[test]
+fn a_batch_stopped_for_room_is_not_ended_like_a_cancel() {
+    let end = BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into());
+    assert_eq!(
+        (end.status, end.outcome, end.error, end.cut_by),
+        ("Stopped for room", "stopped", false, CutBy::Room)
+    );
+    assert_ne!(end.outcome, "planned");
+    assert_eq!(end.ended_by(), Some(CutBy::Room));
+    assert_eq!(end.stopped_for, Some((13, "no room on G:".to_string())));
+    assert!(
+        BatchEnd::cancelled(Records::default())
+            .stopped_for
+            .is_none()
+    );
+    assert_eq!(
+        CutBy::Room.not_reached_text(),
+        "the batch stopped for lack of room"
+    );
+}
+
+/// #1685: the keys the frontend reads to tell a stop for room from a Cancel,
+/// and the `ended_by` word its strings are keyed on.
+#[test]
+fn the_last_status_names_a_stop_for_room_and_a_cancel_does_not() {
+    let room = BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into());
+    let status = room.status_event(Some(12), Some(31), Some(0));
+    assert_eq!(status["status"], "Stopped for room");
+    assert_eq!(status["stopped_for"], "room");
+    assert_eq!(status["stopped_clip"], 13);
+    assert_eq!(status["stopped_why"], "no room on G:");
+    assert_eq!(status["clips_captured"], 12);
+    assert!(status.get("error").is_none());
+
+    let cancelled = BatchEnd::cancelled(Records::default()).status_event(None, None, None);
+    assert_eq!(cancelled["status"], "Cancelled");
+    assert!(cancelled.get("stopped_for").is_none());
+
+    assert_eq!(serde_json::to_value(CutBy::Room).unwrap(), "room");
+    assert_eq!(
+        serde_json::to_value(
+            BatchEnd::stopped_for_room(Records::default(), 1, String::new()).ended_by()
+        )
+        .unwrap(),
+        "room"
+    );
+}

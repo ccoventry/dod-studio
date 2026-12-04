@@ -697,3 +697,42 @@ fn a_block_keeps_the_drive_key_its_folder_has_once_written() {
     assert!(!live.is_empty());
     assert_eq!(blocks[0].volume, live);
 }
+
+/// #1685: the reason is in the slot by the time the cancel flag is up, so the
+/// engine that sees the flag never reads it as the user's Cancel.
+#[test]
+fn a_stop_for_room_leaves_its_reason_where_the_engine_reads_it() {
+    let cause = native::capture_engine::StopCause::default();
+    let cancel = AtomicBool::new(false);
+    stop_for_room(
+        &cause,
+        &cancel,
+        13,
+        "clip 13 needs 1.0 GB more on G:".into(),
+    );
+    assert!(cancel.load(Ordering::Relaxed));
+    assert_eq!(
+        cause.get(),
+        Some(native::capture_engine::StopReason::Room {
+            clip: 13,
+            why: "clip 13 needs 1.0 GB more on G:".into()
+        })
+    );
+}
+
+/// A Cancel that came first stays a Cancel: no room reason is set after it.
+#[test]
+fn a_stop_for_room_after_the_users_cancel_sets_no_reason() {
+    let cause = native::capture_engine::StopCause::default();
+    let cancel = AtomicBool::new(true);
+    stop_for_room(&cause, &cancel, 13, "no room".into());
+    assert_eq!(cause.get(), None);
+}
+
+/// A watcher that outlives its batch, or meets a Cancel, may not stop.
+#[test]
+fn the_room_watch_stops_only_a_running_batch_nobody_cancelled() {
+    assert!(stop_allowed(false, &AtomicBool::new(false)));
+    assert!(!stop_allowed(true, &AtomicBool::new(false)));
+    assert!(!stop_allowed(false, &AtomicBool::new(true)));
+}
