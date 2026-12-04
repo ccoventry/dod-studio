@@ -151,7 +151,7 @@ impl StartEnv for Fake {
         };
         Some(Check {
             decision,
-            resume: walk.fits,
+            resume_bytes: if walk.fits { GB } else { 2 * GB },
             needed_bytes: 2 * GB,
             free_bytes: GB,
             next_clip_bytes: GB,

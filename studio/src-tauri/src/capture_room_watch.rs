@@ -16,8 +16,10 @@ const IDLE_HOLD_LIMIT: Duration = Duration::from_secs(60);
 pub(super) struct Check {
     /// `capture_room::decide` for the boundary.
     pub decision: RoomDecision,
-    /// `capture_room::may_resume`: the batch may go on.
-    pub resume: bool,
+    /// `capture_room::resume_bytes`: what the drive must have free for a
+    /// held batch to go on. The one figure both the release and take
+    /// cleanup's room request use (#1684).
+    pub resume_bytes: u64,
     /// What the drive must have free for the clip to start: the clip, what
     /// the one recording still writes there, and the headroom.
     pub needed_bytes: u64,
@@ -27,6 +29,34 @@ pub(super) struct Check {
     pub next_clip_bytes: u64,
     /// What the clip recording now still has to write to that drive.
     pub writing_bytes: u64,
+}
+
+impl Check {
+    /// `capture_room::may_resume`: the batch may go on.
+    pub(super) fn resume(&self) -> bool {
+        self.free_bytes >= self.resume_bytes
+    }
+
+    /// What resuming waits for on top of the clip's own room: up to one
+    /// more clip's worth, while the takes there can still free it.
+    pub(super) fn resume_extra_bytes(&self) -> u64 {
+        self.resume_bytes.saturating_sub(self.needed_bytes)
+    }
+
+    /// What a held batch asks take cleanup to make room for on its one
+    /// drive (`SpaceNeed::pieces` and `fallback_pieces`, headroom on top):
+    /// the clip recording, the next clip and the extra the release waits
+    /// for, so cleanup deletes up to the figure the hold resumes at (#1684).
+    /// When no deletion reaches that, the clips alone, so the next clip
+    /// still gets its room.
+    pub(super) fn cleanup_pieces(&self) -> (Vec<u64>, Option<Vec<u64>>) {
+        let clips = self.writing_bytes.saturating_add(self.next_clip_bytes);
+        let extra = self.resume_extra_bytes();
+        if extra == 0 {
+            return (vec![clips], None);
+        }
+        (vec![clips.saturating_add(extra)], Some(vec![clips]))
+    }
 }
 
 /// What one look of the watcher found.
@@ -208,11 +238,26 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             .then(|| (free - free0) as f64 / env.now().duration_since(at).as_secs_f64().max(1.0));
         let short = check.needed_bytes.saturating_sub(free);
 
-        if short > 0 {
+        // Up to the figure the release waits for, not only the clip's own
+        // room: with "Only when space is needed" nothing else deletes the
+        // finished takes that figure counts on (#1684).
+        if !check.resume() {
             env.make_room(next, &check);
         }
 
-        if check.resume {
+        let renders = env.has_pending_renders();
+        measured.idle_since = if renders {
+            None
+        } else {
+            measured.idle_since.or(Some(env.now()))
+        };
+        let idle = measured
+            .idle_since
+            .is_some_and(|t| env.now().duration_since(t) >= IDLE_HOLD_LIMIT);
+        // Idle with the clip's own room there: only the extra clip's worth
+        // is missing, and nothing is left running to free it, so the clip
+        // goes on rather than the batch stopping for room it has (#1684).
+        if check.resume() || (idle && short == 0) {
             if !env.release(next) {
                 continue;
             }
@@ -220,12 +265,6 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             released = true;
             break;
         }
-        let renders = env.has_pending_renders();
-        measured.idle_since = if renders {
-            None
-        } else {
-            measured.idle_since.or(Some(env.now()))
-        };
         // "Can't fit" must last (`STOP_DEBOUNCE`): a take between losing
         // its rows and its files, or a render that just errored, can say so
         // for a moment.
@@ -236,9 +275,6 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             free,
             now,
         );
-        let idle = measured
-            .idle_since
-            .is_some_and(|t| now.duration_since(t) >= IDLE_HOLD_LIMIT);
         if may_give_up && (gave_up || idle) {
             let why = match check.decision {
                 RoomDecision::CannotFit { short_bytes } => Stuck::CannotFit { short_bytes },
@@ -247,7 +283,14 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             env.stop_batch(next, why);
             break;
         }
-        env.send_status(HoldState::of(look.held), short, hold_seconds(short, rate));
+        // What the hold still waits for: with the clip's own room there,
+        // the extra clip's worth, never "0 MB" (#1684).
+        let waiting = check.resume_bytes.saturating_sub(free);
+        env.send_status(
+            HoldState::of(look.held),
+            waiting,
+            hold_seconds(waiting, rate),
+        );
         env.pause();
     }
     if !released {

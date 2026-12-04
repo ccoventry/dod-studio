@@ -13,7 +13,7 @@ use super::watch::Check;
 use super::{GONE_BELOW_BYTES, RoomBlock, State, TakeFacts, clip_estimate, pending_take};
 use crate::render_manager::TakeRender;
 use lock_recover::lock_or_recover;
-use native::hlcr::capture_room::{RoomInputs, decide, may_resume};
+use native::hlcr::capture_room::{RoomInputs, decide, resume_bytes};
 use native::hlcr::take_cleanup::{AfterFinish, CleanupPolicy};
 use std::path::Path;
 use std::sync::Mutex;
@@ -174,7 +174,7 @@ pub(super) fn measure_room(
     };
     Some(Check {
         decision: decide(&inputs),
-        resume: may_resume(&inputs),
+        resume_bytes: resume_bytes(&inputs),
         needed_bytes: inputs.needed_bytes(),
         free_bytes,
         next_clip_bytes: snapshot.next_clip_bytes,

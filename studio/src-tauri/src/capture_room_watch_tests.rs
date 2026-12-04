@@ -260,10 +260,12 @@ impl WatchEnv for Fake {
     }
 }
 
-fn check(decision: RoomDecision, resume: bool, needed_bytes: u64, free_bytes: u64) -> Check {
+/// A look whose hold resumes at the clip's own room: no extra clip's worth
+/// is waited for.
+fn check(decision: RoomDecision, needed_bytes: u64, free_bytes: u64) -> Check {
     Check {
         decision,
-        resume,
+        resume_bytes: needed_bytes,
         needed_bytes,
         free_bytes,
         next_clip_bytes: GB,
@@ -275,7 +277,7 @@ fn fits() -> Look {
     Look {
         held: true,
         settling: false,
-        check: Some(check(RoomDecision::Continue, true, 20 * GB, 30 * GB)),
+        check: Some(check(RoomDecision::Continue, 20 * GB, 30 * GB)),
     }
 }
 
@@ -288,7 +290,6 @@ fn short_with_free(free_bytes: u64) -> Look {
                 short_bytes: 20 * GB - free_bytes.min(20 * GB),
                 reclaimable_bytes: 10 * GB,
             },
-            false,
             20 * GB,
             free_bytes,
         )),
@@ -305,7 +306,6 @@ fn cannot_fit_with_free(free_bytes: u64) -> Look {
             RoomDecision::CannotFit {
                 short_bytes: 4 * GB,
             },
-            false,
             20 * GB,
             free_bytes,
         )),
@@ -661,7 +661,16 @@ fn a_hold_that_cannot_fit_stops_the_batch_once_it_has_lasted() {
 /// its 20 s over at each rise, and only runs out once the rise stops.
 #[test]
 fn a_drive_that_keeps_freeing_restarts_the_cannot_fit_wait() {
-    let fake = Fake::new(|_, n| scene(cannot_fit_with_free((16 + n.min(30) as u64) * GB)));
+    // Still short at its most free: the clip needs 50 GB, and the resume
+    // figure follows it (a look with the room would go on).
+    let fake = Fake::new(|_, n| {
+        let mut look = cannot_fit_with_free((16 + n.min(30) as u64) * GB);
+        if let Some(check) = look.check.as_mut() {
+            check.needed_bytes = 50 * GB;
+            check.resume_bytes = 50 * GB;
+        }
+        scene(look)
+    });
     let events = fake.run();
     assert!(matches!(
         events[events.len() - 3],
@@ -803,4 +812,88 @@ fn a_hold_begun_where_it_was_measured_says_no_boundary_line() {
     let fake = Fake::new(|_, _| scene(fits()));
     let events = fake.run();
     assert!(!events.contains(&Event::Boundary(1)));
+}
+
+/// The clip's own room is there (20 GB) but the hold waits for one more
+/// clip's worth that kept takes can still free (#1684).
+fn waiting_for_extra(free_bytes: u64) -> Look {
+    let mut check = check(RoomDecision::Continue, 20 * GB, free_bytes);
+    check.resume_bytes = 21 * GB;
+    Look {
+        held: true,
+        settling: false,
+        check: Some(check),
+    }
+}
+
+/// #1684: with the clip's room there and the extra clip's worth missing,
+/// cleanup is still asked for room every look, and the hold goes on once
+/// that frees it (here, on the third look).
+#[test]
+fn a_hold_with_its_clips_room_still_asks_cleanup_for_the_extra() {
+    let fake = Fake::new(|_, n| {
+        scene(if n < 2 {
+            waiting_for_extra(20 * GB)
+        } else {
+            waiting_for_extra(21 * GB)
+        })
+    })
+    .idle();
+    assert_eq!(
+        fake.run(),
+        vec![
+            Event::MadeRoom(1),
+            held_short(GB),
+            Event::MadeRoom(1),
+            held_short(GB),
+            Event::Released(1),
+            Event::GoingOn {
+                next: 1,
+                free: 21 * GB,
+                waited: Duration::from_secs(2)
+            },
+            Event::Cleared,
+        ]
+    );
+}
+
+/// #1684: nothing left running and the extra clip's worth never comes: the
+/// clip has its room, so the batch goes on after the idle limit instead of
+/// stopping as "needs 0.0 GB more".
+#[test]
+fn an_idle_hold_with_its_clips_room_goes_on_instead_of_stopping() {
+    let fake = Fake::new(|_, _| scene(waiting_for_extra(20 * GB))).idle();
+    let events = fake.run();
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Stopped(..))),
+        "{events:?}"
+    );
+    assert_eq!(
+        events[events.len() - 2..],
+        [
+            Event::GoingOn {
+                next: 1,
+                free: 20 * GB,
+                waited: IDLE_HOLD_LIMIT
+            },
+            Event::Cleared
+        ]
+    );
+    assert_eq!(Fake::statuses(&events) as u64, IDLE_HOLD_LIMIT.as_secs());
+}
+
+/// What cleanup is asked for is the figure the release waits for, with the
+/// clips alone as the fallback; with no extra, the clips alone (#1684).
+#[test]
+fn cleanup_is_asked_for_the_figure_the_hold_resumes_at() {
+    let mut check = check(RoomDecision::Continue, 20 * GB, 18 * GB);
+    check.writing_bytes = GB;
+    check.next_clip_bytes = 2 * GB;
+    assert_eq!(check.cleanup_pieces(), (vec![3 * GB], None));
+    check.resume_bytes = 22 * GB;
+    assert_eq!(check.resume_extra_bytes(), 2 * GB);
+    assert_eq!(check.cleanup_pieces(), (vec![5 * GB], Some(vec![3 * GB])));
+    assert!(!check.resume());
+    check.free_bytes = 22 * GB;
+    assert!(check.resume());
 }

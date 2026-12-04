@@ -223,20 +223,34 @@ pub fn decide(inputs: &RoomInputs) -> RoomDecision {
     }
 }
 
-/// While held: whether the batch may go on. It needs the next clip's room,
-/// plus, while renders can still free more, one more clip's worth, so it
-/// doesn't stop again right after the next clip. With nothing left to free,
-/// the next clip's room alone is enough.
-pub fn may_resume(inputs: &RoomInputs) -> bool {
+/// While held: what the drive must have free for the batch to go on. The
+/// next clip's room, plus, while renders and deletes can still free more,
+/// up to one more clip's worth, so it doesn't stop again right after the
+/// next clip. The extra is only what the pending takes can still free: a
+/// hold never waits for room nothing will make (#1684). With nothing left to
+/// free, the next clip's room alone. A take that can't be priced yet asks
+/// for the whole extra clip, as its render teaches the price.
+///
+/// The hold's watcher resumes at this figure and asks take cleanup ("Only
+/// when space is needed") to make room up to it, so the two never disagree:
+/// a hold that asked cleanup only for the next clip's room while it waited
+/// for the extra clip's kept deletable takes on the drive and stopped the
+/// batch a minute later (#1684).
+pub fn resume_bytes(inputs: &RoomInputs) -> u64 {
     let needed = inputs.needed_bytes();
-    if inputs.free_bytes < needed {
-        return false;
-    }
     let (reclaimable, unknown) = inputs.reclaimable();
-    if reclaimable == 0 && !unknown {
-        return true;
-    }
-    inputs.free_bytes >= needed.saturating_add(inputs.next_clip_bytes)
+    let extra = if unknown {
+        inputs.next_clip_bytes
+    } else {
+        let reachable = inputs.free_bytes.saturating_add(reclaimable);
+        inputs.next_clip_bytes.min(reachable.saturating_sub(needed))
+    };
+    needed.saturating_add(extra)
+}
+
+/// While held: whether the batch may go on ([`resume_bytes`]).
+pub fn may_resume(inputs: &RoomInputs) -> bool {
+    inputs.free_bytes >= resume_bytes(inputs)
 }
 
 /// About how long a hold lasts: the bytes still short over what renders free
@@ -576,6 +590,71 @@ mod tests {
         // Nothing left to free: the next clip's room is enough.
         assert!(may_resume(&inputs(20 * GB, 5 * GB, &[])));
         assert!(!may_resume(&inputs(19 * GB, 5 * GB, &[])));
+    }
+
+    /// #1684: takes kept after their render ("Only when space is needed";
+    /// `take` is one) ask for the extra clip's worth only as far as deleting
+    /// them can reach.
+    #[test]
+    fn kept_takes_ask_for_the_extra_clip_they_can_free() {
+        let pending = [take(3 * GB)];
+        let i = inputs(20 * GB, 5 * GB, &pending);
+        assert_eq!(i.needed_bytes(), 20 * GB);
+        // Free + what the kept take frees reaches 23 GB: the extra is 3 GB,
+        // not the whole 5 GB clip nothing would ever free.
+        assert_eq!(resume_bytes(&i), 23 * GB);
+        assert!(!may_resume(&i));
+        assert!(may_resume(&inputs(23 * GB, 5 * GB, &[])));
+        // Plenty to free: the whole extra clip.
+        let pending = [take(10 * GB)];
+        assert_eq!(resume_bytes(&inputs(20 * GB, 5 * GB, &pending)), 25 * GB);
+    }
+
+    /// Deletable takes while still short of the bare need: the figure is the
+    /// need plus what they can free beyond it, up to a clip.
+    #[test]
+    fn deletable_takes_short_of_the_need_ask_for_need_plus_extra() {
+        let pending = [take(2 * GB), take(2 * GB)];
+        let i = inputs(17 * GB, 5 * GB, &pending);
+        assert_eq!(resume_bytes(&i), 21 * GB);
+        assert!(!may_resume(&i));
+        assert!(matches!(decide(&i), RoomDecision::Hold { .. }));
+    }
+
+    /// Exactly the room asked for goes on, a byte less doesn't.
+    #[test]
+    fn exactly_enough_room_goes_on() {
+        let pending = [take(10 * GB)];
+        assert!(may_resume(&inputs(25 * GB, 5 * GB, &pending)));
+        assert!(!may_resume(&inputs(25 * GB - 1, 5 * GB, &pending)));
+        assert!(may_resume(&inputs(20 * GB, 5 * GB, &[])));
+    }
+
+    /// Nothing deletable and short: no extra to wait for, and `decide` says
+    /// it can't fit, so the hold stops clearly rather than waiting.
+    #[test]
+    fn nothing_deletable_and_short_cannot_fit() {
+        let mut gone = take(10 * GB);
+        gone.render_coming = false;
+        let i = inputs(18 * GB, 5 * GB, std::slice::from_ref(&gone));
+        assert_eq!(resume_bytes(&i), 20 * GB);
+        assert!(!may_resume(&i));
+        assert_eq!(
+            decide(&i),
+            RoomDecision::CannotFit {
+                short_bytes: 2 * GB
+            }
+        );
+        // With the need met and nothing to free, it goes on.
+        assert!(may_resume(&inputs(20 * GB, 5 * GB, &[gone])));
+    }
+
+    /// A take that can't be priced yet asks for the whole extra clip.
+    #[test]
+    fn an_unpriced_take_asks_for_the_whole_extra_clip() {
+        let mut unpriced = take(GB);
+        unpriced.output_on_same_drive = true;
+        assert_eq!(resume_bytes(&inputs(20 * GB, 5 * GB, &[unpriced])), 25 * GB);
     }
 
     #[test]

@@ -186,15 +186,35 @@ pub fn room_on(clips: usize, renders: usize, can_hold: bool) -> String {
     )
 }
 
-/// The next clip would not fit beside the one recording.
+/// The next clip would not fit beside the one recording. `why` is
+/// [`room_hold_short_reclaimable`] or [`room_hold_short_past_takes`].
 pub fn room_holding_after_clip(
     clip: usize,
     needed: impl Display,
     free: impl Display,
-    decision: impl std::fmt::Debug,
+    why: impl Display,
 ) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} needs {needed} free with the one recording now (free {free}): {decision:?}. Holding the batch after this clip."
+        "[render-while-capturing] Clip {clip} needs {needed} free with the one recording now (free {free}): {why}. Holding the batch after this clip."
+    )
+}
+
+/// Why a hold began: short, and the takes still to render there are
+/// expected to free the rest.
+pub fn room_hold_short_reclaimable(short: impl Display, reclaimable: impl Display) -> String {
+    format!("{short} short, and the takes there still to render should free {reclaimable}")
+}
+
+/// The holding line's reason for a look that fits, which never begins a
+/// hold; worded rather than left blank should one ever reach the log.
+pub const ROOM_HOLD_FITS: &str = "room for it now";
+
+/// Why a hold began: short by more than the takes still to render there
+/// are expected to free, with the clip still recording counted at its
+/// largest. The hold goes on once that clip lands smaller, or stops.
+pub fn room_hold_short_past_takes(short: impl Display) -> String {
+    format!(
+        "{short} short, more than the takes there still to render should free while the clip recording is counted at its largest"
     )
 }
 
