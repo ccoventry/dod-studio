@@ -255,11 +255,12 @@ pub fn segments_at_once(job_id: impl Display, count: usize, left: usize) -> Stri
     )
 }
 
-/// A segmented render stopped `count` of its extra segments so a queued
-/// render can start at once (#1512); they are rendered again later.
+/// A segmented render stopped `count` of its extra segments to give their
+/// runners back: a render is queued, the cap fell, or a capture records
+/// (#1698); they are rendered again later.
 pub fn segments_given_back(job_id: impl Display, count: usize) -> String {
     format!(
-        "[render] job {job_id}: stopped {count} extra segment(s) so a queued render can start; they render again later"
+        "[render] job {job_id}: stopped {count} extra segment(s) to give their runners back (a render queued, a lower cap or a capture recording); they render again later"
     )
 }
 
