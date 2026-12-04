@@ -86,6 +86,9 @@ test("the banner's Cancel stops a WAD row's Get WADs too, and the row stays (#16
   const row = page.locator('.map-warning-row[data-map="dod_anjou_a5"]');
   await row.getByRole('button', { name: 'Get WADs' }).click();
   await expect(page.locator('#wad-download-line')).toHaveText('Getting anjou2.wad…');
+  // One bar for the download: the banner's own line and bar stay out of it (#1617).
+  await expect(page.locator('#map-download-bar')).toBeHidden();
+  await expect(page.locator('#map-download-line')).toBeHidden();
   await page.locator('#map-download-cancel-btn').click();
   await expect(page.locator('#wad-download-status')).toHaveCount(0);
   await expect(row).toContainText('needs anjou2.wad');
@@ -108,4 +111,23 @@ test("the banner's cancelled toast names the WAD rows its Cancel skipped (#1641 
   await expect(page.getByText('Download cancelled: dod_x, anjou2.wad not in place')).toBeVisible();
   await expect(page.locator('#wad-download-status')).toHaveCount(0);
   expect(await page.evaluate(() => window.__jobs.get)).toHaveLength(0);
+});
+
+test("Download all with a WAD row before a map row: the banner's line shows again for the map (#1617 review)", async ({ page }) => {
+  await loadHarness(page, {
+    found: [],
+    rows: [
+      { state: 'ok', mapName: 'dod_anjou_a5', demoName: 'k4.dem', demoPath: 'C:/d/k4.dem', expectedChecksum: 1, missingWads: ['anjou2.wad'] },
+      { state: 'missing', mapName: 'dod_x', demoName: 'a.dem', demoPath: 'C:/d/a.dem', expectedChecksum: 1 },
+    ],
+  });
+  await page.evaluate(() => window.__banner(['C:/d/k4.dem', 'C:/d/a.dem']));
+  await page.locator('#map-download-all-btn').click();
+  await expect(page.locator('#wad-download-line')).toHaveText('Getting anjou2.wad…');
+  await expect(page.locator('#map-download-line')).toBeHidden();
+  await expect(page.locator('#map-download-bar')).toBeHidden();
+  await page.evaluate(() => window.__finishWads());
+  await expect(page.locator('#map-download-line')).toBeVisible();
+  await expect(page.locator('#map-download-line')).toHaveText('Downloading dod_x (2 of 2)…');
+  await page.evaluate(() => window.__finishMap());
 });

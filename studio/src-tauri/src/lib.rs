@@ -361,6 +361,7 @@ pub fn run() {
             get_render_jobs,
             settings_cmd::get_settings,
             settings_cmd::save_settings,
+            settings_cmd::take_unread_settings_notice,
             settings_cmd::builtin_command_profiles,
             project_session_cmd::save_project_session,
             project_session_cmd::load_project_session,
