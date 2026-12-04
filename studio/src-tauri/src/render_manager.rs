@@ -1038,11 +1038,12 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
                     let limit = max_concurrent - active_count;
                     let queued_count = guard.iter().filter(|j| j.status == "Queued").count();
                     let jobs_starting = queued_count.min(limit);
-                    // The FFmpegs running once these start, so a lone job
+                    // The renders running once these start, so a lone job
                     // gets every thread instead of only 1/max of them; while
                     // a capture runs (#861), one usual render's share.
+                    let rendering = guard.iter().filter(|j| j.status == "Rendering").count();
                     let starting_share = share_for(
-                        active_count + jobs_starting,
+                        rendering + jobs_starting,
                         config.max_concurrent_renders,
                         game,
                     );

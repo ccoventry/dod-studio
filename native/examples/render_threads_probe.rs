@@ -199,7 +199,7 @@ async fn run(
 
 /// What the scheduler does every pass for the `shared` mode: with nothing
 /// queued, the long render gets the runners the short ones running leave
-/// free (`RunnerBook::regrant`), and the share counts runners.
+/// free (`RunnerBook::regrant`), and the share counts renders.
 fn regrant(long: &SegmentRunners, shorts_running: usize, live: &LiveThreadShare) {
     let mut states = vec![long.snapshot().unwrap_or_default()];
     states.extend(std::iter::repeat_n(Runners::default(), shorts_running));
@@ -209,7 +209,15 @@ fn regrant(long: &SegmentRunners, shorts_running: usize, live: &LiveThreadShare)
         .zip(&grants)
         .map(|(s, &granted)| Runners { granted, ..*s })
         .collect();
-    live.set(share_with(occupied(&planned)));
+    // Threads by renders, as the scheduler counts them (`share_for`);
+    // `PROBE_SHARE_BY=runners` splits them by runners instead, for the
+    // comparison in `share_for`'s comment.
+    let share = if std::env::var("PROBE_SHARE_BY").is_ok_and(|v| v == "runners") {
+        occupied(&planned)
+    } else {
+        1 + shorts_running
+    };
+    live.set(share_with(share));
     long.grant(grants[0]);
 }
 

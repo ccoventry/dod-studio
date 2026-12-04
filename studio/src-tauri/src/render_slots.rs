@@ -4,7 +4,7 @@
 // cap ("renders at once", or Render While Capturing's, #861), the order
 // queued jobs start in (#1438), the runners a running segmented render may
 // use for its segments when nothing is queued (#1512), and the thread share
-// those runners split the machine by. The decisions are `native`'s
+// the renders split the machine by. The decisions are `native`'s
 // (`segment_runners::plan_grants`, `thread_share::thread_share`); this file
 // keeps the scheduler's book of them.
 
@@ -35,11 +35,20 @@ pub(super) fn start_order(queued: impl IntoIterator<Item = (usize, bool)>) -> Ve
     first.into_iter().chain(rest).map(|(i, _)| i).collect()
 }
 
-/// The thread share for `runners` FFmpegs running: that many, or while a
-/// capture records, the batch's own `batch_renders` (`thread_share`, #1512).
-pub(super) fn share_for(runners: usize, batch_renders: usize, game: Game) -> usize {
+/// The thread share for `renders` running: that many, or while a capture
+/// records, the batch's own `batch_renders` (`thread_share`, #1512).
+///
+/// Renders, not runners: a render's extra segments (#1512) each take the
+/// render's whole share, so while several run they ask more threads than the
+/// machine has, and the one still running when the others end has every
+/// thread its render had rather than a third of them. An FFmpeg's threads are
+/// fixed when it starts. Measured on 16 threads (ProRes 422, FFmpeg 7.1.1,
+/// three renders at once, one 10,500-frame): the long render's tail after the
+/// short ones ended was 207 s one segment at a time, 228 s with the extra
+/// segments' threads split by runners, 185 s split by renders.
+pub(super) fn share_for(renders: usize, batch_renders: usize, game: Game) -> usize {
     thread_share(ShareCount {
-        running: runners,
+        running: renders,
         batch_renders,
         game,
     })
@@ -87,9 +96,10 @@ impl RunnerBook {
     /// Grants the Rendering jobs their runners for the next pass: every one
     /// back to one while a job is queued (queued work comes first), else
     /// the free runners to the segmented renders that can use them
-    /// ([`plan_grants`]). The thread share for the runners that leaves is
-    /// set on `share` first, so a segment started on a new grant already
-    /// counts its threads by it. Returns the runners planned.
+    /// ([`plan_grants`]). The thread share for the renders running
+    /// ([`share_for`]) is set on `share` first, so a segment started on a
+    /// new grant already counts its threads by it. Returns the runners
+    /// planned.
     pub(super) fn regrant(
         &mut self,
         jobs: &[RenderJobRuntime],
@@ -110,7 +120,7 @@ impl RunnerBook {
             .collect();
         let runners = occupied(&planned);
         let (live, batch_renders, game) = share;
-        live.set(share_for(runners, batch_renders, game));
+        live.set(share_for(rendering.len(), batch_renders, game));
         for ((id, _), granted) in rendering.iter().zip(grants) {
             if let Some(job) = self.by_job.get(id) {
                 job.grant(granted);
@@ -166,9 +176,9 @@ mod tests {
     }
 
     /// #861: while a capture records, the share stays the batch's however
-    /// many runners are left; otherwise it is the runners running.
+    /// many are left; otherwise it is the renders running.
     #[test]
-    fn the_share_is_the_runners_running_or_the_batchs_while_capturing() {
+    fn the_share_is_the_renders_running_or_the_batchs_while_capturing() {
         assert_eq!(share_for(3, 3, Game::Idle), 3);
         assert_eq!(share_for(1, 3, Game::Idle), 1);
         assert_eq!(share_for(0, 3, Game::Idle), 1);
@@ -197,15 +207,15 @@ mod tests {
 
     /// The case #1512 is about: the two short renders have finished, the long
     /// one has three segments to start, 3 at once: it gets all 3 runners,
-    /// and the thread share counts runners, so each of its segments takes a
-    /// third of the threads, not all of them.
+    /// and the thread share counts renders, so each of its segments takes
+    /// every thread: the one running last keeps them all.
     #[test]
-    fn a_lone_long_render_gets_the_free_runners_and_the_share_counts_them() {
+    fn a_lone_long_render_gets_the_free_runners_and_the_share_counts_renders() {
         let jobs = jobs_with(["Finished", "Rendering", "Finished"]);
         let (mut book, _running) = book_for(&jobs, 1, 3);
         let live = LiveThreadShare::new(3);
         assert_eq!(book.regrant(&jobs, 3, (&live, 3, Game::Idle)), 3);
-        assert_eq!(live.current(), Some(3));
+        assert_eq!(live.current(), Some(1));
         let runners = book.by_job.get(&jobs[1].id).unwrap().snapshot().unwrap();
         assert_eq!(runners.granted, 3);
         // A queued job can't start beside it until those runners free up.
