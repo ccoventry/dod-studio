@@ -995,3 +995,30 @@ fn a_batch_stopped_for_room_is_not_ended_like_a_cancel() {
         "the batch stopped for lack of room"
     );
 }
+
+/// #1685: the keys the frontend reads to tell a stop for room from a Cancel,
+/// and the `ended_by` word its strings are keyed on.
+#[test]
+fn the_last_status_names_a_stop_for_room_and_a_cancel_does_not() {
+    let room = BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into());
+    let status = room.status_event(Some(12), Some(31), Some(0));
+    assert_eq!(status["status"], "Stopped for room");
+    assert_eq!(status["stopped_for"], "room");
+    assert_eq!(status["stopped_clip"], 13);
+    assert_eq!(status["stopped_why"], "no room on G:");
+    assert_eq!(status["clips_captured"], 12);
+    assert!(status.get("error").is_none());
+
+    let cancelled = BatchEnd::cancelled(Records::default()).status_event(None, None, None);
+    assert_eq!(cancelled["status"], "Cancelled");
+    assert!(cancelled.get("stopped_for").is_none());
+
+    assert_eq!(serde_json::to_value(CutBy::Room).unwrap(), "room");
+    assert_eq!(
+        serde_json::to_value(
+            BatchEnd::stopped_for_room(Records::default(), 1, String::new()).ended_by()
+        )
+        .unwrap(),
+        "room"
+    );
+}

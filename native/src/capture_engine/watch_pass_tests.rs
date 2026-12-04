@@ -5,6 +5,7 @@
 //! each pass makes can't find a window of theirs.
 
 use super::*;
+use crate::capture_engine::StopReason;
 use crate::capture_engine::processes::GameProcess;
 use crate::obs::log_tail::parse_marker;
 use std::cell::RefCell;
@@ -239,6 +240,59 @@ fn a_cancel_ends_the_batch_and_only_its_own_game() {
     assert_eq!(procs.m().cursor_released, 0, "games are still open");
     assert_eq!(watch.failure_reason, None);
     assert!(!watch.game_closed);
+}
+
+/// #1685: the engine reads the stop reason once, when it first sees the
+/// flag. A reason that lands after that (a room stop that lost to the user's
+/// Cancel by a pass) is never read, so the log and the batch's end agree.
+#[test]
+fn a_reason_set_after_the_cancel_was_seen_is_ignored() {
+    let rig = Rig::new("watch_pass_cancel_then_room");
+    let procs = FakeProcesses::default();
+    procs.set(&[THEIRS, OURS]);
+    let mut watch = rig.watch(false, &procs);
+    assert!(watch.pass().is_continue());
+    rig.cancel.store(true, Ordering::Relaxed);
+    assert!(watch.pass().is_break());
+    rig.stop_cause.set(StopReason::Room {
+        clip: 3,
+        why: "late".into(),
+    });
+    assert_eq!(watch.stop_reason(), None);
+}
+
+/// A room stop ends the batch with its reason.
+#[test]
+fn a_room_stop_is_read_when_the_cancel_is_seen() {
+    let rig = Rig::new("watch_pass_room_stop");
+    let procs = FakeProcesses::default();
+    procs.set(&[THEIRS, OURS]);
+    let mut watch = rig.watch(false, &procs);
+    let reason = StopReason::Room {
+        clip: 3,
+        why: "no room".into(),
+    };
+    rig.stop_cause.set(reason.clone());
+    rig.cancel.store(true, Ordering::Relaxed);
+    assert!(watch.pass().is_break());
+    assert_eq!(watch.stop_reason(), Some(reason));
+}
+
+/// The log line names a stop for room, and a Cancel as the user's.
+#[test]
+fn the_cancel_line_tells_a_room_stop_from_the_users_cancel() {
+    let room = StopReason::Room {
+        clip: 13,
+        why: "x".into(),
+    };
+    assert_eq!(
+        cancel_line(Some(&room), "6 min"),
+        "[HLAE] Stopped for lack of room before clip 13 after 6 min"
+    );
+    assert_eq!(
+        cancel_line(None, "6 min"),
+        "[HLAE] Cancelled by user after 6 min"
+    );
 }
 
 /// A batch that never saw its game (cancelled while HLAE was starting it)

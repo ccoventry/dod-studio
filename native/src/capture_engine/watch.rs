@@ -245,6 +245,15 @@ fn stall_texts(stalled_for: Duration, never_started: bool) -> (String, &'static 
 /// known ones (Sys_Error's "Fatal Error", a CRT assert) end the process once
 /// answered. So even a game the player had open (#725) is closed, unlike on
 /// Cancel, and the message says so: they didn't close it (#1231).
+/// The activity log's line for a batch the cancel flag ended: the user's
+/// Cancel, or the app's own stop (#1685).
+fn cancel_line(stop: Option<&super::StopReason>, after: impl std::fmt::Display) -> String {
+    match stop {
+        Some(super::StopReason::Room { clip, .. }) => messages::stopped_for_room(after, *clip),
+        None => messages::cancelled_by_user(after),
+    }
+}
+
 fn dialog_failure_reason(summary: &str, borrowed_game: bool) -> String {
     if borrowed_game {
         messages::error_box_closed_borrowed_game(summary)
@@ -396,6 +405,11 @@ pub(super) struct BatchWatch<'a> {
     go_ahead: RecordingGoAhead,
     /// Why the batch failed, when it did.
     pub(super) failure_reason: Option<String>,
+    /// Why the app stopped the batch, read once when the cancel flag was
+    /// first seen (#1685): the log line and the batch's end must agree, and a
+    /// reason set after the flag (a Cancel that beat the room watch by a
+    /// pass) is never read.
+    stop_seen: Option<Option<super::StopReason>>,
     /// hl.exe went away by itself mid-batch (closed or crashed).
     pub(super) game_closed: bool,
 }
@@ -434,8 +448,17 @@ impl<'a> BatchWatch<'a> {
             hold_retry_at: None,
             go_ahead: RecordingGoAhead::default(),
             failure_reason: None,
+            stop_seen: None,
             game_closed: false,
         }
+    }
+
+    /// The reason the app stopped the batch, if it did: read from the shared
+    /// cause the first time it is asked, and the same answer after.
+    pub(super) fn stop_reason(&mut self) -> Option<super::StopReason> {
+        self.stop_seen
+            .get_or_insert_with(|| self.io.stop_cause.get())
+            .clone()
     }
 
     /// Runs passes until one ends the batch.
@@ -707,12 +730,8 @@ impl<'a> BatchWatch<'a> {
         if !self.io.cancel_token.load(Ordering::Relaxed) {
             return ControlFlow::Continue(());
         }
-        log_markdown(&match self.io.stop_cause.get() {
-            Some(super::StopReason::Room { clip, .. }) => {
-                messages::stopped_for_room(self.elapsed_text(), clip)
-            }
-            None => messages::cancelled_by_user(self.elapsed_text()),
-        });
+        let stop = self.stop_reason();
+        log_markdown(&cancel_line(stop.as_ref(), self.elapsed_text()));
         // A cancel in the first few seconds catches the launcher
         // still injecting into hl.exe. Killing only hl.exe then
         // leaves HLAE open on "AfxHook error, Code: 1" (seen

@@ -1146,21 +1146,11 @@ fn finish_batch(
 ) {
     let report = check_takes(app, manifest_slot, &end, rendered_while_capturing);
     *lock_or_recover(is_running) = false;
-    let mut status = serde_json::json!({
-        "running": false,
-        "status": end.status,
-        "clips_captured": report.as_ref().map(|r| r.captured),
-        "clips_total": report.as_ref().map(|r| r.total),
-        "clips_short": report.as_ref().map(|r| r.short),
-    });
-    if end.error {
-        status["error"] = serde_json::Value::Bool(true);
-    }
-    if let Some((clip, why)) = &end.stopped_for {
-        status["stopped_for"] = "room".into();
-        status["stopped_clip"] = (*clip).into();
-        status["stopped_why"] = why.as_str().into();
-    }
+    let status = end.status_event(
+        report.as_ref().map(|r| r.captured),
+        report.as_ref().map(|r| r.total),
+        report.as_ref().map(|r| r.short),
+    );
     let _ = app.emit("capture_status", status);
     if let Some(report) = report {
         // An OBS capture test's clip (#646) is the test's alone: it must not

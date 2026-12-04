@@ -282,3 +282,16 @@ fn native_log_lines_match_their_original_inline_text() {
         "Review from the game: a.dem (Some(5))"
     );
 }
+
+/// #1685: a stop for room is never worded as the user's Cancel.
+#[test]
+fn a_stop_for_room_line_names_the_clip_and_is_not_a_cancel() {
+    assert_eq!(
+        stopped_for_room("6 min 19 s", 13),
+        "[HLAE] Stopped for lack of room before clip 13 after 6 min 19 s"
+    );
+    assert_eq!(
+        cancelled_by_user("6 min 19 s"),
+        "[HLAE] Cancelled by user after 6 min 19 s"
+    );
+}

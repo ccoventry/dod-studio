@@ -329,11 +329,7 @@ fn run_batch(batch: Batch) {
     let cancelled = || batch.cancel_token.load(Ordering::Relaxed);
     send_batch_end(
         tx,
-        batch_end(
-            watch.failure_reason.take(),
-            cancelled,
-            batch.stop_cause.get(),
-        ),
+        batch_end(watch.failure_reason.take(), cancelled, watch.stop_reason()),
         &files,
     );
     // The game may still be closing, or kept open after the batch: the

@@ -6,7 +6,8 @@
 //! the flag, and the engine reads it when it ends the batch, to log and report
 //! what happened instead of a Cancel nobody pressed.
 
-use std::sync::{Mutex, PoisonError};
+use lock_recover::lock_or_recover;
+use std::sync::Mutex;
 
 /// What stopped a batch that nobody cancelled.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,20 +27,16 @@ impl StopCause {
     /// Records the reason. Call it before raising the cancel flag, so a reader
     /// that sees the flag sees the reason. The first reason stands.
     pub fn set(&self, reason: StopReason) {
-        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        slot.get_or_insert(reason);
+        lock_or_recover(&self.0).get_or_insert(reason);
     }
 
     pub fn get(&self) -> Option<StopReason> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        lock_or_recover(&self.0).clone()
     }
 
     /// A new batch starts without the last one's reason.
     pub fn clear(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *lock_or_recover(&self.0) = None;
     }
 }
 

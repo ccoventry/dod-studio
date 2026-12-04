@@ -1,20 +1,22 @@
 //! How a batch that reached the game ended (#19, #1685): the footer's last
 //! line, the manifest's outcome and what cut the last clip short.
 
+use serde_json::{Value, json};
+
 use crate::capture_manager::{CutBy, Records};
 use crate::clip_verdicts::ClipEvidence;
 
-/// How a batch that reached the game ended, for [`finish_batch`].
+/// How a batch that reached the game ended, for `capture_manager::finish_batch`.
 pub(crate) struct BatchEnd<'a> {
     /// The footer's last line.
     pub(crate) status: &'a str,
-    /// The manifest file's outcome (#19): "complete", "cancelled" or
-    /// "error". Anything but "planned" keeps the next start's catch-up
+    /// The manifest file's outcome (#19): "complete", "cancelled", "stopped"
+    /// (the app stopped it, #1685) or "error". Anything but "planned" keeps the next start's catch-up
     /// (#545) from checking the batch again.
     pub(crate) outcome: &'a str,
     /// The batch failed: the line and toasts say so.
     pub(crate) error: bool,
-    /// The clip recordings the markers reported, for [`mark_cut_short`].
+    /// The clip recordings the markers reported, for `capture_manager::mark_cut_short`.
     pub(crate) records: Records,
     pub(crate) cut_by: CutBy,
     /// Set when Render While Capturing stopped the batch before this clip
@@ -62,6 +64,33 @@ impl<'a> BatchEnd<'a> {
             clips: ClipEvidence::default(),
             stopped_for: Some((clip, why)),
         }
+    }
+
+    /// The footer's last `capture_status` event, with how many clips landed
+    /// (`None` when no takes were checked). A stop for room adds its keys
+    /// (#1685); the frontend reads them to say it was not a Cancel.
+    pub(crate) fn status_event(
+        &self,
+        captured: Option<usize>,
+        total: Option<usize>,
+        short: Option<usize>,
+    ) -> Value {
+        let mut status = json!({
+            "running": false,
+            "status": self.status,
+            "clips_captured": captured,
+            "clips_total": total,
+            "clips_short": short,
+        });
+        if self.error {
+            status["error"] = Value::Bool(true);
+        }
+        if let Some((clip, why)) = &self.stopped_for {
+            status["stopped_for"] = "room".into();
+            status["stopped_clip"] = (*clip).into();
+            status["stopped_why"] = why.as_str().into();
+        }
+        status
     }
 
     /// What ended a batch that stopped early; `None` for a complete one,

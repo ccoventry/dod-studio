@@ -1009,6 +1009,12 @@ impl WatchEnv for CaptureRoom {
             + crate::messages::capture::ROOM_REPLAN_HINT
             + &self.partial_on_drive(next)
             + &windows_drive_note(&self.blocks[next].folder);
+        // Under the state lock, which `finish` takes to end the batch: a
+        // watcher that outlives its batch must not stop the next one (#1685).
+        let state = self.lock();
+        if !stop_allowed(state.finished, &self.cancel) {
+            return;
+        }
         log_markdown(&crate::messages::capture::room_stopping_batch(
             next + 1,
             &why,
@@ -1044,15 +1050,26 @@ impl WatchEnv for CaptureRoom {
     }
 }
 
+/// Whether the room watch may still stop its batch: not once the batch ended,
+/// and not once the cancel flag is up, which is the user's Cancel (or an
+/// earlier stop) and must not get a room reason after the fact (#1685).
+fn stop_allowed(finished: bool, cancel: &AtomicBool) -> bool {
+    !finished && !cancel.load(Ordering::Relaxed)
+}
+
 /// Ends the batch because clip `clip` can't get room (#1685): the reason goes
 /// in before the cancel flag goes up, so the engine and the end-of-batch
-/// toast report it as a stop for room, not as the user's Cancel.
+/// toast report it as a stop for room, not as the user's Cancel. Nothing is
+/// set when the flag is already up.
 fn stop_for_room(
     stop_cause: &native::capture_engine::StopCause,
     cancel: &AtomicBool,
     clip: usize,
     why: String,
 ) {
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
     stop_cause.set(native::capture_engine::StopReason::Room { clip, why });
     cancel.store(true, Ordering::Relaxed);
 }
