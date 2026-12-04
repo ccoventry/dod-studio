@@ -38,9 +38,8 @@ pub enum CaptureCodec {
     /// Smaller (705 MB, 0.45x) but a range coder with context modelling —
     /// heavier per frame, and competing with `hl.exe` for cores during capture.
     Ffv1,
-    /// Smallest lossless option by a hair (681 MB, 0.43x), and the slowest to
-    /// encode (~65 fps). The 267 MB figure it used to quote came from
-    /// `libx264`, which converts to YUV and was never lossless here (#1662).
+    /// About the size of FFV1 (681 MB, 0.43x here; larger than FFV1 on noisy
+    /// frames), and the slowest to encode (~65 fps).
     X264Lossless,
     /// No compression — the same size as the BMP sequence, and ~829 MB/s of
     /// disk write at 300fps/720p, past a SATA SSD's ceiling. Kept as the
