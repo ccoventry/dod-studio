@@ -177,6 +177,14 @@ mod tests {
             autosave_write_failed("denied"),
             "[render_autosave] Failed to write lockfile: denied"
         );
+        assert_eq!(
+            autosave_read_failed("C:/x", "gone"),
+            "Couldn't read C:/x: gone"
+        );
+        assert_eq!(
+            autosave_parse_failed("C:/x", "bad"),
+            "Couldn't parse C:/x: bad"
+        );
     }
 
     #[test]
