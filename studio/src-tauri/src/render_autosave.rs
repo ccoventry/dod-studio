@@ -5,7 +5,8 @@
 // as job rows and a Start config (#770, #1178). A child module of
 // `render_manager`, which owns the job list these functions read and write.
 
-use super::{RenderJobRuntime, history_for, resolve_ffmpeg};
+use super::{RenderJobRuntime, history_for};
+use crate::render_live_ffmpeg::resolve_ffmpeg;
 use lock_recover::lock_or_recover;
 use native::hlcr::autosave::{
     RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus, RenderSessionData,

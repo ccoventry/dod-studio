@@ -91,13 +91,16 @@ pub fn resumable_turned(on: bool) -> String {
     )
 }
 
-/// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use it.
+/// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use
+/// it, and a picked file that is not there fails them, naming it.
 pub fn ffmpeg_setting_changed(path: Option<&str>) -> String {
-    format!(
-        "[settings] FFmpeg path now {}",
-        path.filter(|p| !p.trim().is_empty())
-            .unwrap_or("(none: bundled or PATH)")
-    )
+    match path.map(str::trim).filter(|p| !p.is_empty()) {
+        None => "[settings] FFmpeg path now (none: bundled or PATH)".to_string(),
+        Some(p) if !std::path::Path::new(p).exists() => format!(
+            "[settings] FFmpeg path now {p} (not found: renders fail until the file is there)"
+        ),
+        Some(p) => format!("[settings] FFmpeg path now {p}"),
+    }
 }
 
 /// A render batch runs a different FFmpeg than the one its takes were queued

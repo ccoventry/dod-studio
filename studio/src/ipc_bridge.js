@@ -835,7 +835,7 @@ export async function diagnoseCaptureOutputPaths(paths) {
 
 export async function queueRenderBatch(payload) {
   // payload must match RenderBatchPayload:
-  //   { render_directories, codec, custom_codec_args?, fps, ffmpeg_path?, export_directories, max_concurrent_renders }
+  //   { render_directories, codec, custom_codec_args?, fps, ffmpeg_path? (a fallback only: Settings' is read at Start, #1658), export_directories, max_concurrent_renders }
   // Merges the scan into the queue (#772) and resolves to what changed:
   //   { total, added, refreshed, kept, gone, gone_queued } (ScanMergeSummary).
   return invoke("queue_render_batch", { payload: payload })

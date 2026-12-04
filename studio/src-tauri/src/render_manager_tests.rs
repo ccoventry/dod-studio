@@ -183,7 +183,6 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
         thread_share: 1,
         clip_tag: None,
         resumable: handles.resumable.is_on(),
-        ffmpeg_path: handles.ffmpeg.resolve("queued"),
         live_thread_share: Default::default(),
     };
     let config = RenderConfig::default();
@@ -255,7 +254,6 @@ fn a_started_job_follows_the_schedulers_thread_share() {
             thread_share: 3,
             clip_tag: None,
             resumable: true,
-            ffmpeg_path: String::new(),
             live_thread_share: live.clone(),
         },
     );
@@ -340,30 +338,51 @@ fn start_uses_the_ffmpeg_settings_have_now_not_the_one_queued_with() {
     assert_eq!(config.ffmpeg_path, picked);
 }
 
-/// #1658: each render, including one the scheduler starts for a Retry in a
-/// running batch, runs the FFmpeg its `PerJob` carries, not the batch's.
+/// #1658: the scheduler's follower, from the manager's own handle (what
+/// `save_settings` updates), puts a path picked mid-batch into the config
+/// every job of the next pass is built from, and a Retry'd job runs it.
 #[test]
-fn a_job_runs_the_ffmpeg_its_start_carries_not_the_batchs() {
+fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
+    let manager = RenderManager::new();
+    let handles = manager.handles();
+    manager.ffmpeg().saved(&None);
     let jobs = recovered_jobs(&session(vec![autosave_job(
         "a",
         AutosaveJobStatus::Pending,
         true,
     )]));
-    let batch = RenderConfig {
+    let mut config = RenderConfig {
         ffmpeg_path: "ffmpeg".to_string(),
         ..RenderConfig::default()
     };
-    let config = job_config(
-        &batch,
-        &jobs[0],
-        PerJob {
-            export_directories: Vec::new(),
-            thread_share: 1,
-            clip_tag: None,
-            resumable: true,
-            ffmpeg_path: "C:/picked/ffmpeg.exe".to_string(),
-            live_thread_share: Default::default(),
-        },
+    let mut follower = handles.ffmpeg.follow(&config.ffmpeg_path);
+    let per_job = || PerJob {
+        export_directories: Vec::new(),
+        thread_share: 1,
+        clip_tag: None,
+        resumable: true,
+        live_thread_share: Default::default(),
+    };
+    assert_eq!(follower.apply(&mut config), None);
+    assert_eq!(
+        job_config(&config, &jobs[0], per_job()).ffmpeg_path,
+        "ffmpeg"
     );
-    assert_eq!(config.ffmpeg_path, "C:/picked/ffmpeg.exe");
+    let picked = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    manager.ffmpeg().saved(&Some(picked.clone()));
+    assert!(follower.apply(&mut config).is_some());
+    assert_eq!(job_config(&config, &jobs[0], per_job()).ffmpeg_path, picked);
+}
+
+/// #1658: the settings line says when the picked file is not there, since
+/// renders then fail naming it instead of running another FFmpeg.
+#[test]
+fn the_ffmpeg_setting_line_says_when_the_file_is_missing() {
+    let line = crate::messages::render::ffmpeg_setting_changed(Some("Z:/gone/ffmpeg.exe"));
+    assert!(line.contains("not found"), "{line}");
+    let none = crate::messages::render::ffmpeg_setting_changed(None);
+    assert!(none.contains("bundled or PATH"), "{none}");
 }

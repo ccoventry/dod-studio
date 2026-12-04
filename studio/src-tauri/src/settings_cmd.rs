@@ -38,6 +38,13 @@ pub async fn save_settings(
     let ffmpeg = render.ffmpeg();
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut settings = settings;
+        // Before anything that can refuse the save: the form already shows
+        // this path and the Render tab's queue reads it, so a render must too.
+        if ffmpeg.saved(&settings.ffmpeg_path) {
+            native::log_markdown(&messages::render::ffmpeg_setting_changed(
+                settings.ffmpeg_path.as_deref(),
+            ));
+        }
         // Refused before anything is written: a game folder that is a path
         // would put the launch and every file Studio writes somewhere other
         // than beside hl.exe (#402).
@@ -58,11 +65,6 @@ pub async fn save_settings(
         if resumable.saved(settings.render_resumable) {
             native::log_markdown(&messages::render::resumable_turned(
                 settings.render_resumable,
-            ));
-        }
-        if ffmpeg.saved(&settings.ffmpeg_path) {
-            native::log_markdown(&messages::render::ffmpeg_setting_changed(
-                settings.ffmpeg_path.as_deref(),
             ));
         }
         players_tab::mirror_table(&settings);
