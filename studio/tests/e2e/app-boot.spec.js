@@ -376,6 +376,7 @@ test('a boot whose scripts never arrive reloads once, then says to restart', asy
   // One of main.js's imports never answers, as in the tauri dev window that
   // loaded 76 of the page's scripts after a hard reset.
   await page.route('**/src/players_ui.js*', () => {});
+  // no-waitForBoot: the boot never finishes here, and the test is about that.
   // The page's load event never comes while a module hangs.
   await page.goto('/index.html', { waitUntil: 'commit' });
   const banner = page.locator('#boot-watchdog-banner');

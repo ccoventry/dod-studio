@@ -8,6 +8,14 @@
 //! few minutes: another copy of Studio may have just written its installer
 //! there and not started it yet, and an installer still exiting after the
 //! relaunch holds its files. Those go at a later start.
+//!
+//! The folder name comes from `make_temp_dir` in `tauri-plugin-updater`
+//! (`{app name}-{version}-updater-<random>`, read in 2.14.1 for #1625): a
+//! plugin bump rechecks it. If a later version keeps a downloaded update on
+//! disk under that name for a later install, this would delete it. Both
+//! installer kinds (NSIS `.exe`, and `.msi` run by `msiexec`) go through that
+//! function in 2.14.1; whether a delete can succeed in the middle of an MSI
+//! install is not checked, and `IN_USE_WINDOW` is what covers it.
 
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};

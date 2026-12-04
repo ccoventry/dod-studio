@@ -12,6 +12,14 @@
 //! (most remove their folder themselves); a file whose count drops must lower
 //! its entry, so the list only shrinks. Non-test code is not checked: the
 //! app's own temp files are not test clutter.
+//!
+//! It is a ratchet, not a guarantee (#1625): it counts `temp_dir()` calls, not
+//! the folders they make, so a helper `fn tmp() -> PathBuf { temp_dir()... }`
+//! can gain any number of leaking tests with the count unchanged. And "test
+//! code" is everything after a file's first `#[cfg(test)]`, so app code placed
+//! after one (`native/src/lib.rs` has some) is counted as test code. A folder
+//! made another way (`tempfile`, `std::env::temp_dir` through an alias) is not
+//! seen at all.
 
 mod source_tree;
 
@@ -46,12 +54,8 @@ const KNOWN: &[(&str, usize)] = &[
     ("native/src/hlcr/take_delete.rs", 1),
     ("native/src/hlcr/take_frames.rs", 1),
     ("native/src/lib.rs", 2),
-    ("native/src/maps/bsp/tests.rs", 1),
     ("native/src/obs/encoder.rs", 1),
     ("native/src/obs/provision.rs", 1),
-    // Paths handed to code that never creates them, and the workspace
-    // guard's exit-trigger test.
-    ("native/src/patch/builder/tests.rs", 5),
     ("native/src/patch/scanner.rs", 1),
     ("native/src/player_index.rs", 1),
     ("native/src/preview_in_place.rs", 1),
