@@ -176,6 +176,22 @@ pub(crate) fn ci_fixture_with_a_table_changed_at_the_end() -> Vec<u8> {
     demo.write_to_bytes().unwrap()
 }
 
+/// FFmpeg for the tests that need it: `DODSTUDIO_TEST_FFMPEG`, else
+/// `ffmpeg` on PATH. `None` when neither runs, and those tests skip (pass).
+pub(crate) fn test_ffmpeg() -> Option<PathBuf> {
+    let candidate = std::env::var_os("DODSTUDIO_TEST_FFMPEG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("ffmpeg"));
+    std::process::Command::new(&candidate)
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()
+        .filter(|s| s.success())
+        .map(|_| candidate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,6 +7,22 @@ use std::path::Path;
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::scanner::ClipData;
 
+/// The HUD pass's merge: the HUD's colour (input 0) with the matte HLAE
+/// writes into the red channel of `hudalpha` (input 1).
+///
+/// `format=gbrp` first, because `extractplanes=r` has no red plane to take
+/// from a YUV picture and FFmpeg stops the render. Takes captured with the
+/// old "x264 lossless" option have a `yuv444p` `hudalpha` (#1662); for RGB
+/// input (BMP, Ut Video, FFV1, x264 RGB) the conversion changes no pixel.
+macro_rules! hud_alpha_merge {
+    () => {
+        "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge"
+    };
+}
+pub(super) const HUD_ALPHA_MERGE: &str = hud_alpha_merge!();
+/// [`HUD_ALPHA_MERGE`] with its output labelled `[hud]` for `-map`.
+const HUD_ALPHA_MERGE_TO_HUD: &str = concat!(hud_alpha_merge!(), "[hud]");
+
 /// The picture encoder's arguments and the container they go in.
 ///
 /// Decided in the same match, not looked up separately, so the two can't
@@ -205,7 +221,7 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
                 "-i",
                 wav,
                 "-filter_complex",
-                "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge[hud]",
+                HUD_ALPHA_MERGE_TO_HUD,
                 "-map",
                 "[hud]",
                 "-map",
@@ -255,7 +271,7 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
             "-i",
             wav,
             "-filter_complex",
-            "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge[hud]",
+            HUD_ALPHA_MERGE_TO_HUD,
             "-map",
             "[hud]",
             "-map",
@@ -508,7 +524,7 @@ mod tests {
     #[test]
     fn each_take_shape_has_its_inputs() {
         let bmp_in = "-probesize 32 -analyzeduration 0 -framerate 30 -i";
-        let merge = "-filter_complex [1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
+        let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
         let cases = [
             (
                 clip("single", "all", Some("sound.wav"), None, None),
@@ -609,6 +625,92 @@ mod tests {
                 &out
             ]
         );
+    }
+
+    /// A direct-to-video HUD take run through the renderer's real inputs and
+    /// merge (#1662): a `hudalpha` from the old "x264 lossless" option is
+    /// `yuv444p`, which `extractplanes=r` alone refuses ("Requested planes
+    /// not available"), and an RGB one must come out exactly as it did
+    /// before `format=gbrp` was added. Skipped (passes) where no FFmpeg runs.
+    #[test]
+    fn a_hud_take_renders_with_a_yuv_or_an_rgb_alpha_video() {
+        let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+            eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+            return;
+        };
+        let take = crate::test_support::Scratch::new("hud_alpha_formats");
+        let run = |args: &[String]| {
+            std::process::Command::new(&ffmpeg)
+                .current_dir(take.path())
+                .args(["-y", "-hide_banner", "-loglevel", "error"])
+                .args(args)
+                .output()
+                .expect("FFmpeg runs")
+        };
+        let make = |folder: &str, codec: &str| {
+            std::fs::create_dir_all(take.join(folder)).unwrap();
+            let mut args: Vec<String> = ["-f", "lavfi", "-i", "testsrc2=size=64x48:rate=30"]
+                .map(String::from)
+                .to_vec();
+            args.extend(["-frames:v", "6"].map(String::from));
+            args.extend(codec.split_whitespace().map(String::from));
+            args.push(format!("{folder}/video.avi"));
+            let out = run(&args);
+            out.status.success().then_some(()).ok_or(out)
+        };
+        make("hudcolor", "-c:v utvideo -pix_fmt gbrp").expect("makes the HUD colour");
+        let wav = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1"];
+        let mut wav: Vec<String> = wav.map(String::from).to_vec();
+        wav.push("sound.wav".into());
+        assert!(run(&wav).status.success(), "makes sound.wav");
+
+        let hud = clip(
+            "hud_only",
+            "hudcolor",
+            Some("sound.wav"),
+            Some("video.avi"),
+            Some("hudalpha"),
+        );
+        let render = |graph_from: &str, graph_to: &str| {
+            let mut args: Vec<String> = input_args(&hud, "30")
+                .into_iter()
+                .map(|a| a.replace(graph_from, graph_to))
+                .collect();
+            args.extend(["-f", "framemd5", "-"].map(String::from));
+            run(&args)
+        };
+        let video_frames = |framemd5: &[u8]| {
+            String::from_utf8_lossy(framemd5)
+                .lines()
+                .filter(|l| l.starts_with("0,"))
+                .map(|l| l.rsplit(',').next().unwrap_or("").trim().to_string())
+                .collect::<Vec<_>>()
+        };
+
+        // An RGB alpha: the same frames as the graph without `format=gbrp`.
+        make("hudalpha", "-c:v utvideo -pix_fmt gbrp").expect("makes an RGB alpha");
+        let now = render("", "");
+        assert!(
+            now.status.success(),
+            "{}",
+            String::from_utf8_lossy(&now.stderr)
+        );
+        let before = render("format=gbrp,", "");
+        assert_eq!(video_frames(&now.stdout).len(), 6);
+        assert_eq!(video_frames(&now.stdout), video_frames(&before.stdout));
+
+        // An old x264 lossless take's alpha (`yuv444p`).
+        if make("hudalpha", "-c:v libx264 -qp 0 -pix_fmt yuv444p").is_err() {
+            eprintln!("this FFmpeg has no libx264: the yuv444p alpha case is skipped");
+            return;
+        }
+        let old_take = render("", "");
+        assert!(
+            old_take.status.success(),
+            "a yuv444p alpha must render: {}",
+            String::from_utf8_lossy(&old_take.stderr)
+        );
+        assert_eq!(video_frames(&old_take.stdout).len(), 6);
     }
 
     #[test]
