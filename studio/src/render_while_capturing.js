@@ -232,8 +232,4 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     const line = roomStatusLine(event.payload, sizeText);
     showCaptureRoomLine(line ? { text: line, replaces: event.payload?.state === 'held' } : null);
   }).catch((err) => console.error('Failed to register capture_room_status listener:', err));
-
-  listen('capture_room_stopped', (event) => {
-    showToast(STRINGS.RENDER_WHILE_CAPTURING.stoppedToast(event.payload?.clip, event.payload?.reason), 'warning', 15000);
-  }).catch((err) => console.error('Failed to register capture_room_stopped listener:', err));
 }

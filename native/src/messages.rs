@@ -686,6 +686,12 @@ pub fn cancelled_by_user(after: impl Display) -> String {
     format!("[HLAE] Cancelled by user after {after}")
 }
 
+/// The app ended the batch because Render While Capturing could not make room
+/// for clip `clip`, which is not the user's Cancel (#1685).
+pub fn stopped_for_room(after: impl Display, clip: usize) -> String {
+    format!("[HLAE] Stopped for lack of room before clip {clip} after {after}")
+}
+
 pub const LAUNCHER_CLOSED_TOO: &str =
     "[HLAE] Closed the launcher too: it had not handed off to hl.exe yet";
 

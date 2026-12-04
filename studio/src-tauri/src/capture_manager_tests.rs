@@ -972,3 +972,26 @@ fn a_skipped_demo_sharing_the_tick_does_not_take_the_cut() {
     let cut: Vec<_> = blocks.iter().map(|b| b.cut_short).collect();
     assert_eq!(cut, vec![false, false, true, false]);
 }
+
+/// #1685: a stop for room is not a Cancel: its own status, outcome and cut,
+/// with the clip and the reason for the footer and the toast.
+#[test]
+fn a_batch_stopped_for_room_is_not_ended_like_a_cancel() {
+    let end = BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into());
+    assert_eq!(
+        (end.status, end.outcome, end.error, end.cut_by),
+        ("Stopped for room", "stopped", false, CutBy::Room)
+    );
+    assert_ne!(end.outcome, "planned");
+    assert_eq!(end.ended_by(), Some(CutBy::Room));
+    assert_eq!(end.stopped_for, Some((13, "no room on G:".to_string())));
+    assert!(
+        BatchEnd::cancelled(Records::default())
+            .stopped_for
+            .is_none()
+    );
+    assert_eq!(
+        CutBy::Room.not_reached_text(),
+        "the batch stopped for lack of room"
+    );
+}

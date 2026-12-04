@@ -428,6 +428,8 @@ pub struct CaptureManager {
     pub is_running: Arc<Mutex<bool>>,
     /// Raised to `true` to request mid-batch cancellation.
     pub cancel_token: Arc<std::sync::atomic::AtomicBool>,
+    /// Why `cancel_token` went up when the user didn't raise it (#1685).
+    pub stop_cause: Arc<native::capture_engine::StopCause>,
     /// Cached config from the most recent run (used for status queries).
     pub last_config: Arc<Mutex<Option<PatcherConfig>>>,
     /// Recording blocks the most recent batch planned, used to verify takes
@@ -443,6 +445,7 @@ impl CaptureManager {
         Self {
             is_running: Arc::new(Mutex::new(false)),
             cancel_token: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            stop_cause: Arc::new(native::capture_engine::StopCause::default()),
             last_config: Arc::new(Mutex::new(None)),
             last_manifest: Arc::new(Mutex::new(None)),
             batch_start: Arc::new(native::game_handoff::BatchStart::default()),
@@ -629,6 +632,9 @@ pub enum CutBy {
     /// The batch stopped on an error with the game still up (a stall, OBS
     /// lost, an error box): the engine ended the game.
     Stopped,
+    /// Render While Capturing stopped the batch for lack of room (#1685): not
+    /// the user's Cancel, and not a fault.
+    Room,
     /// DoD Studio closed while OBS recorded the clip, so nobody stopped the
     /// recording at the clip's end (#20). Only a catch-up after a restart
     /// says this.
@@ -641,6 +647,7 @@ impl CutBy {
             CutBy::Cancel => "was cut short by Cancel",
             CutBy::GameClosed => "was cut short when the game closed",
             CutBy::Stopped => "was cut short when the batch stopped",
+            CutBy::Room => "was cut short when the batch stopped for lack of room",
             CutBy::StudioClosed => "was still recording in OBS when DoD Studio closed",
         }
     }
@@ -651,6 +658,7 @@ impl CutBy {
             CutBy::Cancel => "the batch was cancelled",
             CutBy::GameClosed => "the game closed",
             CutBy::Stopped => "the batch stopped",
+            CutBy::Room => "the batch stopped for lack of room",
             CutBy::StudioClosed => "DoD Studio closed",
         }
     }
@@ -766,6 +774,9 @@ struct BatchEnd<'a> {
     /// The clip recordings the markers reported, for [`mark_cut_short`].
     records: Records,
     cut_by: CutBy,
+    /// Set when Render While Capturing stopped the batch before this clip
+    /// (1-based): the footer and toasts say so rather than "Cancelled".
+    stopped_for: Option<(usize, String)>,
     /// What the game and OBS said about each clip (#1109, #1401).
     clips: ClipEvidence,
 }
@@ -779,6 +790,7 @@ impl<'a> BatchEnd<'a> {
             records: Records::default(),
             cut_by: CutBy::Cancel,
             clips: ClipEvidence::default(),
+            stopped_for: None,
         }
     }
 
@@ -790,6 +802,22 @@ impl<'a> BatchEnd<'a> {
             records,
             cut_by: CutBy::Cancel,
             clips: ClipEvidence::default(),
+            stopped_for: None,
+        }
+    }
+
+    /// The app stopped the batch because Render While Capturing could not
+    /// make room before clip `clip` (#1685). Not a Cancel and not an error: a
+    /// warning the player acts on, so the status and toast say it.
+    fn stopped_for_room(records: Records, clip: usize, why: String) -> Self {
+        BatchEnd {
+            status: "Stopped for room",
+            outcome: "stopped",
+            error: false,
+            records,
+            cut_by: CutBy::Room,
+            clips: ClipEvidence::default(),
+            stopped_for: Some((clip, why)),
         }
     }
 
@@ -817,6 +845,7 @@ impl<'a> BatchEnd<'a> {
                 CutBy::Stopped
             },
             clips: ClipEvidence::default(),
+            stopped_for: None,
         }
     }
 }
@@ -1215,6 +1244,11 @@ fn finish_batch(
     if end.error {
         status["error"] = serde_json::Value::Bool(true);
     }
+    if let Some((clip, why)) = &end.stopped_for {
+        status["stopped_for"] = "room".into();
+        status["stopped_clip"] = (*clip).into();
+        status["stopped_why"] = why.as_str().into();
+    }
     let _ = app.emit("capture_status", status);
     if let Some(report) = report {
         // An OBS capture test's clip (#646) is the test's alone: it must not
@@ -1324,6 +1358,7 @@ pub async fn start_capture_batch_impl(
     manager
         .cancel_token
         .store(false, std::sync::atomic::Ordering::Relaxed);
+    manager.stop_cause.clear();
     manager
         .batch_start
         .set(native::game_handoff::StartState::Preparing);
@@ -1380,6 +1415,7 @@ pub async fn start_capture_batch_impl(
     // ── Clone Arcs into the worker closure ────────────────────────────────────
     let is_running_arc = Arc::clone(&manager.is_running);
     let cancel_token_arc = Arc::clone(&manager.cancel_token);
+    let stop_cause_arc = Arc::clone(&manager.stop_cause);
     let batch_start_arc = Arc::clone(&manager.batch_start);
     let manifest_arc = Arc::clone(&manager.last_manifest);
     let hl_path = PathBuf::from(&patcher_config.game_path);
@@ -1659,6 +1695,7 @@ pub async fn start_capture_batch_impl(
                 patcher_config.capture_fps,
                 patcher_config.capture_mode.to_str_id().to_string(),
                 Arc::clone(&cancel_token_arc),
+                Arc::clone(&stop_cause_arc),
                 runtime_batch.is_some(),
             )
         });
@@ -2094,6 +2131,22 @@ pub async fn start_capture_batch_impl(
                             );
                             break;
                         }
+                        EngineEvent::StoppedFor(native::capture_engine::StopReason::Room {
+                            clip,
+                            why,
+                        }) => {
+                            // Like a cancel, the takes it left are real
+                            // (#1081): verify them, and name the stop.
+                            finish_batch(
+                                &app_emitter,
+                                &is_running_clone,
+                                &manifest_for_listener,
+                                BatchEnd::stopped_for_room(records, clip, why)
+                                    .with_clips(std::mem::take(&mut clip_evidence)),
+                                rendered_while_capturing,
+                            );
+                            break;
+                        }
                         EngineEvent::Cancelled => {
                             // A cancelled batch still leaves real finished takes on
                             // disk — verify anyway rather than discarding them.
@@ -2138,6 +2191,7 @@ pub async fn start_capture_batch_impl(
             Arc::new(hl_path),
             engine_tx,
             cancel_token_arc,
+            stop_cause_arc,
             patcher_config,
             drive_headroom,
             obs_take_folders,

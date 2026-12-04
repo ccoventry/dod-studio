@@ -377,6 +377,9 @@ pub(crate) struct CaptureRoom {
     /// True asks the hook batch to hold (`capture_engine` sends it).
     pub hold: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
+    /// Why this batch stops, when it does: set before `cancel` goes up, so
+    /// the end of the batch is not reported as the user's Cancel (#1685).
+    stop_cause: Arc<native::capture_engine::StopCause>,
     /// The batch can hold at all (the hook runs it).
     can_hold: bool,
     state: Mutex<State>,
@@ -533,6 +536,8 @@ fn renders_beside(app: &AppHandle) -> usize {
 }
 
 impl CaptureRoom {
+    // One call site where every argument is independent; a params struct would exist only to satisfy the lint.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         app: AppHandle,
         blocks: &[CaptureBlock],
@@ -540,6 +545,7 @@ impl CaptureRoom {
         capture_fps: i32,
         capture_mode: String,
         cancel: Arc<AtomicBool>,
+        stop_cause: Arc<native::capture_engine::StopCause>,
         can_hold: bool,
     ) -> Arc<Self> {
         let renders = renders_beside(&app);
@@ -564,6 +570,7 @@ impl CaptureRoom {
             capture_mode,
             hold: Arc::new(AtomicBool::new(false)),
             cancel,
+            stop_cause,
             can_hold,
             state: Mutex::new(State::default()),
         })
@@ -1006,11 +1013,7 @@ impl WatchEnv for CaptureRoom {
             next + 1,
             &why,
         ));
-        let _ = self.app.emit(
-            "capture_room_stopped",
-            serde_json::json!({ "clip": next + 1, "reason": why }),
-        );
-        self.cancel.store(true, Ordering::Relaxed);
+        stop_for_room(&self.stop_cause, &self.cancel, next + 1, why);
     }
 
     fn send_status(&self, state: HoldState, short_bytes: u64, eta_secs: Option<f64>) {
@@ -1039,6 +1042,19 @@ impl WatchEnv for CaptureRoom {
             .app
             .emit("capture_room_status", serde_json::Value::Null);
     }
+}
+
+/// Ends the batch because clip `clip` can't get room (#1685): the reason goes
+/// in before the cancel flag goes up, so the engine and the end-of-batch
+/// toast report it as a stop for room, not as the user's Cancel.
+fn stop_for_room(
+    stop_cause: &native::capture_engine::StopCause,
+    cancel: &AtomicBool,
+    clip: usize,
+    why: String,
+) {
+    stop_cause.set(native::capture_engine::StopReason::Room { clip, why });
+    cancel.store(true, Ordering::Relaxed);
 }
 
 /// Waits for a take to stop changing (HLAE's FFmpeg closes the video a

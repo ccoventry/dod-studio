@@ -81,6 +81,7 @@ struct Rig {
     tx: mpsc::Sender<EngineEvent>,
     _events: mpsc::Receiver<EngineEvent>,
     cancel: AtomicBool,
+    stop_cause: crate::capture_engine::StopCause,
     hold: AtomicBool,
     start: BatchStart,
     markers: mpsc::Sender<crate::obs::Marker>,
@@ -100,6 +101,7 @@ impl Rig {
             tx,
             _events: events,
             cancel: AtomicBool::new(false),
+            stop_cause: crate::capture_engine::StopCause::default(),
             hold: AtomicBool::new(false),
             start: BatchStart::default(),
             markers,
@@ -118,6 +120,7 @@ impl Rig {
             WatchInputs {
                 tx: &self.tx,
                 cancel_token: &self.cancel,
+                stop_cause: &self.stop_cause,
                 hold: &self.hold,
                 batch_start: &self.start,
                 obs_mode,

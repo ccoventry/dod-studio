@@ -332,6 +332,8 @@ fn hold_send_due(
 pub(super) struct WatchInputs<'a> {
     pub(super) tx: &'a Sender<EngineEvent>,
     pub(super) cancel_token: &'a AtomicBool,
+    /// Why the flag went up, when the app raised it (#1685).
+    pub(super) stop_cause: &'a super::StopCause,
     pub(super) hold: &'a AtomicBool,
     pub(super) batch_start: &'a BatchStart,
     pub(super) obs_mode: bool,
@@ -705,7 +707,12 @@ impl<'a> BatchWatch<'a> {
         if !self.io.cancel_token.load(Ordering::Relaxed) {
             return ControlFlow::Continue(());
         }
-        log_markdown(&messages::cancelled_by_user(self.elapsed_text()));
+        log_markdown(&match self.io.stop_cause.get() {
+            Some(super::StopReason::Room { clip, .. }) => {
+                messages::stopped_for_room(self.elapsed_text(), clip)
+            }
+            None => messages::cancelled_by_user(self.elapsed_text()),
+        });
         // A cancel in the first few seconds catches the launcher
         // still injecting into hl.exe. Killing only hl.exe then
         // leaves HLAE open on "AfxHook error, Code: 1" (seen
