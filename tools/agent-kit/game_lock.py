@@ -36,9 +36,10 @@ owner to the lock, so the second gets OK while the first one's game is starting
 
 What the lock can and cannot guarantee: it keeps cooperating agents apart and
 checks hl.exe twice, 2 s apart, around writing the lock and on a holder's
-re-acquire; a failing `tasklist` counts as a game running (a just-released holder's
-game, or a Studio it started through WMI, may still be starting; a game that
-appears later than that is not seen). It cannot stop a launch by something that
+re-acquire; a failing `tasklist` counts as a game running (measured 12-04 with play_through on PRE and POST:
+hl.exe showed 1-3 s after the lock was taken, once 10 s after HLAE started, so a
+starting game can still be missed; a just-released holder's game or a Studio it
+started through WMI is the same case). It cannot stop a launch by something that
 does not call `acquire` (the user, a tool that skips it). Every launcher should
 look at hl.exe itself right before it starts one.
 """
