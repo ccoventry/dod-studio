@@ -365,8 +365,7 @@ export function initConfigWiring({ persistAppSettings }) {
     document.querySelector(id)
       ?.addEventListener('change', () => { refreshHlaeFfmpegStatus(); });
   }
-  // Every path field, including Half-Life, which the row above says nothing
-  // about.
+  // Every path field.
   //
   // These also persist on change (blur/Enter), not only via their Browse
   // buttons and the save-on-close in onCloseRequested. A path typed by hand
