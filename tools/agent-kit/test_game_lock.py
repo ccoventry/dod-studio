@@ -401,6 +401,7 @@ class StuckLockTests(unittest.TestCase):
                 self.assertIn("pid=4242 (alive)", game_lock.lock_lines(lock)[0])
 
 
+@unittest.skipUnless(sys.platform == "win32", "pid_alive reads Windows process handles")
 class PidAliveTests(unittest.TestCase):
     def test_this_process_is_alive(self):
         self.assertTrue(game_lock.pid_alive(os.getpid()))
