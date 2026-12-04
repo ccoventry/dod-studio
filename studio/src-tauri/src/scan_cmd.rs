@@ -43,9 +43,10 @@ pub async fn scan_directory(
 }
 
 /// What a rescan of `paths` has to do, for the rescan prompt's time line
-/// (#937): stats each demo and reads its cache entries' first bytes, opening
-/// no demo, so a few hundred take well under a second (longer on a slow or
-/// cloud drive, hence off the main thread).
+/// (#937): stats each demo and reads its older cache entries, whole when the
+/// first bytes don't settle it (#1619), opening no demo: a few hundred take a
+/// few seconds at most (longer on a slow or cloud drive, hence off the main
+/// thread).
 #[tauri::command]
 pub async fn estimate_rescan(
     paths: Vec<String>,
