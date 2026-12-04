@@ -83,14 +83,17 @@ pub fn remembered_accounts() -> Vec<String> {
 /// The biggest `loginusers.vdf` read: a few accounts take a few KB.
 const MAX_LOGINUSERS_BYTES: u64 = 1024 * 1024;
 
-/// `<Steam>\config\loginusers.vdf` as text, or `None` when it is missing,
-/// too big or not text.
+/// `<Steam>\config\loginusers.vdf` as text, or `None` when it is missing
+/// or too big. A byte that is not UTF-8 (an old persona name in another
+/// code page) becomes `�` rather than losing every account in the file.
 fn read_loginusers(steam_dir: &std::path::Path) -> Option<String> {
     let path = steam_dir.join("config").join("loginusers.vdf");
     let len = std::fs::metadata(&path).ok()?.len();
-    (len <= MAX_LOGINUSERS_BYTES)
-        .then(|| std::fs::read_to_string(&path).ok())
-        .flatten()
+    if len > MAX_LOGINUSERS_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The account names in `auto_login` and in a `loginusers.vdf`'s text,
@@ -107,16 +110,15 @@ fn accounts_from(auto_login: Option<String>, loginusers: Option<&str>) -> Vec<St
     out
 }
 
-/// Every `"AccountName" "<name>"` line's name in a `loginusers.vdf`.
+/// The value after every `"AccountName"` in a `loginusers.vdf`, read as
+/// one run of quoted tokens, so a file on one line or with a value on the
+/// line after its key gives its accounts too.
 fn account_names(vdf: &str) -> Vec<String> {
-    vdf.lines()
-        .filter_map(|line| {
-            let mut quoted = line.split('"').skip(1).step_by(2);
-            let key = quoted.next()?;
-            let value = quoted.next()?;
-            key.eq_ignore_ascii_case("AccountName")
-                .then(|| value.to_string())
-        })
+    let tokens: Vec<&str> = vdf.split('"').skip(1).step_by(2).collect();
+    tokens
+        .windows(2)
+        .filter(|pair| pair[0].eq_ignore_ascii_case("AccountName"))
+        .map(|pair| pair[1].to_string())
         .collect()
 }
 
@@ -221,5 +223,25 @@ mod tests {
             account_names(&read.unwrap()),
             ["frag.lord_77", "other_login"]
         );
+    }
+
+    #[test]
+    fn a_loginusers_file_with_a_byte_that_is_not_utf8_still_gives_its_accounts() {
+        let dir = crate::test_support::Scratch::new("steam_loginusers_ansi");
+        std::fs::create_dir_all(dir.path().join("config")).unwrap();
+        let mut bytes = LOGINUSERS.replace("Frag Lord", "Ren\u{1}").into_bytes();
+        let at = bytes.iter().position(|&b| b == 1).unwrap();
+        bytes[at] = 0xE9;
+        std::fs::write(dir.path().join("config").join("loginusers.vdf"), bytes).unwrap();
+        let read = read_loginusers(dir.path()).unwrap();
+        assert_eq!(account_names(&read), ["frag.lord_77", "other_login"]);
+    }
+
+    #[test]
+    fn a_loginusers_file_on_one_line_or_with_values_on_the_next_line_gives_its_accounts() {
+        let one_line = r#""users" { "1" { "AccountName" "frag.lord_77" "PersonaName" "x" } "2" { "AccountName" "other_login" } }"#;
+        assert_eq!(account_names(one_line), ["frag.lord_77", "other_login"]);
+        let next_line = "\"users\"\n{\n\"1\"\n{\n\"AccountName\"\n\t\t\"frag.lord_77\"\n}\n}\n";
+        assert_eq!(account_names(next_line), ["frag.lord_77"]);
     }
 }

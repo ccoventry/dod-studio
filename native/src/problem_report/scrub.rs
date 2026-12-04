@@ -366,13 +366,17 @@ fn drive_len_before(before: &str, drive: &str) -> usize {
     let Some(start) = trimmed.len().checked_sub(drive.len()) else {
         return 0;
     };
+    // `start` can fall inside a multi-byte character before the path
+    // (`日` right before `/Users/<name>`): `get` then finds nothing, where a
+    // slice would panic and, in a release build, close Studio (#1621).
     let is_drive = trimmed
         .get(start..)
         .is_some_and(|t| t.eq_ignore_ascii_case(drive));
-    let starts_a_word = trimmed[..start]
-        .chars()
-        .next_back()
-        .is_none_or(|c| !c.is_alphanumeric());
+    let starts_a_word = trimmed.get(..start).is_some_and(|head| {
+        head.chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric())
+    });
     if is_drive && starts_a_word {
         before.len() - start
     } else {
@@ -401,8 +405,12 @@ struct Targets<'a> {
     /// The folder the profile sits in when it is not `Users` (a redirected
     /// or domain profile, `E:\Profiles\<name>`), and its 8.3 short name:
     /// the user's own name after either goes too, however the path reaches
-    /// it (#1621).
-    home_folders: Vec<&'a str>,
+    /// it (#1621). For a profile right on a drive (`E:\<name>`), the forms
+    /// its drive takes outside a plain path: MSYS's, WSL's and Cygwin's
+    /// one-letter folder (`/e/`) and URL-encoded `E%3A`.
+    home_folders: Vec<String>,
+    /// A profile right on a drive as a flattened path starts it (`e--`).
+    flat_drive: Option<String>,
 }
 
 impl<'a> Targets<'a> {
@@ -414,7 +422,17 @@ impl<'a> Targets<'a> {
             .chain(identity.short_name.as_deref())
             .collect();
         let mut names: Vec<String> = own.iter().map(|n| n.to_string()).collect();
-        names.extend(own.iter().filter_map(|n| percent_encoded(n)));
+        // Each case form encoded: `%C3%A9` and `%C3%89` differ in their
+        // digits, not only in case.
+        for name in &own {
+            for form in [name.to_string(), name.to_lowercase(), name.to_uppercase()] {
+                if let Some(encoded) = percent_encoded(&form)
+                    && !names.contains(&encoded)
+                {
+                    names.push(encoded);
+                }
+            }
+        }
         let flat_names = own
             .iter()
             .map(|n| flattened(n))
@@ -424,12 +442,15 @@ impl<'a> Targets<'a> {
             .home_folder()
             .into_iter()
             .chain(identity.home_short.as_deref())
+            .map(str::to_string)
+            .chain(identity.profile_drive_leads())
             .collect();
         Self {
             parts,
             names,
             flat_names,
             home_folders,
+            flat_drive: identity.profile_drive_flattened(),
         }
     }
 
@@ -451,8 +472,16 @@ impl<'a> Targets<'a> {
 fn replace_home_folder_path(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replacement> {
     let before = &text[..at];
     let rest = &text[at..];
-    targets.home_folders.iter().find_map(|folder| {
-        let (lead_len, lead) = folder_lead(rest, before.chars().next_back(), folder)?;
+    let flat_drive = targets.flat_drive.as_deref().and_then(|prefix| {
+        let len = match_word(rest, prefix)?;
+        Some((len, FolderLead::Flattened))
+    });
+    let mut leads = targets
+        .home_folders
+        .iter()
+        .filter_map(|folder| folder_lead(rest, before.chars().next_back(), folder))
+        .chain(flat_drive);
+    leads.find_map(|(lead_len, lead)| {
         let len = own_name_len(&rest[lead_len..], targets, lead)?;
         Some(Replacement {
             back: drive_len_before(before, targets.drive_before_home_folder()),
@@ -920,6 +949,43 @@ mod tests {
         assert_eq!(
             scrub_text(r"E:\Corp\Profiles\Jane\x", &identity),
             r"%USERPROFILE%\x"
+        );
+    }
+
+    #[test]
+    fn a_multi_byte_character_right_before_a_driveless_path_does_not_panic() {
+        assert_eq!(scrub(r"日\Users\Name\x"), r"日\%USERPROFILE%\x");
+        assert_eq!(scrub("demos 😀/users/name/x"), "demos 😀/%USERPROFILE%/x");
+        assert_eq!(
+            scrub_text(
+                r"日\Profiles\Jane\x",
+                &Identity::from_profile(r"E:\Profiles\Jane")
+            ),
+            r"日\%USERPROFILE%\x"
+        );
+    }
+
+    #[test]
+    fn a_profile_right_on_a_drive_is_replaced_in_its_other_drive_forms() {
+        let identity = Identity::from_profile(r"E:\Jane");
+        for (text, want) in [
+            ("E%3A%5CJane%5Cx", "%USERPROFILE%%5Cx"),
+            ("/e/Jane/x", "/%USERPROFILE%/x"),
+            ("/mnt/e/Jane/x", "/mnt/%USERPROFILE%/x"),
+            (r"Temp\e--Jane-Repos-x", r"Temp\%USERPROFILE%-Repos-x"),
+            (r"E:\Jane\x", r"%USERPROFILE%\x"),
+            (r"E:\Janet\x", r"E:\Janet\x"),
+        ] {
+            assert_eq!(scrub_text(text, &identity), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_upper_cased_url_encoded_non_ascii_name_is_replaced() {
+        let identity = Identity::from_profile(r"D:\Users\José");
+        assert_eq!(
+            scrub_text("GET /USERS/JOS%C3%89/x and /users/jos%c3%a9/y", &identity),
+            "GET /%USERPROFILE%/x and /%USERPROFILE%/y"
         );
     }
 

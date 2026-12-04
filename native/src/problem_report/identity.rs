@@ -107,6 +107,23 @@ impl Identity {
         }
     }
 
+    /// The other forms a profile right on a drive takes its drive in: the
+    /// one-letter folder of MSYS, WSL and Cygwin (`e` in `/e/`, `/mnt/e/`)
+    /// and URL-encoded (`E%3A`); empty for any other profile (#1621).
+    pub fn profile_drive_leads(&self) -> Vec<String> {
+        let Some(letter) = self.profile_drive().and_then(|d| d.strip_suffix(':')) else {
+            return Vec::new();
+        };
+        vec![letter.to_string(), format!("{letter}%3A")]
+    }
+
+    /// How a flattened path starts at a profile right on a drive (`E--`
+    /// for `E:\`), or `None` for any other profile.
+    pub fn profile_drive_flattened(&self) -> Option<String> {
+        let letter = self.profile_drive()?.strip_suffix(':')?;
+        Some(format!("{letter}--"))
+    }
+
     /// This PC's identity: `%USERPROFILE%` (or the home folder), its short
     /// name and ANSI form, those of the folder it sits in, `COMPUTERNAME`
     /// and the Steam accounts it remembers. Starts `reg.exe` and reads
@@ -269,6 +286,12 @@ mod tests {
             Identity::from_profile(r"\\server\jane").profile_drive(),
             None
         );
+        let on_drive = Identity::from_profile(r"E:\Jane");
+        assert_eq!(on_drive.profile_drive_leads(), ["E", "E%3A"]);
+        assert_eq!(on_drive.profile_drive_flattened().as_deref(), Some("E--"));
+        let under_users = Identity::from_profile(r"D:\Users\Name");
+        assert!(under_users.profile_drive_leads().is_empty());
+        assert_eq!(under_users.profile_drive_flattened(), None);
     }
 
     #[test]

@@ -101,10 +101,12 @@ fn words_for(identity: &Identity, from_dump: &[String], width: Width) -> Vec<Wor
 
 /// [`mask_bytes`], calling `progress` with the share done (0 to 1) every
 /// [`PROGRESS_STEP_BYTES`] of each pass and at the end, so a report's
-/// progress bar moves meanwhile: a release build took 1.2 s for a real
-/// 44 MB game dump and 2.1 to 2.2 s for 64 MiB of mixed bytes (measured
-/// 2026-12-04, as fast as before #1621: each pass skips an offset on its
-/// first unit).
+/// progress bar moves meanwhile. Measured 2026-12-04 in release builds,
+/// twice, beside dev's code on the same PC: a real 44 MB game dump took
+/// 1.2 s on both, then 2.4 s against dev's 2.5 s on a busier PC; 64 MiB of
+/// mixed bytes took within 5% of dev, except a profile outside `Users`
+/// with a short PC name (two more leads), about 35% longer. Each pass
+/// skips an offset on its first unit.
 ///
 /// The variables go first in both widths, so a sign-in the dump's own
 /// `SteamUser=` holds is masked as a word in both. The paths go before the
@@ -512,13 +514,107 @@ mod tests {
     #[test]
     fn a_short_name_after_a_profile_folder_must_end_a_word() {
         let ident = Identity::from_profile(r"E:\Data\Al");
-        let text = br"steam\userdata\allies.wad metadata/album data\al\x";
+        let text =
+            br"steam\userdata\allies.wad metadata/album data\al\x data\alx\y data\allies.wad";
         let mut bytes = text.to_vec();
         assert_eq!(mask_bytes(&mut bytes, &ident), 1);
         assert_eq!(
             &bytes,
-            br"steam\userdata\allies.wad metadata/album data\xx\x"
+            br"steam\userdata\allies.wad metadata/album data\xx\x data\alx\y data\allies.wad"
         );
+    }
+
+    /// Masks `text` in both widths with `ident` and checks the result and
+    /// the count in each.
+    fn masks_to(ident: &Identity, text: &str, want: &str, count: usize) {
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, ident), count, "{text}");
+        assert_eq!(String::from_utf8_lossy(&narrow), want);
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, ident), count, "{text}");
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn a_url_encoded_path_to_a_profile_outside_users_is_masked() {
+        let spaced = Identity::from_profile(r"E:\Profiles\Jane Someone");
+        masks_to(
+            &spaced,
+            "E%3A%5CProfiles%5CJane%20Someone%5Cx",
+            "E%3A%5CProfiles%5Cxxxxxxxxxxxxxx%5Cx",
+            1,
+        );
+        let plain = Identity::from_profile(r"E:\Profiles\Jane");
+        masks_to(&plain, "%2fprofiles%2fjane%2f", "%2fprofiles%2fxxxx%2f", 1);
+        masks_to(&plain, r"userdata\allies.wad", r"userdata\allies.wad", 0);
+    }
+
+    #[test]
+    fn a_short_pc_names_share_is_masked_after_anything_but_a_paths_character() {
+        let ident = Identity {
+            computer_name: Some("BOX7".to_string()),
+            ..identity()
+        };
+        masks_to(&ident, r"@\\BOX7\s ]\\BOX7\s", r"@\\xxxx\s ]\\xxxx\s", 2);
+        let mut raw = b"\x90\\\\BOX7\\s".to_vec();
+        assert_eq!(mask_bytes(&mut raw, &ident), 1);
+        assert_eq!(&raw, b"\x90\\\\xxxx\\s");
+        let mut utf16: Vec<u8> = 0x7FFEu16.to_le_bytes().to_vec();
+        utf16.extend(wide(r"\\BOX7\s"));
+        assert_eq!(mask_bytes(&mut utf16, &ident), 1);
+        let mut want: Vec<u8> = 0x7FFEu16.to_le_bytes().to_vec();
+        want.extend(wide(r"\\xxxx\s"));
+        assert_eq!(utf16, want);
+    }
+
+    #[test]
+    fn a_short_pc_name_is_a_hosts_name_only_after_file_or_smb() {
+        let ident = Identity {
+            computer_name: Some("STORE".to_string()),
+            ..identity()
+        };
+        let text = "https://store.example.com/x steam://store/70 smb://store/s file://store/s";
+        let want = "https://store.example.com/x steam://store/70 smb://xxxxx/s file://xxxxx/s";
+        masks_to(&ident, text, want, 2);
+    }
+
+    #[test]
+    fn a_profile_right_on_a_drive_is_masked_in_its_other_drive_forms() {
+        let ident = Identity::from_profile(r"E:\Jane");
+        for (text, want) in [
+            ("E%3A%5CJane%5Cx", "E%3A%5Cxxxx%5Cx"),
+            ("/e/Jane/x", "/e/xxxx/x"),
+            ("/mnt/e/Jane/x", "/mnt/e/xxxx/x"),
+            ("e--Jane-Repos-x", "e--xxxx-Repos-x"),
+        ] {
+            masks_to(&ident, text, want, 1);
+        }
+        masks_to(&ident, r"E:\Janet\x", r"E:\Janet\x", 0);
+    }
+
+    #[test]
+    fn only_a_module_extension_that_ends_keeps_a_sign_in_or_pc_name() {
+        let ident = Identity {
+            computer_name: Some("DESKTOP-A1B2C3D".to_string()),
+            steam_logins: vec!["fraglord77".to_string(), "client".to_string()],
+            ..identity()
+        };
+        let text = "fraglord77.exelon.example fraglord77.dllx fraglord77.execs.cfg \
+                    DESKTOP-A1B2C3D.exelon.example client.dll CLIENT.EXE";
+        let want = "xxxxxxxxxx.exelon.example xxxxxxxxxx.dllx xxxxxxxxxx.execs.cfg \
+                    xxxxxxxxxxxxxxx.exelon.example client.dll CLIENT.EXE";
+        masks_to(&ident, text, want, 4);
+        let short = Identity {
+            computer_name: Some("BOX7".to_string()),
+            ..identity()
+        };
+        masks_to(&short, r"\\BOX7.exe\share", r"\\xxxx.exe\share", 1);
+    }
+
+    #[test]
+    fn an_upper_cased_url_encoded_non_ascii_name_is_masked() {
+        let ident = Identity::from_profile(r"D:\Users\José");
+        masks_to(&ident, "D:/USERS/JOS%C3%89/x", "D:/USERS/xxxxxxxxx/x", 1);
     }
 
     #[test]

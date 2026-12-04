@@ -100,10 +100,14 @@ export function createProblemReport(deps) {
     list.replaceChildren();
     const shown = visibleFiles(files, kind());
     for (const file of shown) {
-      list.appendChild(fileRow(file, ticked.has(file.path), (path, on) => {
+      const row = fileRow(file, ticked.has(file.path), (path, on) => {
         if (on) ticked.add(path); else ticked.delete(path);
         drawNewButton();
-      }, (path) => deps.revealFile(path)));
+      }, (path) => deps.revealFile(path));
+      // A listing that lands during a save draws its rows off too: a tick
+      // changed then would not be in the zip.
+      for (const el of row.querySelectorAll('input, button')) el.disabled = busy;
+      list.appendChild(row);
     }
     const status = $('#report-files-status');
     if (status) {
@@ -314,7 +318,11 @@ export function createProblemReport(deps) {
     readingFiles = true;
     drawFiles();
     loading = Promise.all([deps.listFiles(), deps.readVersions()]).then(([listing, read]) => {
+      // A tick the listing changes (a newer dump, a new day's log) is not
+      // the player's edit: a form that was the saved zip's stays so.
+      const unedited = saved && sameReportForm(saved.form, form());
       takeListing(listing?.files || []);
+      if (unedited) saved.form = { ...saved.form, ticked: [...ticked] };
       desktopDir = listing?.desktop_dir || null;
       versions = read;
     }).finally(() => {
@@ -343,12 +351,14 @@ export function createProblemReport(deps) {
       const el = $(id);
       if (el) el.hidden = true;
     }
+    // Ticked before the read, so a tick made while it runs stays: the
+    // listing keeps the ticks of files it already had.
+    applyPreticks();
     drawSaveButton();
     drawNewButton();
     deps.log(R.newReportLog);
     text?.focus();
     await readFilesAndVersions();
-    applyPreticks();
   }
 
   function close() {

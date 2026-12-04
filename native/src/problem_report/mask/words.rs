@@ -69,38 +69,48 @@ fn is_whole_word(units: &Units<'_>, at: usize, end: usize, encoded: &[Vec<u16>])
     starts && !units.get(end).is_some_and(is_name_unit)
 }
 
-/// Whether a module's extension follows `end` ([`MODULE_EXTENSIONS`]).
+/// Whether a module's extension follows `end` ([`MODULE_EXTENSIONS`])
+/// and ends there: `client.dll`, not `fraglord77.dllx` or a host's
+/// `.exelon.example`.
 fn is_module_name(units: &Units<'_>, end: usize, extensions: &[Vec<u16>]) -> bool {
-    extensions
-        .iter()
-        .any(|e| match_literal(units, end, e).is_some())
+    extensions.iter().any(|e| {
+        match_literal(units, end, e)
+            .is_some_and(|ext_end| !units.get(ext_end).is_some_and(is_name_unit))
+    })
 }
 
-/// Whether `unit` can stand right before a path that starts with a share:
-/// nothing a path holds (`"`, `=`, a space, a NUL).
-fn starts_a_path(unit: u16) -> bool {
-    unit < 0x20 || u8::try_from(unit).is_ok_and(|b| b" \"'=,;<>[{|(".contains(&b))
+/// Whether `unit` can be inside a path right before a run of separators:
+/// an ASCII letter or digit, or one of `)._-~$%` (`Files (x86)\\Steam`).
+/// Anything else before two separators (a quote, a space, `@`, `]`, a raw
+/// byte, a letter of another script, which binary read as UTF-16 is full
+/// of) starts a share's path.
+fn holds_a_path(unit: u16) -> bool {
+    u8::try_from(unit).is_ok_and(|b| b.is_ascii_alphanumeric() || b")._-~$%".contains(&b))
 }
 
-/// Whether the text before the `:` at `colon_at` is a URL's
-/// scheme (`smb:`, `http:`): two or more ASCII letters, so not a drive.
-fn follows_a_scheme(units: &Units<'_>, colon_at: usize) -> bool {
+/// URL schemes whose host a PC answers as a share: a short PC name is not
+/// masked as the host of a web address (`https://store.example.com`).
+const SHARE_SCHEMES: [&str; 2] = ["file", "smb"];
+
+/// Whether one of [`SHARE_SCHEMES`], starting a word, ends at the `:` at
+/// `colon_at`.
+fn follows_a_share_scheme(units: &Units<'_>, colon_at: usize) -> bool {
     let step = units.width.bytes();
-    let mut pos = colon_at;
-    let mut letters = 0;
-    while let Some(u) = units.before(pos) {
-        if !u8::try_from(u).is_ok_and(|b| b.is_ascii_alphabetic()) {
-            break;
-        }
-        letters += 1;
-        pos -= step;
-    }
-    letters >= 2 && units.before(pos).is_none_or(starts_a_path)
+    SHARE_SCHEMES.iter().any(|scheme| {
+        let literal = units.width.encode(scheme);
+        colon_at
+            .checked_sub(literal.len() * step)
+            .is_some_and(|start| {
+                match_literal(units, start, &literal) == Some(colon_at)
+                    && !units.before(start).is_some_and(is_name_unit)
+            })
+    })
 }
 
 /// Whether `at` starts a share's host: after `\\?\UNC\`, or after two or
-/// more separators (plain or URL-encoded) that start a path or follow a
-/// URL's scheme. Two separators deep in a path (`Files (x86)\\Steam`,
+/// more separators (plain or URL-encoded) that do not follow a path's
+/// character ([`holds_a_path`]) or a drive's `:`, or that follow `file:`
+/// or `smb:`. Two separators deep in a path (`Files (x86)\\Steam`,
 /// `D://steam`) are not a share (#1621).
 fn is_share_host(units: &Units<'_>, at: usize, encoded: &[Vec<u16>], unc: &[u16]) -> bool {
     let step = units.width.bytes();
@@ -116,8 +126,8 @@ fn is_share_host(units: &Units<'_>, at: usize, encoded: &[Vec<u16>], unc: &[u16]
     }
     match units.before(run_at) {
         None => true,
-        Some(u) if u == u16::from(b':') => follows_a_scheme(units, run_at - step),
-        Some(u) => starts_a_path(u),
+        Some(u) if u == u16::from(b':') => follows_a_share_scheme(units, run_at - step),
+        Some(u) => !holds_a_path(u),
     }
 }
 
@@ -144,9 +154,11 @@ pub(super) fn mask_words(units: &mut Units<'_>, words: &[Word], ticker: &mut Tic
         }
         let hit = words.iter().find_map(|w| {
             let end = match_literal(units, at, &w.units)?;
-            let placed = w.place == WordPlace::Anywhere || is_share_host(units, at, &encoded, &unc);
-            let stands_alone =
-                is_whole_word(units, at, end, &encoded) && !is_module_name(units, end, &extensions);
+            // A share's host is never a module's name (`\\BOX7.exe\share`).
+            let host = is_share_host(units, at, &encoded, &unc);
+            let placed = w.place == WordPlace::Anywhere || host;
+            let stands_alone = is_whole_word(units, at, end, &encoded)
+                && (host || !is_module_name(units, end, &extensions));
             (placed && stands_alone).then_some((end, w.units.len()))
         });
         match hit {

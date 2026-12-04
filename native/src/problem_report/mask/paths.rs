@@ -5,7 +5,7 @@
 use super::Ticker;
 use super::units::{
     Units, Width, encoded_separators, first_units, is_word_unit, match_literal, match_separators,
-    name_patterns, unit_is,
+    name_patterns, separators_before, unit_is,
 };
 use crate::problem_report::identity::{Identity, USERS_FOLDER, flattened, percent_encoded};
 
@@ -18,6 +18,10 @@ struct Lead {
     /// a longer word would spoil unrelated file names (`allies.wad` for a
     /// profile named `Al`, #1621).
     whole_words: bool,
+    /// Whether the name follows the lead straight away, flattened (`E--`
+    /// starts `E--<name>-Repos` for a profile right on drive `E:`), rather
+    /// than after separators.
+    name_follows: bool,
 }
 
 /// How a lead is written before the name that follows it.
@@ -62,10 +66,12 @@ fn leads(identity: &Identity, width: Width) -> Vec<Lead> {
     let mut leads = vec![Lead {
         units: width.encode(USERS_FOLDER),
         whole_words: false,
+        name_follows: false,
     }];
     let strict = |units| Lead {
         units,
         whole_words: true,
+        name_follows: false,
     };
     if let Some(home) = identity.home_folder() {
         leads.extend(
@@ -78,6 +84,14 @@ fn leads(identity: &Identity, width: Width) -> Vec<Lead> {
         leads.extend(name_patterns(short, None, width).into_iter().map(strict));
     }
     leads.extend(identity.profile_drive().map(|d| strict(width.encode(d))));
+    for drive in identity.profile_drive_leads() {
+        leads.extend(name_patterns(&drive, None, width).into_iter().map(strict));
+    }
+    leads.extend(identity.profile_drive_flattened().map(|prefix| Lead {
+        units: width.encode(&prefix),
+        whole_words: true,
+        name_follows: true,
+    }));
     leads.extend(
         identity
             .computer_name
@@ -98,10 +112,16 @@ fn own_names(identity: &Identity, width: Width) -> Vec<Vec<u16>> {
         .chain(identity.short_name.as_deref().map(|s| (s, None)));
     for (name, ansi) in forms {
         names.extend(name_patterns(name, ansi, width));
-        if let Some(encoded) = percent_encoded(name) {
-            names.extend(name_patterns(&encoded, None, width));
+        // Each case form encoded: `%C3%A9` and `%C3%89` differ in their
+        // digits, not only in case.
+        for form in [name.to_string(), name.to_lowercase(), name.to_uppercase()] {
+            if let Some(encoded) = percent_encoded(&form) {
+                names.extend(name_patterns(&encoded, None, width));
+            }
         }
     }
+    names.sort();
+    names.dedup();
     names.sort_by_key(|n| std::cmp::Reverse(n.len()));
     names
 }
@@ -145,15 +165,22 @@ fn name_after_lead(
     targets: &PathTargets,
     encoded: &[Vec<u16>],
 ) -> Option<(usize, usize)> {
-    let starts_word = !units.before(at).is_some_and(is_word_unit);
+    // A URL-encoded separator (`%5C`) ends the word before, though its
+    // last unit is a letter.
+    let starts_word =
+        !units.before(at).is_some_and(is_word_unit) || separators_before(units, at, encoded).1 > 0;
     targets.leads.iter().find_map(|lead| {
         if lead.whole_words && !starts_word {
             return None;
         }
         let end = match_literal(units, at, &lead.units)?;
-        let (start, form) = match match_separators(units, end, encoded) {
-            Some(start) => (start, LeadForm::Path),
-            None => (match_flattened(units, at, end)?, LeadForm::Flattened),
+        let (start, form) = if lead.name_follows {
+            (end, LeadForm::Flattened)
+        } else {
+            match match_separators(units, end, encoded) {
+                Some(start) => (start, LeadForm::Path),
+                None => (match_flattened(units, at, end)?, LeadForm::Flattened),
+            }
         };
         let flat: &[Vec<u16>] = if form == LeadForm::Flattened {
             &targets.flat_names
