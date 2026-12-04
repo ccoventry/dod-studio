@@ -38,7 +38,7 @@
     // A map download that waits until its Cancel (#1641 review).
     let stopMap = null;
     window.__mockInvokeHandlers.download_map = () => new Promise((resolve, reject) => {
-      stopMap = () => reject('cancelled');
+      stopMap = () => reject({ message: 'Download cancelled', cancelled: true });
       window.__finishMap = () => resolve({ alreadyCorrect: false, replacedPath: null });
     });
     window.__mockInvokeHandlers.cancel_map_download = () => stopMap?.();

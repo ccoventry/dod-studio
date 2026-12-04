@@ -17,9 +17,11 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::bsp;
 use super::map_check::is_safe_map_name;
+use crate::messages as msg;
 use crate::utils::download::{Control, DownloadError};
 
 /// KTP's mirror. Every file under `dod/` at the same relative path.
@@ -45,11 +47,86 @@ pub struct FetchOutcome {
     pub already_correct: bool,
 }
 
+/// Why a map could not be fetched and installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchMapError {
+    /// The name is not one that can go into a URL and a file path.
+    BadName(String),
+    /// The mirror is not an https URL.
+    MirrorNotHttps,
+    /// The mirror sent nothing for `after`.
+    Stalled { url: String, after: Duration },
+    /// The request or the read failed; the text names the URL.
+    DownloadFailed(String),
+    /// The cancel was pressed before anything was installed (#1616).
+    Cancelled,
+    /// What arrived has no readable BSP checksum.
+    UnreadableBsp { url: String, error: String },
+    /// What arrived does not parse as a map.
+    UnparseableMap { url: String, error: String },
+    /// The mirror's build is not the one the demo needs.
+    WrongBuild { url: String, got: u32, want: u32 },
+    /// A file or folder operation failed on `path`.
+    Io { path: PathBuf, error: String },
+    /// The user's existing map could not be moved aside.
+    MoveAside { target: PathBuf, error: String },
+}
+
+impl FetchMapError {
+    /// True when the user's Cancel ended the fetch, as opposed to a failure.
+    pub fn is_cancelled(&self) -> bool {
+        *self == Self::Cancelled
+    }
+
+    fn io(path: &Path, error: impl std::fmt::Display) -> Self {
+        Self::Io {
+            path: path.to_path_buf(),
+            error: error.to_string(),
+        }
+    }
+}
+
+impl From<DownloadError> for FetchMapError {
+    fn from(e: DownloadError) -> Self {
+        match e {
+            DownloadError::Failed(text) => Self::DownloadFailed(text),
+            DownloadError::Stalled { url, after } => Self::Stalled { url, after },
+            DownloadError::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+impl std::fmt::Display for FetchMapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::BadName(name) => msg::not_a_usable_map_name(name),
+            Self::MirrorNotHttps => msg::MAP_MIRRORS_MUST_BE_HTTPS.to_string(),
+            Self::Stalled { url, after } => DownloadError::Stalled {
+                url: url.clone(),
+                after: *after,
+            }
+            .to_string(),
+            Self::DownloadFailed(text) => text.clone(),
+            Self::Cancelled => DownloadError::Cancelled.to_string(),
+            Self::UnreadableBsp { url, error } => msg::served_unreadable_bsp(url, error),
+            Self::UnparseableMap { url, error } => msg::served_unparseable_map(url, error),
+            Self::WrongBuild { url, got, want } => msg::served_wrong_build(url, *got, *want),
+            Self::Io { path, error } => msg::labeled(path.display(), error),
+            Self::MoveAside { target, error } => {
+                msg::could_not_move_existing_aside(target.display(), error)
+            }
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for FetchMapError {}
+
 /// Where a map would be fetched from. Exposed so a prompt can show the user the
 /// exact URL before anything reaches the network.
-pub fn map_url(mirror: &str, map_name: &str) -> Result<String, String> {
+pub fn map_url(mirror: &str, map_name: &str) -> Result<String, FetchMapError> {
     if !is_safe_map_name(map_name) {
-        return Err(crate::messages::not_a_usable_map_name(map_name));
+        return Err(FetchMapError::BadName(map_name.to_string()));
     }
     let base = mirror.trim_end_matches('/');
     if !base.starts_with("https://") {
@@ -57,7 +134,7 @@ pub fn map_url(mirror: &str, map_name: &str) -> Result<String, String> {
         // from. Fetching it over a channel anyone can rewrite in flight is not
         // a trade worth offering, even with the checksum check behind it —
         // demos that state no checksum would have nothing behind it at all.
-        return Err(crate::messages::MAP_MIRRORS_MUST_BE_HTTPS.to_string());
+        return Err(FetchMapError::MirrorNotHttps);
     }
     Ok(format!("{}/maps/{}.bsp", base, map_name))
 }
@@ -81,7 +158,7 @@ pub fn fetch_map(
     expected: Option<u32>,
     maps_dir: &Path,
     mirror: &str,
-) -> Result<FetchOutcome, String> {
+) -> Result<FetchOutcome, FetchMapError> {
     let request = MapRequest {
         map_name,
         expected,
@@ -109,7 +186,7 @@ pub fn fetch_map_with_progress(
     request: &MapRequest<'_>,
     control: Control<'_>,
     on_step: &mut dyn FnMut(FetchStep),
-) -> Result<FetchOutcome, String> {
+) -> Result<FetchOutcome, FetchMapError> {
     let url = map_url(request.mirror, request.map_name)?;
     fetch_from(&url, request, control, on_step)
 }
@@ -121,7 +198,7 @@ fn fetch_from(
     request: &MapRequest<'_>,
     control: Control<'_>,
     on_step: &mut dyn FnMut(FetchStep),
-) -> Result<FetchOutcome, String> {
+) -> Result<FetchOutcome, FetchMapError> {
     let MapRequest {
         map_name,
         expected,
@@ -145,38 +222,46 @@ fn fetch_from(
         });
     }
 
-    std::fs::create_dir_all(maps_dir)
-        .map_err(|e| crate::messages::labeled(maps_dir.display(), e))?;
+    std::fs::create_dir_all(maps_dir).map_err(|e| FetchMapError::io(maps_dir, e))?;
 
-    let body = download(url, control, on_step).map_err(|e| e.to_string())?;
+    let body = download(url, control, on_step)?;
     if (control.is_cancelled)() {
-        return Err(DownloadError::Cancelled.to_string());
+        return Err(FetchMapError::Cancelled);
     }
     on_step(FetchStep::Checking);
 
     // What arrived, not what was asked for. A mirror can serve an error page
     // with a 200, and an error page is not a map.
-    let checksum =
-        bsp::map_checksum(&body).map_err(|e| crate::messages::served_unreadable_bsp(url, e))?;
-    bsp::Bsp::parse(&body).map_err(|e| crate::messages::served_unparseable_map(url, e))?;
+    let checksum = bsp::map_checksum(&body).map_err(|e| FetchMapError::UnreadableBsp {
+        url: url.to_string(),
+        error: e.to_string(),
+    })?;
+    bsp::Bsp::parse(&body).map_err(|e| FetchMapError::UnparseableMap {
+        url: url.to_string(),
+        error: e.to_string(),
+    })?;
 
     if let Some(want) = expected
         && checksum != want
     {
-        return Err(crate::messages::served_wrong_build(url, checksum, want));
+        return Err(FetchMapError::WrongBuild {
+            url: url.to_string(),
+            got: checksum,
+            want,
+        });
     }
 
     // Write beside the target so the rename cannot cross a volume, then move
     // the old file aside before putting the new one in place.
     let scratch = maps_dir.join(format!("{}{}", map_name, SCRATCH_SUFFIX));
     {
-        let mut file = std::fs::File::create(&scratch)
-            .map_err(|e| crate::messages::labeled(scratch.display(), e))?;
+        let mut file =
+            std::fs::File::create(&scratch).map_err(|e| FetchMapError::io(&scratch, e))?;
         file.write_all(&body)
             .and_then(|_| file.sync_all())
             .map_err(|e| {
                 let _ = std::fs::remove_file(&scratch);
-                crate::messages::labeled(scratch.display(), e)
+                FetchMapError::io(&scratch, e)
             })?;
     }
 
@@ -186,14 +271,17 @@ fn fetch_from(
         let aside = maps_dir.join(format!("{}.{:08x}.bsp.bak", map_name, previous));
         std::fs::rename(&target, &aside).map_err(|e| {
             let _ = std::fs::remove_file(&scratch);
-            crate::messages::could_not_move_existing_aside(target.display(), e)
+            FetchMapError::MoveAside {
+                target: target.clone(),
+                error: e.to_string(),
+            }
         })?;
         replaced = Some(aside);
     }
 
     std::fs::rename(&scratch, &target).map_err(|e| {
         let _ = std::fs::remove_file(&scratch);
-        crate::messages::labeled(target.display(), e)
+        FetchMapError::io(&target, e)
     })?;
 
     Ok(FetchOutcome {
@@ -344,7 +432,8 @@ mod tests {
         let url = local_mirror(100_000, vec![0u8; 100]);
         let err =
             fetch_from(&url, &request(&dir), stall_of(300, &|| false), &mut |_| {}).unwrap_err();
-        assert!(err.contains("sent nothing"), "{err}");
+        assert!(matches!(err, FetchMapError::Stalled { .. }), "{err:?}");
+        assert!(err.to_string().contains("sent nothing"), "{err}");
         assert_untouched(&dir, &own);
     }
 
@@ -368,7 +457,7 @@ mod tests {
             &mut |_| {},
         )
         .unwrap_err();
-        assert_eq!(err, DownloadError::Cancelled.to_string());
+        assert_eq!(err, FetchMapError::Cancelled);
         assert!(started.elapsed() < std::time::Duration::from_secs(3));
         assert_untouched(&dir, &own);
     }
@@ -395,7 +484,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(err, DownloadError::Cancelled.to_string());
+        assert_eq!(err, FetchMapError::Cancelled);
         assert_untouched(&dir, &own);
 
         let in_check = Cell::new(false);
@@ -414,5 +503,101 @@ mod tests {
         assert_eq!(std::fs::read(&outcome.installed).unwrap(), map);
         assert!(outcome.replaced.is_some());
         assert!(!dir.join("dod_test.bsp.part").exists());
+    }
+
+    #[test]
+    fn each_error_kind_says_what_failed() {
+        use std::time::Duration;
+        let url = "https://example.com/dod/maps/dod_test.bsp".to_string();
+        let cases: Vec<(FetchMapError, Vec<&str>)> = vec![
+            (
+                FetchMapError::BadName("a b".into()),
+                vec!["a b", "not a usable map name"],
+            ),
+            (FetchMapError::MirrorNotHttps, vec!["https"]),
+            (
+                FetchMapError::Stalled {
+                    url: url.clone(),
+                    after: Duration::from_secs(20),
+                },
+                vec!["dod_test.bsp", "sent nothing"],
+            ),
+            (
+                FetchMapError::DownloadFailed("boom: 404".into()),
+                vec!["boom: 404"],
+            ),
+            (FetchMapError::Cancelled, vec![]),
+            (
+                FetchMapError::UnreadableBsp {
+                    url: url.clone(),
+                    error: "short".into(),
+                },
+                vec!["not a readable BSP", "short"],
+            ),
+            (
+                FetchMapError::UnparseableMap {
+                    url: url.clone(),
+                    error: "bad lump".into(),
+                },
+                vec!["does not parse as a map", "bad lump"],
+            ),
+            (
+                FetchMapError::WrongBuild {
+                    url,
+                    got: 0xaa,
+                    want: 0xbb,
+                },
+                vec!["000000aa", "000000bb", "not installing it"],
+            ),
+            (
+                FetchMapError::Io {
+                    path: PathBuf::from("maps/x.bsp"),
+                    error: "denied".into(),
+                },
+                vec!["x.bsp", "denied"],
+            ),
+            (
+                FetchMapError::MoveAside {
+                    target: PathBuf::from("maps/x.bsp"),
+                    error: "busy".into(),
+                },
+                vec!["could not move the existing", "busy"],
+            ),
+        ];
+        for (err, parts) in cases {
+            let text = err.to_string();
+            assert!(!text.is_empty(), "{err:?}");
+            for part in parts {
+                assert!(text.contains(part), "{err:?} -> {text}");
+            }
+        }
+        assert_eq!(
+            FetchMapError::Cancelled.to_string(),
+            DownloadError::Cancelled.to_string()
+        );
+    }
+
+    #[test]
+    fn only_a_cancel_counts_as_cancelled() {
+        assert!(FetchMapError::Cancelled.is_cancelled());
+        assert!(!FetchMapError::MirrorNotHttps.is_cancelled());
+        assert!(FetchMapError::from(DownloadError::Cancelled).is_cancelled());
+        let stalled = DownloadError::Stalled {
+            url: "u".into(),
+            after: Duration::from_secs(1),
+        };
+        assert!(!FetchMapError::from(stalled).is_cancelled());
+    }
+
+    #[test]
+    fn a_refused_name_and_mirror_are_typed() {
+        assert_eq!(
+            map_url(DEFAULT_MIRROR, "../x").unwrap_err(),
+            FetchMapError::BadName("../x".into())
+        );
+        assert_eq!(
+            map_url("http://x/dod/", "dod_anzio").unwrap_err(),
+            FetchMapError::MirrorNotHttps
+        );
     }
 }
