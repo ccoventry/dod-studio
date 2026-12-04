@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { formatPreviewSize } from './capture_pane_logic.js';
+import { markBlockCaptured } from './take_index.js';
+import { formatPreviewSize, batchMarkedText } from './capture_pane_logic.js';
 
 describe('formatPreviewSize', () => {
   it('shows megabytes to two decimals', () => {
@@ -9,32 +10,30 @@ describe('formatPreviewSize', () => {
   });
 });
 
-describe('batch marked count (#1667)', () => {
-  it('adds the per-clip marks to the end-of-batch ones', async () => {
-    const { addClipMarked, batchMarkedCount } = await import('./capture_pane_logic.js');
-    const dispatch = {};
-    addClipMarked(dispatch, 1);
-    addClipMarked(dispatch, 1);
-    expect(batchMarkedCount(dispatch, 1)).toBe(3);
+describe('batchMarkedText (#1667)', () => {
+  const block = (i) => ({ take_key: `s/b${i}`, source_streak_indices: [i] });
+  const newDispatch = () => ({ sessionId: 's', streaks: [1, 2, 3].map((n) => ({ player_index: 1, start_tick: n, end_tick: n + 1 })), demoPaths: ['d1', 'd1', 'd1'] });
+
+  it('counts the highlights marked per clip as well as at the end', () => {
+    const dispatch = newDispatch();
+    [0, 1].forEach((i) => markBlockCaptured(block(i), dispatch, {}));
+    [0, 1, 2].forEach((i) => markBlockCaptured(block(i), dispatch, {}));
+    expect(batchMarkedText(dispatch)).toBe(' 3 highlight(s) marked Captured.');
   });
 
-  it('is just the end count with no per-clip marks or no dispatch', async () => {
-    const { addClipMarked, batchMarkedCount } = await import('./capture_pane_logic.js');
-    addClipMarked(null, 2);
-    addClipMarked({}, 0);
-    expect(batchMarkedCount({}, 2)).toBe(2);
-    expect(batchMarkedCount(null, 0)).toBe(0);
+  it('counts a highlight once when its status was reset between the two passes', () => {
+    const dispatch = newDispatch();
+    markBlockCaptured(block(0), dispatch, {});
+    delete dispatch.streaks[0].status;
+    [0, 1, 2].forEach((i) => markBlockCaptured(block(i), dispatch, {}));
+    expect(batchMarkedText(dispatch)).toBe(' 3 highlight(s) marked Captured.');
   });
 
-  it('counts a 3-highlight batch fully when two were marked per clip', async () => {
-    const { addClipMarked, batchMarkedCount } = await import('./capture_pane_logic.js');
-    const { markBlockCaptured } = await import('./take_index.js');
-    const streaks = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
-    const dispatch = { sessionId: 's', streaks, demoPaths: ['d1', 'd1', 'd1'] };
-    [0, 1].forEach((i) => addClipMarked(dispatch, markBlockCaptured({ take_key: `s/b${i}`, source_streak_indices: [i] }, dispatch, {}).advanced));
-    let atEnd = 0;
-    [0, 1, 2].forEach((i) => { atEnd += markBlockCaptured({ take_key: `s/b${i}`, source_streak_indices: [i] }, dispatch, {}).advanced; });
-    expect(atEnd).toBe(1);
-    expect(batchMarkedCount(dispatch, atEnd)).toBe(3);
+  it('says nothing when no highlight was marked', () => {
+    expect(batchMarkedText(newDispatch())).toBe('');
+  });
+
+  it('says nothing without a dispatch', () => {
+    expect(batchMarkedText(null)).toBe('');
   });
 });

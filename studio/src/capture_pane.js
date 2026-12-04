@@ -22,7 +22,7 @@ import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
 import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
 import { STRINGS } from './strings.js';
-import { MAX_PROBLEM_PATHS_SHOWN, addClipMarked, batchMarkedCount } from './capture_pane_logic.js';
+import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText } from './capture_pane_logic.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
 import { requestFinishClips, finishSummary } from './finish_clips.js';
@@ -765,7 +765,6 @@ export function markClipCaptured(clip) {
   if (!clip || !lastDispatch || clip.session_id !== lastDispatch.sessionId) return;
   const takeIndex = currentGetTakeIndex ? currentGetTakeIndex() : null;
   const { advanced, markCleared } = markBlockCaptured(clip, lastDispatch, takeIndex);
-  addClipMarked(lastDispatch, advanced);
   if ((advanced > 0 || markCleared) && currentOnStatusChange) currentOnStatusChange();
 }
 
@@ -1103,7 +1102,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         if (currentOnStatusChange) currentOnStatusChange();
       }
 
-      const marked = batchMarkedCount(lastDispatch, advanced) > 0 ? STRINGS.CAPTURE.highlightsMarkedCaptured(batchMarkedCount(lastDispatch, advanced)) : '';
+      const marked = batchMarkedText(lastDispatch);
       if (captured < total) {
         // An info toast when a Cancel is all that left clips without a take (#1434).
         const toast = takesShortfallToast(payload, captured, total);

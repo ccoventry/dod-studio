@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 // belongs to another area into its own module, or raise the number with the
 // reason in the PR. Each is the size on the day it was set plus about 3%.
 const CEILINGS = {
-  'capture_pane.js': 1407,
+  'capture_pane.js': 1405,
   'hd_pane.js': 1350,
   'render_pane.js': 1200,
   'overviews_pane.js': 1150,
