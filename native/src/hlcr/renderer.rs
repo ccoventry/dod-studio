@@ -627,7 +627,9 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
     // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
     // block a plain file copy.
     if !job.is_source_copy && !is_global && (!ffmpeg_path.exists() || !ffmpeg_path.is_file()) {
-        return Err(format!("FFmpeg not found at: {}", ffmpeg_path.display()));
+        return Err(crate::messages::render::ffmpeg_not_found_at(
+            ffmpeg_path.display(),
+        ));
     }
     if !job.take_folder.exists() || !job.take_folder.is_dir() {
         return Err(format!(

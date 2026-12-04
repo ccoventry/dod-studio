@@ -42,13 +42,25 @@ pub async fn save_settings(
     // "Resumable renders" reaches a running batch's next renders the same way
     // (#1451).
     let resumable = render.resumable();
+    // The FFmpeg path reaches the batch's retries and next renders (#1658).
+    let ffmpeg = render.ffmpeg();
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut settings = settings;
+        let mut guard = lock_or_recover(&inner_arc);
+        // Under the lock like the export folders, so two saves close together
+        // leave renders on the value the file holds, with nothing slow before
+        // the lock (a stat of a path on a dead share took 21 s and let an older
+        // save land last, #1689); before anything that can refuse the save,
+        // since the form already shows this path and the queue reads it.
+        if ffmpeg.saved(&settings.ffmpeg_path) {
+            native::log_markdown(&messages::render::ffmpeg_setting_changed(
+                settings.ffmpeg_path.as_deref(),
+            ));
+        }
         // Refused before anything is written: a game folder that is a path
         // would put the launch and every file Studio writes somewhere other
         // than beside hl.exe (#402).
         native::shared::paths::validate_game_folder(&settings.game_folder)?;
-        let mut guard = lock_or_recover(&inner_arc);
         // The frontend doesn't carry this field; the loaded value stands, or a
         // migration would run again at every start.
         settings.settings_migrations = guard.settings_migrations.max(settings.settings_migrations);

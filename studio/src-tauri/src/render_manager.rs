@@ -10,6 +10,7 @@
 // for the batch's duration.
 
 use crate::render_export_dirs::LiveExportDirs;
+use crate::render_live_ffmpeg::{FfmpegInUse, LiveFfmpegPath, path_for_setting};
 use crate::render_live_resumable::LiveResumable;
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::{RenderJobStatus as AutosaveJobStatus, RenderSessionData};
@@ -65,6 +66,8 @@ pub struct RenderBatchPayload {
     #[serde(default)]
     pub custom_codec_args: String,
     pub fps: u32,
+    /// Only the FFmpeg for a state before Settings load; Settings' own is
+    /// followed from Start on (#1658).
     pub ffmpeg_path: Option<String>,
     /// JIT multi-drive export pool, priority order — `run_render_job` picks
     /// the first entry with 20 GiB+ free.
@@ -74,27 +77,6 @@ pub struct RenderBatchPayload {
     /// file of each of those takes is named after its highlight.
     #[serde(default)]
     pub clip_names: std::collections::HashMap<String, String>,
-}
-
-/// Resolve the FFmpeg binary path using the same fallback chain as the
-/// legacy `settings::resolve_ffmpeg_path()`: override → bundled local →
-/// system PATH.
-pub(crate) fn resolve_ffmpeg(override_path: Option<&String>) -> PathBuf {
-    if let Some(p) = override_path {
-        let pb = PathBuf::from(p);
-        if !p.trim().is_empty() && pb.exists() {
-            return pb;
-        }
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
-    {
-        let local = parent.join("local/tools/ffmpeg.exe");
-        if local.exists() {
-            return local;
-        }
-    }
-    PathBuf::from("ffmpeg")
 }
 
 // ── Per-job runtime state ───────────────────────────────────────────────────
@@ -391,6 +373,7 @@ pub struct RenderManager {
     export_dirs: LiveExportDirs,
     /// "Resumable renders" as Settings saved it last (#1451).
     resumable: LiveResumable,
+    ffmpeg: LiveFfmpegPath,
 }
 
 /// One render job of a take, for Render While Capturing's space check (#861).
@@ -433,7 +416,8 @@ struct PerJob {
 
 /// The config `job` renders with: codec and fps from the job itself, not
 /// the batch's shared config (see the comment on `RenderJobRuntime`), and
-/// `per_job`. The rest (FFmpeg path, source folder) is the batch's.
+/// `per_job`. The rest (FFmpeg path, source folder) is the batch's: the
+/// scheduler keeps its FFmpeg current each pass (`FfmpegInUse`).
 fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) -> RenderConfig {
     RenderConfig {
         export_directories: per_job.export_directories,
@@ -480,6 +464,7 @@ impl RenderManager {
             room_volume: Arc::new(RwLock::new(None)),
             export_dirs: LiveExportDirs::default(),
             resumable: LiveResumable::default(),
+            ffmpeg: LiveFfmpegPath::default(),
         }
     }
 
@@ -508,6 +493,11 @@ impl RenderManager {
     /// and `save_settings` update: each render reads it as it starts.
     pub(crate) fn resumable(&self) -> LiveResumable {
         self.resumable.clone()
+    }
+
+    /// FFmpeg as Settings has it (#1658), read again by Start and each render.
+    pub(crate) fn ffmpeg(&self) -> LiveFfmpegPath {
+        self.ffmpeg.clone()
     }
 
     /// The volume (`volume_of`) a capture holds for room on, whose takes'
@@ -666,7 +656,8 @@ impl RenderManager {
         if starting == 0 {
             return Err(crate::messages::NOTHING_QUEUED_TO_RENDER.to_string());
         }
-        match lock_or_recover(&self.last_config).clone() {
+        let queued = lock_or_recover(&self.last_config).clone();
+        match queued {
             Some(mut config) => {
                 // The folders Settings has now, not the ones the last scan
                 // brought (#1430).
@@ -943,7 +934,12 @@ fn apply_render_update(
 /// FFmpegs running (`share_for`, so a lone one gets them all) and keeping
 /// that share current for the segments (#1512), and tears down (wake lock,
 /// autosave lockfile) once nothing is Rendering or Queued.
-fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConfig) {
+fn spawn_scheduler(
+    app: AppHandle,
+    handles: SchedulerHandles,
+    mut config: RenderConfig,
+    mut ffmpeg: FfmpegInUse,
+) {
     tokio::spawn(async move {
         let (tx, rx) = std::sync::mpsc::channel::<RenderUpdate>();
         // Takes with a job that finished in this run, for the automatic take
@@ -952,6 +948,7 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
         // The export pool follows Settings while the batch runs (#1430):
         // Render While Capturing keeps one batch going for days.
         let mut export_dirs = handles.export_dirs.follow(&config.export_directories);
+        // So does the FFmpeg (#1658): a Retry after fixing the setting runs it.
         // Each take folder's volume, looked up once (it asks Windows): the
         // start order reads it under the jobs lock every pass while a capture
         // holds (#1438).
@@ -1027,6 +1024,8 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
             if exports_changed {
                 log_markdown(&crate::messages::render::export_dirs_changed(&exports_now));
             }
+            // Once a pass, before the jobs lock: every job of it runs the same.
+            ffmpeg.apply_for(&app, &mut config, handles.resumable.is_on());
             let started_any = {
                 let mut guard = lock_or_recover(&handles.jobs);
                 // FFmpegs, not rows: a segmented render may run several (#1512).
@@ -1371,9 +1370,7 @@ async fn scan_and_merge(
         }))
         .await?;
 
-    let ffmpeg_path = resolve_ffmpeg(payload.ffmpeg_path.as_ref())
-        .to_string_lossy()
-        .into_owned();
+    let ffmpeg_path = path_for_setting(&payload.ffmpeg_path);
     let export_directories: Vec<PathBuf> = payload
         .export_directories
         .iter()
@@ -1522,8 +1519,9 @@ fn first_wave_pieces(
 /// Starts the scheduler on whatever `queue_render_batch` already staged.
 /// Takes no settings of its own — a queued job carries its own
 /// codec/fps snapshot (including any Skip toggle applied while it sat
-/// Queued), and batch-wide infrastructure (ffmpeg path, export pool,
-/// concurrency) came from `queue_render_batch`'s payload via `last_config`.
+/// Queued); concurrency and the source folder come from the queue payload
+/// via `last_config`, while the FFmpeg and the export folders are Settings' as
+/// they are at Start (#1658, #1430) and are followed while the batch runs.
 ///
 /// Every Queued row renders (#70): the tick boxes scope Cancel, Retry,
 /// Remove and Delete, not Start. A row to leave out is cancelled or removed.
@@ -1543,6 +1541,9 @@ pub async fn start_queued_render(
             return Err(e);
         }
     };
+    let started = state.ffmpeg().start_for(&app, config).await;
+    let (config, ffmpeg) =
+        started.inspect_err(|_| state.is_rendering.store(false, Ordering::SeqCst))?;
     // "Resumable renders" (#1451) as Settings has it now. Each render reads
     // it again as it starts (`job_config`), so a change reaches a running
     // batch's next renders; this is the value for the room made up front and
@@ -1589,7 +1590,7 @@ pub async fn start_queued_render(
     });
     state.global_cancel.store(false, Ordering::SeqCst);
     *lock_or_recover(&state.wake_lock) = hold_render_wake_lock();
-    spawn_scheduler(app, state.handles(), config);
+    spawn_scheduler(app, state.handles(), config, ffmpeg);
 
     Ok(())
 }

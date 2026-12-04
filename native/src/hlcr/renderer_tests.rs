@@ -977,7 +977,7 @@ async fn refusals_before_any_work_send_one_finished_with_their_text() {
     .await;
     only_refusal(
         &updates,
-        &format!("FFmpeg not found at: {}", missing_ffmpeg.display()),
+        &crate::messages::render::ffmpeg_not_found_at(missing_ffmpeg.display()),
     );
 
     // Skip never runs FFmpeg, so a bad path doesn't stop it; the missing
