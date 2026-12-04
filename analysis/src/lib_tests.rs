@@ -96,50 +96,49 @@ fn library_demo(name: &str) -> std::path::PathBuf {
 #[cfg(test)]
 mod library_demo_tests {
     use super::*;
+    use std::path::{Path, PathBuf};
 
-    fn folder_with(label: &str, files: &[&str]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("lib_demo_{label}_{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        for f in files {
-            fs::write(dir.join(f), b"x").unwrap();
-        }
-        dir
+    /// The tracked fixtures folder: holds `ci_fixture.dem` and
+    /// `dodstudio_benchmark_anzio.dem`, so the lookup is tested on real files
+    /// without making scratch folders.
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-fixtures")
+    }
+
+    fn nowhere() -> PathBuf {
+        fixtures().join("no_such_folder")
     }
 
     #[test]
     fn a_demo_in_the_env_folder_is_found_before_the_fallback() {
-        let env = folder_with("env_first", &["a.dem"]);
-        let fallback = folder_with("env_first_fb", &["a.dem"]);
+        let fallback = fixtures().join("../test-fixtures");
         assert_eq!(
-            find_library_demo("a.dem", Some(&env), &fallback),
-            Ok(env.join("a.dem"))
+            find_library_demo("ci_fixture.dem", Some(&fixtures()), &fallback),
+            Ok(fixtures().join("ci_fixture.dem"))
         );
     }
 
     #[test]
     fn a_demo_only_in_the_fallback_is_found_when_the_env_folder_lacks_it() {
-        let env = folder_with("env_lacks", &["other.dem"]);
-        let fallback = folder_with("env_lacks_fb", &["a.dem"]);
         assert_eq!(
-            find_library_demo("a.dem", Some(&env), &fallback),
-            Ok(fallback.join("a.dem"))
+            find_library_demo("ci_fixture.dem", Some(&nowhere()), &fixtures()),
+            Ok(fixtures().join("ci_fixture.dem"))
         );
     }
 
     #[test]
     fn an_env_variable_naming_one_file_means_the_folder_holding_it() {
-        let env = folder_with("env_file", &["one.dem", "a.dem"]);
-        let fallback = folder_with("env_file_fb", &[]);
+        let one_file = fixtures().join("ci_fixture.dem");
         assert_eq!(
-            find_library_demo("a.dem", Some(&env.join("one.dem")), &fallback),
-            Ok(env.join("a.dem"))
+            find_library_demo("dodstudio_benchmark_anzio.dem", Some(&one_file), &nowhere()),
+            Ok(fixtures().join("dodstudio_benchmark_anzio.dem"))
         );
     }
 
     #[test]
     fn a_demo_in_neither_folder_names_both() {
-        let env = folder_with("neither", &[]);
-        let fallback = folder_with("neither_fb", &[]);
+        let env = nowhere();
+        let fallback = fixtures().join("also_no_folder");
         let why = find_library_demo("a.dem", Some(&env), &fallback).unwrap_err();
         assert!(why.contains(&env.display().to_string()), "{why}");
         assert!(why.contains(&fallback.display().to_string()), "{why}");
