@@ -120,20 +120,46 @@ public static class NameplateMergeTest
         CheckBool("a run starting before the nameplate is not covered", false, EntryPoint.Covers(1000, 3000, 500, 2000));
 
         // #1647: an event over the span covers it unless it is another listed player's nameplate.
-        EntryPoint.PlateSet known = new EntryPoint.PlateSet();
-        known.Keys.Add(EntryPoint.PathKey("G:/p/a.png")); known.Names.Add("a.png");
-        known.Keys.Add(EntryPoint.PathKey("G:/p/c.png")); known.Names.Add("c.png");
-        CheckBool("a clip under another player's nameplate is not covered", false, EntryPoint.CoversRun(true, 20000, 23000, 21000, 23000));
-        CheckBool("a nameplate that is not another player's covers the span", true, EntryPoint.CoversRun(false, 20000, 23000, 21000, 23000));
-        CheckBool("not covering stays not covering", false, EntryPoint.CoversRun(false, 22000, 23000, 21000, 23000));
-        CheckBool("the run's own picture is not another player's", false, EntryPoint.IsOtherPlayersPicture("G:/p/a.png", "G:/p/a.png", known));
-        CheckBool("the same picture in another spelling is not another player's", false, EntryPoint.IsOtherPlayersPicture("g:" + (char)92 + "P" + (char)92 + "A.PNG", "G:/p/a.png", known));
-        CheckBool("another listed player's picture is", true, EntryPoint.IsOtherPlayersPicture("G:/p/c.png", "G:/p/a.png", known));
-        CheckBool("another player's picture at a moved path (same file name) is", true, EntryPoint.IsOtherPlayersPicture("H:/moved/c.png", "G:/p/a.png", known));
-        CheckBool("the run's own picture at a moved path is not", false, EntryPoint.IsOtherPlayersPicture("H:/moved/a.png", "G:/p/a.png", known));
-        CheckBool("a picture in no clip list is not", false, EntryPoint.IsOtherPlayersPicture("G:/p/mine.png", "G:/p/a.png", known));
-        CheckBool("generated media (no file) is not", false, EntryPoint.IsOtherPlayersPicture(null, "G:/p/a.png", known));
-        CheckBool("no file name is not", false, EntryPoint.IsOtherPlayersPicture("", "G:/p/a.png", known));
+        List<string[]> pairs = new List<string[]>();
+        pairs.Add(new string[] { "G:/p/a.png", "A" });
+        pairs.Add(new string[] { "G:/p/c.png", "C" });
+        pairs.Add(new string[] { "G:/p/a.png", "A" });
+        pairs.Add(new string[] { null, "HUD" });
+        pairs.Add(new string[] { "G:/p/a_old.png", "A" });
+        pairs.Add(new string[] { "G:/m00cat/nameplate.png", "m" });
+        pairs.Add(new string[] { "G:/dyelife/nameplate.png", "d" });
+        pairs.Add(new string[] { "G:/x/shared.png", "P1" });
+        pairs.Add(new string[] { "G:/y/shared.png", "P2" });
+        EntryPoint.PlateSet known = EntryPoint.PlatesOf(pairs);
+        CheckBool("PlatesOf lists each picture of a player once and skips no picture", true, known.Entries.Count == 7);
+        CheckBool("the run's own picture is not another player's", false, EntryPoint.IsOtherPlayersPicture("G:/p/a.png", "G:/p/a.png", "A", known));
+        CheckBool("the same picture in another spelling is not another player's", false, EntryPoint.IsOtherPlayersPicture("g:" + (char)92 + "P" + (char)92 + "A.PNG", "G:/p/a.png", "A", known));
+        CheckBool("another listed player's picture is", true, EntryPoint.IsOtherPlayersPicture("G:/p/c.png", "G:/p/a.png", "A", known));
+        CheckBool("another player's picture at a moved path (same file name) is", true, EntryPoint.IsOtherPlayersPicture("H:/moved/c.png", "G:/p/a.png", "A", known));
+        CheckBool("the run's own picture at a moved path is not", false, EntryPoint.IsOtherPlayersPicture("H:/moved/a.png", "G:/p/a.png", "A", known));
+        CheckBool("a picture in no clip list is not", false, EntryPoint.IsOtherPlayersPicture("G:/p/mine.png", "G:/p/a.png", "A", known));
+        CheckBool("generated media (no file) is not", false, EntryPoint.IsOtherPlayersPicture(null, "G:/p/a.png", "A", known));
+        CheckBool("no file name is not", false, EntryPoint.IsOtherPlayersPicture("", "G:/p/a.png", "A", known));
+        CheckBool("another listed player's picture with the same file name in another folder is", true, EntryPoint.IsOtherPlayersPicture("G:/m00cat/nameplate.png", "G:/dyelife/nameplate.png", "d", known));
+        CheckBool("a moved picture whose name two listed players share is not (ours or unknown)", false, EntryPoint.IsOtherPlayersPicture("H:/moved/shared.png", "G:/x/shared.png", "P1", known));
+        CheckBool("one player's older picture, still listed, is not another player's", false, EntryPoint.IsOtherPlayersPicture("G:/p/a_old.png", "G:/p/a_new.png", "A", known));
+        CheckBool("a listed picture is another's when the run has no player name", true, EntryPoint.IsOtherPlayersPicture("G:/p/c.png", "G:/p/a.png", null, known));
+        CheckBool("two players sharing one picture: not another's for either", false, EntryPoint.IsOtherPlayersPicture("G:/x/shared.png", "G:/p/a.png", "P1", known));
+
+        // ProtectsPlate(other, plateStart, plateEnd, [clip start, end] of the plate's player's clips)
+        List<double[]> under = new List<double[]>(); under.Add(new double[] { 20000, 22000 });
+        List<double[]> away = new List<double[]>(); away.Add(new double[] { 30000, 32000 });
+        CheckBool("another player's nameplate with that player's clip under it stays", true, EntryPoint.ProtectsPlate(true, 20000, 22000, under));
+        CheckBool("another player's nameplate with none of that player's clips under it is stale", false, EntryPoint.ProtectsPlate(true, 20000, 22000, away));
+        CheckBool("another player's nameplate with no clips at all is stale", false, EntryPoint.ProtectsPlate(true, 20000, 22000, new List<double[]>()));
+        CheckBool("a nameplate that is not another's is never protected", false, EntryPoint.ProtectsPlate(false, 20000, 22000, under));
+
+        // StartsBeforeAndReaches(evStart, evEnd, runStart, tolerance)
+        CheckBool("a nameplate starting before the run and reaching into it is counted", true, EntryPoint.StartsBeforeAndReaches(19000, 22000, 20000, 66.7));
+        CheckBool("one that only touches the run's start is not", false, EntryPoint.StartsBeforeAndReaches(18000, 20000, 20000, 66.7));
+        CheckBool("one reaching in less than the join gap is not", false, EntryPoint.StartsBeforeAndReaches(19000, 20050, 20000, 66.7));
+        CheckBool("one starting at the run's start is not (it is a replace candidate)", false, EntryPoint.StartsBeforeAndReaches(20000, 23000, 20000, 66.7));
+
         CheckBool("PathKey folds slashes and case", true, EntryPoint.PathKey("G:/Plates/A.png") == EntryPoint.PathKey("g:" + (char)92 + "plates" + (char)92 + "a.PNG"));
         CheckBool("PathKey folds .. and doubled slashes", true, EntryPoint.PathKey("G:/plates/x/../a.png") == EntryPoint.PathKey("G://plates/a.png"));
         CheckBool("PathKey keeps different folders apart", false, EntryPoint.PathKey("G:/p/a.png") == EntryPoint.PathKey("G:/q/a.png"));

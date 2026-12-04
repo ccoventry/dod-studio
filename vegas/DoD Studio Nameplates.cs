@@ -161,7 +161,7 @@ public class EntryPoint
         int alreadyThere = 0;
         foreach (Run run in runs)
         {
-            if (existing != null && HasNameplate(existing, run.Start, run.Length, matched[run.Events[0]].Nameplate, known)) alreadyThere++;
+            if (existing != null && HasNameplate(existing, run.Start, run.Length, matched[run.Events[0]].Nameplate, matched[run.Events[0]].Player, known)) alreadyThere++;
             else todo.Add(run);
         }
 
@@ -187,12 +187,23 @@ public class EntryPoint
                     // clip before they were joined, or over a clip since
                     // stretched) are replaced by the new one, not left under
                     // it. Collected first, so the new event isn't among them,
-                    // and removed only once the new one is in.
+                    // and removed only once the new one is in. Another listed
+                    // player's nameplate with that player's clip still under
+                    // it is kept and counted, never replaced.
                     List<TrackEvent> old = new List<TrackEvent>();
+                    ClipEntry own = matched[run.Events[0]];
+                    double runStart = run.Start.ToMilliseconds();
+                    double runEnd = (run.Start + run.Length).ToMilliseconds();
+                    foreach (TrackEvent ev in track.Events)
+                    {
+                        // One that starts before the clip and reaches into it
+                        // stays, and is counted so the box can say so.
+                        if (StartsBeforeAndReaches(ev.Start.ToMilliseconds(), ev.End.ToMilliseconds(), runStart, tolerance)) keptOverlapping++;
+                    }
                     foreach (TrackEvent ev in StartingInside(track, run.Start, run.Length))
                     {
                         bool otherClips = addedNow.Contains(ev) || FitsAnotherClip(ev, run, everyClip, manifests);
-                        bool otherPlayer = IsOtherPlayersPlate(ev, matched[run.Events[0]].Nameplate, known);
+                        bool otherPlayer = ProtectsPlate(IsOtherPlayersPlate(ev, own.Nameplate, own.Player, known), ev.Start.ToMilliseconds(), ev.End.ToMilliseconds(), ClipsOfPicture(ev, run, everyClip, manifests));
                         if (Replaces(ev.Start.ToMilliseconds(), ev.End.ToMilliseconds(), run.Start.ToMilliseconds(), (run.Start + run.Length).ToMilliseconds(), tolerance, otherClips, otherPlayer)) old.Add(ev);
                         else keptOverlapping++;
                     }
@@ -223,64 +234,132 @@ public class EntryPoint
 
     /// True when `track` has an event over this start and length, or one that
     /// covers all of it (the exact match is the common case), unless that
-    /// event is another listed player's nameplate (#1647). `plate` is the
-    /// run's own nameplate picture.
-    static bool HasNameplate(VideoTrack track, Timecode start, Timecode length, string plate, PlateSet known)
+    /// event is another listed player's nameplate (#1647). `plate` and
+    /// `player` are the run's own picture and player. The times are checked
+    /// first: the picture lookup reads VEGAS properties, and it runs for
+    /// every run and event.
+    static bool HasNameplate(VideoTrack track, Timecode start, Timecode length, string plate, string player, PlateSet known)
     {
+        double from = start.ToMilliseconds();
+        double to = from + length.ToMilliseconds();
         foreach (TrackEvent ev in track.Events)
         {
             double evStart = ev.Start.ToMilliseconds();
-            if (CoversRun(IsOtherPlayersPlate(ev, plate, known), evStart, evStart + ev.Length.ToMilliseconds(), start.ToMilliseconds(), start.ToMilliseconds() + length.ToMilliseconds())) return true;
+            if (Covers(evStart, evStart + ev.Length.ToMilliseconds(), from, to) && !IsOtherPlayersPlate(ev, plate, player, known)) return true;
         }
         return false;
     }
 
-    /// True when an existing event holds the span and isn't another listed
-    /// player's nameplate: a clip under another player's nameplate still
-    /// needs its own (#1647). Anything else over the span counts as before.
-    internal static bool CoversRun(bool otherPlayersPlate, double outerStart, double outerEnd, double start, double end)
+    /// One listed nameplate picture and the player the clip list gives it to.
+    internal class PlateEntry
     {
-        return !otherPlayersPlate && Covers(outerStart, outerEnd, start, end);
+        public string Key;
+        public string Name;
+        public string Player;
     }
 
-    /// The nameplate pictures of every clip-list entry, by full path key and
-    /// by file name (for pictures moved since the list was saved).
+    /// The nameplate pictures of every clip-list entry: by full path key, by
+    /// file name (for pictures moved since the list was saved) and the player.
     internal class PlateSet
     {
-        public List<string> Keys = new List<string>();
-        public List<string> Names = new List<string>();
+        public List<PlateEntry> Entries = new List<PlateEntry>();
     }
 
     static PlateSet KnownPlates(Manifests manifests)
     {
+        List<string[]> pairs = new List<string[]>();
+        foreach (ClipEntry entry in manifests.ByPath.Values) pairs.Add(new string[] { entry.Nameplate, entry.Player });
+        return PlatesOf(pairs);
+    }
+
+    /// The pure part of KnownPlates: `pairs` are (picture path, player name)
+    /// per clip-list entry; entries with no picture add nothing, and one
+    /// picture of one player is listed once.
+    internal static PlateSet PlatesOf(List<string[]> pairs)
+    {
         PlateSet known = new PlateSet();
-        foreach (ClipEntry entry in manifests.ByPath.Values)
+        foreach (string[] pair in pairs)
         {
-            if (string.IsNullOrEmpty(entry.Nameplate)) continue;
-            if (!known.Keys.Contains(PathKey(entry.Nameplate))) known.Keys.Add(PathKey(entry.Nameplate));
-            if (!known.Names.Contains(NameKey(entry.Nameplate))) known.Names.Add(NameKey(entry.Nameplate));
+            if (string.IsNullOrEmpty(pair[0])) continue;
+            string key = PathKey(pair[0]);
+            string player = pair[1] ?? "";
+            bool seen = false;
+            foreach (PlateEntry e in known.Entries) if (e.Key == key && e.Player == player) seen = true;
+            if (seen) continue;
+            PlateEntry entry = new PlateEntry();
+            entry.Key = key; entry.Name = NameKey(pair[0]); entry.Player = player;
+            known.Entries.Add(entry);
         }
         return known;
     }
 
-    /// True when `ev` is a still of a picture that is a listed player's
-    /// nameplate other than the run's own `plate`. An event with no file
-    /// (generated media), a picture in no list, or the run's own picture
-    /// (by path, else by file name) is not.
-    static bool IsOtherPlayersPlate(TrackEvent ev, string plate, PlateSet known)
+    /// True when `ev` is a still of a picture that is another listed player's
+    /// nameplate than the run's own (`plate`, `player`). An event with no file
+    /// (generated media) or a picture in no list is not.
+    static bool IsOtherPlayersPlate(TrackEvent ev, string plate, string player, PlateSet known)
     {
         VideoEvent video = ev as VideoEvent;
         string path = video == null ? null : MediaPath(video);
-        return IsOtherPlayersPicture(path, plate, known);
+        return IsOtherPlayersPicture(path, plate, player, known);
     }
 
-    /// The pure part of IsOtherPlayersPlate: pictures are compared by PathKey,
-    /// else by file name.
-    internal static bool IsOtherPlayersPicture(string path, string plate, PlateSet known)
+    /// The pure part of IsOtherPlayersPlate. A picture at its own listed path
+    /// belongs to the players the list gives it to, whatever its file name;
+    /// only a path in no list falls back to the file name (a moved picture),
+    /// and a moved picture with the run's own file name counts as the run's
+    /// own. A picture is another player's when none of its listed players is
+    /// the run's player (when the list carries no name, the picture decides).
+    internal static bool IsOtherPlayersPicture(string path, string plate, string player, PlateSet known)
     {
         if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(plate)) return false;
-        if (PathKey(path) == PathKey(plate) || NameKey(path) == NameKey(plate)) return false;
-        return known.Keys.Contains(PathKey(path)) || known.Names.Contains(NameKey(path));
+        string key = PathKey(path);
+        if (key == PathKey(plate)) return false;
+        bool listed = false;
+        foreach (PlateEntry e in known.Entries) if (e.Key == key) listed = true;
+        if (!listed && NameKey(path) == NameKey(plate)) return false;
+        bool found = false;
+        foreach (PlateEntry e in known.Entries)
+        {
+            if (listed ? e.Key != key : e.Name != NameKey(path)) continue;
+            found = true;
+            if (!string.IsNullOrEmpty(player) && e.Player == player) return false;
+        }
+        return found;
+    }
+
+    /// True when another player's nameplate is worth keeping: that player has
+    /// a clip (`ownerClips`, [start, end] pairs) still under it. Without one
+    /// it is stale and the usual replace rule applies.
+    internal static bool ProtectsPlate(bool otherPlayers, double plateStart, double plateEnd, List<double[]> ownerClips)
+    {
+        if (!otherPlayers) return false;
+        foreach (double[] clip in ownerClips) if (clip[0] < plateEnd - 0.5 && clip[1] > plateStart + 0.5) return true;
+        return false;
+    }
+
+    /// The [start, end] of every clip outside `run` whose listed picture is
+    /// the one `ev` shows (by path, else file name).
+    static List<double[]> ClipsOfPicture(TrackEvent ev, Run run, List<VideoEvent> everyClip, Manifests manifests)
+    {
+        List<double[]> found = new List<double[]>();
+        VideoEvent video = ev as VideoEvent;
+        string path = video == null ? null : MediaPath(video);
+        if (string.IsNullOrEmpty(path)) return found;
+        foreach (VideoEvent clip in everyClip)
+        {
+            if (run.Events.Contains(clip)) continue;
+            ClipEntry entry = Find(manifests, MediaPath(clip));
+            if (entry == null || entry.Hud || string.IsNullOrEmpty(entry.Nameplate)) continue;
+            if (PathKey(entry.Nameplate) == PathKey(path) || NameKey(entry.Nameplate) == NameKey(path)) found.Add(new double[] { clip.Start.ToMilliseconds(), clip.End.ToMilliseconds() });
+        }
+        return found;
+    }
+
+    /// True when an event starting before the run reaches more than
+    /// `tolerance` into it: it overlaps the new nameplate, and is kept.
+    internal static bool StartsBeforeAndReaches(double evStart, double evEnd, double runStart, double tolerance)
+    {
+        return evStart < runStart - 0.5 && evEnd > runStart + tolerance;
     }
 
     /// True when [outerStart, outerEnd] holds [start, end], give or take half a millisecond.
@@ -685,7 +764,7 @@ public class EntryPoint
         if (splitPieces > 0) text.AppendLine(Count(splitPieces, "split piece") + " joined into the clip before " + (splitPieces == 1 ? "it" : "them") + ".");
         if (samePlayerJoins > 0) text.AppendLine(Count(samePlayerJoins, "clip") + " of the same player joined into the clip before " + (samePlayerJoins == 1 ? "it" : "them") + ".");
         if (oldNameplates > 0) text.AppendLine(Count(oldNameplates, "nameplate") + " from an earlier run under the new ones " + (oldNameplates == 1 ? "was" : "were") + " replaced (Ctrl+Z brings " + (oldNameplates == 1 ? "it" : "them") + " back).");
-        if (keptOverlapping > 0) text.AppendLine(Count(keptOverlapping, "nameplate") + " overlapping the new ones " + (keptOverlapping == 1 ? "was" : "were") + " kept: " + (keptOverlapping == 1 ? "it reaches" : "they reach") + " past the clip or " + (keptOverlapping == 1 ? "belongs" : "belong") + " to another clip. Check " + (keptOverlapping == 1 ? "it" : "them") + " and delete any you don't want.");
+        if (keptOverlapping > 0) text.AppendLine(Count(keptOverlapping, "nameplate") + " overlapping the new ones " + (keptOverlapping == 1 ? "was" : "were") + " kept: " + (keptOverlapping == 1 ? "it reaches" : "they reach") + " past the clip, " + (keptOverlapping == 1 ? "starts" : "start") + " before it, " + (keptOverlapping == 1 ? "belongs" : "belong") + " to another clip or " + (keptOverlapping == 1 ? "shows" : "show") + " another player's picture. Check " + (keptOverlapping == 1 ? "it" : "them") + " and delete any you don't want.");
         if (alreadyThere > 0) text.AppendLine(Count(alreadyThere, "clip") + " already had a nameplate over its exact start and length, so " + (alreadyThere == 1 ? "it was" : "they were") + " left alone.");
         text.AppendLine();
         if (selectedOnly) text.AppendLine("Worked on the " + Count(clipCount, "selected clip") + " only. With nothing selected (Edit > Select None) it does every clip.");
