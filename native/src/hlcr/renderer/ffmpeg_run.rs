@@ -493,7 +493,7 @@ mod tests {
             [
                 "3 progress 25",
                 "3 progress 37",
-                "3 speed 90 fps ()",
+                "3 speed 90 fps (0x)",
                 "3 speed 90 fps (0.3x)"
             ]
         );

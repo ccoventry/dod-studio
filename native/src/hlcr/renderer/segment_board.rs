@@ -80,7 +80,7 @@ impl SegmentBoard {
 }
 
 /// What one running segment's FFmpeg last said.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct Live {
     frames: usize,
     /// FFmpeg's own `fps=` and `speed=` text, and their values.
@@ -89,6 +89,21 @@ struct Live {
     fps: f64,
     speed: f64,
     running: bool,
+}
+
+/// Before FFmpeg's first `fps=` and `speed=`: `0 fps (0x)`, as a one-piece
+/// render's cell starts.
+impl Default for Live {
+    fn default() -> Self {
+        Self {
+            frames: 0,
+            fps_text: "0".to_string(),
+            speed_text: "0x".to_string(),
+            fps: 0.0,
+            speed: 0.0,
+            running: false,
+        }
+    }
 }
 
 /// The row's one progress bar and speed cell across a render's segments,

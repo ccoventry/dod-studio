@@ -92,7 +92,7 @@ impl SegmentRunners {
     /// running than granted; the runner goes back when the slot drops. Under
     /// one lock with the scheduler's [`Self::grant`], so a lowered grant is
     /// never passed.
-    pub(super) fn try_start(&self) -> Option<RunnerSlot> {
+    pub fn try_start(&self) -> Option<RunnerSlot> {
         let r = self.0.as_ref()?;
         let mut runners = lock_or_recover(r);
         if runners.running >= runners.granted.max(1) {
@@ -103,7 +103,7 @@ impl SegmentRunners {
     }
 
     /// Tells the scheduler how many segments are not started yet.
-    pub(super) fn set_unstarted(&self, unstarted: usize) {
+    pub fn set_unstarted(&self, unstarted: usize) {
         if let Some(r) = &self.0 {
             lock_or_recover(r).unstarted = unstarted;
         }
@@ -112,7 +112,7 @@ impl SegmentRunners {
 
 /// One segment's runner, given back when dropped (the segment ended, or
 /// its future was dropped as Studio closes).
-pub(super) struct RunnerSlot(Arc<Mutex<Runners>>);
+pub struct RunnerSlot(Arc<Mutex<Runners>>);
 
 impl Drop for RunnerSlot {
     fn drop(&mut self) {
