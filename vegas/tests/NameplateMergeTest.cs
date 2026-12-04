@@ -119,11 +119,24 @@ public static class NameplateMergeTest
         CheckBool("a longer run is not covered by a shorter nameplate", false, EntryPoint.Covers(1000, 2000, 1000, 3000));
         CheckBool("a run starting before the nameplate is not covered", false, EntryPoint.Covers(1000, 3000, 500, 2000));
 
-        // #1647: a nameplate covers a span only when it is the same player's picture.
-        CheckBool("same player's nameplate covering the span counts", true, EntryPoint.CoversForPlayer("x", "x", 20000, 23000, 21000, 23000));
-        CheckBool("another player's nameplate over the span does not count", false, EntryPoint.CoversForPlayer("x", "y", 20000, 23000, 21000, 23000));
-        CheckBool("an event with no picture does not count", false, EntryPoint.CoversForPlayer(null, "x", 20000, 23000, 21000, 23000));
-        CheckBool("same player but not covering does not count", false, EntryPoint.CoversForPlayer("x", "x", 22000, 23000, 21000, 23000));
+        // #1647: an event over the span covers it unless it is another listed player's nameplate.
+        EntryPoint.PlateSet known = new EntryPoint.PlateSet();
+        known.Keys.Add(EntryPoint.PathKey("G:/p/a.png")); known.Names.Add("a.png");
+        known.Keys.Add(EntryPoint.PathKey("G:/p/c.png")); known.Names.Add("c.png");
+        CheckBool("a clip under another player's nameplate is not covered", false, EntryPoint.CoversRun(true, 20000, 23000, 21000, 23000));
+        CheckBool("a nameplate that is not another player's covers the span", true, EntryPoint.CoversRun(false, 20000, 23000, 21000, 23000));
+        CheckBool("not covering stays not covering", false, EntryPoint.CoversRun(false, 22000, 23000, 21000, 23000));
+        CheckBool("the run's own picture is not another player's", false, EntryPoint.IsOtherPlayersPicture("G:/p/a.png", "G:/p/a.png", known));
+        CheckBool("the same picture in another spelling is not another player's", false, EntryPoint.IsOtherPlayersPicture("g:" + (char)92 + "P" + (char)92 + "A.PNG", "G:/p/a.png", known));
+        CheckBool("another listed player's picture is", true, EntryPoint.IsOtherPlayersPicture("G:/p/c.png", "G:/p/a.png", known));
+        CheckBool("another player's picture at a moved path (same file name) is", true, EntryPoint.IsOtherPlayersPicture("H:/moved/c.png", "G:/p/a.png", known));
+        CheckBool("the run's own picture at a moved path is not", false, EntryPoint.IsOtherPlayersPicture("H:/moved/a.png", "G:/p/a.png", known));
+        CheckBool("a picture in no clip list is not", false, EntryPoint.IsOtherPlayersPicture("G:/p/mine.png", "G:/p/a.png", known));
+        CheckBool("generated media (no file) is not", false, EntryPoint.IsOtherPlayersPicture(null, "G:/p/a.png", known));
+        CheckBool("no file name is not", false, EntryPoint.IsOtherPlayersPicture("", "G:/p/a.png", known));
+        CheckBool("PathKey folds slashes and case", true, EntryPoint.PathKey("G:/Plates/A.png") == EntryPoint.PathKey("g:" + (char)92 + "plates" + (char)92 + "a.PNG"));
+        CheckBool("PathKey folds .. and doubled slashes", true, EntryPoint.PathKey("G:/plates/x/../a.png") == EntryPoint.PathKey("G://plates/a.png"));
+        CheckBool("PathKey keeps different folders apart", false, EntryPoint.PathKey("G:/p/a.png") == EntryPoint.PathKey("G:/q/a.png"));
 
         CheckBool("an old nameplate at the run's start is replaced", true, EntryPoint.StartsInside(1000, 1000, 3000));
         CheckBool("an old per-clip nameplate inside a joined run is replaced", true, EntryPoint.StartsInside(2000, 1000, 3000));
@@ -131,12 +144,14 @@ public static class NameplateMergeTest
         CheckBool("a nameplate starting before the run stays", false, EntryPoint.StartsInside(900, 1000, 3000));
 
         // Replaces(oldStart, oldEnd, runStart, runEnd, tolerance, otherClips), run 1000-4000, 4 frames at 60 fps.
-        CheckBool("per-clip nameplate inside a joined run is replaced", true, EntryPoint.Replaces(2000, 3000, 1000, 4000, 66.7, false));
-        CheckBool("a stretched clip's old nameplate is replaced", true, EntryPoint.Replaces(1000, 3500, 1000, 4000, 66.7, false));
-        CheckBool("a nameplate ending within the join gap is replaced", true, EntryPoint.Replaces(1000, 4050, 1000, 4000, 66.7, false));
-        CheckBool("a crossfaded next clip's nameplate reaching past the run stays", false, EntryPoint.Replaces(3800, 7000, 1000, 4000, 66.7, false));
-        CheckBool("a joined nameplate over a partly selected run stays", false, EntryPoint.Replaces(1200, 7000, 1000, 4000, 66.7, false));
-        CheckBool("another clip's own nameplate stays", false, EntryPoint.Replaces(2000, 3000, 1000, 4000, 66.7, true));
+        CheckBool("per-clip nameplate inside a joined run is replaced", true, EntryPoint.Replaces(2000, 3000, 1000, 4000, 66.7, false, false));
+        CheckBool("a stretched clip's old nameplate is replaced", true, EntryPoint.Replaces(1000, 3500, 1000, 4000, 66.7, false, false));
+        CheckBool("a nameplate ending within the join gap is replaced", true, EntryPoint.Replaces(1000, 4050, 1000, 4000, 66.7, false, false));
+        CheckBool("a crossfaded next clip's nameplate reaching past the run stays", false, EntryPoint.Replaces(3800, 7000, 1000, 4000, 66.7, false, false));
+        CheckBool("a joined nameplate over a partly selected run stays", false, EntryPoint.Replaces(1200, 7000, 1000, 4000, 66.7, false, false));
+        CheckBool("another clip's own nameplate stays", false, EntryPoint.Replaces(2000, 3000, 1000, 4000, 66.7, true, false));
+
+        CheckBool("another player's nameplate inside the span stays", false, EntryPoint.Replaces(2000, 3000, 1000, 4000, 66.7, false, true));
 
         Console.WriteLine(failures == 0 ? "all passed" : failures + " failed");
         return failures == 0 ? 0 : 1;

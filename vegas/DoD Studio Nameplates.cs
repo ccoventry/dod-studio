@@ -24,7 +24,8 @@
  * It never saves the project. Everything it adds is one undo step
  * (Edit > Undo "DoD Studio nameplates", or Ctrl+Z). Running it again reuses
  * the "Nameplates" track and adds only the clips that have no nameplate over
- * their exact start and length yet.
+ * their exact start and length yet (one showing another listed player's
+ * picture doesn't count).
  */
 
 using System;
@@ -152,13 +153,15 @@ public class EntryPoint
         }
 
         // A run that already has a nameplate over its span (or inside one, as
-        // when only the middle clip of a joined run is selected) is left alone.
+        // when only the middle clip of a joined run is selected) is left alone,
+        // unless that nameplate shows another listed player's picture (#1647).
         VideoTrack existing = FindTrack(project);
+        PlateSet known = KnownPlates(manifests);
         List<Run> todo = new List<Run>();
         int alreadyThere = 0;
         foreach (Run run in runs)
         {
-            if (existing != null && HasNameplate(existing, run.Start, run.Length, PathKey(matched[run.Events[0]].Nameplate))) alreadyThere++;
+            if (existing != null && HasNameplate(existing, run.Start, run.Length, matched[run.Events[0]].Nameplate, known)) alreadyThere++;
             else todo.Add(run);
         }
 
@@ -189,7 +192,8 @@ public class EntryPoint
                     foreach (TrackEvent ev in StartingInside(track, run.Start, run.Length))
                     {
                         bool otherClips = addedNow.Contains(ev) || FitsAnotherClip(ev, run, everyClip, manifests);
-                        if (Replaces(ev.Start.ToMilliseconds(), ev.End.ToMilliseconds(), run.Start.ToMilliseconds(), (run.Start + run.Length).ToMilliseconds(), tolerance, otherClips)) old.Add(ev);
+                        bool otherPlayer = IsOtherPlayersPlate(ev, matched[run.Events[0]].Nameplate, known);
+                        if (Replaces(ev.Start.ToMilliseconds(), ev.End.ToMilliseconds(), run.Start.ToMilliseconds(), (run.Start + run.Length).ToMilliseconds(), tolerance, otherClips, otherPlayer)) old.Add(ev);
                         else keptOverlapping++;
                     }
                     VideoEvent plate = AddNameplate(project, track, run.Start, run.Length, matched[run.Events[0]]);
@@ -217,28 +221,66 @@ public class EntryPoint
         return null;
     }
 
-    /// True when `track` has a nameplate of this player (`plateKey`, the
-    /// picture's PathKey) over this start and length, or one that covers all
-    /// of it (the exact match is the common case). Another player's nameplate
-    /// there doesn't count (#1647).
-    static bool HasNameplate(VideoTrack track, Timecode start, Timecode length, string plateKey)
+    /// True when `track` has an event over this start and length, or one that
+    /// covers all of it (the exact match is the common case), unless that
+    /// event is another listed player's nameplate (#1647). `plate` is the
+    /// run's own nameplate picture.
+    static bool HasNameplate(VideoTrack track, Timecode start, Timecode length, string plate, PlateSet known)
     {
         foreach (TrackEvent ev in track.Events)
         {
-            VideoEvent video = ev as VideoEvent;
-            string evPlate = video == null ? null : PathKey(MediaPath(video));
             double evStart = ev.Start.ToMilliseconds();
-            if (CoversForPlayer(evPlate, plateKey, evStart, evStart + ev.Length.ToMilliseconds(), start.ToMilliseconds(), start.ToMilliseconds() + length.ToMilliseconds())) return true;
+            if (CoversRun(IsOtherPlayersPlate(ev, plate, known), evStart, evStart + ev.Length.ToMilliseconds(), start.ToMilliseconds(), start.ToMilliseconds() + length.ToMilliseconds())) return true;
         }
         return false;
     }
 
-    /// True when an existing nameplate (picture `evPlate`) holds the span and
-    /// shows the same player's picture (`plateKey`): a clip under another
-    /// player's nameplate still needs its own.
-    internal static bool CoversForPlayer(string evPlate, string plateKey, double outerStart, double outerEnd, double start, double end)
+    /// True when an existing event holds the span and isn't another listed
+    /// player's nameplate: a clip under another player's nameplate still
+    /// needs its own (#1647). Anything else over the span counts as before.
+    internal static bool CoversRun(bool otherPlayersPlate, double outerStart, double outerEnd, double start, double end)
     {
-        return evPlate != null && evPlate == plateKey && Covers(outerStart, outerEnd, start, end);
+        return !otherPlayersPlate && Covers(outerStart, outerEnd, start, end);
+    }
+
+    /// The nameplate pictures of every clip-list entry, by full path key and
+    /// by file name (for pictures moved since the list was saved).
+    internal class PlateSet
+    {
+        public List<string> Keys = new List<string>();
+        public List<string> Names = new List<string>();
+    }
+
+    static PlateSet KnownPlates(Manifests manifests)
+    {
+        PlateSet known = new PlateSet();
+        foreach (ClipEntry entry in manifests.ByPath.Values)
+        {
+            if (string.IsNullOrEmpty(entry.Nameplate)) continue;
+            if (!known.Keys.Contains(PathKey(entry.Nameplate))) known.Keys.Add(PathKey(entry.Nameplate));
+            if (!known.Names.Contains(NameKey(entry.Nameplate))) known.Names.Add(NameKey(entry.Nameplate));
+        }
+        return known;
+    }
+
+    /// True when `ev` is a still of a picture that is a listed player's
+    /// nameplate other than the run's own `plate`. An event with no file
+    /// (generated media), a picture in no list, or the run's own picture
+    /// (by path, else by file name) is not.
+    static bool IsOtherPlayersPlate(TrackEvent ev, string plate, PlateSet known)
+    {
+        VideoEvent video = ev as VideoEvent;
+        string path = video == null ? null : MediaPath(video);
+        return IsOtherPlayersPicture(path, plate, known);
+    }
+
+    /// The pure part of IsOtherPlayersPlate: pictures are compared by PathKey,
+    /// else by file name.
+    internal static bool IsOtherPlayersPicture(string path, string plate, PlateSet known)
+    {
+        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(plate)) return false;
+        if (PathKey(path) == PathKey(plate) || NameKey(path) == NameKey(plate)) return false;
+        return known.Keys.Contains(PathKey(path)) || known.Names.Contains(NameKey(path));
     }
 
     /// True when [outerStart, outerEnd] holds [start, end], give or take half a millisecond.
@@ -264,10 +306,10 @@ public class EntryPoint
     /// join gap), so it covers no clip past the run, as a joined nameplate
     /// over a partly selected run or the next clip's crossfaded one would;
     /// and it isn't one this pass just added or another clip's exact-fit one
-    /// (`otherClips`).
-    internal static bool Replaces(double oldStart, double oldEnd, double runStart, double runEnd, double tolerance, bool otherClips)
+    /// (`otherClips`), nor another listed player's nameplate (`otherPlayer`).
+    internal static bool Replaces(double oldStart, double oldEnd, double runStart, double runEnd, double tolerance, bool otherClips, bool otherPlayer)
     {
-        return !otherClips && StartsInside(oldStart, runStart, runEnd - runStart) && oldEnd <= runEnd + tolerance;
+        return !otherClips && !otherPlayer && StartsInside(oldStart, runStart, runEnd - runStart) && oldEnd <= runEnd + tolerance;
     }
 
     /// True when `ev` lines up with the exact start and end of a clip outside
@@ -552,14 +594,14 @@ public class EntryPoint
         return n;
     }
 
-    static string PathKey(string path)
+    internal static string PathKey(string path)
     {
         string p = (path ?? "").Replace('/', Path.DirectorySeparatorChar);
         try { p = Path.GetFullPath(p); } catch (Exception) { /* keep it as written */ }
         return p.ToLowerInvariant();
     }
 
-    static string NameKey(string path)
+    internal static string NameKey(string path)
     {
         string p = (path ?? "").Replace('/', Path.DirectorySeparatorChar);
         try { return Path.GetFileName(p).ToLowerInvariant(); } catch (Exception) { return p.ToLowerInvariant(); }
