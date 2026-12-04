@@ -26,10 +26,17 @@ free only the oldest ticket among owners that asked in the last 3 minutes gets
 it; the others get BUSY ("WAITING: X is ahead"). A ticket not refreshed for 3
 minutes is skipped (it keeps its place if the owner asks again within the hour),
 one older than an hour is dropped, and a ticket goes when its owner gets the lock.
-Retry about once a minute or at least every 3 minutes, or you lose your turn.
+Retry about once a minute or at least every 3 minutes, or you lose your turn:
+keep `--wait` running rather than wandering off (the head of the queue that goes
+away leaves a free game idle for everyone).
+
+One owner name per agent, never shared: two processes with the same name are one
+owner to the lock, so the second gets OK while the first one's game is starting
+(play_through.py builds `play-through-<pid>`).
 
 What the lock can and cannot guarantee: it keeps cooperating agents apart and
-checks hl.exe twice, 2 s apart, around writing the lock (a just-released holder's
+checks hl.exe twice, 2 s apart, around writing the lock and on a holder's
+re-acquire; a failing `tasklist` counts as a game running (a just-released holder's
 game, or a Studio it started through WMI, may still be starting; a game that
 appears later than that is not seen). It cannot stop a launch by something that
 does not call `acquire` (the user, a tool that skips it). Every launcher should
@@ -37,6 +44,7 @@ look at hl.exe itself right before it starts one.
 """
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -50,6 +58,8 @@ OK, BUSY, REFUSED = 0, 1, 2
 RETRY_S = 30
 LIVE_S = 180        # a ticket asked within this long is in the queue
 DROP_S = 3600       # a ticket not refreshed for this long is deleted
+QUEUE_TRIES = 5      # attempts at reading or replacing the queue file
+QUEUE_RETRY_S = 0.05
 SETTLE_S = 2        # gap between the two hl.exe checks around taking the lock
 
 
@@ -89,12 +99,27 @@ def decide_queue(tickets, owner, now):
     """(ahead, tickets): `tickets` maps owner -> {"first": t, "last": t}. Drops
     tickets idle for DROP_S, stamps `owner`'s ticket (keeping its first ask) and
     returns who is ahead of `owner` (None when `owner` is the oldest live ask)."""
-    kept = {o: dict(t) for o, t in tickets.items() if now - t["last"] <= DROP_S}
+    kept = {o: dict(t) for o, t in tickets.items() if 0 <= now - t["last"] <= DROP_S}
     mine = kept.get(owner)
     kept[owner] = {"first": mine["first"] if mine else now, "last": now}
-    live = [(t["first"], o) for o, t in kept.items() if now - t["last"] <= LIVE_S]
+    live = [(t["first"], o) for o, t in kept.items() if 0 <= now - t["last"] <= LIVE_S]
     head = min(live)[1]
     return (None if head == owner else head), kept
+
+
+def queue_lines(tickets, now):
+    """The `status` lines: oldest first ask first, tickets idle over an hour left out."""
+    waiting = sorted((t["first"], o, now - t["last"]) for o, t in tickets.items() if 0 <= now - t["last"] <= DROP_S)
+    return [f"  queue {n}: {o} (last asked {int(idle)} s ago"
+            f"{'' if idle <= LIVE_S else ', not counted until it asks again'})"
+            for n, (_, o, idle) in enumerate(waiting, 1)]
+
+
+def tasklist_says_running(stdout, returncode):
+    """True when hl.exe is listed, or when tasklist failed (no answer is not "no game")."""
+    if returncode != 0 or not stdout.strip():
+        return True
+    return '"hl.exe"' in stdout.lower()
 
 
 def decide_commit(hl_before, hl_after):
@@ -107,9 +132,9 @@ def decide_commit(hl_before, hl_after):
 # ── The machine ──────────────────────────────────────────────────────────────
 
 def hl_running():
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq hl.exe", "/FO", "CSV", "/NH"],
-                         capture_output=True, text=True).stdout
-    return '"hl.exe"' in out.lower()
+    done = subprocess.run(["tasklist", "/FI", "IMAGENAME eq hl.exe", "/FO", "CSV", "/NH"],
+                          capture_output=True, text=True)
+    return tasklist_says_running(done.stdout, done.returncode)
 
 
 def account_problem():
@@ -147,19 +172,59 @@ def queue_file(lock):
 
 
 def read_queue(lock):
-    try:
-        data = json.loads(queue_file(lock).read_text(encoding="utf-8"))
-        return {o: {"first": float(t["first"]), "last": float(t["last"])} for o, t in data.items()}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
+    """The tickets; {} when there is no file or it is corrupt; None when it cannot be
+    read right now (mid-replace by another agent), so nobody writes it back as empty."""
+    for attempt in range(QUEUE_TRIES):
+        try:
+            text = queue_file(lock).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            time.sleep(QUEUE_RETRY_S)
+            continue
+        try:
+            data = json.loads(text)
+            tickets = {o: {"first": float(t["first"]), "last": float(t["last"])} for o, t in data.items()}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return {}
+        return {o: t for o, t in tickets.items() if math.isfinite(t["first"]) and math.isfinite(t["last"])}
+    return None
 
 
 def write_queue(lock, tickets):
+    """Best effort: the queue is advisory, so this retries and never raises. True when written."""
     path = queue_file(lock)
-    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(tickets), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(tickets), encoding="utf-8")
+        for attempt in range(QUEUE_TRIES):
+            try:
+                os.replace(tmp, path)
+                return True
+            except OSError:
+                time.sleep(QUEUE_RETRY_S)
+    except OSError:
+        pass
+    try:
+        tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return False
+
+
+def commit_lock(lock, owner, took):
+    """Second look for a starting game after the lock is ours. Returns (code, message);
+    on anything but OK (an exception or Ctrl-C included) a lock this call created is removed."""
+    code, why = BUSY, "BUSY: interrupted while taking the lock"
+    try:
+        before = hl_running()
+        time.sleep(SETTLE_S)
+        code, why = decide_commit(before, hl_running())
+    finally:
+        if code != OK and took and read_holder(lock) == owner:
+            lock.unlink(missing_ok=True)
+    return code, why
 
 
 def try_acquire(lock, owner):
@@ -169,23 +234,23 @@ def try_acquire(lock, owner):
         return code, message
     if holder != owner:
         # Asking at all earns a ticket; only the oldest live one may take a free game.
-        ahead, tickets = decide_queue(read_queue(lock), owner, time.time())
+        tickets = read_queue(lock)
+        if tickets is None:
+            return BUSY, "BUSY: the queue file cannot be read right now. Retry in a minute."
+        ahead, tickets = decide_queue(tickets, owner, time.time())
         write_queue(lock, tickets)
         if code == OK and ahead:
             return BUSY, f"BUSY: WAITING: {ahead} asked first and is ahead of you. Retry in about a minute."
     if code != OK:
         return code, message
-    if holder is None:
-        if not take_lock(lock, owner):
-            return BUSY, f"BUSY: held by {read_holder(lock)}"
-        before = hl_running()
-        time.sleep(SETTLE_S)
-        code, why = decide_commit(before, hl_running())
-        if code != OK:
-            lock.unlink(missing_ok=True)  # ours: we just created it
-            return code, why
+    took = holder is None
+    if took and not take_lock(lock, owner):
+        return BUSY, f"BUSY: held by {read_holder(lock)}"
+    code, why = commit_lock(lock, owner, took)
+    if code != OK:
+        return code, why
     tickets = read_queue(lock)
-    if tickets.pop(owner, None) is not None:
+    if tickets and tickets.pop(owner, None) is not None:
         write_queue(lock, tickets)
     return OK, message + f" ({time.strftime('%H:%M:%S')}, {lock})"
 
@@ -225,9 +290,11 @@ def main(argv=None):
         print(f"holder={read_holder(lock)} hl_running={hl_running()} "
               f"account={'ok' if problem is None else problem} lock={lock}")
         now = time.time()
-        waiting = sorted((t["first"], o, now - t["last"]) for o, t in read_queue(lock).items() if now - t["last"] <= DROP_S)
-        for n, (_, o, idle) in enumerate(waiting, 1):
-            print(f"  queue {n}: {o} (last asked {int(idle)} s ago{'' if idle <= LIVE_S else ', not counted until it asks again'})")
+        try:
+            print(f"  lock age: {int(now - lock.stat().st_mtime)} s (if an acquire was cut off, run release <owner>)")
+        except OSError:
+            pass
+        print("\n".join(queue_lines(read_queue(lock) or {}, now)))
         return OK
     if args.cmd == "acquire":
         code, message = acquire(lock, args.owner, args.wait)

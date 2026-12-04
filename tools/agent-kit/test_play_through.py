@@ -7,6 +7,14 @@ PRE = Path("C:/Steam/common/Half-Life - PRE-Anniversary for Movies")
 POST = Path("C:/Steam/common/Half-Life - POST-Anniversary for Movies")
 
 
+class LockOwnerTests(unittest.TestCase):
+    def test_two_processes_get_different_lock_owners(self):
+        self.assertNotEqual(pt.lock_owner(pid=1), pt.lock_owner(pid=2))
+
+    def test_an_owner_argument_wins(self):
+        self.assertEqual(pt.lock_owner(pid=1, name="mine"), "mine")
+
+
 class PlanTests(unittest.TestCase):
     def test_a_demo_in_the_installs_own_folder_is_its_bare_name(self):
         self.assertEqual(pt.demo_arg(PRE / "dod" / "a_b-c.dem", PRE), "a_b-c")

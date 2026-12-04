@@ -101,8 +101,10 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 
 ## The game (the allowed test account only, one game at a time)
 - Before EVERY launch: `python -I tools/agent-kit/game_lock.py acquire <topic> --wait 5`. Exit 0 = go.
-  BUSY (1) = someone else, or a game still running: do other work and retry. REFUSED (2) = wrong Steam
-  account: do not launch, write it in your results.
+  BUSY (1) = someone else is ahead, or a game is running: keep `--wait` running or retry about once a
+  minute (waiting agents get the game in the order they first asked; going away for over 3 minutes loses
+  your turn). Use one owner name per agent, never shared. If an acquire was cut off, run `release <topic>`.
+  REFUSED (2) = wrong Steam account: do not launch, write it in your results.
 - `release <topic>` only after your game has exited (it refuses while hl.exe runs); never hold it while
   writing code.
 - Games stay behind the user's windows: Studio's `keep_game_behind` on; probes launch with
