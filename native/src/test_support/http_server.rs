@@ -21,7 +21,7 @@ pub(crate) fn serve(reply: impl Fn(TcpStream) + Send + Sync + 'static) -> String
             });
         }
     });
-    format!("http://127.0.0.1:{port}/file.wad")
+    format!("http://127.0.0.1:{port}/file.bin")
 }
 
 /// A 200 reply's headers, stating `length` bytes of body.

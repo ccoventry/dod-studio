@@ -275,6 +275,7 @@ fn download_with_stall(
                 stall,
                 is_cancelled: &is_cancelled,
             },
+            &mut |stated| total = stated,
             &mut |chunk| {
                 hasher.update(chunk);
                 file.write_all(chunk)
@@ -282,7 +283,6 @@ fn download_with_stall(
             },
             &mut |len, stated| {
                 done += len;
-                total = stated;
                 progress(done, stated);
             },
         )
@@ -475,33 +475,30 @@ mod tests {
         assert!(!target.exists() && !part_of(&target).exists());
     }
 
-    /// Slower overall than the stall limit, but never quiet that long.
+    /// A reply that states a size and ends short fails and keeps nothing:
+    /// at no bytes and at half. Guards the size check against a ureq that
+    /// stops erroring on a short body.
     #[test]
-    fn a_slow_body_that_keeps_arriving_is_not_cut_off() {
+    fn a_reply_cut_short_keeps_nothing() {
         use crate::test_support::http_server::{headers, serve};
-        let dir = Scratch::new("hd_dl_slow");
-        let target = dir.join("model.bin");
-        let url = serve(|mut s| {
-            headers(&mut s, 120);
-            for _ in 0..12 {
-                std::thread::sleep(Duration::from_millis(150));
-                let _ = s.write_all(&[1u8; 10]);
-                let _ = s.flush();
-            }
-        });
-        let stall = Duration::from_millis(700);
-        let started = std::time::Instant::now();
-        download_with_stall(
-            &url,
-            &target,
-            None,
-            &AtomicBool::new(false),
-            stall,
-            &mut |_, _| {},
-        )
-        .unwrap();
-        assert!(started.elapsed() > stall * 2);
-        assert_eq!(std::fs::read(&target).unwrap().len(), 120);
+        for sent in [0usize, 500] {
+            let dir = Scratch::new("hd_dl_short");
+            let target = dir.join("model.bin");
+            let url = serve(move |mut s| {
+                headers(&mut s, 1000);
+                let _ = s.write_all(&vec![1u8; sent]);
+            });
+            let result = download_with_stall(
+                &url,
+                &target,
+                None,
+                &AtomicBool::new(false),
+                Duration::from_secs(5),
+                &mut |_, _| {},
+            );
+            assert!(result.is_err(), "{sent} bytes sent");
+            assert!(!target.exists() && !part_of(&target).exists());
+        }
     }
 
     #[test]

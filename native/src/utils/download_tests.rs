@@ -173,6 +173,7 @@ fn the_streaming_form_hands_every_chunk_to_the_sink_in_order() {
         &url,
         1 << 20,
         Control::uncancellable(),
+        &mut |_| {},
         &mut |chunk| {
             got.extend_from_slice(chunk);
             Ok(())
@@ -193,6 +194,7 @@ fn a_sink_that_fails_ends_the_download_with_its_text() {
         &url,
         1 << 20,
         Control::uncancellable(),
+        &mut |_| {},
         &mut |_| Err("disk full".to_string()),
         &mut |_, _| {},
     )
@@ -207,9 +209,66 @@ fn the_streaming_form_gives_up_on_a_silent_server() {
         &url,
         1 << 20,
         control(Duration::from_millis(300), &|| false),
+        &mut |_| {},
         &mut |_| Ok(()),
         &mut |_, _| {},
     )
     .unwrap_err();
     assert!(matches!(err, DownloadError::Stalled { .. }), "{err}");
+}
+
+#[test]
+fn the_streaming_form_reports_the_stated_size_before_any_chunk() {
+    let url = serve(|mut s| {
+        headers(&mut s, 5);
+        let _ = s.write_all(&[1u8; 5]);
+    });
+    let mut stated = None;
+    download_to(
+        &url,
+        1000,
+        Control::uncancellable(),
+        &mut |size| stated = Some(size),
+        &mut |_| Ok(()),
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(stated, Some(Some(5)));
+}
+
+/// A sink slower than the network holds the reader back: the server cannot
+/// have sent a 100 MB body while the sink has taken only a few chunks.
+#[test]
+fn a_slow_sink_holds_the_reader_back_instead_of_queuing_the_file() {
+    const BODY: usize = 100 * 1024 * 1024;
+    let sent = Arc::new(AtomicBool::new(false));
+    let server_done = Arc::clone(&sent);
+    let url = serve(move |mut s| {
+        headers(&mut s, BODY);
+        let block = vec![0u8; 64 * 1024];
+        for _ in 0..BODY / block.len() {
+            if s.write_all(&block).is_err() {
+                return;
+            }
+        }
+        server_done.store(true, Ordering::SeqCst);
+    });
+    let mut chunks = 0;
+    let result = download_to(
+        &url,
+        BODY as u64,
+        Control::uncancellable(),
+        &mut |_| {},
+        &mut |_| {
+            chunks += 1;
+            if chunks == 20 {
+                assert!(!sent.load(Ordering::SeqCst), "the whole body was queued");
+                return Err("enough".to_string());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(())
+        },
+        &mut |_, _| {},
+    );
+    assert_eq!(result, Err(DownloadError::Failed("enough".to_string())));
 }
