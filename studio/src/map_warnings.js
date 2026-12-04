@@ -23,6 +23,7 @@ import { escapeHtml } from './html.js';
 import { createMapBuilds, startMapBuildWarnings } from './map_builds.js';
 import { addLibraryUse, buildKey, buildText, fileName } from './map_builds_logic.js';
 import { getWads, onWadsArrived } from './missing_wads.js';
+import { downloadErrorText, isCancelledDownload } from './map_download_error.js';
 
 /** Problem key -> { mapName, expectedChecksum, state, demos: [names], detail,
  *  copyBeside }. */
@@ -449,8 +450,8 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
           showToast(STRINGS.MAPS.replacedNote(result.replacedPath), 'info');
         }
       } catch (err) {
-        if (run.cancelled) notInstalled.push(mapName);
-        else showToast(STRINGS.MAPS.downloadFailedToast(mapName, err), 'error');
+        if (isCancelledDownload(err)) notInstalled.push(mapName);
+        else showToast(STRINGS.MAPS.downloadFailedToast(mapName, downloadErrorText(err)), 'error');
       }
     }
 

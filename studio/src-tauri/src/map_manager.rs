@@ -201,6 +201,33 @@ pub struct MapFetchResult {
     pub replaced_path: Option<String>,
 }
 
+/// Why `download_map` failed, as the banner reads it: the text to show, and
+/// whether the user's Cancel caused it (told from the error, not from the
+/// banner's own flag, #1650).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MapDownloadError {
+    pub message: String,
+    pub cancelled: bool,
+}
+
+impl From<String> for MapDownloadError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            cancelled: false,
+        }
+    }
+}
+
+impl From<map_fetch::FetchMapError> for MapDownloadError {
+    fn from(e: map_fetch::FetchMapError) -> Self {
+        Self {
+            message: e.to_string(),
+            cancelled: e.is_cancelled(),
+        }
+    }
+}
+
 /// One `map_download_progress` event. `step` is `"downloading"` or
 /// `"checking"` (the checksum read and the install).
 #[derive(Debug, Clone, Serialize)]
@@ -239,7 +266,7 @@ pub async fn download_map(
     expected_checksum: Option<u32>,
     game_path: String,
     job: u64,
-) -> Result<MapFetchResult, String> {
+) -> Result<MapFetchResult, MapDownloadError> {
     use tauri::Emitter;
     let dir = maps_dir(&game_path)?;
 
@@ -289,17 +316,19 @@ pub async fn download_map(
             Ok(o) => crate::messages::map_download_ended(&map_name, o.bytes, ms),
             Err(e) => crate::messages::map_download_stopped(&map_name, e, ms),
         });
-        result.map(|o| MapFetchResult {
-            map_name: o.map_name,
-            installed_path: o.installed.to_string_lossy().to_string(),
-            checksum: o.checksum,
-            bytes: o.bytes,
-            already_correct: o.already_correct,
-            replaced_path: o.replaced.map(|p| p.to_string_lossy().to_string()),
-        })
+        result
+            .map(|o| MapFetchResult {
+                map_name: o.map_name,
+                installed_path: o.installed.to_string_lossy().to_string(),
+                checksum: o.checksum,
+                bytes: o.bytes,
+                already_correct: o.already_correct,
+                replaced_path: o.replaced.map(|p| p.to_string_lossy().to_string()),
+            })
+            .map_err(MapDownloadError::from)
     })
     .await
-    .map_err(crate::messages::map_download_failed)?
+    .map_err(|e| MapDownloadError::from(crate::messages::map_download_failed(e)))?
 }
 
 #[cfg(test)]
@@ -323,6 +352,21 @@ mod tests {
                 "downloaded": 2_100_000,
                 "total": 6_000_000,
             })
+        );
+    }
+
+    #[test]
+    fn only_a_cancel_sets_the_cancelled_flag() {
+        use map_fetch::FetchMapError;
+        let cancelled = MapDownloadError::from(FetchMapError::Cancelled);
+        assert!(cancelled.cancelled);
+        let failed = MapDownloadError::from(FetchMapError::MirrorNotHttps);
+        assert!(!failed.cancelled);
+        assert_eq!(failed.message, FetchMapError::MirrorNotHttps.to_string());
+        assert!(!MapDownloadError::from("no folder".to_string()).cancelled);
+        assert_eq!(
+            serde_json::to_value(&cancelled).unwrap(),
+            serde_json::json!({ "message": cancelled.message, "cancelled": true })
         );
     }
 

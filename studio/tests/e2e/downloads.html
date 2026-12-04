@@ -40,7 +40,7 @@
     window.__mockInvokeHandlers.download_map = ({ mapName, job }) =>
       new Promise((resolve, reject) => {
         window.__jobs.download.push(job);
-        stopCurrent = () => reject('cancelled');
+        stopCurrent = () => reject({ message: 'Download cancelled', cancelled: true });
         window.__finishMap = () => {
           installed.add(mapName);
           resolve({ alreadyCorrect: false, replacedPath: null });
