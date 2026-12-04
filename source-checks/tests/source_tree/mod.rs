@@ -170,7 +170,7 @@ fn prev_is_ident(b: &[char], i: usize) -> bool {
 }
 
 /// Non-test lines of a file: the lines before the first top-level
-/// `#[cfg(test)]` (inline test modules sit at the end), and none at all for a
+/// `#[cfg(test)] mod` (inline test modules sit at the end), and none at all for a
 /// file that is itself a test module (`tests.rs`, `*_tests.rs`, anything under
 /// a `tests/` folder). The same counting rule `docs/coding_standards.md` gives
 /// for the 1,000-line prompt.
@@ -184,10 +184,18 @@ pub fn non_test_lines(path: &Path, src: &str) -> usize {
     {
         return 0;
     }
+    let lines: Vec<&str> = src.lines().collect();
     let mut count = 0;
-    for line in src.lines() {
+    for (at, line) in lines.iter().enumerate() {
+        // Only a test module ends the count: a `#[cfg(test)]` static or fn
+        // in the middle of a file (#1720's `QUEUE_TEST_LOCK`) must not hide
+        // every line after it from the ceilings. Attributes between the cfg
+        // and the `mod` (`#[path = "x_tests.rs"]`) are skipped.
         if line.trim_end() == "#[cfg(test)]" {
-            break;
+            let item = lines[at + 1..].iter().find(|l| !l.starts_with("#["));
+            if item.is_some_and(|l| l.starts_with("mod ")) {
+                break;
+            }
         }
         count += 1;
     }

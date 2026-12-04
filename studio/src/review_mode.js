@@ -51,12 +51,13 @@ async function gameRunning() {
  *    (a repeat -> its kept highlight's key, left out when that is in the
  *    review too) and markOf(streak) (a mark shown from another copy counts
  *    for the Review box)
- *  - leaveOutMissingWads(paths): missing_wads.js's, resolving to the paths
+ *  - getGamePath(): the hl.exe path as set in Configuration now.
+ *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
  * Returns `{ startReview }`, which review_from_game.js starts the game's own
  * requests with (#1142).
  */
-export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview }) {
+export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
   if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED };
   let answers = 0;
@@ -176,7 +177,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       // A demo whose map is missing a WAD file stops the game as it loads
       // (#1592): left out, with a line saying which, before the game is sent
       // anything.
-      const noWads = await leaveOutMissingWads([...new Set(highlights.map((h) => h.demo))]);
+      const noWads = await leaveOutMissingWads([...new Set(highlights.map((h) => h.demo))], getGamePath());
       if (noWads.size > 0) {
         keptPaths = keptPaths.filter((p) => !noWads.has(p));
         ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));
