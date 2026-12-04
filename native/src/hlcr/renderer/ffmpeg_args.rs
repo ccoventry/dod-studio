@@ -28,7 +28,7 @@ const HUD_ALPHA_MERGE_TO_HUD: &str = concat!(hud_alpha_merge!(), "[hud]");
 /// Decided in the same match, not looked up separately, so the two can't
 /// silently drift apart the way the old string-keyed get_codec_preset()
 /// already had (it matched "h264" for .mp4, but RenderCodec::NvencH264 has
-/// always mapped to the distinct "h264_nvenc" id — dead code, removed, never
+/// always mapped to the distinct "h264_nvenc" id â€” dead code, removed, never
 /// actually wired to a render).
 #[derive(Debug, PartialEq)]
 pub(super) struct Encode<'a> {
@@ -115,7 +115,7 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
                 codec_args.extend(config.custom_codec_args.split_whitespace());
                 ".mkv"
             }
-            // A Skip job returns before it gets here — it has its own
+            // A Skip job returns before it gets here â€” it has its own
             // extension and never runs an FFmpeg encode at all. Not
             // `unreachable!()`: release builds run with `panic = "abort"`
             // (see `obs::session::ObsSession::stop_handle`'s doc comment), so
@@ -152,7 +152,7 @@ pub(super) fn prores_args(codec: RenderCodec) -> Vec<&'static str> {
 
 /// The audio encoder for a container.
 ///
-/// MP4 has never had solid cross-player support for raw PCM audio — ffmpeg's
+/// MP4 has never had solid cross-player support for raw PCM audio â€” ffmpeg's
 /// MP4 muxer boxes it as `ipcm`, which FFmpeg/VLC read fine but which Vegas
 /// Pro (and likely other strict NLEs) can't decode, producing garbled/static
 /// audio despite the samples themselves being intact (confirmed: the exact
@@ -186,7 +186,7 @@ pub(super) fn threads_per_process(available: Option<usize>, max_concurrent: usiz
 /// `-framerate` is given only for a BMP sequence. It tells FFmpeg how to
 /// interpret an untimed image sequence; a video carries its own timing, and
 /// forcing a rate onto it would re-time the clip. That also means a video
-/// take cannot suffer the FPS mismatch that BMP takes can — there is no
+/// take cannot suffer the FPS mismatch that BMP takes can â€” there is no
 /// second number to disagree with.
 ///
 /// The wav `expect`s hold because `check_inputs` refuses a HUD take
@@ -195,7 +195,7 @@ pub(super) fn threads_per_process(available: Option<usize>, max_concurrent: usiz
 pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
     // The alpha half of a HUD pair, as the scanner recorded it. Older autosaves
     // predate the field, so fall back to the literal the renderer used to
-    // hardcode — that is exactly what those takes were scanned as.
+    // hardcode â€” that is exactly what those takes were scanned as.
     let alpha_folder = clip.alpha_folder.as_deref().unwrap_or("hudalpha");
     let is_hud = clip.clip_type == "hud_only";
     let mut args: Vec<String> = Vec::new();
@@ -233,7 +233,7 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
         } else {
             // An OBS take: the video already carries its own audio stream, so
             // there is nothing to mux against. A single input with no `-map`
-            // needed — FFmpeg's default stream selection already picks one
+            // needed â€” FFmpeg's default stream selection already picks one
             // video and one audio stream out of it.
             let video_input = format!("{}/{}", clip.img_folder, video);
             push(&["-i", &video_input]);
@@ -671,14 +671,30 @@ mod tests {
             Some("video.avi"),
             Some("hudalpha"),
         );
-        let render = |graph_from: &str, graph_to: &str| {
+        // The renderer's real arguments, or the same with the merge graph this
+        // PR replaced, written out so a later change to the constant can't
+        // turn "before" into a copy of "now".
+        const OLD_GRAPH: &str = "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge[hud]";
+        let args_with = |old_graph: bool| {
             let mut args: Vec<String> = input_args(&hud, "30")
                 .into_iter()
-                .map(|a| a.replace(graph_from, graph_to))
+                .map(|a| {
+                    if old_graph && a == HUD_ALPHA_MERGE_TO_HUD {
+                        OLD_GRAPH.to_string()
+                    } else {
+                        a
+                    }
+                })
                 .collect();
             args.extend(["-f", "framemd5", "-"].map(String::from));
-            run(&args)
+            args
         };
+        assert_ne!(
+            args_with(false),
+            args_with(true),
+            "the HUD inputs must use the merge constant"
+        );
+        let render = |old_graph: bool| run(&args_with(old_graph));
         let video_frames = |framemd5: &[u8]| {
             String::from_utf8_lossy(framemd5)
                 .lines()
@@ -689,22 +705,28 @@ mod tests {
 
         // An RGB alpha: the same frames as the graph without `format=gbrp`.
         make("hudalpha", "-c:v utvideo -pix_fmt gbrp").expect("makes an RGB alpha");
-        let now = render("", "");
+        let now = render(false);
         assert!(
             now.status.success(),
             "{}",
             String::from_utf8_lossy(&now.stderr)
         );
-        let before = render("format=gbrp,", "");
+        let before = render(true);
+        assert!(
+            before.status.success(),
+            "the old graph renders an RGB alpha"
+        );
         assert_eq!(video_frames(&now.stdout).len(), 6);
         assert_eq!(video_frames(&now.stdout), video_frames(&before.stdout));
 
         // An old x264 lossless take's alpha (`yuv444p`).
-        if make("hudalpha", "-c:v libx264 -qp 0 -pix_fmt yuv444p").is_err() {
+        if !crate::test_support::ffmpeg_has_encoder(&ffmpeg, "libx264") {
             eprintln!("this FFmpeg has no libx264: the yuv444p alpha case is skipped");
             return;
         }
-        let old_take = render("", "");
+        make("hudalpha", "-c:v libx264 -qp 0 -pix_fmt yuv444p")
+            .expect("makes an old x264 lossless alpha");
+        let old_take = render(false);
         assert!(
             old_take.status.success(),
             "a yuv444p alpha must render: {}",

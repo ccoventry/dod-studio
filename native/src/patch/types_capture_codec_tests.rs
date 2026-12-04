@@ -127,11 +127,12 @@ fn frame_hashes(framemd5: &[u8]) -> Vec<String> {
 }
 
 /// Encodes 12 frames of noisy test picture with each codec's `args()` the way
-/// HLAE does (raw `bgr24` piped into `-i pipe:0`, HLAE's own input options
-/// and `vflip`, `AfxHookGoldSrc/filming.cpp`), then checks FFmpeg kept the
-/// asked format (no "Incompatible pixel format") and the decode matches the
-/// input bit for bit. Skipped (passes) where no FFmpeg runs; a codec whose
-/// encoder this FFmpeg lacks is skipped with a note.
+/// HLAE does (raw `bgr24` or `bgra` piped into `-i pipe:0`, HLAE's own input
+/// options and `vflip`, `AfxHookGoldSrc/filming.cpp`), then checks FFmpeg
+/// kept the asked format (no "Incompatible pixel format") and the decode's
+/// RGB matches the input bit for bit. Skipped (passes) where no FFmpeg runs.
+/// Only `libx264rgb` may be missing (FFmpeg builds without libx264); Ut
+/// Video, FFV1 and rawvideo are built into every FFmpeg.
 #[test]
 fn test_every_codec_round_trips_hlae_frames_bit_exact_through_ffmpeg() {
     use std::io::Write;
@@ -142,15 +143,19 @@ fn test_every_codec_round_trips_hlae_frames_bit_exact_through_ffmpeg() {
     };
     let dir = crate::test_support::Scratch::new("capture_codec_round_trip");
     let (size, frames) = ("64x48", "12");
-    let raw = Command::new(&ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
-        .arg(format!("testsrc2=size={size}:rate=120"))
-        .args(["-frames:v", frames, "-vf", "noise=alls=60:allf=t+u"])
-        .args(["-pix_fmt", "bgr24", "-f", "rawvideo", "-"])
-        .output()
-        .expect("FFmpeg makes the test frames")
-        .stdout;
-    assert!(!raw.is_empty(), "no test frames were made");
+    let frames_as = |pix_fmt: &str| {
+        let raw = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc2=size={size}:rate=120"))
+            .args(["-frames:v", frames, "-vf", "noise=alls=60:allf=t+u"])
+            .args(["-pix_fmt", pix_fmt, "-f", "rawvideo", "-"])
+            .output()
+            .expect("FFmpeg makes the test frames")
+            .stdout;
+        assert!(!raw.is_empty(), "no {pix_fmt} test frames were made");
+        raw
+    };
+    let raw = frames_as("bgr24");
     let raw_path = dir.join("frames.raw");
     std::fs::write(&raw_path, &raw).unwrap();
     let hashes_of = |input: &[&str], extra: &[&str]| {
@@ -178,47 +183,54 @@ fn test_every_codec_round_trips_hlae_frames_bit_exact_through_ffmpeg() {
     let expected = hashes_of(&raw_input, &["-vf", "vflip"]);
     assert_eq!(expected.len(), 12, "the input should hash to 12 frames");
 
+    // Same pictures, as HLAE's other input format: the RGB is identical, so
+    // the expected hashes are too.
+    let inputs = [("bgr24", raw), ("bgra", frames_as("bgra"))];
+
+    let mut ran = 0;
     for codec in ALL {
         let args = codec.args();
         let encoder = value_after(args, "-c:v");
-        let help = Command::new(&ffmpeg)
-            .args(["-hide_banner", "-h"])
-            .arg(format!("encoder={encoder}"))
-            .output()
-            .expect("FFmpeg answers -h");
-        if !String::from_utf8_lossy(&help.stdout).contains("Supported pixel formats")
-            && encoder != "rawvideo"
-        {
+        if encoder == "libx264rgb" && !crate::test_support::ffmpeg_has_encoder(&ffmpeg, encoder) {
             eprintln!("{codec:?}: this FFmpeg has no {encoder}, skipped");
             continue;
         }
-        let out = dir.join(format!("{}.avi", codec.to_str_id()));
-        let mut child = Command::new(&ffmpeg)
-            .args(["-y", "-f", "rawvideo", "-pixel_format", "bgr24"])
-            .args(["-loglevel", "repeat+level+warning", "-framerate", "120"])
-            .args(["-video_size", size, "-i", "pipe:0"])
-            .args(["-vf", "setsar=sar=1/1,vflip"])
-            .args(args.split_whitespace())
-            .arg(&out)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("FFmpeg starts");
-        child.stdin.take().unwrap().write_all(&raw).unwrap();
-        let encoded = child.wait_with_output().unwrap();
-        let log = String::from_utf8_lossy(&encoded.stderr);
-        assert!(
-            encoded.status.success(),
-            "{codec:?} failed to encode: {log}"
-        );
-        assert!(
-            !log.contains("Incompatible pixel format") && !log.contains("auto-selecting"),
-            "{codec:?}: FFmpeg refused the asked pixel format: {log}"
-        );
-        let got = hashes_of(&["-i", out.to_str().unwrap()], &[]);
-        assert_eq!(got, expected, "{codec:?} is not lossless ({args})");
+        for (pix_fmt, piped) in &inputs {
+            let out = dir.join(format!("{}_{pix_fmt}.avi", codec.to_str_id()));
+            let mut child = Command::new(&ffmpeg)
+                .args(["-y", "-f", "rawvideo", "-pixel_format", pix_fmt])
+                .args(["-loglevel", "repeat+level+warning", "-framerate", "120"])
+                .args(["-video_size", size, "-i", "pipe:0"])
+                .args(["-vf", "setsar=sar=1/1,vflip"])
+                .args(args.split_whitespace())
+                .arg(&out)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("FFmpeg starts");
+            // An encoder that stops early breaks the pipe; its log, checked
+            // below, says why.
+            let _ = child.stdin.take().unwrap().write_all(piped);
+            let encoded = child.wait_with_output().unwrap();
+            let log = String::from_utf8_lossy(&encoded.stderr);
+            assert!(
+                encoded.status.success(),
+                "{codec:?} from {pix_fmt} failed to encode: {log}"
+            );
+            assert!(
+                !log.contains("Incompatible pixel format") && !log.contains("auto-selecting"),
+                "{codec:?} from {pix_fmt}: FFmpeg refused the asked pixel format: {log}"
+            );
+            let got = hashes_of(&["-i", out.to_str().unwrap()], &[]);
+            assert_eq!(
+                got, expected,
+                "{codec:?} from {pix_fmt} is not lossless ({args})"
+            );
+        }
+        ran += 1;
     }
+    assert!(ran >= 3, "only {ran} codecs were encoded");
 }
 
 #[test]

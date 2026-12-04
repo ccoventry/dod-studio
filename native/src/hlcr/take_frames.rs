@@ -20,7 +20,8 @@
 //! is near-instant for intra-only codecs (Ut Video, ProRes) but costs a
 //! decode from the last keyframe for the long-GOP ones: OBS's H.264 and
 //! direct-to-video's x264 lossless (keyframes 250 frames apart, about 1.5 s
-//! a frame at 720p). FFV1 frames are each a keyframe but slow to decode.
+//! a frame at 720p). FFV1 has a keyframe every 12 frames and is slow to
+//! decode.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
