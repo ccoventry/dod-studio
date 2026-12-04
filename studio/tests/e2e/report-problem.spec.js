@@ -2,7 +2,7 @@
 // the logs ticked for where it happened, Save off until something is
 // written, the zip saved with the ticked files, and GitHub's new-issue page
 // opened with the text and never the logs.
-import { test, expect } from './fixtures.js';
+import { test, expect, waitForBoot } from './fixtures.js';
 
 const MB = 1024 * 1024;
 
@@ -30,6 +30,7 @@ const ticked = (page) => page.locator('#report-files input[type=checkbox]').eval
 
 async function openDialog(page) {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#report-menu-btn').click());
   await expect(page.locator('#report-modal')).toBeVisible();
   await expect(page.locator('#report-files li')).toHaveCount(3);
@@ -251,6 +252,7 @@ test('file rows drawn while a save runs are off (#1621)', async ({ page }) => {
     window.__mockInvokeHandlers['plugin:dialog|save'] = () => new Promise(() => {});
   });
   await page.goto('/index.html');
+  await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#report-menu-btn').click());
   await page.locator('#report-description').fill('x');
   await page.locator('#report-save-btn').click();
@@ -265,6 +267,7 @@ test('the list says it is looking while the logs are read, not that none were fo
     window.__mockInvokeHandlers.report_files = () => new Promise(() => {});
   });
   await page.goto('/index.html');
+  await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#report-menu-btn').click());
   await expect(page.locator('#report-files-status')).toHaveText('Looking for the logs…');
 });

@@ -268,7 +268,8 @@ fn without_the_hook_dll_the_primer_comes_first() {
 #[test]
 fn the_helper_cfg_fast_forwards_at_the_configured_speed() {
     let mut config = PatcherConfig::default();
-    let game = std::env::temp_dir().join("dod_test_ff_speed_helper_cfg");
+    let folder = Scratch::new("test_ff_speed_helper_cfg");
+    let game = folder.to_path_buf();
     std::fs::create_dir_all(game.join("dod")).expect("dummy dod dir");
     // game_path is hl.exe; the helper cfg lands in the dod/ beside it.
     config.game_path = game.join("hl.exe").to_string_lossy().to_string();
@@ -302,7 +303,6 @@ fn the_helper_cfg_fast_forwards_at_the_configured_speed() {
 
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg"))
         .expect("helper cfg written");
-    let _ = std::fs::remove_dir_all(&game);
     // Uncapped and undrawn between clips (#724); the exact bodies are
     // `speed.rs`'s own tests' business, this pins that the cfg carries them.
     assert!(
@@ -625,8 +625,11 @@ fn workspace_guard_drop_actually_removes_chain_demos_when_auto_clear_is_on() {
     // regardless of the auto_clear_temp_demos setting. Both sides now
     // go through `CHAIN_DEMO_PREFIX`/`is_chain_demo_filename` (#197),
     // which is what keeps them from drifting apart again.
-    let exit_trigger = std::env::temp_dir().join("dod_test_workspace_guard_exit_trigger");
-    let dod_dir = exit_trigger.parent().unwrap().join("dod");
+    // `WorkspaceGuard` looks for the chain demos in `dod/` beside the exit
+    // trigger, so both live in a folder of this test's own (#1625).
+    let root = Scratch::new("test_workspace_guard");
+    let exit_trigger = root.join("exit_trigger");
+    let dod_dir = root.join("dod");
     std::fs::create_dir_all(&dod_dir).unwrap();
     std::fs::create_dir_all(&exit_trigger).unwrap();
     let chain_demo = dod_dir.join("dodstudio_chain_01.dem");
@@ -634,8 +637,7 @@ fn workspace_guard_drop_actually_removes_chain_demos_when_auto_clear_is_on() {
 
     {
         let _guard = WorkspaceGuard {
-            session_junction: std::env::temp_dir()
-                .join("dod_test_workspace_guard_session_junction_nonexistent"),
+            session_junction: root.join("session_junction_nonexistent"),
             exit_trigger: exit_trigger.clone(),
             pool_junctions: Vec::new(),
             route_junctions: Vec::new(),
@@ -650,8 +652,6 @@ fn workspace_guard_drop_actually_removes_chain_demos_when_auto_clear_is_on() {
         !chain_demo.exists(),
         "dodstudio_chain_01.dem should have been removed by WorkspaceGuard::drop with auto_clear_temp_demos on"
     );
-
-    let _ = std::fs::remove_dir_all(&dod_dir);
 }
 
 pub(super) fn streak_with_kills(
@@ -714,8 +714,26 @@ thread_local! {
     /// The game folders `mock_config_in` made on this test's thread, removed
     /// when the harness ends the thread, failed test included (#1595). The
     /// config only carries paths, so the guards can't travel with it.
+    ///
+    /// This relies on libtest running each test on a thread of its own, which
+    /// ends (and drops these) with the test; `every_test_runs_on_a_thread_of_its_own`
+    /// fails when that stops being true (#1625).
     static GAME_FOLDERS: std::cell::RefCell<Vec<Scratch>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The thread-local guards above are dropped only when their thread ends.
+/// If libtest ever runs a test on the main thread (its fallback when spawning
+/// fails, or a future change), they would never drop and the game folders
+/// would leak again without a failing test; this is the failing test (#1625).
+#[test]
+fn every_test_runs_on_a_thread_of_its_own() {
+    assert_ne!(
+        std::thread::current().name(),
+        Some("main"),
+        "a test ran on the main thread: `GAME_FOLDERS` guards never drop there, so `mock_config` \
+         folders would be left in the temp folder"
+    );
 }
 
 fn mock_config_in(tag: &str) -> PatcherConfig {
@@ -797,7 +815,7 @@ fn agr_mode_starts_the_agr_and_its_sound_on_one_frame_at_the_agr_fps() {
 
 #[test]
 fn agr_mode_sends_the_picture_to_ffmpegs_null_muxer_and_keeps_the_sound() {
-    let dir = std::env::temp_dir().join("dod_test_agr_sound_lines");
+    let dir = Scratch::absent("test_agr_sound_lines");
     let agr = helper_cfg_preamble(&config_in_mode(crate::patch::CaptureMode::Agr), &dir);
     assert!(agr.contains("mirv_movie_ffmpeg all enabled 1\n"), "{agr}");
     assert!(
@@ -816,7 +834,7 @@ fn agr_mode_sends_the_picture_to_ffmpegs_null_muxer_and_keeps_the_sound() {
 /// would write no frame. Every mode says what it wants, last.
 #[test]
 fn every_mode_sets_hlaes_ffmpeg_pipe_so_an_earlier_batch_leaves_none_behind() {
-    let dir = std::env::temp_dir().join("dod_test_ffmpeg_pipe_per_mode");
+    let dir = Scratch::absent("test_ffmpeg_pipe_per_mode");
     let pipe = |mode| {
         let cfg = helper_cfg_preamble(&config_in_mode(mode), &dir);
         cfg.lines()
@@ -919,10 +937,10 @@ fn build_agr_batch(
     ];
     let (jobs, _) = build_batch_queue(streaks, &config, &std::collections::HashMap::new()).unwrap();
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
-    // The route junction build_batch_queue made beside hl.exe, unlinked
-    // first so the folder's removal never has to deal with it (removing the
-    // tree drops only the link either way: test_support's junction test).
-    let _ = std::fs::remove_dir(game.join("_route_0"));
+    // `mock_config_in`'s guard removes the folder when the test ends. The
+    // route junction `build_batch_queue` made beside hl.exe goes with it:
+    // removing a tree drops a junction without following it (test_support's
+    // junction test).
     (jobs, cfg, drive, game)
 }
 
@@ -931,14 +949,11 @@ fn an_agr_batch_patches_the_same_demos_as_a_frame_sequence_batch() {
     // AGR mode changes only what the alias names do, in the helper cfg. The
     // commands injected into the demos -- and so every frame ordinal, and
     // the 64-byte budget -- are the frame-sequence batch's, byte for byte.
-    let (agr_jobs, _, _, agr_game) =
-        build_agr_batch("agr_same_demos_agr", crate::patch::CaptureMode::Agr);
-    let (seq_jobs, _, _, seq_game) = build_agr_batch(
+    let (agr_jobs, ..) = build_agr_batch("agr_same_demos_agr", crate::patch::CaptureMode::Agr);
+    let (seq_jobs, ..) = build_agr_batch(
         "agr_same_demos_seq",
         crate::patch::CaptureMode::FrameSequence,
     );
-    let _ = std::fs::remove_dir_all(&agr_game);
-    let _ = std::fs::remove_dir_all(&seq_game);
 
     assert_eq!(agr_jobs.len(), seq_jobs.len());
     for (a, s) in agr_jobs.iter().zip(&seq_jobs) {
@@ -976,12 +991,11 @@ fn an_agr_batch_patches_the_same_demos_as_a_frame_sequence_batch() {
 
 #[test]
 fn an_agr_batch_routes_each_block_into_its_own_take_folder_and_makes_it() {
-    let (jobs, cfg, drive, game) =
+    let (jobs, cfg, drive, _game) =
         build_agr_batch("agr_routes_blocks", crate::patch::CaptureMode::Agr);
     let blocks: Vec<&crate::patch::types::CaptureBlock> =
         jobs.iter().flat_map(|j| j.blocks.iter()).collect();
     let made: Vec<bool> = blocks.iter().map(|b| b.take_folder.is_dir()).collect();
-    let _ = std::fs::remove_dir_all(&game);
 
     assert_eq!(blocks.len(), 2, "two separate highlights, two takes");
     assert_eq!(
@@ -1014,7 +1028,7 @@ fn an_agr_batch_routes_each_block_into_its_own_take_folder_and_makes_it() {
 fn a_frame_sequence_batch_makes_no_take_folders_of_its_own() {
     // HLAE's movie recorder makes them; an empty one made in advance would
     // only sit there looking like a take that captured nothing.
-    let (jobs, _, _, game) = build_agr_batch(
+    let (jobs, ..) = build_agr_batch(
         "agr_seq_no_folders",
         crate::patch::CaptureMode::FrameSequence,
     );
@@ -1022,7 +1036,6 @@ fn a_frame_sequence_batch_makes_no_take_folders_of_its_own() {
         .iter()
         .flat_map(|j| j.blocks.iter())
         .any(|b| b.take_folder.exists());
-    let _ = std::fs::remove_dir_all(&game);
     assert!(!made);
 }
 
