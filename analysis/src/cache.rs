@@ -189,26 +189,42 @@ pub fn has_older_entry(root: &Path, demo_path: &Path) -> bool {
     upgradable_versions().any(|v| starts_with_stamp(&version_dir(root, v).join(&name), stamp))
 }
 
-/// Whether `demo_path`'s older entry is one a step can't upgrade, known from
-/// its first few KB ([`migrations::needs_full_parse_from_head`]). The rescan
-/// estimate counts such a demo as a full parse, not a quick upgrade (#1539).
+/// Whether `demo_path`'s older entry is one a step can't upgrade, so the
+/// rescan estimate prices it as a full parse, not a quick upgrade (#1539,
+/// #1619). It looks at the entry the upgrade itself would take (the newest
+/// older folder holding one for the file as it is now, as [`upgrade_named`]
+/// picks it). Its first few KB settle the cases they give away
+/// ([`migrations::needs_full_parse_from_head`]); for the rest the whole entry
+/// is read and run through the steps without writing anything
+/// ([`upgrade_entry_bytes`]), because the v19 and v20 steps decide from fields
+/// deep in the entry (a v19 entry's kills and mortality). Entries average
+/// about 240 KB (850 KB the largest, 2,700 v19 entries measured), so a
+/// project of a few hundred demos reads in about a second.
 fn older_entry_needs_parse(root: &Path, demo_path: &Path) -> bool {
     use std::io::Read;
     let (Some(stamp), Some(name)) = (stamp(demo_path), entry_name(demo_path)) else {
         return false;
     };
-    upgradable_versions().any(|v| {
-        let path = version_dir(root, v).join(&name);
-        let Ok(file) = std::fs::File::open(path) else {
-            return false;
-        };
-        let mut head = Vec::with_capacity(migrations::HEAD_PEEK_LEN);
-        file.take(migrations::HEAD_PEEK_LEN as u64)
-            .read_to_end(&mut head)
-            .is_ok()
-            && head.starts_with(stamp_prefix(stamp).as_bytes())
-            && migrations::needs_full_parse_from_head(v, &head)
-    })
+    let prefix = stamp_prefix(stamp);
+    upgradable_versions()
+        .find_map(|v| {
+            let mut file = std::fs::File::open(version_dir(root, v).join(&name)).ok()?;
+            let mut head = Vec::with_capacity(migrations::HEAD_PEEK_LEN);
+            (&mut file)
+                .take(migrations::HEAD_PEEK_LEN as u64)
+                .read_to_end(&mut head)
+                .ok()?;
+            if !head.starts_with(prefix.as_bytes()) {
+                return None;
+            }
+            if migrations::needs_full_parse_from_head(v, &head) {
+                return Some(true);
+            }
+            // An entry that can't be read whole will fail the real upgrade too.
+            let mut bytes = head;
+            Some(file.read_to_end(&mut bytes).is_err() || upgrade_entry_bytes(v, &bytes).is_err())
+        })
+        .unwrap_or(false)
 }
 
 /// Upgrades `demo_path`'s entry from the newest older folder that has one for
@@ -339,10 +355,10 @@ impl WorkPlan {
 pub enum CacheState {
     /// A current entry for the file as it is now ([`is_fresh`]).
     Current,
-    /// An older entry a step upgrades ([`has_older_entry`]). The upgrade can
-    /// still ask for a re-parse, which only the whole entry shows, except for
-    /// the cases its first KB gives away (a v16 HLTV entry, or a v16 or v17
-    /// one with frames but no playback time, is `NeedsParse`).
+    /// An older entry a step upgrades ([`has_older_entry`]) without asking for
+    /// a re-parse: the estimate runs the steps on the whole entry, writing
+    /// nothing (`older_entry_needs_parse`), so one that would re-parse is
+    /// `NeedsParse`.
     Upgradable,
     /// Neither, or the demo changed since: a full parse of this many bytes.
     NeedsParse(u64),
@@ -826,23 +842,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The CI fixture's analysis as JSON, `change`d: a whole entry every
+    /// step can run on and the current schema can load, which the estimate
+    /// needs now that it reads entries whole (#1619).
+    fn fixture_entry(change: impl FnOnce(&mut serde_json::Value)) -> String {
+        let mut value = serde_json::to_value(crate::tests_fixture::analysis()).unwrap();
+        change(&mut value);
+        value.to_string()
+    }
+
+    /// Writes `analysis` as `version`'s entry for a demo named `name` holding
+    /// `bytes`, and prices it.
+    fn price_old_entry(
+        dir: &Path,
+        name: &str,
+        bytes: &[u8],
+        version: u32,
+        analysis: &str,
+    ) -> CacheState {
+        let demo = dir.join(format!("{name}.dem"));
+        std::fs::write(&demo, bytes).unwrap();
+        write_old(
+            &dir.join("cache"),
+            version,
+            &demo,
+            stamp(&demo).unwrap(),
+            analysis,
+        );
+        cache_state(&dir.join("cache"), &demo).unwrap()
+    }
+
     #[test]
     fn a_v16_hltv_entry_is_priced_as_a_parse_and_a_pov_one_as_an_upgrade() {
         // #1539: v16 to v17 re-parses a demo whose header has no map checksum.
         let dir = scratch("v16_estimate");
-        let root = dir.join("cache");
-        let [pov, hltv] = ["pov", "hltv"].map(|n| dir.join(format!("{n}.dem")));
-        std::fs::write(&pov, b"a pov demo").unwrap();
-        std::fs::write(&hltv, b"an hltv demo").unwrap();
-        for (demo, checksum) in [(&pov, 7), (&hltv, 0)] {
-            let analysis = format!(
-                "{{\"demo_info\":{{\"demo_type\":\"X\",\"map_checksum\":{checksum},\"peak\":1}},\"state\":{{}}}}"
-            );
-            write_old(&root, 16, demo, stamp(demo).unwrap(), &analysis);
-        }
-
-        assert_eq!(cache_state(&root, &pov), Some(CacheState::Upgradable));
-        assert_eq!(cache_state(&root, &hltv), Some(CacheState::NeedsParse(12)));
+        let checksum = |n: u64| fixture_entry(|v| v["demo_info"]["map_checksum"] = n.into());
+        assert_eq!(
+            price_old_entry(&dir, "pov", b"a pov demo", 16, &checksum(7)),
+            CacheState::Upgradable
+        );
+        assert_eq!(
+            price_old_entry(&dir, "hltv", b"an hltv demo", 16, &checksum(0)),
+            CacheState::NeedsParse(12)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -850,22 +892,95 @@ mod tests {
     fn a_v17_entry_with_no_playback_time_is_priced_as_a_parse() {
         // #1541: v17 to v18 re-parses a demo whose directory gave no length.
         let dir = scratch("v17_estimate");
-        let root = dir.join("cache");
-        let [timed, untimed] = ["timed", "untimed"].map(|n| dir.join(format!("{n}.dem")));
-        std::fs::write(&timed, b"a timed demo").unwrap();
-        std::fs::write(&untimed, b"an untimed demo").unwrap();
-        for (demo, time) in [(&timed, "1325.6"), (&untimed, "0.0")] {
-            let analysis = format!(
-                "{{\"demo_info\":{{\"playback_time\":{time},\"playback_frames\":46449,\"map_checksum\":7}},\"state\":{{}}}}"
-            );
-            write_old(&root, 17, demo, stamp(demo).unwrap(), &analysis);
-        }
-
-        assert_eq!(cache_state(&root, &timed), Some(CacheState::Upgradable));
+        let timed = |t: f64| fixture_entry(|v| v["demo_info"]["playback_time"] = t.into());
         assert_eq!(
-            cache_state(&root, &untimed),
-            Some(CacheState::NeedsParse(15))
+            price_old_entry(&dir, "timed", b"a timed demo", 17, &fixture_entry(|_| {})),
+            CacheState::Upgradable
         );
+        assert_eq!(
+            price_old_entry(&dir, "untimed", b"an untimed demo", 17, &timed(0.0)),
+            CacheState::NeedsParse(15)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_v18_entry_with_a_doubled_playback_time_is_priced_as_a_parse() {
+        // #1555 (recovered_m3_h2_v10.dem): 2680.7 s over a 1345 s span.
+        // #1619: the estimate used to call every v18 entry a quick upgrade.
+        let dir = scratch("v18_estimate");
+        let span = |time: f64, secs: u64| {
+            fixture_entry(|v| {
+                v["demo_info"]["playback_time"] = time.into();
+                v["state"]["current_time"]["real_offset"] =
+                    serde_json::json!({"secs": secs, "nanos": 0});
+            })
+        };
+        assert_eq!(
+            price_old_entry(&dir, "doubled", b"doubled", 18, &span(2680.7, 1345)),
+            CacheState::NeedsParse(7)
+        );
+        assert_eq!(
+            price_old_entry(&dir, "honest", b"honest!", 18, &span(1350.0, 1345)),
+            CacheState::Upgradable
+        );
+        // The untouched fixture is no re-parse either.
+        assert_eq!(
+            price_old_entry(&dir, "plain", b"plain", 18, &fixture_entry(|_| {})),
+            CacheState::Upgradable
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_v19_entry_with_a_projectile_kill_at_a_respawn_is_priced_as_a_parse() {
+        // #1591 / #1619: the kills and mortality that decide it sit deep in
+        // the entry, past the head the estimate peeks at first.
+        let dir = scratch("v19_estimate");
+        let at_respawn = fixture_entry(|v| {
+            let time = |s: u64| {
+                serde_json::json!({"real_offset": {"secs": s, "nanos": 0},
+                    "viewdemo_offset": {"secs": s, "nanos": 0}, "frame_index": 0})
+            };
+            let player = &mut v["state"]["players"][0];
+            player["mortality"] = serde_json::json!([
+                [time(100), "Alive"],
+                [time(137), "Dead"],
+                [time(139), "Alive"],
+            ]);
+            player["kill_streaks"] = serde_json::json!([
+                {"kills": [[time(139), "StickGrenade", "victim"]]}
+            ]);
+        });
+        assert_eq!(
+            price_old_entry(&dir, "respawn", b"at respawn", 19, &at_respawn),
+            CacheState::NeedsParse(10)
+        );
+        assert_eq!(
+            price_old_entry(&dir, "fixture", b"a fixture", 19, &fixture_entry(|_| {})),
+            CacheState::Upgradable
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stale_older_entry_does_not_decide_when_a_newer_one_upgrades() {
+        // The upgrade takes the newest older folder's entry, so the estimate
+        // must too: the v17 one here would re-parse, the v19 one does not.
+        let dir = scratch("newest_estimate");
+        let root = dir.join("cache");
+        let demo = dir.join("both.dem");
+        std::fs::write(&demo, b"both").unwrap();
+        let untimed = fixture_entry(|v| v["demo_info"]["playback_time"] = 0.0.into());
+        write_old(&root, 17, &demo, stamp(&demo).unwrap(), &untimed);
+        write_old(
+            &root,
+            19,
+            &demo,
+            stamp(&demo).unwrap(),
+            &fixture_entry(|_| {}),
+        );
+        assert_eq!(cache_state(&root, &demo), Some(CacheState::Upgradable));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
