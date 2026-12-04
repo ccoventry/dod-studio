@@ -481,6 +481,16 @@ export async function takePovOwnSprayNotice() {
     });
 }
 
+/** The settings values this version couldn't read, as paths into the
+ *  settings file: the list once after the load, then empty (#1623). */
+export async function takeUnreadSettingsNotice() {
+  return invoke('take_unread_settings_notice')
+    .catch((err) => {
+      console.error("IPC Execution Error (take_unread_settings_notice):", err);
+      return [];
+    });
+}
+
 export async function checkHlaeFfmpeg(hlaePath, ffmpegPath, hlPath = '') {
   return await invoke('check_hlae_ffmpeg', { hlaePath, ffmpegPath, hlPath })
     .catch((err) => {
