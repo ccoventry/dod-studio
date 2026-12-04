@@ -305,6 +305,12 @@ async function addBuildFor(el, button, getGamePath) {
   render();
 }
 
+/** Whether a problem row's download shows in the banner's own step line and
+ *  bar: a map does, a WAD shows the bottom-left panel instead (#1617). */
+export function usesBannerStatus(problem) {
+  return problem?.state !== 'missingWads';
+}
+
 /**
  * Wire the banner's buttons once, at start-up.
  *
@@ -392,6 +398,14 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       </div>`
     );
 
+    // The banner's own line and bar are for map downloads; a WAD has the
+    // bottom-left panel's, so two bars never show for one download (#1617).
+    const status = el.querySelector('#map-download-status');
+    const showStatus = (shown) => {
+      if (status) status.style.display = shown ? 'flex' : 'none';
+    };
+    showStatus(wanted.some((key) => usesBannerStatus(problems.get(key))));
+
     // A map that just arrived may need WADs of its own: its demos are checked
     // again once the downloads end (#1594 review).
     const recheck = new Set();
@@ -408,7 +422,8 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
         notInstalled.push(...(problem.state === 'missingWads' ? problem.wads : [problem.mapName]));
         continue;
       }
-      if (problem.state === 'missingWads') {
+      showStatus(usesBannerStatus(problem));
+      if (!usesBannerStatus(problem)) {
         const missing = await getWads(problem.wads, gamePath, { signal: run.wads.signal });
         if (missing.length === 0) problems.delete(key);
         continue;

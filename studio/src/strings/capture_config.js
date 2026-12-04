@@ -3,6 +3,9 @@
 
 import { DEFAULT_AGR_FPS } from '../agr_rate.js';
 
+// Demos Review's left-out line names before "and N more".
+const REVIEW_LEFT_OUT_NAMED = 3;
+
 export const CAPTURE_CONFIG_STRINGS = {
   // ── Half-Life Preview Detector modal ─────────────────────────────────────
   PROCESS_DETECTOR_MODAL: {
@@ -467,8 +470,14 @@ export const CAPTURE_CONFIG_STRINGS = {
     // Review leaves out a demo whose map lacks a WAD (said and logged).
     reviewLeftOut: (demo, map, wads) =>
       `Left out of the review: ${demo}. Its map ${map} needs ${wads.join(', ')}, which the game can't find.`,
-    reviewLeftOutMany: (count, wads) =>
-      `Left ${count} demos out of the review: their maps need ${wads.join(', ')}, which the game can't find.`,
+    // Names the first few demos and the maps, so the player can tell which
+    // were dropped (#1617).
+    reviewLeftOutMany: (count, wads, maps, demos) => {
+      const shown = demos.slice(0, REVIEW_LEFT_OUT_NAMED);
+      const rest = demos.length - shown.length;
+      const names = rest > 0 ? `${shown.join(', ')} and ${rest} more` : shown.join(', ');
+      return `Left ${count} demos out of the review (${names}): their maps (${maps.join(', ')}) need ${wads.join(', ')}, which the game can't find.`;
+    },
     // The game's own Fatal Error box, when it still happens.
     errorBoxToast: (wad) => `The game stopped: it couldn't find ${wad}, a WAD file the map needs.`,
     getOne: (wad) => `Get ${wad}`,
