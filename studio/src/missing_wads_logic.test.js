@@ -24,7 +24,7 @@ describe('the WADs a launch is missing (#1592)', () => {
 
   it("Review's line counts the demos and names every WAD when several are left out, and is null for none", () => {
     expect(reviewLeftOutLine([found('a.dem', 'dod_x', ['w.wad']), found('b.dem', 'dod_y', ['v.wad'])]))
-      .toBe(STRINGS.MAP_WADS.reviewLeftOutMany(2, ['w.wad', 'v.wad'], ['dod_x', 'dod_y'], ['a.dem', 'b.dem']));
+      .toBe(STRINGS.MAP_WADS.reviewLeftOutMany({ count: 2, wads: ['w.wad', 'v.wad'], maps: ['dod_x', 'dod_y'], demos: ['a.dem', 'b.dem'] }));
     expect(reviewLeftOutLine([])).toBeNull();
   });
 
@@ -36,6 +36,11 @@ describe('the WADs a launch is missing (#1592)', () => {
     expect(line).toContain('a.dem, b.dem, c.dem and 2 more');
     expect(line).not.toContain('d.dem');
     expect(line).toContain('dod_x, dod_y, dod_z');
+  });
+
+  it("Review's line names a file name once when two queued demos share it, and still counts both (#1617)", () => {
+    const line = reviewLeftOutLine([found('a.dem', 'dod_x', ['w.wad']), found('a.dem', 'dod_x', ['w.wad'])]);
+    expect(line).toContain('Left 2 demos out of the review (a.dem)');
   });
 
   it('reads the WAD out of the Fatal Error box and nothing out of any other box', () => {

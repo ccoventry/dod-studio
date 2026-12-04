@@ -39,6 +39,7 @@
     let stopMap = null;
     window.__mockInvokeHandlers.download_map = () => new Promise((resolve, reject) => {
       stopMap = () => reject('cancelled');
+      window.__finishMap = () => resolve({ alreadyCorrect: false, replacedPath: null });
     });
     window.__mockInvokeHandlers.cancel_map_download = () => stopMap?.();
     window.__mockInvokeHandlers.cancel_wad_download = ({ job }) => {

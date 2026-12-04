@@ -40,7 +40,13 @@ export function reviewLeftOutLine(found) {
     const [d] = demos;
     return STRINGS.MAP_WADS.reviewLeftOut(d.demoName, d.mapName, d.wads);
   }
-  return STRINGS.MAP_WADS.reviewLeftOutMany(demos.length, wadsOf(demos), groupByMap(demos).map((m) => m.map), demos.map((d) => d.demoName));
+  return STRINGS.MAP_WADS.reviewLeftOutMany({
+    count: demos.length,
+    wads: wadsOf(demos),
+    maps: groupByMap(demos).map((m) => m.map),
+    // Each file name once: two demos of one name in different folders.
+    demos: [...new Set(demos.map((d) => d.demoName))],
+  });
 }
 
 /** The step line for one `wad_download_progress` event, or for the WAD

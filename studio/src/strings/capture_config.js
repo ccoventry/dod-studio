@@ -472,7 +472,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       `Left out of the review: ${demo}. Its map ${map} needs ${wads.join(', ')}, which the game can't find.`,
     // Names the first few demos and the maps, so the player can tell which
     // were dropped (#1617).
-    reviewLeftOutMany: (count, wads, maps, demos) => {
+    reviewLeftOutMany: ({ count, wads, maps, demos }) => {
       const shown = demos.slice(0, REVIEW_LEFT_OUT_NAMED);
       const rest = demos.length - shown.length;
       const names = rest > 0 ? `${shown.join(', ')} and ${rest} more` : shown.join(', ');

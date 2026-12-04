@@ -350,6 +350,8 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       if (!run || run.cancelled) return;
       run.cancelled = true;
       target.disabled = true;
+      // The line is hidden during a WAD step: the bottom-left panel says
+      // Cancelling there, and this keeps the text right for a map step.
       const line = el.querySelector('#map-download-line');
       if (line) line.textContent = STRINGS.MAPS.CANCELLING_LINE;
       showSliding(el.querySelector('#map-download-bar'));
@@ -394,7 +396,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       `<div id="map-download-status" style="display:flex; align-items:center; gap:8px; margin-top:6px;">
         <span id="map-download-line" style="flex:1"></span>
         <progress id="map-download-bar" style="width:160px;"></progress>
-        <button id="map-download-cancel-btn" type="button">${STRINGS.MAPS.CANCEL_BUTTON}</button>
+        <button id="map-download-cancel-btn" type="button" style="margin-left:auto;">${STRINGS.MAPS.CANCEL_BUTTON}</button>
       </div>`
     );
 
@@ -407,7 +409,6 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
         if (part) part.style.display = shown ? '' : 'none';
       }
     };
-    showStatus(wanted.some((key) => usesBannerStatus(problems.get(key))));
 
     // A map that just arrived may need WADs of its own: its demos are checked
     // again once the downloads end (#1594 review).
