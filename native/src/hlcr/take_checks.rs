@@ -81,16 +81,21 @@ const CHECK_TIMEOUT_FLOOR: Duration = Duration::from_secs(30 * 60);
 /// Measured: a 2560x1440, 300 fps, 2 s `libx264rgb -qp 0` clip (long GOP,
 /// noisy synthetic frames) decoded at ~12 fps with [`DECODE_THREADS`] on
 /// FFmpeg 7.1.1 (RTX 3070 Ti PC, 2026-12, #1682). Real game frames and a busy
-/// PC may be slower, so the limit assumes 5, a little over half of that.
-const CHECK_SLOWEST_FPS: u64 = 5;
+/// PC may be slower (a noisier synthetic clip decoded at ~4.5 fps), so the
+/// limit assumes 2: a guess with margin, not a measured floor. The stall
+/// watch, not this limit, is what catches a hang (#1682).
+const CHECK_SLOWEST_FPS: u64 = 2;
 /// The most the limit ever grows to. The limit is a backstop for a hung
 /// FFmpeg (the stall check is the first line); a wrong length from a broken
-/// file must not turn it into days.
-const CHECK_TIMEOUT_CEILING: Duration = Duration::from_secs(8 * 60 * 60);
+/// file must not turn it into days. 24 h covers a healthy 1440p lossless
+/// take of about an hour at 300 fps (at the 2 fps allowance); longer takes
+/// are cut off by it.
+const CHECK_TIMEOUT_CEILING: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long the pass may go without FFmpeg's progress advancing before it is
-/// stopped as hung. FFmpeg reports about twice a second while it works, and
-/// the slowest take decodes several frames a second, so minutes of nothing
-/// is a hang, not a slow file.
+/// stopped as hung. Once FFmpeg has begun (it prints its first report when
+/// every stream has produced a frame) it reports about twice a second while
+/// it works, and the slowest take decodes several frames a second, so
+/// minutes of nothing is a hang, not a slow file.
 pub const CHECK_STALL: Duration = Duration::from_secs(5 * 60);
 /// The frame rate assumed for a video whose rate FFmpeg didn't report: the
 /// usual HLAE capture rate. A take captured faster gets a shorter limit than
@@ -590,6 +595,33 @@ fn expected_frames(media: &StreamMedia, secs: Option<f64>, video_fps: Option<f64
 /// `progress(done_secs, total_secs)` while FFmpeg runs.
 /// `fps` is a frame sequence's rate when the take doesn't record its own.
 pub async fn make_checks(
+    ffmpeg: &Path,
+    take_folder: &Path,
+    stream: &str,
+    fps: Option<f64>,
+    cancel: Arc<AtomicBool>,
+    progress: impl FnMut(f64, f64),
+) -> Result<(TakeChecks, bool), String> {
+    let started = std::time::Instant::now();
+    let result = run_checks(ffmpeg, take_folder, stream, fps, cancel, progress).await;
+    // A line on every way out of a pass that ran (a cached result is quiet).
+    match &result {
+        Ok((checks, false)) => crate::log_markdown(&crate::messages::take_checks_ended(
+            stream,
+            started.elapsed().as_secs(),
+            checks.frames,
+        )),
+        Err(e) => crate::log_markdown(&crate::messages::take_checks_failed(
+            stream,
+            started.elapsed().as_secs(),
+            e,
+        )),
+        Ok((_, true)) => {}
+    }
+    result
+}
+
+async fn run_checks(
     ffmpeg: &Path,
     take_folder: &Path,
     stream: &str,

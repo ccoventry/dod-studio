@@ -595,6 +595,17 @@ pub fn take_checks_started(stream: &str, limit_secs: u64) -> String {
     )
 }
 
+pub fn take_checks_ended(stream: &str, secs: u64, frames: Option<u64>) -> String {
+    match frames {
+        Some(n) => format!("Checked take stream {stream}: {n} frames in {secs} s"),
+        None => format!("Checked take stream {stream} in {secs} s"),
+    }
+}
+
+pub fn take_checks_failed(stream: &str, secs: u64, error: &str) -> String {
+    format!("Take check of stream {stream} ended after {secs} s: {error}")
+}
+
 pub fn take_frames_stalled(secs: u64) -> String {
     format!("FFmpeg made no progress for {secs} s and was stopped")
 }

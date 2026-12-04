@@ -308,3 +308,15 @@ fn long_limits_read_in_hours_and_minutes() {
     );
     assert_eq!(minutes_or_hours(7200), "2 h");
 }
+
+#[test]
+fn take_check_end_lines_say_time_frames_and_error() {
+    assert_eq!(
+        take_checks_ended("video", 12, Some(3600)),
+        "Checked take stream video: 3600 frames in 12 s"
+    );
+    assert_eq!(
+        take_checks_failed("video", 301, &take_checks_stalled(5)),
+        "Take check of stream video ended after 301 s: FFmpeg made no progress for 5 min checking the take and was stopped"
+    );
+}

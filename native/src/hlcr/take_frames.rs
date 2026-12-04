@@ -298,9 +298,20 @@ pub fn stalled(last_advance: Instant, now: Instant, limit: Duration) -> bool {
     now.saturating_duration_since(last_advance) > limit
 }
 
-/// [`run_ffmpeg_watched`] that also stops FFmpeg when its `-progress` report
-/// hasn't advanced for `stall` (a hung file), whatever time is left of
-/// `timeout` (#1682).
+/// How long one turn of the watch loop may take before it is read as the
+/// PC having slept rather than as FFmpeg being quiet; the loop turns every
+/// 16 ms.
+const PAUSE_TURN: Duration = Duration::from_secs(30);
+
+/// Whether the time between two turns of the watch loop says the PC slept.
+pub fn paused(previous_turn: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(previous_turn) > PAUSE_TURN
+}
+
+/// [`run_ffmpeg_watched`] that also stops FFmpeg when its `-progress` report,
+/// once it has begun, hasn't advanced for `stall` (a hung file), whatever
+/// time is left of `timeout` (#1682). Before the first progress block only
+/// `timeout` applies.
 pub async fn run_ffmpeg_stall_watched(
     ffmpeg: &Path,
     args: &[String],
@@ -331,7 +342,11 @@ pub async fn run_ffmpeg_stall_watched(
     let stdout = tokio::spawn(read_lines(child.stdout.take(), line_tx));
     let stderr = tokio::spawn(read_all(child.stderr.take()));
     let started = Instant::now();
-    let mut last_advance = started;
+    // None until FFmpeg's first progress block: it prints none until every
+    // mapped stream has produced a frame, which a late-starting sound track
+    // can delay for minutes of healthy decoding (#1682).
+    let mut last_advance: Option<Instant> = None;
+    let mut last_turn = started;
     let mut last_seen = (None, None);
     let mut out = String::new();
     let mut take_lines = |out: &mut String| -> bool {
@@ -345,9 +360,15 @@ pub async fn run_ffmpeg_stall_watched(
         advanced
     };
     let status = loop {
+        let now = Instant::now();
         if take_lines(&mut out) {
-            last_advance = Instant::now();
+            last_advance = Some(now);
+        } else if paused(last_turn, now) {
+            // The PC slept (or Studio was frozen): FFmpeg's quiet then says
+            // nothing about FFmpeg.
+            last_advance = last_advance.map(|_| now);
         }
+        last_turn = now;
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill().await;
             return Err(cancelled_error());
@@ -356,8 +377,8 @@ pub async fn run_ffmpeg_stall_watched(
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_timed_out(timeout.as_secs()));
         }
-        if let Some(limit) = stall
-            && stalled(last_advance, Instant::now(), limit)
+        if let (Some(limit), Some(advanced)) = (stall, last_advance)
+            && stalled(advanced, Instant::now(), limit)
         {
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_stalled(limit.as_secs()));
@@ -628,6 +649,13 @@ mod tests {
     }
 
     #[test]
+    fn a_long_gap_between_turns_is_a_pause() {
+        let t = Instant::now();
+        assert!(!paused(t, t + Duration::from_millis(16)));
+        assert!(paused(t, t + Duration::from_secs(31)));
+    }
+
+    #[test]
     fn stalled_after_the_limit() {
         let t = Instant::now();
         let limit = Duration::from_secs(300);
@@ -643,7 +671,7 @@ mod tests {
         let args: Vec<String> = [
             "-NoProfile",
             "-Command",
-            "Write-Output 'frame=1'; Start-Sleep -Seconds 60",
+            "Write-Output 'frame=1'; Start-Sleep -Seconds 20",
         ]
         .map(String::from)
         .to_vec();
@@ -653,14 +681,50 @@ mod tests {
             Path::new("powershell.exe"),
             &args,
             &cancel,
-            Duration::from_secs(120),
+            Duration::from_secs(10),
             Some(Duration::from_secs(2)),
             |_| {},
         )
         .await
         .unwrap_err();
         assert_eq!(err, crate::messages::take_frames_stalled(2));
-        assert!(started.elapsed() < Duration::from_secs(30));
+        assert!(started.elapsed() < Duration::from_secs(9));
+    }
+
+    /// A child whose progress keeps moving is never stopped, however long it
+    /// runs against the stall limit (the reset of the stall clock).
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_child_that_keeps_moving_is_not_stalled() {
+        let script = "1..10 | ForEach-Object { Write-Output \"frame=$_\"; [Console]::Out.Flush(); Start-Sleep -Milliseconds 500 }";
+        let run = run_stall_child(script, 2).await.unwrap();
+        assert!(run.success);
+    }
+
+    /// Nothing is judged before the first progress block, which FFmpeg holds
+    /// back until every stream has a frame.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_late_first_line_is_not_a_stall() {
+        let script = "Start-Sleep -Seconds 4; Write-Output 'frame=1'";
+        let run = run_stall_child(script, 2).await.unwrap();
+        assert!(run.success);
+    }
+
+    #[cfg(windows)]
+    async fn run_stall_child(script: &str, stall_secs: u64) -> Result<FfmpegRun, String> {
+        let args: Vec<String> = ["-NoProfile", "-Command", script]
+            .map(String::from)
+            .to_vec();
+        run_ffmpeg_stall_watched(
+            Path::new("powershell.exe"),
+            &args,
+            &AtomicBool::new(false),
+            Duration::from_secs(120),
+            Some(Duration::from_secs(stall_secs)),
+            |_| {},
+        )
+        .await
     }
 
     /// A frame check's FFmpeg ends with Studio (#1496): while it runs, it is
