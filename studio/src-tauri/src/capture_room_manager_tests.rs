@@ -1,4 +1,4 @@
-use super::lines::slip_line;
+use super::lines::{hold_reason, slip_line};
 use super::*;
 use native::hlcr::capture_room::{RoomDecision, RoomInputs, decide};
 
@@ -312,11 +312,12 @@ fn the_unplanned_line_fits_the_batch() {
 fn check(needed_bytes: u64, free_bytes: u64) -> Check {
     Check {
         decision: RoomDecision::Continue,
-        resume: false,
+        resume_bytes: needed_bytes,
         needed_bytes,
         free_bytes,
         next_clip_bytes: 0,
         writing_bytes: 0,
+        finished_takes: 0,
     }
 }
 
@@ -459,6 +460,53 @@ fn a_stuck_hold_gives_the_reason_for_how_it_is_stuck() {
         ),
         crate::messages::capture::room_idle_reason(3, "F:", format_gb(4 * GB))
     );
+}
+
+/// #1684: a stop is short by something, so a few MB never print as
+/// "needs 0.0 GB more".
+#[test]
+fn a_stuck_hold_never_says_it_needs_nothing() {
+    for short_bytes in [0, 1, 30 * 1024 * 1024] {
+        for why in [
+            Stuck::CannotFit { short_bytes },
+            Stuck::Idle { short_bytes },
+        ] {
+            let line = stuck_reason(7, "G:", why);
+            assert!(!line.contains("0.0 GB"), "{line}");
+            assert!(line.contains("0.1 GB"), "{line}");
+        }
+    }
+}
+
+/// #1684: the holding line words its decision instead of printing its name
+/// ("CannotFit { short_bytes: .. }").
+#[test]
+fn the_holding_line_words_why_it_holds() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    let hold = hold_reason(&RoomDecision::Hold {
+        short_bytes: GB,
+        reclaimable_bytes: 3 * GB,
+    });
+    assert_eq!(
+        hold,
+        crate::messages::capture::room_hold_short_reclaimable("1.0 GB", "3.0 GB")
+    );
+    let past = hold_reason(&RoomDecision::CannotFit {
+        short_bytes: 2 * GB,
+    });
+    assert_eq!(
+        past,
+        crate::messages::capture::room_hold_short_past_takes("2.0 GB")
+    );
+    for line in [hold, past, hold_reason(&RoomDecision::Continue)] {
+        let full =
+            crate::messages::capture::room_holding_after_clip(2, "17.1 GB", "16.3 GB", &line);
+        assert!(
+            !full.contains("CannotFit") && !full.contains("Hold {"),
+            "{full}"
+        );
+        assert!(!full.contains("Continue"), "{full}");
+    }
 }
 
 /// #1613: an unplanned take has no planned figure to learn a share against:
