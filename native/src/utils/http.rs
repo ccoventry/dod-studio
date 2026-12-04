@@ -1,15 +1,12 @@
-//! The one HTTP GET the app makes (HD tool downloads, map fetches), so both
-//! report a failed request or a non-2xx reply in the same words (#485).
+//! The app's HTTP GETs, so every caller reports a failed request or a non-2xx
+//! reply in the same words (#485). Each form has a time limit, because ureq has
+//! none: [`get_with_timeout`] for a short read a window waits on, and
+//! [`get_with_read_limit`] for a download's body (`utils::download`).
 
-/// GETs `url` and hands back the response once its status is a success. The
-/// error names the URL and either the transport failure or the status.
-pub fn get(url: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
-    check(url, ureq::get(url).call())
-}
-
-/// Like [`get`], but gives up after `timeout` in total: ureq has no time limit
-/// of its own, so a stalled connection would otherwise wait forever. For reads
-/// a window waits on (the What's new release list, #1013).
+/// GETs `url` and hands back the response once its status is a success; the
+/// error names the URL and either the transport failure or the status. Gives
+/// up after `timeout` in total, so a stalled connection cannot wait forever.
+/// For reads a window waits on (the What's new release list, #1013).
 pub fn get_with_timeout(
     url: &str,
     timeout: std::time::Duration,
@@ -21,7 +18,7 @@ pub fn get_with_timeout(
     check(url, agent.get(url).call())
 }
 
-/// Like [`get`], but each wait on the network (the lookup, the connect,
+/// Like [`get_with_timeout`], but each wait on the network (the lookup, the connect,
 /// sending the request, the reply's headers, each read of the body) gives up
 /// after `limit` of silence, while the whole download may take as long as it
 /// keeps arriving. ureq measures its body limit from each read, not from the
@@ -65,7 +62,7 @@ mod tests {
     #[test]
     fn a_failed_request_names_the_url() {
         let url = "http://127.0.0.1:1/nothing-listens-here";
-        let err = get(url).unwrap_err();
+        let err = get_with_timeout(url, std::time::Duration::from_secs(5)).unwrap_err();
         assert!(err.contains(url), "{err}");
     }
 

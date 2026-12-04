@@ -22,6 +22,8 @@
 //!
 //! [issue #253]: https://github.com/ccoventry/dod-studio/issues/253
 
+pub(crate) mod http_server;
+
 use std::path::{Path, PathBuf};
 
 /// A temporary directory that empties itself on the way in and removes itself
