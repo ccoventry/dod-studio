@@ -391,6 +391,7 @@ fn source_copy_config(export_dir: &Path) -> RenderConfig {
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     }
 }
 

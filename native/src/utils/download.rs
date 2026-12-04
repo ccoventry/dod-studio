@@ -1,6 +1,6 @@
-//! A download's body read with a stall limit and a cancel, for the map and
-//! WAD downloads a click starts (#1616). ureq has no time limit of its own,
-//! so a mirror that stops sending without closing the connection would hold
+//! A download's body read with a stall limit and a cancel, for the map, WAD
+//! and HD tool downloads a click starts (#1616, #1640). ureq has no time limit
+//! of its own, so a mirror that stops sending without closing the connection would hold
 //! the read, and the window waiting on it, until Studio closes.
 //!
 //! The limit is on silence, not on the whole download: a big file on a slow
@@ -23,6 +23,8 @@ pub const STALL_LIMIT: Duration = Duration::from_secs(30);
 /// How often the waiting side looks at the cancel while no chunk arrives.
 const POLL: Duration = Duration::from_millis(50);
 const CHUNK_BYTES: usize = 64 * 1024;
+/// Chunks read ahead of the sink at most.
+const QUEUED_CHUNKS: usize = 4;
 
 /// How a download may be stopped early.
 #[derive(Clone, Copy)]
@@ -79,8 +81,8 @@ enum Event {
     Failed(String),
 }
 
-/// GETs `url` and reads its body (at most `limit` bytes), telling
-/// `on_chunk(len, total)` about each chunk as it arrives. Stops with
+/// GETs `url` and reads its body (at most `limit` bytes) into memory,
+/// telling `on_chunk(len, total)` about each chunk as it arrives. Stops with
 /// [`DownloadError::Stalled`] when nothing arrives for `control.stall`, and
 /// with [`DownloadError::Cancelled`] as soon as `control.is_cancelled` says so.
 pub fn download(
@@ -89,11 +91,60 @@ pub fn download(
     control: Control<'_>,
     on_chunk: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<Vec<u8>, DownloadError> {
+    let body = std::cell::RefCell::new(Vec::new());
+    read_body(
+        url,
+        limit,
+        control,
+        &mut |stated| {
+            body.borrow_mut()
+                .reserve(stated.unwrap_or(0).min(limit) as usize)
+        },
+        &mut |chunk| {
+            body.borrow_mut().extend_from_slice(chunk);
+            Ok(())
+        },
+        on_chunk,
+    )?;
+    Ok(body.into_inner())
+}
+
+/// The streaming form of [`download`], for a file too big to hold or one
+/// that is checked as it arrives (the HD tool downloads, #1640): each chunk
+/// goes to `sink` instead of a `Vec`. A sink that fails ends the download
+/// with [`DownloadError::Failed`] carrying the text it gave, so it names the
+/// file it was writing. `on_start` hears the size the reply stated before
+/// any chunk, so a size check does not depend on one arriving. Same stall
+/// limit and cancel as [`download`].
+pub fn download_to(
+    url: &str,
+    limit: u64,
+    control: Control<'_>,
+    on_start: &mut dyn FnMut(Option<u64>),
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    on_chunk: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), DownloadError> {
+    read_body(url, limit, control, on_start, sink, on_chunk)
+}
+
+/// The one reading loop behind [`download`] and [`download_to`]:
+/// `on_start` hears the size the reply stated, `sink` takes each chunk.
+fn read_body(
+    url: &str,
+    limit: u64,
+    control: Control<'_>,
+    on_start: &mut dyn FnMut(Option<u64>),
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    on_chunk: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), DownloadError> {
     // A Cancel pressed before the call began opens no connection at all.
     if (control.is_cancelled)() {
         return Err(DownloadError::Cancelled);
     }
-    let (tx, rx) = mpsc::channel();
+    // A small bound, so a sink slower than the network holds the reader
+    // back instead of the whole file queuing in memory; a caller that gives
+    // up drops `rx`, which ends the blocked send.
+    let (tx, rx) = mpsc::sync_channel(QUEUED_CHUNKS);
     let owned_url = url.to_string();
     // ureq's own per-read limit only makes sure an abandoned thread ends;
     // the wait below is what gives up, so it is longer than the stall.
@@ -103,7 +154,6 @@ pub fn download(
         .spawn(move || read_on_thread(&owned_url, limit, backstop, &tx))
         .map_err(|e| DownloadError::Failed(crate::messages::labeled(url, e)))?;
 
-    let mut body = Vec::new();
     let mut total = None;
     let mut last_heard = Instant::now();
     loop {
@@ -113,15 +163,15 @@ pub fn download(
         match rx.recv_timeout(POLL) {
             Ok(Event::Started { total: stated }) => {
                 total = stated;
-                body.reserve(stated.unwrap_or(0).min(limit) as usize);
+                on_start(stated);
                 last_heard = Instant::now();
             }
             Ok(Event::Chunk(chunk)) => {
-                body.extend_from_slice(&chunk);
+                sink(&chunk).map_err(DownloadError::Failed)?;
                 on_chunk(chunk.len() as u64, total);
                 last_heard = Instant::now();
             }
-            Ok(Event::Done) => return Ok(body),
+            Ok(Event::Done) => return Ok(()),
             Ok(Event::Failed(text)) => return Err(DownloadError::Failed(text)),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if last_heard.elapsed() >= control.stall {
@@ -140,7 +190,7 @@ pub fn download(
 
 /// The reading thread: sends the reply's events until the body ends, a read
 /// fails, or nobody is listening any more (the wait gave up or was cancelled).
-fn read_on_thread(url: &str, limit: u64, backstop: Duration, tx: &mpsc::Sender<Event>) {
+fn read_on_thread(url: &str, limit: u64, backstop: Duration, tx: &mpsc::SyncSender<Event>) {
     let mut response = match crate::utils::http::get_with_read_limit(url, backstop) {
         Ok(response) => response,
         Err(text) => {

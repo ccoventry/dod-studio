@@ -229,6 +229,46 @@ pub fn whole_render_speed(fps: f64, speed: f64) -> String {
     format!("{fps:.2} fps ({}x)", three_significant(speed))
 }
 
+/// The Render tab row's speed cell while one FFmpeg renders it: FFmpeg's
+/// own `fps=` and `speed=` as it printed them.
+pub fn ffmpeg_speed(fps: &str, speed: &str) -> String {
+    format!("{fps} fps ({speed})")
+}
+
+/// The Render tab row's speed cell while `count` of a render's segments run
+/// at once (#1512): their FFmpegs' frames a second and speeds added up.
+pub fn segments_at_once_speed(fps: f64, speed: f64, count: usize) -> String {
+    let fps = format!("{fps:.1}");
+    let fps = fps.strip_suffix(".0").unwrap_or(&fps);
+    format!(
+        "{fps} fps ({}x), {count} segments at once",
+        three_significant(speed)
+    )
+}
+
+/// A segmented render now runs `count` of its segments at once, the most so
+/// far, on runners no queued render needed (#1512); `left` segments were not
+/// started yet.
+pub fn segments_at_once(job_id: impl Display, count: usize, left: usize) -> String {
+    format!(
+        "[render] job {job_id}: {count} segments at once on free render runners ({left} not started yet)"
+    )
+}
+
+/// A segmented render stopped `count` of its extra segments to give their
+/// runners back: a render is queued, the cap fell, or a capture records
+/// (#1698); they are rendered again later.
+pub fn segments_given_back(job_id: impl Display, count: usize) -> String {
+    format!(
+        "[render] job {job_id}: stopped {count} extra segment(s) to give their runners back (a render queued, a lower cap or a capture recording); they render again later"
+    )
+}
+
+/// A segmented render stopped with segments still to render, and neither
+/// Cancel nor a segment says why (#1512 review): its finished segments are
+/// kept for a resume.
+pub const SEGMENTS_STOPPED_UNEXPLAINED: &str = "The render stopped before every segment was rendered, for no reason it could tell. Its finished segments are kept: Retry carries on from them.";
+
 /// `speed` to three significant figures without trailing zeros, as
 /// FFmpeg's `%.3g` prints its `speed=` for the range a render reaches.
 fn three_significant(speed: f64) -> String {
