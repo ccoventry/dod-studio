@@ -5,11 +5,16 @@
 //! sits behind [`WatchEnv`], so tests run the loop without a game, a drive or
 //! the app (#1613).
 
-use native::hlcr::capture_room::{RoomDecision, StopDebounce, hold_seconds};
+use native::hlcr::capture_room::{FREEING_BYTES, RoomDecision, StopDebounce, hold_seconds};
 use std::time::{Duration, Instant};
 
-/// A hold with nothing queued or rendering this long can't end on its own.
+/// A hold with nothing queued or rendering this long can't be helped by
+/// waiting: it goes on when the clip has its own room, and stops when not.
 const IDLE_HOLD_LIMIT: Duration = Duration::from_secs(60);
+
+/// How often a hold asks take clean-up again when nothing it plans by has
+/// changed: no take newly finished and free space didn't move (#1684).
+const REASK_EVERY: Duration = Duration::from_secs(10);
 
 /// One look at the drive before a clip boundary.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +34,10 @@ pub(super) struct Check {
     pub next_clip_bytes: u64,
     /// What the clip recording now still has to write to that drive.
     pub writing_bytes: u64,
+    /// How many of the batch's takes on that drive have all their renders
+    /// finished: the ones take clean-up can delete. One more is a reason to
+    /// ask it again (#1684).
+    pub finished_takes: usize,
 }
 
 impl Check {
@@ -78,8 +87,40 @@ pub(super) enum Stuck {
     /// this short.
     CannotFit { short_bytes: u64 },
     /// Nothing has been queued or rendering for [`IDLE_HOLD_LIMIT`], with
-    /// the clip this short.
+    /// the clip this short of its own room (more than 0: with its room it
+    /// goes on instead).
     Idle { short_bytes: u64 },
+}
+
+/// What asking take clean-up for room came to, as the watch needs it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Asked {
+    /// No deletion makes room: said once per boundary.
+    Short,
+    /// Anything else: room made, nothing to do, or clean-up waits for no need.
+    Other,
+}
+
+/// The last time a hold asked take clean-up for room, and what it saw then.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RoomAsk {
+    at: Instant,
+    free_bytes: u64,
+    finished_takes: usize,
+}
+
+/// Whether a hold asks take clean-up for room on this look (#1684). Asking
+/// walks every Destinations folder, so it asks again only when the answer can
+/// have changed: a take newly finished, free space moved by
+/// [`FREEING_BYTES`] (a delete, or another program), or [`REASK_EVERY`]
+/// passed.
+fn should_ask(last: Option<&RoomAsk>, check: &Check, now: Instant) -> bool {
+    let Some(last) = last else {
+        return true;
+    };
+    check.finished_takes > last.finished_takes
+        || check.free_bytes.abs_diff(last.free_bytes) >= FREEING_BYTES
+        || now.saturating_duration_since(last.at) >= REASK_EVERY
 }
 
 /// Where a hold stands, for the status line.
@@ -129,9 +170,11 @@ pub(super) trait WatchEnv {
     /// Measures the drive for block `next` (and learns from finished
     /// renders on the way).
     fn look(&self, next: usize) -> Look;
-    /// The clip is short of room: frees space on its drive when take
-    /// cleanup waits for need to delete.
-    fn make_room(&self, next: usize, check: &Check);
+    /// The hold can't go on yet: asks take clean-up (when it waits for need
+    /// to delete) for the room [`Check::cleanup_pieces`] names on block
+    /// `next`'s drive. `report_short` says whether a shortfall is logged and
+    /// toasted.
+    fn make_room(&self, next: usize, check: &Check, report_short: bool) -> Asked;
     /// Ends the watch on block `next` and lifts the hold; false when a clip
     /// started meanwhile and moved the watch on, and nothing changed.
     fn release(&self, next: usize) -> bool;
@@ -139,13 +182,18 @@ pub(super) trait WatchEnv {
     fn has_pending_renders(&self) -> bool;
     /// The hold on block `next` ended with `free_bytes` free after `waited`.
     fn send_going_on(&self, next: usize, free_bytes: u64, waited: Duration);
+    /// The hold on block `next` ended after `waited` with the clip's own
+    /// room but not the clip to spare it waited for: nothing was left
+    /// rendering to free it (#1684).
+    fn send_going_on_without_spare(&self, next: usize, free_bytes: u64, waited: Duration);
     /// The hold on block `next` ended after `waited` with nothing measured:
     /// its drive can't be read, or no clip is left to hold for (#1613).
     fn send_released_unmeasured(&self, next: usize, waited: Duration);
     /// Cancels the batch before block `next`, saying why.
     fn stop_batch(&self, next: usize, why: Stuck);
-    /// Updates the hold's status line: `short_bytes` still short, and about
-    /// how long until renders free it (`None` before a rate is known).
+    /// Updates the hold's status line: `short_bytes` still to free before it
+    /// goes on (the clip to spare included), and about how long until renders
+    /// free it (`None` before a rate is known).
     fn send_status(&self, state: HoldState, short_bytes: u64, eta_secs: Option<f64>);
     /// The watch ends with the hold still on (cancelled, stopped here, or
     /// the batch finished): forgets the watch and the drive renders favour.
@@ -166,6 +214,10 @@ struct Measured {
     last_check: Option<Check>,
     /// The watch moved here and hasn't said yet what this boundary needs.
     unannounced: bool,
+    /// The last time this boundary asked take clean-up for room.
+    asked: Option<RoomAsk>,
+    /// This boundary has said once that no deletion makes room.
+    short_said: bool,
 }
 
 /// The block a hold began waiting for, as the room check left it.
@@ -241,8 +293,19 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         // Up to the figure the release waits for, not only the clip's own
         // room: with "Only when space is needed" nothing else deletes the
         // finished takes that figure counts on (#1684).
-        if !check.resume() {
-            env.make_room(next, &check);
+        if !check.resume() && should_ask(measured.asked.as_ref(), &check, env.now()) {
+            let asked = env.make_room(next, &check, !measured.short_said);
+            measured.short_said |= asked == Asked::Short;
+            measured.asked = Some(RoomAsk {
+                at: env.now(),
+                free_bytes: free,
+                finished_takes: check.finished_takes,
+            });
+            // Clean-up can take seconds: a cancel meanwhile ends the watch
+            // before it says anything more about this batch.
+            if env.is_over() {
+                break;
+            }
         }
 
         let renders = env.has_pending_renders();
@@ -261,7 +324,12 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             if !env.release(next) {
                 continue;
             }
-            env.send_going_on(next, free, env.now().duration_since(started));
+            let waited = env.now().duration_since(started);
+            if check.resume() {
+                env.send_going_on(next, free, waited);
+            } else {
+                env.send_going_on_without_spare(next, free, waited);
+            }
             released = true;
             break;
         }

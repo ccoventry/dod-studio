@@ -7,7 +7,7 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 const {
   AFTER_FINISH, normalizeChoice, whenNeededAvailable, makesRoomBeforeCapture, settingHint, needsConfirm,
   progressText, doneToast, cleanupReportedAnything, createTakeCleanupSetting, createTakeCleanupReports,
-  setTakeCleanupSetting, getTakeCleanupSetting,
+  onTakesFreedSpace, setTakeCleanupSetting, getTakeCleanupSetting,
 } = await import('./take_cleanup.js');
 const { STRINGS } = await import('./strings.js');
 
@@ -169,6 +169,36 @@ describe('the reports', () => {
     handlers.take_cleanup_done({ payload: { reason: 'finished', method: 'delete', deleted: [take(1073741824)], failed: [] } });
     expect(showProgress).toHaveBeenLastCalledWith(null);
     expect(toast).toHaveBeenCalledWith('Deleted a finished take for good (1.0 GB).', 'success');
+  });
+});
+
+describe('a held capture\'s room request (#1684)', () => {
+  const take = (size) => ({ take_folder: 'D:\\cap\\s\\b\\take0000', take_key: 's/b', size_bytes: size });
+  const empty = { reason: 'capture', method: 'delete', deleted: [], failed: [], short: null };
+
+  it('never takes down a bar it did not put up (Delete Take shares it)', () => {
+    const handlers = {};
+    const showProgress = vi.fn();
+    createTakeCleanupReports({
+      listen: (name, handler) => { handlers[name] = handler; },
+      showProgress, toast: vi.fn(), formatSize: gb,
+    });
+    handlers.take_cleanup_done({ payload: empty });
+    expect(showProgress).not.toHaveBeenCalled();
+    handlers.take_cleanup_progress({ payload: { step: 'looking', done: 0, total: 0, reason: 'capture' } });
+    handlers.take_cleanup_done({ payload: empty });
+    expect(showProgress).toHaveBeenLastCalledWith(null);
+    expect(showProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the drives again only after a report that says something', () => {
+    const handlers = {};
+    const onFreed = vi.fn();
+    onTakesFreedSpace((name, handler) => { handlers[name] = handler; }, onFreed);
+    handlers.take_cleanup_done({ payload: empty });
+    expect(onFreed).not.toHaveBeenCalled();
+    handlers.take_cleanup_done({ payload: { ...empty, deleted: [take(1)] } });
+    expect(onFreed).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -39,7 +39,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
-use watch::{Check, HoldState, Look, Stuck, WatchEnv, WatchStart};
+use watch::{Asked, Check, HoldState, Look, Stuck, WatchEnv, WatchStart};
 
 #[path = "capture_room_lines.rs"]
 mod lines;
@@ -925,9 +925,10 @@ impl WatchEnv for CaptureRoom {
 
     /// `take_cleanup_manager::make_room` itself does nothing unless take
     /// cleanup waits for need to delete.
-    fn make_room(&self, next: usize, check: &Check) {
+    fn make_room(&self, next: usize, check: &Check, report_short: bool) -> Asked {
+        use crate::take_cleanup_manager::{MadeRoom, ShortReport};
         let (pieces, fallback_pieces) = check.cleanup_pieces();
-        crate::take_cleanup_manager::make_room(
+        let made = crate::take_cleanup_manager::make_room(
             &self.app,
             crate::take_cleanup_manager::RoomFor::Capture,
             native::hlcr::take_cleanup::SpaceNeed {
@@ -937,8 +938,18 @@ impl WatchEnv for CaptureRoom {
                 headroom_bytes: native::sys::disk::MIN_DRIVE_HEADROOM_BYTES,
             },
             Some(&self.cancel),
+            if report_short {
+                ShortReport::Report
+            } else {
+                ShortReport::Quiet
+            },
             |_, _, _| {},
         );
+        if made == MadeRoom::Short {
+            Asked::Short
+        } else {
+            Asked::Other
+        }
     }
 
     /// The room volume clears before the hold lifts, so a hold starting
@@ -961,6 +972,14 @@ impl WatchEnv for CaptureRoom {
 
     fn send_going_on(&self, next: usize, free_bytes: u64, waited: Duration) {
         log_markdown(&crate::messages::capture::room_going_on(
+            next + 1,
+            format_gb(free_bytes),
+            waited.as_secs_f64(),
+        ));
+    }
+
+    fn send_going_on_without_spare(&self, next: usize, free_bytes: u64, waited: Duration) {
+        log_markdown(&crate::messages::capture::room_going_on_without_spare(
             next + 1,
             format_gb(free_bytes),
             waited.as_secs_f64(),

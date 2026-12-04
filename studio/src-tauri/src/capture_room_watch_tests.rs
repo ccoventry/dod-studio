@@ -24,6 +24,11 @@ enum Event {
         free: u64,
         waited: Duration,
     },
+    GoingOnWithoutSpare {
+        next: usize,
+        free: u64,
+        waited: Duration,
+    },
     ReleasedUnmeasured(usize, Duration),
     Stopped(usize, Stuck),
     Status {
@@ -66,6 +71,12 @@ struct Fake {
     /// A newer hold that starts on this block as soon as this watch ends,
     /// before the watcher clears its line.
     hold_after_end: Cell<Option<usize>>,
+    /// What take clean-up answers: no deletion makes room.
+    cleanup_short: Cell<bool>,
+    /// Each clean-up request's `report_short`.
+    short_reports: RefCell<Vec<bool>>,
+    /// The batch is cancelled while clean-up runs on this look (from 0).
+    cancel_at_look: Cell<Option<usize>>,
 }
 
 fn block(start: i32) -> CaptureBlock {
@@ -108,6 +119,9 @@ impl Fake {
             moves: RefCell::new(Vec::new()),
             start_at_release: Cell::new(None),
             hold_after_end: Cell::new(None),
+            cleanup_short: Cell::new(false),
+            short_reports: RefCell::new(Vec::new()),
+            cancel_at_look: Cell::new(None),
         }
     }
 
@@ -206,8 +220,17 @@ impl WatchEnv for Fake {
         }
         scene.look
     }
-    fn make_room(&self, next: usize, _check: &Check) {
+    fn make_room(&self, next: usize, _check: &Check, report_short: bool) -> Asked {
         self.push(Event::MadeRoom(next));
+        self.short_reports.borrow_mut().push(report_short);
+        if self.cancel_at_look.get() == self.looks.get().checked_sub(1) {
+            self.cancelled.set(true);
+        }
+        if self.cleanup_short.get() {
+            Asked::Short
+        } else {
+            Asked::Other
+        }
     }
     fn release(&self, next: usize) -> bool {
         if let Some(tick) = self.start_at_release.take() {
@@ -229,6 +252,13 @@ impl WatchEnv for Fake {
     }
     fn send_going_on(&self, next: usize, free_bytes: u64, waited: Duration) {
         self.push(Event::GoingOn {
+            next,
+            free: free_bytes,
+            waited,
+        });
+    }
+    fn send_going_on_without_spare(&self, next: usize, free_bytes: u64, waited: Duration) {
+        self.push(Event::GoingOnWithoutSpare {
             next,
             free: free_bytes,
             waited,
@@ -270,6 +300,7 @@ fn check(decision: RoomDecision, needed_bytes: u64, free_bytes: u64) -> Check {
         free_bytes,
         next_clip_bytes: GB,
         writing_bytes: 0,
+        finished_takes: 0,
     }
 }
 
@@ -369,7 +400,7 @@ fn a_hold_short_of_room_makes_room_and_waits_until_renders_free_it() {
         vec![
             Event::MadeRoom(1),
             held_short(4 * GB),
-            Event::MadeRoom(1),
+            // Nothing changed a second later: clean-up isn't asked again.
             held_short(4 * GB),
             Event::Released(1),
             // What was free when it went on, and how long it held.
@@ -827,8 +858,8 @@ fn waiting_for_extra(free_bytes: u64) -> Look {
 }
 
 /// #1684: with the clip's room there and the extra clip's worth missing,
-/// cleanup is still asked for room every look, and the hold goes on once
-/// that frees it (here, on the third look).
+/// clean-up is still asked for room, and the hold goes on once that frees it
+/// (here, on the third look).
 #[test]
 fn a_hold_with_its_clips_room_still_asks_cleanup_for_the_extra() {
     let fake = Fake::new(|_, n| {
@@ -844,7 +875,6 @@ fn a_hold_with_its_clips_room_still_asks_cleanup_for_the_extra() {
         vec![
             Event::MadeRoom(1),
             held_short(GB),
-            Event::MadeRoom(1),
             held_short(GB),
             Event::Released(1),
             Event::GoingOn {
@@ -871,7 +901,7 @@ fn an_idle_hold_with_its_clips_room_goes_on_instead_of_stopping() {
     assert_eq!(
         events[events.len() - 2..],
         [
-            Event::GoingOn {
+            Event::GoingOnWithoutSpare {
                 next: 1,
                 free: 20 * GB,
                 waited: IDLE_HOLD_LIMIT
@@ -879,6 +909,7 @@ fn an_idle_hold_with_its_clips_room_goes_on_instead_of_stopping() {
             Event::Cleared
         ]
     );
+    assert!(!events.iter().any(|e| matches!(e, Event::GoingOn { .. })));
     assert_eq!(Fake::statuses(&events) as u64, IDLE_HOLD_LIMIT.as_secs());
 }
 
@@ -896,4 +927,103 @@ fn cleanup_is_asked_for_the_figure_the_hold_resumes_at() {
     assert!(!check.resume());
     check.free_bytes = 22 * GB;
     assert!(check.resume());
+}
+
+fn made_room(events: &[Event]) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, Event::MadeRoom(_)))
+        .count()
+}
+
+/// #1684 review: a hold waiting for its clip to spare asks clean-up once
+/// while nothing changes, then again when a take newly finishes, when free
+/// space moves, and every `REASK_EVERY` anyway.
+#[test]
+fn clean_up_is_asked_again_only_when_its_answer_can_change() {
+    // 30 looks, the same figures throughout: asked at 0, 10 and 20.
+    let fake = Fake::new(|_, n| {
+        scene(if n < 30 {
+            waiting_for_extra(20 * GB)
+        } else {
+            fits()
+        })
+    });
+    assert_eq!(made_room(&fake.run()), 3);
+
+    // A take finishes at look 3: asked at 0 and 3 (then 13, 23).
+    let fake = Fake::new(|_, n| {
+        let mut look = waiting_for_extra(20 * GB);
+        if let Some(check) = look.check.as_mut() {
+            check.finished_takes = usize::from(n >= 3);
+        }
+        scene(if n < 5 { look } else { fits() })
+    });
+    assert_eq!(made_room(&fake.run()), 2);
+
+    // Free space moves by a few MB (another program): not asked again; by
+    // `FREEING_BYTES` (a delete): asked again.
+    let fake = Fake::new(|_, n| {
+        let free = match n {
+            0 => 20 * GB,
+            1 => 20 * GB + 16 * 1024 * 1024,
+            _ => 20 * GB + FREEING_BYTES,
+        };
+        scene(if n < 4 {
+            waiting_for_extra(free)
+        } else {
+            fits()
+        })
+    });
+    let mut events = fake.run();
+    events.retain(|e| matches!(e, Event::MadeRoom(_)));
+    assert_eq!(events.len(), 2);
+}
+
+/// #1684 review: a hold that no deletion can help says so once at its
+/// boundary, not every time it asks; a new boundary says it again.
+#[test]
+fn a_shortfall_is_said_once_per_boundary() {
+    let fake = Fake::new(|next, n| Scene {
+        clip_starts: (next == 1 && n == 25).then_some(300),
+        ..scene(short_with_free((16 + n as u64 % 2) * GB))
+    });
+    fake.cleanup_short.set(true);
+    fake.run();
+    let reports = fake.short_reports.borrow();
+    assert!(reports.len() > 3, "{reports:?}");
+    let said = reports.iter().filter(|&&r| r).count();
+    assert_eq!(said, 2, "{reports:?}");
+    assert!(reports[0]);
+}
+
+/// #1684 review: a cancel while clean-up runs ends the watch there: no stop
+/// reason and no "going on" for a batch the user cancelled, even on the look
+/// the idle minute runs out with the clip short.
+#[test]
+fn a_cancel_during_clean_up_says_nothing_more() {
+    let last = IDLE_HOLD_LIMIT.as_secs() as usize;
+    // Free space moves on that look, so it asks clean-up there.
+    let fake = Fake::new(move |_, n| {
+        scene(if n == last {
+            short_with_free(16 * GB + FREEING_BYTES)
+        } else {
+            short_by_4_gb()
+        })
+    })
+    .idle();
+    fake.cancel_at_look.set(Some(last));
+    let events = fake.run();
+    assert_eq!(fake.looks.get(), last + 1);
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            Event::Stopped(..) | Event::GoingOn { .. } | Event::GoingOnWithoutSpare { .. }
+        )),
+        "{events:?}"
+    );
+    assert_eq!(
+        events[events.len() - 3..],
+        [Event::MadeRoom(1), Event::EndUnreleased, Event::Cleared]
+    );
 }

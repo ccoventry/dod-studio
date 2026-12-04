@@ -258,6 +258,15 @@ pub fn room_going_on(clip: usize, free: impl Display, waited_secs: f64) -> Strin
     )
 }
 
+/// A hold goes on with the clip's own room but not the clip to spare it
+/// waited for: nothing was left rendering to free it for a minute (#1684).
+/// The next boundary may hold again.
+pub fn room_going_on_without_spare(clip: usize, free: impl Display, waited_secs: f64) -> String {
+    format!(
+        "[render-while-capturing] Room for clip {clip} ({free} free) but not one clip to spare, and nothing left rendering to free it; going on after {waited_secs:.0} s"
+    )
+}
+
 /// One look at the drive before a clip boundary, as a log line words it.
 pub struct RoomLook<S> {
     /// What the drive must have free for the clip to start: the clip, what

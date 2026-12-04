@@ -23,7 +23,7 @@ pub struct PendingTake {
     /// Its clip file's size once its render finished, `None` before.
     pub output_bytes: Option<u64>,
     /// Whether the render writes its clip to the same drive as the take, so
-    /// the clip eats into what deleting the take frees.
+    /// a clip still to be written eats into what deleting the take frees.
     pub output_on_same_drive: bool,
     /// Whether the take goes once its render verifies: "After a clip is
     /// finished" deletes it for good. Keep and the Recycle Bin free nothing.
@@ -39,17 +39,19 @@ impl PendingTake {
     /// What deleting this take after its render frees on the drive, with
     /// `output_ratio` (clip bytes per take byte) standing in for a clip not
     /// written yet. `None` when that can't be known yet.
+    ///
+    /// A clip already written is on the drive and in its free space, so
+    /// deleting its take frees the whole take; pricing it at take minus clip
+    /// understated what a delete frees, and a hold asked clean-up a second
+    /// time a look later (#1684).
     fn frees(&self, output_ratio: Option<f64>) -> Option<u64> {
         if !self.deleted_after_render || !self.render_coming {
             return Some(0);
         }
-        if !self.output_on_same_drive {
+        if !self.output_on_same_drive || self.output_bytes.is_some() {
             return Some(self.raw_bytes);
         }
-        let output = match self.output_bytes {
-            Some(bytes) => bytes,
-            None => (self.raw_bytes as f64 * output_ratio?).ceil() as u64,
-        };
+        let output = (self.raw_bytes as f64 * output_ratio?).ceil() as u64;
         Some(self.raw_bytes.saturating_sub(output))
     }
 }
@@ -225,17 +227,22 @@ pub fn decide(inputs: &RoomInputs) -> RoomDecision {
 
 /// While held: what the drive must have free for the batch to go on. The
 /// next clip's room, plus, while renders and deletes can still free more,
-/// up to one more clip's worth, so it doesn't stop again right after the
-/// next clip. The extra is only what the pending takes can still free: a
-/// hold never waits for room nothing will make (#1684). With nothing left to
-/// free, the next clip's room alone. A take that can't be priced yet asks
-/// for the whole extra clip, as its render teaches the price.
+/// one more clip's worth, so it doesn't stop again right after the next
+/// clip. With nothing left to free, the next clip's room alone. A take that
+/// can't be priced yet asks for the whole extra clip, as its render teaches
+/// the price.
 ///
-/// The hold's watcher resumes at this figure and asks take cleanup ("Only
-/// when space is needed") to make room up to it, so the two never disagree:
-/// a hold that asked cleanup only for the next clip's room while it waited
-/// for the extra clip's kept deletable takes on the drive and stopped the
-/// batch a minute later (#1684).
+/// The extra is capped at what the pending takes can still free. That cap
+/// never changes when a hold resumes ([`may_resume`] answers the same with
+/// or without it: while anything is left to free, the drive can't reach the
+/// cap without reaching the whole clip). It sizes what the hold asks take
+/// clean-up for: no more than deleting and rendering can reach (#1684).
+///
+/// The hold's watcher resumes at this figure and asks take clean-up ("Only
+/// when space is needed") to make room up to it. Were the two figures
+/// different, clean-up would stop deleting short of what the release waits
+/// for, the kept takes would stay, and the hold would wait for room nothing
+/// was asked to make (#1684).
 pub fn resume_bytes(inputs: &RoomInputs) -> u64 {
     let needed = inputs.needed_bytes();
     let (reclaimable, unknown) = inputs.reclaimable();
@@ -410,24 +417,19 @@ mod tests {
         );
     }
 
+    /// #1684: a clip already written to the take's drive is in its free space
+    /// already, so deleting the take frees all of it, whatever the clip's size.
     #[test]
-    fn a_clip_written_to_the_same_drive_eats_into_what_its_take_frees() {
+    fn a_take_whose_clip_is_written_frees_the_whole_take() {
         let mut t = take(10 * GB);
         t.output_on_same_drive = true;
         t.output_bytes = Some(7 * GB);
-        // Frees 3 GB, short 4 GB.
-        assert_eq!(
-            decide(&inputs(16 * GB, 5 * GB, &[t.clone()])),
-            RoomDecision::CannotFit {
-                short_bytes: 4 * GB
-            }
-        );
-        t.output_bytes = Some(5 * GB);
+        assert_eq!(t.frees(None), Some(10 * GB));
         assert_eq!(
             decide(&inputs(16 * GB, 5 * GB, &[t])),
             RoomDecision::Hold {
                 short_bytes: 4 * GB,
-                reclaimable_bytes: 5 * GB
+                reclaimable_bytes: 10 * GB
             }
         );
     }

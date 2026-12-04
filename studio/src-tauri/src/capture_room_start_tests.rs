@@ -156,6 +156,7 @@ impl StartEnv for Fake {
             free_bytes: GB,
             next_clip_bytes: GB,
             writing_bytes: 0,
+            finished_takes: 0,
         })
     }
 

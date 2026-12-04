@@ -317,6 +317,7 @@ fn check(needed_bytes: u64, free_bytes: u64) -> Check {
         free_bytes,
         next_clip_bytes: 0,
         writing_bytes: 0,
+        finished_takes: 0,
     }
 }
 

@@ -152,14 +152,33 @@ export function createTakeCleanupSetting({ confirm, render, onChange }) {
  * the bar; `toast(message, level)` shows the end.
  */
 export function createTakeCleanupReports({ listen: subscribe, showProgress, toast, formatSize }) {
+  // The bar is shared with Delete Take: a report takes it down only when this
+  // clean-up put it up, so an empty report from a held capture's room request
+  // never hides a Delete Take the user is running (#1684).
+  let barIsOurs = false;
   subscribe('take_cleanup_progress', (event) => {
     const progress = event?.payload;
-    if (progress?.step) showProgress(progress);
+    if (!progress?.step) return;
+    barIsOurs = true;
+    showProgress(progress);
   });
   subscribe('take_cleanup_done', (event) => {
-    showProgress(null);
+    if (barIsOurs) showProgress(null);
+    barIsOurs = false;
     const result = doneToast(event?.payload, formatSize);
     if (result) toast(result.message, result.level);
+  });
+}
+
+/**
+ * Calls `onFreed()` after each clean-up report that deleted, failed or fell
+ * short, for figures that read the drives again (the Capture tab's "Capture
+ * Output Free"). An empty report, a held capture's room request that found
+ * nothing to delete, reads nothing (#1684).
+ */
+export function onTakesFreedSpace(subscribe, onFreed) {
+  subscribe('take_cleanup_done', (event) => {
+    if (cleanupReportedAnything(event?.payload)) onFreed();
   });
 }
 

@@ -452,28 +452,75 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
     });
 }
 
+/// Whether [`make_room`] logs and toasts a plan that can't make room. A held
+/// capture asks again and again at one boundary, and says it once (#1684).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShortReport {
+    Report,
+    Quiet,
+}
+
+/// What a [`make_room`] call came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MadeRoom {
+    /// Nothing to do: the policy doesn't make room, the drives already had
+    /// it, or their free space can't be read.
+    Nothing,
+    /// Takes were chosen and deleted (or the delete was cancelled midway).
+    Deleted,
+    /// No deletion makes room.
+    Short,
+}
+
+/// What [`make_room`] sends when its plan deletes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EndReport {
+    /// Nothing: no bar went up and nothing needs saying.
+    Nothing,
+    /// An empty `take_cleanup_done`: it only takes down the bar the plan's
+    /// search put up (#1684). The render and batch-start callers' smaller
+    /// fallback can end this way too.
+    Empty,
+    /// The "No takes were deleted" log line and its toast.
+    Short,
+}
+
+/// What to send for a plan that deletes nothing: `short` when no deletion
+/// makes room, `shown` when its search put the progress bar up.
+fn end_report(short: bool, shown: bool, short_report: ShortReport) -> EndReport {
+    if short && short_report == ShortReport::Report {
+        EndReport::Short
+    } else if shown {
+        EndReport::Empty
+    } else {
+        EndReport::Nothing
+    }
+}
+
 /// Before a job: with "Only when space is needed", deletes the oldest finished
 /// takes on the drive that needs them until every piece of `need` fits on a
 /// drive of its own. Blocking.
 ///
-/// `cancel` stops it between takes. `on_step(line, done, total)` gets each
+/// `cancel` stops it between takes. `short_report` says whether a plan that
+/// can't make room logs and toasts it. `on_step(line, done, total)` gets each
 /// progress line as it is emitted, for a caller with its own status line (the
-/// Capture footer).
+/// Capture footer). Returns what the plan came to.
 pub(crate) fn make_room(
     app: &AppHandle,
     room_for: RoomFor,
     need: SpaceNeed,
     cancel: Option<&AtomicBool>,
+    short_report: ShortReport,
     on_step: impl Fn(&str, usize, usize),
-) {
+) -> MadeRoom {
     let settings = app.state::<SettingsManager>();
     if !policy(&settings).makes_room() {
-        return;
+        return MadeRoom::Nothing;
     }
     // The Destinations folders are the only place a take is ever deleted from.
     let dirs: Vec<PathBuf> = capture_dirs(&settings);
     if dirs.is_empty() || need.targets.is_empty() {
-        return;
+        return MadeRoom::Nothing;
     }
     let render = app.state::<RenderManager>();
     let busy = render.busy_take_keys();
@@ -512,38 +559,41 @@ pub(crate) fn make_room(
     let mut done = Done::new(why, AfterFinish::Delete);
     let chosen = match plan {
         RoomPlan::Enough => {
-            // Found to fit only after looking for takes (its smaller
-            // `fallback_pieces`, as a held capture asks every look, #1684):
-            // the bar it put up comes down, with nothing to toast.
-            if progress.shown() {
+            if end_report(false, progress.shown(), short_report) == EndReport::Empty {
                 done.emit(app);
             }
-            return;
+            return MadeRoom::Nothing;
         }
         RoomPlan::Unknown => {
             log_markdown(&crate::messages::take_cleanup::take_cleanup_room_unknown(
                 why.job(),
             ));
-            return;
+            return MadeRoom::Nothing;
         }
         RoomPlan::Short {
             needed_bytes,
             available_bytes,
             moved_takes,
         } => {
-            log_markdown(&crate::messages::take_cleanup::take_cleanup_room_short(
-                why.job(),
-                format_gb(needed_bytes),
-                format_gb(available_bytes),
-                moved_takes_note(moved_takes),
-            ));
-            done.short = Some(Short {
-                needed_bytes,
-                available_bytes,
-                moved_takes,
-            });
-            done.emit(app);
-            return;
+            match end_report(true, progress.shown(), short_report) {
+                EndReport::Short => {
+                    log_markdown(&crate::messages::take_cleanup::take_cleanup_room_short(
+                        why.job(),
+                        format_gb(needed_bytes),
+                        format_gb(available_bytes),
+                        moved_takes_note(moved_takes),
+                    ));
+                    done.short = Some(Short {
+                        needed_bytes,
+                        available_bytes,
+                        moved_takes,
+                    });
+                    done.emit(app);
+                }
+                EndReport::Empty => done.emit(app),
+                EndReport::Nothing => {}
+            }
+            return MadeRoom::Short;
         }
         RoomPlan::Delete(chosen) => chosen,
     };
@@ -587,6 +637,7 @@ pub(crate) fn make_room(
         );
     }
     done.emit(app);
+    MadeRoom::Deleted
 }
 
 #[cfg(test)]
@@ -609,6 +660,20 @@ mod tests {
             assert!(!deleting_under(&block.with_file_name("clip_b1")));
         }
         assert!(!deleting_under(&block));
+    }
+
+    /// #1684: a plan that deletes nothing takes down only a bar its search
+    /// put up, and a quiet caller's shortfall isn't said again.
+    #[test]
+    fn a_plan_that_deletes_nothing_sends_only_what_it_must() {
+        use ShortReport::{Quiet, Report};
+        assert_eq!(end_report(false, false, Report), EndReport::Nothing);
+        assert_eq!(end_report(false, true, Report), EndReport::Empty);
+        assert_eq!(end_report(true, true, Report), EndReport::Short);
+        assert_eq!(end_report(true, false, Report), EndReport::Short);
+        assert_eq!(end_report(true, true, Quiet), EndReport::Empty);
+        assert_eq!(end_report(true, false, Quiet), EndReport::Nothing);
+        assert_eq!(end_report(false, true, Quiet), EndReport::Empty);
     }
 
     #[test]
