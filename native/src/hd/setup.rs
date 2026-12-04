@@ -9,7 +9,7 @@
 //! to a `.part` file first and is renamed only once complete, so a cancelled
 //! or failed run never leaves a truncated model that looks installed.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -17,6 +17,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 use super::python;
+use crate::utils::download::{Control, DownloadError, STALL_LIMIT};
 
 /// The same release `setup_tools.py` fetches. The zip has no top folder: the
 /// `.exe`, its DLLs and the `realesrgan-x4plus` models unpack straight into
@@ -232,7 +233,8 @@ pub fn run(
 }
 
 /// Streams `url` to `<target>.part`, then renames it into place -- only if
-/// its SHA-256 is `sha256`, when one is given.
+/// its SHA-256 is `sha256`, when one is given. A server that goes quiet for
+/// [`STALL_LIMIT`] is given up, and a Cancel answers at once (#1640).
 fn download(
     url: &str,
     target: &Path,
@@ -240,13 +242,17 @@ fn download(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), String> {
-    let mut response = crate::utils::http::get(url)?;
-    let total = response
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok());
+    download_with_stall(url, target, sha256, cancel, STALL_LIMIT, progress)
+}
 
+fn download_with_stall(
+    url: &str,
+    target: &Path,
+    sha256: Option<&str>,
+    cancel: &AtomicBool,
+    stall: Duration,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), String> {
     let part = target.with_extension(format!(
         "{}.part",
         target
@@ -256,32 +262,34 @@ fn download(
     ));
     let mut file =
         std::fs::File::create(&part).map_err(|e| crate::messages::labeled(part.display(), e))?;
-    let mut reader = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_DOWNLOAD_BYTES)
-        .reader();
+    let mut hasher = Sha256::new();
+    let mut done = 0u64;
+    let mut total = None;
 
+    let is_cancelled = || cancel.load(Ordering::Relaxed);
     let result = (|| {
-        let mut chunk = vec![0u8; 64 * 1024];
-        let mut done = 0u64;
-        let mut hasher = Sha256::new();
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(crate::messages::HD_SETUP_CANCELLED.to_string());
-            }
-            let n = reader
-                .read(&mut chunk)
-                .map_err(|e| crate::messages::labeled(url, e))?;
-            if n == 0 {
-                break;
-            }
-            file.write_all(&chunk[..n])
-                .map_err(|e| crate::messages::labeled(part.display(), e))?;
-            hasher.update(&chunk[..n]);
-            done += n as u64;
-            progress(done, total);
-        }
+        crate::utils::download::download_to(
+            url,
+            MAX_DOWNLOAD_BYTES,
+            Control {
+                stall,
+                is_cancelled: &is_cancelled,
+            },
+            &mut |chunk| {
+                hasher.update(chunk);
+                file.write_all(chunk)
+                    .map_err(|e| crate::messages::labeled(part.display(), e))
+            },
+            &mut |len, stated| {
+                done += len;
+                total = stated;
+                progress(done, stated);
+            },
+        )
+        .map_err(|e| match e {
+            DownloadError::Cancelled => crate::messages::HD_SETUP_CANCELLED.to_string(),
+            other => other.to_string(),
+        })?;
         if let Some(total) = total
             && done != total
         {
@@ -289,7 +297,7 @@ fn download(
         }
         if let Some(want) = sha256 {
             let got: String = hasher
-                .finalize()
+                .finalize_reset()
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect();
@@ -381,6 +389,151 @@ fn unzip(zip: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
+
+    fn part_of(target: &Path) -> PathBuf {
+        target.with_extension("bin.part")
+    }
+
+    fn sha_of(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[test]
+    fn a_download_lands_in_place_checked_and_leaves_no_part_file() {
+        use crate::test_support::http_server::{headers, serve};
+        let dir = Scratch::new("hd_dl_ok");
+        let target = dir.join("model.bin");
+        let data = vec![9u8; 150_000];
+        let served = data.clone();
+        let url = serve(move |mut s| {
+            headers(&mut s, served.len());
+            let _ = s.write_all(&served);
+        });
+        let mut last = (0, None);
+        download_with_stall(
+            &url,
+            &target,
+            Some(&sha_of(&data)),
+            &AtomicBool::new(false),
+            Duration::from_secs(5),
+            &mut |done, total| last = (done, total),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), data);
+        assert!(!part_of(&target).exists());
+        assert_eq!(last, (150_000, Some(150_000)));
+    }
+
+    #[test]
+    fn a_wrong_checksum_keeps_nothing() {
+        use crate::test_support::http_server::{headers, serve};
+        let dir = Scratch::new("hd_dl_sum");
+        let target = dir.join("model.bin");
+        let url = serve(|mut s| {
+            headers(&mut s, 10);
+            let _ = s.write_all(&[1u8; 10]);
+        });
+        let err = download_with_stall(
+            &url,
+            &target,
+            Some("00"),
+            &AtomicBool::new(false),
+            Duration::from_secs(5),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("not the expected file"), "{err}");
+        assert!(!target.exists() && !part_of(&target).exists());
+    }
+
+    /// The server sends part of the file, then goes quiet without closing.
+    #[test]
+    fn a_stalled_server_is_given_up_and_its_part_file_removed() {
+        use crate::test_support::http_server::{headers, hold, serve};
+        let dir = Scratch::new("hd_dl_stall");
+        let target = dir.join("model.bin");
+        let url = serve(|mut s| {
+            headers(&mut s, 1_000_000);
+            let _ = s.write_all(&[7u8; 1000]);
+            hold(s);
+        });
+        let started = std::time::Instant::now();
+        let err = download_with_stall(
+            &url,
+            &target,
+            None,
+            &AtomicBool::new(false),
+            Duration::from_millis(300),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("sent nothing"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!target.exists() && !part_of(&target).exists());
+    }
+
+    /// Slower overall than the stall limit, but never quiet that long.
+    #[test]
+    fn a_slow_body_that_keeps_arriving_is_not_cut_off() {
+        use crate::test_support::http_server::{headers, serve};
+        let dir = Scratch::new("hd_dl_slow");
+        let target = dir.join("model.bin");
+        let url = serve(|mut s| {
+            headers(&mut s, 120);
+            for _ in 0..12 {
+                std::thread::sleep(Duration::from_millis(150));
+                let _ = s.write_all(&[1u8; 10]);
+                let _ = s.flush();
+            }
+        });
+        let stall = Duration::from_millis(700);
+        let started = std::time::Instant::now();
+        download_with_stall(
+            &url,
+            &target,
+            None,
+            &AtomicBool::new(false),
+            stall,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert!(started.elapsed() > stall * 2);
+        assert_eq!(std::fs::read(&target).unwrap().len(), 120);
+    }
+
+    #[test]
+    fn a_cancel_mid_stall_answers_at_once_and_removes_the_part_file() {
+        use crate::test_support::http_server::{headers, hold, serve};
+        use std::sync::Arc;
+        let dir = Scratch::new("hd_dl_cancel");
+        let target = dir.join("model.bin");
+        let url = serve(|mut s| {
+            headers(&mut s, 1_000_000);
+            hold(s);
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flip = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            flip.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let err = download_with_stall(
+            &url,
+            &target,
+            None,
+            &cancel,
+            Duration::from_secs(30),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert_eq!(err, crate::messages::HD_SETUP_CANCELLED);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!target.exists() && !part_of(&target).exists());
+    }
 
     #[test]
     fn an_empty_folder_needs_the_zip_and_both_halves_of_every_model() {
