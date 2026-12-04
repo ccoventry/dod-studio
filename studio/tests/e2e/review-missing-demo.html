@@ -85,6 +85,7 @@
       useFoundCopies: projectDemos.useFoundCopies,
     });
     initReviewMode({
+      getGamePath: () => "",
       getDemos: () => demos,
       getCheckedPaths: () => [],
       getShownPaths: () => demos.map((d) => d.path),

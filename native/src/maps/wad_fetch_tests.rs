@@ -49,7 +49,7 @@ fn a_mirror_page_that_is_not_a_wad_falls_back_to_another_installs_copy() {
         mirror: page_mirror(),
         installs: vec![other.clone()],
     };
-    let outcome = get_wad(
+    let outcome = fetch_wad(
         "x.wad",
         &addon,
         &sources,
@@ -142,7 +142,7 @@ fn a_wad_no_install_has_and_no_mirror_serves_is_not_found_and_nothing_is_written
         mirror: NO_MIRROR.into(),
         installs: vec![dir.join("nowhere")],
     };
-    let err = get_wad(
+    let err = fetch_wad(
         "gone.wad",
         &addon,
         &sources,
@@ -150,7 +150,7 @@ fn a_wad_no_install_has_and_no_mirror_serves_is_not_found_and_nothing_is_written
         &mut |_| {},
     )
     .unwrap_err();
-    assert!(matches!(err, GetWadError::NotFound { .. }), "{err:?}");
+    assert!(matches!(err, FetchWadError::NotFound { .. }), "{err:?}");
     assert!(!addon.exists());
 }
 
@@ -169,7 +169,7 @@ fn a_wad_another_install_has_is_copied_into_the_addon_folder_with_its_progress()
     };
 
     let mut copied = 0;
-    let outcome = get_wad(
+    let outcome = fetch_wad(
         "anjou2.wad",
         &addon,
         &sources,
@@ -203,7 +203,7 @@ fn a_file_without_a_wad_header_is_not_installed() {
         mirror: NO_MIRROR.into(),
         installs: vec![other],
     };
-    let err = get_wad(
+    let err = fetch_wad(
         "x.wad",
         &addon,
         &sources,
@@ -211,7 +211,7 @@ fn a_file_without_a_wad_header_is_not_installed() {
         &mut |_| {},
     )
     .unwrap_err();
-    assert!(matches!(err, GetWadError::NotAWad { .. }), "{err:?}");
+    assert!(matches!(err, FetchWadError::NotAWad { .. }), "{err:?}");
     assert!(!addon.join("x.wad").exists());
 }
 
@@ -225,7 +225,7 @@ fn a_wad_already_in_the_addon_folder_is_left_alone() {
         mirror: NO_MIRROR.into(),
         installs: vec![],
     };
-    let outcome = get_wad(
+    let outcome = fetch_wad(
         "anjou2.wad",
         &addon,
         &sources,
@@ -238,7 +238,7 @@ fn a_wad_already_in_the_addon_folder_is_left_alone() {
 }
 
 #[test]
-fn getting_several_wads_answers_each_in_order() {
+fn fetching_several_wads_answers_each_in_order() {
     let dir = Scratch::new("wad_fetch_several");
     let other = dir.join("pre");
     std::fs::create_dir_all(other.join("dod")).unwrap();
@@ -249,7 +249,7 @@ fn getting_several_wads_answers_each_in_order() {
         installs: vec![other],
     };
     let mut indexes = Vec::new();
-    let results = get_wads(
+    let results = fetch_wads(
         &["a.wad".into(), "gone.wad".into()],
         &addon,
         &sources,
@@ -305,7 +305,7 @@ fn a_mirror_that_stalls_is_given_up_and_another_installs_copy_is_used() {
         installs: vec![other.clone()],
     };
     let started = std::time::Instant::now();
-    let outcome = get_wad(
+    let outcome = fetch_wad(
         "x.wad",
         &addon,
         &sources,
@@ -329,7 +329,7 @@ fn a_mirror_that_stalls_and_no_install_has_it_says_it_stalled() {
         mirror: stalled_mirror(),
         installs: vec![],
     };
-    let err = get_wad(
+    let err = fetch_wad(
         "x.wad",
         &addon,
         &sources,
@@ -337,7 +337,7 @@ fn a_mirror_that_stalls_and_no_install_has_it_says_it_stalled() {
         &mut |_| {},
     )
     .unwrap_err();
-    assert!(matches!(err, GetWadError::NotFound { .. }), "{err:?}");
+    assert!(matches!(err, FetchWadError::NotFound { .. }), "{err:?}");
     assert!(err.to_string().contains("sent nothing"), "{err}");
     assert!(!addon.join("x.wad").exists());
 }
@@ -366,7 +366,7 @@ fn a_cancel_mid_stall_stops_without_trying_the_installs_or_writing() {
         is_cancelled: &is_cancelled,
     };
     let started = std::time::Instant::now();
-    let results = get_wads(
+    let results = fetch_wads(
         &["x.wad".into(), "y.wad".into()],
         &addon,
         &sources,
@@ -377,7 +377,7 @@ fn a_cancel_mid_stall_stops_without_trying_the_installs_or_writing() {
     assert!(
         results
             .iter()
-            .all(|r| matches!(r, Err(GetWadError::Cancelled))),
+            .all(|r| matches!(r, Err(FetchWadError::Cancelled))),
         "{results:?}"
     );
     assert!(!addon.join("x.wad").exists());

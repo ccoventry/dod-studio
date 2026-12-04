@@ -65,7 +65,7 @@ export function wadFromErrorText(text) {
   return fileNameOf(match[1]);
 }
 
-/** The WADs of `wads` whose result in `results` (`get_missing_wads`' answer)
+/** The WADs of `wads` whose result in `results` (`fetch_missing_wads`' answer)
  *  is a failure, or that have no result at all. */
 export function stillMissing(wads, results) {
   const ok = new Set((Array.isArray(results) ? results : [])

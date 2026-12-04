@@ -409,6 +409,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getRecorders: getQueueRecorders,
     recorderOf: queueRecorderOf,
     onChanged: onHighlightStatusChange,
+    getGamePath: readHlPath,
     hltvPick,
     // Review reaching a demo whose file is gone asks what to do: review_missing_demos.js.
     settleMissingDemos: createReviewMissingDemos({ getDemos: queue.getDemos, lookMissing, locateDemoByHand, useFoundCopies,
