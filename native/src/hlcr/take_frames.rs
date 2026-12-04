@@ -331,21 +331,23 @@ pub async fn run_ffmpeg_stall_watched(
     let stdout = tokio::spawn(read_lines(child.stdout.take(), line_tx));
     let stderr = tokio::spawn(read_all(child.stderr.take()));
     let started = Instant::now();
-    let last_advance = std::cell::Cell::new(started);
+    let mut last_advance = started;
     let mut last_seen = (None, None);
     let mut out = String::new();
-    let mut take_lines = |out: &mut String| {
+    let mut take_lines = |out: &mut String| -> bool {
+        let mut advanced = false;
         while let Ok(line) = line_rx.try_recv() {
-            if progress_advanced(&mut last_seen, &line) {
-                last_advance.set(Instant::now());
-            }
+            advanced |= progress_advanced(&mut last_seen, &line);
             on_line(&line);
             out.push_str(&line);
             out.push('\n');
         }
+        advanced
     };
     let status = loop {
-        take_lines(&mut out);
+        if take_lines(&mut out) {
+            last_advance = Instant::now();
+        }
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill().await;
             return Err(cancelled_error());
@@ -355,7 +357,7 @@ pub async fn run_ffmpeg_stall_watched(
             return Err(crate::messages::take_frames_timed_out(timeout.as_secs()));
         }
         if let Some(limit) = stall
-            && stalled(last_advance.get(), Instant::now(), limit)
+            && stalled(last_advance, Instant::now(), limit)
         {
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_stalled(limit.as_secs()));
@@ -369,7 +371,7 @@ pub async fn run_ffmpeg_stall_watched(
     };
     // The pipe closes with the process; what it wrote last is read here.
     let _ = stdout.await;
-    take_lines(&mut out);
+    let _ = take_lines(&mut out);
     Ok(FfmpegRun {
         success: status.success(),
         stdout: out,
