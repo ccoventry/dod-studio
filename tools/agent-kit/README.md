@@ -40,9 +40,9 @@ Tests: `python -m unittest discover -s .github/scripts -p "test_*.py"` runs them
 ## A throwaway Studio, start to finish
 
     python -I tools/agent-kit/studio_live/studio_live.py patch <worktree>
-    python -I tools/agent-kit/studio_live/studio_live.py build <worktree> --vite-port 5222 --target-dir <worktree>-target
+    python -I tools/agent-kit/studio_live/studio_live.py build <worktree> --vite-port 5222 --target-dir <cargo-targets>\<worktree>
     python -I tools/agent-kit/studio_live/studio_live.py seed <scratch>\live --install post
-    python -I tools/agent-kit/studio_live/studio_live.py start <worktree> <scratch>\live --vite-port 5222 --cdp-port 9322 --exe <worktree>-target\debug\desktop-studio.exe
+    python -I tools/agent-kit/studio_live/studio_live.py start <worktree> <scratch>\live --vite-port 5222 --cdp-port 9322 --exe <cargo-targets>\<worktree>\debug\desktop-studio.exe
     node tools/agent-kit/studio_live/cdp.cjs --port 9322 --studio <worktree>\studio -e "document.querySelector('#add-folder-btn').click(); return 'ok'"
     powershell -ExecutionPolicy Bypass -File tools/agent-kit/studio_live/dlg.ps1 -Title "Select Demo Folder" -Path <folder> -EditId 1152
     python -I tools/agent-kit/studio_live/studio_live.py stop <scratch>\live
