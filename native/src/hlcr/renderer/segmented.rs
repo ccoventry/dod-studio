@@ -27,12 +27,14 @@ use std::sync::Mutex;
 
 use super::clip_frames::count_frames;
 use super::ffmpeg_args::{Encode, encode_settings};
-use super::ffmpeg_run::{ProgressScale, RunEnd, name_output, run_to_end, send_named};
+use super::ffmpeg_run::{RunEnd, name_output, run_to_end, send_named};
 use super::partial_output::{self, Reserved};
+use super::segment_board::{CombinedProgress, SegmentBoard};
 use super::segment_plan::{
-    FrameRate, KeySettings, Pictures, SEGMENT_EXT, Segment, SegmentArgs, SegmentKey, SegmentPlan,
-    TakeFacts, concat_list, join_args, peak_bytes, resume_clip_bytes, segment_key, take_key,
+    FrameRate, KeySettings, Pictures, SEGMENT_EXT, SegmentKey, SegmentPlan, TakeFacts, concat_list,
+    join_args, peak_bytes, resume_clip_bytes, segment_key, take_key,
 };
+use super::segment_runs::{SegmentRun, Step, render_segment, run_segments};
 use super::thread_share::SegmentThreads;
 use super::{LEARNED_RATE_MARGIN, RenderJob, RenderUpdate, RoomAsk, remove_partial_output};
 use crate::hlcr::config::RenderCodec;
@@ -137,7 +139,7 @@ pub(super) struct SegmentFolder {
 
 impl SegmentFolder {
     /// Where segment `index`'s finished file goes.
-    fn segment_file(&self, index: usize) -> PathBuf {
+    pub(super) fn segment_file(&self, index: usize) -> PathBuf {
         self.dir.join(segment_name(index))
     }
 
@@ -633,13 +635,23 @@ pub(super) enum SegmentedEnd {
 
 /// Renders `job` in segments and sends every update up to its `Finished`,
 /// like `ffmpeg_run::run_ffmpeg`: the segments a stopped render finished are
-/// kept, the rest rendered one after another with one progress bar across
-/// them, then all joined into `render.output` and removed. A cancel or a
-/// failure removes them too; Studio closing leaves the finished ones for
-/// the next start's recovery to resume from. `RenderWhole`, with nothing
-/// sent, when a segment comes out short. Each segment counts its FFmpeg
-/// threads as it starts, from the share the scheduler keeps current
-/// (#1512); how the count changed is logged once, as the segments end.
+/// kept, the rest rendered with one progress bar across them, then all
+/// joined into `render.output` and removed. A cancel or a failure removes
+/// them too; Studio closing leaves the finished ones for the next start's
+/// recovery to resume from. `RenderWhole`, with nothing sent, when a segment
+/// comes out short.
+///
+/// Up to as many segments run at once as the scheduler grants the job
+/// runners (`segment_runners`, #1512): one, unless "renders at once" leaves
+/// runners free beyond the queued renders and no capture records. A free
+/// runner takes the first segment not started yet. One segment failing, or
+/// coming out short, stops the segments after it; a runner the scheduler
+/// asks back stops the newest segment, which renders again later (#1698);
+/// Cancel stops them all; either way every FFmpeg has
+/// ended before the segments are removed. The join waits until every
+/// segment is finished. Each segment counts its FFmpeg threads as it
+/// starts, from the share the scheduler keeps current (#1512); how the
+/// count changed is logged once, as the segments end.
 pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) -> SegmentedEnd {
     let began = std::time::Instant::now();
     job.send(RenderUpdate::Status(
@@ -672,34 +684,57 @@ pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) 
         render.folder.dir.display(),
         reused,
     ));
-    let mut rendered_frames = 0;
-    for segment in segments.iter().filter(|s| !finished.contains(&s.index)) {
-        let step = render_segment(job, &render, *segment, threads.for_segment(segment.index)).await;
-        if !matches!(step, Step::Next) {
-            log_thread_changes(job, &threads);
+    let progress = CombinedProgress::new(plan.total_frames, &segments, &finished);
+    let mut board = SegmentBoard::new(segments.len(), &finished);
+    let run = SegmentRun {
+        job,
+        segments: &segments,
+        progress: &progress,
+    };
+    let render_ref = &render;
+    let run_ref = &run;
+    let ran = run_segments(&run, &mut board, &mut threads, |segment, threads, stop| {
+        render_segment(run_ref, render_ref, segment, threads, stop)
+    })
+    .await;
+    log_thread_changes(job, &threads);
+    match ran.first_end {
+        _ if super::is_exiting() => SegmentedEnd::Ended,
+        Some((_, Step::Exiting)) | Some((_, Step::Next)) => SegmentedEnd::Ended,
+        Some((index, Step::Short(frames))) => {
+            crate::log_markdown(&msg::segment_short(
+                &job.job_id,
+                index + 1,
+                frames,
+                segments[index].frames,
+            ));
+            render.folder.remove_for(job, msg::SEGMENTS_SHORT).await;
+            SegmentedEnd::RenderWhole
         }
-        match step {
-            Step::Next => rendered_frames += segment.frames,
-            Step::Ended => return SegmentedEnd::Ended,
-            Step::Short(frames) => {
-                crate::log_markdown(&msg::segment_short(
-                    &job.job_id,
-                    segment.index + 1,
-                    frames,
-                    segment.frames,
-                ));
-                render.folder.remove_for(job, msg::SEGMENTS_SHORT).await;
-                return SegmentedEnd::RenderWhole;
-            }
+        Some((_, Step::Ended(end))) => {
+            end_without_clip(job, &render, end).await;
+            SegmentedEnd::Ended
+        }
+        None if board.ready_to_join() => {
+            let rendered = Rendered {
+                frames: ran.rendered_frames,
+                began,
+            };
+            join_segments(job, &render, segments.len(), rendered).await;
+            SegmentedEnd::Ended
+        }
+        // Cancel came between segments: none was running to say so.
+        None if job.cancel.load(std::sync::atomic::Ordering::Relaxed) => {
+            end_without_clip(job, &render, RunEnd::Cancelled).await;
+            SegmentedEnd::Ended
+        }
+        // Nothing says why (#1698): not the user's Cancel, so the
+        // finished segments stay for a Retry to carry on from.
+        None => {
+            job.finish_error(msg::SEGMENTS_STOPPED_UNEXPLAINED.to_string());
+            SegmentedEnd::Ended
         }
     }
-    log_thread_changes(job, &threads);
-    let rendered = Rendered {
-        frames: rendered_frames,
-        began,
-    };
-    join_segments(job, &render, segments.len(), rendered).await;
-    SegmentedEnd::Ended
 }
 
 /// Logs how a segmented render's FFmpeg threads changed between its
@@ -741,70 +776,6 @@ pub(super) fn whole_render_speed(
     msg::whole_render_speed(fps, fps / take_fps)
 }
 
-/// How rendering one segment went.
-enum Step {
-    /// It is on disk under its finished name.
-    Next,
-    /// The render ended here (cancelled, failed, or Studio closing), with
-    /// its updates sent.
-    Ended,
-    /// It holds only this many frames: the take ends early there.
-    Short(usize),
-}
-
-/// Renders one segment into its file with `threads` FFmpeg threads and
-/// counts its frames.
-async fn render_segment(
-    job: &RenderJob,
-    render: &SegmentedRender<'_>,
-    segment: Segment,
-    threads: usize,
-) -> Step {
-    let held = partial_output::in_flight().hold(render.folder.segment_file(segment.index));
-    let args = SegmentArgs {
-        clip: &job.clip,
-        plan: render.plan,
-        segment,
-        encode: render.encode,
-        threads,
-        out_file: &held.partial,
-    }
-    .to_args();
-    let scale = ProgressScale {
-        frames_before: segment.start_frame,
-        total_frames: render.plan.total_frames,
-        max_percent: 99,
-    };
-    match run_to_end(job, args, &job.take_folder, Some(scale)).await {
-        RunEnd::Succeeded { last_frame } => {
-            let container = count_frames(&held.partial, render.encode.file_ext);
-            if let FrameCheck::Short(frames) = check_frames(container, last_frame, segment.frames) {
-                remove_partial_output(&held.partial).await;
-                return Step::Short(frames);
-            }
-            flush_to_disk(&held.partial).await;
-            match partial_output::in_flight().finish(&held) {
-                Ok(_) => Step::Next,
-                Err(e) => {
-                    let message =
-                        msg::rename_failed(held.partial.display(), held.out_file.display(), e);
-                    remove_partial_output(&held.partial).await;
-                    render.folder.remove_for(job, msg::SEGMENTS_FAILED).await;
-                    job.finish_error(message);
-                    Step::Ended
-                }
-            }
-        }
-        // The finished segments stay; Studio's way out removes this one.
-        RunEnd::Exiting => Step::Ended,
-        end => {
-            remove_partial_output(&held.partial).await;
-            end_without_clip(job, render, end).await;
-            Step::Ended
-        }
-    }
-}
-
 /// Ends a render that stopped before its clip was joined: removes its
 /// segments and sends the job's last updates for how `end` went.
 async fn end_without_clip(job: &RenderJob, render: &SegmentedRender<'_>, end: RunEnd) {
@@ -829,7 +800,7 @@ async fn end_without_clip(job: &RenderJob, render: &SegmentedRender<'_>, end: Ru
 /// finished name, off the async worker (a segment can be gigabytes): a power
 /// cut after the rename would otherwise leave a finished name over data that
 /// never reached the disk, and the resume would join it.
-async fn flush_to_disk(path: &Path) {
+pub(super) async fn flush_to_disk(path: &Path) {
     let path = path.to_path_buf();
     // Best effort: a segment that can't be flushed is still whole as far as
     // FFmpeg is concerned, and it only matters across a power cut.
@@ -871,7 +842,7 @@ async fn join_segments(
         job.config.clip_tag.as_deref(),
     );
     let began = std::time::Instant::now();
-    let end = run_to_end(job, args, &render.folder.dir, None).await;
+    let end = run_to_end(job, args, &render.folder.dir, None, None).await;
     // The row's speed cell said it was joining; that is over. A join that
     // failed shows no speed; one that holds every frame shows the whole
     // render's, as a one-piece row keeps FFmpeg's last (#1512).

@@ -15,6 +15,7 @@ use lock_recover::lock_or_recover;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// What marks an unfinished render's file name, before its extension.
@@ -45,6 +46,8 @@ pub struct InFlight {
     segments: Mutex<HashSet<PathBuf>>,
     /// The listed files that are a combine's output (#1496), not a render's.
     combines: Mutex<HashSet<PathBuf>>,
+    /// Studio's way out has begun ([`InFlight::mark_exiting`]).
+    exiting: AtomicBool,
 }
 
 /// One render's reserved name: where it writes and where it ends up. Keeps
@@ -56,7 +59,14 @@ pub struct Reserved<'a> {
 }
 
 impl Drop for Reserved<'_> {
+    /// Takes the file off the list, except once Studio's way out has begun:
+    /// a render that returns as its FFmpeg is ended drops the holds of every
+    /// segment it had running (#1512), and the way out must still find and
+    /// remove their files whichever side is first.
     fn drop(&mut self) {
+        if self.list.exiting.load(Ordering::SeqCst) {
+            return;
+        }
         self.list.lock().remove(&self.partial);
         self.list.lock_segments().remove(&self.partial);
         self.list.lock_combines().remove(&self.partial);
@@ -77,6 +87,12 @@ pub struct Removed {
 }
 
 impl InFlight {
+    /// Studio's way out has begun: files dropped from now on stay listed
+    /// for [`InFlight::remove_all`].
+    pub fn mark_exiting(&self) {
+        self.exiting.store(true, Ordering::SeqCst);
+    }
+
     // The set stays valid after a panic mid-update: each change is one
     // insert or remove.
     fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<PathBuf>> {
@@ -265,6 +281,23 @@ mod tests {
             partial_path(Path::new("D:/export/raw")),
             Path::new("D:/export/raw.partial")
         );
+    }
+
+    /// #1698: a segment's hold dropped after the way out began
+    /// (its render returned as the FFmpegs were ended) keeps its file listed,
+    /// so the way out still removes it.
+    #[test]
+    fn a_hold_dropped_while_exiting_is_still_removed() {
+        let dir = Scratch::new("partial_exit_drop");
+        let list = InFlight::default();
+        let held = list.hold(dir.join("0003.seg"));
+        std::fs::write(&held.partial, b"half").unwrap();
+        let partial = held.partial.clone();
+        list.mark_exiting();
+        drop(held);
+        let removed = list.remove_all();
+        assert_eq!(removed.removed, 1);
+        assert!(!partial.exists());
     }
 
     #[test]
