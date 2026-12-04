@@ -191,7 +191,7 @@ async fn a_failure_stops_the_later_segments_and_lets_the_earlier_finish() {
     assert_eq!(ran.rendered_frames, 10, "segment 0 finished");
 }
 
-/// Review of #1512, finding 2: segment 0 comes out short after segment 1
+/// #1698: segment 0 comes out short after segment 1
 /// failed (its pictures are missing): short decides, so the take renders in
 /// one piece as it does with one runner.
 #[tokio::test]
@@ -263,8 +263,8 @@ async fn a_lowered_grant_starts_nothing_new_until_under_it() {
     );
 }
 
-/// Review of #1512, finding 4: a queued render waits, so the scheduler
-/// reclaims: the newest segments past the grant stop at once and are
+/// #1698: a queued render (or a lowered cap) makes the scheduler
+/// reclaim: the newest segments past the grant stop at once and are
 /// rendered again later; the clip still joins whole.
 #[tokio::test]
 async fn reclaimed_runners_stop_the_newest_segments_which_render_again() {
@@ -296,5 +296,37 @@ async fn reclaimed_runners_stop_the_newest_segments_which_render_again() {
     // 1 and 2 were stopped and started again; 0 ran on.
     assert_eq!(starts.iter().filter(|i| **i == 2).count(), 2, "{starts:?}");
     assert_eq!(starts.iter().filter(|i| **i == 1).count(), 2, "{starts:?}");
+    assert_eq!(starts.iter().filter(|i| **i == 0).count(), 1, "{starts:?}");
+}
+
+/// #1698: one queued render needs one runner, so a grant lowered from 3 to
+/// 2 with reclaim stops only the newest segment; the other two run on.
+#[tokio::test]
+async fn a_grant_lowered_by_one_gives_back_only_the_newest_segment() {
+    let (ran, board, seen) = run_with(
+        4,
+        3,
+        |_, start| {
+            if start == 0 {
+                Ends::UntilStopped(300)
+            } else {
+                Ends::Next(5)
+            }
+        },
+        |scheduler, _| {
+            let scheduler = scheduler.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                scheduler.grant(2);
+                scheduler.reclaim(true);
+            });
+        },
+    )
+    .await;
+    assert!(ran.first_end.is_none() && board.ready_to_join());
+    let starts = seen.starts();
+    assert_eq!(&starts[..3], [0, 1, 2]);
+    assert_eq!(starts.iter().filter(|i| **i == 2).count(), 2, "{starts:?}");
+    assert_eq!(starts.iter().filter(|i| **i == 1).count(), 1, "{starts:?}");
     assert_eq!(starts.iter().filter(|i| **i == 0).count(), 1, "{starts:?}");
 }
