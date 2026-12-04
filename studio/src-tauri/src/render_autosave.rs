@@ -15,7 +15,7 @@ use native::hlcr::scanner::ClipData;
 use native::hlcr::take_cleanup::attempt_stream;
 use native::log_markdown;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -24,6 +24,17 @@ pub(super) fn autosave_path() -> PathBuf {
 }
 
 pub(super) fn write_autosave(
+    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    jobs: &[RenderJobRuntime],
+    config: &RenderConfig,
+) {
+    write_autosave_to(&autosave_path(), render_session, jobs, config);
+}
+
+/// `write_autosave` to a chosen file, so a test never touches the app data
+/// folder.
+pub(super) fn write_autosave_to(
+    path: &Path,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
     jobs: &[RenderJobRuntime],
     config: &RenderConfig,
@@ -53,7 +64,7 @@ pub(super) fn write_autosave(
             })
             .collect(),
     };
-    save_autosave(&session);
+    save_autosave_to(path, &session);
     *lock_or_recover(render_session) = Some(session);
 }
 
@@ -74,8 +85,12 @@ pub(super) fn autosave_entry<'a>(
 
 /// Writes `session` to `.render_autosave.json`.
 pub(super) fn save_autosave(session: &RenderSessionData) {
+    save_autosave_to(&autosave_path(), session);
+}
+
+fn save_autosave_to(path: &Path, session: &RenderSessionData) {
     if let Ok(json) = serde_json::to_string_pretty(session)
-        && let Err(e) = std::fs::write(autosave_path(), json)
+        && let Err(e) = std::fs::write(path, json)
     {
         log_markdown(&crate::messages::render::autosave_write_failed(e));
     }

@@ -247,3 +247,125 @@ fn the_autosave_prompt_stays_away_while_the_process_holds_a_batch() {
     assert!(manager.holds_batch());
     assert_eq!(manager.views().len(), 1);
 }
+
+// -- The recovery file follows every way a batch starts (#1690) ------------
+
+fn saved(path: &Path) -> RenderSessionData {
+    serde_json::from_str(&std::fs::read_to_string(path).expect("a recovery file")).unwrap()
+}
+
+fn status_of(session: &RenderSessionData, name: &str) -> AutosaveJobStatus {
+    session
+        .jobs
+        .iter()
+        .find(|j| j.take_folder.ends_with(name))
+        .unwrap_or_else(|| panic!("no entry for {name}"))
+        .status
+        .clone()
+}
+
+/// A manager holding takes `a` (Completed) and `b` (Pending) as a recovery
+/// leaves them, with the recovery file written to a fresh folder.
+fn recovered_manager(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let dir = crate::test_support::Scratch::new(tag);
+    let path = dir.path().join(".render_autosave.json");
+    std::fs::write(
+        &path,
+        serde_json::to_string(&session(vec![
+            autosave_job("a", AutosaveJobStatus::Completed, true),
+            autosave_job("b", AutosaveJobStatus::Pending, true),
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let manager = RenderManager::new();
+    manager.recover_from(&path, &settings()).unwrap();
+    (manager, dir, path)
+}
+
+/// What the scheduler does when a batch ends: the file and the session go.
+fn end_batch(manager: &RenderManager, path: &Path) {
+    let _ = std::fs::remove_file(path);
+    *lock_or_recover(&manager.render_session) = None;
+    manager.is_rendering.store(false, Ordering::SeqCst);
+}
+
+#[test]
+fn a_recovered_batch_keeps_its_file_until_it_ends() {
+    let (_manager, _dir, path) = recovered_manager("rm_1690_recover");
+    assert!(path.exists(), "Recover removed the file");
+}
+
+#[test]
+fn start_on_a_recovered_batch_writes_the_recovery_file() {
+    let (manager, _dir, path) = recovered_manager("rm_1690_start_recovered");
+    std::fs::remove_file(&path).unwrap();
+    manager.begin_start_at(&path).expect("starts");
+    let on_disk = saved(&path);
+    assert_eq!(status_of(&on_disk, "a"), AutosaveJobStatus::Completed);
+    assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
+}
+
+#[test]
+fn start_after_a_retry_of_a_finished_batch_writes_the_recovery_file() {
+    let (manager, _dir, path) = recovered_manager("rm_1690_retry");
+    for job in lock_or_recover(&manager.jobs).iter_mut() {
+        job.status = "Finished".to_string();
+    }
+    end_batch(&manager, &path);
+    let ids: Vec<String> = lock_or_recover(&manager.jobs)
+        .iter()
+        .filter(|j| j.clip.take_folder.ends_with('b'))
+        .map(|j| j.id.clone())
+        .collect();
+    let previous = manager.requeue_rows(&path, |j| ids.contains(&j.id) && is_terminal(j));
+    assert_eq!(previous, ["Finished"]);
+    assert!(!path.exists(), "no batch runs yet, so nothing is written");
+    manager.begin_start_at(&path).expect("starts");
+    let on_disk = saved(&path);
+    assert_eq!(status_of(&on_disk, "a"), AutosaveJobStatus::Completed);
+    assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
+}
+
+#[test]
+fn start_after_a_reset_of_a_cancelled_batch_writes_the_recovery_file() {
+    let (manager, _dir, path) = recovered_manager("rm_1690_reset");
+    for job in lock_or_recover(&manager.jobs).iter_mut() {
+        job.status = "Cancelled".to_string();
+    }
+    end_batch(&manager, &path);
+    let reset = manager.requeue_rows(&path, is_terminal);
+    assert_eq!(reset.len(), 2);
+    manager.begin_start_at(&path).expect("starts");
+    let on_disk = saved(&path);
+    assert_eq!(status_of(&on_disk, "a"), AutosaveJobStatus::Pending);
+    assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
+}
+
+#[test]
+fn a_row_reset_into_a_running_batch_is_pending_in_the_file_again() {
+    let (manager, _dir, path) = recovered_manager("rm_1690_running");
+    manager.begin_start_at(&path).expect("starts");
+    assert_eq!(status_of(&saved(&path), "a"), AutosaveJobStatus::Completed);
+    manager.requeue_rows(&path, |j| j.clip.take_folder.ends_with('a'));
+    assert_eq!(status_of(&saved(&path), "a"), AutosaveJobStatus::Pending);
+}
+
+#[test]
+fn a_start_that_is_refused_writes_nothing_and_a_running_batch_is_not_claimed_twice() {
+    let dir = crate::test_support::Scratch::new("rm_1690_refused");
+    let path = dir.path().join(".render_autosave.json");
+    let empty = RenderManager::new();
+    assert!(empty.begin_start_at(&path).is_err());
+    assert!(!path.exists());
+    assert!(
+        !empty.is_rendering.load(Ordering::SeqCst),
+        "the claim is released"
+    );
+
+    let (manager, _dir2, path2) = recovered_manager("rm_1690_twice");
+    manager.begin_start_at(&path2).expect("starts");
+    std::fs::remove_file(&path2).unwrap();
+    assert!(manager.begin_start_at(&path2).is_err());
+    assert!(!path2.exists(), "a refused second Start writes nothing");
+}
