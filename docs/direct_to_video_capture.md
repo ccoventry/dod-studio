@@ -114,7 +114,14 @@ Three seconds of the captured footage, re-encoded (a BMP frame at this resolutio
 | `rawvideo` (and the BMP sequence) | 995 MB | 1.00x |
 | `utvideo` | 486 MB | 0.49x |
 | `ffv1 -level 3` | 420 MB | 0.42x |
-| `libx264 -qp 0` | 267 MB | **0.27x** |
+| `libx264 -qp 0` | 267 MB | **0.27x** (not lossless, see below) |
+
+**The x264 row is not lossless** (#1662). Plain `libx264` only takes YUV, so FFmpeg converts the
+RGB frames to `yuv444p` first, and that conversion rounds. The lossless RGB encoder is `libx264rgb`.
+Re-measured 2026-12-03 on 600 frames of a real 1280x720 capture (1,582 MB raw) with FFmpeg 9.1:
+`utvideo` 806 MB (0.51x), `ffv1 -level 3 -pix_fmt bgr0` 705 MB (0.45x), `libx264rgb -qp 0` 681 MB
+(0.43x, ~65 fps, the slowest), and the old `libx264 -qp 0` 417 MB (0.26x, lossy). Lossless x264 is
+only a little smaller than FFV1.
 
 So a **lossless** intermediate is already a ~2-4x saving with no quality cost at all, which is the
 headline: this does not require accepting worse output. Anything lossy is far smaller again, and is
@@ -183,7 +190,7 @@ bin-packing across a pool of drives at all. Replacing it with one video file per
 
 **The codec choice is the whole story on size.** The wiki example uses `-c:v rawvideo`, which is
 essentially as large as the BMPs it replaces — fine as a first correctness test, useless as the
-shipped default. A lossless-but-fast intermediate (`utvideo`, `ffv1`, or `libx264 -qp 0`) is the
+shipped default. A lossless-but-fast intermediate (`utvideo`, `ffv1`, or `libx264rgb -qp 0`) is the
 realistic target, and picking it is a quality decision that wants the user's judgement, not a
 default chosen here. It is also the same decision that makes #65 attractive to people who are happy
 to trade quality for speed.
@@ -308,7 +315,9 @@ Four things settled:
    command uses for the stream names. The scanner's lookup is case-insensitive either way.
 3. **`pix_fmt` is `gbrp`** — lossless planar RGB, no chroma subsampling. This is what makes the
    `extractplanes=r` alpha path safe, and it is the constraint any capture-codec dropdown has to
-   respect: a 4:2:0 codec would destroy the alpha channel silently.
+   respect: a 4:2:0 codec would destroy the alpha channel silently. Each codec option asks for an
+   RGB format its encoder accepts (`CaptureCodec::args`): FFmpeg replaces a refused one with its own
+   pick and only warns, which is how FFV1 and x264 lossless drifted (#1662).
 4. **All three streams and the audio agree exactly** — 1218 frames, 10.150s video against 10.150023s
    of WAV. No drift to correct for.
 

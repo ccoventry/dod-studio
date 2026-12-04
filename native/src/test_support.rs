@@ -176,6 +176,58 @@ pub(crate) fn ci_fixture_with_a_table_changed_at_the_end() -> Vec<u8> {
     demo.write_to_bytes().unwrap()
 }
 
+/// FFmpeg for the tests that need it: `DODSTUDIO_TEST_FFMPEG`, else
+/// `ffmpeg` on PATH. `None` when the variable is unset and no `ffmpeg` runs,
+/// and those tests skip (pass). Panics when the variable names an FFmpeg
+/// that doesn't run: whoever set it meant the tests to check something.
+pub(crate) fn test_ffmpeg() -> Option<PathBuf> {
+    choose_test_ffmpeg(
+        std::env::var_os("DODSTUDIO_TEST_FFMPEG").map(PathBuf::from),
+        |program| {
+            std::process::Command::new(program)
+                .arg("-version")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        },
+    )
+}
+
+/// Whether `ffmpeg -encoders` lists `name`, for a test whose encoder only
+/// some builds have (libx264 and libx264rgb).
+pub(crate) fn ffmpeg_has_encoder(ffmpeg: &Path, name: &str) -> bool {
+    let out = std::process::Command::new(ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .expect("FFmpeg lists its encoders");
+    lists_encoder(&String::from_utf8_lossy(&out.stdout), name)
+}
+
+/// Whether `ffmpeg -encoders` output names `name`: rows are
+/// ` V....D libx264rgb  description`.
+fn lists_encoder(encoders: &str, name: &str) -> bool {
+    encoders
+        .lines()
+        .any(|row| row.split_whitespace().nth(1) == Some(name))
+}
+
+/// [`test_ffmpeg`]'s decision, given the variable's value and a check of
+/// whether a program runs.
+fn choose_test_ffmpeg(set: Option<PathBuf>, runs: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    match set {
+        Some(path) if runs(&path) => Some(path),
+        Some(path) => panic!(
+            "DODSTUDIO_TEST_FFMPEG is set to {}, which doesn't run",
+            path.display()
+        ),
+        None => {
+            let on_path = PathBuf::from("ffmpeg");
+            runs(&on_path).then_some(on_path)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,5 +302,37 @@ mod tests {
     fn an_absent_scratch_names_a_path_that_does_not_exist() {
         let dir = Scratch::absent("test_support_absent");
         assert!(!dir.exists(), "`absent` must not create the directory");
+    }
+
+    #[test]
+    fn a_test_ffmpeg_that_runs_is_used_and_none_is_a_skip() {
+        let set = PathBuf::from("C:/ffmpeg/ffmpeg.exe");
+        assert_eq!(choose_test_ffmpeg(Some(set.clone()), |_| true), Some(set));
+        assert_eq!(
+            choose_test_ffmpeg(None, |p| p == Path::new("ffmpeg")),
+            Some(PathBuf::from("ffmpeg"))
+        );
+        assert_eq!(choose_test_ffmpeg(None, |_| false), None);
+    }
+
+    #[test]
+    fn an_encoder_is_found_by_its_name_column_only() {
+        let listing = "Encoders:\n V..... = Video\n ------\n V....D libx264              libx264 H.264\n V....D libx264rgb           libx264 H.264 RGB\n V....D ffv1                 FFmpeg video codec #1\n";
+        assert!(lists_encoder(listing, "libx264rgb"));
+        assert!(lists_encoder(listing, "ffv1"));
+        assert!(!lists_encoder(listing, "utvideo"));
+        // A name that only shows up in a description is not an encoder.
+        assert!(!lists_encoder(
+            " V....D h264_nvenc  NVIDIA libx264rgb-like\n",
+            "libx264rgb"
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "DODSTUDIO_TEST_FFMPEG is set to")]
+    fn a_set_test_ffmpeg_that_does_not_run_fails_instead_of_skipping() {
+        // A typo in the path must not turn "checked on this FFmpeg" into a
+        // silent skip.
+        choose_test_ffmpeg(Some(PathBuf::from("C:/nowhere/ffmpeg.exe")), |_| false);
     }
 }

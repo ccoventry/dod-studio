@@ -34,7 +34,7 @@ use std::path::Path;
 
 use analysis::fnv1a::Fnv1a;
 
-use super::ffmpeg_args::{Encode, audio_codec_args, tag_args};
+use super::ffmpeg_args::{Encode, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
 use crate::hlcr::config::RenderCodec;
 use crate::hlcr::scanner::ClipData;
 
@@ -304,7 +304,7 @@ impl SegmentArgs<'_> {
     fn graph(&self, pictures: usize) -> String {
         let segment = self.segment;
         let picture = if pictures == 2 {
-            "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge"
+            HUD_ALPHA_MERGE
         } else {
             "[0:v]null"
         };
@@ -702,7 +702,7 @@ mod tests {
             "{line}"
         );
         assert!(
-            line.contains("[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge,trim=end_frame=300[v];[2:a]atrim="),
+            line.contains("[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge,trim=end_frame=300[v];[2:a]atrim="),
             "{line}"
         );
         assert!(
