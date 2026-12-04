@@ -28,6 +28,8 @@ use serde_json::{Map, Value};
 pub struct KeptFields {
     raw: Map<String, Value>,
     unread: Vec<Unread>,
+    /// Whether the player has been told about `unread` (#1623).
+    told: bool,
 }
 
 /// A saved value this build couldn't parse, and what it loaded in its
@@ -44,6 +46,16 @@ impl KeptFields {
     /// Where the unparsed values sit, for the activity log.
     pub fn unread_paths(&self) -> Vec<&str> {
         self.unread.iter().map(|u| u.path.as_str()).collect()
+    }
+
+    /// The unparsed values' paths the first time it is asked, for the toast
+    /// that says a setting shows its default (#1623); empty after that, and
+    /// when there are none.
+    pub fn take_unread_notice(&mut self) -> Vec<String> {
+        if std::mem::replace(&mut self.told, true) {
+            return Vec::new();
+        }
+        self.unread.iter().map(|u| u.path.clone()).collect()
     }
 
     /// After a save of `written`: it is the copy later saves keep from, and
@@ -69,7 +81,11 @@ pub fn read(text: &str) -> Option<AppSettings> {
         Ok(settings) => (settings, Vec::new()),
         Err(_) => read_leniently(&raw)?,
     };
-    settings.kept = KeptFields { raw, unread };
+    settings.kept = KeptFields {
+        raw,
+        unread,
+        told: false,
+    };
     Some(settings)
 }
 
@@ -198,24 +214,30 @@ fn restore(out: &mut Value, u: &Unread) {
     }
 }
 
-/// The objects whose keys are struct fields a newer build may add to. Maps
-/// keyed by data (`pick_folders`) and free-form lists (`render_presets`) are
-/// left out: the frontend sends those whole, and a key missing there was
-/// removed.
+/// The nested objects whose keys are struct fields a newer build may add to,
+/// as JSON pointers. Maps keyed by data (`pick_folders`) and free-form lists
+/// (`render_presets`) are left out: the frontend sends those whole, and a key
+/// missing there was removed. A test checks each one exists in the settings,
+/// so a typo is not silent (#1623).
+const KEPT_OBJECTS: &[&str] = &["/players", "/kill_gaps"];
+
+/// The lists of rows a newer build may add fields to, as JSON pointers, with
+/// what identifies a row.
+const KEPT_ROW_LISTS: &[(&str, fn(&Value) -> Option<String>)] = &[
+    ("/players/players", player_key),
+    ("/command_profiles", profile_key),
+];
+
 fn keep_unknown_fields(out: &mut Value, raw: &Value) {
     copy_missing(out, raw);
-    if let (Some(table), Some(saved)) = (out.get_mut("players"), raw.get("players")) {
-        copy_missing(table, saved);
-        keep_in_rows(table.get_mut("players"), saved.get("players"), player_key);
+    for path in KEPT_OBJECTS {
+        if let (Some(table), Some(saved)) = (out.pointer_mut(path), raw.pointer(path)) {
+            copy_missing(table, saved);
+        }
     }
-    if let (Some(gaps), Some(saved)) = (out.get_mut("kill_gaps"), raw.get("kill_gaps")) {
-        copy_missing(gaps, saved);
+    for (path, key) in KEPT_ROW_LISTS {
+        keep_in_rows(out.pointer_mut(path), raw.pointer(path), *key);
     }
-    keep_in_rows(
-        out.get_mut("command_profiles"),
-        raw.get("command_profiles"),
-        |row| row.get("name").and_then(Value::as_str).map(str::to_owned),
-    );
 }
 
 /// Adds the keys of `saved` that `out` lacks: `out` is this build's whole
@@ -234,14 +256,29 @@ fn copy_missing(out: &mut Value, saved: &Value) {
 /// [`copy_missing`] for each row of a list, from the saved row with the
 /// same key: the n-th row with a key takes from the n-th saved row with it.
 /// A row added since has none to take from, and a row whose key changed
-/// (a corrected SteamID, a renamed profile) loses its unknown fields.
+/// (a corrected SteamID, a renamed profile) loses its unknown fields. A key
+/// that several rows share is matched only while the saved and current lists
+/// have the same number of them: after one was removed there is no telling
+/// which is which, and a field on the wrong row is worse than a lost one
+/// (#1623). A swap of two such rows can't be seen without row ids.
 fn keep_in_rows(out: Option<&mut Value>, saved: Option<&Value>, key: fn(&Value) -> Option<String>) {
     let (Some(Value::Array(rows)), Some(Value::Array(saved))) = (out, saved) else {
         return;
     };
+    let counts = |list: &[Value]| {
+        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for k in list.iter().filter_map(key) {
+            *counts.entry(k).or_insert(0) += 1;
+        }
+        counts
+    };
+    let (now, before) = (counts(rows), counts(saved));
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for row in rows {
         let Some(k) = key(row) else { continue };
+        if now.get(&k) != before.get(&k) {
+            continue;
+        }
         let nth = seen.entry(k.clone()).or_insert(0);
         let old = saved
             .iter()
@@ -252,6 +289,11 @@ fn keep_in_rows(out: Option<&mut Value>, saved: Option<&Value>, key: fn(&Value) 
             copy_missing(row, old);
         }
     }
+}
+
+/// A command profile is its name.
+fn profile_key(row: &Value) -> Option<String> {
+    row.get("name").and_then(Value::as_str).map(str::to_owned)
 }
 
 /// A Players row is its SteamID, or its name when it has none.

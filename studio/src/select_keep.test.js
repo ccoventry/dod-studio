@@ -74,3 +74,54 @@ describe('select_keep: a value set by code (#1580 review)', () => {
     expect(selectValueKeeping(s, 'prores')).toBe('h264');
   });
 });
+
+/** A <select> with a document, so the kept value gets an option of its own:
+ *  the selected option is an index, `value` is the selected option's, and
+ *  setting `value` selects the first option that has it. */
+function domSelect(values, initial = values[0]) {
+  const listeners = [];
+  const select = {
+    options: values.map((v) => ({ value: v, remove() { select.options.splice(select.options.indexOf(this), 1); if (select.selectedIndex >= select.options.length) select.selectedIndex = 0; } })),
+    selectedIndex: values.indexOf(initial),
+    ownerDocument: { createElement: () => ({ value: '', textContent: '', remove() { select.options.splice(select.options.indexOf(this), 1); if (select.selectedIndex >= select.options.length) select.selectedIndex = 0; } }) },
+    add(option) { select.options.push(option); },
+    get value() { return select.options[select.selectedIndex]?.value ?? ''; },
+    set value(v) { select.selectedIndex = select.options.findIndex((o) => o.value === v); },
+    addEventListener(name, fn) { if (name === 'change') listeners.push(fn); },
+    pick(index) { select.selectedIndex = index; listeners.forEach((fn) => fn()); },
+  };
+  return select;
+}
+
+describe('select_keep: an option of its own for the kept value (#1623)', () => {
+  it('shows an extra option that reads as the fallback and saves the kept value', () => {
+    const s = domSelect(['prores', 'h264'], 'prores');
+    setSelectKeeping(s, 'av1_future', 'h264');
+    expect(s.options).toHaveLength(3);
+    expect(s.value).toBe('h264');
+    expect(selectValueKeeping(s, 'prores')).toBe('av1_future');
+  });
+
+  it("the player can pick the fallback's own option to change the setting", () => {
+    const s = domSelect(['prores', 'h264'], 'prores');
+    setSelectKeeping(s, 'av1_future', 'h264');
+    s.pick(1);
+    expect(selectValueKeeping(s, 'prores')).toBe('h264');
+    expect(s.options).toHaveLength(2);
+  });
+
+  it('code setting the select to the option it showed does not bring the kept value back', () => {
+    const s = domSelect(['prores', 'h264'], 'prores');
+    setSelectKeeping(s, 'av1_future', 'h264');
+    s.value = 'h264';
+    expect(selectValueKeeping(s, 'prores')).toBe('h264');
+  });
+
+  it('a later load removes the extra option', () => {
+    const s = domSelect(['prores', 'h264'], 'prores');
+    setSelectKeeping(s, 'av1_future', 'h264');
+    setSelectKeeping(s, 'prores', 'h264');
+    expect(s.options).toHaveLength(2);
+    expect(selectValueKeeping(s, 'h264')).toBe('prores');
+  });
+});
