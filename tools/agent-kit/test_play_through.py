@@ -15,6 +15,42 @@ class LockOwnerTests(unittest.TestCase):
         self.assertEqual(pt.lock_owner(pid=1, name="mine"), "mine")
 
 
+class RunOneLockTests(unittest.TestCase):
+    def run_one(self, acquire, release, owner=None):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            run = {"install": "pre", "out": Path(tmp) / "out"}
+            args = SimpleNamespace(lock=Path(tmp) / "game.lock", lock_wait=0, owner=owner, bad=[])
+            with mock.patch("game_lock.acquire", side_effect=acquire) as acq,                     mock.patch("game_lock.release", side_effect=release) as rel,                     mock.patch.object(pt.kit_paths, "install_dir", return_value=Path(tmp)),                     mock.patch.object(pt, "probe_command", return_value=["x"]),                     mock.patch.object(pt.subprocess, "run"),                     mock.patch.object(pt, "wait_for_no_game"):
+                result = pt.run_one(run, args)
+        return result, acq, rel
+
+    def test_an_oserror_from_acquire_becomes_the_runs_error(self):
+        result, _, _ = self.run_one(OSError("disk"), lambda *a: (0, "released"))
+        self.assertIn("no game lock", result["error"])
+
+    def test_acquire_and_release_use_the_same_owner_and_the_owner_argument_wins(self):
+        _, acq, rel = self.run_one(lambda *a: (0, "OK"), lambda *a: (0, "released"), owner="mine")
+        self.assertEqual(acq.call_args.args[1], "mine")
+        self.assertEqual(rel.call_args.args[1], "mine")
+
+    def test_the_acquire_records_this_process_pid(self):
+        import os
+        _, acq, _ = self.run_one(lambda *a: (0, "OK"), lambda *a: (0, "released"))
+        self.assertEqual(acq.call_args.args[3], os.getpid())
+
+    def test_a_refused_release_is_reported_loudly(self):
+        result, _, _ = self.run_one(lambda *a: (0, "OK"), lambda *a: (1, "hl.exe is still running"), owner="mine")
+        self.assertIn("LOCK LEFT HELD by mine", result["error"])
+        self.assertIn("release mine", result["error"])
+
+    def test_the_loud_line_names_the_release_command(self):
+        self.assertIsNone(pt.lock_left_held_line("a", 0, "released"))
+        self.assertIn("game_lock.py release a", pt.lock_left_held_line("a", 1, "refused"))
+
+
 class PlanTests(unittest.TestCase):
     def test_a_demo_in_the_installs_own_folder_is_its_bare_name(self):
         self.assertEqual(pt.demo_arg(PRE / "dod" / "a_b-c.dem", PRE), "a_b-c")

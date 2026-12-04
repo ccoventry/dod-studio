@@ -68,7 +68,6 @@ class QueueTests(unittest.TestCase):
         ahead, _ = decide_queue({"a": t(100, 1000)}, "b", 1000)
         self.assertEqual(ahead, "a")
 
-
     def test_a_ticket_at_exactly_3_minutes_still_counts_and_at_181_s_does_not(self):
         self.assertEqual(decide_queue({"x": t(1, 820)}, "me", 1000)[0], "x")
         self.assertIsNone(decide_queue({"x": t(1, 819)}, "me", 1000)[0])
@@ -86,6 +85,7 @@ class CommitTests(unittest.TestCase):
 
     def test_no_game_either_time_is_ok(self):
         self.assertEqual(decide_commit(False, False)[0], OK)
+
 
 class ParserAndStatusTests(unittest.TestCase):
     def test_tasklist_lists_hl_exe(self):
@@ -126,10 +126,34 @@ class QueueFileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / "game.lock"
             real = game_lock.os.replace
-            with mock.patch.object(game_lock.os, "replace", side_effect=[PermissionError("busy"), None]) as fake, \
+            calls = []
+
+            def flaky(src, dst):
+                calls.append(src)
+                if len(calls) == 1:
+                    raise PermissionError("busy")
+                real(src, dst)
+
+            with mock.patch.object(game_lock.os, "replace", side_effect=flaky), \
                     mock.patch.object(game_lock.time, "sleep"):
-                fake.side_effect = [PermissionError("busy"), real(*()) if False else None]
                 self.assertTrue(game_lock.write_queue(lock, {"a": t(1)}))
+            self.assertEqual(game_lock.read_queue(lock), {"a": t(1)})
+
+    def test_a_queue_read_that_fails_once_still_returns_the_tickets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.write_queue(lock, {"a": t(1)})
+            real = Path.read_text
+            calls = []
+
+            def flaky(self, *args, **kwargs):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise PermissionError("busy")
+                return real(self, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", flaky), mock.patch.object(game_lock.time, "sleep"):
+                self.assertEqual(game_lock.read_queue(lock), {"a": t(1)})
 
     def test_an_unreadable_queue_is_none_not_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -235,6 +259,171 @@ class TryAcquireTests(unittest.TestCase):
             lock = Path(tmp) / "game.lock"
             game_lock.queue_file(lock).write_text("{nope", encoding="utf-8")
             self.assertEqual(game_lock.read_queue(lock), {})
+
+
+class StuckLockTests(unittest.TestCase):
+    def test_a_busy_message_gives_the_lock_age_and_the_release_command(self):
+        code, message = decide_acquire("play-through-1", "x", False, None, lock_age_s=125)
+        self.assertEqual(code, BUSY)
+        self.assertIn("125 s", message)
+        self.assertIn("game_lock.py release play-through-1", message)
+
+    def test_a_lock_whose_pid_is_gone_and_no_game_runs_is_stale(self):
+        self.assertTrue(game_lock.lock_is_stale("a", 5, False, False))
+
+    def test_a_live_pid_a_running_game_or_no_pid_keeps_the_lock(self):
+        self.assertFalse(game_lock.lock_is_stale("a", 5, True, False))
+        self.assertFalse(game_lock.lock_is_stale("a", 5, False, True))
+        self.assertFalse(game_lock.lock_is_stale("a", 5, False, "tasklist failed (exit 1)"))
+        self.assertFalse(game_lock.lock_is_stale("a", None, False, False))
+
+    def test_the_pid_goes_on_the_second_line_only_when_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.take_lock(lock, "a", 4242)
+            self.assertEqual((game_lock.read_holder(lock), game_lock.read_pid(lock)), ("a", 4242))
+            lock.unlink()
+            game_lock.take_lock(lock, "a")
+            self.assertIsNone(game_lock.read_pid(lock))
+
+    def acquire_with(self, lock, owner, pid_is_alive, hl=False):
+        with mock.patch.object(game_lock, "hl_running", return_value=hl), \
+                mock.patch.object(game_lock, "account_problem", return_value=None), \
+                mock.patch.object(game_lock, "pid_alive", return_value=pid_is_alive), \
+                mock.patch.object(game_lock.time, "sleep"):
+            return game_lock.try_acquire(lock, owner)[0]
+
+    def test_a_lock_left_by_a_dead_process_is_taken_over(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.take_lock(lock, "play-through-1", 99)
+            self.assertEqual(self.acquire_with(lock, "play-through-2", False), OK)
+            self.assertEqual(game_lock.read_holder(lock), "play-through-2")
+
+    def test_a_lock_held_by_a_live_process_or_with_a_game_running_stays_busy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.take_lock(lock, "play-through-1", 99)
+            self.assertEqual(self.acquire_with(lock, "x", True), BUSY)
+            self.assertEqual(self.acquire_with(lock, "x", False, hl=True), BUSY)
+            self.assertEqual(game_lock.read_holder(lock), "play-through-1")
+
+    def test_a_nameless_lock_file_is_cleared_by_release_force_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            lock.write_text("", encoding="utf-8")
+            with mock.patch.object(game_lock, "hl_running", return_value=False):
+                self.assertEqual(game_lock.release(lock, "x")[0], BUSY)
+                self.assertTrue(lock.exists())
+                self.assertEqual(game_lock.release(lock, "x", force=True)[0], OK)
+            self.assertFalse(lock.exists())
+
+
+class TasklistFailureTests(unittest.TestCase):
+    def test_a_failing_tasklist_says_so_in_the_busy_message(self):
+        failed = mock.Mock(stdout="", returncode=1)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(game_lock.subprocess, "run", return_value=failed), \
+                mock.patch.object(game_lock, "account_problem", return_value=None):
+            code, message = game_lock.try_acquire(Path(tmp) / "game.lock", "a")
+        self.assertEqual(code, BUSY)
+        self.assertIn("tasklist failed (exit 1)", message)
+        self.assertNotIn("maybe the user's", message)
+
+    def test_tasklist_that_cannot_start_is_reported_not_raised(self):
+        with mock.patch.object(game_lock.subprocess, "run", side_effect=FileNotFoundError("tasklist")):
+            self.assertIn("tasklist could not run", game_lock.hl_running())
+
+    def test_release_and_commit_name_the_tasklist_failure(self):
+        self.assertIn("tasklist failed", decide_release("a", "a", "tasklist failed (exit 1)", False)[1])
+        self.assertIn("tasklist failed", decide_commit(False, "tasklist failed (exit 1)")[1])
+
+
+class LockRemovalTests(unittest.TestCase):
+    def flaky_unlink(self, fails):
+        real = Path.unlink
+        count = []
+
+        def unlink(path, *args, **kwargs):
+            count.append(1)
+            if len(count) <= fails:
+                raise PermissionError("in use")
+            return real(path, *args, **kwargs)
+
+        return unlink
+
+    def test_remove_lock_retries_a_busy_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            lock.write_text("a", encoding="utf-8")
+            with mock.patch.object(Path, "unlink", self.flaky_unlink(1)), mock.patch.object(game_lock.time, "sleep"):
+                self.assertTrue(game_lock.remove_lock(lock))
+            self.assertFalse(lock.exists())
+
+    def test_remove_lock_gives_up_without_raising(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            lock.write_text("a", encoding="utf-8")
+            with mock.patch.object(Path, "unlink", self.flaky_unlink(99)), mock.patch.object(game_lock.time, "sleep"):
+                self.assertFalse(game_lock.remove_lock(lock))
+
+    def test_release_that_cannot_delete_the_lock_is_busy_not_a_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.take_lock(lock, "a")
+            with mock.patch.object(game_lock, "hl_running", return_value=False), \
+                    mock.patch.object(Path, "unlink", self.flaky_unlink(99)), mock.patch.object(game_lock.time, "sleep"):
+                self.assertEqual(game_lock.release(lock, "a")[0], BUSY)
+
+    def test_release_removes_the_owners_ticket(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.take_lock(lock, "a")
+            game_lock.write_queue(lock, {"a": t(1, 990), "b": t(2, 990)})
+            with mock.patch.object(game_lock, "hl_running", return_value=False):
+                self.assertEqual(game_lock.release(lock, "a")[0], OK)
+            self.assertEqual(list(game_lock.read_queue(lock)), ["b"])
+
+
+class CommitEdgeTests(unittest.TestCase):
+    def commit(self, lock, owner, took, sleep=None):
+        with mock.patch.object(game_lock, "hl_running", return_value=False), \
+                mock.patch.object(game_lock.time, "sleep", side_effect=sleep):
+            return game_lock.commit_lock(lock, owner, took)[0]
+
+    def test_ok_is_not_returned_when_the_lock_was_taken_from_under_you(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.take_lock(lock, "a")
+
+            def swap(_seconds):
+                lock.write_text("other", encoding="utf-8")
+
+            self.assertEqual(self.commit(lock, "a", True, sleep=swap), BUSY)
+            self.assertEqual(game_lock.read_holder(lock), "other")
+
+    def test_an_interrupt_during_the_ticket_clean_up_removes_the_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.take_lock(lock, "a")
+            with mock.patch.object(game_lock, "read_queue", side_effect=KeyboardInterrupt), \
+                    self.assertRaises(KeyboardInterrupt):
+                self.commit(lock, "a", True)
+            self.assertFalse(lock.exists())
+
+    def test_the_ticket_goes_with_a_confirmed_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            game_lock.take_lock(lock, "a")
+            game_lock.write_queue(lock, {"a": t(1, 990)})
+            self.assertEqual(self.commit(lock, "a", True), OK)
+            self.assertEqual(game_lock.read_queue(lock), {})
+
+    def test_a_clock_one_second_back_keeps_the_ticket_ahead(self):
+        self.assertEqual(decide_queue({"early": t(1, 1001)}, "late", 1000)[0], "early")
+
+    def test_a_future_ticket_is_not_listed_by_status(self):
+        self.assertEqual(game_lock.queue_lines({"ghost": t(1, 9999)}, 1000), [])
 
 
 class ReleaseTests(unittest.TestCase):

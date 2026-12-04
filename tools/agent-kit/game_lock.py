@@ -34,12 +34,20 @@ One owner name per agent, never shared: two processes with the same name are one
 owner to the lock, so the second gets OK while the first one's game is starting
 (play_through.py builds `play-through-<pid>`).
 
+A long-running caller may pass its pid (`acquire --pid N`, play_through does): the
+pid goes on the lock's second line, and a lock whose pid is dead with no hl.exe
+running counts as free. The CLI's own pid is never recorded (it exits at once).
+A lock left by a gone agent otherwise stays until `release <owner>` (the BUSY
+message names the command and the lock's age); `release <owner> --force` also
+clears a lock file that names nobody.
+
 What the lock can and cannot guarantee: it keeps cooperating agents apart and
 checks hl.exe twice, 2 s apart, around writing the lock and on a holder's
-re-acquire; a failing `tasklist` counts as a game running (measured 12-04 with play_through on PRE and POST:
-hl.exe showed 1-3 s after the lock was taken, once 10 s after HLAE started, so a
-starting game can still be missed; a just-released holder's game or a Studio it
-started through WMI is the same case). It cannot stop a launch by something that
+re-acquire. A failing `tasklist` counts as a game running and the message says
+so. Measured 12-04 with play_through on PRE and POST: hl.exe showed 1-3 s after
+the lock was taken, once 10 s after HLAE started, so a starting game can still be
+missed; a just-released holder's game or a Studio it started through WMI is the
+same case. It cannot stop a launch by something that
 does not call `acquire` (the user, a tool that skips it). Every launcher should
 look at hl.exe itself right before it starts one.
 """
@@ -61,6 +69,7 @@ LIVE_S = 180        # a ticket asked within this long is in the queue
 DROP_S = 3600       # a ticket not refreshed for this long is deleted
 QUEUE_TRIES = 5      # attempts at reading or replacing the queue file
 QUEUE_RETRY_S = 0.05
+SKEW_S = 60          # a clock stepping back this far does not discard tickets
 SETTLE_S = 2        # gap between the two hl.exe checks around taking the lock
 
 
@@ -74,58 +83,85 @@ def default_lock_file(env=os.environ):
 
 # ── Decisions (pure) ─────────────────────────────────────────────────────────
 
-def decide_acquire(holder, owner, hl_running, account_problem):
+def hl_note(hl_running):
+    """Why the hl.exe answer is what it is: `hl_running` is a bool, or a string when tasklist failed."""
+    return f"cannot tell whether a game runs: {hl_running}" if isinstance(hl_running, str) else None
+
+
+def decide_acquire(holder, owner, hl_running, account_problem, lock_age_s=None):
     """(exit code, message) for `acquire`. `account_problem` is None when the
-    allowed account is signed in, else why not."""
+    allowed account is signed in, else why not. `hl_running` is a bool, or the
+    reason tasklist failed (counts as running)."""
     if account_problem:
         return REFUSED, f"REFUSED: {account_problem}. Do not launch; report it."
     if holder and holder != owner:
-        return BUSY, f"BUSY: held by {holder}. Wait and retry."
+        age = f" for {int(lock_age_s)} s" if lock_age_s is not None else ""
+        return BUSY, (f"BUSY: held by {holder}{age}. If that agent is gone and no game runs: "
+                      f"python -I tools/agent-kit/game_lock.py release {holder}")
     if hl_running:
+        note = hl_note(hl_running)
+        if note:
+            return BUSY, f"BUSY: {note}. Wait and retry."
         whose = "your own earlier game" if holder == owner else "a game nobody here holds (maybe the user's)"
         return BUSY, f"BUSY: hl.exe is running ({whose}). Wait for it to exit."
     return OK, f"OK: {owner} holds the game lock"
 
 
-def decide_release(holder, owner, hl_running, force):
-    """(exit code, message) for `release`; code OK means delete the lock file."""
+def decide_release(holder, owner, hl_running, force, lock_exists=False):
+    """(exit code, message) for `release`; code OK means delete the lock file. A lock
+    that names nobody is cleared by --force."""
+    if holder is None and force and lock_exists:
+        return OK, "released (the lock file named no owner)"
     if holder != owner:
         return BUSY, f"not yours (holder={holder}); nothing released"
     if hl_running and not force:
-        return BUSY, "hl.exe is still running: release after your game exits (or --force if it is not yours)"
+        note = hl_note(hl_running)
+        return BUSY, (f"{note}: release again, or --force if no game of yours runs" if note else
+                      "hl.exe is still running: release after your game exits (or --force if it is not yours)")
     return OK, "released"
+
+
+def lock_is_stale(holder, pid, pid_alive, hl_running):
+    """A lock whose recorded pid is gone, with no game running, is nobody's."""
+    return bool(holder) and pid is not None and not pid_alive and not hl_running
 
 
 def decide_queue(tickets, owner, now):
     """(ahead, tickets): `tickets` maps owner -> {"first": t, "last": t}. Drops
     tickets idle for DROP_S, stamps `owner`'s ticket (keeping its first ask) and
     returns who is ahead of `owner` (None when `owner` is the oldest live ask)."""
-    kept = {o: dict(t) for o, t in tickets.items() if 0 <= now - t["last"] <= DROP_S}
+    kept = {o: dict(t) for o, t in tickets.items() if -SKEW_S <= now - t["last"] <= DROP_S}
     mine = kept.get(owner)
     kept[owner] = {"first": mine["first"] if mine else now, "last": now}
-    live = [(t["first"], o) for o, t in kept.items() if 0 <= now - t["last"] <= LIVE_S]
+    live = [(t["first"], o) for o, t in kept.items() if -SKEW_S <= now - t["last"] <= LIVE_S]
     head = min(live)[1]
     return (None if head == owner else head), kept
 
 
 def queue_lines(tickets, now):
     """The `status` lines: oldest first ask first, tickets idle over an hour left out."""
-    waiting = sorted((t["first"], o, now - t["last"]) for o, t in tickets.items() if 0 <= now - t["last"] <= DROP_S)
+    waiting = sorted((t["first"], o, now - t["last"]) for o, t in tickets.items() if -SKEW_S <= now - t["last"] <= DROP_S)
     return [f"  queue {n}: {o} (last asked {int(idle)} s ago"
             f"{'' if idle <= LIVE_S else ', not counted until it asks again'})"
             for n, (_, o, idle) in enumerate(waiting, 1)]
 
 
 def tasklist_says_running(stdout, returncode):
-    """True when hl.exe is listed, or when tasklist failed (no answer is not "no game")."""
-    if returncode != 0 or not stdout.strip():
-        return True
+    """True when hl.exe is listed; False when tasklist answered without it; a string
+    (truthy: counts as running) when tasklist failed, since no answer is not "no game"."""
+    if returncode != 0:
+        return f"tasklist failed (exit {returncode})"
+    if not stdout.strip():
+        return "tasklist failed (no output)"
     return '"hl.exe"' in stdout.lower()
 
 
 def decide_commit(hl_before, hl_after):
     """(exit code, message) once the lock is taken: both hl.exe checks must be clear."""
     if hl_before or hl_after:
+        note = hl_note(hl_before) or hl_note(hl_after)
+        if note:
+            return BUSY, f"BUSY: {note}. Wait and retry."
         return BUSY, "BUSY: hl.exe appeared while taking the lock (another game was starting). Wait and retry."
     return OK, ""
 
@@ -133,9 +169,28 @@ def decide_commit(hl_before, hl_after):
 # ── The machine ──────────────────────────────────────────────────────────────
 
 def hl_running():
-    done = subprocess.run(["tasklist", "/FI", "IMAGENAME eq hl.exe", "/FO", "CSV", "/NH"],
-                          capture_output=True, text=True)
+    try:
+        done = subprocess.run(["tasklist", "/FI", "IMAGENAME eq hl.exe", "/FO", "CSV", "/NH"],
+                              capture_output=True, text=True)
+    except OSError as why:
+        return f"tasklist could not run ({why})"
     return tasklist_says_running(done.stdout, done.returncode)
+
+
+def pid_alive(pid):
+    """Whether a process with this pid exists; True when it cannot be told (never frees a lock on a guess)."""
+    try:
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        handle = kernel.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.GetLastError() == 5  # access denied: it exists
+        code = ctypes.c_ulong()
+        ok = kernel.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel.CloseHandle(handle)
+        return (not ok) or code.value == 259  # STILL_ACTIVE
+    except (AttributeError, OSError, ValueError):
+        return True
 
 
 def account_problem():
@@ -156,7 +211,34 @@ def read_holder(lock):
         return None
 
 
-def take_lock(lock, owner):
+def read_pid(lock):
+    """The pid on the lock's second line, if the owner recorded one."""
+    try:
+        return int(lock.read_text(encoding="utf-8").strip().splitlines()[1])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def lock_age(lock):
+    try:
+        return time.time() - lock.stat().st_mtime
+    except OSError:
+        return None
+
+
+def remove_lock(lock):
+    """Deletes the lock file, retrying while another agent has it open (Windows refuses then);
+    never raises. True when it is gone."""
+    for attempt in range(QUEUE_TRIES):
+        try:
+            lock.unlink(missing_ok=True)
+            return True
+        except OSError:
+            time.sleep(QUEUE_RETRY_S)
+    return False
+
+
+def take_lock(lock, owner, pid=None):
     """Creates the lock file exclusively; False when someone else made it first."""
     lock.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -164,7 +246,7 @@ def take_lock(lock, owner):
     except FileExistsError:
         return False
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(owner)
+        f.write(owner if pid is None else f"{owner}\n{pid}")
     return True
 
 
@@ -214,23 +296,41 @@ def write_queue(lock, tickets):
     return False
 
 
+def drop_ticket(lock, owner):
+    """Removes `owner`'s queue ticket (best effort)."""
+    tickets = read_queue(lock)
+    if tickets and tickets.pop(owner, None) is not None:
+        write_queue(lock, tickets)
+
+
 def commit_lock(lock, owner, took):
-    """Second look for a starting game after the lock is ours. Returns (code, message);
-    on anything but OK (an exception or Ctrl-C included) a lock this call created is removed."""
+    """Second look for a starting game after the lock is ours, then the ticket clean-up.
+    Returns (code, message); until it returns OK (an exception or Ctrl-C included) a lock
+    this call created is removed."""
     code, why = BUSY, "BUSY: interrupted while taking the lock"
     try:
         before = hl_running()
         time.sleep(SETTLE_S)
-        code, why = decide_commit(before, hl_running())
+        result = decide_commit(before, hl_running())
+        if result[0] == OK and read_holder(lock) != owner:
+            result = BUSY, "BUSY: the lock was taken from under you while settling. Retry."
+        if result[0] == OK:
+            drop_ticket(lock, owner)
+        code, why = result
     finally:
         if code != OK and took and read_holder(lock) == owner:
-            lock.unlink(missing_ok=True)
+            remove_lock(lock)
     return code, why
 
 
-def try_acquire(lock, owner):
+def try_acquire(lock, owner, pid=None):
     holder = read_holder(lock)
-    code, message = decide_acquire(holder, owner, hl_running(), account_problem())
+    running = hl_running()
+    pid = read_pid(lock)
+    if lock_is_stale(holder, pid, pid is None or pid_alive(pid), running):
+        remove_lock(lock)
+        holder = None
+    code, message = decide_acquire(holder, owner, running, account_problem(), lock_age(lock))
     if code == REFUSED:
         return code, message
     if holder != owner:
@@ -245,31 +345,34 @@ def try_acquire(lock, owner):
     if code != OK:
         return code, message
     took = holder is None
-    if took and not take_lock(lock, owner):
-        return BUSY, f"BUSY: held by {read_holder(lock)}"
+    if took and not take_lock(lock, owner, pid):
+        now_holder = read_holder(lock)
+        if now_holder is None and lock.exists():
+            return BUSY, (f"BUSY: the lock file names no owner (a process died while writing it). "
+                          f"python -I tools/agent-kit/game_lock.py release {owner} --force")
+        return BUSY, f"BUSY: held by {now_holder}"
     code, why = commit_lock(lock, owner, took)
     if code != OK:
         return code, why
-    tickets = read_queue(lock)
-    if tickets and tickets.pop(owner, None) is not None:
-        write_queue(lock, tickets)
     return OK, message + f" ({time.strftime('%H:%M:%S')}, {lock})"
 
 
-def acquire(lock, owner, wait_min=0):
+def acquire(lock, owner, wait_min=0, pid=None):
     """Takes the lock for `owner`, retrying for `wait_min` minutes while BUSY. Returns (code, message)."""
     end = time.time() + wait_min * 60
     while True:
-        code, message = try_acquire(lock, owner)
+        code, message = try_acquire(lock, owner, pid)
         if code != BUSY or time.time() + RETRY_S > end:
             return code, message
         time.sleep(RETRY_S)
 
 
 def release(lock, owner, force=False):
-    code, message = decide_release(read_holder(lock), owner, hl_running(), force)
+    code, message = decide_release(read_holder(lock), owner, hl_running(), force, lock.exists())
     if code == OK:
-        lock.unlink(missing_ok=True)
+        if not remove_lock(lock):
+            return BUSY, "BUSY: could not delete the lock file (another process has it open). Retry."
+        drop_ticket(lock, owner)
     return code, message
 
 
@@ -280,6 +383,7 @@ def main(argv=None):
     s = sub.add_parser("acquire")
     s.add_argument("owner")
     s.add_argument("--wait", type=float, default=0, metavar="MINUTES")
+    s.add_argument("--pid", type=int, default=None, help="pid of your long-running process: the lock is free once it is gone")
     s = sub.add_parser("release")
     s.add_argument("owner")
     s.add_argument("--force", action="store_true")
@@ -295,10 +399,12 @@ def main(argv=None):
             print(f"  lock age: {int(now - lock.stat().st_mtime)} s (if an acquire was cut off, run release <owner>)")
         except OSError:
             pass
-        print("\n".join(queue_lines(read_queue(lock) or {}, now)))
+        lines = queue_lines(read_queue(lock) or {}, now)
+        if lines:
+            print("\n".join(lines))
         return OK
     if args.cmd == "acquire":
-        code, message = acquire(lock, args.owner, args.wait)
+        code, message = acquire(lock, args.owner, args.wait, args.pid)
     else:
         code, message = release(lock, args.owner, args.force)
     print(message)
