@@ -2,8 +2,8 @@
 #![allow(unused_variables)]
 //
 // Usage:
-//   cargo run --bin check_ticks -- <demo.dem>
-//   cargo run --bin check_ticks -- <demo.dem> "PlayerName"
+//   cargo run -p native --example check_ticks -- <demo.dem>
+//   cargo run -p native --example check_ticks -- <demo.dem> "PlayerName"
 //
 // Runs build_batch_queue under two conditions and prints where every command lands:
 //   SCENARIO A = fresh scan   (global_arrays has real frame_times)
@@ -87,7 +87,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let Some(demo_path) = args.get(1).map(String::as_str) else {
         eprintln!("usage: check_ticks <demo.dem> [player name]");
-        return;
+        std::process::exit(2);
     };
     let player_filter = args.get(2).map(String::as_str);
 
@@ -132,8 +132,9 @@ fn main() {
     let mut config = PatcherConfig::default();
     config.capture_directories = vec![
         path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
             .map(std::path::Path::to_path_buf)
-            .unwrap_or_default(),
+            .unwrap_or_else(|| std::path::PathBuf::from(".")),
     ];
     config.record_start_lead = 3.0;
     config.record_stop_trail = 1.0;

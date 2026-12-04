@@ -50,21 +50,100 @@ fn is_relevant_message_rejects_unlisted_names() {
 const PRE_DOD_FOLDER: &str =
     r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod";
 
-/// The library demo called `name`: in the `DOD_ANALYSIS_DEMOS` folder, else
-/// in the PRE install's `dod` folder. Panics when it is not there, so an
+/// Where the demo called `name` is: in the `DOD_ANALYSIS_DEMOS` folder
+/// (`env_folder`; the folder holding it when the variable names one file),
+/// else in `fallback`. `Err` names every folder tried.
+fn find_library_demo(
+    name: &str,
+    env_folder: Option<&std::path::Path>,
+    fallback: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let env_folder = env_folder.map(|p| {
+        if p.is_file() {
+            p.parent().unwrap_or(p)
+        } else {
+            p
+        }
+    });
+    let tried: Vec<_> = env_folder.into_iter().chain([fallback]).collect();
+    for folder in &tried {
+        let path = folder.join(name);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    let names: Vec<_> = tried.iter().map(|f| f.display().to_string()).collect();
+    Err(format!(
+        "{name} is in none of: {} (set DOD_ANALYSIS_DEMOS to a folder holding it)",
+        names.join(", ")
+    ))
+}
+
+/// The library demo called `name`, from [`find_library_demo`] with the
+/// environment and the PRE install. Panics when it is not there, so an
 /// `#[ignore]`d test that needs it fails loudly instead of passing without
 /// checking anything.
 fn library_demo(name: &str) -> std::path::PathBuf {
-    let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(PRE_DOD_FOLDER));
-    let path = folder.join(name);
-    assert!(
-        path.is_file(),
-        "{}: no such demo (set DOD_ANALYSIS_DEMOS to a folder holding {name})",
-        path.display()
-    );
-    path
+    let env_folder = std::env::var_os("DOD_ANALYSIS_DEMOS").map(std::path::PathBuf::from);
+    find_library_demo(
+        name,
+        env_folder.as_deref(),
+        std::path::Path::new(PRE_DOD_FOLDER),
+    )
+    .unwrap_or_else(|why| panic!("{why}"))
+}
+
+#[cfg(test)]
+mod library_demo_tests {
+    use super::*;
+
+    fn folder_with(label: &str, files: &[&str]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lib_demo_{label}_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for f in files {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn a_demo_in_the_env_folder_is_found_before_the_fallback() {
+        let env = folder_with("env_first", &["a.dem"]);
+        let fallback = folder_with("env_first_fb", &["a.dem"]);
+        assert_eq!(
+            find_library_demo("a.dem", Some(&env), &fallback),
+            Ok(env.join("a.dem"))
+        );
+    }
+
+    #[test]
+    fn a_demo_only_in_the_fallback_is_found_when_the_env_folder_lacks_it() {
+        let env = folder_with("env_lacks", &["other.dem"]);
+        let fallback = folder_with("env_lacks_fb", &["a.dem"]);
+        assert_eq!(
+            find_library_demo("a.dem", Some(&env), &fallback),
+            Ok(fallback.join("a.dem"))
+        );
+    }
+
+    #[test]
+    fn an_env_variable_naming_one_file_means_the_folder_holding_it() {
+        let env = folder_with("env_file", &["one.dem", "a.dem"]);
+        let fallback = folder_with("env_file_fb", &[]);
+        assert_eq!(
+            find_library_demo("a.dem", Some(&env.join("one.dem")), &fallback),
+            Ok(env.join("a.dem"))
+        );
+    }
+
+    #[test]
+    fn a_demo_in_neither_folder_names_both() {
+        let env = folder_with("neither", &[]);
+        let fallback = folder_with("neither_fb", &[]);
+        let why = find_library_demo("a.dem", Some(&env), &fallback).unwrap_err();
+        assert!(why.contains(&env.display().to_string()), "{why}");
+        assert!(why.contains(&fallback.display().to_string()), "{why}");
+    }
 }
 
 /// Demos for [`test_optimized_vs_unoptimized`]: every `.dem` in
