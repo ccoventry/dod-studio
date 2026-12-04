@@ -272,6 +272,12 @@ impl Progress {
         );
         true
     }
+
+    /// A progress line has gone out, so the bar is up until a
+    /// `take_cleanup_done` takes it down.
+    fn shown(&self) -> bool {
+        self.last.is_some()
+    }
 }
 
 /// Why a take's rows keep it: one queued or rendering. Delete Take's own
@@ -505,7 +511,15 @@ pub(crate) fn make_room(
 
     let mut done = Done::new(why, AfterFinish::Delete);
     let chosen = match plan {
-        RoomPlan::Enough => return,
+        RoomPlan::Enough => {
+            // Found to fit only after looking for takes (its smaller
+            // `fallback_pieces`, as a held capture asks every look, #1684):
+            // the bar it put up comes down, with nothing to toast.
+            if progress.shown() {
+                done.emit(app);
+            }
+            return;
+        }
         RoomPlan::Unknown => {
             log_markdown(&crate::messages::take_cleanup::take_cleanup_room_unknown(
                 why.job(),

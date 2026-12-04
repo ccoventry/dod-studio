@@ -6,7 +6,7 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const {
   AFTER_FINISH, normalizeChoice, whenNeededAvailable, makesRoomBeforeCapture, settingHint, needsConfirm,
-  progressText, doneToast, createTakeCleanupSetting, createTakeCleanupReports,
+  progressText, doneToast, cleanupReportedAnything, createTakeCleanupSetting, createTakeCleanupReports,
   setTakeCleanupSetting, getTakeCleanupSetting,
 } = await import('./take_cleanup.js');
 const { STRINGS } = await import('./strings.js');
@@ -117,6 +117,18 @@ describe('the reports', () => {
       .toBe('Deleted a finished take (2.0 GB) to make room for the capture.');
     expect(doneToast({ reason: 'finish', method: 'delete', deleted: [take(twoGb)], failed: [] }, gb).message)
       .toBe('Deleted a finished take (2.0 GB) to make room for the renders.');
+  });
+
+  // #1684: a held capture's room request that found nothing to delete only
+  // takes its progress bar down; the free-space figures aren't read again.
+  it('tells an empty report from one that deleted, failed or fell short', () => {
+    const empty = { reason: 'capture', method: 'delete', deleted: [], failed: [], short: null };
+    expect(cleanupReportedAnything(empty)).toBe(false);
+    expect(cleanupReportedAnything(undefined)).toBe(false);
+    expect(doneToast(empty, gb)).toBeNull();
+    expect(cleanupReportedAnything({ ...empty, deleted: [take(1)] })).toBe(true);
+    expect(cleanupReportedAnything({ ...empty, failed: [{ error: 'x' }] })).toBe(true);
+    expect(cleanupReportedAnything({ ...empty, short: { needed_bytes: 1, available_bytes: 0 } })).toBe(true);
   });
 
   it('warns when even every finished take is not enough, and errors on a failure', () => {

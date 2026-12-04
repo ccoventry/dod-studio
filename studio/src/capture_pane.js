@@ -40,7 +40,7 @@ import { startObsDropRate } from './obs_drop_rate.js';
 import { startKillfeedLayoutWarning } from './killfeed_layout_warning.js';
 import { refreshAfterTyping } from './input_refresh.js';
 import { isObsTestBatch } from './obs_test_flag.js';
-import { takeCleanupMakesRoom } from './take_cleanup.js';
+import { takeCleanupMakesRoom, cleanupReportedAnything } from './take_cleanup.js';
 import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
 import { usableCaptureBytes, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
@@ -938,7 +938,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     // Deleted takes free space on the Destinations drives: "Capture Output
     // Free" reads it again (the backend's free-space cache is already dropped).
     // currentOnBatchFinished is that figure's refresh (see its declaration).
-    listen('take_cleanup_done', () => {
+    listen('take_cleanup_done', (event) => {
+      if (!cleanupReportedAnything(event?.payload)) return;
       refreshLaunchGuard();
       if (currentOnBatchFinished) currentOnBatchFinished();
     });

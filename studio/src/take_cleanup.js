@@ -53,6 +53,16 @@ export function needsConfirm(previous, next) {
   return next === AFTER_FINISH.DELETE && previous !== AFTER_FINISH.DELETE;
 }
 
+/**
+ * Whether a `take_cleanup_done` payload reports anything: deleted, failed or
+ * short. A held capture's room request can end with nothing to report about
+ * once a second, only to take its progress bar down (#1684); that one needs no
+ * free-space figure read again.
+ */
+export function cleanupReportedAnything(payload) {
+  return (payload?.deleted?.length || 0) > 0 || (payload?.failed?.length || 0) > 0 || !!payload?.short;
+}
+
 /** The progress line for a `take_cleanup_progress` payload. */
 export function progressText({ step, done, total } = {}) {
   return STRINGS.TAKE_CLEANUP.progressLine(step, done, total);
