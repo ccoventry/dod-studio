@@ -10,7 +10,7 @@
 
 use super::RenderJobRuntime;
 use native::hlcr::renderer::segment_runners::{
-    Runners, SegmentRunners, occupied, plan_grants, raise_within,
+    Runners, SegmentRunners, must_reclaim, occupied, plan_grants, raise_within, runner_budget,
 };
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare, ShareCount, thread_share};
 use std::collections::HashMap;
@@ -105,12 +105,14 @@ impl RunnerBook {
         occupied(&runners)
     }
 
-    /// Grants the Rendering jobs their runners for the next pass: every one
-    /// back to one while a job is queued (queued work comes first), else
-    /// the free runners to the segmented renders that can use them
-    /// ([`plan_grants`]). A queued job with no runner free also has the
-    /// renders stop their extra segments now ([`SegmentRunners::reclaim`]),
-    /// so it starts within a poll. The lowered grants are written first and
+    /// Grants the Rendering jobs their runners for the next pass: the pass's
+    /// budget ([`runner_budget`]: the cap less one runner per queued job, and
+    /// no extras while a capture records) goes to the segmented renders that
+    /// can use it ([`plan_grants`]). When the renders, once the lowered grants
+    /// are in, still hold more than the budget, they stop the extra segments
+    /// past their grant now ([`SegmentRunners::reclaim`]), so a queued job
+    /// starts within a poll and a lowered cap or a recording capture is never
+    /// passed for a segment's render time (#1698). The lowered grants are written first and
     /// the raised ones only from what is free after them
     /// ([`raise_within`]), so a render starting more under its old grant
     /// meanwhile never takes the cap past for a segment. The thread share
@@ -125,27 +127,23 @@ impl RunnerBook {
     ) -> usize {
         let before = self.rendering(jobs);
         let states: Vec<Runners> = before.iter().map(|(_, r)| *r).collect();
-        let queued = jobs.iter().any(|j| j.status == "Queued");
-        let target = if queued {
-            vec![1; states.len()]
-        } else {
-            plan_grants(cap, &states)
-        };
-        let reclaim = queued && occupied(&states) >= cap;
+        let queued = jobs.iter().filter(|j| j.status == "Queued").count();
+        let recording = share.game == Game::Capturing;
+        let budget = runner_budget(cap, queued, recording, states.len());
+        let target = plan_grants(budget, &states);
         share
             .live
             .set(share_for(before.len(), share.batch_renders, share.game));
-        for ((id, now), &target) in before.iter().zip(&target) {
-            if let Some(job) = self.by_job.get(id) {
-                job.reclaim(reclaim);
-                if target < now.granted {
-                    job.grant(target);
-                }
-            }
-        }
+        self.lower(&before, &target);
         let after = self.rendering(jobs);
         let now: Vec<Runners> = after.iter().map(|(_, r)| *r).collect();
-        let raised = raise_within(cap, &now, &target);
+        let reclaim = must_reclaim(budget, &now);
+        for (id, _) in &after {
+            if let Some(job) = self.by_job.get(id) {
+                job.reclaim(reclaim);
+            }
+        }
+        let raised = raise_within(budget, &now, &target);
         for ((id, now), granted) in after.iter().zip(raised) {
             if granted > now.granted
                 && let Some(job) = self.by_job.get(id)
@@ -154,6 +152,18 @@ impl RunnerBook {
             }
         }
         self.occupied(jobs)
+    }
+
+    /// Writes each grant that `target` lowers; raised ones wait for
+    /// [`raise_within`].
+    fn lower(&self, before: &[(String, Runners)], target: &[usize]) {
+        for ((id, now), &target) in before.iter().zip(target) {
+            if target < now.granted
+                && let Some(job) = self.by_job.get(id)
+            {
+                job.grant(target);
+            }
+        }
     }
 }
 
@@ -260,30 +270,92 @@ mod tests {
         assert_eq!(book.occupied(&jobs), 3);
     }
 
-    /// A queued job puts every grant back to one, and with no runner free
-    /// the render is asked to give its extra segments back now (review of
-    /// #1512, finding 4).
-    #[test]
-    fn a_queued_job_takes_the_runners_back_at_once() {
+    /// The long render at cap 3 running 3 segments, as the render side
+    /// holds them, with the given statuses for the other two rows.
+    fn long_render_running_three(
+        statuses: [&str; 3],
+    ) -> (
+        Vec<RenderJobRuntime>,
+        RunnerBook,
+        SegmentRunners,
+        Vec<RunnerSlot>,
+    ) {
         let mut jobs = jobs_with(["Finished", "Rendering", "Finished"]);
-        let (book, _first) = book_for(&jobs, 1, 3);
+        let (book, first) = book_for(&jobs, 1, 6);
         let live = LiveThreadShare::new(3);
         book.regrant(&jobs, 3, share(&live, 3, Game::Idle));
         let render_side = book.by_job.get(&jobs[1].id).unwrap().clone();
-        let _extras: Vec<RunnerSlot> = (0..2).map(|_| render_side.try_start().unwrap()).collect();
-        jobs[2].status = "Queued".to_string();
+        let mut slots = vec![first];
+        slots.extend((0..2).map(|_| render_side.try_start().unwrap()));
+        for (job, status) in jobs.iter_mut().zip(statuses) {
+            job.status = status.to_string();
+        }
+        (jobs, book, render_side, slots)
+    }
+
+    /// A queued job takes back only the one runner it needs: the long render
+    /// keeps 2 and stops just its newest extra segment (#1698).
+    #[test]
+    fn a_queued_job_takes_the_runners_back_at_once() {
+        let (jobs, book, render_side, _slots) =
+            long_render_running_three(["Finished", "Rendering", "Queued"]);
+        let live = LiveThreadShare::new(3);
         book.regrant(&jobs, 3, share(&live, 3, Game::Idle));
         let runners = runners_of(&book, &jobs[1]);
-        assert_eq!((runners.granted, runners.reclaim), (1, true));
-        assert_eq!(render_side.to_give_back(), 2);
+        assert_eq!((runners.granted, runners.reclaim), (2, true));
+        assert_eq!(render_side.to_give_back(), 1);
         // With a runner free, the queued job starts beside them: no reclaim.
         book.regrant(&jobs, 4, share(&live, 4, Game::Idle));
         assert!(!runners_of(&book, &jobs[1]).reclaim);
     }
 
-    /// Review of #1512, finding 1: the cap falls from 3 to 1 as a capture
-    /// starts (Render While Capturing) while the long render runs 3: its
-    /// grant falls to 1 at once, and nothing new starts past it.
+    /// Two queued jobs need two runners: the long render keeps one.
+    #[test]
+    fn two_queued_jobs_take_two_runners_back() {
+        let (jobs, book, render_side, _slots) =
+            long_render_running_three(["Queued", "Rendering", "Queued"]);
+        let live = LiveThreadShare::new(3);
+        book.regrant(&jobs, 3, share(&live, 3, Game::Idle));
+        assert_eq!(runners_of(&book, &jobs[1]).granted, 1);
+        assert_eq!(render_side.to_give_back(), 2);
+    }
+
+    /// Granted 3 with only 2 running (its last segments): a runner is already
+    /// free for the queued job, so nothing running is stopped (#1698).
+    #[test]
+    fn a_free_runner_left_by_a_render_ending_is_not_reclaimed() {
+        let (jobs, book, render_side, mut slots) =
+            long_render_running_three(["Finished", "Rendering", "Queued"]);
+        render_side.set_unstarted(0);
+        slots.pop();
+        let live = LiveThreadShare::new(3);
+        book.regrant(&jobs, 3, share(&live, 3, Game::Idle));
+        assert!(!runners_of(&book, &jobs[1]).reclaim);
+        assert_eq!(render_side.to_give_back(), 0);
+    }
+
+    /// While a capture records, a render gets no extra segment even with
+    /// runners free under "Renders at once", and the extras it had stop now,
+    /// so the game keeps its share of the CPU (#1698).
+    #[test]
+    fn while_a_capture_records_a_render_runs_no_extra_segments() {
+        let (jobs, book, render_side, _slots) =
+            long_render_running_three(["Finished", "Rendering", "Finished"]);
+        let live = LiveThreadShare::new(3);
+        book.regrant(&jobs, 3, share(&live, 3, Game::Capturing));
+        let runners = runners_of(&book, &jobs[1]);
+        assert_eq!((runners.granted, runners.reclaim), (1, true));
+        assert_eq!(render_side.to_give_back(), 2);
+        // Held between clips, nothing records: the extras come back.
+        book.regrant(&jobs, 3, share(&live, 3, Game::Idle));
+        let runners = runners_of(&book, &jobs[1]);
+        assert_eq!((runners.granted, runners.reclaim), (3, false));
+    }
+
+    /// The cap falls from 3 to 1 as a capture starts (Render While
+    /// Capturing) while the long render runs 3: its grant falls to 1 at
+    /// once, nothing new starts past it, and the two extras stop now rather
+    /// than at the end of their segments (#1698).
     #[test]
     fn a_lowered_cap_lowers_the_grant() {
         let jobs = jobs_with(["Finished", "Rendering", "Finished"]);
@@ -295,10 +367,15 @@ mod tests {
         book.regrant(&jobs, 1, share(&live, 3, Game::Capturing));
         assert_eq!(runners_of(&book, &jobs[1]).granted, 1);
         assert!(render_side.try_start().is_none());
+        assert_eq!(render_side.to_give_back(), 2);
         assert_eq!(live.current(), Some(3));
+        // The same with nothing recording (a lower cap set by hand).
+        book.regrant(&jobs, 3, share(&live, 3, Game::Idle));
+        book.regrant(&jobs, 1, share(&live, 3, Game::Idle));
+        assert_eq!(render_side.to_give_back(), 2);
     }
 
-    /// Review of #1512, finding 3: render A started 3 under its old grant;
+    /// Render A started 3 under its old grant;
     /// C, planned 3 from the snapshot, is raised only by what is free once
     /// A's grant is lowered: nothing, at cap 4.
     #[test]
@@ -319,14 +396,15 @@ mod tests {
         assert!(book.occupied(&jobs) <= 4);
     }
 
-    /// While a capture records the runners stay within its "Renders at
-    /// once" cap and each keeps the batch's usual share (#861).
+    /// While a capture records each render keeps one runner, whatever
+    /// "Renders at once" leaves free (#1698), with the batch's usual share
+    /// (#861).
     #[test]
     fn while_capturing_runners_stay_in_the_cap_with_the_batchs_share() {
         let jobs = jobs_with(["Finished", "Rendering", "Finished"]);
         let (book, _running) = book_for(&jobs, 1, 3);
         let live = LiveThreadShare::new(4);
-        assert_eq!(book.regrant(&jobs, 2, share(&live, 4, Game::Capturing)), 2);
+        assert_eq!(book.regrant(&jobs, 2, share(&live, 4, Game::Capturing)), 1);
         assert_eq!(live.current(), Some(4));
     }
 

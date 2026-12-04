@@ -6,15 +6,19 @@
 //! runners ([`plan_grants`]); the render starts a segment only while it holds
 //! fewer running than granted ([`SegmentRunners::try_start`]).
 //!
-//! Queued renders always come first: while one waits with no runner free,
-//! every grant goes back to one and the renders are told to give their extra
-//! runners back now ([`Runners::reclaim`]): each stops its newest extra
-//! segments (they are rendered again later), so the queued render starts
-//! within a poll rather than after a segment's render time. A render
-//! occupies its granted runners, or the segments it still has running when
-//! that is more ([`Runners::occupied`]). A lowered grant (the cap dropping as
-//! a capture starts) stops new segments at once; the extras running end on
-//! their own, and no grant is raised past what is free meanwhile.
+//! Queued renders always come first: the grants are planned as if each queued
+//! render already held its runner ([`runner_budget`]), and when the renders
+//! then hold more than that budget they are told to give the difference back
+//! now ([`Runners::reclaim`]): each stops its newest extra segments (they are
+//! rendered again later), so the queued render starts within a poll rather
+//! than after a segment's render time, and only as many extras stop as the
+//! queued renders need (#1698). The same holds when the cap drops (a capture
+//! starts with Render While Capturing): the extras over it stop at once
+//! rather than at the end of their segment, and while a capture records no
+//! render gets an extra segment at all, so the game keeps the CPU it was
+//! promised (#1698). A render occupies its granted runners, or the segments
+//! it still has running when that is more ([`Runners::occupied`]), and no
+//! grant is raised past what is free.
 
 use std::sync::{Arc, Mutex};
 
@@ -29,8 +33,9 @@ pub struct Runners {
     pub running: usize,
     /// Its segments not started yet: how many more runners it could use.
     pub unstarted: usize,
-    /// Set by the scheduler while a queued render waits for a runner: stop
-    /// the segments running past the grant now, newest first.
+    /// Set by the scheduler while the renders hold more runners than the
+    /// pass gives them (a render queued, the cap fell, a capture records):
+    /// stop the segments running past the grant now, newest first.
     pub reclaim: bool,
 }
 
@@ -179,6 +184,27 @@ pub fn plan_grants(cap: usize, renders: &[Runners]) -> Vec<usize> {
     grants.into_iter().map(|r| r.granted).collect()
 }
 
+/// The runners one scheduler pass gives the running renders: the cap less one
+/// for each queued render (queued work comes first), and while a capture
+/// records no more than one per render, so no extra segment runs beside the
+/// game (#1698).
+pub fn runner_budget(cap: usize, queued: usize, recording: bool, renders: usize) -> usize {
+    let budget = cap.saturating_sub(queued);
+    if recording {
+        budget.min(renders)
+    } else {
+        budget
+    }
+}
+
+/// Whether the renders, as they are once the lowered grants are in, must
+/// give runners back now: they hold more than the pass's `budget`, because a
+/// render is queued, the cap fell, or a capture records (#1698). Each gives
+/// back only what runs past its own grant ([`SegmentRunners::to_give_back`]).
+pub fn must_reclaim(budget: usize, after_lowering: &[Runners]) -> bool {
+    occupied(after_lowering) > budget
+}
+
 /// The grants to write after the lowered ones are in, for renders as they
 /// are `now`: each raised toward its `target`, in order, only by what is
 /// free under `cap` now. A render still running more than its grant (from
@@ -254,11 +280,11 @@ mod tests {
         assert_eq!(occupied(&renders), 4);
         assert_eq!(plan_grants(3, &renders), [2, 1]);
         assert_eq!(plan_grants(0, &[render(1, 1, 3)]), [1]);
-        // Review finding 1: the cap dropped to 1 under four running.
+        // The cap dropped to 1 under four running: one (#1698).
         assert_eq!(plan_grants(1, &[render(4, 4, 20)]), [1]);
     }
 
-    /// Review finding 1: a capture starts with "Renders at once" 1 while a
+    /// #1698: a capture starts with "Renders at once" 1 while a
     /// lone render runs 4 segments with 20 to go. Each pass plans and
     /// grants; each time a segment ends the render tries to start the next
     /// in the same turn. It drains to one, and stays there.
@@ -292,7 +318,7 @@ mod tests {
         assert_eq!(plan_grants(3, &[scheduler.snapshot().unwrap()]), [3]);
     }
 
-    /// Review finding 3: grants are raised only by what is free once the
+    /// #1698: grants are raised only by what is free once the
     /// lowered ones are in. A was granted 3 and started 3 meanwhile; C,
     /// planned 3, gets only the one runner left under cap 4.
     #[test]
