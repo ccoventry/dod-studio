@@ -1,7 +1,7 @@
 r"""Address-space summary of a running 32-bit process (the game): free, committed and
 reserved totals, the largest free gaps, and the biggest allocations by owner.
 
-    vmmap.py <pid>
+    vmmap.py <pid> [--top-gb 2|4]
 
 For a game that runs out of memory (HD textures, many maps in one run): a 32-bit
 `hl.exe` has 2 GB of address space, and a big texture upload fails once no free
@@ -80,11 +80,14 @@ def report(s, top=TOP):
 
 # ── Windows parts ────────────────────────────────────────────────────────────
 
-def query_regions(pid):
-    """Every region from LOW to TOP of process `pid`, via VirtualQueryEx."""
+def query_regions(pid, top=TOP):
+    """Every region from LOW to `top` of process `pid`, via VirtualQueryEx, and
+    the address where the walk stopped early with its error (None when it didn't)."""
     import ctypes
     import ctypes.wintypes as W
 
+    if ctypes.sizeof(ctypes.c_void_p) != 8:
+        raise SystemExit("vmmap.py needs 64-bit Python (its MEMORY_BASIC_INFORMATION layout is the 64-bit one)")
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     psapi = ctypes.WinDLL("psapi")
 
@@ -94,17 +97,19 @@ def query_regions(pid):
                     ("State", W.DWORD), ("Protect", W.DWORD), ("Type", W.DWORD), ("_a2", W.DWORD)]
 
     k32.OpenProcess.restype = W.HANDLE
+    k32.CloseHandle.argtypes = [W.HANDLE]
     k32.VirtualQueryEx.argtypes = [W.HANDLE, ctypes.c_void_p, ctypes.POINTER(MBI), ctypes.c_size_t]
     k32.VirtualQueryEx.restype = ctypes.c_size_t
     psapi.GetMappedFileNameW.argtypes = [W.HANDLE, ctypes.c_void_p, W.LPWSTR, W.DWORD]
     handle = k32.OpenProcess(0x400 | 0x10, False, pid)
     if not handle:
         raise SystemExit("OpenProcess failed for pid %d: error %d" % (pid, ctypes.get_last_error()))
-    regions, addr = [], LOW
+    regions, addr, stopped = [], LOW, None
     try:
-        while addr < TOP:
+        while addr < top:
             m = MBI()
             if not k32.VirtualQueryEx(handle, ctypes.c_void_p(addr), ctypes.byref(m), ctypes.sizeof(m)):
+                stopped = (addr, ctypes.get_last_error())
                 break
             name = None
             if m.State == MEM_COMMIT and m.Type == MEM_MAPPED:
@@ -116,14 +121,23 @@ def query_regions(pid):
             addr = m.BaseAddress + m.RegionSize
     finally:
         k32.CloseHandle(handle)
-    return regions
+    return regions, stopped
 
 
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1 or not argv[0].isdigit():
-        raise SystemExit("usage: vmmap.py <pid>")
-    print("\n".join(report(summarize(query_regions(int(argv[0]))))))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("pid", type=int)
+    parser.add_argument("--top-gb", type=int, choices=(2, 3, 4), default=2,
+                        help="size of the process's address space: 2 for a plain 32-bit game, "
+                             "4 for a large-address-aware one on 64-bit Windows")
+    args = parser.parse_args(argv)
+    top = args.top_gb * 1024 * MB
+    regions, stopped = query_regions(args.pid, top)
+    print("\n".join(report(summarize(regions, top), top)))
+    if stopped:
+        print("INCOMPLETE: VirtualQueryEx stopped at %#010x (error %d); totals above cover only the part below it"
+              % stopped)
 
 
 if __name__ == "__main__":

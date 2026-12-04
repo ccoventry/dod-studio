@@ -16,7 +16,23 @@ it: this is a text tool, not a merge.
 import re
 import sys
 
-FN = re.compile(r"\s*(pub(\([^)]*\))?\s+)?(async\s+)?fn\s+(\w+)")
+FN = re.compile(r"\s*(pub(\([^)]*\))?\s+)?((async|const|unsafe|extern(\s+\"[^\"]*\")?)\s+)*fn\s+(?P<name>\w+)")
+# String and char literals and line comments, so their braces are not counted.
+NOT_CODE = re.compile(r"\"(\\.|[^\"\\])*\"|'(\\.|[^'\\])'|//.*")
+
+
+def unmatched_opens(lines):
+    """Braces opened in `lines` and still open at the end, counted from the
+    lowest depth reached: `}` then `fn new() {` leaves one open, not zero."""
+    depth = lowest = 0
+    for line in lines:
+        for ch in NOT_CODE.sub("", line):
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                lowest = min(lowest, depth)
+    return depth - lowest
 
 
 def resolve(text):
@@ -32,8 +48,11 @@ def resolve(text):
             continue
         ours, theirs = [], []
         i += 1
-        while i < len(lines) and not lines[i].startswith("======="):
+        while i < len(lines) and not lines[i].startswith(("=======", "|||||||")):
             ours.append(lines[i])
+            i += 1
+        # diff3 / zdiff3: the base section between ||||||| and ======= is dropped.
+        while i < len(lines) and not lines[i].startswith("======="):
             i += 1
         i += 1
         while i < len(lines) and not lines[i].startswith(">>>>>>> "):
@@ -42,18 +61,18 @@ def resolve(text):
         if i >= len(lines):
             raise ValueError("unterminated conflict block")
         i += 1
-        opens = sum(part.count("{") for part in ours)
-        closes = sum(part.count("}") for part in ours)
-        if opens > closes and ours:
+        missing = unmatched_opens(ours)
+        if missing and ours:
             indent = re.match(r"\s*", ours[0]).group(0)
-            ours = ours + [indent + "}"] * (opens - closes)
+            eol = "\r" if ours[0].endswith("\r") else ""
+            ours = ours + [indent + "}" + eol] * missing
         for kept in theirs:
-            if not kept.strip():
+            if not kept.strip() or kept.strip().startswith("//"):
                 continue
             match = FN.match(kept)
             previous = next((p for p in reversed(out + ours) if p.strip()), "")
             if match and not previous.strip().startswith("#["):
-                bare.append(match.group(4))
+                bare.append(match.group("name"))
             break
         out.extend(ours)
         out.extend(theirs)

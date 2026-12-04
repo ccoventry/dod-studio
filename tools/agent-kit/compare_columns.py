@@ -12,7 +12,8 @@ r"""Checks on a 3-column comparison video (BEFORE | AFTER | POV, side by side).
         column's corners): the scope-in and scope-out frames per column.
 
 The top tenth (labels) and bottom fifth (viewmodel, HUD) of each column are left
-out of the lag. Frames are shrunk 8x and greyed first. Needs numpy and FFmpeg
+out of the lag. Frames are shrunk 8x, greyed and held as bytes (a 30 s 60 fps clip
+of a 5760 px wide video is about 200 MB). Needs numpy and FFmpeg
 (--ffmpeg, DS_FFMPEG, PATH, then Studio's ffmpeg_path setting; ffprobe beside
 it). The stopwatch for these videos: `frames.py clock`.
 """
@@ -45,7 +46,15 @@ def lag_spans(n, max_lag, min_overlap):
 
 def window_starts(n, window, max_lag):
     """Window starts that leave room for every lag on both sides."""
-    return list(range(max_lag, n - window - max_lag, window))
+    return list(range(max_lag, n - window - max_lag + 1, window))
+
+
+def pick_best(errs):
+    """The (error, lag) with the smallest error; a tie goes to the lag nearest 0,
+    so a still scene reads as in step rather than as the largest lag tried."""
+    if not errs:
+        raise SystemExit("too few frames to compare")
+    return min(errs, key=lambda e: (e[0], abs(e[1])))
 
 
 def toggles(mask):
@@ -76,7 +85,7 @@ def grey_frames(ffmpeg, video, width, height):
     sw, sh = width // SCALE, height // SCALE
     raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(video), "-vf", f"scale={sw}:{sh},format=gray",
                           "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
-    return np.frombuffer(raw, np.uint8).reshape(-1, sh, sw).astype(np.float32)
+    return np.frombuffer(raw, np.uint8).reshape(-1, sh, sw)
 
 
 def column(f, name):
@@ -88,13 +97,13 @@ def column(f, name):
 
 def mse(a, b):
     import numpy as np
-    return float(np.mean((a - b) ** 2))
+    return float(np.mean((a.astype(np.float32) - b.astype(np.float32)) ** 2))
 
 
 def best_lag(a, b, max_lag):
     n = len(a)
-    errs = [(mse(a[a0:a0 + m], b[b0:b0 + m]), lag) for lag, a0, b0, m in lag_spans(n, max_lag, n // 3)]
-    return min(errs)
+    errs = [(mse(a[a0:a0 + m], b[b0:b0 + m]), lag) for lag, a0, b0, m in lag_spans(n, max_lag, max(1, n // 3))]
+    return pick_best(errs)
 
 
 def scoped_mask(f, k):
@@ -132,7 +141,7 @@ def cmd_drift(args):
     for start in window_starts(len(f), window, max_lag):
         seg = a[start:start + window]
         errs = [(mse(seg, b[start + lag:start + lag + window]), lag) for lag in range(-max_lag, max_lag + 1)]
-        err, lag = min(errs)
+        err, lag = pick_best(errs)
         zero = next(e for e, l in errs if l == 0)
         print(f"t={start / fps:6.2f}s  best lag {lag:+4d} frames ({lag / fps:+.3f} s)  err {err:7.1f}  at 0: {zero:7.1f}")
 

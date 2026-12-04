@@ -2,7 +2,7 @@
 # pointer of 200+ pixels between two 20 ms samples (a hand moving the mouse
 # rarely does that; a game warping it to the centre does). Read-only.
 # powershell -File tools/agent-kit/focus_log.ps1 <log path> <minutes>
-param([string]$Log, [int]$Minutes = 25)
+param([Parameter(Mandatory = $true)][string]$Log, [int]$Minutes = 25)
 
 Add-Type @"
 using System;
