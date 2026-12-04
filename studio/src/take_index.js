@@ -142,7 +142,8 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
     const streak = dispatch?.streaks?.[i];
     if (!streak) return;
     const demoPath = dispatch?.demoPaths?.[i];
-    uids.push(streakUid(demoPath, streak));
+    const uid = streakUid(demoPath, streak);
+    uids.push(uid);
     // Merged blocks (2+ source highlights recorded into one take) get a
     // visible affordance in Highlight Details (detail_pane.js) so it's
     // obvious why the rows flipped together. Non-enumerable, same as
@@ -158,7 +159,11 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
     // claim (#105).
     if (streak.status === HIGHLIGHT_STATUS.RENDERED && !streak.statusByHand) return;
     if (streak.statusByHand) markCleared = true;
-    if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.CAPTURED)) advanced += 1;
+    if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.CAPTURED)) {
+      advanced += 1;
+      // Which highlights this batch marked, for its end toast, counted once each (#1667).
+      if (dispatch) (dispatch.markedUids ||= new Set()).add(uid);
+    }
   });
   // Recorded even when the take isn't renderable yet — a future render
   // still needs to resolve this take_key back to these highlights once
