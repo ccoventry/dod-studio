@@ -46,6 +46,7 @@ fn config_for(export_dirs: &[&Path], codec: RenderCodec, ffmpeg: &str) -> Render
         clip_tag: Some("v1/s/take0000/1/all".to_string()),
         resumable_renders: true,
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     }
 }
 
@@ -1075,4 +1076,170 @@ async fn a_take_whose_last_frame_is_damaged_renders_in_one_piece() {
         .expect("no output path");
     assert_eq!(frame_hashes(&ffmpeg, &clip_file).len(), FRAMES - 1);
     assert!(!export.join(SEGMENTS_DIR).exists());
+}
+
+// ── Several segments at once (#1512) ─────────────────────────────────────────
+
+/// `config` with its render granted `runners` segments at once, as the
+/// scheduler grants free runners when nothing is queued.
+fn with_runners(mut config: RenderConfig, runners: usize) -> RenderConfig {
+    let granted = crate::hlcr::renderer::segment_runners::SegmentRunners::linked();
+    granted.grant(runners);
+    config.segment_runners = granted;
+    config
+}
+
+/// Every segment started at once on three runners joins into the same
+/// frames and sound as the one-piece render, and the bar only rises.
+#[tokio::test]
+#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+async fn segments_rendered_at_once_match_the_one_piece_render() {
+    let ffmpeg = real_ffmpeg();
+    for (name, video) in [("bmp", false), ("avi", true)] {
+        let root = Scratch::new(format_args!("segmented_at_once_{name}"));
+        let take = make_take(&ffmpeg, &root, video, false);
+        let export = root.join("export");
+        std::fs::create_dir_all(&export).unwrap();
+        let clip = clip_for(&take, video.then_some("video.avi"), false);
+        let config = config_for(&[&export], RenderCodec::ProRes422, &ffmpeg);
+        let reference = root.join("one_piece.mov");
+        one_piece(&ffmpeg, &clip, &config, &reference);
+        let runners = with_runners(config, 3);
+        let scheduler = runners.segment_runners.clone();
+
+        let clip_file = finished_clip(&render(clip, runners).await);
+        assert_eq!(
+            frame_hashes(&ffmpeg, &clip_file),
+            frame_hashes(&ffmpeg, &reference),
+            "{name}"
+        );
+        let sound = sound_bytes(&ffmpeg, &clip_file);
+        let reference_sound = sound_bytes(&ffmpeg, &reference);
+        assert_eq!(sound.len(), 70 * 22050 / 3 * 2, "{name}");
+        assert_eq!(&sound[..reference_sound.len()], &reference_sound[..]);
+        assert!(!export.join(SEGMENTS_DIR).exists(), "{name}");
+        // Every runner went back, and the scheduler is told nothing is left.
+        let left = scheduler.snapshot().unwrap();
+        assert_eq!((left.running, left.unstarted), (0, 0), "{name}");
+    }
+}
+
+/// One segment failing (its frames are missing) stops the ones running
+/// beside it: the job ends with that error, and no clip or segment is left.
+#[tokio::test]
+#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+async fn a_segment_failing_stops_the_others_and_leaves_nothing() {
+    let ffmpeg = real_ffmpeg();
+    let root = Scratch::new("segmented_at_once_fails");
+    let take = make_take(&ffmpeg, &root, false, false);
+    // Segment 2 (frames 60-69) has no pictures to read.
+    for frame in 60..FRAMES {
+        std::fs::remove_file(take.join("all").join(format!("{frame:05}.bmp"))).unwrap();
+    }
+    let export = root.join("export");
+    std::fs::create_dir_all(&export).unwrap();
+    let clip = clip_for(&take, None, false);
+    let config = with_runners(
+        config_for(&[&export], RenderCodec::ProRes422, &ffmpeg),
+        3,
+    );
+    let scheduler = config.segment_runners.clone();
+    let updates = render(clip, config).await;
+    let finished: Vec<&RenderUpdate> = updates
+        .iter()
+        .filter(|u| matches!(u, RenderUpdate::Finished(..)))
+        .collect();
+    assert_eq!(finished.len(), 1, "one Finished: {updates:?}");
+    assert!(
+        matches!(finished[0], RenderUpdate::Finished(_, false, Some(e)) if e.contains("FFmpeg")),
+        "{updates:?}"
+    );
+    let left: Vec<PathBuf> = std::fs::read_dir(&export)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    assert!(left.is_empty(), "no clip and no segments: {left:?}");
+    assert_eq!(scheduler.snapshot().unwrap().running, 0);
+}
+
+/// The last segment coming out short while the others run beside it: they
+/// are stopped and the take renders in one piece, as with one runner.
+#[tokio::test]
+#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+async fn a_short_segment_beside_others_sends_the_take_to_one_piece() {
+    let ffmpeg = real_ffmpeg();
+    let root = Scratch::new("segmented_at_once_short");
+    let take = make_take(&ffmpeg, &root, false, false);
+    let last = take.join("all").join(format!("{:05}.bmp", FRAMES - 1));
+    std::fs::write(&last, b"BM broken").unwrap();
+    let export = root.join("export");
+    std::fs::create_dir_all(&export).unwrap();
+    let clip = clip_for(&take, None, false);
+    let config = with_runners(
+        config_for(&[&export], RenderCodec::ProRes422, &ffmpeg),
+        3,
+    );
+    let updates = render(clip, config).await;
+    let clip_file = updates
+        .iter()
+        .find_map(|u| match u {
+            RenderUpdate::OutputPath(_, path) => Some(PathBuf::from(path)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no output path: {updates:?}"));
+    assert_eq!(frame_hashes(&ffmpeg, &clip_file).len(), FRAMES - 1);
+    assert!(!export.join(SEGMENTS_DIR).exists());
+}
+
+/// Cancel while three segments run: every FFmpeg is stopped, the job ends
+/// Cancelled once, and its segments are removed (#1451's rule). Cancel seen
+/// before any segment started ends it the same way.
+#[tokio::test]
+#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+async fn cancel_stops_every_segment_running() {
+    let ffmpeg = real_ffmpeg();
+    for (name, cancel_at_start) in [("running", false), ("before", true)] {
+        let root = Scratch::new(format_args!("segmented_at_once_cancel_{name}"));
+        let take = make_take(&ffmpeg, &root, false, false);
+        let export = root.join("export");
+        std::fs::create_dir_all(&export).unwrap();
+        let clip = clip_for(&take, None, false);
+        let config = with_runners(
+            config_for(&[&export], RenderCodec::ProRes422, &ffmpeg),
+            3,
+        );
+        let scheduler = config.segment_runners.clone();
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(cancel_at_start));
+        let job = tokio::spawn(run_render_job(
+            "9".to_string(),
+            clip,
+            config,
+            tx,
+            cancel.clone(),
+            Arc::new(Mutex::new(HashMap::new())),
+        ));
+        if !cancel_at_start {
+            let began = std::time::Instant::now();
+            while scheduler.snapshot().unwrap().running < 3 {
+                assert!(began.elapsed().as_secs() < 30, "three never ran");
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        job.await.unwrap();
+        let updates: Vec<RenderUpdate> = rx.try_iter().collect();
+        let finished: Vec<&RenderUpdate> = updates
+            .iter()
+            .filter(|u| matches!(u, RenderUpdate::Finished(..)))
+            .collect();
+        assert_eq!(finished.len(), 1, "{name}: {updates:?}");
+        assert!(
+            matches!(finished[0], RenderUpdate::Finished(_, false, Some(e)) if e.contains("Cancelled")),
+            "{name}: {updates:?}"
+        );
+        assert!(!export.join(SEGMENTS_DIR).exists(), "{name}");
+        assert_eq!(scheduler.snapshot().unwrap().running, 0, "{name}");
+    }
 }

@@ -12,7 +12,9 @@ mod ffmpeg_args;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
+mod segment_board;
 mod segment_plan;
+pub mod segment_runners;
 mod segmented;
 pub mod thread_share;
 /// What marks a render's unfinished file name (#1439): a folder walk for

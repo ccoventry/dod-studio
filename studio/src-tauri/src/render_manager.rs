@@ -1407,6 +1407,7 @@ async fn scan_and_merge(
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     };
     let new_job_settings = NewJobSettings {
         codec: config.target_codec,

@@ -22,13 +22,18 @@
 
 use lock_recover::lock_or_recover;
 use std::collections::HashSet;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 
 use super::clip_frames::count_frames;
 use super::ffmpeg_args::{Encode, encode_settings};
-use super::ffmpeg_run::{ProgressScale, RunEnd, name_output, run_to_end, send_named};
+use super::ffmpeg_run::{ProgressTo, RunEnd, name_output, run_to_end, send_named};
 use super::partial_output::{self, Reserved};
+use super::segment_board::{CombinedProgress, SegmentBoard};
 use super::segment_plan::{
     FrameRate, KeySettings, Pictures, SEGMENT_EXT, Segment, SegmentArgs, SegmentKey, SegmentPlan,
     TakeFacts, concat_list, join_args, peak_bytes, resume_clip_bytes, segment_key, take_key,
@@ -633,13 +638,21 @@ pub(super) enum SegmentedEnd {
 
 /// Renders `job` in segments and sends every update up to its `Finished`,
 /// like `ffmpeg_run::run_ffmpeg`: the segments a stopped render finished are
-/// kept, the rest rendered one after another with one progress bar across
-/// them, then all joined into `render.output` and removed. A cancel or a
-/// failure removes them too; Studio closing leaves the finished ones for
-/// the next start's recovery to resume from. `RenderWhole`, with nothing
-/// sent, when a segment comes out short. Each segment counts its FFmpeg
-/// threads as it starts, from the share the scheduler keeps current
-/// (#1512); how the count changed is logged once, as the segments end.
+/// kept, the rest rendered with one progress bar across them, then all
+/// joined into `render.output` and removed. A cancel or a failure removes
+/// them too; Studio closing leaves the finished ones for the next start's
+/// recovery to resume from. `RenderWhole`, with nothing sent, when a segment
+/// comes out short.
+///
+/// Up to as many segments run at once as the scheduler grants the job
+/// runners (`segment_runners`, #1512): one, unless no other render is
+/// queued and "renders at once" leaves runners free. A free runner takes the
+/// first segment not started yet. One segment failing, or coming out short,
+/// stops the others; Cancel stops them all; either way every FFmpeg has
+/// ended before the segments are removed. The join waits until every
+/// segment is finished. Each segment counts its FFmpeg threads as it
+/// starts, from the share the scheduler keeps current (#1512); how the
+/// count changed is logged once, as the segments end.
 pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) -> SegmentedEnd {
     let began = std::time::Instant::now();
     job.send(RenderUpdate::Status(
@@ -672,34 +685,164 @@ pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) 
         render.folder.dir.display(),
         reused,
     ));
-    let mut rendered_frames = 0;
-    for segment in segments.iter().filter(|s| !finished.contains(&s.index)) {
-        let step = render_segment(job, &render, *segment, threads.for_segment(segment.index)).await;
-        if !matches!(step, Step::Next) {
-            log_thread_changes(job, &threads);
+    let progress = CombinedProgress::new(plan.total_frames, &segments, &finished);
+    let mut board = SegmentBoard::new(segments.len(), &finished);
+    let ran = run_segments(
+        job,
+        &render,
+        &segments,
+        &mut board,
+        &mut threads,
+        &progress,
+    )
+    .await;
+    log_thread_changes(job, &threads);
+    match ran.first_end {
+        _ if super::is_exiting() => SegmentedEnd::Ended,
+        Some((_, Step::Exiting)) | Some((_, Step::Next)) => SegmentedEnd::Ended,
+        Some((index, Step::Short(frames))) => {
+            crate::log_markdown(&msg::segment_short(
+                &job.job_id,
+                index + 1,
+                frames,
+                segments[index].frames,
+            ));
+            render.folder.remove_for(job, msg::SEGMENTS_SHORT).await;
+            SegmentedEnd::RenderWhole
         }
-        match step {
-            Step::Next => rendered_frames += segment.frames,
-            Step::Ended => return SegmentedEnd::Ended,
-            Step::Short(frames) => {
-                crate::log_markdown(&msg::segment_short(
-                    &job.job_id,
-                    segment.index + 1,
-                    frames,
-                    segment.frames,
-                ));
-                render.folder.remove_for(job, msg::SEGMENTS_SHORT).await;
-                return SegmentedEnd::RenderWhole;
-            }
+        Some((_, Step::Ended(end))) => {
+            end_without_clip(job, &render, end).await;
+            SegmentedEnd::Ended
+        }
+        None if board.ready_to_join() => {
+            let rendered = Rendered {
+                frames: ran.rendered_frames,
+                began,
+            };
+            join_segments(job, &render, segments.len(), rendered).await;
+            SegmentedEnd::Ended
+        }
+        // Cancel came between segments: none was running to say so.
+        None => {
+            end_without_clip(job, &render, RunEnd::Cancelled).await;
+            SegmentedEnd::Ended
         }
     }
-    log_thread_changes(job, &threads);
-    let rendered = Rendered {
-        frames: rendered_frames,
-        began,
+}
+
+/// How often a segmented render looks for a runner the scheduler freed for
+/// it, and for Cancel between its segments.
+const RUNNER_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// One segment running: its index and how it went, once it has.
+type Running<'a> = Pin<Box<dyn Future<Output = (usize, Step)> + Send + 'a>>;
+
+/// How [`run_segments`] went: the frames its segments rendered, and the
+/// first segment that ended other than finished, with its index.
+struct Ran {
+    rendered_frames: usize,
+    first_end: Option<(usize, Step)>,
+}
+
+/// Renders the segments `board` has not finished, as many at once as the
+/// job's runners allow, until none is left or one ends other than finished
+/// (or Cancel is seen), and returns once none is running. A segment that
+/// ends Studio's way returns at once: the way out has ended every FFmpeg.
+async fn run_segments(
+    job: &RenderJob,
+    render: &SegmentedRender<'_>,
+    segments: &[Segment],
+    board: &mut SegmentBoard,
+    threads: &mut SegmentThreads,
+    progress: &CombinedProgress,
+) -> Ran {
+    let runners = job.config.segment_runners.for_render();
+    // Set when a segment fails or comes out short: the others stop too.
+    let siblings = AtomicBool::new(false);
+    let mut running: Vec<Running<'_>> = Vec::new();
+    let mut ran = Ran {
+        rendered_frames: 0,
+        first_end: None,
     };
-    join_segments(job, &render, segments.len(), rendered).await;
-    SegmentedEnd::Ended
+    let mut most_at_once = 1;
+    let mut poll = tokio::time::interval(RUNNER_POLL);
+    loop {
+        let stopping = ran.first_end.is_some()
+            || job.cancel.load(Ordering::Relaxed)
+            || super::is_exiting();
+        if !stopping {
+            while let Some(index) = board.next_to_start() {
+                let Some(slot) = runners.try_start() else {
+                    break;
+                };
+                board.start(index);
+                let segment = segments[index];
+                let threads_now = threads.for_segment(index);
+                let siblings = &siblings;
+                running.push(Box::pin(async move {
+                    let step =
+                        render_segment(job, render, segment, threads_now, progress, siblings).await;
+                    drop(slot);
+                    (index, step)
+                }));
+            }
+            if board.running() > most_at_once {
+                most_at_once = board.running();
+                crate::log_markdown(&msg::segments_at_once(
+                    &job.job_id,
+                    most_at_once,
+                    board.unstarted(),
+                ));
+            }
+        }
+        // A render stopping starts nothing more: it asks for no runner.
+        runners.set_unstarted(if stopping { 0 } else { board.unstarted() });
+        if running.is_empty() {
+            return ran;
+        }
+        tokio::select! {
+            (index, step) = next_to_end(&mut running) => match step {
+                Step::Next => {
+                    board.finish(index);
+                    progress.finished(index);
+                    ran.rendered_frames += segments[index].frames;
+                }
+                Step::Exiting => {
+                    ran.first_end = Some((index, Step::Exiting));
+                    return ran;
+                }
+                end => {
+                    progress.dropped(index);
+                    // The segments stopped for it end Cancelled: only the
+                    // first end says how the render went.
+                    if ran.first_end.is_none() {
+                        siblings.store(true, Ordering::Relaxed);
+                        ran.first_end = Some((index, end));
+                    }
+                }
+            },
+            _ = poll.tick() => {}
+        }
+    }
+}
+
+/// The first of `running` to end, taken out of it: its index and how it
+/// went. Never ends while `running` is empty.
+fn next_to_end<'r, 'a>(
+    running: &'r mut Vec<Running<'a>>,
+) -> impl Future<Output = (usize, Step)> + 'r
+where
+    'a: 'r,
+{
+    std::future::poll_fn(move |cx| {
+        for i in 0..running.len() {
+            if let Poll::Ready(ended) = running[i].as_mut().poll(cx) {
+                drop(running.swap_remove(i));
+                return Poll::Ready(ended);
+            }
+        }
+        Poll::Pending
+    })
 }
 
 /// Logs how a segmented render's FFmpeg threads changed between its
@@ -742,23 +885,29 @@ pub(super) fn whole_render_speed(
 }
 
 /// How rendering one segment went.
+#[derive(Debug)]
 enum Step {
     /// It is on disk under its finished name.
     Next,
-    /// The render ended here (cancelled, failed, or Studio closing), with
-    /// its updates sent.
-    Ended,
     /// It holds only this many frames: the take ends early there.
     Short(usize),
+    /// Studio is closing: nothing is sent, the finished segments stay.
+    Exiting,
+    /// It ended without a segment (cancelled, stopped beside a failed one,
+    /// failed, or its file couldn't be named), its partial file removed.
+    Ended(RunEnd),
 }
 
-/// Renders one segment into its file with `threads` FFmpeg threads and
-/// counts its frames.
+/// Renders one segment into its file with `threads` FFmpeg threads, its
+/// progress shown with the render's others (`progress`), and counts its
+/// frames. `siblings` stops it when another segment of the render failed.
 async fn render_segment(
     job: &RenderJob,
     render: &SegmentedRender<'_>,
     segment: Segment,
     threads: usize,
+    progress: &CombinedProgress,
+    siblings: &AtomicBool,
 ) -> Step {
     let held = partial_output::in_flight().hold(render.folder.segment_file(segment.index));
     let args = SegmentArgs {
@@ -770,12 +919,11 @@ async fn render_segment(
         out_file: &held.partial,
     }
     .to_args();
-    let scale = ProgressScale {
-        frames_before: segment.start_frame,
-        total_frames: render.plan.total_frames,
-        max_percent: 99,
+    let to = ProgressTo::Segment {
+        combined: progress,
+        index: segment.index,
     };
-    match run_to_end(job, args, &job.take_folder, Some(scale)).await {
+    match run_to_end(job, args, &job.take_folder, Some(to), Some(siblings)).await {
         RunEnd::Succeeded { last_frame } => {
             let container = count_frames(&held.partial, render.encode.file_ext);
             if let FrameCheck::Short(frames) = check_frames(container, last_frame, segment.frames) {
@@ -789,18 +937,15 @@ async fn render_segment(
                     let message =
                         msg::rename_failed(held.partial.display(), held.out_file.display(), e);
                     remove_partial_output(&held.partial).await;
-                    render.folder.remove_for(job, msg::SEGMENTS_FAILED).await;
-                    job.finish_error(message);
-                    Step::Ended
+                    Step::Ended(RunEnd::Failed(message))
                 }
             }
         }
         // The finished segments stay; Studio's way out removes this one.
-        RunEnd::Exiting => Step::Ended,
+        RunEnd::Exiting => Step::Exiting,
         end => {
             remove_partial_output(&held.partial).await;
-            end_without_clip(job, render, end).await;
-            Step::Ended
+            Step::Ended(end)
         }
     }
 }
@@ -871,7 +1016,7 @@ async fn join_segments(
         job.config.clip_tag.as_deref(),
     );
     let began = std::time::Instant::now();
-    let end = run_to_end(job, args, &render.folder.dir, None).await;
+    let end = run_to_end(job, args, &render.folder.dir, None, None).await;
     // The row's speed cell said it was joining; that is over. A join that
     // failed shows no speed; one that holds every frame shows the whole
     // render's, as a one-piece row keeps FFmpeg's last (#1512).

@@ -184,6 +184,7 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
         clip_tag: None,
         resumable: handles.resumable.is_on(),
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     };
     let config = RenderConfig::default();
     assert!(job_config(&config, &jobs[0], per_job(&handles)).resumable_renders);
