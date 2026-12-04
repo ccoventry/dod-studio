@@ -618,6 +618,227 @@ fn a_utf16_ini_is_read_with_or_without_a_byte_order_mark() {
 }
 
 #[test]
+fn a_utf16_ini_with_no_mark_and_a_non_latin_comment_up_top_is_read() {
+    // Windows reads it as Unicode; an all-pairs test missed it (#1622).
+    let text = "; \u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{4e2d}\u{6587}\r\n[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n";
+    let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert_eq!(
+        parse_ini_path(&decode_ini(&bytes)),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe"))
+    );
+}
+
+#[test]
+fn an_ansi_ini_is_not_taken_for_utf16() {
+    assert!(!looks_like_utf16_le(
+        b"[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n"
+    ));
+    assert!(!looks_like_utf16_le(
+        "; \u{41f}\u{440}\r\n[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n".as_bytes()
+    ));
+}
+
+/// Off Windows the rule is Studio's own: half of the first 32 units ASCII.
+#[cfg(not(windows))]
+#[test]
+fn off_windows_the_rule_rejects_empty_and_all_zero_input() {
+    assert!(!looks_like_utf16_le(b""));
+    assert!(!looks_like_utf16_le(&[0, 0, 0, 0]));
+}
+
+#[test]
+fn a_utf16_ini_with_an_odd_length_reads_as_no_path_as_on_windows() {
+    // Measured: Windows reads no path from one, mark or not (#1622).
+    let text = "[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n";
+    let mut marked = utf16_le_with_bom(text);
+    marked.push(0x41);
+    assert_eq!(parse_ini_path(&decode_ini(&marked)), None);
+    let mut unmarked: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    unmarked.push(0x41);
+    assert_eq!(parse_ini_path(&decode_ini(&unmarked)), None);
+}
+
+// Windows' own judgement of an unmarked file; off Windows the reader's rule is Studio's.
+#[cfg(windows)]
+#[test]
+fn a_long_non_latin_comment_up_top_of_an_unmarked_utf16_ini_is_read() {
+    // 40 Cyrillic letters, 80 and 600 CJK characters: more than half of the
+    // first 32 units are not ASCII, and Windows still reads the file as
+    // Unicode (measured).
+    for comment in [
+        "\u{41f}".repeat(40),
+        "\u{4e2d}\u{6587}".repeat(40),
+        "\u{4e2d}\u{6587}".repeat(300),
+    ] {
+        let text = format!("; {comment}\r\n[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n");
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(
+            parse_ini_path(&decode_ini(&bytes)),
+            Some(PathBuf::from("C:\\x\\ffmpeg.exe")),
+            "{} units",
+            text.encode_utf16().count()
+        );
+    }
+}
+
+#[test]
+fn a_vertical_tab_or_control_character_around_the_value_is_trimmed_as_on_windows() {
+    for edge in ["\u{b}", "\u{1}", "\u{1f}"] {
+        assert_eq!(
+            parse_ini_path(&format!("[Ffmpeg]\nPath=C:\\x\\ffmpeg.exe{edge}\n")),
+            Some(PathBuf::from("C:\\x\\ffmpeg.exe")),
+            "after {edge:?}"
+        );
+        assert_eq!(
+            parse_ini_path(&format!("[Ffmpeg]\n{edge}Path={edge}C:\\x\\ffmpeg.exe\n")),
+            Some(PathBuf::from("C:\\x\\ffmpeg.exe")),
+            "before {edge:?}"
+        );
+    }
+}
+
+#[test]
+fn a_no_break_space_in_the_section_name_is_not_the_ffmpeg_section() {
+    assert_eq!(
+        parse_ini_path("[Ffmpeg\u{a0}]\nPath=C:\\x\\ffmpeg.exe\n"),
+        None
+    );
+}
+
+/// What `GetPrivateProfileStringW` answers for `data`, written as an ini file.
+#[cfg(windows)]
+fn windows_reads(dir: &Path, name: &str, data: &[u8]) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStrExt;
+    unsafe extern "system" {
+        fn GetPrivateProfileStringW(
+            section: *const u16,
+            key: *const u16,
+            default: *const u16,
+            out: *mut u16,
+            size: u32,
+            file: *const u16,
+        ) -> u32;
+    }
+    let file = dir.join(format!("{name}.ini"));
+    std::fs::write(&file, data).expect("ini");
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let file_wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    let mut out = vec![0u16; 2048];
+    // SAFETY: every string is NUL-terminated and `out` holds `size` units.
+    let len = unsafe {
+        GetPrivateProfileStringW(
+            wide("Ffmpeg").as_ptr(),
+            wide("Path").as_ptr(),
+            wide("").as_ptr(),
+            out.as_mut_ptr(),
+            2048,
+            file_wide.as_ptr(),
+        )
+    } as usize;
+    // Read as a C string, which is how HLAE takes it: up to the first NUL.
+    let end = out[..len].iter().position(|&u| u == 0).unwrap_or(len);
+    (end > 0).then(|| PathBuf::from(String::from_utf16_lossy(&out[..end])))
+}
+
+/// The reader against Windows itself, over the cases the fixes came from
+/// (`docs/hlae_ffmpeg_ini_reading.md`), so a change in Windows' judgement or
+/// in the reader shows in CI.
+#[cfg(windows)]
+#[test]
+fn the_reader_agrees_with_windows_on_every_measured_case() {
+    let dir = scratch("windows_ini");
+    let base = "[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n";
+    let u16le =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let mut marked = vec![0xFF, 0xFE];
+    marked.extend(u16le(base));
+    let mut marked_odd = marked.clone();
+    marked_odd.push(b'A');
+    let mut unmarked_odd = u16le(base);
+    unmarked_odd.push(b'A');
+    let long_cjk = u16le(&format!(";{}\r\n{base}", "\u{4e2d}\u{6587}".repeat(40)));
+    let long_cyr = u16le(&format!("; {}\r\n{base}", "\u{41f}".repeat(40)));
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("empty", Vec::new()),
+        ("two_bytes", b"AB".to_vec()),
+        ("ansi", base.as_bytes().to_vec()),
+        ("ansi_lf", base.replace("\r\n", "\n").into_bytes()),
+        ("utf16_marked", marked),
+        ("utf16_unmarked", u16le(base)),
+        ("utf16_marked_odd", marked_odd),
+        ("utf16_unmarked_odd", unmarked_odd),
+        ("utf16_long_cjk", long_cjk),
+        ("utf16_long_cyrillic", long_cyr),
+        (
+            "utf16_be",
+            base.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+        ),
+        (
+            "utf8_mark_first_line",
+            [&[0xEF, 0xBB, 0xBF][..], base.as_bytes()].concat(),
+        ),
+        (
+            "utf8_cyrillic_comment",
+            format!("; \u{41f}\r\n{base}").into_bytes(),
+        ),
+        ("lone_cr", b"[Ffmpeg]\rPath=C:\\x\\ffmpeg.exe\r".to_vec()),
+        (
+            "nul_in_value",
+            b"[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\0junk\r\n".to_vec(),
+        ),
+        (
+            "vt_tail",
+            b"[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\x0b\r\n".to_vec(),
+        ),
+        (
+            "ctrl_tail",
+            b"[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\x01\r\n".to_vec(),
+        ),
+        (
+            "vt_before_key",
+            b"[Ffmpeg]\r\n\x0bPath=C:\\x\\ffmpeg.exe\r\n".to_vec(),
+        ),
+        (
+            "nbsp_cp1252_tail",
+            b"[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\xa0\r\n".to_vec(),
+        ),
+        (
+            "nbsp_in_section",
+            u16le("\u{feff}[Ffmpeg\u{a0}]\r\nPath=C:\\x\\ffmpeg.exe\r\n"),
+        ),
+    ];
+    for (name, data) in cases {
+        let want = windows_reads(&dir, name, &data);
+        let got = parse_ini_path(&decode_ini(&data));
+        assert_eq!(got, want, "{name}");
+    }
+}
+
+#[test]
+fn a_lone_cr_ends_a_line_as_on_windows() {
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\rPath=C:\\x\\ffmpeg.exe\r"),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe"))
+    );
+}
+
+#[test]
+fn a_no_break_space_after_the_value_is_part_of_the_path() {
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\nPath=C:\\x\\ffmpeg.exe\u{a0}\n"),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe\u{a0}"))
+    );
+}
+
+#[test]
+fn a_nul_inside_the_value_ends_it() {
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\nPath=C:\\x\\ffmpeg.exe\0junk\n"),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe"))
+    );
+}
+
+#[test]
 fn a_utf16_big_endian_ini_reads_as_no_path_as_on_windows() {
     let mut bytes = vec![0xFE, 0xFF];
     bytes.extend(

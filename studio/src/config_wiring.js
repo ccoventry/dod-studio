@@ -6,7 +6,7 @@
 
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { pickPath } from './pick_path.js';
-import { hlaeFfmpegStatus } from './hlae_ffmpeg_status.js';
+import { hlaeFfmpegStatus, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
 import { checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan } from './ipc_bridge.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { runObsConnectionTest } from './obs_connection_ui.js';
@@ -359,13 +359,13 @@ export function initConfigWiring({ persistAppSettings }) {
   // Typing a path by hand is the other way in, so re-check on blur/Enter as
   // well as after the picker. The FFmpeg override matters too: it does not
   // change what HLAE points at, which is exactly why a change there can leave
-  // the two pointed at different builds without anything saying so.
-  for (const id of ['#hlae-path-input', '#ffmpeg-override-path-input']) {
+  // the two pointed at different builds without anything saying so. Half-Life
+  // is in the list too: a relative ini path is resolved against its folder.
+  for (const id of HLAE_FFMPEG_INPUTS) {
     document.querySelector(id)
       ?.addEventListener('change', () => { refreshHlaeFfmpegStatus(); });
   }
-  // Every path field, including Half-Life, which the row above says nothing
-  // about.
+  // Every path field.
   //
   // These also persist on change (blur/Enter), not only via their Browse
   // buttons and the save-on-close in onCloseRequested. A path typed by hand
