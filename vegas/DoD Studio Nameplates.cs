@@ -215,7 +215,7 @@ public class EntryPoint
                         bool otherClips = addedNow.Contains(ev) || FitsAnotherClip(ev, run, everyClip, manifests);
                         bool otherPlayer = ProtectsPlate(IsOtherPlayersPlate(ev, own.Nameplate, who, known), ev.Start.ToMilliseconds(), ev.End.ToMilliseconds(), ClipsOfPicture(ev, run, everyClip, manifests, known));
                         if (Replaces(ev.Start.ToMilliseconds(), ev.End.ToMilliseconds(), runStart, runEnd, tolerance, otherClips, otherPlayer)) old.Add(ev);
-                        else if (!kept.Has(ev) && !addedNow.Contains(ev)) kept.Keep(ev, otherPlayer ? KeptTally.ReasonOtherPlayer : KeptTally.ReasonOverlapping);
+                        else if (!addedNow.Contains(ev)) kept.Keep(ev, otherPlayer ? KeptTally.ReasonOtherPlayer : KeptTally.ReasonOverlapping);
                     }
                     VideoEvent plate = AddNameplate(project, track, run.Start, run.Length, matched[run.Events[0]]);
                     if (plate == null) continue;
@@ -223,7 +223,8 @@ public class EntryPoint
                     addedNow.Add(plate);
                     // One an earlier run of this pass counted as kept may be replaced by this one
                     // (a stale plate reaching into one clip and starting inside another): not both.
-                    foreach (TrackEvent ev in old) { kept.Drop(ev); track.Events.Remove(ev); }
+                    kept.Replace(old);
+                    foreach (TrackEvent ev in old) track.Events.Remove(ev);
                     oldNameplates += old.Count;
                 }
                 // No picture opened: leave no empty track behind.
@@ -272,9 +273,12 @@ public class EntryPoint
         return "";
     }
 
+    // The 64-bit SteamID of account 0; a player's id is this plus the account number.
+    const long STEAM_ID_BASE = 76561197960265728L;
+
     /// The 64-bit SteamID (digits) of a clip-list steam_id, or null when it
-    /// isn't one: only a 17-digit id or STEAM_x:y:z with a non-zero account
-    /// part counts, so a hand-made list's placeholder ("BOT", "STEAM_ID_LAN",
+    /// isn't one: only a 17-digit player id or STEAM_[01]:y:z with a non-zero
+    /// account part counts, so a hand-made list's placeholder ("BOT", "STEAM_ID_LAN",
     /// "0", a space, STEAM_0:0:0) falls back to the name instead of making
     /// several players one. STEAM_x:y:z is converted, so both spellings of
     /// one player are one identity.
@@ -283,19 +287,19 @@ public class EntryPoint
         if (steamId == null) return null;
         string text = steamId.Trim();
         long number;
-        if (text.Length == 17)
+        // By content, not length: STEAM_0:1:6155141 is also 17 characters.
+        // The range is the one studio/src/steam_ids.js takes: account 1 to 2^32 - 1.
+        if (long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number))
         {
-            foreach (char c in text) if (c < '0' || c > '9') return null;
-            if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number) || number == 0) return null;
-            return text;
+            return text.Length == 17 && number > STEAM_ID_BASE && number <= STEAM_ID_BASE + 4294967295L ? text : null;
         }
         string[] parts = text.Split(':');
         if (parts.Length != 3 || !parts[0].StartsWith("STEAM_", StringComparison.OrdinalIgnoreCase) || parts[0].Length != 7) return null;
         long y, account;
-        if (!char.IsDigit(parts[0][6]) || !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out y) || y > 1) return null;
+        if ((parts[0][6] != '0' && parts[0][6] != '1') || !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out y) || y > 1) return null;
         if (!long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out account) || account == 0 || account > 2147483647L) return null;
-        // The leading digit is the universe and is ignored: STEAM_0:y:z and STEAM_1:y:z are one account.
-        return (76561197960265728L + account * 2 + y).ToString(CultureInfo.InvariantCulture);
+        // The universe digit (0 or 1) is ignored: STEAM_0:y:z and STEAM_1:y:z are one account.
+        return (STEAM_ID_BASE + account * 2 + y).ToString(CultureInfo.InvariantCulture);
     }
 
     /// One clip-list nameplate picture and who it is listed for. A caller
@@ -462,6 +466,11 @@ public class EntryPoint
             if (reasons.ContainsKey(ev)) return;
             reasons[ev] = reason;
             counts[reason]++;
+        }
+        /// Events a run replaced: none of them is kept any more.
+        public void Replace(IEnumerable<object> old)
+        {
+            foreach (object ev in old) Drop(ev);
         }
         public void Drop(object ev)
         {
