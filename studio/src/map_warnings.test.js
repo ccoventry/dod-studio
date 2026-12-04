@@ -6,7 +6,7 @@ vi.mock('./download_progress.js', () => ({ mapDownloadLine: vi.fn(), showBytes: 
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 import { checkDemoMaps } from './ipc_bridge.js';
-import { refreshMapWarnings, resetMapWarnings, listMapProblems, listLibraryUses, dropArrivedWads } from './map_warnings.js';
+import { refreshMapWarnings, resetMapWarnings, listMapProblems, listLibraryUses, dropArrivedWads, usesBannerStatus } from './map_warnings.js';
 
 const OLD = 0xbb690c32;
 const NEW = 0xe4d5f058;
@@ -142,5 +142,12 @@ describe('a map missing a WAD file is listed beside the map itself (#1592)', () 
     expect(dropArrivedWads(['other.wad'])).toBe(false);
     expect(dropArrivedWads(['italy.wad'])).toBe(true);
     expect(listMapProblems()).toHaveLength(0);
+  });
+});
+
+describe('the banner shows its own bar for maps only (#1617)', () => {
+  it('a WAD row downloads under the bottom-left panel, a map row under the banner line', () => {
+    expect(usesBannerStatus({ state: 'missingWads' })).toBe(false);
+    expect(usesBannerStatus({ state: 'wrongBuild' })).toBe(true);
   });
 });
