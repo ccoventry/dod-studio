@@ -164,6 +164,7 @@ test("About's button opens it, and the update window shows a pending update's no
 test("the update window has no heading of its own: the notes' own heading leads", async ({ page }) => {
   await boot(page);
   await page.goto('/index.html');
+  await waitForBoot(page);
   await page.evaluate(() => { document.querySelector('#update-modal').style.display = 'flex'; });
   const modal = page.locator('#update-modal');
   const first = page.locator('#update-modal-notes-body > *').first();
