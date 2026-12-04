@@ -9,6 +9,7 @@ mod batch_eta;
 mod blender_manager;
 mod builtin_profiles;
 mod capture_batch_cmd;
+mod capture_batch_end;
 mod capture_guards;
 mod capture_history_manager;
 mod capture_manager;

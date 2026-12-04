@@ -35,6 +35,7 @@ use native::patch::{
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
+use crate::capture_batch_end::BatchEnd;
 use crate::clip_verdicts::ClipEvidence;
 use crate::game_process_manager::saved_settings;
 
@@ -758,95 +759,6 @@ impl Records {
     /// A demo started playing, so the batch may have left takes on disk.
     fn reached_game(&self) -> bool {
         self.demo.is_some() || self.started > 0
-    }
-}
-
-/// How a batch that reached the game ended, for [`finish_batch`].
-struct BatchEnd<'a> {
-    /// The footer's last line.
-    status: &'a str,
-    /// The manifest file's outcome (#19): "complete", "cancelled" or
-    /// "error". Anything but "planned" keeps the next start's catch-up
-    /// (#545) from checking the batch again.
-    outcome: &'a str,
-    /// The batch failed: the line and toasts say so.
-    error: bool,
-    /// The clip recordings the markers reported, for [`mark_cut_short`].
-    records: Records,
-    cut_by: CutBy,
-    /// Set when Render While Capturing stopped the batch before this clip
-    /// (1-based): the footer and toasts say so rather than "Cancelled".
-    stopped_for: Option<(usize, String)>,
-    /// What the game and OBS said about each clip (#1109, #1401).
-    clips: ClipEvidence,
-}
-
-impl<'a> BatchEnd<'a> {
-    fn complete() -> Self {
-        BatchEnd {
-            status: "Complete",
-            outcome: "complete",
-            error: false,
-            records: Records::default(),
-            cut_by: CutBy::Cancel,
-            clips: ClipEvidence::default(),
-            stopped_for: None,
-        }
-    }
-
-    fn cancelled(records: Records) -> Self {
-        BatchEnd {
-            status: "Cancelled",
-            outcome: "cancelled",
-            error: false,
-            records,
-            cut_by: CutBy::Cancel,
-            clips: ClipEvidence::default(),
-            stopped_for: None,
-        }
-    }
-
-    /// The app stopped the batch because Render While Capturing could not
-    /// make room before clip `clip` (#1685). Not a Cancel and not an error: a
-    /// warning the player acts on, so the status and toast say it.
-    fn stopped_for_room(records: Records, clip: usize, why: String) -> Self {
-        BatchEnd {
-            status: "Stopped for room",
-            outcome: "stopped",
-            error: false,
-            records,
-            cut_by: CutBy::Room,
-            clips: ClipEvidence::default(),
-            stopped_for: Some((clip, why)),
-        }
-    }
-
-    /// What ended a batch that stopped early; `None` for a complete one,
-    /// whose `cut_by` is only a default.
-    fn ended_by(&self) -> Option<CutBy> {
-        (self.outcome != "complete").then_some(self.cut_by)
-    }
-
-    fn with_clips(self, clips: ClipEvidence) -> BatchEnd<'a> {
-        BatchEnd { clips, ..self }
-    }
-
-    /// The engine stopped the batch with `message`. `game_closed`: the game
-    /// went away by itself rather than being ended by the engine.
-    fn failed(message: &str, records: Records, game_closed: bool) -> BatchEnd<'_> {
-        BatchEnd {
-            status: message,
-            outcome: "error",
-            error: true,
-            records,
-            cut_by: if game_closed {
-                CutBy::GameClosed
-            } else {
-                CutBy::Stopped
-            },
-            clips: ClipEvidence::default(),
-            stopped_for: None,
-        }
     }
 }
 
