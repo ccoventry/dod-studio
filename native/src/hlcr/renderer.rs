@@ -12,7 +12,10 @@ mod ffmpeg_args;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
+mod segment_board;
 mod segment_plan;
+pub mod segment_runners;
+mod segment_runs;
 mod segmented;
 pub mod thread_share;
 /// What marks a render's unfinished file name (#1439): a folder walk for
@@ -1019,6 +1022,7 @@ pub fn is_exiting() -> bool {
 /// Logs what it did. Named for the renders it was written for.
 pub fn stop_renders_for_exit() {
     EXITING.store(true, Ordering::SeqCst);
+    partial_output::in_flight().mark_exiting();
     let began = std::time::Instant::now();
     match crate::sys::child_job::end_all_with_studio() {
         Ok(stopped) if !stopped.is_empty() => {
