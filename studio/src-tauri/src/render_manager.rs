@@ -44,7 +44,7 @@ mod autosave;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
     RecoverySettings, autosave_entry, autosave_path, recovered_config, recovered_jobs,
-    recovery_summary, save_autosave, write_autosave, write_autosave_to,
+    recovery_summary, save_autosave, write_autosave,
 };
 
 #[path = "render_slots.rs"]
@@ -649,62 +649,6 @@ impl RenderManager {
         self.is_rendering.load(Ordering::SeqCst) || !lock_or_recover(&self.jobs).is_empty()
     }
 
-    /// The first step of Start: claims the run and writes the recovery file
-    /// from the rows as they are now. A batch that Retry, Reset or a
-    /// recovery brought back after an earlier batch ended has none (that
-    /// batch's end removed it), and Start is the one place every way of
-    /// rendering passes through (#1690).
-    fn begin_start(&self) -> Result<(RenderConfig, usize), String> {
-        self.begin_start_at(&autosave_path())
-    }
-
-    fn begin_start_at(&self, autosave: &Path) -> Result<(RenderConfig, usize), String> {
-        if self.is_rendering.swap(true, Ordering::SeqCst) {
-            log_markdown(crate::messages::render::START_REJECTED);
-            return Err(crate::messages::RENDER_BATCH_ALREADY_IN_PROGRESS.to_string());
-        }
-        match self.start_config() {
-            Ok((config, starting)) => {
-                write_autosave_to(
-                    autosave,
-                    &self.render_session,
-                    &lock_or_recover(&self.jobs),
-                    &config,
-                );
-                Ok((config, starting))
-            }
-            Err(e) => {
-                self.is_rendering.store(false, Ordering::SeqCst);
-                Err(e)
-            }
-        }
-    }
-
-    /// Puts the rows `wanted` picks back to Queued and returns each one's
-    /// status before. While a batch runs, the recovery file follows in the
-    /// same jobs lock: a row it holds as Completed would otherwise come back
-    /// finished after a crash (#1690), and the scheduler's end-of-batch check
-    /// cannot slip in between, as it takes the same lock.
-    fn requeue_rows(
-        &self,
-        autosave: &Path,
-        wanted: impl Fn(&RenderJobRuntime) -> bool,
-    ) -> Vec<String> {
-        let mut jobs = lock_or_recover(&self.jobs);
-        let mut previous = Vec::new();
-        for job in jobs.iter_mut().filter(|j| wanted(j)) {
-            previous.push(job.status.clone());
-            requeue(job);
-        }
-        if !previous.is_empty()
-            && self.is_rendering.load(Ordering::SeqCst)
-            && let Some(config) = lock_or_recover(&self.last_config).clone()
-        {
-            write_autosave_to(autosave, &self.render_session, &jobs, &config);
-        }
-        previous
-    }
-
     fn views(&self) -> Vec<RenderJobView> {
         lock_or_recover(&self.jobs)
             .iter()
@@ -760,21 +704,6 @@ impl RenderManager {
         *lock_or_recover(&self.jobs) = jobs;
         *lock_or_recover(&self.render_session) = Some(session);
         self.views()
-    }
-
-    /// Reads the recovery file and installs its batch. The file stays: the
-    /// batch is still unfinished, so closing Studio before Start offers it
-    /// again, and the end of the batch removes it (#1690).
-    fn recover_from(
-        &self,
-        path: &Path,
-        settings: &RecoverySettings,
-    ) -> Result<Vec<RenderJobView>, String> {
-        let json = std::fs::read_to_string(path)
-            .map_err(|e| format!("Couldn't read {}: {}", path.display(), e))?;
-        let session: RenderSessionData = serde_json::from_str(&json)
-            .map_err(|e| format!("Couldn't parse {}: {}", path.display(), e))?;
-        Ok(self.install_recovered(session, settings))
     }
 
     fn handles(&self) -> SchedulerHandles {
