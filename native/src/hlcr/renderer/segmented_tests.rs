@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use super::*;
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::renderer::ffmpeg_args::{FfmpegArgs, encode_settings};
+use crate::hlcr::renderer::segment_plan::SegmentArgs;
 use crate::hlcr::renderer::{RenderJob, RenderUpdate, run_render_job};
 use crate::hlcr::scanner::ClipData;
 use crate::test_support::Scratch;
