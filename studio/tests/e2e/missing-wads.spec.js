@@ -131,3 +131,24 @@ test("Download all with a WAD row before a map row: the banner's line shows agai
   await expect(page.locator('#map-download-line')).toHaveText('Downloading dod_x (2 of 2)…');
   await page.evaluate(() => window.__finishMap());
 });
+
+test('a failure that is not a cancel is a failure even after Cancel was pressed (#1650)', async ({ page }) => {
+  await loadHarness(page, {
+    found: [],
+    rows: [{ state: 'missing', mapName: 'dod_x', demoName: 'a.dem', demoPath: 'C:/d/a.dem', expectedChecksum: 1 }],
+  });
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.cancel_map_download = () => {};
+    window.__failMap = null;
+    window.__mockInvokeHandlers.download_map = () => new Promise((_, reject) => {
+      window.__failMap = () => reject({ message: 'mirror served the wrong build', cancelled: false });
+    });
+  });
+  await page.evaluate(() => window.__banner(['C:/d/a.dem']));
+  await page.locator('#map-download-all-btn').click();
+  await expect(page.locator('#map-download-line')).toHaveText('Downloading dod_x…');
+  await page.locator('#map-download-cancel-btn').click();
+  await page.evaluate(() => window.__failMap());
+  await expect(page.getByText('Could not install dod_x: mirror served the wrong build')).toBeVisible();
+  await expect(page.getByText(/Download cancelled/)).toHaveCount(0);
+});

@@ -16,4 +16,4 @@ pub mod wad_fetch;
 
 pub use map_check::{MapReference, MapStatus, check_demo, map_reference};
 
-pub use map_fetch::{DEFAULT_MIRROR, FetchOutcome, fetch_map, map_url};
+pub use map_fetch::{DEFAULT_MIRROR, FetchMapError, FetchOutcome, fetch_map, map_url};
