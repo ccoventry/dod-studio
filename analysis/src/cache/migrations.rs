@@ -497,48 +497,6 @@ fn has_no_playback_time(time: f64, frames: f64) -> bool {
     time <= 0.0 && frames > 0.0
 }
 
-/// How much of an entry's start [`needs_full_parse_from_head`] reads: the
-/// stamp, `file_info` (a path) and the first fields of `demo_info`.
-pub const HEAD_PEEK_LEN: usize = 4096;
-
-/// Whether an entry from schema `version` is known, from its first
-/// [`HEAD_PEEK_LEN`] bytes, to need a full parse instead of an upgrade, so an
-/// estimate can price it right without reading megabytes (#1539). Two steps
-/// re-parse what the head shows, both from fields `demo_info` writes before
-/// the first 4 KB ends:
-/// - a v16 HLTV entry (`demo_info.map_checksum` 0), re-parsed by
-///   [`v16_to_v17`];
-/// - a v16 or v17 entry with frames but no playback time, re-parsed by
-///   [`v17_to_v18`] (#1541).
-pub fn needs_full_parse_from_head(version: u32, head: &[u8]) -> bool {
-    const ZERO_HEADER_CHECKSUM: &[u8] = b"\"map_checksum\":0,";
-    let hltv_without_checksum = || {
-        head.windows(ZERO_HEADER_CHECKSUM.len())
-            .any(|w| w == ZERO_HEADER_CHECKSUM)
-    };
-    let without_playback_time = || match (
-        head_number(head, b"\"playback_time\":"),
-        head_number(head, b"\"playback_frames\":"),
-    ) {
-        (Some(time), Some(frames)) => has_no_playback_time(time, frames),
-        _ => false,
-    };
-    match version {
-        16 => hltv_without_checksum() || without_playback_time(),
-        17 => without_playback_time(),
-        _ => false,
-    }
-}
-
-/// The number after `key` in an entry's head (compact JSON), when it is
-/// there whole.
-fn head_number(head: &[u8], key: &[u8]) -> Option<f64> {
-    let at = head.windows(key.len()).position(|w| w == key)? + key.len();
-    let rest = head.get(at..)?;
-    let end = rest.iter().position(|&b| b == b',' || b == b'}')?;
-    std::str::from_utf8(&rest[..end]).ok()?.parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,21 +728,6 @@ mod tests {
     }
 
     #[test]
-    fn a_v16_entrys_head_says_whether_it_is_an_hltv_one() {
-        let head = |checksum: u32| {
-            serde_json::to_string(
-                &json!({"demo_info": {"demo_type": "HLTV", "map_checksum": checksum, "x": 1}}),
-            )
-            .unwrap()
-        };
-        assert!(needs_full_parse_from_head(16, head(0).as_bytes()));
-        assert!(!needs_full_parse_from_head(16, head(7).as_bytes()));
-        assert!(!needs_full_parse_from_head(15, head(0).as_bytes()));
-        // v17 already has the server info's checksum: no re-parse for it.
-        assert!(!needs_full_parse_from_head(17, head(0).as_bytes()));
-    }
-
-    #[test]
     fn a_v16_entry_with_a_header_checksum_upgrades_and_an_hltv_one_is_reparsed() {
         let mut pov = json!({"demo_info": {"map_checksum": 2_149_000_000u64}});
         assert_eq!(v16_to_v17(&mut pov), Upgrade::Done);
@@ -820,61 +763,6 @@ mod tests {
         ] {
             assert_eq!(v17_to_v18(&mut value), Upgrade::NeedsReparse(MALFORMED));
         }
-    }
-
-    #[test]
-    fn an_entrys_head_says_whether_it_has_no_playback_time() {
-        // As the cache writes an entry: compact JSON, `playback_time` before
-        // `playback_frames` and `map_checksum`.
-        let head = |time: f32, frames: i32, checksum: u32| {
-            serde_json::to_string(&json!({"demo_info": {
-                "playback_time": time,
-                "playback_frames": frames,
-                "map_checksum": checksum,
-            }}))
-            .unwrap()
-        };
-        for version in [16, 17] {
-            assert!(needs_full_parse_from_head(
-                version,
-                head(0.0, 46_449, 7).as_bytes()
-            ));
-            assert!(!needs_full_parse_from_head(
-                version,
-                head(1325.6, 46_449, 7).as_bytes()
-            ));
-            assert!(!needs_full_parse_from_head(
-                version,
-                head(0.0, 0, 7).as_bytes()
-            ));
-        }
-        assert!(!needs_full_parse_from_head(
-            15,
-            head(0.0, 46_449, 7).as_bytes()
-        ));
-        // A head cut off inside the number says nothing.
-        let cut = head(0.0, 46_449, 7);
-        let cut = &cut.as_bytes()[..cut.find("46").unwrap() + 1];
-        assert!(!needs_full_parse_from_head(17, cut));
-    }
-
-    /// What the analysis writes: `playback_time` and `playback_frames` come
-    /// early enough in `demo_info` for the head peek to see them.
-    #[test]
-    fn the_fixtures_entry_shows_its_playback_time_in_the_head() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../test-fixtures/ci_fixture.dem"
-        );
-        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let mut analysis = Analysis::try_from_bytes(&bytes).unwrap();
-        let head = serde_json::to_string(&analysis).unwrap();
-        let head = &head.as_bytes()[..HEAD_PEEK_LEN.min(head.len())];
-        assert!(!needs_full_parse_from_head(17, head));
-        analysis.demo_info.playback_time = 0.0;
-        let head = serde_json::to_string(&analysis).unwrap();
-        let head = &head.as_bytes()[..HEAD_PEEK_LEN.min(head.len())];
-        assert!(needs_full_parse_from_head(17, head));
     }
 
     /// The chain up to v13, where the first run of steps ends (v14 to v16

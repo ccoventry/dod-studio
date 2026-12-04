@@ -29,6 +29,7 @@ pub async fn scan_directory(
     workers: Option<usize>,
     include_subfolders: Option<bool>,
 ) -> Result<scan_manager::ScanOutcome, String> {
+    SCANS_STARTED.fetch_add(1, Ordering::SeqCst);
     scan_manager::scan_directory_impl(
         app_handle,
         Arc::clone(&scan_state.is_scanning),
@@ -42,20 +43,45 @@ pub async fn scan_directory(
     .await
 }
 
+/// Counts scans started: an estimate still reading older cache entries when
+/// a scan starts has no one waiting for it and stops (#1619).
+static SCANS_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// What a rescan of `paths` has to do, for the rescan prompt's time line
 /// (#937): stats each demo and reads its older cache entries, whole when the
 /// first bytes don't settle it (#1619), opening no demo: a few hundred take a
 /// few seconds at most (longer on a slow or cloud drive, hence off the main
-/// thread).
+/// thread). Starting a scan stops it.
 #[tauri::command]
 pub async fn estimate_rescan(
     paths: Vec<String>,
 ) -> Result<analysis::cache::RescanEstimate, String> {
+    let scans_then = SCANS_STARTED.load(Ordering::SeqCst);
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        Ok(analysis::cache::RescanEstimate::new(
+        let started = std::time::Instant::now();
+        let estimate = analysis::cache::RescanEstimate::new_while(
             &native::analyzer_cache_root(),
             &paths,
-        ))
+            || SCANS_STARTED.load(Ordering::SeqCst) == scans_then,
+        );
+        let ms = started.elapsed().as_millis();
+        match estimate {
+            Some(e) => {
+                native::log_markdown(&messages::scan::rescan_estimate_line(
+                    paths.len(),
+                    (e.cached, e.upgradable, e.to_parse),
+                    ms,
+                ));
+                Ok(e)
+            }
+            None => {
+                native::log_markdown(&messages::scan::rescan_estimate_stopped_line(
+                    paths.len(),
+                    ms,
+                ));
+                Err(messages::scan::RESCAN_ESTIMATE_STOPPED.to_string())
+            }
+        }
     }))
     .await
 }

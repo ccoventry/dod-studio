@@ -191,40 +191,33 @@ pub fn has_older_entry(root: &Path, demo_path: &Path) -> bool {
 
 /// Whether `demo_path`'s older entry is one a step can't upgrade, so the
 /// rescan estimate prices it as a full parse, not a quick upgrade (#1539,
-/// #1619). It looks at the entry the upgrade itself would take (the newest
-/// older folder holding one for the file as it is now, as [`upgrade_named`]
-/// picks it). Its first few KB settle the cases they give away
-/// ([`migrations::needs_full_parse_from_head`]); for the rest the whole entry
-/// is read and run through the steps without writing anything
-/// ([`upgrade_entry_bytes`]), because the v19 and v20 steps decide from fields
-/// deep in the entry (a v19 entry's kills and mortality). Entries average
-/// about 240 KB (850 KB the largest, 2,700 v19 entries measured), so a
-/// project of a few hundred demos reads in about a second.
+/// #1619). It takes the entry the upgrade itself takes
+/// ([`newest_older_entry`]) and runs the steps on it in memory without writing
+/// anything ([`upgrade_entry_bytes`]), because the v19 and v20 steps decide
+/// from fields deep in the entry (a v19 entry's kills and mortality), so no
+/// peek at its start is enough. Entries average about 240 KB (852,653 bytes
+/// the largest of 1,350 v19 entries, measured 2026-12 on one machine's
+/// cache), so a project of a few hundred demos reads in a few seconds.
 fn older_entry_needs_parse(root: &Path, demo_path: &Path) -> bool {
-    use std::io::Read;
     let (Some(stamp), Some(name)) = (stamp(demo_path), entry_name(demo_path)) else {
         return false;
     };
+    newest_older_entry(root, &name, stamp)
+        .is_some_and(|(version, bytes)| upgrade_entry_bytes(version, &bytes).is_err())
+}
+
+/// The entry an upgrade of the file named `name` starts from: the newest
+/// older folder a step upgrades from that holds a readable entry for the file
+/// as it is now (`stamp`), with its schema. The one place that choice is made,
+/// so the estimate and the real upgrade can't disagree: an unreadable entry is
+/// skipped for the next older folder in both, and an entry that then fails to
+/// upgrade does not fall back to an older one.
+fn newest_older_entry(root: &Path, name: &str, stamp: (u64, u64)) -> Option<(u32, Vec<u8>)> {
     let prefix = stamp_prefix(stamp);
-    upgradable_versions()
-        .find_map(|v| {
-            let mut file = std::fs::File::open(version_dir(root, v).join(&name)).ok()?;
-            let mut head = Vec::with_capacity(migrations::HEAD_PEEK_LEN);
-            (&mut file)
-                .take(migrations::HEAD_PEEK_LEN as u64)
-                .read_to_end(&mut head)
-                .ok()?;
-            if !head.starts_with(prefix.as_bytes()) {
-                return None;
-            }
-            if migrations::needs_full_parse_from_head(v, &head) {
-                return Some(true);
-            }
-            // An entry that can't be read whole will fail the real upgrade too.
-            let mut bytes = head;
-            Some(file.read_to_end(&mut bytes).is_err() || upgrade_entry_bytes(v, &bytes).is_err())
-        })
-        .unwrap_or(false)
+    upgradable_versions().find_map(|v| {
+        let bytes = std::fs::read(version_dir(root, v).join(name)).ok()?;
+        bytes.starts_with(prefix.as_bytes()).then_some((v, bytes))
+    })
 }
 
 /// Upgrades `demo_path`'s entry from the newest older folder that has one for
@@ -242,13 +235,8 @@ fn upgrade_named(
     name: &str,
     stamp: (u64, u64),
 ) -> Result<(FileInfo, Analysis), NotUpgraded> {
-    let prefix = stamp_prefix(stamp);
-    let (version, bytes) = upgradable_versions()
-        .find_map(|v| {
-            let bytes = std::fs::read(version_dir(root, v).join(name)).ok()?;
-            bytes.starts_with(prefix.as_bytes()).then_some((v, bytes))
-        })
-        .ok_or(NotUpgraded::NoOlderEntry)?;
+    let (version, bytes) =
+        newest_older_entry(root, name, stamp).ok_or(NotUpgraded::NoOlderEntry)?;
     let entry = upgrade_entry_bytes(version, &bytes).map_err(NotUpgraded::NeedsReparse)?;
     if (entry.size_bytes, entry.modified_unix_secs) != stamp {
         return Err(NotUpgraded::NoOlderEntry);
@@ -349,8 +337,9 @@ impl WorkPlan {
 }
 
 /// What reading `demo_path` through the cache will take, from the stat and
-/// the first few hundred bytes of each candidate entry; the demo itself is
-/// never opened. `None` when the demo can't be read at all.
+/// the candidate entries (an older one read whole, since only its content
+/// shows whether its upgrade re-parses, #1619); the demo itself is never
+/// opened. `None` when the demo can't be read at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheState {
     /// A current entry for the file as it is now ([`is_fresh`]).
@@ -375,6 +364,17 @@ pub fn cache_state(root: &Path, demo_path: &Path) -> Option<CacheState> {
     })
 }
 
+/// Whether a scan will parse `demo_path` in full: no current entry, and no
+/// older one that upgrades (#1619). What the scan counts as a full read, so
+/// the read rate Studio learns from it is bytes parsed over time spent
+/// parsing, upgrades that ended in a re-parse included.
+pub fn is_full_read(root: &Path, demo_path: &Path) -> bool {
+    matches!(
+        cache_state(root, demo_path),
+        Some(CacheState::NeedsParse(_))
+    )
+}
+
 /// What a rescan of a list of demos has to do (#937): how many the cache has,
 /// how many it upgrades, and how many need a full parse, and their bytes. A
 /// demo that can't be read is in none of them: the scan skips it at once.
@@ -388,8 +388,22 @@ pub struct RescanEstimate {
 
 impl RescanEstimate {
     pub fn new<P: AsRef<Path>>(root: &Path, demos: &[P]) -> Self {
+        Self::new_while(root, demos, || true).unwrap_or_default()
+    }
+
+    /// As [`Self::new`], asking `keep_going` before each demo and giving up
+    /// with `None` once it says no: the estimate reads older entries whole
+    /// now (#1619), so one nobody waits for any more should stop.
+    pub fn new_while<P: AsRef<Path>>(
+        root: &Path,
+        demos: &[P],
+        keep_going: impl Fn() -> bool,
+    ) -> Option<Self> {
         let mut estimate = Self::default();
         for demo in demos {
+            if !keep_going() {
+                return None;
+            }
             match cache_state(root, demo.as_ref()) {
                 Some(CacheState::Current) => estimate.cached += 1,
                 Some(CacheState::Upgradable) => estimate.upgradable += 1,
@@ -400,7 +414,7 @@ impl RescanEstimate {
                 None => {}
             }
         }
-        estimate
+        Some(estimate)
     }
 }
 
@@ -981,6 +995,185 @@ mod tests {
             &fixture_entry(|_| {}),
         );
         assert_eq!(cache_state(&root, &demo), Some(CacheState::Upgradable));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_newest_entry_that_reparses_is_a_parse_though_an_older_one_would_upgrade() {
+        // The mirror of the test above: the upgrade stops at the newest entry
+        // (v18, a doubled time) and re-parses, never falling back to the v17 one that would upgrade.
+        let dir = scratch("newest_reparses");
+        let root = dir.join("cache");
+        let demo = dir.join("both.dem");
+        std::fs::write(&demo, b"both").unwrap();
+        let stamp = stamp(&demo).unwrap();
+        write_old(&root, 17, &demo, stamp, &fixture_entry(|_| {}));
+        write_old(
+            &root,
+            18,
+            &demo,
+            stamp,
+            &fixture_entry(|v| v["demo_info"]["playback_time"] = 9000.0.into()),
+        );
+        assert_eq!(cache_state(&root, &demo), Some(CacheState::NeedsParse(4)));
+        assert!(is_full_read(&root, &demo));
+        assert!(matches!(
+            upgrade(&root, &demo),
+            Err(NotUpgraded::NeedsReparse(_))
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_newest_entry_is_skipped_by_the_estimate_as_by_the_upgrade() {
+        // A directory where the v19 entry should be can't be read: both fall
+        // through to the v18 entry that upgrades.
+        let dir = scratch("unreadable_newest");
+        let root = dir.join("cache");
+        let demo = dir.join("d.dem");
+        std::fs::write(&demo, b"demo").unwrap();
+        let stamp = stamp(&demo).unwrap();
+        write_old(&root, 18, &demo, stamp, &fixture_entry(|_| {}));
+        std::fs::create_dir_all(version_dir(&root, 19).join(entry_name(&demo).unwrap())).unwrap();
+        assert_eq!(cache_state(&root, &demo), Some(CacheState::Upgradable));
+        assert!(upgrade(&root, &demo).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every file under `dir` with its bytes, in path order.
+    fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files = Vec::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(at) = todo.pop() {
+            for entry in std::fs::read_dir(at).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    todo.push(path);
+                } else {
+                    files.push((path.clone(), std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn the_estimate_writes_nothing_into_the_cache() {
+        let dir = scratch("estimate_writes_nothing");
+        let root = dir.join("cache");
+        for (version, name) in [(16, "a"), (17, "b"), (18, "c"), (19, "d")] {
+            let demo = dir.join(format!("{name}.dem"));
+            std::fs::write(&demo, name).unwrap();
+            write_old(
+                &root,
+                version,
+                &demo,
+                stamp(&demo).unwrap(),
+                &fixture_entry(|_| {}),
+            );
+        }
+        let before = snapshot(&root);
+        let demos: Vec<_> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|n| dir.join(format!("{n}.dem")))
+            .collect();
+        let estimate = RescanEstimate::new(&root, &demos);
+        assert_eq!(estimate.upgradable, 4);
+        assert_eq!(snapshot(&root), before);
+        assert!(!root.join(format!("v{SCHEMA_VERSION}")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_older_entry_is_a_parse_and_the_upgrade_agrees() {
+        let dir = scratch("damaged_entries");
+        let root = dir.join("cache");
+        let good = fixture_entry(|_| {});
+        let nested = "[".repeat(100_000);
+        let cases: [(&str, String); 5] = [
+            ("empty", String::new()),
+            ("null", "null".into()),
+            ("array", "[]".into()),
+            ("nested", nested),
+            ("truncated", good[..good.len() / 2].to_string()),
+        ];
+        for version in [16, 17, 18, 19] {
+            for (name, analysis) in &cases {
+                let demo = dir.join(format!("{name}{version}.dem"));
+                std::fs::write(&demo, b"x").unwrap();
+                write_old(&root, version, &demo, stamp(&demo).unwrap(), analysis);
+                assert_eq!(
+                    cache_state(&root, &demo),
+                    Some(CacheState::NeedsParse(1)),
+                    "{name} v{version}"
+                );
+                assert!(upgrade(&root, &demo).is_err(), "{name} v{version}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_estimate_stops_before_the_last_demo() {
+        let dir = scratch("cancelled_estimate");
+        let root = dir.join("cache");
+        let demos: Vec<_> = (0..5).map(|i| dir.join(format!("{i}.dem"))).collect();
+        for demo in &demos {
+            std::fs::write(demo, b"demo").unwrap();
+        }
+        let asked = std::cell::Cell::new(0);
+        let cancelled = RescanEstimate::new_while(&root, &demos, || {
+            asked.set(asked.get() + 1);
+            asked.get() <= 2
+        });
+        assert_eq!(cancelled, None);
+        assert_eq!(
+            asked.get(),
+            3,
+            "asked before each demo, stopped at the third"
+        );
+        let all = RescanEstimate::new_while(&root, &demos, || true).unwrap();
+        assert_eq!(all.to_parse, 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_demo_whose_older_entry_reparses_counts_as_a_full_read() {
+        // #1619: the scan's learned read rate must count the demos it
+        // actually parsed, upgrades that ended in a re-parse included.
+        let dir = scratch("full_read");
+        let root = dir.join("cache");
+        let [upgrades, reparses, none, fresh] =
+            ["up", "re", "none", "fresh"].map(|n| dir.join(format!("{n}.dem")));
+        for demo in [&upgrades, &reparses, &none, &fresh] {
+            std::fs::write(demo, b"demo").unwrap();
+        }
+        write_old(
+            &root,
+            19,
+            &upgrades,
+            stamp(&upgrades).unwrap(),
+            &fixture_entry(|_| {}),
+        );
+        write_old(
+            &root,
+            18,
+            &reparses,
+            stamp(&reparses).unwrap(),
+            &fixture_entry(|v| v["demo_info"]["playback_time"] = 9000.0.into()),
+        );
+        store(
+            &root,
+            &fresh,
+            &FileInfo::of(&fresh).unwrap(),
+            &Analysis::default(),
+        )
+        .unwrap();
+        assert!(!is_full_read(&root, &upgrades));
+        assert!(is_full_read(&root, &reparses));
+        assert!(is_full_read(&root, &none));
+        assert!(!is_full_read(&root, &fresh));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
