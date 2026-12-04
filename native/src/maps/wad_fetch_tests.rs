@@ -150,7 +150,7 @@ fn a_wad_no_install_has_and_no_mirror_serves_is_not_found_and_nothing_is_written
         &mut |_| {},
     )
     .unwrap_err();
-    assert!(matches!(err, GetWadError::NotFound { .. }), "{err:?}");
+    assert!(matches!(err, FetchWadError::NotFound { .. }), "{err:?}");
     assert!(!addon.exists());
 }
 
@@ -211,7 +211,7 @@ fn a_file_without_a_wad_header_is_not_installed() {
         &mut |_| {},
     )
     .unwrap_err();
-    assert!(matches!(err, GetWadError::NotAWad { .. }), "{err:?}");
+    assert!(matches!(err, FetchWadError::NotAWad { .. }), "{err:?}");
     assert!(!addon.join("x.wad").exists());
 }
 
@@ -238,7 +238,7 @@ fn a_wad_already_in_the_addon_folder_is_left_alone() {
 }
 
 #[test]
-fn getting_several_wads_answers_each_in_order() {
+fn fetching_several_wads_answers_each_in_order() {
     let dir = Scratch::new("wad_fetch_several");
     let other = dir.join("pre");
     std::fs::create_dir_all(other.join("dod")).unwrap();
@@ -337,7 +337,7 @@ fn a_mirror_that_stalls_and_no_install_has_it_says_it_stalled() {
         &mut |_| {},
     )
     .unwrap_err();
-    assert!(matches!(err, GetWadError::NotFound { .. }), "{err:?}");
+    assert!(matches!(err, FetchWadError::NotFound { .. }), "{err:?}");
     assert!(err.to_string().contains("sent nothing"), "{err}");
     assert!(!addon.join("x.wad").exists());
 }
@@ -377,7 +377,7 @@ fn a_cancel_mid_stall_stops_without_trying_the_installs_or_writing() {
     assert!(
         results
             .iter()
-            .all(|r| matches!(r, Err(GetWadError::Cancelled))),
+            .all(|r| matches!(r, Err(FetchWadError::Cancelled))),
         "{results:?}"
     );
     assert!(!addon.join("x.wad").exists());

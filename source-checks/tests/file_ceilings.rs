@@ -40,9 +40,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this
     // file's one job. Then to 1380 by #1569: a third DemoPlayer.dll build
-    // (2017, 7561) in its table. Then to 1390 by #1630: `player_and_build`,
-    // the one door to the demo player that `player` stays private behind.
-    ("goldsrc-hooks/src/demo_seek.rs", 1390),
+    // (2017, 7561) in its table.
+    ("goldsrc-hooks/src/demo_seek.rs", 1380),
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
 ];
@@ -71,4 +70,22 @@ fn hot_files_stay_under_their_ceiling() {
          another area out, or raise the number with a reason in the PR):\n{}",
         over.join("\n")
     );
+}
+
+#[test]
+fn a_cfg_test_item_in_the_middle_of_a_file_does_not_end_the_count() {
+    let path = workspace_root().join("goldsrc-hooks/src/example.rs");
+    let src = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "static LOCK: u8 = 0;",
+        "fn b() {}",
+        "#[cfg(test)]",
+        "#[path = \"x_tests.rs\"]",
+        "mod tests {",
+        "    fn t() {}",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &src), 4);
 }

@@ -195,16 +195,17 @@ export async function leaveOutOfReview(demoPaths, gamePath, { find = (...a) => d
 /**
  * The game's error box after a preview or Launch Game. When it is the
  * missing-WAD Fatal Error, the toast names the WAD and offers to get it;
- * any other box shows as it is. Returns whether it was a missing WAD.
+ * any other box shows as it is. `getGamePath` is read when the button is
+ * clicked, not when the box shows. Returns whether it was a missing WAD.
  */
-export function showErrorBox(text, { toast = showToast, get = fetchWads, gamePath } = {}) {
+export function showErrorBox(text, getGamePath, { toast = showToast, get = fetchWads } = {}) {
   const wad = wadFromErrorText(text);
   if (!wad) {
     toast(String(text || ''), 'error', 15000);
     return false;
   }
   toast(STRINGS.MAP_WADS.errorBoxToast(wad), 'error', 15000, {
-    action: { label: STRINGS.MAP_WADS.getOne(wad), onClick: () => get([wad], gamePath()) },
+    action: { label: STRINGS.MAP_WADS.getOne(wad), onClick: () => get([wad], getGamePath()) },
   });
   return true;
 }

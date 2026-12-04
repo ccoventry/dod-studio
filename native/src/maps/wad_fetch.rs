@@ -64,7 +64,7 @@ pub struct WadOutcome {
 
 /// Why a WAD could not be put in place.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GetWadError {
+pub enum FetchWadError {
     /// The name isn't a plain `<name>.wad`, so it can't go into a URL or a path.
     NotAWadName(String),
     /// Neither the mirror nor any install on this PC had it.
@@ -79,7 +79,7 @@ pub enum GetWadError {
     Cancelled,
 }
 
-impl std::fmt::Display for GetWadError {
+impl std::fmt::Display for FetchWadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let text = match self {
             Self::NotAWadName(name) => msg::not_a_wad_name(name),
@@ -119,9 +119,9 @@ pub fn is_safe_wad_name(name: &str) -> bool {
 /// lower case. The mirror's names are case-sensitive and lower case
 /// (`Anjou2.wad` is a 404 where `anjou2.wad` is there), while a map may spell
 /// the name either way (#1594 review).
-pub fn wad_url(mirror: &str, name: &str) -> Result<String, GetWadError> {
+pub fn wad_url(mirror: &str, name: &str) -> Result<String, FetchWadError> {
     if !is_safe_wad_name(name) {
-        return Err(GetWadError::NotAWadName(name.to_string()));
+        return Err(FetchWadError::NotAWadName(name.to_string()));
     }
     Ok(format!(
         "{}/{}",
@@ -181,7 +181,7 @@ pub fn fetch_wad(
     sources: &WadSources,
     control: Control<'_>,
     on_step: &mut dyn FnMut(WadStep),
-) -> Result<WadOutcome, GetWadError> {
+) -> Result<WadOutcome, FetchWadError> {
     let url = wad_url(&sources.mirror, name)?;
     if wads_in(&[addon_dir.to_path_buf()]).contains(&name.to_ascii_lowercase()) {
         return Ok(WadOutcome {
@@ -203,12 +203,12 @@ pub fn fetch_wad(
     });
     let (body, source) = match from_mirror {
         Ok(body) => (body, WadSource::Mirror(url)),
-        Err(DownloadError::Cancelled) => return Err(GetWadError::Cancelled),
+        Err(DownloadError::Cancelled) => return Err(FetchWadError::Cancelled),
         Err(mirror_error) => {
             let mirror_error = mirror_error.to_string();
             log_markdown(&msg::mirror_failed(name, &mirror_error));
             let Some(found) = find_wad_on_pc(name, &sources.installs) else {
-                return Err(GetWadError::NotFound {
+                return Err(FetchWadError::NotFound {
                     name: name.to_string(),
                     mirror: mirror_error,
                 });
@@ -217,12 +217,12 @@ pub fn fetch_wad(
         }
     };
     if !is_wad(&body) {
-        return Err(GetWadError::NotAWad {
+        return Err(FetchWadError::NotAWad {
             from: source_text(&source),
         });
     }
     if (control.is_cancelled)() {
-        return Err(GetWadError::Cancelled);
+        return Err(FetchWadError::Cancelled);
     }
     let installed = install(addon_dir, name, &body)?;
     Ok(WadOutcome {
@@ -273,8 +273,8 @@ fn download(
     })
 }
 
-fn copy_counted(from: &Path, on_step: &mut dyn FnMut(WadStep)) -> Result<Vec<u8>, GetWadError> {
-    let read_error = |e: std::io::Error| GetWadError::Read {
+fn copy_counted(from: &Path, on_step: &mut dyn FnMut(WadStep)) -> Result<Vec<u8>, FetchWadError> {
+    let read_error = |e: std::io::Error| FetchWadError::Read {
         path: from.to_path_buf(),
         error: e.to_string(),
     };
@@ -308,10 +308,10 @@ fn read_counted(
 
 /// Writes `body` to `<addon_dir>\<name>` through a `.part` file beside it,
 /// so a crash midway never leaves a half WAD the engine would stop on.
-fn install(addon_dir: &Path, name: &str, body: &[u8]) -> Result<PathBuf, GetWadError> {
+fn install(addon_dir: &Path, name: &str, body: &[u8]) -> Result<PathBuf, FetchWadError> {
     let target = addon_dir.join(name);
     let part = addon_dir.join(format!("{name}{PART_SUFFIX}"));
-    let failed = |path: &Path, e: std::io::Error| GetWadError::Write {
+    let failed = |path: &Path, e: std::io::Error| FetchWadError::Write {
         path: path.to_path_buf(),
         error: e.to_string(),
     };
@@ -333,14 +333,14 @@ fn install(addon_dir: &Path, name: &str, body: &[u8]) -> Result<PathBuf, GetWadE
 /// start, each WAD's outcome and the end with how long it took.
 /// `on_step(index, step)` hears each WAD's chunks (`index` from 0). Once
 /// `control` is cancelled, the WAD in hand and every later one answer
-/// [`GetWadError::Cancelled`].
+/// [`FetchWadError::Cancelled`].
 pub fn fetch_wads(
     names: &[String],
     addon_dir: &Path,
     sources: &WadSources,
     control: Control<'_>,
     on_step: &mut dyn FnMut(usize, WadStep),
-) -> Vec<Result<WadOutcome, GetWadError>> {
+) -> Vec<Result<WadOutcome, FetchWadError>> {
     let started = Instant::now();
     log_markdown(&msg::getting(names.len(), addon_dir.display()));
     let results: Vec<_> = names
@@ -348,7 +348,7 @@ pub fn fetch_wads(
         .enumerate()
         .map(|(index, name)| {
             let result = if (control.is_cancelled)() {
-                Err(GetWadError::Cancelled)
+                Err(FetchWadError::Cancelled)
             } else {
                 fetch_wad(name, addon_dir, sources, control, &mut |step| {
                     on_step(index, step)
@@ -369,7 +369,7 @@ pub fn fetch_wads(
     let ok = results.iter().filter(|r| r.is_ok()).count();
     if results
         .iter()
-        .any(|r| matches!(r, Err(GetWadError::Cancelled)))
+        .any(|r| matches!(r, Err(FetchWadError::Cancelled)))
     {
         log_markdown(msg::CANCELLED);
     }

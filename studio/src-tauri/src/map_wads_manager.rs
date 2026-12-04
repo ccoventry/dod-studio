@@ -68,7 +68,7 @@ pub struct WadResult {
 
 fn wad_result(
     name: &str,
-    result: Result<wad_fetch::WadOutcome, wad_fetch::GetWadError>,
+    result: Result<wad_fetch::WadOutcome, wad_fetch::FetchWadError>,
 ) -> WadResult {
     match result {
         Ok(outcome) => {
@@ -91,7 +91,7 @@ fn wad_result(
             source: None,
             from: None,
             installed_path: None,
-            cancelled: e == wad_fetch::GetWadError::Cancelled,
+            cancelled: e == wad_fetch::FetchWadError::Cancelled,
             error: Some(e.to_string()),
         },
     }
@@ -224,7 +224,7 @@ mod tests {
     fn a_failed_wad_carries_its_error_and_no_source() {
         let r = wad_result(
             "x.wad",
-            Err(wad_fetch::GetWadError::NotAWadName("x".into())),
+            Err(wad_fetch::FetchWadError::NotAWadName("x".into())),
         );
         assert!(r.source.is_none());
         assert!(r.error.is_some());
@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_cancelled_wad_says_so_to_the_frontend() {
-        let r = wad_result("x.wad", Err(wad_fetch::GetWadError::Cancelled));
+        let r = wad_result("x.wad", Err(wad_fetch::FetchWadError::Cancelled));
         let json = serde_json::to_value(&r).unwrap();
         assert_eq!(json["cancelled"], serde_json::json!(true));
         assert!(r.error.is_some());

@@ -79,7 +79,7 @@ describe("the game's error box (#1592)", () => {
   it('names the missing WAD and offers to get it', () => {
     const toast = vi.fn();
     const get = vi.fn();
-    expect(showErrorBox("Fatal Error: WARNING: couldn't open anjou2.wad", { toast, get, gamePath: () => 'C:/g/hl.exe' })).toBe(true);
+    expect(showErrorBox("Fatal Error: WARNING: couldn't open anjou2.wad", () => 'C:/g/hl.exe', { toast, get })).toBe(true);
     const [message, , , options] = toast.mock.calls[0];
     expect(message).toBe(STRINGS.MAP_WADS.errorBoxToast('anjou2.wad'));
     expect(options.action.label).toBe(STRINGS.MAP_WADS.getOne('anjou2.wad'));
@@ -87,9 +87,19 @@ describe("the game's error box (#1592)", () => {
     expect(get).toHaveBeenCalledWith(['anjou2.wad'], 'C:/g/hl.exe');
   });
 
+  it('reads the game path when the button is clicked, not when the box shows', () => {
+    const toast = vi.fn();
+    const get = vi.fn();
+    let path = 'C:/g1/hl.exe';
+    showErrorBox("Fatal Error: WARNING: couldn't open anjou2.wad", () => path, { toast, get });
+    path = 'C:/g2/hl.exe';
+    toast.mock.calls[0][3].action.onClick();
+    expect(get).toHaveBeenCalledWith(['anjou2.wad'], 'C:/g2/hl.exe');
+  });
+
   it('shows any other box as it is', () => {
     const toast = vi.fn();
-    expect(showErrorBox('Fatal Error: something else', { toast })).toBe(false);
+    expect(showErrorBox('Fatal Error: something else', () => 'C:/g/hl.exe', { toast })).toBe(false);
     expect(toast).toHaveBeenCalledWith('Fatal Error: something else', 'error', 15000);
   });
 });

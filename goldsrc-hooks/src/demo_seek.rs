@@ -884,8 +884,6 @@ pub struct Clock {
     pub time_scale: f32,
 }
 
-/// The demo player's clock, or `None` with no demo player (or one of a
-/// build this was not checked against).
 /// The demo player's `IDemoPlayer` interface, for checking a GameUI dialog
 /// points at the same player (#663).
 pub fn player_object() -> Option<*mut std::ffi::c_void> {
@@ -895,13 +893,12 @@ pub fn player_object() -> Option<*mut std::ffi::c_void> {
     None
 }
 
-/// The demo player and the engine build it was found in, or why there is
-/// none to trust; for modules that read a slot of the player themselves.
+/// The demo player and its engine build, or why none is to be trusted.
 #[cfg(target_arch = "x86")]
-pub(crate) fn player_and_build() -> Result<(*mut std::ffi::c_void, &'static Build), String> {
-    player::find()
-}
+pub(crate) use player::find as player_and_build;
 
+/// The demo player's clock, or `None` with no demo player (or one of a
+/// build this was not checked against).
 pub fn clock() -> Option<Clock> {
     #[cfg(target_arch = "x86")]
     return player::clock();
