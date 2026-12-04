@@ -366,3 +366,69 @@ fn every_field_of_the_kept_tables_is_written_even_when_empty() {
     .unwrap();
     assert_eq!(profile.as_object().unwrap().len(), 3);
 }
+
+#[test]
+fn removing_one_of_two_rows_with_the_same_key_gives_the_other_no_fields() {
+    let mut file = newer_file();
+    file["players"]["players"] = json!([
+        { "name": "bot", "future_row_field": "B1" },
+        { "name": "bot", "future_row_field": "B2" }
+    ]);
+    let loaded = read(&file.to_string()).unwrap();
+    let mut back = through_the_frontend(&loaded);
+    back.players.players.remove(0);
+    let out = saved(&back);
+    assert_eq!(out["players"]["players"].as_array().unwrap().len(), 1);
+    assert!(
+        out["players"]["players"][0]
+            .get("future_row_field")
+            .is_none(),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_player_is_told_once_which_values_were_kept_unread() {
+    let mut loaded = read(&file_with_unknown_values()).unwrap();
+    let first = loaded.kept.take_unread_notice();
+    assert!(!first.is_empty());
+    assert!(loaded.kept.take_unread_notice().is_empty());
+    let mut clean = read(&newer_file().to_string()).unwrap();
+    assert!(clean.kept.take_unread_notice().is_empty());
+}
+
+/// A typo in a kept table's name would silently keep nothing.
+#[test]
+fn every_kept_table_and_row_list_exists_in_the_settings() {
+    let settings = as_written(&AppSettings::default()).unwrap();
+    for path in KEPT_OBJECTS {
+        assert!(
+            settings.pointer(path).is_some_and(Value::is_object),
+            "{path}"
+        );
+    }
+    for (path, _) in KEPT_ROW_LISTS {
+        assert!(
+            settings.pointer(path).is_some_and(Value::is_array),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn adding_a_row_with_the_same_key_keeps_the_first_rows_fields() {
+    let mut file = newer_file();
+    file["players"]["players"] = json!([{ "name": "bot", "future_row_field": "B1" }]);
+    let loaded = read(&file.to_string()).unwrap();
+    let mut back = through_the_frontend(&loaded);
+    back.players
+        .players
+        .push(native::player_overrides::PlayerRow {
+            name: "bot".into(),
+            ..Default::default()
+        });
+    let out = saved(&back);
+    let rows = &out["players"]["players"];
+    assert_eq!(rows[0]["future_row_field"], json!("B1"), "{rows}");
+    assert!(rows[1].get("future_row_field").is_none(), "{rows}");
+}

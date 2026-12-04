@@ -305,6 +305,12 @@ async function addBuildFor(el, button, getGamePath) {
   render();
 }
 
+/** Whether a problem row's download shows in the banner's own step line and
+ *  bar: a map does, a WAD shows the bottom-left panel instead (#1617). */
+export function usesBannerStatus(problem) {
+  return problem?.state !== 'missingWads';
+}
+
 /**
  * Wire the banner's buttons once, at start-up.
  *
@@ -344,6 +350,8 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       if (!run || run.cancelled) return;
       run.cancelled = true;
       target.disabled = true;
+      // The line is hidden during a WAD step: the bottom-left panel says
+      // Cancelling there, and this keeps the text right for a map step.
       const line = el.querySelector('#map-download-line');
       if (line) line.textContent = STRINGS.MAPS.CANCELLING_LINE;
       showSliding(el.querySelector('#map-download-bar'));
@@ -388,9 +396,19 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       `<div id="map-download-status" style="display:flex; align-items:center; gap:8px; margin-top:6px;">
         <span id="map-download-line" style="flex:1"></span>
         <progress id="map-download-bar" style="width:160px;"></progress>
-        <button id="map-download-cancel-btn" type="button">${STRINGS.MAPS.CANCEL_BUTTON}</button>
+        <button id="map-download-cancel-btn" type="button" style="margin-left:auto;">${STRINGS.MAPS.CANCEL_BUTTON}</button>
       </div>`
     );
+
+    // The banner's own line and bar are for map downloads; a WAD has the
+    // bottom-left panel's, so two bars never show for one download (#1617).
+    // Cancel stays: it stops a WAD download too (#1616).
+    const showStatus = (shown) => {
+      for (const id of ['#map-download-line', '#map-download-bar']) {
+        const part = el.querySelector(id);
+        if (part) part.style.display = shown ? '' : 'none';
+      }
+    };
 
     // A map that just arrived may need WADs of its own: its demos are checked
     // again once the downloads end (#1594 review).
@@ -408,7 +426,8 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
         notInstalled.push(...(problem.state === 'missingWads' ? problem.wads : [problem.mapName]));
         continue;
       }
-      if (problem.state === 'missingWads') {
+      showStatus(usesBannerStatus(problem));
+      if (!usesBannerStatus(problem)) {
         const missing = await getWads(problem.wads, gamePath, { signal: run.wads.signal });
         if (missing.length === 0) problems.delete(key);
         continue;

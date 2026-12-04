@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use super::renderer::segment_runners::SegmentRunners;
 use super::renderer::thread_share::LiveThreadShare;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -81,6 +82,12 @@ pub struct RenderConfig {
     /// a job nothing schedules keeps its starting share.
     #[serde(skip)]
     pub live_thread_share: LiveThreadShare,
+    /// The render runners the scheduler grants the job while it runs
+    /// (#1512): a segmented render runs up to that many segments at once.
+    /// Per job, never saved; unlinked by default, so a job nothing schedules
+    /// runs one segment at a time.
+    #[serde(skip)]
+    pub segment_runners: SegmentRunners,
 }
 
 /// `RenderConfig::resumable_renders` for a config saved before it existed.
@@ -175,6 +182,7 @@ impl Default for RenderConfig {
             clip_tag: None,
             resumable_renders: true,
             live_thread_share: LiveThreadShare::default(),
+            segment_runners: SegmentRunners::default(),
         }
     }
 }

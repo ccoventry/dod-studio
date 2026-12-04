@@ -194,7 +194,7 @@ export function batchStarted() {
   render();
 }
 
-/** How the batch ended: `kind` is 'completed', 'cancelled' or 'error'. */
+/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'. */
 export function batchEnded(kind, text) {
   state = { ...(state || {}), endedAt: new Date(), kind, text: text || '' };
   render();

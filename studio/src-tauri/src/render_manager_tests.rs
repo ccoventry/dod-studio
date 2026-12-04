@@ -2,30 +2,6 @@ use super::autosave::fixtures::{autosave_job, session, settings};
 use super::*;
 
 #[test]
-fn renders_while_a_capture_runs_follow_the_setting_within_the_batchs_own_number() {
-    assert_eq!(concurrency_cap(4, None), 4);
-    assert_eq!(concurrency_cap(4, Some(1)), 1);
-    assert_eq!(concurrency_cap(4, Some(3)), 3);
-    // Never more than the Render tab's own number, never none.
-    assert_eq!(concurrency_cap(2, Some(4)), 2);
-    assert_eq!(concurrency_cap(4, Some(0)), 1);
-    assert_eq!(concurrency_cap(0, None), 1);
-    assert_eq!(concurrency_cap(0, Some(1)), 1);
-}
-
-/// #1438: while a capture holds for room on one drive, queued renders of
-/// takes there start first; the rest keep their order behind them.
-#[test]
-fn renders_that_free_the_held_drive_start_first() {
-    assert_eq!(
-        start_order([(0, false), (2, true), (3, false), (5, true)]),
-        vec![2, 5, 0, 3]
-    );
-    assert_eq!(start_order([(1, false), (4, false)]), vec![1, 4]);
-    assert!(start_order([]).is_empty());
-}
-
-#[test]
 fn the_scan_count_is_sent_at_most_every_33_ms_and_once_at_the_end() {
     let start = std::time::Instant::now();
     let at = |ms: u64| start + std::time::Duration::from_millis(ms);
@@ -184,6 +160,7 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
         clip_tag: None,
         resumable: handles.resumable.is_on(),
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     };
     let config = RenderConfig::default();
     assert!(job_config(&config, &jobs[0], per_job(&handles)).resumable_renders);
@@ -193,47 +170,6 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
         config.resumable_renders,
         "the batch's own config is not what decides"
     );
-}
-
-/// Three jobs with the given statuses, for the thread-share count.
-fn jobs_with(statuses: [&str; 3]) -> Vec<RenderJobRuntime> {
-    let mut jobs = recovered_jobs(&session(vec![
-        autosave_job("a", AutosaveJobStatus::Pending, true),
-        autosave_job("b", AutosaveJobStatus::Pending, true),
-        autosave_job("c", AutosaveJobStatus::Pending, true),
-    ]));
-    for (job, status) in jobs.iter_mut().zip(statuses) {
-        job.status = status.to_string();
-    }
-    jobs
-}
-
-/// The scheduler's end-of-pass count (#1512): once the other two have
-/// finished, the one still rendering shares with no one, so its next
-/// segment takes every thread.
-#[test]
-fn the_share_counts_only_the_renders_still_running() {
-    let all_three = jobs_with(["Rendering", "Rendering", "Rendering"]);
-    assert_eq!(share_for(&all_three, 0, 3, Game::Idle), 3);
-    let one_left = jobs_with(["Finished", "Rendering", "Failed"]);
-    assert_eq!(share_for(&one_left, 0, 3, Game::Idle), 1);
-    let none = jobs_with(["Finished", "Queued", "Cancelled"]);
-    assert_eq!(share_for(&none, 0, 3, Game::Idle), 1);
-}
-
-/// Jobs about to start in the pass count as running.
-#[test]
-fn the_share_counts_the_jobs_starting_this_pass() {
-    let one_running = jobs_with(["Rendering", "Queued", "Queued"]);
-    assert_eq!(share_for(&one_running, 2, 3, Game::Idle), 3);
-}
-
-/// #861: while a capture records, the share stays the batch's however many
-/// renders are left.
-#[test]
-fn while_capturing_the_share_stays_the_batchs() {
-    let one_left = jobs_with(["Finished", "Rendering", "Finished"]);
-    assert_eq!(share_for(&one_left, 0, 3, Game::Capturing), 3);
 }
 
 /// A running job reads the share the scheduler sets after it started, so
@@ -255,6 +191,7 @@ fn a_started_job_follows_the_schedulers_thread_share() {
             clip_tag: None,
             resumable: true,
             live_thread_share: live.clone(),
+            segment_runners: Default::default(),
         },
     );
     live.set(1);
@@ -334,6 +271,7 @@ fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
         clip_tag: None,
         resumable: true,
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     };
     assert!(follower.apply(&mut config).is_none());
     assert_eq!(

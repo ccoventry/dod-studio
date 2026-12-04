@@ -16,7 +16,8 @@ use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::{RenderJobStatus as AutosaveJobStatus, RenderSessionData};
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
 use native::hlcr::config::{RenderCodec, RenderConfig};
-use native::hlcr::renderer::thread_share::{Game, LiveThreadShare, ShareCount, thread_share};
+use native::hlcr::renderer::segment_runners::SegmentRunners;
+use native::hlcr::renderer::thread_share::{Game, LiveThreadShare};
 use native::hlcr::renderer::{
     RenderUpdate, RenderWakeLock, hold_render_wake_lock, job_peak_reservation_estimate,
     job_reservation_estimate, run_render_job,
@@ -46,6 +47,10 @@ use autosave::{
     RecoverySettings, autosave_entry, autosave_path, recovered_config, recovered_jobs,
     recovery_summary, save_autosave, write_autosave,
 };
+
+#[path = "render_slots.rs"]
+mod slots;
+use slots::{RunnerBook, ShareFor, concurrency_cap, share_for, start_order};
 
 /// Codec is a string id ("prores" (HQ) | "prores_422" | "prores_lt" |
 /// "prores_4444" | "dnxhr" | "h264" | "h264_nvenc" | ...) mapped
@@ -371,45 +376,6 @@ pub struct RenderManager {
     ffmpeg: LiveFfmpegPath,
 }
 
-/// What the scheduler may run at once: the batch's own number, or, while a
-/// capture runs, Render While Capturing's "Renders at once" (at least one, at most
-/// the batch's own number). Each of those renders still gets the threads one
-/// of the batch's usual renders would (the scheduler's `thread_share`), so
-/// the setting decides how much of the machine the renders take from the
-/// game: one render at 4 at once measured ~1/3 of a 16-thread CPU busy.
-fn concurrency_cap(configured: usize, while_capturing: Option<usize>) -> usize {
-    let configured = configured.max(1);
-    match while_capturing {
-        Some(renders) => configured.min(renders.max(1)),
-        None => configured,
-    }
-}
-
-/// The order queued jobs start in, given each one's index in the list and
-/// whether its take is on the drive a held capture waits on: those first,
-/// since only they free its room (#1438), then the rest, each in list order.
-fn start_order(queued: impl IntoIterator<Item = (usize, bool)>) -> Vec<usize> {
-    let (first, rest): (Vec<_>, Vec<_>) = queued.into_iter().partition(|&(_, on)| on);
-    first.into_iter().chain(rest).map(|(i, _)| i).collect()
-}
-
-/// The thread share for the jobs as they stand plus `starting` about to
-/// start: the Rendering ones and those, or while a capture records, the
-/// batch's own `batch_renders` (`thread_share`, #1512).
-fn share_for(
-    jobs: &[RenderJobRuntime],
-    starting: usize,
-    batch_renders: usize,
-    game: Game,
-) -> usize {
-    let rendering = jobs.iter().filter(|j| j.status == "Rendering").count();
-    thread_share(ShareCount {
-        running: rendering + starting,
-        batch_renders,
-        game,
-    })
-}
-
 /// One render job of a take, for Render While Capturing's space check (#861).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TakeRender {
@@ -437,13 +403,15 @@ struct SchedulerHandles {
 /// What one job's config takes from the moment it starts rather than from
 /// the batch's: the export folders (#1430) and "Resumable renders" (#1451)
 /// as Settings has them now, its share of the threads (and the live one its
-/// segments recount from, #1512), and its clip tag.
+/// segments recount from, #1512), the runners its segments may use (#1512),
+/// and its clip tag.
 struct PerJob {
     export_directories: Vec<PathBuf>,
     thread_share: usize,
     clip_tag: Option<String>,
     resumable: bool,
     live_thread_share: LiveThreadShare,
+    segment_runners: SegmentRunners,
 }
 
 /// The config `job` renders with: codec and fps from the job itself, not
@@ -460,6 +428,7 @@ fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) ->
         clip_tag: per_job.clip_tag,
         resumable_renders: per_job.resumable,
         live_thread_share: per_job.live_thread_share,
+        segment_runners: per_job.segment_runners,
         ..config.clone()
     }
 }
@@ -959,11 +928,12 @@ fn apply_render_update(
 
 /// Concurrent job scheduler — ports dev's `HlcrState::update_channels`
 /// per-frame scheduling loop (`hlcr/ui.rs`, deleted at HEAD) to a periodic
-/// async poll: starts queued jobs up to `max_concurrent_renders`, sharing
-/// the CPU threads between the renders running (`share_for`, so a lone job
-/// gets them all) and keeping that share current for running segmented
-/// renders (#1512), and tears down (wake lock, autosave lockfile) once
-/// nothing is Rendering or Queued.
+/// async poll: starts queued jobs up to `max_concurrent_renders` FFmpegs,
+/// gives the runners no queued job needs to running segmented renders'
+/// segments (`RunnerBook`, #1512), sharing the CPU threads between the
+/// FFmpegs running (`share_for`, so a lone one gets them all) and keeping
+/// that share current for the segments (#1512), and tears down (wake lock,
+/// autosave lockfile) once nothing is Rendering or Queued.
 fn spawn_scheduler(
     app: AppHandle,
     handles: SchedulerHandles,
@@ -986,6 +956,8 @@ fn spawn_scheduler(
         // The thread share every job of this run follows (#1512), set at the
         // end of each pass.
         let live_thread_share = LiveThreadShare::new(config.max_concurrent_renders.max(1));
+        // Each running job's runners (#1512), regranted at the end of each pass.
+        let mut runner_book = RunnerBook::default();
 
         loop {
             // Studio is closing (#1439): its way out has stopped the renders
@@ -1056,7 +1028,9 @@ fn spawn_scheduler(
             ffmpeg.apply_for(&app, &mut config, handles.resumable.is_on());
             let started_any = {
                 let mut guard = lock_or_recover(&handles.jobs);
-                let active_count = guard.iter().filter(|j| j.status == "Rendering").count();
+                // FFmpegs, not rows: a segmented render may run several (#1512).
+                runner_book.forget_ended(&guard);
+                let active_count = runner_book.occupied(&guard);
                 let mut started = 0usize;
                 // Checked again under the lock: the way out may have begun
                 // since the top of this pass.
@@ -1067,8 +1041,12 @@ fn spawn_scheduler(
                     // The renders running once these start, so a lone job
                     // gets every thread instead of only 1/max of them; while
                     // a capture runs (#861), one usual render's share.
-                    let starting_share =
-                        share_for(&guard, jobs_starting, config.max_concurrent_renders, game);
+                    let rendering = guard.iter().filter(|j| j.status == "Rendering").count();
+                    let starting_share = share_for(
+                        rendering + jobs_starting,
+                        config.max_concurrent_renders,
+                        game,
+                    );
                     // Before any job starts: one spawned in this pass must
                     // not read the share of the pass before (#1512).
                     live_thread_share.set(starting_share);
@@ -1144,6 +1122,7 @@ fn spawn_scheduler(
                                     clip_tag,
                                     resumable: handles.resumable.is_on(),
                                     live_thread_share: live_thread_share.clone(),
+                                    segment_runners: runner_book.link(&job_id),
                                 },
                             );
                             let tx2 = tx.clone();
@@ -1163,11 +1142,19 @@ fn spawn_scheduler(
                         }
                     }
                 }
-                // Every pass, not only when a job starts: a segmented
-                // render's next segment takes the threads the renders that
-                // finished left (#1512), or keeps the batch's share while a
-                // capture runs.
-                live_thread_share.set(share_for(&guard, 0, config.max_concurrent_renders, game));
+                // Every pass, not only when a job starts: with nothing
+                // queued, free runners go to running segmented renders, and
+                // a segment's threads follow the FFmpegs running (#1512), or
+                // keep the batch's share while a capture runs.
+                runner_book.regrant(
+                    &guard,
+                    max_concurrent,
+                    ShareFor {
+                        live: &live_thread_share,
+                        batch_renders: config.max_concurrent_renders,
+                        game,
+                    },
+                );
                 started > 0
             };
             for (take_folder, attempt) in attempts_started {
@@ -1404,6 +1391,7 @@ async fn scan_and_merge(
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     };
     let new_job_settings = NewJobSettings {
         codec: config.target_codec,
@@ -1583,8 +1571,9 @@ pub async fn start_queued_render(
                 crate::take_cleanup_manager::RoomFor::Finish,
                 need,
                 None,
+                crate::take_cleanup_manager::ShortReport::Report,
                 |_, _, _| {},
-            )
+            );
         }))
         .await;
     }

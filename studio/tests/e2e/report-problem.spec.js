@@ -117,6 +117,149 @@ test('closing and opening again keeps the text, the ticks and the send buttons',
   await expect(page.locator('#report-github-btn')).toBeVisible();
 });
 
+test('Start a new report shows only after a save and clears the form for a second report (#1621)', async ({ page }) => {
+  await openDialog(page);
+  const fresh = page.locator('#report-new-btn');
+  await page.locator('input[name="report-where"][value="game"]').check();
+  await page.locator('#report-description').fill('Freezes on load');
+  await expect(fresh).toBeHidden();
+  await page.locator('#report-save-btn').click();
+  await expect(page.locator('#report-saved')).toBeVisible();
+  await expect(fresh).toBeVisible();
+
+  // A dump written while the dialog stays open is offered to the new report.
+  await page.evaluate(() => {
+    const listed = window.__mockInvokeHandlers.report_files();
+    const dump = { path: 'D/hl.exe.6000.dmp', name: 'hl.exe.6000.dmp', kind: 'crash_dump', size_bytes: 1024, kept_bytes: null, modified_unix_secs: 3 };
+    window.__mockInvokeHandlers.report_files = () => ({ ...listed, files: [...listed.files, dump] });
+  });
+  const listings = (await calls(page, 'report_files')).length;
+  await fresh.click();
+  await expect(page.locator('#report-description')).toHaveValue('');
+  await expect(page.locator('#report-saved')).toBeHidden();
+  await expect(page.locator('#report-save-btn')).toBeDisabled();
+  await expect(fresh).toBeHidden();
+  await expect(page.locator('input[name="report-where"][value="studio"]')).toBeChecked();
+  await expect(page.locator('#report-files li')).toHaveCount(4);
+  expect((await calls(page, 'report_files')).length).toBe(listings + 1);
+  expect(await ticked(page)).toEqual(['L/activity_20261130.md']);
+  await expect(page.locator('#report-description')).toBeFocused();
+  await expect.poll(async () => (await calls(page, 'log_frontend_event')).map((c) => c.args.message))
+    .toContain('Report a problem: started a new report');
+
+  // Closing and opening again keeps the fresh form, not the first report.
+  await page.locator('#report-close-btn').click();
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await expect(page.locator('#report-files li')).toHaveCount(4);
+  await expect(page.locator('#report-description')).toHaveValue('');
+  await expect(fresh).toBeHidden();
+});
+
+test('Start a new report hides while the form holds anything the saved zip does not (#1621)', async ({ page }) => {
+  await openDialog(page);
+  const fresh = page.locator('#report-new-btn');
+  const text = page.locator('#report-description');
+  await text.fill('Freezes on load');
+  await page.locator('#report-save-btn').click();
+  await expect(fresh).toBeVisible();
+  await expect(fresh).toHaveAttribute('title', /Clears the text/);
+  const [newBox, closeBox] = await Promise.all([fresh.boundingBox(), page.locator('#report-close-btn').boundingBox()]);
+  expect(newBox.x).toBeLessThan(closeBox.x);
+
+  await text.fill('Freezes on load. And two more paragraphs.');
+  await expect(fresh).toBeHidden();
+  await text.fill('Freezes on load');
+  await expect(fresh).toBeVisible();
+
+  await page.locator('input[name="report-where"][value="game"]').check();
+  await expect(fresh).toBeHidden();
+  await page.locator('input[name="report-where"][value="studio"]').check();
+  await expect(fresh).toBeVisible();
+
+  await page.locator('#report-files input[type=checkbox]').first().uncheck();
+  await expect(fresh).toBeHidden();
+  await expect(text).toHaveValue('Freezes on load');
+});
+
+test('Start a new report is off while a second save runs (#1621)', async ({ page }) => {
+  await openDialog(page);
+  await page.locator('#report-description').fill('x');
+  await page.locator('#report-save-btn').click();
+  await expect(page.locator('#report-new-btn')).toBeVisible();
+  await page.evaluate(() => { window.__mockInvokeHandlers.save_problem_report = () => new Promise(() => {}); });
+  await page.locator('#report-save-btn').click();
+  await expect(page.locator('#report-new-btn')).toBeDisabled();
+});
+
+test('Start a new report stays when a newer dump or a new log is listed after the save (#1621)', async ({ page }) => {
+  await openDialog(page);
+  const fresh = page.locator('#report-new-btn');
+  await page.locator('input[name="report-where"][value="game"]').check();
+  await page.locator('#report-files input[data-path="D/hl.exe.5328.dmp"]').check();
+  await page.locator('#report-description').fill('Crashed on load');
+  await page.locator('#report-save-btn').click();
+  await expect(fresh).toBeVisible();
+
+  // The game crashes again: only the newest dump is listed, and a new day's log appears.
+  await page.evaluate(() => {
+    const listed = window.__mockInvokeHandlers.report_files();
+    const files = listed.files.map((f) => (f.kind === 'crash_dump' ? { ...f, path: 'D/hl.exe.6000.dmp', name: 'hl.exe.6000.dmp', modified_unix_secs: 9 } : f));
+    files.push({ path: 'L/activity_20261201.md', name: 'activity_20261201.md', kind: 'activity_log', size_bytes: 1024, kept_bytes: null, modified_unix_secs: 9 });
+    window.__mockInvokeHandlers.report_files = () => ({ ...listed, files });
+  });
+  await page.locator('#report-close-btn').click();
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await expect(page.locator('#report-files li')).toHaveCount(4);
+  await expect(page.locator('#report-description')).toHaveValue('Crashed on load');
+  await expect(fresh).toBeVisible();
+
+  await fresh.click();
+  await expect(page.locator('#report-description')).toHaveValue('');
+
+  // A tick the player changes still hides it.
+  await page.locator('#report-description').fill('Second');
+  await page.locator('#report-save-btn').click();
+  await expect(fresh).toBeVisible();
+  await page.locator('#report-files input[type=checkbox]').first().uncheck();
+  await expect(fresh).toBeHidden();
+});
+
+test('a tick made while Start a new report reads the files again is kept (#1621)', async ({ page }) => {
+  await openDialog(page);
+  await page.locator('#report-description').fill('x');
+  await page.locator('#report-save-btn').click();
+  await expect(page.locator('#report-new-btn')).toBeVisible();
+  await page.evaluate(() => {
+    const listed = window.__mockInvokeHandlers.report_files();
+    window.__mockInvokeHandlers.report_files = () => new Promise((resolve) => { window.__releaseListing = () => resolve(listed); });
+  });
+  await page.locator('#report-new-btn').click();
+  await expect(page.locator('#report-files-status')).toHaveText('Looking for the logs…');
+  await page.locator('input[name="report-where"][value="game"]').check();
+  const hook = page.locator('#report-files input[data-path="L/dodstudio_goldsrc_hooks_20261130.log"]');
+  await expect(hook).toBeChecked();
+  await hook.uncheck();
+  await page.evaluate(() => window.__releaseListing());
+  await expect(page.locator('#report-files-status')).toBeHidden();
+  await expect(page.locator('#report-files input[data-path="L/dodstudio_goldsrc_hooks_20261130.log"]')).not.toBeChecked();
+});
+
+test('file rows drawn while a save runs are off (#1621)', async ({ page }) => {
+  await page.addInitScript(() => {
+    const first = window.__mockInvokeHandlers.report_files;
+    window.__mockInvokeHandlers.report_files = () => new Promise((resolve) => { window.__releaseListing = () => resolve(first()); });
+    window.__mockInvokeHandlers['plugin:dialog|save'] = () => new Promise(() => {});
+  });
+  await page.goto('/index.html');
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await page.locator('#report-description').fill('x');
+  await page.locator('#report-save-btn').click();
+  await page.evaluate(() => window.__releaseListing());
+  await expect(page.locator('#report-files li')).toHaveCount(3);
+  for (const box of await page.locator('#report-files input[type=checkbox]').all()) await expect(box).toBeDisabled();
+  for (const show of await page.locator('#report-files .report-file-show').all()) await expect(show).toBeDisabled();
+});
+
 test('the list says it is looking while the logs are read, not that none were found', async ({ page }) => {
   await page.addInitScript(() => {
     window.__mockInvokeHandlers.report_files = () => new Promise(() => {});

@@ -33,14 +33,14 @@ import { computeRequiredCaptureBytes, bytesPerFrameFor, obsBytesPerSecond } from
 import { readKillGaps, estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
 import { uiStatusText } from './status_line.js';
 import { createCapturePrecheck } from './capture_precheck.js';
-import { createCaptureProgress, endKind, completedToast } from './capture_progress.js';
+import { createCaptureProgress, endKind, completedToast, stopToast } from './capture_progress.js';
 import { clipVerdictToasts, shortClipCount } from './clip_verdict_toasts.js';
 import { takesShortfallToast } from './takes_shortfall_toast.js';
 import { startObsDropRate } from './obs_drop_rate.js';
 import { startKillfeedLayoutWarning } from './killfeed_layout_warning.js';
 import { refreshAfterTyping } from './input_refresh.js';
 import { isObsTestBatch } from './obs_test_flag.js';
-import { takeCleanupMakesRoom } from './take_cleanup.js';
+import { takeCleanupMakesRoom, onTakesFreedSpace } from './take_cleanup.js';
 import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
 import { usableCaptureBytes, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
@@ -486,7 +486,7 @@ function currentCaptureSetup() {
   const lists = getCommandsState();
   return {
     mode,
-    codecLabel: codecEl?.selectedOptions?.[0]?.textContent?.trim() || '',
+    codecLabel: [...(codecEl?.options ?? [])].find((o) => o.value === codecEl.value)?.textContent?.trim() || '',
     obsFps: numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
     // 0 when empty: the strip says so rather than naming a rate.
     agrFps: numberField('#config-agr-fps', 0, { integer: true, positive: true }),
@@ -938,7 +938,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     // Deleted takes free space on the Destinations drives: "Capture Output
     // Free" reads it again (the backend's free-space cache is already dropped).
     // currentOnBatchFinished is that figure's refresh (see its declaration).
-    listen('take_cleanup_done', () => {
+    onTakesFreedSpace(listen, () => {
       refreshLaunchGuard();
       if (currentOnBatchFinished) currentOnBatchFinished();
     });
@@ -978,8 +978,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           const errorBody = STRINGS.CAPTURE.captureErrorToast(uiStatusText(payload.status) || STRINGS.CAPTURE.CAPTURE_ERROR_STATUS_DEFAULT);
           showToast(errorBody, "error");
           notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, errorBody);
-        } else if (kind === 'cancelled') {
-          showToast(STRINGS.CAPTURE.BATCH_CANCELLED_TOAST, "info");
+        } else if (kind === 'cancelled' || kind === 'room_stop') {
+          const t = stopToast(kind, payload); showToast(t.text, t.type, t.ms);
         } else {
           // Success only when every clip landed whole (#1401).
           const done = completedToast(payload);

@@ -1,4 +1,4 @@
-use super::lines::slip_line;
+use super::lines::{hold_reason, slip_line};
 use super::*;
 use native::hlcr::capture_room::{RoomDecision, RoomInputs, decide};
 
@@ -312,11 +312,12 @@ fn the_unplanned_line_fits_the_batch() {
 fn check(needed_bytes: u64, free_bytes: u64) -> Check {
     Check {
         decision: RoomDecision::Continue,
-        resume: false,
+        resume_bytes: needed_bytes,
         needed_bytes,
         free_bytes,
         next_clip_bytes: 0,
         writing_bytes: 0,
+        finished_takes: 0,
     }
 }
 
@@ -459,6 +460,53 @@ fn a_stuck_hold_gives_the_reason_for_how_it_is_stuck() {
         ),
         crate::messages::capture::room_idle_reason(3, "F:", format_gb(4 * GB))
     );
+}
+
+/// #1684: a stop is short by something, so a few MB never print as
+/// "needs 0.0 GB more".
+#[test]
+fn a_stuck_hold_never_says_it_needs_nothing() {
+    for short_bytes in [0, 1, 30 * 1024 * 1024] {
+        for why in [
+            Stuck::CannotFit { short_bytes },
+            Stuck::Idle { short_bytes },
+        ] {
+            let line = stuck_reason(7, "G:", why);
+            assert!(!line.contains("0.0 GB"), "{line}");
+            assert!(line.contains("0.1 GB"), "{line}");
+        }
+    }
+}
+
+/// #1684: the holding line words its decision instead of printing its name
+/// ("CannotFit { short_bytes: .. }").
+#[test]
+fn the_holding_line_words_why_it_holds() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    let hold = hold_reason(&RoomDecision::Hold {
+        short_bytes: GB,
+        reclaimable_bytes: 3 * GB,
+    });
+    assert_eq!(
+        hold,
+        crate::messages::capture::room_hold_short_reclaimable("1.0 GB", "3.0 GB")
+    );
+    let past = hold_reason(&RoomDecision::CannotFit {
+        short_bytes: 2 * GB,
+    });
+    assert_eq!(
+        past,
+        crate::messages::capture::room_hold_short_past_takes("2.0 GB")
+    );
+    for line in [hold, past, hold_reason(&RoomDecision::Continue)] {
+        let full =
+            crate::messages::capture::room_holding_after_clip(2, "17.1 GB", "16.3 GB", &line);
+        assert!(
+            !full.contains("CannotFit") && !full.contains("Hold {"),
+            "{full}"
+        );
+        assert!(!full.contains("Continue"), "{full}");
+    }
 }
 
 /// #1613: an unplanned take has no planned figure to learn a share against:
@@ -648,4 +696,43 @@ fn a_block_keeps_the_drive_key_its_folder_has_once_written() {
     let live = volume_of(&folder);
     assert!(!live.is_empty());
     assert_eq!(blocks[0].volume, live);
+}
+
+/// #1685: the reason is in the slot by the time the cancel flag is up, so the
+/// engine that sees the flag never reads it as the user's Cancel.
+#[test]
+fn a_stop_for_room_leaves_its_reason_where_the_engine_reads_it() {
+    let cause = native::capture_engine::StopCause::default();
+    let cancel = AtomicBool::new(false);
+    stop_for_room(
+        &cause,
+        &cancel,
+        13,
+        "clip 13 needs 1.0 GB more on G:".into(),
+    );
+    assert!(cancel.load(Ordering::Relaxed));
+    assert_eq!(
+        cause.get(),
+        Some(native::capture_engine::StopReason::Room {
+            clip: 13,
+            why: "clip 13 needs 1.0 GB more on G:".into()
+        })
+    );
+}
+
+/// A Cancel that came first stays a Cancel: no room reason is set after it.
+#[test]
+fn a_stop_for_room_after_the_users_cancel_sets_no_reason() {
+    let cause = native::capture_engine::StopCause::default();
+    let cancel = AtomicBool::new(true);
+    stop_for_room(&cause, &cancel, 13, "no room".into());
+    assert_eq!(cause.get(), None);
+}
+
+/// A watcher that outlives its batch, or meets a Cancel, may not stop.
+#[test]
+fn the_room_watch_stops_only_a_running_batch_nobody_cancelled() {
+    assert!(stop_allowed(false, &AtomicBool::new(false)));
+    assert!(!stop_allowed(true, &AtomicBool::new(false)));
+    assert!(!stop_allowed(false, &AtomicBool::new(true)));
 }

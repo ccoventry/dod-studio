@@ -72,7 +72,117 @@ pub fn steam_language() -> Option<String> {
         .filter(|l| !l.is_empty())
 }
 
-/// One value from `reg query`, as text. No new dependency for two reads.
+/// The Steam account names this PC remembers, as a problem report hides
+/// them (#1621): the one signed in last (`AutoLoginUser`) and every
+/// `AccountName` in `config\loginusers.vdf`, each once. Empty without Steam.
+pub fn remembered_accounts() -> Vec<String> {
+    let loginusers = steam_dir().and_then(|dir| read_loginusers(&dir));
+    accounts_from(reg_value(STEAM_KEY, "AutoLoginUser"), loginusers.as_deref())
+}
+
+/// The biggest `loginusers.vdf` read: a few accounts take a few KB.
+const MAX_LOGINUSERS_BYTES: u64 = 1024 * 1024;
+
+/// `<Steam>\config\loginusers.vdf` as text, or `None` when it is missing
+/// or too big. A byte that is not UTF-8 (an old persona name in another
+/// code page) becomes `�` rather than losing every account in the file.
+fn read_loginusers(steam_dir: &std::path::Path) -> Option<String> {
+    let path = steam_dir.join("config").join("loginusers.vdf");
+    let len = std::fs::metadata(&path).ok()?.len();
+    if len > MAX_LOGINUSERS_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The account names in `auto_login` and in a `loginusers.vdf`'s text,
+/// each once (any case), in that order.
+fn accounts_from(auto_login: Option<String>, loginusers: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let listed = loginusers.into_iter().flat_map(account_names);
+    for name in auto_login.into_iter().chain(listed) {
+        let name = name.trim().to_string();
+        if !name.is_empty() && !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// A token of Steam's KeyValues text (`loginusers.vdf`).
+#[derive(Debug, PartialEq, Eq)]
+enum VdfToken {
+    /// A quoted string, with `\"` and `\\` read as the character escaped.
+    Text(String),
+    Open,
+    Close,
+}
+
+/// `vdf` as tokens. Line breaks mean nothing, so a file on one line or
+/// with a value on the line after its key reads the same; a quote escaped
+/// inside a profile name (`six\" tall`) does not end its string, so it
+/// cannot shift every token after it. An unclosed string ends the text.
+fn vdf_tokens(vdf: &str) -> Vec<VdfToken> {
+    let mut tokens = Vec::new();
+    let mut chars = vdf.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' => tokens.push(VdfToken::Open),
+            '}' => tokens.push(VdfToken::Close),
+            '"' => {
+                let mut text = String::new();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => text.extend(chars.next()),
+                        _ => text.push(c),
+                    }
+                }
+                tokens.push(VdfToken::Text(text));
+            }
+            _ => {}
+        }
+    }
+    tokens
+}
+
+/// How deep an account's keys sit in `loginusers.vdf`: inside `"users"`
+/// and the account's own block.
+const ACCOUNT_DEPTH: usize = 2;
+
+/// The value of every `"AccountName"` key at the account level of a
+/// `loginusers.vdf`. Keys and values pair up in order (a key followed by
+/// `{` opens a block and has no value), so a profile named `AccountName`
+/// is a value, never a key.
+fn account_names(vdf: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut key: Option<String> = None;
+    for token in vdf_tokens(vdf) {
+        match token {
+            VdfToken::Open => {
+                depth += 1;
+                key = None;
+            }
+            VdfToken::Close => {
+                depth = depth.saturating_sub(1);
+                key = None;
+            }
+            VdfToken::Text(text) => match key.take() {
+                None => key = Some(text),
+                Some(k) => {
+                    if depth == ACCOUNT_DEPTH && k.eq_ignore_ascii_case("AccountName") {
+                        out.push(text);
+                    }
+                }
+            },
+        }
+    }
+    out
+}
+
+/// One value from `reg query`, as text. No new dependency for a few reads.
 fn reg_value(key: &str, name: &str) -> Option<String> {
     let mut cmd = Command::new("reg");
     cmd.args(["query", key, "/v", name]);
@@ -130,5 +240,101 @@ mod tests {
         );
         assert_eq!(parse_reg_query(ACTIVE_PROCESS, "Active"), None);
         assert_eq!(parse_reg_query(ACTIVE_PROCESS, "pid"), None);
+    }
+
+    const LOGINUSERS: &str = "\"users\"\n{\n\t\"76561190000000001\"\n\t{\n\t\t\"AccountName\"\t\t\"frag.lord_77\"\n\t\t\"PersonaName\"\t\t\"Frag Lord\"\n\t}\n\t\"76561190000000002\"\n\t{\n\t\t\"accountname\"\t\t\"other_login\"\n\t}\n}\n";
+
+    #[test]
+    fn every_remembered_account_is_listed_once() {
+        assert_eq!(
+            accounts_from(Some("Frag.Lord_77".to_string()), Some(LOGINUSERS)),
+            ["Frag.Lord_77", "other_login"]
+        );
+        assert_eq!(
+            accounts_from(None, Some(LOGINUSERS)),
+            ["frag.lord_77", "other_login"]
+        );
+    }
+
+    #[test]
+    fn no_steam_or_a_signed_out_steam_remembers_no_account() {
+        assert!(accounts_from(None, None).is_empty());
+        assert!(accounts_from(Some("  ".to_string()), Some("garbage \"x")).is_empty());
+        // A key no Steam ever writes reads as nothing (and `reg` runs
+        // without a window: CREATE_NO_WINDOW).
+        assert_eq!(
+            reg_value(
+                r"HKCU\Software\DodStudioTest1621\NoSuchKey",
+                "AutoLoginUser"
+            ),
+            None
+        );
+        let empty = crate::test_support::Scratch::new("steam_no_loginusers");
+        assert_eq!(read_loginusers(empty.path()), None);
+    }
+
+    #[test]
+    fn a_loginusers_file_on_disk_is_read() {
+        let dir = crate::test_support::Scratch::new("steam_loginusers");
+        std::fs::create_dir_all(dir.path().join("config")).unwrap();
+        std::fs::write(dir.path().join("config").join("loginusers.vdf"), LOGINUSERS).unwrap();
+        let read = read_loginusers(dir.path());
+        assert_eq!(
+            account_names(&read.unwrap()),
+            ["frag.lord_77", "other_login"]
+        );
+    }
+
+    #[test]
+    fn a_loginusers_file_with_a_byte_that_is_not_utf8_still_gives_its_accounts() {
+        let dir = crate::test_support::Scratch::new("steam_loginusers_ansi");
+        std::fs::create_dir_all(dir.path().join("config")).unwrap();
+        let mut bytes = LOGINUSERS.replace("Frag Lord", "Ren\u{1}").into_bytes();
+        let at = bytes.iter().position(|&b| b == 1).unwrap();
+        bytes[at] = 0xE9;
+        std::fs::write(dir.path().join("config").join("loginusers.vdf"), bytes).unwrap();
+        let read = read_loginusers(dir.path()).unwrap();
+        assert_eq!(account_names(&read), ["frag.lord_77", "other_login"]);
+    }
+
+    #[test]
+    fn a_loginusers_file_on_one_line_or_with_values_on_the_next_line_gives_its_accounts() {
+        let one_line = r#""users" { "1" { "AccountName" "frag.lord_77" "PersonaName" "x" } "2" { "AccountName" "other_login" } }"#;
+        assert_eq!(account_names(one_line), ["frag.lord_77", "other_login"]);
+        let next_line = "\"users\"\n{\n\"1\"\n{\n\"AccountName\"\n\t\t\"frag.lord_77\"\n}\n}\n";
+        assert_eq!(account_names(next_line), ["frag.lord_77"]);
+    }
+
+    /// A `loginusers.vdf` of three accounts whose first profile name is
+    /// `persona`, as Steam's KeyValues text writes it.
+    fn three_accounts(persona: &str) -> String {
+        format!(
+            "\"users\"\n{{\n\t\"1\"\n\t{{\n\t\t\"AccountName\"\t\t\"first_login\"\n\t\t\"PersonaName\"\t\t\"{persona}\"\n\t\t\"MostRecent\"\t\t\"1\"\n\t}}\n\t\"2\"\n\t{{\n\t\t\"AccountName\"\t\t\"second_login\"\n\t}}\n\t\"3\"\n\t{{\n\t\t\"AccountName\"\t\t\"third_login\"\n\t}}\n}}\n"
+        )
+    }
+
+    #[test]
+    fn an_escaped_quote_or_backslash_in_a_profile_name_loses_no_account() {
+        for persona in [r#"six\" tall"#, r#"the \"boss\""#, r"ends in \\"] {
+            assert_eq!(
+                account_names(&three_accounts(persona)),
+                ["first_login", "second_login", "third_login"],
+                "{persona}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_profile_named_account_name_is_a_value_not_a_key() {
+        assert_eq!(
+            account_names(&three_accounts("AccountName")),
+            ["first_login", "second_login", "third_login"]
+        );
+    }
+
+    #[test]
+    fn an_account_name_key_outside_an_accounts_block_is_not_an_account() {
+        let vdf = r#""users" { "AccountName" "top_level" "1" { "AccountName" "first_login" "x" { "AccountName" "too_deep" } } }"#;
+        assert_eq!(account_names(vdf), ["first_login"]);
     }
 }

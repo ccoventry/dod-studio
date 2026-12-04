@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  CAPTURE_SHARES, captureStepView, heldView, endLine, endKind, createCaptureProgress, completedToast,
+  CAPTURE_SHARES, captureStepView, heldView, endLine, endKind, createCaptureProgress, completedToast, stopToast,
 } from './capture_progress.js';
 
 afterEach(() => vi.useRealTimers());
@@ -113,6 +113,19 @@ describe('the end of a batch', () => {
     expect(endKind({ status: 'Cancelled' })).toBe('cancelled');
     expect(endKind({ status: 'Complete' })).toBe('completed');
   });
+
+  // #1685: Render While Capturing ending the batch is not a Cancel.
+  it('tells a stop for room from the player cancelling', () => {
+    const room = { status: 'Stopped for room', stopped_for: 'room', stopped_clip: 13, stopped_why: 'clip 13 needs 1.0 GB more on G:' };
+    expect(endKind(room)).toBe('room_stop');
+    expect(endLine(room, 1000)).not.toBe('Cancelled');
+    const toast = stopToast('room_stop', room);
+    expect(toast.type).toBe('warning');
+    expect(toast.text).toContain('before clip 13');
+    expect(toast.text).toContain('clip 13 needs 1.0 GB more on G:');
+    expect(toast.text).not.toMatch(/cancel/i);
+    expect(stopToast('cancelled', { status: 'Cancelled' })).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
+  });
 });
 
 describe('createCaptureProgress', () => {
@@ -152,6 +165,16 @@ describe('createCaptureProgress', () => {
     p2.update({ running: true, stage: 'capturing', index: 0, total: 3 });
     p2.end({ running: false, status: 'Complete', clips_captured: 2, clips_total: 3, clips_short: 1 });
     expect(log2).toHaveBeenLastCalledWith('[capture] completed after 0.0 s: 2 of 3 clip(s) captured, 1 failed, 1 shorter than planned');
+  });
+
+  it('logs and says a stop for room as that, not as a cancel (#1685)', () => {
+    const statusEl = { textContent: '', title: '' };
+    const log = vi.fn();
+    const progress = createCaptureProgress({ statusEl, container: null, now: () => 0, log });
+    progress.update({ running: true, stage: 'capturing', index: 0, total: 31 });
+    progress.end({ running: false, status: 'Stopped for room', stopped_for: 'room', stopped_clip: 13, clips_captured: 12, clips_total: 31 });
+    expect(log).toHaveBeenLastCalledWith('[capture] stopped for lack of room after 0.0 s: 12 of 31 clip(s) captured');
+    expect(statusEl.textContent).toBe('Stopped: no room');
   });
 
   it('keeps the hold line on through the clock and later reports', () => {

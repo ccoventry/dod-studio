@@ -158,6 +158,20 @@ fn add_entry<W: Write + Seek>(
     Ok(())
 }
 
+/// The part of `share` bytes that `written` of `len` bytes stand for, in
+/// whole numbers: progress counts a file's bytes read, and what is written
+/// can be a little longer or shorter (a scrubbed log) or stand for only
+/// part of them (a dump, whose masking took the rest). All of `len` is all
+/// of `share`, so the last event reaches the total (#1621: a float scale
+/// left an odd-sized dump one byte short).
+fn scaled_share(written: u64, len: u64, share: u64) -> u64 {
+    if len == 0 {
+        return share;
+    }
+    let scaled = u128::from(written.min(len)) * u128::from(share) / u128::from(len);
+    u64::try_from(scaled).unwrap_or(share)
+}
+
 /// The temporary name the zip is written under, renamed to `dest` only once
 /// complete, so a failure never leaves a half-written report.
 fn partial_path(dest: &Path) -> PathBuf {
@@ -257,9 +271,8 @@ fn write_zip_to(
             }
             prepared_log(&bytes, left_out, bundle.identity)
         };
-        // Progress counts the file's bytes read; the scrubbed text can be a
-        // little longer or shorter, so it is scaled to them.
-        let scale = (read_len - prepared_share) as f64 / contents.len().max(1) as f64;
+        let written_share = read_len - prepared_share;
+        let contents_len = contents.len() as u64;
         let written_from = start + prepared_share;
         let mut written = 0u64;
         let entry = format!("{}/{}", file.kind.zip_folder(), file.name);
@@ -269,7 +282,7 @@ fn write_zip_to(
         add_entry(&mut zip, &entry, modified, &contents, &mut |n| {
             written += n;
             progress(BundleProgress {
-                done_bytes: written_from + (written as f64 * scale) as u64,
+                done_bytes: written_from + scaled_share(written, contents_len, written_share),
                 total_bytes,
                 file: file.name.clone(),
             });
@@ -424,6 +437,37 @@ mod tests {
         assert_eq!(last.total_bytes, 3 * PROGRESS_CHUNK_BYTES as u64 + 5);
         assert_eq!(last.done_bytes, last.total_bytes);
         assert!(seen.len() >= 4);
+    }
+
+    #[test]
+    fn an_odd_sized_dumps_progress_reaches_its_total() {
+        let dir = Scratch::new("report_zip_odd_dump");
+        let dump = dir.path().join("hl.exe.1.dmp");
+        // 47 bytes: 47 * (24 / 47) is just under 24 in floating point.
+        let len = 47;
+        std::fs::write(&dump, vec![b'.'; len]).unwrap();
+        let files = [report_file(dump, ReportFileKind::CrashDump, None)];
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        let mut seen = Vec::new();
+        write_report_zip(&bundle, &dest, &mut |p| seen.push(p)).unwrap();
+        let last = seen.last().unwrap();
+        assert_eq!(last.total_bytes, len as u64);
+        assert_eq!(last.done_bytes, last.total_bytes);
+        assert!(seen.windows(2).all(|w| w[0].done_bytes <= w[1].done_bytes));
+    }
+
+    #[test]
+    fn a_share_is_scaled_exactly_and_never_past_its_end() {
+        assert_eq!(scaled_share(7, 7, 4), 4);
+        assert_eq!(scaled_share(3, 7, 4), 1);
+        assert_eq!(scaled_share(9, 7, 4), 4);
+        assert_eq!(scaled_share(0, 0, 4), 4);
+        assert_eq!(scaled_share(u64::MAX, u64::MAX, u64::MAX), u64::MAX);
     }
 
     #[test]

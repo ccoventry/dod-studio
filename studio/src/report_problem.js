@@ -17,7 +17,7 @@ import { whileDialogOpens } from './dialog_wait.js';
 import { showToast } from './toast.js';
 import { reportFiles, reportCheckFiles, reportVersions, saveProblemReport, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import {
-  visibleFiles, pretickedPaths, canSave, reportText, issueUrl, defaultReportName, defaultReportPath, tooBigForGitHub,
+  visibleFiles, pretickedPaths, canSave, reportText, issueUrl, defaultReportName, defaultReportPath, tooBigForGitHub, sameReportForm,
   fileDateText, GITHUB_ATTACHMENT_LIMIT_BYTES, REPORT_TEXT_NAME,
 } from './report_logic.js';
 
@@ -75,7 +75,8 @@ function fileRow(file, ticked, onToggle, onShow) {
  *
  * Closing the dialog keeps what was written, ticked and saved until Studio
  * closes: a user who closes it to look up the demo and the time comes back
- * to their text. A new save replaces the saved zip's send buttons.
+ * to their text. A new save replaces the saved zip's send buttons. Once a
+ * zip is saved, Start a new report clears the form for another one.
  */
 export function createProblemReport(deps) {
   const R = STRINGS.REPORT;
@@ -85,12 +86,13 @@ export function createProblemReport(deps) {
   let ticked = new Set();
   let busy = false;
   let readingFiles = false; // the open's read of the files is still running
-  let saved = null; // { path, text, url } of the last saved zip
+  let saved = null; // { path, text, url, form } of the last saved zip
   let loading = Promise.resolve(); // the open's read of the files and versions
 
   const kind = () => document.querySelector('input[name="report-kind"]:checked')?.value || 'problem';
   const where = () => document.querySelector('input[name="report-where"]:checked')?.value || 'studio';
   const description = () => $('#report-description')?.value || '';
+  const form = () => ({ description: description(), kind: kind(), where: where(), ticked: [...ticked] });
 
   function drawFiles() {
     const list = $('#report-files');
@@ -98,9 +100,14 @@ export function createProblemReport(deps) {
     list.replaceChildren();
     const shown = visibleFiles(files, kind());
     for (const file of shown) {
-      list.appendChild(fileRow(file, ticked.has(file.path), (path, on) => {
+      const row = fileRow(file, ticked.has(file.path), (path, on) => {
         if (on) ticked.add(path); else ticked.delete(path);
-      }, (path) => deps.revealFile(path)));
+        drawNewButton();
+      }, (path) => deps.revealFile(path));
+      // A listing that lands during a save draws its rows off too: a tick
+      // changed then would not be in the zip.
+      for (const el of row.querySelectorAll('input, button')) el.disabled = busy;
+      list.appendChild(row);
     }
     const status = $('#report-files-status');
     if (status) {
@@ -145,6 +152,7 @@ export function createProblemReport(deps) {
     ticked = new Set(pretickedPaths(files, { kind: kind(), where: where() }));
     drawKind();
     drawFiles();
+    drawNewButton();
   }
 
   function setProgress({ pct = 0, indeterminate = false, text = '' }) {
@@ -163,10 +171,21 @@ export function createProblemReport(deps) {
     setProgress({ pct, text: R.statusAdding(file || '', pct) });
   }
 
+  /** Start a new report shows only while the form is what the last zip
+   *  holds, so it never clears text, a pick or a tick that is not in a zip
+   *  yet (#1621 review). */
+  function drawNewButton() {
+    const btn = $('#report-new-btn');
+    if (!btn) return;
+    btn.hidden = !saved || !sameReportForm(saved.form, form());
+    btn.disabled = busy;
+  }
+
   function setBusy(on) {
     busy = on;
     for (const el of document.querySelectorAll('#report-modal input, #report-modal textarea, .report-file-show')) el.disabled = on;
     drawSaveButton();
+    drawNewButton();
   }
 
   /** Shows the saved zip's line, what was left out, and the ways to send
@@ -201,6 +220,8 @@ export function createProblemReport(deps) {
     // Built before the save so nothing after it can turn a saved zip into a
     // "could not be saved" (#934 review).
     const url = issueUrl(details);
+    // The inputs are off while this runs, so this is what the zip holds.
+    const savedForm = form();
     const savedPanel = $('#report-saved');
     if (savedPanel) savedPanel.hidden = true;
     setProgress({ indeterminate: true, text: R.STATUS_STARTING });
@@ -212,8 +233,9 @@ export function createProblemReport(deps) {
       const summary = await deps.saveZip({ reportText: text, paths: picked.map((f) => f.path), dest }, onProgress);
       const progress = $('#report-progress');
       if (progress) progress.hidden = true;
-      saved = { path: dest, text, url };
+      saved = { path: dest, text, url, form: savedForm };
       showSaved(dest, summary, missing);
+      drawNewButton();
       if (missing.length) deps.log(R.filesGoneLog(missing.length));
     } catch (err) {
       setProgress({ pct: 0, text: R.saveFailed(err) });
@@ -285,19 +307,58 @@ export function createProblemReport(deps) {
     drawKind();
     drawVersions();
     drawSaveButton();
+    drawNewButton();
     $('#report-description')?.focus();
+    await readFilesAndVersions();
+  }
+
+  /** Reads the files and versions again (a log or a dump may have appeared
+   *  since the last read), showing that it is looking meanwhile. */
+  function readFilesAndVersions() {
     readingFiles = true;
     drawFiles();
     loading = Promise.all([deps.listFiles(), deps.readVersions()]).then(([listing, read]) => {
+      // A tick the listing changes (a newer dump, a new day's log) is not
+      // the player's edit: a form that was the saved zip's stays so.
+      const unedited = saved && sameReportForm(saved.form, form());
       takeListing(listing?.files || []);
+      if (unedited) saved.form = { ...saved.form, ticked: [...ticked] };
       desktopDir = listing?.desktop_dir || null;
       versions = read;
     }).finally(() => {
       readingFiles = false;
       drawFiles();
       drawVersions();
+      drawNewButton();
     });
-    await loading;
+    return loading;
+  }
+
+  /** Start a new report: the form as a first open leaves it (a problem in
+   *  Studio, no text, the logs read again and ticked for that) and no saved
+   *  zip, so a second report in a session does not start with the first
+   *  one's text (#1621). The saved zip itself stays where it was saved. */
+  async function startNew() {
+    if (busy || !saved) return;
+    saved = null;
+    const text = $('#report-description');
+    if (text) text.value = '';
+    for (const [name, value] of [['report-kind', 'problem'], ['report-where', 'studio']]) {
+      const input = document.querySelector(`input[name="${name}"][value="${value}"]`);
+      if (input) input.checked = true;
+    }
+    for (const id of ['#report-saved', '#report-progress']) {
+      const el = $(id);
+      if (el) el.hidden = true;
+    }
+    // Ticked before the read, so a tick made while it runs stays: the
+    // listing keeps the ticks of files it already had.
+    applyPreticks();
+    drawSaveButton();
+    drawNewButton();
+    deps.log(R.newReportLog);
+    text?.focus();
+    await readFilesAndVersions();
   }
 
   function close() {
@@ -309,15 +370,16 @@ export function createProblemReport(deps) {
     for (const input of document.querySelectorAll('input[name="report-kind"], input[name="report-where"]')) {
       input.addEventListener('change', applyPreticks);
     }
-    $('#report-description')?.addEventListener('input', drawSaveButton);
+    $('#report-description')?.addEventListener('input', () => { drawSaveButton(); drawNewButton(); });
     $('#report-save-btn')?.addEventListener('click', saveReport);
     $('#report-close-btn')?.addEventListener('click', close);
+    $('#report-new-btn')?.addEventListener('click', startNew);
     $('#report-github-btn')?.addEventListener('click', openGitHub);
     $('#report-other-way-btn')?.addEventListener('click', showFileAndCopy);
   }
 
   wire();
-  return { open, close, saveReport };
+  return { open, close, saveReport, startNew };
 }
 
 /** Wires Help > Report a problem to the dialog with the real backend.

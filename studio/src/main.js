@@ -74,6 +74,7 @@ import { createQueueActions } from './queue_actions.js';
 import { initReviewMode } from './review_mode.js';
 import { startReviewFromGame } from './review_from_game.js';
 import { startDamagedDemoToasts } from './damaged_demo_toast.js';
+import { startUnreadSettingsNotice } from './settings_unread_notice.js';
 import { createReviewLibrary } from './review_library.js';
 import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createHltvPicker } from './review_hltv_picker.js';
@@ -420,6 +421,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   startReviewFromGame({ getDemos: queue.getDemos, startReview: reviewMode.startReview, isScanning,
     scan: (paths) => triggerAutoScan(paths, { pickedFiles: true }) });
   startDamagedDemoToasts({ getDemos: queue.getDemos, repairQueuedDemo, isHeld: batchGuard.isHeld }); // the game's damaged-demo notice (#1373)
+  startUnreadSettingsNotice(); // settings this version couldn't read show their default (#1623)
 
   initCaptureUI(() => ({
     scanPaths: demoFolders.pinned(),

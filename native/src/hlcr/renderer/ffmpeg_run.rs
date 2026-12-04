@@ -5,13 +5,14 @@
 
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 
 use super::partial_output::{self, Reserved};
+use super::segment_board::CombinedProgress;
 use super::{RenderJob, RenderUpdate, is_exiting, record_output_size, remove_partial_output};
 
 /// Runs FFmpeg with `args` for `job` and sends every update up to its
@@ -25,12 +26,10 @@ pub(super) async fn run_ffmpeg(job: &RenderJob, args: Vec<String>, output: &Rese
         job.job_id.clone(),
         "Rendering".to_string(),
     ));
-    let whole_take = ProgressScale {
-        frames_before: 0,
+    let whole_take = ProgressTo::Whole {
         total_frames: job.clip.frame_count,
-        max_percent: 100,
     };
-    match run_to_end(job, args, &job.take_folder, Some(whole_take)).await {
+    match run_to_end(job, args, &job.take_folder, Some(whole_take), None).await {
         RunEnd::Succeeded { .. } => finish_render(job, output),
         RunEnd::Exiting => {}
         RunEnd::NotStarted(reason) => job.refuse(reason),
@@ -82,15 +81,18 @@ pub(super) fn send_named(job: &RenderJob, named: Result<String, String>) {
     }
 }
 
-/// How one FFmpeg run's `frame=` lines become the job's percentage: the
-/// frames rendered before it (by earlier segments, #1451) plus its own, over
-/// the take's, up to `max_percent` (99 for segments: the join is still to
-/// come, and the job's `Finished` sends 100).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ProgressScale {
-    pub(super) frames_before: usize,
-    pub(super) total_frames: usize,
-    pub(super) max_percent: u32,
+/// Where one FFmpeg run's `-progress` lines go: the job's percentage and
+/// speed cell.
+#[derive(Clone, Copy)]
+pub(super) enum ProgressTo<'a> {
+    /// The whole take in one run: its frames over the take's.
+    Whole { total_frames: usize },
+    /// Segment `index` of a segmented render (#1451), whose segments may run
+    /// at once (#1512): the row shows them all together.
+    Segment {
+        combined: &'a CombinedProgress,
+        index: usize,
+    },
 }
 
 /// How one FFmpeg run ended.
@@ -112,16 +114,24 @@ pub(super) enum RunEnd {
 }
 
 /// Runs FFmpeg with `args` for `job`, in folder `cwd` (relative inputs are
-/// read from it), until it exits or Cancel ends it, sending progress (scaled
-/// by `progress`) and speed updates on the way, or none at all when
-/// `progress` is `None` (the join, whose row says it is joining), and says
-/// how it ended. Sends no status of its own.
+/// read from it), until it exits or Cancel ends it, sending progress and
+/// speed updates to `progress` on the way, or none at all when `progress`
+/// is `None` (the join, whose row says it is joining), and says how it
+/// ended. `segment_stop` is one segment's own stop in a segmented render
+/// (#1512): set when an earlier segment ended other than finished, or when
+/// its runner is given back to the scheduler (#1698), it ends this run as
+/// Cancel does, and the run says `Cancelled`. Sends no status of its own.
 pub(super) async fn run_to_end(
     job: &RenderJob,
     args: Vec<String>,
     cwd: &Path,
-    progress: Option<ProgressScale>,
+    progress: Option<ProgressTo<'_>>,
+    segment_stop: Option<&AtomicBool>,
 ) -> RunEnd {
+    let stop = Stop {
+        cancel: &job.cancel,
+        segment: segment_stop,
+    };
     let mut cmd = ffmpeg_command(job, args, cwd);
     if is_exiting() {
         return RunEnd::Exiting;
@@ -151,9 +161,9 @@ pub(super) async fn run_to_end(
     let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(200));
 
     let mut last_frame = None;
-    let exit_status = match read_progress(job, &mut reader, &mut interval, progress).await {
+    let exit_status = match read_progress(job, &stop, &mut reader, &mut interval, progress).await {
         Polled::Cancelled => None,
-        Polled::Done(frame) => match wait_for_exit(job, &mut child, &mut interval).await {
+        Polled::Done(frame) => match wait_for_exit(&stop, &mut child, &mut interval).await {
             Polled::Cancelled => None,
             Polled::Done(status) => {
                 last_frame = frame;
@@ -273,36 +283,51 @@ fn stderr_text(bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// How a polling loop ended: its result, or Cancel seen on a tick.
+/// What ends a run early: the job's Cancel, or the segment's own stop (an
+/// earlier segment ended, or its runner is given back).
+struct Stop<'a> {
+    cancel: &'a AtomicBool,
+    segment: Option<&'a AtomicBool>,
+}
+
+impl Stop<'_> {
+    fn is_set(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+            || self.segment.is_some_and(|s| s.load(Ordering::Relaxed))
+    }
+}
+
+/// How a polling loop ended: its result, or a stop seen on a tick.
 enum Polled<T> {
     Done(T),
     Cancelled,
 }
 
-/// Sends progress (scaled by `scale`) and speed updates from FFmpeg's
-/// `-progress` output until it closes, checking the cancel flag on every
-/// tick of `interval`. Done with the last `frame=` value it read. Reads by
+/// Sends progress and speed updates (to `progress`) from FFmpeg's
+/// `-progress` output until it closes, checking `stop` on every tick of
+/// `interval`. Done with the last `frame=` value it read. Reads by
 /// `Lines::next_line`, which keeps a half-read line when the tick wins the
 /// `select!` (`read_line` would drop it, and with it maybe the last
 /// `frame=`).
 async fn read_progress(
     job: &RenderJob,
+    stop: &Stop<'_>,
     lines: &mut Lines<BufReader<ChildStdout>>,
     interval: &mut Interval,
-    scale: Option<ProgressScale>,
+    to: Option<ProgressTo<'_>>,
 ) -> Polled<Option<usize>> {
     let mut progress = ProgressLines::default();
     loop {
         tokio::select! {
             _ = interval.tick() => {
-                if job.cancel.load(Ordering::Relaxed) {
+                if stop.is_set() {
                     return Polled::Cancelled;
                 }
             }
             read_res = lines.next_line() => {
                 match read_res {
                     Ok(Some(line)) => {
-                        if let Some(update) = progress.update_for(&job.job_id, &line, scale) {
+                        if let Some(update) = progress.update_for(&job.job_id, &line, to) {
                             job.send(update);
                         }
                     }
@@ -315,10 +340,9 @@ async fn read_progress(
     Polled::Done(progress.last_frame)
 }
 
-/// Waits for FFmpeg to exit, checking the cancel flag on every tick of
-/// `interval`.
+/// Waits for FFmpeg to exit, checking `stop` on every tick of `interval`.
 async fn wait_for_exit(
-    job: &RenderJob,
+    stop: &Stop<'_>,
     child: &mut Child,
     interval: &mut Interval,
 ) -> Polled<std::io::Result<std::process::ExitStatus>> {
@@ -328,7 +352,7 @@ async fn wait_for_exit(
                 return Polled::Done(res);
             }
             _ = interval.tick() => {
-                if job.cancel.load(Ordering::Relaxed) {
+                if stop.is_set() {
                     return Polled::Cancelled;
                 }
             }
@@ -337,8 +361,8 @@ async fn wait_for_exit(
 }
 
 /// Reads FFmpeg's `-progress` lines (`key=value`): `frame` becomes a
-/// percentage of the take's frames (with the frames earlier segments
-/// rendered), `fps` and `speed` one speed line that shows the latest of
+/// percentage of the take's frames (with every other segment's, for a
+/// segment), `fps` and `speed` one speed line that shows the latest of
 /// both. Remembers the last `frame` value, which the join is checked by.
 struct ProgressLines {
     fps: String,
@@ -364,7 +388,7 @@ impl ProgressLines {
         &mut self,
         job_id: &str,
         line: &str,
-        scale: Option<ProgressScale>,
+        to: Option<ProgressTo<'_>>,
     ) -> Option<RenderUpdate> {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -376,31 +400,37 @@ impl ProgressLines {
         if key == "frame" {
             self.last_frame = val.parse::<usize>().ok();
         }
-        let scale = scale?;
-        match key {
+        let to = to?;
+        let percent = |frame: usize| match to {
+            ProgressTo::Whole { total_frames } => (frame * 100)
+                .checked_div(total_frames)
+                .map(|ratio| ratio.min(100) as u32),
+            ProgressTo::Segment { combined, index } => combined.frames(index, frame),
+        };
+        let speed = |lines: &Self, fps: Option<&str>, speed: Option<&str>| match to {
+            ProgressTo::Whole { .. } => {
+                crate::messages::render::ffmpeg_speed(&lines.fps, &lines.speed)
+            }
+            ProgressTo::Segment { combined, index } => combined.rate(index, fps, speed),
+        };
+        let update = match key {
             "frame" => {
-                let current_frame = self.last_frame? + scale.frames_before;
-                let ratio = (current_frame * 100).checked_div(scale.total_frames)?;
-                let percent = std::cmp::min(scale.max_percent as usize, ratio) as u32;
-                Some(RenderUpdate::Progress(job_id.to_string(), percent))
+                return Some(RenderUpdate::Progress(
+                    job_id.to_string(),
+                    percent(self.last_frame?)?,
+                ));
             }
             "fps" => {
                 self.fps = val.to_string();
-                Some(self.speed_update(job_id))
+                speed(self, Some(val), None)
             }
             "speed" => {
                 self.speed = val.to_string();
-                Some(self.speed_update(job_id))
+                speed(self, None, Some(val))
             }
-            _ => None,
-        }
-    }
-
-    fn speed_update(&self, job_id: &str) -> RenderUpdate {
-        RenderUpdate::Speed(
-            job_id.to_string(),
-            format!("{} fps ({})", self.fps, self.speed),
-        )
+            _ => return None,
+        };
+        Some(RenderUpdate::Speed(job_id.to_string(), update))
     }
 }
 
@@ -409,21 +439,19 @@ mod tests {
     use super::*;
 
     fn read(lines: &[&str], frame_count: usize) -> Vec<String> {
-        read_scaled(
+        read_to(
             lines,
-            Some(ProgressScale {
-                frames_before: 0,
+            Some(ProgressTo::Whole {
                 total_frames: frame_count,
-                max_percent: 100,
             }),
         )
     }
 
-    fn read_scaled(lines: &[&str], scale: Option<ProgressScale>) -> Vec<String> {
+    fn read_to(lines: &[&str], to: Option<ProgressTo<'_>>) -> Vec<String> {
         let mut progress = ProgressLines::default();
         lines
             .iter()
-            .filter_map(|l| progress.update_for("3", l, scale))
+            .filter_map(|l| progress.update_for("3", l, to))
             .map(|u| match u {
                 RenderUpdate::Progress(id, p) => format!("{id} progress {p}"),
                 RenderUpdate::Speed(id, s) => format!("{id} speed {s}"),
@@ -450,30 +478,51 @@ mod tests {
         assert_eq!(read(&["frame=2"], 3), ["3 progress 66"]);
     }
 
-    /// A later segment (#1451) counts on from the frames before it, so the
-    /// bar runs once across the whole take.
+    /// A segment (#1451) counts with the render's other segments, finished
+    /// or running beside it (#1512), so the bar runs once across the take;
+    /// it stops at 99% for the join still to come.
     #[test]
-    fn a_segments_frames_count_on_from_the_frames_before_it() {
-        let second_of_four = Some(ProgressScale {
-            frames_before: 250,
-            total_frames: 1000,
-            max_percent: 99,
+    fn a_segments_lines_count_with_the_renders_other_segments() {
+        use super::super::segment_plan::Segment;
+        let segments: Vec<Segment> = (0..4)
+            .map(|index| Segment {
+                index,
+                start_frame: index * 250,
+                frames: 250,
+            })
+            .collect();
+        let combined = CombinedProgress::new(1000, &segments, &[0]);
+        let second = Some(ProgressTo::Segment {
+            combined: &combined,
+            index: 1,
         });
         assert_eq!(
-            read_scaled(&["frame=0", "frame=125", "frame=250"], second_of_four),
-            ["3 progress 25", "3 progress 37", "3 progress 50"]
+            read_to(&["frame=0", "frame=125", "fps=90", "speed=0.3x"], second),
+            [
+                "3 progress 25",
+                "3 progress 37",
+                "3 speed 90 fps (0x)",
+                "3 speed 90 fps (0.3x)"
+            ]
         );
-    }
-
-    /// The last segment stops at 99%: the join is still to come.
-    #[test]
-    fn a_segments_percentage_stops_at_its_cap() {
-        let last = Some(ProgressScale {
-            frames_before: 900,
-            total_frames: 1000,
-            max_percent: 99,
+        let third = Some(ProgressTo::Segment {
+            combined: &combined,
+            index: 2,
         });
-        assert_eq!(read_scaled(&["frame=100"], last), ["3 progress 99"]);
+        assert_eq!(
+            read_to(&["frame=250", "fps=60", "speed=0.2x"], third),
+            [
+                "3 progress 62",
+                "3 speed 150 fps (0.3x), 2 segments at once",
+                "3 speed 150 fps (0.5x), 2 segments at once"
+            ]
+        );
+        let fourth = Some(ProgressTo::Segment {
+            combined: &combined,
+            index: 3,
+        });
+        combined.finished(1);
+        assert_eq!(read_to(&["frame=250"], fourth), ["3 progress 99"]);
     }
 
     /// The join sends nothing (its row says it is joining) but keeps the

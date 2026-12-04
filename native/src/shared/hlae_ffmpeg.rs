@@ -664,24 +664,56 @@ fn strip_extended_prefix(path: &Path) -> PathBuf {
 const MAX_PATH: usize = 260;
 
 /// An `ffmpeg.ini`'s text, decoded the way `GetPrivateProfileStringW` does
-/// (measured on Windows 11): UTF-16 LE, with a byte-order mark or without one
-/// (every second byte of the first few is zero), is read as Unicode; anything
-/// else, a UTF-8 byte-order mark included, as the system ANSI code page. A
-/// UTF-8 mark is therefore not dropped: it spoils a `[Ffmpeg]` on the first
-/// line and nothing after a comment or blank line. A UTF-16 BE file reads as
-/// no path on Windows, and decodes here to text with no section in it.
+/// (measured, `docs/hlae_ffmpeg_ini_reading.md`): a file of odd length is never
+/// Unicode, mark or not; otherwise UTF-16 LE, with a byte-order mark or
+/// without one, is read as Unicode; anything else, a UTF-8 byte-order mark
+/// included, as the system ANSI code page. A UTF-8 mark is therefore not
+/// dropped: it spoils a `[Ffmpeg]` on the first line and nothing after a
+/// comment or blank line. A UTF-16 BE file reads as no path on Windows, and
+/// decodes here to text with no section in it.
 fn decode_ini(bytes: &[u8]) -> String {
+    if bytes.len() % 2 == 1 {
+        return ansi(bytes);
+    }
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return utf16_le(rest);
     }
-    let head = &bytes[..bytes.len().min(64)];
-    let nul_after_each = head.len() >= 2
-        && head.as_chunks::<2>().0.iter().all(|pair| pair[1] == 0)
-        && head.as_chunks::<2>().0.iter().any(|pair| pair[0] != 0);
-    if nul_after_each {
+    if looks_like_utf16_le(bytes) {
         return utf16_le(bytes);
     }
     ansi(bytes)
+}
+
+/// Whether an even-length file with no byte-order mark is UTF-16 LE. On
+/// Windows, what `IsTextUnicode` says, which agreed with
+/// `GetPrivateProfileStringW` in every case measured (a Cyrillic or CJK
+/// comment of any length up top included, #1622).
+#[cfg(windows)]
+fn looks_like_utf16_le(bytes: &[u8]) -> bool {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn IsTextUnicode(buffer: *const u8, size: i32, result: *mut i32) -> i32;
+    }
+    let Ok(len) = i32::try_from(bytes.len()) else {
+        return false;
+    };
+    // Every test asked for, as the measurement did.
+    let mut tests: i32 = 0xFFFF;
+    // SAFETY: `bytes` is valid for `len` bytes and `tests` is a live `i32`.
+    unsafe { IsTextUnicode(bytes.as_ptr(), len, &mut tests) != 0 }
+}
+
+/// Off Windows there is no `IsTextUnicode`: at least half of the first 32
+/// units are ASCII (a zero high byte) and one of those is not a NUL. An ANSI
+/// file has no NUL bytes, so zero high bytes do not come from one.
+#[cfg(not(windows))]
+fn looks_like_utf16_le(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(64)];
+    let pairs = head.as_chunks::<2>().0;
+    let ascii = pairs.iter().filter(|pair| pair[1] == 0).count();
+    !pairs.is_empty()
+        && ascii * 2 >= pairs.len()
+        && pairs.iter().any(|pair| pair[1] == 0 && pair[0] != 0)
 }
 
 fn utf16_le(bytes: &[u8]) -> String {
@@ -748,6 +780,9 @@ fn windows_ansi(bytes: &[u8]) -> Option<String> {
 /// - only the first `[Ffmpeg]` section is searched, and a `Path=` under another
 ///   section, or before any, is not HLAE's;
 /// - a section header with no closing `]` still names a section (`[Ffmpeg`);
+/// - a lone CR ends a line, as CR LF and LF do;
+/// - a value ends at its first NUL; U+0001 to U+0020 are trimmed from lines,
+///   keys and values, and section names;
 /// - `;` starts a comment line, `#` does not, and a `;` inside a value stays;
 /// - one matched pair of quotes, `"` or `'`, around the value is dropped;
 /// - the first `Path=` is the answer, and an empty one, or a value over
@@ -757,8 +792,9 @@ fn windows_ansi(bytes: &[u8]) -> Option<String> {
 /// reports on somebody else's file.
 fn parse_ini_path(body: &str) -> Option<PathBuf> {
     let mut in_ffmpeg = false;
-    for line in body.lines() {
-        let line = line.trim();
+    // Windows' reader ends a line at a lone CR too (#1622).
+    for line in body.split(['\r', '\n']) {
+        let line = trim_blanks(line);
         if line.starts_with(';') {
             continue;
         }
@@ -768,7 +804,7 @@ fn parse_ini_path(body: &str) -> Option<PathBuf> {
                 return None;
             }
             let name = header.split_once(']').map_or(header, |(name, _)| name);
-            in_ffmpeg = name.trim().eq_ignore_ascii_case("ffmpeg");
+            in_ffmpeg = trim_blanks(name).eq_ignore_ascii_case("ffmpeg");
             continue;
         }
         if !in_ffmpeg {
@@ -777,14 +813,24 @@ fn parse_ini_path(body: &str) -> Option<PathBuf> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        if key.trim().eq_ignore_ascii_case("path") {
-            let value = unquote(value.trim());
+        if trim_blanks(key).eq_ignore_ascii_case("path") {
+            // Windows reads a value up to its first NUL.
+            let value = value.split('\0').next().unwrap_or_default();
+            let value = unquote(trim_blanks(value));
             // First `Path=` wins, as in HLAE: an empty one is its answer too.
             return (!value.is_empty() && value.chars().count() <= MAX_PATH)
                 .then(|| PathBuf::from(value));
         }
     }
     None
+}
+
+/// `text` without the characters `GetPrivateProfileStringW` trims: U+0001 to
+/// U+0020 (measured). Not `str::trim`, which drops a no-break space Windows
+/// keeps as part of a value but misses control characters Windows drops, so a
+/// path could check a different file than HLAE opens (#1622).
+fn trim_blanks(text: &str) -> &str {
+    text.trim_matches(|c: char| ('\u{1}'..=' ').contains(&c))
 }
 
 /// `value` without one matched pair of `"` or `'` around it.

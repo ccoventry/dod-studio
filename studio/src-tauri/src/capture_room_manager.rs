@@ -24,7 +24,10 @@
 use crate::render_manager::RenderManager;
 use crate::render_manager::TakeRender;
 use crate::settings_manager::SettingsManager;
-use lines::{drive_label, moved_lines, partial_note, room_look, stuck_reason, unplanned_reason};
+use crate::take_cleanup_manager::Shortfall;
+use lines::{
+    drive_label, hold_reason, moved_lines, partial_note, room_look, stuck_reason, unplanned_reason,
+};
 use lock_recover::lock_or_recover;
 use native::hlcr::capture_room::{
     ClipSizeModel, OutputRatio, PendingTake, TakeRenderState, render_coming,
@@ -37,7 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
-use watch::{Check, HoldState, Look, Stuck, WatchEnv, WatchStart};
+use watch::{Asked, Check, HoldState, Look, Stuck, WatchEnv, WatchStart};
 
 #[path = "capture_room_lines.rs"]
 mod lines;
@@ -374,6 +377,9 @@ pub(crate) struct CaptureRoom {
     /// True asks the hook batch to hold (`capture_engine` sends it).
     pub hold: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
+    /// Why this batch stops, when it does: set before `cancel` goes up, so
+    /// the end of the batch is not reported as the user's Cancel (#1685).
+    stop_cause: Arc<native::capture_engine::StopCause>,
     /// The batch can hold at all (the hook runs it).
     can_hold: bool,
     state: Mutex<State>,
@@ -530,6 +536,8 @@ fn renders_beside(app: &AppHandle) -> usize {
 }
 
 impl CaptureRoom {
+    // One call site where every argument is independent; a params struct would exist only to satisfy the lint.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         app: AppHandle,
         blocks: &[CaptureBlock],
@@ -537,6 +545,7 @@ impl CaptureRoom {
         capture_fps: i32,
         capture_mode: String,
         cancel: Arc<AtomicBool>,
+        stop_cause: Arc<native::capture_engine::StopCause>,
         can_hold: bool,
     ) -> Arc<Self> {
         let renders = renders_beside(&app);
@@ -561,6 +570,7 @@ impl CaptureRoom {
             capture_mode,
             hold: Arc::new(AtomicBool::new(false)),
             cancel,
+            stop_cause,
             can_hold,
             state: Mutex::new(State::default()),
         })
@@ -826,7 +836,7 @@ impl room_start::StartEnv for AfterClip {
             next + 1,
             format_gb(check.needed_bytes),
             format_gb(check.free_bytes),
-            check.decision.clone(),
+            hold_reason(&check.decision),
         ));
         log_markdown(&crate::messages::capture::room_renders_first(&drive_label(
             &block.folder,
@@ -923,21 +933,26 @@ impl WatchEnv for CaptureRoom {
 
     /// `take_cleanup_manager::make_room` itself does nothing unless take
     /// cleanup waits for need to delete.
-    fn make_room(&self, next: usize, check: &Check) {
-        crate::take_cleanup_manager::make_room(
+    fn make_room(&self, next: usize, check: &Check, said: Option<Shortfall>) -> Asked {
+        use crate::take_cleanup_manager::{MadeRoom, ShortReport};
+        let (pieces, fallback_pieces) = check.cleanup_pieces();
+        let made = crate::take_cleanup_manager::make_room(
             &self.app,
             crate::take_cleanup_manager::RoomFor::Capture,
             native::hlcr::take_cleanup::SpaceNeed {
                 targets: vec![existing_ancestor(&self.blocks[next].folder).to_path_buf()],
-                // One target drive, so one piece: the block being written
-                // and the next one both land on it.
-                pieces: vec![check.writing_bytes.saturating_add(check.next_clip_bytes)],
-                fallback_pieces: None,
+                pieces,
+                fallback_pieces,
                 headroom_bytes: native::sys::disk::MIN_DRIVE_HEADROOM_BYTES,
             },
             Some(&self.cancel),
+            ShortReport::UnlessSaid(said),
             |_, _, _| {},
         );
+        match made {
+            MadeRoom::Short(fall) => Asked::Short(fall),
+            _ => Asked::Other,
+        }
     }
 
     /// The room volume clears before the hold lifts, so a hold starting
@@ -966,6 +981,14 @@ impl WatchEnv for CaptureRoom {
         ));
     }
 
+    fn send_going_on_without_spare(&self, next: usize, free_bytes: u64, waited: Duration) {
+        log_markdown(&crate::messages::capture::room_going_on_without_spare(
+            next + 1,
+            format_gb(free_bytes),
+            waited.as_secs_f64(),
+        ));
+    }
+
     fn send_released_unmeasured(&self, next: usize, waited: Duration) {
         let waited_secs = waited.as_secs_f64();
         log_markdown(&match self.blocks.get(next) {
@@ -986,15 +1009,17 @@ impl WatchEnv for CaptureRoom {
             + crate::messages::capture::ROOM_REPLAN_HINT
             + &self.partial_on_drive(next)
             + &windows_drive_note(&self.blocks[next].folder);
+        // Under the state lock, which `finish` takes to end the batch: a
+        // watcher that outlives its batch must not stop the next one (#1685).
+        let state = self.lock();
+        if !stop_allowed(state.finished, &self.cancel) {
+            return;
+        }
         log_markdown(&crate::messages::capture::room_stopping_batch(
             next + 1,
             &why,
         ));
-        let _ = self.app.emit(
-            "capture_room_stopped",
-            serde_json::json!({ "clip": next + 1, "reason": why }),
-        );
-        self.cancel.store(true, Ordering::Relaxed);
+        stop_for_room(&self.stop_cause, &self.cancel, next + 1, why);
     }
 
     fn send_status(&self, state: HoldState, short_bytes: u64, eta_secs: Option<f64>) {
@@ -1023,6 +1048,30 @@ impl WatchEnv for CaptureRoom {
             .app
             .emit("capture_room_status", serde_json::Value::Null);
     }
+}
+
+/// Whether the room watch may still stop its batch: not once the batch ended,
+/// and not once the cancel flag is up, which is the user's Cancel (or an
+/// earlier stop) and must not get a room reason after the fact (#1685).
+fn stop_allowed(finished: bool, cancel: &AtomicBool) -> bool {
+    !finished && !cancel.load(Ordering::Relaxed)
+}
+
+/// Ends the batch because clip `clip` can't get room (#1685): the reason goes
+/// in before the cancel flag goes up, so the engine and the end-of-batch
+/// toast report it as a stop for room, not as the user's Cancel. Nothing is
+/// set when the flag is already up.
+fn stop_for_room(
+    stop_cause: &native::capture_engine::StopCause,
+    cancel: &AtomicBool,
+    clip: usize,
+    why: String,
+) {
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    stop_cause.set(native::capture_engine::StopReason::Room { clip, why });
+    cancel.store(true, Ordering::Relaxed);
 }
 
 /// Waits for a take to stop changing (HLAE's FFmpeg closes the video a

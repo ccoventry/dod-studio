@@ -54,7 +54,7 @@ import { notify } from './os_notifications.js';
 import { finishClipsOwnsJobs } from './finish_clips.js';
 import { escapeHtml as esc } from './html.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
-import { createTakeDelete, renderingTakeFolders, progressLine } from './take_delete.js';
+import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER } from './take_delete.js';
 import { themedConfirm, isAnyDialogOpen } from './themed_confirm.js';
 import { createRenderSelection } from './render_selection.js';
 import { createRenderJobsRestore } from './render_jobs_restore.js';
@@ -576,6 +576,7 @@ function showTakeDeleteProgress(progress) {
   const wrap = document.querySelector('#render-take-delete-progress');
   if (!wrap) return;
   wrap.style.display = progress ? 'flex' : 'none';
+  wrap.dataset.owner = progress ? DELETE_TAKE_OWNER : '';
   if (!progress) return;
   const pct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   const fill = wrap.querySelector('.progress-bar-fill');

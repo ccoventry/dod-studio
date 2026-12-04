@@ -14,6 +14,10 @@ import { JOB_STATUS } from './render_jobs.js';
 
 export const DELETE_STEP = { MEASURING: 'measuring', RECYCLING: 'recycling' };
 
+/** Marks the shared take-delete bar as Delete Take's while it runs, so take
+ *  clean-up's reports leave it alone (#1684). */
+export const DELETE_TAKE_OWNER = 'take-delete';
+
 /** Take folders with a job Rendering. A take with a HUD pair is two jobs,
  *  and either one rendering keeps the take. */
 export function renderingTakeFolders(jobs) {

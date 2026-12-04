@@ -168,6 +168,7 @@ pub(super) fn recovered_config(
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     })
 }
 
