@@ -9,7 +9,9 @@
 // keeps the scheduler's book of them.
 
 use super::RenderJobRuntime;
-use native::hlcr::renderer::segment_runners::{Runners, SegmentRunners, occupied, plan_grants};
+use native::hlcr::renderer::segment_runners::{
+    Runners, SegmentRunners, occupied, plan_grants, raise_within,
+};
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare, ShareCount, thread_share};
 use std::collections::HashMap;
 
@@ -54,6 +56,15 @@ pub(super) fn share_for(renders: usize, batch_renders: usize, game: Game) -> usi
     })
 }
 
+/// Where the thread share goes and what it is counted from: the live share
+/// the jobs follow, the batch's own "renders at once" and whether a capture
+/// records (#861).
+pub(super) struct ShareFor<'a> {
+    pub(super) live: &'a LiveThreadShare,
+    pub(super) batch_renders: usize,
+    pub(super) game: Game,
+}
+
 /// The runners of each job this scheduler run started, by job id (#1512).
 /// Kept by the scheduler's own task, so it needs no lock of its own.
 #[derive(Default)]
@@ -69,26 +80,27 @@ impl RunnerBook {
         runners
     }
 
+    /// Forgets the jobs no longer rendering. Once a pass, before the rest.
+    pub(super) fn forget_ended(&mut self, jobs: &[RenderJobRuntime]) {
+        self.by_job
+            .retain(|id, _| jobs.iter().any(|j| &j.id == id && j.status == "Rendering"));
+    }
+
     /// Each Rendering job's runners as they are now, in list order; one
-    /// runner for a job this run didn't start. Forgets jobs no longer
-    /// rendering.
-    fn rendering(&mut self, jobs: &[RenderJobRuntime]) -> Vec<(String, Runners)> {
-        let rendering: Vec<(String, Runners)> = jobs
-            .iter()
+    /// runner for a job this run didn't start.
+    fn rendering(&self, jobs: &[RenderJobRuntime]) -> Vec<(String, Runners)> {
+        jobs.iter()
             .filter(|j| j.status == "Rendering")
             .map(|j| {
                 let now = self.by_job.get(&j.id).and_then(SegmentRunners::snapshot);
                 (j.id.clone(), now.unwrap_or_default())
             })
-            .collect();
-        self.by_job
-            .retain(|id, _| rendering.iter().any(|(rendering, _)| rendering == id));
-        rendering
+            .collect()
     }
 
     /// The runners the Rendering jobs take now: what a queued job has to fit
     /// beside under the cap.
-    pub(super) fn occupied(&mut self, jobs: &[RenderJobRuntime]) -> usize {
+    pub(super) fn occupied(&self, jobs: &[RenderJobRuntime]) -> usize {
         let runners: Vec<Runners> = self.rendering(jobs).into_iter().map(|(_, r)| r).collect();
         occupied(&runners)
     }
@@ -96,37 +108,52 @@ impl RunnerBook {
     /// Grants the Rendering jobs their runners for the next pass: every one
     /// back to one while a job is queued (queued work comes first), else
     /// the free runners to the segmented renders that can use them
-    /// ([`plan_grants`]). The thread share for the renders running
-    /// ([`share_for`]) is set on `share` first, so a segment started on a
-    /// new grant already counts its threads by it. Returns the runners
-    /// planned.
+    /// ([`plan_grants`]). A queued job with no runner free also has the
+    /// renders stop their extra segments now ([`SegmentRunners::reclaim`]),
+    /// so it starts within a poll. The lowered grants are written first and
+    /// the raised ones only from what is free after them
+    /// ([`raise_within`]), so a render starting more under its old grant
+    /// meanwhile never takes the cap past for a segment. The thread share
+    /// for the renders running ([`share_for`]) is set before any grant, so
+    /// a segment started on a new grant already counts its threads by it.
+    /// Returns the runners in use once the grants are in.
     pub(super) fn regrant(
-        &mut self,
+        &self,
         jobs: &[RenderJobRuntime],
         cap: usize,
-        share: (&LiveThreadShare, usize, Game),
+        share: ShareFor<'_>,
     ) -> usize {
-        let rendering = self.rendering(jobs);
-        let states: Vec<Runners> = rendering.iter().map(|(_, r)| *r).collect();
-        let grants = if jobs.iter().any(|j| j.status == "Queued") {
+        let before = self.rendering(jobs);
+        let states: Vec<Runners> = before.iter().map(|(_, r)| *r).collect();
+        let queued = jobs.iter().any(|j| j.status == "Queued");
+        let target = if queued {
             vec![1; states.len()]
         } else {
             plan_grants(cap, &states)
         };
-        let planned: Vec<Runners> = states
-            .iter()
-            .zip(&grants)
-            .map(|(state, &granted)| Runners { granted, ..*state })
-            .collect();
-        let runners = occupied(&planned);
-        let (live, batch_renders, game) = share;
-        live.set(share_for(rendering.len(), batch_renders, game));
-        for ((id, _), granted) in rendering.iter().zip(grants) {
+        let reclaim = queued && occupied(&states) >= cap;
+        share
+            .live
+            .set(share_for(before.len(), share.batch_renders, share.game));
+        for ((id, now), &target) in before.iter().zip(&target) {
             if let Some(job) = self.by_job.get(id) {
+                job.reclaim(reclaim);
+                if target < now.granted {
+                    job.grant(target);
+                }
+            }
+        }
+        let after = self.rendering(jobs);
+        let now: Vec<Runners> = after.iter().map(|(_, r)| *r).collect();
+        let raised = raise_within(cap, &now, &target);
+        for ((id, now), granted) in after.iter().zip(raised) {
+            if granted > now.granted
+                && let Some(job) = self.by_job.get(id)
+            {
                 job.grant(granted);
             }
         }
-        runners
+        self.occupied(jobs)
     }
 }
 
@@ -205,6 +232,18 @@ mod tests {
         (book, slot.expect("one runner is always granted"))
     }
 
+    fn share(live: &LiveThreadShare, batch_renders: usize, game: Game) -> ShareFor<'_> {
+        ShareFor {
+            live,
+            batch_renders,
+            game,
+        }
+    }
+
+    fn runners_of(book: &RunnerBook, job: &RenderJobRuntime) -> Runners {
+        book.by_job.get(&job.id).unwrap().snapshot().unwrap()
+    }
+
     /// The case #1512 is about: the two short renders have finished, the long
     /// one has three segments to start, 3 at once: it gets all 3 runners,
     /// and the thread share counts renders, so each of its segments takes
@@ -212,29 +251,72 @@ mod tests {
     #[test]
     fn a_lone_long_render_gets_the_free_runners_and_the_share_counts_renders() {
         let jobs = jobs_with(["Finished", "Rendering", "Finished"]);
-        let (mut book, _running) = book_for(&jobs, 1, 3);
+        let (book, _running) = book_for(&jobs, 1, 3);
         let live = LiveThreadShare::new(3);
-        assert_eq!(book.regrant(&jobs, 3, (&live, 3, Game::Idle)), 3);
+        assert_eq!(book.regrant(&jobs, 3, share(&live, 3, Game::Idle)), 3);
         assert_eq!(live.current(), Some(1));
-        let runners = book.by_job.get(&jobs[1].id).unwrap().snapshot().unwrap();
-        assert_eq!(runners.granted, 3);
+        assert_eq!(runners_of(&book, &jobs[1]).granted, 3);
         // A queued job can't start beside it until those runners free up.
         assert_eq!(book.occupied(&jobs), 3);
     }
 
-    /// A queued job puts every grant back to one: its render starts as the
-    /// extra segments end.
+    /// A queued job puts every grant back to one, and with no runner free
+    /// the render is asked to give its extra segments back now (review of
+    /// #1512, finding 4).
     #[test]
-    fn a_queued_job_takes_the_runners_back() {
+    fn a_queued_job_takes_the_runners_back_at_once() {
         let mut jobs = jobs_with(["Finished", "Rendering", "Finished"]);
-        let (mut book, _running) = book_for(&jobs, 1, 3);
+        let (book, _first) = book_for(&jobs, 1, 3);
         let live = LiveThreadShare::new(3);
-        book.regrant(&jobs, 3, (&live, 3, Game::Idle));
+        book.regrant(&jobs, 3, share(&live, 3, Game::Idle));
+        let render_side = book.by_job.get(&jobs[1].id).unwrap().clone();
+        let _extras: Vec<RunnerSlot> = (0..2).map(|_| render_side.try_start().unwrap()).collect();
         jobs[2].status = "Queued".to_string();
-        assert_eq!(book.regrant(&jobs, 3, (&live, 3, Game::Idle)), 1);
-        let runners = book.by_job.get(&jobs[1].id).unwrap().snapshot().unwrap();
-        assert_eq!(runners.granted, 1);
-        assert_eq!(book.occupied(&jobs), 1);
+        book.regrant(&jobs, 3, share(&live, 3, Game::Idle));
+        let runners = runners_of(&book, &jobs[1]);
+        assert_eq!((runners.granted, runners.reclaim), (1, true));
+        assert_eq!(render_side.to_give_back(), 2);
+        // With a runner free, the queued job starts beside them: no reclaim.
+        book.regrant(&jobs, 4, share(&live, 4, Game::Idle));
+        assert!(!runners_of(&book, &jobs[1]).reclaim);
+    }
+
+    /// Review of #1512, finding 1: the cap falls from 3 to 1 as a capture
+    /// starts (Render While Capturing) while the long render runs 3: its
+    /// grant falls to 1 at once, and nothing new starts past it.
+    #[test]
+    fn a_lowered_cap_lowers_the_grant() {
+        let jobs = jobs_with(["Finished", "Rendering", "Finished"]);
+        let (book, _first) = book_for(&jobs, 1, 6);
+        let live = LiveThreadShare::new(3);
+        book.regrant(&jobs, 3, share(&live, 3, Game::Idle));
+        let render_side = book.by_job.get(&jobs[1].id).unwrap().clone();
+        let _extras: Vec<RunnerSlot> = (0..2).map(|_| render_side.try_start().unwrap()).collect();
+        book.regrant(&jobs, 1, share(&live, 3, Game::Capturing));
+        assert_eq!(runners_of(&book, &jobs[1]).granted, 1);
+        assert!(render_side.try_start().is_none());
+        assert_eq!(live.current(), Some(3));
+    }
+
+    /// Review of #1512, finding 3: render A started 3 under its old grant;
+    /// C, planned 3 from the snapshot, is raised only by what is free once
+    /// A's grant is lowered: nothing, at cap 4.
+    #[test]
+    fn a_raise_takes_only_what_is_free_after_the_lowering() {
+        let jobs = jobs_with(["Rendering", "Rendering", "Finished"]);
+        let mut book = RunnerBook::default();
+        let a = book.link(&jobs[0].id);
+        let c = book.link(&jobs[1].id);
+        a.grant(3);
+        let _a_running: Vec<RunnerSlot> = (0..3).map(|_| a.try_start().unwrap()).collect();
+        a.set_unstarted(1);
+        let _c_running = c.try_start().unwrap();
+        c.set_unstarted(10);
+        let live = LiveThreadShare::new(2);
+        book.regrant(&jobs, 4, share(&live, 4, Game::Idle));
+        assert_eq!(runners_of(&book, &jobs[0]).granted, 1);
+        assert_eq!(runners_of(&book, &jobs[1]).granted, 1);
+        assert!(book.occupied(&jobs) <= 4);
     }
 
     /// While a capture records the runners stay within its "Renders at
@@ -242,14 +324,14 @@ mod tests {
     #[test]
     fn while_capturing_runners_stay_in_the_cap_with_the_batchs_share() {
         let jobs = jobs_with(["Finished", "Rendering", "Finished"]);
-        let (mut book, _running) = book_for(&jobs, 1, 3);
+        let (book, _running) = book_for(&jobs, 1, 3);
         let live = LiveThreadShare::new(4);
-        assert_eq!(book.regrant(&jobs, 2, (&live, 4, Game::Capturing)), 2);
+        assert_eq!(book.regrant(&jobs, 2, share(&live, 4, Game::Capturing)), 2);
         assert_eq!(live.current(), Some(4));
     }
 
     /// Jobs that stopped rendering leave the book; a Rendering job this run
-    /// didn't start counts one runner.
+    /// didn't start counts one runner. Counting changes nothing.
     #[test]
     fn the_book_forgets_jobs_that_ended_and_counts_strangers_as_one() {
         let mut jobs = jobs_with(["Rendering", "Rendering", "Rendering"]);
@@ -258,6 +340,8 @@ mod tests {
         assert_eq!(book.occupied(&jobs), 3);
         jobs[0].status = "Finished".to_string();
         assert_eq!(book.occupied(&jobs), 2);
+        assert_eq!(book.by_job.len(), 1, "occupied only reads");
+        book.forget_ended(&jobs);
         assert!(book.by_job.is_empty());
     }
 }

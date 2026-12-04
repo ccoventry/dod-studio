@@ -49,7 +49,7 @@ use autosave::{
 
 #[path = "render_slots.rs"]
 mod slots;
-use slots::{RunnerBook, concurrency_cap, share_for, start_order};
+use slots::{RunnerBook, ShareFor, concurrency_cap, share_for, start_order};
 
 /// Codec is a string id ("prores" (HQ) | "prores_422" | "prores_lt" |
 /// "prores_4444" | "dnxhr" | "h264" | "h264_nvenc" | ...) mapped
@@ -1030,6 +1030,7 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
             let started_any = {
                 let mut guard = lock_or_recover(&handles.jobs);
                 // FFmpegs, not rows: a segmented render may run several (#1512).
+                runner_book.forget_ended(&guard);
                 let active_count = runner_book.occupied(&guard);
                 let mut started = 0usize;
                 // Checked again under the lock: the way out may have begun
@@ -1149,7 +1150,11 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
                 runner_book.regrant(
                     &guard,
                     max_concurrent,
-                    (&live_thread_share, config.max_concurrent_renders, game),
+                    ShareFor {
+                        live: &live_thread_share,
+                        batch_renders: config.max_concurrent_renders,
+                        game,
+                    },
                 );
                 started > 0
             };
