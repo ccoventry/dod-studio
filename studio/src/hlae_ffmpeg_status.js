@@ -7,6 +7,11 @@ import { STRINGS } from './strings.js';
 
 const C = STRINGS.CAPTURE_CONFIG;
 
+/** The fields the row reads: a change to any re-checks it. Half-Life is one
+ *  because a relative `Path=` in the ini is resolved against hl.exe's folder
+ *  (#1622). */
+export const HLAE_FFMPEG_INPUTS = ['#hlae-path-input', '#ffmpeg-override-path-input', '#hl-path-input'];
+
 /**
  * The ini that makes HLAE run a missing FFmpeg: HLAE reads it before its
  * bundled binary, so it is a problem whatever else is installed.

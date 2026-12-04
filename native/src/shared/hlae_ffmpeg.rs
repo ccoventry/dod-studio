@@ -674,14 +674,24 @@ fn decode_ini(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return utf16_le(rest);
     }
-    let head = &bytes[..bytes.len().min(64)];
-    let nul_after_each = head.len() >= 2
-        && head.as_chunks::<2>().0.iter().all(|pair| pair[1] == 0)
-        && head.as_chunks::<2>().0.iter().any(|pair| pair[0] != 0);
-    if nul_after_each {
+    if looks_like_utf16_le(bytes) {
         return utf16_le(bytes);
     }
     ansi(bytes)
+}
+
+/// Whether a file with no byte-order mark is UTF-16 LE: at least half of its
+/// first 32 units are ASCII (a zero high byte) and one of those is not a NUL.
+/// Not "all": a Cyrillic or CJK comment or path near the top is still Unicode
+/// to Windows (#1622). An ANSI file has no NUL bytes, so zero high bytes do
+/// not come from one.
+fn looks_like_utf16_le(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(64)];
+    let pairs = head.as_chunks::<2>().0;
+    let ascii = pairs.iter().filter(|pair| pair[1] == 0).count();
+    !pairs.is_empty()
+        && ascii * 2 >= pairs.len()
+        && pairs.iter().any(|pair| pair[1] == 0 && pair[0] != 0)
 }
 
 fn utf16_le(bytes: &[u8]) -> String {
@@ -748,6 +758,8 @@ fn windows_ansi(bytes: &[u8]) -> Option<String> {
 /// - only the first `[Ffmpeg]` section is searched, and a `Path=` under another
 ///   section, or before any, is not HLAE's;
 /// - a section header with no closing `]` still names a section (`[Ffmpeg`);
+/// - a lone CR ends a line, as CR LF and LF do;
+/// - a value ends at its first NUL, and only ASCII blanks are trimmed off it;
 /// - `;` starts a comment line, `#` does not, and a `;` inside a value stays;
 /// - one matched pair of quotes, `"` or `'`, around the value is dropped;
 /// - the first `Path=` is the answer, and an empty one, or a value over
@@ -757,8 +769,9 @@ fn windows_ansi(bytes: &[u8]) -> Option<String> {
 /// reports on somebody else's file.
 fn parse_ini_path(body: &str) -> Option<PathBuf> {
     let mut in_ffmpeg = false;
-    for line in body.lines() {
-        let line = line.trim();
+    // Windows' reader ends a line at a lone CR too (#1622).
+    for line in body.split(['\r', '\n']) {
+        let line = trim_ascii_blanks(line);
         if line.starts_with(';') {
             continue;
         }
@@ -777,14 +790,23 @@ fn parse_ini_path(body: &str) -> Option<PathBuf> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        if key.trim().eq_ignore_ascii_case("path") {
-            let value = unquote(value.trim());
+        if trim_ascii_blanks(key).eq_ignore_ascii_case("path") {
+            // Windows reads a value up to its first NUL.
+            let value = value.split('\0').next().unwrap_or_default();
+            let value = unquote(trim_ascii_blanks(value));
             // First `Path=` wins, as in HLAE: an empty one is its answer too.
             return (!value.is_empty() && value.chars().count() <= MAX_PATH)
                 .then(|| PathBuf::from(value));
         }
     }
     None
+}
+
+/// `text` without the ASCII blanks around it. Not `str::trim`, which also
+/// drops a no-break space that Windows keeps as part of a value, so a path
+/// ending in one would check a different file than HLAE opens (#1622).
+fn trim_ascii_blanks(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_ascii_whitespace())
 }
 
 /// `value` without one matched pair of `"` or `'` around it.

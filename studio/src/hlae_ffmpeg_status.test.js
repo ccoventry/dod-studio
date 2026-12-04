@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hlaeFfmpegStatus, staleIni } from './hlae_ffmpeg_status.js';
+import { hlaeFfmpegStatus, staleIni, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
 import { STRINGS } from './strings.js';
 
 const C = STRINGS.CAPTURE_CONFIG;
@@ -53,5 +53,11 @@ describe('HLAE FFmpeg row (#1571)', () => {
     const ok = { state: { state: 'linked', ini: INI, target: GONE, target_exists: true, ours: true }, usable: true, can_link: true, agrees_with_app: true };
     expect(hlaeFfmpegStatus(ok, { ffmpegCapture: true, agr: false }).text).toBe(C.HLAE_FFMPEG_LINKED(GONE));
     expect(staleIni(ok)).toBeNull();
+  });
+});
+
+describe('the fields that re-check the row (#1622)', () => {
+  it('include the Half-Life path, which a relative ini path is resolved against', () => {
+    expect(HLAE_FFMPEG_INPUTS).toContain('#hl-path-input');
   });
 });

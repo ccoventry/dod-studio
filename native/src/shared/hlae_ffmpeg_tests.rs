@@ -618,6 +618,60 @@ fn a_utf16_ini_is_read_with_or_without_a_byte_order_mark() {
 }
 
 #[test]
+fn a_utf16_ini_with_no_mark_and_a_non_latin_comment_up_top_is_read() {
+    // Windows reads it as Unicode; an all-pairs test missed it (#1622).
+    let text = "; \u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{4e2d}\u{6587}\r\n[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n";
+    let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert_eq!(
+        parse_ini_path(&decode_ini(&bytes)),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe"))
+    );
+}
+
+#[test]
+fn an_ansi_ini_is_not_taken_for_utf16() {
+    assert!(!looks_like_utf16_le(
+        b"[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n"
+    ));
+    assert!(!looks_like_utf16_le(b""));
+    assert!(!looks_like_utf16_le(&[0, 0, 0, 0]));
+}
+
+#[test]
+fn a_utf16_ini_with_a_dangling_last_byte_still_reads_its_path() {
+    let mut bytes = utf16_le_with_bom("[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n");
+    bytes.push(0x41);
+    assert_eq!(
+        parse_ini_path(&decode_ini(&bytes)),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe"))
+    );
+}
+
+#[test]
+fn a_lone_cr_ends_a_line_as_on_windows() {
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\rPath=C:\\x\\ffmpeg.exe\r"),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe"))
+    );
+}
+
+#[test]
+fn a_no_break_space_after_the_value_is_part_of_the_path() {
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\nPath=C:\\x\\ffmpeg.exe\u{a0}\n"),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe\u{a0}"))
+    );
+}
+
+#[test]
+fn a_nul_inside_the_value_ends_it() {
+    assert_eq!(
+        parse_ini_path("[Ffmpeg]\nPath=C:\\x\\ffmpeg.exe\0junk\n"),
+        Some(PathBuf::from("C:\\x\\ffmpeg.exe"))
+    );
+}
+
+#[test]
 fn a_utf16_big_endian_ini_reads_as_no_path_as_on_windows() {
     let mut bytes = vec![0xFE, 0xFF];
     bytes.extend(
