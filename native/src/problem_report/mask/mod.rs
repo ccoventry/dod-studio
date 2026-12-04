@@ -1,0 +1,583 @@
+//! Masks the Windows account in a crash dump a problem report attaches
+//! (#934).
+//!
+//! A dump is binary: a longer replacement would shift every offset after
+//! it, so what is hidden is overwritten with as many `x`s instead and the
+//! file keeps its length. Hidden, in both the 8-bit and the UTF-16 forms
+//! Windows keeps text in, at any offset:
+//! - the values of the environment variables that name the account, the PC
+//!   or the Steam sign-in ([`variables`]);
+//! - the profile folder's name (its 8.3 short name, ANSI, case and
+//!   URL-encoded forms) after `Users`, after the folder a profile kept
+//!   elsewhere sits in (`E:\Profiles\<name>`, or its short name), after the
+//!   drive a profile kept right on it sits on, or after this PC's name
+//!   (`<PC>\<name>`), with any run of `\`, `/`, `%5C` or `%2F` between, or
+//!   flattened into one folder name (`c--Users-<name>-`); and before
+//!   `@<PC>` ([`paths`]);
+//! - this PC's name and every Steam sign-in (those this PC remembers and
+//!   the one the dump's own `SteamUser=` names) as words of their own, when
+//!   they are long enough not to turn up by chance; a shorter PC name only
+//!   as a share's host (`\\PC\share`); never as a module's name
+//!   (`client.dll`) ([`words`]).
+//!
+//! Like the text scrub ([`super::scrub`]), the user name is masked only in
+//! a path or a variable, never as a bare word (#934's decisions). A PC name
+//! or sign-in glued to an ASCII letter, digit, `-` or `_` is not a word of
+//! its own and stays, and so does a short sign-in outside its variables
+//! (#1621: the dialog's privacy line says so).
+
+mod paths;
+mod units;
+mod variables;
+mod words;
+
+use super::identity::Identity;
+use paths::{PathTargets, mask_profile_paths};
+use units::{Units, Width};
+use variables::mask_account_variables;
+use words::{Word, mask_words};
+
+const WIDTHS: [Width; 2] = [Width::Narrow, Width::Wide];
+
+/// How often a pass over a dump reports how far it is.
+const PROGRESS_STEP_BYTES: usize = 1024 * 1024;
+
+/// The passes [`mask_bytes_with_progress`] makes over a dump: variables,
+/// paths and words, each once per code-unit width.
+const MASK_PASSES: usize = 6;
+
+/// Reports how far a pass over a dump is, at most every
+/// [`PROGRESS_STEP_BYTES`].
+struct Ticker<'a> {
+    progress: &'a mut dyn FnMut(f64),
+    /// Which pass this is, of [`MASK_PASSES`].
+    pass: usize,
+    len: f64,
+    next: usize,
+}
+
+impl<'a> Ticker<'a> {
+    fn new(progress: &'a mut dyn FnMut(f64), pass: usize, len: usize) -> Self {
+        Self {
+            progress,
+            pass,
+            len: len.max(1) as f64,
+            next: 0,
+        }
+    }
+
+    fn at(&mut self, at: usize) {
+        if at >= self.next {
+            (self.progress)((self.pass as f64 + at as f64 / self.len) / MASK_PASSES as f64);
+            self.next = at + PROGRESS_STEP_BYTES;
+        }
+    }
+}
+
+/// Masks `identity`'s account in a crash dump's bytes (see the module's
+/// comment), keeping the file's length so nothing after a mask moves.
+/// Returns how many places were masked.
+pub fn mask_bytes(bytes: &mut [u8], identity: &Identity) -> usize {
+    mask_bytes_with_progress(bytes, identity, &mut |_| {})
+}
+
+/// The words the word pass masks: this PC's name and every Steam sign-in,
+/// those `identity` remembers and `from_dump`, each once.
+fn words_for(identity: &Identity, from_dump: &[String], width: Width) -> Vec<Word> {
+    let mut sign_ins: Vec<&str> = Vec::new();
+    for login in identity.steam_logins.iter().chain(from_dump) {
+        if !sign_ins.iter().any(|s| s.eq_ignore_ascii_case(login)) {
+            sign_ins.push(login);
+        }
+    }
+    identity
+        .computer_name
+        .as_deref()
+        .and_then(|pc| Word::pc_name(pc, width))
+        .into_iter()
+        .chain(sign_ins.into_iter().filter_map(|s| Word::sign_in(s, width)))
+        .collect()
+}
+
+/// [`mask_bytes`], calling `progress` with the share done (0 to 1) every
+/// [`PROGRESS_STEP_BYTES`] of each pass and at the end, so a report's
+/// progress bar moves meanwhile: a release build took 1.2 s for a real
+/// 44 MB game dump and 2.1 to 2.2 s for 64 MiB of mixed bytes (measured
+/// 2026-12-04, as fast as before #1621: each pass skips an offset on its
+/// first unit).
+///
+/// The variables go first in both widths, so a sign-in the dump's own
+/// `SteamUser=` holds is masked as a word in both. The paths go before the
+/// words: a PC name or sign-in that is also the folder a name hangs off
+/// (`Users`) would otherwise hide that folder from the path pass.
+pub fn mask_bytes_with_progress(
+    bytes: &mut [u8],
+    identity: &Identity,
+    progress: &mut dyn FnMut(f64),
+) -> usize {
+    let len = bytes.len();
+    let mut masked = 0;
+    let mut pass = 0usize;
+    let mut from_dump: Vec<String> = Vec::new();
+    for width in WIDTHS {
+        let mut units = Units {
+            bytes: &mut *bytes,
+            width,
+        };
+        let found = mask_account_variables(&mut units, &mut Ticker::new(&mut *progress, pass, len));
+        masked += found.count;
+        for login in found.steam_logins {
+            if !from_dump.iter().any(|l| l.eq_ignore_ascii_case(&login)) {
+                from_dump.push(login);
+            }
+        }
+        pass += 1;
+    }
+    for width in WIDTHS {
+        let mut units = Units {
+            bytes: &mut *bytes,
+            width,
+        };
+        masked += mask_profile_paths(
+            &mut units,
+            &PathTargets::new(identity, width),
+            &mut Ticker::new(&mut *progress, pass, len),
+        );
+        pass += 1;
+        masked += mask_words(
+            &mut units,
+            &words_for(identity, &from_dump, width),
+            &mut Ticker::new(&mut *progress, pass, len),
+        );
+        pass += 1;
+    }
+    progress(1.0);
+    masked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity() -> Identity {
+        Identity::from_profile(r"D:\Users\Name")
+    }
+
+    fn wide(s: &str) -> Vec<u8> {
+        s.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn a_dump_keeps_its_length_and_loses_the_name_in_narrow_paths() {
+        let mut bytes = b"\x00\x01D:\\Users\\name\\AppData\x00tail".to_vec();
+        let before = bytes.len();
+        assert_eq!(mask_bytes(&mut bytes, &identity()), 1);
+        assert_eq!(bytes.len(), before);
+        assert_eq!(&bytes, b"\x00\x01D:\\Users\\xxxx\\AppData\x00tail");
+    }
+
+    #[test]
+    fn a_dump_loses_the_name_in_utf16_paths_at_an_odd_offset() {
+        let mut bytes = vec![0xAB];
+        bytes.extend(wide("d:/users/NAME/x"));
+        assert_eq!(mask_bytes(&mut bytes, &identity()), 1);
+        let mut expected = vec![0xAB];
+        expected.extend(wide("d:/users/xxxx/x"));
+        assert_eq!(bytes, expected);
+    }
+
+    #[test]
+    fn a_dump_loses_the_name_in_homepath_and_username() {
+        let mut bytes = wide("HOMEDRIVE=D:\0HOMEPATH=\\Users\\Name\0USERNAME=name\0");
+        assert_eq!(mask_bytes(&mut bytes, &identity()), 2);
+        assert_eq!(
+            bytes,
+            wide("HOMEDRIVE=D:\0HOMEPATH=\\Users\\xxxx\0USERNAME=xxxx\0")
+        );
+    }
+
+    #[test]
+    fn a_json_path_with_doubled_backslashes_is_masked() {
+        let mut bytes = br#"{"dir":"D:\\Users\\Name\\AppData"}"#.to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &identity()), 1);
+        assert_eq!(&bytes, br#"{"dir":"D:\\Users\\xxxx\\AppData"}"#);
+    }
+
+    #[test]
+    fn a_path_with_no_separator_before_users_is_masked() {
+        let mut bytes = b"\x07Users/Name/Downloads/scrim.dem".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &identity()), 1);
+        assert_eq!(&bytes, b"\x07Users/xxxx/Downloads/scrim.dem");
+    }
+
+    #[test]
+    fn account_pc_and_steam_variables_are_masked_in_both_widths() {
+        let block = "COMPUTERNAME=DESK-7\0userdomain=DESK-7\0LOGONSERVER=\\\\DESK-7\0\
+                     USERDOMAIN_ROAMINGPROFILE=DESK-7\0SteamUser=login1\0SteamAppUser=login1\0PATH=C:\\x\0";
+        let masked = "COMPUTERNAME=xxxxxx\0userdomain=xxxxxx\0LOGONSERVER=xxxxxxxx\0\
+                      USERDOMAIN_ROAMINGPROFILE=xxxxxx\0SteamUser=xxxxxx\0SteamAppUser=xxxxxx\0PATH=C:\\x\0";
+        let mut narrow = block.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &Identity::default()), 6);
+        assert_eq!(narrow, masked.as_bytes());
+        let mut utf16 = wide(block);
+        assert_eq!(mask_bytes(&mut utf16, &Identity::default()), 6);
+        assert_eq!(utf16, wide(masked));
+    }
+
+    #[test]
+    fn a_long_pc_name_is_masked_as_a_word_in_both_widths() {
+        let ident = Identity {
+            computer_name: Some("DESKTOP-A1B2C3D".to_string()),
+            ..identity()
+        };
+        let mut narrow = b"host desktop-a1b2c3d up; DESKTOP-A1B2C3DX kept".to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &ident), 1);
+        assert_eq!(&narrow, b"host xxxxxxxxxxxxxxx up; DESKTOP-A1B2C3DX kept");
+        let mut utf16 = wide(r"\\DESKTOP-A1B2C3D\share");
+        assert_eq!(mask_bytes(&mut utf16, &ident), 1);
+        assert_eq!(utf16, wide(r"\\xxxxxxxxxxxxxxx\share"));
+    }
+
+    #[test]
+    fn a_short_or_everyday_pc_name_leaves_module_names_alone() {
+        let text = "GameUI.dll steamclient.dll PC load game steam";
+        for pc in ["PC", "GAME", "STEAM"] {
+            let ident = Identity {
+                computer_name: Some(pc.to_string()),
+                ..identity()
+            };
+            let mut narrow = text.as_bytes().to_vec();
+            assert_eq!(mask_bytes(&mut narrow, &ident), 0, "{pc}");
+            assert_eq!(narrow, text.as_bytes());
+            let mut utf16 = wide(text);
+            assert_eq!(mask_bytes(&mut utf16, &ident), 0, "{pc}");
+        }
+    }
+
+    #[test]
+    fn a_short_pc_name_is_still_masked_in_its_variables() {
+        let ident = Identity {
+            computer_name: Some("PC".to_string()),
+            ..identity()
+        };
+        let mut bytes = b"COMPUTERNAME=PC\0USERDOMAIN=PC\0GameUI.dll".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &ident), 2);
+        assert_eq!(&bytes, b"COMPUTERNAME=xx\0USERDOMAIN=xx\0GameUI.dll");
+    }
+
+    #[test]
+    fn domain_and_remote_desktop_variables_are_masked() {
+        let mut bytes = b"USERDNSDOMAIN=CORP.EXAMPLE\0CLIENTNAME=HOME-LAPTOP\0".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &Identity::default()), 2);
+        assert_eq!(
+            &bytes,
+            b"USERDNSDOMAIN=xxxxxxxxxxxx\0CLIENTNAME=xxxxxxxxxxx\0"
+        );
+    }
+
+    #[test]
+    fn the_short_name_is_masked() {
+        let ident = Identity {
+            short_name: Some("NAMESO~1".to_string()),
+            ..Identity::from_profile(r"D:\Users\Name Someone")
+        };
+        let mut bytes = wide(r"D:\Users\NAMESO~1\AppData\Local\Temp");
+        assert_eq!(mask_bytes(&mut bytes, &ident), 1);
+        assert_eq!(bytes, wide(r"D:\Users\xxxxxxxx\AppData\Local\Temp"));
+    }
+
+    #[test]
+    fn a_non_ascii_name_is_masked_in_its_ansi_form_and_in_utf16_any_case() {
+        let ident = Identity {
+            ansi_name: Some(b"Jos\xE9".to_vec()),
+            ..Identity::from_profile(r"D:\Users\José")
+        };
+        let mut ansi = b"D:\\Users\\Jos\xE9\\x".to_vec();
+        assert_eq!(mask_bytes(&mut ansi, &ident), 1);
+        assert_eq!(&ansi, b"D:\\Users\\xxxx\\x");
+        let mut upper = wide(r"D:\USERS\JOSÉ\x");
+        assert_eq!(mask_bytes(&mut upper, &ident), 1);
+        assert_eq!(upper, wide(r"D:\USERS\xxxx\x"));
+    }
+
+    #[test]
+    fn the_name_as_a_bare_word_is_kept() {
+        let mut bytes = b"spray name_teamwork.png".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &identity()), 0);
+        assert_eq!(&bytes, b"spray name_teamwork.png");
+    }
+
+    #[test]
+    fn masking_reports_its_progress_up_to_the_end() {
+        // 3 MiB: each pass reports a few times on the way, not only at its end.
+        let mut bytes = vec![b'.'; 3 * PROGRESS_STEP_BYTES];
+        let mut seen = Vec::new();
+        mask_bytes_with_progress(&mut bytes, &identity(), &mut |share| seen.push(share));
+        assert!(seen.len() > 2 * MASK_PASSES, "{}", seen.len());
+        assert!(seen.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(seen.last().copied(), Some(1.0));
+    }
+
+    #[test]
+    fn a_profile_outside_users_is_masked_after_its_own_folder_in_both_widths() {
+        let ident = Identity::from_profile(r"E:\Profiles\Jane");
+        let text = r"E:\Profiles\Jane\x /profiles/JANE/y ..\Profiles\jane\z";
+        let want = r"E:\Profiles\xxxx\x /profiles/xxxx/y ..\Profiles\xxxx\z";
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &ident), 3);
+        assert_eq!(narrow, want.as_bytes());
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, &ident), 3);
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn a_url_encoded_or_flattened_path_is_masked_in_both_widths() {
+        let text = "f=C%3A%5CUsers%5CName%5Cx g=%2fusers%2F%2fname h=c--Users-Name-Repos";
+        let want = "f=C%3A%5CUsers%5Cxxxx%5Cx g=%2fusers%2F%2fxxxx h=c--Users-xxxx-Repos";
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &identity()), 3);
+        assert_eq!(narrow, want.as_bytes());
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, &identity()), 3);
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn a_users_word_that_is_not_a_flattened_path_is_kept() {
+        let text = b"users-Name and c---Users--Name and Users-Name";
+        let mut bytes = text.to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &identity()), 0);
+        assert_eq!(&bytes, text);
+    }
+
+    #[test]
+    fn a_short_pc_name_is_masked_as_a_shares_host_only() {
+        let ident = Identity {
+            computer_name: Some("BOX7".to_string()),
+            ..identity()
+        };
+        let text = r"\\BOX7\share //box7/c$ BOX7 xBOX7 \\BOX7X\s";
+        let want = r"\\xxxx\share //xxxx/c$ BOX7 xBOX7 \\BOX7X\s";
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &ident), 2);
+        assert_eq!(narrow, want.as_bytes());
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, &ident), 2);
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn the_steam_sign_in_is_masked_as_a_word_outside_its_variables() {
+        let ident = Identity {
+            steam_logins: vec![
+                "fraglord77".to_string(),
+                "jane_doe@mail.example".to_string(),
+            ],
+            ..identity()
+        };
+        let text = b"Logged in as FRAGLORD77; config/fraglord77.vdf; fraglord77x kept; a jane_doe@mail.example b";
+        let mut bytes = text.to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &ident), 3);
+        assert_eq!(
+            &bytes,
+            b"Logged in as xxxxxxxxxx; config/xxxxxxxxxx.vdf; fraglord77x kept; a xxxxxxxxxxxxxxxxxxxxx b"
+        );
+        let mut utf16 = wide("user fraglord77\0");
+        assert_eq!(mask_bytes(&mut utf16, &ident), 1);
+        assert_eq!(utf16, wide("user xxxxxxxxxx\0"));
+    }
+
+    #[test]
+    fn a_short_steam_sign_in_is_masked_only_in_its_variables() {
+        let ident = Identity {
+            steam_logins: vec!["bob".to_string()],
+            ..identity()
+        };
+        let mut bytes = b"SteamUser=bob\0bob \\\\bob\\x".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &ident), 1);
+        assert_eq!(&bytes, b"SteamUser=xxx\0bob \\\\bob\\x");
+    }
+
+    #[test]
+    fn the_dumps_own_sign_in_is_masked_as_a_word_in_both_widths() {
+        // The game ran under another account than the PC remembers now.
+        let ident = Identity {
+            steam_logins: vec!["fraglord77".to_string()],
+            ..identity()
+        };
+        let mut bytes = b"SteamUser=oldaccount1\0".to_vec();
+        bytes.extend(wide("last oldaccount1 here\0"));
+        bytes.extend(b" OLDACCOUNT1 ");
+        let mut want = b"SteamUser=xxxxxxxxxxx\0".to_vec();
+        want.extend(wide("last xxxxxxxxxxx here\0"));
+        want.extend(b" xxxxxxxxxxx ");
+        assert_eq!(mask_bytes(&mut bytes, &ident), 3);
+        assert_eq!(bytes, want);
+    }
+
+    #[test]
+    fn an_everyday_word_sign_in_leaves_module_names_alone() {
+        let ident = Identity {
+            steam_logins: vec!["client".to_string()],
+            ..identity()
+        };
+        let text = r#"dod\cl_dlls\client.dll CLIENT.EXE "client""#;
+        let want = r#"dod\cl_dlls\client.dll CLIENT.EXE "xxxxxx""#;
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &ident), 1);
+        assert_eq!(narrow, want.as_bytes());
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, &ident), 1);
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn a_short_pc_name_that_is_a_folder_leaves_json_and_double_slash_paths_alone() {
+        for pc in ["STEAM", "GAME"] {
+            let ident = Identity {
+                computer_name: Some(pc.to_string()),
+                ..identity()
+            };
+            let text = r#""C:\\Program Files (x86)\\Steam\\steamapps\\game" D://steam//x"#;
+            let mut bytes = text.as_bytes().to_vec();
+            assert_eq!(mask_bytes(&mut bytes, &ident), 0, "{pc}");
+        }
+        let ident = Identity {
+            computer_name: Some("BOX7".to_string()),
+            ..identity()
+        };
+        let text = r#""\\\\BOX7\\share" \\?\UNC\BOX7\s %5C%5CBOX7%5Cs smb://box7/s"#;
+        let want = r#""\\\\xxxx\\share" \\?\UNC\xxxx\s %5C%5Cxxxx%5Cs smb://xxxx/s"#;
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &ident), 4);
+        assert_eq!(narrow, want.as_bytes());
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, &ident), 4);
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn a_pc_name_or_sign_in_equal_to_the_profiles_folder_still_uncovers_no_name() {
+        let ident = Identity {
+            computer_name: Some("USERS".to_string()),
+            ..identity()
+        };
+        let mut bytes = br#"{"p":"D:\\Users\\Name\\AppData"}"#.to_vec();
+        mask_bytes(&mut bytes, &ident);
+        assert_eq!(&bytes, br#"{"p":"D:\\Users\\xxxx\\AppData"}"#);
+        let ident = Identity {
+            steam_logins: vec!["profiles".to_string()],
+            ..Identity::from_profile(r"E:\Profiles\Jane")
+        };
+        let mut bytes = br"E:\Profiles\Jane\x".to_vec();
+        mask_bytes(&mut bytes, &ident);
+        assert_eq!(&bytes, br"E:\xxxxxxxx\xxxx\x");
+    }
+
+    #[test]
+    fn a_profile_right_on_a_drive_is_masked_after_it() {
+        let ident = Identity::from_profile(r"E:\Jane");
+        let text = r"E:\Jane\AppData e:/jane/x E:\Janet\x";
+        let want = r"E:\xxxx\AppData e:/xxxx/x E:\Janet\x";
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &ident), 2);
+        assert_eq!(narrow, want.as_bytes());
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, &ident), 2);
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn a_profile_folders_short_ansi_and_upper_case_forms_lead_to_the_name() {
+        let ident = Identity {
+            home_short: Some("USERPR~1".to_string()),
+            ..Identity::from_profile(r"E:\UserProfiles\Jane")
+        };
+        let mut bytes = br"E:\USERPR~1\Jane\AppData\Local\Temp".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &ident), 1);
+        assert_eq!(&bytes, br"E:\USERPR~1\xxxx\AppData\Local\Temp");
+        let ident = Identity {
+            home_ansi: Some(b"Pr\xF6file".to_vec()),
+            ..Identity::from_profile(r"E:\Pröfile\Jane")
+        };
+        let mut ansi = b"E:\\Pr\xF6file\\Jane\\x".to_vec();
+        assert_eq!(mask_bytes(&mut ansi, &ident), 1);
+        assert_eq!(&ansi, b"E:\\Pr\xF6file\\xxxx\\x");
+        let mut upper = "E:\\PRÖFILE\\JANE\\x".as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut upper, &ident), 1);
+        assert_eq!(upper, "E:\\PRÖFILE\\xxxx\\x".as_bytes());
+    }
+
+    #[test]
+    fn a_short_name_after_a_profile_folder_must_end_a_word() {
+        let ident = Identity::from_profile(r"E:\Data\Al");
+        let text = br"steam\userdata\allies.wad metadata/album data\al\x";
+        let mut bytes = text.to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &ident), 1);
+        assert_eq!(
+            &bytes,
+            br"steam\userdata\allies.wad metadata/album data\xx\x"
+        );
+    }
+
+    #[test]
+    fn the_name_beside_the_pc_name_is_masked() {
+        let ident = Identity {
+            computer_name: Some("DESKTOP-A1B2C3D".to_string()),
+            ..identity()
+        };
+        let mut bytes = br"DESKTOP-A1B2C3D\Name name@desktop-a1b2c3d".to_vec();
+        mask_bytes(&mut bytes, &ident);
+        assert_eq!(&bytes, br"xxxxxxxxxxxxxxx\xxxx xxxx@xxxxxxxxxxxxxxx");
+        let ident = Identity {
+            computer_name: Some("BOX7".to_string()),
+            ..identity()
+        };
+        let mut bytes = br"BOX7\Name Name@BOX7 xBOX7\Name".to_vec();
+        mask_bytes(&mut bytes, &ident);
+        assert_eq!(&bytes, br"BOX7\xxxx xxxx@BOX7 xBOX7\Name");
+    }
+
+    #[test]
+    fn a_flattened_or_url_encoded_name_with_a_dot_or_space_is_masked_in_both_widths() {
+        let dotted = Identity::from_profile(r"D:\Users\john.smith");
+        let spaced = Identity::from_profile(r"D:\Users\Jane Someone");
+        for (ident, text, want) in [
+            (
+                &dotted,
+                "c--Users-john-smith-Repos-x",
+                "c--Users-xxxxxxxxxx-Repos-x",
+            ),
+            (
+                &spaced,
+                "c--Users-Jane-Someone-Repos-x",
+                "c--Users-xxxxxxxxxxxx-Repos-x",
+            ),
+            (
+                &spaced,
+                "file:///D:/Users/Jane%20Someone/x",
+                "file:///D:/Users/xxxxxxxxxxxxxx/x",
+            ),
+            (
+                &spaced,
+                "D%3A%5CUsers%5CJane%20Someone%5Cx",
+                "D%3A%5CUsers%5Cxxxxxxxxxxxxxx%5Cx",
+            ),
+        ] {
+            let mut narrow = text.as_bytes().to_vec();
+            assert_eq!(mask_bytes(&mut narrow, ident), 1, "{text}");
+            assert_eq!(narrow, want.as_bytes());
+            let mut utf16 = wide(text);
+            assert_eq!(mask_bytes(&mut utf16, ident), 1, "{text}");
+            assert_eq!(utf16, wide(want));
+        }
+    }
+
+    #[test]
+    fn a_dump_without_the_profile_is_untouched() {
+        let mut bytes = b"D:\\Users\\Public\\x".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &identity()), 0);
+        assert_eq!(&bytes, b"D:\\Users\\Public\\x");
+    }
+}

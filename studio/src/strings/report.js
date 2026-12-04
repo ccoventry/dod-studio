@@ -31,9 +31,10 @@ export const REPORT_STRINGS = {
     SHOW_FILE_TITLE: 'Show this file in Explorer',
     VERSIONS_LABEL: 'Always included',
     VERSIONS_READING: 'Reading the versions…',
-    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved. The logs still name the demos, maps and players you worked with. A crash dump has your user name, PC name and Steam sign-in masked, but it can still hold anything else that was in memory. A PC name or Steam sign-in under 6 letters, or one run together with other letters or digits, can stay in a dump. Nothing is sent: you save one file and choose where it goes.',
+    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved. The logs still name the demos, maps and players you worked with. A crash dump has your user name masked in its paths, and your PC name and the Steam sign-ins this PC remembers masked as words, but it can still hold anything else that was in memory. Some can stay in a dump: a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, and a sign-in right before .dll or .exe. Nothing is sent: you save one file and choose where it goes.',
     SAVE_BUTTON: 'Save report…',
-    // Shown once a report is saved, so nothing unsaved is cleared (#1621).
+    // Shown only while the form is what the saved zip holds, so nothing
+    // unsaved is cleared (#1621).
     NEW_BUTTON: 'Start a new report',
     NEW_TITLE: 'Clears the text and the saved report, and ticks the logs again, for another report',
     SAVE_TITLE_NEEDS_TEXT: 'Write what happened first',

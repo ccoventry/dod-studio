@@ -72,15 +72,55 @@ pub fn steam_language() -> Option<String> {
         .filter(|l| !l.is_empty())
 }
 
-/// The Steam account name last signed in on this PC (`AutoLoginUser`), as
-/// a problem report hides it (#1621).
-pub fn last_login() -> Option<String> {
-    reg_value(STEAM_KEY, "AutoLoginUser")
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
+/// The Steam account names this PC remembers, as a problem report hides
+/// them (#1621): the one signed in last (`AutoLoginUser`) and every
+/// `AccountName` in `config\loginusers.vdf`, each once. Empty without Steam.
+pub fn remembered_accounts() -> Vec<String> {
+    let loginusers = steam_dir().and_then(|dir| read_loginusers(&dir));
+    accounts_from(reg_value(STEAM_KEY, "AutoLoginUser"), loginusers.as_deref())
 }
 
-/// One value from `reg query`, as text. No new dependency for two reads.
+/// The biggest `loginusers.vdf` read: a few accounts take a few KB.
+const MAX_LOGINUSERS_BYTES: u64 = 1024 * 1024;
+
+/// `<Steam>\config\loginusers.vdf` as text, or `None` when it is missing,
+/// too big or not text.
+fn read_loginusers(steam_dir: &std::path::Path) -> Option<String> {
+    let path = steam_dir.join("config").join("loginusers.vdf");
+    let len = std::fs::metadata(&path).ok()?.len();
+    (len <= MAX_LOGINUSERS_BYTES)
+        .then(|| std::fs::read_to_string(&path).ok())
+        .flatten()
+}
+
+/// The account names in `auto_login` and in a `loginusers.vdf`'s text,
+/// each once (any case), in that order.
+fn accounts_from(auto_login: Option<String>, loginusers: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let listed = loginusers.into_iter().flat_map(account_names);
+    for name in auto_login.into_iter().chain(listed) {
+        let name = name.trim().to_string();
+        if !name.is_empty() && !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// Every `"AccountName" "<name>"` line's name in a `loginusers.vdf`.
+fn account_names(vdf: &str) -> Vec<String> {
+    vdf.lines()
+        .filter_map(|line| {
+            let mut quoted = line.split('"').skip(1).step_by(2);
+            let key = quoted.next()?;
+            let value = quoted.next()?;
+            key.eq_ignore_ascii_case("AccountName")
+                .then(|| value.to_string())
+        })
+        .collect()
+}
+
+/// One value from `reg query`, as text. No new dependency for a few reads.
 fn reg_value(key: &str, name: &str) -> Option<String> {
     let mut cmd = Command::new("reg");
     cmd.args(["query", key, "/v", name]);
@@ -138,5 +178,48 @@ mod tests {
         );
         assert_eq!(parse_reg_query(ACTIVE_PROCESS, "Active"), None);
         assert_eq!(parse_reg_query(ACTIVE_PROCESS, "pid"), None);
+    }
+
+    const LOGINUSERS: &str = "\"users\"\n{\n\t\"76561190000000001\"\n\t{\n\t\t\"AccountName\"\t\t\"frag.lord_77\"\n\t\t\"PersonaName\"\t\t\"Frag Lord\"\n\t}\n\t\"76561190000000002\"\n\t{\n\t\t\"accountname\"\t\t\"other_login\"\n\t}\n}\n";
+
+    #[test]
+    fn every_remembered_account_is_listed_once() {
+        assert_eq!(
+            accounts_from(Some("Frag.Lord_77".to_string()), Some(LOGINUSERS)),
+            ["Frag.Lord_77", "other_login"]
+        );
+        assert_eq!(
+            accounts_from(None, Some(LOGINUSERS)),
+            ["frag.lord_77", "other_login"]
+        );
+    }
+
+    #[test]
+    fn no_steam_or_a_signed_out_steam_remembers_no_account() {
+        assert!(accounts_from(None, None).is_empty());
+        assert!(accounts_from(Some("  ".to_string()), Some("garbage \"x")).is_empty());
+        // A key no Steam ever writes reads as nothing (and `reg` runs
+        // without a window: CREATE_NO_WINDOW).
+        assert_eq!(
+            reg_value(
+                r"HKCU\Software\DodStudioTest1621\NoSuchKey",
+                "AutoLoginUser"
+            ),
+            None
+        );
+        let empty = crate::test_support::Scratch::new("steam_no_loginusers");
+        assert_eq!(read_loginusers(empty.path()), None);
+    }
+
+    #[test]
+    fn a_loginusers_file_on_disk_is_read() {
+        let dir = crate::test_support::Scratch::new("steam_loginusers");
+        std::fs::create_dir_all(dir.path().join("config")).unwrap();
+        std::fs::write(dir.path().join("config").join("loginusers.vdf"), LOGINUSERS).unwrap();
+        let read = read_loginusers(dir.path());
+        assert_eq!(
+            account_names(&read.unwrap()),
+            ["frag.lord_77", "other_login"]
+        );
     }
 }
