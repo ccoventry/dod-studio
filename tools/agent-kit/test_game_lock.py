@@ -293,6 +293,13 @@ class StuckLockTests(unittest.TestCase):
                 mock.patch.object(game_lock.time, "sleep"):
             return game_lock.try_acquire(lock, owner)[0]
 
+    def test_the_pid_a_caller_passes_reaches_the_lock_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "game.lock"
+            with mock.patch.object(game_lock, "hl_running", return_value=False),                     mock.patch.object(game_lock, "account_problem", return_value=None),                     mock.patch.object(game_lock.time, "sleep"):
+                self.assertEqual(game_lock.try_acquire(lock, "a", 4242)[0], OK)
+            self.assertEqual(game_lock.read_pid(lock), 4242)
+
     def test_a_lock_left_by_a_dead_process_is_taken_over(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / "game.lock"

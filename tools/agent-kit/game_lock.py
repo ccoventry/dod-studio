@@ -326,8 +326,8 @@ def commit_lock(lock, owner, took):
 def try_acquire(lock, owner, pid=None):
     holder = read_holder(lock)
     running = hl_running()
-    pid = read_pid(lock)
-    if lock_is_stale(holder, pid, pid is None or pid_alive(pid), running):
+    holder_pid = read_pid(lock)
+    if lock_is_stale(holder, holder_pid, holder_pid is None or pid_alive(holder_pid), running):
         remove_lock(lock)
         holder = None
     code, message = decide_acquire(holder, owner, running, account_problem(), lock_age(lock))
