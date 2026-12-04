@@ -1185,7 +1185,7 @@ async fn a_reclaimed_segment_renders_again_and_the_clip_matches_one_piece() {
         let began = std::time::Instant::now();
         let until = |what: &dyn Fn(Runners) -> bool| {
             while began.elapsed() < std::time::Duration::from_secs(120) {
-                if scheduler.snapshot().is_some_and(|r| what(r)) {
+                if scheduler.snapshot().is_some_and(what) {
                     return true;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(2));
