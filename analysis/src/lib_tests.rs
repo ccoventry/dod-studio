@@ -46,16 +46,113 @@ fn is_relevant_message_rejects_unlisted_names() {
     assert!(!is_relevant_message(b"NotARealMessage"));
 }
 
+/// The PRE install's `dod` folder, the library the demo tests fall back to.
+const PRE_DOD_FOLDER: &str =
+    r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod";
+
+/// Where the demo called `name` is: in the `DOD_ANALYSIS_DEMOS` folder
+/// (`env_folder`; the folder holding it when the variable names one file),
+/// else in `fallback`. `Err` names every folder tried.
+fn find_library_demo(
+    name: &str,
+    env_folder: Option<&std::path::Path>,
+    fallback: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let env_folder = env_folder.map(|p| {
+        if p.is_file() {
+            p.parent().unwrap_or(p)
+        } else {
+            p
+        }
+    });
+    let tried: Vec<_> = env_folder.into_iter().chain([fallback]).collect();
+    for folder in &tried {
+        let path = folder.join(name);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    let names: Vec<_> = tried.iter().map(|f| f.display().to_string()).collect();
+    Err(format!(
+        "{name} is in none of: {} (set DOD_ANALYSIS_DEMOS to a folder holding it)",
+        names.join(", ")
+    ))
+}
+
+/// The library demo called `name`, from [`find_library_demo`] with the
+/// environment and the PRE install. Panics when it is not there, so an
+/// `#[ignore]`d test that needs it fails loudly instead of passing without
+/// checking anything.
+fn library_demo(name: &str) -> std::path::PathBuf {
+    let env_folder = std::env::var_os("DOD_ANALYSIS_DEMOS").map(std::path::PathBuf::from);
+    find_library_demo(
+        name,
+        env_folder.as_deref(),
+        std::path::Path::new(PRE_DOD_FOLDER),
+    )
+    .unwrap_or_else(|why| panic!("{why}"))
+}
+
+#[cfg(test)]
+mod library_demo_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// The tracked fixtures folder: holds `ci_fixture.dem` and
+    /// `dodstudio_benchmark_anzio.dem`, so the lookup is tested on real files
+    /// without making scratch folders.
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-fixtures")
+    }
+
+    fn nowhere() -> PathBuf {
+        fixtures().join("no_such_folder")
+    }
+
+    #[test]
+    fn a_demo_in_the_env_folder_is_found_before_the_fallback() {
+        let fallback = fixtures().join("../test-fixtures");
+        assert_eq!(
+            find_library_demo("ci_fixture.dem", Some(&fixtures()), &fallback),
+            Ok(fixtures().join("ci_fixture.dem"))
+        );
+    }
+
+    #[test]
+    fn a_demo_only_in_the_fallback_is_found_when_the_env_folder_lacks_it() {
+        assert_eq!(
+            find_library_demo("ci_fixture.dem", Some(&nowhere()), &fixtures()),
+            Ok(fixtures().join("ci_fixture.dem"))
+        );
+    }
+
+    #[test]
+    fn an_env_variable_naming_one_file_means_the_folder_holding_it() {
+        let one_file = fixtures().join("ci_fixture.dem");
+        assert_eq!(
+            find_library_demo("dodstudio_benchmark_anzio.dem", Some(&one_file), &nowhere()),
+            Ok(fixtures().join("dodstudio_benchmark_anzio.dem"))
+        );
+    }
+
+    #[test]
+    fn a_demo_in_neither_folder_names_both() {
+        let env = nowhere();
+        let fallback = fixtures().join("also_no_folder");
+        let why = find_library_demo("a.dem", Some(&env), &fallback).unwrap_err();
+        assert!(why.contains(&env.display().to_string()), "{why}");
+        assert!(why.contains(&fallback.display().to_string()), "{why}");
+    }
+}
+
 /// Demos for [`test_optimized_vs_unoptimized`]: every `.dem` in
 /// `DOD_ANALYSIS_DEMOS` (a folder, or one file), else an even spread of up
 /// to six from the PRE install's `dod` folder. Empty when neither exists.
 pub(crate) fn comparison_demos() -> Vec<std::path::PathBuf> {
     let from_env = std::env::var_os("DOD_ANALYSIS_DEMOS").map(std::path::PathBuf::from);
-    let source = from_env.clone().unwrap_or_else(|| {
-        std::path::PathBuf::from(
-            r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod",
-        )
-    });
+    let source = from_env
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from(PRE_DOD_FOLDER));
     if source.is_file() {
         return vec![source];
     }
@@ -540,51 +637,44 @@ fn a_same_map_signon_before_gameplay_ends_the_demo_too() {
     assert_eq!(state.players.len(), 1);
 }
 
+/// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_inspect_lenn_demo`.
 #[test]
+#[ignore]
 fn test_inspect_lenn_demo() {
-    let mut path = "local/demos/ktps8w1-m00cat_soul_lenn_h2.dem";
-    if !std::path::Path::new(path).exists() {
-        path = "../local/demos/ktps8w1-m00cat_soul_lenn_h2.dem";
-    }
-    if std::path::Path::new(path).exists() {
-        let file_bytes = fs::read(path).unwrap();
-        let analysis = Analysis::try_from_bytes(&file_bytes).unwrap();
-        println!("CLAN MATCH: map_name: {}", analysis.demo_info.map_name);
-        println!(
-            "CLAN MATCH: clan_match_detected: {}",
-            analysis.state.clan_match_detected
-        );
-        println!(
-            "CLAN MATCH: match_start_witnessed: {}",
-            analysis.state.match_start_witnessed
-        );
-        println!("CLAN MATCH: started_late: {}", analysis.state.started_late);
-        println!("CLAN MATCH: ended_early: {}", analysis.state.ended_early);
-        println!(
-            "CLAN MATCH: first_time_left: {:?}",
-            analysis.state.first_time_left
-        );
-        println!(
-            "CLAN MATCH: last_time_left: {:?}",
-            analysis.state.last_time_left
-        );
-        println!("CLAN MATCH: map_changed: {}", analysis.state.map_changed);
-        println!(
-            "CLAN MATCH: initial_map_name: {:?}",
-            analysis.state.initial_map_name
-        );
-        for p in &analysis.state.players {
-            if p.has_pre_demo_activity {
-                println!(
-                    "CLAN MATCH: Player {} has pre-demo activity! Stats: {:?}",
-                    p.name, p.stats
-                );
-            }
+    let path = library_demo("ktps8w1-m00cat_soul_lenn_h2.dem");
+    let file_bytes = fs::read(path).unwrap();
+    let analysis = Analysis::try_from_bytes(&file_bytes).unwrap();
+    println!("CLAN MATCH: map_name: {}", analysis.demo_info.map_name);
+    println!(
+        "CLAN MATCH: clan_match_detected: {}",
+        analysis.state.clan_match_detected
+    );
+    println!(
+        "CLAN MATCH: match_start_witnessed: {}",
+        analysis.state.match_start_witnessed
+    );
+    println!("CLAN MATCH: started_late: {}", analysis.state.started_late);
+    println!("CLAN MATCH: ended_early: {}", analysis.state.ended_early);
+    println!(
+        "CLAN MATCH: first_time_left: {:?}",
+        analysis.state.first_time_left
+    );
+    println!(
+        "CLAN MATCH: last_time_left: {:?}",
+        analysis.state.last_time_left
+    );
+    println!("CLAN MATCH: map_changed: {}", analysis.state.map_changed);
+    println!(
+        "CLAN MATCH: initial_map_name: {:?}",
+        analysis.state.initial_map_name
+    );
+    for p in &analysis.state.players {
+        if p.has_pre_demo_activity {
+            println!(
+                "CLAN MATCH: Player {} has pre-demo activity! Stats: {:?}",
+                p.name, p.stats
+            );
         }
-    } else {
-        // A developer inspection aid, not a regression test. The fixture is
-        // not committed, so skip rather than fail the suite on a fresh clone.
-        eprintln!("skipping test_inspect_lenn_demo: {path} not present");
     }
 }
 
@@ -634,18 +724,15 @@ fn test_pub_demo_natural_end_detection() {
     assert!(!state.ended_early); // Not ended early because duration is close to 1200s (natural end)
 }
 
+/// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_stealth_partial_demo`.
 #[test]
+#[ignore]
 fn test_stealth_partial_demo() {
-    let mut path = "local/demos/ktps8w8-stealth_ih_saints_h1_p2.dem";
-    if !std::path::Path::new(path).exists() {
-        path = "../local/demos/ktps8w8-stealth_ih_saints_h1_p2.dem";
-    }
-    if std::path::Path::new(path).exists() {
-        let file_bytes = fs::read(path).unwrap();
-        let analysis = Analysis::try_from_bytes(&file_bytes).unwrap();
-        assert!(analysis.state.clan_match_detected);
-        assert!(!analysis.state.match_start_witnessed);
-        assert!(analysis.state.started_late);
-        assert!(analysis.state.ended_early);
-    }
+    let path = library_demo("ktps8w8-stealth_ih_saints_h1_p2.dem");
+    let file_bytes = fs::read(path).unwrap();
+    let analysis = Analysis::try_from_bytes(&file_bytes).unwrap();
+    assert!(analysis.state.clan_match_detected);
+    assert!(!analysis.state.match_start_witnessed);
+    assert!(analysis.state.started_late);
+    assert!(analysis.state.ended_early);
 }

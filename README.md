@@ -188,9 +188,10 @@ If you are here to look at demo parsing or stats extraction, `dod/` and
 
 ### Quick start
 
-Analyse a demo and print match analytics:
+Compare the first frames of two demos, a primer and a chain (a dev probe; it takes
+both demos on the command line and exits with a usage line otherwise):
 
-    cargo run -p analysis --bin parse_demo -- path/to/demo.dem
+    cargo run -p analysis --bin parse_demo -- primer.dem chain.dem
 
 Headless preview CLI (accepts a demo or a folder):
 

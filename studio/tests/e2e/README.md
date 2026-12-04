@@ -7,7 +7,9 @@ The exceptions load the real `index.html` and `main.js`: `app-boot.spec.js`
 checks main.js's startup wiring (#683), and a few others (`grep -l
 "goto('/index.html')" *.spec.js`) test layout and wiring that only exist in the
 real shell. Every one of them calls `waitForBoot(page)` from `fixtures.js` right
-after its `goto`, or it acts before the boot has wired the page (#1523).
+after its `goto`, or it acts before the boot has wired the page (#1523); `src/e2e_boot_wait.test.js` fails a spec that loads
+`index.html` and leaves it out (a test that must not wait says why in a
+`no-waitForBoot:` comment, #1625).
 Tauri's IPC (`invoke`/`listen`) is mocked (`mocks/`, wired in via
 `../vite.config.e2e.js`), so the pane modules under test and `ipc_bridge.js`
 run completely unmodified with no Rust backend at all. Pure-logic unit tests
