@@ -20,6 +20,14 @@ pub async fn get_settings(state: tauri::State<'_, SettingsManager>) -> Result<Ap
     .await
 }
 
+/// The settings values this build couldn't read, as paths into the settings
+/// file, the first time it is asked after the load; empty after that (#1623).
+/// They show their defaults and are kept in the file until changed.
+#[tauri::command(async)]
+pub fn take_unread_settings_notice(state: tauri::State<'_, SettingsManager>) -> Vec<String> {
+    lock_or_recover(&state.inner).kept.take_unread_notice()
+}
+
 #[tauri::command]
 pub async fn save_settings(
     state: tauri::State<'_, SettingsManager>,

@@ -106,7 +106,7 @@ export function renderQueueBusy(jobs) {
  * will. `off`, `rendered_while_capturing` and `nothing` are silent (the
  * setting is off, Render While Capturing (#861) queued every take already, or
  * no take is renderable, which the verification toast already reported);
- * `cancelled` and `no_export_dir` are worth telling the user about.
+ * `cancelled`, `stopped` and `no_export_dir` are worth telling the user about.
  */
 export function finishSkipReason({ enabled, outcome, folders, exportDirs, renderedWhileCapturing }) {
   if (!enabled) return 'off';
@@ -116,6 +116,9 @@ export function finishSkipReason({ enabled, outcome, folders, exportDirs, render
   // A cancelled batch is one the user stopped; starting minutes of encoding
   // behind it is not what stopping asked for. Its takes stay for the Render tab.
   if (outcome === 'cancelled') return 'cancelled';
+  // A batch the app stopped (for lack of room, #1685) is not finished behind
+  // the player's back either: its takes wait for the Render tab.
+  if (outcome === 'stopped') return 'stopped';
   if (!folders || folders.length === 0) return 'nothing';
   // With no export folder, run_render_job refuses every render; said once
   // here rather than as a failed row per take.
@@ -339,6 +342,10 @@ export function requestFinishClips(verified, captureMode) {
   });
   if (reason === 'cancelled') {
     showToast(STRINGS.FINISH.SKIPPED_CANCELLED, 'info', 6000);
+    return;
+  }
+  if (reason === 'stopped') {
+    showToast(STRINGS.FINISH.SKIPPED_STOPPED, 'info', 6000);
     return;
   }
   if (reason === 'no_export_dir') {

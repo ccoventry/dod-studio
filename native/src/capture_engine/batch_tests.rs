@@ -103,6 +103,7 @@ impl Run {
             Arc::new(self.hl_path),
             tx,
             Arc::new(AtomicBool::new(self.cancelled)),
+            Arc::new(super::StopCause::default()),
             self.config,
             self.drive_headroom,
             Vec::new(),

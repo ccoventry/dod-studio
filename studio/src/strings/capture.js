@@ -47,6 +47,9 @@ export const CAPTURE_STRINGS = {
     CAPTURE_ERROR_TEXT_DEFAULT: 'Capture failed',
     CANCELLED: 'Cancelled',
     BATCH_CANCELLED_TOAST: 'Batch capture cancelled.',
+    // Render While Capturing stopped the batch for lack of room: nobody pressed
+    // Cancel (#1685). Its toast is RENDER_WHILE_CAPTURING.stoppedToast.
+    STOPPED_FOR_ROOM: 'Stopped: no room',
     BATCH_COMPLETED_TOAST: 'Batch capture completed successfully!',
     // A batch that ran to its end but left clips uncaptured, or short (#1401).
     batchFinishedWithFailures: (failed, total) => `Batch capture finished, but ${failed} of ${total} clip${total === 1 ? '' : 's'} failed: not marked Captured. See Last Batch and the activity log.`,
@@ -60,8 +63,8 @@ export const CAPTURE_STRINGS = {
     // Nor is a clip the batch ended before reaching (#1434): `endedBy` says why.
     // The counts are takes_shortfall_toast.js's `takeShortfall`.
     takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, startedLate = 0, failed = 0, notReached = 0, endedBy } = {}) => {
-      const cutWhen = { game_closed: 'when the game closed', stopped: 'when the batch stopped', studio_closed: 'when DoD Studio closed' }[cutBy] || 'by Cancel';
-      const endedWhy = { game_closed: 'the game closed', stopped: 'the batch stopped', studio_closed: 'DoD Studio closed' }[endedBy] || 'batch cancelled';
+      const cutWhen = { game_closed: 'when the game closed', stopped: 'when the batch stopped', room: 'when the batch stopped for lack of room', studio_closed: 'when DoD Studio closed' }[cutBy] || 'by Cancel';
+      const endedWhy = { game_closed: 'the game closed', stopped: 'the batch stopped', room: 'the batch stopped for lack of room', studio_closed: 'DoD Studio closed' }[endedBy] || 'batch cancelled';
       const parts = [];
       if (missing > 0) parts.push(`${missing} missing`);
       if (notReached > 0) parts.push(`${notReached} not reached (${endedWhy})`);
@@ -162,6 +165,7 @@ export const CAPTURE_STRINGS = {
     outcome: (kind, text) => ({
       completed: 'Completed.',
       cancelled: 'Cancelled.',
+      room_stop: 'Stopped: no room for the next clip.',
       error: `Stopped: ${text || 'see the activity log'}.`,
     })[kind] || '',
     totals: (captured, takes, size, notRenderable) => `${captured} of ${takes} take${takes === 1 ? '' : 's'} on disk, ${size}${notRenderable > 0 ? `; ${notRenderable} Render Studio can't use yet` : ''}.`,
@@ -184,6 +188,7 @@ export const CAPTURE_STRINGS = {
     cutShortBy: (cutBy) => ({
       game_closed: 'Cut short: the game closed (partial take, not captured)',
       stopped: 'Cut short: the batch stopped (partial take, not captured)',
+      room: 'Cut short: the batch stopped for lack of room (partial take, not captured)',
       // An OBS recording nobody stopped: Studio closed mid-clip (#20).
       studio_closed: 'Cut short: DoD Studio closed while OBS recorded it (not captured)',
     })[cutBy] || 'Cut short by Cancel (partial take, not captured)',
@@ -191,6 +196,7 @@ export const CAPTURE_STRINGS = {
     notReachedBy: (endedBy) => ({
       game_closed: 'Not reached: the game closed first',
       stopped: 'Not reached: the batch stopped first',
+      room: 'Not reached: the batch stopped for lack of room first',
       studio_closed: 'Not reached: DoD Studio closed first',
     })[endedBy] || 'Not reached: the batch was cancelled first',
     // A take whose video FFmpeg stopped writing mid-clip, against its audio (#1105).
@@ -257,7 +263,8 @@ export const CAPTURE_STRINGS = {
     endLog: (outcome, elapsed, captured, total, short = 0) => {
       const failed = outcome === 'completed' && total != null ? total - captured : 0;
       const counts = total == null ? '' : `: ${captured} of ${total} clip(s) captured`;
-      return `[capture] ${outcome} after ${elapsed}${counts}${failed > 0 ? `, ${failed} failed` : ''}${short > 0 ? `, ${short} shorter than planned` : ''}`;
+      const word = outcome === 'room_stop' ? 'stopped for lack of room' : outcome;
+      return `[capture] ${word} after ${elapsed}${counts}${failed > 0 ? `, ${failed} failed` : ''}${short > 0 ? `, ${short} shorter than planned` : ''}`;
     },
   },
 };
