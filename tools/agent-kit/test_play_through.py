@@ -7,6 +7,66 @@ PRE = Path("C:/Steam/common/Half-Life - PRE-Anniversary for Movies")
 POST = Path("C:/Steam/common/Half-Life - POST-Anniversary for Movies")
 
 
+class LockOwnerTests(unittest.TestCase):
+    def test_two_processes_get_different_lock_owners(self):
+        self.assertNotEqual(pt.lock_owner(pid=1), pt.lock_owner(pid=2))
+
+    def test_an_owner_argument_wins(self):
+        self.assertEqual(pt.lock_owner(pid=1, name="mine"), "mine")
+
+
+class RunOneLockTests(unittest.TestCase):
+    def run_one(self, acquire, release, owner=None, report=False):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            run = {"install": "pre", "out": Path(tmp) / "out"}
+            if report:
+                run["out"].mkdir()
+                (run["out"] / "report.json").write_text("{}", encoding="utf-8")
+            args = SimpleNamespace(lock=Path(tmp) / "game.lock", lock_wait=0, owner=owner, bad=[])
+            with (
+                mock.patch("game_lock.acquire", side_effect=acquire) as acq,
+                mock.patch("game_lock.release", side_effect=release) as rel,
+                mock.patch.object(pt.kit_paths, "install_dir", return_value=Path(tmp)),
+                mock.patch.object(pt, "probe_command", return_value=["x"]),
+                mock.patch.object(pt.subprocess, "run"),
+                mock.patch.object(pt, "wait_for_no_game"),
+                mock.patch.object(pt, "summarize", return_value={}),
+            ):
+                result = pt.run_one(run, args)
+        return result, acq, rel
+
+    def test_a_refused_release_lands_in_the_summary_when_there_is_a_report(self):
+        result, _, _ = self.run_one(lambda *a: (0, "OK"), lambda *a: (1, "hl.exe is still running"),
+                                    owner="mine", report=True)
+        self.assertIn("LOCK LEFT HELD by mine", result["lock_left_held"])
+
+    def test_an_oserror_from_acquire_becomes_the_runs_error(self):
+        result, _, _ = self.run_one(OSError("disk"), lambda *a: (0, "released"))
+        self.assertIn("no game lock", result["error"])
+
+    def test_acquire_and_release_use_the_same_owner_and_the_owner_argument_wins(self):
+        _, acq, rel = self.run_one(lambda *a: (0, "OK"), lambda *a: (0, "released"), owner="mine")
+        self.assertEqual(acq.call_args.args[1], "mine")
+        self.assertEqual(rel.call_args.args[1], "mine")
+
+    def test_the_acquire_records_this_process_pid(self):
+        import os
+        _, acq, _ = self.run_one(lambda *a: (0, "OK"), lambda *a: (0, "released"))
+        self.assertEqual(acq.call_args.args[3], os.getpid())
+
+    def test_a_refused_release_is_reported_loudly(self):
+        result, _, _ = self.run_one(lambda *a: (0, "OK"), lambda *a: (1, "hl.exe is still running"), owner="mine")
+        self.assertIn("LOCK LEFT HELD by mine", result["error"])
+        self.assertIn("release mine", result["error"])
+
+    def test_the_loud_line_names_the_release_command(self):
+        self.assertIsNone(pt.lock_left_held_line("a", 0, "released"))
+        self.assertIn("game_lock.py release a", pt.lock_left_held_line("a", 1, "refused"))
+
+
 class PlanTests(unittest.TestCase):
     def test_a_demo_in_the_installs_own_folder_is_its_bare_name(self):
         self.assertEqual(pt.demo_arg(PRE / "dod" / "a_b-c.dem", PRE), "a_b-c")

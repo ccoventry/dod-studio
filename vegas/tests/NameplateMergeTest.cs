@@ -177,6 +177,47 @@ public static class NameplateMergeTest
         CheckBool("without a SteamID the name decides: another name is another player", true, EntryPoint.IsOtherPlayersPicture("G:/p/pat.png", "G:/p/sam.png", n2, namedKnown));
         CheckBool("without a SteamID the same name is one player", false, EntryPoint.IsOtherPlayersPicture("G:/p/pat.png", "G:/p/pat2.png", n1, namedKnown));
 
+        // Placeholder SteamIDs in a hand-made list fall back to the name (#1688).
+        string[] placeholders = new string[] { "BOT", "STEAM_ID_LAN", "0", " ", "STEAM_0:0:0", "STEAM_ID_PENDING", "1234", "7656119797257601", "76561197972576011x", "00000000000000000", "STEAM_0:2:5", "STEAM_0:1:",
+            "76561197960265728", "11111111111111111", "99999999999999999", "00000000000000001", "76561202255233024", "90071996842377216",
+            "STEAM_x:1:5", "STEAM_00:1:5", "STEAM_ID:1:5", "STEAM_0:1:2147483648", "STEAM_0:1:-5", "STEAM_0: 1:5", "STEAM_2:1:5", "STEAM_9:1:5" };
+        foreach (string ph in placeholders) CheckBool("placeholder steam_id '" + ph + "' is not an identity", true, EntryPoint.IdentityOf(ph, "Rex") == "name:Rex");
+        CheckBool("a space-padded 17-digit id is an identity", true, EntryPoint.IdentityOf(" 76561197972576011 ", "x") == "id:76561197972576011");
+        CheckBool("STEAM_0:1:5 and STEAM_1:1:5 are one player, and not the 17-digit text of another", true, EntryPoint.IdentityOf("STEAM_0:1:5", "a") == EntryPoint.IdentityOf("steam_1:1:5", "b") && EntryPoint.IdentityOf("STEAM_0:1:5", "a") == "id:76561197960265739");
+        CheckBool("a 17-digit id and its STEAM_x:y:z spelling are one player", true, EntryPoint.IdentityOf("76561197960265739", "a") == EntryPoint.IdentityOf("STEAM_0:1:5", "b"));
+        // The classic spelling is chosen by content, not length: a 7-digit account makes it 17 characters too.
+        CheckBool("STEAM_0:1:6155141 (17 characters) is the player 76561197972576011", true, EntryPoint.IdentityOf("STEAM_0:1:6155141", "a") == "id:76561197972576011" && EntryPoint.IdentityOf("STEAM_0:1:6155141", "a") == EntryPoint.IdentityOf("76561197972576011", "b"));
+        CheckBool("a 6-digit account converts", true, EntryPoint.IdentityOf("STEAM_0:0:999999", "a") == "id:" + (76561197960265728L + 999999L * 2));
+        CheckBool("an 8-digit account converts", true, EntryPoint.IdentityOf("STEAM_0:1:10000000", "a") == "id:" + (76561197960265728L + 10000000L * 2 + 1));
+        CheckBool("the top account converts, and is the same as its 17-digit id", true, EntryPoint.IdentityOf("STEAM_0:1:2147483647", "a") == "id:76561202255233023" && EntryPoint.IdentityOf("76561202255233023", "b") == "id:76561202255233023");
+        CheckBool("the first account is an identity", true, EntryPoint.IdentityOf("76561197960265729", "a") == "id:76561197960265729");
+        string bot1 =EntryPoint.IdentityOf("BOT", "Rex"), bot2 = EntryPoint.IdentityOf("BOT", "Fido");
+        List<EntryPoint.PlateEntry> bots = new List<EntryPoint.PlateEntry>();
+        bots.Add(PE("G:/p/rex.png", bot1)); bots.Add(PE("G:/p/fido.png", bot2));
+        CheckBool("two BOT players with different names are two players", true, bot1 != bot2 && EntryPoint.IsOtherPlayersPicture("G:/p/rex.png", "G:/p/fido.png", bot2, EntryPoint.PlatesOf(bots)));
+
+        // One player with a SteamID in one list and only a name in another is two players (documented, #1688).
+        string withId = EntryPoint.IdentityOf("76561197972576011", "Chris"), nameOnly = EntryPoint.IdentityOf("", "Chris");
+        List<EntryPoint.PlateEntry> mixed = new List<EntryPoint.PlateEntry>();
+        mixed.Add(PE("G:/p/chris_a.png", withId)); mixed.Add(PE("G:/p/chris_b.png", nameOnly));
+        CheckBool("a SteamID in one list and the name alone in another are two players", true, withId != nameOnly && EntryPoint.IsOtherPlayersPicture("G:/p/chris_b.png", "G:/p/chris_a.png", withId, EntryPoint.PlatesOf(mixed)));
+
+        // KeptTally: a plate kept by one run and replaced by a later one counts once, as replaced (#1688).
+        EntryPoint.KeptTally tally = new EntryPoint.KeptTally();
+        object stale = new object(), other = new object();
+        tally.Keep(stale, EntryPoint.KeptTally.ReasonBefore); tally.Keep(stale, EntryPoint.KeptTally.ReasonBefore); tally.Keep(other, EntryPoint.KeptTally.ReasonOtherPlayer);
+        CheckBool("an event kept twice is counted once", true, tally.Before == 1 && tally.OtherPlayers == 1 && tally.Has(stale));
+        tally.Drop(stale); tally.Drop(stale); tally.Drop(new object());
+        CheckBool("a kept event later replaced is no longer counted, and the others stay", true, tally.Before == 0 && tally.OtherPlayers == 1 && tally.Overlapping == 0 && !tally.Has(stale));
+        // Replace is what the run loop calls for the plates it replaces.
+        EntryPoint.KeptTally run = new EntryPoint.KeptTally();
+        object old1 = new object(), old2 = new object(), stays = new object();
+        run.Keep(old1, EntryPoint.KeptTally.ReasonBefore); run.Keep(stays, EntryPoint.KeptTally.ReasonOverlapping);
+        run.Replace(new List<object>(new object[] { old1, old2 }));
+        CheckBool("Replace drops a kept event, ignores an unkept one, and leaves the others", true, run.Before == 0 && run.Overlapping == 1 && run.Has(stays) && !run.Has(old1));
+        tally.Keep(stale, EntryPoint.KeptTally.ReasonOverlapping);
+        CheckBool("a dropped event can be kept again under another reason", true, tally.Overlapping == 1);
+
         // ClipBelongsToPlate(eventPath, clipPlate, clipIdentity, known): is that clip one of the picture's players.
         CheckBool("a clip of the plate's player belongs to it", true, EntryPoint.ClipBelongsToPlate("G:/p/a.png", "G:/p/a.png", A, known));
         CheckBool("a clip of the plate's player listed with a newer picture still belongs", true, EntryPoint.ClipBelongsToPlate("G:/p/a_old.png", "G:/p/a_new.png", A, known));

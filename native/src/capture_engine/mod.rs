@@ -20,6 +20,7 @@ mod markers;
 mod obs_capture;
 mod preflight;
 mod processes;
+mod stop;
 mod watch;
 mod workspace;
 
@@ -31,6 +32,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{Receiver, Sender},
 };
+pub use stop::{StopCause, StopReason};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CaptureJob {
@@ -47,6 +49,9 @@ pub enum EngineEvent {
     /// Posted when the cancellation token is raised mid-batch.
     /// Signals the GUI to reset the running flag and show a cancelled message.
     Cancelled,
+    /// The batch was stopped for a reason of its own, not by the user's
+    /// Cancel (#1685): kept apart so the log and toasts say what happened.
+    StoppedFor(StopReason),
     /// A demo in the batch has started playing, read from its `DEMO_START`
     /// console marker: (job_idx, total_jobs, clip_count), 1-based job_idx.
     /// Read from the engine console log, which `-condebug` produces on every
@@ -120,6 +125,7 @@ struct Batch {
     hl_path: Arc<PathBuf>,
     tx: Sender<EngineEvent>,
     cancel_token: Arc<AtomicBool>,
+    stop_cause: Arc<StopCause>,
     config: crate::patch::PatcherConfig,
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
     obs_take_folders: Vec<PathBuf>,
@@ -136,6 +142,8 @@ pub fn spawn_capture_engine(
     hl_path: Arc<PathBuf>,
     tx: Sender<EngineEvent>,
     cancel_token: Arc<AtomicBool>,
+    // Why the cancel flag was raised, when it wasn't the user (#1685).
+    stop_cause: Arc<StopCause>,
     config: crate::patch::PatcherConfig,
     // Final per-drive headroom `build_batch_queue` already computed for every
     // drive this batch touches (see `native/src/patch/builder.rs`) — the
@@ -172,6 +180,7 @@ pub fn spawn_capture_engine(
         hl_path,
         tx,
         cancel_token,
+        stop_cause,
         config,
         drive_headroom,
         obs_take_folders,
@@ -287,6 +296,7 @@ fn run_batch(batch: Batch) {
         watch::WatchInputs {
             tx,
             cancel_token: &batch.cancel_token,
+            stop_cause: &batch.stop_cause,
             hold: &batch.hold,
             batch_start: &batch.batch_start,
             obs_mode: feed.obs_mode,
@@ -319,7 +329,7 @@ fn run_batch(batch: Batch) {
     let cancelled = || batch.cancel_token.load(Ordering::Relaxed);
     send_batch_end(
         tx,
-        batch_end(watch.failure_reason.take(), cancelled),
+        batch_end(watch.failure_reason.take(), cancelled, watch.stop_reason()),
         &files,
     );
     // The game may still be closing, or kept open after the batch: the
@@ -477,6 +487,10 @@ fn send_batch_end(tx: &Sender<EngineEvent>, end: BatchEnd, files: &workspace::Ba
             files.remove_with_demo_copies();
             let _ = tx.send(EngineEvent::Cancelled);
         }
+        BatchEnd::Stopped(reason) => {
+            files.remove_with_demo_copies();
+            let _ = tx.send(EngineEvent::StoppedFor(reason));
+        }
         BatchEnd::Finished => {
             files.remove();
             let _ = tx.send(EngineEvent::Finished("Batch Queue".into()));
@@ -490,15 +504,25 @@ fn send_batch_end(tx: &Sender<EngineEvent>, end: BatchEnd, files: &workspace::Ba
 enum BatchEnd {
     Failed(String),
     Cancelled,
+    /// Stopped by the app for `reason`, not by the user (#1685).
+    Stopped(StopReason),
     Finished,
 }
 
-/// A failure counts unless the user cancelled: a cancel ends the game,
-/// which can look like a failure from out here.
-fn batch_end(failure_reason: Option<String>, cancelled: impl Fn() -> bool) -> BatchEnd {
-    match failure_reason.filter(|_| !cancelled()) {
+/// A failure counts unless the batch was stopped: a stop ends the game, which
+/// can look like a failure from out here. A stop with a reason of its own
+/// (`stop`) is that, not the user's Cancel.
+fn batch_end(
+    failure_reason: Option<String>,
+    stopped: impl Fn() -> bool,
+    stop: Option<StopReason>,
+) -> BatchEnd {
+    match failure_reason.filter(|_| !stopped()) {
         Some(reason) => BatchEnd::Failed(reason),
-        None if cancelled() => BatchEnd::Cancelled,
+        None if stopped() => match stop {
+            Some(reason) => BatchEnd::Stopped(reason),
+            None => BatchEnd::Cancelled,
+        },
         None => BatchEnd::Finished,
     }
 }
@@ -619,14 +643,29 @@ mod tests {
     #[test]
     fn a_cancel_outranks_a_failure_and_a_clean_end_finishes() {
         assert_eq!(
-            batch_end(Some("hl.exe ended".into()), || false),
+            batch_end(Some("hl.exe ended".into()), || false, None),
             BatchEnd::Failed("hl.exe ended".into())
         );
         assert_eq!(
-            batch_end(Some("hl.exe ended".into()), || true),
+            batch_end(Some("hl.exe ended".into()), || true, None),
             BatchEnd::Cancelled
         );
-        assert_eq!(batch_end(None, || true), BatchEnd::Cancelled);
-        assert_eq!(batch_end(None, || false), BatchEnd::Finished);
+        assert_eq!(batch_end(None, || true, None), BatchEnd::Cancelled);
+        assert_eq!(batch_end(None, || false, None), BatchEnd::Finished);
+    }
+
+    #[test]
+    fn a_stop_for_room_ends_the_batch_as_that_not_as_a_cancel() {
+        let reason = StopReason::Room {
+            clip: 13,
+            why: "clip 13 needs 1.0 GB more on G:".into(),
+        };
+        assert_eq!(
+            batch_end(None, || true, Some(reason.clone())),
+            BatchEnd::Stopped(reason.clone())
+        );
+        // The cancel flag must be up: a reason left from a batch that
+        // finished does not turn its clean end into a stop.
+        assert_eq!(batch_end(None, || false, Some(reason)), BatchEnd::Finished);
     }
 }

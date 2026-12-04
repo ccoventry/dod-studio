@@ -55,6 +55,17 @@ describe('takesShortfallToast (#1434)', () => {
     expect(takesShortfallToast(short, 1, 2).type).toBe('error');
   });
 
+  // #1685: a stop for room is a warning, not the info of a Cancel and not an error.
+  it('is a warning when Render While Capturing stopped the batch for room', () => {
+    const p = payload([...taken(12), cut('room'), ...unreached(18)], 'room');
+    expect(takesShortfallToast(p, 12, 31)).toEqual({
+      text: '12/31 takes found on disk — 18 not reached (the batch stopped for lack of room), 1 cut short when the batch stopped for lack of room (partial take, not captured).',
+      type: 'warning',
+    });
+    expect(takesShortfallToast(payload([...taken(1), ...missing(1), ...unreached(1)], 'room'), 1, 3).type).toBe('error');
+    expect(takesShortfallToast(payload([...taken(1), cut('stopped'), ...unreached(1)], 'stopped'), 1, 3).type).toBe('error');
+  });
+
   it('is an error for a complete batch missing a take, as before', () => {
     const p = payload([...taken(1), ...missing(1)], 'cancel');
     expect(takesShortfallToast(p, 1, 2)).toEqual({ text: '1/2 takes found on disk — 1 missing.', type: 'error' });
