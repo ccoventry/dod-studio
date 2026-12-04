@@ -593,11 +593,32 @@ struct Queued {
 
 static QUEUED: std::sync::Mutex<Option<Queued>> = std::sync::Mutex::new(None);
 
+#[cfg(test)]
+static QUEUE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Held by every test that fills or empties [`QUEUED`], here and in
 /// `review_tests.rs` (#1624): the queue is one global, so two of them in
-/// parallel would see each other's seek.
+/// parallel would see each other's seek. It starts and ends each test with
+/// an empty queue, a failed test included.
 #[cfg(test)]
-pub(crate) static QUEUE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) struct QueueTestGuard(
+    #[allow(dead_code, reason = "held for its Drop")] std::sync::MutexGuard<'static, ()>,
+);
+
+/// Takes the queue for one test: see [`QueueTestGuard`].
+#[cfg(test)]
+pub(crate) fn hold_queue_for_test() -> QueueTestGuard {
+    let guard = QueueTestGuard(lock_or_recover(&QUEUE_TEST_LOCK));
+    *lock_or_recover(&QUEUED) = None;
+    guard
+}
+
+#[cfg(test)]
+impl Drop for QueueTestGuard {
+    fn drop(&mut self) {
+        *lock_or_recover(&QUEUED) = None;
+    }
+}
 
 /// Queues a seek to `seconds` the way `start` does under `viewdemo`, for a
 /// test in another module.

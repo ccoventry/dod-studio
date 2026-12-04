@@ -320,7 +320,7 @@ fn the_builds_are_told_apart() {
 
 #[test]
 fn a_seek_waiting_for_its_demo_is_dropped_when_cancelled() {
-    let _held = lock_or_recover(&QUEUE_TEST_LOCK);
+    let _held = hold_queue_for_test();
     queue_seek_for_test(605.0);
     cancel_queued("a review took over the demo's load");
     assert!(!is_a_seek_queued());

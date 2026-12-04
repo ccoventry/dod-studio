@@ -430,6 +430,43 @@ mod tests {
         assert_eq!(cut_to("gorilla", 6).as_deref(), Some("gor..."));
     }
 
+    /// `title` itself with a five-digit review answered, which leaves 3
+    /// characters for the player (#1624).
+    #[test]
+    fn a_title_with_little_room_keeps_a_name_that_fits_and_drops_one_that_does_not() {
+        use crate::review::{Highlight, Verdict};
+        use crate::review_progress::{DemoPlace, Progress};
+        let progress = Progress {
+            place: DemoPlace {
+                demo: 99_999,
+                demos: 99_999,
+                in_demo: 99_999,
+                of_demo: 99_999,
+            },
+            overall: 99_999,
+            total: 99_999,
+            left: 5,
+        };
+        let by = |player: &str| Highlight {
+            demo: "a.dem".to_string(),
+            key: "0".to_string(),
+            player: player.to_string(),
+            kills: vec![1.0, 2.0],
+            from: 1,
+            to: 2,
+            verdict: Some(Verdict::No),
+            note: String::new(),
+            spectate: None,
+            details: Vec::new(),
+        };
+        let short = title(&by("ski"), &progress);
+        assert!(short.contains(" | ski | "), "{short}");
+        assert!(short.chars().count() <= FORM_TITLE_CHARS, "{short}");
+        let long = title(&by("skillful"), &progress);
+        assert!(!long.contains("ski"), "{long}");
+        assert!(long.chars().count() <= FORM_TITLE_CHARS, "{long}");
+    }
+
     #[test]
     fn a_short_name_that_fits_stays_whatever_the_room_left() {
         assert_eq!(cut_to("ski", FORM_PLAYER_MIN - 1).as_deref(), Some("ski"));

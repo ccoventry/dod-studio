@@ -86,15 +86,16 @@ enum BoxAction {
     LeftToBatch,
     /// Logged and toasted; the box stays for the user, who is at the game.
     Report,
-    /// The game's Steam box (#1598): reported, and the launch ended before
-    /// the game's own exit raises the Anniversary engine's `!m_bMounted`
-    /// assert box.
+    /// The game's Steam box (#1598): logged, the launch ended before the
+    /// game's own exit raises the Anniversary engine's `!m_bMounted` assert
+    /// box, then toasted and the launch marked failed.
     ReportAndEndForSteam,
     /// An assert box from the launch's game in its first seconds while Steam
     /// isn't ready: the player closed the Steam box before the watcher read
     /// it, and this is the Anniversary assert of the game's exit (#1627).
-    /// Reported as the Steam box, the launch ended, and the box answered
-    /// Ignore so the exit finishes, as a capture batch does.
+    /// Logged, the launch ended, toasted as the Steam box and the launch
+    /// marked failed, and the box answered Ignore so the exit finishes, as a
+    /// capture batch does.
     ReportAsSteamEndAndAnswer,
     /// A box the launch's game raised after it was ended for Steam: answered
     /// Ignore, not reported.
@@ -104,33 +105,46 @@ enum BoxAction {
 /// One thing `LiveEnv::act` does for a box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
-    /// Reports the box as it reads (log, toast, launch failed).
-    Report,
-    /// Reports it as the Steam box, whatever it reads.
-    ReportAsSteam,
-    /// Ends the launcher, its injectors and the box's game.
+    /// Writes the box's text to the activity log.
+    LogBox,
+    /// Toasts the box as it reads and marks the launch failed.
+    Tell,
+    /// The same, with the Steam box's summary, whatever the box reads.
+    TellAsSteam,
+    /// Ends the launcher, its injectors and the box's game, and waits for
+    /// the game to leave the process list.
     EndLaunch,
+    /// Logs that the game was ended for its Steam box.
     LogEndedForSteam,
+    /// Logs that an assert box of a game without Steam was answered.
     LogAnsweredAssert,
+    /// Logs that a box of a game already ended was answered.
     LogAnswered,
     /// Presses Ignore on the box.
     Dismiss,
 }
 
 impl BoxAction {
-    /// What `LiveEnv::act` does for this action, in order. A launch that ends
-    /// for want of Steam is ended before it is reported: reporting marks the
-    /// launch failed, which re-enables the Review button, and a click then
-    /// must not meet the old game still running ("DoD Studio didn't start
-    /// it", #1624).
+    /// What `LiveEnv::act` does for this action, in order. The box is logged
+    /// first, so the log has it however long ending the launch takes. A
+    /// launch that ends for want of Steam is ended before it is told: telling
+    /// marks the launch failed, which re-enables the Review button, and a
+    /// click then must not meet the old game still running ("DoD Studio
+    /// didn't start it", #1624).
     fn steps(self) -> &'static [Step] {
         match self {
             Self::Seen | Self::LeftToBatch => &[],
-            Self::Report => &[Step::Report],
-            Self::ReportAndEndForSteam => &[Step::EndLaunch, Step::Report, Step::LogEndedForSteam],
-            Self::ReportAsSteamEndAndAnswer => &[
+            Self::Report => &[Step::LogBox, Step::Tell],
+            Self::ReportAndEndForSteam => &[
+                Step::LogBox,
                 Step::EndLaunch,
-                Step::ReportAsSteam,
+                Step::Tell,
+                Step::LogEndedForSteam,
+            ],
+            Self::ReportAsSteamEndAndAnswer => &[
+                Step::LogBox,
+                Step::EndLaunch,
+                Step::TellAsSteam,
                 Step::LogAnsweredAssert,
                 Step::Dismiss,
             ],
@@ -400,12 +414,8 @@ struct LiveEnv {
 }
 
 impl LiveEnv {
-    /// Logs and toasts a box, and marks the launch failed.
-    fn report(&self, dialog: &ErrorDialog, summary: String) {
-        log_markdown(&crate::messages::game_process::launch_error_box(
-            dialog.pid,
-            dialog.full_text(),
-        ));
+    /// Toasts a box and marks the launch failed.
+    fn tell(&self, summary: String) {
         let _ = self.app.emit("external_error", summary);
         self.told.fail();
     }
@@ -421,7 +431,13 @@ impl LiveEnv {
         for &pid in launcher_pids.iter().filter(|&&pid| pid != launcher_pid) {
             native::sys::process::kill_pid(pid);
         }
-        native::sys::process::kill_pid(game_pid);
+        let wait = native::sys::process::KILL_WAIT;
+        if !native::sys::process::kill_pid_and_wait(game_pid, wait) {
+            log_markdown(&crate::messages::game_process::ended_game_still_running(
+                game_pid,
+                wait.as_secs(),
+            ));
+        }
     }
 }
 
@@ -453,11 +469,14 @@ impl LaunchEnv for LiveEnv {
     fn act(&mut self, dialog: &ErrorDialog, action: BoxAction, launcher_pids: &[u32]) {
         for step in action.steps() {
             match step {
-                Step::Report => self.report(dialog, dialog.summary()),
-                Step::ReportAsSteam => self.report(
-                    dialog,
-                    native::sys::dialogs::STEAM_AUTH_FAILURE_SUMMARY.to_string(),
-                ),
+                Step::LogBox => log_markdown(&crate::messages::game_process::launch_error_box(
+                    dialog.pid,
+                    dialog.full_text(),
+                )),
+                Step::Tell => self.tell(dialog.summary()),
+                Step::TellAsSteam => {
+                    self.tell(native::sys::dialogs::STEAM_AUTH_FAILURE_SUMMARY.to_string());
+                }
                 Step::EndLaunch => self.end_launch(launcher_pids, dialog.pid),
                 Step::LogEndedForSteam => log_markdown(
                     &crate::messages::game_process::ended_game_after_steam_box(dialog.pid),
