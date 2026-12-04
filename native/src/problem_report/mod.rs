@@ -18,6 +18,9 @@ pub mod mask;
 pub mod scrub;
 pub mod versions;
 
+#[cfg(test)]
+mod fuzz_tests;
+
 pub use bundle::{BundleProgress, BundleSummary, ReportBundle, ReportError, write_report_zip};
 pub use files::{
     CheckedFiles, ReportFile, ReportFileKind, ReportSources, check_report_files,
