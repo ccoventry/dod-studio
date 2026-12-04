@@ -41,15 +41,15 @@ use scan_merge::{NewJobSettings, ScannedTake, merge_scan};
 
 #[path = "render_autosave.rs"]
 mod autosave;
-
-#[path = "render_slots.rs"]
-mod slots;
-use slots::{RunnerBook, concurrency_cap, share_for, start_order};
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
     RecoverySettings, autosave_entry, autosave_path, recovered_config, recovered_jobs,
     recovery_summary, save_autosave, write_autosave,
 };
+
+#[path = "render_slots.rs"]
+mod slots;
+use slots::{RunnerBook, concurrency_cap, share_for, start_order};
 
 /// Codec is a string id ("prores" (HQ) | "prores_422" | "prores_lt" |
 /// "prores_4444" | "dnxhr" | "h264" | "h264_nvenc" | ...) mapped

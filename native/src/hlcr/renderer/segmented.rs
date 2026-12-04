@@ -687,15 +687,7 @@ pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) 
     ));
     let progress = CombinedProgress::new(plan.total_frames, &segments, &finished);
     let mut board = SegmentBoard::new(segments.len(), &finished);
-    let ran = run_segments(
-        job,
-        &render,
-        &segments,
-        &mut board,
-        &mut threads,
-        &progress,
-    )
-    .await;
+    let ran = run_segments(job, &render, &segments, &mut board, &mut threads, &progress).await;
     log_thread_changes(job, &threads);
     match ran.first_end {
         _ if super::is_exiting() => SegmentedEnd::Ended,
@@ -767,9 +759,8 @@ async fn run_segments(
     let mut most_at_once = 1;
     let mut poll = tokio::time::interval(RUNNER_POLL);
     loop {
-        let stopping = ran.first_end.is_some()
-            || job.cancel.load(Ordering::Relaxed)
-            || super::is_exiting();
+        let stopping =
+            ran.first_end.is_some() || job.cancel.load(Ordering::Relaxed) || super::is_exiting();
         if !stopping {
             while let Some(index) = board.next_to_start() {
                 let Some(slot) = runners.try_start() else {

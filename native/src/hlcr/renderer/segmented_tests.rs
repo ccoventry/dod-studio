@@ -1139,10 +1139,7 @@ async fn a_segment_failing_stops_the_others_and_leaves_nothing() {
     let export = root.join("export");
     std::fs::create_dir_all(&export).unwrap();
     let clip = clip_for(&take, None, false);
-    let config = with_runners(
-        config_for(&[&export], RenderCodec::ProRes422, &ffmpeg),
-        3,
-    );
+    let config = with_runners(config_for(&[&export], RenderCodec::ProRes422, &ffmpeg), 3);
     let scheduler = config.segment_runners.clone();
     let updates = render(clip, config).await;
     let finished: Vec<&RenderUpdate> = updates
@@ -1176,10 +1173,7 @@ async fn a_short_segment_beside_others_sends_the_take_to_one_piece() {
     let export = root.join("export");
     std::fs::create_dir_all(&export).unwrap();
     let clip = clip_for(&take, None, false);
-    let config = with_runners(
-        config_for(&[&export], RenderCodec::ProRes422, &ffmpeg),
-        3,
-    );
+    let config = with_runners(config_for(&[&export], RenderCodec::ProRes422, &ffmpeg), 3);
     let updates = render(clip, config).await;
     let clip_file = updates
         .iter()
@@ -1205,10 +1199,7 @@ async fn cancel_stops_every_segment_running() {
         let export = root.join("export");
         std::fs::create_dir_all(&export).unwrap();
         let clip = clip_for(&take, None, false);
-        let config = with_runners(
-            config_for(&[&export], RenderCodec::ProRes422, &ffmpeg),
-            3,
-        );
+        let config = with_runners(config_for(&[&export], RenderCodec::ProRes422, &ffmpeg), 3);
         let scheduler = config.segment_runners.clone();
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(cancel_at_start));

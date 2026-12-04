@@ -189,18 +189,9 @@ mod tests {
 
     #[test]
     fn free_runners_go_to_the_render_with_the_most_left_the_earlier_on_a_tie() {
-        assert_eq!(
-            plan_grants(4, &[render(1, 1, 1), render(1, 1, 5)]),
-            [1, 3]
-        );
-        assert_eq!(
-            plan_grants(4, &[render(1, 1, 3), render(1, 1, 3)]),
-            [2, 2]
-        );
-        assert_eq!(
-            plan_grants(3, &[render(1, 1, 3), render(1, 1, 3)]),
-            [2, 1]
-        );
+        assert_eq!(plan_grants(4, &[render(1, 1, 1), render(1, 1, 5)]), [1, 3]);
+        assert_eq!(plan_grants(4, &[render(1, 1, 3), render(1, 1, 3)]), [2, 2]);
+        assert_eq!(plan_grants(3, &[render(1, 1, 3), render(1, 1, 3)]), [2, 1]);
     }
 
     /// A render running more segments than its grant (lowered while they

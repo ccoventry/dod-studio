@@ -407,11 +407,18 @@ impl ProgressLines {
             ProgressTo::Segment { combined, index } => combined.frames(index, frame),
         };
         let speed = |lines: &Self, fps: Option<&str>, speed: Option<&str>| match to {
-            ProgressTo::Whole { .. } => crate::messages::render::ffmpeg_speed(&lines.fps, &lines.speed),
+            ProgressTo::Whole { .. } => {
+                crate::messages::render::ffmpeg_speed(&lines.fps, &lines.speed)
+            }
             ProgressTo::Segment { combined, index } => combined.rate(index, fps, speed),
         };
         let update = match key {
-            "frame" => return Some(RenderUpdate::Progress(job_id.to_string(), percent(self.last_frame?)?)),
+            "frame" => {
+                return Some(RenderUpdate::Progress(
+                    job_id.to_string(),
+                    percent(self.last_frame?)?,
+                ));
+            }
             "fps" => {
                 self.fps = val.to_string();
                 speed(self, Some(val), None)
