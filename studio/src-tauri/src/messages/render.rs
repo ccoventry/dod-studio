@@ -91,6 +91,21 @@ pub fn resumable_turned(on: bool) -> String {
     )
 }
 
+/// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use it.
+pub fn ffmpeg_setting_changed(path: Option<&str>) -> String {
+    format!(
+        "[settings] FFmpeg path now {}",
+        path.filter(|p| !p.trim().is_empty())
+            .unwrap_or("(none: bundled or PATH)")
+    )
+}
+
+/// A render batch runs a different FFmpeg than the one its takes were queued
+/// with (#1658).
+pub fn ffmpeg_path_refreshed(queued: &str, now: &str) -> String {
+    format!("[render] FFmpeg path was {queued} when queued, now {now}")
+}
+
 pub const START_REJECTED: &str =
     "[render] start_queued_render rejected: a batch is already in progress";
 

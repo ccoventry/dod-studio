@@ -61,6 +61,7 @@ mod project_session_cmd;
 mod protocol47_convert_manager;
 mod protocol48_demos;
 mod render_export_dirs;
+mod render_live_ffmpeg;
 mod render_live_resumable;
 mod render_manager;
 mod report_cmd;
@@ -170,6 +171,7 @@ pub fn run() {
             .saved(&loaded.render_export_dirs);
         // As loaded, not a change: nothing to log.
         render_manager.resumable().saved(loaded.render_resumable);
+        render_manager.ffmpeg().saved(&loaded.ffmpeg_path);
     }
 
     let app = tauri::Builder::default()

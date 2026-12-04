@@ -10,6 +10,7 @@
 // for the batch's duration.
 
 use crate::render_export_dirs::LiveExportDirs;
+use crate::render_live_ffmpeg::LiveFfmpegPath;
 use crate::render_live_resumable::LiveResumable;
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::{RenderJobStatus as AutosaveJobStatus, RenderSessionData};
@@ -386,6 +387,8 @@ pub struct RenderManager {
     export_dirs: LiveExportDirs,
     /// "Resumable renders" as Settings saved it last (#1451).
     resumable: LiveResumable,
+    /// The FFmpeg path as Settings saved it last (#1658).
+    ffmpeg: LiveFfmpegPath,
 }
 
 /// What the scheduler may run at once: the batch's own number, or, while a
@@ -449,6 +452,7 @@ struct SchedulerHandles {
     room_volume: Arc<RwLock<Option<String>>>,
     export_dirs: LiveExportDirs,
     resumable: LiveResumable,
+    ffmpeg: LiveFfmpegPath,
 }
 
 /// What one job's config takes from the moment it starts rather than from
@@ -460,12 +464,14 @@ struct PerJob {
     thread_share: usize,
     clip_tag: Option<String>,
     resumable: bool,
+    /// The FFmpeg Settings has now (#1658), not the one the batch was queued with.
+    ffmpeg_path: String,
     live_thread_share: LiveThreadShare,
 }
 
 /// The config `job` renders with: codec and fps from the job itself, not
 /// the batch's shared config (see the comment on `RenderJobRuntime`), and
-/// `per_job`. The rest (FFmpeg path, source folder) is the batch's.
+/// `per_job`. The rest (source folder) is the batch's.
 fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) -> RenderConfig {
     RenderConfig {
         export_directories: per_job.export_directories,
@@ -475,6 +481,7 @@ fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) ->
         max_concurrent_renders: per_job.thread_share,
         clip_tag: per_job.clip_tag,
         resumable_renders: per_job.resumable,
+        ffmpeg_path: per_job.ffmpeg_path,
         live_thread_share: per_job.live_thread_share,
         ..config.clone()
     }
@@ -511,6 +518,7 @@ impl RenderManager {
             room_volume: Arc::new(RwLock::new(None)),
             export_dirs: LiveExportDirs::default(),
             resumable: LiveResumable::default(),
+            ffmpeg: LiveFfmpegPath::default(),
         }
     }
 
@@ -539,6 +547,13 @@ impl RenderManager {
     /// and `save_settings` update: each render reads it as it starts.
     pub(crate) fn resumable(&self) -> LiveResumable {
         self.resumable.clone()
+    }
+
+    /// The FFmpeg path as Settings has it (#1658), which settings loading and
+    /// `save_settings` update: Start and each render as it starts use it, so a
+    /// Retry after fixing the setting runs the new one.
+    pub(crate) fn ffmpeg(&self) -> LiveFfmpegPath {
+        self.ffmpeg.clone()
     }
 
     /// The volume (`volume_of`) a capture holds for room on, whose takes'
@@ -705,6 +720,16 @@ impl RenderManager {
                 if !live.is_empty() {
                     config.export_directories = live;
                 }
+                // And the FFmpeg Settings has now (#1658): a take queued before
+                // it was fixed kept failing "FFmpeg not found" on every Retry.
+                let now = self.ffmpeg.resolve(&config.ffmpeg_path);
+                if now != config.ffmpeg_path {
+                    log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
+                        &config.ffmpeg_path,
+                        &now,
+                    ));
+                    config.ffmpeg_path = now;
+                }
                 Ok((config, starting))
             }
             None => Err(lock_or_recover(&self.recovery_gap)
@@ -752,6 +777,7 @@ impl RenderManager {
             room_volume: self.room_volume.clone(),
             export_dirs: self.export_dirs.clone(),
             resumable: self.resumable.clone(),
+            ffmpeg: self.ffmpeg.clone(),
         }
     }
 }
@@ -1144,6 +1170,7 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
                                     thread_share: starting_share,
                                     clip_tag,
                                     resumable: handles.resumable.is_on(),
+                                    ffmpeg_path: handles.ffmpeg.resolve(&config.ffmpeg_path),
                                     live_thread_share: live_thread_share.clone(),
                                 },
                             );
@@ -1535,7 +1562,8 @@ fn first_wave_pieces(
 /// Takes no settings of its own — a queued job carries its own
 /// codec/fps snapshot (including any Skip toggle applied while it sat
 /// Queued), and batch-wide infrastructure (ffmpeg path, export pool,
-/// concurrency) came from `queue_render_batch`'s payload via `last_config`.
+/// concurrency) came from `queue_render_batch`'s payload via `last_config`;
+/// the FFmpeg path is read from Settings again (#1658).
 ///
 /// Every Queued row renders (#70): the tick boxes scope Cancel, Retry,
 /// Remove and Delete, not Start. A row to leave out is cancelled or removed.

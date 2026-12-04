@@ -34,6 +34,8 @@ pub async fn save_settings(
     // "Resumable renders" reaches a running batch's next renders the same way
     // (#1451).
     let resumable = render.resumable();
+    // The FFmpeg path reaches the batch's retries and next renders (#1658).
+    let ffmpeg = render.ffmpeg();
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut settings = settings;
         // Refused before anything is written: a game folder that is a path
@@ -56,6 +58,11 @@ pub async fn save_settings(
         if resumable.saved(settings.render_resumable) {
             native::log_markdown(&messages::render::resumable_turned(
                 settings.render_resumable,
+            ));
+        }
+        if ffmpeg.saved(&settings.ffmpeg_path) {
+            native::log_markdown(&messages::render::ffmpeg_setting_changed(
+                settings.ffmpeg_path.as_deref(),
             ));
         }
         players_tab::mirror_table(&settings);

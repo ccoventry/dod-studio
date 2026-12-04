@@ -183,6 +183,7 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
         thread_share: 1,
         clip_tag: None,
         resumable: handles.resumable.is_on(),
+        ffmpeg_path: handles.ffmpeg.resolve("queued"),
         live_thread_share: Default::default(),
     };
     let config = RenderConfig::default();
@@ -254,6 +255,7 @@ fn a_started_job_follows_the_schedulers_thread_share() {
             thread_share: 3,
             clip_tag: None,
             resumable: true,
+            ffmpeg_path: String::new(),
             live_thread_share: live.clone(),
         },
     );
@@ -309,4 +311,59 @@ fn the_autosave_prompt_stays_away_while_the_process_holds_a_batch() {
     );
     assert!(manager.holds_batch());
     assert_eq!(manager.views().len(), 1);
+}
+
+/// #1658: a batch queued while FFmpeg was unset (`ffmpeg`, not on PATH) runs
+/// the one picked afterwards when Start is pressed again (Retry), without a
+/// Clear Queue and rescan.
+#[test]
+fn start_uses_the_ffmpeg_settings_have_now_not_the_one_queued_with() {
+    let manager = RenderManager::new();
+    *lock_or_recover(&manager.jobs) = recovered_jobs(&session(vec![autosave_job(
+        "a",
+        AutosaveJobStatus::Pending,
+        true,
+    )]));
+    let queued = RenderConfig {
+        ffmpeg_path: "ffmpeg".to_string(),
+        ..RenderConfig::default()
+    };
+    *lock_or_recover(&manager.last_config) = Some(queued);
+    manager.ffmpeg().saved(&None);
+    // Stand-in for the ffmpeg.exe the user picks: any file that exists.
+    let picked = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    manager.ffmpeg().saved(&Some(picked.clone()));
+    let (config, _) = manager.start_config().unwrap();
+    assert_eq!(config.ffmpeg_path, picked);
+}
+
+/// #1658: each render, including one the scheduler starts for a Retry in a
+/// running batch, runs the FFmpeg its `PerJob` carries, not the batch's.
+#[test]
+fn a_job_runs_the_ffmpeg_its_start_carries_not_the_batchs() {
+    let jobs = recovered_jobs(&session(vec![autosave_job(
+        "a",
+        AutosaveJobStatus::Pending,
+        true,
+    )]));
+    let batch = RenderConfig {
+        ffmpeg_path: "ffmpeg".to_string(),
+        ..RenderConfig::default()
+    };
+    let config = job_config(
+        &batch,
+        &jobs[0],
+        PerJob {
+            export_directories: Vec::new(),
+            thread_share: 1,
+            clip_tag: None,
+            resumable: true,
+            ffmpeg_path: "C:/picked/ffmpeg.exe".to_string(),
+            live_thread_share: Default::default(),
+        },
+    );
+    assert_eq!(config.ffmpeg_path, "C:/picked/ffmpeg.exe");
 }
