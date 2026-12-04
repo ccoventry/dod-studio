@@ -24,7 +24,10 @@
 use crate::render_manager::RenderManager;
 use crate::render_manager::TakeRender;
 use crate::settings_manager::SettingsManager;
-use lines::{drive_label, moved_lines, partial_note, room_look, stuck_reason, unplanned_reason};
+use crate::take_cleanup_manager::Shortfall;
+use lines::{
+    drive_label, hold_reason, moved_lines, partial_note, room_look, stuck_reason, unplanned_reason,
+};
 use lock_recover::lock_or_recover;
 use native::hlcr::capture_room::{
     ClipSizeModel, OutputRatio, PendingTake, TakeRenderState, render_coming,
@@ -37,7 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
-use watch::{Check, HoldState, Look, Stuck, WatchEnv, WatchStart};
+use watch::{Asked, Check, HoldState, Look, Stuck, WatchEnv, WatchStart};
 
 #[path = "capture_room_lines.rs"]
 mod lines;
@@ -826,7 +829,7 @@ impl room_start::StartEnv for AfterClip {
             next + 1,
             format_gb(check.needed_bytes),
             format_gb(check.free_bytes),
-            check.decision.clone(),
+            hold_reason(&check.decision),
         ));
         log_markdown(&crate::messages::capture::room_renders_first(&drive_label(
             &block.folder,
@@ -923,21 +926,26 @@ impl WatchEnv for CaptureRoom {
 
     /// `take_cleanup_manager::make_room` itself does nothing unless take
     /// cleanup waits for need to delete.
-    fn make_room(&self, next: usize, check: &Check) {
-        crate::take_cleanup_manager::make_room(
+    fn make_room(&self, next: usize, check: &Check, said: Option<Shortfall>) -> Asked {
+        use crate::take_cleanup_manager::{MadeRoom, ShortReport};
+        let (pieces, fallback_pieces) = check.cleanup_pieces();
+        let made = crate::take_cleanup_manager::make_room(
             &self.app,
             crate::take_cleanup_manager::RoomFor::Capture,
             native::hlcr::take_cleanup::SpaceNeed {
                 targets: vec![existing_ancestor(&self.blocks[next].folder).to_path_buf()],
-                // One target drive, so one piece: the block being written
-                // and the next one both land on it.
-                pieces: vec![check.writing_bytes.saturating_add(check.next_clip_bytes)],
-                fallback_pieces: None,
+                pieces,
+                fallback_pieces,
                 headroom_bytes: native::sys::disk::MIN_DRIVE_HEADROOM_BYTES,
             },
             Some(&self.cancel),
+            ShortReport::UnlessSaid(said),
             |_, _, _| {},
         );
+        match made {
+            MadeRoom::Short(fall) => Asked::Short(fall),
+            _ => Asked::Other,
+        }
     }
 
     /// The room volume clears before the hold lifts, so a hold starting
@@ -960,6 +968,14 @@ impl WatchEnv for CaptureRoom {
 
     fn send_going_on(&self, next: usize, free_bytes: u64, waited: Duration) {
         log_markdown(&crate::messages::capture::room_going_on(
+            next + 1,
+            format_gb(free_bytes),
+            waited.as_secs_f64(),
+        ));
+    }
+
+    fn send_going_on_without_spare(&self, next: usize, free_bytes: u64, waited: Duration) {
+        log_markdown(&crate::messages::capture::room_going_on_without_spare(
             next + 1,
             format_gb(free_bytes),
             waited.as_secs_f64(),

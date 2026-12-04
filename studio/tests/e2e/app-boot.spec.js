@@ -60,10 +60,21 @@ test('"Capture Output Free" reads the drives again after finished takes are dele
   await page.goto('/index.html');
   await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
-  await page.evaluate((gib) => {
+  // A held capture's room request that deleted nothing only takes its bar
+  // down: no drive is read again for it (#1684).
+  const empty = { reason: 'capture', method: 'delete', deleted: [], failed: [], short: null };
+  await page.evaluate(([gib, report]) => {
     window.__mockInvokeHandlers.calculate_export_pool_space = () => 25 * gib;
-    window.__mockEmit('take_cleanup_done', { reason: 'capture', method: 'delete', deleted: [], failed: [], short: null });
-  }, GIB);
+    window.__mockEmit('take_cleanup_done', report);
+  }, [GIB, empty]);
+  await page.waitForTimeout(500);
+  await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
+  await page.evaluate((report) => {
+    window.__mockEmit('take_cleanup_done', {
+      ...report,
+      deleted: [{ take_folder: 'D:/cap/s/b/take0000', take_key: 's/b', size_bytes: 1 }],
+    });
+  }, empty);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('25.0');
 });
 

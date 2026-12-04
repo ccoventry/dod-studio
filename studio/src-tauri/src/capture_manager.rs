@@ -1436,6 +1436,7 @@ pub async fn start_capture_batch_impl(
                 crate::take_cleanup_manager::RoomFor::Capture,
                 need,
                 Some(&cancel_token_arc),
+                crate::take_cleanup_manager::ShortReport::Report,
                 |line, done, total| {
                     let _ = app_handle_clone.emit(
                         "capture_status",
