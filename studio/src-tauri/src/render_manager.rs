@@ -387,7 +387,6 @@ pub struct RenderManager {
     export_dirs: LiveExportDirs,
     /// "Resumable renders" as Settings saved it last (#1451).
     resumable: LiveResumable,
-    /// The FFmpeg path as Settings saved it last (#1658).
     ffmpeg: LiveFfmpegPath,
 }
 
@@ -464,7 +463,6 @@ struct PerJob {
     thread_share: usize,
     clip_tag: Option<String>,
     resumable: bool,
-    /// The FFmpeg Settings has now (#1658), not the one the batch was queued with.
     ffmpeg_path: String,
     live_thread_share: LiveThreadShare,
 }
@@ -549,9 +547,7 @@ impl RenderManager {
         self.resumable.clone()
     }
 
-    /// The FFmpeg path as Settings has it (#1658), which settings loading and
-    /// `save_settings` update: Start and each render as it starts use it, so a
-    /// Retry after fixing the setting runs the new one.
+    /// FFmpeg as Settings has it (#1658), read again by Start and each render.
     pub(crate) fn ffmpeg(&self) -> LiveFfmpegPath {
         self.ffmpeg.clone()
     }
@@ -720,16 +716,7 @@ impl RenderManager {
                 if !live.is_empty() {
                     config.export_directories = live;
                 }
-                // And the FFmpeg Settings has now (#1658): a take queued before
-                // it was fixed kept failing "FFmpeg not found" on every Retry.
-                let now = self.ffmpeg.resolve(&config.ffmpeg_path);
-                if now != config.ffmpeg_path {
-                    log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
-                        &config.ffmpeg_path,
-                        &now,
-                    ));
-                    config.ffmpeg_path = now;
-                }
+                self.ffmpeg.refresh(&mut config.ffmpeg_path);
                 Ok((config, starting))
             }
             None => Err(lock_or_recover(&self.recovery_gap)
@@ -1562,8 +1549,7 @@ fn first_wave_pieces(
 /// Takes no settings of its own — a queued job carries its own
 /// codec/fps snapshot (including any Skip toggle applied while it sat
 /// Queued), and batch-wide infrastructure (ffmpeg path, export pool,
-/// concurrency) came from `queue_render_batch`'s payload via `last_config`;
-/// the FFmpeg path is read from Settings again (#1658).
+/// concurrency) came from `queue_render_batch`'s payload via `last_config`.
 ///
 /// Every Queued row renders (#70): the tick boxes scope Cancel, Retry,
 /// Remove and Delete, not Start. A row to leave out is cancelled or removed.

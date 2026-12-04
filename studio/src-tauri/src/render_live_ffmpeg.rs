@@ -25,6 +25,17 @@ impl LiveFfmpegPath {
         changed
     }
 
+    /// `queued` becomes the FFmpeg Settings has now, and the swap is logged.
+    pub fn refresh(&self, queued: &mut String) {
+        let now = self.resolve(queued);
+        if now != *queued {
+            native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
+                queued, &now,
+            ));
+            *queued = now;
+        }
+    }
+
     /// The FFmpeg a render starting now runs: the setting resolved now (the
     /// file may have appeared or gone since it was saved), or `queued` while
     /// Settings have not been read.

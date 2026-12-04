@@ -19,7 +19,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // The Tauri managers: each wraps `native` for the UI; decisions belong in
     // `native` (docs/coding_standards.md, section 1).
     ("studio/src-tauri/src/capture_manager.rs", 2250),
-    ("studio/src-tauri/src/render_manager.rs", 2100),
+    // Raised from 2100 by #1658: the live FFmpeg handle the manager carries to
+    // the scheduler; the logic is in `render_live_ffmpeg.rs`.
+    ("studio/src-tauri/src/render_manager.rs", 2120),
     // Raised from 1300 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`).
