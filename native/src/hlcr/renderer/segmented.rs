@@ -642,10 +642,12 @@ pub(super) enum SegmentedEnd {
 /// comes out short.
 ///
 /// Up to as many segments run at once as the scheduler grants the job
-/// runners (`segment_runners`, #1512): one, unless no other render is
-/// queued and "renders at once" leaves runners free. A free runner takes the
-/// first segment not started yet. One segment failing, or coming out short,
-/// stops the others; Cancel stops them all; either way every FFmpeg has
+/// runners (`segment_runners`, #1512): one, unless "renders at once" leaves
+/// runners free beyond the queued renders and no capture records. A free
+/// runner takes the first segment not started yet. One segment failing, or
+/// coming out short, stops the segments after it; a runner the scheduler
+/// asks back stops the newest segment, which renders again later (#1698);
+/// Cancel stops them all; either way every FFmpeg has
 /// ended before the segments are removed. The join waits until every
 /// segment is finished. Each segment counts its FFmpeg threads as it
 /// starts, from the share the scheduler keeps current (#1512); how the
@@ -726,7 +728,7 @@ pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) 
             end_without_clip(job, &render, RunEnd::Cancelled).await;
             SegmentedEnd::Ended
         }
-        // Nothing says why (review of #1512): not the user's Cancel, so the
+        // Nothing says why (#1698): not the user's Cancel, so the
         // finished segments stay for a Retry to carry on from.
         None => {
             job.finish_error(msg::SEGMENTS_STOPPED_UNEXPLAINED.to_string());

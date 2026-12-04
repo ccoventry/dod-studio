@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(empty.frames(0, 5), None);
     }
 
-    /// Review of #1512, step 13: a segment given back to a queued render
+    /// #1698: a segment given back to a queued render
     /// keeps its frames on the bar while it renders again from the start.
     #[test]
     fn a_segment_given_back_never_takes_the_bar_back() {

@@ -11,6 +11,7 @@ use super::*;
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::renderer::ffmpeg_args::{FfmpegArgs, encode_settings};
 use crate::hlcr::renderer::segment_plan::SegmentArgs;
+use crate::hlcr::renderer::segment_runners::Runners;
 use crate::hlcr::renderer::{RenderJob, RenderUpdate, run_render_job};
 use crate::hlcr::scanner::ClipData;
 use crate::test_support::Scratch;
@@ -1101,8 +1102,8 @@ fn with_runners(mut config: RenderConfig, runners: usize) -> RenderConfig {
 #[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
 async fn segments_rendered_at_once_match_the_one_piece_render() {
     let ffmpeg = real_ffmpeg();
-    // Review of #1512, step 18: the HUD pair (two picture inputs), DNxHR
-    // and HuffYUV too.
+    // Every segmented codec renders at once the same as in one piece
+    // (#1698): the HUD pair (two picture inputs), DNxHR and HuffYUV too.
     let cases = [
         ("bmp", false, false, RenderCodec::ProRes422),
         ("avi", true, false, RenderCodec::ProRes422),
@@ -1146,6 +1147,76 @@ async fn segments_rendered_at_once_match_the_one_piece_render() {
         let left = scheduler.snapshot().unwrap();
         assert_eq!((left.running, left.unstarted), (0, 0), "{name}");
     }
+}
+
+/// The partial segment files under `export`'s segment folder, by name.
+fn partial_segments(export: &Path) -> Vec<String> {
+    walkdir::WalkDir::new(export.join(SEGMENTS_DIR))
+        .into_iter()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".partial.seg"))
+        .collect()
+}
+
+/// #1698: with three segments running, the scheduler asks two runners back
+/// (a queued render, or the cap lowered): the two newest FFmpegs stop and
+/// their partial files are gone before they go back to be rendered; given
+/// the runners again, they render from the start and the joined clip
+/// matches the one-piece render, with the bar only rising.
+#[tokio::test]
+#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+async fn a_reclaimed_segment_renders_again_and_the_clip_matches_one_piece() {
+    let ffmpeg = real_ffmpeg();
+    let root = Scratch::new("segmented_reclaim");
+    // Big pictures, so the segments are still running when the grant falls.
+    let take = make_take_at(&ffmpeg, &root, false, false, "1920x1080");
+    let export = root.join("export");
+    std::fs::create_dir_all(&export).unwrap();
+    let clip = clip_for(&take, None, false);
+    let config = config_for(&[&export], RenderCodec::ProRes422, &ffmpeg);
+    let reference = root.join("one_piece.mov");
+    one_piece(&ffmpeg, &clip, &config, &reference);
+    let config = with_runners(config, 3);
+    let scheduler = config.segment_runners.clone();
+
+    let watch_export = export.clone();
+    let watcher = std::thread::spawn(move || {
+        let began = std::time::Instant::now();
+        let until = |what: &dyn Fn(Runners) -> bool| {
+            while began.elapsed() < std::time::Duration::from_secs(120) {
+                if scheduler.snapshot().is_some_and(|r| what(r)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            false
+        };
+        assert!(until(&|r| r.running == 3), "three never ran at once");
+        scheduler.grant(1);
+        scheduler.reclaim(true);
+        assert!(
+            until(&|r| r.unstarted == 2),
+            "the two newest never went back"
+        );
+        let partials = partial_segments(&watch_export);
+        scheduler.reclaim(false);
+        scheduler.grant(3);
+        partials
+    });
+    let clip_file = finished_clip(&render(clip, config).await);
+    let partials = watcher.join().expect("the watcher's checks held");
+    assert!(
+        !partials
+            .iter()
+            .any(|p| p.starts_with("0001") || p.starts_with("0002")),
+        "a given-back segment's partial file was left: {partials:?}"
+    );
+    assert_eq!(
+        frame_hashes(&ffmpeg, &clip_file),
+        frame_hashes(&ffmpeg, &reference)
+    );
+    assert!(!export.join(SEGMENTS_DIR).exists());
 }
 
 /// One segment failing (its frames are missing) stops the ones running
@@ -1259,7 +1330,7 @@ async fn cancel_stops_every_segment_running() {
     }
 }
 
-/// Review of #1512, finding 2: a take whose pictures end inside a segment
+/// #1698: a take whose pictures end inside a segment
 /// (frames 45-69 gone, segments of 30) renders in one piece with the 45
 /// frames there are, whether or not runners are free beside it: the segment
 /// after it failing (no pictures at all) does not decide.
@@ -1293,7 +1364,7 @@ async fn pictures_ending_mid_segment_render_in_one_piece_whatever_runs_beside_it
     }
 }
 
-/// Review of #1512, finding 6: a render whose segments stop with nothing
+/// #1698: a render whose segments stop with nothing
 /// saying why (here its one runner is held elsewhere, so none can start)
 /// is not told it was cancelled, and its segment folder stays for a Retry.
 #[tokio::test]

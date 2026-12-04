@@ -283,7 +283,7 @@ mod tests {
         );
     }
 
-    /// Review of #1512: a segment's hold dropped after the way out began
+    /// #1698: a segment's hold dropped after the way out began
     /// (its render returned as the FFmpegs were ended) keeps its file listed,
     /// so the way out still removes it.
     #[test]

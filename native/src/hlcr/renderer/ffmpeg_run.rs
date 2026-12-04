@@ -117,19 +117,20 @@ pub(super) enum RunEnd {
 /// read from it), until it exits or Cancel ends it, sending progress and
 /// speed updates to `progress` on the way, or none at all when `progress`
 /// is `None` (the join, whose row says it is joining), and says how it
-/// ended. `siblings` is a segmented render's own stop (#1512): set when
-/// another of its segments failed, it ends this run as Cancel does, and the
-/// run says `Cancelled`. Sends no status of its own.
+/// ended. `segment_stop` is one segment's own stop in a segmented render
+/// (#1512): set when an earlier segment ended other than finished, or when
+/// its runner is given back to the scheduler (#1698), it ends this run as
+/// Cancel does, and the run says `Cancelled`. Sends no status of its own.
 pub(super) async fn run_to_end(
     job: &RenderJob,
     args: Vec<String>,
     cwd: &Path,
     progress: Option<ProgressTo<'_>>,
-    siblings: Option<&AtomicBool>,
+    segment_stop: Option<&AtomicBool>,
 ) -> RunEnd {
     let stop = Stop {
         cancel: &job.cancel,
-        siblings,
+        segment: segment_stop,
     };
     let mut cmd = ffmpeg_command(job, args, cwd);
     if is_exiting() {
@@ -282,17 +283,17 @@ fn stderr_text(bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// What ends a run early: the job's Cancel, or its segmented render's stop
-/// for the segments beside a failed one.
+/// What ends a run early: the job's Cancel, or the segment's own stop (an
+/// earlier segment ended, or its runner is given back).
 struct Stop<'a> {
     cancel: &'a AtomicBool,
-    siblings: Option<&'a AtomicBool>,
+    segment: Option<&'a AtomicBool>,
 }
 
 impl Stop<'_> {
     fn is_set(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
-            || self.siblings.is_some_and(|s| s.load(Ordering::Relaxed))
+            || self.segment.is_some_and(|s| s.load(Ordering::Relaxed))
     }
 }
 
