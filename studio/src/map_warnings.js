@@ -400,9 +400,12 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
 
     // The banner's own line and bar are for map downloads; a WAD has the
     // bottom-left panel's, so two bars never show for one download (#1617).
-    const status = el.querySelector('#map-download-status');
+    // Cancel stays: it stops a WAD download too (#1616).
     const showStatus = (shown) => {
-      if (status) status.style.display = shown ? 'flex' : 'none';
+      for (const id of ['#map-download-line', '#map-download-bar']) {
+        const part = el.querySelector(id);
+        if (part) part.style.display = shown ? '' : 'none';
+      }
     };
     showStatus(wanted.some((key) => usesBannerStatus(problems.get(key))));
 

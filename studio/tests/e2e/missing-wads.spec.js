@@ -86,6 +86,9 @@ test("the banner's Cancel stops a WAD row's Get WADs too, and the row stays (#16
   const row = page.locator('.map-warning-row[data-map="dod_anjou_a5"]');
   await row.getByRole('button', { name: 'Get WADs' }).click();
   await expect(page.locator('#wad-download-line')).toHaveText('Getting anjou2.wad…');
+  // One bar for the download: the banner's own line and bar stay out of it (#1617).
+  await expect(page.locator('#map-download-bar')).toBeHidden();
+  await expect(page.locator('#map-download-line')).toBeHidden();
   await page.locator('#map-download-cancel-btn').click();
   await expect(page.locator('#wad-download-status')).toHaveCount(0);
   await expect(row).toContainText('needs anjou2.wad');
