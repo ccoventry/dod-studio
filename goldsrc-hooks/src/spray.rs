@@ -19,7 +19,8 @@
 //!   second player's spray is `{00100` in every demo, whoever is in that
 //!   slot.
 //! - **`gfCustomBuild` is 1 for exactly that upload** (pre-Anniversary
-//!   `hw+0x1ff5718`, 25th Anniversary `hw+0x104b77d8`, read out of the one
+//!   `hw+0x2f5718` (absolute 0x1ff5718), 25th Anniversary `hw+0x4b77d8`
+//!   (absolute 0x104b77d8), read out of the one
 //!   `mov [flag], 1` in `Draw_CacheLoadFromCustom` by signature), which is
 //!   how [`is_custom_upload`] tells a spray from a wad decal; the name shape
 //!   is the fallback when the signature isn't found.

@@ -46,16 +46,35 @@ fn is_relevant_message_rejects_unlisted_names() {
     assert!(!is_relevant_message(b"NotARealMessage"));
 }
 
+/// The PRE install's `dod` folder, the library the demo tests fall back to.
+const PRE_DOD_FOLDER: &str =
+    r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod";
+
+/// The library demo called `name`: in the `DOD_ANALYSIS_DEMOS` folder, else
+/// in the PRE install's `dod` folder. Panics when it is not there, so an
+/// `#[ignore]`d test that needs it fails loudly instead of passing without
+/// checking anything.
+fn library_demo(name: &str) -> std::path::PathBuf {
+    let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(PRE_DOD_FOLDER));
+    let path = folder.join(name);
+    assert!(
+        path.is_file(),
+        "{}: no such demo (set DOD_ANALYSIS_DEMOS to a folder holding {name})",
+        path.display()
+    );
+    path
+}
+
 /// Demos for [`test_optimized_vs_unoptimized`]: every `.dem` in
 /// `DOD_ANALYSIS_DEMOS` (a folder, or one file), else an even spread of up
 /// to six from the PRE install's `dod` folder. Empty when neither exists.
 pub(crate) fn comparison_demos() -> Vec<std::path::PathBuf> {
     let from_env = std::env::var_os("DOD_ANALYSIS_DEMOS").map(std::path::PathBuf::from);
-    let source = from_env.clone().unwrap_or_else(|| {
-        std::path::PathBuf::from(
-            r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod",
-        )
-    });
+    let source = from_env
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from(PRE_DOD_FOLDER));
     if source.is_file() {
         return vec![source];
     }
@@ -540,51 +559,44 @@ fn a_same_map_signon_before_gameplay_ends_the_demo_too() {
     assert_eq!(state.players.len(), 1);
 }
 
+/// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_inspect_lenn_demo`.
 #[test]
+#[ignore]
 fn test_inspect_lenn_demo() {
-    let mut path = "local/demos/ktps8w1-m00cat_soul_lenn_h2.dem";
-    if !std::path::Path::new(path).exists() {
-        path = "../local/demos/ktps8w1-m00cat_soul_lenn_h2.dem";
-    }
-    if std::path::Path::new(path).exists() {
-        let file_bytes = fs::read(path).unwrap();
-        let analysis = Analysis::try_from_bytes(&file_bytes).unwrap();
-        println!("CLAN MATCH: map_name: {}", analysis.demo_info.map_name);
-        println!(
-            "CLAN MATCH: clan_match_detected: {}",
-            analysis.state.clan_match_detected
-        );
-        println!(
-            "CLAN MATCH: match_start_witnessed: {}",
-            analysis.state.match_start_witnessed
-        );
-        println!("CLAN MATCH: started_late: {}", analysis.state.started_late);
-        println!("CLAN MATCH: ended_early: {}", analysis.state.ended_early);
-        println!(
-            "CLAN MATCH: first_time_left: {:?}",
-            analysis.state.first_time_left
-        );
-        println!(
-            "CLAN MATCH: last_time_left: {:?}",
-            analysis.state.last_time_left
-        );
-        println!("CLAN MATCH: map_changed: {}", analysis.state.map_changed);
-        println!(
-            "CLAN MATCH: initial_map_name: {:?}",
-            analysis.state.initial_map_name
-        );
-        for p in &analysis.state.players {
-            if p.has_pre_demo_activity {
-                println!(
-                    "CLAN MATCH: Player {} has pre-demo activity! Stats: {:?}",
-                    p.name, p.stats
-                );
-            }
+    let path = library_demo("ktps8w1-m00cat_soul_lenn_h2.dem");
+    let file_bytes = fs::read(path).unwrap();
+    let analysis = Analysis::try_from_bytes(&file_bytes).unwrap();
+    println!("CLAN MATCH: map_name: {}", analysis.demo_info.map_name);
+    println!(
+        "CLAN MATCH: clan_match_detected: {}",
+        analysis.state.clan_match_detected
+    );
+    println!(
+        "CLAN MATCH: match_start_witnessed: {}",
+        analysis.state.match_start_witnessed
+    );
+    println!("CLAN MATCH: started_late: {}", analysis.state.started_late);
+    println!("CLAN MATCH: ended_early: {}", analysis.state.ended_early);
+    println!(
+        "CLAN MATCH: first_time_left: {:?}",
+        analysis.state.first_time_left
+    );
+    println!(
+        "CLAN MATCH: last_time_left: {:?}",
+        analysis.state.last_time_left
+    );
+    println!("CLAN MATCH: map_changed: {}", analysis.state.map_changed);
+    println!(
+        "CLAN MATCH: initial_map_name: {:?}",
+        analysis.state.initial_map_name
+    );
+    for p in &analysis.state.players {
+        if p.has_pre_demo_activity {
+            println!(
+                "CLAN MATCH: Player {} has pre-demo activity! Stats: {:?}",
+                p.name, p.stats
+            );
         }
-    } else {
-        // A developer inspection aid, not a regression test. The fixture is
-        // not committed, so skip rather than fail the suite on a fresh clone.
-        eprintln!("skipping test_inspect_lenn_demo: {path} not present");
     }
 }
 
@@ -634,18 +646,15 @@ fn test_pub_demo_natural_end_detection() {
     assert!(!state.ended_early); // Not ended early because duration is close to 1200s (natural end)
 }
 
+/// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_stealth_partial_demo`.
 #[test]
+#[ignore]
 fn test_stealth_partial_demo() {
-    let mut path = "local/demos/ktps8w8-stealth_ih_saints_h1_p2.dem";
-    if !std::path::Path::new(path).exists() {
-        path = "../local/demos/ktps8w8-stealth_ih_saints_h1_p2.dem";
-    }
-    if std::path::Path::new(path).exists() {
-        let file_bytes = fs::read(path).unwrap();
-        let analysis = Analysis::try_from_bytes(&file_bytes).unwrap();
-        assert!(analysis.state.clan_match_detected);
-        assert!(!analysis.state.match_start_witnessed);
-        assert!(analysis.state.started_late);
-        assert!(analysis.state.ended_early);
-    }
+    let path = library_demo("ktps8w8-stealth_ih_saints_h1_p2.dem");
+    let file_bytes = fs::read(path).unwrap();
+    let analysis = Analysis::try_from_bytes(&file_bytes).unwrap();
+    assert!(analysis.state.clan_match_detected);
+    assert!(!analysis.state.match_start_witnessed);
+    assert!(analysis.state.started_late);
+    assert!(analysis.state.ended_early);
 }

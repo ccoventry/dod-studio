@@ -268,7 +268,7 @@ while reviewing" control), not for a stored edit.
 
 ## Files
 
-Kept out of the repo, in `D:\dodstudio-tests\unattended-2026-11-16\demoedit\`:
+What the runs produced (the demos, clips and probe logs were kept on one machine, not in the repo; only the measured results are repeated here):
 
 - `pb2_bend_ent4.dem`, `pb2_bend_recorder2.dem` (`pb2_bend_recorder.dem`: the
   first build, without the view-model origin), `tr2_fill_ent7.dem`, with the

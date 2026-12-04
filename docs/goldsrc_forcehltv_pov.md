@@ -208,8 +208,7 @@ Kept out of the repo. In the main checkout's `local\review-images\1452\caleb\`:
   `__mirv_fixforcehltv 0` (inconclusive: the camera sat frozen in that
   stretch) and a chase camera.
 
-Clips (with a stopwatch) in `D:\dodstudio-tests\caleb-avalanche\preview\`:
-`tron_forcehltv_ineye_4m52-5m18_PRE.mp4`, `tron_forcehltv_ineye_5m01-5m15_POST.mp4`.
+Two clips (with a stopwatch, not in the repo) showed the in-eye view of Tron: 4:52 to 5:18 on PRE and 5:01 to 5:15 on POST.
 Both were recorded with `ds_spec_match_pov 1`, so without the gun.
 
 ## Pitfalls found on the way
