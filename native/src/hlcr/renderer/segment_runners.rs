@@ -6,12 +6,15 @@
 //! runners ([`plan_grants`]); the render starts a segment only while it holds
 //! fewer running than granted ([`SegmentRunners::try_start`]).
 //!
-//! Queued renders always come first: while one waits, every grant goes back
-//! to one, the extra segments running finish (a segment is at most
-//! `segment_plan::SEGMENT_SECONDS` of take) and no new one starts. A render
+//! Queued renders always come first: while one waits with no runner free,
+//! every grant goes back to one and the renders are told to give their extra
+//! runners back now ([`Runners::reclaim`]): each stops its newest extra
+//! segments (they are rendered again later), so the queued render starts
+//! within a poll rather than after a segment's render time. A render
 //! occupies its granted runners, or the segments it still has running when
-//! that is more ([`Runners::occupied`]), so the runners in use never pass
-//! the cap.
+//! that is more ([`Runners::occupied`]). A lowered grant (the cap dropping as
+//! a capture starts) stops new segments at once; the extras running end on
+//! their own, and no grant is raised past what is free meanwhile.
 
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +29,9 @@ pub struct Runners {
     pub running: usize,
     /// Its segments not started yet: how many more runners it could use.
     pub unstarted: usize,
+    /// Set by the scheduler while a queued render waits for a runner: stop
+    /// the segments running past the grant now, newest first.
+    pub reclaim: bool,
 }
 
 impl Default for Runners {
@@ -34,6 +40,7 @@ impl Default for Runners {
             granted: 1,
             running: 0,
             unstarted: 0,
+            reclaim: false,
         }
     }
 }
@@ -76,6 +83,22 @@ impl SegmentRunners {
         if let Some(r) = &self.0 {
             lock_or_recover(r).granted = granted.max(1);
         }
+    }
+
+    /// Asks the render to stop its segments past the grant now (`true`), or
+    /// to let them end on their own. Does nothing when unlinked.
+    pub fn reclaim(&self, now: bool) {
+        if let Some(r) = &self.0 {
+            lock_or_recover(r).reclaim = now;
+        }
+    }
+
+    /// How many of the render's running segments it should stop now: those
+    /// past its grant while the scheduler reclaims them, else none.
+    pub fn to_give_back(&self) -> usize {
+        self.snapshot()
+            .filter(|r| r.reclaim)
+            .map_or(0, |r| r.running.saturating_sub(r.granted.max(1)))
     }
 
     /// The handle a render runs with: these runners, or a private set
@@ -128,20 +151,18 @@ pub fn occupied(renders: &[Runners]) -> usize {
 }
 
 /// Each running render's grant when no render is queued, for `cap` runners
-/// at once: every render keeps the segments it has running (at least one),
-/// and the runners left go one at a time to the render that could use the
-/// most more, the earlier one on a tie. A render never gets more runners
-/// than it has segments left to run, so a one-piece render or one on its
-/// last segment keeps one.
+/// at once: every render one, and the runners left (`cap` less the renders)
+/// go one at a time to the render that could use the most more, the earlier
+/// one on a tie. A render never gets more runners than it has segments left
+/// to run, so a one-piece render or one on its last segment keeps one.
+/// What a render has running is not kept: with the cap lowered, its grant
+/// drops and the extras running are not replaced as they end.
 pub fn plan_grants(cap: usize, renders: &[Runners]) -> Vec<usize> {
     let mut grants: Vec<Runners> = renders
         .iter()
-        .map(|r| Runners {
-            granted: r.running.max(1),
-            ..*r
-        })
+        .map(|r| Runners { granted: 1, ..*r })
         .collect();
-    let mut free = cap.saturating_sub(occupied(&grants));
+    let mut free = cap.saturating_sub(grants.len());
     while free > 0 {
         // `max_by_key` keeps the last of equal keys: reversed, the first.
         let Some(best) = grants
@@ -158,6 +179,34 @@ pub fn plan_grants(cap: usize, renders: &[Runners]) -> Vec<usize> {
     grants.into_iter().map(|r| r.granted).collect()
 }
 
+/// The grants to write after the lowered ones are in, for renders as they
+/// are `now`: each raised toward its `target`, in order, only by what is
+/// free under `cap` now. A render still running more than its grant (from
+/// an older, higher one) already holds those runners, so raising it up to
+/// that costs nothing.
+pub fn raise_within(cap: usize, now: &[Runners], target: &[usize]) -> Vec<usize> {
+    let mut free = cap.saturating_sub(occupied(now));
+    now.iter()
+        .zip(target)
+        .map(|(r, &target)| {
+            let mut granted = r.granted.max(1);
+            while granted < target {
+                let more = Runners {
+                    granted: granted + 1,
+                    ..*r
+                };
+                let cost = more.occupied() - Runners { granted, ..*r }.occupied();
+                if cost > free {
+                    break;
+                }
+                free -= cost;
+                granted += 1;
+            }
+            granted
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +216,7 @@ mod tests {
             granted,
             running,
             unstarted,
+            reclaim: false,
         }
     }
 
@@ -194,16 +244,80 @@ mod tests {
         assert_eq!(plan_grants(3, &[render(1, 1, 3), render(1, 1, 3)]), [2, 1]);
     }
 
-    /// A render running more segments than its grant (lowered while they
-    /// ran) keeps them counted, and nothing is planned past the cap.
+    /// What a render has running is not a grant: planned from one each, the
+    /// cap is never planned past, and segments running over a lowered
+    /// grant are still counted as occupied.
     #[test]
-    fn segments_still_running_are_counted_and_the_cap_is_never_passed() {
-        assert_eq!(plan_grants(3, &[render(1, 3, 4), render(1, 0, 0)]), [3, 1]);
+    fn segments_still_running_are_counted_and_the_cap_is_never_planned_past() {
+        assert_eq!(plan_grants(3, &[render(1, 3, 4), render(1, 0, 0)]), [2, 1]);
         let renders = [render(1, 3, 4), render(1, 1, 0)];
         assert_eq!(occupied(&renders), 4);
-        // Over the cap already: nobody gets more.
-        assert_eq!(plan_grants(3, &renders), [3, 1]);
+        assert_eq!(plan_grants(3, &renders), [2, 1]);
         assert_eq!(plan_grants(0, &[render(1, 1, 3)]), [1]);
+        // Review finding 1: the cap dropped to 1 under four running.
+        assert_eq!(plan_grants(1, &[render(4, 4, 20)]), [1]);
+    }
+
+    /// Review finding 1: a capture starts with "Renders at once" 1 while a
+    /// lone render runs 4 segments with 20 to go. Each pass plans and
+    /// grants; each time a segment ends the render tries to start the next
+    /// in the same turn. It drains to one, and stays there.
+    #[test]
+    fn a_lowered_cap_takes_the_extra_runners_back_as_segments_end() {
+        let scheduler = SegmentRunners::linked();
+        scheduler.grant(4);
+        let render_side = scheduler.for_render();
+        render_side.set_unstarted(20);
+        let mut slots: Vec<RunnerSlot> = (0..4).map(|_| render_side.try_start().unwrap()).collect();
+        for _ in 0..10 {
+            let now = scheduler.snapshot().unwrap();
+            scheduler.grant(plan_grants(1, &[now])[0]);
+            if !slots.is_empty() {
+                slots.remove(0);
+            }
+            if let Some(slot) = render_side.try_start() {
+                slots.push(slot);
+            }
+        }
+        assert_eq!(scheduler.snapshot().unwrap().running, 1);
+        // At cap 3 it holds 3, stable.
+        for _ in 0..3 {
+            let now = scheduler.snapshot().unwrap();
+            scheduler.grant(plan_grants(3, &[now])[0]);
+            while let Some(slot) = render_side.try_start() {
+                slots.push(slot);
+            }
+        }
+        assert_eq!(scheduler.snapshot().unwrap().running, 3);
+        assert_eq!(plan_grants(3, &[scheduler.snapshot().unwrap()]), [3]);
+    }
+
+    /// Review finding 3: grants are raised only by what is free once the
+    /// lowered ones are in. A was granted 3 and started 3 meanwhile; C,
+    /// planned 3, gets only the one runner left under cap 4.
+    #[test]
+    fn a_raise_takes_only_what_is_free_after_the_lowering() {
+        let now = [render(1, 3, 10), render(1, 1, 10)];
+        assert_eq!(raise_within(4, &now, &[1, 3]), [1, 1]);
+        let now = [render(1, 1, 10), render(1, 1, 10)];
+        assert_eq!(raise_within(4, &now, &[1, 3]), [1, 3]);
+        // Running over its grant already: raising up to that is free.
+        let now = [render(1, 3, 10)];
+        assert_eq!(raise_within(3, &now, &[3]), [3]);
+        assert_eq!(raise_within(0, &[render(1, 0, 0)], &[2]), [1]);
+    }
+
+    #[test]
+    fn a_render_gives_back_only_what_runs_past_its_grant_and_only_when_asked() {
+        let scheduler = SegmentRunners::linked();
+        scheduler.grant(3);
+        let render_side = scheduler.for_render();
+        let _slots: Vec<RunnerSlot> = (0..3).map(|_| render_side.try_start().unwrap()).collect();
+        scheduler.grant(1);
+        assert_eq!(render_side.to_give_back(), 0);
+        scheduler.reclaim(true);
+        assert_eq!(render_side.to_give_back(), 2);
+        assert_eq!(SegmentRunners::default().to_give_back(), 0);
     }
 
     #[test]
@@ -262,7 +376,8 @@ mod tests {
             Some(Runners {
                 granted: 1,
                 running: 0,
-                unstarted: 4
+                unstarted: 4,
+                reclaim: false,
             })
         );
     }

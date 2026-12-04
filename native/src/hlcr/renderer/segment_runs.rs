@@ -4,8 +4,10 @@
 //! than finished says about the render. Moved out of `segmented.rs`, which
 //! keeps the segment folder, the join and the render's start and end.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 
@@ -21,56 +23,83 @@ use super::thread_share::SegmentThreads;
 use crate::messages::render as msg;
 
 /// How often a segmented render looks for a runner the scheduler freed for
-/// it, and for Cancel between its segments.
+/// it, for runners it asks back, and for Cancel between its segments.
 const RUNNER_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// One segment running: its index and how it went, once it has.
 type Running<'a> = Pin<Box<dyn Future<Output = (usize, Step)> + Send + 'a>>;
 
-/// How [`run_segments`] went: the frames its segments rendered, and the
-/// first segment that ended other than finished, with its index.
+/// What every segment of one run shares: the job, the render's segments and
+/// the row's progress.
+pub(super) struct SegmentRun<'a> {
+    pub(super) job: &'a RenderJob,
+    pub(super) segments: &'a [Segment],
+    pub(super) progress: &'a CombinedProgress,
+}
+
+/// How [`run_segments`] went: the frames its segments rendered, and the end
+/// that decides how the render went ([`deciding_end`]), with its segment.
 pub(super) struct Ran {
     pub(super) rendered_frames: usize,
     pub(super) first_end: Option<(usize, Step)>,
 }
 
+/// Of the segments that ended other than finished, the one that says how
+/// the render went: the earliest in the take. A segment that came out short
+/// before a later one failed sends the take to one piece, as it would with
+/// one runner, where the later one would never have started (review of
+/// #1512).
+pub(super) fn deciding_end(ends: Vec<(usize, Step)>) -> Option<(usize, Step)> {
+    ends.into_iter().min_by_key(|(index, _)| *index)
+}
+
 /// Renders the segments `board` has not finished, as many at once as the
-/// job's runners allow, until none is left or one ends other than finished
-/// (or Cancel is seen), and returns once none is running. A segment that
+/// job's runners allow, each by `render_one` (the segment, its FFmpeg
+/// threads, and a stop flag it ends early on, as on Cancel), and returns
+/// once none is running.
+///
+/// A segment ending other than finished starts nothing more and stops the
+/// segments after it; the ones before it run to their end, since one of
+/// them coming out short decides the render ([`deciding_end`]). While the
+/// scheduler reclaims runners for a queued render, the newest segments past
+/// the grant are stopped and go back to be rendered later. A segment that
 /// ends Studio's way returns at once: the way out has ended every FFmpeg.
-pub(super) async fn run_segments(
-    job: &RenderJob,
-    render: &SegmentedRender<'_>,
-    segments: &[Segment],
+pub(super) async fn run_segments<'a, F, Fut>(
+    run: &SegmentRun<'a>,
     board: &mut SegmentBoard,
     threads: &mut SegmentThreads,
-    progress: &CombinedProgress,
-) -> Ran {
+    render_one: F,
+) -> Ran
+where
+    F: Fn(Segment, usize, Arc<AtomicBool>) -> Fut,
+    Fut: Future<Output = Step> + Send + 'a,
+{
+    let job = run.job;
     let runners = job.config.segment_runners.for_render();
-    // Set when a segment fails or comes out short: the others stop too.
-    let siblings = AtomicBool::new(false);
-    let mut running: Vec<Running<'_>> = Vec::new();
-    let mut ran = Ran {
-        rendered_frames: 0,
-        first_end: None,
-    };
+    let mut running: Vec<Running<'a>> = Vec::new();
+    // Each running segment's stop flag, in the order they started.
+    let mut started: Vec<(usize, Arc<AtomicBool>)> = Vec::new();
+    // Stopped for an earlier segment's end, or given back to the scheduler.
+    let mut stopped_after_end: HashSet<usize> = HashSet::new();
+    let mut given_back: HashSet<usize> = HashSet::new();
+    let mut ends: Vec<(usize, Step)> = Vec::new();
+    let mut rendered_frames = 0;
     let mut most_at_once = 1;
     let mut poll = tokio::time::interval(RUNNER_POLL);
     loop {
         let stopping =
-            ran.first_end.is_some() || job.cancel.load(Ordering::Relaxed) || super::is_exiting();
+            !ends.is_empty() || job.cancel.load(Ordering::Relaxed) || super::is_exiting();
         if !stopping {
             while let Some(index) = board.next_to_start() {
                 let Some(slot) = runners.try_start() else {
                     break;
                 };
                 board.start(index);
-                let segment = segments[index];
-                let threads_now = threads.for_segment(index);
-                let siblings = &siblings;
+                let stop = Arc::new(AtomicBool::new(false));
+                started.push((index, stop.clone()));
+                let segment_run = render_one(run.segments[index], threads.for_segment(index), stop);
                 running.push(Box::pin(async move {
-                    let step =
-                        render_segment(job, render, segment, threads_now, progress, siblings).await;
+                    let step = segment_run.await;
                     drop(slot);
                     (index, step)
                 }));
@@ -83,35 +112,76 @@ pub(super) async fn run_segments(
                     board.unstarted(),
                 ));
             }
+            let want = runners.to_give_back().saturating_sub(given_back.len());
+            if want > 0 {
+                let newest: Vec<usize> = started
+                    .iter()
+                    .rev()
+                    .map(|(index, _)| *index)
+                    .filter(|index| !given_back.contains(index))
+                    .take(want)
+                    .collect();
+                for index in newest {
+                    stop_segment(&started, index);
+                    given_back.insert(index);
+                }
+                crate::log_markdown(&msg::segments_given_back(&job.job_id, given_back.len()));
+            }
         }
         // A render stopping starts nothing more: it asks for no runner.
         runners.set_unstarted(if stopping { 0 } else { board.unstarted() });
         if running.is_empty() {
-            return ran;
+            return Ran {
+                rendered_frames,
+                first_end: deciding_end(ends),
+            };
         }
         tokio::select! {
-            (index, step) = next_to_end(&mut running) => match step {
-                Step::Next => {
-                    board.finish(index);
-                    progress.finished(index);
-                    ran.rendered_frames += segments[index].frames;
-                }
-                Step::Exiting => {
-                    ran.first_end = Some((index, Step::Exiting));
-                    return ran;
-                }
-                end => {
-                    progress.dropped(index);
-                    // The segments stopped for it end Cancelled: only the
-                    // first end says how the render went.
-                    if ran.first_end.is_none() {
-                        siblings.store(true, Ordering::Relaxed);
-                        ran.first_end = Some((index, end));
+            (index, step) = next_to_end(&mut running) => {
+                started.retain(|(i, _)| *i != index);
+                let was_given_back = given_back.remove(&index);
+                let was_stopped = stopped_after_end.remove(&index);
+                match step {
+                    Step::Next => {
+                        board.finish(index);
+                        run.progress.finished(index);
+                        rendered_frames += run.segments[index].frames;
+                    }
+                    Step::Exiting => {
+                        return Ran {
+                            rendered_frames,
+                            first_end: Some((index, Step::Exiting)),
+                        };
+                    }
+                    // Given back: rendered again once a runner is free.
+                    _ if was_given_back => {
+                        board.requeue(index);
+                        run.progress.dropped(index);
+                    }
+                    Step::Ended(RunEnd::Cancelled) if was_stopped => {
+                        run.progress.dropped(index);
+                    }
+                    end => {
+                        run.progress.dropped(index);
+                        for (later, _) in started.iter().filter(|(i, _)| *i > index) {
+                            stopped_after_end.insert(*later);
+                        }
+                        for later in stopped_after_end.iter() {
+                            stop_segment(&started, *later);
+                        }
+                        ends.push((index, end));
                     }
                 }
             },
             _ = poll.tick() => {}
         }
+    }
+}
+
+/// Sets the stop flag of running segment `index`.
+fn stop_segment(started: &[(usize, Arc<AtomicBool>)], index: usize) {
+    if let Some((_, stop)) = started.iter().find(|(i, _)| *i == index) {
+        stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -143,22 +213,23 @@ pub(super) enum Step {
     Short(usize),
     /// Studio is closing: nothing is sent, the finished segments stay.
     Exiting,
-    /// It ended without a segment (cancelled, stopped beside a failed one,
-    /// failed, or its file couldn't be named), its partial file removed.
+    /// It ended without a segment (cancelled, stopped, failed, or its file
+    /// couldn't be named), its partial file removed.
     Ended(RunEnd),
 }
 
-/// Renders one segment into its file with `threads` FFmpeg threads, its
-/// progress shown with the render's others (`progress`), and counts its
-/// frames. `siblings` stops it when another segment of the render failed.
-async fn render_segment(
-    job: &RenderJob,
+/// Renders one segment of `render` into its file with `threads` FFmpeg
+/// threads, its progress shown with the run's others, and counts its
+/// frames. `stop` ends it early, as Cancel does: an earlier segment ended
+/// other than finished, or its runner is given back.
+pub(super) async fn render_segment(
+    run: &SegmentRun<'_>,
     render: &SegmentedRender<'_>,
     segment: Segment,
     threads: usize,
-    progress: &CombinedProgress,
-    siblings: &AtomicBool,
+    stop: Arc<AtomicBool>,
 ) -> Step {
+    let job = run.job;
     let held = partial_output::in_flight().hold(render.folder.segment_file(segment.index));
     let args = SegmentArgs {
         clip: &job.clip,
@@ -170,10 +241,10 @@ async fn render_segment(
     }
     .to_args();
     let to = ProgressTo::Segment {
-        combined: progress,
+        combined: run.progress,
         index: segment.index,
     };
-    match run_to_end(job, args, &job.take_folder, Some(to), Some(siblings)).await {
+    match run_to_end(job, args, &job.take_folder, Some(to), Some(&stop)).await {
         RunEnd::Succeeded { last_frame } => {
             let container = count_frames(&held.partial, render.encode.file_ext);
             if let FrameCheck::Short(frames) = check_frames(container, last_frame, segment.frames) {
@@ -199,3 +270,7 @@ async fn render_segment(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "segment_runs_tests.rs"]
+mod tests;

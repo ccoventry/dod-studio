@@ -34,7 +34,7 @@ use super::segment_plan::{
     FrameRate, KeySettings, Pictures, SEGMENT_EXT, SegmentKey, SegmentPlan, TakeFacts, concat_list,
     join_args, peak_bytes, resume_clip_bytes, segment_key, take_key,
 };
-use super::segment_runs::{Step, run_segments};
+use super::segment_runs::{SegmentRun, Step, render_segment, run_segments};
 use super::thread_share::SegmentThreads;
 use super::{LEARNED_RATE_MARGIN, RenderJob, RenderUpdate, RoomAsk, remove_partial_output};
 use crate::hlcr::config::RenderCodec;
@@ -684,7 +684,17 @@ pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) 
     ));
     let progress = CombinedProgress::new(plan.total_frames, &segments, &finished);
     let mut board = SegmentBoard::new(segments.len(), &finished);
-    let ran = run_segments(job, &render, &segments, &mut board, &mut threads, &progress).await;
+    let run = SegmentRun {
+        job,
+        segments: &segments,
+        progress: &progress,
+    };
+    let render_ref = &render;
+    let run_ref = &run;
+    let ran = run_segments(&run, &mut board, &mut threads, |segment, threads, stop| {
+        render_segment(run_ref, render_ref, segment, threads, stop)
+    })
+    .await;
     log_thread_changes(job, &threads);
     match ran.first_end {
         _ if super::is_exiting() => SegmentedEnd::Ended,
@@ -712,8 +722,14 @@ pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) 
             SegmentedEnd::Ended
         }
         // Cancel came between segments: none was running to say so.
-        None => {
+        None if job.cancel.load(std::sync::atomic::Ordering::Relaxed) => {
             end_without_clip(job, &render, RunEnd::Cancelled).await;
+            SegmentedEnd::Ended
+        }
+        // Nothing says why (review of #1512): not the user's Cancel, so the
+        // finished segments stay for a Retry to carry on from.
+        None => {
+            job.finish_error(msg::SEGMENTS_STOPPED_UNEXPLAINED.to_string());
             SegmentedEnd::Ended
         }
     }

@@ -48,6 +48,12 @@ impl SegmentBoard {
         self.set(index, State::Running);
     }
 
+    /// Segment `index` was stopped to give its runner back: a free runner
+    /// takes it again.
+    pub(super) fn requeue(&mut self, index: usize) {
+        self.set(index, State::Todo);
+    }
+
     pub(super) fn finish(&mut self, index: usize) {
         self.set(index, State::Done);
     }
@@ -258,6 +264,17 @@ mod tests {
         assert!(board.ready_to_join());
         // A finished segment named twice, or one out of range, changes nothing.
         assert!(SegmentBoard::new(2, &[0, 0, 5]).next_to_start() == Some(1));
+    }
+
+    #[test]
+    fn a_segment_given_back_is_taken_again_first() {
+        let mut board = SegmentBoard::new(4, &[]);
+        for i in 0..3 {
+            board.start(i);
+        }
+        board.requeue(2);
+        assert_eq!(board.next_to_start(), Some(2));
+        assert_eq!((board.unstarted(), board.running()), (2, 2));
     }
 
     #[test]

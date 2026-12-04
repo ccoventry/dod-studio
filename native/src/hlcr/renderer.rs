@@ -1022,6 +1022,7 @@ pub fn is_exiting() -> bool {
 /// Logs what it did. Named for the renders it was written for.
 pub fn stop_renders_for_exit() {
     EXITING.store(true, Ordering::SeqCst);
+    partial_output::in_flight().mark_exiting();
     let began = std::time::Instant::now();
     match crate::sys::child_job::end_all_with_studio() {
         Ok(stopped) if !stopped.is_empty() => {

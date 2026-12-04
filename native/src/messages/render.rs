@@ -255,6 +255,19 @@ pub fn segments_at_once(job_id: impl Display, count: usize, left: usize) -> Stri
     )
 }
 
+/// A segmented render stopped `count` of its extra segments so a queued
+/// render can start at once (#1512); they are rendered again later.
+pub fn segments_given_back(job_id: impl Display, count: usize) -> String {
+    format!(
+        "[render] job {job_id}: stopped {count} extra segment(s) so a queued render can start; they render again later"
+    )
+}
+
+/// A segmented render stopped with segments still to render, and neither
+/// Cancel nor a segment says why (#1512 review): its finished segments are
+/// kept for a resume.
+pub const SEGMENTS_STOPPED_UNEXPLAINED: &str = "The render stopped before every segment was rendered, for no reason it could tell. Its finished segments are kept: Retry carries on from them.";
+
 /// `speed` to three significant figures without trailing zeros, as
 /// FFmpeg's `%.3g` prints its `speed=` for the range a render reaches.
 fn three_significant(speed: f64) -> String {

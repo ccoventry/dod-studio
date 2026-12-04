@@ -618,6 +618,11 @@ fn strings(items: &[&str]) -> Vec<String> {
 /// A 70-frame take at 3 fps with a 24 s wav: BMP frames, or a utvideo AVI
 /// (`video`); a HUD take has a colour and an alpha stream.
 fn make_take(ffmpeg: &str, root: &Path, video: bool, hud: bool) -> PathBuf {
+    make_take_at(ffmpeg, root, video, hud, "64x48")
+}
+
+/// [`make_take`] at frame size `size` (DNxHR needs at least 256x120).
+fn make_take_at(ffmpeg: &str, root: &Path, video: bool, hud: bool, size: &str) -> PathBuf {
     let take = root.join("demo").join("take0000");
     let streams: &[(&str, &str)] = if hud {
         &[("hudcolor", "testsrc2"), ("hudalpha", "testsrc")]
@@ -627,7 +632,7 @@ fn make_take(ffmpeg: &str, root: &Path, video: bool, hud: bool) -> PathBuf {
     for (folder, source) in streams {
         std::fs::create_dir_all(take.join(folder)).unwrap();
         let mut args = strings(&["-f", "lavfi", "-i"]);
-        args.push(format!("{source}=size=64x48:rate={FPS}"));
+        args.push(format!("{source}=size={size}:rate={FPS}"));
         args.extend(strings(&["-frames:v", &FRAMES.to_string()]));
         if video {
             args.extend(strings(&["-c:v", "utvideo"]));
@@ -1096,14 +1101,32 @@ fn with_runners(mut config: RenderConfig, runners: usize) -> RenderConfig {
 #[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
 async fn segments_rendered_at_once_match_the_one_piece_render() {
     let ffmpeg = real_ffmpeg();
-    for (name, video) in [("bmp", false), ("avi", true)] {
+    // Review of #1512, step 18: the HUD pair (two picture inputs), DNxHR
+    // and HuffYUV too.
+    let cases = [
+        ("bmp", false, false, RenderCodec::ProRes422),
+        ("avi", true, false, RenderCodec::ProRes422),
+        ("bmp_hud", false, true, RenderCodec::ProRes422),
+        ("avi_hud", true, true, RenderCodec::ProRes422),
+        ("bmp_dnxhr", false, false, RenderCodec::DnxHr),
+        ("bmp_huffyuv", false, false, RenderCodec::HuffYuv),
+    ];
+    for (name, video, hud, codec) in cases {
         let root = Scratch::new(format_args!("segmented_at_once_{name}"));
-        let take = make_take(&ffmpeg, &root, video, false);
+        let size = if codec == RenderCodec::DnxHr {
+            "256x144"
+        } else {
+            "64x48"
+        };
+        let take = make_take_at(&ffmpeg, &root, video, hud, size);
         let export = root.join("export");
         std::fs::create_dir_all(&export).unwrap();
-        let clip = clip_for(&take, video.then_some("video.avi"), false);
-        let config = config_for(&[&export], RenderCodec::ProRes422, &ffmpeg);
-        let reference = root.join("one_piece.mov");
+        let clip = clip_for(&take, video.then_some("video.avi"), hud);
+        let config = config_for(&[&export], codec, &ffmpeg);
+        let reference = root.join(format!(
+            "one_piece{}",
+            encode_settings(hud, &config).unwrap().file_ext
+        ));
         one_piece(&ffmpeg, &clip, &config, &reference);
         let runners = with_runners(config, 3);
         let scheduler = runners.segment_runners.clone();
@@ -1234,4 +1257,77 @@ async fn cancel_stops_every_segment_running() {
         assert!(!export.join(SEGMENTS_DIR).exists(), "{name}");
         assert_eq!(scheduler.snapshot().unwrap().running, 0, "{name}");
     }
+}
+
+/// Review of #1512, finding 2: a take whose pictures end inside a segment
+/// (frames 45-69 gone, segments of 30) renders in one piece with the 45
+/// frames there are, whether or not runners are free beside it: the segment
+/// after it failing (no pictures at all) does not decide.
+#[tokio::test]
+#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+async fn pictures_ending_mid_segment_render_in_one_piece_whatever_runs_beside_it() {
+    let ffmpeg = real_ffmpeg();
+    for runners in [1, 3] {
+        let root = Scratch::new(format_args!("segmented_mid_end_{runners}"));
+        let take = make_take(&ffmpeg, &root, false, false);
+        for frame in 45..FRAMES {
+            std::fs::remove_file(take.join("all").join(format!("{frame:05}.bmp"))).unwrap();
+        }
+        let export = root.join("export");
+        std::fs::create_dir_all(&export).unwrap();
+        let clip = clip_for(&take, None, false);
+        let config = with_runners(
+            config_for(&[&export], RenderCodec::ProRes422, &ffmpeg),
+            runners,
+        );
+        let updates = render(clip, config).await;
+        let clip_file = updates
+            .iter()
+            .find_map(|u| match u {
+                RenderUpdate::OutputPath(_, path) => Some(PathBuf::from(path)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{runners} runner(s): no clip: {updates:?}"));
+        assert_eq!(frame_hashes(&ffmpeg, &clip_file).len(), 45, "{runners}");
+        assert!(!export.join(SEGMENTS_DIR).exists(), "{runners}");
+    }
+}
+
+/// Review of #1512, finding 6: a render whose segments stop with nothing
+/// saying why (here its one runner is held elsewhere, so none can start)
+/// is not told it was cancelled, and its segment folder stays for a Retry.
+#[tokio::test]
+async fn a_stop_nothing_explains_is_an_error_and_keeps_the_segments() {
+    let root = Scratch::new("segmented_unexplained");
+    let take = bare_take(&root);
+    let export = root.join("export");
+    std::fs::create_dir_all(&export).unwrap();
+    // Never run: no segment can start.
+    let ffmpeg = std::env::current_exe().unwrap();
+    let mut config = config_for(
+        &[&export],
+        RenderCodec::ProRes422,
+        &ffmpeg.to_string_lossy(),
+    );
+    let runners = crate::hlcr::renderer::segment_runners::SegmentRunners::linked();
+    let _held = runners.try_start().unwrap();
+    config.segment_runners = runners;
+    let mut clip = clip_for(&take, None, false);
+    clip.width = 0;
+    let updates = render(clip, config).await;
+    let ended = updates
+        .iter()
+        .find_map(|u| match u {
+            RenderUpdate::Finished(_, ok, err) => Some((*ok, err.clone())),
+            _ => None,
+        })
+        .expect("a Finished");
+    assert_eq!(
+        ended,
+        (
+            false,
+            Some(crate::messages::render::SEGMENTS_STOPPED_UNEXPLAINED.to_string())
+        )
+    );
+    assert!(export.join(SEGMENTS_DIR).is_dir(), "the segments stay");
 }
