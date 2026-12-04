@@ -414,3 +414,21 @@ fn every_kept_table_and_row_list_exists_in_the_settings() {
         );
     }
 }
+
+#[test]
+fn adding_a_row_with_the_same_key_keeps_the_first_rows_fields() {
+    let mut file = newer_file();
+    file["players"]["players"] = json!([{ "name": "bot", "future_row_field": "B1" }]);
+    let loaded = read(&file.to_string()).unwrap();
+    let mut back = through_the_frontend(&loaded);
+    back.players
+        .players
+        .push(native::player_overrides::PlayerRow {
+            name: "bot".into(),
+            ..Default::default()
+        });
+    let out = saved(&back);
+    let rows = &out["players"]["players"];
+    assert_eq!(rows[0]["future_row_field"], json!("B1"), "{rows}");
+    assert!(rows[1].get("future_row_field").is_none(), "{rows}");
+}

@@ -486,7 +486,7 @@ function currentCaptureSetup() {
   const lists = getCommandsState();
   return {
     mode,
-    codecLabel: codecEl?.selectedOptions?.[0]?.textContent?.trim() || '',
+    codecLabel: [...(codecEl?.options ?? [])].find((o) => o.value === codecEl.value)?.textContent?.trim() || '',
     obsFps: numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
     // 0 when empty: the strip says so rather than naming a rate.
     agrFps: numberField('#config-agr-fps', 0, { integer: true, positive: true }),

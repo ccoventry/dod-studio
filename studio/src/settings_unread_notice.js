@@ -13,10 +13,13 @@ const UNREAD_TOAST_MS = 12000;
 /** Settings the toast names before "and N more". */
 const NAMED = 3;
 
-/** The setting a JSON pointer into the settings file names: "/obs/quality"
- *  is "obs quality", "/render_codec" is "render codec". */
+/** The setting a JSON pointer into the settings file names: the label of
+ *  its control when it has one, else its name in the file ("/some_key" is
+ *  "some key"); "~1" and "~0" in a key are read as "/" and "~". */
 export function settingName(path) {
-  return String(path).split('/').filter(Boolean).map((part) => part.replace(/_/g, ' ')).join(' ');
+  const parts = String(path).split('/').filter(Boolean).map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'));
+  const label = STRINGS.SETTINGS_UNREAD.LABELS[parts.join('/')];
+  return label || parts.map((part) => part.replace(/_/g, ' ')).join(' ');
 }
 
 /** The toast line for the paths of values kept unread, or null for none. */
@@ -34,5 +37,5 @@ export function startUnreadSettingsNotice() {
   takeUnreadSettingsNotice().then((paths) => {
     const line = unreadSettingsLine(paths);
     if (line) showToast(line, 'warning', UNREAD_TOAST_MS);
-  });
+  }).catch((err) => console.error('Failed to show the unread settings notice:', err));
 }

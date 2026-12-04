@@ -23,7 +23,6 @@ import { createInstallPicker } from './install_picker.js';
 import { createMenuScaleSetting } from './menu_scale_setting.js';
 import { startWindowsDriveKeepFree } from './windows_drive_setting.js';
 import { startResumableRenders } from './resumable_renders_setting.js';
-import { startUnreadSettingsNotice } from './settings_unread_notice.js';
 
 // ── Path Routing: does each configured path point at a real file? ────────────
 // These fields accepted anything. `validate_paths` only ran at capture launch,
@@ -306,8 +305,6 @@ export function initConfigWiring({ persistAppSettings }) {
   startWindowsDriveKeepFree({ persist: persistAppSettings, onSaved: () => refreshLaunchGuard() });
   // Resumable renders (#1451): read by the backend as each render batch starts.
   startResumableRenders({ persist: persistAppSettings });
-  // Settings this version couldn't read show their default: say so (#1623).
-  startUnreadSettingsNotice();
   // Game Folder (#402): its list comes from the folder holding hl.exe, so it
   // is re-read whenever that path changes.
   const gameFolderUi = createGameFolderUi({

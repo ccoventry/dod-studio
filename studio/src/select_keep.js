@@ -23,10 +23,16 @@ function offers(select, value) {
   return [...(select.options ?? [])].some((o) => o.value === value);
 }
 
-/** Drops what was kept for `select`, and the option that showed it. */
+/** Drops what was kept for `select`, and the option that showed it. When
+ *  that option was the selected one, the select goes back to the value it
+ *  showed rather than falling to its first option. */
 function forget(select) {
-  kept.get(select)?.option?.remove?.();
+  const k = kept.get(select);
   kept.delete(select);
+  if (!k?.option) return;
+  const wasSelected = select.options?.[select.selectedIndex] === k.option;
+  k.option.remove?.();
+  if (wasSelected) select.value = k.shown;
 }
 
 /** Adds and selects the option standing for `saved`; null when there is no
@@ -36,8 +42,9 @@ function addKeptOption(select, saved) {
   const doc = select.ownerDocument;
   if (!doc?.createElement || !select.add) return null;
   const option = doc.createElement('option');
+  const inUse = [...select.options].find((o) => o.value === select.value);
   option.value = select.value;
-  option.textContent = STRINGS.SETTINGS_UNREAD.keptOption(saved);
+  option.textContent = STRINGS.SETTINGS_UNREAD.keptOption(inUse?.textContent?.trim() || select.value, saved);
   select.add(option);
   select.selectedIndex = [...select.options].indexOf(option);
   return option;
@@ -63,8 +70,13 @@ export function setSelectKeeping(select, value, shown) {
   }
   if (!watched.has(select)) {
     watched.add(select);
-    // The user's pick replaces the newer build's value.
-    select.addEventListener?.('change', () => forget(select));
+    // The user's pick replaces the newer build's value; picking the extra
+    // option itself means keeping it.
+    select.addEventListener?.('change', () => {
+      const k = kept.get(select);
+      if (k && showsKept(select, k)) return;
+      forget(select);
+    });
   }
 }
 

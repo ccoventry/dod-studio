@@ -176,7 +176,21 @@ export const WORKSPACE_STRINGS = {
   // Settings values this build can't read (settings_unread_notice.js, #1623).
   SETTINGS_UNREAD: {
     // The extra option of a select whose saved value this version doesn't offer.
-    keptOption: (saved) => `${saved} (saved by another version, not usable here)`,
+    // `label` is the option in use; the saved value is the other version's.
+    keptOption: (label, saved) => `${label} (in use; "${saved}" is saved by another version)`,
+    // The control each setting that can fail to parse is shown by.
+    LABELS: {
+      obs_recording_quality: 'OBS recording quality',
+      ffmpeg_capture_codec: 'Capture codec',
+      update_channel: 'Update channel',
+      render_codec: 'Render codec',
+      finish_codec_obs: 'Finish clips codec (OBS)',
+      finish_codec_video: 'Finish clips codec (direct to video)',
+      finish_codec_frames: 'Finish clips codec (frames)',
+      dem_open_target: '.dem files open in',
+      review_covers: 'Review covers',
+      review_order: 'Review order',
+    },
     toast: (names, count) =>
       `${count === 1 ? 'A saved setting' : `${count} saved settings`} couldn't be read by this version and show${count === 1 ? 's' : ''} the default: ${names}. ${count === 1 ? 'It stays' : 'They stay'} in the settings file until you change ${count === 1 ? 'it' : 'them'}.`,
   },

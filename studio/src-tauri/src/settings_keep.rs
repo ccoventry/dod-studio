@@ -257,10 +257,12 @@ fn copy_missing(out: &mut Value, saved: &Value) {
 /// same key: the n-th row with a key takes from the n-th saved row with it.
 /// A row added since has none to take from, and a row whose key changed
 /// (a corrected SteamID, a renamed profile) loses its unknown fields. A key
-/// that several rows share is matched only while the saved and current lists
-/// have the same number of them: after one was removed there is no telling
-/// which is which, and a field on the wrong row is worse than a lost one
-/// (#1623). A swap of two such rows can't be seen without row ids.
+/// that several rows share is matched only while the current list has at
+/// least as many of them as the saved one: after one was removed there is no
+/// telling which is which, and a field on the wrong row is worse than a lost
+/// one. A row added since is appended, so the older ones keep their order and
+/// their fields (#1623). A swap of two such rows can't be seen without row
+/// ids.
 fn keep_in_rows(out: Option<&mut Value>, saved: Option<&Value>, key: fn(&Value) -> Option<String>) {
     let (Some(Value::Array(rows)), Some(Value::Array(saved))) = (out, saved) else {
         return;
@@ -276,7 +278,7 @@ fn keep_in_rows(out: Option<&mut Value>, saved: Option<&Value>, key: fn(&Value) 
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for row in rows {
         let Some(k) = key(row) else { continue };
-        if now.get(&k) != before.get(&k) {
+        if now.get(&k).copied().unwrap_or(0) < before.get(&k).copied().unwrap_or(0) {
             continue;
         }
         let nth = seen.entry(k.clone()).or_insert(0);
