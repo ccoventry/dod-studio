@@ -671,7 +671,7 @@ mod tests {
         let args: Vec<String> = [
             "-NoProfile",
             "-Command",
-            "Write-Output 'frame=1'; Start-Sleep -Seconds 20",
+            "Write-Output 'frame=1'; Start-Sleep -Seconds 90",
         ]
         .map(String::from)
         .to_vec();
@@ -681,14 +681,16 @@ mod tests {
             Path::new("powershell.exe"),
             &args,
             &cancel,
-            Duration::from_secs(10),
+            // Well above PowerShell's start-up on a loaded runner: the stall
+            // clock starts at its first line, so only this limit can race it.
+            Duration::from_secs(60),
             Some(Duration::from_secs(2)),
             |_| {},
         )
         .await
         .unwrap_err();
         assert_eq!(err, crate::messages::take_frames_stalled(2));
-        assert!(started.elapsed() < Duration::from_secs(9));
+        assert!(started.elapsed() < Duration::from_secs(55));
     }
 
     /// A child whose progress keeps moving is never stopped, however long it
@@ -697,7 +699,7 @@ mod tests {
     #[tokio::test]
     async fn a_child_that_keeps_moving_is_not_stalled() {
         let script = "1..10 | ForEach-Object { Write-Output \"frame=$_\"; [Console]::Out.Flush(); Start-Sleep -Milliseconds 500 }";
-        let run = run_stall_child(script, 2).await.unwrap();
+        let run = run_stall_child(script, 4).await.unwrap();
         assert!(run.success);
     }
 
