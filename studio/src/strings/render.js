@@ -272,6 +272,10 @@ export const RENDER_STRINGS = {
     REQUIRED_ESTIMATED_FOOTER_TITLE: "A loose upper bound, not a tight prediction — most codecs compress well below this, and it can't be known ahead of time how much. Covers every job that hasn't finished yet (Queued + Rendering).",
     REQUIRED_ESTIMATED_DEFAULT: 'Required (Over-estimated): 0.00 GB',
     recoveredJobsToast: (completed, pending) => `Recovered ${completed} completed, ${pending} pending render job(s).`,
+    // #1658: the FFmpeg picked in Configuration > Paths is not there.
+    ffmpegPickMissing: (picked, using) => using
+      ? `The FFmpeg picked in Configuration > Paths isn't there (${picked}); using ${using}. Pick it again there.`
+      : `The FFmpeg picked in Configuration > Paths isn't there (${picked}) and no other FFmpeg was found. Pick it again there.`,
     recoverFailed: (err) => `Failed to recover render batch: ${err}`,
     STATUS_RECOVERING: 'Status: Recovering the render batch…',
     recoveredStatus: (queued) => `Status: Render batch recovered — ${queued} take(s) queued`,

@@ -363,7 +363,7 @@ fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
         resumable: true,
         live_thread_share: Default::default(),
     };
-    assert_eq!(follower.apply(&mut config), None);
+    assert!(follower.apply(&mut config).is_none());
     assert_eq!(
         job_config(&config, &jobs[0], per_job()).ffmpeg_path,
         "ffmpeg"
@@ -377,12 +377,24 @@ fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
     assert_eq!(job_config(&config, &jobs[0], per_job()).ffmpeg_path, picked);
 }
 
-/// #1658: the settings line says when the picked file is not there, since
-/// renders then fail naming it instead of running another FFmpeg.
+/// #1658: the settings line says when the picked file is not there.
 #[test]
 fn the_ffmpeg_setting_line_says_when_the_file_is_missing() {
-    let line = crate::messages::render::ffmpeg_setting_changed(Some("Z:/gone/ffmpeg.exe"));
-    assert!(line.contains("not found"), "{line}");
-    let none = crate::messages::render::ffmpeg_setting_changed(None);
+    let line = crate::messages::render::ffmpeg_setting_changed(Some("Z:/gone/ffmpeg.exe"), false);
+    assert!(line.contains("no file there"), "{line}");
+    let none = crate::messages::render::ffmpeg_setting_changed(None, false);
     assert!(none.contains("bundled or PATH"), "{none}");
+}
+
+/// #1658: the once-per-batch line names the picked path and what runs instead,
+/// or that nothing can.
+#[test]
+fn the_missing_ffmpeg_line_names_the_path_and_what_runs_instead() {
+    let used = crate::messages::render::ffmpeg_pick_missing("Z:/a/ffmpeg.exe", Some("ffmpeg"));
+    assert!(
+        used.contains("Z:/a/ffmpeg.exe") && used.contains("use ffmpeg"),
+        "{used}"
+    );
+    let none = crate::messages::render::ffmpeg_pick_missing("Z:/a/ffmpeg.exe", None);
+    assert!(none.contains("will fail"), "{none}");
 }

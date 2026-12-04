@@ -276,6 +276,12 @@ fn on_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 
+/// A render's refusal when the FFmpeg path in its settings is no file (and
+/// no other FFmpeg stood in for it, #1658).
+pub fn ffmpeg_not_found_at(path: impl Display) -> String {
+    format!("FFmpeg not found at: {path}. Pick it again in Configuration > Paths.")
+}
+
 /// [`render_batch_start`] when the FFmpeg version could not be read; the
 /// batch goes ahead.
 pub fn render_batch_start_unread(configured: &str, why: impl Display, resumable: bool) -> String {

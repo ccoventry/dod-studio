@@ -156,8 +156,8 @@ export function createSetupWindow(deps) {
     // link below writes it into HLAE's ini. A fresh install has only the bare
     // name `ffmpeg`, which most unzipped copies are not on PATH for.
     let appStatus;
-    if (!snap.appFfmpeg) appStatus = status('warn', S.FFMPEG_APP_MISSING);
-    else if (snap.appFfmpegProblem) appStatus = status('bad', S.ffmpegAppProblem(snap.appFfmpegProblem));
+    if (snap.appFfmpegProblem) appStatus = status('bad', S.ffmpegAppProblem(snap.appFfmpegProblem));
+    else if (!snap.appFfmpeg) appStatus = status('warn', S.FFMPEG_APP_MISSING);
     else appStatus = status('ok', S.FFMPEG_APP_FOUND);
     let body = `<div class="setup-btn-row"><button type="button" id="setup-ffmpeg-get">${escapeHtml(S.FFMPEG_GET)}</button></div>
       <div class="setup-field">

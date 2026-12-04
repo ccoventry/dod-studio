@@ -10,7 +10,7 @@
 // for the batch's duration.
 
 use crate::render_export_dirs::LiveExportDirs;
-use crate::render_live_ffmpeg::{LiveFfmpegPath, resolve_ffmpeg};
+use crate::render_live_ffmpeg::{LiveFfmpegPath, path_for_setting};
 use crate::render_live_resumable::LiveResumable;
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::{RenderJobStatus as AutosaveJobStatus, RenderSessionData};
@@ -1052,7 +1052,7 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, mut config: Render
                 log_markdown(&crate::messages::render::export_dirs_changed(&exports_now));
             }
             // Once a pass, before the jobs lock: every job of it runs the same.
-            ffmpeg.apply_logged(&mut config, handles.resumable.is_on());
+            ffmpeg.apply_logged(&app, &mut config, handles.resumable.is_on());
             let started_any = {
                 let mut guard = lock_or_recover(&handles.jobs);
                 let active_count = guard.iter().filter(|j| j.status == "Rendering").count();
@@ -1382,9 +1382,7 @@ async fn scan_and_merge(
         }))
         .await?;
 
-    let ffmpeg_path = resolve_ffmpeg(payload.ffmpeg_path.as_ref())
-        .to_string_lossy()
-        .into_owned();
+    let ffmpeg_path = path_for_setting(&payload.ffmpeg_path);
     let export_directories: Vec<PathBuf> = payload
         .export_directories
         .iter()
@@ -1555,6 +1553,7 @@ pub async fn start_queued_render(
             return Err(e);
         }
     };
+    state.ffmpeg().announce_for_batch(&app);
     // "Resumable renders" (#1451) as Settings has it now. Each render reads
     // it again as it starts (`job_config`), so a change reaches a running
     // batch's next renders; this is the value for the room made up front and

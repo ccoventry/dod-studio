@@ -38,18 +38,26 @@ pub async fn save_settings(
     let ffmpeg = render.ffmpeg();
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut settings = settings;
-        // Before anything that can refuse the save: the form already shows
-        // this path and the Render tab's queue reads it, so a render must too.
+        // Looked at before the settings lock: the file may be on a slow drive.
+        let ffmpeg_found = settings
+            .ffmpeg_path
+            .as_deref()
+            .is_some_and(|p| std::path::Path::new(p.trim()).is_file());
+        let mut guard = lock_or_recover(&inner_arc);
+        // Under the lock like the export folders, so two saves close together
+        // leave renders on the value the file holds; before anything that can
+        // refuse the save, since the form already shows this path and the
+        // Render tab's queue reads it.
         if ffmpeg.saved(&settings.ffmpeg_path) {
             native::log_markdown(&messages::render::ffmpeg_setting_changed(
                 settings.ffmpeg_path.as_deref(),
+                ffmpeg_found,
             ));
         }
         // Refused before anything is written: a game folder that is a path
         // would put the launch and every file Studio writes somewhere other
         // than beside hl.exe (#402).
         native::shared::paths::validate_game_folder(&settings.game_folder)?;
-        let mut guard = lock_or_recover(&inner_arc);
         // The frontend doesn't carry this field; the loaded value stands, or a
         // migration would run again at every start.
         settings.settings_migrations = guard.settings_migrations.max(settings.settings_migrations);

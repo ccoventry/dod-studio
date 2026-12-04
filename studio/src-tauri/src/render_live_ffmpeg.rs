@@ -3,15 +3,18 @@
 //! Retry and Reset kept failing "FFmpeg not found" after the user fixed the
 //! setting, until Clear Queue and a rescan. Start and each scheduler pass
 //! read it again, the way the export folders (#1430, `render_export_dirs.rs`)
-//! are followed. A path the user picked is used as it is: when the file has
-//! gone (an unplugged drive), renders fail with "FFmpeg not found at: <path>"
-//! rather than quietly running some other FFmpeg.
+//! are followed. A picked path whose file is gone is not an error when
+//! another FFmpeg exists (the bundled one, then the Windows PATH): renders use
+//! it, and the activity log and one toast per batch say so. Only with no
+//! other FFmpeg do renders fail, naming the picked path.
 
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 use lock_recover::{read_or_recover, write_or_recover};
 use native::hlcr::config::RenderConfig;
+use native::shared::hlae_ffmpeg::resolve_absolute;
+use tauri::{AppHandle, Emitter};
 
 /// Resolve the FFmpeg binary path using the same fallback chain as the
 /// legacy `settings::resolve_ffmpeg_path()`: override (when it exists) ->
@@ -34,13 +37,67 @@ pub(crate) fn resolve_ffmpeg(override_path: Option<&String>) -> PathBuf {
     PathBuf::from("ffmpeg")
 }
 
-/// The FFmpeg a render runs for the Settings value `setting`: a picked path
-/// as it is, the bundled or PATH one when none is picked.
-pub(crate) fn path_for_setting(setting: &Option<String>) -> String {
-    match setting.as_deref().map(str::trim) {
-        Some(picked) if !picked.is_empty() => picked.to_string(),
-        _ => resolve_ffmpeg(None).to_string_lossy().into_owned(),
+/// The FFmpeg renders run for a Settings value, and the picked path that is
+/// not there, when it isn't.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Choice {
+    pub path: String,
+    pub missing: Option<String>,
+}
+
+/// What renders run for the Settings value `setting`: a picked file as it is,
+/// a one-word name (`ffmpeg.exe`) found on the Windows PATH, else the bundled
+/// or PATH FFmpeg with `missing` set. With none of those the picked path
+/// stays, so the render fails naming it.
+pub(crate) fn choose(setting: &Option<String>) -> Choice {
+    let fallback = resolve_ffmpeg(None).to_string_lossy().into_owned();
+    let Some(picked) = setting.as_deref().map(str::trim).filter(|p| !p.is_empty()) else {
+        return Choice {
+            path: fallback,
+            missing: None,
+        };
+    };
+    let one_word = std::path::Path::new(picked).components().count() == 1;
+    if std::path::Path::new(picked).is_file() || picked == "ffmpeg" {
+        return Choice {
+            path: picked.to_string(),
+            missing: None,
+        };
     }
+    if one_word && let Some(found) = resolve_absolute(picked) {
+        return Choice {
+            path: found.to_string_lossy().into_owned(),
+            missing: None,
+        };
+    }
+    let has_fallback = fallback != "ffmpeg" || resolve_absolute("ffmpeg").is_some();
+    Choice {
+        path: if has_fallback {
+            fallback
+        } else {
+            picked.to_string()
+        },
+        missing: Some(picked.to_string()),
+    }
+}
+
+/// [`choose`]'s path alone: what the queue, a recovered batch and Start use.
+pub(crate) fn path_for_setting(setting: &Option<String>) -> String {
+    choose(setting).path
+}
+
+/// A picked FFmpeg that is not there, said once in the activity log and as
+/// one toast (the Render tab listens for the event).
+fn announce_missing(app: &AppHandle, choice: &Choice) {
+    let Some(picked) = &choice.missing else {
+        return;
+    };
+    let using = (choice.path != *picked).then_some(choice.path.as_str());
+    native::log_markdown(&crate::messages::render::ffmpeg_pick_missing(picked, using));
+    let _ = app.emit(
+        "render_ffmpeg_missing",
+        serde_json::json!({ "picked": picked, "using": using }),
+    );
 }
 
 /// What Settings saved last, with how many times it has changed. The setting
@@ -80,56 +137,74 @@ impl LiveFfmpegPath {
         }
     }
 
+    /// Start: says so when the FFmpeg picked in Settings is not there.
+    pub fn announce_for_batch(&self, app: &AppHandle) {
+        if let (_, Some(setting)) = self.snapshot() {
+            announce_missing(app, &choose(&setting));
+        }
+    }
+
     /// Follows the setting for one render batch that started on `started_with`.
     pub fn follow(&self, started_with: &str) -> FfmpegInUse {
         FfmpegInUse {
             live: self.clone(),
-            seen: self.snapshot().0,
+            seen: None,
+            known: None,
             path: started_with.to_string(),
         }
     }
 }
 
+/// An FFmpeg change a pass took.
+pub(crate) struct Change {
+    pub old: String,
+    pub now: Choice,
+}
+
 /// The FFmpeg one render batch runs, following [`LiveFfmpegPath`].
 pub(crate) struct FfmpegInUse {
     live: LiveFfmpegPath,
-    /// The change count last taken.
-    seen: u64,
+    /// The change count last taken; none at first, so the first pass always
+    /// compares (a save between Start and the scheduler is not missed).
+    seen: Option<u64>,
+    known: Option<Choice>,
     path: String,
 }
 
 impl FfmpegInUse {
     /// Puts the FFmpeg for renders starting now into `config` and returns the
-    /// path it replaced when that differs (for the activity log): a change
-    /// saved since the last look is taken, once per pass for every job of it.
-    /// The path is worked out here, with no lock held.
-    pub fn apply(&mut self, config: &mut RenderConfig) -> Option<String> {
+    /// change when there is one: once per pass for every job of it. The path
+    /// is worked out here, with no lock held.
+    pub fn apply(&mut self, config: &mut RenderConfig) -> Option<Change> {
         let (count, setting) = self.live.snapshot();
-        if count != self.seen {
-            self.seen = count;
-            if let Some(setting) = setting {
-                let now = path_for_setting(&setting);
-                if now != self.path {
-                    let old = std::mem::replace(&mut self.path, now);
-                    config.ffmpeg_path = self.path.clone();
-                    return Some(old);
-                }
-            }
+        let setting = setting?;
+        if self.seen == Some(count) {
+            return None;
         }
-        None
+        self.seen = Some(count);
+        let now = choose(&setting);
+        let differs = match self.known.replace(now.clone()) {
+            Some(before) => before != now,
+            None => now.path != self.path,
+        };
+        if !differs {
+            return None;
+        }
+        self.path = now.path.clone();
+        let old = std::mem::replace(&mut config.ffmpeg_path, now.path.clone());
+        Some(Change { old, now })
     }
-}
 
-impl FfmpegInUse {
     /// [`apply`](Self::apply), logging the swap and the new FFmpeg's version
     /// line (as a batch's start does, #1492) on the blocking pool.
-    pub fn apply_logged(&mut self, config: &mut RenderConfig, resumable: bool) {
-        if let Some(old) = self.apply(config) {
+    pub fn apply_logged(&mut self, app: &AppHandle, config: &mut RenderConfig, resumable: bool) {
+        if let Some(change) = self.apply(config) {
             native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
-                &old,
-                &config.ffmpeg_path,
+                &change.old,
+                &change.now.path,
             ));
-            let now = config.ffmpeg_path.clone();
+            announce_missing(app, &change.now);
+            let now = change.now.path;
             tokio::task::spawn_blocking(move || {
                 native::log_markdown(&native::hlcr::renderer::render_batch_start_line(
                     &now, resumable,
@@ -151,6 +226,8 @@ mod tests {
             .into_owned()
     }
 
+    const GONE: &str = "Z:/no-such-drive/ffmpeg.exe";
+
     #[test]
     fn the_queued_path_stands_until_settings_are_read() {
         let live = LiveFfmpegPath::default();
@@ -158,8 +235,7 @@ mod tests {
         live.refresh(&mut queued);
         assert_eq!(queued, "queued.exe");
         let mut config = RenderConfig::default();
-        let mut follower = live.follow("queued.exe");
-        assert_eq!(follower.apply(&mut config), None);
+        assert!(live.follow("queued.exe").apply(&mut config).is_none());
     }
 
     #[test]
@@ -178,37 +254,73 @@ mod tests {
         let live = LiveFfmpegPath::default();
         live.saved(&None);
         let mut config = RenderConfig {
-            ffmpeg_path: "ffmpeg".to_string(),
+            ffmpeg_path: path_for_setting(&None),
             ..RenderConfig::default()
         };
-        let mut follower = live.follow("ffmpeg");
-        assert_eq!(follower.apply(&mut config), None);
+        let mut follower = live.follow(&config.ffmpeg_path);
+        assert!(follower.apply(&mut config).is_none());
         let picked = existing_file();
         live.saved(&Some(picked.clone()));
-        assert_eq!(follower.apply(&mut config), Some("ffmpeg".to_string()));
+        let change = follower.apply(&mut config).expect("a change");
+        assert_eq!(change.now.path, picked);
         assert_eq!(config.ffmpeg_path, picked);
-        assert_eq!(follower.apply(&mut config), None, "taken once");
+        assert!(follower.apply(&mut config).is_none(), "taken once");
     }
 
-    /// A picked file that is not there is not swapped for another FFmpeg: the
-    /// render fails naming it.
+    /// Start read the old setting, the user saved a new one before the
+    /// scheduler's first pass: that pass takes it.
     #[test]
-    fn a_picked_file_that_is_missing_is_used_as_it_is() {
-        let gone = "Z:/no-such-drive/ffmpeg.exe".to_string();
-        assert_eq!(path_for_setting(&Some(gone.clone())), gone);
+    fn a_save_between_start_and_the_first_pass_is_not_missed() {
         let live = LiveFfmpegPath::default();
         live.saved(&None);
-        let mut queued = existing_file();
-        live.saved(&Some(gone.clone()));
+        let mut config = RenderConfig {
+            ffmpeg_path: path_for_setting(&None),
+            ..RenderConfig::default()
+        };
+        live.saved(&Some(existing_file()));
+        let mut follower = live.follow(&config.ffmpeg_path);
+        assert!(follower.apply(&mut config).is_some());
+        assert_eq!(config.ffmpeg_path, existing_file());
+    }
+
+    /// A picked file that is not there does not fail renders another FFmpeg
+    /// can run: the bundled or PATH one is used and the pick is reported.
+    /// With none to fall back to, the picked path stays so the render names it.
+    #[test]
+    fn a_missing_picked_file_falls_back_and_is_reported() {
+        let choice = choose(&Some(GONE.to_string()));
+        assert_eq!(choice.missing.as_deref(), Some(GONE));
+        let fallback = path_for_setting(&None);
+        let has_fallback = fallback != "ffmpeg" || resolve_absolute("ffmpeg").is_some();
+        if has_fallback {
+            assert_eq!(choice.path, fallback);
+        } else {
+            assert_eq!(choice.path, GONE);
+        }
+        assert_eq!(choose(&Some(existing_file())).missing, None);
+    }
+
+    /// A refresh and a recovered batch use the same rule.
+    #[test]
+    fn a_stale_setting_does_not_read_as_a_change_since_queueing() {
+        let live = LiveFfmpegPath::default();
+        live.saved(&Some(GONE.to_string()));
+        let mut queued = path_for_setting(&Some(GONE.to_string()));
+        let before = queued.clone();
         live.refresh(&mut queued);
-        assert_eq!(queued, gone);
+        assert_eq!(queued, before);
     }
 
     #[test]
-    fn no_override_means_bundled_or_path() {
+    fn a_one_word_name_is_looked_up_on_the_path_and_no_override_means_bundled_or_path() {
         assert_eq!(
             path_for_setting(&Some("  ".to_string())),
             path_for_setting(&None)
         );
+        let named = choose(&Some("ffmpeg.exe".to_string()));
+        match resolve_absolute("ffmpeg.exe") {
+            Some(found) => assert_eq!(named.path, found.to_string_lossy()),
+            None => assert!(named.missing.is_some()),
+        }
     }
 }
