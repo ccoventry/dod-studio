@@ -54,6 +54,19 @@ CREATE_NO_WINDOW = 0x08000000
 LOCK_OWNER = "play-through"
 
 
+def lock_left_held_line(owner, code, message):
+    """The loud line for a release that was refused (the lock stays in this run's name), else None."""
+    if code == 0:
+        return None
+    return (f"LOCK LEFT HELD by {owner} ({message}): once no game runs, run "
+            f"python -I tools/agent-kit/game_lock.py release {owner}")
+
+
+def lock_owner(pid=None, name=None):
+    """One lock owner per run: a shared name made a second run look like the holder (#1669)."""
+    return name or f"{LOCK_OWNER}-{os.getpid() if pid is None else pid}"
+
+
 # ── Plan (pure) ──────────────────────────────────────────────────────────────
 
 def resolve_demo(arg, demo_dir):
@@ -193,10 +206,15 @@ def wait_for_no_game(timeout_s=120):
 def run_one(run, args):
     """Lock, play, release, read. Returns the run's summary."""
     import game_lock
-    code, message = game_lock.acquire(args.lock, LOCK_OWNER, args.lock_wait)
+    owner = lock_owner(name=args.owner)
+    try:
+        code, message = game_lock.acquire(args.lock, owner, args.lock_wait, os.getpid())
+    except OSError as why:
+        return {"error": f"no game lock: {why}"}
     print(f"  lock: {message}", flush=True)
     if code != game_lock.OK:
         return {"error": f"no game lock: {message}"}
+    left_held = None
     try:
         game_dir = kit_paths.install_dir(run["install"]) / "dod"
         before = bmps_in(game_dir)
@@ -207,13 +225,18 @@ def run_one(run, args):
         wait_for_no_game()
         moved = move_new_bmps(game_dir, before, run["out"] / "demo-snapshot-bmps")
     finally:
-        _, released = game_lock.release(args.lock, LOCK_OWNER)
+        released_code, released = game_lock.release(args.lock, owner)
         print(f"  lock: {released}", flush=True)
+        left_held = lock_left_held_line(owner, released_code, released)
+        if left_held:
+            print(f"  {left_held}", flush=True)
     report_file = run["out"] / "report.json"
     if not report_file.is_file():
-        return {"error": f"no report at {report_file} (see probe.log)"}
+        return {"error": f"no report at {report_file} (see probe.log)" + (f"; {left_held}" if left_held else "")}
     summary = summarize(json.loads(report_file.read_text(encoding="utf-8", errors="replace")), args.bad)
     summary["moved_bmps"] = moved
+    if left_held:
+        summary["lock_left_held"] = left_held
     return summary
 
 
@@ -228,6 +251,7 @@ def main(argv=None):
     p.add_argument("--budget", type=int, default=1500, help="wall seconds to wait for the end of each demo")
     p.add_argument("--bad", action="append", default=list(KNOWN_BAD), help="another known-bad console line")
     p.add_argument("--lock", type=Path, help="game lock file (default: game_lock.py's)")
+    p.add_argument("--owner", help="lock owner name (default: play-through-<pid>); one per agent, never shared")
     p.add_argument("--lock-wait", type=float, default=10, help="minutes to wait for the game lock")
     p.add_argument("--dry-run", action="store_true", help="print the plan and the game_probe commands only")
     args = p.parse_args(argv)
