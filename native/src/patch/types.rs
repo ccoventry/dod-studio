@@ -22,23 +22,26 @@ pub const MAX_PAYLOAD_SIZE: usize = MAX_PAYLOAD_LIMIT_BYTES;
 ///   reads it with `extractplanes=r`. Any chroma-subsampled codec would destroy
 ///   that silently — garbage HUD edges, no error anywhere.
 ///
-/// Sizes measured on 3s of real footage at 1280x720/120fps, against the ~995 MB
-/// BMP sequence being replaced. **These are transcode figures with every core
-/// free, not capture-time.** HLAE pipes frames live, so an encoder that cannot
-/// keep up slows the capture instead of failing, and the size ranking is
-/// probably close to the inverse of the real-time-viability ranking.
+/// Sizes measured 2026-12-03 on 600 frames of a real 1280x720 BMP capture
+/// (1,582 MB raw) with FFmpeg 9.1 and each entry's exact `args` (#1662).
+/// **These are transcode figures with every core free, not capture-time.**
+/// HLAE pipes frames live, so an encoder that cannot keep up slows the capture
+/// instead of failing, and the size ranking is probably close to the inverse
+/// of the real-time-viability ranking.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
 pub enum CaptureCodec {
     /// Built for real-time capture: fast, multithreaded, simple prediction.
-    /// 486 MB (0.49x). The default, and the only one proven in a real capture.
+    /// 806 MB (0.51x), ~950 fps. The default, and the only one proven in a
+    /// real capture.
     #[default]
     UtVideo,
-    /// Smaller (420 MB, 0.42x) but a range coder with context modelling — far
+    /// Smaller (705 MB, 0.45x) but a range coder with context modelling —
     /// heavier per frame, and competing with `hl.exe` for cores during capture.
     Ffv1,
-    /// Smallest lossless option at 267 MB (0.27x), and the heaviest to encode.
+    /// About the size of FFV1 (681 MB, 0.43x here; larger than FFV1 on noisy
+    /// frames), and the slowest to encode (~65 fps).
     X264Lossless,
-    /// No compression — the same ~995 MB as the BMP sequence, and ~829 MB/s of
+    /// No compression — the same size as the BMP sequence, and ~829 MB/s of
     /// disk write at 300fps/720p, past a SATA SSD's ceiling. Kept as the
     /// zero-CPU option for a machine that is CPU-bound rather than disk-bound.
     RawVideo,
@@ -48,15 +51,22 @@ impl CaptureCodec {
     /// The `-c:v ...` fragment placed at the head of the `mirv_movie_ffmpeg`
     /// options string.
     ///
-    /// `-pix_fmt gbrp` is explicit on every entry rather than left to FFmpeg's
-    /// negotiation. HLAE feeds `bgr24`, and the automatic choice happens to land
-    /// on `gbrp` for utvideo today — but "happens to" is what silently destroys
-    /// the HUD alpha the day it stops being true.
+    /// The pixel format is explicit on every entry rather than left to FFmpeg's
+    /// negotiation: an automatic choice that happens to be RGB today is what
+    /// silently destroys the HUD alpha the day it stops being true. Each one is
+    /// an 8-bit RGB format that encoder accepts, because FFmpeg replaces a
+    /// format the encoder refuses with its own pick and only warns (#1662:
+    /// `gbrp` with FFV1 became `bgr0`, and with `libx264` became `yuv444p`,
+    /// which is not lossless). HLAE pipes `bgr24` or `bgra`; every entry was
+    /// checked bit-exact against both, on FFmpeg 7.1, 8.1 and 9.1.
+    ///
+    /// x264 is `libx264rgb`: plain `libx264` only takes YUV, so it can never be
+    /// lossless from RGB input.
     pub fn args(self) -> &'static str {
         match self {
             Self::UtVideo => "-c:v utvideo -pix_fmt gbrp",
-            Self::Ffv1 => "-c:v ffv1 -level 3 -pix_fmt gbrp",
-            Self::X264Lossless => "-c:v libx264 -qp 0 -pix_fmt gbrp",
+            Self::Ffv1 => "-c:v ffv1 -level 3 -pix_fmt bgr0",
+            Self::X264Lossless => "-c:v libx264rgb -qp 0 -pix_fmt bgr24",
             Self::RawVideo => "-c:v rawvideo -pix_fmt bgr24",
         }
     }

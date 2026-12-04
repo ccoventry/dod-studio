@@ -1,6 +1,6 @@
 use super::*;
 use crate::hlcr::take_meta;
-use crate::test_support::Scratch;
+use crate::test_support::{Scratch, test_ffmpeg};
 use std::sync::atomic::Ordering;
 
 /// Trimmed from a real run over a 19.33 s, 300 fps HLAE take.
@@ -319,22 +319,6 @@ fn progress_lines_give_seconds_done() {
     assert_eq!(progress_secs("out_time_us=N/A"), None);
     assert_eq!(progress_secs("out_time_us=-9223372036854775807"), None);
     assert_eq!(progress_secs("frame=10"), None);
-}
-
-/// FFmpeg for the tests that need it: `DODSTUDIO_TEST_FFMPEG`, else
-/// `ffmpeg` on PATH. `None` when neither runs.
-fn test_ffmpeg() -> Option<PathBuf> {
-    let candidate = std::env::var_os("DODSTUDIO_TEST_FFMPEG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("ffmpeg"));
-    std::process::Command::new(&candidate)
-        .arg("-version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .ok()
-        .filter(|s| s.success())
-        .map(|_| candidate)
 }
 
 /// A take made with FFmpeg: 6 s of moving test picture with 2 s of black

@@ -17,8 +17,11 @@
 //!
 //! Frame files are picked, not decoded: a frame sequence's chosen files are
 //! only scaled down to JPEG; a video is seeked (`-ss` before `-i`), which
-//! is near-instant for the intra-only codecs HLAE writes (utvideo, ProRes)
-//! and costs one GOP for OBS's H.264.
+//! is near-instant for intra-only codecs (Ut Video, ProRes) but costs a
+//! decode from the last keyframe for the long-GOP ones: OBS's H.264 and
+//! direct-to-video's x264 lossless (keyframes 250 frames apart, about 1.5 s
+//! a frame at 720p). FFV1 has a keyframe every 12 frames and is slow to
+//! decode.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -538,6 +541,7 @@ pub fn frame_data_uri(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_ffmpeg;
 
     /// A frame check's FFmpeg ends with Studio (#1496): while it runs, it is
     /// in Studio's job. `waitfor` stands in for FFmpeg, since what's checked
@@ -702,22 +706,6 @@ mod tests {
         std::fs::write(&video, b"abcdef").unwrap();
         assert_eq!(read_cached(&take, "all"), None);
         let _ = std::fs::remove_dir_all(&take);
-    }
-
-    /// FFmpeg for the tests that need a real video: `DODSTUDIO_TEST_FFMPEG`,
-    /// else `ffmpeg` on PATH. `None` when neither runs.
-    fn test_ffmpeg() -> Option<PathBuf> {
-        let candidate = std::env::var_os("DODSTUDIO_TEST_FFMPEG")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("ffmpeg"));
-        std::process::Command::new(&candidate)
-            .arg("-version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .ok()
-            .filter(|s| s.success())
-            .map(|_| candidate)
     }
 
     /// Makes a 3 s, 30 fps test video and a 12-frame BMP sequence with
