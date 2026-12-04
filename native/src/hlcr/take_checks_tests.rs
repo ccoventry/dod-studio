@@ -492,3 +492,33 @@ async fn real_takes() {
         }
     }
 }
+
+#[test]
+fn check_timeout_keeps_the_floor_for_a_short_take() {
+    assert_eq!(check_timeout(0), CHECK_TIMEOUT_FLOOR);
+    // 90 s at 300 fps of a fast codec is no reason to wait longer.
+    assert_eq!(check_timeout(4), CHECK_TIMEOUT_FLOOR);
+}
+
+#[test]
+fn check_timeout_grows_with_a_long_take() {
+    // 27,000 frames (90 s at 300 fps) at the 5 fps allowance: 90 min more.
+    assert_eq!(
+        check_timeout(27_000),
+        CHECK_TIMEOUT_FLOOR + Duration::from_secs(5_400)
+    );
+    assert_eq!(check_timeout(27_000), Duration::from_secs(2 * 60 * 60));
+    assert!(check_timeout(60_000) > check_timeout(27_000));
+}
+
+#[test]
+fn expected_frames_counts_a_sequence_and_a_video() {
+    let seq = StreamMedia::Sequence(vec![PathBuf::from("0.bmp"), PathBuf::from("1.bmp")]);
+    assert_eq!(expected_frames(&seq, Some(99.0), Some(300.0)), 2);
+    let video = StreamMedia::Video(PathBuf::from("v.avi"));
+    assert_eq!(expected_frames(&video, Some(90.0), Some(300.0)), 27_000);
+    // Rate not reported: assume the fastest capture rate, so the limit errs long.
+    assert_eq!(expected_frames(&video, Some(10.0), None), 3_000);
+    assert_eq!(expected_frames(&video, Some(10.0), Some(f64::NAN)), 3_000);
+    assert_eq!(expected_frames(&video, None, Some(60.0)), 0);
+}

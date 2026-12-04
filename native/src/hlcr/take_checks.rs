@@ -73,10 +73,19 @@ pub const CLIP_PEAK_DB: f64 = -0.1;
 /// thousandth (about 20 ms of a 20 s take), where a single loud shot that
 /// touches full scale is a handful of samples.
 pub const CLIP_SHARE: f64 = 0.001;
-/// Longest the pass may take. It decodes every frame, ~0.7x real time on a
-/// 300 fps 1280x1024 HLAE take read cold from disk; this only catches a file
-/// FFmpeg hangs on.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// The least time the pass is given however short the take. It decodes every
+/// frame, ~0.7x real time on a 300 fps 1280x1024 HLAE take read cold from
+/// disk; the limit only catches a file FFmpeg hangs on.
+const CHECK_TIMEOUT_FLOOR: Duration = Duration::from_secs(30 * 60);
+/// The slowest decode rate the limit allows for, in frames per second. A
+/// 1440p x264 (`libx264rgb`, long GOP) take decodes at ~15 fps with
+/// [`DECODE_THREADS`] (measured on 1280x720 synthetic frames in #1677's
+/// review, ~61 fps, scaled to 1440p); a third of that leaves room for a slow
+/// disk or a busy PC.
+const CHECK_SLOWEST_FPS: u64 = 5;
+/// The frame rate assumed for a video whose rate FFmpeg didn't report: the
+/// fastest HLAE capture, so the limit errs long.
+const CHECK_ASSUMED_FPS: f64 = 300.0;
 /// Decoder threads for a video take. Unlimited, a 1440p 300 fps utvideo
 /// take decodes on ~9 cores; with 4 it takes ~5 and the same results, and a
 /// pass reading a take cold from disk is no slower, the disk being the
@@ -539,6 +548,25 @@ fn read_cached_for(
     usable.then_some(checks)
 }
 
+/// Longest the pass may run over a take of `frames` frames: the floor, plus
+/// time to decode every frame at [`CHECK_SLOWEST_FPS`], so a long take of a
+/// slow codec isn't stopped half way (#1682).
+pub fn check_timeout(frames: u64) -> Duration {
+    CHECK_TIMEOUT_FLOOR + Duration::from_secs(frames / CHECK_SLOWEST_FPS)
+}
+
+/// The frames the pass will decode, for [`check_timeout`]: a sequence's
+/// files, or a video's length at its rate (or [`CHECK_ASSUMED_FPS`]).
+fn expected_frames(media: &StreamMedia, secs: Option<f64>, video_fps: Option<f64>) -> u64 {
+    match media {
+        StreamMedia::Sequence(files) => files.len() as u64,
+        StreamMedia::Video(_) => {
+            let rate = video_fps.filter(|f| f.is_finite() && *f > 0.0);
+            (secs.unwrap_or(0.0).max(0.0) * rate.unwrap_or(CHECK_ASSUMED_FPS)).ceil() as u64
+        }
+    }
+}
+
 /// Checks a take's stream and saves the results beside it, or reads back
 /// the results already made from what it holds now.
 /// `progress(done_secs, total_secs)` while FFmpeg runs.
@@ -583,12 +611,13 @@ pub async fn make_checks(
     let source = take_frames::source_stamp(&media);
     let sound = wav.as_deref().map(sound_stamp);
     let total_secs = total.unwrap_or(0.0);
+    let timeout = check_timeout(expected_frames(&media, total, video_fps));
     let mut decoded_frames: Option<u64> = None;
     let run = take_frames::run_ffmpeg_watched(
         ffmpeg,
         &pass_args(&picture, wav.as_deref()),
         &cancel,
-        CHECK_TIMEOUT,
+        timeout,
         |line| {
             if let Some(done) = progress_secs(line) {
                 progress(done.min(total_secs), total_secs);
@@ -600,8 +629,8 @@ pub async fn make_checks(
     )
     .await
     .map_err(|e| {
-        if e == crate::messages::take_frames_timed_out(CHECK_TIMEOUT.as_secs()) {
-            crate::messages::take_checks_timed_out(CHECK_TIMEOUT.as_secs() / 60)
+        if e == crate::messages::take_frames_timed_out(timeout.as_secs()) {
+            crate::messages::take_checks_timed_out(timeout.as_secs() / 60)
         } else {
             e
         }
