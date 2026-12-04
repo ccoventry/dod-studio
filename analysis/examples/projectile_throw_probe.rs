@@ -10,35 +10,54 @@
 //! is the one the kill belongs to.
 //!
 //! For every `DeathMsg` with a projectile weapon this looks for a projectile
-//! owned by the killer that leaves the entity list close to the kill (the
-//! explosion removes it), and reports:
+//! of the matching kind (a grenade for a grenade kill, a rocket for a rocket
+//! kill) owned by the killer that leaves the entity list close to the kill
+//! (the explosion removes it), and reports:
 //!
 //! - how many kills link to one (all kills, and in a POV demo the recorder's
-//!   own, the only ones its highlights show);
+//!   own, the only ones its highlights show), and how many had more than one
+//!   candidate;
 //! - how many of those were seen at the throw (first seen within reach of the
 //!   thrower) rather than only once they flew into the recording's view;
-//! - the life the throw falls in against the one `kill.rs`'s bounds pick, and
-//!   every kill where the two disagree.
+//! - the life the throw falls in against the one the bounds pick, and every
+//!   kill where the two disagree.
 //!
-//! A projectile that leaves a POV recording's view and comes back keeps its
-//! first sighting when it comes back away from its owner with the same model
-//! and owner (a new throw appears in the thrower's hand).
+//! What it counts, and what it doesn't model:
+//!
+//! - A kill counts once per recording: six POV demos and the HLTV demo of one
+//!   half count one grenade seven times. Byte-identical files are read once
+//!   (`# duplicate` lines). For kills near a death the `--list` lines carry
+//!   the map, killer, victim and weapon, so recordings of one moment can be
+//!   grouped.
+//! - Team kills are left out, as `kill.rs` leaves them out of streaks (teams
+//!   from `PTeam`; a kill whose teams aren't both known counts).
+//! - The bounds are `kill.rs`'s `fired_in_the_life_before` re-implemented on
+//!   frame times and per slot: round resets (which open a new streak for
+//!   everyone) and reconnects into another slot are not modelled.
+//! - A projectile that leaves a POV recording's view and comes back with the
+//!   same model and owner, away from its owner, within 6 s is taken for the
+//!   same one. That can join two grenades, so the life is decided from the
+//!   sighting that started its current stretch in view; the figures with the
+//!   merged first sighting are printed beside it (`merged` columns).
+//! - A demo whose frame times are all zero (some re-saved demos) has no
+//!   usable clock: it prints `# zero frame times` and stays out of the totals.
 //!
 //!     cargo run --release -p analysis --example projectile_throw_probe -- [--list] <demo> [<demo> ...]
 //!
 //! Prints one TSV row per demo and the totals. `--list` adds a line per
 //! unlinked kill (the recorder's in a POV demo, every one in an HLTV demo)
-//! with the projectiles that left the entity list within 2 s of it, one per
-//! linked kill landing within 6 s of the killer's death, and one per
-//! disagreement with the bounds. A demo carrying `svc_hltv` counts as HLTV.
-//! A demo whose frame times are all zero (some re-saved demos) gives
-//! meaningless times and is left out of the totals in the doc.
+//! with the victim's position and the projectiles that left the entity list
+//! within 2 s of it; one per linked kill landing within 6 s of the killer's
+//! death; and one per disagreement with the bounds. A demo carrying
+//! `svc_hltv` counts as HLTV. `# weapon` lines name every kill with weapon
+//! id 15 or 16, which `dod/src/lib.rs` leaves unnamed.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     reason = "dev-only probe run by hand: a panic on bad input is its error report (#1179)"
 )]
 
+use analysis::fnv1a::fnv1a_hash;
 use dem::bit::BitSliceCast;
 use dem::open_demo_from_bytes;
 use dem::types::{Delta, EngineMessage, FrameData, MessageData, NetMessage};
@@ -56,6 +75,8 @@ const GONE_AFTER: f32 = 1.0;
 /// `kill.rs`'s bounds (#1591).
 const RESPAWN_WINDOW: f32 = 2.5;
 const LIFETIME_AFTER_DEATH: f32 = 5.5;
+/// A linked kill this soon after the killer's death is listed with `--list`.
+const NEAR_DEATH: f32 = 6.0;
 
 fn clean(name: &str) -> &str {
     name.trim_matches(|c: char| c == '\0' || c.is_whitespace())
@@ -77,32 +98,44 @@ fn field_f32(delta: &Delta, name: &str) -> Option<f32> {
     field(delta, name).map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]]))
 }
 
+fn read_origin(delta: &Delta, origin: &mut [f32; 3]) {
+    for (axis, name) in ["origin[0]", "origin[1]", "origin[2]"].iter().enumerate() {
+        if let Some(v) = field_f32(delta, name) {
+            origin[axis] = v;
+        }
+    }
+}
+
 fn is_projectile_weapon(weapon: u8) -> bool {
-    matches!(weapon, 13 | 14 | 39 | 29 | 30 | 31)
+    matches!(weapon, 13 | 14 | 39 | 29..=31)
 }
 
 fn is_rocket_weapon(weapon: u8) -> bool {
     matches!(weapon, 29..=31)
 }
 
-fn projectile_model(name: &str) -> bool {
-    [
-        "w_grenade",
-        "w_stick",
-        "w_mills",
-        "w_bazooka_rocket",
-        "w_pschreck_rocket",
-        "w_piat_rocket",
-    ]
-    .iter()
-    .any(|m| name.contains(m))
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Grenade,
+    Rocket,
 }
 
-fn models_name(models: &HashMap<u32, String>, index: u32) -> String {
-    models
-        .get(&index)
-        .map(|m| m.rsplit('/').next().unwrap_or(m).to_string())
-        .unwrap_or_else(|| format!("#{index}"))
+/// A grenade, of either side (a player can throw the other side's), or a
+/// rocket, by its world model.
+fn projectile_kind(model: &str) -> Option<Kind> {
+    if ["w_grenade", "w_stick", "w_mills"]
+        .iter()
+        .any(|m| model.contains(m))
+    {
+        Some(Kind::Grenade)
+    } else if ["w_bazooka_rocket", "w_pschreck_rocket", "w_piat_rocket"]
+        .iter()
+        .any(|m| model.contains(m))
+    {
+        Some(Kind::Rocket)
+    } else {
+        None
+    }
 }
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -119,11 +152,16 @@ struct Ent {
 #[derive(Clone)]
 struct Projectile {
     model: u32,
+    kind: Kind,
     owner: u32,
+    /// First sighting, carried over a return into view.
     first_seen: f32,
-    /// First seen within reach of its owner: the throw itself.
     at_throw: bool,
+    /// First sighting of the stretch in view it is in now (or ended in).
+    stretch_seen: f32,
+    stretch_at_throw: bool,
     gone: Option<f32>,
+    last_origin: [f32; 3],
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -134,9 +172,9 @@ enum State {
     Dead,
 }
 
+/// A player's mortality changes as `mortality.rs` makes them: (time, state).
 #[derive(Default)]
 struct Life {
-    /// Mortality changes as `mortality.rs` makes them: (time, state).
     changes: Vec<(f32, State)>,
 }
 
@@ -146,6 +184,7 @@ impl Life {
             self.changes.push((time, state));
         }
     }
+
     /// Deaths up to `time`: `kill.rs` opens a new streak at each death.
     fn deaths_by(&self, time: f32) -> usize {
         self.changes
@@ -153,6 +192,7 @@ impl Life {
             .filter(|(t, s)| *s == State::Dead && *t <= time)
             .count()
     }
+
     /// The streak a projectile first seen at `time` was thrown in: the one
     /// running then, or, when its owner was dead (a grenade dropped at his
     /// death), the life that death ended.
@@ -165,6 +205,7 @@ impl Life {
             .is_some_and(|(_, s)| *s == State::Dead);
         self.deaths_by(time) - usize::from(dead)
     }
+
     /// `kill.rs`'s `fired_in_the_life_before`, on frame times.
     fn bounds_say_before(&self, kill: f32) -> bool {
         match self.changes.as_slice() {
@@ -179,394 +220,478 @@ impl Life {
     }
 }
 
-#[derive(Default, Clone, Copy)]
-struct Counts {
-    kills: u32,
-    rockets: u32,
-    rockets_linked: u32,
-    linked: u32,
-    at_throw: u32,
-    /// Linked, and the throw's life is certain: seen at the throw, or first
-    /// seen before the killer's last spawn.
-    decided: u32,
-    before_by_link: u32,
-    before_by_bounds: u32,
-    disagree: u32,
-    rec_kills: u32,
-    rec_linked: u32,
-    rec_decided: u32,
-    rec_disagree: u32,
-    /// Kills near a respawn: killer died within 6 s before the kill.
-    near_respawn: u32,
-    near_respawn_decided: u32,
-}
-
-impl Counts {
-    fn add(&mut self, o: &Counts) {
-        self.kills += o.kills;
-        self.rockets += o.rockets;
-        self.rockets_linked += o.rockets_linked;
-        self.linked += o.linked;
-        self.at_throw += o.at_throw;
-        self.decided += o.decided;
-        self.before_by_link += o.before_by_link;
-        self.before_by_bounds += o.before_by_bounds;
-        self.disagree += o.disagree;
-        self.rec_kills += o.rec_kills;
-        self.rec_linked += o.rec_linked;
-        self.rec_decided += o.rec_decided;
-        self.rec_disagree += o.rec_disagree;
-        self.near_respawn += o.near_respawn;
-        self.near_respawn_decided += o.near_respawn_decided;
-    }
-}
-
 struct Kill {
     time: f32,
     killer: u8,
     victim: u8,
     weapon: u8,
+    team_kill: bool,
     bounds_before: bool,
-    deaths_by_kill: usize,
-    /// Time of the killer's last death before the kill, if any.
-    last_death: Option<f32>,
-    /// The killer had respawned after that death when the kill landed.
+    /// The killer had respawned after his last death when the kill landed.
     respawned: bool,
+    deaths_by_kill: usize,
+    last_death: Option<f32>,
+    victim_origin: Option<[f32; 3]>,
 }
 
-fn probe(path: &str, list: bool, gone_gaps: &mut Vec<f32>) -> Result<(Counts, bool), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-    let demo = open_demo_from_bytes(&bytes).map_err(|e| format!("parse {path}: {e:?}"))?;
-    // An HLTV proxy's recording carries `svc_hltv` (`demo_info::is_hltv_demo`).
-    let mut hltv = false;
-    let mut recorder: Option<u8> = None;
-    let mut models: HashMap<u32, String> = HashMap::new();
-    let mut entities: HashMap<u16, Ent> = HashMap::new();
-    let mut alive: HashMap<u16, Projectile> = HashMap::new();
-    // Removed projectiles, kept by index for a possible return into view.
-    let mut out_of_view: HashMap<u16, Projectile> = HashMap::new();
-    let mut done: Vec<Projectile> = Vec::new();
-    let mut lives: HashMap<u8, Life> = HashMap::new();
-    let mut kills: Vec<Kill> = Vec::new();
+/// Everything one pass over a demo collects: entities, projectiles, lives
+/// and the projectile kills.
+#[derive(Default)]
+struct Tracker {
+    hltv: bool,
+    recorder: Option<u8>,
+    map: String,
+    max_time: f32,
+    models: HashMap<u32, String>,
+    /// Player names by entity index.
+    names: HashMap<u8, String>,
+    /// `PTeam`'s team byte by entity index.
+    teams: HashMap<u8, u8>,
+    entities: HashMap<u16, Ent>,
+    alive: HashMap<u16, Projectile>,
+    /// Removed projectiles, kept by index for a possible return into view.
+    out_of_view: HashMap<u16, Projectile>,
+    done: Vec<Projectile>,
+    lives: HashMap<u8, Life>,
+    kills: Vec<Kill>,
+}
 
-    for entry in &demo.directory.entries {
-        for frame in &entry.frames {
-            let FrameData::NetworkMessage(bt) = &frame.frame_data else {
-                continue;
-            };
-            let MessageData::Parsed(msgs) = &bt.1.messages else {
-                continue;
-            };
-            let time = frame.time;
-            for m in msgs {
-                match m {
-                    NetMessage::UserMessage(um) => {
-                        let name = String::from_utf8_lossy(&um.name);
-                        match (name.trim_end_matches('\0'), um.data.as_slice()) {
-                            ("DeathMsg", [killer, victim, weapon, ..]) => {
-                                // Ids 15 and 16 have no name yet (#1620).
-                                if matches!(weapon, 15 | 16) {
-                                    println!(
-                                        "# weapon {weapon} kill t {time:.2} killer {killer} victim {victim}"
-                                    );
-                                }
-                                if *killer > 0 && killer != victim && is_projectile_weapon(*weapon)
-                                {
-                                    let life = lives.entry(*killer).or_default();
-                                    kills.push(Kill {
-                                        time,
-                                        killer: *killer,
-                                        victim: *victim,
-                                        weapon: *weapon,
-                                        bounds_before: life.bounds_say_before(time),
-                                        respawned: life
-                                            .changes
-                                            .last()
-                                            .is_some_and(|(_, s)| *s == State::Alive),
-                                        deaths_by_kill: life
-                                            .changes
-                                            .iter()
-                                            .filter(|(_, s)| *s == State::Dead)
-                                            .count(),
-                                        last_death: life
-                                            .changes
-                                            .iter()
-                                            .rev()
-                                            .find(|(_, s)| *s == State::Dead)
-                                            .map(|(t, _)| *t),
-                                    });
-                                }
-                                lives.entry(*victim).or_default().set(time, State::Dead);
-                            }
-                            ("PStatus", [player, 0, ..]) => {
-                                lives.entry(*player).or_default().set(time, State::Alive);
-                            }
-                            _ => {}
+impl Tracker {
+    fn read(bytes: &[u8], name: &str) -> Result<Self, String> {
+        let demo = open_demo_from_bytes(bytes).map_err(|e| format!("cannot parse: {e:?}"))?;
+        let mut t = Tracker::default();
+        for entry in &demo.directory.entries {
+            for frame in &entry.frames {
+                let FrameData::NetworkMessage(bt) = &frame.frame_data else {
+                    continue;
+                };
+                let MessageData::Parsed(msgs) = &bt.1.messages else {
+                    continue;
+                };
+                t.max_time = t.max_time.max(frame.time);
+                for m in msgs {
+                    match m {
+                        NetMessage::UserMessage(um) => {
+                            let msg = String::from_utf8_lossy(&um.name);
+                            let msg = msg.trim_end_matches('\0');
+                            t.on_user_message(frame.time, msg, &um.data, name);
                         }
-                    }
-                    NetMessage::EngineMessage(em) => {
-                        let remove =
-                            |index: u16,
-                             alive: &mut HashMap<u16, Projectile>,
-                             out_of_view: &mut HashMap<u16, Projectile>,
-                             done: &mut Vec<Projectile>| {
-                                if let Some(mut p) = alive.remove(&index) {
-                                    p.gone = Some(time);
-                                    if let Some(old) = out_of_view.insert(index, p) {
-                                        done.push(old);
-                                    }
-                                }
-                            };
-                        let update =
-                            |index: u16,
-                             delta: &Delta,
-                             entities: &mut HashMap<u16, Ent>,
-                             alive: &mut HashMap<u16, Projectile>,
-                             out_of_view: &mut HashMap<u16, Projectile>,
-                             done: &mut Vec<Projectile>,
-                             models: &HashMap<u32, String>| {
-                                let e = entities.entry(index).or_default();
-                                if let Some(v) = field_u32(delta, "modelindex") {
-                                    e.model = v;
-                                }
-                                if let Some(v) = field_u32(delta, "owner") {
-                                    e.owner = v;
-                                }
-                                for (axis, name) in
-                                    ["origin[0]", "origin[1]", "origin[2]"].iter().enumerate()
-                                {
-                                    if let Some(v) = field_f32(delta, name) {
-                                        e.origin[axis] = v;
-                                    }
-                                }
-                                let e = e.clone();
-                                if index <= 32
-                                    || !models.get(&e.model).is_some_and(|n| projectile_model(n))
-                                {
-                                    return;
-                                }
-                                if let Some(p) = alive.get_mut(&index) {
-                                    if p.model == e.model {
-                                        if p.owner == 0 {
-                                            p.owner = e.owner;
-                                        }
-                                        return;
-                                    }
-                                    // Another model at this index: a new entity.
-                                    let mut old = alive.remove(&index).unwrap();
-                                    old.gone = Some(time);
-                                    done.push(old);
-                                }
-                                let owner_at = entities
-                                    .get(&(e.owner as u16))
-                                    .filter(|_| (1..=32).contains(&e.owner))
-                                    .map(|o| o.origin);
-                                let near_owner =
-                                    owner_at.is_some_and(|o| distance(o, e.origin) <= ARM_REACH);
-                                // Back into view after leaving it: the same one.
-                                if let Some(old) = out_of_view.remove(&index) {
-                                    let same = old.model == e.model
-                                        && old.owner == e.owner
-                                        && old.gone.is_some_and(|g| time - g <= RESUME_WITHIN)
-                                        && !near_owner;
-                                    if same {
-                                        let mut p = old;
-                                        p.gone = None;
-                                        alive.insert(index, p);
-                                        return;
-                                    }
-                                    done.push(old);
-                                }
-                                alive.insert(
-                                    index,
-                                    Projectile {
-                                        model: e.model,
-                                        owner: e.owner,
-                                        first_seen: time,
-                                        at_throw: near_owner,
-                                        gone: None,
-                                    },
-                                );
-                            };
-                        match &**em {
-                            EngineMessage::SvcServerInfo(si) => {
-                                recorder = Some(si.player_index + 1);
-                            }
-                            EngineMessage::SvcHltv(_) => hltv = true,
-                            // A POV recorder's own entity has no origin: the
-                            // server sends it in his clientdata instead.
-                            EngineMessage::SvcClientData(cd) => {
-                                if let Some(rec) = recorder {
-                                    let e = entities.entry(u16::from(rec)).or_default();
-                                    for (axis, name) in
-                                        ["origin[0]", "origin[1]", "origin[2]"].iter().enumerate()
-                                    {
-                                        if let Some(v) = field_f32(&cd.client_data, name) {
-                                            e.origin[axis] = v;
-                                        }
-                                    }
-                                }
-                            }
-                            EngineMessage::SvcResourceList(rl) => {
-                                for r in &rl.resources {
-                                    if r.type_.to_u8() == 2 {
-                                        models.insert(
-                                            r.index.to_u32(),
-                                            clean(&r.name.get_string()).to_string(),
-                                        );
-                                    }
-                                }
-                            }
-                            EngineMessage::SvcPacketEntities(pe) => {
-                                let present: Vec<u16> =
-                                    pe.entity_states.iter().map(|es| es.entity_index).collect();
-                                let dropped: Vec<u16> = alive
-                                    .keys()
-                                    .copied()
-                                    .filter(|i| !present.contains(i))
-                                    .collect();
-                                for index in dropped {
-                                    remove(index, &mut alive, &mut out_of_view, &mut done);
-                                }
-                                entities.retain(|i, _| present.contains(i));
-                                for es in &pe.entity_states {
-                                    update(
-                                        es.entity_index,
-                                        &es.delta,
-                                        &mut entities,
-                                        &mut alive,
-                                        &mut out_of_view,
-                                        &mut done,
-                                        &models,
-                                    );
-                                }
-                            }
-                            EngineMessage::SvcDeltaPacketEntities(pe) => {
-                                for es in &pe.entity_states {
-                                    if es.remove_entity {
-                                        remove(
-                                            es.entity_index,
-                                            &mut alive,
-                                            &mut out_of_view,
-                                            &mut done,
-                                        );
-                                        entities.remove(&es.entity_index);
-                                    } else if let Some(delta) = &es.delta {
-                                        update(
-                                            es.entity_index,
-                                            delta,
-                                            &mut entities,
-                                            &mut alive,
-                                            &mut out_of_view,
-                                            &mut done,
-                                            &models,
-                                        );
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
+                        NetMessage::EngineMessage(em) => t.on_engine_message(frame.time, em),
                     }
                 }
             }
         }
+        let alive: Vec<Projectile> = t.alive.drain().map(|(_, p)| p).collect();
+        t.done.extend(alive);
+        let out: Vec<Projectile> = t.out_of_view.drain().map(|(_, p)| p).collect();
+        t.done.extend(out);
+        Ok(t)
     }
-    done.extend(alive.into_values());
-    done.extend(out_of_view.into_values());
 
-    let name = std::path::Path::new(path)
-        .file_stem()
-        .map_or(path.to_string(), |s| s.to_string_lossy().into_owned());
+    fn on_user_message(&mut self, time: f32, msg: &str, data: &[u8], name: &str) {
+        match (msg, data) {
+            ("DeathMsg", [killer, victim, weapon, ..]) => {
+                if matches!(weapon, 15 | 16) {
+                    println!("# weapon {weapon} {name} t {time:.2}");
+                }
+                if *killer > 0 && killer != victim && is_projectile_weapon(*weapon) {
+                    self.add_kill(time, *killer, *victim, *weapon);
+                }
+                self.lives
+                    .entry(*victim)
+                    .or_default()
+                    .set(time, State::Dead);
+            }
+            ("PStatus", [player, 0, ..]) => {
+                self.lives
+                    .entry(*player)
+                    .or_default()
+                    .set(time, State::Alive);
+            }
+            ("PTeam", [player, team, ..]) => {
+                self.teams.insert(*player, *team);
+            }
+            _ => {}
+        }
+    }
+
+    fn add_kill(&mut self, time: f32, killer: u8, victim: u8, weapon: u8) {
+        let team_kill = match (self.teams.get(&killer), self.teams.get(&victim)) {
+            (Some(a), Some(b)) => a == b && (1..=2).contains(a),
+            _ => false,
+        };
+        let victim_origin = self
+            .entities
+            .get(&u16::from(victim))
+            .map(|e| e.origin)
+            .filter(|o| *o != [0.0; 3]);
+        let life = self.lives.entry(killer).or_default();
+        self.kills.push(Kill {
+            time,
+            killer,
+            victim,
+            weapon,
+            team_kill,
+            bounds_before: life.bounds_say_before(time),
+            respawned: life.changes.last().is_some_and(|(_, s)| *s == State::Alive),
+            deaths_by_kill: life.deaths_by(f32::INFINITY),
+            last_death: life
+                .changes
+                .iter()
+                .rev()
+                .find(|(_, s)| *s == State::Dead)
+                .map(|(t, _)| *t),
+            victim_origin,
+        });
+    }
+
+    fn on_engine_message(&mut self, time: f32, em: &EngineMessage) {
+        match em {
+            EngineMessage::SvcServerInfo(si) => {
+                self.recorder = Some(si.player_index + 1);
+                let map = String::from_utf8_lossy(&si.map_file_name);
+                self.map = clean(&map)
+                    .trim_start_matches("maps/")
+                    .trim_end_matches(".bsp")
+                    .to_string();
+            }
+            EngineMessage::SvcHltv(_) => self.hltv = true,
+            EngineMessage::SvcUpdateUserInfo(ui) => {
+                let info = ui.user_info.to_str().unwrap_or_default();
+                let mut parts = info.trim_matches(['\0', '\\']).split('\\');
+                while let (Some(k), Some(v)) = (parts.next(), parts.next()) {
+                    if k == "name" {
+                        self.names.insert(ui.index + 1, v.to_string());
+                    }
+                }
+            }
+            // A POV recorder's own entity has no origin: the server sends it
+            // in his clientdata instead.
+            EngineMessage::SvcClientData(cd) => {
+                if let Some(rec) = self.recorder {
+                    let e = self.entities.entry(u16::from(rec)).or_default();
+                    read_origin(&cd.client_data, &mut e.origin);
+                }
+            }
+            EngineMessage::SvcResourceList(rl) => {
+                for r in &rl.resources {
+                    if r.type_.to_u8() == 2 {
+                        self.models
+                            .insert(r.index.to_u32(), clean(&r.name.get_string()).to_string());
+                    }
+                }
+            }
+            EngineMessage::SvcPacketEntities(pe) => {
+                // A full packet: whatever it leaves out is gone.
+                let present: Vec<u16> = pe.entity_states.iter().map(|es| es.entity_index).collect();
+                let dropped: Vec<u16> = self
+                    .alive
+                    .keys()
+                    .copied()
+                    .filter(|i| !present.contains(i))
+                    .collect();
+                for index in dropped {
+                    self.remove(index, time);
+                }
+                self.entities.retain(|i, _| present.contains(i));
+                for es in &pe.entity_states {
+                    self.update(es.entity_index, &es.delta, time);
+                }
+            }
+            EngineMessage::SvcDeltaPacketEntities(pe) => {
+                for es in &pe.entity_states {
+                    if es.remove_entity {
+                        self.remove(es.entity_index, time);
+                        self.entities.remove(&es.entity_index);
+                    } else if let Some(delta) = &es.delta {
+                        self.update(es.entity_index, delta, time);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A projectile left the entity list: exploded, or out of view.
+    fn remove(&mut self, index: u16, time: f32) {
+        if let Some(mut p) = self.alive.remove(&index) {
+            p.gone = Some(time);
+            if let Some(old) = self.out_of_view.insert(index, p) {
+                self.done.push(old);
+            }
+        }
+    }
+
+    fn update(&mut self, index: u16, delta: &Delta, time: f32) {
+        let e = self.entities.entry(index).or_default();
+        if let Some(v) = field_u32(delta, "modelindex") {
+            e.model = v;
+        }
+        if let Some(v) = field_u32(delta, "owner") {
+            e.owner = v;
+        }
+        read_origin(delta, &mut e.origin);
+        let e = e.clone();
+        if index <= 32 {
+            return;
+        }
+        let Some(kind) = self.models.get(&e.model).and_then(|n| projectile_kind(n)) else {
+            return;
+        };
+        if let Some(p) = self.alive.get_mut(&index) {
+            if p.model == e.model {
+                if p.owner == 0 {
+                    p.owner = e.owner;
+                }
+                p.last_origin = e.origin;
+                return;
+            }
+            // Another model at this index: a new entity.
+            let mut old = self.alive.remove(&index).unwrap();
+            old.gone = Some(time);
+            self.done.push(old);
+        }
+        let near_owner = self
+            .entities
+            .get(&(e.owner as u16))
+            .filter(|_| (1..=32).contains(&e.owner))
+            .is_some_and(|o| distance(o.origin, e.origin) <= ARM_REACH);
+        // Back into view after leaving it: taken for the same one, its
+        // first sighting kept, a new stretch started.
+        if let Some(old) = self.out_of_view.remove(&index) {
+            let same = old.model == e.model
+                && old.owner == e.owner
+                && old.gone.is_some_and(|g| time - g <= RESUME_WITHIN)
+                && !near_owner;
+            if same {
+                let mut p = old;
+                p.gone = None;
+                p.stretch_seen = time;
+                p.stretch_at_throw = false;
+                p.last_origin = e.origin;
+                self.alive.insert(index, p);
+                return;
+            }
+            self.done.push(old);
+        }
+        self.alive.insert(
+            index,
+            Projectile {
+                model: e.model,
+                kind,
+                owner: e.owner,
+                first_seen: time,
+                at_throw: near_owner,
+                stretch_seen: time,
+                stretch_at_throw: near_owner,
+                gone: None,
+                last_origin: e.origin,
+            },
+        );
+    }
+
+    fn model_name(&self, index: u32) -> String {
+        self.models
+            .get(&index)
+            .map(|m| m.rsplit('/').next().unwrap_or(m).to_string())
+            .unwrap_or_else(|| format!("#{index}"))
+    }
+
+    fn name_of(&self, index: u8) -> String {
+        self.names
+            .get(&index)
+            .map(|n| n.replace(char::is_whitespace, "_"))
+            .unwrap_or_else(|| format!("#{index}"))
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Counts {
+    kills: u32,
+    team_kills: u32,
+    rockets: u32,
+    rockets_linked: u32,
+    linked: u32,
+    /// Linked kills with more than one candidate projectile.
+    several_candidates: u32,
+    at_throw: u32,
+    /// Linked, and the throw's life is certain: seen at the throw, or first
+    /// seen in a life before the kill's. From the current stretch's sighting.
+    decided: u32,
+    disagree: u32,
+    /// The same from the first sighting carried over a return into view.
+    decided_merged: u32,
+    disagree_merged: u32,
+    rec_kills: u32,
+    rec_linked: u32,
+    rec_decided: u32,
+    /// Decided kills landing within 6 s of the killer's death, and of those
+    /// the ones after his respawn.
+    near_death: u32,
+    after_respawn: u32,
+    /// Of `near_death`: first seen before the death, in its update, or while
+    /// the killer was dead.
+    seen_before_death: u32,
+    seen_at_death: u32,
+    seen_while_dead: u32,
+    two_lives_back: u32,
+}
+
+impl Counts {
+    fn fields(&self) -> [u32; 20] {
+        [
+            self.kills,
+            self.team_kills,
+            self.rockets,
+            self.rockets_linked,
+            self.linked,
+            self.several_candidates,
+            self.at_throw,
+            self.decided,
+            self.disagree,
+            self.decided_merged,
+            self.disagree_merged,
+            self.rec_kills,
+            self.rec_linked,
+            self.rec_decided,
+            self.near_death,
+            self.after_respawn,
+            self.seen_before_death,
+            self.seen_at_death,
+            self.seen_while_dead,
+            self.two_lives_back,
+        ]
+    }
+
+    fn add(&mut self, o: &Counts) {
+        self.kills += o.kills;
+        self.team_kills += o.team_kills;
+        self.rockets += o.rockets;
+        self.rockets_linked += o.rockets_linked;
+        self.linked += o.linked;
+        self.several_candidates += o.several_candidates;
+        self.at_throw += o.at_throw;
+        self.decided += o.decided;
+        self.disagree += o.disagree;
+        self.decided_merged += o.decided_merged;
+        self.disagree_merged += o.disagree_merged;
+        self.rec_kills += o.rec_kills;
+        self.rec_linked += o.rec_linked;
+        self.rec_decided += o.rec_decided;
+        self.near_death += o.near_death;
+        self.after_respawn += o.after_respawn;
+        self.seen_before_death += o.seen_before_death;
+        self.seen_at_death += o.seen_at_death;
+        self.seen_while_dead += o.seen_while_dead;
+        self.two_lives_back += o.two_lives_back;
+    }
+
+    const HEADER: &'static str = "kills\tteam_kills\trockets\trockets_linked\tlinked\tseveral\tat_throw\tdecided\tdisagree\tdecided_merged\tdisagree_merged\trec_kills\trec_linked\trec_decided\tnear_death\tafter_respawn\tseen_before_death\tseen_at_death\tseen_while_dead\ttwo_back";
+
+    fn row(&self) -> String {
+        self.fields().map(|v| v.to_string()).join("\t")
+    }
+}
+
+/// Links each projectile kill to the killer's projectile of the right kind
+/// leaving the entity list nearest it, and compares the life it was thrown in
+/// with the bounds'. Returns the counts and each link's removal-minus-kill.
+fn link_kills(t: &Tracker, name: &str, list: bool) -> (Counts, Vec<f32>) {
     let mut c = Counts::default();
-    for k in &kills {
-        let is_rec = !hltv && recorder == Some(k.killer);
+    let mut gaps = Vec::new();
+    for k in &t.kills {
+        if k.team_kill {
+            c.team_kills += 1;
+            continue;
+        }
+        let is_rec = !t.hltv && t.recorder == Some(k.killer);
+        let rocket = is_rocket_weapon(k.weapon);
         c.kills += 1;
-        c.rockets += u32::from(is_rocket_weapon(k.weapon));
+        c.rockets += u32::from(rocket);
         c.rec_kills += u32::from(is_rec);
-        let near = k.last_death.is_some_and(|d| k.time - d <= 6.0);
-        c.near_respawn += u32::from(near);
-        c.before_by_bounds += u32::from(k.bounds_before);
-        // The killer's projectile leaving the entity list nearest the kill.
-        let found = done
+        let want = if rocket { Kind::Rocket } else { Kind::Grenade };
+        let candidates: Vec<(f32, &Projectile)> = t
+            .done
             .iter()
-            .filter(|p| p.owner == u32::from(k.killer) && p.first_seen <= k.time + 0.05)
+            .filter(|p| {
+                p.owner == u32::from(k.killer) && p.kind == want && p.first_seen <= k.time + 0.05
+            })
             .filter_map(|p| {
                 let g = p.gone? - k.time;
                 (-GONE_BEFORE..=GONE_AFTER).contains(&g).then_some((g, p))
             })
-            .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
-        let Some((gap, p)) = found else {
-            if list && (is_rec || hltv) {
-                println!(
-                    "# unlinked {name} t {:.2} killer {} victim {} weapon {}",
-                    k.time, k.killer, k.victim, k.weapon
-                );
-                // What was there: projectiles gone within 2 s of the kill.
-                for p in done
-                    .iter()
-                    .filter(|p| p.gone.is_some_and(|g| (g - k.time).abs() <= 2.0))
-                {
-                    println!(
-                        "#   near: owner {} model {} seen {:.2} gone {:.2} at throw {}",
-                        p.owner,
-                        models_name(&models, p.model),
-                        p.first_seen,
-                        p.gone.unwrap_or(f32::NAN),
-                        p.at_throw
-                    );
-                }
+            .collect();
+        let Some(&(gap, p)) = candidates
+            .iter()
+            .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+        else {
+            if list && (is_rec || t.hltv) {
+                print_unlinked(t, name, k);
             }
             continue;
         };
-        gone_gaps.push(gap);
+        gaps.push(gap);
         c.linked += 1;
+        c.several_candidates += u32::from(candidates.len() > 1);
+        c.rockets_linked += u32::from(rocket);
         c.rec_linked += u32::from(is_rec);
-        c.rockets_linked += u32::from(is_rocket_weapon(k.weapon));
-        c.at_throw += u32::from(p.at_throw);
-        let life = lives.get(&k.killer);
-        let streak = life.map_or(0, |l| l.streak_of_throw(p.first_seen));
+        c.at_throw += u32::from(p.stretch_at_throw);
+        let life = t.lives.get(&k.killer);
+        let streak_at = |seen: f32| life.map_or(0, |l| l.streak_of_throw(seen));
+
+        let merged = streak_at(p.first_seen);
+        if p.at_throw || merged < k.deaths_by_kill {
+            c.decided_merged += 1;
+            c.disagree_merged += u32::from((merged < k.deaths_by_kill) != k.bounds_before);
+        }
+
         // Seen first in a streak before the kill's: thrown in it or earlier,
         // whatever the throw's exact moment. Seen first in the kill's streak
         // but not at the throw: it may have flown into view later.
-        let decided = p.at_throw || streak < k.deaths_by_kill;
-        if !decided {
+        let streak = streak_at(p.stretch_seen);
+        if !(p.stretch_at_throw || streak < k.deaths_by_kill) {
             continue;
         }
         c.decided += 1;
         c.rec_decided += u32::from(is_rec);
-        c.near_respawn_decided += u32::from(near);
         let link_before = streak < k.deaths_by_kill;
-        c.before_by_link += u32::from(link_before);
-        if list && near && k.time > 0.0 {
-            println!(
-                "# near-respawn {name} t {:.2} killer {} weapon {} thrown {:.2} died {:.2} respawned {} gone {:+.2} link {}",
-                k.time,
-                k.killer,
-                k.weapon,
-                p.first_seen,
-                k.last_death.unwrap_or(f32::NAN),
-                k.respawned,
-                gap,
-                if link_before { "before" } else { "this life" },
-            );
-        }
-        if streak + 1 < k.deaths_by_kill {
-            println!(
-                "# two lives back {name} t {:.2} killer {} thrown {:.2}",
-                k.time, k.killer, p.first_seen
-            );
+        c.two_lives_back += u32::from(streak + 1 < k.deaths_by_kill);
+        if let Some(death) = k.last_death.filter(|d| k.time - d <= NEAR_DEATH) {
+            c.near_death += 1;
+            c.after_respawn += u32::from(k.respawned);
+            if p.stretch_seen < death {
+                c.seen_before_death += 1;
+            } else if p.stretch_seen == death {
+                c.seen_at_death += 1;
+            } else {
+                c.seen_while_dead += 1;
+            }
+            if list {
+                println!(
+                    "# near-death {name} map {} t {:.2} killer {} victim {} weapon {} thrown {:.2} died {:.2} respawned {} gone {:+.2} link {}",
+                    t.map,
+                    k.time,
+                    t.name_of(k.killer),
+                    t.name_of(k.victim),
+                    k.weapon,
+                    p.stretch_seen,
+                    death,
+                    k.respawned,
+                    gap,
+                    if link_before { "before" } else { "this life" },
+                );
+            }
         }
         if link_before != k.bounds_before {
             c.disagree += 1;
-            c.rec_disagree += u32::from(is_rec);
             if list {
                 println!(
                     "# disagree {name} t {:.2} killer {} weapon {} thrown {:.2} (at throw {}) last death {:?} link {} bounds {}",
                     k.time,
                     k.killer,
                     k.weapon,
-                    p.first_seen,
-                    p.at_throw,
+                    p.stretch_seen,
+                    p.stretch_at_throw,
                     k.last_death,
                     if link_before { "before" } else { "this life" },
                     if k.bounds_before {
@@ -578,25 +703,35 @@ fn probe(path: &str, list: bool, gone_gaps: &mut Vec<f32>) -> Result<(Counts, bo
             }
         }
     }
+    (c, gaps)
+}
+
+/// An unlinked kill, with what was there: the projectiles that left the
+/// entity list within 2 s of it, their owners, and how far from the victim
+/// they were last seen.
+fn print_unlinked(t: &Tracker, name: &str, k: &Kill) {
     println!(
-        "{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-        if hltv { "hltv" } else { "pov" },
-        c.kills,
-        c.rockets,
-        c.linked,
-        c.at_throw,
-        c.decided,
-        c.before_by_link,
-        c.before_by_bounds,
-        c.disagree,
-        c.rec_kills,
-        c.rec_linked,
-        c.rec_decided,
-        c.rec_disagree,
-        c.near_respawn,
-        c.near_respawn_decided,
+        "# unlinked {name} t {:.2} killer {} victim {} weapon {} victim_at {:?}",
+        k.time, k.killer, k.victim, k.weapon, k.victim_origin
     );
-    Ok((c, hltv))
+    for p in t
+        .done
+        .iter()
+        .filter(|p| p.gone.is_some_and(|g| (g - k.time).abs() <= 2.0))
+    {
+        println!(
+            "#   near: owner {} model {} seen {:.2} gone {:.2} at throw {} from victim {}",
+            p.owner,
+            t.model_name(p.model),
+            p.first_seen,
+            p.gone.unwrap_or(f32::NAN),
+            p.at_throw,
+            k.victim_origin.map_or("?".to_string(), |v| format!(
+                "{:.0}",
+                distance(v, p.last_origin)
+            ))
+        );
+    }
 }
 
 fn main() {
@@ -613,41 +748,56 @@ fn main() {
         eprintln!("usage: projectile_throw_probe [--list] <demo> [<demo> ...]");
         std::process::exit(2);
     }
-    println!(
-        "demo\tkind\tkills\trockets\tlinked\tat_throw\tdecided\tbefore_link\tbefore_bounds\tdisagree\trec_kills\trec_linked\trec_decided\trec_disagree\tnear_respawn\tnear_decided"
-    );
+    println!("demo\tkind\t{}", Counts::HEADER);
     let (mut pov, mut hltv) = (Counts::default(), Counts::default());
+    let (mut pov_demos, mut hltv_demos) = (0u32, 0u32);
     let mut gaps = Vec::new();
+    let mut seen: HashMap<u64, String> = HashMap::new();
     for path in &paths {
-        match probe(path, list, &mut gaps) {
-            Ok((c, true)) => hltv.add(&c),
-            Ok((c, false)) => pov.add(&c),
-            Err(e) => eprintln!("{e}"),
+        let name = std::path::Path::new(path)
+            .file_stem()
+            .map_or(path.clone(), |s| s.to_string_lossy().into_owned());
+        let Ok(bytes) = std::fs::read(path) else {
+            eprintln!("read {path} failed");
+            continue;
+        };
+        let hash = fnv1a_hash(&bytes);
+        if let Some(first) = seen.get(&hash) {
+            println!("# duplicate {name} of {first}");
+            continue;
+        }
+        seen.insert(hash, name.clone());
+        let tracker = match Tracker::read(&bytes, &name) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("parse {name}: {}", e.lines().next().unwrap_or_default());
+                continue;
+            }
+        };
+        if tracker.max_time < 1.0 {
+            println!("# zero frame times {name}");
+            continue;
+        }
+        // Who recorded it, and where: to count recorders and matches.
+        let recorder = match tracker.recorder {
+            Some(r) if !tracker.hltv => tracker.name_of(r),
+            _ => "-".to_string(),
+        };
+        println!("# demo {name} map {} recorder {recorder}", tracker.map);
+        let (c, demo_gaps) = link_kills(&tracker, &name, list);
+        let kind = if tracker.hltv { "hltv" } else { "pov" };
+        println!("{name}\t{kind}\t{}", c.row());
+        gaps.extend(demo_gaps);
+        if tracker.hltv {
+            hltv.add(&c);
+            hltv_demos += 1;
+        } else {
+            pov.add(&c);
+            pov_demos += 1;
         }
     }
-    for (label, c) in [("TOTAL_POV", pov), ("TOTAL_HLTV", hltv)] {
-        println!(
-            "{label}\t-\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            c.kills,
-            c.rockets,
-            c.linked,
-            c.at_throw,
-            c.decided,
-            c.before_by_link,
-            c.before_by_bounds,
-            c.disagree,
-            c.rec_kills,
-            c.rec_linked,
-            c.rec_decided,
-            c.rec_disagree,
-            c.near_respawn,
-            c.near_respawn_decided,
-        );
-        println!(
-            "{label} rocket kills linked: {} of {}",
-            c.rockets_linked, c.rockets
-        );
-    }
+    println!("TOTAL_POV\t{pov_demos}\t{}", pov.row());
+    println!("TOTAL_HLTV\t{hltv_demos}\t{}", hltv.row());
     // Removal of the linked projectile relative to the kill, binned.
     let edges = [-0.25, -0.05, 0.001, 0.05, 0.15, 0.5];
     let mut bins = [0u32; 7];
