@@ -16,6 +16,14 @@ pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")
 }
 
+pub fn autosave_read_failed(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't read {path}: {err}")
+}
+
+pub fn autosave_parse_failed(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't parse {path}: {err}")
+}
+
 pub fn recover_gap(gap: impl Display) -> String {
     format!("[render] recover_render_batch: {gap}")
 }
