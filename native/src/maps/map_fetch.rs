@@ -22,6 +22,7 @@ use std::time::Duration;
 use super::bsp;
 use super::map_check::is_safe_map_name;
 use crate::messages as msg;
+use crate::messages::downloads;
 use crate::utils::download::{Control, DownloadError};
 
 /// KTP's mirror. Every file under `dod/` at the same relative path.
@@ -101,13 +102,9 @@ impl std::fmt::Display for FetchMapError {
         let text = match self {
             Self::BadName(name) => msg::not_a_usable_map_name(name),
             Self::MirrorNotHttps => msg::MAP_MIRRORS_MUST_BE_HTTPS.to_string(),
-            Self::Stalled { url, after } => DownloadError::Stalled {
-                url: url.clone(),
-                after: *after,
-            }
-            .to_string(),
+            Self::Stalled { url, after } => downloads::stalled(url, after.as_secs_f32()),
             Self::DownloadFailed(text) => text.clone(),
-            Self::Cancelled => DownloadError::Cancelled.to_string(),
+            Self::Cancelled => downloads::CANCELLED.to_string(),
             Self::UnreadableBsp { url, error } => msg::served_unreadable_bsp(url, error),
             Self::UnparseableMap { url, error } => msg::served_unparseable_map(url, error),
             Self::WrongBuild { url, got, want } => msg::served_wrong_build(url, *got, *want),
@@ -506,75 +503,79 @@ mod tests {
     }
 
     #[test]
-    fn each_error_kind_says_what_failed() {
-        use std::time::Duration;
-        let url = "https://example.com/dod/maps/dod_test.bsp".to_string();
-        let cases: Vec<(FetchMapError, Vec<&str>)> = vec![
+    fn each_error_kind_reads_exactly_as_its_catalog_text() {
+        let url = "https://example.com/dod/maps/dod_test.bsp";
+        let path = PathBuf::from("maps/x.bsp");
+        let after = Duration::from_secs(20);
+        let cases = [
             (
                 FetchMapError::BadName("a b".into()),
-                vec!["a b", "not a usable map name"],
+                msg::not_a_usable_map_name("a b"),
             ),
-            (FetchMapError::MirrorNotHttps, vec!["https"]),
+            (
+                FetchMapError::MirrorNotHttps,
+                msg::MAP_MIRRORS_MUST_BE_HTTPS.to_string(),
+            ),
             (
                 FetchMapError::Stalled {
-                    url: url.clone(),
-                    after: Duration::from_secs(20),
+                    url: url.into(),
+                    after,
                 },
-                vec!["dod_test.bsp", "sent nothing"],
+                DownloadError::Stalled {
+                    url: url.into(),
+                    after,
+                }
+                .to_string(),
             ),
             (
                 FetchMapError::DownloadFailed("boom: 404".into()),
-                vec!["boom: 404"],
+                "boom: 404".to_string(),
             ),
-            (FetchMapError::Cancelled, vec![]),
+            (
+                FetchMapError::Cancelled,
+                DownloadError::Cancelled.to_string(),
+            ),
             (
                 FetchMapError::UnreadableBsp {
-                    url: url.clone(),
+                    url: url.into(),
                     error: "short".into(),
                 },
-                vec!["not a readable BSP", "short"],
+                msg::served_unreadable_bsp(url, "short"),
             ),
             (
                 FetchMapError::UnparseableMap {
-                    url: url.clone(),
+                    url: url.into(),
                     error: "bad lump".into(),
                 },
-                vec!["does not parse as a map", "bad lump"],
+                msg::served_unparseable_map(url, "bad lump"),
             ),
             (
                 FetchMapError::WrongBuild {
-                    url,
+                    url: url.into(),
                     got: 0xaa,
                     want: 0xbb,
                 },
-                vec!["000000aa", "000000bb", "not installing it"],
+                msg::served_wrong_build(url, 0xaa, 0xbb),
             ),
             (
                 FetchMapError::Io {
-                    path: PathBuf::from("maps/x.bsp"),
+                    path: path.clone(),
                     error: "denied".into(),
                 },
-                vec!["x.bsp", "denied"],
+                msg::labeled(path.display(), "denied"),
             ),
             (
                 FetchMapError::MoveAside {
-                    target: PathBuf::from("maps/x.bsp"),
+                    target: path.clone(),
                     error: "busy".into(),
                 },
-                vec!["could not move the existing", "busy"],
+                msg::could_not_move_existing_aside(path.display(), "busy"),
             ),
         ];
-        for (err, parts) in cases {
-            let text = err.to_string();
-            assert!(!text.is_empty(), "{err:?}");
-            for part in parts {
-                assert!(text.contains(part), "{err:?} -> {text}");
-            }
+        for (err, want) in cases {
+            assert_eq!(err.to_string(), want, "{err:?}");
         }
-        assert_eq!(
-            FetchMapError::Cancelled.to_string(),
-            DownloadError::Cancelled.to_string()
-        );
+        assert_eq!(FetchMapError::Cancelled.to_string(), "cancelled");
     }
 
     #[test]

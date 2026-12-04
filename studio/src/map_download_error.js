@@ -9,8 +9,11 @@ export function isCancelledDownload(err) {
 }
 
 /** The text to show for a failed download: the error's message, or the
- *  rejection itself when it is plain text (an IPC failure). */
+ *  rejection itself when it is plain text (an IPC failure), or its JSON when it
+ *  is an object without a message. */
 export function downloadErrorText(err) {
   if (err && typeof err === 'object' && typeof err.message === 'string') return err.message;
+  // An object of another shape: its JSON, never "[object Object]".
+  if (err && typeof err === 'object') return JSON.stringify(err);
   return String(err);
 }

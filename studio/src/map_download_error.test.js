@@ -13,5 +13,11 @@ describe('a map download error (#1650)', () => {
   it('shows the message, or the plain text of an IPC failure', () => {
     expect(downloadErrorText({ message: 'x served build 1', cancelled: false })).toBe('x served build 1');
     expect(downloadErrorText('ipc broke')).toBe('ipc broke');
+    expect(downloadErrorText(new Error('boom'))).toBe('boom');
+  });
+
+  it('never shows [object Object] for an object without a message', () => {
+    expect(downloadErrorText({ code: 7 })).toBe('{"code":7}');
+    expect(downloadErrorText({ message: 5, code: 7 })).toBe('{"message":5,"code":7}');
   });
 });

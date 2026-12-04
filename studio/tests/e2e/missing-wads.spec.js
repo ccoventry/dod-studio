@@ -150,4 +150,5 @@ test('a failure that is not a cancel is a failure even after Cancel was pressed 
   await page.locator('#map-download-cancel-btn').click();
   await page.evaluate(() => window.__failMap());
   await expect(page.getByText('Could not install dod_x: mirror served the wrong build')).toBeVisible();
+  await expect(page.getByText(/Download cancelled/)).toHaveCount(0);
 });
