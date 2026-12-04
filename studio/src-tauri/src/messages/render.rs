@@ -92,11 +92,11 @@ pub fn resumable_turned(on: bool) -> String {
 }
 
 /// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use
-/// it. `found` is whether the picked file is there.
-pub fn ffmpeg_setting_changed(path: Option<&str>, found: bool) -> String {
+/// it. Whether the file is there is not looked at here (a slow drive would
+/// hold up every save): a missing pick is said when a batch starts.
+pub fn ffmpeg_setting_changed(path: Option<&str>) -> String {
     match path.map(str::trim).filter(|p| !p.is_empty()) {
         None => "[settings] FFmpeg path now (none: bundled or PATH)".to_string(),
-        Some(p) if !found => format!("[settings] FFmpeg path now {p} (there is no file there)"),
         Some(p) => format!("[settings] FFmpeg path now {p}"),
     }
 }

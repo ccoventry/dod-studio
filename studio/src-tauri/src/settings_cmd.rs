@@ -38,19 +38,15 @@ pub async fn save_settings(
     let ffmpeg = render.ffmpeg();
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut settings = settings;
-        // Looked at before the settings lock: the file may be on a slow drive.
-        let ffmpeg_found = crate::render_live_ffmpeg::choose(&settings.ffmpeg_path)
-            .missing
-            .is_none();
         let mut guard = lock_or_recover(&inner_arc);
         // Under the lock like the export folders, so two saves close together
-        // leave renders on the value the file holds; before anything that can
-        // refuse the save, since the form already shows this path and the
-        // Render tab's queue reads it.
+        // leave renders on the value the file holds, with nothing slow before
+        // the lock (a stat of a path on a dead share took 21 s and let an older
+        // save land last, #1689); before anything that can refuse the save,
+        // since the form already shows this path and the queue reads it.
         if ffmpeg.saved(&settings.ffmpeg_path) {
             native::log_markdown(&messages::render::ffmpeg_setting_changed(
                 settings.ffmpeg_path.as_deref(),
-                ffmpeg_found,
             ));
         }
         // Refused before anything is written: a game folder that is a path

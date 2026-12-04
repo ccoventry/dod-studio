@@ -39,10 +39,13 @@ pub(crate) fn resolve_ffmpeg(override_path: Option<&String>) -> PathBuf {
 
 /// The FFmpeg renders run for a Settings value, and the picked path that is
 /// not there, when it isn't.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Choice {
     pub path: String,
     pub missing: Option<String>,
+    /// For a missing pick that fell back to the bare `ffmpeg`: the PATH file
+    /// that runs, for the warning to name (#1658).
+    pub using: Option<String>,
 }
 
 /// [`choose_with`] on this machine: the bundled or PATH FFmpeg as the
@@ -72,11 +75,13 @@ pub(crate) fn choose_with(
         return Choice {
             path: fallback.to_string(),
             missing: None,
+            ..Default::default()
         };
     }
     let found = |path: String| Choice {
         path,
         missing: None,
+        ..Default::default()
     };
     if std::path::Path::new(picked).is_file() {
         return found(picked.to_string());
@@ -89,6 +94,9 @@ pub(crate) fn choose_with(
     Choice {
         path: if has_fallback { fallback } else { picked }.to_string(),
         missing: Some(picked.to_string()),
+        using: (has_fallback && fallback == "ffmpeg")
+            .then(|| on_path("ffmpeg"))
+            .flatten(),
     }
 }
 
@@ -119,7 +127,7 @@ fn announce_missing(app: &AppHandle, choice: &Choice) {
     let Some(picked) = &choice.missing else {
         return;
     };
-    let using = (choice.path != *picked).then_some(choice.path.as_str());
+    let using = (choice.path != *picked).then(|| choice.using.as_deref().unwrap_or(&choice.path));
     native::log_markdown(&crate::messages::render::ffmpeg_pick_missing(picked, using));
     let _ = app.emit(
         "render_ffmpeg_missing",
@@ -400,7 +408,8 @@ mod tests {
                 choose_with(&setting, "fb", true, &none_on_path),
                 Choice {
                     path: "fb".into(),
-                    missing: None
+                    missing: None,
+                    ..Default::default()
                 },
                 "{setting:?}"
             );
@@ -424,9 +433,19 @@ mod tests {
             choose_with(&picked, "fb", true, &none_on_path),
             Choice {
                 path: existing_file(),
-                missing: None
+                missing: None,
+                ..Default::default()
             }
         );
+    }
+
+    /// The warning names the FFmpeg that runs, not the bare `ffmpeg`.
+    #[test]
+    fn a_fallback_to_the_path_names_the_file_found_there() {
+        let found = |name: &str| (name == "ffmpeg").then(|| "C:/tools/ffmpeg.exe".to_string());
+        let choice = choose_with(&Some(GONE.into()), "ffmpeg", true, &found);
+        assert_eq!(choice.path, "ffmpeg");
+        assert_eq!(choice.using.as_deref(), Some("C:/tools/ffmpeg.exe"));
     }
 
     #[test]
@@ -437,7 +456,8 @@ mod tests {
             named,
             Choice {
                 path: "C:/tools/ffmpeg.exe".into(),
-                missing: None
+                missing: None,
+                ..Default::default()
             }
         );
         let other = choose_with(&Some("ffmpegx.exe".into()), "fb", true, &found);
@@ -452,6 +472,7 @@ mod tests {
         let stale = |p: &str| Choice {
             path: "fb".into(),
             missing: Some(p.into()),
+            ..Default::default()
         };
         let mut last = None;
         let said = (0..300)
@@ -462,6 +483,7 @@ mod tests {
         let working = Choice {
             path: "x".into(),
             missing: None,
+            ..Default::default()
         };
         assert!(!should_announce(&mut last, &working));
         assert!(should_announce(&mut last, &stale("B")), "broken again");
@@ -514,6 +536,7 @@ mod tests {
         let choice = Choice {
             path: "fb".into(),
             missing: Some("A".into()),
+            ..Default::default()
         };
         assert!(live.take_announce(&choice));
         assert!(!live.clone().take_announce(&choice));

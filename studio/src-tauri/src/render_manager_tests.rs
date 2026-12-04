@@ -349,13 +349,34 @@ fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
     assert_eq!(job_config(&config, &jobs[0], per_job()).ffmpeg_path, picked);
 }
 
-/// #1658: the settings line says when the picked file is not there.
+/// #1658, #1689: the settings line looks at no file, so a save of a path on a
+/// dead share is not held up behind it and cannot land after a newer save.
 #[test]
-fn the_ffmpeg_setting_line_says_when_the_file_is_missing() {
-    let line = crate::messages::render::ffmpeg_setting_changed(Some("Z:/gone/ffmpeg.exe"), false);
-    assert!(line.contains("no file there"), "{line}");
-    let none = crate::messages::render::ffmpeg_setting_changed(None, false);
+fn the_ffmpeg_setting_line_names_the_value_and_looks_at_no_file() {
+    let line =
+        crate::messages::render::ffmpeg_setting_changed(Some("//10.255.255.9/share/ffmpeg.exe"));
+    assert!(line.contains("ffmpeg.exe"), "{line}");
+    let none = crate::messages::render::ffmpeg_setting_changed(None);
     assert!(none.contains("bundled or PATH"), "{none}");
+}
+
+/// #1689: saves are applied in the order they take the lock; the live value
+/// follows the last one, whatever the paths cost to reach.
+#[test]
+fn the_newest_save_is_the_live_value() {
+    let live = RenderManager::new().ffmpeg();
+    live.saved(&None);
+    let slow = Some("//10.255.255.9/share/ffmpeg.exe".to_string());
+    // A file that exists, standing in for the real ffmpeg.exe.
+    let good = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let good = Some(good);
+    assert!(live.saved(&slow));
+    assert!(live.saved(&good));
+    let (config, _, _) = live.start_blocking(RenderConfig::default());
+    assert_eq!(Some(config.ffmpeg_path), good);
 }
 
 /// #1658: the once-per-batch line names the picked path and what runs instead,
