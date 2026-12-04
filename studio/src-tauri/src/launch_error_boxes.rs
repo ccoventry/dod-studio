@@ -101,6 +101,44 @@ enum BoxAction {
     Answer,
 }
 
+/// One thing `LiveEnv::act` does for a box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// Reports the box as it reads (log, toast, launch failed).
+    Report,
+    /// Reports it as the Steam box, whatever it reads.
+    ReportAsSteam,
+    /// Ends the launcher, its injectors and the box's game.
+    EndLaunch,
+    LogEndedForSteam,
+    LogAnsweredAssert,
+    LogAnswered,
+    /// Presses Ignore on the box.
+    Dismiss,
+}
+
+impl BoxAction {
+    /// What `LiveEnv::act` does for this action, in order. A launch that ends
+    /// for want of Steam is ended before it is reported: reporting marks the
+    /// launch failed, which re-enables the Review button, and a click then
+    /// must not meet the old game still running ("DoD Studio didn't start
+    /// it", #1624).
+    fn steps(self) -> &'static [Step] {
+        match self {
+            Self::Seen | Self::LeftToBatch => &[],
+            Self::Report => &[Step::Report],
+            Self::ReportAndEndForSteam => &[Step::EndLaunch, Step::Report, Step::LogEndedForSteam],
+            Self::ReportAsSteamEndAndAnswer => &[
+                Step::EndLaunch,
+                Step::ReportAsSteam,
+                Step::LogAnsweredAssert,
+                Step::Dismiss,
+            ],
+            Self::Answer => &[Step::LogAnswered, Step::Dismiss],
+        }
+    }
+}
+
 /// One launch's error-box watcher: which processes and game are its
 /// launch's, which boxes it has handled, and when it is done. Each watcher
 /// reads only its own launch's boxes, so two launches close together (#726's
@@ -413,30 +451,24 @@ impl LaunchEnv for LiveEnv {
     }
 
     fn act(&mut self, dialog: &ErrorDialog, action: BoxAction, launcher_pids: &[u32]) {
-        match action {
-            BoxAction::Seen | BoxAction::LeftToBatch => {}
-            BoxAction::Report => self.report(dialog, dialog.summary()),
-            BoxAction::ReportAndEndForSteam => {
-                self.report(dialog, dialog.summary());
-                self.end_launch(launcher_pids, dialog.pid);
-                log_markdown(&crate::messages::game_process::ended_game_after_steam_box(
-                    dialog.pid,
-                ));
-            }
-            BoxAction::ReportAsSteamEndAndAnswer => {
-                let summary = native::sys::dialogs::STEAM_AUTH_FAILURE_SUMMARY.to_string();
-                self.report(dialog, summary);
-                self.end_launch(launcher_pids, dialog.pid);
-                log_markdown(
+        for step in action.steps() {
+            match step {
+                Step::Report => self.report(dialog, dialog.summary()),
+                Step::ReportAsSteam => self.report(
+                    dialog,
+                    native::sys::dialogs::STEAM_AUTH_FAILURE_SUMMARY.to_string(),
+                ),
+                Step::EndLaunch => self.end_launch(launcher_pids, dialog.pid),
+                Step::LogEndedForSteam => log_markdown(
+                    &crate::messages::game_process::ended_game_after_steam_box(dialog.pid),
+                ),
+                Step::LogAnsweredAssert => log_markdown(
                     &crate::messages::game_process::answered_assert_without_steam(dialog.pid),
-                );
-                native::sys::dialogs::dismiss(dialog);
-            }
-            BoxAction::Answer => {
-                log_markdown(&crate::messages::game_process::answered_box_after_steam(
-                    dialog.full_text(),
-                ));
-                native::sys::dialogs::dismiss(dialog);
+                ),
+                Step::LogAnswered => log_markdown(
+                    &crate::messages::game_process::answered_box_after_steam(dialog.full_text()),
+                ),
+                Step::Dismiss => native::sys::dialogs::dismiss(dialog),
             }
         }
     }

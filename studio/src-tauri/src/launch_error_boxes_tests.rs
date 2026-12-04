@@ -163,6 +163,31 @@ fn the_steam_box_ends_the_launch_and_its_exits_box_is_answered() {
     );
 }
 
+/// #1624: reporting marks the launch failed, which re-enables the Review
+/// button; a launch ended for Steam is ended first, so a click never meets the
+/// old game still running.
+#[test]
+fn a_launch_ended_for_steam_is_ended_before_it_is_reported() {
+    let position = |action: BoxAction, step: Step| action.steps().iter().position(|s| *s == step);
+    for (action, report) in [
+        (BoxAction::ReportAndEndForSteam, Step::Report),
+        (BoxAction::ReportAsSteamEndAndAnswer, Step::ReportAsSteam),
+    ] {
+        let ended = position(action, Step::EndLaunch).expect("the launch is ended");
+        let reported = position(action, report).expect("the box is reported");
+        assert!(ended < reported, "{action:?}: {:?}", action.steps());
+    }
+    // Every other action ends nothing; a plain report only reports.
+    assert_eq!(BoxAction::Report.steps(), [Step::Report]);
+    assert!(
+        BoxAction::Answer
+            .steps()
+            .iter()
+            .all(|s| *s != Step::EndLaunch)
+    );
+    assert!(BoxAction::Seen.steps().is_empty() && BoxAction::LeftToBatch.steps().is_empty());
+}
+
 /// #1627 (1): the game ended for its Steam box is kept by pid and start
 /// time. A new game Windows gives the same pid is not the launch's, so the
 /// watcher never reads, let alone answers, its box.

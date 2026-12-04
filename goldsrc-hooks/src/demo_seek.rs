@@ -140,12 +140,14 @@
 //!
 //! ## Per build
 //!
-//! The pre-Anniversary and 25th Anniversary `DemoPlayer.dll`s are different
-//! compiles (138 KB and 48 KB) with the same interface: 47 slots in the HL SDK
-//! `IDemoPlayer.h` order, and the same field offsets. [`BUILDS`] names each by
-//! its PE timestamp and image size, and anything else is refused rather than
-//! trusted. `tools/verify_demo_seek_offsets.py` checks every slot and offset
-//! here against both DLLs.
+//! The pre-Anniversary, 25th Anniversary and 2017 pre-Anniversary (build 7561)
+//! `DemoPlayer.dll`s are different compiles (138 KB and 48 KB for the first two;
+//! the 2017 one has the first one's image size) with the same interface: 47
+//! slots in the HL SDK `IDemoPlayer.h` order, and the same field offsets.
+//! [`BUILDS`] names each by its PE timestamp and image size, and anything else
+//! is refused rather than trusted. `tools/verify_demo_seek_offsets.py` checks
+//! every slot and offset here against the two installs, and against the 2017
+//! build when given a tester's copy (`--build-7561 <folder>`).
 
 // The offsets are only read by the 32-bit build; a host build compiles them
 // for the tests alone.
@@ -590,6 +592,33 @@ struct Queued {
 }
 
 static QUEUED: std::sync::Mutex<Option<Queued>> = std::sync::Mutex::new(None);
+
+/// Held by every test that fills or empties [`QUEUED`], here and in
+/// `review_tests.rs` (#1624): the queue is one global, so two of them in
+/// parallel would see each other's seek.
+#[cfg(test)]
+pub(crate) static QUEUE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Queues a seek to `seconds` the way `start` does under `viewdemo`, for a
+/// test in another module.
+#[cfg(test)]
+pub(crate) fn queue_seek_for_test(seconds: f64) {
+    *lock_or_recover(&QUEUED) = Some(Queued {
+        name: SEEK_TO_NAME,
+        seconds,
+        relative: false,
+        then: None,
+        watch: Watch::default(),
+        queued: std::time::Instant::now(),
+        last_look: std::time::Instant::now(),
+    });
+}
+
+/// Whether a seek is waiting for its demo's load.
+#[cfg(test)]
+pub(crate) fn is_a_seek_queued() -> bool {
+    lock_or_recover(&QUEUED).is_some()
+}
 
 /// Drops a waiting seek, saying why: also a review taking over the load the
 /// seek waits for (#1578).

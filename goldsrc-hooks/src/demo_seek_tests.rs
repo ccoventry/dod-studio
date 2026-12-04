@@ -304,20 +304,24 @@ fn no_name_is_the_start_of_another() {
 
 #[test]
 fn the_builds_are_told_apart() {
-    assert_ne!(BUILDS[0].time_date_stamp, BUILDS[1].time_date_stamp);
+    // Every pair, so a build added later (the 2017 one was the third) can't
+    // copy another's stamp and size and be told apart by name only.
+    for (i, a) in BUILDS.iter().enumerate() {
+        for b in &BUILDS[i + 1..] {
+            assert!(
+                (a.time_date_stamp, a.size_of_image) != (b.time_date_stamp, b.size_of_image),
+                "{} and {} have the same stamp and size",
+                a.name,
+                b.name
+            );
+        }
+    }
 }
 
 #[test]
 fn a_seek_waiting_for_its_demo_is_dropped_when_cancelled() {
-    *lock_or_recover(&QUEUED) = Some(Queued {
-        name: SEEK_TO_NAME,
-        seconds: 605.0,
-        relative: false,
-        then: None,
-        watch: Watch::default(),
-        queued: std::time::Instant::now(),
-        last_look: std::time::Instant::now(),
-    });
+    let _held = lock_or_recover(&QUEUE_TEST_LOCK);
+    queue_seek_for_test(605.0);
     cancel_queued("a review took over the demo's load");
-    assert!(lock_or_recover(&QUEUED).is_none());
+    assert!(!is_a_seek_queued());
 }

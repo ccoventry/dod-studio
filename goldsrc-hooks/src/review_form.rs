@@ -400,15 +400,20 @@ pub(crate) fn title(
     parts.join(FORM_TITLE_SEP)
 }
 
-/// `text` in at most `room` characters, cut short with `...`; `None` when
-/// it is empty or less than [`FORM_PLAYER_MIN`] characters would show.
+/// `text` in at most `room` characters, whole when it fits, else cut short
+/// with `...`; `None` when it is empty or would be cut to less than
+/// [`FORM_PLAYER_MIN`] characters (#1624: a short name that fits is kept
+/// however little room there is).
 fn cut_to(text: &str, room: usize) -> Option<String> {
     const DOTS: &str = "...";
-    if text.is_empty() || room < FORM_PLAYER_MIN {
+    if text.is_empty() {
         return None;
     }
     if text.chars().count() <= room {
         return Some(text.to_string());
+    }
+    if room < FORM_PLAYER_MIN {
+        return None;
     }
     let kept: String = text.chars().take(room - DOTS.len()).collect();
     Some(format!("{}{DOTS}", kept.trim_end()))
@@ -423,6 +428,15 @@ mod tests {
         assert_eq!(cut_to("m00cat", FORM_PLAYER_MIN - 1), None);
         assert_eq!(cut_to("", 40), None);
         assert_eq!(cut_to("gorilla", 6).as_deref(), Some("gor..."));
+    }
+
+    #[test]
+    fn a_short_name_that_fits_stays_whatever_the_room_left() {
+        assert_eq!(cut_to("ski", FORM_PLAYER_MIN - 1).as_deref(), Some("ski"));
+        assert_eq!(cut_to("ski", 3).as_deref(), Some("ski"));
+        // One character short, and under the minimum: left out, not cut to a stub.
+        assert_eq!(cut_to("ski", 2), None);
+        assert_eq!(cut_to("ski", 0), None);
     }
 
     /// `ReviewForm.res`'s rows: title, Kills / from / to / count, Note / box,

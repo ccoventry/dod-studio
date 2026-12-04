@@ -323,6 +323,18 @@ fn waiting_for_a_load_in_progress_skips_the_frames_a_fresh_viewdemo_needs() {
     assert_ne!(generation(), before);
 }
 
+/// The user's `viewdemo; ds_demo_seek_to 10:05` queued a seek for the demo
+/// that is loading; the review takes that load over, so the seek must not fire
+/// on the review's demo when the load ends (#1578, #1624).
+#[test]
+fn taking_over_a_load_in_progress_drops_the_seek_queued_for_it() {
+    let _held = lock_or_recover(&crate::demo_seek::QUEUE_TEST_LOCK);
+    crate::demo_seek::queue_seek_for_test(605.0);
+    let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
+    wait_for_load_in_progress(&mut review);
+    assert!(!crate::demo_seek::is_a_seek_queued());
+}
+
 #[test]
 fn a_highlight_past_the_end_of_the_demo_read_is_refused() {
     assert_eq!(ends_too_soon(500.0, &[420.0, 430.0]), None);
