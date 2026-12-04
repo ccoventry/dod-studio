@@ -7,14 +7,16 @@
 //! game's drive), without a drive (`/Users/<name>`), through `\\?\`, a share
 //! (`\\PC\c$\Users\<name>`), MSYS or WSL (`/c/`, `/mnt/c/`), with doubled
 //! (JSON, `{:?}`) or URL-encoded (`%5C`, `%2F`) separators, or by its 8.3
-//! short name. Another account's profile folder name becomes `<user>`.
+//! short name. A profile kept outside `Users` (`E:\Profiles\<name>`) goes
+//! in the same forms after its own folder. Another account's profile
+//! folder name becomes `<user>`.
 //! Crash dumps are binary and masked instead ([`super::mask`]).
 //!
 //! Only path forms are replaced: the same word as a player's spray or clip
 //! name stays, and so do player names and SteamIDs, which are public in
 //! every demo (#934's decisions). Folder paths stay too; only the name goes.
 
-use super::identity::{Identity, USERS_FOLDER};
+use super::identity::{ENCODED_SEPARATORS, Identity, USERS_FOLDER, flattened, percent_encoded};
 
 /// What the user's profile folder is replaced with in a text file.
 pub const PROFILE_PLACEHOLDER: &str = "%USERPROFILE%";
@@ -24,9 +26,6 @@ pub const OTHER_USER_PLACEHOLDER: &str = "<user>";
 
 /// Folders under `Users` that are not an account: kept as they are.
 const SHARED_PROFILES: [&str; 4] = ["Public", "Default", "All Users", "Default User"];
-
-/// URL-encoded `\` and `/`.
-const ENCODED_SEPARATORS: [&str; 2] = ["%5c", "%2f"];
 
 /// The byte length of one separator at the start of `text`: `\`, `/`, or
 /// URL-encoded `%5C` / `%2F` in any case; 0 when there is none.
@@ -118,10 +117,11 @@ fn match_profile(text: &str, parts: &[&str]) -> Option<usize> {
     ends_a_name(&text[pos..]).then_some(pos)
 }
 
-/// How a `Users` segment is written before the name that follows it.
+/// How the folder a profile sits in (`Users`, or the one a profile kept
+/// elsewhere sits in) is written before the name that follows it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum UsersLead {
-    /// A path: separators after `Users` (`\Users\`, `/Users//`, `Users%5C`).
+enum FolderLead {
+    /// A path: separators after the folder (`\Users\`, `/Users//`, `Users%5C`).
     Path,
     /// A path flattened into one folder name with `-` for each separator
     /// (`c--Users-<name>-Repos`), as some tools name a folder after a path.
@@ -200,34 +200,107 @@ fn follows_a_drive_root(before: &str) -> bool {
     }
     let segment = head.rsplit(['\\', '/']).next().unwrap_or(head);
     let mut chars = segment.chars();
-    let letter = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
-    letter && matches!(chars.as_str(), "" | "$")
+    if !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    match chars.as_str() {
+        "$" => true,
+        "" => is_msys_drive(&head[..head.len() - segment.len()]),
+        _ => false,
+    }
 }
 
-/// The byte length of a `Users` segment and the separators after it at the
-/// start of `rest`, and how it is written; `None` when `rest` doesn't start
-/// one. `prev` is the character before `rest`.
-fn users_lead(rest: &str, prev: Option<char>) -> Option<(usize, UsersLead)> {
-    let head = rest.get(..USERS_FOLDER.len())?;
-    if !head.eq_ignore_ascii_case(USERS_FOLDER) {
-        return None;
+/// Whether `before` ends where a path starts: nothing, or a character that
+/// can't be inside a path (a space, a quote, `=`).
+fn starts_a_path(before: &str) -> bool {
+    before.chars().next_back().is_none_or(|c| {
+        !(c.is_alphanumeric() || matches!(c, '.' | ':' | '_' | '-' | '$' | '~' | '%'))
+    })
+}
+
+/// Folders whose one-letter subfolder is a Windows drive: WSL's `/mnt/c/`
+/// and Cygwin's `/cygdrive/c/`.
+const DRIVE_MOUNT_FOLDERS: [&str; 2] = ["mnt", "cygdrive"];
+
+/// Whether a one-letter folder after `above` is MSYS's, WSL's or Cygwin's
+/// drive: the first folder of a path (`/c/`, `-I/c/`, `file:///c/`,
+/// `host:/c/`), or the one after `mnt` or `cygdrive` anywhere
+/// (`\\wsl.localhost\<distro>\mnt\c\`). A one-letter folder deeper in a
+/// path (`D:/x/users/maps`) is an ordinary folder (#1621).
+fn is_msys_drive(above: &str) -> bool {
+    let root = trim_trailing_separators(above);
+    if root.len() == above.len() {
+        return false;
     }
-    let tail = &rest[USERS_FOLDER.len()..];
+    starts_a_path(root)
+        || ends_with_scheme_or_host(root)
+        || ends_with_flag(root)
+        || ends_with_drive_mount_folder(root)
+}
+
+/// Whether `root` ends with a scheme or a host and its `:` (`file:`,
+/// `host:`, `nas.local:`) that starts a path: two or more characters, so
+/// not a drive's letter (`D:`).
+fn ends_with_scheme_or_host(root: &str) -> bool {
+    let Some(head) = root.strip_suffix(':') else {
+        return false;
+    };
+    let word = head.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    head.len() - word.len() >= 2 && starts_a_path(word)
+}
+
+/// Whether `root` ends with a command-line flag that a path follows
+/// directly (`-I`, `--include`).
+fn ends_with_flag(root: &str) -> bool {
+    let head = root.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    if head.len() == root.len() || !head.ends_with('-') {
+        return false;
+    }
+    starts_a_path(head.trim_end_matches('-'))
+}
+
+/// Whether `root` ends with a [`DRIVE_MOUNT_FOLDERS`] folder that starts a
+/// segment.
+fn ends_with_drive_mount_folder(root: &str) -> bool {
+    DRIVE_MOUNT_FOLDERS.iter().any(|folder| {
+        let Some(at) = root.len().checked_sub(folder.len()) else {
+            return false;
+        };
+        let above = root.get(..at).unwrap_or_default();
+        root.get(at..)
+            .is_some_and(|t| t.eq_ignore_ascii_case(folder))
+            && (trim_trailing_separators(above).len() < above.len() || starts_a_path(above))
+    })
+}
+
+/// The byte length of the `folder` segment (`Users`, or the folder a
+/// profile kept elsewhere sits in) and the separators after it at the start
+/// of `rest`, and how it is written; `None` when `rest` doesn't start one.
+/// `prev` is the character before `rest`.
+fn folder_lead(rest: &str, prev: Option<char>, folder: &str) -> Option<(usize, FolderLead)> {
+    let len = match_word(rest, folder)?;
+    let tail = &rest[len..];
     let seps = separators_len(tail);
     if seps > 0 {
-        return Some((USERS_FOLDER.len() + seps, UsersLead::Path));
+        return Some((len + seps, FolderLead::Path));
     }
     let flattened = prev == Some('-') && tail.starts_with('-') && !tail.starts_with("--");
-    flattened.then_some((USERS_FOLDER.len() + 1, UsersLead::Flattened))
+    flattened.then_some((len + 1, FolderLead::Flattened))
 }
 
-/// The byte length of the user's own folder name (or its short name) at
-/// the start of `rest`, when it ends there.
-fn own_name_len(rest: &str, names: &[&str], lead: UsersLead) -> Option<usize> {
-    names.iter().find_map(|name| {
+/// The byte length of the user's own folder name (or its short name, or
+/// either URL-encoded, or after a flattened lead flattened too) at the
+/// start of `rest`, when it ends there.
+fn own_name_len(rest: &str, targets: &Targets<'_>, lead: FolderLead) -> Option<usize> {
+    let flat: &[String] = if lead == FolderLead::Flattened {
+        &targets.flat_names
+    } else {
+        &[]
+    };
+    targets.names.iter().chain(flat).find_map(|name| {
         let len = match_word(rest, name)?;
         let after = &rest[len..];
-        let ends = ends_a_name(after) || (lead == UsersLead::Flattened && after.starts_with('-'));
+        let ends = ends_a_name(after) || (lead == FolderLead::Flattened && after.starts_with('-'));
         ends.then_some(len)
     })
 }
@@ -293,13 +366,17 @@ fn drive_len_before(before: &str, drive: &str) -> usize {
     let Some(start) = trimmed.len().checked_sub(drive.len()) else {
         return 0;
     };
+    // `start` can fall inside a multi-byte character before the path
+    // (`日` right before `/Users/<name>`): `get` then finds nothing, where a
+    // slice would panic and, in a release build, close Studio (#1621).
     let is_drive = trimmed
         .get(start..)
         .is_some_and(|t| t.eq_ignore_ascii_case(drive));
-    let starts_a_word = trimmed[..start]
-        .chars()
-        .next_back()
-        .is_none_or(|c| !c.is_alphanumeric());
+    let starts_a_word = trimmed.get(..start).is_some_and(|head| {
+        head.chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric())
+    });
     if is_drive && starts_a_word {
         before.len() - start
     } else {
@@ -319,7 +396,99 @@ struct Replacement {
 /// goes by.
 struct Targets<'a> {
     parts: Vec<&'a str>,
-    names: Vec<&'a str>,
+    /// The profile's name and short name, and their URL-encoded forms
+    /// (`Jane%20Someone`).
+    names: Vec<String>,
+    /// The names as a flattened path writes them (`john-smith`), where
+    /// that differs: only matched after a flattened lead.
+    flat_names: Vec<String>,
+    /// The folder the profile sits in when it is not `Users` (a redirected
+    /// or domain profile, `E:\Profiles\<name>`), and its 8.3 short name:
+    /// the user's own name after either goes too, however the path reaches
+    /// it (#1621). For a profile right on a drive (`E:\<name>`), the forms
+    /// its drive takes outside a plain path: MSYS's, WSL's and Cygwin's
+    /// one-letter folder (`/e/`) and URL-encoded `E%3A`.
+    home_folders: Vec<String>,
+    /// A profile right on a drive as a flattened path starts it (`e--`).
+    flat_drive: Option<String>,
+}
+
+impl<'a> Targets<'a> {
+    fn new(parts: Vec<&'a str>, identity: &'a Identity) -> Self {
+        let own: Vec<&str> = parts
+            .last()
+            .copied()
+            .into_iter()
+            .chain(identity.short_name.as_deref())
+            .collect();
+        let mut names: Vec<String> = own.iter().map(|n| n.to_string()).collect();
+        // Each case form encoded: `%C3%A9` and `%C3%89` differ in their
+        // digits, not only in case.
+        for name in &own {
+            for form in [name.to_string(), name.to_lowercase(), name.to_uppercase()] {
+                if let Some(encoded) = percent_encoded(&form)
+                    && !names.contains(&encoded)
+                {
+                    names.push(encoded);
+                }
+            }
+        }
+        let flat_names = own
+            .iter()
+            .map(|n| flattened(n))
+            .filter(|f| !own.contains(&f.as_str()))
+            .collect();
+        let home_folders = identity
+            .home_folder()
+            .into_iter()
+            .chain(identity.home_short.as_deref())
+            .map(str::to_string)
+            .chain(identity.profile_drive_leads())
+            .collect();
+        Self {
+            parts,
+            names,
+            flat_names,
+            home_folders,
+            flat_drive: identity.profile_drive_flattened(),
+        }
+    }
+
+    /// The profile's drive, which only names the profile right before
+    /// `Users` or, when the profile is `<drive>\<folder>\<name>`, right
+    /// before its own folder; `""` otherwise.
+    fn drive_before_home_folder(&self) -> &'a str {
+        if self.parts.len() == 3 {
+            self.parts[0]
+        } else {
+            ""
+        }
+    }
+}
+
+/// The replacement for the user's own folder name after the profile's own
+/// folder kept outside `Users` (all of it, and its drive, become the
+/// placeholder); another account is only ever taken from `Users`.
+fn replace_home_folder_path(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replacement> {
+    let before = &text[..at];
+    let rest = &text[at..];
+    let flat_drive = targets.flat_drive.as_deref().and_then(|prefix| {
+        let len = match_word(rest, prefix)?;
+        Some((len, FolderLead::Flattened))
+    });
+    let mut leads = targets
+        .home_folders
+        .iter()
+        .filter_map(|folder| folder_lead(rest, before.chars().next_back(), folder))
+        .chain(flat_drive);
+    leads.find_map(|(lead_len, lead)| {
+        let len = own_name_len(&rest[lead_len..], targets, lead)?;
+        Some(Replacement {
+            back: drive_len_before(before, targets.drive_before_home_folder()),
+            len: lead_len + len,
+            with: PROFILE_PLACEHOLDER.to_string(),
+        })
+    })
 }
 
 /// The replacement for a `Users` segment at `at` followed by the user's own
@@ -328,9 +497,9 @@ struct Targets<'a> {
 fn replace_users_path(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replacement> {
     let before = &text[..at];
     let rest = &text[at..];
-    let (lead_len, lead) = users_lead(rest, before.chars().next_back())?;
+    let (lead_len, lead) = folder_lead(rest, before.chars().next_back(), USERS_FOLDER)?;
     let after = &rest[lead_len..];
-    if let Some(len) = own_name_len(after, &targets.names, lead) {
+    if let Some(len) = own_name_len(after, targets, lead) {
         return Some(Replacement {
             back: drive_len_before(before, targets.parts[0]),
             len: lead_len + len,
@@ -340,7 +509,7 @@ fn replace_users_path(text: &str, at: usize, targets: &Targets<'_>) -> Option<Re
     // Another account's name is only taken from a profiles folder: a
     // flattened name has no end we can trust, `Users` after a space can be
     // the end of `All Users`, and a `users` folder elsewhere is not one.
-    if lead == UsersLead::Flattened || !follows_a_drive_root(before) {
+    if lead == FolderLead::Flattened || !follows_a_drive_root(before) {
         return None;
     }
     let len = other_user_len(after)?;
@@ -364,7 +533,7 @@ fn replacement_at(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replac
     if !starts_a_segment(text, at) {
         return None;
     }
-    replace_users_path(text, at, targets)
+    replace_users_path(text, at, targets).or_else(|| replace_home_folder_path(text, at, targets))
 }
 
 /// `text` with every path to the user's profile folder replaced by
@@ -376,9 +545,7 @@ pub fn scrub_text(text: &str, identity: &Identity) -> String {
     let Some(parts) = profile_parts(&identity.profile) else {
         return text.to_string();
     };
-    let mut names: Vec<&str> = parts.last().into_iter().copied().collect();
-    names.extend(identity.short_name.as_deref());
-    let targets = Targets { parts, names };
+    let targets = Targets::new(parts, identity);
     let mut out = String::with_capacity(text.len());
     let mut copied_to = 0;
     let mut at = 0;
@@ -637,6 +804,190 @@ mod tests {
         let text =
             r"D:\Users\Public\a D:\Users\Default\b D:\Users\All Users\c D:\Users\Default User\d";
         assert_eq!(scrub(text), text);
+    }
+
+    #[test]
+    fn a_profile_outside_users_is_replaced_without_its_drive_and_relative() {
+        let identity = Identity::from_profile(r"E:\Profiles\Jane");
+        let cases = [
+            (r"E:\Profiles\Jane\x", r"%USERPROFILE%\x"),
+            (
+                "load /Profiles/Jane/AppData/x.dem",
+                "load /%USERPROFILE%/AppData/x.dem",
+            ),
+            (
+                r"dod\../../../Profiles/jane/Downloads/a.dem",
+                r"dod\../../../%USERPROFILE%/Downloads/a.dem",
+            ),
+            (
+                r#"{"p":"\\Profiles\\JANE\\x"}"#,
+                r#"{"p":"\\%USERPROFILE%\\x"}"#,
+            ),
+            ("Profiles%5CJane%5Cx", "%USERPROFILE%%5Cx"),
+            (
+                r"Temp\c--Profiles-Jane-Repos\x",
+                r"Temp\c--%USERPROFILE%-Repos\x",
+            ),
+        ];
+        for (text, want) in cases {
+            assert_eq!(scrub_text(text, &identity), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_profile_outside_users_keeps_other_folders_and_longer_names() {
+        let identity = Identity::from_profile(r"E:\Profiles\Jane");
+        for text in [
+            r"E:\Profiles\Janet\x",
+            r"E:\Profiles\Other\x",
+            "jane said hi",
+        ] {
+            assert_eq!(scrub_text(text, &identity), text);
+        }
+    }
+
+    #[test]
+    fn a_profile_outside_users_takes_its_short_name_with_its_drive() {
+        let identity = Identity {
+            short_name: Some("JANESO~1".to_string()),
+            ..Identity::from_profile(r"E:\Profiles\Jane Someone")
+        };
+        assert_eq!(
+            scrub_text(r"temp E:\Profiles\JANESO~1\Temp\x", &identity),
+            r"temp %USERPROFILE%\Temp\x"
+        );
+    }
+
+    #[test]
+    fn a_one_letter_folder_before_users_is_not_a_drive() {
+        for text in [
+            r"D:/x/users/maps/y",
+            r"D:\Games\x\users\maps\y",
+            "a/b/users/c",
+        ] {
+            assert_eq!(scrub(text), text);
+        }
+        assert_eq!(scrub(r#""/c/Users/Other/x""#), r#""/c/Users/<user>/x""#);
+        assert_eq!(scrub("cd /mnt/d/Users/Other"), "cd /mnt/d/Users/<user>");
+    }
+
+    #[test]
+    fn a_flattened_path_hides_a_name_with_a_dot_or_a_space() {
+        for (profile, text, want) in [
+            (
+                r"D:\Users\john.smith",
+                r"Temp\c--Users-john-smith-Repos-x",
+                r"Temp\c--%USERPROFILE%-Repos-x",
+            ),
+            (
+                r"D:\Users\Jane Someone",
+                r"Temp\c--Users-Jane-Someone-Repos-x",
+                r"Temp\c--%USERPROFILE%-Repos-x",
+            ),
+        ] {
+            assert_eq!(scrub_text(text, &Identity::from_profile(profile)), want);
+        }
+        // Only after a flattened lead: a path keeps a different account.
+        assert_eq!(
+            scrub_text(
+                r"D:\Users\john-smith\x",
+                &Identity::from_profile(r"D:\Users\john.smith")
+            ),
+            r"D:\Users\<user>\x"
+        );
+    }
+
+    #[test]
+    fn a_url_encoded_name_with_a_space_is_replaced_without_a_drive() {
+        let identity = Identity::from_profile(r"D:\Users\Jane Someone");
+        assert_eq!(
+            scrub_text("GET /Users/Jane%20Someone/x", &identity),
+            "GET /%USERPROFILE%/x"
+        );
+        assert_eq!(
+            scrub_text("D%3A%5CUsers%5CJane%20Someone%5Cx", &identity),
+            "D%3A%5C%USERPROFILE%%5Cx"
+        );
+    }
+
+    #[test]
+    fn another_account_after_a_cygwin_wsl_url_host_or_flag_drive_becomes_user() {
+        for (text, want) in [
+            ("/cygdrive/c/Users/Other/x", "/cygdrive/c/Users/<user>/x"),
+            (
+                r"\\wsl.localhost\Ubuntu\mnt\c\Users\Other\x",
+                r"\\wsl.localhost\Ubuntu\mnt\c\Users\<user>\x",
+            ),
+            ("file:///c/Users/Other/x", "file:///c/Users/<user>/x"),
+            ("nas:/c/Users/Other/x", "nas:/c/Users/<user>/x"),
+            ("gcc -I/c/Users/Other/inc", "gcc -I/c/Users/<user>/inc"),
+        ] {
+            assert_eq!(scrub(text), want, "{text}");
+        }
+        assert_eq!(scrub("D:/x/users/maps/y"), "D:/x/users/maps/y");
+    }
+
+    #[test]
+    fn a_profile_folders_short_name_is_replaced_too() {
+        let identity = Identity {
+            home_short: Some("USERPR~1".to_string()),
+            ..Identity::from_profile(r"E:\UserProfiles\Jane")
+        };
+        assert_eq!(
+            scrub_text(r"temp E:\USERPR~1\Jane\AppData\Local\Temp\x", &identity),
+            r"temp %USERPROFILE%\AppData\Local\Temp\x"
+        );
+    }
+
+    #[test]
+    fn a_deeper_profiles_drive_stays_before_its_folder() {
+        let identity = Identity::from_profile(r"E:\Corp\Profiles\Jane");
+        assert_eq!(
+            scrub_text(r"E:\Profiles\Jane\x", &identity),
+            r"E:\%USERPROFILE%\x"
+        );
+        assert_eq!(
+            scrub_text(r"E:\Corp\Profiles\Jane\x", &identity),
+            r"%USERPROFILE%\x"
+        );
+    }
+
+    #[test]
+    fn a_multi_byte_character_right_before_a_driveless_path_does_not_panic() {
+        assert_eq!(scrub(r"日\Users\Name\x"), r"日\%USERPROFILE%\x");
+        assert_eq!(scrub("demos 😀/users/name/x"), "demos 😀/%USERPROFILE%/x");
+        assert_eq!(
+            scrub_text(
+                r"日\Profiles\Jane\x",
+                &Identity::from_profile(r"E:\Profiles\Jane")
+            ),
+            r"日\%USERPROFILE%\x"
+        );
+    }
+
+    #[test]
+    fn a_profile_right_on_a_drive_is_replaced_in_its_other_drive_forms() {
+        let identity = Identity::from_profile(r"E:\Jane");
+        for (text, want) in [
+            ("E%3A%5CJane%5Cx", "%USERPROFILE%%5Cx"),
+            ("/e/Jane/x", "/%USERPROFILE%/x"),
+            ("/mnt/e/Jane/x", "/mnt/%USERPROFILE%/x"),
+            (r"Temp\e--Jane-Repos-x", r"Temp\%USERPROFILE%-Repos-x"),
+            (r"\\BOX\e$\Jane\x", r"\\BOX\%USERPROFILE%\x"),
+            (r"E:\Jane\x", r"%USERPROFILE%\x"),
+            (r"E:\Janet\x", r"E:\Janet\x"),
+        ] {
+            assert_eq!(scrub_text(text, &identity), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_upper_cased_url_encoded_non_ascii_name_is_replaced() {
+        let identity = Identity::from_profile(r"D:\Users\José");
+        assert_eq!(
+            scrub_text("GET /USERS/JOS%C3%89/x and /users/jos%c3%a9/y", &identity),
+            "GET /%USERPROFILE%/x and /%USERPROFILE%/y"
+        );
     }
 
     #[test]
