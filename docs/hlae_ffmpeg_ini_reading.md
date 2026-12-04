@@ -2,7 +2,7 @@
 
 HLAE reads `ffmpeg.ini` with `GetPrivateProfileStringW("Ffmpeg", "Path")`. Studio's HLAE FFmpeg row (`native/src/shared/hlae_ffmpeg.rs`, `decode_ini` and `parse_ini_path`) has to give the answer HLAE will get, or the row says Linked for a file HLAE reads no path from (or Missing for one it runs). #1572 and #1622.
 
-Measured on Windows 11 (build 26300) by writing about 250 small ini files and comparing Windows' answer with the reader. The Rust test `the_reader_agrees_with_windows_on_every_measured_case` (`#[ignore]`d, Windows only) repeats the main cases against Windows itself.
+Measured on Windows 11 (build 26300) by writing about 250 small ini files and comparing Windows' answer with the reader. The Rust test `the_reader_agrees_with_windows_on_every_measured_case` (Windows only) repeats the main cases against Windows itself.
 
 ## Decoding
 

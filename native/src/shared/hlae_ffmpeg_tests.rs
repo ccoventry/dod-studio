@@ -658,6 +658,8 @@ fn a_utf16_ini_with_an_odd_length_reads_as_no_path_as_on_windows() {
     assert_eq!(parse_ini_path(&decode_ini(&unmarked)), None);
 }
 
+// Windows' own judgement of an unmarked file; off Windows the reader's rule is Studio's.
+#[cfg(windows)]
 #[test]
 fn a_long_non_latin_comment_up_top_of_an_unmarked_utf16_ini_is_read() {
     // 40 Cyrillic letters, 80 and 600 CJK characters: more than half of the
@@ -739,10 +741,10 @@ fn windows_reads(dir: &Path, name: &str, data: &[u8]) -> Option<PathBuf> {
 }
 
 /// The reader against Windows itself, over the cases the fixes came from
-/// (`docs/hlae_ffmpeg_ini_reading.md`). Run with `--ignored` on Windows.
+/// (`docs/hlae_ffmpeg_ini_reading.md`), so a change in Windows' judgement or
+/// in the reader shows in CI.
 #[cfg(windows)]
 #[test]
-#[ignore = "asks Windows' GetPrivateProfileStringW; run by hand on Windows"]
 fn the_reader_agrees_with_windows_on_every_measured_case() {
     let dir = scratch("windows_ini");
     let base = "[Ffmpeg]\r\nPath=C:\\x\\ffmpeg.exe\r\n";
@@ -757,6 +759,8 @@ fn the_reader_agrees_with_windows_on_every_measured_case() {
     let long_cjk = u16le(&format!(";{}\r\n{base}", "\u{4e2d}\u{6587}".repeat(40)));
     let long_cyr = u16le(&format!("; {}\r\n{base}", "\u{41f}".repeat(40)));
     let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("empty", Vec::new()),
+        ("two_bytes", b"AB".to_vec()),
         ("ansi", base.as_bytes().to_vec()),
         ("ansi_lf", base.replace("\r\n", "\n").into_bytes()),
         ("utf16_marked", marked),
