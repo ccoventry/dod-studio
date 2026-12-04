@@ -1,7 +1,7 @@
 // global-setup.js's choice of temp folders to remove (#1595): only
 // Playwright's own, and only ones no run can still be using.
-import { test, expect } from '@playwright/test';
-import { staleRunFolders } from './global-setup.js';
+import { test, expect } from 'vitest';
+import { staleRunFolders } from '../tests/e2e/global-setup.js';
 
 const HOUR = 60 * 60 * 1000;
 const now = 100 * HOUR;

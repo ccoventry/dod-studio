@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::download_cancel::CancelledJob;
-use crate::map_builds_manager::game_root;
+use crate::game_folder::game_root;
 use native::maps::map_wads;
 use native::maps::wad_fetch::{self, WadSource, WadSources, WadStep};
 use native::utils::download::{Control, STALL_LIMIT};
@@ -130,7 +130,7 @@ pub fn cancel_wad_download(job: u64) {
 /// [`STALL_LIMIT`] counts as failing; [`cancel_wad_download`] with the same
 /// `job` stops it, each WAD left out answering with the cancel's error.
 #[tauri::command]
-pub async fn get_missing_wads(
+pub async fn fetch_missing_wads(
     app: tauri::AppHandle,
     wads: Vec<String>,
     game_path: String,
@@ -186,7 +186,7 @@ pub async fn get_missing_wads(
             stall: STALL_LIMIT,
             is_cancelled: &is_cancelled,
         };
-        let results = wad_fetch::get_wads(&wads, &addon, &sources, control, &mut emit);
+        let results = wad_fetch::fetch_wads(&wads, &addon, &sources, control, &mut emit);
         Ok(wads
             .iter()
             .zip(results)

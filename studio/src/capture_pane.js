@@ -933,7 +933,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     listeningForExternalErrors = true;
     // The missing-WAD Fatal Error names the WAD and offers it (#1592).
     listen('external_error', (event) => {
-      showErrorBox(event.payload);
+      showErrorBox(event.payload, { gamePath: () => document.querySelector('#hl-path-input')?.value?.trim() || '' });
     });
     // Deleted takes free space on the Destinations drives: "Capture Output
     // Free" reads it again (the backend's free-space cache is already dropped).

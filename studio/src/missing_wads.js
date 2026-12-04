@@ -9,7 +9,7 @@
 // by itself (wad_fetch, #1616), so a stall never holds the queue.
 
 import { listen } from '@tauri-apps/api/event';
-import { cancelWadDownload, demoMissingWads, getMissingWads, logFrontendEvent } from './ipc_bridge.js';
+import { cancelWadDownload, demoMissingWads, fetchMissingWads, logFrontendEvent } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { downloadJobId, showBytes, showSliding } from './download_progress.js';
@@ -29,9 +29,6 @@ export function onWadsArrived(fn) {
   arrivedListeners.add(fn);
   return () => arrivedListeners.delete(fn);
 }
-
-/** The hl.exe path as typed in Configuration now. */
-const readHlPath = () => document.querySelector('#hl-path-input')?.value?.trim() || '';
 
 /** The panel that shows a download's step, bar and Cancel, bottom left,
  *  made on first use and removed when the download ends. */
@@ -68,7 +65,7 @@ function aborted(signal) {
  * like its Cancel button, or skips it when it fires while the call waits.
  * Resolves to the WADs still missing (empty when every one arrived).
  */
-export async function getWads(wads, gamePath, { get = (...a) => getMissingWads(...a), toast = showToast, cancel = (...a) => cancelWadDownload(...a), signal = null } = {}) {
+export async function fetchWads(wads, gamePath, { get = (...a) => fetchMissingWads(...a), toast = showToast, cancel = (...a) => cancelWadDownload(...a), signal = null } = {}) {
   // Two downloads of one WAD would race onto the same file. A signal that
   // fires while this waits ends the wait at once: nothing of it runs yet.
   while (running && !signal?.aborted) await Promise.race([running.catch(() => {}), aborted(signal)]);
@@ -82,7 +79,7 @@ export async function getWads(wads, gamePath, { get = (...a) => getMissingWads(.
   }
 }
 
-// The backend logs each WAD and how long it all took (wad_fetch::get_wads).
+// The backend logs each WAD and how long it all took (wad_fetch::fetch_wads).
 async function runDownload(wads, gamePath, { get, toast, cancel, signal }) {
   if (!wads.length) return [];
   const job = downloadJobId();
@@ -154,7 +151,7 @@ async function check(demoPaths, gamePath, find) {
  * to go on: nothing is missing, the check failed, every WAD arrived, or the
  * user chose to anyway.
  */
-export async function confirmMissingWads(demoPaths, gamePath, { find = (...a) => demoMissingWads(...a), confirm = themedConfirm, get = getWads } = {}) {
+export async function confirmMissingWads(demoPaths, gamePath, { find = (...a) => demoMissingWads(...a), confirm = themedConfirm, get = fetchWads } = {}) {
   const found = await check(demoPaths, gamePath, find);
   if (found.length === 0) return true;
   const S = STRINGS.MAP_WADS;
@@ -184,7 +181,7 @@ export async function confirmMissingWads(demoPaths, gamePath, { find = (...a) =>
  * a Get WADs button) and the activity log. Resolves to their paths, an
  * empty set when there are none or the check failed.
  */
-export async function leaveOutOfReview(demoPaths, gamePath = readHlPath(), { find = (...a) => demoMissingWads(...a), toast = showToast, log = (...a) => logFrontendEvent(...a), get = getWads } = {}) {
+export async function leaveOutOfReview(demoPaths, gamePath, { find = (...a) => demoMissingWads(...a), toast = showToast, log = (...a) => logFrontendEvent(...a), get = fetchWads } = {}) {
   const found = await check(demoPaths, gamePath, find);
   const line = reviewLeftOutLine(found);
   if (!line) return new Set();
@@ -200,7 +197,7 @@ export async function leaveOutOfReview(demoPaths, gamePath = readHlPath(), { fin
  * missing-WAD Fatal Error, the toast names the WAD and offers to get it;
  * any other box shows as it is. Returns whether it was a missing WAD.
  */
-export function showErrorBox(text, { toast = showToast, get = getWads, gamePath = readHlPath } = {}) {
+export function showErrorBox(text, { toast = showToast, get = fetchWads, gamePath } = {}) {
   const wad = wadFromErrorText(text);
   if (!wad) {
     toast(String(text || ''), 'error', 15000);

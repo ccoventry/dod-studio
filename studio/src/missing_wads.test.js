@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
-vi.mock('./ipc_bridge.js', () => ({ demoMissingWads: vi.fn(), getMissingWads: vi.fn(), logFrontendEvent: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ demoMissingWads: vi.fn(), fetchMissingWads: vi.fn(), logFrontendEvent: vi.fn() }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-import { confirmMissingWads, getWads, leaveOutOfReview, onWadsArrived, showErrorBox } from './missing_wads.js';
+import { confirmMissingWads, fetchWads, leaveOutOfReview, onWadsArrived, showErrorBox } from './missing_wads.js';
 import { STRINGS } from './strings.js';
 
 const found = (demoName, mapName, wads) => ({ demoPath: `C:/d/${demoName}`, demoName, mapName, wads });
@@ -104,7 +104,7 @@ describe('getting the WADs (#1592)', () => {
     ]);
     const arrived = vi.fn();
     const stop = onWadsArrived(arrived);
-    expect(await getWads(['a.wad', 'b.wad'], 'C:/g/hl.exe', { get, toast })).toEqual(['b.wad']);
+    expect(await fetchWads(['a.wad', 'b.wad'], 'C:/g/hl.exe', { get, toast })).toEqual(['b.wad']);
     stop();
     expect(toast).toHaveBeenCalledWith(STRINGS.MAP_WADS.gotToast('a.wad', 'copy'), 'success');
     expect(toast).toHaveBeenCalledWith(STRINGS.MAP_WADS.failedToast('b.wad', 'not found'), 'error', 10000);
@@ -122,8 +122,8 @@ describe('getting the WADs (#1592)', () => {
       order.push('second');
       return [{ name: 'a.wad', source: 'alreadyThere' }];
     });
-    const a = getWads(['a.wad'], 'g', { get: first, toast: vi.fn() });
-    const b = getWads(['a.wad'], 'g', { get: second, toast: vi.fn() });
+    const a = fetchWads(['a.wad'], 'g', { get: first, toast: vi.fn() });
+    const b = fetchWads(['a.wad'], 'g', { get: second, toast: vi.fn() });
     await Promise.resolve();
     expect(second).not.toHaveBeenCalled();
     order.push('first');
@@ -147,7 +147,7 @@ describe('cancelling Get WADs (#1616)', () => {
       expect(job).toBeGreaterThan(0);
     }));
     const abort = new AbortController();
-    const done = getWads(['a.wad', 'b.wad'], 'g', { get, toast, cancel, signal: abort.signal });
+    const done = fetchWads(['a.wad', 'b.wad'], 'g', { get, toast, cancel, signal: abort.signal });
     await vi.waitFor(() => expect(get).toHaveBeenCalled());
     abort.abort();
     abort.abort();
@@ -168,8 +168,8 @@ describe('cancelling Get WADs (#1616)', () => {
     }));
     const second = vi.fn(async () => []);
     const abort = new AbortController();
-    const a = getWads(['a.wad'], 'g', { get: first, toast: vi.fn(), cancel: vi.fn() });
-    const b = getWads(['b.wad'], 'g', { get: second, toast: vi.fn(), cancel: vi.fn(), signal: abort.signal });
+    const a = fetchWads(['a.wad'], 'g', { get: first, toast: vi.fn(), cancel: vi.fn() });
+    const b = fetchWads(['b.wad'], 'g', { get: second, toast: vi.fn(), cancel: vi.fn(), signal: abort.signal });
     abort.abort();
     await vi.waitFor(() => expect(first).toHaveBeenCalled());
     release();
@@ -185,8 +185,8 @@ describe('cancelling Get WADs (#1616)', () => {
       jobs.push(job);
       return [];
     });
-    await getWads(['a.wad'], 'g', { get, toast: vi.fn(), cancel: vi.fn() });
-    await getWads(['a.wad'], 'g', { get, toast: vi.fn(), cancel: vi.fn() });
+    await fetchWads(['a.wad'], 'g', { get, toast: vi.fn(), cancel: vi.fn() });
+    await fetchWads(['a.wad'], 'g', { get, toast: vi.fn(), cancel: vi.fn() });
     expect(jobs[0]).not.toEqual(jobs[1]);
   });
 });
@@ -200,9 +200,9 @@ describe('a Get WADs waiting its turn (#1641 review)', () => {
     }));
     const second = vi.fn(async () => []);
     const abort = new AbortController();
-    const a = getWads(['a.wad'], 'g', { get: first, toast: vi.fn(), cancel: vi.fn() });
+    const a = fetchWads(['a.wad'], 'g', { get: first, toast: vi.fn(), cancel: vi.fn() });
     await vi.waitFor(() => expect(first).toHaveBeenCalled());
-    const b = getWads(['b.wad'], 'g', { get: second, toast: vi.fn(), cancel: vi.fn(), signal: abort.signal });
+    const b = fetchWads(['b.wad'], 'g', { get: second, toast: vi.fn(), cancel: vi.fn(), signal: abort.signal });
     abort.abort();
     expect(await b).toEqual(['b.wad']);
     expect(second).not.toHaveBeenCalled();

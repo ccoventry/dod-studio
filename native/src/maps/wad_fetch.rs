@@ -175,7 +175,7 @@ fn file_named(dir: &Path, lower_name: &str) -> Option<PathBuf> {
 /// left as it is. Tells `on_step` about every chunk. A mirror that sends
 /// nothing for `control.stall` counts as failing; a cancel stops it without
 /// trying the other installs.
-pub fn get_wad(
+pub fn fetch_wad(
     name: &str,
     addon_dir: &Path,
     sources: &WadSources,
@@ -329,12 +329,12 @@ fn install(addon_dir: &Path, name: &str, body: &[u8]) -> Result<PathBuf, GetWadE
     Ok(target)
 }
 
-/// [`get_wad`] for each of `names` in turn, into `addon_dir`, logging the
+/// [`fetch_wad`] for each of `names` in turn, into `addon_dir`, logging the
 /// start, each WAD's outcome and the end with how long it took.
 /// `on_step(index, step)` hears each WAD's chunks (`index` from 0). Once
 /// `control` is cancelled, the WAD in hand and every later one answer
 /// [`GetWadError::Cancelled`].
-pub fn get_wads(
+pub fn fetch_wads(
     names: &[String],
     addon_dir: &Path,
     sources: &WadSources,
@@ -350,7 +350,7 @@ pub fn get_wads(
             let result = if (control.is_cancelled)() {
                 Err(GetWadError::Cancelled)
             } else {
-                get_wad(name, addon_dir, sources, control, &mut |step| {
+                fetch_wad(name, addon_dir, sources, control, &mut |step| {
                     on_step(index, step)
                 })
             };

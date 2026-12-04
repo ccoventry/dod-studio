@@ -895,6 +895,13 @@ pub fn player_object() -> Option<*mut std::ffi::c_void> {
     None
 }
 
+/// The demo player and the engine build it was found in, or why there is
+/// none to trust; for modules that read a slot of the player themselves.
+#[cfg(target_arch = "x86")]
+pub(crate) fn player_and_build() -> Result<(*mut std::ffi::c_void, &'static Build), String> {
+    player::find()
+}
+
 pub fn clock() -> Option<Clock> {
     #[cfg(target_arch = "x86")]
     return player::clock();
@@ -965,7 +972,7 @@ pub unsafe extern "C" fn seek_by() {
 }
 
 #[cfg(target_arch = "x86")]
-pub(crate) mod player {
+mod player {
     use std::ffi::c_void;
 
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
