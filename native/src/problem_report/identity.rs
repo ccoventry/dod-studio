@@ -20,6 +20,10 @@ pub struct Identity {
     /// This PC's name (`COMPUTERNAME`): a crash dump's memory holds it in
     /// more places than its environment block.
     pub computer_name: Option<String>,
+    /// The Steam account last signed in on this PC (Steam's
+    /// `AutoLoginUser`): the game's memory holds it outside the
+    /// `SteamUser=` variable too (#1621).
+    pub steam_login: Option<String>,
 }
 
 impl Identity {
@@ -39,6 +43,21 @@ impl Identity {
             .rfind(|p| !p.is_empty() && !p.ends_with(':'))
     }
 
+    /// The folder the profile sits in when it is not `Users` (a redirected
+    /// or domain profile, `E:\Profiles\<name>`), so its name is hidden after
+    /// that folder too (#1621). `None` under `Users` or right on a drive.
+    pub fn home_folder(&self) -> Option<&str> {
+        let mut parts = self
+            .profile
+            .split(['\\', '/'])
+            .filter(|p| !p.is_empty())
+            .rev();
+        parts.next()?;
+        parts
+            .next()
+            .filter(|f| !f.ends_with(':') && !f.eq_ignore_ascii_case(USERS_FOLDER))
+    }
+
     /// This PC's identity: `%USERPROFILE%` (or the home folder), its short
     /// name and ANSI form, and `COMPUTERNAME`.
     pub fn for_this_pc() -> Self {
@@ -55,6 +74,7 @@ impl Identity {
             identity.ansi_name = win::ansi_bytes(&long).filter(|ansi| ansi != long.as_bytes());
         }
         identity.computer_name = std::env::var("COMPUTERNAME").ok().filter(|n| !n.is_empty());
+        identity.steam_login = crate::sys::steam::last_login();
         identity
     }
 }
@@ -152,6 +172,18 @@ mod tests {
         );
         assert_eq!(Identity::from_profile(r"C:\").profile_name(), None);
         assert_eq!(Identity::from_profile("").profile_name(), None);
+    }
+
+    #[test]
+    fn the_home_folder_is_only_a_folder_other_than_users() {
+        let home = |p: &str| Identity::from_profile(p).home_folder().map(str::to_string);
+        assert_eq!(home(r"E:\Profiles\Jane").as_deref(), Some("Profiles"));
+        assert_eq!(home(r"\\server\home\jane\").as_deref(), Some("home"));
+        assert_eq!(home(r"D:\Users\Name"), None);
+        assert_eq!(home(r"D:\USERS\Name"), None);
+        assert_eq!(home(r"E:\Jane"), None);
+        assert_eq!(home(r"C:\"), None);
+        assert_eq!(home(""), None);
     }
 
     #[test]

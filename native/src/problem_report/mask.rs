@@ -6,25 +6,34 @@
 //! file keeps its length. Hidden, in both the 8-bit and the UTF-16 forms
 //! Windows keeps text in, at any offset:
 //! - the profile folder's name (and its 8.3 short name) after a `Users`
-//!   segment and any run of `\` or `/` (a JSON path doubles them);
+//!   segment, or after the folder a profile kept elsewhere sits in
+//!   (`E:\Profiles\<name>`), and any run of `\`, `/` or URL-encoded `%5C`
+//!   / `%2F` (a JSON path doubles them), or flattened into one folder name
+//!   (`c--Users-<name>-`);
 //! - the values of the environment variables that name the account, the PC
 //!   or the Steam sign-in ([`ACCOUNT_VARIABLES`]);
-//! - this PC's name as a word of its own, when it is long enough not to
-//!   turn up by chance ([`MIN_BARE_PC_NAME_CHARS`]).
+//! - this PC's name and the Steam sign-in as words of their own, when they
+//!   are long enough not to turn up by chance ([`MIN_BARE_WORD_CHARS`]); a
+//!   shorter PC name only as a share's host (`\\PC\share`).
 //!
 //! Like the text scrub ([`super::scrub`]), the user name is masked only in
-//! a path or a variable, never as a bare word (#934's decisions).
+//! a path or a variable, never as a bare word (#934's decisions). A PC name
+//! or sign-in glued to an ASCII letter, digit, `-` or `_` is not a word of
+//! its own and stays (#1621: the dialog's privacy line says so).
 
 use super::identity::{Identity, USERS_FOLDER};
 
 /// What a masked unit becomes.
 const MASK: u8 = b'x';
 
-/// The shortest PC name masked outside a variable. A short or everyday name
-/// (`PC`, `GAME`, `STEAM`) turns up inside module names and code bytes, and
-/// masking it there would spoil the dump for nothing; Windows' own names
-/// (`DESKTOP-A1B2C3D`) are longer.
-const MIN_BARE_PC_NAME_CHARS: usize = 6;
+/// The shortest PC name or Steam sign-in masked as a bare word. A short or
+/// everyday name (`PC`, `GAME`, `STEAM`) turns up inside module names and
+/// code bytes, and masking it there would spoil the dump for nothing;
+/// Windows' own names (`DESKTOP-A1B2C3D`) are longer.
+const MIN_BARE_WORD_CHARS: usize = 6;
+
+/// URL-encoded `\` and `/`.
+const ENCODED_SEPARATORS: [&str; 2] = ["%5c", "%2f"];
 
 /// Environment variables whose values name the account, the PC or the
 /// Steam sign-in. Matched in any case.
@@ -128,14 +137,53 @@ fn match_literal(units: &Units<'_>, at: usize, literal: &[u16]) -> Option<usize>
     Some(pos)
 }
 
-/// The offset past a run of one or more `\` or `/` at `at`, or `None`.
-fn match_separators(units: &Units<'_>, at: usize) -> Option<usize> {
-    let step = units.width.bytes();
+/// Whether the unit at `at` is `ch`.
+fn unit_is(units: &Units<'_>, at: usize, ch: u8) -> bool {
+    units.get(at) == Some(u16::from(ch))
+}
+
+/// The offset past one `\`, `/`, `%5C` or `%2F` at `at`, or `None`.
+fn match_separator(units: &Units<'_>, at: usize, encoded: &[Vec<u16>]) -> Option<usize> {
+    if unit_is(units, at, b'\\') || unit_is(units, at, b'/') {
+        return Some(at + units.width.bytes());
+    }
+    encoded.iter().find_map(|e| match_literal(units, at, e))
+}
+
+/// The offset past a run of one or more separators at `at`, or `None`.
+fn match_separators(units: &Units<'_>, at: usize, encoded: &[Vec<u16>]) -> Option<usize> {
     let mut pos = at;
-    while matches!(units.get(pos), Some(u) if u == u16::from(b'\\') || u == u16::from(b'/')) {
-        pos += step;
+    while let Some(next) = match_separator(units, pos, encoded) {
+        pos = next;
     }
     (pos > at).then_some(pos)
+}
+
+/// The offset past the `-` that ends `folder` (which runs from `at` to
+/// `end`) in a path flattened into one folder name (`c--Users-<name>-`),
+/// or `None`.
+fn match_flattened(units: &Units<'_>, at: usize, end: usize) -> Option<usize> {
+    let step = units.width.bytes();
+    let after_dash = at
+        .checked_sub(step)
+        .is_some_and(|b| unit_is(units, b, b'-'));
+    let single = unit_is(units, end, b'-') && !unit_is(units, end + step, b'-');
+    (after_dash && single).then_some(end + step)
+}
+
+/// The offset where a profile name starts when one of the `folders` (each
+/// encoded, `Users` and any folder a profile is kept in) and its
+/// separators start at `at`, or `None`.
+fn match_profile_lead(
+    units: &Units<'_>,
+    at: usize,
+    folders: &[Vec<u16>],
+    encoded: &[Vec<u16>],
+) -> Option<usize> {
+    folders.iter().find_map(|folder| {
+        let end = match_literal(units, at, folder)?;
+        match_separators(units, end, encoded).or_else(|| match_flattened(units, at, end))
+    })
 }
 
 /// Masks `len_units` units from `at`.
@@ -195,16 +243,27 @@ impl<'a> Ticker<'a> {
     }
 }
 
-/// Masks a name in `names` wherever it follows `Users` and a separator
-/// run. Returns how many were masked.
-fn mask_profile_paths(units: &mut Units<'_>, names: &[Vec<u16>], ticker: &mut Ticker<'_>) -> usize {
-    let users = units.width.encode(USERS_FOLDER);
-    let step = units.width.bytes();
+/// Masks a name in `names` wherever it follows `Users` (or `home_folder`,
+/// the folder a profile kept elsewhere sits in) and a separator run.
+/// Returns how many were masked.
+fn mask_profile_paths(
+    units: &mut Units<'_>,
+    names: &[Vec<u16>],
+    home_folder: Option<&str>,
+    ticker: &mut Ticker<'_>,
+) -> usize {
+    let width = units.width;
+    let folders: Vec<Vec<u16>> = std::iter::once(USERS_FOLDER)
+        .chain(home_folder)
+        .map(|f| width.encode(f))
+        .collect();
+    let encoded: Vec<Vec<u16>> = ENCODED_SEPARATORS.iter().map(|e| width.encode(e)).collect();
+    let step = width.bytes();
     let mut masked = 0;
     let mut at = 0;
     while at < units.bytes.len() {
         ticker.at(at);
-        let name_at = match_literal(units, at, &users).and_then(|p| match_separators(units, p));
+        let name_at = match_profile_lead(units, at, &folders, &encoded);
         let hit = name_at.and_then(|start| {
             names
                 .iter()
@@ -288,19 +347,65 @@ fn is_whole_word(units: &Units<'_>, at: usize, end: usize) -> bool {
     !before && !after
 }
 
-/// Masks `word` wherever it stands as a word of its own. Returns how many
-/// were masked.
-fn mask_word(units: &mut Units<'_>, word: &[u16], ticker: &mut Ticker<'_>) -> usize {
-    if word.is_empty() {
+/// Where a word is masked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WordPlace {
+    /// Wherever it stands as a word of its own.
+    Anywhere,
+    /// Only as a share's host, after two separators (`\\PC\share`,
+    /// `//PC/share`): a name too short to mask everywhere.
+    ShareHost,
+}
+
+/// The word, in the given width, and where it is masked.
+struct Word {
+    units: Vec<u16>,
+    place: WordPlace,
+}
+
+impl Word {
+    /// `name` masked anywhere when it is long enough not to turn up by
+    /// chance ([`MIN_BARE_WORD_CHARS`]), else only as a share's host when
+    /// `short_as_host`, else not at all.
+    fn for_name(name: &str, width: Width, short_as_host: bool) -> Option<Self> {
+        let place = if name.chars().count() >= MIN_BARE_WORD_CHARS {
+            WordPlace::Anywhere
+        } else if short_as_host {
+            WordPlace::ShareHost
+        } else {
+            return None;
+        };
+        let units = width.encode(name);
+        (!units.is_empty()).then_some(Self { units, place })
+    }
+}
+
+/// Whether the two units before `at` are separators (`\\` or `//`).
+fn after_two_separators(units: &Units<'_>, at: usize) -> bool {
+    let step = units.width.bytes();
+    let is_sep = |b: usize| unit_is(units, b, b'\\') || unit_is(units, b, b'/');
+    at.checked_sub(2 * step)
+        .is_some_and(|b| is_sep(b) && is_sep(b + step))
+}
+
+/// Masks each of `words` wherever it stands as a word of its own, in the
+/// place it is masked in. Returns how many were masked.
+fn mask_words(units: &mut Units<'_>, words: &[Word], ticker: &mut Ticker<'_>) -> usize {
+    if words.is_empty() {
         return 0;
     }
     let mut masked = 0;
     let mut at = 0;
     while at < units.bytes.len() {
         ticker.at(at);
-        match match_literal(units, at, word).filter(|&end| is_whole_word(units, at, end)) {
-            Some(end) => {
-                mask_run(units, at, word.len());
+        let hit = words.iter().find_map(|w| {
+            let end = match_literal(units, at, &w.units)?;
+            let placed = w.place == WordPlace::Anywhere || after_two_separators(units, at);
+            (placed && is_whole_word(units, at, end)).then_some((end, w.units.len()))
+        });
+        match hit {
+            Some((end, len)) => {
+                mask_run(units, at, len);
                 masked += 1;
                 at = end;
             }
@@ -340,17 +445,18 @@ pub fn mask_bytes_with_progress(
         };
         masked += mask_account_variables(&mut units, &mut Ticker::new(&mut *progress, pass, len));
         pass += 1;
-        if let Some(pc) = identity
-            .computer_name
-            .as_deref()
-            .filter(|pc| pc.chars().count() >= MIN_BARE_PC_NAME_CHARS)
-        {
-            masked += mask_word(
-                &mut units,
-                &width.encode(pc),
-                &mut Ticker::new(&mut *progress, pass, len),
-            );
-        }
+        let words: Vec<Word> = [
+            (identity.computer_name.as_deref(), true),
+            (identity.steam_login.as_deref(), false),
+        ]
+        .into_iter()
+        .filter_map(|(name, short_as_host)| Word::for_name(name?, width, short_as_host))
+        .collect();
+        masked += mask_words(
+            &mut units,
+            &words,
+            &mut Ticker::new(&mut *progress, pass, len),
+        );
         pass += 1;
         let mut names = Vec::new();
         if let Some(name) = identity.profile_name() {
@@ -364,6 +470,7 @@ pub fn mask_bytes_with_progress(
         masked += mask_profile_paths(
             &mut units,
             &names,
+            identity.home_folder(),
             &mut Ticker::new(&mut *progress, pass, len),
         );
         pass += 1;
@@ -533,6 +640,84 @@ mod tests {
         assert!(seen.len() > 2 * MASK_PASSES, "{}", seen.len());
         assert!(seen.windows(2).all(|w| w[0] < w[1]));
         assert_eq!(seen.last().copied(), Some(1.0));
+    }
+
+    #[test]
+    fn a_profile_outside_users_is_masked_after_its_own_folder_in_both_widths() {
+        let ident = Identity::from_profile(r"E:\Profiles\Jane");
+        let text = r"E:\Profiles\Jane\x /profiles/JANE/y ..\Profiles\jane\z";
+        let want = r"E:\Profiles\xxxx\x /profiles/xxxx/y ..\Profiles\xxxx\z";
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &ident), 3);
+        assert_eq!(narrow, want.as_bytes());
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, &ident), 3);
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn a_url_encoded_or_flattened_path_is_masked_in_both_widths() {
+        let text = "f=C%3A%5CUsers%5CName%5Cx g=%2fusers%2F%2fname h=c--Users-Name-Repos";
+        let want = "f=C%3A%5CUsers%5Cxxxx%5Cx g=%2fusers%2F%2fxxxx h=c--Users-xxxx-Repos";
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &identity()), 3);
+        assert_eq!(narrow, want.as_bytes());
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, &identity()), 3);
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn a_users_word_that_is_not_a_flattened_path_is_kept() {
+        let text = b"users-Name and c---Users--Name and Users-Name";
+        let mut bytes = text.to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &identity()), 0);
+        assert_eq!(&bytes, text);
+    }
+
+    #[test]
+    fn a_short_pc_name_is_masked_as_a_shares_host_only() {
+        let ident = Identity {
+            computer_name: Some("BOX7".to_string()),
+            ..identity()
+        };
+        let text = r"\\BOX7\share //box7/c$ BOX7 xBOX7 \\BOX7X\s";
+        let want = r"\\xxxx\share //xxxx/c$ BOX7 xBOX7 \\BOX7X\s";
+        let mut narrow = text.as_bytes().to_vec();
+        assert_eq!(mask_bytes(&mut narrow, &ident), 2);
+        assert_eq!(narrow, want.as_bytes());
+        let mut utf16 = wide(text);
+        assert_eq!(mask_bytes(&mut utf16, &ident), 2);
+        assert_eq!(utf16, wide(want));
+    }
+
+    #[test]
+    fn the_steam_sign_in_is_masked_as_a_word_outside_its_variables() {
+        let ident = Identity {
+            steam_login: Some("fraglord77".to_string()),
+            ..identity()
+        };
+        let text = b"Logged in as FRAGLORD77; config/fraglord77.vdf; fraglord77x kept";
+        let mut bytes = text.to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &ident), 2);
+        assert_eq!(
+            &bytes,
+            b"Logged in as xxxxxxxxxx; config/xxxxxxxxxx.vdf; fraglord77x kept"
+        );
+        let mut utf16 = wide("user fraglord77\0");
+        assert_eq!(mask_bytes(&mut utf16, &ident), 1);
+        assert_eq!(utf16, wide("user xxxxxxxxxx\0"));
+    }
+
+    #[test]
+    fn a_short_steam_sign_in_is_masked_only_in_its_variables() {
+        let ident = Identity {
+            steam_login: Some("bob".to_string()),
+            ..identity()
+        };
+        let mut bytes = b"SteamUser=bob\0bob \\\\bob\\x".to_vec();
+        assert_eq!(mask_bytes(&mut bytes, &ident), 1);
+        assert_eq!(&bytes, b"SteamUser=xxx\0bob \\\\bob\\x");
     }
 
     #[test]

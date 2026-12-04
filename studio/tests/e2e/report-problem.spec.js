@@ -117,6 +117,34 @@ test('closing and opening again keeps the text, the ticks and the send buttons',
   await expect(page.locator('#report-github-btn')).toBeVisible();
 });
 
+test('Start a new report shows only after a save and clears the form for a second report (#1621)', async ({ page }) => {
+  await openDialog(page);
+  const fresh = page.locator('#report-new-btn');
+  await page.locator('input[name="report-where"][value="game"]').check();
+  await page.locator('#report-description').fill('Freezes on load');
+  await expect(fresh).toBeHidden();
+  await page.locator('#report-save-btn').click();
+  await expect(page.locator('#report-saved')).toBeVisible();
+  await expect(fresh).toBeVisible();
+
+  await fresh.click();
+  await expect(page.locator('#report-description')).toHaveValue('');
+  await expect(page.locator('#report-saved')).toBeHidden();
+  await expect(page.locator('#report-save-btn')).toBeDisabled();
+  await expect(fresh).toBeHidden();
+  await expect(page.locator('input[name="report-where"][value="studio"]')).toBeChecked();
+  expect(await ticked(page)).toEqual(['L/activity_20261130.md']);
+  await expect.poll(async () => (await calls(page, 'log_frontend_event')).map((c) => c.args.message))
+    .toContain('Report a problem: started a new report');
+
+  // Closing and opening again keeps the fresh form, not the first report.
+  await page.locator('#report-close-btn').click();
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await expect(page.locator('#report-files li')).toHaveCount(3);
+  await expect(page.locator('#report-description')).toHaveValue('');
+  await expect(fresh).toBeHidden();
+});
+
 test('the list says it is looking while the logs are read, not that none were found', async ({ page }) => {
   await page.addInitScript(() => {
     window.__mockInvokeHandlers.report_files = () => new Promise(() => {});

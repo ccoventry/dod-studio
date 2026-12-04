@@ -72,6 +72,14 @@ pub fn steam_language() -> Option<String> {
         .filter(|l| !l.is_empty())
 }
 
+/// The Steam account name last signed in on this PC (`AutoLoginUser`), as
+/// a problem report hides it (#1621).
+pub fn last_login() -> Option<String> {
+    reg_value(STEAM_KEY, "AutoLoginUser")
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+}
+
 /// One value from `reg query`, as text. No new dependency for two reads.
 fn reg_value(key: &str, name: &str) -> Option<String> {
     let mut cmd = Command::new("reg");
