@@ -9,9 +9,9 @@
 //! other FFmpeg do renders fail, naming the picked path.
 
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
-use lock_recover::{read_or_recover, write_or_recover};
+use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::config::RenderConfig;
 use native::shared::hlae_ffmpeg::resolve_absolute;
 use tauri::{AppHandle, Emitter};
@@ -45,49 +45,76 @@ pub(crate) struct Choice {
     pub missing: Option<String>,
 }
 
-/// What renders run for the Settings value `setting`: a picked file as it is,
-/// a one-word name (`ffmpeg.exe`) found on the Windows PATH, else the bundled
-/// or PATH FFmpeg with `missing` set. With none of those the picked path
-/// stays, so the render fails naming it.
+/// [`choose_with`] on this machine: the bundled or PATH FFmpeg as the
+/// fallback, and the Windows PATH for a one-word name. Stats the disk and
+/// walks PATH, so not from a lock or an async worker.
 pub(crate) fn choose(setting: &Option<String>) -> Choice {
     let fallback = resolve_ffmpeg(None).to_string_lossy().into_owned();
-    let Some(picked) = setting.as_deref().map(str::trim).filter(|p| !p.is_empty()) else {
-        return Choice {
-            path: fallback,
-            missing: None,
-        };
-    };
-    let one_word = std::path::Path::new(picked).components().count() == 1;
-    if std::path::Path::new(picked).is_file() || picked == "ffmpeg" {
-        return Choice {
-            path: picked.to_string(),
-            missing: None,
-        };
-    }
-    if one_word && let Some(found) = resolve_absolute(picked) {
-        return Choice {
-            path: found.to_string_lossy().into_owned(),
-            missing: None,
-        };
-    }
     let has_fallback = fallback != "ffmpeg" || resolve_absolute("ffmpeg").is_some();
+    choose_with(setting, &fallback, has_fallback, &|name| {
+        resolve_absolute(name).map(|p| p.to_string_lossy().into_owned())
+    })
+}
+
+/// What renders run for the Settings value `setting`: nothing picked (or the
+/// bare default `ffmpeg`, any case) is `fallback`; a picked file is used as
+/// it is; a one-word name (`ffmpeg.exe`) is what `on_path` finds; a pick that
+/// is not there falls back with `missing` set, or, when `has_fallback` is
+/// false, stays so the render fails naming it.
+pub(crate) fn choose_with(
+    setting: &Option<String>,
+    fallback: &str,
+    has_fallback: bool,
+    on_path: &dyn Fn(&str) -> Option<String>,
+) -> Choice {
+    let picked = setting.as_deref().map(str::trim).unwrap_or_default();
+    if picked.is_empty() || picked.eq_ignore_ascii_case("ffmpeg") {
+        return Choice {
+            path: fallback.to_string(),
+            missing: None,
+        };
+    }
+    let found = |path: String| Choice {
+        path,
+        missing: None,
+    };
+    if std::path::Path::new(picked).is_file() {
+        return found(picked.to_string());
+    }
+    if std::path::Path::new(picked).components().count() == 1
+        && let Some(on_path) = on_path(picked)
+    {
+        return found(on_path);
+    }
     Choice {
-        path: if has_fallback {
-            fallback
-        } else {
-            picked.to_string()
-        },
+        path: if has_fallback { fallback } else { picked }.to_string(),
         missing: Some(picked.to_string()),
     }
 }
 
-/// [`choose`]'s path alone: what the queue, a recovered batch and Start use.
+/// [`choose`]'s path alone: what the queue and a recovered batch use.
 pub(crate) fn path_for_setting(setting: &Option<String>) -> String {
     choose(setting).path
 }
 
-/// A picked FFmpeg that is not there, said once in the activity log and as
-/// one toast (the Render tab listens for the event).
+/// Whether `choice` is a missing pick not yet said, given the last one said:
+/// once per distinct choice, not once per Start (Render While Capturing
+/// starts a batch per clip). A working pick forgets it, so breaking again
+/// says it again.
+fn should_announce(last: &mut Option<Choice>, choice: &Choice) -> bool {
+    if choice.missing.is_none() {
+        *last = None;
+        return false;
+    }
+    if last.as_ref() == Some(choice) {
+        return false;
+    }
+    *last = Some(choice.clone());
+    true
+}
+
+/// A picked FFmpeg that is not there, said in the activity log and as one
+/// toast (the Render tab listens for the event).
 fn announce_missing(app: &AppHandle, choice: &Choice) {
     let Some(picked) = &choice.missing else {
         return;
@@ -100,17 +127,21 @@ fn announce_missing(app: &AppHandle, choice: &Choice) {
     );
 }
 
-/// What Settings saved last, with how many times it has changed. The setting
-/// is `None` until Settings load, when the path a batch was queued with
-/// stands; `Some(None)` is "no override".
+/// What Settings saved last, with how many times it has changed, and what
+/// was last announced as missing. The setting is `None` until Settings load,
+/// when the path a batch was queued with stands; `Some(None)` is "no
+/// override".
 #[derive(Clone, Default)]
-pub(crate) struct LiveFfmpegPath(Arc<RwLock<(u64, Option<Option<String>>)>>);
+pub(crate) struct LiveFfmpegPath {
+    setting: Arc<RwLock<(u64, Option<Option<String>>)>>,
+    announced: Arc<Mutex<Option<Choice>>>,
+}
 
 impl LiveFfmpegPath {
     /// Settings were loaded or saved with `setting`. Returns whether that
     /// changed it, for the activity log.
     pub fn saved(&self, setting: &Option<String>) -> bool {
-        let mut live = write_or_recover(&self.0);
+        let mut live = write_or_recover(&self.setting);
         let changed = live.1.as_ref().is_some_and(|old| old != setting);
         if changed {
             live.0 += 1;
@@ -121,37 +152,70 @@ impl LiveFfmpegPath {
 
     /// Cloned out so no lock is held while the path is worked out.
     fn snapshot(&self) -> (u64, Option<Option<String>>) {
-        read_or_recover(&self.0).clone()
+        read_or_recover(&self.setting).clone()
     }
 
-    /// `queued` becomes the FFmpeg Settings has now, and the swap is logged.
-    pub fn refresh(&self, queued: &mut String) {
-        if let (_, Some(setting)) = self.snapshot() {
-            let now = path_for_setting(&setting);
-            if now != *queued {
-                native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
-                    queued, &now,
-                ));
-                *queued = now;
-            }
+    /// Whether `choice` is a missing pick this run has not said yet.
+    fn take_announce(&self, choice: &Choice) -> bool {
+        should_announce(&mut lock_or_recover(&self.announced), choice)
+    }
+
+    /// Start, off the async worker (it stats the disk and walks PATH): `config`
+    /// takes the FFmpeg Settings has now (the change since queueing is logged),
+    /// a missing pick is said once (log and toast), and the batch gets the
+    /// follower for the rest of its run. One look at Settings, one `choose`.
+    pub async fn start(
+        self,
+        say: &(dyn Fn(&Choice) + Sync),
+        config: RenderConfig,
+    ) -> Result<(RenderConfig, FfmpegInUse), String> {
+        let (config, follower, say_now) = tokio::task::spawn_blocking(move || {
+            let (config, follower, choice) = self.start_blocking(config);
+            let say_now = choice.filter(|c| self.take_announce(c));
+            (config, follower, say_now)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if let Some(choice) = say_now {
+            say(&choice);
         }
+        Ok((config, follower))
     }
 
-    /// Start: says so when the FFmpeg picked in Settings is not there.
-    pub fn announce_for_batch(&self, app: &AppHandle) {
-        if let (_, Some(setting)) = self.snapshot() {
-            announce_missing(app, &choose(&setting));
+    /// [`start`](Self::start) saying a missing pick as the app does.
+    pub async fn start_for(
+        self,
+        app: &AppHandle,
+        config: RenderConfig,
+    ) -> Result<(RenderConfig, FfmpegInUse), String> {
+        self.start(&|c| announce_missing(app, c), config).await
+    }
+
+    /// [`start`](Self::start) without the announcing: the config, the
+    /// follower seeded with the choice made, and that choice (none before
+    /// Settings load, when the queued path stands).
+    pub(crate) fn start_blocking(
+        &self,
+        mut config: RenderConfig,
+    ) -> (RenderConfig, FfmpegInUse, Option<Choice>) {
+        let (count, setting) = self.snapshot();
+        let choice = setting.map(|setting| choose(&setting));
+        if let Some(choice) = &choice
+            && choice.path != config.ffmpeg_path
+        {
+            native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
+                &config.ffmpeg_path,
+                &choice.path,
+            ));
+            config.ffmpeg_path = choice.path.clone();
         }
-    }
-
-    /// Follows the setting for one render batch that started on `started_with`.
-    pub fn follow(&self, started_with: &str) -> FfmpegInUse {
-        FfmpegInUse {
+        let follower = FfmpegInUse {
             live: self.clone(),
-            seen: None,
-            known: None,
-            path: started_with.to_string(),
-        }
+            seen: Some(count),
+            known: choice.clone(),
+            path: config.ffmpeg_path.clone(),
+        };
+        (config, follower, choice)
     }
 }
 
@@ -164,9 +228,10 @@ pub(crate) struct Change {
 /// The FFmpeg one render batch runs, following [`LiveFfmpegPath`].
 pub(crate) struct FfmpegInUse {
     live: LiveFfmpegPath,
-    /// The change count last taken; none at first, so the first pass always
-    /// compares (a save between Start and the scheduler is not missed).
+    /// The change count last taken.
     seen: Option<u64>,
+    /// The choice last taken, so a pick that goes missing is a change even
+    /// when the FFmpeg that runs is the same.
     known: Option<Choice>,
     path: String,
 }
@@ -195,15 +260,31 @@ impl FfmpegInUse {
         Some(Change { old, now })
     }
 
+    /// [`apply_logged`](Self::apply_logged) saying a missing pick as the app does.
+    pub fn apply_for(&mut self, app: &AppHandle, config: &mut RenderConfig, resumable: bool) {
+        self.apply_logged(&|c| announce_missing(app, c), config, resumable);
+    }
+
     /// [`apply`](Self::apply), logging the swap and the new FFmpeg's version
-    /// line (as a batch's start does, #1492) on the blocking pool.
-    pub fn apply_logged(&mut self, app: &AppHandle, config: &mut RenderConfig, resumable: bool) {
-        if let Some(change) = self.apply(config) {
+    /// line (as a batch's start does, #1492) on the blocking pool when the
+    /// FFmpeg that runs changed, and a missing pick once.
+    pub fn apply_logged(
+        &mut self,
+        say: &(dyn Fn(&Choice) + Sync),
+        config: &mut RenderConfig,
+        resumable: bool,
+    ) {
+        let Some(change) = self.apply(config) else {
+            return;
+        };
+        if self.live.take_announce(&change.now) {
+            say(&change.now);
+        }
+        if change.old != change.now.path {
             native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
                 &change.old,
                 &change.now.path,
             ));
-            announce_missing(app, &change.now);
             let now = change.now.path;
             tokio::task::spawn_blocking(move || {
                 native::log_markdown(&native::hlcr::renderer::render_batch_start_line(
@@ -228,14 +309,40 @@ mod tests {
 
     const GONE: &str = "Z:/no-such-drive/ffmpeg.exe";
 
+    fn none_on_path(_: &str) -> Option<String> {
+        None
+    }
+
+    /// A manager's view with Settings read as `setting`, and the batch's
+    /// config and follower as Start makes them.
+    fn started(
+        setting: Option<Option<String>>,
+        queued: &str,
+    ) -> (LiveFfmpegPath, RenderConfig, FfmpegInUse) {
+        let live = LiveFfmpegPath::default();
+        if let Some(setting) = setting {
+            live.saved(&setting);
+        }
+        let config = RenderConfig {
+            ffmpeg_path: queued.to_string(),
+            ..RenderConfig::default()
+        };
+        let (config, follower, _) = live.start_blocking(config);
+        (live, config, follower)
+    }
+
     #[test]
     fn the_queued_path_stands_until_settings_are_read() {
-        let live = LiveFfmpegPath::default();
-        let mut queued = "queued.exe".to_string();
-        live.refresh(&mut queued);
-        assert_eq!(queued, "queued.exe");
-        let mut config = RenderConfig::default();
-        assert!(live.follow("queued.exe").apply(&mut config).is_none());
+        let (_, mut config, mut follower) = started(None, "queued.exe");
+        assert_eq!(config.ffmpeg_path, "queued.exe");
+        assert!(follower.apply(&mut config).is_none());
+    }
+
+    /// Start takes the setting over the path the takes were queued with.
+    #[test]
+    fn start_uses_the_setting_not_the_path_queued_with() {
+        let (_, config, _) = started(Some(Some(existing_file())), "ffmpeg");
+        assert_eq!(config.ffmpeg_path, existing_file());
     }
 
     #[test]
@@ -251,76 +358,174 @@ mod tests {
     /// for the renders a running batch starts next, once.
     #[test]
     fn a_path_picked_after_queueing_reaches_the_next_pass_once() {
-        let live = LiveFfmpegPath::default();
-        live.saved(&None);
-        let mut config = RenderConfig {
-            ffmpeg_path: path_for_setting(&None),
-            ..RenderConfig::default()
-        };
-        let mut follower = live.follow(&config.ffmpeg_path);
+        let (live, mut config, mut follower) = started(Some(None), "ffmpeg");
         assert!(follower.apply(&mut config).is_none());
-        let picked = existing_file();
-        live.saved(&Some(picked.clone()));
+        live.saved(&Some(existing_file()));
         let change = follower.apply(&mut config).expect("a change");
-        assert_eq!(change.now.path, picked);
-        assert_eq!(config.ffmpeg_path, picked);
+        assert_eq!(change.now.path, existing_file());
+        assert_eq!(config.ffmpeg_path, existing_file());
         assert!(follower.apply(&mut config).is_none(), "taken once");
     }
 
-    /// Start read the old setting, the user saved a new one before the
-    /// scheduler's first pass: that pass takes it.
+    /// Start read one setting, the user saved another before the scheduler's
+    /// first pass: that pass takes it.
     #[test]
     fn a_save_between_start_and_the_first_pass_is_not_missed() {
-        let live = LiveFfmpegPath::default();
-        live.saved(&None);
-        let mut config = RenderConfig {
-            ffmpeg_path: path_for_setting(&None),
-            ..RenderConfig::default()
-        };
+        let (live, mut config, mut follower) = started(Some(None), "ffmpeg");
         live.saved(&Some(existing_file()));
-        let mut follower = live.follow(&config.ffmpeg_path);
         assert!(follower.apply(&mut config).is_some());
         assert_eq!(config.ffmpeg_path, existing_file());
     }
 
-    /// A picked file that is not there does not fail renders another FFmpeg
-    /// can run: the bundled or PATH one is used and the pick is reported.
-    /// With none to fall back to, the picked path stays so the render names it.
+    /// Start read "no override"; before the first pass the user saves a path
+    /// with a typo. The FFmpeg that runs is the same, but the pick is
+    /// reported.
     #[test]
-    fn a_missing_picked_file_falls_back_and_is_reported() {
-        let choice = choose(&Some(GONE.to_string()));
-        assert_eq!(choice.missing.as_deref(), Some(GONE));
-        let fallback = path_for_setting(&None);
-        let has_fallback = fallback != "ffmpeg" || resolve_absolute("ffmpeg").is_some();
-        if has_fallback {
-            assert_eq!(choice.path, fallback);
-        } else {
-            assert_eq!(choice.path, GONE);
-        }
-        assert_eq!(choose(&Some(existing_file())).missing, None);
+    fn a_pick_that_goes_missing_after_start_is_reported_though_the_ffmpeg_is_the_same() {
+        let (live, mut config, mut follower) = started(Some(None), "ffmpeg");
+        live.saved(&Some(GONE.to_string()));
+        let change = follower.apply(&mut config).expect("a change");
+        assert_eq!(change.now.missing.as_deref(), Some(GONE));
     }
 
-    /// A refresh and a recovered batch use the same rule.
     #[test]
-    fn a_stale_setting_does_not_read_as_a_change_since_queueing() {
+    fn nothing_picked_or_the_default_name_is_the_fallback_in_any_case() {
+        for setting in [
+            None,
+            Some(String::new()),
+            Some("  ".into()),
+            Some("FFmpeg".into()),
+        ] {
+            assert_eq!(
+                choose_with(&setting, "fb", true, &none_on_path),
+                Choice {
+                    path: "fb".into(),
+                    missing: None
+                },
+                "{setting:?}"
+            );
+        }
+    }
+
+    /// The decision, on any machine: a missing pick falls back when there is
+    /// something to fall back to and is reported; with nothing, the pick
+    /// stays so the render fails naming it.
+    #[test]
+    fn a_missing_pick_falls_back_and_is_reported_or_stays_when_there_is_no_fallback() {
+        let setting = Some(GONE.to_string());
+        let with = choose_with(&setting, "C:/bundled/ffmpeg.exe", true, &none_on_path);
+        assert_eq!(with.path, "C:/bundled/ffmpeg.exe");
+        assert_eq!(with.missing.as_deref(), Some(GONE));
+        let without = choose_with(&setting, "ffmpeg", false, &none_on_path);
+        assert_eq!(without.path, GONE);
+        assert_eq!(without.missing.as_deref(), Some(GONE));
+        let picked = Some(existing_file());
+        assert_eq!(
+            choose_with(&picked, "fb", true, &none_on_path),
+            Choice {
+                path: existing_file(),
+                missing: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_one_word_name_is_looked_up_on_the_path() {
+        let found = |name: &str| (name == "ffmpeg.exe").then(|| "C:/tools/ffmpeg.exe".to_string());
+        let named = choose_with(&Some("ffmpeg.exe".into()), "fb", true, &found);
+        assert_eq!(
+            named,
+            Choice {
+                path: "C:/tools/ffmpeg.exe".into(),
+                missing: None
+            }
+        );
+        let other = choose_with(&Some("ffmpegx.exe".into()), "fb", true, &found);
+        assert!(other.missing.is_some());
+    }
+
+    /// Render While Capturing starts a batch per clip: 300 Starts with one
+    /// stale value say it once, a different value says it again, and fixing
+    /// then breaking again says it again.
+    #[test]
+    fn a_stale_value_is_announced_once_however_many_starts() {
+        let stale = |p: &str| Choice {
+            path: "fb".into(),
+            missing: Some(p.into()),
+        };
+        let mut last = None;
+        let said = (0..300)
+            .filter(|_| should_announce(&mut last, &stale("A")))
+            .count();
+        assert_eq!(said, 1);
+        assert!(should_announce(&mut last, &stale("B")), "a new value");
+        let working = Choice {
+            path: "x".into(),
+            missing: None,
+        };
+        assert!(!should_announce(&mut last, &working));
+        assert!(should_announce(&mut last, &stale("B")), "broken again");
+    }
+
+    /// Start says a stale pick once however many batches start (one per clip
+    /// under Render While Capturing), and a new value again.
+    #[tokio::test]
+    async fn start_says_a_stale_pick_once_across_many_starts() {
         let live = LiveFfmpegPath::default();
         live.saved(&Some(GONE.to_string()));
-        let mut queued = path_for_setting(&Some(GONE.to_string()));
-        let before = queued.clone();
-        live.refresh(&mut queued);
-        assert_eq!(queued, before);
+        let said = std::sync::atomic::AtomicUsize::new(0);
+        let say = |_: &Choice| {
+            said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        };
+        for _ in 0..300 {
+            live.clone()
+                .start(&say, RenderConfig::default())
+                .await
+                .unwrap();
+        }
+        assert_eq!(said.load(std::sync::atomic::Ordering::SeqCst), 1);
+        live.saved(&Some("Z:/other/ffmpeg.exe".to_string()));
+        live.clone()
+            .start(&say, RenderConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(said.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
+    /// A pick that goes missing mid-batch is said once, and when the FFmpeg
+    /// that runs did not change there is no "changed" line to write.
+    #[tokio::test]
+    async fn a_pick_that_goes_missing_mid_batch_is_said_once() {
+        let (live, mut config, mut follower) = started(Some(None), "ffmpeg");
+        let said = std::sync::atomic::AtomicUsize::new(0);
+        let say = |_: &Choice| {
+            said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        };
+        live.saved(&Some(GONE.to_string()));
+        follower.apply_logged(&say, &mut config, true);
+        follower.apply_logged(&say, &mut config, true);
+        assert_eq!(said.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// The same, through the manager's own handle.
     #[test]
-    fn a_one_word_name_is_looked_up_on_the_path_and_no_override_means_bundled_or_path() {
-        assert_eq!(
-            path_for_setting(&Some("  ".to_string())),
-            path_for_setting(&None)
-        );
-        let named = choose(&Some("ffmpeg.exe".to_string()));
-        match resolve_absolute("ffmpeg.exe") {
-            Some(found) => assert_eq!(named.path, found.to_string_lossy()),
-            None => assert!(named.missing.is_some()),
-        }
+    fn the_live_handle_remembers_what_it_announced() {
+        let live = LiveFfmpegPath::default();
+        let choice = Choice {
+            path: "fb".into(),
+            missing: Some("A".into()),
+        };
+        assert!(live.take_announce(&choice));
+        assert!(!live.clone().take_announce(&choice));
+    }
+
+    /// A refresh and a recovered batch use the same rule: a stale setting is
+    /// not a change since queueing.
+    #[test]
+    fn a_stale_setting_does_not_read_as_a_change_since_queueing() {
+        let stale = Some(GONE.to_string());
+        let queued = path_for_setting(&stale);
+        let (_, config, _) = started(Some(stale), &queued);
+        assert_eq!(config.ffmpeg_path, queued);
     }
 }

@@ -29,6 +29,7 @@ import {
   cancelTakeChecks,
 } from './ipc_bridge.js';
 import { showToast } from './toast.js';
+import { listenFfmpegMissing } from './ffmpeg_missing_toast.js';
 import { streakUid, resolveTake, setVerifiedStatus } from './take_index.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
 import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
@@ -936,9 +937,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   });
 
   // #1658: once per batch, when Start finds the picked FFmpeg gone.
-  listen('render_ffmpeg_missing', (event) => {
-    showToast(STRINGS.RENDER.ffmpegPickMissing(event.payload?.picked, event.payload?.using), 'warning');
-  }).catch((err) => console.error('Failed to register render_ffmpeg_missing listener:', err));
+  listenFfmpegMissing({ listen, showToast });
 
   if (scanRenderBtn) {
     // #954: the line counts the takes found so far, with a clock, and a

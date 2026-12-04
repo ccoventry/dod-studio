@@ -39,10 +39,9 @@ pub async fn save_settings(
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut settings = settings;
         // Looked at before the settings lock: the file may be on a slow drive.
-        let ffmpeg_found = settings
-            .ffmpeg_path
-            .as_deref()
-            .is_some_and(|p| std::path::Path::new(p.trim()).is_file());
+        let ffmpeg_found = crate::render_live_ffmpeg::choose(&settings.ffmpeg_path)
+            .missing
+            .is_none();
         let mut guard = lock_or_recover(&inner_arc);
         // Under the lock like the export folders, so two saves close together
         // leave renders on the value the file holds; before anything that can

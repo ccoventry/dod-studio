@@ -311,13 +311,14 @@ fn the_autosave_prompt_stays_away_while_the_process_holds_a_batch() {
     assert_eq!(manager.views().len(), 1);
 }
 
-/// #1658: a batch queued while FFmpeg was unset (`ffmpeg`, not on PATH) runs
-/// the one picked afterwards when Start is pressed again (Retry), without a
-/// Clear Queue and rescan.
+/// #1658: the scheduler's follower, from the manager's own handle (what
+/// `save_settings` updates), puts a path picked mid-batch into the config
+/// every job of the next pass is built from, and a Retry'd job runs it.
 #[test]
-fn start_uses_the_ffmpeg_settings_have_now_not_the_one_queued_with() {
+fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
     let manager = RenderManager::new();
-    *lock_or_recover(&manager.jobs) = recovered_jobs(&session(vec![autosave_job(
+    manager.ffmpeg().saved(&None);
+    let jobs = recovered_jobs(&session(vec![autosave_job(
         "a",
         AutosaveJobStatus::Pending,
         true,
@@ -326,36 +327,7 @@ fn start_uses_the_ffmpeg_settings_have_now_not_the_one_queued_with() {
         ffmpeg_path: "ffmpeg".to_string(),
         ..RenderConfig::default()
     };
-    *lock_or_recover(&manager.last_config) = Some(queued);
-    manager.ffmpeg().saved(&None);
-    // Stand-in for the ffmpeg.exe the user picks: any file that exists.
-    let picked = std::env::current_exe()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    manager.ffmpeg().saved(&Some(picked.clone()));
-    let (config, _) = manager.start_config().unwrap();
-    assert_eq!(config.ffmpeg_path, picked);
-}
-
-/// #1658: the scheduler's follower, from the manager's own handle (what
-/// `save_settings` updates), puts a path picked mid-batch into the config
-/// every job of the next pass is built from, and a Retry'd job runs it.
-#[test]
-fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
-    let manager = RenderManager::new();
-    let handles = manager.handles();
-    manager.ffmpeg().saved(&None);
-    let jobs = recovered_jobs(&session(vec![autosave_job(
-        "a",
-        AutosaveJobStatus::Pending,
-        true,
-    )]));
-    let mut config = RenderConfig {
-        ffmpeg_path: "ffmpeg".to_string(),
-        ..RenderConfig::default()
-    };
-    let mut follower = handles.ffmpeg.follow(&config.ffmpeg_path);
+    let (mut config, mut follower, _) = manager.ffmpeg().start_blocking(queued);
     let per_job = || PerJob {
         export_directories: Vec::new(),
         thread_share: 1,

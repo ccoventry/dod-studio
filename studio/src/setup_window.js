@@ -20,6 +20,17 @@ import {
 } from './setup_checklist.js';
 
 /**
+ * The Studio-FFmpeg row's dot and text. A problem comes first, so a picked
+ * path that is not there names itself (#1658); with nothing found and no
+ * problem the row says it isn't on the Windows PATH.
+ */
+export function ffmpegAppRow(snap, S) {
+  if (snap.appFfmpegProblem) return { kind: 'bad', text: S.ffmpegAppProblem(snap.appFfmpegProblem) };
+  if (!snap.appFfmpeg) return { kind: 'warn', text: S.FFMPEG_APP_MISSING };
+  return { kind: 'ok', text: S.FFMPEG_APP_FOUND };
+}
+
+/**
  * @param {object} deps
  *   getSnapshot(): the current state (setup_wiring.js's snapshot).
  *   pickHl(), pickHlae(), linkFfmpeg(), openHlaePage(): step actions.
@@ -155,10 +166,8 @@ export function createSetupWindow(deps) {
     // DoD Studio's own FFmpeg first: Render and Finish clips use it, and the
     // link below writes it into HLAE's ini. A fresh install has only the bare
     // name `ffmpeg`, which most unzipped copies are not on PATH for.
-    let appStatus;
-    if (snap.appFfmpegProblem) appStatus = status('bad', S.ffmpegAppProblem(snap.appFfmpegProblem));
-    else if (!snap.appFfmpeg) appStatus = status('warn', S.FFMPEG_APP_MISSING);
-    else appStatus = status('ok', S.FFMPEG_APP_FOUND);
+    const app = ffmpegAppRow(snap, S);
+    const appStatus = status(app.kind, app.text);
     let body = `<div class="setup-btn-row"><button type="button" id="setup-ffmpeg-get">${escapeHtml(S.FFMPEG_GET)}</button></div>
       <div class="setup-field">
         <div class="setup-field-label">${escapeHtml(S.FFMPEG_FIELD)} ${appStatus}</div>

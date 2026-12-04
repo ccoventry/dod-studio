@@ -10,7 +10,7 @@
 // for the batch's duration.
 
 use crate::render_export_dirs::LiveExportDirs;
-use crate::render_live_ffmpeg::{LiveFfmpegPath, path_for_setting};
+use crate::render_live_ffmpeg::{FfmpegInUse, LiveFfmpegPath, path_for_setting};
 use crate::render_live_resumable::LiveResumable;
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::{RenderJobStatus as AutosaveJobStatus, RenderSessionData};
@@ -432,7 +432,6 @@ struct SchedulerHandles {
     room_volume: Arc<RwLock<Option<String>>>,
     export_dirs: LiveExportDirs,
     resumable: LiveResumable,
-    ffmpeg: LiveFfmpegPath,
 }
 
 /// What one job's config takes from the moment it starts rather than from
@@ -697,7 +696,6 @@ impl RenderManager {
                 if !live.is_empty() {
                     config.export_directories = live;
                 }
-                self.ffmpeg.refresh(&mut config.ffmpeg_path);
                 Ok((config, starting))
             }
             None => Err(lock_or_recover(&self.recovery_gap)
@@ -745,7 +743,6 @@ impl RenderManager {
             room_volume: self.room_volume.clone(),
             export_dirs: self.export_dirs.clone(),
             resumable: self.resumable.clone(),
-            ffmpeg: self.ffmpeg.clone(),
         }
     }
 }
@@ -967,7 +964,12 @@ fn apply_render_update(
 /// gets them all) and keeping that share current for running segmented
 /// renders (#1512), and tears down (wake lock, autosave lockfile) once
 /// nothing is Rendering or Queued.
-fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, mut config: RenderConfig) {
+fn spawn_scheduler(
+    app: AppHandle,
+    handles: SchedulerHandles,
+    mut config: RenderConfig,
+    mut ffmpeg: FfmpegInUse,
+) {
     tokio::spawn(async move {
         let (tx, rx) = std::sync::mpsc::channel::<RenderUpdate>();
         // Takes with a job that finished in this run, for the automatic take
@@ -977,7 +979,6 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, mut config: Render
         // Render While Capturing keeps one batch going for days.
         let mut export_dirs = handles.export_dirs.follow(&config.export_directories);
         // So does the FFmpeg (#1658): a Retry after fixing the setting runs it.
-        let mut ffmpeg = handles.ffmpeg.follow(&config.ffmpeg_path);
         // Each take folder's volume, looked up once (it asks Windows): the
         // start order reads it under the jobs lock every pass while a capture
         // holds (#1438).
@@ -1052,7 +1053,7 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, mut config: Render
                 log_markdown(&crate::messages::render::export_dirs_changed(&exports_now));
             }
             // Once a pass, before the jobs lock: every job of it runs the same.
-            ffmpeg.apply_logged(&app, &mut config, handles.resumable.is_on());
+            ffmpeg.apply_for(&app, &mut config, handles.resumable.is_on());
             let started_any = {
                 let mut guard = lock_or_recover(&handles.jobs);
                 let active_count = guard.iter().filter(|j| j.status == "Rendering").count();
@@ -1530,10 +1531,9 @@ fn first_wave_pieces(
 /// Starts the scheduler on whatever `queue_render_batch` already staged.
 /// Takes no settings of its own — a queued job carries its own
 /// codec/fps snapshot (including any Skip toggle applied while it sat
-/// Queued), and batch-wide infrastructure (ffmpeg path, export pool,
-/// concurrency) came from `queue_render_batch`'s payload via `last_config`;
-/// the FFmpeg and the export folders are Settings' as they are at Start (#1658,
-/// #1430) and are followed while the batch runs.
+/// Queued); concurrency and the source folder come from the queue payload
+/// via `last_config`, while the FFmpeg and the export folders are Settings' as
+/// they are at Start (#1658, #1430) and are followed while the batch runs.
 ///
 /// Every Queued row renders (#70): the tick boxes scope Cancel, Retry,
 /// Remove and Delete, not Start. A row to leave out is cancelled or removed.
@@ -1553,7 +1553,9 @@ pub async fn start_queued_render(
             return Err(e);
         }
     };
-    state.ffmpeg().announce_for_batch(&app);
+    let started = state.ffmpeg().start_for(&app, config).await;
+    let (config, ffmpeg) =
+        started.inspect_err(|_| state.is_rendering.store(false, Ordering::SeqCst))?;
     // "Resumable renders" (#1451) as Settings has it now. Each render reads
     // it again as it starts (`job_config`), so a change reaches a running
     // batch's next renders; this is the value for the room made up front and
@@ -1599,7 +1601,7 @@ pub async fn start_queued_render(
     });
     state.global_cancel.store(false, Ordering::SeqCst);
     *lock_or_recover(&state.wake_lock) = hold_render_wake_lock();
-    spawn_scheduler(app, state.handles(), config);
+    spawn_scheduler(app, state.handles(), config, ffmpeg);
 
     Ok(())
 }
