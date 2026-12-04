@@ -45,6 +45,16 @@ test('keeps an old folder a browser still writes inside, removes one nothing tou
   }
 });
 
+test('a file dated in the future does not keep a leaked folder for good (#1625)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dod-global-setup-'));
+  try {
+    runFolderWithFile(root, 'playwright-artifacts-bad-date', 48, -24);
+    expect(staleRunFolders(listRunFolders(root, Date.now()), Date.now())).toEqual(['playwright-artifacts-bad-date']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a folder that is not there, or an empty one, does not stop the walk (#1625)', () => {
   expect(newestChangeMs(path.join(os.tmpdir(), 'dod-global-setup-never-made'), 0)).toBe(0);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dod-global-setup-'));

@@ -723,16 +723,20 @@ thread_local! {
 }
 
 /// The thread-local guards above are dropped only when their thread ends.
-/// If libtest ever runs a test on the main thread (its fallback when spawning
-/// fails, or a future change), they would never drop and the game folders
-/// would leak again without a failing test; this is the failing test (#1625).
+/// libtest names each test's thread after the test, so a test on any other
+/// thread (the main thread, which libtest uses when spawning fails, or a
+/// reused worker in a future libtest) would never drop them and the game
+/// folders would leak again without a failing test; this is the failing test
+/// (#1625).
 #[test]
 fn every_test_runs_on_a_thread_of_its_own() {
-    assert_ne!(
-        std::thread::current().name(),
-        Some("main"),
-        "a test ran on the main thread: `GAME_FOLDERS` guards never drop there, so `mock_config` \
-         folders would be left in the temp folder"
+    let thread = std::thread::current();
+    assert!(
+        thread
+            .name()
+            .is_some_and(|name| name.ends_with("every_test_runs_on_a_thread_of_its_own")),
+        "this test ran on thread {:?}, not one named after it: `GAME_FOLDERS` guards never drop there, so `mock_config` folders would be left in the temp folder",
+        thread.name()
     );
 }
 
@@ -910,16 +914,11 @@ fn the_agr_path_survives_goldsrcs_tokenizer_as_one_argument() {
 }
 
 /// A one-drive AGR batch in a folder of the test's own, returning the jobs,
-/// the helper cfg, the capture drive and the game folder to clean up.
+/// the helper cfg and the capture drive.
 fn build_agr_batch(
     tag: &str,
     mode: crate::patch::CaptureMode,
-) -> (
-    Vec<PatchJob>,
-    String,
-    std::path::PathBuf,
-    std::path::PathBuf,
-) {
+) -> (Vec<PatchJob>, String, std::path::PathBuf) {
     let mut config = mock_config_in(tag);
     let game = std::path::PathBuf::from(&config.game_path)
         .parent()
@@ -941,7 +940,7 @@ fn build_agr_batch(
     // route junction `build_batch_queue` made beside hl.exe goes with it:
     // removing a tree drops a junction without following it (test_support's
     // junction test).
-    (jobs, cfg, drive, game)
+    (jobs, cfg, drive)
 }
 
 #[test]
@@ -991,8 +990,7 @@ fn an_agr_batch_patches_the_same_demos_as_a_frame_sequence_batch() {
 
 #[test]
 fn an_agr_batch_routes_each_block_into_its_own_take_folder_and_makes_it() {
-    let (jobs, cfg, drive, _game) =
-        build_agr_batch("agr_routes_blocks", crate::patch::CaptureMode::Agr);
+    let (jobs, cfg, drive) = build_agr_batch("agr_routes_blocks", crate::patch::CaptureMode::Agr);
     let blocks: Vec<&crate::patch::types::CaptureBlock> =
         jobs.iter().flat_map(|j| j.blocks.iter()).collect();
     let made: Vec<bool> = blocks.iter().map(|b| b.take_folder.is_dir()).collect();
