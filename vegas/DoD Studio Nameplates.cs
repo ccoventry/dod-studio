@@ -158,7 +158,7 @@ public class EntryPoint
         int alreadyThere = 0;
         foreach (Run run in runs)
         {
-            if (existing != null && HasNameplate(existing, run.Start, run.Length)) alreadyThere++;
+            if (existing != null && HasNameplate(existing, run.Start, run.Length, PathKey(matched[run.Events[0]].Nameplate))) alreadyThere++;
             else todo.Add(run);
         }
 
@@ -217,16 +217,28 @@ public class EntryPoint
         return null;
     }
 
-    /// True when `track` has an event over this start and length, or one that
-    /// covers all of it (the exact match is the common case).
-    static bool HasNameplate(VideoTrack track, Timecode start, Timecode length)
+    /// True when `track` has a nameplate of this player (`plateKey`, the
+    /// picture's PathKey) over this start and length, or one that covers all
+    /// of it (the exact match is the common case). Another player's nameplate
+    /// there doesn't count (#1647).
+    static bool HasNameplate(VideoTrack track, Timecode start, Timecode length, string plateKey)
     {
         foreach (TrackEvent ev in track.Events)
         {
+            VideoEvent video = ev as VideoEvent;
+            string evPlate = video == null ? null : PathKey(MediaPath(video));
             double evStart = ev.Start.ToMilliseconds();
-            if (Covers(evStart, evStart + ev.Length.ToMilliseconds(), start.ToMilliseconds(), start.ToMilliseconds() + length.ToMilliseconds())) return true;
+            if (CoversForPlayer(evPlate, plateKey, evStart, evStart + ev.Length.ToMilliseconds(), start.ToMilliseconds(), start.ToMilliseconds() + length.ToMilliseconds())) return true;
         }
         return false;
+    }
+
+    /// True when an existing nameplate (picture `evPlate`) holds the span and
+    /// shows the same player's picture (`plateKey`): a clip under another
+    /// player's nameplate still needs its own.
+    internal static bool CoversForPlayer(string evPlate, string plateKey, double outerStart, double outerEnd, double start, double end)
+    {
+        return evPlate != null && evPlate == plateKey && Covers(outerStart, outerEnd, start, end);
     }
 
     /// True when [outerStart, outerEnd] holds [start, end], give or take half a millisecond.

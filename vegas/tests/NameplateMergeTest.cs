@@ -119,6 +119,12 @@ public static class NameplateMergeTest
         CheckBool("a longer run is not covered by a shorter nameplate", false, EntryPoint.Covers(1000, 2000, 1000, 3000));
         CheckBool("a run starting before the nameplate is not covered", false, EntryPoint.Covers(1000, 3000, 500, 2000));
 
+        // #1647: a nameplate covers a span only when it is the same player's picture.
+        CheckBool("same player's nameplate covering the span counts", true, EntryPoint.CoversForPlayer("x", "x", 20000, 23000, 21000, 23000));
+        CheckBool("another player's nameplate over the span does not count", false, EntryPoint.CoversForPlayer("x", "y", 20000, 23000, 21000, 23000));
+        CheckBool("an event with no picture does not count", false, EntryPoint.CoversForPlayer(null, "x", 20000, 23000, 21000, 23000));
+        CheckBool("same player but not covering does not count", false, EntryPoint.CoversForPlayer("x", "x", 22000, 23000, 21000, 23000));
+
         CheckBool("an old nameplate at the run's start is replaced", true, EntryPoint.StartsInside(1000, 1000, 3000));
         CheckBool("an old per-clip nameplate inside a joined run is replaced", true, EntryPoint.StartsInside(2000, 1000, 3000));
         CheckBool("the next clip's nameplate, starting where the run ends, stays", false, EntryPoint.StartsInside(4000, 1000, 3000));
