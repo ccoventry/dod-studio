@@ -47,8 +47,9 @@ pub struct Timeline {
     /// (`svc_time`, new sequence index), in order. Indices, not labels: the
     /// hook names them from the model it draws him with.
     pub body_changes: Vec<Vec<(f32, u16)>>,
-    /// The recorder's stair smoothing on every network frame, as his client
-    /// drew it: a POV demo's, and nothing a renderer uses in an HLTV demo.
+    /// The recorder's stair smoothing on every network frame from his first
+    /// living one, as his client drew it: a POV demo's; empty for an HLTV
+    /// demo.
     pub(crate) recorder: RecordedFrames,
     /// Network frames read.
     pub frames: usize,
@@ -518,10 +519,11 @@ mod tests {
 
     #[test]
     fn a_pov_demo_keeps_the_recorders_view_on_every_network_frame() {
-        // The fixture is a POV recording: every network frame carries the
-        // recorder's view, the ones with no parsed messages too.
+        // The fixture is a POV recording: every network frame from the
+        // recorder's first living one carries his view, the ones with no
+        // parsed messages too.
         let t = read(fixture(), &|| false).unwrap();
-        assert!(t.recorder.len() >= t.frames, "{}", t.summary());
+        assert!(t.recorder.len() > t.frames / 2, "{}", t.summary());
         assert!(t.recorder.bytes() > 0);
     }
 
@@ -639,5 +641,61 @@ mod tests {
         let t = read(file, &|| false).unwrap();
         eprintln!("{} in {:?}", t.summary(), start.elapsed());
         assert!(t.crouch_downs.iter().map(Vec::len).sum::<usize>() > 100);
+        assert_eq!(t.recorder.len(), 0, "{}", t.summary());
+    }
+
+    /// A recorded view as the parser gives it: the recorder alive and on
+    /// the ground, his eye 7 under where it stands.
+    fn ref_params(spectator: i32, health: i32) -> dem::types::RefParams {
+        dem::types::RefParams {
+            view_origin: vec![1.0, 2.0, 100.0 + 22.0 - 7.0 + crate::pov_live_bob::NUDGE],
+            view_angles: vec![0.0; 3],
+            forward: vec![1.0, 0.0, 0.0],
+            right: vec![0.0, -1.0, 0.0],
+            up: vec![0.0, 0.0, 1.0],
+            frame_time: 0.01,
+            time: 12.5,
+            intermission: 0,
+            paused: 0,
+            spectator,
+            on_ground: 1,
+            water_level: 0,
+            sim_vel: vec![0.0; 3],
+            sim_org: vec![1.0, 2.0, 100.0],
+            view_height: vec![0.0, 0.0, 22.0],
+            ideal_pitch: 0.0,
+            cl_viewangles: vec![0.0; 3],
+            health,
+            crosshair_angle: vec![0.0; 3],
+            view_size: 120.0,
+            punch_angle: vec![0.0; 3],
+            max_clients: 32,
+            view_entity: 1,
+            player_num: 0,
+            max_entities: 900,
+            demo_playback: 0,
+            hardware: 1,
+            smoothing: 0,
+            ptr_cmd: 0,
+            ptr_move_vars: 0,
+            view_port: vec![0; 4],
+            next_view: 0,
+            only_client_draw: 0,
+        }
+    }
+
+    #[test]
+    fn the_recorders_view_is_read_for_the_stair_smoothing() {
+        let view = recorded_view(&ref_params(0, 100));
+        assert_eq!(view.time, 12.5);
+        assert_eq!(view.body, [1.0, 2.0, 100.0]);
+        assert!((view.eye_below + 7.0).abs() < 1e-4, "{view:?}");
+        assert!(view.onground && view.own_eye && !view.smoothing);
+        assert!(!recorded_view(&ref_params(0, -20)).own_eye);
+        assert!(!recorded_view(&ref_params(1, 100)).own_eye);
+        // A short vector gives a NaN, not a panic.
+        let mut short = ref_params(0, 100);
+        short.sim_org.truncate(1);
+        assert!(recorded_view(&short).body[2].is_nan());
     }
 }

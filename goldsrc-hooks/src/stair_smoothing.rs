@@ -175,7 +175,14 @@ impl RecordedFrames {
     /// Runs the client's smoothing on the next recorded frame and keeps the
     /// result. A frame that is not the recorder's own living eye keeps 0 and
     /// leaves the state where it was, as the client does.
+    ///
+    /// Frames before the first living one are not kept: nothing is drawn
+    /// from them, and an HLTV demo, whose views are never a living
+    /// recorder's, keeps none (60,810 frames, 1.4 MB, in a 33-minute half).
     pub(crate) fn push(&mut self, sample: &Sample) {
+        if self.frames.is_empty() && !sample.own_eye {
+            return;
+        }
         let stair = match (self.state, sample.own_eye) {
             (_, false) => 0.0,
             (None, true) => {
@@ -553,6 +560,17 @@ mod tests {
         let a = frames.at(1.03, [0.0, 0.0, 18.0]).unwrap();
         let b = frames.at(1.03, [0.0, 0.0, 22.0]).unwrap();
         assert!(b > a, "{a} {b}");
+    }
+
+    #[test]
+    fn frames_before_the_first_living_one_are_not_kept() {
+        let mut frames = RecordedFrames::default();
+        frames.push(&dead(0.0, 1.0));
+        frames.push(&dead(0.0, 1.01));
+        assert_eq!(frames.len(), 0);
+        frames.push(&at(0.0, 0.0, 1.02));
+        frames.push(&dead(0.0, 1.03));
+        assert_eq!(frames.len(), 2);
     }
 
     #[test]
