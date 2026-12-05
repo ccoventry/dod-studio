@@ -280,16 +280,33 @@ def fast_forward(pid, hooklog, target, timeout):
         send_commands(pid, ["host_framerate 0"], timeout=5)
 
 
+def wait_for_new_spectating_line(hooklog, seen_before, polls=20):
+    """Waits up to about 2 s for a "now spectating" line past the first
+    `seen_before`. The fix logs only when the watched player changes, so a
+    camera still on the player it last logged writes nothing new: the wait
+    then ends and the last line already in the log stands."""
+    for _ in range(polls):
+        if len(SPECTATING.findall(hooklog.text())) > seen_before:
+            return
+        time.sleep(0.1)
+
+
 def spectate(pid, hooklog, index, tries):
     """Steps the spectator camera with +attack until the animation fix logs
     that it is in-eye on `index`. Returns an error or None.
 
     The animation fix logs only while `ds_spec_match_pov` is on, which is off
     by default since #1770, so this turns it on first; without it every try
-    would read "last seen: none", which looks like a camera problem."""
+    would read "last seen: none", which looks like a camera problem.
+
+    The fix logs on a later game frame than the one the cvar lands on, so
+    this waits for that line before the first step; reading the log at once
+    would find nothing and step a camera already on `index` off it."""
+    seen_before = len(SPECTATING.findall(hooklog.text()))
     err = send_commands(pid, [SPECTATE_NEEDS], timeout=5)
     if err:
         return f"could not set `{SPECTATE_NEEDS}`, which `spectate` needs: {err}"
+    wait_for_new_spectating_line(hooklog, seen_before)
     for _ in range(tries):
         seen_now = SPECTATING.findall(hooklog.text())
         if seen_now and int(seen_now[-1]) == index:

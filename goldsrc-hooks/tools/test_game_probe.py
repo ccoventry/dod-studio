@@ -25,7 +25,10 @@ class FakeLog:
 
 @unittest.skipIf(game_probe is None, "game_probe needs Windows")
 class SpectateTests(unittest.TestCase):
-    def run_spectate(self, log, index, tries=3, logs_only_with_match_pov=True):
+    def run_spectate(self, log, index, tries=3, logs_only_with_match_pov=True, on_first_frame=None):
+        """`on_first_frame`: a line the fake game logs on the frame after
+        Match POV turns on (the camera already on a player), which the probe
+        can only see once it has waited (the patched `time.sleep`)."""
         sent = []
 
         def send(pid, commands, timeout=30):
@@ -35,9 +38,32 @@ class SpectateTests(unittest.TestCase):
                 log.lines.append(log.per_attack.pop(0))
             return None
 
-        with mock.patch.object(game_probe, "send_commands", send), mock.patch.object(game_probe.time, "sleep"):
+        def sleep(_seconds):
+            nonlocal on_first_frame
+            if on_first_frame and game_probe.SPECTATE_NEEDS in sent:
+                log.lines.append(on_first_frame)
+                on_first_frame = None
+
+        with mock.patch.object(game_probe, "send_commands", send), mock.patch.object(game_probe.time, "sleep", sleep):
             err = game_probe.spectate(1234, log, index, tries)
         return err, sent
+
+    def test_a_camera_already_on_the_player_is_not_stepped(self):
+        # The fix logs "now spectating" a frame after the cvar lands; reading
+        # the log at once found nothing and stepped the camera off player 3.
+        log = FakeLog(["now spectating idx 4"])
+        err, sent = self.run_spectate(log, 3, tries=1, on_first_frame="now spectating idx 3")
+        self.assertIsNone(err)
+        self.assertNotIn("+attack", sent)
+
+    def test_a_camera_whose_player_was_logged_before_is_not_stepped(self):
+        # Match POV already on, camera unmoved: no new line ever comes, and
+        # the wait ends with the line already there standing.
+        log = FakeLog([])
+        log.lines.append("now spectating idx 3")
+        err, sent = self.run_spectate(log, 3, tries=1)
+        self.assertIsNone(err)
+        self.assertNotIn("+attack", sent)
 
     def test_it_turns_match_pov_on_before_stepping(self):
         # The animation fix logs nothing while Match POV is off, its default

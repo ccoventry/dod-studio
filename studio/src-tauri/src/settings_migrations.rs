@@ -39,8 +39,21 @@ impl AppSettings {
         changed
     }
 
+    /// Runs `migrate` and `migrate_console_names` for a load, hands each
+    /// line `migrate` returns to `log` (the activity log; the only word a user
+    /// gets that a list of theirs changed), and says whether the file needs
+    /// saving.
+    pub fn migrate_and_log(&mut self, mut log: impl FnMut(&str)) -> bool {
+        let migrated = self.settings_migrations < MIGRATIONS;
+        for line in self.migrate() {
+            log(&line);
+        }
+        self.migrate_console_names() || migrated
+    }
+
     /// Applies the one-time changes this file hasn't had, and returns the
     /// activity-log lines for what they changed.
+    #[must_use = "the lines are the activity log's word on what changed"]
     pub fn migrate(&mut self) -> Vec<String> {
         let mut notes = Vec::new();
         if self.settings_migrations < 1 {

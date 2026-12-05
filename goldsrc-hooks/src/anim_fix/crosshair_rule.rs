@@ -62,9 +62,9 @@
 //!   scope there, which a demo only draws with that setting on, so the middle
 //!   of the view is empty. Keeping the crosshair would not fill it: the game's
 //!   own spectator draw skips the crosshair while the view is zoomed, whatever
-//!   this rule says (`docs/goldsrc_crosshair.md` section 2), and the stock
-//!   HLTV view of a zoomed sniper shows nothing there either (seen on both
-//!   builds in #1776's review round).
+//!   this rule says, and the stock HLTV view of a zoomed sniper shows nothing
+//!   there either (`docs/goldsrc_crosshair.md` section 2 has the gate and the
+//!   in-game check on both builds).
 //! - **Switching to or from a grenade**: grenades do not deploy through
 //!   `DefaultDeploy`, so switching to one starts no timer. Switching *from*
 //!   one to a gun would, by the code, but live play showed no hide either

@@ -140,17 +140,17 @@ fn seek_between_clips_turns_on_once_for_an_older_settings_file() {
         .expect("a settings file")
     };
     let mut saved_off = file(r#", "hook_runs_batch": false"#);
-    saved_off.migrate();
+    let _ = saved_off.migrate();
     assert!(saved_off.hook_runs_batch);
     assert_eq!(saved_off.settings_migrations, MIGRATIONS);
 
     let mut turned_off_again = file(r#", "hook_runs_batch": false, "settings_migrations": 1"#);
-    turned_off_again.migrate();
+    let _ = turned_off_again.migrate();
     assert!(!turned_off_again.hook_runs_batch);
 
     // A file from before the setting existed has the new default.
     let mut older = file("");
-    older.migrate();
+    let _ = older.migrate();
     assert!(older.hook_runs_batch);
 }
 
@@ -414,7 +414,7 @@ fn migration_3_turns_a_used_tables_own_fallback_into_no_spray_with_a_notice() {
     let mut settings = file_with_players(
         r#"{"pov_fallback": "own", "players": [{"name": "m00cat", "png": "a.png"}]}"#,
     );
-    settings.migrate();
+    let _ = settings.migrate();
     assert_eq!(
         settings.players.pov_fallback,
         native::player_overrides::SprayFallback::None
@@ -426,7 +426,7 @@ fn migration_3_turns_a_used_tables_own_fallback_into_no_spray_with_a_notice() {
 #[test]
 fn migration_3_says_nothing_to_someone_who_never_used_the_table() {
     let mut settings = file_with_players(r#"{"pov_fallback": "own"}"#);
-    settings.migrate();
+    let _ = settings.migrate();
     assert_eq!(
         settings.players.pov_fallback,
         native::player_overrides::SprayFallback::Png
@@ -441,7 +441,7 @@ fn a_fresh_install_saves_no_profiles() {
     let fresh = AppSettings::default();
     assert!(fresh.command_profiles.is_empty());
     let mut again = fresh.clone();
-    again.migrate();
+    let _ = again.migrate();
     assert!(again.command_profiles.is_empty());
     assert!(again.builtin_profile_notice.is_empty());
 }
@@ -474,7 +474,7 @@ fn a_clean_clips_copy_from_migration_2_is_dropped_or_kept_as_mine() {
            "command_profiles": [{{"name": "FOTW", "init_commands": ["mirv_fov 100"]}},
                                 {{"name": "Clean clips", "init_commands": {shipped}}}]"#
     ));
-    unchanged.migrate();
+    let _ = unchanged.migrate();
     let names: Vec<_> = unchanged
         .command_profiles
         .iter()
@@ -491,7 +491,7 @@ fn a_clean_clips_copy_from_migration_2_is_dropped_or_kept_as_mine() {
         r#", "settings_migrations": 2, "command_profile_active": "Clean clips",
            "command_profiles": [{{"name": "Clean clips", "init_commands": {changed_lines}}}]"#
     ));
-    changed.migrate();
+    let _ = changed.migrate();
     assert_eq!(changed.command_profiles.len(), 1);
     assert_eq!(changed.command_profiles[0].name, "Clean clips (mine)");
     assert_eq!(
@@ -503,7 +503,7 @@ fn a_clean_clips_copy_from_migration_2_is_dropped_or_kept_as_mine() {
 
     // The notice is not added twice, and survives a save until the
     // frontend empties it.
-    changed.migrate();
+    let _ = changed.migrate();
     assert_eq!(changed.builtin_profile_notice, ["Clean clips (mine)"]);
     let json = serde_json::to_string(&changed).unwrap();
     let restored: AppSettings = serde_json::from_str(&json).unwrap();
@@ -514,7 +514,7 @@ fn a_clean_clips_copy_from_migration_2_is_dropped_or_kept_as_mine() {
         r#", "settings_migrations": 1,
            "command_profiles": [{"name": "FOTW", "init_commands": ["mirv_fov 100"]}]"#,
     );
-    older.migrate();
+    let _ = older.migrate();
     assert_eq!(older.command_profiles.len(), 1);
     assert_eq!(older.settings_migrations, MIGRATIONS);
 }
@@ -528,8 +528,50 @@ fn an_older_build_never_lowers_the_migration_count() {
         settings_migrations: MIGRATIONS + 6,
         ..AppSettings::default()
     };
-    settings.migrate();
+    let _ = settings.migrate();
     assert_eq!(settings.settings_migrations, MIGRATIONS + 6);
+}
+
+/// A settings file at `migrations` whose Initial Commands and one saved
+/// profile hold `init` (a JSON array).
+fn file_with_init_commands(migrations: u32, init: &str) -> AppSettings {
+    serde_json::from_str(&format!(
+        r#"{{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6,
+            "settings_migrations": {migrations}, "init_commands": {init},
+            "command_profiles": [{{"name": "Mine", "init_commands": {init}}}]}}"#
+    ))
+    .expect("a settings file")
+}
+
+/// Clean clips as #898 first added it (dbfcaa64).
+const FIRST_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90", "ds_spec_match_pov 1",
+    "ds_spec_hide_hltv_messages 1", "ds_spec_hide_bars 1", "ds_spec_deathcam 0",
+    "ds_hud_hide_scoreboard 1", "ds_hud_hide_voice_menus 1", "ds_hud_hide_crosshair 0",
+    "ds_hud_hide_map_text 0", "ds_hud_hide_clan_text 1", "ds_hud_show_scope 1",
+    "ds_hud_overview_players 0", "ds_hud_overview_team_marker 0", "ds_view_use_cl_bob 0",
+    "ds_view_hide_headshot_red_screen 0", "ds_view_hide_screen_shake 0",
+    "ds_player_hide_hand_signals 0", "ds_sound_mute_voice_commands 0",
+    "ds_map_allow_shaders 0"]"#;
+
+/// #1770: the load step hands migration 4's line to the activity log, the
+/// only word a user gets that their Initial Commands changed, and asks for
+/// a save; a second load logs nothing.
+#[test]
+fn a_migration_note_reaches_the_log() {
+    let mut settings = file_with_init_commands(3, FIRST_CLEAN_CLIPS);
+    let mut logged = Vec::new();
+    let save = settings.migrate_and_log(|line| logged.push(line.to_owned()));
+    assert!(save);
+    assert_eq!(
+        logged,
+        vec![crate::messages::settings::clean_clips_hints_added(2)]
+    );
+
+    let mut again = Vec::new();
+    let save_again = settings.migrate_and_log(|line| again.push(line.to_owned()));
+    assert!(!save_again);
+    assert!(again.is_empty(), "{again:?}");
 }
 
 /// #1770: Initial Commands applied from the first Clean clips (no hint line)
@@ -537,24 +579,8 @@ fn an_older_build_never_lowers_the_migration_count() {
 /// of the user's own is left alone.
 #[test]
 fn migration_4_adds_hint_hiding_to_an_old_clean_clips_list() {
-    let file = |migrations: u32, init: &str| -> AppSettings {
-        serde_json::from_str(&format!(
-            r#"{{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
-                "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6,
-                "settings_migrations": {migrations}, "init_commands": {init},
-                "command_profiles": [{{"name": "Mine", "init_commands": {init}}}]}}"#
-        ))
-        .expect("a settings file")
-    };
-    // Clean clips as #898 first added it (dbfcaa64).
-    let shipped = r#"["r_decals 256", "mirv_fov 90", "ds_spec_match_pov 1",
-        "ds_spec_hide_hltv_messages 1", "ds_spec_hide_bars 1", "ds_spec_deathcam 0",
-        "ds_hud_hide_scoreboard 1", "ds_hud_hide_voice_menus 1", "ds_hud_hide_crosshair 0",
-        "ds_hud_hide_map_text 0", "ds_hud_hide_clan_text 1", "ds_hud_show_scope 1",
-        "ds_hud_overview_players 0", "ds_hud_overview_team_marker 0", "ds_view_use_cl_bob 0",
-        "ds_view_hide_headshot_red_screen 0", "ds_view_hide_screen_shake 0",
-        "ds_player_hide_hand_signals 0", "ds_sound_mute_voice_commands 0",
-        "ds_map_allow_shaders 0"]"#;
+    let file = file_with_init_commands;
+    let shipped = FIRST_CLEAN_CLIPS;
 
     let mut old = file(3, shipped);
     let notes = old.migrate();

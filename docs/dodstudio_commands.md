@@ -30,7 +30,9 @@ game never writes one into the user's `config.cfg`, matching the pipeline's
 standing "user `.cfg` files are never written" rule (`CLAUDE.md`).
 
 A setting defaults to `1` when it is a clear win for everyone and changes
-nothing a demo shows (a resizable window, faster demo loading), and to `0`
+nothing a demo shows (a resizable window, faster demo loading), or fixes a
+playback bug (the restored gunshots, the model flicker, a map from an older
+build: `Commands.txt` marks these "(on by default)"), and to `0`
 when it changes what a demo shows (Match POV, the sniper scope and the hint
 box, #1770) or not everyone would call it an improvement (hiding part of the
 HUD, the death cam).
