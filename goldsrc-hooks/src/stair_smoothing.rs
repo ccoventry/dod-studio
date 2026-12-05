@@ -245,12 +245,11 @@ impl RecordedFrames {
     }
 
     /// The offset the recorder's client drew at a rendered frame: `time` is
-    /// the client time the demo player handed over (one recorded frame's
-    /// under `viewdemo`, a time between two under `playdemo`), `body` the
-    /// body it blended between that frame and a neighbour. Blends
+    /// the client time the demo player handed over (one recorded frame's),
+    /// `body` the body it blended between that frame and a neighbour. Blends
     /// the two frames' offsets by how far along the body is, as the demo
-    /// player blends the eye. `None` when the body is on no line between the
-    /// recorded frames at that time, so the caller works it out itself.
+    /// player blends the eye. `None` when no recorded frame has that time or
+    /// the body is on no line from it, so the caller works it out itself.
     pub(crate) fn at(&self, time: f32, body: [f32; 3]) -> Option<f32> {
         let first = self.by_time.partition_point(|i| self.time_of(*i) < time);
         let mut best: Option<(f32, f32)> = None;
@@ -277,20 +276,7 @@ impl RecordedFrames {
                 best = Some((0.0, frame.stair));
             }
         }
-        if best.is_none() {
-            best = self.between(first, time, body);
-        }
         best.map(|(_, stair)| stair)
-    }
-
-    /// `playdemo`'s clock runs between recorded frames instead of landing
-    /// on one: the recorded frame at `first` (the first at or after `time`)
-    /// and the one recorded before it, when the clock sits between them.
-    fn between(&self, first: usize, time: f32, body: [f32; 3]) -> Option<(f32, f32)> {
-        let i = usize::try_from(*self.by_time.get(first)?).ok()?;
-        let (a, b) = (self.frames.get(i.checked_sub(1)?)?, self.frames.get(i)?);
-        let (offset, stair) = blend(a, b, body);
-        (a.time <= time && offset <= OFF_THE_LINE).then_some((offset, stair))
     }
 }
 
@@ -557,29 +543,8 @@ mod tests {
         // A render that has the frame's time but sits on neither line
         // through it is not this moment.
         assert!(frames.at(316.0239, [0.0, 0.0, -90.0]).is_none());
-        // Before the first recorded frame there is nothing to blend.
-        assert!(frames.at(315.9, [0.0, 0.0, -110.97]).is_none());
-    }
-
-    #[test]
-    fn a_playdemo_clock_between_two_recorded_frames_blends_them() {
-        // playdemo hands over its own clock, a time between the low point
-        // (316.0127) and the step frame (316.0239), with the body blended
-        // a third of the way up.
-        let frames = crouch_then_step();
-        close(
-            frames.at(316.016, [0.0, 0.0, -124.97]).unwrap(),
-            -10.32 / 3.0,
-            0.02,
-        );
-        // Between two frames on the step, standing still: the later one's.
-        close(
-            frames.at(316.03, [0.0, 0.0, -116.97]).unwrap(),
-            -8.655,
-            0.02,
-        );
-        // A body on no line between them is not this moment.
-        assert!(frames.at(316.016, [0.0, 0.0, -90.0]).is_none());
+        // A time no recorded frame has.
+        assert!(frames.at(316.024, [0.0, 0.0, -116.97]).is_none());
     }
 
     #[test]
@@ -649,9 +614,6 @@ mod tests {
         );
         // The same time later in the file, at the body there.
         assert!(frames.at(50.01, [0.0, 0.0, 300.0]).is_some());
-        // A clock before the second stretch is not between its first frame
-        // and the first stretch's last, even with the body on that line.
-        assert!(frames.at(5.0, [0.0, 0.0, 108.0]).is_none());
         assert!(unsorted.at(10.01, [0.0, 0.0, 200.0]).is_none());
     }
 

@@ -39,8 +39,7 @@
 //! until the demo is read); and `recorded`, `RecordedFrames::at` with that
 //! fallback (what the hook draws). It counts the misses of more than 4 units
 //! (a run of rendered frames counts once) and the respawns inside a window
-//! each one misses. `--play` hands over a clock between the two recorded
-//! times instead, as `playdemo` does.
+//! each one misses.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -341,7 +340,7 @@ struct HookRun {
 }
 
 /// The hook's view of one demo at `fps` rendered frames a second.
-fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, play: bool) -> HookRun {
+fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32) -> HookRun {
     let each = client_offsets(rows);
     let frames = recorded_frames(rows);
     let shaking = |t: f32| windows.iter().any(|w| t >= w.0 && t <= w.1 + MARGIN);
@@ -377,14 +376,8 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, play: bool) -> HookRun {
         }
         let lerp = |x: f32, y: f32| x + (y - x) * f;
         let body = [0, 1, 2].map(|i| lerp(ra.sim[i], rb.sim[i]));
-        // playdemo hands over its own clock, between the two recorded times.
-        let clock = if play {
-            lerp(ra.rtime, rb.rtime)
-        } else {
-            rb.rtime
-        };
         let sample = Sample {
-            time: clock,
+            time: rb.rtime,
             body,
             eye_below: lerp(ra.eye_up, rb.eye_up),
             onground: rb.onground != 0,
@@ -407,7 +400,7 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, play: bool) -> HookRun {
         if !in_shake || !sample.own_eye {
             continue;
         }
-        let looked_up = frames.at(clock, body);
+        let looked_up = frames.at(rb.rtime, body);
         run.unmatched += usize::from(looked_up.is_none());
         let drawn = looked_up.unwrap_or(fallback_drawn);
         let truth = lerp(each[b - 1], each[b]);
@@ -431,7 +424,7 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, play: bool) -> HookRun {
     run
 }
 
-fn hook_survey(paths: &[&String], fps_list: &[f32], play: bool) {
+fn hook_survey(paths: &[&String], fps_list: &[f32]) {
     let demos: Vec<(&String, Vec<Row>, Vec<(f32, f32)>)> = paths
         .iter()
         .map(|p| {
@@ -443,7 +436,7 @@ fn hook_survey(paths: &[&String], fps_list: &[f32], play: bool) {
         let mut total = HookRun::default();
         let mut demos_hit = [0; 3];
         for (path, rows, windows) in &demos {
-            let run = hook(rows, windows, fps, play);
+            let run = hook(rows, windows, fps);
             total.frames += run.frames;
             total.respawns += run.respawns;
             total.unmatched += run.unmatched;
@@ -497,7 +490,7 @@ fn main() {
             .map_or(vec![30.0, 60.0, 120.0, 300.0], |list| {
                 list.split(',').map(|f| f.parse().expect("fps")).collect()
             });
-        hook_survey(&paths, &fps, args.iter().any(|a| a == "--play"));
+        hook_survey(&paths, &fps);
         return;
     }
     if args.iter().any(|a| a == "--model") {
