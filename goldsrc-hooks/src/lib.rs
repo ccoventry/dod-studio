@@ -441,6 +441,7 @@ mod spray;
 mod spray_hltv;
 mod spray_lambda;
 mod sprite_blend;
+mod stair_smoothing;
 mod steam_id;
 mod strafe_twitch;
 mod streaks;
