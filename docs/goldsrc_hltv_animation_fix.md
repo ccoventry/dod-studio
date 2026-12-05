@@ -48,6 +48,15 @@ Zero of either. An HLTV recording carries no viewmodel animation for the players
 it is watching, so inference is not a shortcut here — it is the only route. That
 measurement is what justifies everything below.
 
+The one exception is not an animation either. A demo recorded by a spectator's
+*client* connected to an HLTV proxy (rather than by the proxy itself) holds
+that client's own `pfnWeaponAnim` calls as `Dem_WeaponAnim` frames, and the only
+call a spectator's client makes is `V_CalcRefdef`'s reset to sequence 0 at each
+weapon switch of the player it watched: 49 frames, all `0`, in the owner's
+#1746 demo, against 0 in each of 33 proxy-recorded HLTV demos (the
+`monday-*`, `ktps9qf-*` and `wsod25_*` sets, 2026-12-05). Replayed, those
+frames wipe the fix's draws; §9 has how that is handled.
+
 ## 3. The signal: the spectated player's own body
 
 DoD's player models name every sequence `<stance>_<weapon>_<action>`.
@@ -215,21 +224,34 @@ own 0.03 s window and suppressed every shot. It is also why every `[demo N]` log
 prefix read `[demo 0.006]` no matter how far into the demo. Time is now summed
 from the deltas.
 
-**The game resets the gun to idle after the fix has drawn it (#1746).** While
+**The demo resets the gun to idle after the fix has drawn it (#1746).** While
 spectating, `V_CalcRefdef` puts the first-person gun on sequence 0
 (`pfnWeaponAnim(0, …)`, client.dll +0x511f6) when the spectated player's
-weapon changes. In an HLTV demo that reset can come a few updates *after* the
-frame the fix started the new gun's draw: on the owner's demo of a player
-quick-switching an MP40, a Luger and picked-up Garand and Springfield every
-few seconds, every draw measured (34 of 34, POST) was put back to idle
-0.03–0.07 s after it started, so the gun just appeared in place while the log
+weapon changes. Played back live, that reset lands the frame *before* the fix
+starts the new gun's draw and does no harm. But a spectator client's recording
+of an HLTV proxy also holds the recorder's own reset as a demo frame (§2), and
+replayed it lands one network update (0.05–0.10 s) *after* the draw: on the
+owner's demo of a player quick-switching an MP40, a Luger and picked-up Garand
+and Springfield every few seconds, every draw (12 of 12 in its first 34 s,
+PRE) was on idle within 0.1 s, so the gun just appeared in place while the log
 said every draw had played. The fix's own lines could not show it; only the
-gun's actual sequence could. `anim_fix/draw_guard.rs` puts a draw that was
-reset to idle back where it was (its original start time, so it carries on
-rather than restarting), right after `V_CalcRefdef` so the reset never
-reaches the screen, for half a second after the switch: the window in which
-the new gun cannot fire, so nothing the player does should move it off its
-draw.
+gun's actual sequence could (`ds_debug_log_weapon_model`).
+
+The frame is replayed by a direct `call` to `hw.dll`'s `pfnWeaponAnim`, past
+every function table: one in `playdemo`'s reader and one in the demo player's
+engine wrapper that `viewdemo` uses. `anim_fix/demo_weapon_anim.rs` points
+both at `anim_fix/draw_guard.rs`, which drops a reset to sequence 0 of the
+gun whose draw it is guarding (keeping its body, the sleeves) for as long as
+the draw plays, capped at the half second the new gun cannot fire in. The
+draw is never touched, so it never restarts and its select sound plays once.
+With it, 0 of 12 draws were seen on idle (PRE and POST); proxy-recorded HLTV
+demos have no such frames, so it changes nothing there.
+
+The first attempt put the draw back after the fact, right after
+`V_CalcRefdef`, and could not work: `pfnWeaponAnim` only stores the sequence
+for the next render, so the gun's `curstate.sequence` read there was last
+frame's, the resets it "undid" were its own misreadings, and every put-back
+restarted the draw and replayed its sound.
 
 **The grenade body sequence is the release, not the pin pull.** The steady 0.49 s
 between the thrower's body sequence and `weapons/grenthrow.wav` (846 throws

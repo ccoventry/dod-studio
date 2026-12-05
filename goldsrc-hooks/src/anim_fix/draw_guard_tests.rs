@@ -9,10 +9,9 @@ const GARAND_DRAW_SECONDS: Option<f32> = Some(1.2);
 const FRAME: f64 = 1.0 / 60.0;
 
 /// hw.dll's view model as `pfnWeaponAnim` and the render treat it:
-/// `pfnWeaponAnim` stores the sequence and restarts it at the next render
-/// (`cl.weaponsequence`, start time zeroed), which then writes it into
-/// `curstate.sequence`. Each call that reaches it restarts the sequence,
-/// which replays its frame-1 select sound.
+/// `pfnWeaponAnim` stores the sequence and restarts it at the next render,
+/// which draws it. Each call that reaches it restarts the sequence, which
+/// replays its frame-1 select sound.
 struct FakeEngine {
     model: usize,
     pending: i32,
@@ -31,6 +30,12 @@ impl FakeEngine {
         }
     }
 
+    fn weapon_anim(&mut self, sequence: i32, body: i32) {
+        self.pending = sequence;
+        self.body = body;
+        self.calls.push(sequence);
+    }
+
     /// The sequence the render draws the gun on.
     fn render(&self) -> i32 {
         self.pending
@@ -44,48 +49,50 @@ impl ViewGun for FakeEngine {
     fn set_body(&mut self, body: i32) {
         self.body = body;
     }
-    fn weapon_anim(&mut self, sequence: i32, body: i32) {
-        self.pending = sequence;
-        self.body = body;
-        self.calls.push(sequence);
+}
+
+/// The demo's recorded reset, through the guard as the redirected call
+/// sends it.
+fn demo_resets(state: &GuardState, engine: &mut FakeEngine, at: f64) {
+    if state.take_game_weapon_anim(0, SLEEVES, at, engine) == Call::Pass {
+        engine.weapon_anim(0, SLEEVES);
     }
 }
 
-/// One frame in the engine's order: `apply()` (playing the fix's draw when
-/// `plays_draw`), then `V_CalcRefdef` (where the game resets the gun through
-/// the hook when `game_resets`), then the render. Returns what was drawn.
+/// One frame in the engine's order: the demo's frames are read (with its
+/// recorded reset when `resets`), then `apply()` (playing the fix's draw
+/// when `plays_draw`), then the render. Returns what was drawn.
 fn frame(
     state: &GuardState,
     engine: &mut FakeEngine,
     at: f64,
     plays_draw: bool,
-    game_resets: bool,
+    resets: bool,
 ) -> i32 {
+    if resets {
+        demo_resets(state, engine, at);
+    }
     if plays_draw {
         engine.weapon_anim(DRAW, SLEEVES);
         state.note_played("draw", engine.model, DRAW, at, GARAND_DRAW_SECONDS);
     }
-    state.begin_calc_refdef();
-    if game_resets && state.pass_game_weapon_anim(0, SLEEVES, at) {
-        engine.weapon_anim(0, SLEEVES);
-    }
-    state.end_calc_refdef(engine);
     engine.render()
 }
 
-/// #1746's demo: the draw on frame 0, the game's reset 2 and 4 frames in
-/// (0.033 and 0.067 s), then the window's frames to its end.
+/// #1746's demo: the draw on frame 0, the recorded resets one and two
+/// network updates later (frames 3 and 6, 0.05 and 0.1 s), then the
+/// window's frames to its end.
 fn play_the_switch(state: &GuardState, engine: &mut FakeEngine) -> Vec<i32> {
     (0..40)
         .map(|f| {
             let at = 10.0 + f64::from(f) * FRAME;
-            frame(state, engine, at, f == 0, f == 2 || f == 4)
+            frame(state, engine, at, f == 0, f == 3 || f == 6)
         })
         .collect()
 }
 
 #[test]
-fn the_games_reset_never_shows_the_gun_on_idle_during_its_draw() {
+fn the_demos_reset_never_shows_the_gun_on_idle_during_its_draw() {
     let state = GuardState::new();
     let mut engine = FakeEngine::holding(GARAND);
     let drawn = play_the_switch(&state, &mut engine);
@@ -101,28 +108,26 @@ fn the_draw_reaches_the_engine_once_so_its_sound_plays_once() {
 }
 
 #[test]
-fn a_dropped_reset_still_gives_the_gun_the_games_sleeves() {
+fn a_dropped_reset_still_gives_the_gun_its_sleeves() {
     let state = GuardState::new();
     let mut engine = FakeEngine::holding(GARAND);
     frame(&state, &mut engine, 10.0, true, false);
     engine.body = 0;
-    frame(&state, &mut engine, 10.0 + FRAME, false, true);
+    frame(&state, &mut engine, 10.05, false, true);
     assert_eq!(engine.body, SLEEVES);
 }
 
 #[test]
-fn a_reset_after_the_gun_changed_goes_to_the_engine() {
+fn a_reset_on_another_gun_goes_to_the_engine() {
+    // The player switched again before the recorded reset came.
     let state = GuardState::new();
     let mut engine = FakeEngine::holding(GARAND);
     frame(&state, &mut engine, 10.0, true, false);
-    // The player switched again: the game puts the Luger on screen and
-    // resets it inside the same call.
-    state.begin_calc_refdef();
     engine.model = LUGER;
-    assert!(!state.pass_game_weapon_anim(0, SLEEVES, 10.05));
-    assert_eq!(state.end_calc_refdef(&mut engine), Some(Held::PassedOn));
+    frame(&state, &mut engine, 10.05, false, true);
     assert_eq!(engine.render(), 0);
     assert_eq!(engine.calls, vec![DRAW, 0]);
+    assert_eq!(state.dropped(), 0);
 }
 
 #[test]
@@ -150,74 +155,65 @@ fn each_dropped_reset_counts_once() {
 }
 
 #[test]
-fn a_dropped_reset_says_which_draw_it_kept() {
+fn a_dropped_reset_says_which_draw_plays_on() {
     let state = GuardState::new();
     let mut engine = FakeEngine::holding(GARAND);
-    frame(&state, &mut engine, 10.0, true, false);
-    state.begin_calc_refdef();
-    assert!(!state.pass_game_weapon_anim(0, SLEEVES, 10.03));
+    state.note_played("draw", GARAND, DRAW, 10.0, GARAND_DRAW_SECONDS);
     assert_eq!(
-        state.end_calc_refdef(&mut engine),
-        Some(Held::Dropped { sequence: DRAW })
+        state.take_game_weapon_anim(0, SLEEVES, 10.05, &mut engine),
+        Call::Drop { sequence: DRAW }
     );
 }
 
 #[test]
-fn a_frame_with_nothing_held_settles_nothing() {
+fn only_the_reset_sequence_is_dropped() {
+    // A fire handler's sequence, say, is not the reset.
     let state = GuardState::new();
+    state.note_played("draw", GARAND, DRAW, 10.0, GARAND_DRAW_SECONDS);
     let mut engine = FakeEngine::holding(GARAND);
-    state.begin_calc_refdef();
-    assert_eq!(state.end_calc_refdef(&mut engine), None);
-    assert!(engine.calls.is_empty());
-}
-
-#[test]
-fn a_call_outside_calc_refdef_goes_to_the_engine() {
-    let state = GuardState::new();
-    state.note_played("draw", GARAND, DRAW, 10.0, GARAND_DRAW_SECONDS);
-    assert!(state.pass_game_weapon_anim(0, SLEEVES, 10.03));
-    // Nor after the call has returned.
-    state.begin_calc_refdef();
-    state.end_calc_refdef(&mut FakeEngine::holding(GARAND));
-    assert!(state.pass_game_weapon_anim(0, SLEEVES, 10.03));
-}
-
-#[test]
-fn only_the_reset_sequence_is_held_back() {
-    // The game's fire handlers play other indices.
-    let state = GuardState::new();
-    state.note_played("draw", GARAND, DRAW, 10.0, GARAND_DRAW_SECONDS);
-    state.begin_calc_refdef();
-    assert!(state.pass_game_weapon_anim(3, SLEEVES, 10.03));
+    assert_eq!(
+        state.take_game_weapon_anim(3, SLEEVES, 10.05, &mut engine),
+        Call::Pass
+    );
 }
 
 #[test]
 fn with_no_draw_guarded_the_reset_goes_to_the_engine() {
     let state = GuardState::new();
-    state.begin_calc_refdef();
-    assert!(state.pass_game_weapon_anim(0, SLEEVES, 10.03));
+    let mut engine = FakeEngine::holding(GARAND);
+    assert_eq!(
+        state.take_game_weapon_anim(0, SLEEVES, 10.05, &mut engine),
+        Call::Pass
+    );
 }
 
 #[test]
 fn the_window_runs_out_at_its_end() {
     let state = GuardState::new();
+    let mut engine = FakeEngine::holding(GARAND);
     state.note_played("draw", GARAND, DRAW, 10.0, GARAND_DRAW_SECONDS);
-    state.begin_calc_refdef();
-    assert!(!state.pass_game_weapon_anim(0, SLEEVES, 10.0 + CAP_SECONDS - 0.01));
-    state.end_calc_refdef(&mut FakeEngine::holding(GARAND));
-    state.begin_calc_refdef();
-    assert!(state.pass_game_weapon_anim(0, SLEEVES, 10.0 + CAP_SECONDS));
+    assert_eq!(
+        state.take_game_weapon_anim(0, SLEEVES, 10.0 + CAP_SECONDS - 0.01, &mut engine),
+        Call::Drop { sequence: DRAW }
+    );
+    assert_eq!(
+        state.take_game_weapon_anim(0, SLEEVES, 10.0 + CAP_SECONDS, &mut engine),
+        Call::Pass
+    );
     // Gone for good, even if the clock then reads inside the window again.
     assert_eq!(state.live_guard(10.1), None);
 }
 
 #[test]
 fn a_late_reset_after_a_knifes_draw_is_the_idle_it_should_be() {
-    // A knife's draw is over in 0.44 s; a reset at 0.45 s is not held.
+    // A knife's draw is over in 0.44 s; a reset at 0.45 s is not dropped.
     let state = GuardState::new();
+    let mut engine = FakeEngine::holding(GARAND);
     state.note_played("draw", GARAND, DRAW, 10.0, Some(0.44));
-    state.begin_calc_refdef();
-    assert!(state.pass_game_weapon_anim(0, SLEEVES, 10.45));
+    assert_eq!(
+        state.take_game_weapon_anim(0, SLEEVES, 10.45, &mut engine),
+        Call::Pass
+    );
 }
 
 #[test]
@@ -306,10 +302,4 @@ fn other_animations_are_not_draws() {
     assert!(!is_draw("idle"));
     assert!(!is_draw("shoot1"));
     assert!(!is_draw("reload"));
-}
-
-#[test]
-fn the_hooked_slot_is_pfn_weapon_anim() {
-    // `call [gEngfuncs+0x108]` at client.dll +0x511f6 on a 32-bit build.
-    assert_eq!(ENGFUNCS_SLOT_WEAPON_ANIM, 66);
 }

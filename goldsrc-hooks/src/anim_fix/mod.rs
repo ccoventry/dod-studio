@@ -68,6 +68,7 @@
 
 mod classify;
 mod crosshair_rule;
+mod demo_weapon_anim;
 mod draw_guard;
 mod grenade;
 mod sequences;
@@ -83,7 +84,6 @@ use classify::{
     is_grenade_viewmodel, model_stem, third_person_stem,
 };
 pub(crate) use crosshair_rule::Hidden as CrosshairHidden;
-pub(crate) use draw_guard::{after_calc_refdef, before_calc_refdef, install as install_draw_guard};
 pub(crate) use sequences::sequence_label;
 use sequences::{animation_lookup_any, animation_lookup_sequence};
 pub use trace::{LOG_HELD_MODELS, status};
@@ -565,6 +565,9 @@ pub fn on_weapon_fired(entity_index: i32) {
 
 /// Runs once per client frame (see `engine::set_per_frame_callback`).
 pub fn apply() {
+    // The demo's recorded weapon animations go through the draw guard while
+    // the switch is on (#1746).
+    demo_weapon_anim::follow(enabled());
     // Until a frame gets as far as a spectated player in first person, there
     // is no POV to say the crosshair should be hidden. The one early return
     // that leaves the last answer standing is the viewmodel mismatch below,
