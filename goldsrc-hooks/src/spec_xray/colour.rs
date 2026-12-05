@@ -18,9 +18,8 @@ pub const AXIS_NAME: &str = console_name!("spec_xray_axis_color");
 /// kill-feed team colours (`deathmsg::backdrop`'s (76, 102, 76) and
 /// (255, 63, 63)), green and red. The silhouette is drawn in exactly this
 /// colour (#1742: flat, opaque, unlit), so it is bright enough to stand out
-/// on a dark wall and still a clear colour on a bright one. (The old glow
-/// shell was lit by the engine and added to the picture, so its defaults,
-/// "50 145 50" and "160 40 40", were kept dim to stay short of white.)
+/// on a dark wall and still a clear colour on a bright one. Nothing lights or
+/// adds to it, so a bright default never washes out to white.
 pub const ALLIES_DEFAULT: &str = "60 190 60";
 pub const AXIS_DEFAULT: &str = "205 50 50";
 

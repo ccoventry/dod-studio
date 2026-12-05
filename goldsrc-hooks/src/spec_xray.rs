@@ -28,8 +28,12 @@
 //!
 //! During our pass the engine's `StudioDrawPoints` (wrapped through the
 //! `engine_studio_api_t` the client copies, [`install`]) draws each part of
-//! the model once per step of the look (rim, fill), with the pass's GL state
-//! set around the renderer's whole draw.
+//! the model once per step of the look (rim, fill), each step setting the
+//! pass's whole GL state before it draws; what the GL state was before the
+//! renderer's draw is saved once and put back after it. For each of those
+//! draws the model's masked and additive texture flags are off
+//! (`textures.rs`: they would turn depth writes back on), and `r_shadows` is
+//! 0 for the pass (the engine's shadow would come out in the team colour).
 //!
 //! An HLTV demo drops every entity outside the camera's PVS before the
 //! renderer sees it; [`after_add_entity`] lets the players through, so the
@@ -49,11 +53,12 @@ use crate::setting::Setting;
 pub mod colour;
 mod defer;
 mod gl;
+mod textures;
 
 pub use defer::{defer, flush as before_normal_triangles, mark_flush_hooked, mark_view_hooked};
 
-/// The setting: 0 off, 1 players behind walls glow, 2 and players in view
-/// get an outline too.
+/// The setting: 0 off, 1 players behind walls show through as silhouettes,
+/// 2 and players in view get an outline too.
 pub const NAME: &str = console_name!("spec_xray_show");
 
 /// The cvar, or its default (off) when it could not be registered.
@@ -90,19 +95,27 @@ const STUDIO_RENDER: i32 = 1;
 /// a glow shell would push it out).
 const RENDER_NORMAL: i32 = 0;
 const RENDER_FX_NONE: i32 = 0;
-/// `StudioDrawPoints`' slot in `engine_studio_api_t` (`r_studioint.h`).
+/// `StudioDrawPoints`' and `StudioSetHeader`'s slots in
+/// `engine_studio_api_t` (`r_studioint.h`).
 const SLOT_STUDIO_DRAW_POINTS: usize = 25;
+const SLOT_STUDIO_SET_HEADER: usize = 35;
 
 /// `int StudioDrawPlayer(int flags, entity_state_t *pplayer)`.
 pub type DrawPlayerFn = unsafe extern "C" fn(i32, *mut c_void) -> i32;
 /// `void StudioDrawPoints(void)`.
 type DrawPointsFn = unsafe extern "C" fn();
+/// `void StudioSetHeader(void *header)`.
+type SetHeaderFn = unsafe extern "C" fn(*mut c_void);
 /// `cl_entity_t *GetCurrentEntity(void)`.
 type CurrentEntityFn = unsafe extern "C" fn() -> *mut ClEntityS;
 
 static REAL_DRAW_POINTS: AtomicUsize = AtomicUsize::new(0);
-/// Set for the length of our pass: [`draw_points`] draws the silhouette.
-static IN_PASS: AtomicBool = AtomicBool::new(false);
+static REAL_SET_HEADER: AtomicUsize = AtomicUsize::new(0);
+/// The model header the client last handed the engine ([`set_header`]): the
+/// one the next `StudioDrawPoints` draws.
+static HEADER: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
+/// `r_shadows`, looked up on the first pass.
+static SHADOWS: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
 /// `dev_overview`, looked up on the first player let through.
 static DEV_OVERVIEW: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
 /// Whether [`after_add_entity`] set `dev_overview` and must put it back.
@@ -120,9 +133,9 @@ fn outlines_in_view(value: Option<f32>) -> bool {
     value.is_some_and(|v| v >= 2.0)
 }
 
-/// The glow colour for a `teamnumber`, or `None` for no team (spectators,
-/// a slot not yet filled).
-fn glow_colour(team: i32) -> Option<[u8; 3]> {
+/// The silhouette colour for a `teamnumber`, or `None` for no team
+/// (spectators, a slot not yet filled).
+fn team_colour(team: i32) -> Option<[u8; 3]> {
     match team {
         player_info::ALLIES => Some(colour::allies()),
         player_info::AXIS => Some(colour::axis()),
@@ -130,39 +143,54 @@ fn glow_colour(team: i32) -> Option<[u8; 3]> {
     }
 }
 
-/// Whether player `index` gets a glow: a player slot, on a team, alive, and
-/// not the one the in-eye camera looks out of.
-fn glows(index: i32, team: Option<i32>, dead: Option<bool>, in_eye: Option<i32>) -> bool {
+/// Whether player `index` gets a silhouette: a player slot, on a team, alive,
+/// and not the one the in-eye camera looks out of.
+fn gets_silhouette(index: i32, team: Option<i32>, dead: Option<bool>, in_eye: Option<i32>) -> bool {
     (1..=32).contains(&index)
-        && team.and_then(glow_colour).is_some()
+        && team.and_then(team_colour).is_some()
         && dead == Some(false)
         && in_eye != Some(index)
 }
 
 /// Puts [`draw_points`] in `StudioDrawPoints`' slot of the engine's studio
-/// API, before `HUD_GetStudioModelInterface` hands it to the client (which
-/// copies it).
+/// API, and [`set_header`] in `StudioSetHeader`'s, before
+/// `HUD_GetStudioModelInterface` hands it to the client (which copies it).
 ///
 /// Safety: `pstudio` must be the engine's `engine_studio_api_t`.
 pub unsafe fn install(pstudio: *mut EngineStudioApiPartial) {
     if pstudio.is_null() || REAL_DRAW_POINTS.load(Ordering::Acquire) != 0 {
         return;
     }
-    // Safety: the struct is a table of function pointers; slot 25 is inside it.
-    let slot = unsafe { (pstudio as *mut *mut c_void).add(SLOT_STUDIO_DRAW_POINTS) };
-    if unsafe { *slot }.is_null() {
-        return;
+    let ours = draw_points as *const () as usize;
+    if unsafe { swap_slot(pstudio, SLOT_STUDIO_DRAW_POINTS, ours, &REAL_DRAW_POINTS) } {
+        let ours = set_header as *const () as usize;
+        unsafe { swap_slot(pstudio, SLOT_STUDIO_SET_HEADER, ours, &REAL_SET_HEADER) };
     }
-    let result = unsafe {
-        crate::patch::swap_vftable_slot(
-            slot as usize,
-            draw_points as *const () as usize,
-            &REAL_DRAW_POINTS,
-        )
-    };
-    if let Err(why) = result {
-        REAL_DRAW_POINTS.store(0, Ordering::Release);
-        unsafe { crate::debug::report(&format!("x-ray: not installed: {why}")) };
+}
+
+/// Puts `ours` in slot `index` of the studio API, the slot's function saved
+/// in `real`. `false` (and `real` 0) when it could not.
+///
+/// Safety: as [`install`]; `ours` has the slot's signature.
+unsafe fn swap_slot(
+    pstudio: *mut EngineStudioApiPartial,
+    index: usize,
+    ours: usize,
+    real: &AtomicUsize,
+) -> bool {
+    // Safety: the struct is a table of function pointers; both slots are
+    // inside it.
+    let slot = unsafe { (pstudio as *mut *mut c_void).add(index) };
+    if unsafe { *slot }.is_null() {
+        return false;
+    }
+    match unsafe { crate::patch::swap_vftable_slot(slot as usize, ours, real) } {
+        Ok(()) => true,
+        Err(why) => {
+            real.store(0, Ordering::Release);
+            unsafe { crate::debug::report(&format!("x-ray: slot {index} not installed: {why}")) };
+            false
+        }
     }
 }
 
@@ -185,23 +213,23 @@ fn current_entity(studio: &EngineStudioApiPartial) -> *mut ClEntityS {
     unsafe { current() }
 }
 
-/// The player the renderer is about to draw, when he gets a glow.
-struct Glow {
+/// The player the renderer is about to draw, when he gets a silhouette.
+struct Silhouette {
     ent: *mut ClEntityS,
     studio: &'static EngineStudioApiPartial,
     colour: [u8; 3],
 }
 
 /// The player a `StudioDrawPlayer` call with `flags` is about to draw, when
-/// he gets a glow: x-ray on and installed, a demo playing, a living player
-/// on a team, not the in-eye one.
+/// he gets a silhouette: x-ray on and installed, a demo playing, a living
+/// player on a team, not the in-eye one, and not inside a pass already.
 ///
 /// Safety: on the engine's thread, inside the renderer's `StudioDrawPlayer`.
-unsafe fn glow_for(flags: i32) -> Option<Glow> {
+unsafe fn silhouette_for(flags: i32) -> Option<Silhouette> {
     if flags & STUDIO_RENDER == 0
         || !enabled()
         || REAL_DRAW_POINTS.load(Ordering::Acquire) == 0
-        || IN_PASS.load(Ordering::Relaxed)
+        || gl::in_pass()
     {
         return None;
     }
@@ -220,7 +248,7 @@ unsafe fn glow_for(flags: i32) -> Option<Glow> {
     // Safety: the entity being drawn, valid for this call.
     let index = unsafe { (*ent).index };
     let team = player_info::team(base, index);
-    if !glows(
+    if !gets_silhouette(
         index,
         team,
         player_info::is_dead(base, index),
@@ -228,8 +256,8 @@ unsafe fn glow_for(flags: i32) -> Option<Glow> {
     ) {
         return None;
     }
-    let colour = team.and_then(glow_colour)?;
-    Some(Glow {
+    let colour = team.and_then(team_colour)?;
+    Some(Silhouette {
         ent,
         studio,
         colour,
@@ -237,11 +265,13 @@ unsafe fn glow_for(flags: i32) -> Option<Glow> {
 }
 
 /// The player a `StudioDrawPlayer` call with `flags` is about to draw and the
-/// studio API, when he gets a glow ([`defer`]).
+/// studio API, when he gets a silhouette ([`defer`]).
 ///
-/// Safety: as [`glow_for`].
-unsafe fn glowing_player(flags: i32) -> Option<(*mut ClEntityS, &'static EngineStudioApiPartial)> {
-    unsafe { glow_for(flags) }.map(|glow| (glow.ent, glow.studio))
+/// Safety: as [`silhouette_for`].
+unsafe fn player_with_silhouette(
+    flags: i32,
+) -> Option<(*mut ClEntityS, &'static EngineStudioApiPartial)> {
+    unsafe { silhouette_for(flags) }.map(|s| (s.ent, s.studio))
 }
 
 /// Draws the player the renderer is about to draw as a silhouette, when he
@@ -251,33 +281,79 @@ unsafe fn glowing_player(flags: i32) -> Option<(*mut ClEntityS, &'static EngineS
 /// Safety: on the engine's thread, inside the `StudioDrawPlayer` wrapper,
 /// with its arguments.
 pub unsafe fn before_player_drawn(real: DrawPlayerFn, flags: i32, pplayer: *mut c_void) {
-    let Some(Glow { ent, colour, .. }) = (unsafe { glow_for(flags) }) else {
+    let Some(Silhouette { ent, colour, .. }) = (unsafe { silhouette_for(flags) }) else {
         return;
     };
     let look = gl::Look {
         colour,
         outline_in_view: outlines_in_view(XRAY.value()),
     };
-    // Safety: the entity being drawn, valid for this call; put back below,
-    // before anything else reads it.
-    let state = unsafe { &mut (*ent).curstate };
-    let saved = (state.rendermode, state.renderfx);
-    (state.rendermode, state.renderfx) = (RENDER_NORMAL, RENDER_FX_NONE);
-    IN_PASS.store(true, Ordering::Relaxed);
-    // Safety: on the engine's thread, inside the renderer's draw; the
+    let shadows = engine::engfuncs().map_or(std::ptr::null_mut(), shadows_cvar);
+    // Safety: the entity being drawn, valid for this call, and `r_shadows`'
+    // cvar_t (or null), which the engine keeps for good: both put back as
+    // soon as the pass ends, on the engine's thread. The draw is the
     // renderer's own function, drawing the same entity.
     let drawn = unsafe {
-        gl::silhouette_pass(look, || {
-            real(STUDIO_RENDER, pplayer);
-        })
+        let state = &raw mut (*ent).curstate;
+        let shadows = if shadows.is_null() {
+            std::ptr::null_mut()
+        } else {
+            &raw mut (*shadows).value
+        };
+        with_plain_render(
+            &raw mut (*state).rendermode,
+            &raw mut (*state).renderfx,
+            || {
+                held(shadows, 0.0, || {
+                    gl::silhouette_pass(look, || {
+                        real(STUDIO_RENDER, pplayer);
+                    })
+                })
+            },
+        )
     };
-    IN_PASS.store(false, Ordering::Relaxed);
-    // Safety: the same entity; still this call's.
-    let state = unsafe { &mut (*ent).curstate };
-    (state.rendermode, state.renderfx) = saved;
     if drawn {
         PASSES.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// Runs `draw` with the render mode and fx at `mode` and `fx` normal, then
+/// puts back what they were: a transparent mode would blend the silhouette,
+/// a glow shell would push it out.
+///
+/// Safety: as [`held`], for both.
+unsafe fn with_plain_render<R>(mode: *mut i32, fx: *mut i32, draw: impl FnOnce() -> R) -> R {
+    unsafe { held(mode, RENDER_NORMAL, || held(fx, RENDER_FX_NONE, draw)) }
+}
+
+/// Runs `draw` with `*slot` at `during`, then puts back what it held. A null
+/// `slot` (a cvar not found) is left alone.
+///
+/// Safety: `slot` is null or valid for reads and writes for the whole call,
+/// on the thread that owns it.
+unsafe fn held<T: Copy, R>(slot: *mut T, during: T, draw: impl FnOnce() -> R) -> R {
+    if slot.is_null() {
+        return draw();
+    }
+    let saved = unsafe { slot.replace(during) };
+    let out = draw();
+    unsafe { slot.write(saved) };
+    out
+}
+
+/// `r_shadows`' cvar, found once. Held at 0 for the pass: the engine's
+/// `GL_StudioDrawShadow` (PRE `hw+0x88370`, POST `hw+0x1f3e60`) runs after
+/// each part with the pass's fog still on, which would draw every x-rayed
+/// player's shadow in his team's colour, in plain view on the floor.
+fn shadows_cvar(e: &engine::ClEngineFuncsPartial) -> *mut CvarSPartial {
+    let known = SHADOWS.load(Ordering::Relaxed);
+    if !known.is_null() {
+        return known;
+    }
+    // Safety: the engine's own lookup; null when there is no such cvar.
+    let found = unsafe { (e.pfn_get_cvar_pointer)(c"r_shadows".as_ptr()) };
+    SHADOWS.store(found, Ordering::Relaxed);
+    found
 }
 
 /// Called from `HUD_AddEntity`'s detour once the client has answered for
@@ -286,7 +362,7 @@ pub unsafe fn before_player_drawn(real: DrawPlayerFn, flags: i32, pplayer: *mut 
 /// every entity outside the camera's PVS there, unless `dev_overview` is set
 /// (the check's skip, PRE `hw+0x20920`, POST `+0x1ad020`: `dev_overview`
 /// and, in an HLTV demo, no `sv_cheats` needed). So for a player who gets a
-/// glow, `dev_overview`'s value is 1 for that one check, and 0 again from
+/// silhouette, `dev_overview`'s value is 1 for that one check, and 0 again from
 /// the next entity on ([`before_calc_refdef`] at the latest, before anything
 /// is drawn). Only its value is touched, never its string, and only when it
 /// is 0: someone using the overview themselves keeps it.
@@ -308,7 +384,7 @@ pub unsafe fn after_add_entity(drawn: bool, ent: *const ClEntityS) {
     // Safety: the entity being added, valid for this call.
     let (index, player) = unsafe { ((*ent).index, (*ent).player) };
     if player == 0
-        || !glows(
+        || !gets_silhouette(
             index,
             player_info::team(base, index),
             player_info::is_dead(base, index),
@@ -348,7 +424,8 @@ pub fn before_calc_refdef() {
 }
 
 /// The engine's `StudioDrawPoints`, as the client calls it. During our pass
-/// each part of the model is drawn once per step of the silhouette's look.
+/// each part of the model is drawn once per step of the silhouette's look,
+/// with the model's masked and additive texture flags off (`textures.rs`).
 unsafe extern "C" fn draw_points() {
     let real = REAL_DRAW_POINTS.load(Ordering::Acquire);
     if real == 0 {
@@ -356,11 +433,30 @@ unsafe extern "C" fn draw_points() {
     }
     // Safety: the engine's own function, which takes no arguments.
     let real: DrawPointsFn = unsafe { std::mem::transmute(real) };
-    if !IN_PASS.load(Ordering::Relaxed) {
+    if !gl::in_pass() {
         return unsafe { real() };
     }
-    // Safety: on the engine's thread, inside the pass's draw.
-    unsafe { gl::draw_steps(|| real()) };
+    let header = HEADER.load(Ordering::Relaxed);
+    // Safety: on the engine's thread, inside the pass's draw; `header` is the
+    // one the client just handed the engine for this draw, put back right
+    // after it.
+    unsafe {
+        let cleared = textures::clear(header);
+        gl::draw_steps(|| real());
+        textures::restore(header, &cleared);
+    }
+}
+
+/// The engine's `StudioSetHeader`, as the client calls it: notes the header
+/// for [`draw_points`].
+unsafe extern "C" fn set_header(header: *mut c_void) {
+    HEADER.store(header.cast(), Ordering::Relaxed);
+    let real = REAL_SET_HEADER.load(Ordering::Acquire);
+    if real != 0 {
+        // Safety: the engine's own function, with the client's argument.
+        let real: SetHeaderFn = unsafe { std::mem::transmute(real) };
+        unsafe { real(header) };
+    }
 }
 
 /// For `ds_debug_status`.
@@ -380,27 +476,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn teams_have_their_kill_feed_hue_and_nobody_else_glows() {
-        let allies = glow_colour(player_info::ALLIES).unwrap();
-        let axis = glow_colour(player_info::AXIS).unwrap();
+    fn teams_have_their_kill_feed_hue_and_nobody_else_gets_one() {
+        let allies = team_colour(player_info::ALLIES).unwrap();
+        let axis = team_colour(player_info::AXIS).unwrap();
         assert!(allies[1] > allies[0] && allies[1] > allies[2], "green");
         assert!(axis[0] > axis[1] && axis[0] > axis[2], "red");
-        assert_eq!(glow_colour(0), None);
-        assert_eq!(glow_colour(3), None, "spectators");
+        assert_eq!(team_colour(0), None);
+        assert_eq!(team_colour(3), None, "spectators");
     }
 
     #[test]
-    fn only_living_players_on_a_team_glow_and_not_the_in_eye_one() {
+    fn only_living_players_on_a_team_get_one_and_not_the_in_eye_one() {
         let allies = Some(player_info::ALLIES);
-        assert!(glows(5, allies, Some(false), None));
-        assert!(glows(5, allies, Some(false), Some(6)));
-        assert!(!glows(5, allies, Some(false), Some(5)), "the in-eye player");
-        assert!(!glows(5, allies, Some(true), None), "dead");
-        assert!(!glows(5, allies, None, None), "unknown");
-        assert!(!glows(5, Some(3), Some(false), None), "spectator");
-        assert!(!glows(5, None, Some(false), None));
-        assert!(!glows(0, allies, Some(false), None), "not a player slot");
-        assert!(!glows(33, allies, Some(false), None));
+        assert!(gets_silhouette(5, allies, Some(false), None));
+        assert!(gets_silhouette(5, allies, Some(false), Some(6)));
+        assert!(
+            !gets_silhouette(5, allies, Some(false), Some(5)),
+            "the in-eye player"
+        );
+        assert!(!gets_silhouette(5, allies, Some(true), None), "dead");
+        assert!(!gets_silhouette(5, allies, None, None), "unknown");
+        assert!(!gets_silhouette(5, Some(3), Some(false), None), "spectator");
+        assert!(!gets_silhouette(5, None, Some(false), None));
+        assert!(
+            !gets_silhouette(0, allies, Some(false), None),
+            "not a player slot"
+        );
+        assert!(!gets_silhouette(33, allies, Some(false), None));
     }
 
     #[test]
@@ -411,6 +513,27 @@ mod tests {
         // Never on before: on at 1.
         assert_eq!(toggled(0.0, 1), (1, 1));
         assert_eq!(toggled(0.0, 0), (1, 1));
+    }
+
+    #[test]
+    fn the_pass_draws_in_the_plain_render_mode_and_puts_the_players_back() {
+        // kRenderTransAdd, kRenderFxGlowShell.
+        let (mut mode, mut fx) = (5, 19);
+        let (m, f) = (&raw mut mode, &raw mut fx);
+        let during = unsafe { with_plain_render(m, f, || (*m, *f)) };
+        assert_eq!(during, (RENDER_NORMAL, RENDER_FX_NONE));
+        assert_eq!((mode, fx), (5, 19));
+    }
+
+    #[test]
+    fn a_held_value_is_back_after_the_draw_and_a_missing_cvar_is_skipped() {
+        let mut shadows = 1.0f32;
+        let slot = &raw mut shadows;
+        let during = unsafe { held(slot, 0.0, || *slot) };
+        assert_eq!(during, 0.0, "r_shadows off for the pass");
+        assert_eq!(shadows, 1.0);
+        let ran = unsafe { held(std::ptr::null_mut::<f32>(), 0.0, || true) };
+        assert!(ran, "no cvar: the pass still draws");
     }
 
     #[test]

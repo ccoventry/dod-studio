@@ -191,7 +191,7 @@ pub unsafe fn install(interface: *mut *mut c_void) {
     }
 }
 
-/// The renderer's own `StudioDrawPlayer`, after the x-ray glow
+/// The renderer's own `StudioDrawPlayer`, after the x-ray silhouette
 /// (`spec_xray`), which draws the same player first and so has to see the
 /// origin this frame holds him at.
 ///
@@ -208,7 +208,7 @@ unsafe extern "C" fn draw_player(flags: i32, pplayer: *mut c_void) -> i32 {
     }
     // Safety: the renderer's own function, with its own arguments.
     let real: DrawPlayerFn = unsafe { std::mem::transmute(real) };
-    // A player x-ray glows for is drawn after the solid entities, through
+    // A player x-ray shows through walls is drawn after the solid entities, through
     // this same function (ours, which the renderer interface's slot holds),
     // so the hold below sees him then (#1603). The engine ignores the result.
     // Safety: on the engine's thread, with the renderer's own arguments.

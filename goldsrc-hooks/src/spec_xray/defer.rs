@@ -1,20 +1,20 @@
-//! X-ray behind brush entities (#1603): a player who glows is drawn after
+//! X-ray behind brush entities (#1603): a player who shows through is drawn after
 //! every other solid entity, not where the engine's list puts him.
 //!
 //! The engine draws the solid entities in one pass over its visible list
 //! (`R_DrawEntitiesOnList`, PRE `hw+0x44860`, inlined at POST `hw+0x244354`,
 //! 7561 `hw+0x43750`), brush entities and players mixed in list order. The
-//! glow only lands where something already drawn hides the player
+//! silhouette only lands where something already drawn hides the player
 //! (`GL_GREATER`), so a crate, door or `func_wall` later in the list was not
-//! there yet and hid him without a glow. Right after that pass, with fog
+//! there yet and hid him without one. Right after that pass, with fog
 //! turned off for it, the engine calls the client's `HUD_DrawNormalTriangles`
 //! (PRE call at `hw+0x463cc`, POST `hw+0x244590`, 7561 `hw+0x4526c`), before
 //! the transparent entities and the view model.
 //!
-//! So during the solid pass [`defer`] takes each player who will glow off the
+//! So during the solid pass [`defer`] takes each player who will show through off the
 //! list and keeps his draw call; [`flush`], at the start of
 //! `HUD_DrawNormalTriangles`, makes the same calls with fog as it was in the
-//! pass. The glow is still drawn just before the player himself, so his own
+//! pass. The silhouette is still drawn just before the player himself, so his own
 //! body never hides his other limbs, but now with every solid entity already
 //! in the depth buffer. In outline mode (`2`) the outline ignores depth, so
 //! the whole of it shows over crates and doors as it does over walls.
@@ -86,7 +86,7 @@ struct HeldPass {
     count: AtomicUsize,
     /// The `StudioDrawPlayer` the held calls go back through: `strafe_twitch`'s
     /// wrapper, ours, which the renderer interface's slot holds, so the
-    /// model-flicker hold and the glow run as they would have. A wrapper
+    /// model-flicker hold and the silhouette run as they would have. A wrapper
     /// someone put over ours would run around the held call (which draws
     /// nothing) and not at the flush; nothing does that today.
     draw: AtomicUsize,
@@ -237,7 +237,7 @@ fn may_hold(
     !flushing && flush_hooked && view_hooked && !gave_up && held < MAX_HELD
 }
 
-/// What to do with a glowing player's draw in the solid pass.
+/// What to do with the draw of a player who shows through, in the solid pass.
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {
     /// Hold him back for the flush.
@@ -332,10 +332,10 @@ fn look_up_current_entity(studio: &EngineStudioApiPartial) -> Option<usize> {
     });
     let note = match found {
         Some(address) => format!(
-            "x-ray: currententity at {address:#x}; glowing players draw after the solid entities"
+            "x-ray: currententity at {address:#x}; players who show through draw after the solid entities"
         ),
         None => "x-ray: GetCurrentEntity is not the engine's getter of a global in hw.dll; \
-                 players behind brush entities won't glow"
+                 players behind brush entities won't show through"
             .to_string(),
     };
     unsafe { crate::debug::report(&note) };
@@ -357,7 +357,7 @@ pub unsafe fn defer(draw: DrawPlayerFn, flags: i32, pplayer: *mut c_void) -> boo
     {
         return false;
     }
-    let Some((ent, studio)) = (unsafe { super::glowing_player(flags) }) else {
+    let Some((ent, studio)) = (unsafe { super::player_with_silhouette(flags) }) else {
         return false;
     };
     let Some(global) = current_entity_global(studio) else {
@@ -407,7 +407,7 @@ pub fn forget() {
     let dropped = PASS.forget();
     if dropped > 0 {
         let note = format!(
-            "x-ray: {dropped} glowing player(s) held back from the solid entities were never \
+            "x-ray: {dropped} x-rayed player(s) held back from the solid entities were never \
              drawn (HUD_DrawNormalTriangles didn't follow the pass); from now on players are \
              drawn in place, and only walls and earlier entities show them"
         );

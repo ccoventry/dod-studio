@@ -38,21 +38,17 @@ pub(super) unsafe fn silhouette_pass(look: Look, draw: impl FnOnce()) -> bool {
 ///
 /// Safety: on the engine's thread, inside [`silhouette_pass`]'s `draw`.
 pub(super) unsafe fn draw_steps(draw: impl Fn()) {
-    let Some(gl) = imp::get() else {
-        return;
-    };
-    if !PASS.active.load(Ordering::Relaxed) {
-        return;
+    if let Some(gl) = imp::get() {
+        unsafe { draw_steps_in_pass(gl, draw) };
     }
-    unsafe {
-        draw_steps_on(
-            gl,
-            PASS.look(),
-            PASS.behind.load(Ordering::Relaxed),
-            PASS.width(),
-            draw,
-        )
-    };
+}
+
+/// Whether a silhouette pass is running: the renderer's draws inside it go
+/// through [`draw_steps`], and a player drawn inside it gets no pass of his
+/// own. The one record of it ([`silhouette_pass`] sets it only when it
+/// draws).
+pub(super) fn in_pass() -> bool {
+    PASS.active.load(Ordering::Relaxed)
 }
 
 /// Fog as the solid entities had it.
@@ -129,6 +125,11 @@ const GL_ALWAYS: u32 = 0x0207;
 /// The rim's line width per pixel of picture height: 3 px at 1080 lines, of
 /// which the outer half shows past the fill, whatever the distance.
 const LINE_PER_HEIGHT: f32 = 1.0 / 360.0;
+/// The thinnest rim: below 2 px its outer half is gone.
+const LINE_WIDTH_MIN: f32 = 2.0;
+/// The widest rim: past 8 px (4K and up) it starts to swallow thin parts, and
+/// some drivers cap wide lines near there anyway.
+const LINE_WIDTH_MAX: f32 = 8.0;
 /// The rim's colour as a share of the player's: dark enough to part the
 /// silhouette from a bright wall, still the team's hue.
 const RIM_SHARE: f32 = 0.35;
@@ -231,7 +232,7 @@ fn rim_colour(colour: [u8; 3]) -> [u8; 3] {
 fn line_width(height: i32) -> f32 {
     (height.max(0) as f32 * LINE_PER_HEIGHT)
         .round()
-        .clamp(2.0, 8.0)
+        .clamp(LINE_WIDTH_MIN, LINE_WIDTH_MAX)
 }
 
 /// `colour` as GL's four floats, opaque.
@@ -280,14 +281,14 @@ fn behind(depth_func: u32) -> u32 {
 
 /// The capabilities turned off for the pass: texture (nothing to sample when
 /// fog paints over it anyway) and blending (opaque, so a bright wall never
-/// washes the colour out, as the old additive shell's did).
+/// washes the colour out).
 const OFF_FOR_PASS: [u32; 2] = [GL_TEXTURE_2D, GL_BLEND];
 
 /// Linear fog that ends before the eye (`end` -1, `start` -2): every
 /// fragment, at any distance, gets fog factor 0, which is the fog colour
 /// alone. Fog comes after texturing and the vertex colour, so this paints a
 /// part in one flat colour even where the engine turns its texture back on
-/// for a mesh (heads and guns did, with texturing merely switched off).
+/// for a mesh, which it does for heads and guns.
 const FOG_START: f32 = -2.0;
 const FOG_END: f32 = -1.0;
 
@@ -340,11 +341,28 @@ unsafe fn restore_polygon_mode(gl: &impl GlCalls, [front, back]: [i32; 2]) {
     }
 }
 
-/// [`draw_steps`] on `gl`: each step sets the whole of the pass's state
-/// before its draw, not only what differs from the last step. Between two
-/// parts of a model (body, helmet, head, gear) the renderer resets some of it
-/// (texturing came back on and the flat colour was lost on every part after
-/// the body when the state was set once for the pass).
+/// [`draw_steps`] on `gl` for the running pass: nothing outside one.
+///
+/// Safety: as [`draw_steps`].
+unsafe fn draw_steps_in_pass(gl: &impl GlCalls, draw: impl Fn()) {
+    if !in_pass() {
+        return;
+    }
+    unsafe {
+        draw_steps_on(
+            gl,
+            PASS.look(),
+            PASS.behind.load(Ordering::Relaxed),
+            PASS.width(),
+            draw,
+        )
+    };
+}
+
+/// One model part's steps on `gl`: each step sets the whole of the pass's
+/// state before its draw, not only what differs from the last step, because
+/// between two parts of a model (body, helmet, head, gear) the renderer turns
+/// texturing back on and the engine's shadow turns depth writes on.
 ///
 /// Safety: as [`draw_steps`].
 unsafe fn draw_steps_on(gl: &impl GlCalls, look: Look, behind: u32, width: f32, draw: impl Fn()) {
@@ -655,6 +673,13 @@ mod tests {
         outline_in_view: false,
     };
 
+    /// `PASS` is one static: tests that run a pass take turns, or one test's
+    /// pass would be "running" in another's.
+    fn pass_turn() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// The calls [`apply`] makes for a step in `colour`, depth test `depth`
     /// and polygon mode `mode`, 3 px lines.
     fn applied(colour: [u8; 3], depth: u32, mode: u32) -> Vec<String> {
@@ -676,6 +701,7 @@ mod tests {
 
     #[test]
     fn the_pass_puts_back_everything_its_steps_change() {
+        let _turn = pass_turn();
         let gl = Recorder::with(&[GL_TEXTURE_2D, GL_BLEND]);
         unsafe { silhouette_pass_on(&gl, GREEN, || gl.note("draw".to_string())) };
         assert_eq!(
@@ -697,6 +723,7 @@ mod tests {
 
     #[test]
     fn what_was_off_before_the_pass_is_off_after_it() {
+        let _turn = pass_turn();
         let gl = Recorder::with(&[]);
         unsafe { silhouette_pass_on(&gl, GREEN, || {}) };
         let calls = gl.calls();
@@ -704,6 +731,52 @@ mod tests {
             assert!(calls.contains(&format!("disable {cap:#x}")), "{calls:?}");
             assert!(!calls.contains(&format!("enable {cap:#x}")), "{calls:?}");
         }
+    }
+
+    #[test]
+    fn the_pass_hands_its_steps_the_turned_round_depth_test() {
+        let _turn = pass_turn();
+        // The recorder's depth test is GL_LESS: hidden means GL_GREATER.
+        let gl = Recorder::with(&[]);
+        unsafe {
+            silhouette_pass_on(&gl, GREEN, || {
+                assert!(in_pass());
+                draw_steps_in_pass(&gl, || gl.note("draw".to_string()));
+            })
+        };
+        let calls = gl.calls();
+        let draws = calls.iter().filter(|c| *c == "draw").count();
+        assert_eq!(draws, 2, "rim and fill: {calls:?}");
+        let tests: Vec<_> = calls
+            .iter()
+            .take_while(|c| *c != "line_width 1")
+            .filter(|c| c.starts_with("depth_func"))
+            .collect();
+        assert_eq!(tests, ["depth_func 0x204", "depth_func 0x204"]);
+        let colours: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("fog_colour"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            colours,
+            [
+                format!("fog_colour {:?}", rgba(rim_colour(GREEN.colour))),
+                format!("fog_colour {:?}", rgba(GREEN.colour)),
+            ],
+            "the pass's own look"
+        );
+    }
+
+    #[test]
+    fn the_pass_is_over_when_it_returns() {
+        let _turn = pass_turn();
+        let gl = Recorder::with(&[]);
+        unsafe { silhouette_pass_on(&gl, GREEN, || {}) };
+        assert!(!in_pass());
+        let after = Recorder::with(&[]);
+        unsafe { draw_steps_in_pass(&after, || after.note("draw".to_string())) };
+        assert_eq!(after.calls(), Vec::<String>::new(), "a draw after the pass");
     }
 
     #[test]
