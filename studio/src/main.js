@@ -7,6 +7,7 @@ import { resetMapWarnings } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
 
 import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_pane.js';
+import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
 import { createBatchCatchUp } from './batch_catch_up.js';
@@ -310,10 +311,12 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: () => queue.refreshAfterRelocation(true),
     renderQueue: queue.renderQueue,
   });
-  setRepairDemoHandlers({
+  const repairHandlers = {
     repair: (demo, update) => repairQueuedDemo(demo, { update }),
     repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
-  });
+  };
+  setRepairDemoHandlers(repairHandlers);
+  setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers })); // Highlight Details' warning (#1668)
 
   // Configuration's paths, capture mode, OBS and HLAE FFmpeg: config_wiring.js.
   initConfigWiring({ persistAppSettings });

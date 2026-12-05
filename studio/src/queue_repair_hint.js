@@ -26,12 +26,14 @@ const R = STRINGS.REPAIR;
  * view) swaps the buttons for a progress bar until the job ends. The span
  * hides once `repairable` (repair_status.js) finds nothing for the repair
  * to cut out, or `status` finds the repair's maps already split.
+ * `repairLabel` words the Repair button where the row's "Damaged · " would
+ * repeat the line around it (Highlight Details' warning, #1668).
  */
-export function damagedRepairHint(demo, handlers, { status = splitStatus, repairable = repairableStatus } = {}) {
+export function damagedRepairHint(demo, handlers, { status = splitStatus, repairable = repairableStatus, repairLabel = R.QUEUE_BUTTON } = {}) {
   if (!isDamagedDemo(demo) || !handlers?.repair) return null;
   const hint = document.createElement('span');
   hint.className = 'multimap-hint damaged-repair-hint';
-  hint.append(jobButton(R.QUEUE_BUTTON, R.queueButtonTitle(clockFloor(demo.damage.read_up_to_secs)), demo, handlers.repair, hint));
+  hint.append(jobButton(repairLabel, R.queueButtonTitle(clockFloor(demo.damage.read_up_to_secs)), demo, handlers.repair, hint));
   const own = demo.signon_maps || [];
   let maps = repairMaps(own, repairable.lastMaps(demo.path));
   let both = false;

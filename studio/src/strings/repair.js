@@ -113,6 +113,11 @@ export const REPAIR_STRINGS = {
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: "another highlight's work went to the same highlight",
     },
+    // Highlight Details' warning above the list (#1668, detail_damage_warning.js).
+    DETAIL_REPAIR_BUTTON: 'Repair',
+    detailDamaged: (clock) => `Damaged at ${clock}: highlights after this aren't listed. Repair to see them.`,
+    detailPartDamaged: (part, clock) => `${part} is damaged at ${clock}: highlights after this aren't listed. Repair to see them.`,
+    detailAfterRoll: (count, seconds) => `${count} highlight${count === 1 ? ' ends' : 's end'} within the ${seconds} s post-roll of the damage: ${count === 1 ? 'its' : 'their'} capture can run into it and stop short. Repair first.`,
     // The game's damaged-demo notice (#1373, damaged_demo_toast.js).
     gameDamaged: (name, clock) => (clock
       ? `${name} is damaged at ${clock}: the game stops playing it there.`
