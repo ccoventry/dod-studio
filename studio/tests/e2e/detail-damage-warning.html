@@ -3,8 +3,10 @@
   Harness for Highlight Details' damaged-demo warning (#1668): the title and
   container renderDetailView fills, three demos (whole, damaged, damaged with
   no highlights listed) and a two-part group, with a Repair handler that
-  records which demo it was asked to repair (window.__repaired). The post-roll
-  is the page's #config-post-roll, 2 s.
+  records which demo it was asked to repair (window.__repaired) and waits on
+  window.__gate. Stop Trail is 3 s and Post-roll 2 s (the page's fields), so a
+  capture runs 5 s past its last kill. window.__rowHint(name) adds the queue
+  row's hint for a demo beside the pane's.
 -->
 <html lang="en">
 <head>
@@ -14,12 +16,15 @@
 </head>
 <body>
   <input id="config-post-roll" value="2" />
+  <input id="config-record-stop-trail" value="3" />
+  <div id="row-host"></div>
   <h3 id="detail-demo-title"></h3>
   <div id="detail-streaks-container" style="width: 1200px"></div>
 
   <script type="module">
     import { initDetailPane, renderDetailView, setDetailGroupParts } from '/src/detail_pane.js';
     import { createDetailDamageWarning, setDetailDamageWarning } from '/src/detail_damage_warning.js';
+    import { damagedRepairHint } from '/src/queue_repair_hint.js';
 
     const kill = (t) => ({ time: { real_offset: { secs: t, nanos: 0 }, viewdemo_offset: { secs: t, nanos: 0 }, frame_index: t * 100 }, weapon: 'K98', victim: 'v' });
     const streak = (t) => ({
@@ -28,23 +33,33 @@
     });
     const damage = (secs) => ({ read_up_to_secs: secs, frame_index: 1, byte_offset: 1, bytes_unread: 1, reason: 'a frame does not parse' });
     const demos = {
-      whole: { name: 'whole.dem', path: 'C:\demos\whole.dem', is_pov: true, damage: null, streaks: [streak(60)] },
+      whole: { name: 'whole.dem', path: 'C:/demos/whole.dem', is_pov: true, damage: null, streaks: [streak(60)] },
       // Damaged at 5:00; its last highlight's last kill is 1 s before it.
-      broken: { name: 'broken.dem', path: 'C:\demos\broken.dem', is_pov: true, damage: damage(300.4), signon_maps: ['dod_anzio'], streaks: [streak(60), streak(296)] },
-      empty: { name: 'empty.dem', path: 'C:\demos\empty.dem', is_pov: true, damage: damage(20), signon_maps: ['dod_anzio'], streaks: [] },
-      half1: { name: 'half1.dem', path: 'C:\demos\half1.dem', is_pov: true, damage: null, signon_maps: ['dod_anzio'], streaks: [streak(30)] },
-      half2: { name: 'half2.dem', path: 'C:\demos\half2.dem', is_pov: true, damage: damage(125), signon_maps: ['dod_anzio'], streaks: [streak(40)] },
+      broken: { name: 'broken.dem', path: 'C:/demos/broken.dem', is_pov: true, damage: damage(300.4), signon_maps: ['dod_anzio'], streaks: [streak(60), streak(294), streak(296)] },
+      empty: { name: 'empty.dem', path: 'C:/demos/empty.dem', is_pov: true, damage: damage(20), signon_maps: ['dod_anzio'], streaks: [] },
+      // An HLTV demo (no single recorder): every player's highlights, a filter.
+      hltv: { name: 'hltv.dem', path: 'C:/demos/hltv.dem', is_pov: false, local_player_index: null, damage: damage(300.4), signon_maps: ['dod_anzio'],
+        streaks: [{ ...streak(60), target_player: 'Early' }, { ...streak(296), target_player: 'Late' }] },
+      half1: { name: 'half1.dem', path: 'C:/demos/half1.dem', is_pov: true, damage: null, signon_maps: ['dod_anzio'], streaks: [streak(30)] },
+      half2: { name: 'half2.dem', path: 'C:/demos/half2.dem', is_pov: true, damage: damage(125), signon_maps: ['dod_anzio'], streaks: [streak(40)] },
+      multi: { name: 'multi.dem', path: 'C:/demos/multi.dem', is_pov: true, damage: damage(200), signon_maps: ['dod_anzio', 'dod_kalt'], streaks: [] },
     };
     window.__demos = demos;
     window.__repaired = [];
-    window.__mockInvokeHandlers.demo_repairable = ({ path }) => ({ repairable: !path.includes('empty'), maps: ['dod_anzio'] });
-    window.__mockInvokeHandlers.demo_split_status = () => ({ split: false, files: [] });
-    const handlers = { repair: async (demo) => { window.__repaired.push(demo.name); } };
-    setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => handlers }));
+    window.__mockInvokeHandlers.demo_repairable = ({ path }) => ({ repairable: !path.includes('empty'), maps: path.includes('multi') ? ['dod_anzio', 'dod_kalt'] : ['dod_anzio'] });
+    window.__mockInvokeHandlers.demo_split_status = ({ path }) => ({ split: path.includes('multi'), files: [] });
+    window.__gate = Promise.resolve();
+    const handlers = {
+      repair: async (demo, update) => { window.__repaired.push(demo.name); update?.({ pct: 40, text: 'Working' }); await window.__gate; },
+      repairSplit: async (demo, update) => { window.__repaired.push(`${demo.name} (split)`); update?.({ pct: 40, text: 'Working' }); await window.__gate; },
+    };
+    let current = null;
+    setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => handlers, redraw: () => { if (current) renderDetailView(demos[current], 0); } }));
+    window.__rowHint = (name) => document.querySelector('#row-host').append(damagedRepairHint(demos[name], handlers));
     const group = { parts: [demos.half1, demos.half2], numbers: [1, 2], count: 2 };
     setDetailGroupParts((demo) => (['half1.dem', 'half2.dem'].includes(demo.name) ? group : null));
     initDetailPane(() => Object.values(demos), () => {}, () => {});
-    window.__show = (name) => renderDetailView(demos[name], 0);
+    window.__show = (name) => { current = name; renderDetailView(demos[name], 0); };
     window.__harnessReady = true;
   </script>
 </body>

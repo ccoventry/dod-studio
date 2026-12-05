@@ -1,6 +1,13 @@
 // strings/repair.js: the app's text for splitting and repairing demo files.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+// What Highlight Details' damage line adds once it knows what Repair offers.
+const DETAIL_OFFER = {
+  offered: ' Repair to see them.',
+  cannot: " Repair can't fix this damage.",
+  split: ' Its repair is already split next to it.',
+};
+
 export const REPAIR_STRINGS = {
   // ── Demo Auditor pane + auditor_pane.js ──────────────────────────────────
   // Demo Auditor's Split Maps tab (#624).
@@ -115,9 +122,11 @@ export const REPAIR_STRINGS = {
     },
     // Highlight Details' warning above the list (#1668, detail_damage_warning.js).
     DETAIL_REPAIR_BUTTON: 'Repair',
-    detailDamaged: (clock) => `Damaged at ${clock}: highlights after this aren't listed. Repair to see them.`,
-    detailPartDamaged: (part, clock) => `${part} is damaged at ${clock}: highlights after this aren't listed. Repair to see them.`,
-    detailAfterRoll: (count, seconds) => `${count} highlight${count === 1 ? ' ends' : 's end'} within the ${seconds} s post-roll of the damage: ${count === 1 ? 'its' : 'their'} capture can run into it and stop short. Repair first.`,
+    // `offer` is what the Repair buttons offer: 'offered', 'cannot' (no gap to
+    // cut out), 'split' (its repair is already split next to it) or 'none'.
+    detailDamaged: (clock, offer) => `Damaged at ${clock}: highlights after this aren't listed.${DETAIL_OFFER[offer] || ''}`,
+    detailPartDamaged: (number, count, name, clock, offer) => `Part ${number}/${count} (${name}) is damaged at ${clock}: highlights after this aren't listed.${DETAIL_OFFER[offer] || ''}`,
+    detailAfterRoll: (count, seconds, repairFirst) => `${count} highlight${count === 1 ? ' ends' : 's end'} within ${seconds} s of the damage: a capture runs that long past its last kill (Stop Trail + Post-roll) and can stop short.${repairFirst ? ' Repair first.' : ''}`,
     // The game's damaged-demo notice (#1373, damaged_demo_toast.js).
     gameDamaged: (name, clock) => (clock
       ? `${name} is damaged at ${clock}: the game stops playing it there.`

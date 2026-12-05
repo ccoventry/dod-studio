@@ -447,7 +447,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
   // full name reachable on hover once it's cut off.
   titleEl.title = title;
   container.innerHTML = '';
-  const damageWarning = detailDamageWarning(currentParts, { grouped: groupView !== null });
+  const damageWarning = detailDamageWarning(currentParts, { numbers: groupView?.numbers, count: groupView?.count, isVisible: isVisibleStreak });
   if (damageWarning) container.append(damageWarning);
 
   // A group lists every part's highlights, first part first, each row

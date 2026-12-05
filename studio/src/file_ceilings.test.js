@@ -14,7 +14,7 @@ const CEILINGS = {
   'overviews_pane.js': 1150,
   'analyzer_report.js': 1150,
   'analyzer_browser.js': 900,
-  'detail_pane.js': 778, // +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning.js
+  'detail_pane.js': 778, // +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning_logic.js
 };
 
 describe('hot frontend files', () => {

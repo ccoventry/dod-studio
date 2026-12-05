@@ -5,76 +5,74 @@
 // with the row's Repair (queue_repair_hint.js, #15) beside it; for a demo
 // group it names each damaged part.
 //
-// A highlight's capture runs a post-roll past its last kill. When that window
-// reaches the damage point the game stops mid-clip, so the warning also counts
-// those highlights. It is a warning, not a clamp: the post-roll is the user's
-// setting, and a repair makes the question moot.
+// A highlight's capture runs Stop Trail + Post-roll past its last kill. When
+// that window reaches the damage point the game stops mid-clip, so the
+// warning also counts those highlights. It is a warning, not a clamp: both
+// are the user's settings, and a repair makes the question moot. What the
+// game does at that point is not measured (docs/ has no answer yet), so the
+// note says "can".
+//
+// The text follows what the Repair buttons offer: a demo whose damage the
+// repair cannot cut out, or whose repair is already split next to it, is not
+// told to repair.
 
-import { isDamagedDemo } from './repair_view.js';
 import { damagedRepairHint } from './queue_repair_hint.js';
-import { highlightEndSeconds } from './highlight_time.js';
-import { clockFloor } from './time_format.js';
+import { damagedParts, afterRollsHittingDamage, captureTail, secondsText } from './detail_damage_warning_logic.js';
+import { numberField } from './number_field.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
 
-/** The damaged demos among `parts`, in order: `{ demo, clock }`, `clock` the
- *  damage point as m:ss on the playback clock. Pure. */
-export function damagedParts(parts) {
-  return (parts || [])
-    .filter(isDamagedDemo)
-    .map((demo) => ({ demo, clock: clockFloor(demo.damage.read_up_to_secs) }));
-}
-
-/** How many of a damaged demo's listed highlights end so close to the damage
- *  that `postRoll` seconds after the last kill reach it. A highlight without
- *  a playback clock (saved before viewdemo_times) is not counted. Pure. */
-export function afterRollsHittingDamage(demo, postRoll) {
-  if (!isDamagedDemo(demo) || !(postRoll > 0)) return 0;
-  const damageAt = demo.damage.read_up_to_secs;
-  return (demo.streaks || []).filter((streak) => {
-    const end = highlightEndSeconds(streak);
-    return end !== null && end + postRoll > damageAt;
-  }).length;
-}
-
-/** The post-roll the Configuration tab holds, in seconds (0 when unset). */
-function configuredPostRoll() {
-  return parseFloat(document.querySelector('#config-post-roll')?.value) || 0;
+/** The Configuration tab's Stop Trail and Post-roll, read the way a capture
+ *  batch reads them (capture_pane.js batchSettingsPayload). */
+function configuredTail() {
+  return captureTail(numberField('#config-record-stop-trail', 5.0), numberField('#config-post-roll', 1.0));
 }
 
 /**
  * @param {object} deps  getHandlers() the row's `{ repair, repairSplit }`
- *   (queue_repair.js, via main.js); getPostRoll() the post-roll in seconds.
- * @returns {(parts: object[], { grouped: boolean }) => HTMLElement|null}
+ *   (queue_repair.js, via main.js); getTail() the seconds a capture runs past
+ *   its last kill; redraw() redraws Highlight Details, called when Stop Trail
+ *   or Post-roll changes so the count follows.
+ * @returns {(parts: object[], options) => HTMLElement|null}
  *   the warning for the demos Highlight Details lists, or null when none is
- *   damaged. Each damaged demo gets its own line and Repair.
+ *   damaged. `options`: `numbers`/`count` (a group's part numbers and size,
+ *   for "Part 2/3"), `isVisible(demo, streak)` (the list's Player filter).
+ *   Each damaged demo gets its own line and Repair.
  */
-export function createDetailDamageWarning({ getHandlers, getPostRoll = configuredPostRoll }) {
-  return function damageWarning(parts, { grouped = false } = {}) {
+export function createDetailDamageWarning({ getHandlers, getTail = configuredTail, redraw = () => {} }) {
+  document.addEventListener('input', (e) => {
+    if (e.target?.matches?.('#config-post-roll, #config-record-stop-trail')) redraw();
+  });
+  return function damageWarning(parts, { numbers = null, count = 0, isVisible = () => true } = {}) {
     const damaged = damagedParts(parts);
     if (damaged.length === 0) return null;
     const box = document.createElement('div');
     box.className = 'detail-damage-warning';
-    box.setAttribute('role', 'alert');
-    const postRoll = getPostRoll();
-    for (const { demo, clock } of damaged) {
+    box.setAttribute('role', 'status');
+    const tail = getTail();
+    for (const { demo, index, clock } of damaged) {
       const line = document.createElement('div');
       line.className = 'detail-damage-line';
       const text = document.createElement('span');
-      const part = demo.name || fileNameOf(demo.path || '');
-      text.textContent = grouped ? R.detailPartDamaged(part, clock) : R.detailDamaged(clock);
       line.append(text);
-      const hint = damagedRepairHint(demo, getHandlers(), { repairLabel: R.DETAIL_REPAIR_BUTTON });
+      const note = document.createElement('div');
+      note.className = 'detail-damage-afterroll';
+      const near = afterRollsHittingDamage(demo, tail, (streak) => isVisible(demo, streak));
+      // Both texts follow the hint's answer (its check runs when it is built).
+      const say = (offer) => {
+        const name = demo.name || fileNameOf(demo.path || '');
+        text.textContent = numbers
+          ? R.detailPartDamaged(numbers[index], count, name, clock, offer)
+          : R.detailDamaged(clock, offer);
+        note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), offer === 'offered') : '';
+      };
+      say('offered');
+      const hint = damagedRepairHint(demo, getHandlers(), { repairLabel: R.DETAIL_REPAIR_BUTTON, onOffer: say });
       if (hint) line.append(hint);
-      const near = afterRollsHittingDamage(demo, postRoll);
-      if (near > 0) {
-        const note = document.createElement('div');
-        note.className = 'detail-damage-afterroll';
-        note.textContent = R.detailAfterRoll(near, postRoll);
-        line.append(note);
-      }
+      else say('none');
+      if (near > 0) line.append(note);
       box.append(line);
     }
     return box;
