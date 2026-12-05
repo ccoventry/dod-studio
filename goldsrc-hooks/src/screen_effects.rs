@@ -268,6 +268,24 @@ fn correction(
     Some((vieworg, fix.map(|v| v * GUN_SHARE), roll))
 }
 
+/// The recorder's stair smoothing on this frame, from [`STAIR`]: worked on
+/// from the last frame while `shaking` (the recorded eye is shaken then),
+/// else read off the recorded eye (and 0, as that frame stays as recorded).
+fn recorders_stair(recorded: &View, shaking: bool) -> f32 {
+    let (state, below) = if shaking {
+        let [oldz, last] = STAIR
+            .each_ref()
+            .map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
+        crate::stair_smoothing::step((oldz, last), recorded)
+    } else {
+        (crate::stair_smoothing::read(recorded), 0.0)
+    };
+    for (slot, value) in STAIR.iter().zip([state.0, state.1]) {
+        slot.store(value.to_bits(), Ordering::Relaxed);
+    }
+    below
+}
+
 /// Takes a dropped shake out of the recorded view the demo view override
 /// just put in place (`pov_live_bob::after_override`). `live` is the view as
 /// the live `V_CalcRefdef` left it, before the override.
@@ -309,17 +327,7 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
         [0.0; 2]
     };
     let shaking = in_window(window, now);
-    let stair = if same_demo && shaking {
-        let state = STAIR
-            .each_ref()
-            .map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
-        crate::stair_smoothing::step((state[0], state[1]), view)
-    } else {
-        (crate::stair_smoothing::read(view), 0.0)
-    };
-    for (slot, value) in STAIR.iter().zip([stair.0.0, stair.0.1]) {
-        slot.store(value.to_bits(), Ordering::Relaxed);
-    }
+    let stair = recorders_stair(view, same_demo && shaking);
     // Spectating a teammate in first person (`g_iUser1`): the recorded eye is
     // theirs while `simorg` is still the recorder's body, so neither the bob
     // nor a shake can be measured from it (as `pov_live_bob::decide`).
@@ -332,9 +340,9 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
         }
         return;
     }
-    let fixed = correction(live, view, window[2], bob_scale(sums), stair.1);
+    let fixed = correction(live, view, window[2], bob_scale(sums), stair);
     if crate::pov_live_bob::logging() {
-        log_frame(live, view, stair.1, fixed.map(|(vieworg, _, _)| vieworg));
+        log_frame(live, view, stair, fixed.map(|(vieworg, _, _)| vieworg));
     }
     if let Some((vieworg, gun_shift, roll)) = fixed {
         view.vieworg = vieworg;
@@ -612,14 +620,21 @@ mod tests {
         // A 16-unit step up the live body took a frame before the recorded
         // one (ktps9w9-m00cat-clinic-m2-harr-allies, 5:13:35): the live eye
         // trails its body by 16 while the recorded body hasn't stepped yet.
-        let live = view([0.0, 0.0, 16.0 + 22.0 - 16.0 + NUDGE], [0.0, 0.0, 16.0], 0.0);
+        let live = view(
+            [0.0, 0.0, 16.0 + 22.0 - 16.0 + NUDGE],
+            [0.0, 0.0, 16.0],
+            0.0,
+        );
         let recorded = view([2.0, -3.0, 22.0 + 4.0 + NUDGE], [0.0; 3], 0.0);
         let (vieworg, _, _) = correction(&live, &recorded, 16.0, 1.0, 0.0).unwrap();
         // As the recorder saw it, shake out: on the body, not 16 under it.
         assert!((vieworg[2] - (22.0 + NUDGE)).abs() < 1e-4, "{vieworg:?}");
         // The recorded body steps next frame; the recorder's eye trails it.
         let (vieworg, _, _) = correction(&live, &recorded, 16.0, 1.0, -11.5).unwrap();
-        assert!((vieworg[2] - (22.0 - 11.5 + NUDGE)).abs() < 1e-4, "{vieworg:?}");
+        assert!(
+            (vieworg[2] - (22.0 - 11.5 + NUDGE)).abs() < 1e-4,
+            "{vieworg:?}"
+        );
     }
 
     #[test]

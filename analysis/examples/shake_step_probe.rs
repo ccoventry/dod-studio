@@ -1,10 +1,11 @@
 //! What the recorded view does on a stair step or a duck tap, and whether
 //! one falls inside a grenade's screen shake (#1745).
 //!
-//! `ds_view_hide_screen_shake` rebuilds the recorded eye from the live
-//! `V_CalcRefdef` while a shake runs (`goldsrc-hooks/src/screen_effects.rs`).
-//! This prints, per frame, the numbers that rebuild reads from the recorded
-//! `ref_params_s`: the server clock (`svc_time`, the viewdemo bar), `simorg`
+//! `ds_view_hide_screen_shake` rebuilds the recorded eye while a shake runs
+//! (`goldsrc-hooks/src/screen_effects.rs`), with the recorder's stair
+//! smoothing worked out again on the recorded body
+//! (`goldsrc-hooks/src/stair_smoothing.rs`). This prints, per frame, the
+//! numbers that rebuild reads from the recorded `ref_params_s`: the server clock (`svc_time`, the viewdemo bar), `simorg`
 //! z, `viewheight` z, `vieworg` z, the eye offset `vieworg - simorg -
 //! viewheight - 1/32` (horizontal size and up), `onground`, the duck key and
 //! whether a `ScreenShake` (1 s) is running.
@@ -15,7 +16,11 @@
 //! instead of the times it counts, for the whole demo, the frames inside a
 //! shake where the recorder stepped (`simorg` z moved 4-20 units on the ground
 //! in one frame) or changed duck height (`viewheight` z moved), and the
-//! largest per-frame jump of `viewheight` z.
+//! largest per-frame jump of `viewheight` z, and the frames with the engine's
+//! view smoothing flag on. With `--model` it runs the stair smoothing on the
+//! recorded body alone, synced from the recorded eye every 1.1 s outside
+//! shakes, and prints how far it lands from the recorded eye. `SHOW=1` also
+//! prints each frame it misses by more than a unit.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -68,7 +73,8 @@ fn rows(path: &str) -> Vec<Row> {
                             if name.trim_end_matches('\0').ends_with("ScreenShake")
                                 && um.data.len() >= 4
                             {
-                                let d = u16::from_le_bytes([um.data[2], um.data[3]]) as f32 / 4096.0;
+                                let d =
+                                    u16::from_le_bytes([um.data[2], um.data[3]]) as f32 / 4096.0;
                                 shake_until = shake_until.max(frame.time + d);
                             }
                         }
@@ -183,7 +189,12 @@ fn model(path: &str, rows: &[Row]) {
         }
     }
     errors.sort_by(f32::total_cmp);
-    let at = |q: usize| errors.get(errors.len().saturating_sub(1) * q / 100).copied().unwrap_or(0.0);
+    let at = |q: usize| {
+        errors
+            .get(errors.len().saturating_sub(1) * q / 100)
+            .copied()
+            .unwrap_or(0.0)
+    };
     println!(
         "{path}: {moving} frames with a stair offset; model error median {:.3} p95 {:.3} p99 {:.3} max {:.3}, over 1 unit {}",
         at(50),
