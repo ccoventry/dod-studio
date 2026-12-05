@@ -108,8 +108,8 @@ pub fn install() {
 
     // Standalone, like `ds_hd_enabled`: window_layout reads them where
     // it walks the windows, so they need no poll here.
-    // Both on by default: a window you can resize and that opens where you
-    // left it is a win for everyone.
+    // Both on by default: they change only DoD Studio's own window, nothing
+    // about what a demo looks or sounds like (#1740).
     if let Some(cvar) = register(window_layout::RESIZABLE_NAME, "1") {
         window_layout::RESIZABLE.set_cvar(cvar);
     }
@@ -281,7 +281,13 @@ pub fn install() {
     }
     {
         use crate::crosshair_outline as outline;
+        use crate::crosshair_scale as scale;
         use crate::spec_xray::colour;
+        if let Some(pixel_perfect) =
+            register(scale::PIXEL_PERFECT.name, scale::PIXEL_PERFECT_DEFAULT)
+        {
+            scale::PIXEL_PERFECT.set_cvar(pixel_perfect);
+        }
         if let Some(size) = register(outline::SIZE_NAME, "0") {
             outline::SIZE.set(size);
         }

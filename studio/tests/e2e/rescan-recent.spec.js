@@ -117,6 +117,10 @@ test('unsaved changes are asked about first, and Cancel there rescans nothing', 
   await page.locator('#rescan-recent-start-btn').click();
   await expect(page.locator('#unsaved-changes-modal')).toBeVisible();
   await expect(page.locator('#rescan-recent-modal')).toBeHidden();
+  // Nothing closes here: neutral wording, and the line names the open session (#1747).
+  await expect(page.locator('#unsaved-changes-target')).toHaveText('Save writes to monday.json.');
+  await expect(page.locator('#unsaved-changes-save-btn')).toHaveText('Save');
+  await expect(page.locator('#unsaved-changes-discard-btn')).toHaveText("Don't Save");
   await page.locator('#unsaved-changes-cancel-btn').click();
   expect(await page.evaluate(() => window.__scans)).toEqual([]);
   expect(Object.keys(await files(page))).toHaveLength(2);
