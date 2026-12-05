@@ -309,7 +309,7 @@ fn from_here_on_the_header_starts_at_the_first_highlight_after_it() {
 #[test]
 fn waiting_for_a_load_in_progress_skips_the_frames_a_fresh_viewdemo_needs() {
     // It empties the seek queue too, so it takes the queue like the others.
-    let _held = crate::demo_seek::hold_queue_for_test();
+    let _held = crate::demo_seek::tests::hold_queue_for_test();
     let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
     let before = generation();
     wait_for_load_in_progress(&mut review);
@@ -330,11 +330,11 @@ fn waiting_for_a_load_in_progress_skips_the_frames_a_fresh_viewdemo_needs() {
 /// on the review's demo when the load ends (#1578, #1624).
 #[test]
 fn taking_over_a_load_in_progress_drops_the_seek_queued_for_it() {
-    let _held = crate::demo_seek::hold_queue_for_test();
-    crate::demo_seek::queue_seek_for_test(605.0);
+    let _held = crate::demo_seek::tests::hold_queue_for_test();
+    crate::demo_seek::tests::queue_seek_for_test(605.0);
     let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
     wait_for_load_in_progress(&mut review);
-    assert!(!crate::demo_seek::is_a_seek_queued());
+    assert!(!crate::demo_seek::tests::is_a_seek_queued());
 }
 
 #[test]

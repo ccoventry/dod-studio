@@ -593,54 +593,6 @@ struct Queued {
 
 static QUEUED: std::sync::Mutex<Option<Queued>> = std::sync::Mutex::new(None);
 
-#[cfg(test)]
-static QUEUE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Held by every test that fills or empties [`QUEUED`], here and in
-/// `review_tests.rs` (#1624): the queue is one global, so two of them in
-/// parallel would see each other's seek. It starts and ends each test with
-/// an empty queue, a failed test included.
-#[cfg(test)]
-pub(crate) struct QueueTestGuard(
-    #[allow(dead_code, reason = "held for its Drop")] std::sync::MutexGuard<'static, ()>,
-);
-
-/// Takes the queue for one test: see [`QueueTestGuard`].
-#[cfg(test)]
-pub(crate) fn hold_queue_for_test() -> QueueTestGuard {
-    let guard = QueueTestGuard(lock_or_recover(&QUEUE_TEST_LOCK));
-    *lock_or_recover(&QUEUED) = None;
-    guard
-}
-
-#[cfg(test)]
-impl Drop for QueueTestGuard {
-    fn drop(&mut self) {
-        *lock_or_recover(&QUEUED) = None;
-    }
-}
-
-/// Queues a seek to `seconds` the way `start` does under `viewdemo`, for a
-/// test in another module.
-#[cfg(test)]
-pub(crate) fn queue_seek_for_test(seconds: f64) {
-    *lock_or_recover(&QUEUED) = Some(Queued {
-        name: SEEK_TO_NAME,
-        seconds,
-        relative: false,
-        then: None,
-        watch: Watch::default(),
-        queued: std::time::Instant::now(),
-        last_look: std::time::Instant::now(),
-    });
-}
-
-/// Whether a seek is waiting for its demo's load.
-#[cfg(test)]
-pub(crate) fn is_a_seek_queued() -> bool {
-    lock_or_recover(&QUEUED).is_some()
-}
-
 /// Drops a waiting seek, saying why: also a review taking over the load the
 /// seek waits for (#1578).
 pub(crate) fn cancel_queued(why: &str) {
@@ -1430,4 +1382,4 @@ mod player {
 
 #[cfg(test)]
 #[path = "demo_seek_tests.rs"]
-mod tests;
+pub(crate) mod tests;
