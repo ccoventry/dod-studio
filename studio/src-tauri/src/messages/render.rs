@@ -16,6 +16,14 @@ pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")
 }
 
+pub fn autosave_read_failed(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't read {path}: {err}")
+}
+
+pub fn autosave_parse_failed(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't parse {path}: {err}")
+}
+
 pub fn recover_gap(gap: impl Display) -> String {
     format!("[render] recover_render_batch: {gap}")
 }
@@ -198,6 +206,14 @@ mod tests {
         assert_eq!(
             autosave_write_failed("denied"),
             "[render_autosave] Failed to write lockfile: denied"
+        );
+        assert_eq!(
+            autosave_read_failed("C:/x", "gone"),
+            "Couldn't read C:/x: gone"
+        );
+        assert_eq!(
+            autosave_parse_failed("C:/x", "bad"),
+            "Couldn't parse C:/x: bad"
         );
     }
 
