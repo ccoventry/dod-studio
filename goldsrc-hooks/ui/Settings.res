@@ -206,19 +206,19 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_hide_crosshair: hide the crosshair and keep it hidden."
 	}
-	"cvar_ds_hud_crosshair_exact"
+	"cvar_ds_hud_crosshair_pixel_exact"
 	{
 		"ControlName"		"CheckButton"
-		"fieldName"		"cvar_ds_hud_crosshair_exact"
+		"fieldName"		"cvar_ds_hud_crosshair_pixel_exact"
 		"xpos"		"262"
 		"ypos"		"186"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"Crosshair at its own pixels"
+		"labelText"		"Pixel-exact crosshair"
 		"textAlignment"		"west"
-		"helptext"		"ds_hud_crosshair_exact: draw the crosshair exactly as its art; off is the game's own draw, which gl_spriteblend 0 makes bolder."
+		"helptext"		"ds_hud_crosshair_pixel_exact: draw the crosshair at exactly its own pixels; off is the game's own draw, which gl_spriteblend 0 makes bolder."
 	}
 	"cvar_ds_hud_hide_voice_menus"
 	{

@@ -1,5 +1,6 @@
 //! `ds_hud_crosshair_scale`: the crosshair drawn S times bigger (#1335), for
-//! movies captured at high resolutions, and drawn pixel for pixel at any scale.
+//! movies captured at high resolutions, and `ds_hud_crosshair_pixel_exact`:
+//! the crosshair drawn pixel for pixel at any scale (#1357, opt-in, #1740).
 //!
 //! The game draws a crosshair from a small rect of a sprite sheet: a 64x64
 //! tile, 4% of the height of a 2560x1440 frame. Nothing in the engine scales a
@@ -17,11 +18,14 @@
 //! texels cover `w` px with linear filtering (measured on both builds,
 //! `docs/goldsrc_crosshair.md` §4). The art comes out a pixel bigger than it
 //! is, about every second pixel is a half-and-half blend, and a 64x64 tile's
-//! middle sits half a pixel down and right of where the game centred it. So
-//! every crosshair draw, at the game's size too, is zoomed by [`fit`] about
-//! the quad's own corner `(x + 0.5, y + 0.5)` first: texel `j` then lands on
-//! the middle of pixel `x + j`, and the art draws at exactly its own pixels.
-//! At any other scale the same fit is folded into the scale's zoom.
+//! middle sits half a pixel down and right of where the game centred it.
+//! With `ds_hud_crosshair_pixel_exact 1`, every crosshair draw, at the game's
+//! size too, is zoomed by [`fit`] about the quad's own corner
+//! `(x + 0.5, y + 0.5)` first: texel `j` then lands on the middle of pixel
+//! `x + j`, and the art draws at exactly its own pixels. At any other scale
+//! the same fit is folded into the scale's zoom. It is off by default: that
+//! stretched draw is the game's own look, and the one `gl_spriteblend 0`
+//! makes bolder, and Studio changes the game's look only when asked (#1740).
 //!
 //! One number for every crosshair on screen: the Players table's, the game's
 //! `customXHair.spr` tile, the spectator's stock `crosshairs.spr` rect and the
@@ -42,18 +46,20 @@ use crate::setting::Cvar;
 /// The cvar's name. Registered in `commands/install.rs`.
 pub const NAME: &str = console_name!("hud_crosshair_scale");
 
-/// `ds_hud_crosshair_exact`: 1 draws the art at exactly its own pixels (the
+/// `ds_hud_crosshair_pixel_exact`: 1 draws the art at exactly its own pixels (the
 /// fit below), 0 leaves the engine's own stretched, filtered draw. The
 /// engine's draw is what `gl_spriteblend 0` makes bolder: its blended edge
 /// pixels pass the alpha test at full strength, so a 1 px line draws about
 /// 2 px thick. The fit has no blended pixels, so with it `gl_spriteblend`
-/// changes nothing a player can see in a crosshair (#1740). Registered in
+/// changes nothing a player can see in a crosshair. Off by default, so
+/// `gl_spriteblend` works as stock (#1740). Registered in
 /// `commands/install.rs`.
-pub const EXACT_NAME: &str = console_name!("hud_crosshair_exact");
-pub const EXACT_DEFAULT: &str = "1";
-pub static EXACT: Cvar = Cvar::new();
-/// Whether the fit is on, from [`EXACT`].
-static EXACT_ON: AtomicBool = AtomicBool::new(true);
+pub const PIXEL_EXACT_NAME: &str = console_name!("hud_crosshair_pixel_exact");
+pub const PIXEL_EXACT_DEFAULT: &str = "0";
+pub static PIXEL_EXACT: Cvar = Cvar::new();
+/// Whether the fit is on, from [`PIXEL_EXACT`]; off, like the cvar's
+/// default, until the cvar is read.
+static PIXEL_EXACT_ON: AtomicBool = AtomicBool::new(false);
 
 /// The largest scale honoured: 8 turns a whole tile into 512 px, a third of a
 /// 1440p frame, which is past any crosshair worth drawing.
@@ -82,7 +88,7 @@ fn wanted(raw: f32) -> f32 {
 
 /// Once a frame from `commands::poll`, with the scale cvar's value.
 pub fn poll(raw: Option<f32>) {
-    poll_exact(EXACT.value());
+    poll_pixel_exact(PIXEL_EXACT.value());
     let Some(raw) = raw else {
         return;
     };
@@ -95,14 +101,16 @@ pub fn poll(raw: Option<f32>) {
     }
 }
 
-/// Reads `ds_hud_crosshair_exact`: anything but 0 is on.
-fn poll_exact(raw: Option<f32>) {
+/// Reads `ds_hud_crosshair_pixel_exact`: anything but 0 is on.
+fn poll_pixel_exact(raw: Option<f32>) {
     let Some(raw) = raw else {
         return;
     };
     let on = raw != 0.0;
-    if EXACT_ON.swap(on, Ordering::Relaxed) != on {
-        unsafe { crate::debug::report(&format!("commands: {EXACT_NAME} = {}", u8::from(on))) };
+    if PIXEL_EXACT_ON.swap(on, Ordering::Relaxed) != on {
+        unsafe {
+            crate::debug::report(&format!("commands: {PIXEL_EXACT_NAME} = {}", u8::from(on)))
+        };
     }
 }
 
@@ -271,12 +279,12 @@ pub unsafe fn zoom(sheet: Sheet, prc: *const Wrect, x: i32, y: i32, drawn: &Wrec
     LAST_WIDTH.store(drawn.right - drawn.left, Ordering::Relaxed);
     LAST_HEIGHT.store(drawn.bottom - drawn.top, Ordering::Relaxed);
     let centre = (centre.0 > 0 && centre.1 > 0).then_some(centre);
-    let exact = EXACT_ON.load(Ordering::Relaxed);
+    let exact = PIXEL_EXACT_ON.load(Ordering::Relaxed);
     Some(zoom_for(x, y, drawn, scale, centre, exact))
 }
 
-/// The `ds_debug_status` line, once a crosshair has drawn: its scale and the
-/// fit that draws it pixel for pixel.
+/// The `ds_debug_status` line, once a crosshair has drawn: its scale and
+/// whether the fit draws it pixel for pixel.
 pub fn status_line() -> Option<String> {
     let scale = f32::from_bits(SCALE.load(Ordering::Relaxed));
     let draws = ZOOMED.load(Ordering::Relaxed);
@@ -292,7 +300,7 @@ pub fn status_line() -> Option<String> {
             "1".to_string()
         }
     };
-    let fit = if EXACT_ON.load(Ordering::Relaxed) {
+    let fit = if PIXEL_EXACT_ON.load(Ordering::Relaxed) {
         format!(
             "its {w}x{h} rect fitted by {} x {} so each texel is one pixel ({draws} draw(s) this session)",
             side(w),
@@ -300,14 +308,14 @@ pub fn status_line() -> Option<String> {
         )
     } else {
         format!(
-            "{EXACT_NAME} 0: its {w}x{h} rect is the engine's own stretched draw ({draws} draw(s) this session)"
+            "{PIXEL_EXACT_NAME} 0: its {w}x{h} rect is the engine's own stretched draw ({draws} draw(s) this session)"
         )
     };
     if scale != 1.0 {
         Some(format!(
             "{NAME} {scale}: the crosshair draws {scale} times its size about the screen's centre, {fit}"
         ))
-    } else if EXACT_ON.load(Ordering::Relaxed) {
+    } else if PIXEL_EXACT_ON.load(Ordering::Relaxed) {
         (draws > 0).then(|| format!("{NAME} 1: the crosshair draws pixel for pixel, {fit}"))
     } else {
         (draws > 0).then(|| format!("{NAME} 1: the crosshair draws at its own size, {fit}"))
@@ -502,6 +510,15 @@ mod tests {
         let step = on_screen_x(&zoom, 1248, 64, 11.0) - on_screen_x(&zoom, 1248, 64, 10.0);
         // Unfitted, one texel is the engine's 64/63 px, scaled.
         assert!((step - 2.0 * 64.0 / 63.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_pixel_exact_draw_is_opt_in() {
+        // Studio leaves the game's look alone unless asked, so gl_spriteblend
+        // 0 and 1 draw the crosshair as stock out of the box (#1740), both
+        // from the registered cvar and before it has been read.
+        assert_eq!(PIXEL_EXACT_DEFAULT, "0");
+        assert!(!PIXEL_EXACT_ON.load(Ordering::Relaxed));
     }
 
     #[test]

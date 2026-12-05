@@ -463,6 +463,7 @@ PRE's default showed no extra pixel either way.
 
 ### The fit, and the zoom about the centre corner
 
+With `ds_hud_crosshair_pixel_exact 1` (off by default, #1740),
 `crosshair_scale.rs` zooms every crosshair draw, at the game's size too, by
 `(w - 1) / w` across and `(h - 1) / h` down about `(x + 0.5, y + 0.5)`, the
 rect it draws being the one that is drawn (the Players table's 64x64 tile
@@ -486,9 +487,10 @@ middle) moves (S - 1) / 2 px right and down as the scale grows, as it did
 before the fit (1.5 px at 4, 3.5 px at 8). Its sampling stays mirror
 symmetric either way.
 
-`ds_hud_crosshair_exact 0` turns the fit off (#1740): at scale 1 the
-crosshair is the engine's untouched draw, and at any other scale that draw
-zoomed about the centre corner. The fit takes away what `gl_spriteblend 0`
+`ds_hud_crosshair_pixel_exact 0`, the default, leaves the fit off (#1740):
+at scale 1 the crosshair is the engine's untouched draw, and at any other
+scale that draw zoomed about the centre corner. The fit is opt-in because it
+changes the game's look, and it takes away what `gl_spriteblend 0`
 does to a crosshair. With blending (`gl_spriteblend 1`) the stretched draw's
 in-between pixels are half see-through and the crosshair looks soft; with the
 alpha test (`gl_spriteblend 0`) every in-between pixel whose alpha passes
@@ -517,7 +519,7 @@ row 729 at 1440p) and PRE's `crosshairs.spr` is its own smaller `+`; both
 draw exactly. The red `dodcross.spr` pieces get the same fit by their own
 rect sizes but no capture caught them.
 
-At any other scale S the same fit is folded into the zoom: the draw is
+With the fit on, at any other scale S it is folded into the zoom: the draw is
 fitted, then zoomed S times about the screen's centre corner (W/2, H/2).
 Fitted, the tile's middle (texel 32's left and top edge, the corner the
 creator draws its crosshairs about) is exactly on that corner, so it stays
@@ -539,7 +541,8 @@ sides under linear filtering; it mirrors both ways. Drawing scaled
 crosshairs crisp would take nearest filtering on the sheet's texture,
 which this does not change.
 
-`ds_debug_status` says the fit applied to the last crosshair rect, e.g.
+`ds_debug_status` says the fit applied to the last crosshair rect, or that
+the fit is off; with it on, e.g.
 `ds_hud_crosshair_scale 1: the crosshair draws pixel for pixel, its 64x64
 rect fitted by 63/64 x 63/64 so each texel is one pixel`.
 
@@ -555,8 +558,9 @@ for one, and a border in a sheet doubles with §4's scale, so `crosshair_outline
 draws it: the crosshair's own `SPR_DrawHoles`, once for each pixel offset out to
 the size, then the crosshair on top. The offsets are applied outside §4's zoom,
 so the border stays that many of the frame's pixels at any scale, and a 128 px
-crosshair can have a 2 px edge. The offsets are also applied after §4's fit,
-so at scale 1 a copy lands on whole pixels like the crosshair: a 1 px border
+crosshair can have a 2 px edge. The offsets are also applied after §4's zoom,
+so at scale 1 a copy lands on the same pixels as the crosshair, moved; with
+the fit on (`ds_hud_crosshair_pixel_exact 1`) a 1 px border
 is exactly the art's 1 px dilation (144 of 144 pixels on tile 9 of
 `customxhair-diceWSOD2.spr`, both builds).
 
