@@ -83,6 +83,7 @@ use classify::{
     is_grenade_viewmodel, model_stem, third_person_stem,
 };
 pub(crate) use crosshair_rule::Hidden as CrosshairHidden;
+pub(crate) use draw_guard::{after_calc_refdef, before_calc_refdef, install as install_draw_guard};
 pub(crate) use sequences::sequence_label;
 use sequences::{animation_lookup_any, animation_lookup_sequence};
 pub use trace::{LOG_HELD_MODELS, status};
@@ -342,61 +343,7 @@ fn play_viewmodel_animation(
     unsafe { (engfuncs.pfn_weapon_anim)(sequence, body) };
     // A draw is kept on through the game's own reset to idle (#1746);
     // anything else played ends that.
-    if draw_guard::is_draw(played_label) && !viewmodel_entity.is_null() {
-        draw_guard::note_draw(viewmodel, sequence, engine::client_time(), unsafe {
-            (*viewmodel_entity).curstate.animtime
-        });
-    } else {
-        draw_guard::forget();
-    }
-}
-
-/// Runs after `client.dll`'s own `V_CalcRefdef`, which is where the game puts
-/// the gun back to idle on a weapon change: a draw put back here never shows
-/// the reset, since the gun is drawn after this. `apply()` looks again at the
-/// start of the next frame, for a reset made anywhere else. Nothing to do,
-/// and no engine call, unless a draw is being guarded, which only happens in
-/// a spectated first-person view.
-pub fn after_calc_refdef() {
-    if !draw_guard::guarding() {
-        return;
-    }
-    let Some(engfuncs) = engine::engfuncs() else {
-        return;
-    };
-    let viewmodel_entity = unsafe { (engfuncs.get_view_model)() };
-    if viewmodel_entity.is_null() {
-        return;
-    }
-    let viewmodel = unsafe { (*viewmodel_entity).model };
-    if viewmodel.is_null() {
-        return;
-    }
-    undo_reset_of_draw(viewmodel_entity, viewmodel, engine::client_time());
-}
-
-/// Puts a draw back when the game has reset the gun to idle under it, at the
-/// point it had reached (see `draw_guard`).
-fn undo_reset_of_draw(viewmodel_entity: *mut ClEntityS, viewmodel: *mut ModelSPartial, now: f64) {
-    let Some(engfuncs) = engine::engfuncs() else {
-        return;
-    };
-    let sequence_now = unsafe { (*viewmodel_entity).curstate.sequence };
-    let Some((sequence, animtime)) = draw_guard::reset_to_undo(viewmodel, sequence_now, now) else {
-        return;
-    };
-    unsafe { (engfuncs.pfn_weapon_anim)(sequence, sleeve_body(viewmodel_entity)) };
-    // `pfnWeaponAnim` restarts the sequence; its original start time carries
-    // it on from where the reset cut it.
-    unsafe { (*viewmodel_entity).curstate.animtime = animtime };
-    if LOG_HELD_MODELS.load(Ordering::Relaxed) {
-        unsafe {
-            crate::debug::report(&format!(
-                "anim_fix: the game put the gun back to idle during its draw -- draw (sequence {sequence}) put back, {} so far",
-                draw_guard::restored()
-            ))
-        };
-    }
+    draw_guard::note_played(played_label, viewmodel, sequence);
 }
 
 // What `apply()` last saw, published for `on_weapon_fired`, which runs from
@@ -477,7 +424,7 @@ fn forget_published_view() {
     CURRENT_SPECTATED.store(-1, Ordering::Relaxed);
     CURRENT_VIEWMODEL.store(std::ptr::null_mut(), Ordering::Relaxed);
     CURRENT_DEPLOY_STATE.store(-1, Ordering::Relaxed);
-    draw_guard::forget();
+    draw_guard::note_stop(draw_guard::Stop::NoView);
 }
 /// Last bipod state actually read off a "bu"/"bd" model, carried across the
 /// stance variants that do not encode one. Cleared on a player switch, since
@@ -654,6 +601,7 @@ pub fn apply() {
         crate::spectator_crosshair_gap::forget();
         crate::spectator_eye::set_prone(false);
         crate::spectator_gun::set_lowered(false);
+        draw_guard::note_stop(draw_guard::Stop::NoWeapon);
     };
     if !enabled() {
         stage(STAGE_DISABLED);
@@ -734,6 +682,7 @@ pub fn apply() {
             viewmodel_model,
             viewmodel_index,
         );
+        draw_guard::note_stop(draw_guard::Stop::Flicker);
         return;
     }
 
@@ -812,9 +761,6 @@ pub fn apply() {
         previous_state.is_some() && state.is_some() && previous_state != state;
 
     let now = engine::client_time();
-    if !switched_players {
-        undo_reset_of_draw(viewmodel_entity, viewmodel_model, now);
-    }
     let viewmodel_changed = viewmodel_changed_to_a_new_weapon(viewmodel_model, now);
 
     if switched_players {

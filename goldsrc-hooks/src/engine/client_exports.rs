@@ -181,6 +181,9 @@ pub(super) unsafe extern "C" fn tramp_initialize(
     // gEngfuncs is only populated once the real Initialize has run, so this
     // has to come after it.
     unsafe { watch_client_commands() };
+    // The same copy: the game's reset of a draw to idle goes through the
+    // draw guard (#1746).
+    crate::anim_fix::install_draw_guard();
     // The HUD loads its sheets (`SPR_Load`) at the first VidInit, right after
     // this, so the hooks that map handles to paths go in now, not on the
     // first `ds_map_hide_asset add` (#808).
@@ -237,8 +240,8 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 /// (`spectator_chase_pvs`), lets the spectated view
 /// replace the camera for a dead player (`spectator_deathcam`, before the
 /// position is recorded, so the recorded view is the drawn one), adjust the
-/// viewmodel it just placed (`spectator_gun`), put back a draw the game just
-/// reset to idle (`anim_fix`, #1746) and keep its live bob for a POV
+/// viewmodel it just placed (`spectator_gun`), drop the game's reset of a
+/// draw to idle made inside the call (`anim_fix`, #1746) and keep its live bob for a POV
 /// demo (`pov_live_bob`). A POV demo's crosshair takes the main view's
 /// velocity (`pov_crosshair_gap`).
 pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial) {
@@ -255,7 +258,11 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     }
     // Before: `V_GetInEyePos` reads the height inside `V_CalcRefdef`.
     unsafe { crate::spectator_eye::before_calc_refdef(pparams) };
+    // The game resets the gun to idle inside the real call; a draw's reset
+    // is held back from there to after it.
+    crate::anim_fix::before_calc_refdef();
     unsafe { real(pparams) };
+    crate::anim_fix::after_calc_refdef();
     if main_view {
         // Safety: non-null (`is_main_view`), the engine's for this call.
         crate::pov_crosshair_gap::note_view(unsafe { &*pparams });
@@ -267,8 +274,6 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
         crate::position::record(unsafe { &*pparams });
     }
     unsafe { crate::spectator_gun::after_calc_refdef(pparams) };
-    // The game's reset of the gun to idle is made inside the real call.
-    crate::anim_fix::after_calc_refdef();
     crate::screen_effects::after_calc_refdef();
     crate::pov_live_bob::after_calc_refdef(pparams);
 }

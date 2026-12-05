@@ -10,7 +10,7 @@
 //!     cargo run --release -p analysis --example weapon_timeline_probe -- <demo> <name substring> <game dir> [from s] [to s]
 //!
 //! `<game dir>` is the mod folder the player models are read from (the
-//! install's `dod`).
+//! install's `dod`). An empty name substring (`""`) prints every player.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,6 +22,15 @@ use dem::open_demo_from_bytes;
 use dem::types::{EngineMessage, FrameData, MessageData, NetMessage};
 use std::collections::HashMap;
 use std::path::Path;
+
+/// Player entities are 1 to `maxclients`, at most 32 in GoldSrc.
+const MAX_PLAYER_ENTITY: u16 = 32;
+/// A studio model starts with "IDST".
+const STUDIO_MAGIC: &[u8; 4] = b"IDST";
+/// More sequences than any shipped model has: a header past this is not one.
+const MAX_SEQUENCES: usize = 512;
+/// Size of one `mstudioseqdesc_t` record.
+const SEQUENCE_RECORD_BYTES: usize = 176;
 
 /// Delta field names arrive NUL-padded off the wire; trim before comparing.
 fn delta_u32(delta: &dem::types::Delta, key: &str) -> Option<u32> {
@@ -41,19 +50,26 @@ fn short(name: &str) -> String {
 
 /// A studio model's sequence labels: `numseq` at 164, `seqindex` at 168,
 /// 176-byte `mstudioseqdesc_t` records whose first 32 bytes are the label.
+/// Empty for a file that is not a studio model or whose count is not
+/// credible, so a wrong path never walks billions of records.
 fn sequence_labels(path: &Path) -> Vec<String> {
-    let Ok(b) = std::fs::read(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
-    if b.len() < 172 {
+    if bytes.len() < 172 || !bytes.starts_with(STUDIO_MAGIC) {
         return Vec::new();
     }
-    let rd = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
-    let (num, index) = (rd(164), rd(168));
-    (0..num)
+    let read_u32 = |at: usize| {
+        u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize
+    };
+    let (count, index) = (read_u32(164), read_u32(168));
+    if count > MAX_SEQUENCES {
+        return Vec::new();
+    }
+    (0..count)
         .filter_map(|i| {
-            let o = index + i * 176;
-            let raw = b.get(o..o + 32)?;
+            let at = index + i * SEQUENCE_RECORD_BYTES;
+            let raw = bytes.get(at..at + 32)?;
             let end = raw.iter().position(|&c| c == 0).unwrap_or(32);
             Some(String::from_utf8_lossy(&raw[..end]).into_owned())
         })
@@ -90,105 +106,110 @@ fn main() {
 
     for entry in &demo.directory.entries {
         for frame in &entry.frames {
-            let FrameData::NetworkMessage(bt) = &frame.frame_data else {
+            let FrameData::NetworkMessage(network) = &frame.frame_data else {
                 continue;
             };
-            let MessageData::Parsed(msgs) = &bt.1.messages else {
+            let MessageData::Parsed(messages) = &network.1.messages else {
                 continue;
             };
-            let t = frame.time;
-            for m in msgs {
-                let NetMessage::EngineMessage(em) = m else {
+            let time = frame.time;
+            for message in messages {
+                let NetMessage::EngineMessage(engine_message) = message else {
                     continue;
                 };
-                let deltas: Vec<(u16, &dem::types::Delta)> = match &**em {
-                    EngineMessage::SvcResourceList(rl) => {
-                        for r in &rl.resources {
-                            if r.type_.to_u8() == 2 {
-                                models.insert(r.index.to_u32(), r.name.get_string());
+                let deltas: Vec<(u16, &dem::types::Delta)> = match &**engine_message {
+                    EngineMessage::SvcResourceList(list) => {
+                        for resource in &list.resources {
+                            if resource.type_.to_u8() == 2 {
+                                models.insert(resource.index.to_u32(), resource.name.get_string());
                             }
                         }
                         continue;
                     }
-                    EngineMessage::SvcUpdateUserInfo(ui) => {
-                        let text = String::from_utf8_lossy(ui.user_info.as_slice()).to_string();
+                    EngineMessage::SvcUpdateUserInfo(user_info) => {
+                        let text =
+                            String::from_utf8_lossy(user_info.user_info.as_slice()).to_string();
                         let parts: Vec<&str> = text
                             .trim_matches(|c| c == '\0' || c == '\\')
                             .split('\\')
                             .collect();
+                        let entity = u16::from(user_info.index) + 1;
                         for pair in parts.chunks(2) {
                             if pair.len() == 2 && pair[0] == "name" {
-                                names.insert(u16::from(ui.index) + 1, pair[1].to_string());
+                                names.insert(entity, pair[1].to_string());
                             }
                             if pair.len() == 2 && pair[0] == "model" {
-                                player_models.insert(u16::from(ui.index) + 1, pair[1].to_string());
+                                player_models.insert(entity, pair[1].to_string());
                             }
                         }
                         continue;
                     }
-                    EngineMessage::SvcPacketEntities(pe) => pe
+                    EngineMessage::SvcPacketEntities(packet) => packet
                         .entity_states
                         .iter()
-                        .map(|es| (es.entity_index, &es.delta))
+                        .map(|entity| (entity.entity_index, &entity.delta))
                         .collect(),
-                    EngineMessage::SvcDeltaPacketEntities(pe) => pe
+                    EngineMessage::SvcDeltaPacketEntities(packet) => packet
                         .entity_states
                         .iter()
-                        .filter_map(|es| es.delta.as_ref().map(|d| (es.entity_index, d)))
+                        .filter_map(|entity| {
+                            entity.delta.as_ref().map(|d| (entity.entity_index, d))
+                        })
                         .collect(),
                     _ => continue,
                 };
-                for (idx, d) in deltas {
-                    if idx == 0 || idx > 32 {
+                for (index, delta) in deltas {
+                    if index == 0 || index > MAX_PLAYER_ENTITY {
                         continue;
                     }
                     let watched = names
-                        .get(&idx)
-                        .is_some_and(|n| n.to_lowercase().contains(&who));
-                    let s = state.entry(idx).or_default();
-                    let before = s.clone();
-                    if let Some(v) = delta_u32(d, "weaponmodel") {
-                        s.weaponmodel = Some(v);
+                        .get(&index)
+                        .is_some_and(|name| name.to_lowercase().contains(&who));
+                    let player = state.entry(index).or_default();
+                    let before = player.clone();
+                    if let Some(v) = delta_u32(delta, "weaponmodel") {
+                        player.weaponmodel = Some(v);
                     }
-                    if let Some(v) = delta_u32(d, "sequence") {
-                        s.sequence = Some(v);
+                    if let Some(v) = delta_u32(delta, "sequence") {
+                        player.sequence = Some(v);
                     }
-                    if let Some(v) = delta_u32(d, "gaitsequence") {
-                        s.gait = Some(v);
+                    if let Some(v) = delta_u32(delta, "gaitsequence") {
+                        player.gait = Some(v);
                     }
-                    if !watched || t < from || t > to {
+                    if !watched || time < from || time > to {
                         continue;
                     }
-                    let pm = player_models.get(&idx).cloned().unwrap_or_default();
-                    let label = |seq: Option<u32>, labels: &mut HashMap<String, Vec<String>>| {
-                        let Some(seq) = seq else {
-                            return "?".to_string();
+                    let player_model = player_models.get(&index).cloned().unwrap_or_default();
+                    let label =
+                        |sequence: Option<u32>, labels: &mut HashMap<String, Vec<String>>| {
+                            let Some(sequence) = sequence else {
+                                return "?".to_string();
+                            };
+                            let list = labels.entry(player_model.clone()).or_insert_with(|| {
+                                sequence_labels(
+                                    &game
+                                        .join("models/player")
+                                        .join(&player_model)
+                                        .join(format!("{player_model}.mdl")),
+                                )
+                            });
+                            list.get(sequence as usize)
+                                .cloned()
+                                .unwrap_or_else(|| format!("#{sequence}"))
                         };
-                        let list = labels.entry(pm.clone()).or_insert_with(|| {
-                            sequence_labels(
-                                &game
-                                    .join("models/player")
-                                    .join(&pm)
-                                    .join(format!("{pm}.mdl")),
-                            )
-                        });
-                        list.get(seq as usize)
-                            .cloned()
-                            .unwrap_or_else(|| format!("#{seq}"))
-                    };
-                    if s.weaponmodel != before.weaponmodel {
-                        let n = s
+                    if player.weaponmodel != before.weaponmodel {
+                        let held = player
                             .weaponmodel
                             .and_then(|w| models.get(&w))
-                            .map(|n| short(n))
+                            .map(|name| short(name))
                             .unwrap_or_default();
-                        println!("{t:9.3}  HELD   {n}  (entity {idx})");
+                        println!("{time:9.3}  HELD   {held}  (entity {index})");
                     }
-                    if s.sequence != before.sequence {
-                        println!("{t:9.3}  BODY   {}", label(s.sequence, &mut labels));
+                    if player.sequence != before.sequence {
+                        println!("{time:9.3}  BODY   {}", label(player.sequence, &mut labels));
                     }
-                    if s.gait != before.gait {
-                        println!("{t:9.3}  GAIT   {}", label(s.gait, &mut labels));
+                    if player.gait != before.gait {
+                        println!("{time:9.3}  GAIT   {}", label(player.gait, &mut labels));
                     }
                 }
             }

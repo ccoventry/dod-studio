@@ -195,10 +195,10 @@ pub fn status() -> String {
     let seen = lock_or_recover(&SEEN_VIEWMODELS);
     let count = seen.as_ref().map(|s| s.len()).unwrap_or(0);
     format!(
-        "{} -- {count} viewmodels, {} played, {} draws put back after the game reset them to idle",
+        "{} -- {count} viewmodels, {} played, {} resets to idle dropped during a draw",
         stage_name(STAGE.load(Ordering::Relaxed)),
         ANIMATIONS_PLAYED.load(Ordering::Relaxed),
-        super::draw_guard::restored(),
+        super::draw_guard::dropped(),
     )
 }
 

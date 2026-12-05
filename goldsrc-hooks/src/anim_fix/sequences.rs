@@ -17,6 +17,9 @@ pub(super) struct Sequence {
     /// `label.to_lowercase()`, worked out once here rather than for every
     /// label on every lookup.
     lower: Box<str>,
+    /// How long one play of it lasts, `None` when the header's rate or frame
+    /// count is not credible.
+    seconds: Option<f32>,
 }
 
 /// One model's sequences, in index order.
@@ -81,16 +84,26 @@ fn read_sequences(model: *mut ModelSPartial) -> Option<SequenceInfo> {
         let entry =
             unsafe { base.add(seqindex as usize + i as usize * size_of::<StudioSeqDescPartial>()) }
                 as *const StudioSeqDescPartial;
-        sequences.push(sequence(&unsafe { (*entry).label_str() }));
+        let (label, fps, frames) =
+            unsafe { ((*entry).label_str(), (*entry).fps, (*entry).numframes) };
+        sequences.push(sequence(&label, play_seconds(fps, frames)));
     }
     Some(Arc::from(sequences))
 }
 
-fn sequence(label: &str) -> Sequence {
+fn sequence(label: &str, seconds: Option<f32>) -> Sequence {
     Sequence {
         label: Arc::from(label),
         lower: label.to_lowercase().into_boxed_str(),
+        seconds,
     }
+}
+
+/// How long a sequence of `frames` frames at `fps` plays: the engine runs
+/// its frame from 0 up to the last one at `fps` frames a second. `None` for
+/// a rate or count no real model has.
+fn play_seconds(fps: f32, frames: i32) -> Option<f32> {
+    (fps.is_finite() && fps > 0.0 && frames > 1).then(|| (frames - 1) as f32 / fps)
 }
 
 /// Every sequence in `model`, or an empty list when it cannot be read.
@@ -105,6 +118,15 @@ pub(super) fn model_sequences(model: *mut ModelSPartial) -> SequenceInfo {
 pub(crate) fn sequence_label(model: *mut ModelSPartial, index: usize) -> Option<Arc<str>> {
     with_sequences(model, |sequences| {
         sequences.get(index).map(|s| Arc::clone(&s.label))
+    })
+}
+
+/// How long one play of a model's sequence lasts, or `None` when the model,
+/// the index or the header's timing cannot be read. `draw_guard` bounds its
+/// window by the draw's own length.
+pub(super) fn sequence_seconds(model: *mut ModelSPartial, index: usize) -> Option<f32> {
+    with_sequences(model, |sequences| {
+        sequences.get(index).and_then(|s| s.seconds)
     })
 }
 
@@ -190,7 +212,7 @@ mod tests {
     /// the cache is shared by every test in the crate.
     fn seed(address: usize, labels: &[&str]) -> *mut ModelSPartial {
         let model = std::ptr::without_provenance_mut::<ModelSPartial>(address);
-        let sequences: Vec<Sequence> = labels.iter().map(|label| sequence(label)).collect();
+        let sequences: Vec<Sequence> = labels.iter().map(|label| sequence(label, None)).collect();
         SEQUENCE_CACHE
             .lock()
             .unwrap()
@@ -330,6 +352,38 @@ mod tests {
             animation_lookup_sequence("shoot", Some(DeployState::Down), model),
             2
         );
+    }
+
+    #[test]
+    fn a_sequence_plays_from_its_first_frame_to_its_last() {
+        // v_stick.mdl's draw: 31 frames at 40 fps.
+        assert_eq!(play_seconds(40.0, 31), Some(0.75));
+        assert_eq!(play_seconds(30.0, 16), Some(0.5));
+    }
+
+    #[test]
+    fn a_header_timing_no_model_has_gives_no_length() {
+        assert_eq!(play_seconds(0.0, 31), None);
+        assert_eq!(play_seconds(-30.0, 31), None);
+        assert_eq!(play_seconds(f32::NAN, 31), None);
+        assert_eq!(play_seconds(30.0, 1), None);
+        assert_eq!(play_seconds(30.0, -5), None);
+    }
+
+    #[test]
+    fn a_sequences_length_is_read_from_the_cache() {
+        let model = std::ptr::without_provenance_mut::<ModelSPartial>(0x5e9_0100);
+        SEQUENCE_CACHE
+            .lock()
+            .unwrap()
+            .get_or_insert_with(HashMap::new)
+            .insert(
+                0x5e9_0100,
+                Arc::from(vec![sequence("idle", None), sequence("draw", Some(0.6))]),
+            );
+        assert_eq!(sequence_seconds(model, 1), Some(0.6));
+        assert_eq!(sequence_seconds(model, 0), None);
+        assert_eq!(sequence_seconds(model, 2), None);
     }
 
     #[test]
