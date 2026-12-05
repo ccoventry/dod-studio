@@ -14,8 +14,10 @@
 //! So when an HLTV demo plays with `ds_spec_match_pov` on, a thread of its
 //! own at below-normal priority reads the `.dem` once ([`timeline::read`],
 //! about 1 s for a 40 MB half, holding about 1 MB of the file at a time) and
-//! publishes a [`Timeline`]. Until it answers, and for any demo it can't
-//! read, everything works as without it. The engine thread only ever looks
+//! publishes a [`Timeline`]. A POV demo played with
+//! `ds_view_hide_screen_shake` on is read the same way, for the recorder's
+//! own views ([`recorded`], `crate::stair_smoothing`, #1745). Until it
+//! answers, and for any demo it can't read, everything works as without it. The engine thread only ever looks
 //! the answer up: [`timeline`] costs an atomic load a frame, a non-blocking
 //! `try_read` the one frame a new timeline lands, and a read of the demo
 //! player's clock every [`OFFSET_SECONDS`] (about 1 µs a frame in all,
@@ -124,30 +126,7 @@ impl View {
 pub fn timeline(time: f64) -> Option<View> {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if !(0.0..CHECK_SECONDS).contains(&(time - cache.last_check)) {
-            cache.last_check = time;
-            let playing = crate::demo_reload::current_demo();
-            if playing.is_some() && playing != cache.requested {
-                cache.requested = playing.clone();
-                cache.timeline = None;
-                if let Some(name) = playing {
-                    start_read(name);
-                }
-            }
-        }
-        let generation = GENERATION.load(Ordering::Acquire);
-        if generation != cache.generation
-            && let Ok(published) = PUBLISHED.try_read()
-        {
-            cache.generation = generation;
-            cache.timeline = published.clone();
-        }
-        let requested = cache.requested.as_deref()?;
-        let timeline = cache
-            .timeline
-            .as_ref()
-            .filter(|(demo, _)| demo == requested)
-            .map(|(_, t)| t.clone())?;
+        let timeline = current(&mut cache, time)?;
         if !(0.0..OFFSET_SECONDS).contains(&(time - cache.offset_at)) {
             cache.offset_at = time;
             cache.svc_offset = crate::demo_seek::clock()
@@ -161,12 +140,52 @@ pub fn timeline(time: f64) -> Option<View> {
     })
 }
 
+/// The playing demo's timeline for what is keyed on the client clock (the
+/// POV recorder's own views, `Timeline::recorder`), once read; under
+/// `playdemo` as well as `viewdemo`, since no clock difference is needed.
+/// Engine thread; starts the read the first time a demo is seen. `time` is
+/// the client clock (`ref_params_s.time`): only POV demos call this and only
+/// HLTV demos call [`timeline`], and a clock that jumps between the two
+/// only makes the next check of which demo plays come sooner.
+pub fn recorded(time: f64) -> Option<Arc<Timeline>> {
+    CACHE.with(|cache| current(&mut cache.borrow_mut(), time))
+}
+
+/// The timeline of the demo playing, starting its read the first time it is
+/// seen and taking a newly published one.
+fn current(cache: &mut Cache, time: f64) -> Option<Arc<Timeline>> {
+    if !(0.0..CHECK_SECONDS).contains(&(time - cache.last_check)) {
+        cache.last_check = time;
+        let playing = crate::demo_reload::current_demo();
+        if playing.is_some() && playing != cache.requested {
+            cache.requested = playing.clone();
+            cache.timeline = None;
+            if let Some(name) = playing {
+                start_read(name);
+            }
+        }
+    }
+    let generation = GENERATION.load(Ordering::Acquire);
+    if generation != cache.generation
+        && let Ok(published) = PUBLISHED.try_read()
+    {
+        cache.generation = generation;
+        cache.timeline = published.clone();
+    }
+    let requested = cache.requested.as_deref()?;
+    cache
+        .timeline
+        .as_ref()
+        .filter(|(demo, _)| demo == requested)
+        .map(|(_, t)| t.clone())
+}
+
 /// One line for `ds_debug_status`: which demo the look-ahead has read, or
 /// why it has none.
 pub fn status() -> String {
     match STATUS.read() {
         Ok(status) if !status.is_empty() => status.clone(),
-        Ok(_) => "no HLTV demo watched in first person yet".to_string(),
+        Ok(_) => "no demo read yet".to_string(),
         Err(_) => "unknown".to_string(),
     }
 }
