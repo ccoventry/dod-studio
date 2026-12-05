@@ -114,7 +114,7 @@
 //!   `docs/goldsrc_crosshair.md`).
 //! - `crosshair_scale`: the `ds_hud_crosshair_scale` cvar -- draw the crosshair
 //!   S times bigger, for movies at high resolutions (#1335), and
-//!   `ds_hud_crosshair_pixel_exact` -- draw it at exactly its own pixels, or the
+//!   `ds_hud_crosshair_pixel_perfect` -- draw it at exactly its own pixels, or the
 //!   engine's own way, which `gl_spriteblend 0` makes bolder (#1740).
 //! - `objicons`: the `ds_hud_objectives` command -- place the objective
 //!   (territory flag) icon row and timer, which the game itself draws at a

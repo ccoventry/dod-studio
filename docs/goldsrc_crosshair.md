@@ -463,7 +463,7 @@ PRE's default showed no extra pixel either way.
 
 ### The fit, and the zoom about the centre corner
 
-With `ds_hud_crosshair_pixel_exact 1` (off by default, #1740),
+With `ds_hud_crosshair_pixel_perfect 1` (off by default, #1740),
 `crosshair_scale.rs` zooms every crosshair draw, at the game's size too, by
 `(w - 1) / w` across and `(h - 1) / h` down about `(x + 0.5, y + 0.5)`, the
 rect it draws being the one that is drawn (the Players table's 64x64 tile
@@ -487,7 +487,7 @@ middle) moves (S - 1) / 2 px right and down as the scale grows, as it did
 before the fit (1.5 px at 4, 3.5 px at 8). Its sampling stays mirror
 symmetric either way.
 
-`ds_hud_crosshair_pixel_exact 0`, the default, leaves the fit off (#1740):
+`ds_hud_crosshair_pixel_perfect 0`, the default, leaves the fit off (#1740):
 at scale 1 the crosshair is the engine's untouched draw, and at any other
 scale that draw zoomed about the centre corner. The fit is opt-in because it
 changes the game's look, and it takes away what `gl_spriteblend 0`
@@ -560,7 +560,7 @@ the size, then the crosshair on top. The offsets are applied outside §4's zoom,
 so the border stays that many of the frame's pixels at any scale, and a 128 px
 crosshair can have a 2 px edge. The offsets are also applied after §4's zoom,
 so at scale 1 a copy lands on the same pixels as the crosshair, moved; with
-the fit on (`ds_hud_crosshair_pixel_exact 1`) a 1 px border
+the fit on (`ds_hud_crosshair_pixel_perfect 1`) a 1 px border
 is exactly the art's 1 px dilation (144 of 144 pixels on tile 9 of
 `customxhair-diceWSOD2.spr`, both builds).
 

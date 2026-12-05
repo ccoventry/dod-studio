@@ -197,8 +197,8 @@ pub const AREAS: &[Area] = &[
                 "hide the crosshair and keep it hidden.",
             ),
             check(
-                console_name!("hud_crosshair_pixel_exact"),
-                "Pixel-exact crosshair",
+                console_name!("hud_crosshair_pixel_perfect"),
+                "Pixel-perfect crosshair",
                 "draw the crosshair at exactly its own pixels; off is the game's own draw, which gl_spriteblend 0 makes bolder.",
             ),
             check(
