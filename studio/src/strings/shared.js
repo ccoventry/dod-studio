@@ -45,6 +45,7 @@ export const SHARED_STRINGS = {
     SAVE_BUTTON_OTHER: 'Save',
     DISCARD_BUTTON_OTHER: "Don't Save",
     CANCEL_BUTTON: 'Cancel',
+    DROPPED_LOG: 'The earlier save prompt was answered as Cancel: a newer one took its place.',
   },
   // ── list_editor.js: shared row-list widget (Browse/Move/Remove) ─────────
   LIST_EDITOR: {

@@ -17,7 +17,10 @@ import { STRINGS } from './strings.js';
  *   saveProjectSession() for the modal's Save Session First, and
  *   saveTargetLine() the line saying which project file that writes.
  */
-export function createQueueActions({ getDemos, replaceDemos, saveProjectSession, saveTargetLine = () => '' }) {
+export function createQueueActions({ getDemos, replaceDemos, saveProjectSession, saveTargetLine }) {
+  // No default: a missing wire would show the Clear prompt with no line and
+  // no test would notice (#1747).
+  if (typeof saveTargetLine !== 'function') throw new Error('createQueueActions needs saveTargetLine()');
   // One-line callout appended to Clear actions' toasts/summaries whenever an
   // active search filter narrowed what got acted on, so "Clear All" (etc.)
   // doesn't silently do less than its name implies without the user noticing.

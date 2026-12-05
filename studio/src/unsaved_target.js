@@ -3,7 +3,7 @@
 // session), and the line under the question saying what Save would do, which
 // project file it writes, or that there is none yet. One builder so closing,
 // opening, a new session and rescan, and Clear All's prompt, all say it the
-// same way.
+// same way. Pure: unsaved_prompt_dom.js writes it into the modal.
 import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 
@@ -28,15 +28,4 @@ export function unsavedPromptWording(closing) {
   return closing
     ? { message: S.MESSAGE, save: S.SAVE_BUTTON, discard: S.DISCARD_BUTTON }
     : { message: S.MESSAGE_OTHER, save: S.SAVE_BUTTON_OTHER, discard: S.DISCARD_BUTTON_OTHER };
-}
-
-/** Writes the wording and the target line into the unsaved-changes modal's
- *  elements (the ones that are there: a harness may carry only some). */
-export function fillUnsavedPrompt({ closing, projectPath, needsCopy }) {
-  const wording = unsavedPromptWording(closing);
-  const set = (selector, text) => { const el = document.querySelector(selector); if (el) el.textContent = text; };
-  set('#unsaved-changes-summary', wording.message);
-  set('#unsaved-changes-save-btn', wording.save);
-  set('#unsaved-changes-discard-btn', wording.discard);
-  set('#unsaved-changes-target', unsavedTargetLine(projectPath, { needsCopy }));
 }

@@ -16,8 +16,9 @@ describe('unsavedTargetLine (#1747)', () => {
 
 describe('unsavedTargetLine for a project saved by a newer build (#1747)', () => {
   it('says Save will ask where to put a copy, not that it writes the file', () => {
-    const line = unsavedTargetLine('C:\Users\<name>\Projects\myproject.dodstudio', { needsCopy: true });
+    const line = unsavedTargetLine('C:\\Users\\<name>\\Projects\\myproject.dodstudio', { needsCopy: true });
     expect(line).toContain('myproject.dodstudio');
+    expect(line).not.toContain('Projects');
     expect(line).toMatch(/ask where to put a copy/);
     expect(line).not.toMatch(/Save writes to/);
   });

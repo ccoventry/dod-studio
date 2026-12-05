@@ -136,6 +136,9 @@ test('a second request while the prompt is open answers the first as Cancel, so 
     return seen;
   });
   expect(outcomes).toEqual([['first', false], ['second', 'discard']]);
+  const logged = await page.evaluate(() => window.__mockInvocations
+    .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message));
+  expect(logged.filter((l) => l.includes('earlier save prompt was answered as Cancel'))).toHaveLength(1);
 });
 
 test('a file that is gone is dimmed, and choosing it offers to remove it', async ({ page }) => {

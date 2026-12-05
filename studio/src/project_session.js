@@ -32,7 +32,8 @@ import { STRINGS } from './strings.js';
 import { projectSaveDialogOptions, projectCopyDialogOptions, PROJECT_OPEN_FILTERS } from './project_file_type.js';
 import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
-import { unsavedTargetLine, fillUnsavedPrompt } from './unsaved_target.js';
+import { unsavedTargetLine } from './unsaved_target.js';
+import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
  *  save means, stay up: long enough to read a whole path. */
@@ -550,6 +551,7 @@ export function createProjectSession({
   // other caller it says "Save" / "Don't Save". A request made while a prompt
   // is open answers the first as Cancel, so its caller is not left waiting.
   function requestUnsavedChangesConfirmation({ closing = false } = {}) {
+    if (pendingUnsavedChangesResolve) logFrontendEvent(STRINGS.UNSAVED_CHANGES_MODAL.DROPPED_LOG);
     pendingUnsavedChangesResolve?.(false);
     if (unsavedChangesModal) {
       fillUnsavedPrompt({ closing, projectPath: currentSessionPath, needsCopy: !canSaveOver(openedFile) });
