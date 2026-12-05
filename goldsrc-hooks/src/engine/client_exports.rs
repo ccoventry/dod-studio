@@ -237,7 +237,8 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 /// (`spectator_chase_pvs`), lets the spectated view
 /// replace the camera for a dead player (`spectator_deathcam`, before the
 /// position is recorded, so the recorded view is the drawn one), adjust the
-/// viewmodel it just placed (`spectator_gun`) and keep its live bob for a POV
+/// viewmodel it just placed (`spectator_gun`), put back a draw the game just
+/// reset to idle (`anim_fix`, #1746) and keep its live bob for a POV
 /// demo (`pov_live_bob`). A POV demo's crosshair takes the main view's
 /// velocity (`pov_crosshair_gap`).
 pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial) {
@@ -266,6 +267,8 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
         crate::position::record(unsafe { &*pparams });
     }
     unsafe { crate::spectator_gun::after_calc_refdef(pparams) };
+    // The game's reset of the gun to idle is made inside the real call.
+    crate::anim_fix::after_calc_refdef();
     crate::screen_effects::after_calc_refdef();
     crate::pov_live_bob::after_calc_refdef(pparams);
 }
