@@ -270,7 +270,8 @@ Frame-sequence and video takes with HUD streams become two rows: the full pictur
 | ProRes 4444 | `prores_ks -profile:v 4444`, 10-bit 4:4:4, no alpha | `.mov` | PCM |
 | DNxHR HQ | `dnxhd -profile:v dnxhr_hq` | `.mov` | PCM |
 | HuffYUV | `huffyuv` | `.avi` | PCM |
-| Uncompressed | `rawvideo` | `.avi` | PCM |
+| Uncompressed 4:2:2 | `rawvideo`, packed 4:2:2 (YUY2; planar Y42B opens in neither VEGAS 14 nor 21, #1739) | `.avi` | PCM |
+| Uncompressed RGB | `rawvideo`, `bgr24`, 1.5x the size of 4:2:2 | `.avi` | PCM |
 | H.264 (software) | `libx264 -crf 16` | `.mp4` | AAC 192k |
 | H.264 (NVENC) | `h264_nvenc -cq 15` | `.mp4` | AAC 192k |
 | Custom | your arguments, unvalidated | `.mkv` | PCM |

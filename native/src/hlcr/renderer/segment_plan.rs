@@ -153,6 +153,7 @@ fn joins_cleanly(codec: RenderCodec, is_hud: bool) -> bool {
                 | RenderCodec::DnxHr
                 | RenderCodec::HuffYuv
                 | RenderCodec::Uncompressed
+                | RenderCodec::UncompressedRgb
         )
 }
 
@@ -521,6 +522,7 @@ mod tests {
             RenderCodec::DnxHr,
             RenderCodec::HuffYuv,
             RenderCodec::Uncompressed,
+            RenderCodec::UncompressedRgb,
         ] {
             assert!(plan(&facts(codec, 9000)).is_some(), "{codec:?}");
         }

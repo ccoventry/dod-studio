@@ -30,7 +30,14 @@ pub enum RenderCodec {
     HuffYuv,
     /// `-c:v rawvideo` — no compression at all, not even the intra-frame
     /// kind HuffYUV does. Same AVI container as HuffYUV, for the same reason.
+    /// Packed 4:2:2 (FourCC YUY2). Until #1739 it was planar 4:2:2, which
+    /// FFmpeg tags Y42B and neither VEGAS 14 nor 21 nor Windows' own
+    /// decoders open; YUY2 is the same size and colour and opens in all of
+    /// them, so the id and saved settings stay.
     Uncompressed,
+    /// Uncompressed RGB (`bgr24`, plain BI_RGB): full colour, 1.5x the size
+    /// of `Uncompressed`'s 4:2:2.
+    UncompressedRgb,
     /// An escape hatch: `RenderConfig::custom_codec_args` is split on
     /// whitespace and passed to FFmpeg verbatim in place of the `-c:v ...`
     /// block every other variant hardcodes here. For a codec this dropdown
@@ -109,6 +116,7 @@ impl RenderCodec {
             "dnxhr" => Self::DnxHr,
             "huffyuv" => Self::HuffYuv,
             "uncompressed" => Self::Uncompressed,
+            "uncompressed_rgb" => Self::UncompressedRgb,
             "custom" => Self::Custom,
             "source_copy" => Self::SourceCopy,
             _ => Self::ProRes422,
@@ -125,6 +133,7 @@ impl RenderCodec {
             Self::DnxHr => "dnxhr",
             Self::HuffYuv => "huffyuv",
             Self::Uncompressed => "uncompressed",
+            Self::UncompressedRgb => "uncompressed_rgb",
             Self::Custom => "custom",
             Self::ProRes => "prores",
             Self::ProRes422 => "prores_422",
@@ -159,6 +168,7 @@ impl RenderCodec {
             Self::DnxHr => "DNxHR",
             Self::HuffYuv => "HuffYUV",
             Self::Uncompressed => "Uncompressed",
+            Self::UncompressedRgb => "Uncompressed RGB",
             Self::Custom => "Custom",
             Self::ProRes => "ProRes HQ",
             Self::ProRes422 => "ProRes 422",
@@ -206,6 +216,7 @@ mod tests {
             RenderCodec::DnxHr,
             RenderCodec::HuffYuv,
             RenderCodec::Uncompressed,
+            RenderCodec::UncompressedRgb,
             RenderCodec::Custom,
             RenderCodec::SourceCopy,
         ] {
