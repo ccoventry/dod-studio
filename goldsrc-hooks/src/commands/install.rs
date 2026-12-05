@@ -283,8 +283,10 @@ pub fn install() {
         use crate::crosshair_outline as outline;
         use crate::crosshair_scale as scale;
         use crate::spec_xray::colour;
-        if let Some(exact) = register(scale::PIXEL_PERFECT_NAME, scale::PIXEL_PERFECT_DEFAULT) {
-            scale::PIXEL_PERFECT.set(exact);
+        if let Some(pixel_perfect) =
+            register(scale::PIXEL_PERFECT.name, scale::PIXEL_PERFECT_DEFAULT)
+        {
+            scale::PIXEL_PERFECT.set_cvar(pixel_perfect);
         }
         if let Some(size) = register(outline::SIZE_NAME, "0") {
             outline::SIZE.set(size);
