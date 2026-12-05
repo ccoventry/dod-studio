@@ -10,6 +10,11 @@
 //! Times are `svc_time`, the server clock every network frame opens with,
 //! which is the demo player's world clock (`crate::demo_seek::clock`). The
 //! game's own clock is not: `crate::lookahead` maps between the two.
+//!
+//! A POV demo's frames also carry the recorder's own view, and with it the
+//! body his client smoothed stair steps on: [`Timeline::recorder`] keeps each
+//! frame's smoothing for `ds_view_hide_screen_shake` (`crate::stair_smoothing`,
+//! #1745), on the client clock that view carries.
 
 use std::io::{Read, Seek};
 
@@ -17,6 +22,7 @@ use dem::types::{Aux, Delta, EngineMessage, FrameData, MessageData, NetMessage};
 
 use super::frames::Frames;
 use crate::demo_file::TURNED_BACK_SECONDS;
+use crate::stair_smoothing::{RecordedFrames, Sample};
 
 /// The players' entity slots.
 const PLAYERS: usize = 32;
@@ -41,6 +47,10 @@ pub struct Timeline {
     /// (`svc_time`, new sequence index), in order. Indices, not labels: the
     /// hook names them from the model it draws him with.
     pub body_changes: Vec<Vec<(f32, u16)>>,
+    /// The recorder's stair smoothing on every network frame from his first
+    /// living one, as his client drew it: a POV demo's; empty for an HLTV
+    /// demo.
+    pub(crate) recorder: RecordedFrames,
     /// Network frames read.
     pub frames: usize,
     /// The `svc_time` span read, first to last.
@@ -84,15 +94,16 @@ impl Timeline {
             .iter()
             .map(|v| v.capacity() * std::mem::size_of::<(f32, u16)>())
             .sum();
-        downs + bodies
+        downs + bodies + self.recorder.bytes()
     }
 
     /// One line on what it holds, for the hook log and `ds_debug_status`.
     pub fn summary(&self) -> String {
         format!(
-            "{} ground crouches and {} body changes over {:.0} s of demo ({} network frames), {} KB",
+            "{} ground crouches, {} body changes and {} recorded views over {:.0} s of demo ({} network frames), {} KB",
             self.crouch_downs.iter().map(Vec::len).sum::<usize>(),
             self.body_changes.iter().map(Vec::len).sum::<usize>(),
+            self.recorder.len(),
             self.span.1 - self.span.0,
             self.frames,
             self.bytes() >> 10
@@ -133,6 +144,7 @@ fn read_frames<R: Read + Seek>(
         if frames.seek(offset).is_err() {
             break;
         }
+        reader.recorder.new_segment();
         match reader.segment(&mut frames, superseded) {
             Segment::Ended => {}
             Segment::Stopped => break,
@@ -179,6 +191,7 @@ struct Reader {
     slots: [Slot; PLAYERS],
     downs: Vec<Vec<f32>>,
     bodies: Vec<Vec<(f32, u16)>>,
+    recorder: RecordedFrames,
     svc: Option<f32>,
     first: Option<f32>,
     frames: usize,
@@ -191,6 +204,7 @@ impl Reader {
             slots: [Slot::default(); PLAYERS],
             downs: vec![Vec::new(); PLAYERS],
             bodies: vec![Vec::new(); PLAYERS],
+            recorder: RecordedFrames::default(),
             svc: None,
             first: None,
             frames: 0,
@@ -213,6 +227,8 @@ impl Reader {
                     if superseded() {
                         return Segment::Superseded;
                     }
+                    self.recorder
+                        .push(&recorded_view(&message.1.info.refparams));
                     if let MessageData::Parsed(messages) = &message.1.messages {
                         self.frames += 1;
                         for m in messages {
@@ -327,12 +343,34 @@ impl Reader {
         for v in &mut bodies {
             v.shrink_to_fit();
         }
+        let mut recorder = self.recorder;
+        recorder.finish();
         Timeline {
             crouch_downs: downs,
             body_changes: bodies,
+            recorder,
             frames: self.frames,
             span: (self.first.unwrap_or(0.0), self.svc.unwrap_or(0.0)),
         }
+    }
+}
+
+/// What the stair smoothing reads off a network frame's recorded view.
+fn recorded_view(view: &dem::types::RefParams) -> Sample {
+    // The parser's vectors are three long; a short one gives a NaN, which
+    // the smoothing and its lookup skip, rather than a panic.
+    let axis = |v: &[f32], i: usize| v.get(i).copied().unwrap_or(f32::NAN);
+    let body = [0, 1, 2].map(|i| axis(&view.sim_org, i));
+    Sample {
+        time: view.time,
+        body,
+        eye_below: axis(&view.view_origin, 2)
+            - body[2]
+            - axis(&view.view_height, 2)
+            - crate::pov_live_bob::NUDGE,
+        onground: view.on_ground != 0,
+        own_eye: view.health > 0 && view.spectator == 0 && view.intermission == 0,
+        smoothing: view.smoothing != 0,
     }
 }
 
@@ -480,6 +518,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pov_demo_keeps_the_recorders_view_on_every_network_frame() {
+        // The fixture is a POV recording: every network frame from the
+        // recorder's first living one carries his view, the ones with no
+        // parsed messages too.
+        let t = read(fixture(), &|| false).unwrap();
+        assert!(t.recorder.len() > t.frames / 2, "{}", t.summary());
+        assert!(t.recorder.bytes() > 0);
+    }
+
+    #[test]
     fn a_small_window_reads_the_same_timeline() {
         // The fixture is 10 MB: a 160 KB window refills it ~130 times, with
         // frames split across every refill.
@@ -593,5 +641,61 @@ mod tests {
         let t = read(file, &|| false).unwrap();
         eprintln!("{} in {:?}", t.summary(), start.elapsed());
         assert!(t.crouch_downs.iter().map(Vec::len).sum::<usize>() > 100);
+        assert_eq!(t.recorder.len(), 0, "{}", t.summary());
+    }
+
+    /// A recorded view as the parser gives it: the recorder alive and on
+    /// the ground, his eye 7 under where it stands.
+    fn ref_params(spectator: i32, health: i32) -> dem::types::RefParams {
+        dem::types::RefParams {
+            view_origin: vec![1.0, 2.0, 100.0 + 22.0 - 7.0 + crate::pov_live_bob::NUDGE],
+            view_angles: vec![0.0; 3],
+            forward: vec![1.0, 0.0, 0.0],
+            right: vec![0.0, -1.0, 0.0],
+            up: vec![0.0, 0.0, 1.0],
+            frame_time: 0.01,
+            time: 12.5,
+            intermission: 0,
+            paused: 0,
+            spectator,
+            on_ground: 1,
+            water_level: 0,
+            sim_vel: vec![0.0; 3],
+            sim_org: vec![1.0, 2.0, 100.0],
+            view_height: vec![0.0, 0.0, 22.0],
+            ideal_pitch: 0.0,
+            cl_viewangles: vec![0.0; 3],
+            health,
+            crosshair_angle: vec![0.0; 3],
+            view_size: 120.0,
+            punch_angle: vec![0.0; 3],
+            max_clients: 32,
+            view_entity: 1,
+            player_num: 0,
+            max_entities: 900,
+            demo_playback: 0,
+            hardware: 1,
+            smoothing: 0,
+            ptr_cmd: 0,
+            ptr_move_vars: 0,
+            view_port: vec![0; 4],
+            next_view: 0,
+            only_client_draw: 0,
+        }
+    }
+
+    #[test]
+    fn the_recorders_view_is_read_for_the_stair_smoothing() {
+        let view = recorded_view(&ref_params(0, 100));
+        assert_eq!(view.time, 12.5);
+        assert_eq!(view.body, [1.0, 2.0, 100.0]);
+        assert!((view.eye_below + 7.0).abs() < 1e-4, "{view:?}");
+        assert!(view.onground && view.own_eye && !view.smoothing);
+        assert!(!recorded_view(&ref_params(0, -20)).own_eye);
+        assert!(!recorded_view(&ref_params(1, 100)).own_eye);
+        // A short vector gives a NaN, not a panic.
+        let mut short = ref_params(0, 100);
+        short.sim_org.truncate(1);
+        assert!(recorded_view(&short).body[2].is_nan());
     }
 }
