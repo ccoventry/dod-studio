@@ -34,10 +34,15 @@
 //!
 //! For [`review::LOCKOUT`](crate::review) after a highlight starts playing
 //! (after an answer, Replay, Back or Next too, since each starts one) the
-//! keys are taken but do nothing, and the box greys them ([`KeyMode::Locked`]):
-//! a double press on the last highlight's answer can't answer the next one
+//! keys that answer or move between highlights (Y, M, N, R, B, Space) are
+//! taken but do nothing, and the box greys them ([`KeyMode::Lockout`]): a
+//! double press on the last highlight's answer can't answer the next one
 //! before it's been seen (#1141). Taken, not passed on, so that second press
-//! doesn't open chat or jump either.
+//! doesn't open chat or jump either. X, Up and Down, S and E work through it
+//! ([`Action::acts_in_lockout`], #1744): none of them can answer a highlight
+//! by accident, and the start of a clip is when X-ray or the speed is
+//! wanted. While a highlight loads every key is taken and does nothing
+//! ([`KeyMode::Locked`]).
 //!
 //! The keys come through `client.dll`'s `HUD_Key_Event` (slot 34 of its
 //! `cldll_func_t` table), which returns 0 to swallow a key. The engine's
@@ -120,6 +125,20 @@ impl Action {
 
     fn from_code(code: u32) -> Option<Action> {
         all_keys().map(|k| k.action).find(|a| a.code() == code)
+    }
+
+    /// Whether the key acts during the lockout after a highlight starts
+    /// (#1744): the ones that answer or move between highlights wait it out.
+    pub(crate) fn acts_in_lockout(self) -> bool {
+        match self {
+            Action::Xray | Action::Faster | Action::Slower | Action::Stop | Action::Form => true,
+            Action::Yes
+            | Action::Maybe
+            | Action::No
+            | Action::Replay
+            | Action::Back
+            | Action::Next => false,
+        }
     }
 }
 
@@ -207,16 +226,20 @@ fn action_for(key: i32) -> Option<(usize, Action)> {
 }
 
 /// Whether the answer keys are the review's now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum KeyMode {
     /// Every key is the game's: no review highlight on, or
     /// `ds_ui_review_keys 0`.
+    #[default]
     Off,
-    /// The keys are taken but do nothing: a highlight is loading, or has only
-    /// just started (#1141's lockout).
+    /// The keys are taken but do nothing: a highlight is loading, or the
+    /// kill range and note form shows.
     Locked,
     /// A key answers.
     Live,
+    /// A highlight has only just started (#1141's lockout): the keys are
+    /// taken, and only those [`Action::acts_in_lockout`] says act (#1744).
+    Lockout,
 }
 
 impl KeyMode {
@@ -228,7 +251,17 @@ impl KeyMode {
         match code {
             1 => KeyMode::Locked,
             2 => KeyMode::Live,
+            3 => KeyMode::Lockout,
             _ => KeyMode::Off,
+        }
+    }
+
+    /// Whether a key's action runs in this mode.
+    pub(crate) fn acts(self, action: Action) -> bool {
+        match self {
+            KeyMode::Live => true,
+            KeyMode::Lockout => action.acts_in_lockout(),
+            KeyMode::Off | KeyMode::Locked => false,
         }
     }
 }
@@ -250,14 +283,15 @@ fn decide(down: bool, key: i32, mode: KeyMode, held: u32) -> (bool, Option<Actio
     };
     let bit = 1u32 << index;
     if held & bit != 0 {
-        // The rest of a press already taken: autorepeat or the release.
+        // The rest of a press already taken: autorepeat or the release. A
+        // held X never toggles X-ray twice, lockout or not.
         let held = if down { held } else { held & !bit };
         return (true, None, held);
     }
-    match mode {
-        KeyMode::Live if down => (true, Some(action), held | bit),
-        KeyMode::Locked if down => (true, None, held | bit),
-        _ => (false, None, held),
+    if down && mode != KeyMode::Off {
+        (true, mode.acts(action).then_some(action), held | bit)
+    } else {
+        (false, None, held)
     }
 }
 
@@ -378,9 +412,10 @@ pub(crate) struct Panel {
     pub status: String,
     /// The answer keys' lines.
     pub keys: bool,
-    /// Whether the keys answer now; `false` greys them all, during the
-    /// lockout after a highlight starts (#1141).
-    pub live: bool,
+    /// What the keys do now: while a highlight loads every key is greyed,
+    /// during the lockout after it starts every key but X, Up/Down, S and E
+    /// (#1141, #1744).
+    pub mode: KeyMode,
     /// Whether there is a highlight before this one; B Back is greyed when
     /// not, since it does nothing on the first.
     pub can_go_back: bool,
@@ -414,7 +449,7 @@ pub(crate) struct KillLine {
 impl Panel {
     /// Whether a key does something now, so the box draws it in full colour.
     pub(crate) fn key_live(&self, action: Action) -> bool {
-        self.live
+        self.mode.acts(action)
             && match action {
                 Action::Back => self.can_go_back,
                 Action::Faster | Action::Slower => self.playing,
@@ -425,12 +460,19 @@ impl Panel {
 
 static PANEL: RwLock<Option<Panel>> = RwLock::new(None);
 
+/// Whether a key waiting for the review's poll is dropped in `mode`: one
+/// pressed after the review moved on. In the lockout one is kept, since the
+/// poll's `key_action` runs only the keys that act then (#1744); it matters
+/// when the fallback timer thread polls, after a key came in between.
+fn drops_pending(mode: KeyMode) -> bool {
+    matches!(mode, KeyMode::Off | KeyMode::Locked)
+}
+
 /// Called by the review's poll every frame with what the box should show
 /// (`None` hides it) and what the keys do now.
 pub(crate) fn publish(panel: Option<Panel>, mode: KeyMode) {
     MODE.store(mode.code(), Ordering::Relaxed);
-    if mode != KeyMode::Live {
-        // A key pressed after the review moved on is dropped.
+    if drops_pending(mode) {
         PENDING.store(0, Ordering::Relaxed);
     }
     let same = PANEL.read().map(|p| *p == panel).unwrap_or(false);
@@ -582,8 +624,9 @@ mod draw {
                 keys.extend(run(&format!(" {}", k.word), word));
             }
             lines.push(plain(keys));
-            // E, X and the speed keys are greyed with the rest during the
-            // lockout, the speed keys at the end too; ESC always works.
+            // E, X and the speed keys stay lit through the lockout (#1744)
+            // but are greyed with the rest while a highlight loads, the
+            // speed keys at the end too; ESC always works.
             let mut last = Vec::new();
             for (i, (key, word, action)) in LAST_LINE.iter().enumerate() {
                 let gap = if i == 0 { "" } else { "    " };
