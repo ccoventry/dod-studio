@@ -119,22 +119,41 @@ fn only_the_keys_that_answer_or_move_wait_out_the_lockout() {
 }
 
 #[test]
-fn a_held_x_toggles_xray_once_through_the_lockout() {
+fn a_key_waiting_for_the_poll_is_kept_in_the_lockout_and_dropped_when_locked_or_off() {
+    assert!(!drops_pending(KeyMode::Live));
+    assert!(!drops_pending(KeyMode::Lockout));
+    assert!(drops_pending(KeyMode::Locked));
+    assert!(drops_pending(KeyMode::Off));
+}
+
+#[test]
+fn x_pressed_in_the_lockout_toggles_xray_once_while_held() {
     let x = i32::from(b'x');
-    // Pressed in the lockout: one toggle, then autorepeat does nothing,
-    // in the lockout and once the keys come on.
+    // One toggle, then autorepeat does nothing, in the lockout and once
+    // the keys come on.
     let (_, action, held) = decide(true, x, KeyMode::Lockout, 0);
     assert_eq!(action, Some(Action::Xray));
     assert_eq!(decide(true, x, KeyMode::Lockout, held), (true, None, held));
     assert_eq!(decide(true, x, KeyMode::Live, held), (true, None, held));
-    // Pressed on the last highlight and still down as the next one
-    // starts its lockout: no second toggle.
-    let (_, _, held) = decide(true, x, KeyMode::Live, 0);
+}
+
+#[test]
+fn x_held_from_the_last_highlight_does_not_toggle_again_in_the_lockout() {
+    let x = i32::from(b'x');
+    let (_, action, held) = decide(true, x, KeyMode::Live, 0);
+    assert_eq!(action, Some(Action::Xray));
     assert_eq!(decide(true, x, KeyMode::Lockout, held), (true, None, held));
-    // Down through the load: never toggled.
+}
+
+#[test]
+fn x_held_since_the_load_does_nothing_until_pressed_again() {
+    let x = i32::from(b'x');
+    // A greyed key does nothing, and its repeats don't either once the
+    // highlight plays.
     let (_, action, held) = decide(true, x, KeyMode::Locked, 0);
     assert_eq!(action, None);
     assert_eq!(decide(true, x, KeyMode::Lockout, held), (true, None, held));
+    assert_eq!(decide(true, x, KeyMode::Live, held), (true, None, held));
     // Its release ends the press; the next one toggles.
     let (_, _, held) = decide(false, x, KeyMode::Lockout, held);
     assert_eq!(held, 0);

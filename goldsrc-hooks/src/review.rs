@@ -889,15 +889,30 @@ fn panel_view(
     (shown, mode)
 }
 
-/// What an answer key asks for, if it still acts: the key may have come in
-/// after the Review tab's buttons moved the review on, or an answer key's
-/// press in the lockout after the next highlight started (#1744).
+/// Whether a key's `action` still acts in `review` at `now`: the key may have
+/// come in after the Review tab's buttons moved the review on, or be an
+/// answer key pressed in the lockout after the next highlight started
+/// (#1744).
+fn key_acts(
+    review: Option<&Review>,
+    keys_on: bool,
+    form_shown: bool,
+    now: Instant,
+    action: crate::review_keys::Action,
+) -> bool {
+    review.is_some_and(|r| under_form(key_mode(r, keys_on, now), form_shown).acts(action))
+}
+
+/// What an answer key asks for, if it still acts ([`key_acts`]).
 fn key_action(action: crate::review_keys::Action) {
     use crate::review_keys::Action;
-    let acts = lock().as_ref().is_some_and(|r| {
-        let mode = key_mode(r, crate::review_keys::KEYS.on(), Instant::now());
-        under_form(mode, crate::review_form::is_shown()).acts(action)
-    });
+    let acts = key_acts(
+        lock().as_ref(),
+        crate::review_keys::KEYS.on(),
+        crate::review_form::is_shown(),
+        Instant::now(),
+        action,
+    );
     if !acts {
         return;
     }
@@ -1258,9 +1273,24 @@ fn stop() {
         crate::events::send("REVIEW_END\tstopped");
         crate::spectator_follow::hold_for_review(false);
         GENERATION.fetch_add(1, Ordering::Relaxed);
-        say("stopped");
+        // S works while the highlight's seek still lands (#1744). It lands
+        // (cut half way, the clock sits between frames with the keys the
+        // steps pressed still down), but `stopsound` replaces its camera
+        // line, as the review's own hush would have run after it.
+        let landing = matches!(review.phase, Phase::Playing { .. })
+            && crate::demo_seek::replace_follow_up("stopsound");
+        say(&stopped_line(landing.then_some(review.at + 1)));
     } else {
         say("no review running");
+    }
+}
+
+/// The console's line for a stop, with the highlight whose seek still
+/// lands, if one does.
+fn stopped_line(landing: Option<usize>) -> String {
+    match landing {
+        Some(n) => format!("stopped; the jump to highlight {n} still lands, without its camera"),
+        None => "stopped".into(),
     }
 }
 

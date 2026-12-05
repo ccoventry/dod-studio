@@ -648,6 +648,79 @@ fn the_answer_keys_do_nothing_for_the_lockout_after_a_highlight_starts() {
 }
 
 #[test]
+fn the_poll_runs_only_the_keys_that_act_in_the_lockout() {
+    use crate::review_keys::Action;
+    let acts = [
+        Action::Xray,
+        Action::Faster,
+        Action::Slower,
+        Action::Stop,
+        Action::Form,
+    ];
+    let waits = [
+        Action::Yes,
+        Action::Maybe,
+        Action::No,
+        Action::Replay,
+        Action::Back,
+        Action::Next,
+    ];
+    let mut review = review_of(vec![highlight("a", None)], playing());
+    let started = Instant::now();
+    review.keys_from = started + LOCKOUT;
+    let last = review.keys_from - Duration::from_nanos(1);
+    for a in acts.into_iter().chain(waits) {
+        let lockout = acts.contains(&a);
+        for now in [started, last] {
+            assert_eq!(
+                key_acts(Some(&review), true, false, now, a),
+                lockout,
+                "{a:?}"
+            );
+        }
+        assert!(
+            key_acts(Some(&review), true, false, review.keys_from, a),
+            "{a:?} at its end"
+        );
+        // Under the form, with the keys off or with no review, none acts.
+        assert!(
+            !key_acts(Some(&review), true, true, started, a),
+            "{a:?} under the form"
+        );
+        assert!(
+            !key_acts(Some(&review), false, false, started, a),
+            "{a:?} keys off"
+        );
+        assert!(!key_acts(None, true, false, started, a), "{a:?} no review");
+    }
+    // Nor while the next demo loads, or on a failed highlight.
+    for phase in [
+        Phase::Loading {
+            since: started,
+            frames: 0,
+            seen_loading: false,
+        },
+        Phase::Failed("gone".into()),
+    ] {
+        review.phase = phase;
+        let now = review.keys_from;
+        assert!(
+            acts.into_iter()
+                .all(|a| !key_acts(Some(&review), true, false, now, a))
+        );
+    }
+}
+
+#[test]
+fn a_stop_mid_seek_names_the_highlight_whose_jump_still_lands() {
+    assert_eq!(stopped_line(None), "stopped");
+    assert_eq!(
+        stopped_line(Some(2)),
+        "stopped; the jump to highlight 2 still lands, without its camera"
+    );
+}
+
+#[test]
 fn with_the_keys_off_they_are_the_games_throughout() {
     let mut review = review_of(vec![highlight("a", None)], playing());
     let now = review.keys_from;

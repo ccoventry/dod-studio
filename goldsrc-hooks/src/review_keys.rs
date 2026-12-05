@@ -460,14 +460,19 @@ impl Panel {
 
 static PANEL: RwLock<Option<Panel>> = RwLock::new(None);
 
+/// Whether a key waiting for the review's poll is dropped in `mode`: one
+/// pressed after the review moved on. In the lockout one is kept, since the
+/// poll's `key_action` runs only the keys that act then (#1744); it matters
+/// when the fallback timer thread polls, after a key came in between.
+fn drops_pending(mode: KeyMode) -> bool {
+    matches!(mode, KeyMode::Off | KeyMode::Locked)
+}
+
 /// Called by the review's poll every frame with what the box should show
 /// (`None` hides it) and what the keys do now.
 pub(crate) fn publish(panel: Option<Panel>, mode: KeyMode) {
     MODE.store(mode.code(), Ordering::Relaxed);
-    if matches!(mode, KeyMode::Off | KeyMode::Locked) {
-        // A key pressed after the review moved on is dropped. In the
-        // lockout one is kept: the poll's `key_action` runs only the keys
-        // that act then (#1744).
+    if drops_pending(mode) {
         PENDING.store(0, Ordering::Relaxed);
     }
     let same = PANEL.read().map(|p| *p == panel).unwrap_or(false);
