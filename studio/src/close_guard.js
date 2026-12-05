@@ -35,7 +35,7 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     if (!(await confirmCloseDuringP47())) return;
     // Project state changed since the last save: offer save, discard or cancel.
     if (needsSavePrompt()) {
-      const outcome = await requestUnsavedChangesConfirmation();
+      const outcome = await requestUnsavedChangesConfirmation({ closing: true });
       if (!outcome) return; // Cancel — leave the window open
       // 'save' already wrote the file inside the modal's Save button
       // handler; 'discard' falls through to close as-is either way.

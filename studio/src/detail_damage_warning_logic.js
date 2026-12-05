@@ -1,0 +1,45 @@
+// detail_damage_warning_logic.js
+// The DOM-free half of Highlight Details' damaged-demo warning (#1668): which
+// demos are damaged, and which highlights' capture would run into the damage.
+
+import { isDamagedDemo } from './repair_view.js';
+import { highlightEndSeconds } from './highlight_time.js';
+import { clockFloor } from './time_format.js';
+
+/** The damaged demos among `parts`, in order: `{ demo, index, clock }`, `index`
+ *  the demo's place in `parts`, `clock` the damage point as m:ss on the
+ *  playback clock. Pure. */
+export function damagedParts(parts) {
+  return (parts || [])
+    .map((demo, index) => ({ demo, index }))
+    .filter(({ demo }) => isDamagedDemo(demo))
+    .map(({ demo, index }) => ({ demo, index, clock: clockFloor(demo.damage.read_up_to_secs) }));
+}
+
+/** Seconds a highlight's capture runs past its last kill: Stop Trail (the
+ *  recording's tail) plus Post-roll (the game's wait before moving on), the
+ *  sum native's patch builder adds to a clip's end. Pure. */
+export function captureTail(stopTrail, postRoll) {
+  const sum = (Number(stopTrail) || 0) + (Number(postRoll) || 0);
+  return sum > 0 ? sum : 0;
+}
+
+/** How many of a damaged demo's highlights end so close to the damage that
+ *  `tail` seconds after the last kill reach it. `isVisible(streak)` limits
+ *  the count to the highlights the list shows (the Player filter). A
+ *  highlight without a playback clock (saved before viewdemo_times) is not
+ *  counted. Pure. */
+export function afterRollsHittingDamage(demo, tail, isVisible = () => true) {
+  if (!isDamagedDemo(demo) || !(tail > 0)) return 0;
+  const damageAt = demo.damage.read_up_to_secs;
+  return (demo.streaks || []).filter((streak) => {
+    if (!isVisible(streak)) return false;
+    const end = highlightEndSeconds(streak);
+    return end !== null && end + tail > damageAt;
+  }).length;
+}
+
+/** Seconds as the note prints them: one decimal at most, no trailing ".0". */
+export function secondsText(seconds) {
+  return String(Math.round(seconds * 10) / 10);
+}

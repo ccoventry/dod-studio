@@ -28,6 +28,7 @@ import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
+import { detailDamageWarning } from './detail_damage_warning.js';
 
 let currentDemo = null;
 let currentDemoIdx = null;
@@ -446,13 +447,15 @@ export function renderDetailView(demo, selectedDemoIdx) {
   // full name reachable on hover once it's cut off.
   titleEl.title = title;
   container.innerHTML = '';
+  const damageWarning = detailDamageWarning(currentParts, { numbers: groupView?.numbers, count: groupView?.count, isVisible: isVisibleStreak });
+  if (damageWarning) container.append(damageWarning);
 
   // A group lists every part's highlights, first part first, each row
   // working on the part it comes from (its clip name, uid and capture).
   const rows = currentParts.flatMap((part, partIdx) =>
     (part.streaks || []).map((streak, streakIdx) => ({ part, partIdx, streak, streakIdx })));
   if (rows.length === 0) {
-    container.innerHTML = `<p style="color: var(--text-muted);">${STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`;
+    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`);
     return;
   }
 
