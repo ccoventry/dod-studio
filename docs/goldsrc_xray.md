@@ -87,11 +87,15 @@ is drawn once per step:
 The renderer draws a player part by part (body, helmet, head, gear, then the
 gun), each through its own `StudioDrawPoints`, so each part gets its own rim
 over the parts drawn before it: the gun and the gear keep a thin dark edge
-across the body, which is what lets a silhouette show which way he faces and
-what he holds. Each step sets the whole of its GL state before its draw, not
-only what changed since the last one: between two parts the renderer resets
-some of it (with the state set once for the whole pass, every part after the
-body came out textured, in its own colours).
+across the body, which shows what he holds. Nothing in the pass writes depth,
+so parts paint in draw order, not by distance: a gun or pack on the far side
+of the body still gets its edge drawn across it, and a player seen from
+behind looks much like one seen from the front (Limits). Each step sets the
+whole of its GL state before its draw, not only what changed since the last
+one: between two parts the renderer turns texturing back on (with the state
+set once for the whole pass, every part after the body came out textured, in
+its own colours), and the engine's `GL_StudioDrawShadow`, which runs after
+every part, turns depth writes on.
 
 Both with:
 
@@ -127,7 +131,27 @@ Both with:
   with the transparent entities, after every solid one, so he needs no
   holding back;
 - no depth writes, so nothing drawn later sees the silhouette, and a later
-  step simply paints over an earlier one;
+  step simply paints over an earlier one. The engine's `StudioDrawPoints`
+  turns depth writes back on itself for a mesh with a masked texture
+  (`STUDIO_NF_MASKED`: alpha test and `glDepthMask(1)` before its
+  `glBegin`, PRE `hw+0x86d97`, POST `hw+0x1f5653`, left on for the rest of
+  the part) and after one with an additive texture (`STUDIO_NF_ADDITIVE`,
+  which also turns blending on). With depth written behind the wall, the
+  player's own draw then put his real, textured weapon through the wall on
+  top of the silhouette: stock DoD's `p_luger.mdl`, `p_pschreck.mdl` and
+  `p_pschreck_l.mdl` have a masked texture. So for each silhouette draw
+  those two flags are cleared in the model's texture table and put back
+  right after it (`spec_xray/textures.rs`); the model is the one the client
+  last handed `StudioSetHeader` (studio API slot 35, wrapped like slot 25).
+  A masked mesh then fills its whole polygons, which on a weapon is a few
+  pixels more silhouette. A model whose textures sit in a separate `T.mdl`
+  has none in its header and is left as it is; no stock one with a `T.mdl`
+  has either flag (`.mdl` survey of the stock, PRE and POST `dod\models`);
+- `r_shadows` held at 0 for the pass: `GL_StudioDrawShadow` (PRE
+  `hw+0x88370`, POST `hw+0x1f3e60`) draws each part's shadow blob with its
+  own depth test and no fog call, so with the pass's fog on it came out in
+  the team colour, on the floor in plain view, under every x-rayed player.
+  The player's own draw keeps his shadow;
 - one flat colour: linear fog that ends before the eye (`GL_FOG_START` -2,
   `GL_FOG_END` -1), so every fragment at any distance has fog factor 0 and
   is the fog colour alone, set to the step's colour. Fog is applied after
@@ -156,7 +180,7 @@ PRE `hw+0xbae0`, POST `hw+0x1969b0`; see `goldsrc_spectator_camera.md`). That
 check is skipped while `dev_overview` is set (PRE `hw+0x20920`, POST
 `+0x1ad020`: `dev_overview` and, in an HLTV demo, no `sv_cheats` needed), and
 `HUD_AddEntity` runs inside the same function, just before it. So for each
-player who glows, `dev_overview`'s value is 1 for that one check and 0 again
+player who shows through, `dev_overview`'s value is 1 for that one check and 0 again
 from the next entity on, and before `V_CalcRefdef` at the latest, so
 nothing is drawn with it set. Only the value is written, never the string,
 and only when it is 0. No `hw.dll` code or address is touched: the same on
@@ -168,15 +192,21 @@ him (his own PVS), so those are all it can show.
 - **See-through brush entities** (#1642): a brush entity in render mode 1,
   2, 4 or 5 (fences, grates and foliage with `{` textures, glass, and walls
   or doors in mode 2 at amount 255, which look solid) is drawn with the
-  transparent entities, after the glow, so it hides a player with no glow:
+  transparent entities, after the silhouette, so it hides a player with no
+  silhouette:
   seen on both builds behind a bush in `wsod25_grp4_h2_hltv` (#1629). Mode 4
   brush entities are on 226 of the 251 maps in the PRE install.
-- **A player behind another glowing player** (#1643): players are drawn
-  glow then body, one after the other, so the one behind glows through the
-  one in front only when the engine draws him second.
+- **A player behind another x-rayed player** (#1643): players are drawn
+  silhouette then body, one after the other, so the one behind shows through
+  the one in front only when the engine draws him second.
+- **Parts paint in draw order** (#1742): no step writes depth, so each part's
+  rim lands across the parts drawn before it whatever is nearer; a gun or
+  pack behind the body still shows its edge across it, and a silhouette from
+  behind reads much like one from the front. Only the outer shape is true to
+  which way he faces.
 - **HLAE 2.153.1's split streams** (#1654): that build files a draw under
   the entity stream only inside its own `R_DrawEntitiesOnList` hook, so
-  with x-ray on the held-back players and their glows land in the world
+  with x-ray on the held-back players and their silhouettes land in the world
   stream (PRE; 2.153.1 doesn't run on the Anniversary engine). HLAE 2.192.4
   files them by `GetCurrentEntity()` and gets them right.
 
@@ -231,4 +261,10 @@ both: where the camera is then, x-ray draws many more players.
 
 The silhouette is drawn into the frame like any model, so HLAE records it: the
 probe's `shot`/`clip` steps are HLAE recordings (`mirv_streams`), and show
-it on both builds.
+it on both builds. With HLAE 2.192.4's split streams (`mirv_movie_splitstreams
+3`) and its key matte (`mirv_matte_method 1`, the default) the silhouettes
+land in the entity stream and not the world stream. With the alpha matte
+(`mirv_matte_method 2`) they keep their team colour in the entity stream
+where the player himself comes out white: HLAE whitens an entity through its
+texture, and the silhouette's colour is fog, which HLAE leaves alone. They
+should be white there, like any entity; #1759 is the change that does it.
