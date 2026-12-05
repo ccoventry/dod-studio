@@ -549,7 +549,18 @@ fell from 73% colour to 50% while the sides stay full colour. Every edge at
 0.7 lands at a different fraction of a pixel, so its tips cannot match its
 sides under linear filtering; it mirrors both ways. Drawing scaled
 crosshairs crisp would take nearest filtering on the sheet's texture,
-which this does not change.
+which this does not change (#1762 closed it as intended).
+
+So with the fit on, `gl_spriteblend` applies again above scale 1, and only
+at the art's outer edge. Measured on both builds at 1920x1080 (#1757's
+review, `k4-ktps9w1-gskill-axis`, a `customxhair.spr` tile with a black
+border and a plain orange one): at 2 and 3 with `gl_spriteblend 0` the
+outer edge is crisp (the orange tile's 1-texel gaps are 2 px of background,
+no in-between pixel; the black border meets the background with none),
+while where the black border meets the white bar the pixels are blends at
+either value (64 and 191 grey at 2, 85 and 170 at 3: a quarter and three
+quarters, a third and two thirds). With `gl_spriteblend 1` the outer edge
+blends into the background as well, so the crosshair looks soft.
 
 `ds_debug_status` says the fit applied to the last crosshair rect, or that
 the fit is off; with it on, e.g.
@@ -572,7 +583,13 @@ crosshair can have a 2 px edge. The offsets are also applied after §4's zoom,
 so at scale 1 a copy lands on the same pixels as the crosshair, moved; with
 the fit on (`ds_hud_crosshair_pixel_perfect 1`) a 1 px border
 is exactly the art's 1 px dilation (144 of 144 pixels on tile 9 of
-`customxhair-diceWSOD2.spr`, both builds).
+`customxhair-diceWSOD2.spr`, both builds). With the fit off, the default,
+a border of 1 or 2 px is the same thickness on every side of every arm at
+scale 1, for a `customxhair.spr` tile with its own 1-texel black border (2
+and 3 px of black in all) and for the red crosshair (2 px), with
+`gl_spriteblend` 0 and 1; with 1 the border's outermost pixel is a faint
+blend with the background (measured on PRE and POST at 1920x1080, #1757's
+review). At 4 the tile's border is 5 px on all four sides of every arm.
 
 They fill the whole square, not its rim: an arm thinner than the border would
 otherwise leave a gap to its copy. That makes corners square, like the borders

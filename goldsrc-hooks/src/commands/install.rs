@@ -200,7 +200,8 @@ pub fn install() {
         crate::teammate_info::CVAR.set(teammate_info);
     }
     // On by default: the hint panel is the recorder's own tutorial and
-    // covers a corner of the shot (#286).
+    // covers a corner of the shot (#286). It breaks the stock-look rule
+    // (#1740); #1770 flips it to 0.
     if let Some(hints) = register(crate::hint_panel::NAME, "1") {
         crate::hint_panel::CVAR.set(hints);
     }
@@ -242,7 +243,8 @@ pub fn install() {
     if let Some(restore) = register(missing_shots::NAME, "1") {
         missing_shots::SETTING.set_cvar(restore);
     }
-    // On by default: a demo then shows the sniper scope the player saw.
+    // On by default: a demo then shows the sniper scope the player saw. It
+    // breaks the stock-look rule (#1740); #1770 flips it to 0.
     if let Some(scope) = register(crate::demo_scope::NAME, "1") {
         crate::demo_scope::CVAR.set(scope);
     }
