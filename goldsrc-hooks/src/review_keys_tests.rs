@@ -23,26 +23,33 @@ fn the_keys_answer_only_while_live() {
 }
 
 #[test]
-fn e_opens_the_form_only_while_the_keys_are_live() {
+fn e_opens_the_form_while_live_and_in_the_lockout() {
     let e = b'e' as i32;
+    let bit = 1 << KEYS_LIST.len();
     assert_eq!(
         decide(true, e, KeyMode::Live, 0),
-        (true, Some(Action::Form), 1 << KEYS_LIST.len())
+        (true, Some(Action::Form), bit)
+    );
+    // #1744: the form answers nothing, so it opens as a clip starts.
+    assert_eq!(
+        decide(true, e, KeyMode::Lockout, 0),
+        (true, Some(Action::Form), bit)
     );
     // E is +use with no review highlight on.
     assert_eq!(decide(true, e, KeyMode::Off, 0), (false, None, 0));
-    assert_eq!(
-        decide(true, e, KeyMode::Locked, 0),
-        (true, None, 1 << KEYS_LIST.len())
-    );
+    assert_eq!(decide(true, e, KeyMode::Locked, 0), (true, None, bit));
 }
 
 #[test]
-fn x_toggles_xray_only_while_the_keys_are_live() {
+fn x_toggles_xray_while_live_and_in_the_lockout() {
     let x = b'x' as i32;
     let bit = 1 << (KEYS_LIST.len() + 1);
     assert_eq!(
         decide(true, x, KeyMode::Live, 0),
+        (true, Some(Action::Xray), bit)
+    );
+    assert_eq!(
+        decide(true, x, KeyMode::Lockout, 0),
         (true, Some(Action::Xray), bit)
     );
     assert_eq!(decide(true, x, KeyMode::Off, 0), (false, None, 0));
@@ -65,7 +72,7 @@ fn a_taken_press_stays_taken_until_its_release() {
 #[test]
 fn a_press_during_the_lockout_is_taken_but_does_nothing() {
     // The second press of a double Y: neither an answer nor chat.
-    let (swallow, action, held) = decide(true, Y, KeyMode::Locked, 0);
+    let (swallow, action, held) = decide(true, Y, KeyMode::Lockout, 0);
     assert!(swallow);
     assert_eq!(action, None);
     // Still down when the lockout ends: its autorepeat doesn't answer,
@@ -78,13 +85,83 @@ fn a_press_during_the_lockout_is_taken_but_does_nothing() {
     );
     // Any other key is the game's during the lockout too.
     assert_eq!(
-        decide(true, b'w' as i32, KeyMode::Locked, 0),
+        decide(true, b'w' as i32, KeyMode::Lockout, 0),
         (false, None, 0)
     );
 }
 
 #[test]
-fn up_and_down_change_the_speed_only_while_the_keys_are_live() {
+fn only_the_keys_that_answer_or_move_wait_out_the_lockout() {
+    // #1744: Y, M, N, R, B and Space are taken but do nothing; X, the
+    // speed keys, S and E act.
+    let waits = b"ymnrb ".map(i32::from);
+    let acts = [
+        (i32::from(b'x'), Action::Xray),
+        (KEY_UP_ARROW, Action::Faster),
+        (KEY_DOWN_ARROW, Action::Slower),
+        (i32::from(b's'), Action::Stop),
+        (i32::from(b'e'), Action::Form),
+    ];
+    for key in waits {
+        let (swallow, action, held) = decide(true, key, KeyMode::Lockout, 0);
+        assert!(swallow && action.is_none() && held != 0, "key {key}");
+    }
+    for (key, want) in acts {
+        let (swallow, action, held) = decide(true, key, KeyMode::Lockout, 0);
+        assert!(swallow && held != 0, "key {key}");
+        assert_eq!(action, Some(want));
+    }
+    // While a highlight loads, or the form shows, none acts.
+    for (key, _) in acts {
+        assert_eq!(decide(true, key, KeyMode::Locked, 0).1, None);
+    }
+    assert_eq!(acts.len() + waits.len(), all_keys().count());
+}
+
+#[test]
+fn a_key_waiting_for_the_poll_is_kept_in_the_lockout_and_dropped_when_locked_or_off() {
+    assert!(!drops_pending(KeyMode::Live));
+    assert!(!drops_pending(KeyMode::Lockout));
+    assert!(drops_pending(KeyMode::Locked));
+    assert!(drops_pending(KeyMode::Off));
+}
+
+#[test]
+fn x_pressed_in_the_lockout_toggles_xray_once_while_held() {
+    let x = i32::from(b'x');
+    // One toggle, then autorepeat does nothing, in the lockout and once
+    // the keys come on.
+    let (_, action, held) = decide(true, x, KeyMode::Lockout, 0);
+    assert_eq!(action, Some(Action::Xray));
+    assert_eq!(decide(true, x, KeyMode::Lockout, held), (true, None, held));
+    assert_eq!(decide(true, x, KeyMode::Live, held), (true, None, held));
+}
+
+#[test]
+fn x_held_from_the_last_highlight_does_not_toggle_again_in_the_lockout() {
+    let x = i32::from(b'x');
+    let (_, action, held) = decide(true, x, KeyMode::Live, 0);
+    assert_eq!(action, Some(Action::Xray));
+    assert_eq!(decide(true, x, KeyMode::Lockout, held), (true, None, held));
+}
+
+#[test]
+fn x_held_since_the_load_does_nothing_until_pressed_again() {
+    let x = i32::from(b'x');
+    // A greyed key does nothing, and its repeats don't either once the
+    // highlight plays.
+    let (_, action, held) = decide(true, x, KeyMode::Locked, 0);
+    assert_eq!(action, None);
+    assert_eq!(decide(true, x, KeyMode::Lockout, held), (true, None, held));
+    assert_eq!(decide(true, x, KeyMode::Live, held), (true, None, held));
+    // Its release ends the press; the next one toggles.
+    let (_, _, held) = decide(false, x, KeyMode::Lockout, held);
+    assert_eq!(held, 0);
+    assert_eq!(decide(true, x, KeyMode::Lockout, 0).1, Some(Action::Xray));
+}
+
+#[test]
+fn up_and_down_change_the_speed_while_live_and_in_the_lockout() {
     let bit = 1 << (KEYS_LIST.len() + 2);
     assert_eq!(
         decide(true, KEY_UP_ARROW, KeyMode::Live, 0),
@@ -100,6 +177,10 @@ fn up_and_down_change_the_speed_only_while_the_keys_are_live() {
         (false, None, 0)
     );
     assert_eq!(
+        decide(true, KEY_DOWN_ARROW, KeyMode::Lockout, 0),
+        (true, Some(Action::Slower), bit << 1)
+    );
+    assert_eq!(
         decide(true, KEY_DOWN_ARROW, KeyMode::Locked, 0),
         (true, None, bit << 1)
     );
@@ -109,16 +190,21 @@ fn up_and_down_change_the_speed_only_while_the_keys_are_live() {
 
 #[test]
 fn a_key_mode_survives_its_atomic() {
-    for mode in [KeyMode::Off, KeyMode::Locked, KeyMode::Live] {
+    for mode in [
+        KeyMode::Off,
+        KeyMode::Locked,
+        KeyMode::Live,
+        KeyMode::Lockout,
+    ] {
         assert_eq!(KeyMode::from_code(mode.code()), mode);
     }
 }
 
 #[test]
-fn the_lockout_greys_every_key() {
+fn a_load_greys_every_key() {
     let panel = Panel {
         keys: true,
-        live: false,
+        mode: KeyMode::Locked,
         can_go_back: true,
         playing: true,
         ..Panel::default()
@@ -126,6 +212,25 @@ fn the_lockout_greys_every_key() {
     for k in all_keys() {
         assert!(!panel.key_live(k.action));
     }
+}
+
+#[test]
+fn the_lockout_greys_only_the_keys_that_wait() {
+    // #1744: X, Up/Down, S and E stay lit while a highlight plays.
+    let mut panel = Panel {
+        keys: true,
+        mode: KeyMode::Lockout,
+        can_go_back: true,
+        playing: true,
+        ..Panel::default()
+    };
+    for k in all_keys() {
+        assert_eq!(panel.key_live(k.action), k.action.acts_in_lockout());
+    }
+    // At a highlight's end the speed keys are greyed, lockout or not.
+    panel.playing = false;
+    assert!(!panel.key_live(Action::Faster));
+    assert!(panel.key_live(Action::Xray));
 }
 
 #[test]

@@ -283,12 +283,32 @@ fn a_rewind_counts_as_sent_once_the_clock_it_sent_at_falls() {
 /// of the old seek's steps or follow-up.
 #[test]
 fn loading_another_demo_drops_a_seek_still_on_its_way() {
+    let _one_at_a_time = lock_or_recover(&PENDING_TEST_LOCK);
     let mut seek = Pending::new(939.0, Some("spec_mode 4".into()), 300.0);
     seek.steps = 60;
     *PENDING.lock().unwrap() = Some(seek);
     assert_eq!(cancel_pending(), Some(939.0));
     assert!(!seeking());
     assert_eq!(cancel_pending(), None);
+}
+
+/// Held by the tests that fill [`PENDING`](super::PENDING), one global.
+static PENDING_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A review stopped while its highlight's seek still lands: the seek keeps
+/// its target, and runs `stopsound` instead of the camera line (#1744).
+#[test]
+fn a_stop_mid_seek_swaps_the_camera_line_for_stopsound() {
+    let _one_at_a_time = lock_or_recover(&PENDING_TEST_LOCK);
+    *PENDING.lock().unwrap() = None;
+    assert!(!replace_follow_up("stopsound"), "no seek on its way");
+    *PENDING.lock().unwrap() = Some(Pending::new(296.0, Some("spec_mode 4".into()), 120.0));
+    assert!(replace_follow_up("stopsound"));
+    let seek = PENDING.lock().unwrap().take().expect("still on its way");
+    assert_eq!(
+        (seek.target, seek.then.as_deref()),
+        (296.0, Some("stopsound"))
+    );
 }
 
 /// The float of #893 on `ktps8w1-m00cat_soul_lenn_h2` (Anniversary): the
