@@ -156,8 +156,11 @@ refinement on top, not the point.
 - `ds_spec_match_pov <0|1>` — a **cvar**, so it also takes
   `+ds_spec_match_pov 1` on the launch line or a line in any `.cfg`,
   and shows its value in the console type-ahead.
-- `ds_debug_log_weapon_model <0|1>` — cvar. Logs every held-model change *and*
-  every body-sequence change, which is the trail to read a session back from.
+- `ds_debug_log_weapon_model <0|1>` — cvar. Logs every held-model change, every
+  body-sequence change *and* every change of the sequence the first-person gun
+  is on (`viewmodel now on sequence …`, whoever made it), which is the trail to
+  read a session back from: a change with no `playing sequence` line just
+  before it was made by the game, not the fix (how #1746 was found).
 - `ds_debug_status` — what each fix is *doing*, not just what it is set to. A
   cvar can answer "what is this set to" on its own; whether the fix's
   preconditions are being met in the current view is a different question, and
@@ -174,7 +177,7 @@ was consumed by draws and player switches 44 seconds in, and a single 25-line
 fire-sound cap was consumed by "ignored" lines from other players. Caps are now
 per category, and the counter is the thing to trust.
 
-## 9. Four things that were got wrong, and are worth not repeating
+## 9. Five things that were got wrong, and are worth not repeating
 
 **Seven weapons name their `v_` and `p_` models differently.** The "is the
 viewmodel the weapon this player holds" filter compares stems as substrings, and
@@ -211,6 +214,22 @@ the fire-dedup window compared 0.006 against 0.006, sat permanently inside its
 own 0.03 s window and suppressed every shot. It is also why every `[demo N]` log
 prefix read `[demo 0.006]` no matter how far into the demo. Time is now summed
 from the deltas.
+
+**The game resets the gun to idle after the fix has drawn it (#1746).** While
+spectating, `V_CalcRefdef` puts the first-person gun on sequence 0
+(`pfnWeaponAnim(0, …)`, client.dll +0x511f6) when the spectated player's
+weapon changes. In an HLTV demo that reset can come a few updates *after* the
+frame the fix started the new gun's draw: on the owner's demo of a player
+quick-switching an MP40, a Luger and picked-up Garand and Springfield every
+few seconds, every draw measured (34 of 34, POST) was put back to idle
+0.03–0.07 s after it started, so the gun just appeared in place while the log
+said every draw had played. The fix's own lines could not show it; only the
+gun's actual sequence could. `anim_fix/draw_guard.rs` puts a draw that was
+reset to idle back where it was (its original start time, so it carries on
+rather than restarting), right after `V_CalcRefdef` so the reset never
+reaches the screen, for half a second after the switch: the window in which
+the new gun cannot fire, so nothing the player does should move it off its
+draw.
 
 **The grenade body sequence is the release, not the pin pull.** The steady 0.49 s
 between the thrower's body sequence and `weapons/grenthrow.wav` (846 throws
