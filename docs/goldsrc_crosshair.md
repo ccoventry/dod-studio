@@ -323,6 +323,13 @@ the view is zoomed (`0 < fov < 90`). While the player's own view would have no
 crosshair, those 13 bytes become a jump to the same exit; when the state ends,
 the stock bytes go back.
 
+That zoom gate is why a zoomed sniper in-eye shows no crosshair with or without
+`ds_spec_match_pov`, and with `ds_hud_show_scope 0` the middle of the view is
+empty, as in the stock HLTV view. Seen in game on both builds (#1776):
+`wsod25_grp4_h2_hltv` from 10:18, in-eye on the scoped K98 player, with both
+settings at 0 and with Match POV on. Unzoomed, stock draws the `+` and Match POV
+hides it, as POV shows none for a sniper rifle; zoomed, neither draws one.
+
 An empty rect does **not** work, and was the first attempt: the engine takes a
 rect with no size to mean the whole sprite, so all sixteen tiles of
 `customXHair.spr` appeared below and right of the screen centre.

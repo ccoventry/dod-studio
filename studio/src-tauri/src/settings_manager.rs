@@ -712,9 +712,7 @@ impl AppSettings {
             if !unread.is_empty() {
                 native::log_markdown(&crate::messages::settings::values_kept_unread(&unread));
             }
-            let migrated = settings.settings_migrations < MIGRATIONS;
-            settings.migrate();
-            if settings.migrate_console_names() || migrated {
+            if settings.migrate_and_log(native::log_markdown) {
                 // Saved at once, so the file on disk matches what Studio
                 // shows, and a one-time change is only ever said once. A
                 // failed save runs it again next start, which is harmless.

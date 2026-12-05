@@ -838,6 +838,58 @@ mod tests {
             .collect()
     }
 
+    /// The settings `Commands.txt` may say are "on by default": ones
+    /// `commands/install.rs` registers at `1`, each with its `NAME` as that
+    /// file spells it. Match POV, the scope and the hint hiding are not among
+    /// them (#1770).
+    const SAID_ON_BY_DEFAULT: [(&str, &str); 3] = [
+        (crate::strafe_twitch::NAME, "crate::strafe_twitch::NAME"),
+        (crate::map_old_build::NAME, "crate::map_old_build::NAME"),
+        (crate::missing_shots::NAME, "missing_shots::NAME"),
+    ];
+
+    /// The list above is typed by hand; this holds it to what `install`
+    /// registers, so a setting turned off later cannot keep its "(on by
+    /// default)" with every test green.
+    #[test]
+    fn the_settings_said_on_by_default_register_at_1() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        for (name, spelled) in SAID_ON_BY_DEFAULT {
+            assert!(
+                source.contains(&format!("register({spelled},\"1\")")),
+                "install.rs does not register {name} at 1: take it out of SAID_ON_BY_DEFAULT and Commands.txt"
+            );
+        }
+    }
+
+    /// The in-game Commands tab said the hint hiding was "on by default"
+    /// after #1770 made it `0`; a row may only say so for a setting that is.
+    #[test]
+    fn commands_txt_says_on_by_default_only_for_settings_registered_on() {
+        let mut name = "";
+        let mut said = Vec::new();
+        for line in COMMANDS_TXT.lines() {
+            if let Some(entry) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) {
+                name = entry.split(' ').next().unwrap_or_default();
+            } else if line.contains("(on by default)") {
+                said.push(name);
+            }
+        }
+        assert!(
+            !said.is_empty(),
+            "the phrase is still used for the settings that are on"
+        );
+        for name in said {
+            assert!(
+                SAID_ON_BY_DEFAULT.iter().any(|&(on, _)| on == name),
+                "Commands.txt says {name} is on by default: it is not in SAID_ON_BY_DEFAULT"
+            );
+        }
+    }
+
     /// A setting a PR adds to `Commands.txt` needs a row here (or a reason
     /// in [`LEFT_OUT`]), so the tab never falls behind again.
     #[test]
