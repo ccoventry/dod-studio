@@ -99,8 +99,15 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
                 codec_args.extend_from_slice(&["-c:v", "huffyuv", "-pix_fmt", "yuv422p"]);
                 ".avi"
             }
+            // Packed 4:2:2 (FourCC YUY2), not planar yuv422p: FFmpeg tags
+            // planar 4:2:2 as Y42B, which VEGAS 14 and 21 refuse (#1739).
+            // Same size and colour.
             RenderCodec::Uncompressed => {
-                codec_args.extend_from_slice(&["-c:v", "rawvideo", "-pix_fmt", "yuv422p"]);
+                codec_args.extend_from_slice(&["-c:v", "rawvideo", "-pix_fmt", "yuyv422"]);
+                ".avi"
+            }
+            RenderCodec::UncompressedRgb => {
+                codec_args.extend_from_slice(&["-c:v", "rawvideo", "-pix_fmt", "bgr24"]);
                 ".avi"
             }
             // No allow-list, no parsing beyond the whitespace split --
@@ -473,7 +480,8 @@ mod tests {
                 "-c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p .mov",
             ),
             (HuffYuv, "-c:v huffyuv -pix_fmt yuv422p .avi"),
-            (Uncompressed, "-c:v rawvideo -pix_fmt yuv422p .avi"),
+            (Uncompressed, "-c:v rawvideo -pix_fmt yuyv422 .avi"),
+            (UncompressedRgb, "-c:v rawvideo -pix_fmt bgr24 .avi"),
         ];
         for (codec, expected) in cases {
             assert_eq!(encode_line(false, codec, ""), expected, "{codec:?}");
@@ -488,6 +496,61 @@ mod tests {
             encode_line(false, Custom, "  -c:v   ffv1 -level 3 "),
             "-c:v ffv1 -level 3 .mkv"
         );
+    }
+
+    /// Each Uncompressed choice writes a format VEGAS 14 and 21 import
+    /// (#1739): YUY2, or plain RGB (BI_RGB, no FourCC); never planar
+    /// 4:2:2's Y42B, which they refuse. Skipped (passes) where no
+    /// FFmpeg runs.
+    #[test]
+    fn each_uncompressed_choice_writes_its_own_fourcc() {
+        let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+            eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+            return;
+        };
+        // The video stream's BITMAPINFOHEADER: the `strf` after the `strh`
+        // whose type is `vids`; biBitCount at +14, biCompression at +16.
+        fn video_format(avi: &[u8]) -> ([u8; 4], u16) {
+            let find = |from: usize, tag: &[u8]| {
+                avi[from..]
+                    .windows(4)
+                    .position(|w| w == tag)
+                    .map(|i| from + i)
+            };
+            let mut at = 0;
+            let strh = loop {
+                let i = find(at, b"strh").expect("no video strh");
+                if &avi[i + 8..i + 12] == b"vids" {
+                    break i;
+                }
+                at = i + 4;
+            };
+            let bih = find(strh, b"strf").expect("no strf") + 8;
+            let bits = u16::from_le_bytes([avi[bih + 14], avi[bih + 15]]);
+            let compression = avi[bih + 16..bih + 20].try_into().unwrap();
+            (compression, bits)
+        }
+        let dir = crate::test_support::Scratch::new("uncompressed_fourcc");
+        // biCompression 0 is BI_RGB: plain RGB.
+        let cases = [
+            (RenderCodec::Uncompressed, *b"YUY2", 16),
+            (RenderCodec::UncompressedRgb, [0; 4], 24),
+        ];
+        for (codec, compression, bits) in cases {
+            let out = dir.join(format!("{}.avi", codec.to_str_id()));
+            let config = config(codec, "");
+            let e = encode_settings(false, &config).unwrap();
+            let status = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+                .args(["-i", "testsrc2=size=64x48:rate=30", "-frames:v", "3"])
+                .args(&e.video_args)
+                .arg(&out)
+                .status()
+                .expect("FFmpeg starts");
+            assert!(status.success(), "FFmpeg failed to write {}", out.display());
+            let bytes = std::fs::read(&out).unwrap();
+            assert_eq!(video_format(&bytes), (compression, bits), "{codec:?}");
+        }
     }
 
     #[test]

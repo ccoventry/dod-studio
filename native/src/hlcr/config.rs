@@ -30,7 +30,14 @@ pub enum RenderCodec {
     HuffYuv,
     /// `-c:v rawvideo` — no compression at all, not even the intra-frame
     /// kind HuffYUV does. Same AVI container as HuffYUV, for the same reason.
+    /// Packed 4:2:2 (FourCC YUY2). Until #1739 it was planar 4:2:2, which
+    /// FFmpeg tags Y42B and neither VEGAS 14 nor 21 imports (measured by
+    /// script import, and by drag for VEGAS 14); YUY2 is the same size and
+    /// colour and imports in both, so the id and saved settings stay.
     Uncompressed,
+    /// Uncompressed RGB (`bgr24`, plain BI_RGB): full colour, 1.5x the size
+    /// of `Uncompressed`'s 4:2:2.
+    UncompressedRgb,
     /// An escape hatch: `RenderConfig::custom_codec_args` is split on
     /// whitespace and passed to FFmpeg verbatim in place of the `-c:v ...`
     /// block every other variant hardcodes here. For a codec this dropdown
@@ -109,6 +116,7 @@ impl RenderCodec {
             "dnxhr" => Self::DnxHr,
             "huffyuv" => Self::HuffYuv,
             "uncompressed" => Self::Uncompressed,
+            "uncompressed_rgb" => Self::UncompressedRgb,
             "custom" => Self::Custom,
             "source_copy" => Self::SourceCopy,
             _ => Self::ProRes422,
@@ -125,6 +133,7 @@ impl RenderCodec {
             Self::DnxHr => "dnxhr",
             Self::HuffYuv => "huffyuv",
             Self::Uncompressed => "uncompressed",
+            Self::UncompressedRgb => "uncompressed_rgb",
             Self::Custom => "custom",
             Self::ProRes => "prores",
             Self::ProRes422 => "prores_422",
@@ -158,7 +167,8 @@ impl RenderCodec {
             Self::NvencH264 => "H.264 (NVENC)",
             Self::DnxHr => "DNxHR",
             Self::HuffYuv => "HuffYUV",
-            Self::Uncompressed => "Uncompressed",
+            Self::Uncompressed => "Uncompressed 4:2:2",
+            Self::UncompressedRgb => "Uncompressed RGB",
             Self::Custom => "Custom",
             Self::ProRes => "ProRes HQ",
             Self::ProRes422 => "ProRes 422",
@@ -206,6 +216,7 @@ mod tests {
             RenderCodec::DnxHr,
             RenderCodec::HuffYuv,
             RenderCodec::Uncompressed,
+            RenderCodec::UncompressedRgb,
             RenderCodec::Custom,
             RenderCodec::SourceCopy,
         ] {
@@ -214,6 +225,30 @@ mod tests {
             let json = serde_json::to_string(&codec).unwrap();
             assert_eq!(serde_json::from_str::<RenderCodec>(&json).unwrap(), codec);
         }
+    }
+
+    /// The render row's Settings column tells every choice apart, the two
+    /// Uncompressed ones included (#1739).
+    #[test]
+    fn every_codec_has_its_own_label() {
+        let labels: std::collections::HashSet<_> = [
+            RenderCodec::NvencH264,
+            RenderCodec::H264Software,
+            RenderCodec::ProRes,
+            RenderCodec::ProRes422,
+            RenderCodec::ProResLt,
+            RenderCodec::ProRes4444,
+            RenderCodec::DnxHr,
+            RenderCodec::HuffYuv,
+            RenderCodec::Uncompressed,
+            RenderCodec::UncompressedRgb,
+            RenderCodec::Custom,
+            RenderCodec::SourceCopy,
+        ]
+        .map(RenderCodec::label)
+        .into_iter()
+        .collect();
+        assert_eq!(labels.len(), 12);
     }
 
     /// Settings, presets and autosaves written before the other profiles
