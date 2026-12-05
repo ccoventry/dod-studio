@@ -4,12 +4,20 @@
 //! One pass over the file, a frame at a time through `dem-patch`'s own
 //! frame parser ([`Frames`]), keeping only what the look-ahead uses and
 //! dropping each frame as soon as it is read: the memory it needs is about
-//! 1 MB of the file and the result (about 155 KB for a 33-minute HLTV half),
-//! not the file or the whole parsed demo.
+//! 1 MB of the file and the result, not the file or the whole parsed demo.
+//! The result is 111-192 KB for an HLTV demo (35 measured; 155 KB for a
+//! 33-minute half) and 2.6-4.0 MB for a POV demo, nearly all of it the
+//! recorder's frames (38 measured; capped at 48 MB by
+//! `crate::stair_smoothing`).
 //!
 //! Times are `svc_time`, the server clock every network frame opens with,
 //! which is the demo player's world clock (`crate::demo_seek::clock`). The
 //! game's own clock is not: `crate::lookahead` maps between the two.
+//!
+//! A POV demo's frames also carry the recorder's own view, and with it the
+//! body his client smoothed stair steps on: [`Timeline::recorder`] keeps each
+//! frame's smoothing for `ds_view_hide_screen_shake` (`crate::stair_smoothing`,
+//! #1745), on the client clock that view carries.
 
 use std::io::{Read, Seek};
 
@@ -17,6 +25,7 @@ use dem::types::{Aux, Delta, EngineMessage, FrameData, MessageData, NetMessage};
 
 use super::frames::Frames;
 use crate::demo_file::TURNED_BACK_SECONDS;
+use crate::stair_smoothing::{RecordedFrames, Sample};
 
 /// The players' entity slots.
 const PLAYERS: usize = 32;
@@ -41,6 +50,10 @@ pub struct Timeline {
     /// (`svc_time`, new sequence index), in order. Indices, not labels: the
     /// hook names them from the model it draws him with.
     pub body_changes: Vec<Vec<(f32, u16)>>,
+    /// The recorder's stair smoothing on every network frame from his first
+    /// living one, as his client drew it: a POV demo's; empty for an HLTV
+    /// demo.
+    pub(crate) recorder: RecordedFrames,
     /// Network frames read.
     pub frames: usize,
     /// The `svc_time` span read, first to last.
@@ -84,15 +97,16 @@ impl Timeline {
             .iter()
             .map(|v| v.capacity() * std::mem::size_of::<(f32, u16)>())
             .sum();
-        downs + bodies
+        downs + bodies + self.recorder.bytes()
     }
 
     /// One line on what it holds, for the hook log and `ds_debug_status`.
     pub fn summary(&self) -> String {
         format!(
-            "{} ground crouches and {} body changes over {:.0} s of demo ({} network frames), {} KB",
+            "{} ground crouches, {} body changes and {} recorded views over {:.0} s of demo ({} network frames), {} KB",
             self.crouch_downs.iter().map(Vec::len).sum::<usize>(),
             self.body_changes.iter().map(Vec::len).sum::<usize>(),
+            self.recorder.len(),
             self.span.1 - self.span.0,
             self.frames,
             self.bytes() >> 10
@@ -179,6 +193,7 @@ struct Reader {
     slots: [Slot; PLAYERS],
     downs: Vec<Vec<f32>>,
     bodies: Vec<Vec<(f32, u16)>>,
+    recorder: RecordedFrames,
     svc: Option<f32>,
     first: Option<f32>,
     frames: usize,
@@ -191,18 +206,22 @@ impl Reader {
             slots: [Slot::default(); PLAYERS],
             downs: vec![Vec::new(); PLAYERS],
             bodies: vec![Vec::new(); PLAYERS],
+            recorder: RecordedFrames::default(),
             svc: None,
             first: None,
             frames: 0,
         }
     }
 
-    /// Reads one directory entry's frames, from where `frames` was put.
+    /// Reads one directory entry's frames, from where `frames` was put. The
+    /// recorder's smoothing starts the entry afresh
+    /// (`RecordedFrames::new_segment`).
     fn segment<R: Read + Seek>(
         &mut self,
         frames: &mut Frames<R>,
         superseded: &dyn Fn() -> bool,
     ) -> Segment {
+        self.recorder.new_segment();
         loop {
             let Some(frame) = frames.next_frame(&self.aux) else {
                 return Segment::Stopped;
@@ -213,6 +232,8 @@ impl Reader {
                     if superseded() {
                         return Segment::Superseded;
                     }
+                    self.recorder
+                        .push(&recorded_view(&message.1.info.refparams));
                     if let MessageData::Parsed(messages) = &message.1.messages {
                         self.frames += 1;
                         for m in messages {
@@ -327,12 +348,34 @@ impl Reader {
         for v in &mut bodies {
             v.shrink_to_fit();
         }
+        let mut recorder = self.recorder;
+        recorder.finish();
         Timeline {
             crouch_downs: downs,
             body_changes: bodies,
+            recorder,
             frames: self.frames,
             span: (self.first.unwrap_or(0.0), self.svc.unwrap_or(0.0)),
         }
+    }
+}
+
+/// What the stair smoothing reads off a network frame's recorded view.
+fn recorded_view(view: &dem::types::RefParams) -> Sample {
+    // The parser's vectors are three long; a short one gives a NaN, which
+    // the smoothing and its lookup skip, rather than a panic.
+    let axis = |v: &[f32], i: usize| v.get(i).copied().unwrap_or(f32::NAN);
+    let body = [0, 1, 2].map(|i| axis(&view.sim_org, i));
+    Sample {
+        time: view.time,
+        body,
+        eye_below: axis(&view.view_origin, 2)
+            - body[2]
+            - axis(&view.view_height, 2)
+            - crate::pov_live_bob::NUDGE,
+        onground: view.on_ground != 0,
+        own_eye: view.health > 0 && view.spectator == 0 && view.intermission == 0,
+        smoothing: view.smoothing != 0,
     }
 }
 
@@ -479,6 +522,147 @@ mod tests {
         }
     }
 
+    /// Every network frame's recorded view in the fixture, per directory
+    /// entry, in file order: a walk of its own, so a slip in the reader
+    /// shows against it.
+    fn recorded_views_by_entry() -> Vec<Vec<Sample>> {
+        let mut file = fixture();
+        let directory = crate::demo_file::read_directory(&mut file).unwrap();
+        let mut frames = Frames::new(file);
+        let aux = Aux::new2();
+        let mut entries = Vec::new();
+        for (offset, _) in crate::demo_file::segments(&directory) {
+            frames.seek(offset).unwrap();
+            let mut views = Vec::new();
+            while let Some(frame) = frames.next_frame(&aux) {
+                match frame.frame_data {
+                    FrameData::NextSection => break,
+                    FrameData::NetworkMessage(message) => {
+                        views.push(recorded_view(&message.1.info.refparams));
+                    }
+                    _ => {}
+                }
+            }
+            entries.push(views);
+        }
+        entries
+    }
+
+    /// The fixture as the reader keeps it: its timeline and the recorded
+    /// frames as (time, body, offset drawn), in file order.
+    fn kept_frames() -> (Timeline, Vec<(f32, [f32; 3], f32)>) {
+        let t = read(fixture(), &|| false).unwrap();
+        let kept = t.recorder.drawn().collect();
+        (t, kept)
+    }
+
+    #[test]
+    fn the_reader_keeps_every_recorded_view_in_file_order() {
+        let (t, kept) = kept_frames();
+        let entries = recorded_views_by_entry();
+        // Every network frame from the recorder's first living one, the ones
+        // with no parsed messages too, in file order.
+        let views: Vec<&Sample> = entries
+            .iter()
+            .flatten()
+            .skip_while(|v| !v.own_eye)
+            .collect();
+        assert_eq!(kept.len(), views.len(), "{}", t.summary());
+        for ((time, body, _), view) in kept.iter().zip(&views) {
+            assert_eq!((*time, *body), (view.time, view.body));
+        }
+        assert!(t.recorder.bytes() > 0);
+    }
+
+    #[test]
+    fn the_readers_first_living_view_draws_its_own_recorded_eye() {
+        let (_, kept) = kept_frames();
+        let entries = recorded_views_by_entry();
+        // Each entry's first living view is drawn at its own recorded eye
+        // (the fixture's LOADING entry has none, so only the playback one's
+        // is checked here; `a_second_entry_starts_from_its_own_recorded_eye`
+        // checks one after another).
+        let (mut index, mut started, mut entry_starts) = (0, false, 0);
+        for entry in &entries {
+            let mut first = true;
+            for view in entry {
+                started |= view.own_eye;
+                if !started {
+                    continue;
+                }
+                if first && view.own_eye {
+                    let own = crate::stair_smoothing::read(view).oldz - view.body[2];
+                    assert_eq!(kept[index].2, own, "entry {entry_starts} at {}", view.time);
+                    first = false;
+                    entry_starts += 1;
+                }
+                index += 1;
+            }
+        }
+        assert_eq!(entry_starts, 1);
+    }
+
+    #[test]
+    fn a_stair_frame_of_the_fixture_is_found_and_blended() {
+        let (t, kept) = kept_frames();
+        // Looked up at its own time and body, a frame inside a stair glide
+        // gives its own offset; half way from the frame before, the blend.
+        let (i, (time, body, stair)) = kept
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(i, (_, body, stair))| *stair < -1.0 && (body[2] - kept[i - 1].1[2]).abs() > 1.0)
+            .expect("a stair step in the fixture");
+        let found = t.recorder.at(*time, *body).expect("its own frame");
+        assert!((found - stair).abs() < 1e-4, "{found} {stair}");
+        let (_, before, before_stair) = kept[i - 1];
+        let half = [0, 1, 2].map(|k| (before[k] + body[k]) / 2.0);
+        let blended = t.recorder.at(*time, half).expect("half way");
+        let want = (before_stair + stair) / 2.0;
+        assert!((blended - want).abs() < 1e-3, "{blended} {want}");
+    }
+
+    #[test]
+    fn a_second_entry_starts_from_its_own_recorded_eye() {
+        // The fixture's playback entry read twice over, as two entries: the
+        // second's first living view must be read off its own recorded eye,
+        // not carried on from where the first ended (#1764).
+        let mut file = fixture();
+        let directory = crate::demo_file::read_directory(&mut file).unwrap();
+        let entries: Vec<u64> = crate::demo_file::segments(&directory)
+            .map(|(offset, _)| offset)
+            .collect();
+        let mut frames = Frames::new(file);
+        let mut reader = Reader::new();
+        // The LOADING entry first: it holds what the parser needs for the
+        // rest (and no living view).
+        for offset in [entries[0], entries[1], entries[1]] {
+            frames.seek(offset).unwrap();
+            // The clock starting over would end the read: a new map.
+            reader.svc = None;
+            // The last entry ends where the file does: `Stopped`.
+            assert!(!matches!(
+                reader.segment(&mut frames, &|| false),
+                Segment::Superseded
+            ));
+        }
+        let views = recorded_views_by_entry().swap_remove(1);
+        let first_living = views.iter().position(|v| v.own_eye).unwrap();
+        let kept: Vec<f32> = reader.recorder.drawn().map(|(_, _, s)| s).collect();
+        // The first pass from its first living view, the second all of it.
+        assert_eq!(kept.len(), 2 * views.len() - first_living);
+        let view = &views[first_living];
+        let own = crate::stair_smoothing::read(view).oldz - view.body[2];
+        assert_eq!(kept[views.len()], own);
+        // Carried on, it would draw something else: the case is a real one.
+        let mut carried = RecordedFrames::default();
+        for v in views[first_living..].iter().chain(&views[..=first_living]) {
+            carried.push(v);
+        }
+        let carried = carried.drawn().last().unwrap().2;
+        assert!((carried - own).abs() > 1.0, "{carried} {own}");
+    }
+
     #[test]
     fn a_small_window_reads_the_same_timeline() {
         // The fixture is 10 MB: a 160 KB window refills it ~130 times, with
@@ -593,5 +777,70 @@ mod tests {
         let t = read(file, &|| false).unwrap();
         eprintln!("{} in {:?}", t.summary(), start.elapsed());
         assert!(t.crouch_downs.iter().map(Vec::len).sum::<usize>() > 100);
+        assert_eq!(t.recorder.len(), 0, "{}", t.summary());
+    }
+
+    /// A recorded view as the parser gives it: the recorder alive and on
+    /// the ground, his eye 7 under where it stands.
+    fn ref_params(spectator: i32, health: i32) -> dem::types::RefParams {
+        dem::types::RefParams {
+            view_origin: vec![1.0, 2.0, 100.0 + 22.0 - 7.0 + crate::pov_live_bob::NUDGE],
+            view_angles: vec![0.0; 3],
+            forward: vec![1.0, 0.0, 0.0],
+            right: vec![0.0, -1.0, 0.0],
+            up: vec![0.0, 0.0, 1.0],
+            frame_time: 0.01,
+            time: 12.5,
+            intermission: 0,
+            paused: 0,
+            spectator,
+            on_ground: 1,
+            water_level: 0,
+            sim_vel: vec![0.0; 3],
+            sim_org: vec![1.0, 2.0, 100.0],
+            view_height: vec![0.0, 0.0, 22.0],
+            ideal_pitch: 0.0,
+            cl_viewangles: vec![0.0; 3],
+            health,
+            crosshair_angle: vec![0.0; 3],
+            view_size: 120.0,
+            punch_angle: vec![0.0; 3],
+            max_clients: 32,
+            view_entity: 1,
+            player_num: 0,
+            max_entities: 900,
+            demo_playback: 0,
+            hardware: 1,
+            smoothing: 0,
+            ptr_cmd: 0,
+            ptr_move_vars: 0,
+            view_port: vec![0; 4],
+            next_view: 0,
+            only_client_draw: 0,
+        }
+    }
+
+    #[test]
+    fn the_recorders_view_is_read_for_the_stair_smoothing() {
+        let view = recorded_view(&ref_params(0, 100));
+        assert_eq!(view.time, 12.5);
+        assert_eq!(view.body, [1.0, 2.0, 100.0]);
+        assert!((view.eye_below + 7.0).abs() < 1e-4, "{view:?}");
+        assert!(view.onground && view.own_eye && !view.smoothing);
+        assert!(!recorded_view(&ref_params(0, -20)).own_eye);
+        assert!(!recorded_view(&ref_params(1, 100)).own_eye);
+        let mut intermission = ref_params(0, 100);
+        intermission.intermission = 1;
+        assert!(!recorded_view(&intermission).own_eye);
+        let mut in_the_air = ref_params(0, 100);
+        in_the_air.on_ground = 0;
+        assert!(!recorded_view(&in_the_air).onground);
+        let mut smoothing = ref_params(0, 100);
+        smoothing.smoothing = 1;
+        assert!(recorded_view(&smoothing).smoothing);
+        // A short vector gives a NaN, not a panic.
+        let mut short = ref_params(0, 100);
+        short.sim_org.truncate(1);
+        assert!(recorded_view(&short).body[2].is_nan());
     }
 }

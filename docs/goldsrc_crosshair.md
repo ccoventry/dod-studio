@@ -323,6 +323,13 @@ the view is zoomed (`0 < fov < 90`). While the player's own view would have no
 crosshair, those 13 bytes become a jump to the same exit; when the state ends,
 the stock bytes go back.
 
+That zoom gate is why a zoomed sniper in-eye shows no crosshair with or without
+`ds_spec_match_pov`, and with `ds_hud_show_scope 0` the middle of the view is
+empty, as in the stock HLTV view. Seen in game on both builds (#1776):
+`wsod25_grp4_h2_hltv` from 10:18, in-eye on the scoped K98 player, with both
+settings at 0 and with Match POV on. Unzoomed, stock draws the `+` and Match POV
+hides it, as POV shows none for a sniper rifle; zoomed, neither draws one.
+
 An empty rect does **not** work, and was the first attempt: the engine takes a
 rect with no size to mean the whole sprite, so all sixteen tiles of
 `customXHair.spr` appeared below and right of the screen centre.
@@ -463,6 +470,7 @@ PRE's default showed no extra pixel either way.
 
 ### The fit, and the zoom about the centre corner
 
+With `ds_hud_crosshair_pixel_perfect 1` (off by default, #1740),
 `crosshair_scale.rs` zooms every crosshair draw, at the game's size too, by
 `(w - 1) / w` across and `(h - 1) / h` down about `(x + 0.5, y + 0.5)`, the
 rect it draws being the one that is drawn (the Players table's 64x64 tile
@@ -486,10 +494,31 @@ middle) moves (S - 1) / 2 px right and down as the scale grows, as it did
 before the fit (1.5 px at 4, 3.5 px at 8). Its sampling stays mirror
 symmetric either way.
 
-Nothing turns the fit off: `ds_hud_crosshair_scale 1` means the art at its
-own pixels, not the engine's untouched draw.
+`ds_hud_crosshair_pixel_perfect 0`, the default, leaves the fit off (#1740):
+at scale 1 the crosshair is the engine's untouched draw (no GL call at all,
+so it is the draw without the hook), and at any other scale that draw zoomed
+about the point its middle sits on, half a pixel down and right of the
+centre corner, so the middle lands on the corner and a sheet's border comes
+out as thick on every side, as #1348 had it. The fit is opt-in because it
+changes the game's look, and it takes away what `gl_spriteblend 0`
+does to a crosshair. With blending (`gl_spriteblend 1`) the stretched draw's
+in-between pixels are half see-through and the crosshair looks soft; with the
+alpha test (`gl_spriteblend 0`) every in-between pixel whose alpha passes
+draws at full strength, so a 1 px line draws about 2 px thick: the bolder
+crosshair players set it for, and that bold look needs the fit off. Fitted
+at scale 1, each crosshair pixel is one screen pixel, so there is nothing to
+blend and `gl_spriteblend` does nothing to the crosshair: both values draw
+the same picture. At a bigger scale the fitted art is stretched again and
+`gl_spriteblend` applies again (below). Measured at 1920x1080 on both builds
+(`k4-ktps9w1-gskill-axis`, the red `cl_xhair_style 0` crosshair and a
+`customxhair.spr` tile with a black border): fitted, the red arms are 1 px
+and identical at 0 and 1; unfitted, 2 px and solid red at 0, 2 px and
+see-through at 1; the tile's border unfitted is solid black at 0 and a grey
+blur at 1. #467's sprite-upload patch plays no part: with it off and
+`gl_spriteblend 0` from launch (PRE), the same draws look the same.
 
-Measured at scale 1 on both builds (`wsod25_grp5_h1_m00cat` and
+With the fit on (`ds_hud_crosshair_pixel_perfect 1`), measured at scale 1
+on both builds (`wsod25_grp5_h1_m00cat` and
 `wsod25_grp5_h1_hltv`, 2560x1440): tiles 6, 8 and 9 of
 `customxhair-diceWSOD2.spr` (27, 23 and 25 px) and tile 8 of
 `customxhair-diceWSOD.spr` draw every colour and black texel on its own
@@ -504,15 +533,18 @@ row 729 at 1440p) and PRE's `crosshairs.spr` is its own smaller `+`; both
 draw exactly. The red `dodcross.spr` pieces get the same fit by their own
 rect sizes but no capture caught them.
 
-At any other scale S the same fit is folded into the zoom: the draw is
+With the fit on, at any other scale S it is folded into the zoom: the draw is
 fitted, then zoomed S times about the screen's centre corner (W/2, H/2).
 Fitted, the tile's middle (texel 32's left and top edge, the corner the
 creator draws its crosshairs about) is exactly on that corner, so it stays
-there at any scale and the crosshair mirrors both ways (#1348). Before the
-fit the zoom point had to be worked out so the unfitted middle, which sat
-half a pixel off, landed on the corner; at 1.25 a zoom about the corner
-itself had left a sheet's 1-texel border 1.5 px on the top and left and 2.3
-px on the bottom and right.
+there at any scale and the crosshair mirrors both ways (#1348). With the fit
+off, the zoom is about the point the unfitted middle sits on, half a pixel
+down and right of the corner, so that middle lands on the corner: on each
+axis `to = c + S * (from - c - 0.5)` where the fitted draw has
+`to = c + S * (from - c)`. A zoom about the corner itself puts the unfitted
+middle `0.5 * S` px off (1 px at 2, 4 px at 8), and at 1.25 it had left a
+sheet's 1-texel border 1.5 px on the top and left and 2.3 px on the bottom
+and right (#1348; back for a while in #1757's first version).
 
 Away from scale 1 linear filtering still blends: at 2 every pixel samples a
 quarter-texel from a texel's middle, so each texel edge is a 25% blend, and
@@ -524,9 +556,21 @@ fell from 73% colour to 50% while the sides stay full colour. Every edge at
 0.7 lands at a different fraction of a pixel, so its tips cannot match its
 sides under linear filtering; it mirrors both ways. Drawing scaled
 crosshairs crisp would take nearest filtering on the sheet's texture,
-which this does not change.
+which this does not change (#1762 closed it as intended).
 
-`ds_debug_status` says the fit applied to the last crosshair rect, e.g.
+So with the fit on, `gl_spriteblend` applies again above scale 1, and only
+at the art's outer edge. Measured on both builds at 1920x1080 (#1757's
+review, `k4-ktps9w1-gskill-axis`, a `customxhair.spr` tile with a black
+border and a plain orange one): at 2 and 3 with `gl_spriteblend 0` the
+outer edge is crisp (the orange tile's 1-texel gaps are 2 px of background,
+no in-between pixel; the black border meets the background with none),
+while where the black border meets the white bar the pixels are blends at
+either value (64 and 191 grey at 2, 85 and 170 at 3: a quarter and three
+quarters, a third and two thirds). With `gl_spriteblend 1` the outer edge
+blends into the background as well, so the crosshair looks soft.
+
+`ds_debug_status` says the fit applied to the last crosshair rect, or that
+the fit is off; with it on, e.g.
 `ds_hud_crosshair_scale 1: the crosshair draws pixel for pixel, its 64x64
 rect fitted by 63/64 x 63/64 so each texel is one pixel`.
 
@@ -542,10 +586,17 @@ for one, and a border in a sheet doubles with §4's scale, so `crosshair_outline
 draws it: the crosshair's own `SPR_DrawHoles`, once for each pixel offset out to
 the size, then the crosshair on top. The offsets are applied outside §4's zoom,
 so the border stays that many of the frame's pixels at any scale, and a 128 px
-crosshair can have a 2 px edge. The offsets are also applied after §4's fit,
-so at scale 1 a copy lands on whole pixels like the crosshair: a 1 px border
+crosshair can have a 2 px edge. The offsets are also applied after §4's zoom,
+so at scale 1 a copy lands on the same pixels as the crosshair, moved; with
+the fit on (`ds_hud_crosshair_pixel_perfect 1`) a 1 px border
 is exactly the art's 1 px dilation (144 of 144 pixels on tile 9 of
-`customxhair-diceWSOD2.spr`, both builds).
+`customxhair-diceWSOD2.spr`, both builds). With the fit off, the default,
+a border of 1 or 2 px is the same thickness on every side of every arm at
+scale 1, for a `customxhair.spr` tile with its own 1-texel black border (2
+and 3 px of black in all) and for the red crosshair (2 px), with
+`gl_spriteblend` 0 and 1; with 1 the border's outermost pixel is a faint
+blend with the background (measured on PRE and POST at 1920x1080, #1757's
+review). At 4 the tile's border is 5 px on all four sides of every arm.
 
 They fill the whole square, not its rim: an arm thinner than the border would
 otherwise leave a gap to its copy. That makes corners square, like the borders

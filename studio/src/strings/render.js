@@ -14,6 +14,8 @@ export const RENDER_STRINGS = {
     CODEC_HINT_PRORES: 'Looks the same as the capture; the largest of the three 422 choices, for when file size is no concern.',
     CODEC_HINT_PRORES_422: 'Recommended for most videos: looks the same as HQ in our tests, about 2/3 the size.',
     CODEC_HINT_PRORES_LT: 'About half the size of HQ. Fine for game footage; a little more detail is lost in fast motion and fine textures.',
+    CODEC_HINT_UNCOMPRESSED: 'No compression at all, so files are huge. Half the colour detail, like ProRes 422; opens in VEGAS 14 and 21.',
+    CODEC_HINT_UNCOMPRESSED_RGB: 'No compression, full colour detail, 1.5x the size of Uncompressed 4:2:2. Only worth it for heavy colour grading or small coloured text drawn into the picture; opens in VEGAS 14 and 21.',
     CODEC_HINT_PRORES_4444: 'Full colour detail, about 1.5x the size of HQ. Only worth it for heavy colour grading or small coloured text drawn into the picture. No transparency: the separate HUD stream always has its own.',
     CODEC_DNXHR: 'DNxHR HQ',
     // #438: each take's render history.
@@ -115,7 +117,8 @@ export const RENDER_STRINGS = {
     // #429: the clip manifest beside the EDL, for the nameplate script.
     exportManifestFailed: (err) => `The EDL is saved, but the clip list for the nameplate script isn't: ${err}`,
     CODEC_HUFFYUV: 'HuffYUV (Lossless, AVI)',
-    CODEC_UNCOMPRESSED: 'Uncompressed (AVI, huge)',
+    CODEC_UNCOMPRESSED: 'Uncompressed 4:2:2 (AVI, huge)',
+    CODEC_UNCOMPRESSED_RGB: 'Uncompressed RGB (AVI, 1.5x the size of 4:2:2)',
     CODEC_H264: 'H.264 (Software, MP4)',
     CODEC_H264_NVENC: 'H.264 (NVENC GPU, MP4)',
     CODEC_CUSTOM: 'Custom (paste FFmpeg args)',

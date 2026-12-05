@@ -365,4 +365,38 @@ mod tests {
             );
         }
     }
+
+    /// The settings that change what a demo shows, so `install` registers
+    /// them at `0` as the game plays a demo (#1770): each name with the
+    /// default it must be registered with, as the source spells both.
+    const STOCK_LOOK: [(&str, &str); 2] = [
+        ("crate::hint_panel::NAME", "crate::hint_panel::DEFAULT"),
+        ("crate::demo_scope::NAME", "crate::demo_scope::DEFAULT"),
+    ];
+
+    /// `install` is not callable from a test (it needs the engine), so its
+    /// source is read: each setting above registers once, with its module's
+    /// `DEFAULT`, which that module's own test pins to `0`. #1770's review
+    /// put a use site back to `"1"` and every test still passed.
+    #[test]
+    fn the_stock_look_settings_register_with_their_tested_default() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        for (name, default) in STOCK_LOOK {
+            let call = format!("register({name},");
+            assert_eq!(
+                source.matches(&call).count(),
+                1,
+                "install.rs registers {name} once"
+            );
+            let at = source.find(&call).expect("counted above") + call.len();
+            let argument = source[at..].split(')').next().unwrap_or_default();
+            assert_eq!(argument, default, "{name} registers with {default}");
+        }
+        // Match POV registers at the level `worker_thread` started it at,
+        // which `lib.rs`'s tests pin to off.
+        assert!(source.contains("register(SPEC_MATCH_POV_NAME,&anim_fix::level().to_string())"));
+    }
 }

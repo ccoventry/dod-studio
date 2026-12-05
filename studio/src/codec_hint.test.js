@@ -10,6 +10,12 @@ describe('codecHint', () => {
     expect(codecHint('prores')).toBe(STRINGS.RENDER.CODEC_HINT_PRORES);
   });
 
+  it('has its own line for each Uncompressed choice', () => {
+    const hints = ['uncompressed', 'uncompressed_rgb'].map(codecHint);
+    hints.forEach((h) => expect(h).toBeTruthy());
+    expect(new Set(hints).size).toBe(2);
+  });
+
   it('has none for other codecs', () => {
     expect(codecHint('dnxhr')).toBe('');
     expect(codecHint('custom')).toBe('');

@@ -48,7 +48,8 @@
 //! `MsgFunc_HudText` calls through the viewport, the `ret 4` it ends in, and
 //! that nothing branches into the three bytes.
 //!
-//! Defaults to 1: the panel is the recorder's own tutorial, it tells a viewer
+//! Off by default, so a demo shows the hint box as the game does (#1770).
+//! `1` hides it: the panel is the recorder's own tutorial, it tells a viewer
 //! nothing about the footage, and it covers a corner of the shot.
 //!
 //! The same cvar hides the machine gun's "Deploy your machine gun to
@@ -63,6 +64,10 @@ use crate::scan;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("hud_hide_hints");
+
+/// Off by default: the hint box is part of what the recording shows, and
+/// Studio changes nothing about a demo's look unless asked (#1770).
+pub const DEFAULT: &str = "0";
 
 /// `DoDViewport::ShowHintMessage`, whole: from its first instruction
 /// (`mov eax, [abs]`) through the team check, the `CHintPanel::ShowHintMessage` call on
@@ -299,6 +304,12 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The hint box shows as stock unless asked to hide (#1770).
+    #[test]
+    fn hints_show_by_default() {
+        assert_eq!(DEFAULT, "0");
+    }
 
     #[test]
     fn the_pattern_is_hex_or_wildcard_and_starts_on_the_stock_mov() {

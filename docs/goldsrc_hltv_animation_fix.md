@@ -3,7 +3,8 @@
 > **Status 2026-09-08 — working and live-proven across every weapon class.**
 > Lives in `goldsrc-hooks/src/anim_fix/`, on `dev`. Built under
 > [#204](https://github.com/ccoventry/dod-studio/issues/204) (closed).
-> Defaults **on** (0.2.0). It is one of the things `ds_spec_match_pov` turns
+> Defaulted **on** in 0.2.0, **off** since #1770 (Studio changes nothing
+> about a demo's look unless asked). It is one of the things `ds_spec_match_pov` turns
 > on (with the POV crosshair; the lost gunshots are `ds_sound_restore_gunshots`
 > since #1036): `ds_spec_match_pov 1` in
 > the console, `+ds_spec_match_pov 1` on the launch line, or from any `.cfg`

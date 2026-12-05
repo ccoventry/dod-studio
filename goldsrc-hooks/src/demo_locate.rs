@@ -183,6 +183,12 @@ pub(crate) fn forget() {
     PLAYS.fetch_add(1, Ordering::AcqRel);
 }
 
+/// How many plays [`forget`] has counted: a new number is a new play, even
+/// of the same name.
+pub(crate) fn plays() -> u64 {
+    PLAYS.load(Ordering::Acquire)
+}
+
 /// [`playing`]'s lookup: `cache` when it holds `name` for this `play`, else
 /// `find`'s answer (or `fallback` when it found nothing), stored and passed
 /// to `log`.

@@ -40,6 +40,8 @@
   <div id="scan-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
 
   <div id="unsaved-changes-modal" class="modal" style="display: none;">
+    <p id="unsaved-changes-summary"></p>
+    <p id="unsaved-changes-target"></p>
     <button id="unsaved-changes-save-btn">Save & Close</button>
     <button id="unsaved-changes-discard-btn">Close Without Saving</button>
     <button id="unsaved-changes-cancel-btn">Cancel</button>
@@ -66,14 +68,16 @@
     const held = (name, value) => (window.__hold
       ? new Promise((resolve) => { window.__release[name] = () => resolve(value); })
       : value);
-    window.__mockInvokeHandlers.load_project_session = () => held('load', JSON.stringify({ version: '0.12.0', demos: [] }));
+    // A project's text; a test sets `window.__project` to load one a newer build saved.
+    window.__project = { version: '0.12.0', demos: [] };
+    window.__mockInvokeHandlers.load_project_session = () => held('load', JSON.stringify(window.__project));
 
     initThemedConfirm();
     initAppMenu();
     let demos = [];
     window.__saved = [];
     window.__order = [];
-    const { openProject, markProjectDirty } = createProjectSession({
+    const { openProject, markProjectDirty, requestUnsavedChangesConfirmation } = createProjectSession({
       getDemos: () => demos,
       replaceDemos: (d) => { demos = d; },
       loadDemos: (d) => { demos = d; },
@@ -98,6 +102,7 @@
       persistAppSettings: async () => { window.__saved.push(recent.list()); },
     });
     window.__recent = recent;
+    window.__request = requestUnsavedChangesConfirmation;
     window.__markDirty = () => { demos = [{ path: 'D:/demos/a.dem', streaks: [] }]; markProjectDirty(); };
     window.__harnessReady = true;
   </script>
