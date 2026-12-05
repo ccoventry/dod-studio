@@ -136,7 +136,7 @@
 		"enabled"		"1"
 		"labelText"		"X-ray"
 		"textAlignment"		"west"
-		"helptext"		"ds_spec_xray_show: players behind walls, crates and doors glow in their team's colour while a demo plays, like CS:GO's GOTV."
+		"helptext"		"ds_spec_xray_show: players behind walls, crates and doors show through them as flat shapes in their team's colour while a demo plays, like CS:GO's GOTV."
 	}
 	"cvar_ds_spec_xray_show"
 	{
@@ -149,7 +149,7 @@
 		"visible"		"1"
 		"enabled"		"1"
 		"editable"		"0"
-		"helptext"		"ds_spec_xray_show: players behind walls, crates and doors glow in their team's colour while a demo plays, like CS:GO's GOTV."
+		"helptext"		"ds_spec_xray_show: players behind walls, crates and doors show through them as flat shapes in their team's colour while a demo plays, like CS:GO's GOTV."
 	}
 	"HeadingHud"
 	{

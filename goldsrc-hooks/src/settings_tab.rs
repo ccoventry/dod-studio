@@ -175,7 +175,7 @@ pub const AREAS: &[Area] = &[
             choice(
                 console_name!("spec_xray_show"),
                 "X-ray",
-                "players behind walls, crates and doors glow in their team's colour while a demo plays, like CS:GO's GOTV.",
+                "players behind walls, crates and doors show through them as flat shapes in their team's colour while a demo plays, like CS:GO's GOTV.",
                 XRAY,
             ),
         ],

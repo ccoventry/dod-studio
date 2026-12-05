@@ -1,8 +1,8 @@
 //! The GL state around x-ray's silhouette pass (#1297, #1742): one flat
-//! colour (GL lighting on with only an emission colour, so the engine's
-//! per-vertex light is ignored), no texture, no fog, no blending, no depth
-//! writes, the depth test turned round, and a thin rim drawn as lines; all
-//! put back afterwards. And fog for the players drawn after the solid
+//! colour (fog that is total at every distance, so every pixel is the fog
+//! colour whatever the engine's light and textures give), no blending, no
+//! depth writes, the depth test turned round, and a thin rim drawn as lines;
+//! all put back afterwards. And fog for the players drawn after the solid
 //! entities (#1603). From `opengl32.dll`'s own exports, the engine's GL, on
 //! the engine's thread.
 
@@ -44,7 +44,15 @@ pub(super) unsafe fn draw_steps(draw: impl Fn()) {
     if !PASS.active.load(Ordering::Relaxed) {
         return;
     }
-    unsafe { draw_steps_on(gl, PASS.look(), PASS.behind.load(Ordering::Relaxed), draw) };
+    unsafe {
+        draw_steps_on(
+            gl,
+            PASS.look(),
+            PASS.behind.load(Ordering::Relaxed),
+            PASS.width(),
+            draw,
+        )
+    };
 }
 
 /// Fog as the solid entities had it.
@@ -97,16 +105,17 @@ const GL_DEPTH_WRITEMASK: u32 = 0x0b72;
 const GL_TEXTURE_2D: u32 = 0x0de1;
 const GL_FOG: u32 = 0x0b60;
 const GL_BLEND: u32 = 0x0be2;
-const GL_LIGHTING: u32 = 0x0b50;
-const GL_COLOR_MATERIAL: u32 = 0x0b57;
-const GL_LIGHTING_BIT: u32 = 0x0040;
+const GL_FOG_BIT: u32 = 0x0080;
+const GL_FOG_MODE: u32 = 0x0b65;
+const GL_FOG_START: u32 = 0x0b63;
+const GL_FOG_END: u32 = 0x0b64;
+const GL_FOG_COLOR: u32 = 0x0b66;
+const GL_FOG_COORD_SRC: u32 = 0x8450;
+const GL_FRAGMENT_DEPTH: u32 = 0x8452;
+const GL_LINEAR: u32 = 0x2601;
 const GL_FRONT: u32 = 0x0404;
 const GL_BACK: u32 = 0x0405;
 const GL_FRONT_AND_BACK: u32 = 0x0408;
-const GL_AMBIENT: u32 = 0x1200;
-const GL_DIFFUSE: u32 = 0x1201;
-const GL_SPECULAR: u32 = 0x1202;
-const GL_EMISSION: u32 = 0x1600;
 const GL_POLYGON_MODE: u32 = 0x0b40;
 const GL_LINE_WIDTH: u32 = 0x0b21;
 const GL_VIEWPORT: u32 = 0x0ba2;
@@ -133,6 +142,8 @@ struct Pass {
     outline_in_view: AtomicBool,
     /// The depth test for "behind what is drawn" ([`behind`]).
     behind: AtomicU32,
+    /// The rim's line width ([`line_width`]), as `f32` bits.
+    width: AtomicU32,
 }
 
 impl Pass {
@@ -144,7 +155,12 @@ impl Pass {
         }
     }
 
-    fn start(&self, look: Look, behind: u32) {
+    fn width(&self) -> f32 {
+        f32::from_bits(self.width.load(Ordering::Relaxed))
+    }
+
+    fn start(&self, look: Look, behind: u32, width: f32) {
+        self.width.store(width.to_bits(), Ordering::Relaxed);
         let [r, g, b] = look.colour;
         self.colour
             .store(u32::from_le_bytes([r, g, b, 0]), Ordering::Relaxed);
@@ -164,6 +180,7 @@ static PASS: Pass = Pass {
     colour: AtomicU32::new(0),
     outline_in_view: AtomicBool::new(false),
     behind: AtomicU32::new(GL_GREATER),
+    width: AtomicU32::new(0),
 };
 
 /// One draw of the model in the pass.
@@ -238,8 +255,9 @@ trait GlCalls {
     unsafe fn disable(&self, cap: u32);
     unsafe fn push_attrib(&self, mask: u32);
     unsafe fn pop_attrib(&self);
-    /// `glMaterialfv` for both faces.
-    unsafe fn material(&self, name: u32, value: [f32; 4]);
+    unsafe fn fog_i(&self, name: u32, value: u32);
+    unsafe fn fog_f(&self, name: u32, value: f32);
+    unsafe fn fog_colour(&self, value: [f32; 4]);
     unsafe fn polygon_mode(&self, face: u32, mode: u32);
     unsafe fn line_width(&self, width: f32);
 
@@ -260,16 +278,22 @@ fn behind(depth_func: u32) -> u32 {
     }
 }
 
-/// The capabilities turned off for the pass: texture (one flat colour), fog
-/// (the colour holds at any distance; DoD's `cl_fog 1` fogs towards grey,
-/// #1629) and blending (opaque, so a bright wall never washes the colour
-/// out, as the old additive shell's did).
-const OFF_FOR_PASS: [u32; 3] = [GL_TEXTURE_2D, GL_FOG, GL_BLEND];
+/// The capabilities turned off for the pass: texture (nothing to sample when
+/// fog paints over it anyway) and blending (opaque, so a bright wall never
+/// washes the colour out, as the old additive shell's did).
+const OFF_FOR_PASS: [u32; 2] = [GL_TEXTURE_2D, GL_BLEND];
 
-/// [`silhouette_pass`] on `gl`: switches what the pass needs, draws, and puts
-/// back exactly what it switched, in reverse order. Lighting, colour material
-/// and the material go back with `GL_LIGHTING_BIT`; the engine lights models
-/// itself and never uses GL lighting.
+/// Linear fog that ends before the eye (`end` -1, `start` -2): every
+/// fragment, at any distance, gets fog factor 0, which is the fog colour
+/// alone. Fog comes after texturing and the vertex colour, so this paints a
+/// part in one flat colour even where the engine turns its texture back on
+/// for a mesh (heads and guns did, with texturing merely switched off).
+const FOG_START: f32 = -2.0;
+const FOG_END: f32 = -1.0;
+
+/// [`silhouette_pass`] on `gl`: saves the state the steps change, draws,
+/// and puts all of it back. Fog (on or off, and its settings) goes back with
+/// `GL_FOG_BIT`, as the engine or a map set it.
 ///
 /// Safety: as [`silhouette_pass`].
 unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce()) {
@@ -282,21 +306,8 @@ unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce())
         let mut viewport = [0i32; 4];
         gl.get_integers(GL_VIEWPORT, &mut viewport);
         let was_on = OFF_FOR_PASS.map(|cap| gl.is_enabled(cap));
-        for (cap, on) in OFF_FOR_PASS.iter().zip(was_on) {
-            if on {
-                gl.disable(*cap);
-            }
-        }
-        gl.push_attrib(GL_LIGHTING_BIT);
-        gl.enable(GL_LIGHTING);
-        gl.disable(GL_COLOR_MATERIAL);
-        let black = [0.0, 0.0, 0.0, 1.0];
-        gl.material(GL_AMBIENT, black);
-        gl.material(GL_DIFFUSE, black);
-        gl.material(GL_SPECULAR, black);
-        gl.depth_mask(0);
-        gl.line_width(line_width(viewport[3]));
-        PASS.start(look, behind(func));
+        gl.push_attrib(GL_FOG_BIT);
+        PASS.start(look, behind(func), line_width(viewport[3]));
         draw();
         PASS.end();
         gl.line_width(width);
@@ -304,9 +315,11 @@ unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce())
         gl.depth_mask(mask);
         gl.depth_func(func);
         gl.pop_attrib();
-        for (cap, on) in OFF_FOR_PASS.iter().zip(was_on).rev() {
+        for (cap, on) in OFF_FOR_PASS.iter().zip(was_on) {
             if on {
                 gl.enable(*cap);
+            } else {
+                gl.disable(*cap);
             }
         }
     }
@@ -327,17 +340,40 @@ unsafe fn restore_polygon_mode(gl: &impl GlCalls, [front, back]: [i32; 2]) {
     }
 }
 
-/// [`draw_steps`] on `gl`.
+/// [`draw_steps`] on `gl`: each step sets the whole of the pass's state
+/// before its draw, not only what differs from the last step. Between two
+/// parts of a model (body, helmet, head, gear) the renderer resets some of it
+/// (texturing came back on and the flat colour was lost on every part after
+/// the body when the state was set once for the pass).
 ///
 /// Safety: as [`draw_steps`].
-unsafe fn draw_steps_on(gl: &impl GlCalls, look: Look, behind: u32, draw: impl Fn()) {
+unsafe fn draw_steps_on(gl: &impl GlCalls, look: Look, behind: u32, width: f32, draw: impl Fn()) {
     for step in steps(look, behind) {
-        unsafe {
-            gl.depth_func(step.depth_func);
-            gl.polygon_mode(GL_FRONT_AND_BACK, step.polygon_mode);
-            gl.material(GL_EMISSION, rgba(step.colour));
-        }
+        unsafe { apply(gl, step, width) };
         draw();
+    }
+}
+
+/// Sets the state one step draws with: texture and blending off, total fog in
+/// the step's colour, no depth writes, the rim's line width, the step's depth
+/// test and polygon mode.
+///
+/// Safety: as [`draw_steps`].
+unsafe fn apply(gl: &impl GlCalls, step: Step, width: f32) {
+    unsafe {
+        for cap in OFF_FOR_PASS {
+            gl.disable(cap);
+        }
+        gl.enable(GL_FOG);
+        gl.fog_i(GL_FOG_MODE, GL_LINEAR);
+        gl.fog_i(GL_FOG_COORD_SRC, GL_FRAGMENT_DEPTH);
+        gl.fog_f(GL_FOG_START, FOG_START);
+        gl.fog_f(GL_FOG_END, FOG_END);
+        gl.fog_colour(rgba(step.colour));
+        gl.depth_mask(0);
+        gl.line_width(width);
+        gl.depth_func(step.depth_func);
+        gl.polygon_mode(GL_FRONT_AND_BACK, step.polygon_mode);
     }
 }
 
@@ -369,7 +405,9 @@ mod imp {
     type MaskFn = unsafe extern "system" fn(u8);
     type IsEnabledFn = unsafe extern "system" fn(u32) -> u8;
     type VoidFn = unsafe extern "system" fn();
-    type MaterialfvFn = unsafe extern "system" fn(u32, u32, *const f32);
+    type FogiFn = unsafe extern "system" fn(u32, i32);
+    type FogfFn = unsafe extern "system" fn(u32, f32);
+    type FogfvFn = unsafe extern "system" fn(u32, *const f32);
     type PolygonModeFn = unsafe extern "system" fn(u32, u32);
     type FloatFn = unsafe extern "system" fn(f32);
 
@@ -384,7 +422,9 @@ mod imp {
         is_enabled: IsEnabledFn,
         push_attrib: EnumFn,
         pop_attrib: VoidFn,
-        materialfv: MaterialfvFn,
+        fogi: FogiFn,
+        fogf: FogfFn,
+        fogfv: FogfvFn,
         polygon_mode: PolygonModeFn,
         line_width: FloatFn,
     }
@@ -434,8 +474,16 @@ mod imp {
             unsafe { (self.pop_attrib)() }
         }
 
-        unsafe fn material(&self, name: u32, value: [f32; 4]) {
-            unsafe { (self.materialfv)(super::GL_FRONT_AND_BACK, name, value.as_ptr()) }
+        unsafe fn fog_i(&self, name: u32, value: u32) {
+            unsafe { (self.fogi)(name, value as i32) }
+        }
+
+        unsafe fn fog_f(&self, name: u32, value: f32) {
+            unsafe { (self.fogf)(name, value) }
+        }
+
+        unsafe fn fog_colour(&self, value: [f32; 4]) {
+            unsafe { (self.fogfv)(super::GL_FOG_COLOR, value.as_ptr()) }
         }
 
         unsafe fn polygon_mode(&self, face: u32, mode: u32) {
@@ -471,7 +519,9 @@ mod imp {
                 is_enabled: t::<usize, IsEnabledFn>(proc(c"glIsEnabled")?),
                 push_attrib: t::<usize, EnumFn>(proc(c"glPushAttrib")?),
                 pop_attrib: t::<usize, VoidFn>(proc(c"glPopAttrib")?),
-                materialfv: t::<usize, MaterialfvFn>(proc(c"glMaterialfv")?),
+                fogi: t::<usize, FogiFn>(proc(c"glFogi")?),
+                fogf: t::<usize, FogfFn>(proc(c"glFogf")?),
+                fogfv: t::<usize, FogfvFn>(proc(c"glFogfv")?),
                 polygon_mode: t::<usize, PolygonModeFn>(proc(c"glPolygonMode")?),
                 line_width: t::<usize, FloatFn>(proc(c"glLineWidth")?),
             })
@@ -505,7 +555,9 @@ mod imp {
         unsafe fn disable(&self, _cap: u32) {}
         unsafe fn push_attrib(&self, _mask: u32) {}
         unsafe fn pop_attrib(&self) {}
-        unsafe fn material(&self, _name: u32, _value: [f32; 4]) {}
+        unsafe fn fog_i(&self, _name: u32, _value: u32) {}
+        unsafe fn fog_f(&self, _name: u32, _value: f32) {}
+        unsafe fn fog_colour(&self, _value: [f32; 4]) {}
         unsafe fn polygon_mode(&self, _face: u32, _mode: u32) {}
         unsafe fn line_width(&self, _width: f32) {}
     }
@@ -581,8 +633,14 @@ mod tests {
         unsafe fn pop_attrib(&self) {
             self.note("pop_attrib".to_string());
         }
-        unsafe fn material(&self, name: u32, value: [f32; 4]) {
-            self.note(format!("material {name:#x} {value:?}"));
+        unsafe fn fog_i(&self, name: u32, value: u32) {
+            self.note(format!("fog_i {name:#x} {value:#x}"));
+        }
+        unsafe fn fog_f(&self, name: u32, value: f32) {
+            self.note(format!("fog_f {name:#x} {value}"));
+        }
+        unsafe fn fog_colour(&self, value: [f32; 4]) {
+            self.note(format!("fog_colour {value:?}"));
         }
         unsafe fn polygon_mode(&self, face: u32, mode: u32) {
             self.note(format!("polygon_mode {face:#x} {mode:#x}"));
@@ -597,67 +655,66 @@ mod tests {
         outline_in_view: false,
     };
 
+    /// The calls [`apply`] makes for a step in `colour`, depth test `depth`
+    /// and polygon mode `mode`, 3 px lines.
+    fn applied(colour: [u8; 3], depth: u32, mode: u32) -> Vec<String> {
+        vec![
+            "disable 0xde1".to_string(),
+            "disable 0xbe2".to_string(),
+            "enable 0xb60".to_string(),
+            "fog_i 0xb65 0x2601".to_string(),
+            "fog_i 0x8450 0x8452".to_string(),
+            "fog_f 0xb63 -2".to_string(),
+            "fog_f 0xb64 -1".to_string(),
+            format!("fog_colour {:?}", rgba(colour)),
+            "depth_mask 0".to_string(),
+            "line_width 3".to_string(),
+            format!("depth_func {depth:#x}"),
+            format!("polygon_mode 0x408 {mode:#x}"),
+        ]
+    }
+
     #[test]
-    fn the_pass_is_flat_opaque_and_unfogged_and_puts_everything_back() {
-        let gl = Recorder::with(&[GL_FOG, GL_TEXTURE_2D, GL_BLEND]);
+    fn the_pass_puts_back_everything_its_steps_change() {
+        let gl = Recorder::with(&[GL_TEXTURE_2D, GL_BLEND]);
         unsafe { silhouette_pass_on(&gl, GREEN, || gl.note("draw".to_string())) };
         assert_eq!(
             gl.calls(),
             [
-                "disable 0xde1",
-                "disable 0xb60",
-                "disable 0xbe2",
-                "push_attrib 0x40",
-                "enable 0xb50",
-                "disable 0xb57",
-                "material 0x1200 [0.0, 0.0, 0.0, 1.0]",
-                "material 0x1201 [0.0, 0.0, 0.0, 1.0]",
-                "material 0x1202 [0.0, 0.0, 0.0, 1.0]",
-                "depth_mask 0",
-                "line_width 3",
+                "push_attrib 0x80",
                 "draw",
                 "line_width 1",
                 "polygon_mode 0x408 0x1b02",
                 "depth_mask 1",
                 "depth_func 0x201",
                 "pop_attrib",
-                "enable 0xbe2",
-                "enable 0xb60",
                 "enable 0xde1",
+                "enable 0xbe2",
             ]
         );
+        assert_eq!(PASS.width(), 3.0, "the rim width for a 1080-line picture");
     }
 
     #[test]
-    fn a_pass_never_turns_on_what_was_off() {
+    fn what_was_off_before_the_pass_is_off_after_it() {
         let gl = Recorder::with(&[]);
         unsafe { silhouette_pass_on(&gl, GREEN, || {}) };
         let calls = gl.calls();
         for cap in OFF_FOR_PASS {
-            let tail = format!("{cap:#x}");
-            assert!(!calls.iter().any(|c| c.ends_with(&tail)), "{calls:?}");
+            assert!(calls.contains(&format!("disable {cap:#x}")), "{calls:?}");
+            assert!(!calls.contains(&format!("enable {cap:#x}")), "{calls:?}");
         }
     }
 
     #[test]
-    fn each_model_draw_is_rim_lines_then_a_flat_fill_behind_walls() {
+    fn each_model_draw_is_rim_lines_then_a_flat_fill_each_with_the_whole_state() {
         let gl = Recorder::with(&[]);
-        unsafe { draw_steps_on(&gl, GREEN, GL_GREATER, || gl.note("draw".to_string())) };
-        let rim = rgba(rim_colour(GREEN.colour));
-        let fill = rgba(GREEN.colour);
-        assert_eq!(
-            gl.calls(),
-            [
-                "depth_func 0x204".to_string(),
-                "polygon_mode 0x408 0x1b01".to_string(),
-                format!("material 0x1600 {rim:?}"),
-                "draw".to_string(),
-                "depth_func 0x204".to_string(),
-                "polygon_mode 0x408 0x1b02".to_string(),
-                format!("material 0x1600 {fill:?}"),
-                "draw".to_string(),
-            ]
-        );
+        unsafe { draw_steps_on(&gl, GREEN, GL_GREATER, 3.0, || gl.note("draw".to_string())) };
+        let mut want = applied(rim_colour(GREEN.colour), GL_GREATER, GL_LINE);
+        want.push("draw".to_string());
+        want.extend(applied(GREEN.colour, GL_GREATER, GL_FILL));
+        want.push("draw".to_string());
+        assert_eq!(gl.calls(), want);
     }
 
     #[test]
@@ -683,6 +740,16 @@ mod tests {
                 .all(|s| s.depth_func != GL_ALWAYS || s.polygon_mode == GL_LINE),
             "the fill never ignores depth"
         );
+    }
+
+    #[test]
+    fn the_fog_is_total_at_every_distance() {
+        // Linear fog factor (end - d) / (end - start), clamped to 0..1: 0
+        // (all fog colour) for every distance in front of the eye.
+        for d in [0.0f32, 1.0, 100.0, 8192.0] {
+            let factor = ((FOG_END - d) / (FOG_END - FOG_START)).clamp(0.0, 1.0);
+            assert_eq!(factor, 0.0, "distance {d}");
+        }
     }
 
     #[test]
