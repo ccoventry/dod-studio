@@ -9,6 +9,26 @@ pub fn skipped_missing_paths(paths: impl Display) -> String {
     format!("[scan] Skipped paths that no longer exist: {paths}")
 }
 
+/// The rescan estimate finished (#1619): `(cached, upgradable, to parse)`.
+pub fn rescan_estimate_line(
+    demos: usize,
+    (cached, upgradable, to_parse): (u32, u32, u32),
+    ms: u128,
+) -> String {
+    format!(
+        "[scan] Rescan estimate for {demos} demo(s): {cached} cached, {upgradable} upgradable, {to_parse} to parse, in {ms} ms"
+    )
+}
+
+/// The rescan estimate stopped because a scan started.
+pub fn rescan_estimate_stopped_line(demos: usize, ms: u128) -> String {
+    format!("[scan] Rescan estimate for {demos} demo(s) stopped after {ms} ms: a scan started")
+}
+
+/// The error an estimate that was stopped hands back; nobody is waiting for it.
+pub const RESCAN_ESTIMATE_STOPPED: &str =
+    "The rescan time estimate stopped because a scan started.";
+
 /// How a search for moved demos ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocateEnd {
@@ -76,6 +96,14 @@ mod tests {
             "[project] searched 2 folder(s) for 1 moved demo(s), down to level 3, in 41 ms (stopped early: time limit): 0 found"
         );
         assert_eq!(skipped_demo("d.dem", "bad"), "[scan] Skipped d.dem: bad");
+        assert_eq!(
+            rescan_estimate_line(5, (1, 2, 2), 40),
+            "[scan] Rescan estimate for 5 demo(s): 1 cached, 2 upgradable, 2 to parse, in 40 ms"
+        );
+        assert_eq!(
+            rescan_estimate_stopped_line(5, 9),
+            "[scan] Rescan estimate for 5 demo(s) stopped after 9 ms: a scan started"
+        );
         assert_eq!(cache_demos_started(3), "Cache demos: 3 demo(s)");
         assert_eq!(
             cache_demos_done(3, 3, 1, 1, 0, true),

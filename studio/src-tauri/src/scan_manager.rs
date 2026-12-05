@@ -140,10 +140,11 @@ pub struct ScanOutcome {
     pub not_cached: u32,
     #[serde(default)]
     pub not_cached_ms: u64,
-    /// Of the `not_cached` demos, the ones with no older entry to upgrade
-    /// either, read in full, and their bytes: Studio learns this PC's read
-    /// rate from them for the rescan prompt's estimate (#937). The upgrades
-    /// take milliseconds, so `not_cached_ms` is their time near enough.
+    /// Of the `not_cached` demos, the ones parsed in full, and their bytes:
+    /// no older entry, or one whose upgrade asks for a re-parse (#1619).
+    /// Studio learns this PC's read rate from them for the rescan prompt's
+    /// estimate (#937). The upgrades that succeed take milliseconds, so
+    /// `not_cached_ms` is the full reads' time near enough.
     #[serde(default)]
     pub full_reads: u32,
     #[serde(default)]
@@ -1211,7 +1212,7 @@ pub async fn scan_directory_impl(
 
                         if !plan.fresh[idx] {
                             first_parse.get_or_init(std::time::Instant::now);
-                            if !::analysis::cache::has_older_entry(cache_root, file) {
+                            if ::analysis::cache::is_full_read(cache_root, file) {
                                 full_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 full_read_bytes.fetch_add(
                                     plan.sizes[idx],
