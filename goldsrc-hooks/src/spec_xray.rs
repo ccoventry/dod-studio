@@ -1,44 +1,39 @@
-//! X-ray (#1297): while a demo plays, every player behind a wall is drawn as
-//! a team-coloured glow through it, like CS:GO's GOTV `spec_show_xray`. Its
-//! own setting, `ds_spec_xray_show`, off by default (a big change to the
-//! picture): `1` glows players where walls hide them, as CS:GO does; `2`
-//! also outlines the players in plain view. What CS:GO does and what this
-//! looks like: `docs/goldsrc_xray.md`. The team colours are settings too
-//! (`colour.rs`).
+//! X-ray (#1297): while a demo plays, every player behind a wall is drawn
+//! through it as a flat silhouette in his team's colour, like CS:GO's GOTV
+//! `spec_show_xray`. Its own setting, `ds_spec_xray_show`, off by default (a
+//! big change to the picture): `1` shows players where walls hide them, as
+//! CS:GO does; `2` also outlines the players in plain view. What CS:GO does
+//! and what this looks like: `docs/goldsrc_xray.md`. The team colours are
+//! settings too (`colour.rs`).
 //!
 //! ## How
 //!
 //! Before the renderer draws a player (`StudioDrawPlayer`, wrapped in
-//! `strafe_twitch`), [`before_player_drawn`] draws him once more as a glow
-//! shell: the game's own `kRenderFxGlowShell` (the model pushed out along its
-//! normals by `renderamt` x 0.05 units, in `rendercolor`, added to the
-//! picture), with the depth test turned round (`GL_GREATER`) so the shell
-//! only lands where something already drawn is in front of it. A player in
-//! the open gets no glow, a player behind a wall glows through it, and one
-//! half behind a crate glows only where the crate hides him. Drawn first,
-//! before the player himself, his own body never counts as a wall. With `2`
-//! the shell is drawn whatever the depth; the player then draws over its
-//! middle, which leaves a ring round him: an outline.
+//! `strafe_twitch`), [`before_player_drawn`] draws him once more as a
+//! silhouette: his own model, nothing pushed out (#1742), in one flat,
+//! opaque colour (`gl.rs`), with the depth test turned round (`GL_GREATER`)
+//! so it only lands where something already drawn is in front of it. A
+//! player in the open gets none, a player behind a wall shows through it,
+//! and one half behind a crate shows only where the crate hides him. Drawn
+//! first, before the player himself, his own body never counts as a wall. A
+//! thin, darker rim, drawn as lines round the model's edges, parts the
+//! silhouette from the wall. With `2` those lines are also drawn in the
+//! team's colour whatever the depth; the player then draws over their inner
+//! half, which leaves an outline round him (#1743).
 //!
 //! "Already drawn" has to include every solid brush entity (crates, doors,
 //! `func_wall`s), which the engine draws in one pass with the players, in
-//! list order: so a player who glows is drawn after the solid entities
-//! instead (`defer`, #1603).
+//! list order: so a player who shows through is drawn after the solid
+//! entities instead (`defer`, #1603).
 //!
-//! The renderer draws a glow-shell entity twice, the model and then the
-//! shell. During our pass the engine's `StudioDrawPoints` (wrapped through
-//! the `engine_studio_api_t` the client copies, [`install`]) skips the model
-//! and draws only the shell, untextured, so the player's skin never shows
-//! through a wall.
-//!
-//! The stock shell shimmers: the engine lights it from a direction that
-//! turns with the clock (`r_glowshellfreq`, PRE `hw+0x8230c`). For a glow
-//! that holds still frame to frame (movies at 300 fps), `r_glowshellfreq`'s
-//! value is 0 for the length of the pass.
+//! During our pass the engine's `StudioDrawPoints` (wrapped through the
+//! `engine_studio_api_t` the client copies, [`install`]) draws each part of
+//! the model once per step of the look (rim, fill), with the pass's GL state
+//! set around the renderer's whole draw.
 //!
 //! An HLTV demo drops every entity outside the camera's PVS before the
 //! renderer sees it; [`after_add_entity`] lets the players through, so the
-//! whole map's players glow. A POV demo has only the players the recorder's
+//! whole map's players show. A POV demo has only the players the recorder's
 //! server sent (his own PVS), so those are all it can show.
 
 #![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
@@ -46,7 +41,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
-use crate::engine::{self, ClEntityS, CvarSPartial, EngineStudioApiPartial, Vec3};
+use crate::engine::{self, ClEntityS, CvarSPartial, EngineStudioApiPartial};
 use crate::names::console_name;
 use crate::player_info;
 use crate::setting::Setting;
@@ -90,15 +85,13 @@ fn toggled(now: f32, was: u32) -> (u32, u32) {
 /// `STUDIO_RENDER`: draw, without `STUDIO_EVENTS` (sounds, muzzle flashes),
 /// which the player's own draw runs.
 const STUDIO_RENDER: i32 = 1;
-/// `kRenderFxGlowShell`.
-const RENDER_FX_GLOW_SHELL: i32 = 19;
+/// `kRenderNormal` and `kRenderFxNone`: the plain model path for the pass,
+/// whatever the player has (a transparent mode would blend the silhouette,
+/// a glow shell would push it out).
+const RENDER_NORMAL: i32 = 0;
+const RENDER_FX_NONE: i32 = 0;
 /// `StudioDrawPoints`' slot in `engine_studio_api_t` (`r_studioint.h`).
 const SLOT_STUDIO_DRAW_POINTS: usize = 25;
-
-/// The shell's thickness per unit of distance from the camera
-/// ([`shell_amount`]): about 2.5 pixels of a 1280-wide picture at a 90
-/// degree field of view, whatever the distance.
-const UNITS_PER_DISTANCE: f32 = 0.004;
 
 /// `int StudioDrawPlayer(int flags, entity_state_t *pplayer)`.
 pub type DrawPlayerFn = unsafe extern "C" fn(i32, *mut c_void) -> i32;
@@ -108,15 +101,13 @@ type DrawPointsFn = unsafe extern "C" fn();
 type CurrentEntityFn = unsafe extern "C" fn() -> *mut ClEntityS;
 
 static REAL_DRAW_POINTS: AtomicUsize = AtomicUsize::new(0);
-/// Set for the length of our pass: [`draw_points`] draws the shell only.
+/// Set for the length of our pass: [`draw_points`] draws the silhouette.
 static IN_PASS: AtomicBool = AtomicBool::new(false);
-/// `r_glowshellfreq`, looked up on the first pass.
-static GLOW_FREQ: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
 /// `dev_overview`, looked up on the first player let through.
 static DEV_OVERVIEW: AtomicPtr<CvarSPartial> = AtomicPtr::new(std::ptr::null_mut());
 /// Whether [`after_add_entity`] set `dev_overview` and must put it back.
 static OVERVIEW_SET: AtomicBool = AtomicBool::new(false);
-/// Glow passes drawn so far, for `ds_debug_status`.
+/// Silhouette passes drawn so far, for `ds_debug_status`.
 static PASSES: AtomicU32 = AtomicU32::new(0);
 
 /// Whether the setting is on (1 or 2).
@@ -146,19 +137,6 @@ fn glows(index: i32, team: Option<i32>, dead: Option<bool>, in_eye: Option<i32>)
         && team.and_then(glow_colour).is_some()
         && dead == Some(false)
         && in_eye != Some(index)
-}
-
-/// The shell's `renderamt` for a player `distance` units from the camera: a
-/// thickness that grows with distance keeps the glow's edge about the same
-/// width on screen. Between 1.5 and 12.75 units (`renderamt` is a byte).
-fn shell_amount(distance: f32) -> i32 {
-    const MIN: i32 = 30;
-    const MAX: i32 = 255;
-    let amount = (distance.max(0.0) * UNITS_PER_DISTANCE / 0.05).round();
-    if amount.is_nan() {
-        return MIN;
-    }
-    (amount as i32).clamp(MIN, MAX)
 }
 
 /// Puts [`draw_points`] in `StudioDrawPoints`' slot of the engine's studio
@@ -210,7 +188,6 @@ fn current_entity(studio: &EngineStudioApiPartial) -> *mut ClEntityS {
 /// The player the renderer is about to draw, when he gets a glow.
 struct Glow {
     ent: *mut ClEntityS,
-    e: &'static engine::ClEngineFuncsPartial,
     studio: &'static EngineStudioApiPartial,
     colour: [u8; 3],
 }
@@ -254,7 +231,6 @@ unsafe fn glow_for(flags: i32) -> Option<Glow> {
     let colour = team.and_then(glow_colour)?;
     Some(Glow {
         ent,
-        e,
         studio,
         colour,
     })
@@ -268,70 +244,40 @@ unsafe fn glowing_player(flags: i32) -> Option<(*mut ClEntityS, &'static EngineS
     unsafe { glow_for(flags) }.map(|glow| (glow.ent, glow.studio))
 }
 
-/// Draws the player the renderer is about to draw as a glow, when he gets
-/// one. `real` is the renderer's own `StudioDrawPlayer`, which the caller
-/// runs next for the player himself.
+/// Draws the player the renderer is about to draw as a silhouette, when he
+/// gets one. `real` is the renderer's own `StudioDrawPlayer`, which the
+/// caller runs next for the player himself.
 ///
 /// Safety: on the engine's thread, inside the `StudioDrawPlayer` wrapper,
 /// with its arguments.
 pub unsafe fn before_player_drawn(real: DrawPlayerFn, flags: i32, pplayer: *mut c_void) {
-    let Some(Glow {
-        ent,
-        e,
-        studio,
-        colour,
-    }) = (unsafe { glow_for(flags) })
-    else {
+    let Some(Glow { ent, colour, .. }) = (unsafe { glow_for(flags) }) else {
         return;
     };
-    // Safety: the entity being drawn, valid for this call.
-    let origin = unsafe { (*ent).origin };
-    let everywhere = outlines_in_view(XRAY.value());
-    let freq = glow_freq(e);
-    // Safety: as above; put back below, before anything else reads it.
+    let look = gl::Look {
+        colour,
+        outline_in_view: outlines_in_view(XRAY.value()),
+    };
+    // Safety: the entity being drawn, valid for this call; put back below,
+    // before anything else reads it.
     let state = unsafe { &mut (*ent).curstate };
-    let saved = (state.renderfx, state.renderamt, state.rendercolor);
-    state.renderfx = RENDER_FX_GLOW_SHELL;
-    state.renderamt = shell_amount(view_distance(studio, origin));
-    state.rendercolor = colour;
-    // Safety: `r_glowshellfreq`'s cvar_t, which the engine keeps for good.
-    let saved_freq =
-        (!freq.is_null()).then(|| unsafe { std::mem::replace(&mut (*freq).value, 0.0) });
+    let saved = (state.rendermode, state.renderfx);
+    (state.rendermode, state.renderfx) = (RENDER_NORMAL, RENDER_FX_NONE);
     IN_PASS.store(true, Ordering::Relaxed);
     // Safety: on the engine's thread, inside the renderer's draw; the
     // renderer's own function, drawing the same entity.
     let drawn = unsafe {
-        gl::shell_pass(everywhere, || {
+        gl::silhouette_pass(look, || {
             real(STUDIO_RENDER, pplayer);
         })
     };
     IN_PASS.store(false, Ordering::Relaxed);
-    if let Some(value) = saved_freq {
-        unsafe { (*freq).value = value };
-    }
     // Safety: the same entity; still this call's.
     let state = unsafe { &mut (*ent).curstate };
-    (state.renderfx, state.renderamt, state.rendercolor) = saved;
+    (state.rendermode, state.renderfx) = saved;
     if drawn {
         PASSES.fetch_add(1, Ordering::Relaxed);
     }
-}
-
-/// How far `origin` is from the frame's camera.
-fn view_distance(studio: &EngineStudioApiPartial, origin: Vec3) -> f32 {
-    let mut eye = [0f32; 3];
-    let (mut up, mut right, mut forward) = ([0f32; 3], [0f32; 3], [0f32; 3]);
-    // Safety: the engine's own accessor, filling four vec3s.
-    unsafe {
-        (studio.get_view_info)(
-            eye.as_mut_ptr(),
-            up.as_mut_ptr(),
-            right.as_mut_ptr(),
-            forward.as_mut_ptr(),
-        )
-    };
-    let d = [origin.x - eye[0], origin.y - eye[1], origin.z - eye[2]];
-    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
 /// Called from `HUD_AddEntity`'s detour once the client has answered for
@@ -401,20 +347,8 @@ pub fn before_calc_refdef() {
     }
 }
 
-/// `r_glowshellfreq`'s cvar, found once.
-fn glow_freq(e: &engine::ClEngineFuncsPartial) -> *mut CvarSPartial {
-    let known = GLOW_FREQ.load(Ordering::Relaxed);
-    if !known.is_null() {
-        return known;
-    }
-    // Safety: the engine's own lookup; null when there is no such cvar.
-    let found = unsafe { (e.pfn_get_cvar_pointer)(c"r_glowshellfreq".as_ptr()) };
-    GLOW_FREQ.store(found, Ordering::Relaxed);
-    found
-}
-
 /// The engine's `StudioDrawPoints`, as the client calls it. During our pass
-/// the model's own draw is skipped and only the shell is drawn.
+/// each part of the model is drawn once per step of the silhouette's look.
 unsafe extern "C" fn draw_points() {
     let real = REAL_DRAW_POINTS.load(Ordering::Acquire);
     if real == 0 {
@@ -425,14 +359,8 @@ unsafe extern "C" fn draw_points() {
     if !IN_PASS.load(Ordering::Relaxed) {
         return unsafe { real() };
     }
-    let Some(studio) = engine::engine_studio() else {
-        return;
-    };
-    let ent = current_entity(studio);
-    // Safety: the entity being drawn, valid for this call.
-    if !ent.is_null() && unsafe { (*ent).curstate.renderfx } == RENDER_FX_GLOW_SHELL {
-        unsafe { real() };
-    }
+    // Safety: on the engine's thread, inside the pass's draw.
+    unsafe { gl::draw_steps(|| real()) };
 }
 
 /// For `ds_debug_status`.
@@ -441,7 +369,7 @@ pub fn status() -> String {
         return "not installed (the studio API was never handed over)".to_string();
     }
     format!(
-        "{} player glow(s) drawn so far, {}",
+        "{} player silhouette(s) drawn so far, {}",
         PASSES.load(Ordering::Relaxed),
         defer::status()
     )
@@ -491,15 +419,5 @@ mod tests {
         assert!(!outlines_in_view(Some(0.0)));
         assert!(!outlines_in_view(Some(1.0)));
         assert!(outlines_in_view(Some(2.0)));
-    }
-
-    #[test]
-    fn the_shell_grows_with_distance_within_its_bounds() {
-        assert_eq!(shell_amount(0.0), 30, "close up: the minimum");
-        assert_eq!(shell_amount(1000.0), 80);
-        assert!(shell_amount(2000.0) > shell_amount(1000.0));
-        assert_eq!(shell_amount(1.0e9), 255, "far: renderamt's byte");
-        assert_eq!(shell_amount(f32::NAN), 30);
-        assert_eq!(shell_amount(-5.0), 30);
     }
 }
