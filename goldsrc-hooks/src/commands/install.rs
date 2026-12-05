@@ -281,7 +281,11 @@ pub fn install() {
     }
     {
         use crate::crosshair_outline as outline;
+        use crate::crosshair_scale as scale;
         use crate::spec_xray::colour;
+        if let Some(exact) = register(scale::EXACT_NAME, scale::EXACT_DEFAULT) {
+            scale::EXACT.set(exact);
+        }
         if let Some(size) = register(outline::SIZE_NAME, "0") {
             outline::SIZE.set(size);
         }

@@ -21,6 +21,7 @@ const NEW_SINCE_555: &[&str] = &[
     "debug_log_view_bob",
     "debug_record_frame_times",
     "debug_texture",
+    "hud_crosshair_exact",
     "hud_crosshair_outline_color",
     "hud_crosshair_outline_size",
     "hud_crosshair_scale",

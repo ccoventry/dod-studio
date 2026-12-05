@@ -486,8 +486,21 @@ middle) moves (S - 1) / 2 px right and down as the scale grows, as it did
 before the fit (1.5 px at 4, 3.5 px at 8). Its sampling stays mirror
 symmetric either way.
 
-Nothing turns the fit off: `ds_hud_crosshair_scale 1` means the art at its
-own pixels, not the engine's untouched draw.
+`ds_hud_crosshair_exact 0` turns the fit off (#1740): at scale 1 the
+crosshair is the engine's untouched draw, and at any other scale that draw
+zoomed about the centre corner. The fit takes away what `gl_spriteblend 0`
+does to a crosshair. With blending (`gl_spriteblend 1`) the stretched draw's
+in-between pixels are half see-through and the crosshair looks soft; with the
+alpha test (`gl_spriteblend 0`) every in-between pixel whose alpha passes
+draws at full strength, so a 1 px line draws about 2 px thick: the bolder
+crosshair players set it for. Fitted, there are no in-between pixels, and
+both values draw the same picture. Measured at 1920x1080 on both builds
+(`k4-ktps9w1-gskill-axis`, the red `cl_xhair_style 0` crosshair and a
+`customxhair.spr` tile with a black border): fitted, the red arms are 1 px
+and identical at 0 and 1; unfitted, 2 px and solid red at 0, 2 px and
+see-through at 1; the tile's border unfitted is solid black at 0 and a grey
+blur at 1. #467's sprite-upload patch plays no part: with it off and
+`gl_spriteblend 0` from launch (PRE), the same draws look the same.
 
 Measured at scale 1 on both builds (`wsod25_grp5_h1_m00cat` and
 `wsod25_grp5_h1_hltv`, 2560x1440): tiles 6, 8 and 9 of
