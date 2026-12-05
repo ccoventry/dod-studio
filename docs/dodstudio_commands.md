@@ -757,7 +757,11 @@ a few values (`ds_hud_overview_players`, `ds_hud_overview_team_marker`,
 A click saves that one setting to `dodstudio_ui\settings.cfg` (never
 `config.cfg`), applied once when the game starts; Studio's Initial Commands,
 and any `.cfg` they `exec`, run at every demo load and win for the session,
-and never rewrite it. The tab scrolls with the mouse wheel or its ▲/▼ buttons
+and never rewrite it. Only clicked settings are saved, so a setting never
+clicked follows the hook's default, including a default an update changes
+(#1770 turned three off), while a clicked one keeps the saved value until
+Reset to defaults, which puts every setting back to its default and deletes
+the file. The tab scrolls with the mouse wheel or its ▲/▼ buttons
 when the window is too short for every row. The list lives in
 `goldsrc-hooks/src/settings_tab.rs` and `Settings.res` is generated from it: a
 new setting is one row there, and a test fails while `Commands.txt` has a
