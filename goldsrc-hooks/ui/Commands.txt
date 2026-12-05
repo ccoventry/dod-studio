@@ -36,7 +36,7 @@ HUD
   ds_hud_hide_voice_menus 0/1
       Hide the numbered voice-command and hand-signal menus a POV demo's player opened.
   ds_hud_hide_hints 0/1
-      Hide the auto-help hint box in the top-left corner and the machine gun's 'Deploy... to Reload!' prompt (on by default).
+      Hide the auto-help hint box in the top-left corner and the machine gun's 'Deploy... to Reload!' prompt.
   ds_hud_hide_teammate_info 0/1
       Hide the teammate's name and health under the crosshair in POV demos.
   ds_hud_hide_map_text 0/1

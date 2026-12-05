@@ -67,7 +67,8 @@ always ends the game it started, and only that one.
                                 back to normal speed (gives up after `secs`, default 300)
     spectate <index> [tries]    step the in-eye camera (+attack) to the player
                                 with that entity index; reads the animation fix's
-                                log, so it needs ds_spec_match_pov 1
+                                log, so it sets ds_spec_match_pov 1 first (off by
+                                default since #1770); set it back after if needed
 
 Examples:
 
@@ -247,6 +248,8 @@ def send_commands(pid, commands, timeout=30):
 
 DEMO_TIME = re.compile(r"\[demo\s+(\d+\.\d+)\]")
 SPECTATING = re.compile(r"now spectating idx (\d+)")
+# What `spectate` reads is logged only while this is on.
+SPECTATE_NEEDS = "ds_spec_match_pov 1"
 
 
 def demo_time(pid, hooklog):
@@ -279,7 +282,14 @@ def fast_forward(pid, hooklog, target, timeout):
 
 def spectate(pid, hooklog, index, tries):
     """Steps the spectator camera with +attack until the animation fix logs
-    that it is in-eye on `index`. Returns an error or None."""
+    that it is in-eye on `index`. Returns an error or None.
+
+    The animation fix logs only while `ds_spec_match_pov` is on, which is off
+    by default since #1770, so this turns it on first; without it every try
+    would read "last seen: none", which looks like a camera problem."""
+    err = send_commands(pid, [SPECTATE_NEEDS], timeout=5)
+    if err:
+        return f"could not set `{SPECTATE_NEEDS}`, which `spectate` needs: {err}"
     for _ in range(tries):
         seen_now = SPECTATING.findall(hooklog.text())
         if seen_now and int(seen_now[-1]) == index:

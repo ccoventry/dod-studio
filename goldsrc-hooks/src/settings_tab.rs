@@ -811,6 +811,40 @@ mod tests {
             .collect()
     }
 
+    /// The settings `Commands.txt` may say are "on by default": ones
+    /// `commands/install.rs` registers at `1`. Match POV, the scope and the
+    /// hint hiding are not among them (#1770).
+    const SAID_ON_BY_DEFAULT: [&str; 3] = [
+        console_name!("player_fix_model_flicker"),
+        console_name!("map_fix_old_build"),
+        console_name!("sound_restore_gunshots"),
+    ];
+
+    /// The in-game Commands tab said the hint hiding was "on by default"
+    /// after #1770 made it `0`; a row may only say so for a setting that is.
+    #[test]
+    fn commands_txt_says_on_by_default_only_for_settings_registered_on() {
+        let mut name = "";
+        let mut said = Vec::new();
+        for line in COMMANDS_TXT.lines() {
+            if let Some(entry) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) {
+                name = entry.split(' ').next().unwrap_or_default();
+            } else if line.contains("(on by default)") {
+                said.push(name);
+            }
+        }
+        assert!(
+            !said.is_empty(),
+            "the phrase is still used for the settings that are on"
+        );
+        for name in said {
+            assert!(
+                SAID_ON_BY_DEFAULT.contains(&name),
+                "Commands.txt says {name} is on by default: it is not in SAID_ON_BY_DEFAULT"
+            );
+        }
+    }
+
     /// A setting a PR adds to `Commands.txt` needs a row here (or a reason
     /// in [`LEFT_OUT`]), so the tab never falls behind again.
     #[test]

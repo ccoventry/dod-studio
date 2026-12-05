@@ -9,6 +9,14 @@ use std::path::Path;
 pub const POV_OWN_SPRAY_RETIRED: &str =
     "[settings] POV fallback spray: \"Their own spray\" is gone, so it is now \"No spray\" (#1322)";
 
+/// Settings migration 4 added `ds_hud_hide_hints 1` to `lists` lists that
+/// were an old Clean clips (#1770).
+pub fn clean_clips_hints_added(lists: usize) -> String {
+    format!(
+        "[settings] Added ds_hud_hide_hints 1 to {lists} command list(s) applied from an older Clean clips: the hint box shows by default since #1770, and those lists relied on it being hidden"
+    )
+}
+
 pub fn players_table_not_written(err: impl Display) -> String {
     format!("⚠️ **Players** — {err}. The game keeps the table it last read.")
 }

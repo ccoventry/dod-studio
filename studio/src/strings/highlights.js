@@ -309,7 +309,7 @@ export const HIGHLIGHTS_STRINGS = {
   PLAYERS: {
     USE_IN_GAME_LABEL: 'Use in the game',
     USE_IN_GAME_TITLE: 'On: sprays and crosshairs in your demos follow this table (ds_player_overrides 1, sent when Studio starts the game, a review or a batch, and right away to a game already running). Off: the game\'s own.',
-    HELP: "Pick the spray and the crosshair each player shows in your demos: sprays are PNGs from the game's logos folder, crosshairs a 64x64 tile of a sprite in its sprites folder. Players are matched by SteamID, or by name when there is none.",
+    HELP: "Pick the spray and the crosshair each player shows in your demos: sprays are PNGs from the game's logos folder, crosshairs a 64x64 tile of a sprite in its sprites folder. Players are matched by SteamID, or by name when there is none. In an HLTV demo a crosshair hides when the player's own would (sprinting, reloading, a knife or sniper rifle, after he dies) only with Match POV on (ds_spec_match_pov 1, in Clean clips); without it the crosshair stays up.",
     PLAYER_PLACEHOLDER: 'A player from the queue, a SteamID or a name',
     ADD_BUTTON: 'Add Player',
     REFRESH_BUTTON: 'Refresh',

@@ -171,7 +171,7 @@
 //! - `forcehltv_now`: the `ds_demo_forcehltv_now` cvar -- `dem_forcehltv`
 //!   typed while a `viewdemo` demo plays loads it again that way and goes
 //!   back to the same time, in-eye on the recorder going to HLTV, instead of
-//!   waiting for the next `viewdemo`. On by default.
+//!   waiting for the next `viewdemo`. Off by default.
 //! - `forcehltv_camera`: a POV demo played as HLTV keeps its spectator
 //!   camera: the player who holds the viewer's slot no longer resets it
 //!   with every packet. On by default;
@@ -492,6 +492,13 @@ fn env_level(name: &str, default: i32) -> i32 {
 /// default, and the cvar then drives every part.
 const SPEC_MATCH_POV_DEFAULT: i32 = anim_fix::LEVEL_OFF;
 
+/// The level Match POV starts the session at: the environment variable's, or
+/// [`SPEC_MATCH_POV_DEFAULT`]. Its own function so a test covers the value
+/// `worker_thread` stores, not only the constant.
+fn spec_match_pov_start() -> i32 {
+    env_level("GOLDSRC_HOOKS_SPEC_MATCH_POV", SPEC_MATCH_POV_DEFAULT)
+}
+
 /// Whether to install `texture_hires` at startup: see
 /// `texture_hires::starts_on`. Off, `ds_hd_enabled 1` can still install it
 /// later in the session.
@@ -504,10 +511,7 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     if env_flag("GOLDSRC_HOOKS_GAME_MENU", true) {
         studio_panel::write_game_menu();
     }
-    anim_fix::LEVEL.store(
-        env_level("GOLDSRC_HOOKS_SPEC_MATCH_POV", SPEC_MATCH_POV_DEFAULT),
-        Ordering::Relaxed,
-    );
+    anim_fix::LEVEL.store(spec_match_pov_start(), Ordering::Relaxed);
     // Only makes the first map's lighting match every later map's, so on
     // unless asked not to.
     lightmap_gamma::ENABLED.store(
@@ -761,13 +765,30 @@ mod tests {
     /// environment asks for it (#1770).
     #[test]
     fn match_pov_starts_off_without_the_environment_variable() {
-        assert_eq!(SPEC_MATCH_POV_DEFAULT, anim_fix::LEVEL_OFF);
+        assert!(
+            std::env::var_os("GOLDSRC_HOOKS_SPEC_MATCH_POV").is_none(),
+            "unset GOLDSRC_HOOKS_SPEC_MATCH_POV to run this test"
+        );
+        assert_eq!(spec_match_pov_start(), anim_fix::LEVEL_OFF);
+    }
+
+    /// `worker_thread` is not callable from a test, so its source is read:
+    /// the level it stores is [`spec_match_pov_start`]'s, which the test above
+    /// pins (#1770's review: a use site put back to `LEVEL_MAX` passed every
+    /// test).
+    #[test]
+    fn the_worker_thread_starts_match_pov_from_the_tested_function() {
+        let whole: String = include_str!("lib.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        // Up to this module, which names the same text.
+        let source = whole.split("#[cfg(test)]modtests{").next().unwrap();
+        assert!(source.contains("anim_fix::LEVEL.store(spec_match_pov_start(),"));
         assert_eq!(
-            env_level(
-                "GOLDSRC_HOOKS_SPEC_MATCH_POV_UNSET_IN_TESTS",
-                SPEC_MATCH_POV_DEFAULT
-            ),
-            anim_fix::LEVEL_OFF
+            source.matches("anim_fix::LEVEL.store(").count(),
+            1,
+            "Match POV's level is stored once at start, from spec_match_pov_start"
         );
     }
 }

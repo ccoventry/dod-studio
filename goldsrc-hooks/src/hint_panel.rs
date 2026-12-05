@@ -48,7 +48,8 @@
 //! `MsgFunc_HudText` calls through the viewport, the `ret 4` it ends in, and
 //! that nothing branches into the three bytes.
 //!
-//! Defaults to 1: the panel is the recorder's own tutorial, it tells a viewer
+//! Off by default, so a demo shows the hint box as the game does (#1770).
+//! `1` hides it: the panel is the recorder's own tutorial, it tells a viewer
 //! nothing about the footage, and it covers a corner of the shot.
 //!
 //! The same cvar hides the machine gun's "Deploy your machine gun to

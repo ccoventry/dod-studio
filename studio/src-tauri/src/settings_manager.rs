@@ -713,7 +713,9 @@ impl AppSettings {
                 native::log_markdown(&crate::messages::settings::values_kept_unread(&unread));
             }
             let migrated = settings.settings_migrations < MIGRATIONS;
-            settings.migrate();
+            for line in settings.migrate() {
+                native::log_markdown(&line);
+            }
             if settings.migrate_console_names() || migrated {
                 // Saved at once, so the file on disk matches what Studio
                 // shows, and a one-time change is only ever said once. A

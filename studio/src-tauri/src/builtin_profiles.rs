@@ -164,6 +164,38 @@ const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
     ],
 ];
 
+/// The hint-hiding line the first three Clean clips versions left out: they
+/// relied on the hook hiding the hint box by default, which it stopped doing
+/// in #1770.
+const HINTS_LINE: &str = "ds_hud_hide_hints 1";
+/// The line [`HINTS_LINE`] follows in every later version.
+const HINTS_AFTER: &str = "ds_hud_hide_voice_menus 1";
+
+/// Adds [`HINTS_LINE`] to `lines` when they are exactly a shipped Clean clips
+/// version that has none (trimmed, blank rows dropped, as
+/// [`is_unchanged_copy`] compares), so a list applied from one still hides
+/// the hint box after #1770. Any other list is left alone: a user who wrote
+/// their own decides. True when it added the line.
+pub fn add_hint_hiding_to_old_clean_clips(lines: &mut Vec<String>) -> bool {
+    let kept: Vec<&str> = lines
+        .iter()
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty())
+        .collect();
+    let old = CLEAN_CLIPS_SHIPPED
+        .iter()
+        .any(|version| *version == kept.as_slice() && !version.contains(&HINTS_LINE));
+    if !old {
+        return false;
+    }
+    let at = lines
+        .iter()
+        .position(|c| c.trim() == HINTS_AFTER)
+        .map_or(lines.len(), |i| i + 1);
+    lines.insert(at, HINTS_LINE.to_string());
+    true
+}
+
 fn profile(name: &str, init_commands: &[&str]) -> CommandProfile {
     CommandProfile {
         name: name.to_string(),
@@ -285,6 +317,49 @@ mod tests {
 
     fn named(name: &str, lines: &[&str]) -> CommandProfile {
         profile(name, lines)
+    }
+
+    fn lines(version: &[&str]) -> Vec<String> {
+        version.iter().map(|c| c.to_string()).collect()
+    }
+
+    /// #1770: the first three versions left the hint box to the hook's
+    /// default, which is now to show it.
+    #[test]
+    fn an_old_clean_clips_list_without_hint_hiding_gains_it() {
+        let without: Vec<_> = CLEAN_CLIPS_SHIPPED
+            .iter()
+            .filter(|v| !v.contains(&HINTS_LINE))
+            .collect();
+        assert_eq!(without.len(), 3);
+        for version in without {
+            let mut list = lines(version);
+            assert!(add_hint_hiding_to_old_clean_clips(&mut list));
+            let at = list.iter().position(|c| c == HINTS_LINE).expect("added");
+            assert_eq!(list[at - 1], HINTS_AFTER);
+            assert_eq!(list.len(), version.len() + 1);
+            // Once is enough: the list is no longer an old version.
+            assert!(!add_hint_hiding_to_old_clean_clips(&mut list));
+        }
+    }
+
+    #[test]
+    fn any_other_list_is_left_alone() {
+        let mut changed = lines(CLEAN_CLIPS_SHIPPED[0]);
+        changed.push("host_framerate 60".into());
+        let before = changed.clone();
+        assert!(!add_hint_hiding_to_old_clean_clips(&mut changed));
+        assert_eq!(changed, before);
+        for version in CLEAN_CLIPS_SHIPPED
+            .iter()
+            .filter(|v| v.contains(&HINTS_LINE))
+            .chain(std::iter::once(&CLEAN_CLIPS))
+        {
+            assert!(!add_hint_hiding_to_old_clean_clips(&mut lines(version)));
+        }
+        let mut first_run = lines(&["r_decals 256", "mirv_fov 90"]);
+        assert!(!add_hint_hiding_to_old_clean_clips(&mut first_run));
+        assert!(!add_hint_hiding_to_old_clean_clips(&mut Vec::new()));
     }
 
     #[test]

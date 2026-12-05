@@ -58,6 +58,13 @@
 //! - **Underwater**: POV hides only when fully submerged, and the body's
 //!   `swim` sequence covers swimming on the surface too.
 //! - **The scoped FG42 while zoomed**: zoom is not replicated for others.
+//! - **A zoomed sniper rifle with `ds_hud_show_scope 0`**: POV shows the
+//!   scope there, which a demo only draws with that setting on, so the middle
+//!   of the view is empty. Keeping the crosshair would not fill it: the game's
+//!   own spectator draw skips the crosshair while the view is zoomed, whatever
+//!   this rule says (`docs/goldsrc_crosshair.md` section 2), and the stock
+//!   HLTV view of a zoomed sniper shows nothing there either (seen on both
+//!   builds in #1776's review round).
 //! - **Switching to or from a grenade**: grenades do not deploy through
 //!   `DefaultDeploy`, so switching to one starts no timer. Switching *from*
 //!   one to a gun would, by the code, but live play showed no hide either

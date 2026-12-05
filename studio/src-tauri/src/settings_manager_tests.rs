@@ -531,3 +531,57 @@ fn an_older_build_never_lowers_the_migration_count() {
     settings.migrate();
     assert_eq!(settings.settings_migrations, MIGRATIONS + 6);
 }
+
+/// #1770: Initial Commands applied from the first Clean clips (no hint line)
+/// gain `ds_hud_hide_hints 1` once, with a log line; a later file or a list
+/// of the user's own is left alone.
+#[test]
+fn migration_4_adds_hint_hiding_to_an_old_clean_clips_list() {
+    let file = |migrations: u32, init: &str| -> AppSettings {
+        serde_json::from_str(&format!(
+            r#"{{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+                "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6,
+                "settings_migrations": {migrations}, "init_commands": {init},
+                "command_profiles": [{{"name": "Mine", "init_commands": {init}}}]}}"#
+        ))
+        .expect("a settings file")
+    };
+    // Clean clips as #898 first added it (dbfcaa64).
+    let shipped = r#"["r_decals 256", "mirv_fov 90", "ds_spec_match_pov 1",
+        "ds_spec_hide_hltv_messages 1", "ds_spec_hide_bars 1", "ds_spec_deathcam 0",
+        "ds_hud_hide_scoreboard 1", "ds_hud_hide_voice_menus 1", "ds_hud_hide_crosshair 0",
+        "ds_hud_hide_map_text 0", "ds_hud_hide_clan_text 1", "ds_hud_show_scope 1",
+        "ds_hud_overview_players 0", "ds_hud_overview_team_marker 0", "ds_view_use_cl_bob 0",
+        "ds_view_hide_headshot_red_screen 0", "ds_view_hide_screen_shake 0",
+        "ds_player_hide_hand_signals 0", "ds_sound_mute_voice_commands 0",
+        "ds_map_allow_shaders 0"]"#;
+
+    let mut old = file(3, shipped);
+    let notes = old.migrate();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    for list in [&old.init_commands, &old.command_profiles[0].init_commands] {
+        let at = list.iter().position(|c| c == "ds_hud_hide_hints 1");
+        assert_eq!(at, Some(8), "{list:?}");
+    }
+    assert_eq!(old.settings_migrations, MIGRATIONS);
+    // Run again (a later load): nothing more.
+    assert!(old.migrate().is_empty());
+
+    // A file that already had migration 4 keeps its list as it is.
+    let mut done = file(4, shipped);
+    assert!(done.migrate().is_empty());
+    assert!(
+        !done
+            .init_commands
+            .iter()
+            .any(|c| c == "ds_hud_hide_hints 1")
+    );
+
+    // A list of the user's own.
+    let mut own = file(
+        3,
+        r#"["r_decals 256", "mirv_fov 90", "ds_spec_match_pov 1"]"#,
+    );
+    assert!(own.migrate().is_empty());
+    assert_eq!(own.init_commands.len(), 3);
+}
