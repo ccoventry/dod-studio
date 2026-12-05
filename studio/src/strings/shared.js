@@ -33,6 +33,9 @@ export const SHARED_STRINGS = {
   UNSAVED_CHANGES_MODAL: {
     TITLE: 'Unsaved Changes',
     MESSAGE: 'DoD Studio has unsaved changes. Save your session before closing?',
+    // The line under MESSAGE saying what Save would write (#1747).
+    TARGET_LOADED: (fileName) => `Save writes to ${fileName}.`,
+    TARGET_NONE: "This session isn't saved to a project yet, so Save will ask where to put it.",
     SAVE_BUTTON: 'Save & Close',
     DISCARD_BUTTON: 'Close Without Saving',
     CANCEL_BUTTON: 'Cancel',

@@ -32,6 +32,7 @@ import { STRINGS } from './strings.js';
 import { projectSaveDialogOptions, projectCopyDialogOptions, PROJECT_OPEN_FILTERS } from './project_file_type.js';
 import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
+import { unsavedTargetLine } from './unsaved_target.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
  *  save means, stay up: long enough to read a whole path. */
@@ -540,7 +541,11 @@ export function createProjectSession({
   const unsavedChangesModal = document.querySelector('#unsaved-changes-modal');
 
   function requestUnsavedChangesConfirmation() {
-    if (unsavedChangesModal) unsavedChangesModal.style.display = 'flex';
+    if (unsavedChangesModal) {
+      const target = document.querySelector('#unsaved-changes-target');
+      if (target) target.textContent = unsavedTargetLine(currentSessionPath);
+      unsavedChangesModal.style.display = 'flex';
+    }
     return new Promise(resolve => { pendingUnsavedChangesResolve = resolve; });
   }
 

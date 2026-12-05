@@ -52,6 +52,23 @@ test('unsaved changes are asked about first, and Cancel opens nothing', async ({
   expect(await loads(page)).toEqual(['D:/projects/monday.json']);
 });
 
+test('the unsaved-changes prompt names the loaded project, or says there is none (#1747)', async ({ page }) => {
+  await gotoHarness(page, ['D:/projects/monday.json', 'D:/projects/old/wsod25.json']);
+  await page.evaluate(() => window.__markDirty());
+  await openRecentMenu(page);
+  await page.locator('.recent-project-item').first().click();
+  await expect(page.locator('#unsaved-changes-target')).toContainText("isn't saved to a project yet");
+  await page.locator('#unsaved-changes-discard-btn').click();
+  await expect(page.locator('#session-file-indicator')).toHaveText('monday.json');
+
+  await page.evaluate(() => window.__markDirty());
+  await openRecentMenu(page);
+  await page.locator('.recent-project-item').nth(1).click();
+  await expect(page.locator('#unsaved-changes-target')).toContainText('monday.json');
+  await expect(page.locator('#unsaved-changes-target')).not.toContainText('projects');
+  await page.locator('#unsaved-changes-cancel-btn').click();
+});
+
 test('a file that is gone is dimmed, and choosing it offers to remove it', async ({ page }) => {
   await gotoHarness(page, ['D:/projects/monday.json', 'D:/projects/gone.json']);
   await page.evaluate(() => { window.__missing = ['D:/projects/gone.json']; });
