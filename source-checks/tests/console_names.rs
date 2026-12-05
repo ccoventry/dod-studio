@@ -23,6 +23,7 @@ const NEW_SINCE_555: &[&str] = &[
     "debug_texture",
     "hud_crosshair_outline_color",
     "hud_crosshair_outline_size",
+    "hud_crosshair_pixel_perfect",
     "hud_crosshair_scale",
     "demo_forcehltv_now",
     "demo_show_load_progress",
