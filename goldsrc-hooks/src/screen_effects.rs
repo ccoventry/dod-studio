@@ -268,21 +268,27 @@ fn correction(
     Some((vieworg, fix.map(|v| v * GUN_SHARE), roll))
 }
 
-/// The recorder's stair smoothing on this frame, from [`STAIR`]: worked on
-/// from the last frame while `shaking` (the recorded eye is shaken then),
-/// else read off the recorded eye (and 0, as that frame stays as recorded).
-fn recorders_stair(recorded: &View, shaking: bool) -> f32 {
-    let (state, below) = if shaking {
-        let [oldz, last] = STAIR
-            .each_ref()
-            .map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
-        crate::stair_smoothing::step((oldz, last), recorded)
-    } else {
-        (crate::stair_smoothing::read(recorded), 0.0)
-    };
+/// Writes a stair smoothing state into [`STAIR`].
+fn store_stair(state: crate::stair_smoothing::Stair) {
     for (slot, value) in STAIR.iter().zip([state.0, state.1]) {
         slot.store(value.to_bits(), Ordering::Relaxed);
     }
+}
+
+/// Reads the recorder's stair smoothing off a frame outside a shake into
+/// [`STAIR`], for the next shake to carry on from.
+fn save_recorders_stair(recorded: &View) {
+    store_stair(crate::stair_smoothing::read(recorded));
+}
+
+/// The recorder's stair smoothing on a frame inside a shake (where the
+/// recorded eye is shaken), carried on from [`STAIR`], which it updates.
+fn advance_recorders_stair(recorded: &View) -> f32 {
+    let [oldz, last] = STAIR
+        .each_ref()
+        .map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
+    let (state, below) = crate::stair_smoothing::step((oldz, last), recorded);
+    store_stair(state);
     below
 }
 
@@ -327,7 +333,12 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
         [0.0; 2]
     };
     let shaking = in_window(window, now);
-    let stair = recorders_stair(view, same_demo && shaking);
+    let stair = if same_demo && shaking {
+        advance_recorders_stair(view)
+    } else {
+        save_recorders_stair(view);
+        0.0
+    };
     // Spectating a teammate in first person (`g_iUser1`): the recorded eye is
     // theirs while `simorg` is still the recorder's body, so neither the bob
     // nor a shake can be measured from it (as `pov_live_bob::decide`).
