@@ -12,16 +12,18 @@
 //! `sprint_*` says the key was let go, and the file says it first.
 //!
 //! So when an HLTV demo plays with `ds_spec_match_pov` on, a thread of its
-//! own at below-normal priority reads the `.dem` once ([`timeline::read`],
-//! about 1 s for a 40 MB half, holding about 1 MB of the file at a time) and
-//! publishes a [`Timeline`]. A POV demo played with
-//! `ds_view_hide_screen_shake` on is read the same way, for the recorder's
-//! own views ([`recorded`], `crate::stair_smoothing`, #1745). Until it
-//! answers, and for any demo it can't read, everything works as without it. The engine thread only ever looks
-//! the answer up: [`timeline`] costs an atomic load a frame, a non-blocking
-//! `try_read` the one frame a new timeline lands, and a read of the demo
-//! player's clock every [`OFFSET_SECONDS`] (about 1 µs a frame in all,
-//! measured on PRE and POST).
+//! own at below-normal priority reads the `.dem` at each play of it
+//! ([`timeline::read`], about 1 s for a 40 MB half, holding about 1 MB of the
+//! file at a time) and publishes a [`Timeline`] of 111-192 KB. A POV demo
+//! played with `ds_view_hide_screen_shake` on is read the same way, for the
+//! recorder's own views ([`recorded`], `crate::stair_smoothing`, #1745):
+//! 0.24-0.64 s and 2.6-4.0 MB a demo (38 demos, measured in a 64-bit build;
+//! the game's 32-bit thread is slower). Until it answers, and for any demo it
+//! can't read, everything works as without it. The engine thread only ever
+//! looks the answer up: [`timeline`] costs an atomic load a frame, a
+//! non-blocking `try_read` the one frame a new timeline lands, and a read of
+//! the demo player's clock every [`OFFSET_SECONDS`] (about 1 µs a frame in
+//! all, measured on PRE and POST).
 //!
 //! ## Two clocks
 //!
@@ -71,8 +73,8 @@ const ARRIVAL_LAG_SECONDS: f64 = -0.033;
 
 #[derive(Default)]
 struct Cache {
-    /// The demo a read was started for.
-    requested: Option<String>,
+    /// The demo a read was started for, and its play (`demo_locate::plays`).
+    requested: Option<Played>,
     /// The timeline in use, its demo, and the generation it came from.
     timeline: Option<(String, Arc<Timeline>)>,
     generation: u64,
@@ -151,17 +153,52 @@ pub fn recorded(time: f64) -> Option<Arc<Timeline>> {
     CACHE.with(|cache| current(&mut cache.borrow_mut(), time))
 }
 
-/// The timeline of the demo playing, starting its read the first time it is
-/// seen and taking a newly published one.
+/// A demo as `playdemo`/`viewdemo` was given it, and which play of the game
+/// it is: a second play of one name may open a file changed meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Played {
+    name: String,
+    play: u64,
+}
+
+/// What a check of which demo plays does with the cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OnCheck {
+    /// The read asked for is still the one playing.
+    Nothing,
+    /// The same demo played again: read it again (its file may have been
+    /// written again under the same name), keeping its timeline until the
+    /// new one lands.
+    ReadAgain,
+    /// Another demo: read it, and use nothing until it lands.
+    ReadNew,
+}
+
+fn on_check(requested: Option<&Played>, playing: &Played) -> OnCheck {
+    match requested {
+        Some(r) if r == playing => OnCheck::Nothing,
+        Some(r) if r.name == playing.name => OnCheck::ReadAgain,
+        _ => OnCheck::ReadNew,
+    }
+}
+
+/// The timeline of the demo playing, starting its read at each play of it
+/// and taking a newly published one.
 fn current(cache: &mut Cache, time: f64) -> Option<Arc<Timeline>> {
     if !(0.0..CHECK_SECONDS).contains(&(time - cache.last_check)) {
         cache.last_check = time;
-        let playing = crate::demo_reload::current_demo();
-        if playing.is_some() && playing != cache.requested {
-            cache.requested = playing.clone();
-            cache.timeline = None;
-            if let Some(name) = playing {
-                start_read(name);
+        if let Some(name) = crate::demo_reload::current_demo() {
+            let playing = Played {
+                name,
+                play: crate::demo_locate::plays(),
+            };
+            let check = on_check(cache.requested.as_ref(), &playing);
+            if check == OnCheck::ReadNew {
+                cache.timeline = None;
+            }
+            if check != OnCheck::Nothing {
+                start_read(playing.name.clone());
+                cache.requested = Some(playing);
             }
         }
     }
@@ -172,11 +209,14 @@ fn current(cache: &mut Cache, time: f64) -> Option<Arc<Timeline>> {
         cache.generation = generation;
         cache.timeline = published.clone();
     }
-    let requested = cache.requested.as_deref()?;
-    cache
-        .timeline
-        .as_ref()
-        .filter(|(demo, _)| demo == requested)
+    for_demo(cache.timeline.as_ref(), &cache.requested.as_ref()?.name)
+}
+
+/// `timeline` when it is `demo`'s: one published for the demo before is
+/// another demo's crouch times and recorded frames.
+fn for_demo(timeline: Option<&(String, Arc<Timeline>)>, demo: &str) -> Option<Arc<Timeline>> {
+    timeline
+        .filter(|(name, _)| name == demo)
         .map(|(_, t)| t.clone())
 }
 
@@ -303,5 +343,35 @@ pub(crate) fn lower_priority() {
         };
         // Safety: the pseudo-handle of the calling thread.
         unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn played(name: &str, play: u64) -> Played {
+        Played {
+            name: name.to_string(),
+            play,
+        }
+    }
+
+    #[test]
+    fn each_play_of_a_demo_reads_it_again() {
+        let a = played("clinic", 3);
+        assert_eq!(on_check(None, &a), OnCheck::ReadNew);
+        assert_eq!(on_check(Some(&a), &a), OnCheck::Nothing);
+        // `viewdemo clinic` again, its file maybe written again meanwhile.
+        assert_eq!(on_check(Some(&a), &played("clinic", 4)), OnCheck::ReadAgain);
+        assert_eq!(on_check(Some(&a), &played("bewton", 4)), OnCheck::ReadNew);
+    }
+
+    #[test]
+    fn another_demos_timeline_is_not_used() {
+        let published = ("clinic".to_string(), Arc::new(Timeline::default()));
+        assert!(for_demo(Some(&published), "clinic").is_some());
+        assert!(for_demo(Some(&published), "bewton").is_none());
+        assert!(for_demo(None, "clinic").is_none());
     }
 }

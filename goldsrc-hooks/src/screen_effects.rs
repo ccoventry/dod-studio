@@ -68,7 +68,7 @@ use crate::engine::{self, UserMsgHookFn};
 use crate::names::console_name;
 use crate::pov_live_bob::{NUDGE, View};
 use crate::setting::Cvar;
-use crate::stair_smoothing::{self, Sample, Stair};
+use crate::stair_smoothing::{self, RecordedFrames, Sample, Stair};
 
 pub const FLASH_NAME: &str = console_name!("view_hide_headshot_red_screen");
 pub const SHAKE_NAME: &str = console_name!("view_hide_screen_shake");
@@ -301,17 +301,51 @@ fn stair_sample(recorded: &View, own_eye: bool) -> Sample {
     }
 }
 
-/// Carries the rendered frames' stair smoothing in [`STAIR`] on by one frame
-/// (`stair_smoothing::carry`): the offset it gives this frame.
-fn carry_recorders_stair(sample: &Sample, same_demo: bool, shaking: bool) -> f32 {
+/// What a rendered frame works its stair smoothing out from.
+#[derive(Clone, Copy)]
+struct StairFrame<'a> {
+    /// The recorded view the demo view override put in place.
+    view: &'a View,
+    /// The demo's recorded frames, once read.
+    frames: Option<&'a RecordedFrames>,
+    /// First person on a teammate (`g_iUser1`): the eye is not the
+    /// recorder's.
+    spectating: bool,
+    /// The clock carries on from the last frame (no seek, restart or other
+    /// demo between).
+    same_demo: bool,
+    /// A shake is being taken out of this frame.
+    shaking: bool,
+}
+
+/// The stair part of [`unshake`]: the rendered frames' state carried on by
+/// one frame, and, on a frame whose shake is taken out, the smoothing to
+/// draw and where it came from. The recorded frames are looked up by the
+/// recorded view's own time and body, which are what the demo player handed
+/// over.
+fn stair_at(state: Stair, frame: StairFrame) -> (Stair, Option<(f32, StairSource)>) {
+    let own_eye = alive(frame.view) && !frame.spectating;
+    let sample = stair_sample(frame.view, own_eye);
+    let (state, rendered) = stair_smoothing::carry(state, &sample, frame.same_demo, frame.shaking);
+    if frame.spectating || !frame.shaking {
+        return (state, None);
+    }
+    let recorded = frame
+        .frames
+        .and_then(|f| f.at(frame.view.time, frame.view.simorg));
+    (state, Some(pick_stair(recorded, rendered)))
+}
+
+/// [`stair_at`] on the state kept in [`STAIR`].
+fn carry_recorders_stair(frame: StairFrame) -> Option<(f32, StairSource)> {
     let [oldz, time] = STAIR
         .each_ref()
         .map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
-    let (state, below) = stair_smoothing::carry(Stair { oldz, time }, sample, same_demo, shaking);
+    let (state, stair) = stair_at(Stair { oldz, time }, frame);
     for (slot, value) in STAIR.iter().zip([state.oldz, state.time]) {
         slot.store(value.to_bits(), Ordering::Relaxed);
     }
-    below
+    stair
 }
 
 /// Where a frame's stair smoothing came from, for the log line.
@@ -341,6 +375,44 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
         return;
     }
     let now = live.time;
+    let (window, same_demo) = shake_window(now);
+    let sums = bob_sums(same_demo);
+    let shaking = in_window(window, now);
+    // Spectating a teammate in first person (`g_iUser1`): the recorded eye is
+    // theirs while `simorg` is still the recorder's body, so neither the bob
+    // nor a shake can be measured from it (as `pov_live_bob::decide`).
+    let spectating = crate::spectator_target::mode().is_some_and(|mode| mode != 0);
+    // Asked every frame, so the demo is read before its first shake.
+    let timeline = crate::lookahead::recorded(f64::from(now));
+    let stair = carry_recorders_stair(StairFrame {
+        view,
+        frames: timeline.as_deref().map(|t| &t.recorder),
+        spectating,
+        same_demo,
+        shaking,
+    });
+    if spectating {
+        return;
+    }
+    let Some((stair, source)) = stair else {
+        // No shake: the bob is learnt.
+        for (slot, value) in BOB_SUMS.iter().zip(learn(sums, live, view)) {
+            slot.store(value.to_bits(), Ordering::Relaxed);
+        }
+        return;
+    };
+    let rebuild = Rebuild {
+        amplitude: window[2],
+        bob_scale: bob_scale(sums),
+        stair,
+    };
+    take_out(live, view, gun, rebuild, source);
+}
+
+/// The shake window as of `now`, with the shake the engine dropped since the
+/// last frame added, stored for the next; and whether the clock carries on
+/// from the last frame (else the window starts over).
+fn shake_window(now: f32) -> ([f32; 3], bool) {
     let pending = PENDING.swap(0, Ordering::Relaxed);
     let pending = if fresh(
         CALCS.load(Ordering::Relaxed),
@@ -363,7 +435,12 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
     for (slot, value) in WINDOW.iter().zip(window) {
         slot.store(value.to_bits(), Ordering::Relaxed);
     }
-    let sums = if same_demo {
+    (window, same_demo)
+}
+
+/// The learnt bob sums ([`learn`]), cleared when the clock did not carry on.
+fn bob_sums(same_demo: bool) -> [f32; 2] {
+    if same_demo {
         BOB_SUMS
             .each_ref()
             .map(|s| f32::from_bits(s.load(Ordering::Relaxed)))
@@ -372,34 +449,19 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
             slot.store(0, Ordering::Relaxed);
         }
         [0.0; 2]
-    };
-    let shaking = in_window(window, now);
-    // Spectating a teammate in first person (`g_iUser1`): the recorded eye is
-    // theirs while `simorg` is still the recorder's body, so neither the bob
-    // nor a shake can be measured from it (as `pov_live_bob::decide`).
-    let spectating = crate::spectator_target::mode().is_some_and(|mode| mode != 0);
-    let sample = stair_sample(view, alive(view) && !spectating);
-    let rendered = carry_recorders_stair(&sample, same_demo, shaking);
-    // Asked every frame, so the demo is read before its first shake.
-    let frames = crate::lookahead::recorded(f64::from(now));
-    if spectating {
-        return;
     }
-    if !shaking {
-        for (slot, value) in BOB_SUMS.iter().zip(learn(sums, live, view)) {
-            slot.store(value.to_bits(), Ordering::Relaxed);
-        }
-        return;
-    }
-    let (stair, source) = pick_stair(
-        frames.and_then(|t| t.recorder.at(view.time, view.simorg)),
-        rendered,
-    );
-    let rebuild = Rebuild {
-        amplitude: window[2],
-        bob_scale: bob_scale(sums),
-        stair,
-    };
+}
+
+/// Puts the rebuilt eye (and the gun's share of the move) in place of the
+/// shaken one, and logs the frame for `ds_debug_log_view_bob`.
+fn take_out(
+    live: &View,
+    view: &mut View,
+    gun: &mut [f32; 3],
+    rebuild: Rebuild,
+    source: StairSource,
+) {
+    let stair = rebuild.stair;
     let fixed = correction(live, view, rebuild);
     if crate::pov_live_bob::logging() {
         log_frame(
@@ -658,14 +720,115 @@ mod tests {
             0.0,
         );
         step.time = 40.0;
-        assert_eq!(
-            carry_recorders_stair(&stair_sample(&step, true), false, false),
-            0.0
-        );
+        assert_eq!(carry_recorders_stair(frame(&step, false, false)), None);
         let mut next = view([0.0, 0.0, 16.0 + 22.0 + NUDGE], [0.0, 0.0, 16.0], 0.0);
         next.time = 40.02;
-        let below = carry_recorders_stair(&stair_sample(&next, true), true, true);
+        let (below, source) = carry_recorders_stair(frame(&next, true, true)).unwrap();
         assert!((below - (-14.0 + 0.02 * 150.0)).abs() < 1e-3, "{below}");
+        assert_eq!(source, StairSource::Rendered);
+    }
+
+    /// A frame of the recorder's own view with no recorded frames to hand.
+    fn frame(view: &View, same_demo: bool, shaking: bool) -> StairFrame<'_> {
+        StairFrame {
+            view,
+            frames: None,
+            spectating: false,
+            same_demo,
+            shaking,
+        }
+    }
+
+    /// A recorded 16-unit step at client time 5.01 (the `view` fixture's
+    /// clock is 5.0), level before and after, as read out of a demo.
+    fn recorded_step() -> RecordedFrames {
+        let mut frames = RecordedFrames::default();
+        for (time, z) in [(4.99, 0.0), (5.0, 0.0), (5.01, 16.0), (5.02, 16.0)] {
+            frames.push(&Sample {
+                time,
+                body: [0.0, 0.0, z],
+                eye_below: 0.0,
+                onground: true,
+                own_eye: true,
+                smoothing: false,
+            });
+        }
+        frames.finish();
+        frames
+    }
+
+    /// A state 10 under a body at 0, last worked out at 4.99.
+    const LOW: Stair = Stair {
+        oldz: -10.0,
+        time: 4.99,
+    };
+
+    #[test]
+    fn the_recorded_frames_are_asked_with_the_recorded_time_and_body() {
+        let frames = recorded_step();
+        let mut on_step = view([0.0, 0.0, 16.0 + 22.0 + NUDGE], [0.0, 0.0, 16.0], 0.0);
+        on_step.time = 5.01;
+        let asked = StairFrame {
+            frames: Some(&frames),
+            ..frame(&on_step, true, true)
+        };
+        let (_, stair) = stair_at(LOW, asked);
+        let (stair, source) = stair.unwrap();
+        assert_eq!(source, StairSource::Recorded);
+        assert!((stair - (-16.0 + 0.01 * 150.0)).abs() < 1e-3, "{stair}");
+        // Another time or another body is not that frame: worked out here.
+        let mut later = on_step;
+        later.time = 5.015;
+        let (_, stair) = stair_at(
+            LOW,
+            StairFrame {
+                view: &later,
+                ..asked
+            },
+        );
+        assert_eq!(stair.unwrap().1, StairSource::Rendered);
+        let mut elsewhere = on_step;
+        elsewhere.simorg = [40.0, 0.0, 16.0];
+        let (_, stair) = stair_at(
+            LOW,
+            StairFrame {
+                view: &elsewhere,
+                ..asked
+            },
+        );
+        assert_eq!(stair.unwrap().1, StairSource::Rendered);
+    }
+
+    #[test]
+    fn a_dead_or_spectated_view_leaves_the_state_alone() {
+        let mut dead = view([0.0, 0.0, 22.0], [0.0, 0.0, 30.0], 0.0);
+        dead.health = 0;
+        let (state, stair) = stair_at(LOW, frame(&dead, true, true));
+        assert_eq!(state, LOW);
+        assert_eq!(stair, Some((0.0, StairSource::Rendered)));
+        // A teammate's eye: nothing drawn either.
+        let watched = view([0.0, 0.0, 52.0 + NUDGE], [0.0, 0.0, 30.0], 0.0);
+        let spectated = StairFrame {
+            spectating: true,
+            ..frame(&watched, true, true)
+        };
+        assert_eq!(stair_at(LOW, spectated), (LOW, None));
+        // The recorder's own living eye on the same frame does step it.
+        let (state, _) = stair_at(LOW, frame(&watched, true, true));
+        assert_ne!(state, LOW);
+    }
+
+    #[test]
+    fn outside_a_shake_or_after_a_seek_the_state_is_read_off_the_view() {
+        // The recorded eye 6 under where it stands at 30.
+        let eye = view([0.0, 0.0, 30.0 + 22.0 - 6.0 + NUDGE], [0.0, 0.0, 30.0], 0.0);
+        let (state, stair) = stair_at(LOW, frame(&eye, true, false));
+        assert_eq!(stair, None, "nothing to take out");
+        assert!((state.oldz - 24.0).abs() < 1e-4, "{state:?}");
+        // A seek inside a shake: read again, nothing carried from before.
+        let (state, stair) = stair_at(LOW, frame(&eye, false, true));
+        assert!((state.oldz - 24.0).abs() < 1e-4, "{state:?}");
+        assert_eq!(stair, Some((0.0, StairSource::Rendered)));
     }
 
     #[test]

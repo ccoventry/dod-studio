@@ -12,6 +12,19 @@
 //! still, so the first frame after a respawn sees seconds gone by and draws
 //! no smoothing.
 //!
+//! "His own living view" is read two ways, because the two paths below have
+//! different facts to hand. The recorded frames ([`RecordedFrames`], read
+//! out of the file) count a frame as his when `health > 0`, not spectating
+//! and no intermission: the file holds no `g_iUser1`, which only
+//! `svc_clientdata` carries. The rendered frames ([`carry`]) also leave out
+//! a first-person view of a teammate (`g_iUser1` set, read live). The two
+//! differ on real frames: 121,406 recorded frames outside shakes in the 38
+//! demos below have `health > 0` with the eye more than 8 units off the
+//! body. Measured at the 1,055 respawns outside shakes, the recorded path
+//! draws what the recorder's eye shows at 1,053; at 2 (`solifotw-gaul1`
+//! 6:30:02, `solifotw-purdy2` 21:40:10) it draws 7.7 under an eye that does
+//! not dip, most likely the client following a watched teammate.
+//!
 //! While a shake runs, `screen_effects::unshake` rebuilds the recorded eye
 //! from the recorded body, and the height it needs is this smoothing. The
 //! live `V_CalcRefdef`'s cannot stand in for it: it runs on the live body,
@@ -28,11 +41,14 @@
 //! enough: the demo player hands over the body blended between two recorded
 //! frames, with the later one's time and `onground`, so a body that drops
 //! and steps up within one or two recorded frames (a crouch ending on a
-//! step, a landing at the foot of one) never shows its low point, and the
-//! step drew 8-10 units too high for 4 frames (`ktps9w9-m00cat-clinic-m2-
-//! harr-allies`, 5:16:02 on the viewdemo bar). Until the demo has been read,
-//! or where it can't be, [`carry`] runs the same code on the rendered frames
-//! instead.
+//! step, a landing at the foot of one) never shows its low point: worked
+//! out on the rendered frames, the step draws 8-10 units too high for 4
+//! frames (`ktps9w9-m00cat-clinic-m2-harr-allies`, 5:16:02 on the viewdemo
+//! bar). Until the demo has been read, or where it can't be, [`carry`] runs
+//! the same code on the rendered frames instead.
+//!
+//! The lookup finds every rendered frame under `viewdemo`. Under `playdemo`
+//! many renders miss it and draw [`carry`]'s answer (#1765).
 //!
 //! Checked over 38 POV demos from 25 players (the 36 `solifotw-*` demos,
 //! `ktps9w9-m00cat-clinic-m2-harr-allies` and `wsod25_grp2_h1_stealth`,
@@ -44,10 +60,14 @@
 //!   client frame the demo didn't keep (the client smoothed from a lower
 //!   body than the last recorded one);
 //! - as the hook draws it (`--hook`, rendered frames inside shake windows at
-//!   30, 60, 120 and 300 a second), against the client's own run on the
-//!   recorded frames: 0 misses of more than 4 units at any rate from
-//!   [`RecordedFrames`], where the rendered frames alone miss 70, 21, 19 and
-//!   23 times (in 9-12 demos), the respawns among them.
+//!   30, 60, 120 and 300 a second, the body blended as the demo player
+//!   blends it), against this same code run on the recorded frames: 0
+//!   misses of more than 4 units at any rate from [`RecordedFrames`], which
+//!   shows the lookup and the blend are right (the bullet above is what
+//!   shows the code matches the recorder). [`carry`] on the rendered frames
+//!   misses 66, 18, 19 and 23 times (in 9-12 demos), the respawns among them;
+//!   the hook before #1754's review, which read its state off every frame
+//!   outside a shake, missed 70, 21, 19 and 23.
 //!
 //! In water (`waterlevel` 2 or more) the client also moves the eye by a
 //! water offset (`client.dll+0x4f545`..`+0x4f6a6`), which is not worked out
@@ -66,6 +86,13 @@ const MAX: f32 = 18.0;
 const OFF_THE_LINE: f32 = 1.0;
 /// Two recorded bodies closer than this tell no blend.
 const STILL: f32 = 1e-3;
+/// The most recorded frames [`RecordedFrames`] keeps: 2 million is 48 MB at
+/// 24 bytes a frame, over 6 hours of demo at the 88 frames a second the 38
+/// demos below average (they keep 107,893 to 149,791 each). Past it the
+/// later frames are not kept and their lookups draw [`carry`]'s answer, so
+/// a demo of days at 250 frames a second can't ask the 32-bit game for one
+/// block of hundreds of MB.
+const MAX_FRAMES: usize = 2_000_000;
 
 /// One recorded view, as the smoothing reads it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,20 +185,41 @@ struct Drawn {
 
 /// A demo's recorded frames, in file order, each with the stair smoothing
 /// the recorder's client drew on it. [`Self::finish`] once the last is in.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RecordedFrames {
     frames: Vec<Drawn>,
     /// `frames`' indices in the order of their time, for [`Self::at`]: the
     /// client clock is not in file order through a whole demo (it starts
-    /// over in some, `solifotw-bewton`, where nearly every lookup by file
-    /// order failed).
+    /// over in some, `solifotw-bewton`, where a lookup in file order misses
+    /// nearly every frame).
     by_time: Vec<u32>,
     /// The client's state after the last frame pushed; `None` before the
     /// first living one.
     state: Option<Stair>,
+    /// The most frames kept ([`MAX_FRAMES`]).
+    ceiling: usize,
+    /// Set once a frame could not be kept: the ceiling was reached or the
+    /// room for it could not be had. No later frame is kept.
+    full: bool,
+}
+
+impl Default for RecordedFrames {
+    fn default() -> Self {
+        Self::with_ceiling(MAX_FRAMES)
+    }
 }
 
 impl RecordedFrames {
+    fn with_ceiling(ceiling: usize) -> Self {
+        Self {
+            frames: Vec::new(),
+            by_time: Vec::new(),
+            state: None,
+            ceiling,
+            full: false,
+        }
+    }
+
     /// Runs the client's smoothing on the next recorded frame and keeps the
     /// result. A frame that is not the recorder's own living eye keeps 0 and
     /// leaves the state where it was, as the client does.
@@ -179,8 +227,16 @@ impl RecordedFrames {
     /// Frames before the first living one are not kept: nothing is drawn
     /// from them, and an HLTV demo, whose views are never a living
     /// recorder's, keeps none (60,810 frames, 1.4 MB, in a 33-minute half).
+    /// Nor is a frame whose time is not a number, which no lookup can find
+    /// and which would sort among the others unpredictably.
     pub(crate) fn push(&mut self, sample: &Sample) {
-        if self.frames.is_empty() && !sample.own_eye {
+        if self.full || !sample.time.is_finite() || (self.frames.is_empty() && !sample.own_eye) {
+            return;
+        }
+        // The room is asked for before it is used: a failed allocation in
+        // the game's process would end the game.
+        if self.frames.len() >= self.ceiling || self.frames.try_reserve(1).is_err() {
+            self.full = true;
             return;
         }
         let stair = match (self.state, sample.own_eye) {
@@ -206,23 +262,30 @@ impl RecordedFrames {
     /// The next frames start a directory entry of their own (the loading
     /// one's end, a new playback stretch): the first living one is read off
     /// its recorded eye, as the first of the demo is, rather than carried
-    /// on from frames the demo player never plays into it (the LOADING
-    /// entry's last frame gave the first playback frame -18 in
-    /// `solifotw-stamp2`).
+    /// on from frames the demo player never plays into it (carried on from
+    /// the LOADING entry's last frame, the first playback frame of
+    /// `solifotw-stamp2` draws -18).
     pub(crate) fn new_segment(&mut self) {
         self.state = None;
     }
 
     /// Sorts the frames by time for [`Self::at`], which finds nothing
-    /// before, and gives back the room they were read into. A demo past
-    /// `u32::MAX` frames (years of it) keeps only the frames that fit.
+    /// before, and gives back the room they were read into. When the room
+    /// for the sort can't be had, keeps nothing, so every lookup draws
+    /// [`carry`]'s answer.
     pub(crate) fn finish(&mut self) {
-        self.frames.truncate(u32::MAX as usize);
         self.frames.shrink_to_fit();
-        let mut by_time: Vec<u32> = (0..self.frames.len())
-            .filter_map(|i| u32::try_from(i).ok())
-            .collect();
-        by_time.sort_by(|a, b| self.time_of(*a).total_cmp(&self.time_of(*b)));
+        let mut by_time: Vec<u32> = Vec::new();
+        if by_time.try_reserve_exact(self.frames.len()).is_err() {
+            self.frames = Vec::new();
+            return;
+        }
+        // The ceiling keeps the count far under `u32::MAX`.
+        by_time.extend((0..self.frames.len()).filter_map(|i| u32::try_from(i).ok()));
+        // Unstable needs no room of its own; the index keeps equal times in
+        // file order.
+        by_time
+            .sort_unstable_by(|a, b| self.time_of(*a).total_cmp(&self.time_of(*b)).then(a.cmp(b)));
         self.by_time = by_time;
     }
 
@@ -272,11 +335,14 @@ impl RecordedFrames {
                     best = Some((offset, stair));
                 }
             }
-            if best.is_none() && distance(frame.body, body) <= OFF_THE_LINE {
-                best = Some((0.0, frame.stair));
-            }
         }
         best.map(|(_, stair)| stair)
+    }
+
+    /// Every kept frame as (time, body, offset drawn), in file order.
+    #[cfg(test)]
+    pub(crate) fn drawn(&self) -> impl Iterator<Item = (f32, [f32; 3], f32)> + '_ {
+        self.frames.iter().map(|f| (f.time, f.body, f.stair))
     }
 }
 
@@ -644,5 +710,105 @@ mod tests {
             1e-3,
         );
         assert!(frames.at(f32::NAN, [0.0, 0.0, 16.0]).is_none());
+    }
+
+    #[test]
+    fn a_table_past_its_ceiling_keeps_no_more_frames() {
+        let mut frames = RecordedFrames::with_ceiling(3);
+        for i in 0..6 {
+            frames.push(&at(i as f32 * 16.0, 0.0, 1.0 + i as f32 * 0.01));
+        }
+        assert_eq!(frames.len(), 3);
+        frames.finish();
+        // The kept frames are still found, the ones past them are not.
+        close(
+            frames.at(1.01, [0.0, 0.0, 16.0]).unwrap(),
+            -16.0 + 0.01 * SPEED,
+            1e-3,
+        );
+        assert!(frames.at(1.04, [0.0, 0.0, 64.0]).is_none());
+        // The default ceiling is the one the module documents.
+        assert_eq!(RecordedFrames::default().ceiling, MAX_FRAMES);
+    }
+
+    #[test]
+    fn a_frame_with_no_time_is_not_kept_and_hides_no_other() {
+        for nan in [f32::NAN, -f32::NAN] {
+            let mut frames = RecordedFrames::default();
+            frames.push(&at(0.0, 0.0, 1.0));
+            frames.push(&at(0.0, 0.0, nan));
+            frames.push(&at(16.0, 0.0, 1.01));
+            frames.push(&at(16.0, 0.0, 1.02));
+            assert_eq!(frames.len(), 3);
+            frames.finish();
+            for (time, z) in [(1.0, 0.0), (1.01, 16.0), (1.02, 16.0)] {
+                assert!(frames.at(time, [0.0, 0.0, z]).is_some(), "{nan} {time}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_death_then_a_spawn_higher_up_is_smoothed_in_the_recorded_frames() {
+        // As `carry` does: dead for 0.05 s, the state stands still, and the
+        // spawn 30 higher trails by the most.
+        let mut frames = RecordedFrames::default();
+        frames.push(&at(0.0, 0.0, 20.0));
+        frames.push(&dead(-40.0, 20.03));
+        frames.push(&at(30.0, 0.0, 20.05));
+        frames.finish();
+        close(frames.at(20.05, [0.0, 0.0, 30.0]).unwrap(), -18.0, 1e-4);
+    }
+
+    #[test]
+    fn the_first_living_frame_draws_its_own_recorded_eye() {
+        let mut frames = RecordedFrames::default();
+        frames.push(&dead(0.0, 0.99));
+        frames.push(&at(50.0, -7.0, 1.0));
+        // The next a step sideways, so the two lines through it differ.
+        let mut next = at(50.0, 0.0, 1.01);
+        next.body[0] = 10.0;
+        frames.push(&next);
+        frames.finish();
+        // With no frame before it, found through the pair with the next.
+        close(frames.at(1.0, [0.0, 0.0, 50.0]).unwrap(), -7.0, 1e-4);
+        // And the next climbs on from there.
+        close(
+            frames.at(1.01, [10.0, 0.0, 50.0]).unwrap(),
+            -7.0 + 0.01 * SPEED,
+            1e-3,
+        );
+    }
+
+    #[test]
+    fn a_lone_frame_gives_nothing() {
+        // No neighbour to blend with: the caller works it out itself.
+        let mut frames = RecordedFrames::default();
+        frames.push(&at(0.0, -5.0, 1.0));
+        frames.finish();
+        assert!(frames.at(1.0, [0.0, 0.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn of_two_frames_with_one_time_the_nearer_line_wins() {
+        let mut frames = RecordedFrames::default();
+        // The first stretch: a 16-unit step at 1.01.
+        for (time, z) in [(1.0, 0.0), (1.01, 16.0), (1.02, 16.0)] {
+            frames.push(&at(z, 0.0, time));
+        }
+        // A later stretch whose clock repeats 1.01 standing at 16.6, level.
+        frames.new_segment();
+        for (time, z) in [(2.0, 16.6), (1.01, 16.6)] {
+            frames.push(&at(z, 0.0, time));
+        }
+        frames.finish();
+        // 0.5 off the first stretch's lines, 0.1 off the second's: the
+        // second's level 0, not the first's step.
+        assert_eq!(frames.at(1.01, [0.0, 0.0, 16.5]), Some(0.0));
+        // Half a unit off the only line through it is still that moment.
+        close(
+            frames.at(1.02, [0.5, 0.0, 16.0]).unwrap(),
+            -16.0 + 0.02 * SPEED,
+            1e-3,
+        );
     }
 }
