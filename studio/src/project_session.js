@@ -32,7 +32,7 @@ import { STRINGS } from './strings.js';
 import { projectSaveDialogOptions, projectCopyDialogOptions, PROJECT_OPEN_FILTERS } from './project_file_type.js';
 import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
-import { unsavedTargetLine } from './unsaved_target.js';
+import { unsavedTargetLine, fillUnsavedPrompt } from './unsaved_target.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
  *  save means, stay up: long enough to read a whole path. */
@@ -540,10 +540,19 @@ export function createProjectSession({
   let pendingUnsavedChangesResolve = null;
   const unsavedChangesModal = document.querySelector('#unsaved-changes-modal');
 
-  function requestUnsavedChangesConfirmation() {
+  // The line saying what Save would do: the loaded project file, a copy of
+  // it when this build can't save over it, or that there is no project yet.
+  function saveTargetLine() {
+    return unsavedTargetLine(currentSessionPath, { needsCopy: !canSaveOver(openedFile) });
+  }
+
+  // `closing`: the prompt guards closing Studio, so it says "Close"; for every
+  // other caller it says "Save" / "Don't Save". A request made while a prompt
+  // is open answers the first as Cancel, so its caller is not left waiting.
+  function requestUnsavedChangesConfirmation({ closing = false } = {}) {
+    pendingUnsavedChangesResolve?.(false);
     if (unsavedChangesModal) {
-      const target = document.querySelector('#unsaved-changes-target');
-      if (target) target.textContent = unsavedTargetLine(currentSessionPath);
+      fillUnsavedPrompt({ closing, projectPath: currentSessionPath, needsCopy: !canSaveOver(openedFile) });
       unsavedChangesModal.style.display = 'flex';
     }
     return new Promise(resolve => { pendingUnsavedChangesResolve = resolve; });
@@ -574,6 +583,7 @@ export function createProjectSession({
     saveProjectSession,
     needsSavePrompt,
     requestUnsavedChangesConfirmation,
+    saveTargetLine,
     openProject,
     confirmReplaceProject,
     loadProjectFile,

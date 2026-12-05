@@ -69,6 +69,75 @@ test('the unsaved-changes prompt names the loaded project, or says there is none
   await page.locator('#unsaved-changes-cancel-btn').click();
 });
 
+test("the prompt says Save and Dont Save when nothing closes, and the close wording only when closing (#1747)", async ({ page }) => {
+  await gotoHarness(page, ['D:/projects/monday.json']);
+  await page.evaluate(() => window.__markDirty());
+  await openRecentMenu(page);
+  await page.locator('.recent-project-item').click();
+  await expect(page.locator('#unsaved-changes-summary')).toHaveText('DoD Studio has unsaved changes. Save your session first?');
+  await expect(page.locator('#unsaved-changes-save-btn')).toHaveText('Save');
+  await expect(page.locator('#unsaved-changes-discard-btn')).toHaveText("Don't Save");
+  await page.locator('#unsaved-changes-cancel-btn').click();
+
+  await page.evaluate(() => { window.__closing = window.__request({ closing: true }); });
+  await expect(page.locator('#unsaved-changes-summary')).toHaveText('DoD Studio has unsaved changes. Save your session before closing?');
+  await expect(page.locator('#unsaved-changes-save-btn')).toHaveText('Save & Close');
+  await expect(page.locator('#unsaved-changes-discard-btn')).toHaveText('Close Without Saving');
+  await page.locator('#unsaved-changes-cancel-btn').click();
+  expect(await page.evaluate(() => window.__closing)).toBe(false);
+});
+
+test('a project this build may not save over says Save will make a copy (#1747)', async ({ page }) => {
+  await gotoHarness(page, ['D:/projects/monday.json', 'D:/projects/old/wsod25.json']);
+  await page.evaluate(() => { window.__project = { version: '0.12.0', schema: 2, saveNeeds: 2, demos: [] }; });
+  await openRecentMenu(page);
+  await page.locator('.recent-project-item').first().click();
+  await expect(page.locator('#session-file-indicator')).toHaveText('monday.json');
+  await page.evaluate(() => window.__markDirty());
+  await expect(page.locator('#unsaved-changes-modal')).toBeHidden();
+  await openRecentMenu(page);
+  await page.locator('.recent-project-item').nth(1).click();
+  await expect(page.locator('#unsaved-changes-target')).toHaveText('monday.json was saved by a newer DoD Studio, so Save will ask where to put a copy.');
+  await expect(page.locator('#unsaved-changes-target')).not.toContainText('Save writes to');
+  await page.locator('#unsaved-changes-cancel-btn').click();
+});
+
+test('a very long project name wraps inside the prompt (#1747)', async ({ page }) => {
+  await gotoHarness(page, ['D:/projects/monday.json']);
+  const long = `${'x'.repeat(120)}.dodstudio`;
+  await page.evaluate((name) => {
+    window.__project = { version: '0.12.0', demos: [] };
+    return window.__recent.load([`D:/projects/${name}`, 'D:/projects/monday.json']);
+  }, long);
+  await openRecentMenu(page);
+  await page.locator('.recent-project-item').first().click();
+  await expect(page.locator('#session-file-indicator')).toBeVisible();
+  await page.evaluate(() => {
+    window.__markDirty();
+    document.querySelector('#unsaved-changes-modal').style.cssText = 'display:block;width:480px';
+    window.__request();
+  });
+  const fits = await page.evaluate(() => {
+    const el = document.querySelector('#unsaved-changes-target');
+    return { wraps: el.scrollWidth <= el.clientWidth, text: el.textContent.includes('xxxx') };
+  });
+  expect(fits).toEqual({ wraps: true, text: true });
+});
+
+test('a second request while the prompt is open answers the first as Cancel, so nobody waits for ever (#1747)', async ({ page }) => {
+  await gotoHarness(page, ['D:/projects/monday.json']);
+  const outcomes = await page.evaluate(async () => {
+    const seen = [];
+    const first = window.__request().then((o) => seen.push(['first', o]));
+    const second = window.__request({ closing: true }).then((o) => seen.push(['second', o]));
+    await first;
+    document.querySelector('#unsaved-changes-discard-btn').click();
+    await second;
+    return seen;
+  });
+  expect(outcomes).toEqual([['first', false], ['second', 'discard']]);
+});
+
 test('a file that is gone is dimmed, and choosing it offers to remove it', async ({ page }) => {
   await gotoHarness(page, ['D:/projects/monday.json', 'D:/projects/gone.json']);
   await page.evaluate(() => { window.__missing = ['D:/projects/gone.json']; });

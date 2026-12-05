@@ -14,9 +14,10 @@ import { STRINGS } from './strings.js';
 /**
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue, replaceDemos(demos) main.js's replaceScannedDemos,
- *   and saveProjectSession() for the modal's Save Session First.
+ *   saveProjectSession() for the modal's Save Session First, and
+ *   saveTargetLine() the line saying which project file that writes.
  */
-export function createQueueActions({ getDemos, replaceDemos, saveProjectSession }) {
+export function createQueueActions({ getDemos, replaceDemos, saveProjectSession, saveTargetLine = () => '' }) {
   // One-line callout appended to Clear actions' toasts/summaries whenever an
   // active search filter narrowed what got acted on, so "Clear All" (etc.)
   // doesn't silently do less than its name implies without the user noticing.
@@ -93,6 +94,9 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession 
         : STRINGS.MAIN.clearSummaryUntracked(verb, targets.length, plural)
       ) + (filterNote || '');
     }
+    // Save Session First writes the open project, so it says which (#1747).
+    const targetEl = document.querySelector('#clear-all-target');
+    if (targetEl) targetEl.textContent = saveTargetLine();
     if (clearAllModal) clearAllModal.style.display = 'flex';
     return new Promise(resolve => { pendingConfirmResolve = resolve; });
   }

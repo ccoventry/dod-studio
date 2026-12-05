@@ -5222,3 +5222,10 @@ input.field-invalid { border-color: var(--danger-light); }
 #blender-frames-input {
   min-width: 22em;
 }
+
+/* The line under a save prompt's question names the project file, whose name
+   can be long with no space to break at (#1747). */
+#unsaved-changes-target,
+#clear-all-target {
+  overflow-wrap: anywhere;
+}
