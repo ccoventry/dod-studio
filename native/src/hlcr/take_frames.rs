@@ -268,6 +268,56 @@ pub async fn run_ffmpeg_watched(
     args: &[String],
     cancel: &AtomicBool,
     timeout: Duration,
+    on_line: impl FnMut(&str),
+) -> Result<FfmpegRun, String> {
+    run_ffmpeg_stall_watched(ffmpeg, args, cancel, timeout, None, on_line).await
+}
+
+/// Whether a progress line says FFmpeg moved on: `frame=` or `out_time_us=`
+/// with a value other than the last one seen (`last`, updated). Other lines
+/// (and `N/A` times before the first frame) are not progress.
+pub fn progress_advanced(last: &mut (Option<String>, Option<String>), line: &str) -> bool {
+    let (slot, value) = if let Some(v) = line.strip_prefix("frame=") {
+        (&mut last.0, v)
+    } else if let Some(v) = line.strip_prefix("out_time_us=") {
+        (&mut last.1, v)
+    } else {
+        return false;
+    };
+    let value = value.trim();
+    if value == "N/A" || slot.as_deref() == Some(value) {
+        return false;
+    }
+    *slot = Some(value.to_string());
+    true
+}
+
+/// Whether a pass whose progress last advanced at `last_advance` has been
+/// quiet for longer than `limit` at `now`.
+pub fn stalled(last_advance: Instant, now: Instant, limit: Duration) -> bool {
+    now.saturating_duration_since(last_advance) > limit
+}
+
+/// How long one turn of the watch loop may take before it is read as the
+/// PC having slept rather than as FFmpeg being quiet; the loop turns every
+/// 16 ms.
+const PAUSE_TURN: Duration = Duration::from_secs(30);
+
+/// Whether the time between two turns of the watch loop says the PC slept.
+pub fn paused(previous_turn: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(previous_turn) > PAUSE_TURN
+}
+
+/// [`run_ffmpeg_watched`] that also stops FFmpeg when its `-progress` report,
+/// once it has begun, hasn't advanced for `stall` (a hung file), whatever
+/// time is left of `timeout` (#1682). Before the first progress block only
+/// `timeout` applies.
+pub async fn run_ffmpeg_stall_watched(
+    ffmpeg: &Path,
+    args: &[String],
+    cancel: &AtomicBool,
+    timeout: Duration,
+    stall: Option<Duration>,
     mut on_line: impl FnMut(&str),
 ) -> Result<FfmpegRun, String> {
     let mut cmd = Command::new(ffmpeg);
@@ -292,16 +342,33 @@ pub async fn run_ffmpeg_watched(
     let stdout = tokio::spawn(read_lines(child.stdout.take(), line_tx));
     let stderr = tokio::spawn(read_all(child.stderr.take()));
     let started = Instant::now();
+    // None until FFmpeg's first progress block: it prints none until every
+    // mapped stream has produced a frame, which a late-starting sound track
+    // can delay for minutes of healthy decoding (#1682).
+    let mut last_advance: Option<Instant> = None;
+    let mut last_turn = started;
+    let mut last_seen = (None, None);
     let mut out = String::new();
-    let mut take_lines = |out: &mut String| {
+    let mut take_lines = |out: &mut String| -> bool {
+        let mut advanced = false;
         while let Ok(line) = line_rx.try_recv() {
+            advanced |= progress_advanced(&mut last_seen, &line);
             on_line(&line);
             out.push_str(&line);
             out.push('\n');
         }
+        advanced
     };
     let status = loop {
-        take_lines(&mut out);
+        let now = Instant::now();
+        if take_lines(&mut out) {
+            last_advance = Some(now);
+        } else if paused(last_turn, now) {
+            // The PC slept (or Studio was frozen): FFmpeg's quiet then says
+            // nothing about FFmpeg.
+            last_advance = last_advance.map(|_| now);
+        }
+        last_turn = now;
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill().await;
             return Err(cancelled_error());
@@ -309,6 +376,12 @@ pub async fn run_ffmpeg_watched(
         if started.elapsed() > timeout {
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_timed_out(timeout.as_secs()));
+        }
+        if let (Some(limit), Some(advanced)) = (stall, last_advance)
+            && stalled(advanced, Instant::now(), limit)
+        {
+            let _ = child.kill().await;
+            return Err(crate::messages::take_frames_stalled(limit.as_secs()));
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -319,7 +392,7 @@ pub async fn run_ffmpeg_watched(
     };
     // The pipe closes with the process; what it wrote last is read here.
     let _ = stdout.await;
-    take_lines(&mut out);
+    let _ = take_lines(&mut out);
     Ok(FfmpegRun {
         success: status.success(),
         stdout: out,
@@ -365,7 +438,17 @@ pub async fn probe_video(
     let info = crate::hlcr::combine::parse_report(&video.to_string_lossy(), &run.stderr)
         .filter(|i| i.duration_secs > 0.0)
         .ok_or_else(|| crate::messages::take_frames_no_length(video.display()))?;
-    Ok((info.duration_secs, info.fps.parse::<f64>().ok()))
+    Ok((info.duration_secs, parse_rate(&info.fps)))
+}
+
+/// A frame rate as FFmpeg prints it: a number, or a whole thousand with a
+/// `k` (`1k` is 1000 fps).
+pub fn parse_rate(text: &str) -> Option<f64> {
+    let text = text.trim();
+    match text.strip_suffix('k') {
+        Some(thousands) => thousands.parse::<f64>().ok().map(|v| v * 1000.0),
+        None => text.parse().ok(),
+    }
 }
 
 /// Where one frame comes from.
@@ -542,6 +625,109 @@ pub fn frame_data_uri(path: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::test_support::test_ffmpeg;
+
+    #[test]
+    fn rates_as_ffmpeg_prints_them() {
+        assert_eq!(parse_rate("1k"), Some(1000.0));
+        assert_eq!(parse_rate("2k"), Some(2000.0));
+        assert_eq!(parse_rate("29.97"), Some(29.97));
+        assert_eq!(parse_rate("300"), Some(300.0));
+        assert_eq!(parse_rate(""), None);
+        assert_eq!(parse_rate("k"), None);
+    }
+
+    #[test]
+    fn only_a_changed_frame_or_time_is_progress() {
+        let mut last = (None, None);
+        assert!(!progress_advanced(&mut last, "out_time_us=N/A"));
+        assert!(progress_advanced(&mut last, "frame=10"));
+        assert!(!progress_advanced(&mut last, "frame=10"));
+        assert!(progress_advanced(&mut last, "out_time_us=500000"));
+        assert!(!progress_advanced(&mut last, "out_time_us=500000"));
+        assert!(!progress_advanced(&mut last, "speed=1x"));
+        assert!(progress_advanced(&mut last, "frame=11"));
+    }
+
+    #[test]
+    fn a_long_gap_between_turns_is_a_pause() {
+        let t = Instant::now();
+        assert!(!paused(t, t + Duration::from_millis(16)));
+        assert!(paused(t, t + Duration::from_secs(31)));
+    }
+
+    #[test]
+    fn stalled_after_the_limit() {
+        let t = Instant::now();
+        let limit = Duration::from_secs(300);
+        assert!(!stalled(t, t + Duration::from_secs(299), limit));
+        assert!(stalled(t, t + Duration::from_secs(301), limit));
+    }
+
+    /// A child that reports once and then goes quiet is stopped by the stall
+    /// watch long before the total limit.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_quiet_child_is_stopped_as_stalled() {
+        let args: Vec<String> = [
+            "-NoProfile",
+            "-Command",
+            "Write-Output 'frame=1'; Start-Sleep -Seconds 90",
+        ]
+        .map(String::from)
+        .to_vec();
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let err = run_ffmpeg_stall_watched(
+            Path::new("powershell.exe"),
+            &args,
+            &cancel,
+            // Well above PowerShell's start-up on a loaded runner: the stall
+            // clock starts at its first line, so only this limit can race it.
+            Duration::from_secs(60),
+            Some(Duration::from_secs(2)),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, crate::messages::take_frames_stalled(2));
+        assert!(started.elapsed() < Duration::from_secs(55));
+    }
+
+    /// A child whose progress keeps moving is never stopped, however long it
+    /// runs against the stall limit (the reset of the stall clock).
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_child_that_keeps_moving_is_not_stalled() {
+        let script = "1..10 | ForEach-Object { Write-Output \"frame=$_\"; [Console]::Out.Flush(); Start-Sleep -Milliseconds 500 }";
+        let run = run_stall_child(script, 4).await.unwrap();
+        assert!(run.success);
+    }
+
+    /// Nothing is judged before the first progress block, which FFmpeg holds
+    /// back until every stream has a frame.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_late_first_line_is_not_a_stall() {
+        let script = "Start-Sleep -Seconds 4; Write-Output 'frame=1'";
+        let run = run_stall_child(script, 2).await.unwrap();
+        assert!(run.success);
+    }
+
+    #[cfg(windows)]
+    async fn run_stall_child(script: &str, stall_secs: u64) -> Result<FfmpegRun, String> {
+        let args: Vec<String> = ["-NoProfile", "-Command", script]
+            .map(String::from)
+            .to_vec();
+        run_ffmpeg_stall_watched(
+            Path::new("powershell.exe"),
+            &args,
+            &AtomicBool::new(false),
+            Duration::from_secs(120),
+            Some(Duration::from_secs(stall_secs)),
+            |_| {},
+        )
+        .await
+    }
 
     /// A frame check's FFmpeg ends with Studio (#1496): while it runs, it is
     /// in Studio's job. `waitfor` stands in for FFmpeg, since what's checked

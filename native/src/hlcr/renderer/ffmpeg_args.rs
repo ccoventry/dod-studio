@@ -383,6 +383,7 @@ mod tests {
             clip_tag: None,
             resumable_renders: true,
             live_thread_share: Default::default(),
+            segment_runners: Default::default(),
         }
     }
 

@@ -2,7 +2,7 @@
 
 The engine reading behind `goldsrc-hooks/src/spray.rs` (HD sprays) and `goldsrc-hooks/src/spray_hltv.rs` (sprays in HLTV demos), from #428's offline pass (2026-10). How Studio and the console use it is in `docs/dodstudio_commands.md`; this file is the why.
 
-Bases: pre-Anniversary `hw.dll` 0x1d00000, 25th Anniversary `hw.dll` 0x10000000. Offsets below are `hw+`. [verified] = read in the disassembly of both builds; [inferred] = from the leaked-engine names and structure, not re-read. `goldsrc-hooks/tools/verify_hltv_spray_offsets.py` (with `--anniversary`) checks the HLTV offsets and registers against both builds. The 25th Anniversary movies install's `hw.dll` is byte-identical to stock's.
+Bases: pre-Anniversary `hw.dll` 0x1d00000, 25th Anniversary `hw.dll` 0x10000000. Offsets below: `+0x...` is an offset from the base (`hw+`); a bare `0x...` is an absolute address in the loaded image (base + offset: PRE `0x1d00000` and up, POST `0x10000000` and up). [verified] = read in the disassembly of both builds; [inferred] = from the leaked-engine names and structure, not re-read. `goldsrc-hooks/tools/verify_hltv_spray_offsets.py` (with `--anniversary`) checks the HLTV offsets and registers against both builds. The 25th Anniversary movies install's `hw.dll` is byte-identical to stock's.
 
 ## 1. Where a player's spray becomes a GL texture
 
@@ -16,7 +16,7 @@ Chain (same shape on both builds; a call per line):
 | `Draw_ValidateCustomLogo(wad, buf, lump)` | +0x30280 | +0x1bf6d0 | `cacheExtra == 0x20`; width, height each 1..256 (`"Bad cached wad tex size %ux%u"`); `offsets[0] + mips + 0x28 < lump->size + cacheExtra`; `offsets[i+1] == offsets[i] + mip_i` for the four mips; palette count 0..256 (POST: `<= 256` unsigned); `offsets[3] + mip3 + 2 + 3*palsize <= size` |
 | `Draw_MiptexTexture(wad, buf)` | +0x3f210 | +0x23b6c0 | `tex = buf` (`texture_t`), `mip = buf + 0x20`; `memcpy(tex->name, mip->name, 16)`; `tex->width/height = mip's`; `tex->offsets[i] = mip->offsets[i] + 0x20`; `pix = tex + offsets[0]`; `pal = pix + w*h*85/64 + 2`; **if `gfCustomBuild`: `strncpy(tex->name, szCustName, 15)`**; if `pal[255] == (0,0,255)`: **`tex->name[0] = '{'`**, `iType = 1` (TEX_TYPE_ALPHA) else **`tex->name[0] = '}'`**, `iType = 3` (ALPHA_GRADIENT) and, when custom, an existing GL texture of the same name is unloaded (PRE +0x3e970 walks the 0x54-byte `gltexture_t` table at 0x2c601e0; POST inlines the walk, table 0x10e5b740, count 0x10e5b728); then `GL_LoadTexture(tex->name, GLT_DECAL=1, w, h, pix, mipmap=1, iType, pal)` -> `GL_LoadTexture2` (PRE +0x3efa0 -> +0x3ec60; POST +0x23c0d0); `tex->gl_texturenum = result` |
 
-The cache pic name: `CustomDecal_Init`'s per-lump loop names each lump `sprintf("%03i%02i", playernum, lumpIndex)` (PRE +0x2f930 with the format at 0x13ef80; POST uses the same format string at 0x2badf0, refs +0x1be439 and +0x1be554) [verified]. So the identifier reaching `GL_LoadTexture2` for a custom spray is **6 chars: `{` or `}` then `%03i%02i`**: player slot (0-based) and lump index (`{00100` = player 1's one lump). The validation pass at connect uses playernum -2 (`{-0200`).
+The cache pic name: `CustomDecal_Init`'s per-lump loop names each lump `sprintf("%03i%02i", playernum, lumpIndex)` (PRE +0x2f930 with the format at +0x13ef80; POST uses the same format string at +0x2badf0, refs +0x1be439 and +0x1be554) [verified]. So the identifier reaching `GL_LoadTexture2` for a custom spray is **6 chars: `{` or `}` then `%03i%02i`**: player slot (0-based) and lump index (`{00100` = player 1's one lump). The validation pass at connect uses playernum -2 (`{-0200`).
 
 What follows from it:
 
@@ -28,13 +28,13 @@ What follows from it:
 
 ### WAD and HPAK facts
 
-- Team spray WADs: 112x112 `{LOGO` type 0x43, lump size 17470 = 40 + mips + 2 + 768 exactly, file 17520. The stock 64x64 `tempdecal.wad` carries 2 pad bytes inside `lump->size`; the team WADs none.
+- Team spray WADs: 112x112 `{LOGO` type 0x43, lump size 17470 = 40 + mips + 2 + 768 exactly, file 17520 (measured on the six `tempdecal_<name>.wad` team WADs in the PRE install's `dod\` and `dod\logos\`: header, 4 bytes of padding, the lump at `filepos` 16, then the directory at 17488, padded to 4, plus 32). The WAD Studio writes for a spray (`wad_bytes` in `spray.rs`) puts the lump at 12, so a 112x112 one is 17516, 4 bytes under the team files; the engine's container check accepts both. The stock 64x64 `tempdecal.wad` carries 2 pad bytes inside `lump->size`; the team WADs none.
 - Container check (PRE `hw+0x2f490`): `WAD3`, exactly 1 lump, `infotableofs + 32 == size`, `disksize == size`, `filepos >= 12`, `filepos + disksize <= infotableofs`; the lump name is lowercased, its type isn't checked.
-- `custom.hpk`: every entry's stored resource MD5 equals the MD5 of its WAD bytes (checked over 216 entries in #428's offline pass, with a one-off script that was not kept). Some entries carry a palette count of 0, which `Draw_ValidateCustomLogo` accepts and `GL_Upload8` ignores (it reads 768 bytes anyway): keyed as 256 on both sides. HPAK directory: `count`, then 144-byte entries, MD5 at +77, offset/length at +136.
+- `custom.hpk`: every entry's stored resource MD5 equals the MD5 of its WAD bytes (checked over 216 entries in #428's offline pass, with a one-off script that was not kept). Some entries carry a palette count of 0, which `Draw_ValidateCustomLogo` accepts and `GL_Upload16` ignores (it reads 768 bytes anyway: PRE +0x3e630 loops to 0x300 over the palette, POST +0x23cfa0 does the same unrolled, 128 x 6 bytes; both read in the disassembly, #1626): keyed as 256 on both sides. HPAK directory: `count`, then 144-byte entries, MD5 at +77, offset/length at +136.
 
 ## 2. HLTV: `TE_PLAYERDECAL` (112) in `CL_ParseTEnt`
 
-`CL_ParseTEnt`: PRE +0x23dc0 (switch at +0x23de1, byte index table 0x26068, jump table 0x25f98), POST +0x1ade70 (switch +0x1ade9a, index table 0x1b0b14, jump table 0x1b0a44). Case 112 -> PRE **+0x245aa**, POST **+0x1ae834** [verified]:
+`CL_ParseTEnt`: PRE +0x23dc0 (switch at +0x23de1, byte index table +0x26068, jump table +0x25f98), POST +0x1ade70 (switch +0x1ade9a, index table +0x1b0b14, jump table +0x1b0a44). Case 112 -> PRE **+0x245aa**, POST **+0x1ae834** [verified]:
 
 ```
 playernum = MSG_ReadByte() - 1;  cust = (0 <= playernum < 32) ? cl.players[playernum].customdata.pNext : NULL

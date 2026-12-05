@@ -12,7 +12,10 @@ mod ffmpeg_args;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
+mod segment_board;
 mod segment_plan;
+pub mod segment_runners;
+mod segment_runs;
 mod segmented;
 pub mod thread_share;
 /// What marks a render's unfinished file name (#1439): a folder walk for
@@ -624,7 +627,9 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
     // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
     // block a plain file copy.
     if !job.is_source_copy && !is_global && (!ffmpeg_path.exists() || !ffmpeg_path.is_file()) {
-        return Err(format!("FFmpeg not found at: {}", ffmpeg_path.display()));
+        return Err(crate::messages::render::ffmpeg_not_found_at(
+            ffmpeg_path.display(),
+        ));
     }
     if !job.take_folder.exists() || !job.take_folder.is_dir() {
         return Err(format!(
@@ -1019,6 +1024,7 @@ pub fn is_exiting() -> bool {
 /// Logs what it did. Named for the renders it was written for.
 pub fn stop_renders_for_exit() {
     EXITING.store(true, Ordering::SeqCst);
+    partial_output::in_flight().mark_exiting();
     let began = std::time::Instant::now();
     match crate::sys::child_job::end_all_with_studio() {
         Ok(stopped) if !stopped.is_empty() => {

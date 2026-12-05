@@ -266,22 +266,26 @@ every pipeline shares; a hook edit is per-session code in the game's hot
 path. The hook wins only for something chosen live (a "nudge the camera
 while reviewing" control), not for a stored edit.
 
-## Files
+## What was recorded
 
-Kept out of the repo, in `D:\dodstudio-tests\unattended-2026-11-16\demoedit\`:
+The demos, clips and probe logs stayed on one machine, not in the repo; the
+measurements are repeated here, each with the file name it came from in
+brackets as a label:
 
-- `pb2_bend_ent4.dem`, `pb2_bend_recorder2.dem` (`pb2_bend_recorder.dem`: the
-  first build, without the view-model origin), `tr2_fill_ent7.dem`, with the
-  probe's logs.
-- `step1_bend_ent4_PRE.mp4` / `_POST.mp4`: original beside bent, stopwatch;
-  the swerve (13:57:80-14:01:90) is about 0.7-4.8 s on the clock.
-- `step3_recorder_PRE.mp4` / `_POST.mp4`: original beside the swerved
-  recorder (with the gun fix).
-- `step2_fill_tron_ineye_PRE_POST.mp4`: in-eye on Tron, PRE beside POST,
-  clock 0 at about 4:58:80; the made-up data ends at 3.28 s.
-- `step2_fill_tron_chase_PRE_POST.mp4`: the same in a chase camera, clock 0
-  at about 4:58:10; the made-up data ends at about 3.97 s.
-- `step1*_pre|post`, `step2*_pre|post`: the game_probe reports and frames.
+- The bent player's swerve ran 13:57:80-14:01:90, about 0.7-4.8 s on the
+  stopwatch, original beside bent, PRE and POST (`step1_bend_ent4_*.mp4`,
+  from `pb2_bend_ent4.dem`).
+- The swerved recorder, with the gun fix, original beside swerved, PRE and
+  POST (`step3_recorder_*.mp4`, from `pb2_bend_recorder2.dem`;
+  `pb2_bend_recorder.dem` was the first build, without the view-model
+  origin).
+- The filled gap, in-eye on Tron, PRE beside POST: clock 0 at about
+  4:58:80, the made-up data ends at 3.28 s (`step2_fill_tron_ineye_PRE_POST.mp4`,
+  from `tr2_fill_ent7.dem`).
+- The same fill in a chase camera: clock 0 at about 4:58:10, the made-up data
+  ends at about 3.97 s (`step2_fill_tron_chase_PRE_POST.mp4`).
+- The game_probe reports and frames of each step were kept as
+  `step1*_pre|post` and `step2*_pre|post`.
 
 Stills in the main checkout's `local\review-images\1469\`:
 `step1_bend_ent4_PRE_detail.png` (the black model in the wall at 2.16 s),

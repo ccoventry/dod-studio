@@ -4,6 +4,7 @@ Copy this to the main checkout's `local\unattended\BRIEF.md` (gitignored), fill 
 and point each agent's prompt at it. Placeholders:
 `{{DATE}}`, `{{RESULTS}}` (results folder), `{{SCRATCH}}` (the session scratchpad),
 `{{TEST_OUT}}` (one folder per pass on a data drive, e.g. `<data drive>:\dodstudio-tests\unattended-<date>`),
+`{{CARGO_TARGETS}}` (the folder holding each worktree's cargo target dir, on a data drive and outside any one pass's test output, e.g. `<data drive>:\cargo-target`),
 `{{OFF_LIMITS}}` (PRs, issues, folders and set-ups that are the user's this pass).
 
 THIS PASS: each agent pushes its OWN branch and opens its OWN PR against dev (or a stacked base, if its
@@ -38,7 +39,7 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 ## Where to work
 - Your own git worktree OUTSIDE the repo: `git worktree add <repos>\wt-<topic> -b <type>/<slug>-<issue> origin/dev`
   (existing PR branch: `-b <branch> origin/<branch>`). Never switch branches in the main checkout.
-- Own CARGO_TARGET_DIR per worktree, outside the repo, beside the pass's test output: `{{TEST_OUT}}\targets\wt-<topic>`. Set it for every cargo command.
+- Own CARGO_TARGET_DIR per worktree, outside the repo, in `{{CARGO_TARGETS}}\wt-<topic>` (not under a pass's test output: a worktree that lives across two passes would rebuild cold). Set it for every cargo command.
 - Studio builds need a hook DLL at `<worktree>\target\i686-pc-windows-msvc\release\dodstudio_goldsrc_hooks.dll`
   (your PR's own build, or a fresh `goldsrc-hooks` build from origin/dev). The main checkout's copy is STALE:
   fine only to satisfy the build script, never for a game test.

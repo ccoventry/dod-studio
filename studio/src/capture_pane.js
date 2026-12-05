@@ -5,6 +5,7 @@ import { pickPath } from './pick_path.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { confirmCrashMaps } from './crash_map_warnings.js';
 import { confirmMissingWads, showErrorBox } from './missing_wads.js';
+import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
@@ -933,7 +934,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     listeningForExternalErrors = true;
     // The missing-WAD Fatal Error names the WAD and offers it (#1592).
     listen('external_error', (event) => {
-      showErrorBox(event.payload);
+      showErrorBox(event.payload, readHlPath);
     });
     // Deleted takes free space on the Destinations drives: "Capture Output
     // Free" reads it again (the backend's free-space cache is already dropped).

@@ -105,7 +105,11 @@ export function createSetup({
         ffmpegUsable = !!result?.usable;
         ffmpegCanLink = !!result?.can_link;
         appFfmpeg = result?.app_ffmpeg || '';
-        appFfmpegProblem = result?.app_ffmpeg ? (result?.app_ffmpeg_problem || null) : null;
+        // A picked path that is not there says so, naming it (#1658); with
+        // nothing picked, an empty row is the PATH message.
+        const picked = value('#ffmpeg-override-path-input').trim();
+        const named = picked && picked.toLowerCase() !== 'ffmpeg';
+        appFfmpegProblem = result?.app_ffmpeg || named ? (result?.app_ffmpeg_problem || null) : null;
         hlaeBundledFfmpeg = result?.state?.state === 'bundled' ? (result.state.path || null) : null;
         hlaeStaleIni = staleIni(result);
       } catch {

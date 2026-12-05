@@ -29,6 +29,7 @@ import {
   cancelTakeChecks,
 } from './ipc_bridge.js';
 import { showToast } from './toast.js';
+import { listenFfmpegMissing } from './ffmpeg_missing_toast.js';
 import { streakUid, resolveTake, setVerifiedStatus } from './take_index.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
 import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
@@ -935,6 +936,9 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     const end = batchEndStatus(finished, failed, cancelled, batch.length > 0 ? durationTextMs(ended.ms) : null);
     if (!scanRunning) setRenderStatus(renderStatusEl, end.text, end.status);
   });
+
+  // #1658: once per batch, when Start finds the picked FFmpeg gone.
+  listenFfmpegMissing({ listen, showToast });
 
   if (scanRenderBtn) {
     // #954: the line counts the takes found so far, with a clock, and a

@@ -32,6 +32,7 @@ function wire({ demos = [], onChanged = vi.fn() } = {}) {
     getCheckedPaths: () => [],
     getShownPaths: () => [],
     onChanged,
+    getGamePath: () => '',
   });
   const call = listen.mock.calls.find(([name]) => name === 'review_event');
   return call[1];
@@ -86,7 +87,7 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
     const button = { addEventListener: vi.fn(), disabled: false };
     globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
     const { startReview } = initReviewMode({
-      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), settleMissingDemos: settle(list),
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => '', settleMissingDemos: settle(list),
     });
     const result = await startReview(list.map((d) => d.path), { covers: 'all' });
     return { result, sent: startHighlightReview.mock.calls[0]?.[0], list };
@@ -141,7 +142,7 @@ describe('startReview and Steam (#1598)', () => {
     const button = { addEventListener: vi.fn(), disabled: false };
     globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
     const { startReview } = initReviewMode({
-      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(),
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => '',
     });
     const result = await startReview(['C:/demos/a.dem'], { covers: 'all', fromGame });
     return { result, sent: ipc.startHighlightReview.mock.calls.length > 0, asked: ensureSteamReady.mock.calls.length, button };
@@ -188,7 +189,7 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
     const button = { addEventListener: vi.fn(), disabled: false };
     globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
     const { startReview } = initReviewMode({
-      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), leaveOutMissingWads,
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => 'C:/g/hl.exe', leaveOutMissingWads,
     });
     const result = await startReview(list.map((d) => d.path), { covers: 'all' });
     return { result, sent: startHighlightReview.mock.calls[0]?.[0] };
@@ -197,7 +198,7 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
   it('asks about every reviewed demo and reviews the rest without it', async () => {
     const leaveOut = vi.fn(async () => new Set(['C:/demos/a.dem']));
     const { sent, result } = await review(leaveOut);
-    expect(leaveOut).toHaveBeenCalledWith(['C:/demos/a.dem', 'C:/demos/b.dem']);
+    expect(leaveOut).toHaveBeenCalledWith(['C:/demos/a.dem', 'C:/demos/b.dem'], 'C:/g/hl.exe');
     expect(result).toBeNull();
     expect(sent.map((h) => h.demo)).toEqual(['C:/demos/b.dem']);
   });

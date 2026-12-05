@@ -350,13 +350,18 @@ mod tests {
     }
 
     /// A game that took commands as its launch was marked failed still gets
-    /// the review; a healthy launch keeps waiting until the game listens.
+    /// the review.
     #[test]
-    fn the_wait_sends_to_a_game_that_listens() {
+    fn the_wait_sends_to_a_game_that_listens_though_its_launch_failed() {
         assert_eq!(
             wait_and_send(&[], LAUNCH_WAIT, || true, |_| Ok(Some(7))),
             Ok(7)
         );
+    }
+
+    /// A healthy launch keeps waiting until the game listens.
+    #[test]
+    fn the_wait_keeps_trying_until_a_healthy_game_listens() {
         let tries = std::cell::Cell::new(0);
         let result = wait_and_send(
             &[],
