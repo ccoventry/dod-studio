@@ -99,6 +99,36 @@ pub fn resumable_turned(on: bool) -> String {
     )
 }
 
+/// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use
+/// it. Whether the file is there is not looked at here (a slow drive would
+/// hold up every save): a missing pick is said when a batch starts.
+pub fn ffmpeg_setting_changed(path: Option<&str>) -> String {
+    match path.map(str::trim).filter(|p| !p.is_empty()) {
+        None => "[settings] FFmpeg path now (none: bundled or PATH)".to_string(),
+        Some(p) => format!("[settings] FFmpeg path now {p}"),
+    }
+}
+
+/// A render batch runs a different FFmpeg than the setting held when its
+/// takes were queued (#1658).
+pub fn ffmpeg_path_refreshed(was: &str, now: &str) -> String {
+    format!("[render] FFmpeg changed since the takes were queued: was {was}, now {now}")
+}
+
+/// The FFmpeg picked in Configuration > Paths is not there (#1658): said once
+/// per batch and per change. `using` is the FFmpeg renders run instead, none
+/// when there is no other.
+pub fn ffmpeg_pick_missing(picked: &str, using: Option<&str>) -> String {
+    match using {
+        Some(using) => format!(
+            "[render] the FFmpeg picked in Configuration > Paths isn't there ({picked}); renders use {using}"
+        ),
+        None => format!(
+            "[render] the FFmpeg picked in Configuration > Paths isn't there ({picked}) and no other FFmpeg was found: renders will fail"
+        ),
+    }
+}
+
 pub const START_REJECTED: &str =
     "[render] start_queued_render rejected: a batch is already in progress";
 

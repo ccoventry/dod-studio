@@ -8,7 +8,8 @@
 //! the cancel that Delete Take (#644) uses so FFmpeg isn't holding a take's
 //! files open while it moves to the Recycle Bin.
 
-use crate::render_manager::{RenderManager, resolve_ffmpeg};
+use crate::render_live_ffmpeg::resolve_ffmpeg;
+use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
 use native::hlcr::take_cleanup::folder_key;

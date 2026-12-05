@@ -5,7 +5,8 @@
 // as job rows and a Start config (#770, #1178). A child module of
 // `render_manager`, which owns the job list these functions read and write.
 
-use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for, resolve_ffmpeg};
+use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for};
+use crate::render_live_ffmpeg::path_for_setting;
 use lock_recover::lock_or_recover;
 use native::hlcr::autosave::{
     RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus, RenderSessionData,
@@ -274,9 +275,7 @@ pub(super) fn recovered_config(
         )));
     }
     Ok(RenderConfig {
-        ffmpeg_path: resolve_ffmpeg(settings.ffmpeg_path.as_ref())
-            .to_string_lossy()
-            .into_owned(),
+        ffmpeg_path: path_for_setting(&settings.ffmpeg_path),
         source_folder: session.source_folder.clone(),
         export_directories: settings
             .export_directories
