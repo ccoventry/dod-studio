@@ -27,7 +27,7 @@ import { STRINGS } from './strings.js';
 
 const PLACEHOLDER = STRINGS.MAIN.SCANNING_PLEASE_WAIT_ROW;
 
-function make(queued = []) {
+function make(queued = [], extra = {}) {
   const demos = [...queued];
   const scan = createQueueScan({
     getDemos: () => demos,
@@ -39,6 +39,7 @@ function make(queued = []) {
     readScanWorkers: () => 1,
     offerIdenticalCopies: vi.fn(),
     persistAppSettings: vi.fn(),
+    ...extra,
   });
   return { scan, demos };
 }
@@ -86,6 +87,25 @@ describe('the queue table after a scan ends', () => {
     expect(h.table.innerHTML).not.toContain(PLACEHOLDER);
   });
 
+  it('a failing redraw does not hide the scan error', async () => {
+    h.scan = vi.fn().mockRejectedValue('Not found: a');
+    h.render = vi.fn(() => { throw new Error('dom gone'); });
+    const { scan } = make();
+    h.log = vi.fn();
+    expect(await scan.triggerAutoScan(['a'])).toBe(false);
+    expect(h.log).toHaveBeenCalledWith(STRINGS.MAIN.scanRedrawFailedLog(new Error('dom gone')));
+  });
+});
+
+// Several scans at once (several Split Maps, #1734) run one after another.
+describe('scans in line', () => {
+  beforeEach(() => {
+    h.table = { innerHTML: '' };
+    h.render = vi.fn();
+    h.log = () => {};
+    vi.stubGlobal('document', { querySelector: () => null });
+  });
+
   it('two scans at once (several Split Maps) run one after the other, both finish', async () => {
     let finishFirst;
     h.scan = vi.fn()
@@ -119,12 +139,50 @@ describe('the queue table after a scan ends', () => {
     expect(scan.isScanning()).toBe(false);
   });
 
-  it('a failing redraw does not hide the scan error', async () => {
-    h.scan = vi.fn().mockRejectedValue('Not found: a');
-    h.render = vi.fn(() => { throw new Error('dom gone'); });
-    const { scan } = make();
-    h.log = vi.fn();
-    expect(await scan.triggerAutoScan(['a'])).toBe(false);
-    expect(h.log).toHaveBeenCalledWith(STRINGS.MAIN.scanRedrawFailedLog(new Error('dom gone')));
+  it('an unanswered identical-copies question does not hold up the next scan', async () => {
+    const offerIdenticalCopies = vi.fn(() => new Promise(() => {}));
+    h.scan = vi.fn()
+      .mockResolvedValueOnce({ demos: [], unchanged: 0, copies: [{ path: 'x2.dem', same_as: 'x.dem', queued: true }] })
+      .mockResolvedValueOnce({ demos: [], unchanged: 1 });
+    const { scan } = make([{ path: 'x.dem' }], { offerIdenticalCopies });
+    scan.triggerAutoScan(['x2.dem'], { pickedFiles: true });
+    expect(await scan.triggerAutoScan(['b.dem'])).toBe(true);
+    expect(offerIdenticalCopies).toHaveBeenCalledTimes(1);
+  });
+
+  it('empty paths while a scan runs resolve false at once and start nothing', async () => {
+    let finishFirst;
+    h.scan = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }));
+    const { scan } = make([{ path: 'x.dem' }]);
+    const first = scan.triggerAutoScan(['a.dem']);
+    expect(await scan.triggerAutoScan([])).toBe(false);
+    finishFirst({ demos: [], unchanged: 1 });
+    expect(await first).toBe(true);
+    expect(h.scan).toHaveBeenCalledTimes(1);
+  });
+
+  it('a folder whose scan was cancelled before adding anything is not remembered, even with a scan behind it', async () => {
+    const rememberRecentFolder = vi.fn(async () => {});
+    h.scan = vi.fn()
+      .mockResolvedValueOnce({ demos: [], unchanged: 0, cancelled: true })
+      .mockResolvedValueOnce({ demos: [], unchanged: 1 });
+    const { scan } = make([{ path: 'x.dem' }], { rememberRecentFolder });
+    const added = scan.addDemoFolder('C:/demos');
+    const next = scan.triggerAutoScan(['b.dem']);
+    await added;
+    await next;
+    expect(rememberRecentFolder).not.toHaveBeenCalled();
+  });
+
+  it('a cancelled scan does not cancel the one waiting behind it', async () => {
+    h.scan = vi.fn()
+      .mockResolvedValueOnce({ demos: [], unchanged: 0, cancelled: true })
+      .mockResolvedValueOnce({ demos: [], unchanged: 1 });
+    const { scan } = make([{ path: 'x.dem' }]);
+    const first = scan.triggerAutoScan(['a.dem']);
+    const second = scan.triggerAutoScan(['b.dem']);
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(h.scan).toHaveBeenCalledTimes(2);
   });
 });
