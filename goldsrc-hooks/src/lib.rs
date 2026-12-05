@@ -486,9 +486,9 @@ fn env_level(name: &str, default: i32) -> i32 {
     .clamp(anim_fix::LEVEL_OFF, anim_fix::LEVEL_MAX)
 }
 
-/// Matching POV starts **on**: an HLTV in-eye view that plays like the
-/// player's own recording is a clear win
-/// for everyone. `ds_spec_match_pov 0` turns it off, and
+/// Matching POV starts **on**, from before the rule that a setting changing
+/// what a demo looks like defaults to off (#1740); #1770 flips it to
+/// opt-in. `ds_spec_match_pov 0` turns it off, and
 /// `GOLDSRC_HOOKS_SPEC_MATCH_POV=0` starts it off. The value lands in
 /// `anim_fix::LEVEL`, which `commands/install.rs` hands the engine as the cvar's
 /// default, and the cvar then drives every part.

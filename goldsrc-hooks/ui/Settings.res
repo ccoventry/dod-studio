@@ -218,7 +218,7 @@
 		"enabled"		"1"
 		"labelText"		"Pixel-perfect crosshair"
 		"textAlignment"		"west"
-		"helptext"		"ds_hud_crosshair_pixel_perfect: draw the crosshair at exactly its own pixels; off is the game's own draw, which gl_spriteblend 0 makes bolder."
+		"helptext"		"ds_hud_crosshair_pixel_perfect: at scale 1 gl_spriteblend does nothing; bold look: off"
 	}
 	"cvar_ds_hud_hide_voice_menus"
 	{

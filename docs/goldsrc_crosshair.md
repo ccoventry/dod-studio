@@ -488,15 +488,21 @@ before the fit (1.5 px at 4, 3.5 px at 8). Its sampling stays mirror
 symmetric either way.
 
 `ds_hud_crosshair_pixel_perfect 0`, the default, leaves the fit off (#1740):
-at scale 1 the crosshair is the engine's untouched draw, and at any other
-scale that draw zoomed about the centre corner. The fit is opt-in because it
+at scale 1 the crosshair is the engine's untouched draw (no GL call at all,
+so it is the draw without the hook), and at any other scale that draw zoomed
+about the point its middle sits on, half a pixel down and right of the
+centre corner, so the middle lands on the corner and a sheet's border comes
+out as thick on every side, as #1348 had it. The fit is opt-in because it
 changes the game's look, and it takes away what `gl_spriteblend 0`
 does to a crosshair. With blending (`gl_spriteblend 1`) the stretched draw's
 in-between pixels are half see-through and the crosshair looks soft; with the
 alpha test (`gl_spriteblend 0`) every in-between pixel whose alpha passes
 draws at full strength, so a 1 px line draws about 2 px thick: the bolder
-crosshair players set it for. Fitted, there are no in-between pixels, and
-both values draw the same picture. Measured at 1920x1080 on both builds
+crosshair players set it for, and that bold look needs the fit off. Fitted
+at scale 1, each crosshair pixel is one screen pixel, so there is nothing to
+blend and `gl_spriteblend` does nothing to the crosshair: both values draw
+the same picture. At a bigger scale the fitted art is stretched again and
+`gl_spriteblend` applies again (below). Measured at 1920x1080 on both builds
 (`k4-ktps9w1-gskill-axis`, the red `cl_xhair_style 0` crosshair and a
 `customxhair.spr` tile with a black border): fitted, the red arms are 1 px
 and identical at 0 and 1; unfitted, 2 px and solid red at 0, 2 px and
@@ -504,7 +510,8 @@ see-through at 1; the tile's border unfitted is solid black at 0 and a grey
 blur at 1. #467's sprite-upload patch plays no part: with it off and
 `gl_spriteblend 0` from launch (PRE), the same draws look the same.
 
-Measured at scale 1 on both builds (`wsod25_grp5_h1_m00cat` and
+With the fit on (`ds_hud_crosshair_pixel_perfect 1`), measured at scale 1
+on both builds (`wsod25_grp5_h1_m00cat` and
 `wsod25_grp5_h1_hltv`, 2560x1440): tiles 6, 8 and 9 of
 `customxhair-diceWSOD2.spr` (27, 23 and 25 px) and tile 8 of
 `customxhair-diceWSOD.spr` draw every colour and black texel on its own
@@ -523,11 +530,14 @@ With the fit on, at any other scale S it is folded into the zoom: the draw is
 fitted, then zoomed S times about the screen's centre corner (W/2, H/2).
 Fitted, the tile's middle (texel 32's left and top edge, the corner the
 creator draws its crosshairs about) is exactly on that corner, so it stays
-there at any scale and the crosshair mirrors both ways (#1348). Before the
-fit the zoom point had to be worked out so the unfitted middle, which sat
-half a pixel off, landed on the corner; at 1.25 a zoom about the corner
-itself had left a sheet's 1-texel border 1.5 px on the top and left and 2.3
-px on the bottom and right.
+there at any scale and the crosshair mirrors both ways (#1348). With the fit
+off, the zoom is about the point the unfitted middle sits on, half a pixel
+down and right of the corner, so that middle lands on the corner: on each
+axis `to = c + S * (from - c - 0.5)` where the fitted draw has
+`to = c + S * (from - c)`. A zoom about the corner itself puts the unfitted
+middle `0.5 * S` px off (1 px at 2, 4 px at 8), and at 1.25 it had left a
+sheet's 1-texel border 1.5 px on the top and left and 2.3 px on the bottom
+and right (#1348; back for a while in #1757's first version).
 
 Away from scale 1 linear filtering still blends: at 2 every pixel samples a
 quarter-texel from a texel's middle, so each texel edge is a 25% blend, and

@@ -30,7 +30,7 @@ HUD
   ds_hud_crosshair_scale <n>
       Draw the crosshair n times bigger, for movies at high resolutions (default 1, at most 8).
   ds_hud_crosshair_pixel_perfect 0/1
-      Draw the crosshair at exactly its own pixels (default 0, the game's own stretched draw, which gl_spriteblend 0 makes bolder).
+      Draw the crosshair at exactly its own pixels. With it on at scale 1, gl_spriteblend does nothing to the crosshair (no half pixels to blend); at a bigger ds_hud_crosshair_scale the art is stretched, so gl_spriteblend 1 softens it and 0 keeps its outer edge crisp (where two colours meet inside the art they still blend). Default 0: the game's own stretched draw, the one gl_spriteblend 0 makes bolder; that bold look needs this off.
   ds_hud_crosshair_outline_size <px>
       Draw a border this many pixels thick around the crosshair (default 0, off; at most 8).
   ds_hud_crosshair_outline_color "R G B"

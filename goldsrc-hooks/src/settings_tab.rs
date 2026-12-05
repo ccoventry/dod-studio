@@ -199,7 +199,9 @@ pub const AREAS: &[Area] = &[
             check(
                 console_name!("hud_crosshair_pixel_perfect"),
                 "Pixel-perfect crosshair",
-                "draw the crosshair at exactly its own pixels; off is the game's own draw, which gl_spriteblend 0 makes bolder.",
+                // Short enough for the help line (see the test); the scaled-up
+                // case is in Commands.txt and the docs (#1740).
+                "at scale 1 gl_spriteblend does nothing; bold look: off",
             ),
             check(
                 console_name!("hud_hide_voice_menus"),
@@ -782,6 +784,26 @@ mod tests {
 
     const SETTINGS_RES: &str = include_str!("../ui/Settings.res");
     const COMMANDS_TXT: &str = include_str!("../ui/Commands.txt");
+
+    #[test]
+    fn the_pixel_perfect_help_fits_the_help_line() {
+        // The help line is the window's 560 px less its margins, about 536
+        // px; measured on PRE, its font averages 5.8 px a character, so 92
+        // characters fit, the cvar's name and ": " included (#1740: the
+        // gl_spriteblend note must not be cut off).
+        let row = AREAS
+            .iter()
+            .flat_map(|area| area.rows)
+            .find(|row| row.cvar == console_name!("hud_crosshair_pixel_perfect"))
+            .unwrap();
+        let line = format!("{}: {}", row.cvar, row.help);
+        assert!(
+            line.chars().count() <= 92,
+            "{} characters: {line}",
+            line.chars().count()
+        );
+        assert!(row.help.contains("gl_spriteblend does nothing"), "{line}");
+    }
 
     /// `ui/Settings.res` is [`settings_res`]'s output. Run with
     /// `DS_WRITE_SETTINGS_RES=1` to write it after changing [`AREAS`].

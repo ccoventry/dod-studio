@@ -15,8 +15,7 @@ them; everything else is a setting you'd use for a capture. No name is the
 start of another, because the console's autocomplete would otherwise swap
 the shorter one for the longer when you press space.
 
-**Scope:** the surface actually on `dev` today: forty-nine cvars and
-sixteen commands. Entries still in open PRs are not listed -- update this file as
+**Scope:** the surface actually on `dev` today. Entries still in open PRs are not listed -- update this file as
 part of merging each one, the same way every one of them already updates
 `README.md`'s own control-surface list.
 
@@ -29,10 +28,16 @@ needs remembering a subcommand shape. None of them are `FCVAR_ARCHIVE`: the
 game never writes one into the user's `config.cfg`, matching the pipeline's
 standing "user `.cfg` files are never written" rule (`CLAUDE.md`).
 
-A setting defaults to `1` when it is a clear win for everyone (a resizable
-window, Match POV, the sniper scope in demos), and to `0` when it is a big
-change or not everyone would call it an improvement (hiding part of the HUD,
-the death cam).
+A setting changes nothing about what a demo looks or sounds like by default
+(#1740): only a straight fix for a bug defaults to `1` (#467's fix for
+`gl_spriteblend 0` set before a demo loads, the restored gunshots), and
+anything else that changes the picture or the sound defaults to `0`, however
+much of an improvement it seems (hiding part of the HUD, the death cam, the
+pixel-perfect crosshair). Making a demo show what the recording player saw
+does not count as a fix. A setting that changes neither (a resizable window,
+how fast a demo loads, the Load Demo list) may default to `1`. #1770 flips
+the three left that break this: `ds_hud_hide_hints`, `ds_spec_match_pov` and
+`ds_hud_show_scope`.
 
 | cvar | default | what it does | doc |
 | --- | --- | --- | --- |
@@ -51,7 +56,7 @@ the death cam).
 | `ds_sound_headshot_pov_louder` | `0` | with `ds_sound_headshot_louder` on, only the headshots the POV player makes play louder, paired with the kill line as `ds_sound_headshot_pov_farther` is. Independent of it, so everyone's can be louder while only the POV player's carry far, or the other way round (#1353) | `goldsrc-hooks/src/headshot_sound.rs` |
 | `ds_hud_hide_crosshair` | `0` | hides the crosshair and keeps it hidden, which the stock `crosshair` cvar can't do because `CHud::Redraw` forces the value back every frame | [`goldsrc_crosshair.md`](goldsrc_crosshair.md) |
 | `ds_hud_crosshair_scale` | `1` | draws the crosshair this many times bigger, about the screen's centre, for movies at high resolutions: a Players-table crosshair, the game's `customXHair.spr` tile, the red crosshair and the spectator's, in POV and HLTV demos and live. A tile is 64 px, so at 2560x1440 the biggest crosshair is 4% of the height without it. The bars and any border in the sheet scale too; `ds_hud_crosshair_outline_size` draws one that doesn't. At most 8; a value that isn't a positive number is 1 (#1335). With `ds_hud_crosshair_pixel_perfect 1` the art draws at exactly its own pixels at any scale, which the engine's own draw never does: it stretches each tile by a pixel and blends it (#1357, `docs/goldsrc_crosshair.md` §4) | [`goldsrc_crosshair.md`](goldsrc_crosshair.md) §4 |
-| `ds_hud_crosshair_pixel_perfect` | `0` | at `1`, draws the crosshair at exactly its own pixels at any `ds_hud_crosshair_scale`, for every crosshair that covers (#1357). The default `0` leaves the game's own draw, which stretches the art by a pixel and blends about every second pixel; that is the draw `gl_spriteblend 0` makes bolder (its blended pixels pass the alpha test at full strength, so a 1 px line draws about 2 px thick), so `gl_spriteblend` works as stock. With `1`, `gl_spriteblend` changes nothing in the crosshair. Off by default because it changes the game's look (#1740) | [`goldsrc_crosshair.md`](goldsrc_crosshair.md) §4 |
+| `ds_hud_crosshair_pixel_perfect` | `0` | draws the crosshair at exactly its own pixels, so at scale 1 `gl_spriteblend` does nothing to it (the bold look needs `0`). At `1` every crosshair `ds_hud_crosshair_scale` covers draws texel for pixel at any scale (#1357). With it on at scale 1 each crosshair pixel is one screen pixel, so there is nothing for `gl_spriteblend` to blend; at a bigger `ds_hud_crosshair_scale` the art is stretched again, so `gl_spriteblend 1` softens it and `0` keeps its outer edge crisp (intended, #1762); where two colours meet inside the art (a black border on a white bar), the texture's linear filtering blends them at either value. The default `0` leaves the game's own draw, which stretches the art by a pixel and blends about every second pixel; that is the draw `gl_spriteblend 0` makes bolder (its blended pixels pass the alpha test at full strength, so a 1 px line draws about 2 px thick), so `gl_spriteblend` works as stock, and the bold look needs it. At another scale with `0`, the game's draw is scaled about the point its middle sits on, so it stays centred and a border in the sheet stays even (#1348). Off by default because it changes the game's look (#1740) | [`goldsrc_crosshair.md`](goldsrc_crosshair.md) §4 |
 | `ds_hud_crosshair_outline_size` | `0` | draws a border this many pixels thick around the crosshair, on top of whatever the sheet has: any crosshair drawn with holes, in POV and HLTV demos and live. Its thickness is in the frame's own pixels, so `ds_hud_crosshair_scale` doesn't change it, and a crosshair whose arms reach the tile's edge still gets one. At most 8 | [`goldsrc_crosshair.md`](goldsrc_crosshair.md) §5 |
 | `ds_hud_crosshair_outline_color` | `0 0 0` | the crosshair border's colour, "R G B", three whole numbers 0-255, the way the game's own con_color takes it | [`goldsrc_crosshair.md`](goldsrc_crosshair.md) §5 |
 | `ds_spec_hide_bars` | `0` | hides the spectator panel while spectating, in a demo or live: the two dark bands across the top and bottom of the screen, the score, timer and player name on them, and the menu row DUCK brings up. On screen, with no capture running | [`goldsrc_spectator_bars.md`](goldsrc_spectator_bars.md) |

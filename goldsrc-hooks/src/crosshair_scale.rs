@@ -29,7 +29,8 @@
 //! With the fit on at scale 1, `gl_spriteblend` does nothing to the
 //! crosshair: each crosshair pixel is one screen pixel, so there is nothing
 //! to blend. At a bigger scale the art is stretched again, so 1 softens it
-//! and 0 keeps it crisp.
+//! and 0 keeps its outer edge crisp; where two colours meet inside the art,
+//! linear filtering blends them at either value.
 //!
 //! One number for every crosshair on screen: the Players table's, the game's
 //! `customXHair.spr` tile, the spectator's stock `crosshairs.spr` rect and the
@@ -58,7 +59,8 @@ pub const NAME: &str = console_name!("hud_crosshair_scale");
 /// scale 1, `gl_spriteblend` does nothing to the crosshair: each crosshair
 /// pixel is one screen pixel, so there is nothing to blend. At a bigger
 /// `ds_hud_crosshair_scale` the art is stretched again, so `gl_spriteblend 1`
-/// softens it and 0 keeps it crisp. Off by default, so `gl_spriteblend` works
+/// softens it and 0 keeps its outer edge crisp (colours meeting inside the
+/// art still blend). Off by default, so `gl_spriteblend` works
 /// as stock (#1740). Read straight from the draw hook (one atomic load and a
 /// float load); registered in `commands/install.rs` with
 /// [`PIXEL_PERFECT_DEFAULT`], which matches the fallback here.
