@@ -235,8 +235,29 @@ Tried and dropped, with the old glow shell (before #1742):
 
 One extra `StudioDrawPlayer` call a frame for each player who shows through,
 inside which each model part is drawn twice (rim and fill; three times with
-`2`). The figures below were measured with the old glow shell (one shell
-draw a part). Measured on `wsod25_grp1_h1_hltv` (`dod_armory_b6`,
+`2`). The flat silhouettes' figures come first; the older ones, measured
+with the old glow shell (one shell draw a part), follow.
+
+Flat silhouettes (#1742), measured 2026-12-05: `wsod25_grp1_h1_hltv` at
+2560x1440, the chase camera pulled back (`mirv_cameraofs_cs 0 600 -900`) at
+3:00 so most of the 12 players are on screen, `gl_vsync 0`, `fps_max 1000`,
+6 s samples of `ds_debug_record_frame_times`, three rounds of x-ray `0`, `1`,
+`2`, the dev DLL and this branch's in turn. The demo kept playing between
+samples, so rounds drift; compare within a round. Average fps:
+
+| | DLL | `0` | `1` | `2` |
+| --- | --- | --- | --- | --- |
+| PRE | dev (glow shell) | 433 / 436 / 517 | 256 / 271 / 284 | 261 / 282 / 289 |
+| PRE | flat | 425 / 437 / 520 | 232 / 242 / 269 | 221 / 238 / 249 |
+| POST | dev (glow shell) | 357 / 361 / 401 | 246 / 245 / 281 | 250 / 268 / 272 |
+| POST | flat | 346 / 331 / 390 | 221 / 240 / 250 | 202 / 213 / 239 |
+
+Off costs the same with both DLLs. The flat silhouette's two or three draws
+a part cost about 5-11% more than the glow shell with `1` and 10-20% more
+with `2`, and both stay above 200 fps here. At 1280x720 every setting sits
+on the 1000 fps cap.
+
+Glow shell, measured on `wsod25_grp1_h1_hltv` (`dod_armory_b6`,
 12 players), in-eye, `fps_max 1000`, 6 s samples alternating off and on
 (`ds_debug_record_frame_times`): PRE off 232.2 / 238.9 / 238.4, on 239.5 /
 237.4 / 238.7; POST off 238.9 / 239.5 / 239.8, on 238.6 / 238.2 / 238.6. Both
