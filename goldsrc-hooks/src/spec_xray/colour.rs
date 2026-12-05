@@ -16,11 +16,13 @@ pub const AXIS_NAME: &str = console_name!("spec_xray_axis_color");
 
 /// The defaults, as the cvars are registered with them: the hues of DoD's
 /// kill-feed team colours (`deathmsg::backdrop`'s (76, 102, 76) and
-/// (255, 63, 63)), green and red, at a strength that stays a colour rather
-/// than white once the engine has lit the model (its brightness tables double
-/// a model's light on the movie installs' `brightness 2`).
-pub const ALLIES_DEFAULT: &str = "50 145 50";
-pub const AXIS_DEFAULT: &str = "160 40 40";
+/// (255, 63, 63)), green and red. The silhouette is drawn in exactly this
+/// colour (#1742: flat, opaque, unlit), so it is bright enough to stand out
+/// on a dark wall and still a clear colour on a bright one. (The old glow
+/// shell was lit by the engine and added to the picture, so its defaults,
+/// "50 145 50" and "160 40 40", were kept dim to stay short of white.)
+pub const ALLIES_DEFAULT: &str = "60 190 60";
+pub const AXIS_DEFAULT: &str = "205 50 50";
 
 pub static ALLIES: Cvar = Cvar::new();
 pub static AXIS: Cvar = Cvar::new();
@@ -142,6 +144,21 @@ mod tests {
         assert!(g > r && g > b, "Allies green");
         let [r, g, b] = parse_rgb(AXIS_DEFAULT).unwrap();
         assert!(r > g && r > b, "Axis red");
+    }
+
+    /// Drawn flat and unlit since #1742: the team's channel is bright enough
+    /// to read on a dark wall, the other two low enough to stay a colour.
+    #[test]
+    fn the_defaults_are_bright_flat_colours() {
+        for (text, team) in [(ALLIES_DEFAULT, 1), (AXIS_DEFAULT, 0)] {
+            let rgb = parse_rgb(text).unwrap();
+            assert!(rgb[team] >= 180, "{text}: bright");
+            for (i, c) in rgb.iter().enumerate() {
+                if i != team {
+                    assert!(*c <= 70, "{text}: still a colour");
+                }
+            }
+        }
     }
 
     #[test]

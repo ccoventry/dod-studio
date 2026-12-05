@@ -45,7 +45,9 @@ has it under Spectating):
 
 - `1`: every living player on a team shows through whatever hides him as
   a flat silhouette in his team's colour, with a thin darker rim: Allies
-  green, Axis red (the kill feed's hues; set your own with
+  green (60 190 60), Axis red (205 50 50) (the kill feed's hues, bright
+  enough to read on a dark wall; before #1742 they were dimmer, for the lit
+  shell; set your own with
   `ds_spec_xray_allies_color` / `ds_spec_xray_axis_color`, "R G B" 0-255
   like the game's `con_color`, console only). A player in plain view looks
   as he always does, one half behind a crate shows only where the crate
@@ -81,6 +83,15 @@ is drawn once per step:
   covers their inner half and about 1.5 px shows outside it, parting the
   silhouette from the wall;
 - **the fill**: the model in one flat colour, opaque.
+
+The renderer draws a player part by part (body, helmet, head, gear, then the
+gun), each through its own `StudioDrawPoints`, so each part gets its own rim
+over the parts drawn before it: the gun and the gear keep a thin dark edge
+across the body, which is what lets a silhouette show which way he faces and
+what he holds. Each step sets the whole of its GL state before its draw, not
+only what changed since the last one: between two parts the renderer resets
+some of it (with the state set once for the whole pass, every part after the
+body came out textured, in its own colours).
 
 Both with:
 
@@ -121,10 +132,8 @@ Both with:
   `GL_FOG_END` -1), so every fragment at any distance has fog factor 0 and
   is the fog colour alone, set to the step's colour. Fog is applied after
   texturing and the vertex colour, so this holds whatever light the engine
-  works out per vertex and even where it turns a mesh's texture back on:
-  with texturing merely switched off (and GL lighting giving the colour, the
-  first try), heads and guns still came out in their own dark, textured
-  colours, tinted. Fog's own state goes back with
+  works out per vertex and whatever texture is bound. Fog's own state goes
+  back with
   `glPushAttrib(GL_FOG_BIT)`. Models are drawn with the fixed-function
   pipeline on both builds (the Anniversary engine's shaders draw the world
   only; #1629 saw fog fade the old shell on both), so the same calls work on
