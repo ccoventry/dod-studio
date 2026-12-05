@@ -43,7 +43,10 @@ function configuredTail() {
  */
 export function createDetailDamageWarning({ getHandlers, getTail = configuredTail, redraw = () => {} }) {
   document.addEventListener('input', (e) => {
-    if (e.target?.matches?.('#config-post-roll, #config-record-stop-trail')) redraw();
+    if (!e.target?.matches?.('#config-post-roll, #config-record-stop-trail')) return;
+    // Only a pane that shows the warning has a count to update; any other
+    // demo's pane is left as it is (no rebuild per key press).
+    if (document.querySelector('.detail-damage-warning')) redraw();
   });
   return function damageWarning(parts, { numbers = null, count = 0, isVisible = () => true } = {}) {
     const damaged = damagedParts(parts);

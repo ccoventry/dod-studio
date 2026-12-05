@@ -97,7 +97,13 @@ test('a redraw during a repair keeps one bar and no enabled button, and a second
   await show(page, 'broken'); // anything that redraws the pane
   await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(1);
   expect(await warning(page).locator('button:enabled:visible').count()).toBe(0);
-  await warning(page).locator('.damaged-repair-btn').first().click({ force: true, trial: false }).catch(() => {});
+  // A button that missed the running state (disabled and hidden) cannot be
+  // clicked by hand, so enable it and click from the page: the job guard alone
+  // must refuse the second start.
+  await page.evaluate(() => {
+    const b = document.querySelector('.detail-damage-warning .damaged-repair-btn');
+    b.disabled = false; b.hidden = false; b.click();
+  });
   expect(await page.evaluate(() => window.__repaired)).toEqual(['broken.dem']);
   await page.evaluate(() => window.__release());
   await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(0);
@@ -155,4 +161,56 @@ test('in a narrow pane the line, the button and the note stay inside the box, ab
     return { inside, above: b.bottom <= table.getBoundingClientRect().top + 1 };
   });
   expect(fit).toEqual({ inside: true, above: true });
+});
+
+test('the clicked hint is always in its own job, even after many hints were built for the path', async ({ page }) => {
+  await page.evaluate(() => window.__manyHints('broken', 9));
+  await holdRepairs(page);
+  const a = page.locator('#hint-a');
+  const b = page.locator('#hint-b');
+  await a.locator('.damaged-repair-btn').first().click();
+  await expect(a.locator('.multimap-split-progress')).toHaveCount(1);
+  await expect(b.locator('.multimap-split-progress')).toHaveCount(1);
+  expect(await a.locator('button:enabled:visible').count()).toBe(0);
+  expect(await page.evaluate(() => window.__repaired)).toEqual(['broken.dem']);
+  await page.evaluate(() => window.__release());
+  await expect(a.locator('.multimap-split-progress')).toHaveCount(0);
+  await expect(a.locator('.damaged-repair-btn').first()).toBeEnabled();
+});
+
+test('typing in Post-roll rebuilds the pane only when it shows a damage warning', async ({ page }) => {
+  await show(page, 'whole');
+  await page.evaluate(() => { window.__tableBefore = document.querySelector('#detail-streaks-table'); });
+  await page.fill('#config-post-roll', '3');
+  expect(await page.evaluate(() => window.__tableBefore === document.querySelector('#detail-streaks-table'))).toBe(true);
+  await show(page, 'broken');
+  await page.evaluate(() => { window.__tableBefore = document.querySelector('#detail-streaks-table'); });
+  await page.fill('#config-post-roll', '1');
+  expect(await page.evaluate(() => window.__tableBefore === document.querySelector('#detail-streaks-table'))).toBe(false);
+});
+
+test('a pane redrawn mid-repair says Repairing, not "Repair to see them"', async ({ page }) => {
+  await show(page, 'broken');
+  await holdRepairs(page);
+  await repairBtn(page).click();
+  await expect(warning(page)).toContainText('Repairing...');
+  await show(page, 'broken');
+  await expect(warning(page)).toContainText('Repairing...');
+  await expect(warning(page)).not.toContainText('Repair to see them');
+  await expect(note(page)).not.toContainText('Repair first');
+  await page.evaluate(() => window.__release());
+  await expect(warning(page)).toContainText('Repair to see them');
+});
+
+test('a repair handler that throws is logged, not left unhandled, and the buttons come back', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await show(page, 'broken');
+  await page.evaluate(() => { window.__rejectRepair = true; });
+  await repairBtn(page).click();
+  await expect(repairBtn(page)).toBeEnabled();
+  const logged = await page.evaluate(() => window.__mockInvocations
+    .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message));
+  expect(logged.some((l) => l.includes('Could not repair broken.dem') && l.includes('scan failed'))).toBe(true);
+  expect(errors).toEqual([]);
 });

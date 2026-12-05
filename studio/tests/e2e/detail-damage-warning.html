@@ -50,11 +50,24 @@
     window.__mockInvokeHandlers.demo_split_status = ({ path }) => ({ split: path.includes('multi'), files: [] });
     window.__gate = Promise.resolve();
     const handlers = {
-      repair: async (demo, update) => { window.__repaired.push(demo.name); update?.({ pct: 40, text: 'Working' }); await window.__gate; },
+      repair: async (demo, update) => {
+        window.__repaired.push(demo.name); update?.({ pct: 40, text: 'Working' }); await window.__gate;
+        if (window.__rejectRepair) throw new Error('scan failed');
+      },
       repairSplit: async (demo, update) => { window.__repaired.push(`${demo.name} (split)`); update?.({ pct: 40, text: 'Working' }); await window.__gate; },
     };
     let current = null;
     setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => handlers, redraw: () => { if (current) renderDetailView(demos[current], 0); } }));
+    // Builds and attaches `count` hints for a demo's path, then a pair (a, b)
+    // built before either is attached: the order of events where the first-built
+    // hint used to be dropped from its own job.
+    window.__manyHints = (name, count) => {
+      for (let i = 0; i < count; i++) document.querySelector('#row-host').append(damagedRepairHint(demos[name], handlers));
+      const a = damagedRepairHint(demos[name], handlers);
+      const b = damagedRepairHint(demos[name], handlers);
+      a.id = 'hint-a'; b.id = 'hint-b';
+      document.querySelector('#row-host').append(a, b);
+    };
     window.__rowHint = (name) => document.querySelector('#row-host').append(damagedRepairHint(demos[name], handlers));
     const group = { parts: [demos.half1, demos.half2], numbers: [1, 2], count: 2 };
     setDetailGroupParts((demo) => (['half1.dem', 'half2.dem'].includes(demo.name) ? group : null));

@@ -14,7 +14,8 @@ import { isDamagedDemo, repairProgressBar } from './repair_view.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { offersRepair, repairMaps, repairableStatus } from './repair_status.js';
 import { clockFloor } from './time_format.js';
-import { pathKey } from './path_display.js';
+import { pathKey, fileNameOf } from './path_display.js';
+import { logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
@@ -30,8 +31,9 @@ const R = STRINGS.REPAIR;
  * `repairLabel` words the Repair button where the row's "Damaged · " would
  * repeat the line around it (Highlight Details' warning, #1668). `onOffer(offer)`
  * hears what the hint offers each time that changes: 'offered', 'cannot' (no
- * gap to cut out) or 'split' (already repaired and split), so the text around
- * it can stop saying "Repair" when there is nothing to press.
+ * gap to cut out), 'split' (already repaired and split) or 'running' (a job
+ * for this demo started or was joined), so the text around it can stop saying
+ * "Repair" when there is nothing to press.
  *
  * One job runs per demo path (`jobs` below): every hint built for that path,
  * the row's and Highlight Details', shows its bar, and a redraw during the job
@@ -63,6 +65,7 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
   };
   // A job's end can change the answer (a repair that found nothing to cut out).
   hint.refresh = () => { canRepair = repairable.last(demo.path); show(); };
+  hint.announce = onOffer;
   joinJob(demo.path, hint);
   show();
   repairable.checkMaps(demo.path, own).then((scanned) => {
@@ -76,18 +79,34 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
 }
 
 /** The job running for each demo path (pathKey): `{ hints, last }`, the hints
- *  showing it and the newest progress `update` got (null before the first). */
+ *  showing it and the newest progress `update` got (undefined before the
+ *  first; null is the repair's own first report). */
 const jobs = new Map();
-/** Every hint built for a path, so a job started from one reaches the others. */
+/** Every hint built for a path (weakly held, so a hint nothing shows any more
+ *  is collected), so a job started from one reaches the others. */
 const hintsByPath = new Map();
+
+/** The path's hints still alive; drops the collected ones and an empty entry. */
+function liveHints(key) {
+  const refs = hintsByPath.get(key);
+  if (!refs) return [];
+  const alive = [];
+  refs.forEach((ref) => {
+    const h = ref.deref();
+    if (h) alive.push(h);
+    else refs.delete(ref);
+  });
+  if (refs.size === 0) hintsByPath.delete(key);
+  return alive;
+}
 
 /** Registers `hint` for `path`, and joins the job already running for it. */
 function joinJob(path, hint) {
   const key = pathKey(path);
-  const all = hintsByPath.get(key) || new Set();
-  if (all.size > 8) all.forEach((h) => { if (!h.isConnected) all.delete(h); });
-  all.add(hint);
-  hintsByPath.set(key, all);
+  liveHints(key);
+  const refs = hintsByPath.get(key) || new Set();
+  refs.add(new WeakRef(hint));
+  hintsByPath.set(key, refs);
   const job = jobs.get(key);
   if (!job) return;
   job.hints.add(hint);
@@ -100,6 +119,7 @@ function joinJob(path, hint) {
 function beginRunning(hint) {
   hint.querySelectorAll('button').forEach((b) => { b.disabled = true; });
   hint.dataset.running = '1';
+  hint.announce?.('running');
 }
 
 function showProgress(hint, p) {
@@ -137,8 +157,11 @@ function jobButton(label, title, demo, run, hint) {
     if (jobs.has(key)) return;
     const job = { hints: new Set(), last: undefined };
     jobs.set(key, job);
-    for (const h of hintsByPath.get(key) || [hint]) {
-      if (h === hint || h.isConnected) { job.hints.add(h); beginRunning(h); }
+    // The clicked hint is always in its own job, whatever the path's other
+    // hints are; the rest of the path's live hints join it.
+    for (const h of new Set([hint, ...liveHints(key)])) {
+      job.hints.add(h);
+      beginRunning(h);
     }
     const update = (p) => {
       job.last = p;
@@ -146,9 +169,13 @@ function jobButton(label, title, demo, run, hint) {
     };
     try {
       await run(demo, update);
+    } catch (err) {
+      // The repair reports its own failures; this is a scan or a carry that threw after it.
+      logFrontendEvent(R.queueFailed(fileNameOf(demo.path), err));
     } finally {
       jobs.delete(key);
       job.hints.forEach(endRunning);
+      liveHints(key);
     }
   });
   return btn;
