@@ -86,6 +86,19 @@ describe('the queue table after a scan ends', () => {
     expect(h.table.innerHTML).not.toContain(PLACEHOLDER);
   });
 
+  it('two scans at once (several Split Maps): the one that ends last still finishes', async () => {
+    let finishFirst;
+    h.scan = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
+      .mockResolvedValueOnce({ demos: [], unchanged: 1 });
+    const { scan } = make([{ path: 'x.dem' }]);
+    const first = scan.triggerAutoScan(['a.dem']);
+    // The second starts and ends while the first is still reading.
+    expect(await scan.triggerAutoScan(['b.dem'])).toBe(true);
+    finishFirst({ demos: [], unchanged: 1 });
+    expect(await first).toBe(true);
+  });
+
   it('a failing redraw does not hide the scan error', async () => {
     h.scan = vi.fn().mockRejectedValue('Not found: a');
     h.render = vi.fn(() => { throw new Error('dom gone'); });

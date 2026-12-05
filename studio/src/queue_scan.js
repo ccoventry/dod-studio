@@ -177,7 +177,11 @@ export function createQueueScan({
       text: STRINGS.MAIN.SCAN_STARTING, pct: 0, indeterminate: true,
     }));
     const foldersKey = scanFoldersKey(pathsToScan, includeSubfolders());
-    active = { place, expectedFolders: readLastRun(foldersKey), foldersSeen: 0, skipped: 0 };
+    // This scan's own record: a second scan (several Split Maps at once)
+    // takes `active` over and clears it when it ends, so this one reads
+    // its own counts from here, never from `active`.
+    const mine = { place, expectedFolders: readLastRun(foldersKey), foldersSeen: 0, skipped: 0 };
+    active = mine;
     // The line the scan ends on; `finally` puts it up if the scan didn't.
     let endLine = null;
     scanParses.reset();
@@ -290,13 +294,13 @@ export function createQueueScan({
       // takes a moment, more when the queue is grouped by match and some
       // queued demos aren't cached yet.
       if (newlyScanned.length > 0) await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
-      if (!cancelled) rememberLastRun(foldersKey, active.foldersSeen);
+      if (!cancelled) rememberLastRun(foldersKey, mine.foldersSeen);
       const seconds = durationTextMs(Date.now() - startedAt);
       const added = newlyScanned.length - rescans.length;
       endLine = (cancelled
         ? STRINGS.MAIN.scanCancelledLine(seconds, newlyScanned.length)
         : STRINGS.MAIN.scanDoneLine(seconds, { added, rescanned: rescans.length, unchanged }))
-        + STRINGS.MAIN.skippedStatusSuffix(active.skipped);
+        + STRINGS.MAIN.skippedStatusSuffix(mine.skipped);
       progress.end(job, endLine);
       if (keptOriginals.length > 0) {
         showToast(STRINGS.MAIN.keptOriginalsToast(keptOriginals.map((c) => ({
@@ -320,7 +324,7 @@ export function createQueueScan({
       if (addFilesBtn) addFilesBtn.disabled = false;
       if (addFolderBtn) addFolderBtn.disabled = false;
       if (cancelScanBtnInner) cancelScanBtnInner.disabled = true;
-      if (active?.place === place) active = null;
+      if (active === mine) active = null;
       progress.end(job, endLine);
     }
   }
