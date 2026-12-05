@@ -93,7 +93,7 @@
 //!   numbered voice-command menus and the hand-signal command menu a POV
 //!   demo's player opened; and the menu half of `ds_hud_hide_plugin_text`,
 //!   every other `ShowMenu` menu (#342).
-//! - `hint_panel`: the `ds_hud_hide_hints` cvar (on by default) -- keep
+//! - `hint_panel`: the `ds_hud_hide_hints` cvar (off by default) -- keep
 //!   DoD's auto-help hint panel shut, which a POV demo recorded with `_ah 1`
 //!   opens and the viewer's own `_ah` can't stop (#286).
 //! - `mg_reload_hint`: the machine gun's "Deploy your machine gun to
@@ -484,13 +484,13 @@ fn env_level(name: &str, default: i32) -> i32 {
     .clamp(anim_fix::LEVEL_OFF, anim_fix::LEVEL_MAX)
 }
 
-/// Matching POV starts **on**: an HLTV in-eye view that plays like the
-/// player's own recording is a clear win
-/// for everyone. `ds_spec_match_pov 0` turns it off, and
-/// `GOLDSRC_HOOKS_SPEC_MATCH_POV=0` starts it off. The value lands in
+/// Matching POV starts **off**: it changes what an HLTV demo looks like, and
+/// Studio changes nothing about a demo's look unless asked (#1770).
+/// `ds_spec_match_pov 1` turns it on, and `GOLDSRC_HOOKS_SPEC_MATCH_POV=1`
+/// starts it on. The value lands in
 /// `anim_fix::LEVEL`, which `commands/install.rs` hands the engine as the cvar's
 /// default, and the cvar then drives every part.
-const SPEC_MATCH_POV_DEFAULT: i32 = anim_fix::LEVEL_MAX;
+const SPEC_MATCH_POV_DEFAULT: i32 = anim_fix::LEVEL_OFF;
 
 /// Whether to install `texture_hires` at startup: see
 /// `texture_hires::starts_on`. Off, `ds_hd_enabled 1` can still install it
@@ -751,4 +751,23 @@ pub unsafe extern "system" fn DllMain(
         }
     }
     TRUE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Match POV changes an HLTV demo's look, so it starts off unless the
+    /// environment asks for it (#1770).
+    #[test]
+    fn match_pov_starts_off_without_the_environment_variable() {
+        assert_eq!(SPEC_MATCH_POV_DEFAULT, anim_fix::LEVEL_OFF);
+        assert_eq!(
+            env_level(
+                "GOLDSRC_HOOKS_SPEC_MATCH_POV_UNSET_IN_TESTS",
+                SPEC_MATCH_POV_DEFAULT
+            ),
+            anim_fix::LEVEL_OFF
+        );
+    }
 }

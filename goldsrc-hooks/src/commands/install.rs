@@ -199,9 +199,9 @@ pub fn install() {
     if let Some(teammate_info) = register(crate::teammate_info::NAME, "0") {
         crate::teammate_info::CVAR.set(teammate_info);
     }
-    // On by default: the hint panel is the recorder's own tutorial and
+    // Off by default (#1770); `1` hides the recorder's own tutorial, which
     // covers a corner of the shot (#286).
-    if let Some(hints) = register(crate::hint_panel::NAME, "1") {
+    if let Some(hints) = register(crate::hint_panel::NAME, crate::hint_panel::DEFAULT) {
         crate::hint_panel::CVAR.set(hints);
     }
     if let Some(voice_menus) = register(crate::voice_menus::NAME, "0") {
@@ -242,8 +242,8 @@ pub fn install() {
     if let Some(restore) = register(missing_shots::NAME, "1") {
         missing_shots::SETTING.set_cvar(restore);
     }
-    // On by default: a demo then shows the sniper scope the player saw.
-    if let Some(scope) = register(crate::demo_scope::NAME, "1") {
+    // Off by default (#1770); `1` shows the sniper scope the player saw.
+    if let Some(scope) = register(crate::demo_scope::NAME, crate::demo_scope::DEFAULT) {
         crate::demo_scope::CVAR.set(scope);
     }
     if let Some(background) = register(crate::run_in_background::NAME, "0") {

@@ -64,6 +64,10 @@ use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("hud_hide_hints");
 
+/// Off by default: the hint box is part of what the recording shows, and
+/// Studio changes nothing about a demo's look unless asked (#1770).
+pub const DEFAULT: &str = "0";
+
 /// `DoDViewport::ShowHintMessage`, whole: from its first instruction
 /// (`mov eax, [abs]`) through the team check, the `CHintPanel::ShowHintMessage` call on
 /// `[this+0x14]` (the hint panel) and the tail-jump to its `SetVisible`
@@ -299,6 +303,12 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The hint box shows as stock unless asked to hide (#1770).
+    #[test]
+    fn hints_show_by_default() {
+        assert_eq!(DEFAULT, "0");
+    }
 
     #[test]
     fn the_pattern_is_hex_or_wildcard_and_starts_on_the_stock_mov() {
