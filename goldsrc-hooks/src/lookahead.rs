@@ -118,7 +118,7 @@ impl View {
 
 /// The playing demo's timeline, once read and while the demo player's clock
 /// can be read. Engine thread, every frame the look-ahead could be used;
-/// starts the read the first time a demo is seen.
+/// starts a read at each play of a demo.
 ///
 /// `time` must be on the `msg_time` clock, and the same one for every
 /// caller, since the clock difference is cached for them all: callers pass
@@ -145,7 +145,7 @@ pub fn timeline(time: f64) -> Option<View> {
 /// The playing demo's timeline for what is keyed on the client clock (the
 /// POV recorder's own views, `Timeline::recorder`), once read; under
 /// `playdemo` as well as `viewdemo`, since no clock difference is needed.
-/// Engine thread; starts the read the first time a demo is seen. `time` is
+/// Engine thread; starts a read at each play of a demo. `time` is
 /// the client clock (`ref_params_s.time`): only POV demos call this and only
 /// HLTV demos call [`timeline`], and a clock that jumps between the two
 /// only makes the next check of which demo plays come sooner.
@@ -182,6 +182,30 @@ fn on_check(requested: Option<&Played>, playing: &Played) -> OnCheck {
     }
 }
 
+/// A check of which demo plays, on the cache: remembers the play, drops
+/// another demo's timeline (a replay's stays until the new read lands), and
+/// gives back the demo to read, or `None` while the read asked for is still
+/// the one playing.
+fn check(cache: &mut Cache, playing: Played) -> Option<String> {
+    let on = on_check(cache.requested.as_ref(), &playing);
+    if on == OnCheck::ReadNew {
+        cache.timeline = None;
+    }
+    if on == OnCheck::Nothing {
+        return None;
+    }
+    let name = playing.name.clone();
+    cache.requested = Some(playing);
+    Some(name)
+}
+
+/// Takes what the reading thread published as generation `generation`:
+/// a timeline, or nothing when the newest read failed.
+fn take_published(cache: &mut Cache, generation: u64, published: &Option<(String, Arc<Timeline>)>) {
+    cache.generation = generation;
+    cache.timeline = published.clone();
+}
+
 /// The timeline of the demo playing, starting its read at each play of it
 /// and taking a newly published one.
 fn current(cache: &mut Cache, time: f64) -> Option<Arc<Timeline>> {
@@ -192,13 +216,12 @@ fn current(cache: &mut Cache, time: f64) -> Option<Arc<Timeline>> {
                 name,
                 play: crate::demo_locate::plays(),
             };
-            let check = on_check(cache.requested.as_ref(), &playing);
-            if check == OnCheck::ReadNew {
+            if let Some(name) = check(cache, playing)
+                && !start_read(name)
+            {
+                // No read will land: a replay's old timeline may be of a
+                // file since written again.
                 cache.timeline = None;
-            }
-            if check != OnCheck::Nothing {
-                start_read(playing.name.clone());
-                cache.requested = Some(playing);
             }
         }
     }
@@ -206,8 +229,7 @@ fn current(cache: &mut Cache, time: f64) -> Option<Arc<Timeline>> {
     if generation != cache.generation
         && let Ok(published) = PUBLISHED.try_read()
     {
-        cache.generation = generation;
-        cache.timeline = published.clone();
+        take_published(cache, generation, &published);
     }
     for_demo(cache.timeline.as_ref(), &cache.requested.as_ref()?.name)
 }
@@ -232,56 +254,63 @@ pub fn status() -> String {
 
 /// How a read ended.
 enum Outcome {
-    Read(Timeline),
+    /// The timeline and the log line saying what was read.
+    Read(Timeline, String),
     Failed(String),
-    /// Another demo was asked for meanwhile; its read owns the status.
+    /// Another demo or another play was asked for meanwhile; its read owns
+    /// the status.
     Superseded,
 }
 
+/// A new read's ticket, which makes every older read stop.
+fn new_ticket() -> u64 {
+    LATEST_READ.fetch_add(1, Ordering::AcqRel) + 1
+}
+
 /// Reads `name` (as `viewdemo` was given it) on a thread of its own, and
-/// publishes its timeline unless another demo was asked for meanwhile.
-fn start_read(name: String) {
-    let ticket = LATEST_READ.fetch_add(1, Ordering::AcqRel) + 1;
+/// publishes what it finds unless another demo or another play was asked for
+/// meanwhile. False when the thread could not be started.
+fn start_read(name: String) -> bool {
+    let ticket = new_ticket();
     let spawned = std::thread::Builder::new()
         .name("ds_lookahead".into())
         .spawn(move || {
             lower_priority();
             // Off the engine thread: each miss is a file-system lookup.
-            let path = match crate::demo_locate::locate(&name) {
-                Ok(path) => path,
-                Err(tried) => {
-                    let why = format!("can't find {name}: {}", tried_list(&tried));
-                    set_status(ticket, why.clone());
-                    report(&why);
-                    return;
+            let outcome = match crate::demo_locate::locate(&name) {
+                Ok(path) => {
+                    report(&format!("reading {}", path.display()));
+                    set_status(ticket, format!("reading {}", path.display()));
+                    read_demo(&path, ticket)
                 }
+                Err(tried) => Outcome::Failed(format!("can't find {name}: {}", tried_list(&tried))),
             };
-            report(&format!("reading {}", path.display()));
-            set_status(ticket, format!("reading {}", path.display()));
-            let start = std::time::Instant::now();
-            match read_demo(&path, ticket) {
-                Outcome::Read(found) => {
-                    let line = format!(
-                        "{}: {}, read in {:.1} s",
-                        path.display(),
-                        found.summary(),
-                        start.elapsed().as_secs_f64()
-                    );
-                    if publish(ticket, name, found) {
-                        set_status(ticket, line.clone());
-                        report(&line);
-                    }
-                }
-                Outcome::Failed(why) => {
-                    set_status(ticket, why.clone());
-                    report(&why);
-                }
-                Outcome::Superseded => {}
-            }
+            ended(ticket, name, outcome);
         });
-    if let Err(e) = spawned {
+    if let Err(e) = &spawned {
         // Not in the status: the engine thread leaves that lock alone.
         report(&format!("couldn't start the reading thread: {e}"));
+    }
+    spawned.is_ok()
+}
+
+/// Publishes how read `ticket` of `name` ended. A failed read publishes
+/// nothing for its play, so the engine thread lets go of the timeline it
+/// kept from the play before, which may be of a file since written again.
+fn ended(ticket: u64, name: String, outcome: Outcome) {
+    match outcome {
+        Outcome::Read(found, line) => {
+            if publish(ticket, Some((name, found))) {
+                set_status(ticket, line.clone());
+                report(&line);
+            }
+        }
+        Outcome::Failed(why) => {
+            publish(ticket, None);
+            set_status(ticket, why.clone());
+            report(&why);
+        }
+        Outcome::Superseded => {}
     }
 }
 
@@ -294,13 +323,22 @@ fn tried_list(tried: &[std::path::PathBuf]) -> String {
 /// Reads the demo at `path` into a timeline, giving up once `ticket` is no
 /// longer the newest read.
 fn read_demo(path: &Path, ticket: u64) -> Outcome {
+    let start = std::time::Instant::now();
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(e) => return Outcome::Failed(format!("can't open {}: {e}", path.display())),
     };
     let superseded = || LATEST_READ.load(Ordering::Acquire) != ticket;
     match timeline::read(file, &superseded) {
-        Ok(found) => Outcome::Read(found),
+        Ok(found) => {
+            let line = format!(
+                "{}: {}, read in {:.1} s",
+                path.display(),
+                found.summary(),
+                start.elapsed().as_secs_f64()
+            );
+            Outcome::Read(found, line)
+        }
         Err(timeline::ReadError::NotADemo) => {
             Outcome::Failed(format!("{} has no demo directory to read", path.display()))
         }
@@ -308,15 +346,15 @@ fn read_demo(path: &Path, ticket: u64) -> Outcome {
     }
 }
 
-/// Makes `found` the published timeline, if `ticket` is still the newest
-/// read. Checked under the write lock, so a read that finishes late can't
-/// publish over a newer one.
-fn publish(ticket: u64, name: String, found: Timeline) -> bool {
+/// Makes `found` (a demo's name and timeline, or nothing) the published
+/// one, if `ticket` is still the newest read. Checked under the write lock,
+/// so a read that finishes late can't publish over a newer one.
+fn publish(ticket: u64, found: Option<(String, Timeline)>) -> bool {
     let mut published = write_or_recover(&PUBLISHED);
     if LATEST_READ.load(Ordering::Acquire) != ticket {
         return false;
     }
-    *published = Some((name, Arc::new(found)));
+    *published = found.map(|(name, timeline)| (name, Arc::new(timeline)));
     GENERATION.fetch_add(1, Ordering::Release);
     true
 }
@@ -365,6 +403,87 @@ mod tests {
         // `viewdemo clinic` again, its file maybe written again meanwhile.
         assert_eq!(on_check(Some(&a), &played("clinic", 4)), OnCheck::ReadAgain);
         assert_eq!(on_check(Some(&a), &played("bewton", 4)), OnCheck::ReadNew);
+    }
+
+    /// A cache that has read `name` at play `play` and holds its timeline.
+    fn holding(name: &str, play: u64) -> Cache {
+        Cache {
+            requested: Some(played(name, play)),
+            timeline: Some((name.to_string(), Arc::new(Timeline::default()))),
+            ..Cache::default()
+        }
+    }
+
+    #[test]
+    fn a_replay_asks_for_a_read_and_keeps_its_timeline() {
+        let mut cache = holding("clinic", 3);
+        assert_eq!(
+            check(&mut cache, played("clinic", 4)),
+            Some("clinic".into())
+        );
+        assert!(cache.timeline.is_some(), "kept until the new read lands");
+        assert_eq!(cache.requested, Some(played("clinic", 4)));
+        // The next check of the same play asks for nothing more.
+        assert_eq!(check(&mut cache, played("clinic", 4)), None);
+        assert!(for_demo(cache.timeline.as_ref(), "clinic").is_some());
+    }
+
+    #[test]
+    fn another_demo_asks_for_a_read_and_drops_the_timeline() {
+        let mut cache = holding("clinic", 3);
+        assert_eq!(
+            check(&mut cache, played("bewton", 4)),
+            Some("bewton".into())
+        );
+        assert!(cache.timeline.is_none());
+        assert_eq!(cache.requested, Some(played("bewton", 4)));
+    }
+
+    /// What the engine thread would take of the published timeline now.
+    fn take(cache: &mut Cache) {
+        let generation = GENERATION.load(Ordering::Acquire);
+        let published = PUBLISHED.read().unwrap().clone();
+        take_published(cache, generation, &published);
+    }
+
+    // The only test that touches the published statics, so no other test's
+    // read can land in between.
+    #[test]
+    fn a_replay_whose_read_fails_lets_go_of_the_old_timeline() {
+        let mut cache = Cache::default();
+        assert_eq!(
+            check(&mut cache, played("clinic", 3)),
+            Some("clinic".into())
+        );
+        let first = new_ticket();
+        ended(
+            first,
+            "clinic".into(),
+            Outcome::Read(Timeline::default(), "read".into()),
+        );
+        take(&mut cache);
+        assert!(for_demo(cache.timeline.as_ref(), "clinic").is_some());
+        // Played again, its file now cut off before the directory.
+        assert_eq!(
+            check(&mut cache, played("clinic", 4)),
+            Some("clinic".into())
+        );
+        let again = new_ticket();
+        ended(
+            again,
+            "clinic".into(),
+            Outcome::Failed("no directory".into()),
+        );
+        take(&mut cache);
+        assert!(for_demo(cache.timeline.as_ref(), "clinic").is_none());
+        // A late read for the first play publishes nothing over it.
+        ended(
+            first,
+            "clinic".into(),
+            Outcome::Read(Timeline::default(), "late".into()),
+        );
+        take(&mut cache);
+        assert!(cache.timeline.is_none());
     }
 
     #[test]

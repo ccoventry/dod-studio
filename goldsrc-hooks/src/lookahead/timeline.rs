@@ -548,10 +548,17 @@ mod tests {
         entries
     }
 
-    #[test]
-    fn the_reader_keeps_every_recorded_view_with_the_clients_smoothing() {
+    /// The fixture as the reader keeps it: its timeline and the recorded
+    /// frames as (time, body, offset drawn), in file order.
+    fn kept_frames() -> (Timeline, Vec<(f32, [f32; 3], f32)>) {
         let t = read(fixture(), &|| false).unwrap();
-        let kept: Vec<(f32, [f32; 3], f32)> = t.recorder.drawn().collect();
+        let kept = t.recorder.drawn().collect();
+        (t, kept)
+    }
+
+    #[test]
+    fn the_reader_keeps_every_recorded_view_in_file_order() {
+        let (t, kept) = kept_frames();
         let entries = recorded_views_by_entry();
         // Every network frame from the recorder's first living one, the ones
         // with no parsed messages too, in file order.
@@ -564,6 +571,13 @@ mod tests {
         for ((time, body, _), view) in kept.iter().zip(&views) {
             assert_eq!((*time, *body), (view.time, view.body));
         }
+        assert!(t.recorder.bytes() > 0);
+    }
+
+    #[test]
+    fn the_readers_first_living_view_draws_its_own_recorded_eye() {
+        let (_, kept) = kept_frames();
+        let entries = recorded_views_by_entry();
         // Each entry's first living view is drawn at its own recorded eye
         // (the fixture's LOADING entry has none, so only the playback one's
         // is checked here; `a_second_entry_starts_from_its_own_recorded_eye`
@@ -586,7 +600,11 @@ mod tests {
             }
         }
         assert_eq!(entry_starts, 1);
-        assert!(t.recorder.bytes() > 0);
+    }
+
+    #[test]
+    fn a_stair_frame_of_the_fixture_is_found_and_blended() {
+        let (t, kept) = kept_frames();
         // Looked up at its own time and body, a frame inside a stair glide
         // gives its own offset; half way from the frame before, the blend.
         let (i, (time, body, stair)) = kept

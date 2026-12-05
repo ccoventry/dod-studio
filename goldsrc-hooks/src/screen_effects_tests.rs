@@ -300,6 +300,34 @@ fn the_height_is_the_recorders_stair_smoothing_not_the_live_ones() {
 }
 
 #[test]
+fn take_out_puts_the_rebuilt_eye_with_the_recorders_stair_in_place() {
+    let live = view([0.0, 0.0, 22.0 + NUDGE], [0.0; 3], 0.5);
+    let mut recorded = view([2.0, -3.0, 22.0 + 4.0 + NUDGE], [0.0; 3], 2.0);
+    let shaken = recorded.vieworg;
+    let mut gun = [0.0; 3];
+    take_out(
+        &live,
+        &mut recorded,
+        &mut gun,
+        rebuild(1.0, -11.5),
+        StairSource::Recorded,
+    );
+    let want = [0.0, 0.0, 22.0 - 11.5 + NUDGE];
+    for i in 0..3 {
+        assert!(
+            (recorded.vieworg[i] - want[i]).abs() < 1e-4,
+            "{:?}",
+            recorded.vieworg
+        );
+        assert!(
+            (gun[i] - 0.9 * (want[i] - shaken[i])).abs() < 1e-4,
+            "{gun:?}"
+        );
+    }
+    assert!((recorded.viewangles[2] - 0.5).abs() < 1e-5);
+}
+
+#[test]
 fn a_live_view_away_from_the_eye_is_not_used() {
     let recorded = view([5.0, 0.0, 22.0], [0.0; 3], 0.0);
     // The live view already in the death view, 30 units off the eye.

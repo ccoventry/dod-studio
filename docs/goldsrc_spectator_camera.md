@@ -278,12 +278,13 @@ sprint let-go, #704) by `svc_time`: about 1 s and 155 KB for a 40 MB,
 33-minute half (111-192 KB over 35 HLTV demos). The same read runs for a POV
 demo played with `ds_view_hide_screen_shake` on, keeping the recorder's own
 view on every frame for its stair smoothing (#1745): 0.24-0.64 s and 2.6-4.0
-MB a demo over 38 POV demos. The crouch ease asks it each frame for the watched player's
-next flip and starts 0.41 s before it is due. The game's clock (and every
-`msg_time`) is not `svc_time` under `viewdemo`, and a seek doesn't move it,
-so the lookup goes through the demo player's world clock minus the game's,
-read every 0.1 s; a looked-ahead flip arrived a mean 0.001 s after it was due
-(sd 0.010 s) on PRE and POST. About 1 µs a frame on the engine thread.
+MB a demo over 38 POV demos. The crouch ease asks it each frame for the
+watched player's next flip and starts 0.41 s before it is due. The game's
+clock (and every `msg_time`) is not `svc_time` under `viewdemo`, and a seek
+doesn't move it, so the lookup goes through the demo player's world clock
+minus the game's, read every 0.1 s; a looked-ahead flip arrived a mean 0.001
+s after it was due (sd 0.010 s) on PRE and POST. About 1 µs a frame on the
+engine thread.
 
 | `wsod25_grp2_h1_hltv` vs its 5 players' POVs | camera within 2 units of POV |
 | --- | --- |

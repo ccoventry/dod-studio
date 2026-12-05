@@ -65,9 +65,7 @@
 //!   misses of more than 4 units at any rate from [`RecordedFrames`], which
 //!   shows the lookup and the blend are right (the bullet above is what
 //!   shows the code matches the recorder). [`carry`] on the rendered frames
-//!   misses 66, 18, 19 and 23 times (in 9-12 demos), the respawns among them;
-//!   the hook before #1754's review, which read its state off every frame
-//!   outside a shake, missed 70, 21, 19 and 23.
+//!   misses 66, 18, 19 and 23 times (in 9-12 demos), the respawns among them.
 //!
 //! In water (`waterlevel` 2 or more) the client also moves the eye by a
 //! water offset (`client.dll+0x4f545`..`+0x4f6a6`), which is not worked out
@@ -235,7 +233,15 @@ impl RecordedFrames {
         }
         // The room is asked for before it is used: a failed allocation in
         // the game's process would end the game.
-        if self.frames.len() >= self.ceiling || self.frames.try_reserve(1).is_err() {
+        let room = self.frames.len() < self.ceiling && self.frames.try_reserve(1).is_ok();
+        self.keep(sample, room);
+    }
+
+    /// Keeps `sample` when there is `room` for it. Once a frame could not
+    /// be kept no later one is, even when room is found again: a frame after
+    /// the gap would be blended with one that is not its neighbour.
+    fn keep(&mut self, sample: &Sample, room: bool) {
+        if !room {
             self.full = true;
             return;
         }
@@ -270,11 +276,14 @@ impl RecordedFrames {
     }
 
     /// Sorts the frames by time for [`Self::at`], which finds nothing
-    /// before, and gives back the room they were read into. When the room
-    /// for the sort can't be had, keeps nothing, so every lookup draws
-    /// [`carry`]'s answer.
+    /// before. When the room for the sort can't be had, keeps nothing, so
+    /// every lookup draws [`carry`]'s answer.
+    ///
+    /// The frames keep the room they were read into (at most twice what
+    /// they use, about 2 MB for the 38 demos above): giving it back
+    /// (`shrink_to_fit`) may move them, and that allocation can't be asked
+    /// for first, so a failure would end the game.
     pub(crate) fn finish(&mut self) {
-        self.frames.shrink_to_fit();
         let mut by_time: Vec<u32> = Vec::new();
         if by_time.try_reserve_exact(self.frames.len()).is_err() {
             self.frames = Vec::new();
@@ -729,6 +738,53 @@ mod tests {
         assert!(frames.at(1.04, [0.0, 0.0, 64.0]).is_none());
         // The default ceiling is the one the module documents.
         assert_eq!(RecordedFrames::default().ceiling, MAX_FRAMES);
+        assert_eq!(MAX_FRAMES, 2_000_000);
+    }
+
+    #[test]
+    fn after_one_frame_could_not_be_kept_no_later_one_is() {
+        let mut frames = RecordedFrames::default();
+        for i in 0..3 {
+            frames.push(&at(0.0, 0.0, 1.0 + i as f32 * 0.01));
+        }
+        // The room for the fourth could not be had; for the fifth it could.
+        frames.keep(&at(0.0, 0.0, 1.03), false);
+        frames.push(&at(0.0, 0.0, 1.04));
+        assert_eq!(frames.len(), 3);
+    }
+
+    #[test]
+    fn finish_does_not_move_the_frames() {
+        let mut frames = RecordedFrames::default();
+        for i in 0..5 {
+            frames.push(&at(0.0, 0.0, 1.0 + i as f32 * 0.01));
+        }
+        let room = frames.frames.capacity();
+        assert!(room > frames.len(), "the test needs room to spare");
+        frames.finish();
+        assert_eq!(frames.frames.capacity(), room);
+    }
+
+    #[test]
+    fn of_two_equally_near_frames_with_one_time_the_earlier_in_the_file_wins() {
+        // Stretches whose clocks all repeat 1.01 on a 16-unit step: the
+        // first climbed for 0.01 s to it, every later one's clock went back,
+        // so it trails by the whole step. Enough of them that an unstable
+        // sort without the file-order tie-break mixes them up.
+        let mut frames = RecordedFrames::default();
+        frames.push(&at(0.0, 0.0, 1.0));
+        frames.push(&at(16.0, 0.0, 1.01));
+        for k in 0..60 {
+            frames.new_segment();
+            frames.push(&at(0.0, 0.0, 2.0 + k as f32));
+            frames.push(&at(16.0, 0.0, 1.01));
+        }
+        frames.finish();
+        close(
+            frames.at(1.01, [0.0, 0.0, 16.0]).unwrap(),
+            -16.0 + 0.01 * SPEED,
+            1e-3,
+        );
     }
 
     #[test]
