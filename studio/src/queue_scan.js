@@ -123,8 +123,10 @@ export function createQueueScan({
   const includeSubfolders = () => subfoldersBox?.checked ?? true;
   subfoldersBox?.addEventListener('change', () => persistAppSettings());
 
-  // A scan is running: the buttons are disabled, and a drop waits (#530).
-  let scanning = false;
+  // Scans running or waiting their turn: the buttons are disabled, and a
+  // drop waits (#530). Scans run one at a time (`triggerAutoScan`).
+  let scansInFlight = 0;
+  let scanChain = Promise.resolve();
 
   // Cancel stopped the last scan before it added anything (e.g. while it
   // was still listing a whole drive's folders, #843).
@@ -156,9 +158,21 @@ export function createQueueScan({
   // `within`: the scan is a step of a bigger job on the queue's line (a
   // split's, queue_split.js), as a queue_progress.js place; it draws there
   // and leaves the job's end to its owner. Otherwise it is its own job.
-  async function triggerAutoScan(pathsToScan, { pickedFiles = false, within = null } = {}) {
-    if (!pathsToScan || pathsToScan.length === 0) return false;
-    scanning = true;
+  //
+  // Scans run one after another: several Split Maps at once each add their
+  // pieces with a scan, and the progress events, the Cancel button and the
+  // backend's cancel flag all belong to one scan at a time.
+  function triggerAutoScan(pathsToScan, options = {}) {
+    if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve(false);
+    scansInFlight += 1;
+    const run = scanChain
+      .then(() => runScan(pathsToScan, options))
+      .finally(() => { scansInFlight -= 1; });
+    scanChain = run.catch(() => {});
+    return run;
+  }
+
+  async function runScan(pathsToScan, { pickedFiles = false, within = null }) {
     lastScanAddedNothingCancelled = false;
     cancelling = false;
 
@@ -320,7 +334,6 @@ export function createQueueScan({
       restoreQueueTable();
       return false;
     } finally {
-      scanning = false;
       if (addFilesBtn) addFilesBtn.disabled = false;
       if (addFolderBtn) addFolderBtn.disabled = false;
       if (cancelScanBtnInner) cancelScanBtnInner.disabled = true;
@@ -394,5 +407,5 @@ export function createQueueScan({
     for (const folder of [...folders].reverse()) await rememberRecentFolder(folder);
   }
 
-  return { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning: () => scanning };
+  return { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning: () => scansInFlight > 0 };
 }

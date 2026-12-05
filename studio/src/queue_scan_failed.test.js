@@ -86,17 +86,37 @@ describe('the queue table after a scan ends', () => {
     expect(h.table.innerHTML).not.toContain(PLACEHOLDER);
   });
 
-  it('two scans at once (several Split Maps): the one that ends last still finishes', async () => {
+  it('two scans at once (several Split Maps) run one after the other, both finish', async () => {
     let finishFirst;
     h.scan = vi.fn()
       .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
       .mockResolvedValueOnce({ demos: [], unchanged: 1 });
     const { scan } = make([{ path: 'x.dem' }]);
     const first = scan.triggerAutoScan(['a.dem']);
-    // The second starts and ends while the first is still reading.
-    expect(await scan.triggerAutoScan(['b.dem'])).toBe(true);
+    const second = scan.triggerAutoScan(['b.dem']);
+    await vi.waitFor(() => expect(h.scan).toHaveBeenCalledTimes(1));
+    // The second waits for the first: it has not reached the backend yet.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.scan).toHaveBeenCalledTimes(1);
+    expect(scan.isScanning()).toBe(true);
     finishFirst({ demos: [], unchanged: 1 });
     expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(h.scan).toHaveBeenCalledTimes(2);
+    expect(h.scan.mock.calls[1][0]).toEqual(['b.dem']);
+    expect(scan.isScanning()).toBe(false);
+  });
+
+  it('a failed scan does not stop the next one in line', async () => {
+    h.scan = vi.fn()
+      .mockRejectedValueOnce(new Error('parse error'))
+      .mockResolvedValueOnce({ demos: [], unchanged: 1 });
+    const { scan } = make([{ path: 'x.dem' }]);
+    const first = scan.triggerAutoScan(['a.dem']);
+    const second = scan.triggerAutoScan(['b.dem']);
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(scan.isScanning()).toBe(false);
   });
 
   it('a failing redraw does not hide the scan error', async () => {
