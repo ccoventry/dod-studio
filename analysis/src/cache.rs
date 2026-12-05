@@ -197,7 +197,7 @@ pub fn has_older_entry(root: &Path, demo_path: &Path) -> bool {
 /// from fields deep in the entry (a v19 entry's kills and mortality), so no
 /// peek at its start is enough. Entries average about 240 KB (852,653 bytes
 /// the largest of 1,350 v19 entries, measured 2026-12 on one machine's
-/// cache), so a project of a few hundred demos reads in a few seconds.
+/// cache); the estimate reads them on several threads ([`estimate_workers`]).
 fn older_entry_needs_parse(root: &Path, demo_path: &Path) -> bool {
     let (Some(stamp), Some(name)) = (stamp(demo_path), entry_name(demo_path)) else {
         return false;
@@ -387,6 +387,8 @@ pub struct RescanEstimate {
 }
 
 impl RescanEstimate {
+    /// What a rescan of `demos` has to do, read against the cache at `root`
+    /// (see [`Self::new_while`] for how it reads).
     pub fn new<P: AsRef<Path> + Sync>(root: &Path, demos: &[P]) -> Self {
         Self::new_while(root, demos, || true).unwrap_or_default()
     }
@@ -397,7 +399,10 @@ impl RescanEstimate {
     ///
     /// Reads on [`estimate_workers`] threads at once (#1714): an older entry
     /// is ~240 KB of JSON, and one at a time each waits on the disk and then
-    /// the parse in turn (seconds for a few hundred on a cold disk).
+    /// the parse in turn (seconds for a few hundred on a cold disk). So
+    /// `keep_going` is called from several threads in no set order, and up to
+    /// `workers - 1` more times after its first no; the result is `None`
+    /// either way.
     pub fn new_while<P: AsRef<Path> + Sync>(
         root: &Path,
         demos: &[P],
@@ -420,9 +425,20 @@ impl RescanEstimate {
         // A test's replaced steps are per thread: the workers take them on.
         #[cfg(test)]
         let steps = migrations::this_threads_steps();
+        // A worker that panics stops the others (in a debug or test build;
+        // a release build aborts at once).
+        struct StopOnPanic<'a>(&'a AtomicBool);
+        impl Drop for StopOnPanic<'_> {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+        }
         let work = || {
             #[cfg(test)]
             let _steps = migrations::use_steps(steps);
+            let _stop_on_panic = StopOnPanic(&stopped);
             let mut part = Self::default();
             while !stopped.load(Ordering::Relaxed) {
                 let Some(demo) = demos.get(next.fetch_add(1, Ordering::Relaxed)) else {
@@ -437,7 +453,10 @@ impl RescanEstimate {
             part
         };
         let parts: Vec<Self> = std::thread::scope(|scope| {
-            let threads: Vec<_> = (1..workers.max(1)).map(|_| scope.spawn(work)).collect();
+            // A thread the OS refuses is one fewer worker, never a panic.
+            let threads: Vec<_> = (1..workers.max(1))
+                .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, work).ok())
+                .collect();
             // This thread is one of the workers.
             let mut parts = vec![work()];
             for thread in threads {
@@ -473,16 +492,26 @@ impl RescanEstimate {
     }
 }
 
-/// How many threads the rescan estimate reads on (#1714): one per core, at
-/// most 8, never more than there are demos. Measured 2026-12-04 with
-/// `native/examples/estimate_timing.rs` on a 16-thread PC, 609 demos whose
-/// cache had only older entries, on a SATA SSD copied unbuffered (cold):
-/// 1 thread 7.1 s, 2 3.5 s, 4 1.8 s, 8 1.1 s, 16 0.7 s. Past 8 the gain is a
-/// few hundred ms, so the rest of the cores stay free for the app.
+/// The most threads one rescan estimate reads on (#1714). Measured
+/// 2026-12-04 with `native/examples/estimate_timing.rs` on a 16-thread PC,
+/// 609 demos whose cache had only older entries, on a SATA SSD copied
+/// unbuffered (cold): 1 thread 7.1 s, 2 3.5 s, 4 1.8 s, 8 1.1 s, 16 0.7 s.
+/// Past 8 the gain is a few hundred ms.
+pub const MAX_ESTIMATE_WORKERS: usize = 8;
+
+/// How many threads the rescan estimate reads on on this PC (#1714).
 pub fn estimate_workers(demos: usize) -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .min(8)
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    estimate_workers_for(cores, demos)
+}
+
+/// One per core but one, so a core stays free for the app (and a capture
+/// running beside it), at most [`MAX_ESTIMATE_WORKERS`], never more than
+/// there are demos, and at least one.
+fn estimate_workers_for(cores: usize, demos: usize) -> usize {
+    cores
+        .saturating_sub(1)
+        .min(MAX_ESTIMATE_WORKERS)
         .min(demos)
         .max(1)
 }
@@ -1201,11 +1230,6 @@ mod tests {
             3,
             "asked before each demo, stopped at the third"
         );
-        // On several threads every one stops at the next demo it picks up.
-        asked.store(0, Ordering::SeqCst);
-        let cancelled = RescanEstimate::new_while_on(&root, &demos, keep_going, 4);
-        assert_eq!(cancelled, None);
-        assert!(asked.load(Ordering::SeqCst) <= 5);
         let all = RescanEstimate::new_while(&root, &demos, || true).unwrap();
         assert_eq!(all.to_parse, 5);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1251,10 +1275,86 @@ mod tests {
     }
 
     #[test]
-    fn the_estimate_uses_at_least_one_and_at_most_eight_threads() {
-        assert_eq!(estimate_workers(0), 1);
-        assert_eq!(estimate_workers(1), 1);
-        assert!((1..=8).contains(&estimate_workers(1000)));
+    fn the_estimate_leaves_a_core_free_and_reads_on_at_most_eight_threads() {
+        assert_eq!(estimate_workers_for(1, 1000), 1);
+        assert_eq!(estimate_workers_for(2, 1000), 1);
+        assert_eq!(estimate_workers_for(4, 1000), 3);
+        assert_eq!(estimate_workers_for(16, 1000), MAX_ESTIMATE_WORKERS);
+        assert_eq!(estimate_workers_for(16, 2), 2);
+        assert_eq!(estimate_workers_for(16, 0), 1);
+        assert!((1..=MAX_ESTIMATE_WORKERS).contains(&estimate_workers(1000)));
+    }
+
+    /// `n` demos with no entry, for the thread tests.
+    fn plain_demos(dir: &Path, n: usize) -> Vec<PathBuf> {
+        (0..n)
+            .map(|i| {
+                let demo = dir.join(format!("{i}.dem"));
+                std::fs::write(&demo, b"demo").unwrap();
+                demo
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_estimate_really_reads_on_several_threads() {
+        // #1714: without this, an estimate that quietly ran on one thread
+        // would pass every other test.
+        let dir = scratch("estimate_thread_ids");
+        let demos = plain_demos(&dir, 40);
+        let seen = std::sync::Mutex::new(std::collections::HashSet::new());
+        let keep_going = || {
+            seen.lock().unwrap().insert(std::thread::current().id());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            true
+        };
+        RescanEstimate::new_while_on(&dir.join("cache"), &demos, keep_going, 4).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_estimate_stops_every_thread() {
+        // One no, on whichever thread asks first, stops them all: the others
+        // finish the demo in hand and read no more, though `keep_going`
+        // would say yes to them.
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = scratch("estimate_stops_all");
+        let demos = plain_demos(&dir, 200);
+        let asked = AtomicUsize::new(0);
+        let cancelled = RescanEstimate::new_while_on(
+            &dir.join("cache"),
+            &demos,
+            || {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                asked.fetch_add(1, Ordering::SeqCst) != 0
+            },
+            4,
+        );
+        assert_eq!(cancelled, None);
+        assert!(asked.load(Ordering::SeqCst) <= 8, "{asked:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_estimate_thread_uses_the_steps_a_test_set() {
+        // The steps are per thread in a test: with only the calling thread's
+        // V7_UPGRADES, the workers' v7 entries would price as parses.
+        let _steps = migrations::use_steps(migrations::V7_UPGRADES);
+        let dir = scratch("estimate_thread_steps");
+        let root = dir.join("cache");
+        let demos = plain_demos(&dir, 8);
+        for demo in &demos {
+            write_old(&root, 7, demo, stamp(demo).unwrap(), &empty_v7());
+        }
+        // Slow enough that every worker takes some of the demos.
+        let keep_going = || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            true
+        };
+        let estimate = RescanEstimate::new_while_on(&root, &demos, keep_going, 4).unwrap();
+        assert_eq!(estimate.upgradable, 8);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
