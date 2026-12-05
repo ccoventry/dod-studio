@@ -5229,3 +5229,25 @@ input.field-invalid { border-color: var(--danger-light); }
 #clear-all-target {
   overflow-wrap: anywhere;
 }
+
+/* #1668: Highlight Details' warning for a damaged demo, above the list. */
+.detail-damage-warning {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--danger-light);
+  border-radius: 2px;
+  color: var(--danger-light);
+  font-size: 0.9em;
+}
+
+.detail-damage-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.detail-damage-afterroll {
+  flex-basis: 100%;
+  color: var(--text-muted);
+}
