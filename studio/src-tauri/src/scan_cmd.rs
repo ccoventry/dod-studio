@@ -29,6 +29,7 @@ pub async fn scan_directory(
     workers: Option<usize>,
     include_subfolders: Option<bool>,
 ) -> Result<scan_manager::ScanOutcome, String> {
+    SCANS_STARTED.fetch_add(1, Ordering::SeqCst);
     scan_manager::scan_directory_impl(
         app_handle,
         Arc::clone(&scan_state.is_scanning),
@@ -42,19 +43,60 @@ pub async fn scan_directory(
     .await
 }
 
+/// Counts scans started: an estimate still reading older cache entries when
+/// a scan starts has no one waiting for it and stops (#1619).
+static SCANS_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Held while an estimate reads. Each estimate reads on several threads
+/// (#1714), and Rescan Recent Sessions asks for one per outdated session at
+/// once (up to 10), so they take turns: one estimate's threads at a time.
+static ESTIMATE_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs `estimate` once no other estimate is reading. Called only on a
+/// blocking-pool thread, never the main thread or an event handler.
+fn one_estimate_at_a_time<T>(estimate: impl FnOnce() -> T) -> T {
+    let _turn = lock_recover::lock_or_recover(&ESTIMATE_TURN);
+    estimate()
+}
+
 /// What a rescan of `paths` has to do, for the rescan prompt's time line
-/// (#937): stats each demo and reads its cache entries' first bytes, opening
-/// no demo, so a few hundred take well under a second (longer on a slow or
-/// cloud drive, hence off the main thread).
+/// (#937): stats each demo and reads its older cache entries, whole when the
+/// first bytes don't settle it (#1619), on several threads (#1714), opening no
+/// demo: a few hundred take about a second on a cold SATA SSD with 8 threads
+/// (longer on fewer cores, or a slow or cloud drive, hence off the main
+/// thread). Starting a scan stops it.
 #[tauri::command]
 pub async fn estimate_rescan(
     paths: Vec<String>,
 ) -> Result<analysis::cache::RescanEstimate, String> {
+    let scans_then = SCANS_STARTED.load(Ordering::SeqCst);
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        Ok(analysis::cache::RescanEstimate::new(
-            &native::analyzer_cache_root(),
-            &paths,
-        ))
+        let started = std::time::Instant::now();
+        let estimate = one_estimate_at_a_time(|| {
+            analysis::cache::RescanEstimate::new_while(
+                &native::analyzer_cache_root(),
+                &paths,
+                || SCANS_STARTED.load(Ordering::SeqCst) == scans_then,
+            )
+        });
+        let ms = started.elapsed().as_millis();
+        match estimate {
+            Some(e) => {
+                native::log_markdown(&messages::scan::rescan_estimate_line(
+                    paths.len(),
+                    (e.cached, e.upgradable, e.to_parse),
+                    ms,
+                ));
+                Ok(e)
+            }
+            None => {
+                native::log_markdown(&messages::scan::rescan_estimate_stopped_line(
+                    paths.len(),
+                    ms,
+                ));
+                Err(messages::scan::RESCAN_ESTIMATE_STOPPED.to_string())
+            }
+        }
     }))
     .await
 }
@@ -74,4 +116,30 @@ pub async fn system_memory_bytes() -> Result<u64, String> {
 pub fn cancel_scan(scan_state: tauri::State<'_, ScanManager>) -> Result<(), String> {
     scan_state.cancel_token.store(true, Ordering::SeqCst);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::one_estimate_at_a_time;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn estimates_asked_for_at_once_read_one_at_a_time() {
+        // Rescan Recent Sessions asks for up to 10 at once (#1714).
+        let reading = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..6 {
+                scope.spawn(|| {
+                    one_estimate_at_a_time(|| {
+                        let now = reading.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        reading.fetch_sub(1, Ordering::SeqCst);
+                    });
+                });
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 1);
+    }
 }

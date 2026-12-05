@@ -34,6 +34,7 @@ mod drop_paths;
 mod executable_paths_cmd;
 mod export_space_cmd;
 mod file_replace;
+mod game_folder;
 mod game_process_manager;
 mod hd_manager;
 mod hook_batch;
@@ -62,6 +63,7 @@ mod project_session_cmd;
 mod protocol47_convert_manager;
 mod protocol48_demos;
 mod render_export_dirs;
+mod render_live_ffmpeg;
 mod render_live_resumable;
 mod render_manager;
 mod report_cmd;
@@ -171,6 +173,7 @@ pub fn run() {
             .saved(&loaded.render_export_dirs);
         // As loaded, not a change: nothing to log.
         render_manager.resumable().saved(loaded.render_resumable);
+        render_manager.ffmpeg().saved(&loaded.ffmpeg_path);
     }
 
     let app = tauri::Builder::default()
@@ -429,7 +432,7 @@ pub fn run() {
             dir_browser::scan_demo_folders,
             map_manager::check_demo_maps,
             map_wads_manager::demo_missing_wads,
-            map_wads_manager::get_missing_wads,
+            map_wads_manager::fetch_missing_wads,
             map_wads_manager::cancel_wad_download,
             map_manager::download_map,
             map_manager::cancel_map_download,

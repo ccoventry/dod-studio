@@ -202,7 +202,7 @@ pub async fn obs_test_analyze(
             .map_err(|e| e.to_string())?
     }
     .ok_or_else(|| crate::messages::obs_test_no_video(&folder))?;
-    let ffmpeg = crate::render_manager::resolve_ffmpeg(ffmpeg_path.as_ref());
+    let ffmpeg = crate::render_live_ffmpeg::resolve_ffmpeg(ffmpeg_path.as_ref());
     let cancel = Arc::clone(&state.cancel);
     let emitter = app.clone();
     let mut progress = move |done: u64, total: u64| {

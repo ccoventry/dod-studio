@@ -42,6 +42,8 @@ const scanParses = parseClock();
  *   know the new demos (#685), as the last step on the scan's bar (#951),
  *   and getTakeIndex() the project's take index,
  *   whose uids follow a rescanned highlight's work (rescan_carry.js).
+ *   Scans run one at a time, so regroupMatches, which runs inside a scan's
+ *   turn, must never start a scan and wait for it.
  */
 export function createQueueScan({
   getDemos,
@@ -123,12 +125,10 @@ export function createQueueScan({
   const includeSubfolders = () => subfoldersBox?.checked ?? true;
   subfoldersBox?.addEventListener('change', () => persistAppSettings());
 
-  // A scan is running: the buttons are disabled, and a drop waits (#530).
-  let scanning = false;
-
-  // Cancel stopped the last scan before it added anything (e.g. while it
-  // was still listing a whole drive's folders, #843).
-  let lastScanAddedNothingCancelled = false;
+  // Scans running or waiting their turn: the buttons are disabled, and a
+  // drop waits (#530). Scans run one at a time (`triggerAutoScan`).
+  let scansInFlight = 0;
+  let scanChain = Promise.resolve();
 
   // Draws the queue as it stands: after a failed scan, in place of the
   // scanning row.
@@ -156,10 +156,44 @@ export function createQueueScan({
   // `within`: the scan is a step of a bigger job on the queue's line (a
   // split's, queue_split.js), as a queue_progress.js place; it draws there
   // and leaves the job's end to its owner. Otherwise it is its own job.
-  async function triggerAutoScan(pathsToScan, { pickedFiles = false, within = null } = {}) {
-    if (!pathsToScan || pathsToScan.length === 0) return false;
-    scanning = true;
-    lastScanAddedNothingCancelled = false;
+  //
+  // Scans run one after another: several Split Maps at once each add their
+  // pieces with a scan, and the progress events, the Cancel button and the
+  // backend's cancel flag all belong to one scan at a time. Cancel Scan stops
+  // the running scan only; the ones waiting still run (a split's row is
+  // already out of the queue, its pieces must still come in).
+  // Nothing a scan awaits in its turn may itself wait for a scan
+  // (regroupMatches), or the line never moves on.
+  function triggerAutoScan(pathsToScan, options = {}) {
+    return scanFor(pathsToScan, options).then((r) => r.ok);
+  }
+
+  // triggerAutoScan's whole result: `ok`, and `addedNothingCancelled`, set
+  // when Cancel stopped it before it added anything (e.g. while it was
+  // still listing a whole drive's folders, #843).
+  function scanFor(pathsToScan, options = {}) {
+    if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve({ ok: false, addedNothingCancelled: false });
+    const within = options?.within ?? null;
+    if (scansInFlight > 0 && within) {
+      progress.show(within.job, placed(nest(within, SCAN_STEPS.looking), {
+        text: STRINGS.MAIN.SCAN_WAITING, pct: 0, indeterminate: true,
+      }));
+    }
+    scansInFlight += 1;
+    const run = scanChain.then(() => runScan(pathsToScan, options));
+    scanChain = run.catch(() => {});
+    // The copies question waits for the user, so it comes after this
+    // scan's turn, not inside it: the next scan need not wait for an answer.
+    return run
+      .then(async (r) => {
+        if (r.copies.length > 0) await offerIdenticalCopies(r.copies, r.pickedFiles);
+        return r;
+      })
+      .finally(() => { scansInFlight -= 1; });
+  }
+
+  async function runScan(pathsToScan, { pickedFiles = false, within = null } = {}) {
+    const failed = { ok: false, addedNothingCancelled: false, copies: [], pickedFiles };
     cancelling = false;
 
     const addFilesBtn = document.querySelector('#add-files-btn');
@@ -177,7 +211,10 @@ export function createQueueScan({
       text: STRINGS.MAIN.SCAN_STARTING, pct: 0, indeterminate: true,
     }));
     const foldersKey = scanFoldersKey(pathsToScan, includeSubfolders());
-    active = { place, expectedFolders: readLastRun(foldersKey), foldersSeen: 0, skipped: 0 };
+    // This scan's own record, where its end reads its counts; `active` is
+    // the same record while it runs, for the progress events.
+    const mine = { place, expectedFolders: readLastRun(foldersKey), foldersSeen: 0, skipped: 0 };
+    active = mine;
     // The line the scan ends on; `finally` puts it up if the scan didn't.
     let endLine = null;
     scanParses.reset();
@@ -198,7 +235,7 @@ export function createQueueScan({
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
       } = outcome;
-      lastScanAddedNothingCancelled = cancelled && scanned.length === 0;
+      const addedNothingCancelled = cancelled && scanned.length === 0;
       // An identical copy under another name would be a second row for the
       // same demo, capturing every highlight twice (#21). The scan skips them
       // by key before parsing (`unparsedCopies`, each naming the queued or
@@ -290,21 +327,20 @@ export function createQueueScan({
       // takes a moment, more when the queue is grouped by match and some
       // queued demos aren't cached yet.
       if (newlyScanned.length > 0) await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
-      if (!cancelled) rememberLastRun(foldersKey, active.foldersSeen);
+      if (!cancelled) rememberLastRun(foldersKey, mine.foldersSeen);
       const seconds = durationTextMs(Date.now() - startedAt);
       const added = newlyScanned.length - rescans.length;
       endLine = (cancelled
         ? STRINGS.MAIN.scanCancelledLine(seconds, newlyScanned.length)
         : STRINGS.MAIN.scanDoneLine(seconds, { added, rescanned: rescans.length, unchanged }))
-        + STRINGS.MAIN.skippedStatusSuffix(active.skipped);
+        + STRINGS.MAIN.skippedStatusSuffix(mine.skipped);
       progress.end(job, endLine);
       if (keptOriginals.length > 0) {
         showToast(STRINGS.MAIN.keptOriginalsToast(keptOriginals.map((c) => ({
           name: fileNameOf(c.path), partner: fileNameOf(c.same_as), queued: Boolean(c.queued),
         }))), 'info', 12000);
       }
-      if (copies.length > 0) await offerIdenticalCopies(copies, pickedFiles);
-      return true;
+      return { ok: true, addedNothingCancelled, copies, pickedFiles };
     } catch (err) {
       console.error("Error scanning directories:", err);
       logFrontendEvent(scanFailedLogLine(Date.now() - startedAt, err));
@@ -314,13 +350,12 @@ export function createQueueScan({
       // else replaces it when the scan fails, so the queue is drawn again as
       // it was (or its empty state).
       restoreQueueTable();
-      return false;
+      return failed;
     } finally {
-      scanning = false;
       if (addFilesBtn) addFilesBtn.disabled = false;
       if (addFolderBtn) addFolderBtn.disabled = false;
       if (cancelScanBtnInner) cancelScanBtnInner.disabled = true;
-      if (active?.place === place) active = null;
+      if (active === mine) active = null;
       progress.end(job, endLine);
     }
   }
@@ -357,8 +392,8 @@ export function createQueueScan({
     // (#533): pinning is the user's own choice. A folder that turned out
     // not to exist, or a scan cancelled before it added anything (a drive
     // root the user gave up on), is not remembered.
-    const scanned = await triggerAutoScan([folder]);
-    if (scanned && !lastScanAddedNothingCancelled) await rememberRecentFolder(folder);
+    const { ok, addedNothingCancelled } = await scanFor([folder]);
+    if (ok && !addedNothingCancelled) await rememberRecentFolder(folder);
   }
 
   // Native Demo Folder Ingestion (+ Add Folder)
@@ -384,11 +419,11 @@ export function createQueueScan({
   // a copy of a queued demo is offered in its place (#477); the folders go
   // into Recent like + Add Folder's.
   async function addDroppedPaths(files, folders) {
-    const scanned = await triggerAutoScan([...files, ...folders], { pickedFiles: files.length > 0 });
-    if (!scanned || lastScanAddedNothingCancelled) return;
+    const { ok, addedNothingCancelled } = await scanFor([...files, ...folders], { pickedFiles: files.length > 0 });
+    if (!ok || addedNothingCancelled) return;
     // Last to first, so the first folder dropped ends up on top of Recent.
     for (const folder of [...folders].reverse()) await rememberRecentFolder(folder);
   }
 
-  return { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning: () => scanning };
+  return { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning: () => scansInFlight > 0 };
 }

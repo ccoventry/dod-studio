@@ -16,6 +16,14 @@ pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")
 }
 
+pub fn autosave_read_failed(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't read {path}: {err}")
+}
+
+pub fn autosave_parse_failed(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't parse {path}: {err}")
+}
+
 pub fn recover_gap(gap: impl Display) -> String {
     format!("[render] recover_render_batch: {gap}")
 }
@@ -89,6 +97,36 @@ pub fn resumable_turned(on: bool) -> String {
         "[settings] Resumable renders turned {}",
         if on { "on" } else { "off" }
     )
+}
+
+/// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use
+/// it. Whether the file is there is not looked at here (a slow drive would
+/// hold up every save): a missing pick is said when a batch starts.
+pub fn ffmpeg_setting_changed(path: Option<&str>) -> String {
+    match path.map(str::trim).filter(|p| !p.is_empty()) {
+        None => "[settings] FFmpeg path now (none: bundled or PATH)".to_string(),
+        Some(p) => format!("[settings] FFmpeg path now {p}"),
+    }
+}
+
+/// A render batch runs a different FFmpeg than the setting held when its
+/// takes were queued (#1658).
+pub fn ffmpeg_path_refreshed(was: &str, now: &str) -> String {
+    format!("[render] FFmpeg changed since the takes were queued: was {was}, now {now}")
+}
+
+/// The FFmpeg picked in Configuration > Paths is not there (#1658): said once
+/// per batch and per change. `using` is the FFmpeg renders run instead, none
+/// when there is no other.
+pub fn ffmpeg_pick_missing(picked: &str, using: Option<&str>) -> String {
+    match using {
+        Some(using) => format!(
+            "[render] the FFmpeg picked in Configuration > Paths isn't there ({picked}); renders use {using}"
+        ),
+        None => format!(
+            "[render] the FFmpeg picked in Configuration > Paths isn't there ({picked}) and no other FFmpeg was found: renders will fail"
+        ),
+    }
 }
 
 pub const START_REJECTED: &str =
@@ -168,6 +206,14 @@ mod tests {
         assert_eq!(
             autosave_write_failed("denied"),
             "[render_autosave] Failed to write lockfile: denied"
+        );
+        assert_eq!(
+            autosave_read_failed("C:/x", "gone"),
+            "Couldn't read C:/x: gone"
+        );
+        assert_eq!(
+            autosave_parse_failed("C:/x", "bad"),
+            "Couldn't parse C:/x: bad"
         );
     }
 

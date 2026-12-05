@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::download_cancel::CancelledJob;
-use crate::map_builds_manager::game_root;
+use crate::game_folder::game_root;
 use native::maps::map_wads;
 use native::maps::wad_fetch::{self, WadSource, WadSources, WadStep};
 use native::utils::download::{Control, STALL_LIMIT};
@@ -68,7 +68,7 @@ pub struct WadResult {
 
 fn wad_result(
     name: &str,
-    result: Result<wad_fetch::WadOutcome, wad_fetch::GetWadError>,
+    result: Result<wad_fetch::WadOutcome, wad_fetch::FetchWadError>,
 ) -> WadResult {
     match result {
         Ok(outcome) => {
@@ -91,7 +91,7 @@ fn wad_result(
             source: None,
             from: None,
             installed_path: None,
-            cancelled: e == wad_fetch::GetWadError::Cancelled,
+            cancelled: e == wad_fetch::FetchWadError::Cancelled,
             error: Some(e.to_string()),
         },
     }
@@ -130,7 +130,7 @@ pub fn cancel_wad_download(job: u64) {
 /// [`STALL_LIMIT`] counts as failing; [`cancel_wad_download`] with the same
 /// `job` stops it, each WAD left out answering with the cancel's error.
 #[tauri::command]
-pub async fn get_missing_wads(
+pub async fn fetch_missing_wads(
     app: tauri::AppHandle,
     wads: Vec<String>,
     game_path: String,
@@ -186,7 +186,7 @@ pub async fn get_missing_wads(
             stall: STALL_LIMIT,
             is_cancelled: &is_cancelled,
         };
-        let results = wad_fetch::get_wads(&wads, &addon, &sources, control, &mut emit);
+        let results = wad_fetch::fetch_wads(&wads, &addon, &sources, control, &mut emit);
         Ok(wads
             .iter()
             .zip(results)
@@ -224,7 +224,7 @@ mod tests {
     fn a_failed_wad_carries_its_error_and_no_source() {
         let r = wad_result(
             "x.wad",
-            Err(wad_fetch::GetWadError::NotAWadName("x".into())),
+            Err(wad_fetch::FetchWadError::NotAWadName("x".into())),
         );
         assert!(r.source.is_none());
         assert!(r.error.is_some());
@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_cancelled_wad_says_so_to_the_frontend() {
-        let r = wad_result("x.wad", Err(wad_fetch::GetWadError::Cancelled));
+        let r = wad_result("x.wad", Err(wad_fetch::FetchWadError::Cancelled));
         let json = serde_json::to_value(&r).unwrap();
         assert_eq!(json["cancelled"], serde_json::json!(true));
         assert!(r.error.is_some());

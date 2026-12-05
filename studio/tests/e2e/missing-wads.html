@@ -3,8 +3,8 @@
   Harness for missing_wads.js and the Maps needed banner's WAD rows (#1592):
   the themed confirm, `window.__confirm(paths)` running confirmMissingWads
   with the answer in #result, and the banner. The backend's
-  demo_missing_wads, check_demo_maps and get_missing_wads are
-  window.__mockInvokeHandlers; get_missing_wads waits for `window.__finishWads()`.
+  demo_missing_wads, check_demo_maps and fetch_missing_wads are
+  window.__mockInvokeHandlers; fetch_missing_wads waits for `window.__finishWads()`.
 -->
 <html lang="en">
 <head>
@@ -29,7 +29,7 @@
     // The jobs each Get WADs and each Cancel named; a Cancel answers the
     // download in hand with every WAD left out, as the backend does (#1616).
     window.__jobs = { get: [], cancel: [] };
-    window.__mockInvokeHandlers.get_missing_wads = ({ wads, job }) =>
+    window.__mockInvokeHandlers.fetch_missing_wads = ({ wads, job }) =>
       new Promise((resolve) => {
         window.__jobs.get.push(job);
         window.__finishWads = () => resolve(wads.map((name) => ({ name, source: 'copy', from: 'C:/PRE/dod/' + name, installedPath: 'C:/POST/dod_addon/' + name, error: null, cancelled: false })));

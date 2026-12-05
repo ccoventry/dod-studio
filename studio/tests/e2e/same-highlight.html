@@ -71,6 +71,7 @@
       .map((c) => c.args.highlights.map((h) => `${h.demo.split('\\').pop()}:${h.kill_times[0]}`));
     window.__checked = [];
     initReviewMode({
+      getGamePath: () => "",
       getDemos: () => demos,
       getCheckedPaths: () => window.__checked,
       getShownPaths: () => demos.map((d) => d.path),

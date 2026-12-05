@@ -22,7 +22,7 @@ import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 import { createMapBuilds, startMapBuildWarnings } from './map_builds.js';
 import { addLibraryUse, buildKey, buildText, fileName } from './map_builds_logic.js';
-import { getWads, onWadsArrived } from './missing_wads.js';
+import { fetchWads, onWadsArrived } from './missing_wads.js';
 import { downloadErrorText, isCancelledDownload } from './map_download_error.js';
 
 /** Problem key -> { mapName, expectedChecksum, state, demos: [names], detail,
@@ -429,7 +429,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       }
       showStatus(usesBannerStatus(problem));
       if (!usesBannerStatus(problem)) {
-        const missing = await getWads(problem.wads, gamePath, { signal: run.wads.signal });
+        const missing = await fetchWads(problem.wads, gamePath, { signal: run.wads.signal });
         if (missing.length === 0) problems.delete(key);
         continue;
       }

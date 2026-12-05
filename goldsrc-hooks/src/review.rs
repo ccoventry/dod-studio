@@ -1369,7 +1369,8 @@ fn start(path: &str) {
     // loaded again (#1400): From the start seeks back, From here forward.
     // One it is still loading is waited for, then seeked in (#1578).
     let demo = queue[at].demo.clone();
-    let held = review_in_player::reuse_demo(&demo, review_in_player::demo_in_player());
+    let held = review_in_player::demo_in_player()
+        .and_then(|in_player| review_in_player::reuse_demo(&demo, in_player));
     trace(&match &held {
         Ok(review_in_player::InPlayer::Read(_)) => {
             format!("{demo} is in the player already: seeking, not loading it again")

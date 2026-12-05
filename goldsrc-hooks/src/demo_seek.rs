@@ -934,8 +934,6 @@ pub struct Clock {
     pub time_scale: f32,
 }
 
-/// The demo player's clock, or `None` with no demo player (or one of a
-/// build this was not checked against).
 /// The demo player's `IDemoPlayer` interface, for checking a GameUI dialog
 /// points at the same player (#663).
 pub fn player_object() -> Option<*mut std::ffi::c_void> {
@@ -945,6 +943,12 @@ pub fn player_object() -> Option<*mut std::ffi::c_void> {
     None
 }
 
+/// The demo player and its engine build, or why none is to be trusted.
+#[cfg(target_arch = "x86")]
+pub(crate) use player::find as player_and_build;
+
+/// The demo player's clock, or `None` with no demo player (or one of a
+/// build this was not checked against).
 pub fn clock() -> Option<Clock> {
     #[cfg(target_arch = "x86")]
     return player::clock();
@@ -1015,7 +1019,7 @@ pub unsafe extern "C" fn seek_by() {
 }
 
 #[cfg(target_arch = "x86")]
-pub(crate) mod player {
+mod player {
     use std::ffi::c_void;
 
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};

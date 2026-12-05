@@ -22,7 +22,7 @@ pub async fn combine_plan(
     clips: Vec<String>,
     ffmpeg_path: Option<String>,
 ) -> Result<CombinePlan, String> {
-    let ffmpeg = crate::render_manager::resolve_ffmpeg(ffmpeg_path.as_ref());
+    let ffmpeg = crate::render_live_ffmpeg::resolve_ffmpeg(ffmpeg_path.as_ref());
     combine::plan(&ffmpeg, &paths(&clips)).await
 }
 
@@ -39,7 +39,7 @@ pub async fn combine_clips(
 ) -> Result<(), String> {
     let cancel = Arc::clone(&state.cancel);
     cancel.store(false, Ordering::SeqCst);
-    let ffmpeg = crate::render_manager::resolve_ffmpeg(ffmpeg_path.as_ref());
+    let ffmpeg = crate::render_live_ffmpeg::resolve_ffmpeg(ffmpeg_path.as_ref());
     let emit = |p: CombineProgress| {
         let _ = app_handle.emit("combine_progress", p);
     };

@@ -46,8 +46,7 @@ pub(crate) fn demo_in_player() -> Result<InPlayer, String> {
 /// What the player holds when it is the queued demo's file: the review then
 /// counts that demo as loaded (or loading) and never sends its own
 /// `viewdemo` for it. `Err` says why not.
-pub(crate) fn reuse_demo(queued: &str, held: Result<InPlayer, String>) -> Result<InPlayer, String> {
-    let held = held?;
+pub(crate) fn reuse_demo(queued: &str, held: InPlayer) -> Result<InPlayer, String> {
     if same_file(std::path::Path::new(queued), held.file()) {
         Ok(held)
     } else {
@@ -78,11 +77,11 @@ mod tests {
     #[test]
     fn a_review_of_the_demo_in_the_player_seeks_instead_of_loading_it_again() {
         let file = std::path::PathBuf::from(r"C:\Steam\common\Half-Life\dod\match1.dem");
-        let playing = || Ok(InPlayer::Read(file.clone()));
+        let playing = || InPlayer::Read(file.clone());
         // Studio's path for the queued demo, in its own spelling: the review keeps
         // it, so every later highlight of that demo matches it too.
         let queued = "c:/steam/common/half-life/dod/Match1.dem";
-        assert_eq!(reuse_demo(queued, playing()), playing());
+        assert_eq!(reuse_demo(queued, playing()), Ok(playing()));
         // Another demo, or a trimmed copy of this one (#207), is loaded.
         let other = reuse_demo(r"C:\Steam\common\Half-Life\dod\match2.dem", playing());
         assert!(
@@ -91,17 +90,14 @@ mod tests {
                 .starts_with("the player holds another file")
         );
         assert!(reuse_demo(r"C:\dodstudio\review-copies\match1.dem", playing()).is_err());
-        // No demo to reuse: the reason is what the log says.
-        let why = "no viewdemo demo is in the player".to_string();
-        assert_eq!(reuse_demo(queued, Err(why.clone())), Err(why));
     }
     #[test]
     fn a_review_of_the_demo_still_loading_waits_for_that_load() {
         let file = std::path::PathBuf::from(r"C:\Steam\common\Half-Life\dod\match1.dem");
-        let loading = || Ok(InPlayer::Loading(file.clone()));
+        let loading = || InPlayer::Loading(file.clone());
         assert_eq!(
             reuse_demo("c:/steam/common/half-life/dod/Match1.dem", loading()),
-            loading()
+            Ok(loading())
         );
         // Another file loading is replaced by the review's own load, as before.
         assert!(
