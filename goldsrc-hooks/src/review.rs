@@ -16,7 +16,8 @@
 //! the answer keys (`review_keys`, #660), or with `ds_ui_review_keys 0` on
 //! the DoD Studio window's Review tab, which it opens. The keys answer while
 //! the highlight plays too, ending it early (#1141), but not for [`LOCKOUT`]
-//! after it starts. Once each seek has landed, `stopsound` ends whatever was
+//! after it starts; X-ray, the speed keys, Stop and E work through it
+//! (#1744). Once each seek has landed, `stopsound` ends whatever was
 //! still playing from before it ([`hush_once_landed`]).
 //!
 //! `yes`, `maybe` (#661) or `no` sends the answer -- with the kill range and note from the
@@ -480,7 +481,8 @@ struct Review {
     /// The demo in the player, as the review names it: the one it last
     /// loaded, or the one it found read already when it started (#1400).
     loaded: Option<String>,
-    /// When the answer keys come on for the highlight playing ([`LOCKOUT`]).
+    /// When the answer keys come on for the highlight playing ([`LOCKOUT`]);
+    /// X-ray, the speed keys, Stop and E work before it (#1744).
     keys_from: Instant,
     /// Whether the sound left over from before the highlight's seek has been
     /// stopped ([`hush_once_landed`]).
@@ -813,14 +815,15 @@ pub fn poll() {
 
 /// What the answer keys do in the review as it stands at `now`, with
 /// `ds_ui_review_keys` at `keys_on`: taken from the moment a highlight loads,
-/// answering once [`LOCKOUT`] has passed since it started playing (#1141).
+/// X-ray, speed, Stop and E acting once it plays (#1744) and the rest once
+/// [`LOCKOUT`] has passed since it started playing (#1141).
 fn key_mode(review: &Review, keys_on: bool, now: Instant) -> KeyMode {
     if !keys_on {
         return KeyMode::Off;
     }
     match review.phase {
         Phase::Loading { .. } => KeyMode::Locked,
-        Phase::Playing { .. } | Phase::Waiting if now < review.keys_from => KeyMode::Locked,
+        Phase::Playing { .. } | Phase::Waiting if now < review.keys_from => KeyMode::Lockout,
         Phase::Playing { .. } | Phase::Waiting => KeyMode::Live,
         // The Review tab is open for why this one failed.
         Phase::Failed(_) => KeyMode::Off,
@@ -831,7 +834,7 @@ fn key_mode(review: &Review, keys_on: bool, now: Instant) -> KeyMode {
 /// doing nothing, should one reach the game past the form's boxes, which
 /// keep every key they're typed in.
 fn under_form(mode: KeyMode, form_shown: bool) -> KeyMode {
-    if form_shown && mode == KeyMode::Live {
+    if form_shown && matches!(mode, KeyMode::Live | KeyMode::Lockout) {
         KeyMode::Locked
     } else {
         mode
@@ -863,7 +866,7 @@ fn panel_view(
             .unwrap_or_default(),
         status: status.to_string(),
         keys,
-        live: mode == KeyMode::Live,
+        mode,
         can_go_back: review.at > 0,
         kills: Vec::new(),
         xray: crate::spec_xray::XRAY.on(),
@@ -886,15 +889,16 @@ fn panel_view(
     (shown, mode)
 }
 
-/// What an answer key asks for, if the keys still answer: the key may have
-/// come in after the Review tab's buttons moved the review on.
+/// What an answer key asks for, if it still acts: the key may have come in
+/// after the Review tab's buttons moved the review on, or an answer key's
+/// press in the lockout after the next highlight started (#1744).
 fn key_action(action: crate::review_keys::Action) {
     use crate::review_keys::Action;
-    let live = lock().as_ref().is_some_and(|r| {
+    let acts = lock().as_ref().is_some_and(|r| {
         let mode = key_mode(r, crate::review_keys::KEYS.on(), Instant::now());
-        under_form(mode, crate::review_form::is_shown()) == KeyMode::Live
+        under_form(mode, crate::review_form::is_shown()).acts(action)
     });
-    if !live {
+    if !acts {
         return;
     }
     trace(&format!("key: {action:?}"));
