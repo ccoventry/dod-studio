@@ -100,8 +100,8 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
                 ".avi"
             }
             // Packed 4:2:2 (FourCC YUY2), not planar yuv422p: FFmpeg tags
-            // planar 4:2:2 as Y42B, which VEGAS 14 and 21 and Windows' own
-            // decoders refuse (#1739). Same size and colour.
+            // planar 4:2:2 as Y42B, which VEGAS 14 and 21 refuse (#1739).
+            // Same size and colour.
             RenderCodec::Uncompressed => {
                 codec_args.extend_from_slice(&["-c:v", "rawvideo", "-pix_fmt", "yuyv422"]);
                 ".avi"
@@ -498,9 +498,9 @@ mod tests {
         );
     }
 
-    /// Each Uncompressed choice writes a format VEGAS and Windows' own
-    /// decoders open (#1739): YUY2, or plain RGB (BI_RGB, no FourCC); never
-    /// planar 4:2:2's Y42B, which they refuse. Skipped (passes) where no
+    /// Each Uncompressed choice writes a format VEGAS 14 and 21 import
+    /// (#1739): YUY2, or plain RGB (BI_RGB, no FourCC); never planar
+    /// 4:2:2's Y42B, which they refuse. Skipped (passes) where no
     /// FFmpeg runs.
     #[test]
     fn each_uncompressed_choice_writes_its_own_fourcc() {
@@ -508,12 +508,35 @@ mod tests {
             eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
             return;
         };
+        // The video stream's BITMAPINFOHEADER: the `strf` after the `strh`
+        // whose type is `vids`; biBitCount at +14, biCompression at +16.
+        fn video_format(avi: &[u8]) -> ([u8; 4], u16) {
+            let find = |from: usize, tag: &[u8]| {
+                avi[from..]
+                    .windows(4)
+                    .position(|w| w == tag)
+                    .map(|i| from + i)
+            };
+            let mut at = 0;
+            let strh = loop {
+                let i = find(at, b"strh").expect("no video strh");
+                if &avi[i + 8..i + 12] == b"vids" {
+                    break i;
+                }
+                at = i + 4;
+            };
+            let bih = find(strh, b"strf").expect("no strf") + 8;
+            let bits = u16::from_le_bytes([avi[bih + 14], avi[bih + 15]]);
+            let compression = avi[bih + 16..bih + 20].try_into().unwrap();
+            (compression, bits)
+        }
         let dir = crate::test_support::Scratch::new("uncompressed_fourcc");
-        let cases: [(RenderCodec, &[&[u8; 4]], &[&[u8; 4]]); 2] = [
-            (RenderCodec::Uncompressed, &[b"YUY2"], &[b"Y42B"]),
-            (RenderCodec::UncompressedRgb, &[], &[b"Y42B", b"YUY2"]),
+        // biCompression 0 is BI_RGB: plain RGB.
+        let cases = [
+            (RenderCodec::Uncompressed, *b"YUY2", 16),
+            (RenderCodec::UncompressedRgb, [0; 4], 24),
         ];
-        for (codec, present, absent) in cases {
+        for (codec, compression, bits) in cases {
             let out = dir.join(format!("{}.avi", codec.to_str_id()));
             let config = config(codec, "");
             let e = encode_settings(false, &config).unwrap();
@@ -526,21 +549,7 @@ mod tests {
                 .expect("FFmpeg starts");
             assert!(status.success(), "FFmpeg failed to write {}", out.display());
             let bytes = std::fs::read(&out).unwrap();
-            let has = |tag: &[u8; 4]| bytes.windows(4).any(|w| w == tag);
-            for tag in present {
-                assert!(
-                    has(tag),
-                    "{codec:?}: no {} FourCC",
-                    String::from_utf8_lossy(*tag)
-                );
-            }
-            for tag in absent {
-                assert!(
-                    !has(tag),
-                    "{codec:?}: {} FourCC",
-                    String::from_utf8_lossy(*tag)
-                );
-            }
+            assert_eq!(video_format(&bytes), (compression, bits), "{codec:?}");
         }
     }
 
