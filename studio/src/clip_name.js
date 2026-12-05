@@ -61,7 +61,9 @@ const CLIP_RULES = {
  */
 export function parseTemplate(template, rules = CLIP_RULES) {
   const { placeholders, withFallback, distinguishing, aliases = {} } = rules;
-  const text = String(template ?? '');
+  // Folded first, so a full-width colon or slash in the literal text is
+  // refused like the plain one, and the preview shows the file name.
+  const text = foldName(template);
   const parts = [];
   const errors = [];
   const warnings = [];
@@ -119,20 +121,26 @@ export function parseTemplate(template, rules = CLIP_RULES) {
   if (!parts.some((p) => p.name || (p.text && p.text.trim()))) errors.push(STRINGS.CLIP_NAME.EMPTY_TEMPLATE);
   else if (distinguishing.length && !parts.some((p) => distinguishing.includes(p.name))) warnings.push(rules.noDistinguishing());
 
-  return { parts, errors, warnings, placeholders };
+  return { parts, errors, warnings, placeholders, folded: text !== String(template ?? '') };
 }
 
 /**
- * A text with its compatibility forms folded to plain ones (Unicode NFKC):
- * full-width letters become ASCII (`Ｉ` to `I`), ligatures and
- * circled digits their plain letters. VEGAS 14 opens media through the
- * system code page and refuses a file whose name holds full-width letters
- * from a player's name (#1739). Only file names are folded, never the
- * player name shown in the app; letters that have no plain form (Cyrillic,
- * CJK, accents) are left as they are, since newer VEGAS takes them.
+ * A text with its compatibility forms folded to plain ASCII, one character
+ * at a time (Unicode NFKC): full-width letters become plain (`Ｉ` to `I`),
+ * ligatures and circled digits their plain letters. A fold is kept only when
+ * it comes out as plain ASCII, so the Windows-1252 characters NFKC would
+ * turn into a space and a combining mark or a Greek letter (`´ ¨ µ ½`) stay
+ * as typed. VEGAS 14 refused two clips whose names held full-width letters
+ * from a player's name; the likely cause is that it opens media through the
+ * system code page (#1739, not yet confirmed). Only file names are folded,
+ * never the player name shown in the app; letters with no plain form
+ * (Cyrillic, CJK, accents) stay as they are.
  */
 export function foldName(text) {
-  return String(text ?? '').normalize('NFKC');
+  return [...String(text ?? '')].map((c) => {
+    const folded = c.normalize('NFKC');
+    return folded !== c && /^[ -~]+$/.test(folded) ? folded : c;
+  }).join('');
 }
 
 /** A value made safe for a file name. */
@@ -264,15 +272,26 @@ function firstWord(value) {
  * it fits; `{row}`, `{time}` and literal text are never cut.
  */
 export function buildName(parsed, values, { maxLength } = {}) {
+  let folded = parsed.folded === true;
+  let fellBack = false;
   const pieces = parsed.parts.map((p) => {
-    if (p.text !== undefined) return { text: foldName(p.text), name: null };
+    // Literal text was folded by parseTemplate.
+    if (p.text !== undefined) return { text: p.text, name: null };
     // Shown as typed, so the preview points at it (the error says why).
     if (!(parsed.placeholders || PLACEHOLDERS).includes(p.name)) return { text: p.raw, name: null };
     const value = values[p.name];
-    const raw = value === null || value === undefined || value === ''
-      ? (p.fallback ?? STRINGS.CLIP_NAME.MISSING_VALUE)
-      : value;
-    const text = cleanValue(p.modifier === 'first' ? firstWord(raw) : raw);
+    const missing = value === null || value === undefined || value === '';
+    const raw = missing ? (p.fallback ?? STRINGS.CLIP_NAME.MISSING_VALUE) : value;
+    const source = p.modifier === 'first' ? firstWord(raw) : raw;
+    if (foldName(source) !== String(source ?? '')) folded = true;
+    let text = cleanValue(source);
+    if (isBlankName(text)) {
+      // A name that is nothing (or only dots, which Windows strips from the
+      // end of a file name) is a missing one, never an empty file name.
+      fellBack = true;
+      const word = cleanValue(p.fallback ?? '');
+      text = isBlankName(word) ? STRINGS.CLIP_NAME.MISSING_VALUE : word;
+    }
     return { text: applyModifier(text, p.modifier), name: p.name };
   });
   const joined = () => pieces.map((p) => p.text).join('').replace(/[. ]+$/, '');
@@ -295,7 +314,12 @@ export function buildName(parsed, values, { maxLength } = {}) {
       }
     }
   }
-  return { name: joined(), trimmed };
+  return { name: joined(), trimmed, folded, fellBack };
+}
+
+/** A cleaned value with nothing in it, or only dots and spaces. */
+function isBlankName(text) {
+  return /^[. ]*$/.test(text);
 }
 
 /** The longest file name that keeps every export folder's path under the limit. */
@@ -309,9 +333,13 @@ export function maxNameLength(exportDirs) {
  * `{ name, typed, trimmed }`.
  */
 export function clipNameFor(demo, streak, template, options = {}) {
-  const typed = cleanValue(streak?.clipName).replace(/[. ]+$/, '');
-  if (typed) return { name: typed, typed: true, trimmed: false };
-  return automaticClipName(demo, streak, template, options);
+  const typedRaw = String(streak?.clipName ?? '');
+  const typed = cleanValue(typedRaw).replace(/[. ]+$/, '');
+  const folded = foldName(typedRaw) !== typedRaw;
+  if (typed) return { name: typed, typed: true, trimmed: false, folded, fellBack: false };
+  // A typed name that came to nothing is dropped for the template's.
+  const auto = automaticClipName(demo, streak, template, options);
+  return { ...auto, fellBack: auto.fellBack || typedRaw.trim() !== '' };
 }
 
 /** The template's name for a highlight, ignoring any typed one. A template
@@ -339,7 +367,9 @@ export function uniqueNames(names) {
  * Clip names for every recorded take the project knows (`take key -> name`),
  * for Render Studio's queue. A take that covers several highlights (an
  * overlap merge) is named after its first one. Names come out unique.
- * `options` are `clipNameFor`'s (`maxLength`, `projectTeams`).
+ * `options` are `clipNameFor`'s (`maxLength`, `projectTeams`), and
+ * `onReport({ total, folded, fellBack })`, called once with the counts of
+ * names changed (#1739), for the caller to log.
  */
 export function clipNamesForTakes(takeIndex, demos, template, options = {}) {
   const byUid = new Map();
@@ -347,17 +377,24 @@ export function clipNamesForTakes(takeIndex, demos, template, options = {}) {
     byUid.set(streakUid(demo.path, streak), { demo, streak });
   }));
   const keys = [];
+  let total = 0;
+  let foldedCount = 0;
+  let fellBackCount = 0;
   const names = [];
   Object.keys(takeIndex || {}).sort().forEach((key) => {
     const highlights = resolveTake(takeIndex, key).map((uid) => byUid.get(uid)).filter(Boolean);
     if (!highlights.length) return;
     highlights.sort((a, b) => a.streak.start_tick - b.streak.start_tick);
     const { demo, streak } = highlights[0];
-    const { name } = clipNameFor(demo, streak, template, options);
+    const { name, folded, fellBack } = clipNameFor(demo, streak, template, options);
+    total += 1;
+    if (folded) foldedCount += 1;
+    if (fellBack) fellBackCount += 1;
     if (!name) return;
     keys.push(key);
     names.push(name);
   });
   const unique = uniqueNames(names);
+  options.onReport?.({ total, folded: foldedCount, fellBack: fellBackCount });
   return Object.fromEntries(keys.map((key, i) => [key, unique[i]]));
 }

@@ -307,11 +307,63 @@ describe('full-width letters in file names (#1739)', () => {
 
   it('a name of only odd characters never gives an empty file name', () => {
     const { s, d } = withName('：？');
-    // Full-width colon and question mark fold to the ones Windows refuses.
-    const name = clipNameFor(d, s, '{full_name}_{row}').name;
-    expect(name).toBe('___01');
-    const blank = withName('　');
-    expect(clipNameFor(blank.d, blank.s, '{full_name}_{row}').name).toBe('_01');
+    // Full-width colon and question mark fold to the ones Windows refuses:
+    // the name's own two characters become two underscores.
+    expect(clipNameFor(d, s, '{full_name}-{row}').name).toBe('__-01');
+  });
+
+  it('a name that folds to only dots or spaces falls back to unknown, visibly', () => {
+    for (const odd of ['․․', '．．', '…', '　']) {
+      const { s, d } = withName(odd);
+      const built = clipNameFor(d, s, '{full_name}');
+      expect(built.name).toBe('unknown');
+      expect(built.fellBack).toBe(true);
+    }
+    const { s, d } = withName('　');
+    expect(clipNameFor(d, s, '{full_name}_{row}').name).toBe('unknown_01');
+  });
+
+  it('a dots-only name uses its own fallback word', () => {
+    const { s, d } = withName('…');
+    expect(clipNameFor(d, s, '{full_name|nobody}').name).toBe('nobody');
+  });
+
+  it('a typed name of only dots is dropped for the template and says so', () => {
+    const { s, d } = withName('krod');
+    s.clipName = '…';
+    const built = clipNameFor(d, s, '{full_name}');
+    expect(built).toMatchObject({ name: 'krod', typed: false, fellBack: true });
+  });
+
+  it('keeps the Windows-1252 characters NFKC would turn into non-ASCII ones', () => {
+    const kept = 'it´s ¨¯¸˜ µ¼½¾';
+    const { s, d } = withName(kept);
+    const built = clipNameFor(d, s, '{full_name}');
+    expect(built.name).toBe(kept);
+    expect(built.folded).toBe(false);
+    s.clipName = kept;
+    expect(clipNameFor(d, s, '{full_name}').name).toBe(kept);
+  });
+
+  it('folds one character at a time: a kept character beside a full-width one', () => {
+    const { s, d } = withName('´Ｉ½');
+    expect(clipNameFor(d, s, '{full_name}').name).toBe('´I½');
+  });
+
+  it('a full-width colon in the template text is refused like the plain one', () => {
+    const parsed = parseTemplate('a：b／{row}');
+    expect(parsed.errors.length).toBe(1);
+    expect(parsed.errors[0]).toContain("Windows doesn't allow");
+    // The preview shows the file name, folded.
+    expect(buildName(parseTemplate('ＡＢ_{row}'), { row: '01' }).name).toBe('AB_01');
+  });
+
+  it('says a name was changed, and not when nothing was', () => {
+    const a = withName('ＫＲＯＤ');
+    expect(clipNameFor(a.d, a.s, '{full_name}').folded).toBe(true);
+    const b = withName('KROD');
+    expect(clipNameFor(b.d, b.s, '{full_name}').folded).toBe(false);
+    expect(clipNameFor(b.d, b.s, 'Ａ{full_name}').folded).toBe(true);
   });
 
   it('two names that fold to the same file name stay two files', () => {

@@ -41,7 +41,7 @@ import { startWhatsNew } from './whats_new.js';
 import { startProblemReport } from './report_problem.js';
 import { initAppMenu } from './app_menu.js';
 import { initClipNameSettings, getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
-import { clipNamesForTakes, maxNameLength } from './clip_name.js';
+import { clipNamesForTakes, maxNameLength } from './clip_name_log.js';
 import { initCommandProfiles, setCommandProfiles } from './command_profiles_ui.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { initRenderPresets } from './render_presets_ui.js';

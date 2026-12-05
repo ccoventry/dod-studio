@@ -265,6 +265,9 @@ export const HIGHLIGHTS_STRINGS = {
     RESET_BUTTON: 'Default',
     RESET_TITLE: 'Go back to the default template.',
     MISSING_VALUE: 'unknown',
+    // Activity-log lines (#1739).
+    foldedLog: (folded, total) => `Clip names: ${folded} of ${total} had full-width or other compatibility letters replaced with plain ones in the file name.`,
+    fellBackLog: (count) => `Clip names: ${count} had a name made of nothing or only dots, so the word unknown (or the placeholder's fallback) was used.`,
     strayBrace: (pos) => `The "}" at character ${pos} has no "{" before it.`,
     unclosedBrace: (pos) => `The "{" at character ${pos} is never closed.`,
     EMPTY_PLACEHOLDER: '"{}" has no placeholder name in it.',

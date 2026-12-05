@@ -31,7 +31,7 @@ import {
 import { showToast } from './toast.js';
 import { listenFfmpegMissing } from './ffmpeg_missing_toast.js';
 import { streakUid, resolveTake, setVerifiedStatus } from './take_index.js';
-import { clipNamesForTakes, maxNameLength } from './clip_name.js';
+import { clipNamesForTakes, maxNameLength } from './clip_name_log.js';
 import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
 import { setFieldError, clearFieldError } from './field_error.js';
 import { STRINGS } from './strings.js';
