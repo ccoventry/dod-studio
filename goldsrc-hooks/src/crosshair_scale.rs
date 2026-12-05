@@ -1,5 +1,6 @@
 //! `ds_hud_crosshair_scale`: the crosshair drawn S times bigger (#1335), for
-//! movies captured at high resolutions, and drawn pixel for pixel at any scale.
+//! movies captured at high resolutions, and `ds_hud_crosshair_pixel_perfect`:
+//! the crosshair drawn pixel for pixel at any scale (#1357, opt-in, #1740).
 //!
 //! The game draws a crosshair from a small rect of a sprite sheet: a 64x64
 //! tile, 4% of the height of a 2560x1440 frame. Nothing in the engine scales a
@@ -17,11 +18,14 @@
 //! texels cover `w` px with linear filtering (measured on both builds,
 //! `docs/goldsrc_crosshair.md` §4). The art comes out a pixel bigger than it
 //! is, about every second pixel is a half-and-half blend, and a 64x64 tile's
-//! middle sits half a pixel down and right of where the game centred it. So
-//! every crosshair draw, at the game's size too, is zoomed by [`fit`] about
-//! the quad's own corner `(x + 0.5, y + 0.5)` first: texel `j` then lands on
-//! the middle of pixel `x + j`, and the art draws at exactly its own pixels.
-//! At any other scale the same fit is folded into the scale's zoom.
+//! middle sits half a pixel down and right of where the game centred it.
+//! With `ds_hud_crosshair_pixel_perfect 1`, every crosshair draw, at the game's
+//! size too, is zoomed by [`fit`] about the quad's own corner
+//! `(x + 0.5, y + 0.5)` first: texel `j` then lands on the middle of pixel
+//! `x + j`, and the art draws at exactly its own pixels. At any other scale
+//! the same fit is folded into the scale's zoom. It is off by default: that
+//! stretched draw is the game's own look, and the one `gl_spriteblend 0`
+//! makes bolder, and Studio changes the game's look only when asked (#1740).
 //!
 //! One number for every crosshair on screen: the Players table's, the game's
 //! `customXHair.spr` tile, the spectator's stock `crosshairs.spr` rect and the
@@ -32,14 +36,30 @@
 //! The draw path reads and writes atomics only; the scale and the screen's
 //! centre are read once a frame by [`poll`].
 
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use crate::hud_sprites::Wrect;
 use crate::names::console_name;
 use crate::player_crosshair::{Sheet, is_crosshair_draw};
+use crate::setting::Cvar;
 
 /// The cvar's name. Registered in `commands/install.rs`.
 pub const NAME: &str = console_name!("hud_crosshair_scale");
+
+/// `ds_hud_crosshair_pixel_perfect`: 1 draws the art at exactly its own pixels (the
+/// fit below), 0 leaves the engine's own stretched, filtered draw. The
+/// engine's draw is what `gl_spriteblend 0` makes bolder: its blended edge
+/// pixels pass the alpha test at full strength, so a 1 px line draws about
+/// 2 px thick. The fit has no blended pixels, so with it `gl_spriteblend`
+/// changes nothing a player can see in a crosshair. Off by default, so
+/// `gl_spriteblend` works as stock (#1740). Registered in
+/// `commands/install.rs`.
+pub const PIXEL_PERFECT_NAME: &str = console_name!("hud_crosshair_pixel_perfect");
+pub const PIXEL_PERFECT_DEFAULT: &str = "0";
+pub static PIXEL_PERFECT: Cvar = Cvar::new();
+/// Whether the fit is on, from [`PIXEL_PERFECT`]; off, like the cvar's
+/// default, until the cvar is read.
+static PIXEL_PERFECT_ON: AtomicBool = AtomicBool::new(false);
 
 /// The largest scale honoured: 8 turns a whole tile into 512 px, a third of a
 /// 1440p frame, which is past any crosshair worth drawing.
@@ -66,8 +86,9 @@ fn wanted(raw: f32) -> f32 {
     }
 }
 
-/// Once a frame from `commands::poll`, with the cvar's value.
+/// Once a frame from `commands::poll`, with the scale cvar's value.
 pub fn poll(raw: Option<f32>) {
+    poll_pixel_perfect(PIXEL_PERFECT.value());
     let Some(raw) = raw else {
         return;
     };
@@ -77,6 +98,22 @@ pub fn poll(raw: Option<f32>) {
     }
     if scale != 1.0 {
         refresh_centre();
+    }
+}
+
+/// Reads `ds_hud_crosshair_pixel_perfect`: anything but 0 is on.
+fn poll_pixel_perfect(raw: Option<f32>) {
+    let Some(raw) = raw else {
+        return;
+    };
+    let on = raw != 0.0;
+    if PIXEL_PERFECT_ON.swap(on, Ordering::Relaxed) != on {
+        unsafe {
+            crate::debug::report(&format!(
+                "commands: {PIXEL_PERFECT_NAME} = {}",
+                u8::from(on)
+            ))
+        };
     }
 }
 
@@ -185,17 +222,29 @@ fn fit(size: i32) -> f32 {
 const QUAD_INSET: f32 = 0.5;
 
 /// The zoom for a crosshair draw of `rect` at `(x, y)`: [`fit`] about the
-/// engine's quad corner (`QUAD_INSET` in from the draw's top-left), then, at
-/// a `scale` other than 1, that scale about the screen's centre corner
-/// `centre`. Without a centre it draws at its own size.
+/// engine's quad corner (`QUAD_INSET` in from the draw's top-left) when
+/// `exact`, then, at a `scale` other than 1, that scale about the screen's
+/// centre corner `centre`. Without a centre it draws at its own size; without
+/// `exact` and at scale 1 it changes nothing, the engine's own draw.
 ///
 /// The fit puts a tile's middle (texel 32, the corner the creator draws the
 /// crosshair about) exactly on the centre corner the game centred the tile
 /// on, so zooming about that same corner keeps it there at any scale, and the
 /// crosshair mirrors about a pixel corner both ways (#1348).
-fn zoom_for(x: i32, y: i32, rect: &Wrect, scale: f32, centre: Option<(i32, i32)>) -> Zoom {
+fn zoom_for(
+    x: i32,
+    y: i32,
+    rect: &Wrect,
+    scale: f32,
+    centre: Option<(i32, i32)>,
+    exact: bool,
+) -> Zoom {
     let from = (x as f32 + QUAD_INSET, y as f32 + QUAD_INSET);
-    let fit = (fit(rect.right - rect.left), fit(rect.bottom - rect.top));
+    let fit = if exact {
+        (fit(rect.right - rect.left), fit(rect.bottom - rect.top))
+    } else {
+        (1.0, 1.0)
+    };
     match centre {
         Some((cx, cy)) if scale != 1.0 => {
             let about = |c: i32, p: f32| c as f32 + scale * (p - c as f32);
@@ -233,11 +282,12 @@ pub unsafe fn zoom(sheet: Sheet, prc: *const Wrect, x: i32, y: i32, drawn: &Wrec
     LAST_WIDTH.store(drawn.right - drawn.left, Ordering::Relaxed);
     LAST_HEIGHT.store(drawn.bottom - drawn.top, Ordering::Relaxed);
     let centre = (centre.0 > 0 && centre.1 > 0).then_some(centre);
-    Some(zoom_for(x, y, drawn, scale, centre))
+    let exact = PIXEL_PERFECT_ON.load(Ordering::Relaxed);
+    Some(zoom_for(x, y, drawn, scale, centre, exact))
 }
 
-/// The `ds_debug_status` line, once a crosshair has drawn: its scale and the
-/// fit that draws it pixel for pixel.
+/// The `ds_debug_status` line, once a crosshair has drawn: its scale and
+/// whether the fit draws it pixel for pixel.
 pub fn status_line() -> Option<String> {
     let scale = f32::from_bits(SCALE.load(Ordering::Relaxed));
     let draws = ZOOMED.load(Ordering::Relaxed);
@@ -253,17 +303,25 @@ pub fn status_line() -> Option<String> {
             "1".to_string()
         }
     };
-    let fit = format!(
-        "its {w}x{h} rect fitted by {} x {} so each texel is one pixel ({draws} draw(s) this session)",
-        side(w),
-        side(h)
-    );
+    let fit = if PIXEL_PERFECT_ON.load(Ordering::Relaxed) {
+        format!(
+            "its {w}x{h} rect fitted by {} x {} so each texel is one pixel ({draws} draw(s) this session)",
+            side(w),
+            side(h)
+        )
+    } else {
+        format!(
+            "{PIXEL_PERFECT_NAME} 0: its {w}x{h} rect is the engine's own stretched draw ({draws} draw(s) this session)"
+        )
+    };
     if scale != 1.0 {
         Some(format!(
             "{NAME} {scale}: the crosshair draws {scale} times its size about the screen's centre, {fit}"
         ))
-    } else {
+    } else if PIXEL_PERFECT_ON.load(Ordering::Relaxed) {
         (draws > 0).then(|| format!("{NAME} 1: the crosshair draws pixel for pixel, {fit}"))
+    } else {
+        (draws > 0).then(|| format!("{NAME} 1: the crosshair draws at its own size, {fit}"))
     }
 }
 
@@ -338,7 +396,7 @@ mod tests {
                 top: 0,
                 bottom: size,
             };
-            let zoom = zoom_for(x, x, &rect, 1.0, Some((1280, 720)));
+            let zoom = zoom_for(x, x, &rect, 1.0, Some((1280, 720)), true);
             for j in 0..size - 1 {
                 let middle = j as f32 + 0.5;
                 let want = (x + j) as f32 + 0.5;
@@ -362,7 +420,7 @@ mod tests {
             top: 0,
             bottom: 3,
         };
-        let zoom = zoom_for(1286, 719, &horiz, 1.0, None);
+        let zoom = zoom_for(1286, 719, &horiz, 1.0, None, true);
         assert_eq!(zoom.scale, (11.0 / 12.0, 2.0 / 3.0));
         assert!((on_screen_x(&zoom, 1286, 12, 10.5) - 1296.5).abs() < 1e-3);
         assert!((on_screen_y(&zoom, 719, 3, 1.5) - 720.5).abs() < 1e-3);
@@ -382,7 +440,7 @@ mod tests {
             // centred by the game on the corner (1280, 720).
             for (rect, half) in [(TILE, 32), (SPECTATOR, 12)] {
                 let (x, y) = (1280 - half, 720 - half);
-                let zoom = zoom_for(x, y, &rect, s, Some((1280, 720)));
+                let zoom = zoom_for(x, y, &rect, s, Some((1280, 720)), true);
                 let size = 2 * half;
                 let mid = half as f32;
                 assert!(
@@ -400,7 +458,7 @@ mod tests {
     #[test]
     fn at_any_scale_each_texel_is_that_many_pixels_and_mirrors_about_the_centre() {
         for s in [0.7f32, 1.25, 2.0] {
-            let zoom = zoom_for(1248, 688, &TILE, s, Some((1280, 720)));
+            let zoom = zoom_for(1248, 688, &TILE, s, Some((1280, 720)), true);
             for u in [0.0f32, 10.0, 21.5, 31.0] {
                 let step = on_screen_x(&zoom, 1248, 64, u + 1.0) - on_screen_x(&zoom, 1248, 64, u);
                 assert!((step - s).abs() < 1e-3, "{u} at {s}");
@@ -415,7 +473,7 @@ mod tests {
 
     #[test]
     fn an_outline_copy_moves_by_whole_pixels_after_the_zoom() {
-        let zoom = zoom_for(1248, 688, &TILE, 0.7, Some((1280, 720)));
+        let zoom = zoom_for(1248, 688, &TILE, 0.7, Some((1280, 720)), true);
         let copy = zoom.shifted(-2, 1);
         for u in [0.0f32, 13.5, 40.0] {
             let d = on_screen_x(&copy, 1248, 64, u) - on_screen_x(&zoom, 1248, 64, u);
@@ -427,8 +485,43 @@ mod tests {
 
     #[test]
     fn without_a_screen_centre_a_scaled_crosshair_draws_at_its_own_size() {
-        let zoom = zoom_for(1248, 688, &TILE, 2.0, None);
-        assert_eq!(zoom, zoom_for(1248, 688, &TILE, 1.0, Some((1280, 720))));
+        let zoom = zoom_for(1248, 688, &TILE, 2.0, None, true);
+        assert_eq!(
+            zoom,
+            zoom_for(1248, 688, &TILE, 1.0, Some((1280, 720)), true)
+        );
+    }
+
+    #[test]
+    fn not_exact_at_the_games_size_leaves_the_engines_own_draw() {
+        // The engine's stretched, filtered draw is what gl_spriteblend 0
+        // makes bolder (#1740), so turning the fit off must leave it as is.
+        for (x, rect) in [(1248, TILE), (1268, SPECTATOR)] {
+            let zoom = zoom_for(x, x, &rect, 1.0, Some((1280, 720)), false);
+            let size = rect.right - rect.left;
+            for u in [0.5f32, 10.0, 23.5] {
+                assert!((on_screen_x(&zoom, x, size, u) - engine(x, size, u)).abs() < 1e-4);
+                assert!((on_screen_y(&zoom, x, size, u) - engine(x, size, u)).abs() < 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn not_exact_still_scales_about_the_centre() {
+        let zoom = zoom_for(1248, 688, &TILE, 2.0, Some((1280, 720)), false);
+        assert_eq!(zoom.scale, (2.0, 2.0));
+        let step = on_screen_x(&zoom, 1248, 64, 11.0) - on_screen_x(&zoom, 1248, 64, 10.0);
+        // Unfitted, one texel is the engine's 64/63 px, scaled.
+        assert!((step - 2.0 * 64.0 / 63.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_pixel_perfect_draw_is_opt_in() {
+        // Studio leaves the game's look alone unless asked, so gl_spriteblend
+        // 0 and 1 draw the crosshair as stock out of the box (#1740), both
+        // from the registered cvar and before it has been read.
+        assert_eq!(PIXEL_PERFECT_DEFAULT, "0");
+        assert!(!PIXEL_PERFECT_ON.load(Ordering::Relaxed));
     }
 
     #[test]
