@@ -5223,6 +5223,13 @@ input.field-invalid { border-color: var(--danger-light); }
   min-width: 22em;
 }
 
+/* The line under a save prompt's question names the project file, whose name
+   can be long with no space to break at (#1747). */
+#unsaved-changes-target,
+#clear-all-target {
+  overflow-wrap: anywhere;
+}
+
 /* #1668: Highlight Details' warning for a damaged demo, above the list. */
 .detail-damage-warning {
   margin-bottom: 8px;

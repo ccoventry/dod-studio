@@ -498,6 +498,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getDemos: queue.getDemos,
     replaceDemos: (demos) => queue.replace(demos),
     saveProjectSession: () => saveProjectSession(),
+    saveTargetLine: () => projectSession.saveTargetLine(),
   });
 
   initMasterPane(queue.remove, requestTrackedDeleteConfirm, locateDemoByHand, (demo) => useFoundCopies([demo]), (demo, update) => splitQueuedDemo(demo, { update }));
