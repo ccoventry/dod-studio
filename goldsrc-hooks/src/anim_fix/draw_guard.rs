@@ -28,7 +28,8 @@
 //!
 //! The guard lasts as long as the draw plays, capped at the half second the
 //! new gun can't fire in ([`window_seconds`]), on the demo's own clock, so a
-//! seek or a restart ends it. Anything else the fix plays (a shot, another
+//! seek or a restart ends it; so does a seek still on its way, whose replayed
+//! frames land before the clock moves. Anything else the fix plays (a shot, another
 //! draw, the idle of a camera change) ends it first, as does losing the view
 //! or the gun ([`ends_guard`]).
 
@@ -165,6 +166,13 @@ impl GuardState {
         }
     }
 
+    /// A seek is on its way. The demo player replays the frames it passes
+    /// before the demo's clock catches up, so their resets would still land
+    /// inside the window; they belong to other switches, so the guard ends.
+    pub(super) fn note_seeking(&self) {
+        self.forget();
+    }
+
     /// The guard, if a draw is guarded at `now`. One that has run out, or
     /// whose start is ahead of `now` (a seek back, a restarted demo), is
     /// ended here; a seek forward lands past its end.
@@ -273,6 +281,9 @@ impl ViewGun for EngineGun {
 /// by `via`. True when it goes on to the engine. Rare (a few a weapon
 /// switch), so each one is worth a verbose line.
 pub(super) fn pass_game_weapon_anim(sequence: i32, body: i32, via: &str) -> bool {
+    if crate::demo_seek::seeking() {
+        STATE.note_seeking();
+    }
     let call = STATE.take_game_weapon_anim(sequence, body, demo_now(), &mut EngineGun);
     if super::LOG_HELD_MODELS.load(Ordering::Relaxed) {
         let what = match call {

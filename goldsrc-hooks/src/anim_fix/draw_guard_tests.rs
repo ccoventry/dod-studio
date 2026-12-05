@@ -233,6 +233,19 @@ fn a_seek_back_or_a_restarted_demo_ends_the_guard() {
 }
 
 #[test]
+fn a_reset_replayed_during_a_seek_goes_to_the_engine() {
+    // The seek's replayed frames come before the demo's clock moves.
+    let state = GuardState::new();
+    let mut engine = FakeEngine::holding(GARAND);
+    state.note_played("draw", GARAND, DRAW, 10.0, GARAND_DRAW_SECONDS);
+    state.note_seeking();
+    assert_eq!(
+        state.take_game_weapon_anim(0, SLEEVES, 10.05, &mut engine),
+        Call::Pass
+    );
+}
+
+#[test]
 fn anything_else_the_fix_plays_ends_the_guard() {
     let state = GuardState::new();
     state.note_played("draw", GARAND, DRAW, 10.0, GARAND_DRAW_SECONDS);
