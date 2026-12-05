@@ -197,6 +197,13 @@ pub const AREAS: &[Area] = &[
                 "hide the crosshair and keep it hidden.",
             ),
             check(
+                console_name!("hud_crosshair_pixel_perfect"),
+                "Pixel-perfect crosshair",
+                // Short enough for the help line (see the test); the scaled-up
+                // case is in Commands.txt and the docs (#1740).
+                "at scale 1 gl_spriteblend does nothing; bold look: off",
+            ),
+            check(
                 console_name!("hud_hide_voice_menus"),
                 "Hide the voice-command menus",
                 "hide the numbered voice-command and hand-signal menus a POV demo's player opened.",
@@ -778,6 +785,26 @@ mod tests {
     const SETTINGS_RES: &str = include_str!("../ui/Settings.res");
     const COMMANDS_TXT: &str = include_str!("../ui/Commands.txt");
 
+    #[test]
+    fn the_pixel_perfect_help_fits_the_help_line() {
+        // The help line is the window's 560 px less its margins, about 536
+        // px; measured on PRE, its font averages 5.8 px a character, so 92
+        // characters fit, the cvar's name and ": " included (#1740: the
+        // gl_spriteblend note must not be cut off).
+        let row = AREAS
+            .iter()
+            .flat_map(|area| area.rows)
+            .find(|row| row.cvar == console_name!("hud_crosshair_pixel_perfect"))
+            .unwrap();
+        let line = format!("{}: {}", row.cvar, row.help);
+        assert!(
+            line.chars().count() <= 92,
+            "{} characters: {line}",
+            line.chars().count()
+        );
+        assert!(row.help.contains("gl_spriteblend does nothing"), "{line}");
+    }
+
     /// `ui/Settings.res` is [`settings_res`]'s output. Run with
     /// `DS_WRITE_SETTINGS_RES=1` to write it after changing [`AREAS`].
     #[test]
@@ -809,6 +836,58 @@ mod tests {
                 (name.starts_with(console_name!("")) && value).then_some(name)
             })
             .collect()
+    }
+
+    /// The settings `Commands.txt` may say are "on by default": ones
+    /// `commands/install.rs` registers at `1`, each with its `NAME` as that
+    /// file spells it. Match POV, the scope and the hint hiding are not among
+    /// them (#1770).
+    const SAID_ON_BY_DEFAULT: [(&str, &str); 3] = [
+        (crate::strafe_twitch::NAME, "crate::strafe_twitch::NAME"),
+        (crate::map_old_build::NAME, "crate::map_old_build::NAME"),
+        (crate::missing_shots::NAME, "missing_shots::NAME"),
+    ];
+
+    /// The list above is typed by hand; this holds it to what `install`
+    /// registers, so a setting turned off later cannot keep its "(on by
+    /// default)" with every test green.
+    #[test]
+    fn the_settings_said_on_by_default_register_at_1() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        for (name, spelled) in SAID_ON_BY_DEFAULT {
+            assert!(
+                source.contains(&format!("register({spelled},\"1\")")),
+                "install.rs does not register {name} at 1: take it out of SAID_ON_BY_DEFAULT and Commands.txt"
+            );
+        }
+    }
+
+    /// The in-game Commands tab said the hint hiding was "on by default"
+    /// after #1770 made it `0`; a row may only say so for a setting that is.
+    #[test]
+    fn commands_txt_says_on_by_default_only_for_settings_registered_on() {
+        let mut name = "";
+        let mut said = Vec::new();
+        for line in COMMANDS_TXT.lines() {
+            if let Some(entry) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) {
+                name = entry.split(' ').next().unwrap_or_default();
+            } else if line.contains("(on by default)") {
+                said.push(name);
+            }
+        }
+        assert!(
+            !said.is_empty(),
+            "the phrase is still used for the settings that are on"
+        );
+        for name in said {
+            assert!(
+                SAID_ON_BY_DEFAULT.iter().any(|&(on, _)| on == name),
+                "Commands.txt says {name} is on by default: it is not in SAID_ON_BY_DEFAULT"
+            );
+        }
     }
 
     /// A setting a PR adds to `Commands.txt` needs a row here (or a reason

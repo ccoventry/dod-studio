@@ -93,7 +93,7 @@
 //!   numbered voice-command menus and the hand-signal command menu a POV
 //!   demo's player opened; and the menu half of `ds_hud_hide_plugin_text`,
 //!   every other `ShowMenu` menu (#342).
-//! - `hint_panel`: the `ds_hud_hide_hints` cvar (on by default) -- keep
+//! - `hint_panel`: the `ds_hud_hide_hints` cvar (off by default) -- keep
 //!   DoD's auto-help hint panel shut, which a POV demo recorded with `_ah 1`
 //!   opens and the viewer's own `_ah` can't stop (#286).
 //! - `mg_reload_hint`: the machine gun's "Deploy your machine gun to
@@ -113,7 +113,9 @@
 //!   border around any crosshair, in the frame's own pixels (§5 of
 //!   `docs/goldsrc_crosshair.md`).
 //! - `crosshair_scale`: the `ds_hud_crosshair_scale` cvar -- draw the crosshair
-//!   S times bigger, for movies at high resolutions (#1335).
+//!   S times bigger, for movies at high resolutions (#1335), and
+//!   `ds_hud_crosshair_pixel_perfect` -- draw it at exactly its own pixels, or the
+//!   engine's own way, which `gl_spriteblend 0` makes bolder (#1740).
 //! - `objicons`: the `ds_hud_objectives` command -- place the objective
 //!   (territory flag) icon row and timer, which the game itself draws at a
 //!   different y while spectating than it does in a POV demo, and scale
@@ -171,7 +173,7 @@
 //! - `forcehltv_now`: the `ds_demo_forcehltv_now` cvar -- `dem_forcehltv`
 //!   typed while a `viewdemo` demo plays loads it again that way and goes
 //!   back to the same time, in-eye on the recorder going to HLTV, instead of
-//!   waiting for the next `viewdemo`. On by default.
+//!   waiting for the next `viewdemo`. Off by default.
 //! - `forcehltv_camera`: a POV demo played as HLTV keeps its spectator
 //!   camera: the player who holds the viewer's slot no longer resets it
 //!   with every packet. On by default;
@@ -441,6 +443,7 @@ mod spray;
 mod spray_hltv;
 mod spray_lambda;
 mod sprite_blend;
+mod stair_smoothing;
 mod steam_id;
 mod strafe_twitch;
 mod streaks;
@@ -484,13 +487,20 @@ fn env_level(name: &str, default: i32) -> i32 {
     .clamp(anim_fix::LEVEL_OFF, anim_fix::LEVEL_MAX)
 }
 
-/// Matching POV starts **on**: an HLTV in-eye view that plays like the
-/// player's own recording is a clear win
-/// for everyone. `ds_spec_match_pov 0` turns it off, and
-/// `GOLDSRC_HOOKS_SPEC_MATCH_POV=0` starts it off. The value lands in
+/// Matching POV starts **off**: it changes what an HLTV demo looks like, and
+/// Studio changes nothing about a demo's look unless asked (#1770).
+/// `ds_spec_match_pov 1` turns it on, and `GOLDSRC_HOOKS_SPEC_MATCH_POV=1`
+/// starts it on. The value lands in
 /// `anim_fix::LEVEL`, which `commands/install.rs` hands the engine as the cvar's
 /// default, and the cvar then drives every part.
-const SPEC_MATCH_POV_DEFAULT: i32 = anim_fix::LEVEL_MAX;
+const SPEC_MATCH_POV_DEFAULT: i32 = anim_fix::LEVEL_OFF;
+
+/// The level Match POV starts the session at: the environment variable's, or
+/// [`SPEC_MATCH_POV_DEFAULT`]. Its own function so a test covers the value
+/// `worker_thread` stores, not only the constant.
+fn spec_match_pov_start() -> i32 {
+    env_level("GOLDSRC_HOOKS_SPEC_MATCH_POV", SPEC_MATCH_POV_DEFAULT)
+}
 
 /// Whether to install `texture_hires` at startup: see
 /// `texture_hires::starts_on`. Off, `ds_hd_enabled 1` can still install it
@@ -504,10 +514,7 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     if env_flag("GOLDSRC_HOOKS_GAME_MENU", true) {
         studio_panel::write_game_menu();
     }
-    anim_fix::LEVEL.store(
-        env_level("GOLDSRC_HOOKS_SPEC_MATCH_POV", SPEC_MATCH_POV_DEFAULT),
-        Ordering::Relaxed,
-    );
+    anim_fix::LEVEL.store(spec_match_pov_start(), Ordering::Relaxed);
     // Only makes the first map's lighting match every later map's, so on
     // unless asked not to.
     lightmap_gamma::ENABLED.store(
@@ -751,4 +758,40 @@ pub unsafe extern "system" fn DllMain(
         }
     }
     TRUE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Match POV changes an HLTV demo's look, so it starts off unless the
+    /// environment asks for it (#1770).
+    #[test]
+    fn match_pov_starts_off_without_the_environment_variable() {
+        assert!(
+            std::env::var_os("GOLDSRC_HOOKS_SPEC_MATCH_POV").is_none(),
+            "unset GOLDSRC_HOOKS_SPEC_MATCH_POV to run this test"
+        );
+        assert_eq!(spec_match_pov_start(), anim_fix::LEVEL_OFF);
+    }
+
+    /// `worker_thread` is not callable from a test, so its source is read:
+    /// the level it stores is [`spec_match_pov_start`]'s, which the test above
+    /// pins (#1770's review: a use site put back to `LEVEL_MAX` passed every
+    /// test).
+    #[test]
+    fn the_worker_thread_starts_match_pov_from_the_tested_function() {
+        let whole: String = include_str!("lib.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        // Up to this module, which names the same text.
+        let source = whole.split("#[cfg(test)]modtests{").next().unwrap();
+        assert!(source.contains("anim_fix::LEVEL.store(spec_match_pov_start(),"));
+        assert_eq!(
+            source.matches("anim_fix::LEVEL.store(").count(),
+            1,
+            "Match POV's level is stored once at start, from spec_match_pov_start"
+        );
+    }
 }

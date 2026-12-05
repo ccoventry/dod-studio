@@ -133,6 +133,10 @@ use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("hud_show_scope");
 
+/// Off by default: the game draws no scope in playback, and Studio changes
+/// nothing about a demo's look unless asked (#1770).
+pub const DEFAULT: &str = "0";
+
 /// From the `g_iUser1` load to the `xor bl, bl` the demo gate skips. The
 /// bytes this module writes are wildcards, so a rescan finds the site in
 /// any state; `put_byte` checks them instead.
@@ -605,6 +609,12 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No scope in playback, as stock, unless asked for (#1770).
+    #[test]
+    fn the_scope_is_off_by_default() {
+        assert_eq!(DEFAULT, "0");
+    }
 
     fn tokens() -> Vec<&'static str> {
         PATTERN.split_whitespace().collect()

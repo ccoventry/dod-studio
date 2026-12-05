@@ -128,7 +128,7 @@ cvar or hook:
   `CHudScope::DrawTriApiScope` (`client+0x46690`): the rifle's `scope_*.spr`
   as four TriAPI quads, refused outright while a demo plays
   (`IsPlayingback()`, `+0x46701`), which is why no demo showed it.
-  `ds_hud_show_scope` now lifts that gate, so the scope shows in a
+  `ds_hud_show_scope 1` (off by default, #1770) lifts that gate, so the scope shows in a
   POV demo whenever the recorder zoomed, and in-eye it gives the watched
   player's rifle instead of the Springfield DoD forces there (#307,
   `goldsrc-hooks/src/demo_scope.rs`). Hiding it needs nothing: it already
