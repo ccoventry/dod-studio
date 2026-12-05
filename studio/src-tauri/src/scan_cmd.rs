@@ -49,9 +49,9 @@ static SCANS_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 
 /// What a rescan of `paths` has to do, for the rescan prompt's time line
 /// (#937): stats each demo and reads its older cache entries, whole when the
-/// first bytes don't settle it (#1619), opening no demo: a few hundred take a
-/// few seconds at most (longer on a slow or cloud drive, hence off the main
-/// thread). Starting a scan stops it.
+/// first bytes don't settle it (#1619), on several threads (#1714), opening no
+/// demo: a few hundred take about a second on a cold SATA SSD (longer on a
+/// slow or cloud drive, hence off the main thread). Starting a scan stops it.
 #[tauri::command]
 pub async fn estimate_rescan(
     paths: Vec<String>,

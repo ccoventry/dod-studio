@@ -139,6 +139,13 @@ pub(crate) fn use_steps(table: &'static [Migration]) -> StepsGuard {
     StepsGuard(TEST_STEPS.with(|t| t.replace(table)))
 }
 
+/// The steps this thread uses, for threads the cache starts itself (the
+/// rescan estimate's, #1714) to take on with [`use_steps`].
+#[cfg(test)]
+pub(crate) fn this_threads_steps() -> &'static [Migration] {
+    steps()
+}
+
 /// v7 upgraded by the real steps as far as they go (v13), standing in for a
 /// step to the current schema: what the cache's plumbing tests upgrade with.
 #[cfg(test)]
