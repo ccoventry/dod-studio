@@ -146,6 +146,37 @@ pub fn injector_pids_in(sys: &System, launcher_pid: u32) -> Vec<u32> {
     children_named_in(sys, &["injector.exe"], launcher_pid)
 }
 
+/// How long an ended process has to leave the process list: `taskkill /F`
+/// returns once Windows accepts the request, not when the process is gone.
+pub const KILL_WAIT: Duration = Duration::from_secs(2);
+
+/// Ends `pid` and polls the process list until it is gone, for at most
+/// `wait`. True when it is gone (a pid that was not running counts), false
+/// when it was still listed after `wait`.
+pub fn kill_pid_and_wait(pid: u32, wait: Duration) -> bool {
+    kill_pid(pid);
+    let mut sys = snapshot();
+    wait_until(wait, Duration::from_millis(50), || {
+        refresh(&mut sys);
+        sys.process(Pid::from_u32(pid)).is_none()
+    })
+}
+
+/// Calls `is_done` now and every `step` until it says true or `wait` has
+/// passed: true when it said true.
+fn wait_until(wait: Duration, step: Duration, mut is_done: impl FnMut() -> bool) -> bool {
+    let since = Instant::now();
+    loop {
+        if is_done() {
+            return true;
+        }
+        if since.elapsed() >= wait {
+            return false;
+        }
+        std::thread::sleep(step);
+    }
+}
+
 /// Asks Windows to end process `pid` (`taskkill /F /PID`).
 pub fn kill_pid(pid: u32) {
     std::process::Command::new("taskkill")
@@ -230,6 +261,40 @@ pub fn close_game(pid: u32, timeout: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_for_a_process_to_go_stops_at_the_cap() {
+        let step = Duration::from_millis(5);
+        let mut looks = 0;
+        assert!(wait_until(Duration::from_secs(5), step, || {
+            looks += 1;
+            looks == 3
+        }));
+        assert_eq!(looks, 3);
+        let started = Instant::now();
+        assert!(!wait_until(Duration::from_millis(60), step, || false));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// The pid is gone from the list when the call returns, not just asked
+    /// to end (#1624).
+    #[test]
+    fn an_ended_process_is_gone_when_the_call_returns() {
+        let child = std::process::Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("ping starts");
+        let pid = child.id();
+        // Closes Studio's handle: an open one keeps a dead process's pid.
+        drop(child);
+        assert!(snapshot().process(Pid::from_u32(pid)).is_some());
+        assert!(kill_pid_and_wait(pid, KILL_WAIT));
+        assert!(snapshot().process(Pid::from_u32(pid)).is_none());
+        // Already gone: true at once.
+        assert!(kill_pid_and_wait(pid, KILL_WAIT));
+    }
 
     /// The test binary itself is a running process, found by its own name.
     #[test]

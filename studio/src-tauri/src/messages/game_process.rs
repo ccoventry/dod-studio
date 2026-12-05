@@ -19,6 +19,12 @@ pub fn ended_game_after_steam_box(pid: u32) -> String {
     )
 }
 
+/// The game ended for its Steam box was still in the process list after the
+/// wait (#1624): the box is still reported, but a second launch may meet it.
+pub fn ended_game_still_running(pid: u32, secs: u64) -> String {
+    format!("[launch] The game (PID {pid}) was still running {secs} s after it was ended")
+}
+
 /// A box left by a game already ended for its Steam box, answered Ignore so
 /// its exit finishes (#1598).
 pub fn answered_box_after_steam(text: impl Display) -> String {

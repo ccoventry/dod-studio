@@ -40,8 +40,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this
     // file's one job. Then to 1380 by #1569: a third DemoPlayer.dll build
-    // (2017, 7561) in its table.
-    ("goldsrc-hooks/src/demo_seek.rs", 1380),
+    // (2017, 7561) in its table. Then to 1400 by #1720: the module docs name
+    // all three builds and how each is verified (its test helpers live in
+    // `demo_seek_tests.rs`).
+    ("goldsrc-hooks/src/demo_seek.rs", 1400),
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
 ];

@@ -140,12 +140,14 @@
 //!
 //! ## Per build
 //!
-//! The pre-Anniversary and 25th Anniversary `DemoPlayer.dll`s are different
-//! compiles (138 KB and 48 KB) with the same interface: 47 slots in the HL SDK
-//! `IDemoPlayer.h` order, and the same field offsets. [`BUILDS`] names each by
-//! its PE timestamp and image size, and anything else is refused rather than
-//! trusted. `tools/verify_demo_seek_offsets.py` checks every slot and offset
-//! here against both DLLs.
+//! The pre-Anniversary, 25th Anniversary and 2017 pre-Anniversary (build 7561)
+//! `DemoPlayer.dll`s are different compiles (138 KB and 48 KB for the first two;
+//! the 2017 one has the first one's image size) with the same interface: 47
+//! slots in the HL SDK `IDemoPlayer.h` order, and the same field offsets.
+//! [`BUILDS`] names each by its PE timestamp and image size, and anything else
+//! is refused rather than trusted. `tools/verify_demo_seek_offsets.py` checks
+//! every slot and offset here against the two installs, and against the 2017
+//! build when given a tester's copy (`--build-7561 <folder>`).
 
 // The offsets are only read by the 32-bit build; a host build compiles them
 // for the tests alone.
@@ -1380,4 +1382,4 @@ mod player {
 
 #[cfg(test)]
 #[path = "demo_seek_tests.rs"]
-mod tests;
+pub(crate) mod tests;

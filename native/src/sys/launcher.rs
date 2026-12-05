@@ -16,14 +16,14 @@ use std::time::{Duration, Instant};
 
 use sysinfo::{Pid, System};
 
+use crate::sys::process::KILL_WAIT;
+
 /// `CREATE_BREAKAWAY_FROM_JOB`.
 #[cfg(windows)]
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 /// `ERROR_ACCESS_DENIED`: what a job without `BREAKAWAY_OK` answers.
 #[cfg(windows)]
 const ACCESS_DENIED: i32 = 5;
-/// How long a killed launcher Studio doesn't own has to leave the list.
-const KILL_WAIT: Duration = Duration::from_secs(2);
 
 /// Why [`Launcher::spawn_unless_cancelled`] failed when the launch was
 /// cancelled, inside its [`std::io::ErrorKind::Interrupted`] error: the

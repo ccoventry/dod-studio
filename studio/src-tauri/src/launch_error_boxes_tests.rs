@@ -163,6 +163,65 @@ fn the_steam_box_ends_the_launch_and_its_exits_box_is_answered() {
     );
 }
 
+/// #1624: telling marks the launch failed, which re-enables the Review
+/// button; a launch ended for Steam is ended first, so a click never meets the
+/// old game still running. The box is in the log before the launch is ended,
+/// so a slow `taskkill` can't leave it out.
+#[test]
+fn a_steam_box_is_logged_then_the_launch_ended_then_told() {
+    let position = |action: BoxAction, step: Step| action.steps().iter().position(|s| *s == step);
+    for (action, tell) in [
+        (BoxAction::ReportAndEndForSteam, Step::Tell),
+        (BoxAction::ReportAsSteamEndAndAnswer, Step::TellAsSteam),
+    ] {
+        let logged = position(action, Step::LogBox).expect("the box is logged");
+        let ended = position(action, Step::EndLaunch).expect("the launch is ended");
+        let told = position(action, tell).expect("the box is told");
+        assert!(
+            logged < ended && ended < told,
+            "{action:?}: {:?}",
+            action.steps()
+        );
+    }
+    // Every other action ends nothing; a plain report logs, then tells.
+    assert_eq!(BoxAction::Report.steps(), [Step::LogBox, Step::Tell]);
+    assert!(
+        BoxAction::Answer
+            .steps()
+            .iter()
+            .all(|s| *s != Step::EndLaunch)
+    );
+    assert!(BoxAction::Seen.steps().is_empty() && BoxAction::LeftToBatch.steps().is_empty());
+}
+
+/// #1624: the same order, from a whole pass over a Steam box.
+#[test]
+fn a_pass_over_a_steam_box_runs_its_steps_in_order() {
+    let t0 = Instant::now();
+    let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
+    let mut env = FakeEnv {
+        games: vec![ours()],
+        launcher_running: true,
+        shown: vec![dialog(
+            1,
+            OURS.pid,
+            "Failed to initalize authentication interface",
+        )],
+        ..Default::default()
+    };
+    pass(&mut watch, &mut env, t0);
+    assert_eq!(env.acted, vec![(1, BoxAction::ReportAndEndForSteam)]);
+    assert_eq!(
+        env.steps_run,
+        vec![vec![
+            Step::LogBox,
+            Step::EndLaunch,
+            Step::Tell,
+            Step::LogEndedForSteam
+        ]]
+    );
+}
+
 /// #1627 (1): the game ended for its Steam box is kept by pid and start
 /// time. A new game Windows gives the same pid is not the launch's, so the
 /// watcher never reads, let alone answers, its box.
@@ -379,6 +438,8 @@ struct FakeEnv {
     reads: std::cell::RefCell<Vec<&'static str>>,
     asked_for: std::cell::RefCell<Vec<(Vec<u32>, Vec<u32>)>>,
     acted: Vec<(isize, BoxAction)>,
+    /// The steps each action stands for, in order (#1624).
+    steps_run: Vec<Vec<Step>>,
     logged: Vec<String>,
 }
 
@@ -414,6 +475,7 @@ impl LaunchEnv for FakeEnv {
 
     fn act(&mut self, dialog: &ErrorDialog, action: BoxAction, _launcher_pids: &[u32]) {
         self.acted.push((dialog.window, action));
+        self.steps_run.push(action.steps().to_vec());
     }
 
     fn log(&mut self, line: String) {
