@@ -190,11 +190,11 @@ fn on() -> bool {
     CVAR.on()
 }
 
-fn logging() -> bool {
+pub(crate) fn logging() -> bool {
     LOG_CVAR.on()
 }
 
-fn log(line: &str) {
+pub(crate) fn log(line: &str) {
     // Safety: plain file append; the log cvar is a diagnostic.
     unsafe { crate::debug::report(line) };
 }

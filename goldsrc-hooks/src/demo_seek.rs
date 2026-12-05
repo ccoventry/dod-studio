@@ -871,6 +871,18 @@ pub fn seeking() -> bool {
     }
 }
 
+/// Runs `then` once a seek still on its way lands, in place of its own
+/// follow-up (a review stopped mid-seek, #1744), and says whether one was.
+pub(crate) fn replace_follow_up(then: &str) -> bool {
+    let Ok(mut pending) = PENDING.try_lock() else {
+        return false;
+    };
+    pending
+        .as_mut()
+        .map(|seek| seek.then = Some(then.into()))
+        .is_some()
+}
+
 /// Where the demo player is, for the review mode (#623).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Clock {
