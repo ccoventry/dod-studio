@@ -122,9 +122,22 @@ export function parseTemplate(template, rules = CLIP_RULES) {
   return { parts, errors, warnings, placeholders };
 }
 
+/**
+ * A text with its compatibility forms folded to plain ones (Unicode NFKC):
+ * full-width letters become ASCII (`Ｉ` to `I`), ligatures and
+ * circled digits their plain letters. VEGAS 14 opens media through the
+ * system code page and refuses a file whose name holds full-width letters
+ * from a player's name (#1739). Only file names are folded, never the
+ * player name shown in the app; letters that have no plain form (Cyrillic,
+ * CJK, accents) are left as they are, since newer VEGAS takes them.
+ */
+export function foldName(text) {
+  return String(text ?? '').normalize('NFKC');
+}
+
 /** A value made safe for a file name. */
 export function cleanValue(value) {
-  return String(value ?? '').replace(INVALID_CHARS_ALL, '_').trim();
+  return foldName(value).replace(INVALID_CHARS_ALL, '_').trim();
 }
 
 function weaponWord(weapon) {
@@ -252,7 +265,7 @@ function firstWord(value) {
  */
 export function buildName(parsed, values, { maxLength } = {}) {
   const pieces = parsed.parts.map((p) => {
-    if (p.text !== undefined) return { text: p.text, name: null };
+    if (p.text !== undefined) return { text: foldName(p.text), name: null };
     // Shown as typed, so the preview points at it (the error says why).
     if (!(parsed.placeholders || PLACEHOLDERS).includes(p.name)) return { text: p.raw, name: null };
     const value = values[p.name];

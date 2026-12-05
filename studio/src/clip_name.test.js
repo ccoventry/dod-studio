@@ -279,3 +279,52 @@ describe('Use as names (#686)', () => {
     expect(name('{name}', 'a/b:c')).toBe('a_b_c');
   });
 });
+
+describe('full-width letters in file names (#1739)', () => {
+  const fullWidth = 'dicE+ＩCY+ＴHUN'; // dicE+ＩCY+ＴHUN
+  const withName = (name) => {
+    const s = streak({ target_player: name });
+    return { s, d: demo([s]) };
+  };
+
+  it('folds full-width letters in a player name to plain ones', () => {
+    const { s, d } = withName(fullWidth);
+    expect(clipNameFor(d, s, '{full_name}_{kills}k_{time}').name).toBe('dicE+ICY+THUN_4k_12m34s');
+  });
+
+  it('folds a typed name and literal template text too', () => {
+    const { s, d } = withName('krod');
+    s.clipName = 'ＣLINIC wall';
+    expect(clipNameFor(d, s, DEFAULT_TEMPLATE)).toMatchObject({ name: 'CLINIC wall', typed: true });
+    delete s.clipName;
+    expect(clipNameFor(d, s, 'ＡB_{row}').name).toBe('AB_01');
+  });
+
+  it('folds other compatibility forms, keeps letters with no plain form', () => {
+    const { s, d } = withName('①ﬁx Ж中é');
+    expect(clipNameFor(d, s, '{full_name}').name).toBe('1fix Ж中é');
+  });
+
+  it('a name of only odd characters never gives an empty file name', () => {
+    const { s, d } = withName('：？');
+    // Full-width colon and question mark fold to the ones Windows refuses.
+    const name = clipNameFor(d, s, '{full_name}_{row}').name;
+    expect(name).toBe('___01');
+    const blank = withName('　');
+    expect(clipNameFor(blank.d, blank.s, '{full_name}_{row}').name).toBe('_01');
+  });
+
+  it('two names that fold to the same file name stay two files', () => {
+    const a = withName('ＫＲＯＤ');
+    const b = withName('KROD');
+    const nameA = clipNameFor(a.d, a.s, '{full_name}').name;
+    const nameB = clipNameFor(b.d, b.s, '{full_name}').name;
+    expect(nameA).toBe(nameB);
+    expect(uniqueNames([nameA, nameB])).toEqual(['KROD', 'KROD_2']);
+  });
+
+  it('never changes the player name the app shows', () => {
+    const { s, d } = withName(fullWidth);
+    expect(highlightValues(d, s).full_name).toBe(fullWidth);
+  });
+});
