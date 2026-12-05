@@ -197,6 +197,11 @@ pub const AREAS: &[Area] = &[
                 "hide the crosshair and keep it hidden.",
             ),
             check(
+                console_name!("hud_crosshair_exact"),
+                "Crosshair at its own pixels",
+                "draw the crosshair exactly as its art; off is the game's own draw, which gl_spriteblend 0 makes bolder.",
+            ),
+            check(
                 console_name!("hud_hide_voice_menus"),
                 "Hide the voice-command menus",
                 "hide the numbered voice-command and hand-signal menus a POV demo's player opened.",
