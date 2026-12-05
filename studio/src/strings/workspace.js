@@ -385,6 +385,8 @@ export const WORKSPACE_STRINGS = {
 
     // The queue's progress line through a scan (#951): queue_progress.js.
     SCAN_STARTING: 'Looking for demos…',
+    // A split's scan waiting its turn behind another scan (#1734).
+    SCAN_WAITING: 'Waiting for the scan before it to finish…',
     // Opening a project, on the queue's line (#958).
     OPENING_PROJECT: 'Opening the project…',
     CHECKING_PROJECT_DEMOS: "Checking the project's demos are where they were…",
