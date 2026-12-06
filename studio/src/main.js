@@ -385,7 +385,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getRecent: () => recentProjects.list(),
     session: projectSession,
     getDemos: queue.getDemos,
-    scan: (paths) => triggerAutoScan(paths),
+    scan: (paths, opts) => triggerAutoScan(paths, opts),
     isScanning: () => isScanning(),
     isSetupOpen: () => !!setup?.isOpen(),
     persistAppSettings: () => persistAppSettings(),

@@ -1,6 +1,8 @@
 SPECTATING (HLTV demos)
   ds_spec_match_pov 0/1
       Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the gun lowering.
+  ds_spec_skip_recorded_gun_resets 0/1
+      With ds_spec_match_pov on: drop the gun resets a demo recorded on an HLTV holds (its recorder's own, at each switch of the player he watched), so the gun never snaps to idle in the middle of a draw, shot or reload (on by default).
   ds_spec_lock 0/1
       Keep the camera on the player you are watching when they die.
   ds_spec_deathcam 0/1
@@ -207,7 +209,7 @@ DEBUG
   ds_debug_hd_misses
       List the textures that had no HD version, per map.
   ds_debug_log_weapon_model 0/1
-      Log the weapon model the spectated player holds.
+      Log the weapon model the spectated player holds, every change of the sequence the first-person gun is on (whoever made it), and, with ds_spec_match_pov on, each weapon animation the demo itself replays and whether it was dropped.
   ds_debug_log_gun_lowered 0/1
       Log each time the first-person gun goes down or comes back up, with the demo's clock (POV and HLTV in-eye). POV reads client.dll's own flag, not the drawn gun, so it misses jump lowering.
   ds_debug_log_spectator_target 0/1

@@ -219,11 +219,7 @@ fn needs_settling(current: i32, spectator: i32, watching_own_view: bool) -> bool
 
 /// The local player's entity index, or `None` before a level is up.
 fn local_player_index() -> Option<i32> {
-    let engfuncs = engine::engfuncs()?;
-    // Safety: the engine's own accessor, read on the engine thread; the
-    // entity lives as long as the level.
-    let local = unsafe { (engfuncs.get_local_player)() } as *const engine::ClEntityS;
-    (!local.is_null()).then(|| unsafe { (*local).index })
+    engine::local_player().map(|e| e.index)
 }
 
 /// Where `gHUD.m_iFOV` is ([`located_table`]), and the `client.dll` base it

@@ -236,6 +236,12 @@ pub fn install() {
     if let Some(flicker) = register(crate::strafe_twitch::NAME, "1") {
         crate::strafe_twitch::FIX_MODEL_FLICKER.set_cvar(flicker);
     }
+    // On by default: a reset recorded for another player's weapon switch is
+    // a bug in any spectated view (#1768). Read only while match POV drives
+    // the view.
+    if let Some(skip) = register(crate::anim_fix::RECORDED_RESETS_NAME, "1") {
+        crate::anim_fix::SKIP_RECORDED_RESETS.set_cvar(skip);
+    }
     // On by default: a round fired in view should be heard (#1036). One
     // switch for every gunshot path, read by `missing_shots::poll` and
     // `pov_recorder_shots::poll` themselves; `2` also logs every round.

@@ -655,14 +655,9 @@ fn playing(engfuncs: &ClEngineFuncsPartial) -> Playing {
     if unsafe { (engfuncs.is_spectate_only)() } != 0 {
         return Playing::Hltv;
     }
-    // Safety: the engine's own accessor; a demo is playing, so a level is
-    // loaded, and the pointer is checked before it is read.
-    let local = unsafe { (engfuncs.get_local_player)() } as usize;
-    if local == 0 || !crate::crash::readable(local, 4) {
+    let Some(recorder) = engine::local_player().map(|e| e.index) else {
         return Playing::Nothing;
-    }
-    // Safety: `cl_entity_t` starts with its index, readable as checked.
-    let recorder = unsafe { *(local as *const i32) };
+    };
     usize::try_from(recorder)
         .ok()
         .filter(|i| (1..SLOTS).contains(i))

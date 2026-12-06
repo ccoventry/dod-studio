@@ -310,10 +310,7 @@ mod live {
         if screen.width <= 0 || screen.height <= 0 {
             return;
         }
-        // Safety: the engine's own call; null before a map is up.
-        let local = unsafe { (e.get_local_player)() } as *const ClEntityS;
-        // Safety: a non-null `cl_entity_t` the engine owns.
-        let own = (!local.is_null()).then(|| unsafe { (*local).index });
+        let own = crate::engine::local_player().map(|e| e.index);
 
         for index in 1..=32 {
             if added & (1 << (index - 1)) == 0 || Some(index) == own {
