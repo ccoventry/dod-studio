@@ -4,18 +4,46 @@
 use crate::messages;
 use crate::scan_manager;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub struct ScanManager {
     pub is_scanning: Arc<AtomicBool>,
-    pub cancel_token: Arc<AtomicBool>,
+    /// The id of the scan Cancel was last clicked for (#1737; 0 = none). Each
+    /// scan stops only when this is its own id, so a click for one scan
+    /// cannot stop another, and nothing is reset when a scan starts.
+    pub stop_requested: Arc<AtomicU64>,
+    /// The id of the scan that started last: only to say in the activity log
+    /// when a Cancel names another one.
+    running_id: AtomicU64,
+}
+
+/// Whether Cancel was clicked for scan `scan_id`.
+pub fn stop_asked(stop_requested: &AtomicU64, scan_id: u64) -> bool {
+    stop_requested.load(Ordering::SeqCst) == scan_id
+}
+
+impl ScanManager {
+    /// A scan with `scan_id` is starting.
+    fn started(&self, scan_id: u64) {
+        self.running_id.store(scan_id, Ordering::SeqCst);
+    }
+
+    /// Cancel was clicked for scan `scan_id`.
+    fn cancel(&self, scan_id: u64) {
+        self.stop_requested.store(scan_id, Ordering::SeqCst);
+        let running = self.running_id.load(Ordering::SeqCst);
+        if running != scan_id {
+            native::log_markdown(&messages::scan::cancel_ignored(scan_id, running));
+        }
+    }
 }
 
 impl Default for ScanManager {
     fn default() -> Self {
         Self {
             is_scanning: Arc::new(AtomicBool::new(false)),
-            cancel_token: Arc::new(AtomicBool::new(false)),
+            stop_requested: Arc::new(AtomicU64::new(0)),
+            running_id: AtomicU64::new(0),
         }
     }
 }
@@ -24,16 +52,18 @@ impl Default for ScanManager {
 pub async fn scan_directory(
     app_handle: tauri::AppHandle,
     scan_state: tauri::State<'_, ScanManager>,
+    scan_id: u64,
     paths: Vec<String>,
     known: Option<Vec<scan_manager::KnownDemo>>,
     workers: Option<usize>,
     include_subfolders: Option<bool>,
 ) -> Result<scan_manager::ScanOutcome, String> {
     SCANS_STARTED.fetch_add(1, Ordering::SeqCst);
+    scan_state.started(scan_id);
     scan_manager::scan_directory_impl(
-        app_handle,
+        crate::scan_events::ScanEvents::new(app_handle, scan_id),
         Arc::clone(&scan_state.is_scanning),
-        Arc::clone(&scan_state.cancel_token),
+        Arc::clone(&scan_state.stop_requested),
         paths,
         known.unwrap_or_default(),
         workers.unwrap_or(scan_manager::SCAN_CONCURRENCY),
@@ -113,15 +143,44 @@ pub async fn system_memory_bytes() -> Result<u64, String> {
 }
 
 #[tauri::command]
-pub fn cancel_scan(scan_state: tauri::State<'_, ScanManager>) -> Result<(), String> {
-    scan_state.cancel_token.store(true, Ordering::SeqCst);
+pub fn cancel_scan(scan_state: tauri::State<'_, ScanManager>, scan_id: u64) -> Result<(), String> {
+    scan_state.cancel(scan_id);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::one_estimate_at_a_time;
+    use super::{ScanManager, one_estimate_at_a_time, stop_asked};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn cancel_stops_only_the_scan_it_was_clicked_for() {
+        let scans = ScanManager::default();
+        scans.started(1);
+        scans.started(2);
+        // A click for scan 1 arrives after scan 2 started.
+        scans.cancel(1);
+        assert!(!stop_asked(&scans.stop_requested, 2), "scan 2 keeps going");
+        assert!(stop_asked(&scans.stop_requested, 1));
+        scans.cancel(2);
+        assert!(stop_asked(&scans.stop_requested, 2));
+    }
+
+    #[test]
+    fn a_cancel_that_arrives_before_its_scan_starts_still_stops_it() {
+        let scans = ScanManager::default();
+        scans.cancel(2);
+        scans.started(2);
+        assert!(
+            stop_asked(&scans.stop_requested, 2),
+            "no reset at start wipes it"
+        );
+        scans.started(3);
+        assert!(
+            !stop_asked(&scans.stop_requested, 3),
+            "the next scan is not stopped"
+        );
+    }
 
     #[test]
     fn estimates_asked_for_at_once_read_one_at_a_time() {

@@ -9,6 +9,12 @@ pub fn skipped_missing_paths(paths: impl Display) -> String {
     format!("[scan] Skipped paths that no longer exist: {paths}")
 }
 
+/// Cancel was clicked for scan `asked`, but the running scan is `running`
+/// (#1737): it stops nothing that is running.
+pub fn cancel_ignored(asked: impl Display, running: impl Display) -> String {
+    format!("[scan] Cancel for scan {asked} does not match the running scan {running}")
+}
+
 /// The rescan estimate finished (#1619): `(cached, upgradable, to parse)`.
 pub fn rescan_estimate_line(
     demos: usize,
@@ -90,6 +96,10 @@ mod tests {
         assert_eq!(
             skipped_missing_paths("a, b"),
             "[scan] Skipped paths that no longer exist: a, b"
+        );
+        assert_eq!(
+            cancel_ignored(1, 2),
+            "[scan] Cancel for scan 1 does not match the running scan 2"
         );
         assert_eq!(
             locate_search_line(2, 3, 41, LocateEnd::TimeCap, 0, 1),

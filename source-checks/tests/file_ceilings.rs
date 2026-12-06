@@ -20,9 +20,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `native` (docs/coding_standards.md, section 1).
     ("studio/src-tauri/src/capture_manager.rs", 2250),
     ("studio/src-tauri/src/render_manager.rs", 2100),
-    // Raised from 1300 by #1553: the queue scan's one line of the kept
+    // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
-    // one; the decision is `native`'s (`protocol47_files::kept`).
+    // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
+    // progress event lives in `scan_events.rs` (#1737).
     ("studio/src-tauri/src/scan_manager.rs", 1325),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
