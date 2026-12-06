@@ -142,6 +142,13 @@ fn entity_at(array: usize, local: usize) -> Option<&'static ClEntityS> {
     Some(unsafe { &*(local as *const ClEntityS) })
 }
 
+/// Points [`engfuncs`] at a table a test built, or back at nothing, so the
+/// registration code can run against a fake engine (#1771).
+#[cfg(test)]
+pub(crate) fn set_engfuncs_for_test(table: *mut ClEngineFuncsPartial) {
+    ENGFUNCS.store(table, Ordering::Release);
+}
+
 /// Returns the captured studio-model engine interface, once the engine has
 /// called `client.dll`'s `HUD_GetStudioModelInterface` through our trampoline.
 /// `None` before that.

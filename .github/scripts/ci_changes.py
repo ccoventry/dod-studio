@@ -40,7 +40,8 @@ ALWAYS_ALL = [
 # outside their own folder: `localizations/` (analysis's build script),
 # `blender/` and `vegas/` (bundled by tauri.conf.json, which tauri-build checks),
 # rustfmt/clippy config, and the two frontend files a studio test reads to
-# check a mirrored constant (scan_version.js, agr_rate.js). A new Rust test
+# check a mirrored constant (scan_version.js, agr_rate.js), and the two pages
+# that read the scan event's `scan_id` field (queue_scan.js, rescan_recent.js). A new Rust test
 # that reads a file outside the crates adds that path here.
 RUST = [
     "*.rs",
@@ -49,6 +50,7 @@ RUST = [
     "localizations/", "blender/", "vegas/",
     "rustfmt.toml", "clippy.toml",
     "studio/src/scan_version.js", "studio/src/agr_rate.js",
+    "studio/src/queue_scan.js", "studio/src/rescan_recent.js",
 ]
 
 # Hooks 32-bit: the hook crate, the crates it depends on, and the native files
