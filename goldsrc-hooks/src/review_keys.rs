@@ -554,10 +554,13 @@ fn report_posted_holds() {
         }
         COUNTED.fetch_and(!bit, Ordering::Relaxed);
         LOGGED.fetch_and(!bit, Ordering::Relaxed);
+        // Key events, not posted messages: the pre-Anniversary engine asks
+        // `HUD_Key_Event` twice for each posted down (measured: 121 posted
+        // downs gave 240 here, 120 on the 25th Anniversary build).
         let downs = POSTED_COUNT[i].swap(0, Ordering::Relaxed);
         unsafe {
             crate::debug::report(&format!(
-                "review_keys: {}'s posted hold ended; {downs} repeats taken as one press (#1758)",
+                "review_keys: {}'s posted hold ended; {downs} key-down events taken as one press (#1758)",
                 key.label
             ))
         };
