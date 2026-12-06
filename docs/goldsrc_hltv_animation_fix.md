@@ -54,9 +54,14 @@ The one exception is not an animation either. A demo recorded by a spectator's
 that client's own `pfnWeaponAnim` calls as `Dem_WeaponAnim` frames, and the only
 call a spectator's client makes is `V_CalcRefdef`'s reset to sequence 0 at each
 weapon switch of the player it watched: 49 frames, all `0`, in the owner's
-#1746 demo, against 0 in each of 33 proxy-recorded HLTV demos (the
-`monday-*`, `ktps9qf-*` and `wsod25_*` sets, 2026-12-05). Replayed, those
-frames wipe the fix's draws; §9 has how that is handled.
+#1746 demo, against 0 in each of the 56 proxy-recorded HLTV demos in the PRE
+install's `dod` folder (the `monday-*`, `ktps9qf-*`, `wsod25_*` and `scrim_*`
+sets, `weapon_anim_probe`, 2026-12-05). That "all `0`" rests on **one**
+spectator-client recording by one recorder: the #1746 demo is the only one
+in that pool of 494 demos, so another recorder's could hold other sequences,
+which would pass. Every proxy and spectator-client recording there carries
+`svc_hltv`, and none of the 433 POV demos does. Replayed, those frames wipe
+the fix's draws; §9 has how that is handled.
 
 ## 3. The signal: the spectated player's own body
 
@@ -170,7 +175,11 @@ refinement on top, not the point.
   body-sequence change *and* every change of the sequence the first-person gun
   is on (`viewmodel now on sequence …`, whoever made it), which is the trail to
   read a session back from: a change with no `playing sequence` line just
-  before it was made by the game, not the fix (how #1746 was found).
+  before it was made by the game, not the fix (how #1746 was found). In a
+  view the fix drives it also logs each weapon animation the demo replays
+  and whether it was dropped (§9): the first 100 drops and 100 passes of
+  each play of a demo, then one line saying the rest go unlogged; the drop
+  count in `ds_debug_status` keeps counting.
 - `ds_debug_status` — what each fix is *doing*, not just what it is set to. A
   cvar can answer "what is this set to" on its own; whether the fix's
   preconditions are being met in the current view is a different question, and

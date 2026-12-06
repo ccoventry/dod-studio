@@ -162,18 +162,31 @@ def check(data, image_base, table, builds, calls):
     return failures
 
 
+def jump_target(data, at):
+    """The target of a `jcc rel32` (`0F 8x`) at `at`."""
+    return at + 6 + struct.unpack_from("<i", data, at + 2)[0]
+
+
 def only_calls(data, text, calls):
     """6. Every direct `call` in `.text` to the patched calls' target is one of
-    them."""
+    them, and no `jmp rel32` (`E9`) or `jcc rel32` (`0F 8x`) goes there: a
+    tail jump would replay past the patch as surely as a third call."""
     targets = {target for _, target in calls}
     if len(targets) != 1:
         return [f"6: the patched calls go to {len(targets)} functions, not one"]
     (target,) = targets
     start, end = text
     found = [i for i in range(start, end - 5) if data[i] == 0xE8 and call_target(data, i) == target]
+    jumps = [i for i in range(start, end - 5) if data[i] == 0xE9 and call_target(data, i) == target]
+    jumps += [
+        i for i in range(start, end - 6)
+        if data[i] == 0x0F and 0x80 <= data[i + 1] <= 0x8F and jump_target(data, i) == target
+    ]
     extra = sorted(set(found) - {call for call, _ in calls})
-    print(f"  {len(found)} direct call(s) to +{target:#x} in .text")
-    return [f"6: a direct call at +{i:#x} replays past the patch" for i in extra]
+    print(f"  {len(found)} direct call(s) and {len(jumps)} jump(s) to +{target:#x} in .text")
+    return [f"6: a direct call at +{i:#x} replays past the patch" for i in extra] + [
+        f"6: a jump at +{i:#x} reaches the target past the patch" for i in sorted(jumps)
+    ]
 
 
 def main():

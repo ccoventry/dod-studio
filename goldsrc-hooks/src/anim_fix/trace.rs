@@ -195,10 +195,9 @@ pub fn status() -> String {
     let seen = lock_or_recover(&SEEN_VIEWMODELS);
     let count = seen.as_ref().map(|s| s.len()).unwrap_or(0);
     format!(
-        "{} -- {count} viewmodels, {} played, {} recorded resets dropped",
+        "{} -- {count} viewmodels, {} played",
         stage_name(STAGE.load(Ordering::Relaxed)),
         ANIMATIONS_PLAYED.load(Ordering::Relaxed),
-        super::recorded_resets::dropped(),
     )
 }
 

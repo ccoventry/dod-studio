@@ -54,11 +54,37 @@ pub struct Timeline {
     /// living one, as his client drew it: a POV demo's; empty for an HLTV
     /// demo.
     pub(crate) recorder: RecordedFrames,
+    /// Who made the recording, from its own messages; `None` when the read
+    /// never reached its `svc_serverinfo`.
+    pub recording: Option<Recording>,
     /// Network frames read.
     pub frames: usize,
     /// The `svc_time` span read, first to last.
     pub span: (f32, f32),
 }
+
+/// Who made a recording, as its own messages say. `anim_fix` needs it to
+/// tell a POV demo forced to HLTV (`dem_forcehltv 1`), where the engine
+/// reports a spectator as for a real HLTV demo, from a spectator's own
+/// recording, and to know whose animations the POV demo holds (#1755).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recording {
+    /// An HLTV proxy's, or a spectator client's on one: it carries
+    /// `svc_hltv` or a director command that moves a camera (the rule
+    /// `analysis`'s `is_hltv_message` applies). Every proxy and spectator
+    /// recording surveyed has `svc_hltv` (#1755's round 3).
+    Spectator,
+    /// A player's own: neither. `recorder` is his entity, the
+    /// `svc_serverinfo` player slot + 1 (the recorded views'
+    /// `player_num` agrees once playback starts; the LOADING frames hold 0).
+    Pov { recorder: i32 },
+}
+
+/// The director commands DoD Studio writes into its own previews of POV
+/// demos (a bookmark, a console command): neither moves a camera, so
+/// neither makes a recording a spectator's (#351).
+const DRC_CMD_MESSAGE: u8 = 0x06;
+const DRC_CMD_STUFFTEXT: u8 = 0x0A;
 
 impl Timeline {
     /// The first ground crouch of entity `entity` whose flip comes after
@@ -194,6 +220,10 @@ struct Reader {
     downs: Vec<Vec<f32>>,
     bodies: Vec<Vec<(f32, u16)>>,
     recorder: RecordedFrames,
+    /// The first `svc_serverinfo`'s (player slot, maxclients).
+    server_slot: Option<(u8, u8)>,
+    /// A message only a spectator's recording carries was read.
+    spectator_message: bool,
     svc: Option<f32>,
     first: Option<f32>,
     frames: usize,
@@ -207,6 +237,8 @@ impl Reader {
             downs: vec![Vec::new(); PLAYERS],
             bodies: vec![Vec::new(); PLAYERS],
             recorder: RecordedFrames::default(),
+            server_slot: None,
+            spectator_message: false,
             svc: None,
             first: None,
             frames: 0,
@@ -285,6 +317,16 @@ impl Reader {
                 }
                 self.snapshot();
             }
+            EngineMessage::SvcServerInfo(info) => {
+                self.server_slot
+                    .get_or_insert((info.player_index, info.max_players));
+            }
+            EngineMessage::SvcHltv(_) => self.spectator_message = true,
+            EngineMessage::SvcDirector(d)
+                if d.command != DRC_CMD_MESSAGE && d.command != DRC_CMD_STUFFTEXT =>
+            {
+                self.spectator_message = true;
+            }
             _ => {}
         }
         true
@@ -354,10 +396,25 @@ impl Reader {
             crouch_downs: downs,
             body_changes: bodies,
             recorder,
+            recording: recording(self.server_slot, self.spectator_message),
             frames: self.frames,
             span: (self.first.unwrap_or(0.0), self.svc.unwrap_or(0.0)),
         }
     }
+}
+
+/// Who made the recording: a spectator's when a spectator-only message was
+/// read, else a POV demo's recorder from `server_slot` (player slot,
+/// maxclients). `None` without a server info, or with a slot past
+/// maxclients or the player slots: nothing to say whose demo it is.
+fn recording(server_slot: Option<(u8, u8)>, spectator_message: bool) -> Option<Recording> {
+    let (slot, max_players) = server_slot?;
+    if spectator_message {
+        return Some(Recording::Spectator);
+    }
+    (slot < max_players && usize::from(slot) < PLAYERS).then(|| Recording::Pov {
+        recorder: i32::from(slot) + 1,
+    })
 }
 
 /// What the stair smoothing reads off a network frame's recorded view.
@@ -502,6 +559,49 @@ mod tests {
         assert!(t.body_changes(1, 1.2, 9.0).is_empty());
         assert!(t.body_changes(2, 0.0, 9.0).is_empty());
         assert!(t.body_changes(0, 0.0, 9.0).is_empty());
+    }
+
+    #[test]
+    fn the_fixture_reads_as_its_recorders_own_demo() {
+        // A POV recording; its `svc_serverinfo` puts the recorder in slot 2.
+        let t = read(fixture(), &|| false).unwrap();
+        assert_eq!(t.recording, Some(Recording::Pov { recorder: 3 }));
+    }
+
+    #[test]
+    fn a_spectator_only_message_makes_it_a_spectators_recording() {
+        let director = |command: u8| {
+            EngineMessage::SvcDirector(dem::types::SvcDirector {
+                length: 1,
+                command,
+                message: Vec::new(),
+            })
+        };
+        // Studio's own bookmark and console command in a preview don't count.
+        let mut reader = Reader::new();
+        assert!(reader.message(&director(DRC_CMD_MESSAGE)));
+        assert!(reader.message(&director(DRC_CMD_STUFFTEXT)));
+        assert!(!reader.spectator_message);
+        // A camera command does, and so does `svc_hltv`.
+        assert!(reader.message(&director(0x04)));
+        assert!(reader.spectator_message);
+        let mut reader = Reader::new();
+        assert!(reader.message(&EngineMessage::SvcHltv(dem::types::SvcHltv { mode: 1 })));
+        assert!(reader.spectator_message);
+    }
+
+    #[test]
+    fn who_made_a_recording_comes_from_its_server_info() {
+        assert_eq!(
+            recording(Some((2, 13)), false),
+            Some(Recording::Pov { recorder: 3 })
+        );
+        assert_eq!(recording(Some((0, 13)), true), Some(Recording::Spectator));
+        // No server info read, or a slot that can't be a player's.
+        assert_eq!(recording(None, false), None);
+        assert_eq!(recording(None, true), None);
+        assert_eq!(recording(Some((13, 13)), false), None);
+        assert_eq!(recording(Some((40, 64)), false), None);
     }
 
     #[test]
@@ -778,6 +878,7 @@ mod tests {
         eprintln!("{} in {:?}", t.summary(), start.elapsed());
         assert!(t.crouch_downs.iter().map(Vec::len).sum::<usize>() > 100);
         assert_eq!(t.recorder.len(), 0, "{}", t.summary());
+        assert_eq!(t.recording, Some(Recording::Spectator));
     }
 
     /// A recorded view as the parser gives it: the recorder alive and on

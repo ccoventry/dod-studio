@@ -46,7 +46,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-pub use timeline::Timeline;
+pub use timeline::{Recording, Timeline};
 
 /// Bumped each time a timeline is published.
 static GENERATION: AtomicU64 = AtomicU64::new(0);

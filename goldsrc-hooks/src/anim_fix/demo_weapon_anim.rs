@@ -22,7 +22,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::recorded_resets::{self, Call};
+use super::recorded_resets::{self, Call, Skip, View};
 use crate::hw_call_site::{Build, CALL_LEN, CallSite, call_bytes};
 
 /// `playdemo`'s reader, from the second little-endian read (the body) to the
@@ -106,8 +106,18 @@ static TOUCHED: AtomicBool = AtomicBool::new(false);
 /// cdecl with the stock call's two arguments, which its caller pops.
 #[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 unsafe extern "C" fn demo_weapon_anim(sequence: i32, body: i32) {
-    let call = recorded_resets::take_demo_weapon_anim(sequence, body);
-    unsafe { forward(call, sequence, body, ORIGINAL.load(Ordering::Acquire)) };
+    let (view, skip) = recorded_resets::now();
+    unsafe { replay(sequence, body, view, skip, ORIGINAL.load(Ordering::Acquire)) };
+}
+
+/// One replayed animation in `view` with the switch at `skip`: judged and
+/// counted by `recorded_resets`, then sent on to `original` or dropped.
+///
+/// # Safety
+/// As [`forward`].
+unsafe fn replay(sequence: i32, body: i32, view: View, skip: Skip, original: usize) {
+    let call = recorded_resets::take_replayed(sequence, body, view, skip);
+    unsafe { forward(call, sequence, body, original) };
 }
 
 /// Sends a passed call on to `original` (the engine's function, 0 while
@@ -144,9 +154,11 @@ fn follow_site(site: &CallSite, gave_up: &AtomicBool, on: bool) {
         return;
     }
     let result = site.resolve().and_then(|address| {
-        if let Some(original) = site.original_target() {
+        let original = site.original_target();
+        if let Some(original) = original {
             ORIGINAL.store(original, Ordering::Release);
         }
+        redirect_allowed(on, original)?;
         let ours: [u8; CALL_LEN] = call_bytes(address, demo_weapon_anim as WeaponAnimFn as usize);
         site.put(on, ours)
     });
@@ -156,7 +168,7 @@ fn follow_site(site: &CallSite, gave_up: &AtomicBool, on: bool) {
                 "anim_fix: {} {} ({} hw.dll, #1746)",
                 site.what(),
                 if on {
-                    "now skips the demo's recorded resets in a spectated view"
+                    "now goes through DoD Studio's filter of recorded resets (ds_spec_match_pov is on; ds_spec_skip_recorded_gun_resets says whether it drops them)"
                 } else {
                     "goes straight to the engine again"
                 },
@@ -172,6 +184,17 @@ fn follow_site(site: &CallSite, gave_up: &AtomicBool, on: bool) {
                 ))
             };
         }
+    }
+}
+
+/// Whether a call may be pointed at the hook: never before the engine's
+/// function it calls is known, since [`forward`] would then drop every
+/// recorded animation of every demo without a word. Putting the stock call
+/// back is always allowed.
+fn redirect_allowed(on: bool, original: Option<usize>) -> Result<(), String> {
+    match (on, original) {
+        (true, None | Some(0)) => Err("the engine's pfnWeaponAnim is not known".to_string()),
+        _ => Ok(()),
     }
 }
 
@@ -191,6 +214,15 @@ mod tests {
     static DROP_TEST_CALLS: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
     static PASS_TEST_CALLS: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
     static HOOK_TEST_CALLS: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
+    static POV_TEST_CALLS: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
+    static FORCED_TEST_CALLS: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn pov_test_engine(sequence: i32, body: i32) {
+        POV_TEST_CALLS.lock().unwrap().push((sequence, body));
+    }
+    unsafe extern "C" fn forced_test_engine(sequence: i32, body: i32) {
+        FORCED_TEST_CALLS.lock().unwrap().push((sequence, body));
+    }
 
     unsafe extern "C" fn drop_test_engine(sequence: i32, body: i32) {
         DROP_TEST_CALLS.lock().unwrap().push((sequence, body));
@@ -225,10 +257,12 @@ mod tests {
         let level = super::super::LEVEL.load(Ordering::Relaxed);
         super::super::LEVEL.store(1, Ordering::Relaxed);
         let original = ORIGINAL.swap(hook_test_engine as WeaponAnimFn as usize, Ordering::AcqRel);
+        let dropped_before = recorded_resets::dropped();
         unsafe {
             demo_weapon_anim(0, 2);
             demo_weapon_anim(3, 2);
         }
+        let dropped = recorded_resets::dropped() - dropped_before;
         // With match POV off the redirect is undone, but a call still in
         // flight must reach the engine.
         super::super::LEVEL.store(0, Ordering::Relaxed);
@@ -236,5 +270,43 @@ mod tests {
         ORIGINAL.store(original, Ordering::Release);
         super::super::LEVEL.store(level, Ordering::Relaxed);
         assert_eq!(*HOOK_TEST_CALLS.lock().unwrap(), vec![(3, 2), (0, 2)]);
+        assert_eq!(dropped, 1, "the one drop is counted");
+    }
+
+    /// A POV demo played as one: the recorder's own reset goes through the
+    /// hook to the engine unchanged, with the switch on.
+    #[test]
+    fn a_pov_demos_reset_reaches_the_engine_through_the_hook() {
+        let engine = pov_test_engine as WeaponAnimFn as usize;
+        unsafe { replay(0, 2, View::Undriven, Skip::On, engine) };
+        assert_eq!(*POV_TEST_CALLS.lock().unwrap(), vec![(0, 2)]);
+    }
+
+    /// A POV demo forced to HLTV: the reset passes with the view on its
+    /// recorder (or him not known), and is dropped with it on anyone else.
+    #[test]
+    fn a_forced_pov_demos_reset_passes_only_on_its_recorder_through_the_hook() {
+        use super::super::recorded_resets::Recorder;
+        let _statics = super::super::tests::lock_statics();
+        let engine = forced_test_engine as WeaponAnimFn as usize;
+        unsafe {
+            replay(0, 1, View::ForcedPov(Recorder::InEye), Skip::On, engine);
+            replay(0, 2, View::ForcedPov(Recorder::Elsewhere), Skip::On, engine);
+            replay(0, 3, View::ForcedPov(Recorder::Unknown), Skip::On, engine);
+            replay(5, 4, View::ForcedPov(Recorder::Elsewhere), Skip::On, engine);
+        }
+        assert_eq!(
+            *FORCED_TEST_CALLS.lock().unwrap(),
+            vec![(0, 1), (0, 3), (5, 4)]
+        );
+    }
+
+    #[test]
+    fn a_call_is_not_redirected_before_its_target_is_known() {
+        assert!(redirect_allowed(true, None).is_err());
+        assert!(redirect_allowed(true, Some(0)).is_err());
+        assert!(redirect_allowed(true, Some(0x1000_c990)).is_ok());
+        // Putting the stock call back needs nothing.
+        assert!(redirect_allowed(false, None).is_ok());
     }
 }

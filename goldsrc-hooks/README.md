@@ -20,7 +20,12 @@ switch rather than adding a command:
 
 - **Viewmodel animations**: the first-person weapon fires, reloads and draws,
   the MG42/MG34/BAR/Bren use the right bipod family, and grenades play the pin
-  pull, the throw, and the catch and wind-up of a primed one. See
+  pull, the throw, and the catch and wind-up of a primed one. A demo recorded
+  by a spectator's client on an HLTV proxy also holds that client's own resets
+  of the gun to idle, which would cut those animations short;
+  `ds_spec_skip_recorded_gun_resets` (on by default, its own switch for A/B
+  checks, #1768) drops them (in a POV demo forced to HLTV, only while the view
+  is on someone other than its recorder). See
   `docs/goldsrc_hltv_animation_fix.md`.
 - **Spectator crosshair**: drawn from `sprites/customXHair.spr`, using the same
   tile `cl_xhair_style` gives the POV view (for style 0, POV's red crosshair,

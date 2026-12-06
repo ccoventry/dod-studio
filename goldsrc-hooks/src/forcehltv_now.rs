@@ -477,6 +477,16 @@ fn dropped(stage: &Stage, why: &str) {
     }
 }
 
+/// What the demo playing now was loaded with: `Some(true)` when its
+/// `viewdemo` ran with `dem_forcehltv 1`; `None` until a `viewdemo` has been
+/// seen, and after a `playdemo` (which `dem_forcehltv` never touches).
+pub fn loaded_forced() -> Option<bool> {
+    match LOADED_WITH.load(Ordering::Relaxed) {
+        UNKNOWN => None,
+        v => Some(v != 0),
+    }
+}
+
 /// What `dem_forcehltv` holds now: the value the next `viewdemo` loads with,
 /// so straight after one, what its demo was loaded with. `None` with no demo
 /// player (or one of a build `demo_seek` was not checked against).
@@ -524,10 +534,7 @@ fn see() -> Seen {
         review: crate::review_lock::locked(),
         batch: crate::batch::running(),
         active: clock.is_some_and(|c| c.active),
-        loaded_with: match LOADED_WITH.load(Ordering::Relaxed) {
-            UNKNOWN => None,
-            v => Some(v != 0),
-        },
+        loaded_with: loaded_forced(),
         wanted: forces_hltv(),
         spectate_only: engfuncs.is_some_and(|e| unsafe { (e.is_spectate_only)() } != 0),
         local: local_player(),

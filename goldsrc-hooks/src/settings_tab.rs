@@ -874,6 +874,41 @@ mod tests {
         }
     }
 
+    /// Each on-by-default setting's static, as `install.rs` spells it, in
+    /// [`SAID_ON_BY_DEFAULT`]'s order.
+    const ON_BY_DEFAULT_SETTINGS: [&str; 4] = [
+        "crate::strafe_twitch::FIX_MODEL_FLICKER",
+        "crate::map_old_build::SETTING",
+        "missing_shots::SETTING",
+        "crate::anim_fix::SKIP_RECORDED_RESETS",
+    ];
+
+    /// A cvar registered but never handed to its setting leaves the setting
+    /// on its default whatever the player types (#1755's review: nothing
+    /// caught it for `ds_spec_skip_recorded_gun_resets`).
+    #[test]
+    fn every_setting_on_by_default_gets_its_cvar() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        for ((name, spelled), setting) in SAID_ON_BY_DEFAULT.iter().zip(ON_BY_DEFAULT_SETTINGS) {
+            let call = format!("=register({spelled},\"1\"){{");
+            let at = source
+                .find(&call)
+                .unwrap_or_else(|| panic!("install.rs registers {name} in `if let`"));
+            let pointer = source[..at]
+                .rsplit("ifletSome(")
+                .next()
+                .and_then(|rest| rest.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("{name}'s cvar pointer"));
+            assert!(
+                source[at + call.len()..].starts_with(&format!("{setting}.set_cvar({pointer});")),
+                "install.rs does not hand {name}'s cvar to {setting}"
+            );
+        }
+    }
+
     /// The in-game Commands tab said the hint hiding was "on by default"
     /// after #1770 made it `0`; a row may only say so for a setting that is.
     #[test]

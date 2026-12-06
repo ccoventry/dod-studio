@@ -175,9 +175,16 @@ fn body_leaves_sprint_soon(spectated: &ClEntityS, body: &str) -> bool {
 /// a POV one: the hook log of the #613 session shows it false from that
 /// demo's first frame, and `apply()` has always gated on it.
 fn playing_pov_demo(engfuncs: &engine::ClEngineFuncsPartial) -> bool {
+    is_pov_demo(
+        is_playing_back(engfuncs),
+        unsafe { (engfuncs.is_spectate_only)() } != 0,
+    )
+}
+
+/// Whether a demo is playing back (the demo API's `IsPlayingback`).
+fn is_playing_back(engfuncs: &engine::ClEngineFuncsPartial) -> bool {
     let api = engfuncs.p_demo_api;
-    let playing_back = !api.is_null() && unsafe { ((*api).is_playingback)() } != 0;
-    is_pov_demo(playing_back, unsafe { (engfuncs.is_spectate_only)() } != 0)
+    !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
 }
 
 fn is_pov_demo(playing_back: bool, spectate_only: bool) -> bool {
