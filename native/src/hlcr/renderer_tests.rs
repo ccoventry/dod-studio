@@ -1473,3 +1473,58 @@ fn an_ffmpeg_that_is_not_there_is_logged_as_unread() {
     );
     assert!(line.ends_with("; resumable renders off"), "{line}");
 }
+
+/// #1739: Uncompressed RGB writes the raw frames themselves, so its
+/// reservation must cover a real file: frames, sound, chunk headers, the
+/// index and row padding (66 px rows pad 2 bytes). Skipped (passes) where
+/// no FFmpeg runs.
+#[test]
+fn uncompressed_rgb_reservation_covers_the_real_file() {
+    let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let dir = scratch("uncompressed_rgb_reservation");
+    let wav = dir.join("take.wav");
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+        .args(["-i", "sine=duration=2:sample_rate=48000", "-ac", "2"])
+        .arg(&wav)
+        .status()
+        .expect("FFmpeg starts");
+    assert!(made.success(), "FFmpeg failed to write {}", wav.display());
+    let mut clip = sized_clip(66, 50, 60, "single");
+    clip.take_folder = dir.to_string_lossy().into_owned();
+    clip.wav_file = Some("take.wav".to_string());
+    let config = RenderConfig {
+        target_codec: RenderCodec::UncompressedRgb,
+        ..RenderConfig::default()
+    };
+    let e = ffmpeg_args::encode_settings(false, &config).unwrap();
+    let out = dir.join("clip.avi");
+    let rendered = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+        .args(["-i", "testsrc2=size=66x50:rate=30", "-i"])
+        .arg(&wav)
+        .args(["-frames:v", "60"])
+        .args(&e.video_args)
+        .args(["-c:a", "pcm_s16le"])
+        .arg(&out)
+        .status()
+        .expect("FFmpeg starts");
+    assert!(
+        rendered.success(),
+        "FFmpeg failed to write {}",
+        out.display()
+    );
+    let real = std::fs::metadata(&out).unwrap().len();
+    let reserved = job_reservation_estimate(&clip, RenderCodec::UncompressedRgb, "");
+    assert!(
+        reserved >= real,
+        "reserved {reserved} bytes for a {real}-byte file"
+    );
+    assert!(
+        real > 66 * 50 * 3 * 60,
+        "the file ({real}) is bigger than its raw frames, or this test proves nothing"
+    );
+}

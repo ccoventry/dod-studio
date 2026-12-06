@@ -571,11 +571,11 @@ fn the_keys_answer_while_a_highlight_plays_and_at_its_end() {
     let now = review.keys_from;
     let (panel, mode) = panel_view(&review, now, None, 1.0);
     assert_eq!(mode, KeyMode::Live);
-    assert!(panel.is_some_and(|p| p.keys && p.live));
+    assert!(panel.is_some_and(|p| p.keys && p.mode == KeyMode::Live));
     review.phase = playing();
     let (panel, mode) = panel_view(&review, now, None, 1.0);
     assert_eq!(mode, KeyMode::Live);
-    assert!(panel.is_some_and(|p| p.keys && p.live && p.status.is_empty()));
+    assert!(panel.is_some_and(|p| p.keys && p.mode == KeyMode::Live && p.status.is_empty()));
 }
 
 #[test]
@@ -583,6 +583,10 @@ fn the_keys_do_nothing_while_the_form_shows() {
     // Typing a Y in the note must not answer, should it reach the game.
     assert_eq!(under_form(KeyMode::Live, true), KeyMode::Locked);
     assert_eq!(under_form(KeyMode::Live, false), KeyMode::Live);
+    // E opens the form in the lockout too (#1744): X or S typed in its
+    // boxes must not act either.
+    assert_eq!(under_form(KeyMode::Lockout, true), KeyMode::Locked);
+    assert_eq!(under_form(KeyMode::Lockout, false), KeyMode::Lockout);
     // Off stays off: the form doesn't take keys the review doesn't.
     assert_eq!(under_form(KeyMode::Off, true), KeyMode::Off);
 }
@@ -615,23 +619,105 @@ fn the_keys_are_locked_while_loading_and_off_on_a_failed_highlight() {
     assert_eq!(mode, KeyMode::Locked);
     let panel = panel.expect("a panel");
     assert_eq!(panel.status, "Loading the demo...");
-    assert!(panel.keys && !panel.live);
+    assert!(panel.keys && panel.mode == KeyMode::Locked);
     // A failed highlight has the Review tab open instead.
     review.phase = Phase::Failed("gone".into());
     assert_eq!(panel_view(&review, now, None, 1.0), (None, KeyMode::Off));
 }
 
 #[test]
-fn the_keys_do_nothing_for_the_lockout_after_a_highlight_starts() {
+fn the_answer_keys_do_nothing_for_the_lockout_after_a_highlight_starts() {
+    use crate::review_keys::Action;
     let mut review = review_of(vec![highlight("a", None)], playing());
     let started = Instant::now();
     review.keys_from = started + LOCKOUT;
     let (panel, mode) = panel_view(&review, started, None, 1.0);
-    assert_eq!(mode, KeyMode::Locked);
-    assert!(panel.is_some_and(|p| p.keys && !p.live));
+    assert_eq!(mode, KeyMode::Lockout);
+    let panel = panel.expect("a panel");
+    // Answers greyed; X-ray, speed, Stop and E lit (#1744).
+    assert!(panel.keys && !panel.key_live(Action::Yes));
+    assert!(!panel.key_live(Action::Next));
+    assert!(panel.key_live(Action::Xray) && panel.key_live(Action::Faster));
+    assert!(panel.key_live(Action::Stop) && panel.key_live(Action::Form));
     let half = started + LOCKOUT / 2;
-    assert_eq!(key_mode(&review, true, half), KeyMode::Locked);
+    assert_eq!(key_mode(&review, true, half), KeyMode::Lockout);
     assert_eq!(key_mode(&review, true, started + LOCKOUT), KeyMode::Live);
+    // At the end too, should a highlight be shorter than the lockout.
+    review.phase = Phase::Waiting;
+    assert_eq!(key_mode(&review, true, half), KeyMode::Lockout);
+}
+
+#[test]
+fn the_poll_runs_only_the_keys_that_act_in_the_lockout() {
+    use crate::review_keys::Action;
+    let acts = [
+        Action::Xray,
+        Action::Faster,
+        Action::Slower,
+        Action::Stop,
+        Action::Form,
+    ];
+    let waits = [
+        Action::Yes,
+        Action::Maybe,
+        Action::No,
+        Action::Replay,
+        Action::Back,
+        Action::Next,
+    ];
+    let mut review = review_of(vec![highlight("a", None)], playing());
+    let started = Instant::now();
+    review.keys_from = started + LOCKOUT;
+    let last = review.keys_from - Duration::from_nanos(1);
+    for a in acts.into_iter().chain(waits) {
+        let lockout = acts.contains(&a);
+        for now in [started, last] {
+            assert_eq!(
+                key_acts(Some(&review), true, false, now, a),
+                lockout,
+                "{a:?}"
+            );
+        }
+        assert!(
+            key_acts(Some(&review), true, false, review.keys_from, a),
+            "{a:?} at its end"
+        );
+        // Under the form, with the keys off or with no review, none acts.
+        assert!(
+            !key_acts(Some(&review), true, true, started, a),
+            "{a:?} under the form"
+        );
+        assert!(
+            !key_acts(Some(&review), false, false, started, a),
+            "{a:?} keys off"
+        );
+        assert!(!key_acts(None, true, false, started, a), "{a:?} no review");
+    }
+    // Nor while the next demo loads, or on a failed highlight.
+    for phase in [
+        Phase::Loading {
+            since: started,
+            frames: 0,
+            seen_loading: false,
+        },
+        Phase::Failed("gone".into()),
+    ] {
+        review.phase = phase;
+        let now = review.keys_from;
+        assert!(
+            acts.into_iter()
+                .all(|a| !key_acts(Some(&review), true, false, now, a))
+        );
+    }
+}
+
+#[test]
+fn a_stop_mid_seek_names_the_highlight_whose_jump_still_lands() {
+    assert_eq!(stopped_line(None), "stopped");
+    assert_eq!(
+        stopped_line(Some(2)),
+        "stopped; the jump to highlight 2 still lands, without its camera"
+    );
 }
 
 #[test]

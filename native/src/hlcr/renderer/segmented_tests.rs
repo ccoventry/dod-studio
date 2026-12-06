@@ -750,6 +750,13 @@ async fn a_segmented_render_matches_the_one_piece_render() {
         ("avi_prores", true, false, RenderCodec::ProRes422),
         ("bmp_huffyuv", false, false, RenderCodec::HuffYuv),
         ("avi_huffyuv", true, false, RenderCodec::HuffYuv),
+        ("bmp_uncompressed", false, false, RenderCodec::Uncompressed),
+        (
+            "bmp_uncompressed_rgb",
+            false,
+            false,
+            RenderCodec::UncompressedRgb,
+        ),
         ("bmp_hud", false, true, RenderCodec::ProRes422),
         ("avi_hud", true, true, RenderCodec::ProRes422),
     ];

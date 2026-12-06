@@ -56,8 +56,8 @@
 //! everything else goes through the vgui2 interfaces. Each DLL is named by PE
 //! timestamp and image size, and anything else is refused.
 //! `tools/verify_window_layout.py` checks every slot and address against both
-//! movie installs. Both settings default to 1: a window you can resize, that
-//! opens where you left it, is a win for everyone.
+//! movie installs. Both settings default to 1: they change only DoD Studio's
+//! own window, nothing about what a demo looks or sounds like (#1740).
 
 // The addresses are only used by the 32-bit build; a host build compiles them
 // for the tests alone.

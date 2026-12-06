@@ -33,9 +33,19 @@ export const SHARED_STRINGS = {
   UNSAVED_CHANGES_MODAL: {
     TITLE: 'Unsaved Changes',
     MESSAGE: 'DoD Studio has unsaved changes. Save your session before closing?',
+    // The same prompt when nothing closes: opening another project, a new
+    // session, Rescan Recent Sessions.
+    MESSAGE_OTHER: 'DoD Studio has unsaved changes. Save your session first?',
+    // The line under MESSAGE saying what Save would write (#1747).
+    TARGET_LOADED: (fileName) => `Save writes to ${fileName}.`,
+    TARGET_COPY: (fileName) => `${fileName} was saved by a newer DoD Studio, so Save will ask where to put a copy.`,
+    TARGET_NONE: "This session isn't saved to a project yet, so Save will ask where to put it.",
     SAVE_BUTTON: 'Save & Close',
     DISCARD_BUTTON: 'Close Without Saving',
+    SAVE_BUTTON_OTHER: 'Save',
+    DISCARD_BUTTON_OTHER: "Don't Save",
     CANCEL_BUTTON: 'Cancel',
+    DROPPED_LOG: 'The earlier save prompt was answered as Cancel: a newer one took its place.',
   },
   // ── list_editor.js: shared row-list widget (Browse/Move/Remove) ─────────
   LIST_EDITOR: {

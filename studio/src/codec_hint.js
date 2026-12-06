@@ -1,7 +1,7 @@
 // codec_hint.js
 // The line under Render Settings' Codec picker that says what the selected
-// ProRes choice is for, so picking between four sizes of the same codec
-// isn't a guess. Other codecs have no line.
+// ProRes or Uncompressed choice is for, so picking between sizes of the
+// same codec isn't a guess. Other codecs have no line.
 import { STRINGS } from './strings.js';
 
 const HINT_KEYS = {
@@ -9,6 +9,8 @@ const HINT_KEYS = {
   prores_422: 'CODEC_HINT_PRORES_422',
   prores_lt: 'CODEC_HINT_PRORES_LT',
   prores_4444: 'CODEC_HINT_PRORES_4444',
+  uncompressed: 'CODEC_HINT_UNCOMPRESSED',
+  uncompressed_rgb: 'CODEC_HINT_UNCOMPRESSED_RGB',
 };
 
 /** The hint for a `RenderCodec` string id, or '' when it has none. */

@@ -108,8 +108,8 @@ pub fn install() {
 
     // Standalone, like `ds_hd_enabled`: window_layout reads them where
     // it walks the windows, so they need no poll here.
-    // Both on by default: a window you can resize and that opens where you
-    // left it is a win for everyone.
+    // Both on by default: they change only DoD Studio's own window, nothing
+    // about what a demo looks or sounds like (#1740).
     if let Some(cvar) = register(window_layout::RESIZABLE_NAME, "1") {
         window_layout::RESIZABLE.set_cvar(cvar);
     }
@@ -199,9 +199,9 @@ pub fn install() {
     if let Some(teammate_info) = register(crate::teammate_info::NAME, "0") {
         crate::teammate_info::CVAR.set(teammate_info);
     }
-    // On by default: the hint panel is the recorder's own tutorial and
+    // Off by default (#1770); `1` hides the recorder's own tutorial, which
     // covers a corner of the shot (#286).
-    if let Some(hints) = register(crate::hint_panel::NAME, "1") {
+    if let Some(hints) = register(crate::hint_panel::NAME, crate::hint_panel::DEFAULT) {
         crate::hint_panel::CVAR.set(hints);
     }
     if let Some(voice_menus) = register(crate::voice_menus::NAME, "0") {
@@ -242,8 +242,8 @@ pub fn install() {
     if let Some(restore) = register(missing_shots::NAME, "1") {
         missing_shots::SETTING.set_cvar(restore);
     }
-    // On by default: a demo then shows the sniper scope the player saw.
-    if let Some(scope) = register(crate::demo_scope::NAME, "1") {
+    // Off by default (#1770); `1` shows the sniper scope the player saw.
+    if let Some(scope) = register(crate::demo_scope::NAME, crate::demo_scope::DEFAULT) {
         crate::demo_scope::CVAR.set(scope);
     }
     if let Some(background) = register(crate::run_in_background::NAME, "0") {
@@ -281,7 +281,13 @@ pub fn install() {
     }
     {
         use crate::crosshair_outline as outline;
+        use crate::crosshair_scale as scale;
         use crate::spec_xray::colour;
+        if let Some(pixel_perfect) =
+            register(scale::PIXEL_PERFECT.name, scale::PIXEL_PERFECT_DEFAULT)
+        {
+            scale::PIXEL_PERFECT.set_cvar(pixel_perfect);
+        }
         if let Some(size) = register(outline::SIZE_NAME, "0") {
             outline::SIZE.set(size);
         }

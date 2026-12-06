@@ -42,7 +42,9 @@ pub const EXPORT_SAFETY_MARGIN_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
 /// Raw, uncompressed frame-sequence size (mirrors the AOT capture
 /// allocator's own estimate, `patch::builder::block_estimates`): every codec
 /// this app renders to compresses well below this in practice, so it's
-/// loose but always safe. Falls back to a fixed conservative figure when a
+/// loose but always safe. Uncompressed RGB is these frames exactly, so
+/// `job_reservation_estimate` adds `uncompressed_rgb_extra_bytes` for it.
+/// Falls back to a fixed conservative figure when a
 /// clip's resolution is unknown (`ClipData::width`/`height` are `0` — e.g.
 /// an autosave-recovered stub, or a take whose container isn't cheap to
 /// read dimensions from) rather than reserving nothing for it.
@@ -52,6 +54,22 @@ fn estimate_reservation_bytes(clip: &ClipData) -> u64 {
         return UNKNOWN_RESOLUTION_FALLBACK_BYTES;
     }
     clip.width as u64 * clip.height as u64 * 3 * clip.frame_count as u64
+}
+
+/// What an Uncompressed RGB file adds to `estimate_reservation_bytes`, the
+/// one codec that writes the raw frames themselves rather than compressing
+/// below them (#1739): the sound (as big as the take's wav), and per frame
+/// a chunk header and index entry (24 bytes) and up to 3 bytes of padding
+/// on each row, which AVI pads to 4 bytes; plus room for the headers.
+fn uncompressed_rgb_extra_bytes(clip: &ClipData) -> u64 {
+    const HEADERS_BYTES: u64 = 64 * 1024;
+    let wav_bytes = clip
+        .wav_file
+        .as_ref()
+        .and_then(|w| std::fs::metadata(Path::new(&clip.take_folder).join(w)).ok())
+        .map_or(0, |m| m.len());
+    let per_frame = 24 + 3 * clip.height as u64;
+    HEADERS_BYTES + wav_bytes + per_frame * clip.frame_count as u64
 }
 
 /// Best-effort required-bytes estimate for one job, whatever its status —
@@ -72,7 +90,10 @@ pub fn job_reservation_estimate(clip: &ClipData, codec: RenderCodec, custom_args
             .map(|m| m.len())
             .unwrap_or_else(|_| estimate_reservation_bytes(clip));
     }
-    let raw = estimate_reservation_bytes(clip);
+    let mut raw = estimate_reservation_bytes(clip);
+    if codec == RenderCodec::UncompressedRgb {
+        raw += uncompressed_rgb_extra_bytes(clip);
+    }
     rate_key(clip, codec, custom_args)
         .and_then(|key| {
             let rates = learned_rates().lock().ok()?;

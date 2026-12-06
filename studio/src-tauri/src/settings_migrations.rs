@@ -6,7 +6,7 @@ use crate::settings_manager::AppSettings;
 /// How many one-time changes to saved values exist; `migrate` runs the ones
 /// past a file's `settings_migrations`. The frontend saves settings without
 /// this field, so `save_settings` keeps the loaded value.
-pub const MIGRATIONS: u32 = 3;
+pub const MIGRATIONS: u32 = 4;
 
 impl AppSettings {
     /// Moves every hook console name from before #555 (`dodstudio_*`) in
@@ -39,8 +39,23 @@ impl AppSettings {
         changed
     }
 
-    /// Applies the one-time changes this file hasn't had.
-    pub fn migrate(&mut self) {
+    /// Runs `migrate` and `migrate_console_names` for a load, hands each
+    /// line `migrate` returns to `log` (the activity log; the only word a user
+    /// gets that a list of theirs changed), and says whether the file needs
+    /// saving.
+    pub fn migrate_and_log(&mut self, mut log: impl FnMut(&str)) -> bool {
+        let migrated = self.settings_migrations < MIGRATIONS;
+        for line in self.migrate() {
+            log(&line);
+        }
+        self.migrate_console_names() || migrated
+    }
+
+    /// Applies the one-time changes this file hasn't had, and returns the
+    /// activity-log lines for what they changed.
+    #[must_use = "the lines are the activity log's word on what changed"]
+    pub fn migrate(&mut self) -> Vec<String> {
+        let mut notes = Vec::new();
         if self.settings_migrations < 1 {
             // Seek Between Clips was off by default while experimental; a
             // file saved then has the old default and gets the new one once
@@ -65,9 +80,27 @@ impl AppSettings {
             // "Their own spray" left the POV fallback (#1322).
             self.pov_own_spray_notice = self.players.retire_own_fallback();
         }
+        if self.settings_migrations < 4 {
+            // An old Clean clips applied to Initial Commands or saved as a
+            // profile left the hint box to the hook, which shows it since
+            // #1770; such a list gets the line its later versions have.
+            let lists = std::iter::once(&mut self.init_commands).chain(
+                self.command_profiles
+                    .iter_mut()
+                    .map(|p| &mut p.init_commands),
+            );
+            let added = lists
+                .map(crate::builtin_profiles::add_hint_hiding_to_old_clean_clips)
+                .filter(|&added| added)
+                .count();
+            if added > 0 {
+                notes.push(crate::messages::settings::clean_clips_hints_added(added));
+            }
+        }
         // `max`: a file a newer build saved has run more of them, and
         // lowering the count would run that build's again after an upgrade
         // (#1580).
         self.settings_migrations = self.settings_migrations.max(MIGRATIONS);
+        notes
     }
 }

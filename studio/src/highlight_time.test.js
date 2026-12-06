@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
+import { highlightStartSeconds, highlightDurationSeconds, highlightEndSeconds } from './highlight_time.js';
 import { clockFloor as formatClock } from './time_format.js';
 
 // A late highlight: frame-record index 50000 / 100 would say 8:20, but the
@@ -44,5 +44,18 @@ describe('highlight Time and Dur. (#464)', () => {
     expect(formatClock(65.9)).toBe('1:05');
     expect(formatClock(-3)).toBe('0:00');
     expect(formatClock(undefined)).toBe('0:00');
+  });
+});
+
+describe('highlightEndSeconds (#1668)', () => {
+  const streak = { viewdemo_times: [10, 14, 20], kills: [[0, 0], [0, 0], [0, 0]], start_index: 0, end_index: 2 };
+
+  it('is the playback clock at the last selected kill', () => {
+    expect(highlightEndSeconds(streak)).toBe(20);
+    expect(highlightEndSeconds({ ...streak, end_index: 1 })).toBe(14);
+  });
+
+  it('is null for a highlight saved before viewdemo_times existed', () => {
+    expect(highlightEndSeconds({ kills: [], start_tick: 0, end_tick: 100 })).toBeNull();
   });
 });
