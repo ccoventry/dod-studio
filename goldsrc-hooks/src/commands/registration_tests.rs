@@ -70,6 +70,8 @@ unsafe extern "C" fn fake_add_command(name: *const c_char, _function: ConsoleCom
 
 /// Stands in for every engine function `install` is not expected to call, so
 /// one that starts to says which slot instead of jumping to address 0.
+/// Test-only. It never returns and reads no arguments, so being called
+/// through a slot typed with another signature does no harm.
 unsafe extern "C" fn trap<const SLOT: usize>() {
     eprintln!(
         "the fake engine has no function in slot {SLOT}: `install` called one it does not provide"
@@ -139,6 +141,9 @@ fn registered_by_install() -> Registered {
 /// test that reads a setting. A child process takes them with it. A name that
 /// matches no test makes libtest run nothing and exit 0, so the child's
 /// report is read, not only its exit code.
+///
+/// The child is told it is the child by an environment variable; setting that
+/// by hand for a whole run makes every test run `install` in the shared process.
 fn in_own_process(test: &str, check: fn()) {
     const CHILD: &str = "DS_REGISTRATION_TESTS_CHILD";
     if std::env::var_os(CHILD).is_some() {
@@ -157,8 +162,11 @@ fn in_own_process(test: &str, check: fn()) {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(out.status.success(), "{report}");
+    // With `--exact` one named test can match, so `1 passed` and a zero exit
+    // code mean it ran and passed. (Not `test <name> ... ok`: anything the
+    // test prints between the two halves of that line would break it.)
     assert!(
-        report.contains(&format!("test {test} ... ok")) && report.contains("1 passed"),
+        report.contains("1 passed"),
         "the child run did not run {test} and pass it: {report}"
     );
 }
@@ -176,6 +184,24 @@ macro_rules! own_process_test {
     };
 }
 
+/// The argument hints of `ui/Commands.txt`'s commands (words, subcommands or
+/// a player), as opposed to a cvar's single value.
+const COMMAND_HINTS: [&str; 13] = [
+    "<name>...",
+    "<player>",
+    "<time>",
+    "[1|0|reset|<tab>]",
+    "[<name>|players]",
+    "add id <slot|SteamID|self> [in <demo>,...] to <name>",
+    "ask start|here",
+    "faster|slower",
+    "form",
+    "list|add|del|clear <model|hud.txt name>...",
+    "load \"<file>\"|clear",
+    "start \"<file>\"|away|hold|go|recording|stop",
+    "yes|maybe|no|replay|next|back|stop",
+];
+
 /// Every `ds_` name `ui/Commands.txt` lists, with whether its argument hint
 /// is a cvar's (a value) rather than a command's (words, or none).
 fn listed_names() -> Vec<(&'static str, bool)> {
@@ -188,10 +214,24 @@ fn listed_names() -> Vec<(&'static str, bool)> {
             let (name, hint) = l.split_once(' ').unwrap_or((l, ""));
             let value = matches!(
                 hint,
-                "0/1" | "0/1/<ms>" | "<ms>" | "<n>" | "<px>" | "<name>" | "\"R G B\""
+                "0/1"
+                    | "0/1/<ms>"
+                    | "<ms>"
+                    | "<n>"
+                    | "<px>"
+                    | "<name>"
+                    | "<seconds>"
+                    | "\"R G B\""
+                    | "\"<x> <y>\"|0"
             ) || hint
                 .strip_prefix("0-")
                 .is_some_and(|n| n.parse::<u8>().is_ok());
+            // A hint in neither list is new: fail, so the kind check never
+            // quietly skips a line it cannot read.
+            assert!(
+                value || hint.is_empty() || COMMAND_HINTS.contains(&hint),
+                "ui/Commands.txt line {l:?}: its argument hint is in neither the value hints nor COMMAND_HINTS; add it to the right one"
+            );
             (name, value)
         })
         .collect()
@@ -232,6 +272,8 @@ fn commands_txt_names_are_registered() {
     );
 }
 
+/// "Stored" means some `Cvar::set` was given the pointer, which is what a
+/// lost `.set`/`.set_cvar` line breaks; it does not tell which setting got it.
 fn registered_cvars_are_stored_by_a_setting() {
     let registered = registered_by_install();
     let unstored: Vec<&String> = registered
