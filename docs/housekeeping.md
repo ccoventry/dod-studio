@@ -4,7 +4,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 ## When
 
-- **Light pass, at the end of every working session:** branches, worktrees and test files, published pages, the agents' notes, and the lessons of the session (sections 4, 10, 11 and 12's first part).
+- **Light pass, at the end of every working session:** branches, worktrees and test files, published pages, the agents' notes, and the lessons of the session (sections 4, 10, 11 and 12's first part), plus whether `main` was merged back into `dev` after the last release (section 9, release drift).
 - **Full pass, weekly:** every section below. Nobody has to remember to ask: the main session (the one the owner is talking to; not subagents, reviews or unattended passes) reads the log at the end of section 12 when it starts, and when the last `full` row there is more than 7 days old, its first reply says so in one line and offers the pass (CLAUDE.md, housekeeping bullet). Only full passes are logged. A decline is not logged in the repo, since every row costs a docs PR: it is kept on the owner's machine for that day only, so the next day asks again.
 
 ## Rules for a pass
@@ -54,7 +54,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
   - any branch an open PR is stacked on (deleting it closes those PRs, CLAUDE.md);
   - `experimental/xash-transcode` (a historical record, CLAUDE.md).
 - **Local branches** with no remote and no open PR, and local copies left behind their remote.
-- **Worktrees:** `git worktree list`. Remove each whose PR merged, together with its own `CARGO_TARGET_DIR`.
+- **Worktrees:** `git worktree list`. Remove each whose PR merged, together with its own `CARGO_TARGET_DIR`. Also list each `CARGO_TARGET_DIR` folder whose worktree is already gone (they hold gigabytes each): removing a worktree removes its target folder in the same step.
 - **Test files:** test DLL folders under `local\test-<n>\` whose PR merged, test output folders, and scratch files left beside the repo. `local\` and test folders are machine-specific, so this part runs on the machine that holds them.
 - **`local\` holds only what CLAUDE.md lists** (test DLLs, review stills, the demos tests read, the unattended pass's files, reference data). Propose for each top-level item outside that list: move it to the test folder, or delete it. Also flag:
   - folders named after an issue or PR that has closed or merged, and backups of install files taken before a test whose PR is done;
@@ -89,9 +89,11 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 | Functions over Clippy's `cognitive_complexity` threshold | `rustup run 1.98.1 cargo clippy --workspace --all-targets -- -A clippy::all -W clippy::cognitive_complexity`. Report two numbers: all, and outside `examples/`. |
 | Files over the size prompt | Rust files over about 1,000 non-test lines (lines before the file's first top-level `#[cfg(test)]`, skipping `tests.rs` and `*_tests.rs`, the rule `source-checks/tests/source_tree`'s `non_test_lines` uses) and JS files in `studio/src` over 600. Also list any ceiling raised since the last pass in `file_ceilings.rs`, `file_ceilings.test.js` or `main.js`'s `BUDGET`. |
 | `String` errors in `native` | grep `, String>` in `native/src/**/*.rs`, non-test lines (#1382). |
-| `let _ =` with no comment that isn't a send, emit or cleanup of our own file | No script yet: grep `let _ =` in `*.rs` outside tests, drop sends, emits and removals of our own files, and count the rest with no comment on or above the line (coding standards, section 5). |
+| `let _ =` with no comment that isn't a send, emit or cleanup of our own file | No script in the repo yet (pass 3 used a one-off script with this rule): grep `let _ =` in `*.rs` outside tests, drop sends, emits and removals of our own files, and count the rest with no comment on or above the line (coding standards, section 5). |
 | ESLint `max-params` warnings | `npm run lint` in `studio/`. |
 | Files whose inline tests should move to a sibling file | Files over 1,000 lines in total whose non-test lines are under 1,000 (#1380). |
+
+**Codebase audit against `coding_standards.md`, every full pass:** the numbers above track a few rules; this step checks the rest. Go through every rule in `coding_standards.md` (and the CLAUDE.md rules it relies on) against the whole codebase, skipping the rules counted above and those a test or lint already enforces. For each rule with breaches, give the count (with the command), up to 5 examples as `file:line`, and one proposed action: a fix issue, a test or lint that could enforce it, or leave with why. List rules the code has outgrown for section 6. Run it right after the numbers above, before the report is written: it uses the same build, and its findings feed sections 3 (missing issues) and 12 (found late) of the same report.
 
 When a list gets short, propose turning it into a CI gate (coding standards, "Candidates, not yet turned on"). Lint rules change only with the owner's OK. The new row goes in a docs PR (`Release note: none`), with the date in the Pass column, since it dates a measurement.
 
@@ -99,6 +101,9 @@ When a list gets short, propose turning it into a CI gate (coding standards, "Ca
 |---|---|---|---|---|---|---|
 | 2026-11-16 | 24 / 12 | Rust 21, JS 11 (32) | 168 | 87 | 8 | 26 |
 | 2026-11-29 | 24 / 12 | Rust 20, JS 10 (30) | 179 | 69 | 8 | 6 |
+| 2026-12-06 | 24 / 12 | Rust 24, JS 10 (34) | 183 | 128 | 8 | 7 |
+
+The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept outside the repo that applies the rule in the table above (non-test lines, sends, emits and removals of our own files dropped, no comment on or above the line; 20 of the 128 are bare `let _ = x;` silencers). The earlier counts were made by hand, so the jump is not a trend.
 
 ## 8. CI and tests
 
@@ -116,7 +121,7 @@ Report only. Upgrades are their own PRs.
 - **Security:** `gh api repos/{owner}/{repo}/dependabot/alerts`, and `npm audit` in `studio/`. Run `cargo audit` if it is installed.
 - **Outdated:** `npm outdated` in `studio/`, and `cargo outdated` if it is installed. List crates and packages far behind their latest release, with what upgrading would take.
 - **Third-party tools** users install themselves (FFmpeg, HLAE, OBS, Blender): any feature known to depend on one version's behaviour, and whether the activity log records the version (#1492).
-- **Release drift:** what is on `dev` but not on `main`, merged PRs missing a `Release note:` line, and whether `main` has been merged back into `dev` (docs/versioning_and_releases.md).
+- **Release drift:** what is on `dev` but not on `main`, merged PRs missing a `Release note:` line, and whether `main` has been merged back into `dev` (`git log origin/dev..origin/main` lists nothing; docs/versioning_and_releases.md). The light pass checks this last one too.
 
 ## 10. Published pages
 
@@ -157,3 +162,4 @@ The process has to learn from its own misses without the owner having to ask for
 | Date | Pass | What changed in the process |
 |---|---|---|
 | 2026-11-29 | full | (pass 2, before this log existed) |
+| 2026-12-06 | full | Pass 3. Release drift: main → dev sync now due right after each release and checked in the light pass (PR #1800). Section 4 also lists target folders whose worktree is gone. Section 7 adds a codebase audit against `coding_standards.md` every full pass (the 6 numbers alone missed most rules); the first one filed #1806 to #1813 and reworded the rules the code had outgrown (grab-bag folders, one flag argument, doc comments by crate kind, stale counts). 30 PRs merged 11-29 to 12-02 predate the findings rule (#1631) and carry no findings comment. |
