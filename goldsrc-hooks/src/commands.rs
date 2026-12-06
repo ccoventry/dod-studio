@@ -72,6 +72,8 @@ use crate::{
 
 mod install;
 mod poll;
+#[cfg(test)]
+mod registration_tests;
 mod status;
 
 pub use install::install;
