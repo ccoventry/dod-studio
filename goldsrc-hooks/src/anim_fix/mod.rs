@@ -69,12 +69,17 @@
 mod classify;
 mod crosshair_rule;
 mod demo_weapon_anim;
-mod draw_guard;
 mod grenade;
+mod recorded_resets;
 mod sequences;
 mod snapshot_motion;
 mod sprint_turn;
 mod trace;
+
+/// `ds_spec_skip_recorded_gun_resets`, for `commands` to register (#1768).
+pub use recorded_resets::{
+    NAME as RECORDED_RESETS_NAME, SKIP_RECORDED_RESETS, dropped as recorded_resets_dropped,
+};
 
 use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, Ordering};
 
@@ -338,12 +343,8 @@ fn play_viewmodel_animation(
         };
     }
 
-    let viewmodel_entity = unsafe { (engfuncs.get_view_model)() };
-    let body = sleeve_body(viewmodel_entity);
+    let body = sleeve_body(unsafe { (engfuncs.get_view_model)() });
     unsafe { (engfuncs.pfn_weapon_anim)(sequence, body) };
-    // A draw is kept on through the game's own reset to idle (#1746);
-    // anything else played ends that.
-    draw_guard::note_played(played_label, viewmodel, sequence);
 }
 
 // What `apply()` last saw, published for `on_weapon_fired`, which runs from
@@ -424,7 +425,6 @@ fn forget_published_view() {
     CURRENT_SPECTATED.store(-1, Ordering::Relaxed);
     CURRENT_VIEWMODEL.store(std::ptr::null_mut(), Ordering::Relaxed);
     CURRENT_DEPLOY_STATE.store(-1, Ordering::Relaxed);
-    draw_guard::note_stop(draw_guard::Stop::NoView);
 }
 /// Last bipod state actually read off a "bu"/"bd" model, carried across the
 /// stance variants that do not encode one. Cleared on a player switch, since
@@ -565,8 +565,8 @@ pub fn on_weapon_fired(entity_index: i32) {
 
 /// Runs once per client frame (see `engine::set_per_frame_callback`).
 pub fn apply() {
-    // The demo's recorded weapon animations go through the draw guard while
-    // the switch is on (#1746).
+    // The demo's recorded weapon animations go through `recorded_resets`
+    // while the switch is on (#1746).
     demo_weapon_anim::follow(enabled());
     // Until a frame gets as far as a spectated player in first person, there
     // is no POV to say the crosshair should be hidden. The one early return
@@ -604,7 +604,6 @@ pub fn apply() {
         crate::spectator_crosshair_gap::forget();
         crate::spectator_eye::set_prone(false);
         crate::spectator_gun::set_lowered(false);
-        draw_guard::note_stop(draw_guard::Stop::NoWeapon);
     };
     if !enabled() {
         stage(STAGE_DISABLED);
@@ -685,7 +684,6 @@ pub fn apply() {
             viewmodel_model,
             viewmodel_index,
         );
-        draw_guard::note_stop(draw_guard::Stop::Flicker);
         return;
     }
 

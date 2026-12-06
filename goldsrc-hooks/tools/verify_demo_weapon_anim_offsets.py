@@ -24,9 +24,10 @@ per way a demo is played; for each `hw.dll` and each call's table:
 Every pattern and offset is read out of the Rust rather than restated.
 
 Usage:
-    python goldsrc-hooks/tools/verify_demo_weapon_anim_offsets.py [--hw PATH]...
+    python goldsrc-hooks/tools/verify_demo_weapon_anim_offsets.py [--hw PATH]... [--build-7561 <folder>]
 
-Defaults to both movie installs' `hw.dll`. Requires `pefile`.
+Defaults to both movie installs' `hw.dll`; `--build-7561` (`build_7561.py`) adds
+a tester's 2017 build. Requires `pefile`.
 """
 
 import re
@@ -38,6 +39,9 @@ try:
     import pefile
 except ImportError:  # pragma: no cover - developer tooling
     sys.exit("needs `pip install pefile`")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps\common")
 DEFAULT_HW = [
@@ -98,7 +102,7 @@ def pointer_refs(data, address):
     return refs
 
 
-def check(data, image_base, table, builds):
+def check(data, image_base, table, builds, calls):
     failures = []
     matched = [(name, hits, at) for name, tokens, at in builds for hits in [find_all(data, tokens)] if hits]
     if len(matched) != 1 or len(matched[0][1]) != 1:
@@ -106,6 +110,7 @@ def check(data, image_base, table, builds):
     name, hits, at = matched[0]
     call = hits[0] + at
     target = call_target(data, call)
+    calls.append((call, target))
     print(f"  {table} {name}: call at +{call:#x} goes to +{target:#x}")
 
     # 2. The engine's table holds the target; slot 66 of that table.
@@ -157,20 +162,44 @@ def check(data, image_base, table, builds):
     return failures
 
 
+def only_calls(data, text, calls):
+    """6. Every direct `call` in `.text` to the patched calls' target is one of
+    them."""
+    targets = {target for _, target in calls}
+    if len(targets) != 1:
+        return [f"6: the patched calls go to {len(targets)} functions, not one"]
+    (target,) = targets
+    start, end = text
+    found = [i for i in range(start, end - 5) if data[i] == 0xE8 and call_target(data, i) == target]
+    extra = sorted(set(found) - {call for call, _ in calls})
+    print(f"  {len(found)} direct call(s) to +{target:#x} in .text")
+    return [f"6: a direct call at +{i:#x} replays past the patch" for i in extra]
+
+
 def main():
+    extra = build_7561.take()
     args = sys.argv[1:]
     paths = [Path(args[i + 1]) for i, a in enumerate(args) if a == "--hw"] or DEFAULT_HW
+    if extra:
+        paths = paths + [build_7561.dll(extra, "hw.dll")]
+    else:
+        build_7561.skipped()
     tables = {table: rust_builds(table) for table in TABLES}
     bad = 0
     for path in paths:
         print(path)
         pe = pefile.PE(str(path), fast_load=True)
         data = bytes(pe.get_memory_mapped_image())
+        calls = []
+        failures = []
         for table, builds in tables.items():
-            failures = check(data, pe.OPTIONAL_HEADER.ImageBase, table, builds)
-            for f in failures:
-                print("  FAIL", f)
-            bad += len(failures)
+            failures += check(data, pe.OPTIONAL_HEADER.ImageBase, table, builds, calls)
+        if len(calls) == len(tables):
+            text = next(s for s in pe.sections if s.Name.rstrip(b"\0") == b".text")
+            failures += only_calls(data, (text.VirtualAddress, text.VirtualAddress + text.Misc_VirtualSize), calls)
+        for f in failures:
+            print("  FAIL", f)
+        bad += len(failures)
     print("OK" if not bad else f"{bad} failure(s)")
     sys.exit(1 if bad else 0)
 

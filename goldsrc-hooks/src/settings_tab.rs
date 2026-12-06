@@ -147,6 +147,11 @@ pub const AREAS: &[Area] = &[
                 "a spectated first-person view looks like the player's own recording.",
             ),
             check(
+                console_name!("spec_skip_recorded_gun_resets"),
+                "Skip the demo's gun resets",
+                "with Match on: a demo recorded on an HLTV no longer snaps the gun to idle mid-animation.",
+            ),
+            check(
                 console_name!("spec_deathcam"),
                 "Show the player's death cam",
                 "when the watched player dies, show the death cam their own recording shows.",
@@ -842,10 +847,14 @@ mod tests {
     /// `commands/install.rs` registers at `1`, each with its `NAME` as that
     /// file spells it. Match POV, the scope and the hint hiding are not among
     /// them (#1770).
-    const SAID_ON_BY_DEFAULT: [(&str, &str); 3] = [
+    const SAID_ON_BY_DEFAULT: [(&str, &str); 4] = [
         (crate::strafe_twitch::NAME, "crate::strafe_twitch::NAME"),
         (crate::map_old_build::NAME, "crate::map_old_build::NAME"),
         (crate::missing_shots::NAME, "missing_shots::NAME"),
+        (
+            crate::anim_fix::RECORDED_RESETS_NAME,
+            "crate::anim_fix::RECORDED_RESETS_NAME",
+        ),
     ];
 
     /// The list above is typed by hand; this holds it to what `install`

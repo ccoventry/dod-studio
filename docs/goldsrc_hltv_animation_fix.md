@@ -240,13 +240,26 @@ gun's actual sequence could (`ds_debug_log_weapon_model`).
 
 The frame is replayed by a direct `call` to `hw.dll`'s `pfnWeaponAnim`, past
 every function table: one in `playdemo`'s reader and one in the demo player's
-engine wrapper that `viewdemo` uses. `anim_fix/demo_weapon_anim.rs` points
-both at `anim_fix/draw_guard.rs`, which drops a reset to sequence 0 of the
-gun whose draw it is guarding (keeping its body, the sleeves) for as long as
-the draw plays, capped at the half second the new gun cannot fire in. The
-draw is never touched, so it never restarts and its select sound plays once.
-With it, 0 of 12 draws were seen on idle (PRE and POST); proxy-recorded HLTV
-demos have no such frames, so it changes nothing there.
+engine wrapper that `viewdemo` uses (the only two direct calls in the
+pre-Anniversary, 25th Anniversary and 2017 7561 builds;
+`verify_demo_weapon_anim_offsets.py` checks). `anim_fix/demo_weapon_anim.rs`
+points both at `anim_fix/recorded_resets.rs`, which, while
+`ds_spec_match_pov` drives the view (no POV demo playing), drops every
+replayed reset to sequence 0, body and all (`ds_spec_skip_recorded_gun_resets`,
+on by default, #1768). Every such frame seen is a stale reset: the recorder's
+camera may not even be on the player being watched, and 40 of the 49 in the
+owner's demo land on the exact frame the recorder's target changed weapon
+model, so watching anyone else they snapped the gun to idle in the middle of
+his own draw, shot or reload. The live client's own `V_CalcRefdef` puts the
+gun on idle, with the sleeves of the player on screen, when that player
+switches. Nothing is timed, so a seek or a restart needs no handling. In a
+POV demo the same frames are the recorder's real animations and pass
+unchanged; any other sequence passes too.
+
+A first fix dropped only the resets inside a guarded draw's window (its own
+length, capped at 0.5 s, ended by a seek on its way). It worked on the
+recorder's own target, but left every reset on another player's gun through,
+and needed the window, the clock and the seek handling only to time the drop.
 
 The first attempt put the draw back after the fact, right after
 `V_CalcRefdef`, and could not work: `pfnWeaponAnim` only stores the sequence

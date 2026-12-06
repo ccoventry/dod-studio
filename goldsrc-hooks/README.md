@@ -391,7 +391,7 @@ modules keyed on a DLL's identity (`studio_panel`, `vcr_sync`,
 `engine_buttons`, `demo_list_folders`, `demo_other_drives`, `window_layout`,
 `map_light`, `demo_seek`) and a few pinned engine signatures (`engine_center_print`,
 `plugin_text`, `lightmap_rebuild`, `lightmap_gamma`, the damaged-demo centre
-print) carry an entry for it, and the rest find it by their pre-Anniversary
+print, `anim_fix`'s `demo_weapon_anim`) carry an entry for it, and the rest find it by their pre-Anniversary
 signatures. No install here has it, so its entries are checked against a
 tester's DLLs: the verify scripts take `--build-7561 <folder>` (or
 `DODSTUDIO_BUILD_7561`) and otherwise say they skipped it
