@@ -1,10 +1,10 @@
-//! The GL state around x-ray's silhouette pass (#1297, #1742): one flat
-//! colour (fog that is total at every distance, so every pixel is the fog
-//! colour whatever the engine's light and textures give), no blending, no
-//! depth writes, the depth test turned round, and a thin rim drawn as lines;
-//! all put back afterwards. And fog for the players drawn after the solid
-//! entities (#1603). From `opengl32.dll`'s own exports, the engine's GL, on
-//! the engine's thread.
+//! The GL state around x-ray's silhouette pass (#1297, #1742): the model in
+//! its team's colour, shaded by the engine's own lighting of it so its form
+//! reads, a little see-through, with no outline of its own; no depth writes
+//! and the depth test turned round; all put back afterwards. And fog for the
+//! players drawn after the solid entities (#1603). From `opengl32.dll`'s own
+//! exports (and `glBlendColor` from the driver), the engine's GL, on the
+//! engine's thread.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -120,19 +120,73 @@ const GL_FILL: u32 = 0x1b02;
 const GL_LESS: u32 = 0x0201;
 const GL_GREATER: u32 = 0x0204;
 const GL_GEQUAL: u32 = 0x0206;
-const GL_ALWAYS: u32 = 0x0207;
+const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
+const GL_CONSTANT_COLOR: u32 = 0x8001;
+const GL_ONE_MINUS_CONSTANT_ALPHA: u32 = 0x8004;
+const GL_TEXTURE_ENV: u32 = 0x2300;
+const GL_TEXTURE_ENV_MODE: u32 = 0x2200;
+const GL_COMBINE: i32 = 0x8570;
+const GL_COMBINE_RGB: u32 = 0x8571;
+const GL_COMBINE_ALPHA: u32 = 0x8572;
+const GL_RGB_SCALE: u32 = 0x8573;
+const GL_SOURCE0_RGB: u32 = 0x8580;
+const GL_SOURCE0_ALPHA: u32 = 0x8588;
+const GL_PRIMARY_COLOR: i32 = 0x8577;
+const GL_REPLACE: i32 = 0x1e01;
 
-/// The rim's line width per pixel of picture height: 3 px at 1080 lines, of
-/// which the outer half shows past the fill, whatever the distance.
+/// The texture unit's settings the silhouette changes, put back after the
+/// pass. Saved and set one by one, never with `GL_TEXTURE_BIT`: that would
+/// also put back the texture binding, behind the engine's record of what it
+/// last bound, so its next draw of that skin would skip the bind.
+const TEX_ENV_SAVED: [u32; 6] = [
+    GL_TEXTURE_ENV_MODE,
+    GL_COMBINE_RGB,
+    GL_SOURCE0_RGB,
+    GL_COMBINE_ALPHA,
+    GL_SOURCE0_ALPHA,
+    GL_RGB_SCALE,
+];
+
+/// What [`TEX_ENV_SAVED`] is set to for a light gain of `gain`: the combiner
+/// passes the vertex colour (the engine's light) alone, times `gain`,
+/// whatever skin is bound.
+fn tex_env_for_gain(gain: f32) -> [i32; 6] {
+    [
+        GL_COMBINE,
+        GL_REPLACE,
+        GL_PRIMARY_COLOR,
+        GL_REPLACE,
+        GL_PRIMARY_COLOR,
+        gain as i32,
+    ]
+}
+
+/// The in-view outline's line width per pixel of picture height: 3 px at
+/// 1080 lines, of which the outer half shows past the player, whatever the
+/// distance.
 const LINE_PER_HEIGHT: f32 = 1.0 / 360.0;
-/// The thinnest rim: below 2 px its outer half is gone.
+/// The thinnest outline: below 2 px its outer half is gone.
 const LINE_WIDTH_MIN: f32 = 2.0;
-/// The widest rim: past 8 px (4K and up) it starts to swallow thin parts, and
-/// some drivers cap wide lines near there anyway.
+/// The widest outline: past 8 px (4K and up) it starts to swallow thin parts,
+/// and some drivers cap wide lines near there anyway.
 const LINE_WIDTH_MAX: f32 = 8.0;
-/// The rim's colour as a share of the player's: dark enough to part the
-/// silhouette from a bright wall, still the team's hue.
-const RIM_SHARE: f32 = 0.35;
+
+/// How much of the engine's own lighting of the model shades the silhouette:
+/// the colour runs from `1 - LIGHT_SHARE` of the team colour where the model
+/// is unlit to all of it where it is fully lit. Enough for an arm, a pack or
+/// a leg to read apart from the body by its shade, never so little light that
+/// a player in a dark corner turns black (0.4 left the shading too faint to
+/// tell an arm from the chest, 0.9 turned a player in shade brown, in game).
+const LIGHT_SHARE: f32 = 0.65;
+/// How opaque the silhouette is: the wall behind shows through a little.
+/// Where two layers of the model overlap on screen the overlap is a little
+/// more opaque; at 0.8 that showed as patchy facets on a near player.
+const OPACITY: f32 = 0.85;
+/// The engine's light on a model sits mostly between a third and a half of
+/// full, so taken as it is the silhouette comes out dark; the texture unit's
+/// combiner takes it twice (`GL_RGB_SCALE`, which only takes 1, 2 or 4),
+/// clamped at full, before fog mixes it.
+const LIGHT_GAIN: f32 = 2.0;
 
 /// The look of the pass running now, for [`draw_steps`]: set by
 /// [`silhouette_pass_on`] for its length. Engine thread only; atomics so it
@@ -143,8 +197,13 @@ struct Pass {
     outline_in_view: AtomicBool,
     /// The depth test for "behind what is drawn" ([`behind`]).
     behind: AtomicU32,
-    /// The rim's line width ([`line_width`]), as `f32` bits.
+    /// The frame's own depth test: "in front of what is drawn".
+    in_front: AtomicU32,
+    /// The in-view outline's line width ([`line_width`]), as `f32` bits.
     width: AtomicU32,
+    /// Whether the driver gave `glBlendColor`: without it the silhouette is
+    /// opaque ([`paint`]).
+    see_through: AtomicBool,
 }
 
 impl Pass {
@@ -160,15 +219,24 @@ impl Pass {
         f32::from_bits(self.width.load(Ordering::Relaxed))
     }
 
-    fn start(&self, look: Look, behind: u32, width: f32) {
+    fn start(&self, look: Look, depth: Depth, width: f32, see_through: bool) {
         self.width.store(width.to_bits(), Ordering::Relaxed);
         let [r, g, b] = look.colour;
         self.colour
             .store(u32::from_le_bytes([r, g, b, 0]), Ordering::Relaxed);
         self.outline_in_view
             .store(look.outline_in_view, Ordering::Relaxed);
-        self.behind.store(behind, Ordering::Relaxed);
+        self.behind.store(depth.behind, Ordering::Relaxed);
+        self.in_front.store(depth.in_front, Ordering::Relaxed);
+        self.see_through.store(see_through, Ordering::Relaxed);
         self.active.store(true, Ordering::Relaxed);
+    }
+
+    fn depth(&self) -> Depth {
+        Depth {
+            behind: self.behind.load(Ordering::Relaxed),
+            in_front: self.in_front.load(Ordering::Relaxed),
+        }
     }
 
     fn end(&self) {
@@ -181,54 +249,156 @@ static PASS: Pass = Pass {
     colour: AtomicU32::new(0),
     outline_in_view: AtomicBool::new(false),
     behind: AtomicU32::new(GL_GREATER),
+    in_front: AtomicU32::new(GL_LESS),
     width: AtomicU32::new(0),
+    see_through: AtomicBool::new(false),
 };
+
+/// The two depth tests the steps use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Depth {
+    /// Passes only behind what is drawn ([`behind`]).
+    behind: u32,
+    /// The frame's own test: passes only in front of what is drawn.
+    in_front: u32,
+}
+
+impl Depth {
+    fn for_frame(depth_func: u32) -> Self {
+        Self {
+            behind: behind(depth_func),
+            in_front: depth_func,
+        }
+    }
+}
+
+/// What a step paints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// Lines in the flat team colour.
+    Outline,
+    /// The model, shaded by its own lighting, in the team colour.
+    Silhouette,
+}
 
 /// One draw of the model in the pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Step {
     depth_func: u32,
     polygon_mode: u32,
-    colour: [u8; 3],
+    kind: Kind,
 }
 
-/// The draws of one model for `look`, in order, `behind` being the depth test
-/// that passes only behind what is drawn. Nothing writes depth, so a later
-/// step simply paints over an earlier one:
-/// - with an outline for players in view, lines in the player's colour
-///   wherever they are; the player himself, drawn after the pass, covers
-///   their inner half where he is in view, which leaves a crisp outline in
-///   his team's colour (#1743: the old pushed-out shell left a faint, dark
-///   ring round a player standing in a dark spot);
-/// - the rim: lines in a darker shade where he is hidden, centred on the
-///   model's edges, so the fill covers their inner half;
-/// - the fill: the model in one flat colour where he is hidden, exactly his
-///   own shape, nothing pushed out (#1742).
-fn steps(look: Look, behind: u32) -> impl Iterator<Item = Step> {
+/// The draws of one model for `look`, in order. Nothing writes depth, so a
+/// later step simply paints over an earlier one:
+/// - with an outline for players in view, lines in the player's colour where
+///   they are in view; the player himself, drawn after the pass, covers their
+///   inner half, which leaves a crisp outline in his team's colour (#1743:
+///   the old pushed-out shell left a faint, dark ring round a player standing
+///   in a dark spot). Where he is hidden the lines fail the depth test, so
+///   none show inside his see-through silhouette;
+/// - the silhouette: the model where he is hidden, exactly his own shape,
+///   nothing pushed out (#1742), with no outline of its own: its edge is the
+///   model's own edge, as smooth as the frame's other edges.
+fn steps(look: Look, depth: Depth) -> impl Iterator<Item = Step> {
     let outline = look.outline_in_view.then_some(Step {
-        depth_func: GL_ALWAYS,
+        depth_func: depth.in_front,
         polygon_mode: GL_LINE,
-        colour: look.colour,
+        kind: Kind::Outline,
     });
-    let rim = Step {
-        depth_func: behind,
-        polygon_mode: GL_LINE,
-        colour: rim_colour(look.colour),
-    };
-    let fill = Step {
-        depth_func: behind,
+    let silhouette = Step {
+        depth_func: depth.behind,
         polygon_mode: GL_FILL,
-        colour: look.colour,
+        kind: Kind::Silhouette,
     };
-    outline.into_iter().chain([rim, fill])
+    outline.into_iter().chain([silhouette])
 }
 
-/// The rim's shade of `colour`.
-fn rim_colour(colour: [u8; 3]) -> [u8; 3] {
-    colour.map(|c| (c as f32 * RIM_SHARE).round() as u8)
+/// The colour state a step draws with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Paint {
+    fog_colour: [f32; 4],
+    fog_start: f32,
+    fog_end: f32,
+    /// `glBlendColor` for blending `GL_CONSTANT_COLOR`,
+    /// `GL_ONE_MINUS_CONSTANT_ALPHA`; `None` for no blending.
+    blend: Option<[f32; 4]>,
+    /// How many times the engine's light is taken before fog: 1 with
+    /// texturing off, 2 or 4 through the texture unit's combiner
+    /// ([`LIGHT_GAIN`]).
+    light_gain: f32,
 }
 
-/// The rim's line width for a picture `height` pixels tall: 2 to 8.
+/// What `kind` paints in the team `colour`; `see_through` when the driver has
+/// `glBlendColor`.
+///
+/// The fragment the engine draws, with the skin left out, is its own lighting
+/// of the model, the vertex colour (for the silhouette taken [`LIGHT_GAIN`]
+/// times by the texture unit's combiner). Fog mixes it with the fog colour by
+/// a factor that is the same at every distance ([`fog_range`]):
+/// - the outline: all fog colour, the flat team colour;
+/// - the silhouette: `1 - LIGHT_SHARE` of white plus `LIGHT_SHARE` of the
+///   light, a grey from dim to full; blending then multiplies it by the team
+///   colour and lays it over the picture at [`OPACITY`]. So a part the engine
+///   lights more (an arm turned to the light in front of a chest turned away)
+///   is a lighter shade of the same colour, never another hue. Without
+///   `glBlendColor` the fog colour is the team colour instead: opaque, and
+///   the light lifts it towards white rather than darkening it.
+fn paint(kind: Kind, colour: [u8; 3], see_through: bool) -> Paint {
+    match kind {
+        Kind::Outline => {
+            let (fog_start, fog_end) = fog_range(0.0);
+            Paint {
+                fog_colour: rgba(colour),
+                fog_start,
+                fog_end,
+                blend: None,
+                light_gain: 1.0,
+            }
+        }
+        Kind::Silhouette => {
+            let (fog_start, fog_end) = fog_range(LIGHT_SHARE);
+            if see_through {
+                let [r, g, b, _] = rgba(colour);
+                Paint {
+                    fog_colour: [1.0; 4],
+                    fog_start,
+                    fog_end,
+                    blend: Some([r * OPACITY, g * OPACITY, b * OPACITY, OPACITY]),
+                    light_gain: LIGHT_GAIN,
+                }
+            } else {
+                Paint {
+                    fog_colour: rgba(colour),
+                    fog_start,
+                    fog_end,
+                    blend: None,
+                    light_gain: LIGHT_GAIN,
+                }
+            }
+        }
+    }
+}
+
+/// How far linear fog's ramp runs (`end - start`), in units of eye distance:
+/// so far that over a map's whole depth (8192 units at most) the factor moves
+/// by less than 1 %, a constant for all purposes.
+const FOG_SPAN: f32 = 1.0e6;
+
+/// Linear fog's `start` and `end` for a fog factor of `keep` at every
+/// distance (`keep` of the fragment's own colour, the rest fog colour). For
+/// 0 the fog ends before the eye (`start` -2, `end` -1), exactly 0 everywhere.
+fn fog_range(keep: f32) -> (f32, f32) {
+    if keep <= 0.0 {
+        (-2.0, -1.0)
+    } else {
+        let end = keep * FOG_SPAN;
+        (end - FOG_SPAN, end)
+    }
+}
+
+/// The in-view outline's line width for a picture `height` pixels tall: 2 to
+/// 8.
 fn line_width(height: i32) -> f32 {
     (height.max(0) as f32 * LINE_PER_HEIGHT)
         .round()
@@ -261,6 +431,15 @@ trait GlCalls {
     unsafe fn fog_colour(&self, value: [f32; 4]);
     unsafe fn polygon_mode(&self, face: u32, mode: u32);
     unsafe fn line_width(&self, width: f32);
+    unsafe fn blend_func(&self, src: u32, dst: u32);
+    /// Whether [`GlCalls::blend_colour`] does anything: `glBlendColor` is not
+    /// one of `opengl32.dll`'s exports, the driver hands it out.
+    unsafe fn has_blend_colour(&self) -> bool;
+    unsafe fn blend_colour(&self, value: [f32; 4]);
+    /// `glGetTexEnviv(GL_TEXTURE_ENV, name)`.
+    unsafe fn get_tex_env(&self, name: u32) -> i32;
+    /// `glTexEnvi(GL_TEXTURE_ENV, name, value)`.
+    unsafe fn tex_env(&self, name: u32, value: i32);
 
     unsafe fn get_integer(&self, name: u32) -> i32 {
         let mut value = [0i32];
@@ -279,22 +458,20 @@ fn behind(depth_func: u32) -> u32 {
     }
 }
 
-/// The capabilities turned off for the pass: texture (nothing to sample when
-/// fog paints over it anyway) and blending (opaque, so a bright wall never
-/// washes the colour out).
-const OFF_FOR_PASS: [u32; 2] = [GL_TEXTURE_2D, GL_BLEND];
+/// The capability the pass switches and puts back: texture, off so the
+/// fragment is the engine's lighting alone, never the skin, or on with the
+/// combiner passing only that light ([`tex_env_for_gain`]). Blending is set
+/// per step and goes back with `GL_COLOR_BUFFER_BIT`.
+const OFF_FOR_PASS: [u32; 1] = [GL_TEXTURE_2D];
 
-/// Linear fog that ends before the eye (`end` -1, `start` -2): every
-/// fragment, at any distance, gets fog factor 0, which is the fog colour
-/// alone. Fog comes after texturing and the vertex colour, so this paints a
-/// part in one flat colour even where the engine turns its texture back on
-/// for a mesh, which it does for heads and guns.
-const FOG_START: f32 = -2.0;
-const FOG_END: f32 = -1.0;
+/// The attribute groups saved round the pass: fog (on or off and its
+/// settings) and the colour buffer's (blending on or off, its function and
+/// constant colour).
+const PASS_ATTRIBS: u32 = GL_FOG_BIT | GL_COLOR_BUFFER_BIT;
 
 /// [`silhouette_pass`] on `gl`: saves the state the steps change, draws,
-/// and puts all of it back. Fog (on or off, and its settings) goes back with
-/// `GL_FOG_BIT`, as the engine or a map set it.
+/// and puts all of it back. Fog and blending go back with [`PASS_ATTRIBS`],
+/// as the engine or a map set them.
 ///
 /// Safety: as [`silhouette_pass`].
 unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce()) {
@@ -307,8 +484,14 @@ unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce())
         let mut viewport = [0i32; 4];
         gl.get_integers(GL_VIEWPORT, &mut viewport);
         let was_on = OFF_FOR_PASS.map(|cap| gl.is_enabled(cap));
-        gl.push_attrib(GL_FOG_BIT);
-        PASS.start(look, behind(func), line_width(viewport[3]));
+        let tex_env = TEX_ENV_SAVED.map(|name| gl.get_tex_env(name));
+        gl.push_attrib(PASS_ATTRIBS);
+        PASS.start(
+            look,
+            Depth::for_frame(func),
+            line_width(viewport[3]),
+            gl.has_blend_colour(),
+        );
         draw();
         PASS.end();
         gl.line_width(width);
@@ -316,6 +499,9 @@ unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce())
         gl.depth_mask(mask);
         gl.depth_func(func);
         gl.pop_attrib();
+        for (name, value) in TEX_ENV_SAVED.iter().zip(tex_env) {
+            gl.tex_env(*name, value);
+        }
         for (cap, on) in OFF_FOR_PASS.iter().zip(was_on) {
             if on {
                 gl.enable(*cap);
@@ -348,15 +534,22 @@ unsafe fn draw_steps_in_pass(gl: &impl GlCalls, draw: impl Fn()) {
     if !in_pass() {
         return;
     }
-    unsafe {
-        draw_steps_on(
-            gl,
-            PASS.look(),
-            PASS.behind.load(Ordering::Relaxed),
-            PASS.width(),
-            draw,
-        )
+    let pass = PassNow {
+        look: PASS.look(),
+        depth: PASS.depth(),
+        width: PASS.width(),
+        see_through: PASS.see_through.load(Ordering::Relaxed),
     };
+    unsafe { draw_steps_on(gl, pass, draw) };
+}
+
+/// The running pass, as its steps read it.
+#[derive(Clone, Copy, Debug)]
+struct PassNow {
+    look: Look,
+    depth: Depth,
+    width: f32,
+    see_through: bool,
 }
 
 /// One model part's steps on `gl`: each step sets the whole of the pass's
@@ -365,29 +558,43 @@ unsafe fn draw_steps_in_pass(gl: &impl GlCalls, draw: impl Fn()) {
 /// texturing back on and the engine's shadow turns depth writes on.
 ///
 /// Safety: as [`draw_steps`].
-unsafe fn draw_steps_on(gl: &impl GlCalls, look: Look, behind: u32, width: f32, draw: impl Fn()) {
-    for step in steps(look, behind) {
-        unsafe { apply(gl, step, width) };
+unsafe fn draw_steps_on(gl: &impl GlCalls, pass: PassNow, draw: impl Fn()) {
+    for step in steps(pass.look, pass.depth) {
+        let paint = paint(step.kind, pass.look.colour, pass.see_through);
+        unsafe { apply(gl, step, paint, pass.width) };
         draw();
     }
 }
 
-/// Sets the state one step draws with: texture and blending off, total fog in
-/// the step's colour, no depth writes, the rim's line width, the step's depth
-/// test and polygon mode.
+/// Sets the state one step draws with: texture off, fog as `paint` says, its
+/// blending or none, no depth writes, the outline's line width, the step's
+/// depth test and polygon mode.
 ///
 /// Safety: as [`draw_steps`].
-unsafe fn apply(gl: &impl GlCalls, step: Step, width: f32) {
+unsafe fn apply(gl: &impl GlCalls, step: Step, paint: Paint, width: f32) {
     unsafe {
-        for cap in OFF_FOR_PASS {
-            gl.disable(cap);
+        if paint.light_gain > 1.0 {
+            gl.enable(GL_TEXTURE_2D);
+            for (name, value) in TEX_ENV_SAVED.iter().zip(tex_env_for_gain(paint.light_gain)) {
+                gl.tex_env(*name, value);
+            }
+        } else {
+            gl.disable(GL_TEXTURE_2D);
+        }
+        match paint.blend {
+            Some(constant) => {
+                gl.enable(GL_BLEND);
+                gl.blend_func(GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_ALPHA);
+                gl.blend_colour(constant);
+            }
+            None => gl.disable(GL_BLEND),
         }
         gl.enable(GL_FOG);
         gl.fog_i(GL_FOG_MODE, GL_LINEAR);
         gl.fog_i(GL_FOG_COORD_SRC, GL_FRAGMENT_DEPTH);
-        gl.fog_f(GL_FOG_START, FOG_START);
-        gl.fog_f(GL_FOG_END, FOG_END);
-        gl.fog_colour(rgba(step.colour));
+        gl.fog_f(GL_FOG_START, paint.fog_start);
+        gl.fog_f(GL_FOG_END, paint.fog_end);
+        gl.fog_colour(paint.fog_colour);
         gl.depth_mask(0);
         gl.line_width(width);
         gl.depth_func(step.depth_func);
@@ -428,8 +635,18 @@ mod imp {
     type FogfvFn = unsafe extern "system" fn(u32, *const f32);
     type PolygonModeFn = unsafe extern "system" fn(u32, u32);
     type FloatFn = unsafe extern "system" fn(f32);
+    type BlendFuncFn = unsafe extern "system" fn(u32, u32);
+    type BlendColorFn = unsafe extern "system" fn(f32, f32, f32, f32);
+    type WglGetProcAddressFn = unsafe extern "system" fn(*const u8) -> usize;
+
+    type GetTexEnvivFn = unsafe extern "system" fn(u32, u32, *mut i32);
+    type TexEnviFn = unsafe extern "system" fn(u32, u32, i32);
 
     pub(super) struct Gl {
+        get_tex_enviv: GetTexEnvivFn,
+        tex_envi: TexEnviFn,
+        blend_func: BlendFuncFn,
+        wgl_get_proc_address: WglGetProcAddressFn,
         get_integerv: GetIntegervFn,
         get_floatv: GetFloatvFn,
         get_booleanv: GetBooleanvFn,
@@ -511,9 +728,51 @@ mod imp {
         unsafe fn line_width(&self, width: f32) {
             unsafe { (self.line_width)(width) }
         }
+
+        unsafe fn blend_func(&self, src: u32, dst: u32) {
+            unsafe { (self.blend_func)(src, dst) }
+        }
+
+        unsafe fn get_tex_env(&self, name: u32) -> i32 {
+            let mut value = 0i32;
+            unsafe { (self.get_tex_enviv)(super::GL_TEXTURE_ENV, name, &mut value) };
+            value
+        }
+
+        unsafe fn tex_env(&self, name: u32, value: i32) {
+            unsafe { (self.tex_envi)(super::GL_TEXTURE_ENV, name, value) }
+        }
+
+        unsafe fn has_blend_colour(&self) -> bool {
+            blend_color(self).is_some()
+        }
+
+        unsafe fn blend_colour(&self, [r, g, b, a]: [f32; 4]) {
+            if let Some(blend_color) = blend_color(self) {
+                unsafe { blend_color(r, g, b, a) }
+            }
+        }
     }
 
     static GL: OnceLock<Option<Gl>> = OnceLock::new();
+    static BLEND_COLOR: OnceLock<Option<BlendColorFn>> = OnceLock::new();
+
+    /// `glBlendColor` (GL 1.4), from the driver through `wglGetProcAddress`,
+    /// asked for once, inside the first pass, where the engine's context is
+    /// current (the driver answers only then).
+    fn blend_color(gl: &Gl) -> Option<BlendColorFn> {
+        *BLEND_COLOR.get_or_init(|| {
+            // Safety: the export's own signature; the name is NUL-terminated.
+            let found = unsafe { (gl.wgl_get_proc_address)(c"glBlendColor".as_ptr() as *const u8) };
+            // Some drivers answer 1, 2, 3 or -1 for "no such function".
+            if matches!(found, 0..=3) || found == usize::MAX {
+                None
+            } else {
+                // Safety: the driver's glBlendColor, stdcall.
+                Some(unsafe { std::mem::transmute::<usize, BlendColorFn>(found) })
+            }
+        })
+    }
 
     fn load() -> Option<Gl> {
         let module = unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr() as *const u8) };
@@ -527,6 +786,10 @@ mod imp {
         unsafe {
             use std::mem::transmute as t;
             Some(Gl {
+                get_tex_enviv: t::<usize, GetTexEnvivFn>(proc(c"glGetTexEnviv")?),
+                tex_envi: t::<usize, TexEnviFn>(proc(c"glTexEnvi")?),
+                blend_func: t::<usize, BlendFuncFn>(proc(c"glBlendFunc")?),
+                wgl_get_proc_address: t::<usize, WglGetProcAddressFn>(proc(c"wglGetProcAddress")?),
                 get_integerv: t::<usize, GetIntegervFn>(proc(c"glGetIntegerv")?),
                 get_floatv: t::<usize, GetFloatvFn>(proc(c"glGetFloatv")?),
                 get_booleanv: t::<usize, GetBooleanvFn>(proc(c"glGetBooleanv")?),
@@ -578,6 +841,15 @@ mod imp {
         unsafe fn fog_colour(&self, _value: [f32; 4]) {}
         unsafe fn polygon_mode(&self, _face: u32, _mode: u32) {}
         unsafe fn line_width(&self, _width: f32) {}
+        unsafe fn blend_func(&self, _src: u32, _dst: u32) {}
+        unsafe fn has_blend_colour(&self) -> bool {
+            false
+        }
+        unsafe fn blend_colour(&self, _value: [f32; 4]) {}
+        unsafe fn get_tex_env(&self, _name: u32) -> i32 {
+            0
+        }
+        unsafe fn tex_env(&self, _name: u32, _value: i32) {}
     }
 
     pub(super) fn get() -> Option<&'static Gl> {
@@ -595,6 +867,7 @@ mod tests {
     /// state, and the draws, in order.
     struct Recorder {
         enabled: Vec<u32>,
+        blend_colour: bool,
         calls: RefCell<Vec<String>>,
     }
 
@@ -602,7 +875,15 @@ mod tests {
         fn with(enabled: &[u32]) -> Self {
             Self {
                 enabled: enabled.to_vec(),
+                blend_colour: true,
                 calls: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn without_blend_colour() -> Self {
+            Self {
+                blend_colour: false,
+                ..Self::with(&[])
             }
         }
 
@@ -618,7 +899,7 @@ mod tests {
     impl GlCalls for Recorder {
         unsafe fn get_integers(&self, name: u32, out: &mut [i32]) {
             match name {
-                GL_DEPTH_FUNC => out[0] = GL_LESS as i32,
+                GL_DEPTH_FUNC => out[0] = GL_LEQUAL as i32,
                 GL_POLYGON_MODE => out.fill(GL_FILL as i32),
                 GL_VIEWPORT => out.copy_from_slice(&[0, 0, 1920, 1080]),
                 _ => {}
@@ -666,12 +947,61 @@ mod tests {
         unsafe fn line_width(&self, width: f32) {
             self.note(format!("line_width {width}"));
         }
+        unsafe fn blend_func(&self, src: u32, dst: u32) {
+            self.note(format!("blend_func {src:#x} {dst:#x}"));
+        }
+        unsafe fn has_blend_colour(&self) -> bool {
+            self.blend_colour
+        }
+        unsafe fn blend_colour(&self, value: [f32; 4]) {
+            self.note(format!("blend_colour {value:?}"));
+        }
+        /// What a fresh texture unit says: `GL_MODULATE` for every combiner
+        /// and the mode, `GL_TEXTURE` for the sources, scale 1.
+        unsafe fn get_tex_env(&self, name: u32) -> i32 {
+            match name {
+                GL_SOURCE0_RGB | GL_SOURCE0_ALPHA => 0x1702,
+                GL_RGB_SCALE => 1,
+                _ => 0x2100,
+            }
+        }
+        unsafe fn tex_env(&self, name: u32, value: i32) {
+            self.note(format!("tex_env {name:#x} {value:#x}"));
+        }
     }
+
+    /// The fresh texture unit's settings going back, in [`TEX_ENV_SAVED`]'s
+    /// order.
+    const TEX_ENV_BACK: [&str; 6] = [
+        "tex_env 0x2200 0x2100",
+        "tex_env 0x8571 0x2100",
+        "tex_env 0x8580 0x1702",
+        "tex_env 0x8572 0x2100",
+        "tex_env 0x8588 0x1702",
+        "tex_env 0x8573 0x1",
+    ];
+
+    const GL_LEQUAL: u32 = 0x0203;
 
     const GREEN: Look = Look {
         colour: [60, 200, 60],
         outline_in_view: false,
     };
+
+    /// The recorder's frame: `GL_LEQUAL`, so hidden means `GL_GREATER`.
+    const FRAME: Depth = Depth {
+        behind: GL_GREATER,
+        in_front: GL_LEQUAL,
+    };
+
+    fn pass_now(look: Look, see_through: bool) -> PassNow {
+        PassNow {
+            look,
+            depth: FRAME,
+            width: 3.0,
+            see_through,
+        }
+    }
 
     /// `PASS` is one static: tests that run a pass take turns, or one test's
     /// pass would be "running" in another's.
@@ -680,45 +1010,68 @@ mod tests {
         TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The calls [`apply`] makes for a step in `colour`, depth test `depth`
-    /// and polygon mode `mode`, 3 px lines.
-    fn applied(colour: [u8; 3], depth: u32, mode: u32) -> Vec<String> {
-        vec![
-            "disable 0xde1".to_string(),
-            "disable 0xbe2".to_string(),
+    /// The calls [`apply`] makes for `step` painted as `paint`, 3 px lines.
+    fn applied(step: Step, paint: Paint) -> Vec<String> {
+        let mut calls = Vec::new();
+        if paint.light_gain > 1.0 {
+            calls.push("enable 0xde1".to_string());
+            for (name, value) in TEX_ENV_SAVED.iter().zip(tex_env_for_gain(paint.light_gain)) {
+                calls.push(format!("tex_env {name:#x} {value:#x}"));
+            }
+        } else {
+            calls.push("disable 0xde1".to_string());
+        }
+        match paint.blend {
+            Some(constant) => calls.extend([
+                "enable 0xbe2".to_string(),
+                "blend_func 0x8001 0x8004".to_string(),
+                format!("blend_colour {constant:?}"),
+            ]),
+            None => calls.push("disable 0xbe2".to_string()),
+        }
+        calls.extend([
             "enable 0xb60".to_string(),
             "fog_i 0xb65 0x2601".to_string(),
             "fog_i 0x8450 0x8452".to_string(),
-            "fog_f 0xb63 -2".to_string(),
-            "fog_f 0xb64 -1".to_string(),
-            format!("fog_colour {:?}", rgba(colour)),
+            format!("fog_f 0xb63 {}", paint.fog_start),
+            format!("fog_f 0xb64 {}", paint.fog_end),
+            format!("fog_colour {:?}", paint.fog_colour),
             "depth_mask 0".to_string(),
             "line_width 3".to_string(),
-            format!("depth_func {depth:#x}"),
-            format!("polygon_mode 0x408 {mode:#x}"),
-        ]
+            format!("depth_func {:#x}", step.depth_func),
+            format!("polygon_mode 0x408 {:#x}", step.polygon_mode),
+        ]);
+        calls
+    }
+
+    /// Linear fog's factor at eye distance `d` for `(start, end)`, clamped as
+    /// GL does: the share of the fragment's own colour that is kept.
+    fn fog_factor((start, end): (f32, f32), d: f32) -> f32 {
+        ((end - d) / (end - start)).clamp(0.0, 1.0)
     }
 
     #[test]
     fn the_pass_puts_back_everything_its_steps_change() {
         let _turn = pass_turn();
-        let gl = Recorder::with(&[GL_TEXTURE_2D, GL_BLEND]);
+        let gl = Recorder::with(&[GL_TEXTURE_2D]);
         unsafe { silhouette_pass_on(&gl, GREEN, || gl.note("draw".to_string())) };
+        let mut want = vec![
+            "push_attrib 0x4080",
+            "draw",
+            "line_width 1",
+            "polygon_mode 0x408 0x1b02",
+            "depth_mask 1",
+            "depth_func 0x203",
+            "pop_attrib",
+        ];
+        want.extend(TEX_ENV_BACK);
+        want.push("enable 0xde1");
+        assert_eq!(gl.calls(), want);
         assert_eq!(
-            gl.calls(),
-            [
-                "push_attrib 0x80",
-                "draw",
-                "line_width 1",
-                "polygon_mode 0x408 0x1b02",
-                "depth_mask 1",
-                "depth_func 0x201",
-                "pop_attrib",
-                "enable 0xde1",
-                "enable 0xbe2",
-            ]
+            PASS.width(),
+            3.0,
+            "the outline width for a 1080-line picture"
         );
-        assert_eq!(PASS.width(), 3.0, "the rim width for a 1080-line picture");
     }
 
     #[test]
@@ -734,9 +1087,18 @@ mod tests {
     }
 
     #[test]
+    fn the_pass_saves_blending_with_fog() {
+        assert_eq!(PASS_ATTRIBS & GL_FOG_BIT, GL_FOG_BIT);
+        assert_eq!(
+            PASS_ATTRIBS & GL_COLOR_BUFFER_BIT,
+            GL_COLOR_BUFFER_BIT,
+            "blend switch, function and constant colour go back with it"
+        );
+    }
+
+    #[test]
     fn the_pass_hands_its_steps_the_turned_round_depth_test() {
         let _turn = pass_turn();
-        // The recorder's depth test is GL_LESS: hidden means GL_GREATER.
         let gl = Recorder::with(&[]);
         unsafe {
             silhouette_pass_on(&gl, GREEN, || {
@@ -746,26 +1108,40 @@ mod tests {
         };
         let calls = gl.calls();
         let draws = calls.iter().filter(|c| *c == "draw").count();
-        assert_eq!(draws, 2, "rim and fill: {calls:?}");
+        assert_eq!(draws, 1, "the silhouette alone: {calls:?}");
         let tests: Vec<_> = calls
             .iter()
             .take_while(|c| *c != "line_width 1")
             .filter(|c| c.starts_with("depth_func"))
             .collect();
-        assert_eq!(tests, ["depth_func 0x204", "depth_func 0x204"]);
-        let colours: Vec<_> = calls
+        assert_eq!(tests, ["depth_func 0x204"]);
+        let tints: Vec<_> = calls
             .iter()
-            .filter(|c| c.starts_with("fog_colour"))
+            .filter(|c| c.starts_with("blend_colour"))
             .cloned()
             .collect();
         assert_eq!(
-            colours,
-            [
-                format!("fog_colour {:?}", rgba(rim_colour(GREEN.colour))),
-                format!("fog_colour {:?}", rgba(GREEN.colour)),
-            ],
-            "the pass's own look"
+            tints,
+            [format!(
+                "blend_colour {:?}",
+                paint(Kind::Silhouette, GREEN.colour, true).blend.unwrap()
+            )],
+            "the pass's own colour"
         );
+    }
+
+    #[test]
+    fn without_blend_colour_the_pass_draws_opaque() {
+        let _turn = pass_turn();
+        let gl = Recorder::without_blend_colour();
+        unsafe {
+            silhouette_pass_on(&gl, GREEN, || {
+                draw_steps_in_pass(&gl, || gl.note("draw".to_string()));
+            })
+        };
+        let calls = gl.calls();
+        assert!(!calls.iter().any(|c| c.starts_with("blend_")), "{calls:?}");
+        assert!(calls.contains(&"disable 0xbe2".to_string()), "{calls:?}");
     }
 
     #[test]
@@ -780,68 +1156,192 @@ mod tests {
     }
 
     #[test]
-    fn each_model_draw_is_rim_lines_then_a_flat_fill_each_with_the_whole_state() {
+    fn each_model_draw_is_one_shaded_silhouette_with_the_whole_state_and_no_lines() {
         let gl = Recorder::with(&[]);
-        unsafe { draw_steps_on(&gl, GREEN, GL_GREATER, 3.0, || gl.note("draw".to_string())) };
-        let mut want = applied(rim_colour(GREEN.colour), GL_GREATER, GL_LINE);
-        want.push("draw".to_string());
-        want.extend(applied(GREEN.colour, GL_GREATER, GL_FILL));
+        unsafe { draw_steps_on(&gl, pass_now(GREEN, true), || gl.note("draw".to_string())) };
+        let step = Step {
+            depth_func: GL_GREATER,
+            polygon_mode: GL_FILL,
+            kind: Kind::Silhouette,
+        };
+        let mut want = applied(step, paint(Kind::Silhouette, GREEN.colour, true));
         want.push("draw".to_string());
         assert_eq!(gl.calls(), want);
+        assert!(
+            steps(GREEN, FRAME).all(|s| s.polygon_mode == GL_FILL),
+            "no border and no lines inside the body (#1742)"
+        );
     }
 
     #[test]
-    fn outlines_for_players_in_view_come_first_in_the_team_colour_through_everything() {
+    fn outlines_for_players_in_view_come_first_in_the_team_colour_where_he_is_in_view() {
         let look = Look {
             outline_in_view: true,
             ..GREEN
         };
-        let all: Vec<Step> = steps(look, GL_GREATER).collect();
-        assert_eq!(all.len(), 3);
+        let all: Vec<Step> = steps(look, FRAME).collect();
+        assert_eq!(all.len(), 2);
         assert_eq!(
             all[0],
             Step {
-                depth_func: GL_ALWAYS,
+                depth_func: GL_LEQUAL,
                 polygon_mode: GL_LINE,
-                colour: look.colour,
+                kind: Kind::Outline,
             },
-            "the outline: the player's own colour, never a dark ring (#1743)"
+            "the frame's own test: never drawn where he is hidden, so no lines \
+             show through his see-through silhouette"
         );
-        assert_eq!(all[1..], steps(GREEN, GL_GREATER).collect::<Vec<_>>()[..]);
+        assert_eq!(all[1..], steps(GREEN, FRAME).collect::<Vec<_>>()[..]);
+        let outline = paint(Kind::Outline, look.colour, true);
+        assert_eq!(outline.blend, None, "opaque");
+        assert_eq!(
+            outline.fog_colour,
+            rgba(look.colour),
+            "the player's own colour, never a dark ring (#1743)"
+        );
+        assert_eq!(fog_factor((outline.fog_start, outline.fog_end), 500.0), 0.0);
+    }
+
+    #[test]
+    fn the_silhouette_is_the_team_colour_shaded_by_the_models_own_light_and_see_through() {
+        let p = paint(Kind::Silhouette, [200, 50, 100], true);
+        assert_eq!(
+            p.fog_colour, [1.0; 4],
+            "a grey from the light, tinted by the blend"
+        );
+        let [r, g, b, a] = p.blend.unwrap();
+        assert_eq!(a, OPACITY);
+        assert!((0.7..1.0).contains(&a), "a little see-through, not a ghost");
+        let team = rgba([200, 50, 100]);
+        for (tint, team) in [r, g, b].iter().zip(team) {
+            assert!((tint - team * OPACITY).abs() < 1e-6);
+        }
+        // What lands for a fragment the engine lit at `light`, before the
+        // picture underneath: tint * (fog mix of light and white).
+        let keep = fog_factor((p.fog_start, p.fog_end), 300.0);
+        let shade = |light: f32| keep * light + (1.0 - keep);
         assert!(
-            all.iter()
-                .all(|s| s.depth_func != GL_ALWAYS || s.polygon_mode == GL_LINE),
-            "the fill never ignores depth"
+            (shade(1.0) - 1.0).abs() < 1e-3,
+            "fully lit: the team colour"
+        );
+        assert!(
+            (shade(0.0) - (1.0 - LIGHT_SHARE)).abs() < 1e-2,
+            "unlit: still well short of black"
+        );
+        assert!(
+            shade(0.8) > shade(0.3),
+            "a part lit more is a lighter shade"
         );
     }
 
     #[test]
-    fn the_fog_is_total_at_every_distance() {
-        // Linear fog factor (end - d) / (end - start), clamped to 0..1: 0
-        // (all fog colour) for every distance in front of the eye.
-        for d in [0.0f32, 1.0, 100.0, 8192.0] {
-            let factor = ((FOG_END - d) / (FOG_END - FOG_START)).clamp(0.0, 1.0);
-            assert_eq!(factor, 0.0, "distance {d}");
+    fn the_silhouette_takes_the_engines_light_twice_and_never_the_skin() {
+        let p = paint(Kind::Silhouette, GREEN.colour, true);
+        assert_eq!(p.light_gain, 2.0, "GL_RGB_SCALE takes only 1, 2 or 4");
+        assert_eq!(
+            tex_env_for_gain(p.light_gain),
+            [
+                GL_COMBINE,
+                GL_REPLACE,
+                GL_PRIMARY_COLOR,
+                GL_REPLACE,
+                GL_PRIMARY_COLOR,
+                2
+            ],
+            "the vertex colour alone, whatever skin the engine binds"
+        );
+        assert_eq!(
+            paint(Kind::Outline, GREEN.colour, true).light_gain,
+            1.0,
+            "the outline: texture off, all fog"
+        );
+        let calls = {
+            let gl = Recorder::with(&[]);
+            let step = Step {
+                depth_func: GL_GREATER,
+                polygon_mode: GL_FILL,
+                kind: Kind::Silhouette,
+            };
+            unsafe { apply(&gl, step, p, 3.0) };
+            gl.calls()
+        };
+        assert_eq!(calls[0], "enable 0xde1", "{calls:?}");
+        assert!(
+            calls.contains(&"tex_env 0x8573 0x2".to_string()),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn the_texture_unit_goes_back_as_it_was_after_a_pass_that_drew() {
+        let _turn = pass_turn();
+        let gl = Recorder::with(&[GL_TEXTURE_2D]);
+        unsafe {
+            silhouette_pass_on(&gl, GREEN, || {
+                draw_steps_in_pass(&gl, || gl.note("draw".to_string()));
+            })
+        };
+        let calls = gl.calls();
+        let after: Vec<_> = calls
+            .iter()
+            .skip_while(|c| *c != "pop_attrib")
+            .skip(1)
+            .map(String::as_str)
+            .collect();
+        let mut want: Vec<&str> = TEX_ENV_BACK.to_vec();
+        want.push("enable 0xde1");
+        assert_eq!(after, want);
+    }
+
+    #[test]
+    fn without_blend_colour_the_silhouette_is_opaque_in_the_team_colour() {
+        let p = paint(Kind::Silhouette, [60, 200, 60], false);
+        assert_eq!(p.blend, None);
+        assert_eq!(p.fog_colour, rgba([60, 200, 60]));
+        assert!(
+            fog_factor((p.fog_start, p.fog_end), 300.0) > 0.0,
+            "still shaded"
+        );
+    }
+
+    #[test]
+    fn the_fog_factor_is_the_same_at_every_distance() {
+        for keep in [0.0, LIGHT_SHARE] {
+            let range = fog_range(keep);
+            for d in [0.0f32, 1.0, 100.0, 8192.0] {
+                let factor = fog_factor(range, d);
+                assert!(
+                    (factor - keep).abs() < 0.01,
+                    "keep {keep}, distance {d}: {factor}"
+                );
+            }
         }
+        assert_eq!(fog_range(0.0), (-2.0, -1.0), "total: exactly 0 everywhere");
     }
 
     #[test]
     fn steps_use_the_reversed_test_when_the_depth_range_is_reversed() {
         assert_eq!(behind(GL_LESS), GL_GREATER);
-        assert_eq!(behind(0x0203), GL_GREATER, "GL_LEQUAL");
+        assert_eq!(behind(GL_LEQUAL), GL_GREATER);
         assert_eq!(behind(GL_GEQUAL), GL_LESS);
-        assert!(steps(GREEN, GL_LESS).all(|s| s.depth_func == GL_LESS));
+        let reversed = Depth::for_frame(GL_GEQUAL);
+        assert_eq!(
+            reversed,
+            Depth {
+                behind: GL_LESS,
+                in_front: GL_GEQUAL
+            }
+        );
+        let look = Look {
+            outline_in_view: true,
+            ..GREEN
+        };
+        let tests: Vec<u32> = steps(look, reversed).map(|s| s.depth_func).collect();
+        assert_eq!(tests, [GL_GEQUAL, GL_LESS]);
     }
 
     #[test]
-    fn the_rim_is_a_darker_shade_of_the_team_colour() {
-        assert_eq!(rim_colour([60, 200, 60]), [21, 70, 21]);
-        assert_eq!(rim_colour([0, 0, 0]), [0, 0, 0]);
-        assert_eq!(rim_colour([255, 255, 255]), [89, 89, 89]);
-    }
-
-    #[test]
-    fn the_rim_keeps_about_the_same_width_on_screen_at_any_resolution() {
+    fn the_outline_keeps_about_the_same_width_on_screen_at_any_resolution() {
         assert_eq!(line_width(1080), 3.0);
         assert_eq!(line_width(2160), 6.0);
         assert_eq!(line_width(720), 2.0);

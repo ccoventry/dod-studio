@@ -16,8 +16,8 @@
 //! `HUD_DrawNormalTriangles`, makes the same calls with fog as it was in the
 //! pass. The silhouette is still drawn just before the player himself, so his own
 //! body never hides his other limbs, but now with every solid entity already
-//! in the depth buffer. In outline mode (`2`) the outline ignores depth, so
-//! the whole of it shows over crates and doors as it does over walls.
+//! in the depth buffer. In outline mode (`2`) the outline is drawn only where
+//! the player is in view, so a crate or door hides it as a wall does.
 //!
 //! The renderer reads the player from the engine's `currententity`, which the
 //! entity pass sets before each draw. Its address comes from the engine's own

@@ -1,6 +1,6 @@
 # X-ray: players through walls (#1297)
 
-`ds_spec_xray_show 1` draws every player behind a wall as a flat silhouette in
+`ds_spec_xray_show 1` draws every player behind a wall as a soft silhouette in
 his team's colour while a demo plays, like the X-ray of CS:GO's and CS2's GOTV.
 
 ## What CS:GO and CS2 do
@@ -44,7 +44,9 @@ the Counter-Strike wiki's
 has it under Spectating):
 
 - `1`: every living player on a team shows through whatever hides him as
-  a flat silhouette in his team's colour, with a thin darker rim: Allies
+  a soft silhouette in his team's colour, shaded by the game's own light on
+  him so arms, gear and legs read apart, a little see-through, with no
+  outline: Allies
   green (60 190 60), Axis red (205 50 50) (the kill feed's hues, bright
   enough to read on a dark wall; before #1742 they were dimmer, for the lit
   shell; set your own with
@@ -75,27 +77,61 @@ x 0.05 units and added to the picture), which swelled thin parts into blobs,
 washed towards white on a bright wall and faded on a dark one. Each part of
 the model goes through the engine's `StudioDrawPoints`, wrapped in the
 `engine_studio_api_t` before the client copies it (`spec_xray/gl.rs`), and
-is drawn once per step:
+is drawn once more, as **the silhouette**: the model in the team colour,
+shaded by the engine's own light on it, laid over the picture at 85 %, with
+no outline of its own. Its edge is the model's own polygon edge, so it is
+exactly as smooth as every other model and wall edge in the same frame (see
+Edges, below).
 
-- **the rim**: the model as lines (`glPolygonMode(GL_LINE)`), 3 px wide at
-  1080 lines (`height / 360`, 2 to 8 px), in a darker shade of the team
-  colour (35 %). The lines sit centred on the model's edges, so the fill
-  covers their inner half and about 1.5 px shows outside it, parting the
-  silhouette from the wall;
-- **the fill**: the model in one flat colour, opaque.
+How the shade is made. The engine works out a light value for every vertex
+of a model and hands it to GL as the vertex colour (`StudioDrawPoints`,
+fixed-function, on both builds). The pass keeps that light and drops the
+skin: the texture unit's combiner passes the vertex colour alone
+(`GL_COMBINE`, `GL_REPLACE` of `GL_PRIMARY_COLOR`), taken twice
+(`GL_RGB_SCALE` 2, clamped at full). A model's light sits mostly between a
+third and a half of full, so taken once the silhouette came out dark brown
+in game. Fog then mixes that light with white by a factor that is the same
+at every distance (linear fog whose ramp is a million units long, so across
+a whole map it moves by under 1 %): 65 % light, 35 % white, a grey from
+0.35 (unlit) to 1 (fully lit). Blending multiplies the grey by the team
+colour and lays it over the picture:
+`glBlendFunc(GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_ALPHA)`, with
+`glBlendColor` the team colour times 0.85 and alpha 0.85. So a part the
+engine lights more (an arm or a gun turned to the light, in front of a chest
+turned away from it) is a lighter shade of the same colour, never another
+hue, and nothing is outlined. Where two layers of the model overlap on
+screen (an arm over the chest) the overlap is a touch more opaque as well.
+In game 0.4 of the light left the shading too faint to tell an arm from the
+chest, 0.9 turned a player in shade brown, and 80 % opacity showed the
+overlaps as patchy facets on a near player. `glBlendColor` is GL 1.4 and
+not one of `opengl32.dll`'s exports: it is asked of the driver once
+(`wglGetProcAddress`), inside the first pass, where the engine's context is
+current. A driver without it gets the silhouette opaque, in the team colour
+lifted towards white by the light.
 
 The renderer draws a player part by part (body, helmet, head, gear, then the
-gun), each through its own `StudioDrawPoints`, so each part gets its own rim
-over the parts drawn before it: the gun and the gear keep a thin dark edge
-across the body, which shows what he holds. Nothing in the pass writes depth,
-so parts paint in draw order, not by distance: a gun or pack on the far side
-of the body still gets its edge drawn across it, and a player seen from
-behind looks much like one seen from the front (Limits). Each step sets the
-whole of its GL state before its draw, not only what changed since the last
-one: between two parts the renderer turns texturing back on (with the state
-set once for the whole pass, every part after the body came out textured, in
-its own colours), and the engine's `GL_StudioDrawShadow`, which runs after
-every part, turns depth writes on.
+gun), each through its own `StudioDrawPoints`. Nothing in the pass writes
+depth, so parts paint in draw order, not by distance: a gun or pack on the
+far side of the body is laid over it all the same (Limits). Each step sets
+the whole of its GL state before its draw, not only what changed since the
+last one: between two parts the renderer turns texturing back on and binds
+the next skin, and the engine's `GL_StudioDrawShadow`, which runs after
+every part, turns depth writes on. The texture unit's settings the pass
+changes are read before it and set back one by one after it, never with
+`glPushAttrib(GL_TEXTURE_BIT)`, which would also put back the texture
+binding behind the engine's record of what it last bound, so its next draw
+of that skin would skip the bind.
+
+**Edges.** The silhouette has the frame's own anti-aliasing and nothing
+more: under HLAE (how Studio captures) the game draws without any unless the
+NVIDIA driver's override is on (`direct_to_video_capture.md`, "Anti-aliasing
+comes from the NVIDIA driver"), and then its edges are smoothed like every
+other edge. Drawing a soft edge ourselves would take either `GL_POLYGON_SMOOTH`
+(needs the model sorted back to front, which the engine's draw is not) or a
+blur over a mask (What a clean CS:GO outline would take). No line is drawn
+round the body or inside it: a 1 px dark rim, drawn as lines, read as a
+stair-stepped border without anti-aliasing and drew stiff lines wherever one
+part overlapped another.
 
 Both with:
 
@@ -152,27 +188,25 @@ Both with:
   own depth test and no fog call, so with the pass's fog on it came out in
   the team colour, on the floor in plain view, under every x-rayed player.
   The player's own draw keeps his shadow;
-- one flat colour: linear fog that ends before the eye (`GL_FOG_START` -2,
-  `GL_FOG_END` -1), so every fragment at any distance has fog factor 0 and
-  is the fog colour alone, set to the step's colour. Fog is applied after
-  texturing and the vertex colour, so this holds whatever light the engine
-  works out per vertex and whatever texture is bound. Fog's own state goes
-  back with
-  `glPushAttrib(GL_FOG_BIT)`. Models are drawn with the fixed-function
-  pipeline on both builds (the Anniversary engine's shaders draw the world
-  only; #1629 saw fog fade the old shell on both), so the same calls work on
-  both;
-- no texture and no blending (opaque: a bright wall can't wash the colour
-  out). The player himself keeps his fog.
+- fog and blending as above, their state back afterwards with
+  `glPushAttrib(GL_FOG_BIT | GL_COLOR_BUFFER_BIT)`. Models are drawn with
+  the fixed-function pipeline on both builds (the Anniversary engine's
+  shaders draw the world only; #1629 saw fog fade the old shell on both), so
+  the same calls work on both. The player himself keeps his fog.
 
-With `2` a third step comes first: the lines again, in the team colour, with
-the depth test passing everywhere. The player, drawn next, covers their inner
-half wherever he is in view, which leaves a crisp outline in his team's
-colour; where he is hidden the rim and fill paint over them. The old outline
+With `2` another step comes first: the model as lines
+(`glPolygonMode(GL_LINE)`, 3 px wide at 1080 lines, `height / 360`, 2 to
+8 px) in the flat team colour (total fog: linear fog that ends before the
+eye, so every fragment is the fog colour; texture and blending off), with
+the frame's own depth test, so only where he is in view. The player, drawn
+next, covers their inner half, which leaves a crisp outline in his team's
+colour. Where he is hidden the lines fail the depth test, so none show
+inside his see-through silhouette; before the silhouette was see-through
+they were drawn whatever the depth and the opaque fill covered them. A crate
+or door in front of him hides the outline as it hides him. The old outline
 was the shell drawn whatever the depth with the player over its middle: on a
 player standing in a dark spot that ring was a faint, dark red, which read as
-a "ghost" beside the bright glow of players behind walls (#1743). Since #1603
-the outline shows over crates and doors too, as it does over walls.
+a "ghost" beside the bright glow of players behind walls (#1743).
 
 **Every player on the map, in an HLTV demo.** The engine drops each entity
 outside the PVS of one point before the renderer sees it (`ClientDLL_AddEntity`,
@@ -199,11 +233,13 @@ him (his own PVS), so those are all it can show.
 - **A player behind another x-rayed player** (#1643): players are drawn
   silhouette then body, one after the other, so the one behind shows through
   the one in front only when the engine draws him second.
-- **Parts paint in draw order** (#1742): no step writes depth, so each part's
-  rim lands across the parts drawn before it whatever is nearer; a gun or
-  pack behind the body still shows its edge across it, and a silhouette from
-  behind reads much like one from the front. Only the outer shape is true to
-  which way he faces.
+- **Parts paint in draw order** (#1742): no step writes depth, so each part
+  is laid over the parts drawn before it whatever is nearer; a gun or pack
+  behind the body still shows over it, in its own shade, and a silhouette
+  from behind reads much like one from the front. The shading follows the
+  light, not which way he faces.
+- **Edges are the frame's own** (#1742): no anti-aliasing of their own, see
+  Edges above.
 - **HLAE 2.153.1's split streams** (#1654): that build files a draw under
   the entity stream only inside its own `R_DrawEntitiesOnList` hook, so
   with x-ray on the held-back players and their silhouettes land in the world
@@ -215,9 +251,9 @@ him (his own PVS), so those are all it can show.
 CS:GO draws its glow as a screen-space effect: each player into a stencil
 mask, the mask blurred, the blur kept only outside the body. HLAE's GL
 context on PRE has no stencil bits (`GL_STENCIL_BITS` 0, measured), so that
-route is closed there. The rim and the `2` outline are drawn as wide lines
-round the model instead, which needs no stencil and no push-out: a hard edge,
-not a soft one. A soft outer edge would need our own blur pass over a mask, a
+route is closed there. The `2` outline is drawn as wide lines round the
+model instead, which needs no stencil and no push-out: a hard edge, not a
+soft one. A soft outer edge would need our own blur pass over a mask, a
 render-to-texture step GoldSrc's fixed-function GL can do but this crate
 doesn't have yet.
 
@@ -234,9 +270,26 @@ Tried and dropped, with the old glow shell (before #1742):
 ### Cost
 
 One extra `StudioDrawPlayer` call a frame for each player who shows through,
-inside which each model part is drawn twice (rim and fill; three times with
-`2`). The flat silhouettes' figures come first; the older ones, measured
-with the old glow shell (one shell draw a part), follow.
+inside which each model part is drawn once (the soft silhouette; twice with
+`2`, the outline first). The soft silhouettes' figures come first, then the
+flat ones with a dark rim they replaced, then the older glow shell (one
+shell draw a part).
+
+Soft silhouettes (#1742), measured 2026-12-05 the same way as the flat ones
+below, against the flat-with-rim DLL, three rounds. The PC was in use
+(video, OBS, voice chat) during these samples, so `0` swings by up to 100
+fps between rounds; read them as a range, not a percentage. Average fps:
+
+| | DLL | `0` | `1` | `2` |
+| --- | --- | --- | --- | --- |
+| PRE | flat with rim | 291 / 249 / 348 | 115 / 219 / 251 | 200 / 190 / 241 |
+| PRE | soft | 442 / 481 / 524 | 299 / 329 / 305 | 273 / 313 / 273 |
+| POST | flat with rim | 281 / 384 / 386 | 249 / 282 / 292 | 228 / 272 / 269 |
+| POST | soft | 348 / 358 / 382 | 217 / 258 / 297 | 193 / 261 / 278 |
+
+With one draw a part instead of two (two instead of three with `2`) the
+soft silhouette costs no more than the flat one: within the noise on POST,
+ahead on PRE, and every sample but one stays above 190 fps.
 
 Flat silhouettes (#1742), measured 2026-12-05: `wsod25_grp1_h1_hltv` at
 2560x1440, the chase camera pulled back (`mirv_cameraofs_cs 0 600 -900`) at
@@ -287,5 +340,6 @@ it on both builds. With HLAE 2.192.4's split streams (`mirv_movie_splitstreams
 land in the entity stream and not the world stream. With the alpha matte
 (`mirv_matte_method 2`) they keep their team colour in the entity stream
 where the player himself comes out white: HLAE whitens an entity through its
-texture, and the silhouette's colour is fog, which HLAE leaves alone. They
+texture, and the silhouette's colour comes from fog and blending, which HLAE
+leaves alone. They
 should be white there, like any entity; #1759 is the change that does it.

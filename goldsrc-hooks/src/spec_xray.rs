@@ -1,5 +1,5 @@
 //! X-ray (#1297): while a demo plays, every player behind a wall is drawn
-//! through it as a flat silhouette in his team's colour, like CS:GO's GOTV
+//! through it as a soft silhouette in his team's colour, like CS:GO's GOTV
 //! `spec_show_xray`. Its own setting, `ds_spec_xray_show`, off by default (a
 //! big change to the picture): `1` shows players where walls hide them, as
 //! CS:GO does; `2` also outlines the players in plain view. What CS:GO does
@@ -10,16 +10,16 @@
 //!
 //! Before the renderer draws a player (`StudioDrawPlayer`, wrapped in
 //! `strafe_twitch`), [`before_player_drawn`] draws him once more as a
-//! silhouette: his own model, nothing pushed out (#1742), in one flat,
-//! opaque colour (`gl.rs`), with the depth test turned round (`GL_GREATER`)
-//! so it only lands where something already drawn is in front of it. A
-//! player in the open gets none, a player behind a wall shows through it,
-//! and one half behind a crate shows only where the crate hides him. Drawn
-//! first, before the player himself, his own body never counts as a wall. A
-//! thin, darker rim, drawn as lines round the model's edges, parts the
-//! silhouette from the wall. With `2` those lines are also drawn in the
-//! team's colour whatever the depth; the player then draws over their inner
-//! half, which leaves an outline round him (#1743).
+//! silhouette: his own model, nothing pushed out (#1742), in his team's
+//! colour shaded by the engine's own lighting of the model and a little
+//! see-through, with no outline of its own (`gl.rs`), the depth test turned
+//! round (`GL_GREATER`) so it only lands where something already drawn is in
+//! front of it. A player in the open gets none, a player behind a wall shows
+//! through it, and one half behind a crate shows only where the crate hides
+//! him. Drawn first, before the player himself, his own body never counts as
+//! a wall. With `2` the model is also drawn as lines in the team's colour
+//! where he is in view; the player then draws over their inner half, which
+//! leaves an outline round him (#1743).
 //!
 //! "Already drawn" has to include every solid brush entity (crates, doors,
 //! `func_wall`s), which the engine draws in one pass with the players, in
@@ -28,7 +28,8 @@
 //!
 //! During our pass the engine's `StudioDrawPoints` (wrapped through the
 //! `engine_studio_api_t` the client copies, [`install`]) draws each part of
-//! the model once per step of the look (rim, fill), each step setting the
+//! the model once per step of the look (the silhouette; the outline first
+//! with `2`), each step setting the
 //! pass's whole GL state before it draws; what the GL state was before the
 //! renderer's draw is saved once and put back after it. For each of those
 //! draws the model's masked and additive texture flags are off
