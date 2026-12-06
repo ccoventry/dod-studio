@@ -146,8 +146,9 @@ pub type AddCommandFn = unsafe extern "C" fn(cmd_name: *const c_char, function: 
 /// `gEngfuncs.GetLocalPlayer` (slot 51). Returns the local player's
 /// `cl_entity_t`. Confirmed by the call site at `client.dll+0x20520`, a
 /// three-instruction thunk that calls this slot and immediately
-/// dereferences the result -- so the engine is expected to return something
-/// readable, and `client.dll` does not check.
+/// dereferences the result, unchecked. The engine does not check either:
+/// before the first level of a session it returns `0xbb8`, not a pointer
+/// (#1783), so call [`crate::engine::local_player`], never this slot directly.
 pub type GetLocalPlayerFn = unsafe extern "C" fn() -> *mut c_void;
 
 /// `gEngfuncs.pfnGetPlayerInfo` (slot 21): fills a [`HudPlayerInfo`] for a

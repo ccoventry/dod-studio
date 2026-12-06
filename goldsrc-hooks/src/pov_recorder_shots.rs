@@ -204,11 +204,7 @@ fn recorder() -> Option<i32> {
 }
 
 fn local_player() -> Option<&'static ClEntityS> {
-    let engfuncs = engine::engfuncs()?;
-    // Safety: the engine's own accessor; a `cl_entity_t` that lives as long
-    // as the level, read on the engine thread.
-    let local = unsafe { (engfuncs.get_local_player)() } as *const ClEntityS;
-    (!local.is_null()).then(|| unsafe { &*local })
+    engine::local_player()
 }
 
 /// The demo's own clock under `viewdemo`, else the engine's. Not the

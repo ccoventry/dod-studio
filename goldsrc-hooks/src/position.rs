@@ -107,7 +107,7 @@ fn player() -> Option<(i32, [f32; 3], i32)> {
     unsafe {
         let ent = match crate::spectator_target::in_eye_target() {
             Some(index) => (engfuncs.get_entity_by_index)(index),
-            None => (engfuncs.get_local_player)().cast::<engine::ClEntityS>(),
+            None => engine::local_player().map_or(std::ptr::null(), std::ptr::from_ref),
         };
         if ent.is_null() {
             return None;
