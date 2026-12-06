@@ -147,11 +147,18 @@ pub unsafe fn report(message: &str) {
         _ => String::new(),
     };
 
-    let line = format_line(&timestamp(), &demo, message);
+    append_line(&path, &timestamp(), &demo, message);
+}
+
+/// Formats one log line and appends it to the file at `path` with one write.
+/// Everything `report` writes goes through here, so a test of this function
+/// covers the real write path (#1777).
+fn append_line(path: &std::path::Path, timestamp: &str, demo: &str, message: &str) {
+    let line = format_line(timestamp, demo, message);
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&path)
+        .open(path)
     {
         // Ignored on purpose: a failed log write must not disturb the game.
         let _ = write_line(&mut file, &line);
@@ -166,7 +173,10 @@ fn format_line(timestamp: &str, demo: &str, message: &str) -> String {
 /// Writes `line` with exactly one `write_all`. `writeln!` on an unbuffered
 /// `File` issues one `WriteFile` per formatted piece, so two threads logging at
 /// once interleaved inside a line (#1777); a single write on a file opened for
-/// append lands whole.
+/// append lands whole. That guarantee is the file system's, for an append-only
+/// handle on a local disk (a network share may not give it; not measured), so
+/// keep `.append(true)` rather than seeking to the end. No lock is used because
+/// `report` runs from per-frame code, where a blocking mutex is not allowed.
 fn write_line<W: Write>(out: &mut W, line: &str) -> std::io::Result<()> {
     out.write_all(line.as_bytes())
 }
@@ -340,14 +350,8 @@ mod tests {
             .map(|tag| {
                 let path = path.clone();
                 std::thread::spawn(move || {
-                    let mut file = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                        .unwrap();
                     for i in 0..LINES {
-                        let line = format_line("t", "", &format!("{tag}{i} {}", tag.repeat(200)));
-                        write_line(&mut file, &line).unwrap();
+                        append_line(&path, "t", "", &format!("{tag}{i} {}", tag.repeat(200)));
                     }
                 })
             })
@@ -363,7 +367,7 @@ mod tests {
                 .split("] ")
                 .nth(2)
                 .and_then(|m| m.chars().next())
-                .unwrap();
+                .unwrap_or_else(|| panic!("interleaved line: {line}"));
             assert!(
                 line.starts_with("[t] [dodstudio_goldsrc_hooks] ")
                     && line.ends_with(&tag.to_string().repeat(200)),
