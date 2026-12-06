@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { listen } from '@tauri-apps/api/event';
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./ipc_bridge.js', () => ({
@@ -283,5 +284,55 @@ describe('while the run opens sessions (#1663)', () => {
     expect((await done).done).toBe(1);
     expect(seen).toEqual([['open D:/p/a.json', true], ['scan', true], ['open D:/p/prior.json', false]]);
     expect(isRescanRecentRunning()).toBe(false);
+  });
+});
+
+describe('the bar follows only its own scan (#1737)', () => {
+  it('ignores progress events of another scan', async () => {
+    const listeners = {};
+    const el = (id) => ({
+      id, style: {}, dataset: {}, classList: { toggle() {} }, hidden: false, disabled: false, textContent: '',
+      replaceChildren() {}, appendChild() {}, append() {}, setAttribute() {}, focus() {},
+      addEventListener: (type, fn) => { listeners[id] = fn; },
+    });
+    const els = {};
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    applyRescanOfferSettings({});
+    const widths = [];
+    const rr = createRescanRecent({
+      getRecent: () => ['D:/p/a.json'],
+      session: {
+        currentPath: () => 'D:/p/prior.json',
+        confirmReplaceProject: async () => true,
+        loadProjectFile: async () => true,
+        saveProjectSession: async () => true,
+        newSession: async () => true,
+      },
+      getDemos: () => [old('D:/d/1.dem')],
+      scan: async (_paths, opts) => {
+        const onProgress = vi.mocked(listen).mock.calls.filter(([n]) => n === 'scan_progress').at(-1)[1];
+        const fill = els['#rescan-recent-progress .progress-bar-fill'];
+        opts.onScanId(7);
+        const before = fill.style.width;
+        widths.push(before);
+        onProgress({ payload: { scan_id: 8, scanned: 1, total: 2 } });
+        widths.push(fill.style.width);
+        onProgress({ payload: { scan_id: 7, scanned: 1, total: 2 } });
+        widths.push(fill.style.width);
+        return true;
+      },
+      persistAppSettings: async () => {},
+      exists: async (paths) => paths.map((p) => !p.includes('before-rescan')),
+      read: async () => project(old('D:/d/1.dem')),
+      write: async () => {},
+      estimate: async () => ({}),
+      log: () => {},
+    });
+    const done = rr.offer();
+    await vi.waitFor(() => expect(els['#rescan-recent-start-btn'].disabled).toBe(false));
+    listeners['#rescan-recent-start-btn']();
+    await done;
+    expect(widths[1]).toBe(widths[0]);
+    expect(widths[2]).not.toBe(widths[0]);
   });
 });

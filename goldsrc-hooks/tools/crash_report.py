@@ -70,6 +70,32 @@ KNOWN = {
     "demoplayer.dll+0x48e0": "#1392 (25th Anniversary build): the demo player's event list read a freed array "
                              "on a second viewdemo -- demoplayer_dict_cache guards this; check its log line",
 }
+# The hook DLL's own offsets move with every build, so its known crashes are
+# matched by the address they read instead: `reading 0x...` -> what it most
+# likely is. An address alone can't name the bug for certain, so each note
+# says how to tell.
+# #1783: the engine's GetLocalPlayer() before the first level of a session is
+# exactly 0xbb8 (a null entity array plus one 3000-byte entity), which the DLL
+# read after only a null check; engine::local_player refuses it since PR #1785.
+KNOWN_HOOK_READS = {
+    "0xbb8": "most likely #1783: the hook DLL read the local player before the first level was loaded "
+             "(dem_forcehltv typed before the first demo), fixed by PR #1785. If this DLL was built after "
+             "PR #1785, it is a new unguarded read of the same value: worth an issue",
+}
+HOOK_DLL = "dodstudio_goldsrc_hooks.dll+"
+READING = re.compile(r"reading (0x[0-9a-f]+)")
+
+
+def known(where, detail):
+    """What a crash at `where` (with the recorder's `detail`) is, if understood."""
+    if where in KNOWN:
+        return KNOWN[where]
+    read = READING.search(detail or "") if where.startswith(HOOK_DLL) else None
+    if read and read.group(1) in KNOWN_HOOK_READS:
+        return KNOWN_HOOK_READS[read.group(1)]
+    return "NOT KNOWN YET: worth an issue"
+
+
 # Engine fatal errors already understood: a substring of the message -> what it is.
 KNOWN_ERRORS = {
     "entnum>MAX_PACKET_ENTITIES": "#207: an HLTV demo with more than 256 entities (so far always dod_lennon2); "
@@ -281,7 +307,7 @@ def main():
         occ.sort(key=lambda c: (c[0], c[1]), reverse=True)
         first = occ[0]
         print(f"\n{where}  x{len(occ)}  ({first[4]}{', ' + first[5] if first[5] else ''})")
-        print(f"  {KNOWN.get(where, 'NOT KNOWN YET: worth an issue')}")
+        print(f"  {known(where, first[5])}")
         modules = list(dict.fromkeys(f.split("+")[0] for f in first[6]))
         print(f"  call stack runs through: {' <- '.join(modules) or '(none recorded)'}")
         for date, time, demo, _, _, _, frames, before, level, session in (occ if args.all else occ[:1]):

@@ -123,7 +123,7 @@ describe('scans in line', () => {
     expect(await first).toBe(true);
     expect(await second).toBe(true);
     expect(h.scan).toHaveBeenCalledTimes(2);
-    expect(h.scan.mock.calls[1][0]).toEqual(['b.dem']);
+    expect(h.scan.mock.calls[1][1]).toEqual(['b.dem']);
     expect(scan.isScanning()).toBe(false);
   });
 

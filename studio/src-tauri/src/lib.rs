@@ -71,6 +71,7 @@ mod review_copies;
 mod review_library;
 mod review_manager;
 mod scan_cmd;
+mod scan_events;
 mod scan_manager;
 mod settings_backup;
 mod settings_cmd;

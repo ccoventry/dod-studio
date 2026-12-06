@@ -172,10 +172,11 @@ fn stack_trail(esp: usize) -> Vec<String> {
     frames
 }
 
-/// Whether `len` bytes at `address` are committed, so reading them cannot
-/// fault. Checked before the stack scan rather than leaving the re-entrancy
-/// flag to catch the fallout, and used by [`crate::deathmsg`] to sanity-check
-/// a pointer the game is about to dereference without checking it itself.
+/// Whether `len` bytes at `address` are committed with a protection a read
+/// can't fault on (not no-access, not a guard page), within one region.
+/// Checked before the stack scan rather than leaving the re-entrancy flag to
+/// catch the fallout, and used before reading engine memory the game itself
+/// reads without checking.
 pub(crate) fn readable(address: usize, len: usize) -> bool {
     // Safety: as in `locate` — writes a struct we own, never faults.
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
@@ -186,11 +187,11 @@ pub(crate) fn readable(address: usize, len: usize) -> bool {
             std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
         )
     };
-    if written == 0 || info.State != MEM_COMMIT {
+    if written == 0 || !readable_region(&info) {
         return false;
     }
     let end = info.BaseAddress as usize + info.RegionSize;
-    address + len <= end
+    address.checked_add(len).is_some_and(|last| last <= end)
 }
 
 /// Whether `len` bytes at `address` are committed data a write can't fault
@@ -411,6 +412,61 @@ fn first_sighting(seen: &[AtomicUsize], address: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::readable;
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+        VirtualFree,
+    };
+
+    /// A page of our own with `protect`, freed when dropped.
+    struct Page(usize);
+
+    impl Page {
+        fn new(kind: u32, protect: u32) -> Page {
+            // Safety: a fresh allocation the OS places; nothing else uses it.
+            let at = unsafe { VirtualAlloc(std::ptr::null(), 4096, kind, protect) } as usize;
+            assert_ne!(at, 0, "VirtualAlloc failed");
+            Page(at)
+        }
+    }
+
+    impl Drop for Page {
+        fn drop(&mut self) {
+            // Safety: frees exactly the allocation `new` made.
+            unsafe { VirtualFree(self.0 as *mut _, 0, MEM_RELEASE) };
+        }
+    }
+
+    #[test]
+    fn a_committed_read_write_page_is_readable() {
+        let page = Page::new(MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        assert!(readable(page.0, 4096));
+    }
+
+    #[test]
+    fn a_committed_no_access_page_is_not_readable() {
+        let page = Page::new(MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS);
+        assert!(!readable(page.0, 4));
+    }
+
+    #[test]
+    fn a_reserved_but_uncommitted_page_is_not_readable() {
+        let page = Page::new(MEM_RESERVE, PAGE_NOACCESS);
+        assert!(!readable(page.0, 4));
+    }
+
+    #[test]
+    fn a_length_running_past_the_region_is_not_readable() {
+        let page = Page::new(MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        assert!(!readable(page.0, 4097));
+    }
+
+    #[test]
+    fn a_length_that_wraps_the_address_space_is_not_readable() {
+        let page = Page::new(MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        assert!(!readable(page.0, usize::MAX));
+    }
+
     #[test]
     fn only_read_write_and_write_copy_pages_are_writable_data() {
         use windows_sys::Win32::System::Memory::{
