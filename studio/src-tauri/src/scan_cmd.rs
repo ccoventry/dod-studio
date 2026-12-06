@@ -4,11 +4,32 @@
 use crate::messages;
 use crate::scan_manager;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub struct ScanManager {
     pub is_scanning: Arc<AtomicBool>,
     pub cancel_token: Arc<AtomicBool>,
+    /// The id of the scan that started last (#1737): Cancel names the scan
+    /// it was clicked for, and only that one stops.
+    running_id: AtomicU64,
+}
+
+impl ScanManager {
+    /// A scan with `scan_id` is starting.
+    fn started(&self, scan_id: u64) {
+        self.running_id.store(scan_id, Ordering::SeqCst);
+    }
+
+    /// Cancel was clicked for scan `scan_id`: stops it if it is the one
+    /// running, and says whether it did. A click that arrives after the next
+    /// scan started would otherwise stop that one.
+    fn cancel(&self, scan_id: u64) -> bool {
+        let is_running = self.running_id.load(Ordering::SeqCst) == scan_id;
+        if is_running {
+            self.cancel_token.store(true, Ordering::SeqCst);
+        }
+        is_running
+    }
 }
 
 impl Default for ScanManager {
@@ -16,6 +37,7 @@ impl Default for ScanManager {
         Self {
             is_scanning: Arc::new(AtomicBool::new(false)),
             cancel_token: Arc::new(AtomicBool::new(false)),
+            running_id: AtomicU64::new(0),
         }
     }
 }
@@ -31,18 +53,16 @@ pub async fn scan_directory(
     include_subfolders: Option<bool>,
 ) -> Result<scan_manager::ScanOutcome, String> {
     SCANS_STARTED.fetch_add(1, Ordering::SeqCst);
+    scan_state.started(scan_id);
     scan_manager::scan_directory_impl(
-        app_handle,
+        crate::scan_events::ScanEvents::new(app_handle, scan_id),
         Arc::clone(&scan_state.is_scanning),
         Arc::clone(&scan_state.cancel_token),
-        scan_manager::ScanRequest {
-            scan_id,
-            paths,
-            known: known.unwrap_or_default(),
-            workers: workers.unwrap_or(scan_manager::SCAN_CONCURRENCY),
-            // Missing: today's walk into every subfolder (#531).
-            include_subfolders: include_subfolders.unwrap_or(true),
-        },
+        paths,
+        known.unwrap_or_default(),
+        workers.unwrap_or(scan_manager::SCAN_CONCURRENCY),
+        // Missing: today's walk into every subfolder (#531).
+        include_subfolders.unwrap_or(true),
     )
     .await
 }
@@ -117,14 +137,29 @@ pub async fn system_memory_bytes() -> Result<u64, String> {
 }
 
 #[tauri::command]
-pub fn cancel_scan(scan_state: tauri::State<'_, ScanManager>) -> Result<(), String> {
-    scan_state.cancel_token.store(true, Ordering::SeqCst);
+pub fn cancel_scan(scan_state: tauri::State<'_, ScanManager>, scan_id: u64) -> Result<(), String> {
+    scan_state.cancel(scan_id);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::one_estimate_at_a_time;
+    #[test]
+    fn cancel_stops_only_the_scan_it_was_clicked_for() {
+        let scans = ScanManager::default();
+        scans.started(1);
+        scans.started(2);
+        // A click for scan 1 arrives after scan 2 started.
+        assert!(!scans.cancel(1));
+        assert!(
+            !scans.cancel_token.load(Ordering::SeqCst),
+            "scan 2 keeps going"
+        );
+        assert!(scans.cancel(2));
+        assert!(scans.cancel_token.load(Ordering::SeqCst));
+    }
+
+    use super::{ScanManager, one_estimate_at_a_time};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]

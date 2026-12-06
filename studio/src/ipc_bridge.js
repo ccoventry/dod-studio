@@ -1153,8 +1153,8 @@ export async function recoverRenderBatch() {
     });
 }
 
-export async function cancelScan() {
-  return invoke("cancel_scan")
+export async function cancelScan(scanId) {
+  return invoke("cancel_scan", { scanId })
     .catch((err) => {
       console.error("IPC Execution Error (cancel_scan):", err);
       showToast(STRINGS.IPC.cancelScanError(err), 'error');

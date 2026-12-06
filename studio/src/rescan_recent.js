@@ -238,7 +238,9 @@ export function createRescanRecent({
 
   listen('scan_progress', (event) => {
     const p = event.payload || {};
-    if (!scanning || !(p.total > 0)) return;
+    // Only this session's own scan draws on the bar (#1737); `id` is set once
+    // the queue's scan starts, after any scan ahead of it has ended.
+    if (!scanning || p.scan_id !== scanning.id || !(p.total > 0)) return;
     setFraction(overallFraction(scanning.weights, scanning.i, 0.05 + (0.9 * (p.scanned || 0)) / p.total));
   }).catch(() => {});
 
@@ -387,7 +389,7 @@ export function createRescanRecent({
       scan: async (paths) => {
         scanning = { weights, i: currentIndex };
         try {
-          return await scan(paths);
+          return await scan(paths, { onScanId: (id) => { if (scanning) scanning.id = id; } });
         } finally {
           scanning = null;
         }

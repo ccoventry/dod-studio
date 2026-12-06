@@ -149,6 +149,11 @@ pub struct ScanOutcome {
     pub full_reads: u32,
     #[serde(default)]
     pub full_read_bytes: u64,
+    /// How many demos could not be read. The end line takes it from here,
+    /// not from the final `scan_progress` event, which can trail the reply
+    /// (#1737).
+    #[serde(default)]
+    pub skipped: u32,
     /// The folder walk's depth or entry bound stopped it short (#531).
     #[serde(default)]
     pub cap: ScanCap,
@@ -941,41 +946,15 @@ fn skipped_demo_rows(mut skipped: Vec<(usize, String, String)>) -> Vec<serde_jso
         .collect()
 }
 
-/// Puts the scan's id on a `scan_progress` payload, so the frontend can tell
-/// a scan's last event from the next scan's (#1737).
-pub(crate) fn scan_progress_payload(
-    scan_id: u64,
-    mut payload: serde_json::Value,
-) -> serde_json::Value {
-    if let Some(fields) = payload.as_object_mut() {
-        fields.insert("scanId".to_string(), serde_json::json!(scan_id));
-    }
-    payload
-}
-
-/// What one `scan_directory` call asks for. `scan_id` is the frontend's own
-/// number for this scan, put on every progress event it emits (#1737).
-pub struct ScanRequest {
-    pub scan_id: u64,
-    pub paths: Vec<String>,
-    pub known: Vec<KnownDemo>,
-    pub workers: usize,
-    pub include_subfolders: bool,
-}
-
 pub async fn scan_directory_impl(
-    app_handle: tauri::AppHandle,
+    events: crate::scan_events::ScanEvents,
     is_scanning: Arc<std::sync::atomic::AtomicBool>,
     cancel_token: Arc<std::sync::atomic::AtomicBool>,
-    request: ScanRequest,
+    paths: Vec<String>,
+    known: Vec<KnownDemo>,
+    workers: usize,
+    include_subfolders: bool,
 ) -> Result<ScanOutcome, String> {
-    let ScanRequest {
-        scan_id,
-        paths,
-        known,
-        workers,
-        include_subfolders,
-    } = request;
     // ── Reset state flags ─────────────────────────────────────────────────────
     cancel_token.store(false, std::sync::atomic::Ordering::SeqCst);
     is_scanning.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -984,7 +963,6 @@ pub async fn scan_directory_impl(
 
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         use native::patch::scan_demo_for_highlights_with_analysis;
-        use tauri::Emitter;
 
         let mut list = Vec::new();
         let mut dir_stack = Vec::new();
@@ -1039,21 +1017,15 @@ pub async fn scan_directory_impl(
                 if !progress_emit_due(&last_listing_emit, now_ms) {
                     return;
                 }
-                let _ = app_handle.emit(
-                    "scan_progress",
-                    scan_progress_payload(
-                        scan_id,
-                        serde_json::json!({
-                            "scanned": 0,
-                            "found": 0,
-                            "status": listing_status_line(folders, demos),
-                            "cancelled": false,
-                            "listing": true,
-                            "folders": folders,
-                            "demos": demos,
-                        }),
-                    ),
-                );
+                events.emit(serde_json::json!({
+                    "scanned": 0,
+                    "found": 0,
+                    "status": listing_status_line(folders, demos),
+                    "cancelled": false,
+                    "listing": true,
+                    "folders": folders,
+                    "demos": demos,
+                }));
             },
         );
         let cap = listing.cap;
@@ -1062,20 +1034,14 @@ pub async fn scan_directory_impl(
         }
         if !listing.listed {
             // Cancelled while listing: nothing is parsed, nothing added.
-            let _ = app_handle.emit(
-                "scan_progress",
-                scan_progress_payload(
-                    scan_id,
-                    serde_json::json!({
-                        "scanned": 0,
-                        "found": 0,
-                        "status": "Cancelled",
-                        "cancelled": true,
-                        "unchanged": 0,
-                        "skipped": [],
-                    }),
-                ),
-            );
+            events.emit(serde_json::json!({
+                "scanned": 0,
+                "found": 0,
+                "status": "Cancelled",
+                "cancelled": true,
+                "unchanged": 0,
+                "skipped": [],
+            }));
             return Ok(ScanOutcome {
                 demos: Vec::new(),
                 unchanged: 0,
@@ -1086,6 +1052,7 @@ pub async fn scan_directory_impl(
                 not_cached_ms: 0,
                 full_reads: 0,
                 full_read_bytes: 0,
+                skipped: 0,
                 cap,
             });
         }
@@ -1103,21 +1070,15 @@ pub async fn scan_directory_impl(
             if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
                 return;
             }
-            let _ = app_handle.emit(
-                "scan_progress",
-                scan_progress_payload(
-                    scan_id,
-                    serde_json::json!({
-                        "scanned": 0,
-                        "found": 0,
-                        "status": keying_status_line(done, total),
-                        "cancelled": false,
-                        "keying": true,
-                        "keyed": done,
-                        "total": total,
-                    }),
-                ),
-            );
+            events.emit(serde_json::json!({
+                "scanned": 0,
+                "found": 0,
+                "status": keying_status_line(done, total),
+                "cancelled": false,
+                "keying": true,
+                "keyed": done,
+                "total": total,
+            }));
         });
 
         let total_files = list.len() as u32;
@@ -1171,23 +1132,17 @@ pub async fn scan_directory_impl(
             } else if !progress_emit_due(&last_emit_ms, now_ms) {
                 return;
             }
-            let _ = app_handle.emit(
-                "scan_progress",
-                scan_progress_payload(
-                    scan_id,
-                    serde_json::json!({
-                        "scanned": done,
-                        "found": found.load(std::sync::atomic::Ordering::Relaxed),
-                        "status": scan_status_line(done, total_files, cached, current),
-                        "cancelled": false,
-                        "total": total_files,
-                        "cached": cached,
-                        "parsed": parsed.load(std::sync::atomic::Ordering::Relaxed),
-                        "bytes_to_parse": bytes_to_parse,
-                        "bytes_parsed": bytes_parsed.load(std::sync::atomic::Ordering::Relaxed),
-                    }),
-                ),
-            );
+            events.emit(serde_json::json!({
+                "scanned": done,
+                "found": found.load(std::sync::atomic::Ordering::Relaxed),
+                "status": scan_status_line(done, total_files, cached, current),
+                "cancelled": false,
+                "total": total_files,
+                "cached": cached,
+                "parsed": parsed.load(std::sync::atomic::Ordering::Relaxed),
+                "bytes_to_parse": bytes_to_parse,
+                "bytes_parsed": bytes_parsed.load(std::sync::atomic::Ordering::Relaxed),
+            }));
         };
         std::thread::scope(|scope| {
             let worker_count = scan_worker_count(workers, total);
@@ -1322,22 +1277,17 @@ pub async fn scan_directory_impl(
             .collect();
         let was_cancelled = cancel_token.load(std::sync::atomic::Ordering::SeqCst);
         let skipped = skipped_demo_rows(skipped.into_inner().unwrap_or_else(|p| p.into_inner()));
+        let skipped_count = skipped.len() as u32;
 
         // ── Final progress event (complete or cancelled) ────────────────────
-        let _ = app_handle.emit(
-            "scan_progress",
-            scan_progress_payload(
-                scan_id,
-                serde_json::json!({
-                    "scanned": completed.load(std::sync::atomic::Ordering::Relaxed),
-                    "found": results.len() as u32,
-                    "status": if was_cancelled { "Cancelled" } else { "Complete" },
-                    "cancelled": was_cancelled,
-                    "unchanged": unchanged,
-                    "skipped": skipped
-                }),
-            ),
-        );
+        events.emit(serde_json::json!({
+            "scanned": completed.load(std::sync::atomic::Ordering::Relaxed),
+            "found": results.len() as u32,
+            "status": if was_cancelled { "Cancelled" } else { "Complete" },
+            "cancelled": was_cancelled,
+            "unchanged": unchanged,
+            "skipped": skipped
+        }));
 
         Ok(ScanOutcome {
             demos: results,
@@ -1351,6 +1301,7 @@ pub async fn scan_directory_impl(
                 .map_or(0, |t| t.elapsed().as_millis() as u64),
             full_reads: full_reads.load(std::sync::atomic::Ordering::Relaxed),
             full_read_bytes: full_read_bytes.load(std::sync::atomic::Ordering::Relaxed),
+            skipped: skipped_count,
             cap,
         })
     }))

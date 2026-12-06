@@ -37,7 +37,7 @@
     const emitMock = window.__mockEmit;
     window.__mockEmit = (name, payload) => emitMock(
       name,
-      name === 'scan_progress' ? { scanId: window.__scanId, ...payload } : payload,
+      name === 'scan_progress' ? { scan_id: window.__scanId, ...payload } : payload,
     );
     window.__mockInvokeHandlers.queue_match_groups = () =>
       new Promise((resolve) => { window.__finishGrouping = () => resolve({ demos: [], matches: [] }); });

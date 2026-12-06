@@ -7,7 +7,8 @@ const h = vi.hoisted(() => ({
   scans: [],
   onProgress: null,
   ends: [],
-  cancelBtn: { disabled: true, addEventListener: () => {} },
+  cancel: null,
+  cancelBtn: { disabled: true, click: null, addEventListener: (_type, fn) => { h.cancelBtn.click = fn; } },
 }));
 
 vi.mock('@tauri-apps/api/event', () => ({
@@ -20,7 +21,7 @@ vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
   // Each call stays pending until the test settles it.
   scanDirectory: (id, ...rest) => new Promise((resolve) => { h.scans.push({ id, rest, resolve }); }),
-  cancelScan: vi.fn(),
+  cancelScan: (...a) => h.cancel(...a),
   logFrontendEvent: vi.fn(),
 }));
 vi.mock('./master_pane.js', () => ({ renderMasterList: vi.fn() }));
@@ -46,8 +47,8 @@ vi.mock('./queue_progress.js', async (orig) => {
 import { createQueueScan } from './queue_scan.js';
 
 const outcome = { demos: [], unchanged: 0, copies: [], cancelled: false };
-const complete = (scanId, skipped = []) => h.onProgress({
-  payload: { scanId, scanned: 1, found: 0, status: 'Complete', cancelled: false, unchanged: 0, skipped },
+const complete = (scan_id, skipped = []) => h.onProgress({
+  payload: { scan_id, scanned: 1, found: 0, status: 'Complete', cancelled: false, unchanged: 0, skipped },
 });
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -55,6 +56,7 @@ describe('a scan ignores progress events from another scan', () => {
   beforeEach(() => {
     h.scans = [];
     h.ends = [];
+    h.cancel = vi.fn().mockResolvedValue(undefined);
     h.cancelBtn.disabled = true;
     vi.stubGlobal('document', {
       querySelector: (sel) => (sel === '#cancel-scan-btn' ? h.cancelBtn : null),
@@ -113,6 +115,16 @@ describe('a scan ignores progress events from another scan', () => {
     expect(h.ends.at(-1)).not.toMatch(/could not be read/);
   });
 
+  it('Cancel names the scan it was clicked for', async () => {
+    const { triggerAutoScan } = make();
+    const run = triggerAutoScan(['a']);
+    await tick();
+    await h.cancelBtn.click();
+    expect(h.cancel).toHaveBeenCalledWith(h.scans[0].id);
+    h.scans[0].resolve(outcome);
+    await run;
+  });
+
   it('the running scan\'s own final event still counts', async () => {
     const { triggerAutoScan } = make();
     const run = triggerAutoScan(['a']);
@@ -121,6 +133,43 @@ describe('a scan ignores progress events from another scan', () => {
     expect(h.cancelBtn.disabled).toBe(true);
     h.scans[0].resolve(outcome);
     await run;
-    expect(h.ends.at(-1)).toMatch(/1 could not be read/);
+    expect(h.ends.at(-1)).not.toMatch(/could not be read/);
+  });
+
+  it('the end line counts the skipped demos the reply reports, whatever order the events land in', async () => {
+    const { triggerAutoScan } = make();
+    const run = triggerAutoScan(['a']);
+    await tick();
+    // The reply comes first; the final event, if any, trails it.
+    h.scans[0].resolve({ ...outcome, skipped: 2 });
+    await run;
+    expect(h.ends.at(-1)).toMatch(/2 could not be read/);
+  });
+
+  it('a page loaded later starts its ids beyond an earlier one', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_700_000_000_000);
+      const first = make().triggerAutoScan(['a']);
+      await vi.advanceTimersByTimeAsync(0);
+      vi.setSystemTime(1_700_000_005_000);
+      const second = make().triggerAutoScan(['a']);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.scans[1].id).toBeGreaterThan(h.scans[0].id + 1000);
+      h.scans.forEach((s) => s.resolve(outcome));
+      await Promise.all([first, second]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tells the caller which scan it started, so its progress can be told apart', async () => {
+    const { triggerAutoScan } = make();
+    const onScanId = vi.fn();
+    const run = triggerAutoScan(['a'], { onScanId });
+    await tick();
+    expect(onScanId).toHaveBeenCalledWith(h.scans[0].id);
+    h.scans[0].resolve(outcome);
+    await run;
   });
 });
