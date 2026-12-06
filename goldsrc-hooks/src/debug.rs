@@ -147,17 +147,28 @@ pub unsafe fn report(message: &str) {
         _ => String::new(),
     };
 
+    let line = format_line(&timestamp(), &demo, message);
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)
     {
-        let _ = writeln!(
-            file,
-            "[{}]{demo} [dodstudio_goldsrc_hooks] {message}",
-            timestamp()
-        );
+        // Ignored on purpose: a failed log write must not disturb the game.
+        let _ = write_line(&mut file, &line);
     }
+}
+
+/// One whole log line, newline included, so it can go out in a single write.
+fn format_line(timestamp: &str, demo: &str, message: &str) -> String {
+    format!("[{timestamp}]{demo} [dodstudio_goldsrc_hooks] {message}\n")
+}
+
+/// Writes `line` with exactly one `write_all`. `writeln!` on an unbuffered
+/// `File` issues one `WriteFile` per formatted piece, so two threads logging at
+/// once interleaved inside a line (#1777); a single write on a file opened for
+/// append lands whole.
+fn write_line<W: Write>(out: &mut W, line: &str) -> std::io::Result<()> {
+    out.write_all(line.as_bytes())
 }
 
 /// Writes a visual break before a new session's first line, so the log file
@@ -282,6 +293,84 @@ mod tests {
             dir.join("unrelated.log").exists(),
             "must not touch a file outside its own naming pattern"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Records each `write` call, to prove a line goes out in one.
+    #[derive(Default)]
+    struct CountingWriter {
+        calls: Vec<Vec<u8>>,
+    }
+
+    impl Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.calls.push(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_log_line_is_written_in_one_call() {
+        let line = format_line("10:24:25.288", " [demo     2.206]", "hello world");
+        let mut out = CountingWriter::default();
+        write_line(&mut out, &line).unwrap();
+        assert_eq!(
+            out.calls.len(),
+            1,
+            "one write per line, got {:?}",
+            out.calls
+        );
+        assert_eq!(
+            String::from_utf8(out.calls[0].clone()).unwrap(),
+            "[10:24:25.288] [demo     2.206] [dodstudio_goldsrc_hooks] hello world\n"
+        );
+    }
+
+    /// Two threads appending to one file never split each other's lines.
+    #[test]
+    fn lines_from_two_threads_never_interleave() {
+        let dir = scratch("interleave");
+        let path = dir.join("log.txt");
+        const LINES: usize = 2000;
+        let handles: Vec<_> = ["A", "B"]
+            .into_iter()
+            .map(|tag| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let mut file = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&path)
+                        .unwrap();
+                    for i in 0..LINES {
+                        let line = format_line("t", "", &format!("{tag}{i} {}", tag.repeat(200)));
+                        write_line(&mut file, &line).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut count = 0;
+        for line in text.lines() {
+            count += 1;
+            let tag = line
+                .split("] ")
+                .nth(2)
+                .and_then(|m| m.chars().next())
+                .unwrap();
+            assert!(
+                line.starts_with("[t] [dodstudio_goldsrc_hooks] ")
+                    && line.ends_with(&tag.to_string().repeat(200)),
+                "interleaved line: {line}"
+            );
+        }
+        assert_eq!(count, LINES * 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
