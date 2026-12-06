@@ -69,15 +69,22 @@
 //! to clear it as usual. A release later still then reaches the bind
 //! (`-jump` for Space), which does nothing. A key a tool posts to the window
 //! is up on the keyboard the whole time, so after that drop its posted
-//! autorepeat would count as new presses; a down while the key is up stays
-//! the rest of the dropped press ([`posted_repeat`], #1758).
+//! autorepeat would count as new presses. The dropped key waits in
+//! [`UNSEEN_UP`], where a down is still the rest of the press while the key
+//! hasn't been pressed on the keyboard, the review has the keys and the
+//! downs keep coming ([`posted_repeat`], #1758).
 //!
 //! ## Threads
 //!
 //! `HUD_Key_Event` and `HUD_Redraw` run on the engine's thread, every key
 //! and every frame. They read atomics and an `RwLock` the review's poll
 //! writes on the same thread; the answer itself runs from the next poll
-//! ([`take_pending`]), outside the key handler.
+//! ([`take_pending`]), outside the key handler. When the fallback timer
+//! thread runs the poll instead, the key handler and the poll each clear
+//! or set only their own bits of [`HELD`] and [`UNSEEN_UP`] (`fetch_and`,
+//! `fetch_or`), so neither undoes the other; the per-key times and counts
+//! are plain loads and stores, where a lost update only shifts one log
+//! line's count or one hold's end by a frame.
 
 // The draw and the key hook are 32-bit only; a host build compiles the rest
 // for the tests.
@@ -298,24 +305,36 @@ fn decide(down: bool, key: i32, mode: KeyMode, held: u32) -> (bool, Option<Actio
     }
 }
 
-/// `HUD_Key_Event`'s check: `true` swallows the key. One atomic load for a
-/// key that isn't one of ours.
+/// `HUD_Key_Event`'s check: `true` swallows the key. A key that isn't one of
+/// ours costs a lookup in [`all_keys`]; one of ours a few atomic loads, and a
+/// keyboard query only while it is in [`UNSEEN_UP`].
 pub fn key_event(down: i32, key: i32) -> bool {
     let Some((index, _)) = action_for(key) else {
         return false;
     };
     let bit = 1u32 << index;
-    let (repeat, unseen) = posted_repeat(down != 0, bit, UNSEEN_UP.load(Ordering::Relaxed), || {
-        key_is_down(key)
-    });
-    UNSEEN_UP.store(unseen, Ordering::Relaxed);
-    if repeat {
-        return true;
-    }
-    let held = HELD.load(Ordering::Relaxed);
     let mode = KeyMode::from_code(MODE.load(Ordering::Relaxed));
-    let (swallow, action, held) = decide(down != 0, key, mode, held);
-    HELD.store(held, Ordering::Relaxed);
+    if UNSEEN_UP.load(Ordering::Relaxed) & bit != 0 {
+        let now = now_ms();
+        let since = now.wrapping_sub(POSTED_AT[index].load(Ordering::Relaxed));
+        if posted_repeat(down != 0, mode, since, || key_pressed(key)) {
+            POSTED_AT[index].store(now, Ordering::Relaxed);
+            POSTED_COUNT[index].fetch_add(1, Ordering::Relaxed);
+            COUNTED.fetch_or(bit, Ordering::Relaxed);
+            return true;
+        }
+        // Clears only this key's bit: the poll may add another meanwhile.
+        UNSEEN_UP.fetch_and(!bit, Ordering::Relaxed);
+    }
+    let before = HELD.load(Ordering::Relaxed);
+    let (swallow, action, after) = decide(down != 0, key, mode, before);
+    // Only this key's bit changes, set or cleared on its own (Threads).
+    if after & !before != 0 {
+        HELD.fetch_or(after & !before, Ordering::Relaxed);
+    }
+    if before & !after != 0 {
+        HELD.fetch_and(!(before & !after), Ordering::Relaxed);
+    }
     if let Some(action) = action {
         PENDING.store(action.code(), Ordering::Release);
     }
@@ -330,30 +349,73 @@ pub(crate) fn forget_held() {
     UNSEEN_UP.store(0, Ordering::Relaxed);
 }
 
-/// The keys whose held bit [`forget_released`] dropped, until the game sees
-/// their next event.
-static UNSEEN_UP: AtomicU32 = AtomicU32::new(0);
+/// How long a key in [`UNSEEN_UP`] waits for the next down of a posted hold
+/// before its next down counts as a new press. Windows' longest autorepeat
+/// delay is 1 s (the Keyboard control panel's slowest setting), and a key
+/// enters the set at least two frames after its first down, so a tool that
+/// posts the system's autorepeat sends its next down within this (#1758).
+const POSTED_HOLD_GAP_MS: u32 = 1500;
 
-/// Whether a key event is the autorepeat of a press whose bit
-/// [`forget_released`] dropped, and the new [`UNSEEN_UP`] set. A down with no
-/// release seen, while the key is up on the keyboard, is a repeat a tool posts
-/// to the window (AutoHotkey's `ControlSend`, a macro pad's software): it
-/// never holds the key down, so without this a held X posted that way toggled
-/// X-ray every couple of frames (#1758). A real press after a release the game
-/// missed (#1320) finds the key down and counts. A repeat keeps the key in
-/// the set, so the rest of the posted hold is swallowed here and the drop is
-/// logged once, not every other frame; the posted release, or a real press,
-/// ends it. `is_down` is asked only for a key in the set, so a key out of it
-/// costs one atomic load.
-fn posted_repeat(down: bool, bit: u32, unseen: u32, is_down: impl FnOnce() -> bool) -> (bool, u32) {
-    if unseen & bit == 0 {
-        return (false, unseen);
-    }
-    if down && !is_down() {
-        (true, unseen)
-    } else {
-        (false, unseen & !bit)
-    }
+/// Whether a down for a key in [`UNSEEN_UP`] is the rest of a posted hold:
+/// `true` swallows it and keeps the key in the set, `false` takes the key out
+/// and lets the event through to [`decide`].
+///
+/// A tool that posts keys to the window (AutoHotkey's `ControlSend`, a macro
+/// pad's software) never holds the key down on the keyboard, so after
+/// [`forget_released`] dropped the press's held bit, its autorepeat would
+/// count as new presses: a held X posted that way toggled X-ray every couple
+/// of frames (#1758). It is a repeat only while all of these hold:
+/// - a down: a release, posted or real, ends the hold;
+/// - the review has the keys (`mode` not `Off`): after the review ends, Y
+///   opens chat and Space jumps again;
+/// - the last down of the hold came within [`POSTED_HOLD_GAP_MS`]
+///   (`since_ms`): a tool's next press after a pause, with no release posted
+///   in between, counts;
+/// - `pressed` says the key hasn't been down on the keyboard since the last
+///   look: a real press after a release the game missed (#1320) counts, a
+///   quick tap already let go included ([`key_pressed`]).
+fn posted_repeat(down: bool, mode: KeyMode, since_ms: u32, pressed: impl FnOnce() -> bool) -> bool {
+    down && mode != KeyMode::Off && since_ms <= POSTED_HOLD_GAP_MS && !pressed()
+}
+
+/// The keys of [`UNSEEN_UP`] whose posted hold is over by the poll's look:
+/// pressed on the keyboard since the last look, or no down for longer than
+/// [`POSTED_HOLD_GAP_MS`]. `since_ms` gives each key's time since its last
+/// down (by its place in [`all_keys`]).
+fn ended_holds(unseen: u32, since_ms: impl Fn(usize) -> u32, pressed: impl Fn(i32) -> bool) -> u32 {
+    all_keys()
+        .enumerate()
+        .filter(|(i, k)| {
+            unseen & (1 << i) != 0 && (since_ms(*i) > POSTED_HOLD_GAP_MS || pressed(k.code))
+        })
+        .fold(0, |ended, (i, _)| ended | 1 << i)
+}
+
+/// How many keys the review takes: [`all_keys`]' length.
+const KEY_COUNT: usize = KEYS_LIST.len() + 2 + SPEED_KEYS.len();
+
+/// The keys whose held bit [`forget_released`] dropped while the game saw no
+/// release: the next down of one is weighed by [`posted_repeat`] (#1758).
+static UNSEEN_UP: AtomicU32 = AtomicU32::new(0);
+/// Per key (its place in [`all_keys`]): when it entered [`UNSEEN_UP`] or the
+/// last down [`posted_repeat`] swallowed, in [`now_ms`].
+static POSTED_AT: [AtomicU32; KEY_COUNT] = [const { AtomicU32::new(0) }; KEY_COUNT];
+/// Per key: the downs swallowed as one posted hold, for its log line.
+static POSTED_COUNT: [AtomicU32; KEY_COUNT] = [const { AtomicU32::new(0) }; KEY_COUNT];
+/// The keys with a [`POSTED_COUNT`] not yet logged as ended, so the poll
+/// looks at none while no posted hold has been seen.
+static COUNTED: AtomicU32 = AtomicU32::new(0);
+/// The keys whose posted hold has had its first log line.
+static LOGGED: AtomicU32 = AtomicU32::new(0);
+
+/// Milliseconds since the first call; wraps after 49 days, which the
+/// `wrapping_sub` of its callers handles.
+fn now_ms() -> u32 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u32
 }
 
 /// The Windows virtual-key code of an engine key number: a letter's is its
@@ -404,12 +466,28 @@ fn key_is_down(key: i32) -> bool {
     virtual_key(key).is_none_or(|vk| unsafe { GetAsyncKeyState(vk) } < 0)
 }
 
+/// Whether the key is down on the keyboard now or was pressed since the last
+/// query of it: `GetAsyncKeyState`'s low bit, so a real tap let go before
+/// the engine handled its down still counts (#1758). A key a tool posts to
+/// the window sets neither. Another program's query can take the low bit
+/// first; the poll looks at every key of [`UNSEEN_UP`] each frame, so a tap
+/// lost that way still has to fit between two frames. A key with no
+/// virtual-key code counts as pressed, so it never enters a posted hold.
+fn key_pressed(key: i32) -> bool {
+    // Safety: a plain query.
+    virtual_key(key).is_none_or(|vk| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8001 != 0)
+}
+
 /// Drops the [`HELD`] bit of every taken key found up at two polls in a row
 /// (#1320), whose release went to the menu or a loading demo instead of
-/// here. Called every frame by the review's poll; one atomic load while no
-/// taken key is down. The drop clears only its own bits, so a press taken
-/// meanwhile (from the fallback timer thread's poll) keeps its bit.
+/// here, and ends the posted holds [`ended_holds`] finds over (#1758).
+/// Called every frame by the review's poll; three atomic loads while no
+/// taken key is down and no posted hold is on. The drop clears only its own
+/// bits, so a press taken meanwhile (from the fallback timer thread's poll)
+/// keeps its bit.
 pub(crate) fn forget_released() {
+    end_posted_holds();
+    report_posted_holds();
     let held = HELD.load(Ordering::Relaxed);
     if held == 0 {
         UP_ONCE.store(0, Ordering::Relaxed);
@@ -421,18 +499,79 @@ pub(crate) fn forget_released() {
         return;
     }
     HELD.fetch_and(!drop, Ordering::Relaxed);
+    let now = now_ms();
+    for (i, _) in all_keys().enumerate().filter(|(i, _)| drop & (1 << i) != 0) {
+        POSTED_AT[i].store(now, Ordering::Relaxed);
+    }
     UNSEEN_UP.fetch_or(drop, Ordering::Relaxed);
-    let names: Vec<&str> = all_keys()
-        .enumerate()
-        .filter(|(i, _)| drop & (1 << i) != 0)
-        .map(|(_, k)| k.label)
-        .collect();
     unsafe {
         crate::debug::report(&format!(
-            "review_keys: {} is up but its release hasn't reached the game; its next press counts (#1320)",
-            names.join(", ")
+            "review_keys: {} is up but its release hasn't reached the game; its next real press, \
+             or a down after a pause, counts (#1320, #1758)",
+            key_names(drop)
         ))
     };
+}
+
+/// Takes out of [`UNSEEN_UP`] every key whose posted hold is over.
+fn end_posted_holds() {
+    let unseen = UNSEEN_UP.load(Ordering::Relaxed);
+    if unseen == 0 {
+        return;
+    }
+    let now = now_ms();
+    let since = |i: usize| now.wrapping_sub(POSTED_AT[i].load(Ordering::Relaxed));
+    let ended = ended_holds(unseen, since, key_pressed);
+    if ended != 0 {
+        UNSEEN_UP.fetch_and(!ended, Ordering::Relaxed);
+    }
+}
+
+/// Logs a posted hold once as it starts being swallowed and once as it ends,
+/// with how many downs it took, instead of one line per down (#873, #1758).
+fn report_posted_holds() {
+    let counted = COUNTED.load(Ordering::Relaxed);
+    if counted == 0 {
+        return;
+    }
+    let unseen = UNSEEN_UP.load(Ordering::Relaxed);
+    let logged = LOGGED.load(Ordering::Relaxed);
+    let started = counted & unseen & !logged;
+    if started != 0 {
+        LOGGED.fetch_or(started, Ordering::Relaxed);
+        unsafe {
+            crate::debug::report(&format!(
+                "review_keys: {} keeps coming with the key up on the keyboard (a tool posting it?); \
+                 its repeats are taken as the one press (#1758)",
+                key_names(started)
+            ))
+        };
+    }
+    for (i, key) in all_keys().enumerate() {
+        let bit = 1u32 << i;
+        if counted & bit == 0 || unseen & bit != 0 {
+            continue;
+        }
+        COUNTED.fetch_and(!bit, Ordering::Relaxed);
+        LOGGED.fetch_and(!bit, Ordering::Relaxed);
+        let downs = POSTED_COUNT[i].swap(0, Ordering::Relaxed);
+        unsafe {
+            crate::debug::report(&format!(
+                "review_keys: {}'s posted hold ended; {downs} repeats taken as one press (#1758)",
+                key.label
+            ))
+        };
+    }
+}
+
+/// The labels of the keys in `bits`, joined by commas.
+fn key_names(bits: u32) -> String {
+    all_keys()
+        .enumerate()
+        .filter(|(i, _)| bits & (1 << i) != 0)
+        .map(|(_, k)| k.label)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The action a key asked for since the last poll.

@@ -69,39 +69,149 @@ fn a_taken_press_stays_taken_until_its_release() {
     assert_eq!(decide(true, Y, KeyMode::Off, 0), (false, None, 0));
 }
 
+const X: i32 = b'x' as i32;
+const NOT_PRESSED: fn() -> bool = || false;
+
 #[test]
-fn a_posted_hold_stays_one_press_after_its_bit_is_dropped() {
+fn a_posted_repeat_while_the_key_is_up_is_the_rest_of_the_press() {
     // #1758: X posted every 33 ms with no release, the key up on the
-    // keyboard. forget_released dropped X's held bit (it reads the key up).
-    let bit = 1u32 << action_for(i32::from(b'x')).unwrap().0;
-    let up = || false;
-    // Every posted repeat is the rest of that press, and X stays in the set.
-    for _ in 0..120 {
-        assert_eq!(posted_repeat(true, bit, bit, up), (true, bit));
-    }
-    // The posted release ends it, and the next posted press counts.
-    assert_eq!(posted_repeat(false, bit, bit, up), (false, 0));
-    assert_eq!(posted_repeat(true, bit, 0, up), (false, 0));
+    // keyboard, after forget_released dropped X's held bit.
+    assert!(posted_repeat(true, KeyMode::Live, 33, NOT_PRESSED));
+    assert!(posted_repeat(true, KeyMode::Lockout, 33, NOT_PRESSED));
+    assert!(posted_repeat(true, KeyMode::Locked, 33, NOT_PRESSED));
+    // Windows' slowest autorepeat delay, the first repeat after the drop.
+    assert!(posted_repeat(true, KeyMode::Live, 1000, NOT_PRESSED));
 }
 
 #[test]
-fn a_real_press_after_a_missed_release_still_counts() {
+fn a_release_ends_a_posted_hold() {
+    assert!(!posted_repeat(false, KeyMode::Live, 33, NOT_PRESSED));
+}
+
+#[test]
+fn a_down_after_a_pause_is_a_new_press() {
+    // A tool that posts X with no release, then X again 2 s later.
+    assert!(!posted_repeat(true, KeyMode::Live, 2000, NOT_PRESSED));
+    assert!(!posted_repeat(
+        true,
+        KeyMode::Live,
+        POSTED_HOLD_GAP_MS + 1,
+        NOT_PRESSED
+    ));
+    assert!(posted_repeat(
+        true,
+        KeyMode::Live,
+        POSTED_HOLD_GAP_MS,
+        NOT_PRESSED
+    ));
+}
+
+#[test]
+fn a_posted_hold_is_not_swallowed_once_the_review_ends() {
+    // Y opens chat and Space jumps again with no review on.
+    assert!(!posted_repeat(true, KeyMode::Off, 33, NOT_PRESSED));
+}
+
+#[test]
+fn a_real_press_after_a_missed_release_counts() {
     // #1320: the release went to the menu; the next press is real, so the
-    // key reads down when its down arrives.
-    let y_bit = 1u32 << action_for(Y).unwrap().0;
-    let x_bit = 1u32 << action_for(i32::from(b'x')).unwrap().0;
-    assert_eq!(
-        posted_repeat(true, y_bit, y_bit | x_bit, || true),
-        (false, x_bit)
-    );
-    // A key outside the set never asks the keyboard.
+    // key reads down, or pressed since the last look for a quick tap
+    // already let go, when its down arrives.
+    assert!(!posted_repeat(true, KeyMode::Live, 33, || true));
+}
+
+#[test]
+fn the_keyboard_is_asked_only_for_a_down_that_could_be_a_repeat() {
     let asked = std::cell::Cell::new(false);
     let ask = || {
         asked.set(true);
         false
     };
-    assert_eq!(posted_repeat(true, y_bit, x_bit, ask), (false, x_bit));
+    assert!(!posted_repeat(false, KeyMode::Live, 33, ask));
+    assert!(!posted_repeat(true, KeyMode::Off, 33, ask));
+    assert!(!posted_repeat(true, KeyMode::Live, 2000, ask));
     assert!(!asked.get());
+}
+
+#[test]
+fn the_poll_ends_holds_that_were_pressed_or_went_quiet() {
+    let bit = |key: i32| 1u32 << action_for(key).unwrap().0;
+    let unseen = bit(X) | bit(Y) | bit(b'n' as i32);
+    let x_index = action_for(X).unwrap().0;
+    // X went quiet, Y was pressed on the keyboard, N is still being posted.
+    let since = |i: usize| {
+        if i == x_index {
+            POSTED_HOLD_GAP_MS + 1
+        } else {
+            33
+        }
+    };
+    let pressed = |key: i32| key == Y;
+    assert_eq!(ended_holds(unseen, since, pressed), bit(X) | bit(Y));
+    // A key outside the set is never looked at.
+    assert_eq!(ended_holds(0, |_| u32::MAX, |_| true), 0);
+}
+
+#[test]
+fn key_count_is_the_number_of_keys() {
+    assert_eq!(all_keys().count(), KEY_COUNT);
+    assert!(KEY_COUNT <= 32, "one bit per key in a u32");
+}
+
+/// The tests that drive [`key_event`] and [`forget_released`] through the
+/// real statics, one at a time.
+static STATICS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn reset_statics(mode: KeyMode) {
+    HELD.store(0, Ordering::Relaxed);
+    UNSEEN_UP.store(0, Ordering::Relaxed);
+    UP_ONCE.store(0, Ordering::Relaxed);
+    COUNTED.store(0, Ordering::Relaxed);
+    LOGGED.store(0, Ordering::Relaxed);
+    PENDING.store(0, Ordering::Relaxed);
+    MODE.store(mode.code(), Ordering::Relaxed);
+}
+
+/// What the key hook and the poll do with a hold a tool posts: X's down,
+/// then the two polls that find X up on the keyboard (nobody presses X
+/// while the tests run) and drop its held bit, then 120 posted repeats.
+fn posted_hold_through_the_drop(key: i32) -> Vec<Action> {
+    let mut actions = Vec::new();
+    assert!(key_event(1, key));
+    actions.extend(take_pending());
+    forget_released();
+    forget_released();
+    assert_eq!(HELD.load(Ordering::Relaxed), 0, "the held bit is dropped");
+    for _ in 0..120 {
+        assert!(key_event(1, key), "a posted repeat is swallowed");
+        actions.extend(take_pending());
+        forget_released();
+    }
+    actions
+}
+
+#[test]
+fn a_posted_hold_toggles_xray_once_through_the_key_hook() {
+    let _one = STATICS.lock().unwrap_or_else(|e| e.into_inner());
+    reset_statics(KeyMode::Live);
+    assert_eq!(posted_hold_through_the_drop(X), vec![Action::Xray]);
+    // The posted release reaches the game (its bind does nothing), and the
+    // tool's next press toggles again.
+    assert!(!key_event(0, X));
+    assert!(key_event(1, X));
+    assert_eq!(take_pending(), Some(Action::Xray));
+    reset_statics(KeyMode::Off);
+}
+
+#[test]
+fn a_posted_hold_left_over_goes_to_the_game_once_the_review_ends() {
+    let _one = STATICS.lock().unwrap_or_else(|e| e.into_inner());
+    reset_statics(KeyMode::Live);
+    assert_eq!(posted_hold_through_the_drop(Y), vec![Action::Yes]);
+    MODE.store(KeyMode::Off.code(), Ordering::Relaxed);
+    assert!(!key_event(1, Y), "Y opens chat again");
+    assert_eq!(UNSEEN_UP.load(Ordering::Relaxed), 0);
+    reset_statics(KeyMode::Off);
 }
 
 #[test]
