@@ -69,6 +69,332 @@ fn a_taken_press_stays_taken_until_its_release() {
     assert_eq!(decide(true, Y, KeyMode::Off, 0), (false, None, 0));
 }
 
+const X: i32 = b'x' as i32;
+const NOT_PRESSED: fn() -> bool = || false;
+
+#[test]
+fn a_posted_repeat_while_the_key_is_up_is_the_rest_of_the_press() {
+    // #1758: X posted every 33 ms with no release, the key up on the
+    // keyboard, after forget_released dropped X's held bit.
+    assert!(posted_repeat(true, 33, NOT_PRESSED));
+}
+
+#[test]
+fn the_first_repeat_after_windows_slowest_delay_is_still_the_hold() {
+    assert!(posted_repeat(true, 1000, NOT_PRESSED));
+}
+
+#[test]
+fn a_release_ends_a_posted_hold() {
+    assert!(!posted_repeat(false, 33, NOT_PRESSED));
+}
+
+#[test]
+fn a_down_after_a_pause_is_a_new_press() {
+    // A tool that posts X with no release, then X again 2 s later.
+    assert!(!posted_repeat(true, POSTED_HOLD_GAP_MS + 1, NOT_PRESSED));
+    assert!(posted_repeat(true, POSTED_HOLD_GAP_MS, NOT_PRESSED));
+}
+
+#[test]
+fn a_real_press_after_a_missed_release_counts() {
+    // #1320: the release went to the menu; the next press is real, so the
+    // key reads down, or pressed since the last look for a quick tap
+    // already let go, when its down arrives.
+    assert!(!posted_repeat(true, 33, || true));
+}
+
+#[test]
+fn the_keyboard_is_asked_only_for_a_down_that_could_be_a_repeat() {
+    let asked = std::cell::Cell::new(false);
+    let ask = || {
+        asked.set(true);
+        false
+    };
+    assert!(!posted_repeat(false, 33, ask));
+    assert!(!posted_repeat(true, 2000, ask));
+    assert!(!asked.get());
+}
+
+fn bit_of(key: i32) -> u32 {
+    1 << action_for(key).unwrap().0
+}
+
+#[test]
+fn the_poll_ends_a_hold_that_went_quiet() {
+    let since = |_| POSTED_HOLD_GAP_MS + 1;
+    assert_eq!(ended_holds(bit_of(X), since, |_| false), bit_of(X));
+    assert_eq!(ended_holds(bit_of(X), |_| 33, |_| false), 0);
+}
+
+#[test]
+fn the_poll_ends_a_hold_whose_key_was_pressed() {
+    let pressed = |key: i32| key == Y;
+    let unseen = bit_of(X) | bit_of(Y);
+    assert_eq!(ended_holds(unseen, |_| 33, pressed), bit_of(Y));
+}
+
+#[test]
+fn the_poll_looks_only_at_keys_in_the_set() {
+    assert_eq!(ended_holds(0, |_| u32::MAX, |_| true), 0);
+}
+
+#[test]
+fn a_highlight_loading_stops_the_posted_holds_clock() {
+    assert_eq!(paused_ms(5000, KeyMode::Locked), 5000);
+    assert_eq!(paused_ms(16, KeyMode::Locked), 16);
+}
+
+#[test]
+fn a_long_frame_counts_only_its_first_250_ms() {
+    assert_eq!(paused_ms(4000, KeyMode::Live), 4000 - MAX_FRAME_MS);
+    assert_eq!(paused_ms(16, KeyMode::Live), 0);
+    assert_eq!(paused_ms(4000, KeyMode::Off), 4000 - MAX_FRAME_MS);
+}
+
+#[test]
+fn a_posted_hold_seen_starting_ends_with_its_time_and_count() {
+    assert_eq!(
+        posted_hold_end_line("X", 240, 4.04, true),
+        "review_keys: X's posted hold ended after 4.0 s; 240 key-down events taken as one press (#1758)"
+    );
+}
+
+#[test]
+fn a_posted_hold_ended_before_its_start_line_gets_one_line() {
+    assert_eq!(
+        posted_hold_end_line("Y", 1, 0.0, false),
+        "review_keys: Y came with the key up on the keyboard (a tool posting it?); 1 key-down event over 0.0 s taken as one press (#1758)"
+    );
+}
+
+#[test]
+fn key_count_is_the_number_of_keys() {
+    assert_eq!(all_keys().count(), KEY_COUNT);
+    assert!(KEY_COUNT <= 32, "one bit per key in a u32");
+}
+
+/// The tests that drive [`key_event_with`] and [`forget_released_with`]
+/// through the module's statics, one at a time.
+static STATICS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A clock that moves only when told, a keyboard on which nothing is down
+/// unless `pressed` is set, and a log kept in memory.
+struct FakeInputs {
+    now: std::cell::Cell<u32>,
+    pressed: std::cell::Cell<bool>,
+    lines: std::cell::RefCell<Vec<String>>,
+}
+
+impl FakeInputs {
+    fn new() -> Self {
+        // Far from 0, so a time never stored reads as long ago.
+        FakeInputs {
+            now: std::cell::Cell::new(100_000),
+            pressed: std::cell::Cell::new(false),
+            lines: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+
+    fn wait(&self, ms: u32) {
+        self.now.set(self.now.get().wrapping_add(ms));
+    }
+
+    fn logged(&self, part: &str) -> bool {
+        self.lines.borrow().iter().any(|l| l.contains(part))
+    }
+}
+
+impl Inputs for FakeInputs {
+    fn now_ms(&self) -> u32 {
+        self.now.get()
+    }
+    fn is_down(&self, _key: i32) -> bool {
+        false
+    }
+    fn pressed(&self, _key: i32) -> bool {
+        self.pressed.get()
+    }
+    fn report(&self, line: &str) {
+        self.lines.borrow_mut().push(line.to_string());
+    }
+}
+
+/// Locks the statics and starts them as the game does, the review in `mode`.
+fn fresh_statics(mode: KeyMode) -> std::sync::MutexGuard<'static, ()> {
+    let one = STATICS.lock().unwrap_or_else(|e| e.into_inner());
+    for word in [
+        &HELD, &UNSEEN_UP, &UP_ONCE, &COUNTED, &LOGGED, &PENDING, &LAST_POLL,
+    ] {
+        word.store(0, Ordering::Relaxed);
+    }
+    for per_key in [&POSTED_AT, &POSTED_COUNT, &POSTED_SINCE] {
+        per_key.iter().for_each(|w| w.store(0, Ordering::Relaxed));
+    }
+    MODE.store(mode.code(), Ordering::Relaxed);
+    one
+}
+
+/// One frame: the poll, then 33 ms pass.
+fn frame(inputs: &FakeInputs) {
+    forget_released_with(inputs);
+    inputs.wait(33);
+}
+
+/// A tool's hold of `key`: its first down, the two frames that find the key
+/// up on the keyboard and drop its held bit, then a posted repeat and a
+/// frame every 33 ms, 120 of them (about 4 s, longer than the gap). Returns
+/// the actions the key asked for.
+fn posted_hold(inputs: &FakeInputs, key: i32) -> Vec<Action> {
+    let mut actions = Vec::new();
+    assert!(key_event_with(inputs, true, key));
+    actions.extend(take_pending());
+    frame(inputs);
+    frame(inputs);
+    for _ in 0..120 {
+        assert!(
+            key_event_with(inputs, true, key),
+            "a posted repeat is swallowed"
+        );
+        actions.extend(take_pending());
+        frame(inputs);
+    }
+    actions
+}
+
+#[test]
+fn a_posted_hold_toggles_xray_once_through_the_key_hook() {
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    assert_eq!(posted_hold(&inputs, X), vec![Action::Xray]);
+}
+
+#[test]
+fn the_tools_next_press_after_its_posted_release_toggles_again() {
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    posted_hold(&inputs, X);
+    assert!(
+        !key_event_with(&inputs, false, X),
+        "the release's bind does nothing"
+    );
+    assert!(key_event_with(&inputs, true, X));
+    assert_eq!(take_pending(), Some(Action::Xray));
+}
+
+#[test]
+fn a_release_that_reaches_the_game_clears_the_held_bit() {
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    key_event_with(&inputs, true, X);
+    assert_eq!(HELD.load(Ordering::Relaxed), bit_of(X));
+    assert!(key_event_with(&inputs, false, X));
+    assert_eq!(HELD.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn a_posted_answer_hold_stays_one_press_once_the_review_ends() {
+    // The last highlight's answer ends the review; the tool's Y keeps
+    // coming and must not open chat.
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    posted_hold(&inputs, Y);
+    MODE.store(KeyMode::Off.code(), Ordering::Relaxed);
+    assert!(key_event_with(&inputs, true, Y));
+}
+
+#[test]
+fn the_poll_ends_a_posted_hold_once_it_goes_quiet() {
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    posted_hold(&inputs, X);
+    // Frames go on with no down: 1.5 s of them leave X in the set, one
+    // more ends its hold.
+    for _ in 0..POSTED_HOLD_GAP_MS / 33 - 1 {
+        frame(&inputs);
+    }
+    assert_eq!(UNSEEN_UP.load(Ordering::Relaxed), bit_of(X));
+    frame(&inputs);
+    frame(&inputs);
+    assert_eq!(UNSEEN_UP.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn a_posted_hold_across_a_highlight_load_stays_one_press() {
+    // Space moved the review to another demo: the frames stop for the load
+    // and the tool's downs wait in the window's queue.
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    posted_hold(&inputs, X);
+    MODE.store(KeyMode::Locked.code(), Ordering::Relaxed);
+    inputs.wait(5000);
+    frame(&inputs);
+    assert!(key_event_with(&inputs, true, X));
+    assert_eq!(take_pending(), None);
+}
+
+#[test]
+fn a_posted_hold_through_a_load_stays_in_the_set_frame_after_frame() {
+    // The frames of a load are Locked, and the tool's downs land between
+    // them: the clock's pause must not move a down's time past now, which
+    // ended the hold at every frame in game (one log line per down).
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    posted_hold(&inputs, X);
+    MODE.store(KeyMode::Locked.code(), Ordering::Relaxed);
+    for _ in 0..60 {
+        inputs.wait(10);
+        assert!(key_event_with(&inputs, true, X));
+        inputs.wait(23);
+        forget_released_with(&inputs);
+        assert_eq!(UNSEEN_UP.load(Ordering::Relaxed), bit_of(X));
+    }
+    assert_eq!(take_pending(), None);
+}
+
+#[test]
+fn a_long_frame_does_not_end_a_posted_hold() {
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    posted_hold(&inputs, X);
+    inputs.wait(4000);
+    frame(&inputs);
+    assert!(key_event_with(&inputs, true, X));
+    assert_eq!(take_pending(), None);
+}
+
+#[test]
+fn a_real_press_ends_a_posted_hold_and_counts() {
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    posted_hold(&inputs, X);
+    inputs.pressed.set(true);
+    assert!(key_event_with(&inputs, true, X));
+    assert_eq!(take_pending(), Some(Action::Xray));
+}
+
+#[test]
+fn a_posted_hold_logs_its_start() {
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    posted_hold(&inputs, X);
+    assert!(inputs.logged("X keeps coming with the key up on the keyboard"));
+}
+
+#[test]
+fn a_posted_hold_logs_its_end_with_its_count_and_time() {
+    let _one = fresh_statics(KeyMode::Live);
+    let inputs = FakeInputs::new();
+    posted_hold(&inputs, X);
+    key_event_with(&inputs, false, X);
+    frame(&inputs);
+    // 120 repeats 33 ms apart: 119 gaps from the first to the last.
+    let seconds = 119.0 * 33.0 / 1000.0;
+    assert!(inputs.logged(&format!(
+        "X's posted hold ended after {seconds:.1} s; 120 key-down events taken as one press"
+    )));
+}
+
 #[test]
 fn a_press_during_the_lockout_is_taken_but_does_nothing() {
     // The second press of a double Y: neither an answer nor chat.
