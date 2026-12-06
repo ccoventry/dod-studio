@@ -1,4 +1,4 @@
-"""crash_report.py's log reading: hangs and slow loads (#1557).
+"""crash_report.py's log reading: hangs and slow loads (#1557), and known hook-DLL reads (#1783).
 
 usage: python -I test_crash_report.py
 """
@@ -9,7 +9,7 @@ import unittest
 # `python -I` leaves the script folder off sys.path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from crash_report import SLOW_LOAD_WHERE, log_crashes
+from crash_report import SLOW_LOAD_WHERE, known, log_crashes
 
 START = "[02:49:17.271] [dodstudio_goldsrc_hooks] goldsrc-hooks worker thread started"
 SLOW = ("[02:49:53.666] [demo     9.871] [dodstudio_goldsrc_hooks] SLOW-LOAD: no frame for 20.2 s, but the "
@@ -45,6 +45,18 @@ class SlowLoadTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0][4], "freeze: no frame for 40.0 s")
         self.assertIn("came back after 47.0 s", found[0][5])
+
+
+class KnownHookReadTests(unittest.TestCase):
+    def test_a_hook_dll_read_of_0xbb8_is_the_local_player_before_a_level(self):
+        note = known("dodstudio_goldsrc_hooks.dll+0x73e29", "reading 0xbb8")
+        self.assertTrue(note.startswith("#1783"))
+
+    def test_the_same_read_in_another_module_is_not_claimed(self):
+        self.assertTrue(known("client.dll+0x1234", "reading 0xbb8").startswith("NOT KNOWN"))
+
+    def test_a_hook_dll_crash_with_no_detail_is_not_known(self):
+        self.assertTrue(known("dodstudio_goldsrc_hooks.dll+0x10", None).startswith("NOT KNOWN"))
 
 
 if __name__ == "__main__":

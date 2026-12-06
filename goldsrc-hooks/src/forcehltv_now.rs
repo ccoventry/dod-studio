@@ -536,11 +536,7 @@ fn see() -> Seen {
 
 /// The local player's entity index, or `None` with no level up.
 fn local_player() -> Option<i32> {
-    let engfuncs = crate::engine::engfuncs()?;
-    // Safety: the engine's own accessor, on the engine thread; the result is
-    // the local player's `cl_entity_t`, or null with no level loaded.
-    let local = unsafe { (engfuncs.get_local_player)() } as *const crate::engine::ClEntityS;
-    (!local.is_null()).then(|| unsafe { (*local).index })
+    crate::engine::local_player().map(|e| e.index)
 }
 
 /// Pauses the demo if it plays. True when it had to.

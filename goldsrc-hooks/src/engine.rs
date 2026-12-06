@@ -96,6 +96,33 @@ pub fn engfuncs() -> Option<&'static ClEngineFuncsPartial> {
     }
 }
 
+/// The local player's `cl_entity_t` (`gEngfuncs.GetLocalPlayer`), or `None`
+/// when there is none to read.
+///
+/// The engine's `GetLocalPlayer` returns `cl_entities + cl.playernum + 1`
+/// without checking the array: before the first level of a session allocates
+/// it, that is a null base plus one or more 3000-byte entities (`0xbb8` for
+/// slot 0), never null. A null check alone lets that through and the read
+/// takes the game down (#1783: `dem_forcehltv 1` typed before the first demo,
+/// `reading 0xbb8`), so the whole entity must be readable memory.
+pub fn local_player() -> Option<&'static ClEntityS> {
+    let engfuncs = engfuncs()?;
+    // Safety: the engine's own accessor, called on the engine thread; it
+    // computes a pointer and reads nothing.
+    let local = unsafe { (engfuncs.get_local_player)() } as usize;
+    entity_at(local)
+}
+
+/// The `cl_entity_t` at `address`, if all of it is readable memory.
+fn entity_at(address: usize) -> Option<&'static ClEntityS> {
+    if address == 0 || !crate::crash::readable(address, size_of::<ClEntityS>()) {
+        return None;
+    }
+    // Safety: readable for the struct's whole size, checked above; the
+    // engine keeps it for the life of the level.
+    Some(unsafe { &*(address as *const ClEntityS) })
+}
+
 /// Returns the captured studio-model engine interface, once the engine has
 /// called `client.dll`'s `HUD_GetStudioModelInterface` through our trampoline.
 /// `None` before that.
@@ -106,5 +133,33 @@ pub fn engine_studio() -> Option<&'static EngineStudioApiPartial> {
     } else {
         // Safety: same guarantee as `engfuncs()` above.
         Some(unsafe { &*ptr })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `GetLocalPlayer` returns before the first level: slot 0 off a
+    /// null `cl_entities`. Reading it was the #1783 crash.
+    #[test]
+    fn an_entity_computed_off_a_null_array_is_not_read() {
+        assert!(entity_at(0xbb8).is_none());
+        assert!(entity_at(31 * 0xbb8 + 0xbb8).is_none());
+    }
+
+    #[test]
+    fn a_null_entity_is_not_read() {
+        assert!(entity_at(0).is_none());
+    }
+
+    #[test]
+    fn a_live_entity_is_read() {
+        // Safety: a plain `repr(C)` mirror of integers, floats and pointers,
+        // for which all zeroes is a valid value.
+        let mut entity: Box<ClEntityS> = Box::new(unsafe { std::mem::zeroed() });
+        entity.index = 7;
+        let address = std::ptr::from_ref::<ClEntityS>(&entity) as usize;
+        assert_eq!(entity_at(address).map(|e| e.index), Some(7));
     }
 }
