@@ -70,6 +70,12 @@ class AreaTests(unittest.TestCase):
     def test_python_tools_run_only_the_python_job(self):
         self.assertEqual(on(["tools/agent-kit/merge_train.py"]), {"web_python"})
 
+    def test_hook_tools_python_runs_the_python_job(self):
+        # Its Hook tools tests step runs goldsrc-hooks/tools/'s tests (#1780);
+        # rust and hooks come from the goldsrc-hooks/ prefix (#1798).
+        self.assertIn("web_python", on(["goldsrc-hooks/tools/game_probe.py"]))
+        self.assertIn("web_python", on(["goldsrc-hooks/tools/test_name_hw_dll.py"]))
+
     def test_windows_separators_are_normalised(self):
         self.assertEqual(on(["studio\\src\\main.js"]), {"frontend"})
 

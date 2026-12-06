@@ -77,5 +77,15 @@ class SpectateTests(unittest.TestCase):
         self.assertIn("last seen: 2", err)
 
 
+class PreflightTests(unittest.TestCase):
+    def test_off_windows_it_refuses_before_any_win32_call(self):
+        with mock.patch.object(game_probe, "WINDOWS", False), \
+                mock.patch.object(game_probe, "check_account") as account:
+            with self.assertRaises(game_probe.Refused) as caught:
+                game_probe.preflight(mock.Mock())
+        self.assertIn("only runs on Windows", str(caught.exception))
+        account.assert_not_called()
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

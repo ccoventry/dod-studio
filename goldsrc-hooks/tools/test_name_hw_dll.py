@@ -1,16 +1,12 @@
-"""name_hw_dll.py's pure parts: merging per-.so maps and checking a merged map.
+"""name_hw_dll.py's pure parts (engine_map_merge.py): merging per-.so maps and checking a merged map.
 
-usage: python -m unittest test_name_hw_dll   (from this folder; skipped without pefile/capstone/pyelftools)
+usage: python -m unittest test_name_hw_dll   (from this folder; standard library only, so CI runs it, #1780)
 """
 import unittest
 
-try:
-    from name_hw_dll import check_merged, merge_maps
-except (ImportError, SystemExit):  # libraries missing: survey_hw_dll sys.exits on import
-    check_merged = merge_maps = None
+from engine_map_merge import check_merged, merge_maps
 
 
-@unittest.skipIf(merge_maps is None, "needs pefile, capstone and pyelftools")
 class MergeTests(unittest.TestCase):
     def test_first_listed_wins_and_disagreements_are_reported(self):
         merged, disagree = merge_maps([{1: "A", 2: "B"}, {2: "C", 3: "D"}])

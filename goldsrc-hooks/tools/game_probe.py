@@ -205,6 +205,10 @@ def resolve_paths(args):
 
 
 def preflight(args):
+    # Off Windows the module still imports (for its unit tests), so refuse here
+    # rather than fail later on a name the Windows-only setup never made.
+    if not WINDOWS:
+        raise Refused("game_probe drives the game through Win32 and only runs on Windows")
     args.account_label = check_account()
     if pids_named("hl.exe"):
         raise Refused("hl.exe is already running; the probe never touches a game it didn't start")
