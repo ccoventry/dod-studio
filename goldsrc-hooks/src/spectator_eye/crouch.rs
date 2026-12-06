@@ -140,8 +140,10 @@ struct Step {
     /// still in an earlier snapshot interval and shows none of the step.
     reached: bool,
     /// The drawn origin's height above `from_z` on the last frame, to see
-    /// it pass `from_z` between two frames.
-    last_offset: Option<f32>,
+    /// it pass `from_z`, or leave it, between two frames. Starts from the
+    /// frame before the flip arrived: on a hitch the frame that sees the
+    /// flip can already be part-way across (#1791).
+    last_offset: f32,
 }
 
 /// Where `depth` is heading.
@@ -213,12 +215,14 @@ impl CrouchEase {
     }
 
     /// Forgets everything: the camera goes where the game puts it for
-    /// `small_hull`, at once.
+    /// `small_hull`, at once. The last frame's drawn origin is kept: a flip
+    /// noted after this one in the same frame starts its step from it.
     pub(crate) fn settle(&mut self, small_hull: bool) {
-        let (target, started_at) = (self.target, self.started_at);
+        let (target, started_at, last_drawn_z) = (self.target, self.started_at, self.last_drawn_z);
         *self = Self::new();
         self.target = target;
         self.started_at = started_at;
+        self.last_drawn_z = last_drawn_z;
         self.settled_shown = if small_hull { HULL_STEP } else { 0.0 };
         self.depth = if small_hull { FULL_DEPTH } else { 0.0 };
     }
@@ -245,7 +249,17 @@ impl CrouchEase {
         self.last_drawn_z = frame.drawn_z;
         self.look_ahead(frame, now);
         self.depth = self.depth_at(now);
-        STAND_EYE + self.shown(frame.drawn_z, now) - self.depth
+        let shown = self.shown(frame.drawn_z, now);
+        self.remember_drawn(frame.drawn_z);
+        STAND_EYE + shown - self.depth
+    }
+
+    /// Keeps this frame's drawn origin against every waiting step, for the
+    /// next frame to see which way it moved.
+    fn remember_drawn(&mut self, drawn_z: f32) {
+        for step in self.steps.iter_mut().flatten() {
+            step.last_offset = drawn_z - step.from_z;
+        }
     }
 
     /// A new player, a seek or a teleport: nothing before it says anything
@@ -298,7 +312,8 @@ impl CrouchEase {
             arrived: now,
             crossed: 0.0,
             reached: false,
-            last_offset: None,
+            // `last_drawn_z` is still the frame before this one's.
+            last_offset: self.last_drawn_z - newest.z,
         };
         match self.steps.iter_mut().find(|s| s.is_none()) {
             Some(free) => *free = Some(new_step),
@@ -393,16 +408,22 @@ impl CrouchEase {
             // between the two snapshots' heights while still in an earlier
             // interval: a crouch at the top of a stair climb read 16 of 18
             // crossed before this. It has reached the step once it is at
-            // `from_z` or has passed it.
+            // `from_z`, was there on the last frame, or has passed it since.
+            // The last frame counts from before the flip arrived: after a
+            // hitch, or with frames further apart than the snapshots, the
+            // first frame to see the flip can already be several units into
+            // the step, with the frame before it still at `from_z` (#1791:
+            // read as not there yet, the camera sat 18 units under crouch
+            // height for 0.35 s).
             let timed_out = now - step.arrived >= STEP_GIVE_UP_SECONDS;
             let offset = drawn_z - step.from_z;
+            let span = step.to_z - step.from_z;
             step.reached |= offset.abs() <= REACHED_UNITS
-                || step.last_offset.is_some_and(|last| last * offset < 0.0);
-            step.last_offset = Some(offset);
+                || step.last_offset.abs() <= REACHED_UNITS
+                || step.last_offset * offset < 0.0;
             if !step.reached && !timed_out {
                 return self.settled_shown;
             }
-            let span = step.to_z - step.from_z;
             let along = if span.abs() > f32::EPSILON {
                 ((drawn_z - step.from_z) / span).clamp(0.0, 1.0)
             } else {
@@ -438,6 +459,9 @@ mod tests {
         /// What the demo file says about ground crouches: their flips'
         /// `msg_time`s (look-ahead, #1154). Empty: no timeline.
         timeline: Vec<f32>,
+        /// How long after its `msg_time` a snapshot reaches the game. In
+        /// #1791's in-game runs the flips were first seen 0.01-0.03 s after it.
+        arrives_after: f32,
     }
 
     const SNAP: f32 = 1.0 / 30.0;
@@ -449,6 +473,7 @@ mod tests {
                 ease: CrouchEase::new(),
                 snapshots: vec![],
                 timeline: vec![],
+                arrives_after: 0.0,
             }
         }
 
@@ -481,18 +506,18 @@ mod tests {
             let n = self
                 .snapshots
                 .iter()
-                .rposition(|s| s.msg_time <= t)
+                .rposition(|s| s.msg_time + self.arrives_after <= t)
                 .unwrap_or(0);
             let snapshot = self.snapshots[n];
             let previous = self.snapshots[n.saturating_sub(1)];
             let drawn_z = self.drawn(t);
-            // Snapshots arrive at their own msg_time here.
+            // Snapshots arrive `arrives_after` past their msg_time here.
             let upcoming_down = self
                 .timeline
                 .iter()
                 .copied()
                 .find(|f| *f > snapshot.msg_time && *f <= snapshot.msg_time + LOOK_AHEAD_SECONDS)
-                .map(f64::from);
+                .map(|f| f64::from(f + self.arrives_after));
             let frame = Frame {
                 time: f64::from(t),
                 target: 3,
@@ -839,5 +864,86 @@ mod tests {
             frames.iter().all(|(_, cam)| (cam - 58.0).abs() < 1e-3),
             "{frames:?}"
         );
+    }
+
+    /// The first snapshot at or after `t`: when a flip at `t` arrives.
+    fn arrival(sim: &Sim, t: f32) -> f32 {
+        sim.snapshots
+            .iter()
+            .find(|s| s.msg_time >= t)
+            .unwrap()
+            .msg_time
+    }
+
+    /// Frames at 120 a second from `from` to `to`, with none inside `gap`:
+    /// the game hitching.
+    fn run_with_hitch(sim: &mut Sim, from: f32, to: f32, gap: (f32, f32)) -> Vec<(f32, f32)> {
+        let mut frames = run(sim, from, gap.0, 120.0);
+        frames.extend(run(sim, gap.1, to, 120.0));
+        frames
+    }
+
+    /// The camera stays between crouch and standing height, with and without
+    /// the look-ahead, however the drawn origin crosses the step.
+    fn assert_between_crouch_and_standing(frames: &[(f32, f32)]) {
+        for (t, cam) in frames {
+            assert!(
+                (35.5..=58.5).contains(cam),
+                "{t:.3}: camera {cam:.2}, outside crouch (36) to standing (58)"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hitch_over_a_crouchs_flip_keeps_the_camera_at_crouch_height() {
+        // #1791: the frame that sees the flip is 0.09 s after the one before,
+        // so the drawn origin is already 4 units into the step on it. Read as
+        // "not at the step yet", none of the step was shown for 0.35 s and
+        // the camera sat 18 units under crouch height.
+        for look_ahead in [false, true] {
+            let mut sim = crouch(1.0, 10.0, 3.0);
+            let flip = arrival(&sim, 1.0);
+            if look_ahead {
+                sim.timeline = vec![flip];
+            }
+            let frames = run_with_hitch(&mut sim, 0.2, 2.0, (flip - 0.005, flip + 0.085));
+            assert_between_crouch_and_standing(&frames);
+            let (_, end) = frames.last().unwrap();
+            assert!((end - 36.0).abs() < 1e-3, "look-ahead {look_ahead}: {end}");
+        }
+    }
+
+    #[test]
+    fn a_hitch_over_a_stand_ups_flip_keeps_the_camera_at_standing_height() {
+        let mut sim = crouch(1.0, 2.0, 3.0);
+        let flip = arrival(&sim, 2.0);
+        let frames = run_with_hitch(&mut sim, 1.0, 2.6, (flip - 0.005, flip + 0.085));
+        assert_between_crouch_and_standing(&frames);
+        let (_, end) = frames.last().unwrap();
+        assert!((end - 58.0).abs() < 1e-3, "{end}");
+    }
+
+    #[test]
+    fn frames_further_apart_than_the_snapshots_keep_the_crouch_height() {
+        // #1791's demo: snapshots about every 0.053 s, drawn at 20 frames a
+        // second (an in-game run with `host_framerate 0.05` dropped the
+        // camera 18 units under crouch height this way).
+        // Every phase of the frames against the snapshots.
+        for phase in 0..10 {
+            for look_ahead in [false, true] {
+                let mut sim = Sim::new();
+                sim.arrives_after = 0.03;
+                for i in 0..60 {
+                    let t = i as f32 * 0.053;
+                    let small = (1.0..2.5).contains(&t);
+                    sim.snap(t, if small { 82.0 } else { 100.0 }, small);
+                }
+                if look_ahead {
+                    sim.timeline = vec![arrival(&sim, 1.0)];
+                }
+                let frames = run(&mut sim, 0.2 + phase as f32 * 0.005, 3.0, 20.0);
+                assert_between_crouch_and_standing(&frames);
+            }
+        }
     }
 }
