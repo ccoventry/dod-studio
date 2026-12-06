@@ -4,13 +4,15 @@ Housekeeping (`housekeeping.md`) keeps the project tidy. It never asks whether t
 
 ## When
 
-**Cadence: on demand.** A review runs when the owner asks for one and has the time; several in a month is fine. After the first few, the owner picks a fixed cadence (weekly, every two weeks or monthly). Changing it is this one line, plus a session-start offer in CLAUDE.md like the housekeeping one, added in the same PR.
+**Cadence: on demand.**
+
+That line is the only place the cadence is written. On demand means a review runs when the owner asks for one; several in a month is fine. The third review logged below ends with a second question for the owner: which fixed cadence (weekly, every two weeks, monthly), or stay on demand. A fixed cadence changes that line and, in the same PR, adds a session-start offer to CLAUDE.md like the housekeeping one, which reads the newest date in the log below.
 
 A review takes about 1 to 2 hours: one research agent, and one decision for the owner at the end.
 
 ## Areas, in rotation
 
-One area per review. The next review takes the area after the last one logged below, unless the owner names another.
+One area per review. The next review takes the area that has gone longest without a row in the log below (never reviewed first, in the order listed), unless the owner names another. A review whose recommendation lands in another area is still logged under the area it set out to review.
 
 1. **Capture:** HLAE and the hook DLL (`goldsrc-hooks`). How footage is taken out of the game and customised for movies; which capture work the hook DLL could take over; recording formats.
 2. **Rendering:** FFmpeg, output formats, NVENC and other encoders, render speed and quality.
@@ -29,14 +31,18 @@ One area per review. The next review takes the area after the last one logged be
    - **Timed R&D spike:** an `[R&D]` issue with a measured test and a time box, for an alternative that looks better but isn't proven.
    - **Switch:** only when an earlier spike or measurement already proved it. Research alone never switches anything.
 
-The owner gets the recommendation as one question they can answer in a word. Anything else the review turns up (bugs, small fixes, ideas) is filed as issues or listed for the owner, not acted on in the review.
+The owner gets the recommendation as one question they can answer in a word. On a yes, the review files the spike's issue. Anything else it turns up (bugs, small fixes, ideas) is listed in the report with a proposed issue each and filed when the owner approves, the same report-first rule as housekeeping.
 
 ## Where it goes
 
-The review itself is a report kept outside the repo (it cites logs and local files). What the repo keeps: a row in the log below, and any issue the review files. A finding that is a lasting fact about the area (a measurement, why an alternative was turned down) goes into that area's doc in `docs/`, so the next review doesn't redo it.
+The review itself is a report kept outside the repo, since it cites logs and local files: `step-back-<area>-<yyyy-mm>\report.md` in the test folder CLAUDE.md's `local/` rule points at (each person's `CLAUDE.local.md` names it). It runs on the machine that holds the activity logs.
+
+What a review checked and each lasting fact about the area (a measurement, why an alternative was turned down, what a Keep rests on) goes into that area's doc in `docs/`, in the same PR as the log row, so the next review starts from the repo and never needs the report.
+
+The row goes in a docs PR (`Release note: none`), with the date since it dates the review. The Owner's decision cell says `waiting` until the owner answers. When a spike ends, its finding goes into the area's doc and the cell gains the result (`Spike #NN: passed, switch filed as #MM` or `Spike #NN: failed, keep`). The commit that adds the row does not put the spike's issue in its subject as `(#NN)`: that would label the issue `on-dev` when the PR merges (`close_issues_on_dev.yml`).
 
 ## Log
 
 | Date | Area | Recommendation | Owner's decision |
 |---|---|---|---|
-| 2026-12-06 | Capture | Keep HLAE; time-boxed R&D spike on the render step, the slowest part (~17x the footage length): DNxHR HQ and direct NVENC capture against Ut Video + ProRes 422 | Spike: #1816 |
+| 2026-12-06 | Capture | Timed R&D spike: DNxHR HQ render and direct NVENC capture against today's Ut Video + ProRes 422, to cut the render step | Spike: #1816 |

@@ -466,3 +466,22 @@ as 2D sprites, so AA leaves it untouched.
 So: Override + 8xQ on hl.exe's profile, Transparency off, FXAA off. The game window can't be bigger
 than the desktop, so supersampling (DSR) only works fullscreen or with the desktop itself at the DSR
 resolution; it is untested here.
+
+## Step-back review: is this still the best way to capture? (2026-12)
+
+The first capture review (`step_back_reviews.md`) recommended keeping HLAE and testing the render step instead (#1816). What it rests on, so the next capture review starts here:
+
+**Where the time goes** (one PC, RTX 3070 Ti, 2560x1440 or 3440x1440, 300 fps, Ut Video, Render While Capturing on):
+- **Capture runs at a median 6.5x the clip length** (90th percentile 17x), over 537 pairs of consecutive clips in the activity logs from 2026-10-30 to 2026-12-06. Measured as the time between two `[HLAE] Clip N ... recorded: ... (L s)` lines divided by L. Clips in the same demo (6.1x) and the first clip of a new demo (7.4x) hardly differ, so loading demos is not the cost; frames are. These runs include renders sharing the PC.
+- **Capture alone does about 170 frames a second** (2026-10-26, POST, 2560x1440, 300 fps): `fps_max` made no difference, and the limit is the Ut Video encode or writing about 0.8-1 GB/s. A take is about 1 GB per game second.
+- **The render is the slowest step:** ProRes HQ at 300 fps took 14 min for 50 s of footage with 3 jobs at once, about 17x the footage length (2026-10-26). ProRes 422, the default since #1049, is unmeasured for speed; #1816 measures it as its baseline.
+- **Renders slow the capture:** in the WSOD25 recapture (2026-11-13/14, ProRes 422, 3 renders at once) capture ran at 30-50 clips an hour while few renders ran and 7-10 an hour once 3 shared the CPU.
+- The capture failures in those logs are mostly not about the capture method: game asserts (`IsValidIndex`, `IsIdxValid`), the Steam warning box, the game closed by hand.
+
+**Why HLAE stays:** no other tool captures GoldSrc frame by frame with its sound. HLAE's GoldSrc hook has changed little since AfxHookGoldSrc 2.20.0 (HLAE 2.153.0, January 2024; newer releases are about CS2), so new capture features come from our hook DLL, as they already do.
+
+**Turned down:**
+- HLAE's own motion blur (`mirv_sample`): 8-25x the capture time (#727). Blending the 300 fps frames afterwards costs no capture time.
+- The hook DLL capturing by itself (frames from the GPU straight to NVENC, without HLAE's readback and pipe): days of 32-bit R&D and a second capture path to keep. Only worth a look if #1816 shows the pipe is the limit.
+
+**Open, in #1816:** a faster render codec (DNxHR HQ; one report says `prores_ks` runs on one thread in fixed-quality mode, unconfirmed here) and capturing straight to NVENC so there is no render. The capture codec list rules out lossy codecs only because the render always re-encodes; with no render, that reason goes away.
