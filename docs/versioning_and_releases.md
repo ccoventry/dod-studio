@@ -31,7 +31,7 @@ So a routine merge to `main` just becomes the next patch automatically — `0.1.
 
 The workflow also accepts an optional `workflow_dispatch` `version` input — a manual override for the rare case that needs one (e.g. skipping a patch number, or re-cutting a release). Leave it blank for the normal auto-computed path.
 
-**Right after each stable release, merge `main` back into `dev`:** a PR from a branch off `dev` that merges `origin/main` (a merge commit, never a squash, CLAUDE.md), so the release's merge commit is on `dev` too. It changes no files; the owner waives the review-findings check for it (CLAUDE.md, waiving). The 2026-11-30 release (#1582) went a week without one until the housekeeping pass caught it (#1800).
+**Right after each stable release, merge `main` back into `dev`:** a PR from a branch off `dev` that merges `origin/main` (a merge commit, never a squash, CLAUDE.md), so the release's merge commit is on `dev` too. It changes no files, so a check of its empty diff is its review: its findings comment is `## Review findings` / `none`, and the merge train takes it like any other PR (PR #1800 is the example).
 
 Published as a real (non-draft, non-prerelease) GitHub Release tagged `v<version>` and named `DoD Studio v<version>` (releases up to v0.1.3 were named "DoD Tools Studio"). The body is "See assets below to download." followed by the release notes, covering the PRs merged since the previous stable tag (see "Release notes" below). The `stable` update channel polls this via GitHub's `/releases/latest` alias, which only ever resolves to a release like this one.
 
