@@ -49,6 +49,7 @@ const NEW_SINCE_555: &[&str] = &[
     "sound_restore_gunshots",
     "spec_hide_text",
     "spec_show_player_info",
+    "spec_skip_recorded_gun_resets",
     "spec_xray_allies_color",
     "spec_xray_axis_color",
     "spec_xray_show",

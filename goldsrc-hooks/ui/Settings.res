@@ -41,12 +41,26 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_spec_match_pov: a spectated first-person view looks like the player's own recording."
 	}
+	"cvar_ds_spec_skip_recorded_gun_resets"
+	{
+		"ControlName"		"CheckButton"
+		"fieldName"		"cvar_ds_spec_skip_recorded_gun_resets"
+		"xpos"		"262"
+		"ypos"		"50"
+		"wide"		"246"
+		"tall"		"22"
+		"visible"		"1"
+		"enabled"		"1"
+		"labelText"		"Skip the demo's gun resets"
+		"textAlignment"		"west"
+		"helptext"		"ds_spec_skip_recorded_gun_resets: with Match on: a demo recorded on an HLTV no longer snaps the gun to idle mid-animation."
+	}
 	"cvar_ds_spec_deathcam"
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_spec_deathcam"
-		"xpos"		"262"
-		"ypos"		"50"
+		"xpos"		"8"
+		"ypos"		"72"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -59,7 +73,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_spec_hide_bars"
-		"xpos"		"8"
+		"xpos"		"262"
 		"ypos"		"72"
 		"wide"		"246"
 		"tall"		"22"
@@ -73,8 +87,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_spec_hide_text"
-		"xpos"		"262"
-		"ypos"		"72"
+		"xpos"		"8"
+		"ypos"		"94"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -87,7 +101,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_spec_hide_hltv_messages"
-		"xpos"		"8"
+		"xpos"		"262"
 		"ypos"		"94"
 		"wide"		"246"
 		"tall"		"22"
@@ -101,8 +115,8 @@
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_spec_show_player_info"
-		"xpos"		"266"
-		"ypos"		"94"
+		"xpos"		"12"
+		"ypos"		"116"
 		"wide"		"100"
 		"tall"		"22"
 		"visible"		"1"
@@ -115,8 +129,8 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_spec_show_player_info"
-		"xpos"		"366"
-		"ypos"		"95"
+		"xpos"		"112"
+		"ypos"		"117"
 		"wide"		"142"
 		"tall"		"20"
 		"visible"		"1"
@@ -128,7 +142,7 @@
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_spec_xray_show"
-		"xpos"		"12"
+		"xpos"		"266"
 		"ypos"		"116"
 		"wide"		"100"
 		"tall"		"22"
@@ -142,7 +156,7 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_spec_xray_show"
-		"xpos"		"112"
+		"xpos"		"366"
 		"ypos"		"117"
 		"wide"		"142"
 		"tall"		"20"

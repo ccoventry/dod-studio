@@ -147,6 +147,11 @@ pub const AREAS: &[Area] = &[
                 "a spectated first-person view looks like the player's own recording.",
             ),
             check(
+                console_name!("spec_skip_recorded_gun_resets"),
+                "Skip the demo's gun resets",
+                "with Match on: a demo recorded on an HLTV no longer snaps the gun to idle mid-animation.",
+            ),
+            check(
                 console_name!("spec_deathcam"),
                 "Show the player's death cam",
                 "when the watched player dies, show the death cam their own recording shows.",
@@ -840,12 +845,29 @@ mod tests {
 
     /// The settings `Commands.txt` may say are "on by default": ones
     /// `commands/install.rs` registers at `1`, each with its `NAME` as that
-    /// file spells it. Match POV, the scope and the hint hiding are not among
-    /// them (#1770).
-    const SAID_ON_BY_DEFAULT: [(&str, &str); 3] = [
-        (crate::strafe_twitch::NAME, "crate::strafe_twitch::NAME"),
-        (crate::map_old_build::NAME, "crate::map_old_build::NAME"),
-        (crate::missing_shots::NAME, "missing_shots::NAME"),
+    /// file spells it and the setting static it hands the cvar to. Match
+    /// POV, the scope and the hint hiding are not among them (#1770).
+    const SAID_ON_BY_DEFAULT: [(&str, &str, &str); 4] = [
+        (
+            crate::strafe_twitch::NAME,
+            "crate::strafe_twitch::NAME",
+            "crate::strafe_twitch::FIX_MODEL_FLICKER",
+        ),
+        (
+            crate::map_old_build::NAME,
+            "crate::map_old_build::NAME",
+            "crate::map_old_build::SETTING",
+        ),
+        (
+            crate::missing_shots::NAME,
+            "missing_shots::NAME",
+            "missing_shots::SETTING",
+        ),
+        (
+            crate::anim_fix::RECORDED_RESETS_NAME,
+            "crate::anim_fix::RECORDED_RESETS_NAME",
+            "crate::anim_fix::SKIP_RECORDED_RESETS",
+        ),
     ];
 
     /// The list above is typed by hand; this holds it to what `install`
@@ -857,10 +879,36 @@ mod tests {
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        for (name, spelled) in SAID_ON_BY_DEFAULT {
+        for (name, spelled, _) in SAID_ON_BY_DEFAULT {
             assert!(
                 source.contains(&format!("register({spelled},\"1\")")),
                 "install.rs does not register {name} at 1: take it out of SAID_ON_BY_DEFAULT and Commands.txt"
+            );
+        }
+    }
+
+    /// A cvar registered but never handed to its setting leaves the setting
+    /// on its default whatever the player types (#1755's review: nothing
+    /// caught it for `ds_spec_skip_recorded_gun_resets`).
+    #[test]
+    fn every_setting_on_by_default_gets_its_cvar() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        for (name, spelled, setting) in SAID_ON_BY_DEFAULT {
+            let call = format!("=register({spelled},\"1\"){{");
+            let at = source
+                .find(&call)
+                .unwrap_or_else(|| panic!("install.rs registers {name} in `if let`"));
+            let pointer = source[..at]
+                .rsplit("ifletSome(")
+                .next()
+                .and_then(|rest| rest.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("{name}'s cvar pointer"));
+            assert!(
+                source[at + call.len()..].starts_with(&format!("{setting}.set_cvar({pointer});")),
+                "install.rs does not hand {name}'s cvar to {setting}"
             );
         }
     }
@@ -884,7 +932,7 @@ mod tests {
         );
         for name in said {
             assert!(
-                SAID_ON_BY_DEFAULT.iter().any(|&(on, _)| on == name),
+                SAID_ON_BY_DEFAULT.iter().any(|&(on, _, _)| on == name),
                 "Commands.txt says {name} is on by default: it is not in SAID_ON_BY_DEFAULT"
             );
         }

@@ -20,7 +20,12 @@ switch rather than adding a command:
 
 - **Viewmodel animations**: the first-person weapon fires, reloads and draws,
   the MG42/MG34/BAR/Bren use the right bipod family, and grenades play the pin
-  pull, the throw, and the catch and wind-up of a primed one. See
+  pull, the throw, and the catch and wind-up of a primed one. A demo recorded
+  by a spectator's client on an HLTV proxy also holds that client's own resets
+  of the gun to idle, which would cut those animations short;
+  `ds_spec_skip_recorded_gun_resets` (on by default, its own switch for A/B
+  checks, #1768) drops them (in a POV demo forced to HLTV, only while the view
+  is on someone other than its recorder). See
   `docs/goldsrc_hltv_animation_fix.md`.
 - **Spectator crosshair**: drawn from `sprites/customXHair.spr`, using the same
   tile `cl_xhair_style` gives the POV view (for style 0, POV's red crosshair,
@@ -391,7 +396,7 @@ modules keyed on a DLL's identity (`studio_panel`, `vcr_sync`,
 `engine_buttons`, `demo_list_folders`, `demo_other_drives`, `window_layout`,
 `map_light`, `demo_seek`) and a few pinned engine signatures (`engine_center_print`,
 `plugin_text`, `lightmap_rebuild`, `lightmap_gamma`, the damaged-demo centre
-print) carry an entry for it, and the rest find it by their pre-Anniversary
+print, `anim_fix`'s `demo_weapon_anim`) carry an entry for it, and the rest find it by their pre-Anniversary
 signatures. No install here has it, so its entries are checked against a
 tester's DLLs: the verify scripts take `--build-7561 <folder>` (or
 `DODSTUDIO_BUILD_7561`) and otherwise say they skipped it

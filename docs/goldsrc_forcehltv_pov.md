@@ -72,6 +72,10 @@ matches what was seen in the game, the code paths were not re-derived from
 - The world is marked HLTV and the client gets `svc_hltv HLTV_ACTIVE`, so
   `IsSpectateOnly()` is true and every hook module treats it as an HLTV demo
   (`anim_fix`, `missing_shots`, the spectator modules all ran).
+  `ds_spec_skip_recorded_gun_resets` is the exception: it reads from the
+  file that the demo is a POV recording and who made it, and lets that
+  player's own weapon-animation frames through (#1755). None reached the
+  hook in a forced load on POST, as the table below expects.
 - The local player becomes slot `maxclients - 1`. If a real player had that
   slot, the engine would treat him as the local player; HLAE's own fix
   (`AfxHookGoldSrc/HltvFix.cpp`, debug cvar `__mirv_fixforcehltv`, on by

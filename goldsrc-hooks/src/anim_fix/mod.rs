@@ -58,7 +58,7 @@
 //!
 //! `docs/goldsrc_hltv_animation_fix.md` is the design write-up: the measurement
 //! that justifies inferring at all, the per-frame stage order, the two firing
-//! triggers and the window between them, the four mistakes worth not repeating,
+//! triggers and the window between them, the mistakes worth not repeating,
 //! and how to check a session. This module's comments explain each decision at
 //! its own call site; the document explains the shape.
 //!
@@ -68,11 +68,18 @@
 
 mod classify;
 mod crosshair_rule;
+mod demo_weapon_anim;
 mod grenade;
+mod recorded_resets;
 mod sequences;
 mod snapshot_motion;
 mod sprint_turn;
 mod trace;
+
+/// `ds_spec_skip_recorded_gun_resets`, for `commands` to register (#1768).
+pub use recorded_resets::{
+    NAME as RECORDED_RESETS_NAME, SKIP_RECORDED_RESETS, status as recorded_resets_status,
+};
 
 use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, Ordering};
 
@@ -168,9 +175,16 @@ fn body_leaves_sprint_soon(spectated: &ClEntityS, body: &str) -> bool {
 /// a POV one: the hook log of the #613 session shows it false from that
 /// demo's first frame, and `apply()` has always gated on it.
 fn playing_pov_demo(engfuncs: &engine::ClEngineFuncsPartial) -> bool {
+    is_pov_demo(
+        is_playing_back(engfuncs),
+        unsafe { (engfuncs.is_spectate_only)() } != 0,
+    )
+}
+
+/// Whether a demo is playing back (the demo API's `IsPlayingback`).
+fn is_playing_back(engfuncs: &engine::ClEngineFuncsPartial) -> bool {
     let api = engfuncs.p_demo_api;
-    let playing_back = !api.is_null() && unsafe { ((*api).is_playingback)() } != 0;
-    is_pov_demo(playing_back, unsafe { (engfuncs.is_spectate_only)() } != 0)
+    !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
 }
 
 fn is_pov_demo(playing_back: bool, spectate_only: bool) -> bool {
@@ -558,6 +572,9 @@ pub fn on_weapon_fired(entity_index: i32) {
 
 /// Runs once per client frame (see `engine::set_per_frame_callback`).
 pub fn apply() {
+    // The demo's recorded weapon animations go through `recorded_resets`
+    // while the switch is on (#1746).
+    demo_weapon_anim::follow(enabled());
     // Until a frame gets as far as a spectated player in first person, there
     // is no POV to say the crosshair should be hidden. The one early return
     // that leaves the last answer standing is the viewmodel mismatch below,
@@ -634,6 +651,7 @@ pub fn apply() {
         return;
     }
     let viewmodel_name = unsafe { (*viewmodel_model).name_str() }.into_owned();
+    trace::note_viewmodel_sequence(unsafe { &*viewmodel_entity }, viewmodel_model);
     // Only the four bipod weapons have an up/down sequence split; every other
     // weapon still needs draw/reload/shoot driven, so this is no longer a
     // reason to bail out -- it just means there is no deploy state to track.

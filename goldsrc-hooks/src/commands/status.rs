@@ -118,6 +118,12 @@ fn status_text() -> String {
         crate::strafe_twitch::status()
     ));
     lines.push(format!(
+        "{} = {} -- {}",
+        anim_fix::RECORDED_RESETS_NAME,
+        bit(anim_fix::SKIP_RECORDED_RESETS.on()),
+        anim_fix::recorded_resets_status()
+    ));
+    lines.push(format!(
         "{} = {} -- x-ray: {}",
         crate::spec_xray::NAME,
         bit(crate::spec_xray::enabled()),
@@ -378,6 +384,8 @@ mod tests {
             // Their own switches (#927, #1036), listed whatever match_pov is.
             crate::strafe_twitch::NAME,
             missing_shots::NAME,
+            // #1768's own switch, read only while match_pov drives the view.
+            anim_fix::RECORDED_RESETS_NAME,
         ] {
             assert!(idle.contains(name), "{name} missing from:\n{idle}");
         }
