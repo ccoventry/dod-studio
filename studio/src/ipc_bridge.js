@@ -142,8 +142,8 @@ export async function sortDroppedPaths(paths) {
     });
 }
 
-export async function scanDirectory(scanPaths, known = [], workers = undefined, includeSubfolders = true) {
-  return invoke("scan_directory", { paths: scanPaths, known, workers, includeSubfolders })
+export async function scanDirectory(scanId, scanPaths, known = [], workers = undefined, includeSubfolders = true) {
+  return invoke("scan_directory", { scanId, paths: scanPaths, known, workers, includeSubfolders })
     .catch((err) => {
       console.error("IPC Execution Error (scan_directory):", err);
       showToast(STRINGS.IPC.scanError(err), 'error');

@@ -24,6 +24,7 @@ impl Default for ScanManager {
 pub async fn scan_directory(
     app_handle: tauri::AppHandle,
     scan_state: tauri::State<'_, ScanManager>,
+    scan_id: u64,
     paths: Vec<String>,
     known: Option<Vec<scan_manager::KnownDemo>>,
     workers: Option<usize>,
@@ -34,11 +35,14 @@ pub async fn scan_directory(
         app_handle,
         Arc::clone(&scan_state.is_scanning),
         Arc::clone(&scan_state.cancel_token),
-        paths,
-        known.unwrap_or_default(),
-        workers.unwrap_or(scan_manager::SCAN_CONCURRENCY),
-        // Missing: today's walk into every subfolder (#531).
-        include_subfolders.unwrap_or(true),
+        scan_manager::ScanRequest {
+            scan_id,
+            paths,
+            known: known.unwrap_or_default(),
+            workers: workers.unwrap_or(scan_manager::SCAN_CONCURRENCY),
+            // Missing: today's walk into every subfolder (#531).
+            include_subfolders: include_subfolders.unwrap_or(true),
+        },
     )
     .await
 }

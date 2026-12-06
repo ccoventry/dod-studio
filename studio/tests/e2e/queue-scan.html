@@ -28,8 +28,17 @@
     import { createQueueScan } from '/src/queue_scan.js';
     import { createQueueMatchGroups } from '/src/queue_match_groups.js';
 
-    window.__mockInvokeHandlers.scan_directory = () =>
-      new Promise((resolve) => { window.__finishScan = resolve; });
+    // Events carry the id the scan was started with (#1737); the specs emit
+    // for the latest scan unless a payload names an id.
+    window.__mockInvokeHandlers.scan_directory = (args) => {
+      window.__scanId = args.scanId;
+      return new Promise((resolve) => { window.__finishScan = resolve; });
+    };
+    const emitMock = window.__mockEmit;
+    window.__mockEmit = (name, payload) => emitMock(
+      name,
+      name === 'scan_progress' ? { scanId: window.__scanId, ...payload } : payload,
+    );
     window.__mockInvokeHandlers.queue_match_groups = () =>
       new Promise((resolve) => { window.__finishGrouping = () => resolve({ demos: [], matches: [] }); });
 

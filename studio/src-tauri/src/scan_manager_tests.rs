@@ -777,3 +777,23 @@ fn a_kept_original_is_a_copy_of_its_converted_demo() {
     assert!(!copies[0].queued);
     assert!(copies[0].kept_original);
 }
+
+#[test]
+fn every_scan_progress_event_carries_the_id_it_was_started_with() {
+    // A line of each kind the scan emits: listing, keying, parsing, the end.
+    for fields in [
+        serde_json::json!({ "scanned": 0, "found": 0, "listing": true }),
+        serde_json::json!({ "scanned": 0, "found": 0, "keying": true }),
+        serde_json::json!({ "scanned": 2, "found": 1, "total": 5 }),
+        serde_json::json!({ "status": "Complete", "skipped": [] }),
+    ] {
+        let tagged = scan_progress_payload(41, fields.clone());
+        assert_eq!(
+            tagged["scanId"], 41,
+            "the id the frontend passed comes back"
+        );
+        for (key, value) in fields.as_object().unwrap() {
+            assert_eq!(&tagged[key], value, "{key} is left as it was");
+        }
+    }
+}

@@ -68,6 +68,8 @@ export function createQueueScan({
   // how many folders the last scan of the same paths listed, and the most
   // this one has listed so far.
   let active = null;
+  // Each scan's id, passed to the backend and carried back on its events.
+  let scanSeq = 0;
   const progress = queueProgress();
   listen('scan_progress', (event) => {
     const p = event.payload || {};
@@ -80,14 +82,16 @@ export function createQueueScan({
       showToast(STRINGS.MAIN.skippedDemosToast(skipped), 'warning', 10000);
     }
 
+    // Scans run one after another, and a scan's last event can land after
+    // the next one has started: only the running scan's events count (#1737).
+    if (!active || p.scanId !== active.id) return;
     if (p.cancelled || p.status === 'Complete') {
       // The scan's end line says how it went, once its demos are merged.
       cancelling = false;
-      if (active) active.skipped = skipped.length;
+      active.skipped = skipped.length;
       if (cancelScanBtn) cancelScanBtn.disabled = true;
       return;
     }
-    if (!active) return;
     if (p.listing) active.foldersSeen = Math.max(active.foldersSeen, p.folders ?? 0);
     // While folders are being listed (#843) or their demos' keys read, no
     // parse has started, so the parse clock must not start either.
@@ -213,7 +217,7 @@ export function createQueueScan({
     const foldersKey = scanFoldersKey(pathsToScan, includeSubfolders());
     // This scan's own record, where its end reads its counts; `active` is
     // the same record while it runs, for the progress events.
-    const mine = { place, expectedFolders: readLastRun(foldersKey), foldersSeen: 0, skipped: 0 };
+    const mine = { id: ++scanSeq, place, expectedFolders: readLastRun(foldersKey), foldersSeen: 0, skipped: 0 };
     active = mine;
     // The line the scan ends on; `finally` puts it up if the scan didn't.
     let endLine = null;
@@ -231,7 +235,7 @@ export function createQueueScan({
       const known = getDemos()
         .filter(scanIsCurrent)
         .map((d) => ({ path: d.path, file_key: d.file_key }));
-      const outcome = await scanDirectory(pathsToScan, known, readScanWorkers(), includeSubfolders());
+      const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), includeSubfolders());
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
       } = outcome;
