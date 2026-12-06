@@ -255,6 +255,11 @@ gun on idle, with the sleeves of the player on screen, when that player
 switches. Nothing is timed, so a seek or a restart needs no handling. In a
 POV demo the same frames are the recorder's real animations and pass
 unchanged; any other sequence passes too.
+In game on the owner's demo (PRE and POST, `viewdemo`), with the switch off
+18 of the 49 resets cut an animation under 0.5 s old (12 draws of the
+recorder's target, and six of other players: grenade pin pulls, a draw,
+shots); with it on, all 49 are dropped and none does. `playdemo`'s
+reader drops them the same way.
 
 A first fix dropped only the resets inside a guarded draw's window (its own
 length, capped at 0.5 s, ended by a seek on its way). It worked on the
