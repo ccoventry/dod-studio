@@ -67,7 +67,10 @@
 //! a bit is dropped once two polls in a row find its key up on the keyboard
 //! ([`forget_released`]): one frame is left for a release already on its way
 //! to clear it as usual. A release later still then reaches the bind
-//! (`-jump` for Space), which does nothing.
+//! (`-jump` for Space), which does nothing. A key a tool posts to the window
+//! is up on the keyboard the whole time, so after that drop its posted
+//! autorepeat would count as new presses; a down while the key is up stays
+//! the rest of the dropped press ([`posted_repeat`], #1758).
 //!
 //! ## Threads
 //!
@@ -298,8 +301,16 @@ fn decide(down: bool, key: i32, mode: KeyMode, held: u32) -> (bool, Option<Actio
 /// `HUD_Key_Event`'s check: `true` swallows the key. One atomic load for a
 /// key that isn't one of ours.
 pub fn key_event(down: i32, key: i32) -> bool {
-    if action_for(key).is_none() {
+    let Some((index, _)) = action_for(key) else {
         return false;
+    };
+    let bit = 1u32 << index;
+    let (repeat, unseen) = posted_repeat(down != 0, bit, UNSEEN_UP.load(Ordering::Relaxed), || {
+        key_is_down(key)
+    });
+    UNSEEN_UP.store(unseen, Ordering::Relaxed);
+    if repeat {
+        return true;
     }
     let held = HELD.load(Ordering::Relaxed);
     let mode = KeyMode::from_code(MODE.load(Ordering::Relaxed));
@@ -316,6 +327,33 @@ pub fn key_event(down: i32, key: i32) -> bool {
 /// never here, so a kept bit would swallow that key's next press.
 pub(crate) fn forget_held() {
     HELD.store(0, Ordering::Relaxed);
+    UNSEEN_UP.store(0, Ordering::Relaxed);
+}
+
+/// The keys whose held bit [`forget_released`] dropped, until the game sees
+/// their next event.
+static UNSEEN_UP: AtomicU32 = AtomicU32::new(0);
+
+/// Whether a key event is the autorepeat of a press whose bit
+/// [`forget_released`] dropped, and the new [`UNSEEN_UP`] set. A down with no
+/// release seen, while the key is up on the keyboard, is a repeat a tool posts
+/// to the window (AutoHotkey's `ControlSend`, a macro pad's software): it
+/// never holds the key down, so without this a held X posted that way toggled
+/// X-ray every couple of frames (#1758). A real press after a release the game
+/// missed (#1320) finds the key down and counts. A repeat keeps the key in
+/// the set, so the rest of the posted hold is swallowed here and the drop is
+/// logged once, not every other frame; the posted release, or a real press,
+/// ends it. `is_down` is asked only for a key in the set, so a key out of it
+/// costs one atomic load.
+fn posted_repeat(down: bool, bit: u32, unseen: u32, is_down: impl FnOnce() -> bool) -> (bool, u32) {
+    if unseen & bit == 0 {
+        return (false, unseen);
+    }
+    if down && !is_down() {
+        (true, unseen)
+    } else {
+        (false, unseen & !bit)
+    }
 }
 
 /// The Windows virtual-key code of an engine key number: a letter's is its
@@ -383,6 +421,7 @@ pub(crate) fn forget_released() {
         return;
     }
     HELD.fetch_and(!drop, Ordering::Relaxed);
+    UNSEEN_UP.fetch_or(drop, Ordering::Relaxed);
     let names: Vec<&str> = all_keys()
         .enumerate()
         .filter(|(i, _)| drop & (1 << i) != 0)
