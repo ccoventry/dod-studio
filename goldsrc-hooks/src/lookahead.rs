@@ -18,7 +18,9 @@
 //! played with `ds_view_hide_screen_shake` on is read the same way, for the
 //! recorder's own views ([`recorded`], `crate::stair_smoothing`, #1745):
 //! 0.24-0.64 s and 2.6-4.0 MB a demo (38 demos, measured in a 64-bit build;
-//! the game's 32-bit thread is slower). Until it answers, and for any demo it
+//! the game's 32-bit thread is slower). `anim_fix` asks who made the demo
+//! playing as HLTV ([`recording`], #1755): a POV demo forced to HLTV keeps its
+//! recorder's own weapon animations. Until it answers, and for any demo it
 //! can't read, everything works as without it. The engine thread only ever
 //! looks the answer up: [`timeline`] costs an atomic load a frame, a
 //! non-blocking `try_read` the one frame a new timeline lands, and a read of
@@ -50,9 +52,18 @@ pub use timeline::{Recording, Timeline};
 
 /// Bumped each time a timeline is published.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
-/// The newest timeline and the demo it is for. Written by the reading
+/// The newest timeline and the read it came from. Written by the reading
 /// thread; read by the engine thread with `try_read` only.
-static PUBLISHED: RwLock<Option<(String, Arc<Timeline>)>> = RwLock::new(None);
+static PUBLISHED: RwLock<Option<Published>> = RwLock::new(None);
+
+/// A timeline, the demo it is for, and the read (its ticket) that made it:
+/// one ticket is one play of one demo.
+#[derive(Clone)]
+struct Published {
+    demo: String,
+    ticket: u64,
+    timeline: Arc<Timeline>,
+}
 /// The newest read asked for. A reading thread whose ticket is older stops,
 /// so a demo changed mid-read doesn't leave a read running for nothing or
 /// publish over the newer one.
@@ -75,8 +86,10 @@ const ARRIVAL_LAG_SECONDS: f64 = -0.033;
 struct Cache {
     /// The demo a read was started for, and its play (`demo_locate::plays`).
     requested: Option<Played>,
-    /// The timeline in use, its demo, and the generation it came from.
-    timeline: Option<(String, Arc<Timeline>)>,
+    /// The ticket of the read started for `requested`.
+    ticket: u64,
+    /// The timeline in use, and the generation it came from.
+    timeline: Option<Published>,
     generation: u64,
     last_check: f64,
     /// World clock minus the game's clock, and when it was read.
@@ -149,8 +162,31 @@ pub fn timeline(time: f64) -> Option<View> {
 /// the client clock (`ref_params_s.time`): only POV demos call this and only
 /// HLTV demos call [`timeline`], and a clock that jumps between the two
 /// only makes the next check of which demo plays come sooner.
+/// ([`recording`] takes no clock.)
 pub fn recorded(time: f64) -> Option<Arc<Timeline>> {
     CACHE.with(|cache| current(&mut cache.borrow_mut(), time))
+}
+
+/// Who made the demo playing, as its file says, once this play's read has
+/// landed; under `playdemo` as well as `viewdemo`. Engine thread, a few
+/// dozen times a demo (each replayed weapon animation, `ds_debug_status`):
+/// it checks which demo plays on every call, without a clock, and starts
+/// the read at each play of a demo. Never an earlier play's answer, not even
+/// one of a demo played again under the same name.
+pub fn recording() -> Option<Recording> {
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        check_playing(&mut cache);
+        take_newest(&mut cache);
+        recording_of(cache.timeline.as_ref(), cache.ticket)
+    })
+}
+
+/// `timeline`'s recording when read `ticket` made it.
+fn recording_of(timeline: Option<&Published>, ticket: u64) -> Option<Recording> {
+    timeline
+        .filter(|published| published.ticket == ticket)
+        .and_then(|published| published.timeline.recording)
 }
 
 /// A demo as `playdemo`/`viewdemo` was given it, and which play of the game
@@ -201,7 +237,7 @@ fn check(cache: &mut Cache, playing: Played) -> Option<String> {
 
 /// Takes what the reading thread published as generation `generation`:
 /// a timeline, or nothing when the newest read failed.
-fn take_published(cache: &mut Cache, generation: u64, published: &Option<(String, Arc<Timeline>)>) {
+fn take_published(cache: &mut Cache, generation: u64, published: &Option<Published>) {
     cache.generation = generation;
     cache.timeline = published.clone();
 }
@@ -211,35 +247,48 @@ fn take_published(cache: &mut Cache, generation: u64, published: &Option<(String
 fn current(cache: &mut Cache, time: f64) -> Option<Arc<Timeline>> {
     if !(0.0..CHECK_SECONDS).contains(&(time - cache.last_check)) {
         cache.last_check = time;
-        if let Some(name) = crate::demo_reload::current_demo() {
-            let playing = Played {
-                name,
-                play: crate::demo_locate::plays(),
-            };
-            if let Some(name) = check(cache, playing)
-                && !start_read(name)
-            {
-                // No read will land: a replay's old timeline may be of a
-                // file since written again.
-                cache.timeline = None;
-            }
+        check_playing(cache);
+    }
+    take_newest(cache);
+    for_demo(cache.timeline.as_ref(), &cache.requested.as_ref()?.name)
+}
+
+/// Checks which demo plays and starts its read at each play of it.
+fn check_playing(cache: &mut Cache) {
+    let Some(name) = crate::demo_reload::current_demo() else {
+        return;
+    };
+    let playing = Played {
+        name,
+        play: crate::demo_locate::plays(),
+    };
+    if let Some(name) = check(cache, playing) {
+        cache.ticket = new_ticket();
+        if !start_read(name, cache.ticket) {
+            // No read will land: a replay's old timeline may be of a
+            // file since written again.
+            cache.timeline = None;
         }
     }
+}
+
+/// Takes the newest published timeline, when one landed since the last look
+/// and the reading thread is not writing it.
+fn take_newest(cache: &mut Cache) {
     let generation = GENERATION.load(Ordering::Acquire);
     if generation != cache.generation
         && let Ok(published) = PUBLISHED.try_read()
     {
         take_published(cache, generation, &published);
     }
-    for_demo(cache.timeline.as_ref(), &cache.requested.as_ref()?.name)
 }
 
 /// `timeline` when it is `demo`'s: one published for the demo before is
 /// another demo's crouch times and recorded frames.
-fn for_demo(timeline: Option<&(String, Arc<Timeline>)>, demo: &str) -> Option<Arc<Timeline>> {
+fn for_demo(timeline: Option<&Published>, demo: &str) -> Option<Arc<Timeline>> {
     timeline
-        .filter(|(name, _)| name == demo)
-        .map(|(_, t)| t.clone())
+        .filter(|published| published.demo == demo)
+        .map(|published| published.timeline.clone())
 }
 
 /// One line for `ds_debug_status`: which demo the look-ahead has read, or
@@ -267,11 +316,10 @@ fn new_ticket() -> u64 {
     LATEST_READ.fetch_add(1, Ordering::AcqRel) + 1
 }
 
-/// Reads `name` (as `viewdemo` was given it) on a thread of its own, and
-/// publishes what it finds unless another demo or another play was asked for
-/// meanwhile. False when the thread could not be started.
-fn start_read(name: String) -> bool {
-    let ticket = new_ticket();
+/// Reads `name` (as `viewdemo` was given it) on a thread of its own as read
+/// `ticket`, and publishes what it finds unless another demo or another play
+/// was asked for meanwhile. False when the thread could not be started.
+fn start_read(name: String, ticket: u64) -> bool {
     let spawned = std::thread::Builder::new()
         .name("ds_lookahead".into())
         .spawn(move || {
@@ -354,7 +402,11 @@ fn publish(ticket: u64, found: Option<(String, Timeline)>) -> bool {
     if LATEST_READ.load(Ordering::Acquire) != ticket {
         return false;
     }
-    *published = found.map(|(name, timeline)| (name, Arc::new(timeline)));
+    *published = found.map(|(demo, timeline)| Published {
+        demo,
+        ticket,
+        timeline: Arc::new(timeline),
+    });
     GENERATION.fetch_add(1, Ordering::Release);
     true
 }
@@ -409,8 +461,16 @@ mod tests {
     fn holding(name: &str, play: u64) -> Cache {
         Cache {
             requested: Some(played(name, play)),
-            timeline: Some((name.to_string(), Arc::new(Timeline::default()))),
+            timeline: Some(published(name, 1, Timeline::default())),
             ..Cache::default()
+        }
+    }
+
+    fn published(demo: &str, ticket: u64, timeline: Timeline) -> Published {
+        Published {
+            demo: demo.to_string(),
+            ticket,
+            timeline: Arc::new(timeline),
         }
     }
 
@@ -463,6 +523,8 @@ mod tests {
         );
         take(&mut cache);
         assert!(for_demo(cache.timeline.as_ref(), "clinic").is_some());
+        // Tagged with its read, which is what `recording` holds it to.
+        assert_eq!(cache.timeline.as_ref().map(|p| p.ticket), Some(first));
         // Played again, its file now cut off before the directory.
         assert_eq!(
             check(&mut cache, played("clinic", 4)),
@@ -488,9 +550,26 @@ mod tests {
 
     #[test]
     fn another_demos_timeline_is_not_used() {
-        let published = ("clinic".to_string(), Arc::new(Timeline::default()));
+        let published = published("clinic", 1, Timeline::default());
         assert!(for_demo(Some(&published), "clinic").is_some());
         assert!(for_demo(Some(&published), "bewton").is_none());
         assert!(for_demo(None, "clinic").is_none());
+    }
+
+    /// Who made a demo is this play's answer only: another demo's, or an
+    /// earlier play's of a file played again under its name, is not used.
+    #[test]
+    fn another_demos_recording_is_not_used() {
+        let pov = Timeline {
+            recording: Some(Recording::Pov { recorder: 3 }),
+            ..Timeline::default()
+        };
+        let published = published("clinic", 5, pov);
+        assert_eq!(
+            recording_of(Some(&published), 5),
+            Some(Recording::Pov { recorder: 3 })
+        );
+        assert_eq!(recording_of(Some(&published), 6), None);
+        assert_eq!(recording_of(None, 5), None);
     }
 }

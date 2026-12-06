@@ -118,10 +118,10 @@ fn status_text() -> String {
         crate::strafe_twitch::status()
     ));
     lines.push(format!(
-        "{} = {} -- {} of the demo's recorded resets of the first-person gun dropped",
+        "{} = {} -- {}",
         anim_fix::RECORDED_RESETS_NAME,
         bit(anim_fix::SKIP_RECORDED_RESETS.on()),
-        anim_fix::recorded_resets_dropped()
+        anim_fix::recorded_resets_status()
     ));
     lines.push(format!(
         "{} = {} -- x-ray: {}",

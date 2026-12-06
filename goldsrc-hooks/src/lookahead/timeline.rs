@@ -75,8 +75,10 @@ pub enum Recording {
     /// recording surveyed has `svc_hltv` (#1755's round 3).
     Spectator,
     /// A player's own: neither. `recorder` is his entity, the
-    /// `svc_serverinfo` player slot + 1 (the recorded views'
-    /// `player_num` agrees once playback starts; the LOADING frames hold 0).
+    /// `svc_serverinfo` player slot + 1: the fixture's slot is 2, and its
+    /// recorded views hold `view_entity` 3 and `player_num` 2 (the slot)
+    /// once playback starts; the LOADING frames hold 0. The first server
+    /// info is kept: a slot does not change inside one recording.
     Pov { recorder: i32 },
 }
 
@@ -591,6 +593,31 @@ mod tests {
     }
 
     #[test]
+    fn the_first_server_info_names_the_recorder() {
+        let info = |player_index: u8| {
+            EngineMessage::SvcServerInfo(dem::types::SvcServerInfo {
+                protocol: 48,
+                spawn_count: 1,
+                map_checksum: 0,
+                client_dll_hash: dem::types::ByteString(Vec::new()),
+                max_players: 13,
+                player_index,
+                is_deathmatch: 0,
+                game_dir: Vec::new(),
+                hostname: Vec::new(),
+                map_file_name: Vec::new(),
+                map_cycle: Vec::new(),
+                unknown: 0,
+                legacy_trailer: None,
+            })
+        };
+        let mut reader = Reader::new();
+        assert!(reader.message(&info(2)));
+        assert!(reader.message(&info(5)));
+        assert_eq!(reader.server_slot, Some((2, 13)));
+    }
+
+    #[test]
     fn who_made_a_recording_comes_from_its_server_info() {
         assert_eq!(
             recording(Some((2, 13)), false),
@@ -879,6 +906,59 @@ mod tests {
         assert!(t.crouch_downs.iter().map(Vec::len).sum::<usize>() > 100);
         assert_eq!(t.recorder.len(), 0, "{}", t.summary());
         assert_eq!(t.recording, Some(Recording::Spectator));
+    }
+
+    /// Who made each demo of a pool, as this reader says (#1755's review,
+    /// step 15): every demo with a directory must get an answer. Prints one
+    /// `kind<TAB>file` line per demo, to set against the analyzer's
+    /// `is_hltv_demo` over the same pool (`analysis/examples/weapon_anim_probe`).
+    #[test]
+    #[ignore = "reads every demo of a local pool: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
+    fn every_demo_of_the_pool_says_who_made_it() {
+        let folder = std::env::var("DOD_ANALYSIS_DEMOS").unwrap_or_else(|_| {
+            r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod".to_string()
+        });
+        let mut demos: Vec<_> = std::fs::read_dir(&folder)
+            .expect("no demo pool: set DOD_ANALYSIS_DEMOS")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("dem"))
+            })
+            .collect();
+        demos.sort();
+        assert!(!demos.is_empty(), "no demos in {folder}");
+        let (mut spectator, mut pov, mut no_directory, mut unknown) = (0, 0, 0, Vec::new());
+        for path in &demos {
+            let kind = match std::fs::File::open(path).map(|file| read(file, &|| false)) {
+                Ok(Ok(t)) => match t.recording {
+                    Some(Recording::Spectator) => {
+                        spectator += 1;
+                        "spectator".to_string()
+                    }
+                    Some(Recording::Pov { recorder }) => {
+                        pov += 1;
+                        format!("pov {recorder}")
+                    }
+                    None => {
+                        unknown.push(path.display().to_string());
+                        "unknown".to_string()
+                    }
+                },
+                Ok(Err(_)) | Err(_) => {
+                    no_directory += 1;
+                    "no directory".to_string()
+                }
+            };
+            eprintln!("{kind}\t{}", path.display());
+        }
+        eprintln!(
+            "{} demos: {spectator} spectator, {pov} POV, {no_directory} without a directory, {} not known",
+            demos.len(),
+            unknown.len()
+        );
+        assert!(unknown.is_empty(), "no answer for {unknown:?}");
     }
 
     /// A recorded view as the parser gives it: the recorder alive and on

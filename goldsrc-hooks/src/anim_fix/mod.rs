@@ -78,7 +78,7 @@ mod trace;
 
 /// `ds_spec_skip_recorded_gun_resets`, for `commands` to register (#1768).
 pub use recorded_resets::{
-    NAME as RECORDED_RESETS_NAME, SKIP_RECORDED_RESETS, dropped as recorded_resets_dropped,
+    NAME as RECORDED_RESETS_NAME, SKIP_RECORDED_RESETS, status as recorded_resets_status,
 };
 
 use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, Ordering};

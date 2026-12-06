@@ -845,15 +845,28 @@ mod tests {
 
     /// The settings `Commands.txt` may say are "on by default": ones
     /// `commands/install.rs` registers at `1`, each with its `NAME` as that
-    /// file spells it. Match POV, the scope and the hint hiding are not among
-    /// them (#1770).
-    const SAID_ON_BY_DEFAULT: [(&str, &str); 4] = [
-        (crate::strafe_twitch::NAME, "crate::strafe_twitch::NAME"),
-        (crate::map_old_build::NAME, "crate::map_old_build::NAME"),
-        (crate::missing_shots::NAME, "missing_shots::NAME"),
+    /// file spells it and the setting static it hands the cvar to. Match
+    /// POV, the scope and the hint hiding are not among them (#1770).
+    const SAID_ON_BY_DEFAULT: [(&str, &str, &str); 4] = [
+        (
+            crate::strafe_twitch::NAME,
+            "crate::strafe_twitch::NAME",
+            "crate::strafe_twitch::FIX_MODEL_FLICKER",
+        ),
+        (
+            crate::map_old_build::NAME,
+            "crate::map_old_build::NAME",
+            "crate::map_old_build::SETTING",
+        ),
+        (
+            crate::missing_shots::NAME,
+            "missing_shots::NAME",
+            "missing_shots::SETTING",
+        ),
         (
             crate::anim_fix::RECORDED_RESETS_NAME,
             "crate::anim_fix::RECORDED_RESETS_NAME",
+            "crate::anim_fix::SKIP_RECORDED_RESETS",
         ),
     ];
 
@@ -866,22 +879,13 @@ mod tests {
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        for (name, spelled) in SAID_ON_BY_DEFAULT {
+        for (name, spelled, _) in SAID_ON_BY_DEFAULT {
             assert!(
                 source.contains(&format!("register({spelled},\"1\")")),
                 "install.rs does not register {name} at 1: take it out of SAID_ON_BY_DEFAULT and Commands.txt"
             );
         }
     }
-
-    /// Each on-by-default setting's static, as `install.rs` spells it, in
-    /// [`SAID_ON_BY_DEFAULT`]'s order.
-    const ON_BY_DEFAULT_SETTINGS: [&str; 4] = [
-        "crate::strafe_twitch::FIX_MODEL_FLICKER",
-        "crate::map_old_build::SETTING",
-        "missing_shots::SETTING",
-        "crate::anim_fix::SKIP_RECORDED_RESETS",
-    ];
 
     /// A cvar registered but never handed to its setting leaves the setting
     /// on its default whatever the player types (#1755's review: nothing
@@ -892,7 +896,7 @@ mod tests {
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        for ((name, spelled), setting) in SAID_ON_BY_DEFAULT.iter().zip(ON_BY_DEFAULT_SETTINGS) {
+        for (name, spelled, setting) in SAID_ON_BY_DEFAULT {
             let call = format!("=register({spelled},\"1\"){{");
             let at = source
                 .find(&call)
@@ -928,7 +932,7 @@ mod tests {
         );
         for name in said {
             assert!(
-                SAID_ON_BY_DEFAULT.iter().any(|&(on, _)| on == name),
+                SAID_ON_BY_DEFAULT.iter().any(|&(on, _, _)| on == name),
                 "Commands.txt says {name} is on by default: it is not in SAID_ON_BY_DEFAULT"
             );
         }

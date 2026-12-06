@@ -271,14 +271,23 @@ the recorder's real animations. So they pass while the first-person view is
 on the recorder, and the resets are dropped while it is on anyone else. The
 hook takes which kind of demo it is from the file (`lookahead::Recording`:
 every proxy and spectator-client recording surveyed carries `svc_hltv`, no
-POV demo does) and the recorder from its `svc_serverinfo` player slot + 1;
-until the file is read, or if it can't be, a demo loaded with
-`dem_forcehltv 1` passes everything. In practice none arrive: in 120 s of
-`ktps8w1-m00cat_soul_lenn_h2` forced to HLTV on POST (60 s in first person
-on its recorder, 60 s on another player) not one weapon-animation frame
-reached the hook, as `DemoPlayer.dll` keeps a POV demo's own frames out of
-a forced load (`goldsrc_forcehltv_pov.md`). The rule covers any build where
-that changes; PRE could not be tried (#1783).
+POV demo does) and the recorder from its `svc_serverinfo` player slot + 1.
+In practice none arrive: in 120 s of `ktps8w1-m00cat_soul_lenn_h2` forced to
+HLTV on POST (60 s in first person on its recorder, 60 s on another player)
+not one weapon-animation frame reached the hook, as `DemoPlayer.dll` keeps a
+POV demo's own frames out of a forced load (`goldsrc_forcehltv_pov.md`); PRE
+could not be tried (#1783). So until the file is read, or if it can't be,
+every spectated load drops its resets, `dem_forcehltv 1` or not: a
+spectator's recording left forced gets the fix from its first reset, and the
+recorder rule covers any build where a forced POV demo's frames do arrive,
+once the file names him. A file that reads as a POV demo whose `viewdemo` ran
+with `dem_forcehltv 0`, yet plays as HLTV, is a spectator's recording whose
+`svc_hltv` the reader missed, and is treated as one. Each play of a demo logs
+one hook-log line saying what the rule decided and why ("the file is not read
+yet", "the file says a spectator ... recorded this demo", "the file says
+player N recorded this POV demo, played forced to HLTV"), and again when that
+changes; `ds_debug_status` shows the same, with what the rule sees (the
+file's answer, the load's `dem_forcehltv`, the first-person target).
 In game on the owner's demo (PRE and POST, `viewdemo`), with the switch off
 18 of the 49 resets cut an animation under 0.5 s old (12 draws of the
 recorder's target, and six of other players: grenade pin pulls, a draw,

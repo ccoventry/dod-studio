@@ -106,7 +106,7 @@ static TOUCHED: AtomicBool = AtomicBool::new(false);
 /// cdecl with the stock call's two arguments, which its caller pops.
 #[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 unsafe extern "C" fn demo_weapon_anim(sequence: i32, body: i32) {
-    let (view, skip) = recorded_resets::now();
+    let (view, skip) = recorded_resets::read_view_and_log_why();
     unsafe { replay(sequence, body, view, skip, ORIGINAL.load(Ordering::Acquire)) };
 }
 
@@ -283,7 +283,7 @@ mod tests {
     }
 
     /// A POV demo forced to HLTV: the reset passes with the view on its
-    /// recorder (or him not known), and is dropped with it on anyone else.
+    /// recorder, and is dropped with it on anyone else.
     #[test]
     fn a_forced_pov_demos_reset_passes_only_on_its_recorder_through_the_hook() {
         use super::super::recorded_resets::Recorder;
@@ -292,13 +292,29 @@ mod tests {
         unsafe {
             replay(0, 1, View::ForcedPov(Recorder::InEye), Skip::On, engine);
             replay(0, 2, View::ForcedPov(Recorder::Elsewhere), Skip::On, engine);
-            replay(0, 3, View::ForcedPov(Recorder::Unknown), Skip::On, engine);
             replay(5, 4, View::ForcedPov(Recorder::Elsewhere), Skip::On, engine);
         }
-        assert_eq!(
-            *FORCED_TEST_CALLS.lock().unwrap(),
-            vec![(0, 1), (0, 3), (5, 4)]
-        );
+        assert_eq!(*FORCED_TEST_CALLS.lock().unwrap(), vec![(0, 1), (5, 4)]);
+    }
+
+    /// `follow_site` asks [`redirect_allowed`] and gives up on a no before
+    /// it writes the call. Today it cannot say no there (`resolve()` has
+    /// read the target), so this holds the order for a later change.
+    #[test]
+    fn follow_site_asks_before_it_redirects() {
+        let source = include_str!("demo_weapon_anim.rs");
+        let body = source
+            .split("fn follow_site(")
+            .nth(1)
+            .and_then(|rest| rest.split("\nfn ").next())
+            .expect("follow_site's body");
+        let asks = body
+            .find("redirect_allowed(on, original)?;")
+            .expect("follow_site asks redirect_allowed and returns its error");
+        let writes = body
+            .find("site.put(on")
+            .expect("follow_site writes the call");
+        assert!(asks < writes);
     }
 
     #[test]

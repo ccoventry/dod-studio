@@ -481,7 +481,12 @@ fn dropped(stage: &Stage, why: &str) {
 /// `viewdemo` ran with `dem_forcehltv 1`; `None` until a `viewdemo` has been
 /// seen, and after a `playdemo` (which `dem_forcehltv` never touches).
 pub fn loaded_forced() -> Option<bool> {
-    match LOADED_WITH.load(Ordering::Relaxed) {
+    loaded_from(LOADED_WITH.load(Ordering::Relaxed))
+}
+
+/// What a stored `LOADED_WITH` value says.
+fn loaded_from(stored: u8) -> Option<bool> {
+    match stored {
         UNKNOWN => None,
         v => Some(v != 0),
     }

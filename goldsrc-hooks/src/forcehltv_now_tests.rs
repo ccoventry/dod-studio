@@ -1,5 +1,14 @@
 use super::*;
 
+/// What a `viewdemo` stores (`u8::from` of the value, or unknown) reads back
+/// as it was: `anim_fix` tells a forced load from a plain one by it.
+#[test]
+fn the_loaded_value_reads_back() {
+    assert_eq!(loaded_from(u8::from(false)), Some(false));
+    assert_eq!(loaded_from(u8::from(true)), Some(true));
+    assert_eq!(loaded_from(UNKNOWN), None);
+}
+
 /// A POV demo loaded with `dem_forcehltv 0`, playing, the recorder entity 5,
 /// and the user has just typed `dem_forcehltv 1`.
 fn pov_typed_1() -> Seen {
