@@ -97,30 +97,49 @@ pub fn engfuncs() -> Option<&'static ClEngineFuncsPartial> {
 }
 
 /// The local player's `cl_entity_t` (`gEngfuncs.GetLocalPlayer`), or `None`
-/// when there is none to read.
+/// before the first level of a session. Every caller goes through this: it
+/// is the one place that knows the engine's quirk (#1783).
 ///
-/// The engine's `GetLocalPlayer` returns `cl_entities + cl.playernum + 1`
-/// without checking the array: before the first level of a session allocates
-/// it, that is a null base plus one or more 3000-byte entities (`0xbb8` for
-/// slot 0), never null. A null check alone lets that through and the read
-/// takes the game down (#1783: `dem_forcehltv 1` typed before the first demo,
-/// `reading 0xbb8`), so the whole entity must be readable memory.
+/// `GetLocalPlayer` returns `cl_entities + (cl.playernum + 1) * 3000` with no
+/// check (pre-Anniversary `hw.dll+0xc640`, 25th Anniversary `+0x196080`).
+/// `cl_entities` is null from engine start until the first serverinfo
+/// allocates it, and `cl.playernum` is only written after that allocation, so
+/// before the first level the result is exactly `0xbb8`, not null: a null
+/// check lets it through and the read takes the game down (`dem_forcehltv 1`
+/// typed before the first demo). `GetEntityByIndex(0)` (pre `+0xc680`,
+/// Anniversary `+0x1960b0`) returns `cl_entities` only while
+/// `0 < cl.max_edicts`, else null, so it is non-null exactly when the array
+/// exists, and then the local player is an entry of it. Two engine calls,
+/// no system call, so it is cheap enough for per-icon callers.
+///
+/// The reference is valid for this call on the engine's thread only: the
+/// engine frees and re-allocates the array at every serverinfo. Read what
+/// you need and drop it; never store it.
 pub fn local_player() -> Option<&'static ClEntityS> {
     let engfuncs = engfuncs()?;
-    // Safety: the engine's own accessor, called on the engine thread; it
-    // computes a pointer and reads nothing.
-    let local = unsafe { (engfuncs.get_local_player)() } as usize;
-    entity_at(local)
+    // Safety: the engine's own accessors, called on the engine thread; both
+    // compute a pointer and read nothing.
+    let (array, local) = unsafe {
+        (
+            (engfuncs.get_entity_by_index)(0) as usize,
+            (engfuncs.get_local_player)() as usize,
+        )
+    };
+    entity_at(array, local)
 }
 
-/// The `cl_entity_t` at `address`, if all of it is readable memory.
-fn entity_at(address: usize) -> Option<&'static ClEntityS> {
-    if address == 0 || !crate::crash::readable(address, size_of::<ClEntityS>()) {
+/// Windows maps nothing in a process's first 64 KB.
+const NEVER_MAPPED: usize = 0x1_0000;
+
+/// The local player at `local`, given `GetEntityByIndex(0)`'s `array`: only
+/// when the array exists and `local` is an entry past its start.
+fn entity_at(array: usize, local: usize) -> Option<&'static ClEntityS> {
+    if array < NEVER_MAPPED || local <= array {
         return None;
     }
-    // Safety: readable for the struct's whole size, checked above; the
-    // engine keeps it for the life of the level.
-    Some(unsafe { &*(address as *const ClEntityS) })
+    // Safety: an entry of the engine's live entity array (above), read on
+    // the engine thread within this call.
+    Some(unsafe { &*(local as *const ClEntityS) })
 }
 
 /// Returns the captured studio-model engine interface, once the engine has
@@ -140,26 +159,31 @@ pub fn engine_studio() -> Option<&'static EngineStudioApiPartial> {
 mod tests {
     use super::*;
 
-    /// What `GetLocalPlayer` returns before the first level: slot 0 off a
-    /// null `cl_entities`. Reading it was the #1783 crash.
+    /// Before the first level: no array, and `GetLocalPlayer` gives slot 0
+    /// off a null base. Reading it was the #1783 crash.
     #[test]
-    fn an_entity_computed_off_a_null_array_is_not_read() {
-        assert!(entity_at(0xbb8).is_none());
-        assert!(entity_at(31 * 0xbb8 + 0xbb8).is_none());
+    fn with_no_entity_array_the_local_player_is_not_read() {
+        assert!(entity_at(0, 0xbb8).is_none());
     }
 
     #[test]
-    fn a_null_entity_is_not_read() {
-        assert!(entity_at(0).is_none());
+    fn a_null_local_player_is_not_read() {
+        assert!(entity_at(0, 0).is_none());
     }
 
     #[test]
-    fn a_live_entity_is_read() {
+    fn a_local_player_outside_the_array_is_not_read() {
+        assert!(entity_at(0x0200_0000, 0xbb8).is_none());
+    }
+
+    #[test]
+    fn the_local_player_in_a_live_array_is_read() {
         // Safety: a plain `repr(C)` mirror of integers, floats and pointers,
         // for which all zeroes is a valid value.
-        let mut entity: Box<ClEntityS> = Box::new(unsafe { std::mem::zeroed() });
-        entity.index = 7;
-        let address = std::ptr::from_ref::<ClEntityS>(&entity) as usize;
-        assert_eq!(entity_at(address).map(|e| e.index), Some(7));
+        let mut entities: Vec<ClEntityS> = (0..2).map(|_| unsafe { std::mem::zeroed() }).collect();
+        entities[1].index = 1;
+        let array = entities.as_ptr() as usize;
+        let local = std::ptr::from_ref::<ClEntityS>(&entities[1]) as usize;
+        assert_eq!(entity_at(array, local).map(|e| e.index), Some(1));
     }
 }

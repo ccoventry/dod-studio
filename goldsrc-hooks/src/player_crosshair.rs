@@ -297,14 +297,9 @@ fn on_screen(mode: Option<i32>, in_eye_target: Option<i32>, recorder: i32) -> Op
 
 /// The local player's entity number: the recorder in a POV demo.
 fn local_player() -> Option<i32> {
-    let engfuncs = crate::engine::engfuncs()?;
-    // Safety: the engine's own call; the result is the local player's
-    // `cl_entity_t`, `index` first, or null with no level loaded.
-    let local = unsafe { (engfuncs.get_local_player)() } as *const i32;
-    if local.is_null() || !crate::crash::readable(local as usize, 4) {
-        return None;
-    }
-    Some(unsafe { *local }).filter(|i| (1..SLOTS as i32).contains(i))
+    crate::engine::local_player()
+        .map(|e| e.index)
+        .filter(|i| (1..SLOTS as i32).contains(i))
 }
 
 /// Works out one player's crosshair into their slot; returns the status

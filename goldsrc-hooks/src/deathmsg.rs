@@ -1210,8 +1210,11 @@ fn fake(killer: i32, victim: i32, weapon: i32) -> Result<(), String> {
     let Some(engfuncs) = engine::engfuncs() else {
         return Err("the engine function table is not available yet".to_string());
     };
-    let local_player = unsafe { (engfuncs.get_local_player)() } as usize;
-    if !crate::crash::readable(local_player, 4) {
+    // `engine::local_player` decides whether there is one (#1783); the raw
+    // value is fetched only for the message.
+    if engine::local_player().is_none() {
+        // Safety: the engine's own accessor; computes a pointer, reads nothing.
+        let local_player = unsafe { (engfuncs.get_local_player)() } as usize;
         return Err(format!(
             "no level is loaded -- GetLocalPlayer() is {local_player:#x}, which client.dll would dereference without checking and take the game down. Load a demo first."
         ));

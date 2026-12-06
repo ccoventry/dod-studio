@@ -50,7 +50,12 @@ class SlowLoadTests(unittest.TestCase):
 class KnownHookReadTests(unittest.TestCase):
     def test_a_hook_dll_read_of_0xbb8_is_the_local_player_before_a_level(self):
         note = known("dodstudio_goldsrc_hooks.dll+0x73e29", "reading 0xbb8")
-        self.assertTrue(note.startswith("#1783"))
+        self.assertIn("#1783", note)
+
+    def test_the_0xbb8_note_says_how_to_tell_a_new_bug(self):
+        note = known("dodstudio_goldsrc_hooks.dll+0x73e29", "reading 0xbb8")
+        self.assertTrue(note.startswith("most likely"))
+        self.assertIn("built after PR #1785", note)
 
     def test_the_same_read_in_another_module_is_not_claimed(self):
         self.assertTrue(known("client.dll+0x1234", "reading 0xbb8").startswith("NOT KNOWN"))

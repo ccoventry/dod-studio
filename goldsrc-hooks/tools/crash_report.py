@@ -71,13 +71,16 @@ KNOWN = {
                              "on a second viewdemo -- demoplayer_dict_cache guards this; check its log line",
 }
 # The hook DLL's own offsets move with every build, so its known crashes are
-# matched by the address they read instead: `reading 0x...` -> what it is.
-# #1783: the engine's GetLocalPlayer() before the first level of a session is a
-# null entity array plus 3000-byte entities (0xbb8 for slot 0), which the DLL
-# read after only a null check; engine::local_player checks the memory since.
+# matched by the address they read instead: `reading 0x...` -> what it most
+# likely is. An address alone can't name the bug for certain, so each note
+# says how to tell.
+# #1783: the engine's GetLocalPlayer() before the first level of a session is
+# exactly 0xbb8 (a null entity array plus one 3000-byte entity), which the DLL
+# read after only a null check; engine::local_player refuses it since PR #1785.
 KNOWN_HOOK_READS = {
-    "0xbb8": "#1783: the hook DLL read the local player before the first level was loaded (dem_forcehltv typed "
-             "before the first demo); fixed by engine::local_player, so this is a build from before that fix",
+    "0xbb8": "most likely #1783: the hook DLL read the local player before the first level was loaded "
+             "(dem_forcehltv typed before the first demo), fixed by PR #1785. If this DLL was built after "
+             "PR #1785, it is a new unguarded read of the same value: worth an issue",
 }
 HOOK_DLL = "dodstudio_goldsrc_hooks.dll+"
 READING = re.compile(r"reading (0x[0-9a-f]+)")
