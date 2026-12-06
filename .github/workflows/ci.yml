@@ -375,6 +375,12 @@ jobs:
       - name: Release notes collector tests
         run: python3 -m unittest discover -s .github/scripts -p "test_*.py"
 
+      # The hook tools' own tests (crash reports, ELF symbols, game_probe's
+      # spectate step); name_hw_dll's skips itself without pefile/capstone,
+      # which this job doesn't install (#1780).
+      - name: Hook tools tests
+        run: python3 -m unittest discover -s goldsrc-hooks/tools -p "test_*.py"
+
       - name: Web analyzer node tests
         run: node --test web-analyzer/tests/export.test.mjs
 
