@@ -375,6 +375,22 @@ jobs:
       - name: Release notes collector tests
         run: python3 -m unittest discover -s .github/scripts -p "test_*.py"
 
+      # The tests beside the hook tools in goldsrc-hooks/tools/ (crash reports,
+      # ELF symbols, game_probe, name_hw_dll's map merge); all standard library
+      # only, so a skip means a test lost its import and fails the step (#1780).
+      # discover does not enter tools/hd/, whose tests need numpy, scipy and
+      # pillow (#1797). Runs on the runner's own python3, printed first.
+      # `shell: bash` adds pipefail, so a failing test still fails through tee.
+      - name: Hook tools tests
+        shell: bash
+        run: |
+          python3 --version
+          python3 -m unittest discover -s goldsrc-hooks/tools -p "test_*.py" 2>&1 | tee hook-tools-tests.log
+          if grep -q "skipped=" hook-tools-tests.log; then
+            echo "::error::a hook tools test was skipped; they need only the standard library"
+            exit 1
+          fi
+
       - name: Web analyzer node tests
         run: node --test web-analyzer/tests/export.test.mjs
 

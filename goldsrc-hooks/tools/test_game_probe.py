@@ -1,15 +1,13 @@
 """game_probe.py's `spectate` step, with the game replaced by a fake.
 
-usage: python -m unittest test_game_probe   (from this folder; Windows only, as game_probe is)
+usage: python -m unittest test_game_probe   (from this folder; any OS: CI runs
+it on Linux, as game_probe keeps its Win32 setup behind a check, #1780)
 """
 import sys
 import unittest
 from unittest import mock
 
-try:
-    import game_probe
-except (ImportError, AttributeError, OSError):  # not Windows: no winreg or user32
-    game_probe = None
+import game_probe
 
 
 class FakeLog:
@@ -23,7 +21,6 @@ class FakeLog:
         return "\n".join(self.lines)
 
 
-@unittest.skipIf(game_probe is None, "game_probe needs Windows")
 class SpectateTests(unittest.TestCase):
     def run_spectate(self, log, index, tries=3, logs_only_with_match_pov=True, on_first_frame=None):
         """`on_first_frame`: a line the fake game logs on the frame after
@@ -78,6 +75,16 @@ class SpectateTests(unittest.TestCase):
         err, _sent = self.run_spectate(log, 9, tries=2)
         self.assertIn("never reached player 9", err)
         self.assertIn("last seen: 2", err)
+
+
+class PreflightTests(unittest.TestCase):
+    def test_off_windows_it_refuses_before_any_win32_call(self):
+        with mock.patch.object(game_probe, "WINDOWS", False), \
+                mock.patch.object(game_probe, "check_account") as account:
+            with self.assertRaises(game_probe.Refused) as caught:
+                game_probe.preflight(mock.Mock())
+        self.assertIn("only runs on Windows", str(caught.exception))
+        account.assert_not_called()
 
 
 if __name__ == "__main__":

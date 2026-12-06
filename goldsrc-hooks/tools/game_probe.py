@@ -107,10 +107,15 @@ import subprocess
 import sys
 import tempfile
 import time
-import winreg
-from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
+
+# The probe drives the game through Win32 and only runs on Windows; these are
+# kept behind the check so its unit tests import on CI's Linux runner (#1780).
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import winreg
+    from ctypes import wintypes
 
 
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps\common")
@@ -200,6 +205,10 @@ def resolve_paths(args):
 
 
 def preflight(args):
+    # Off Windows the module still imports (for its unit tests), so refuse here
+    # rather than fail later on a name the Windows-only setup never made.
+    if not WINDOWS:
+        raise Refused("game_probe drives the game through Win32 and only runs on Windows")
     args.account_label = check_account()
     if pids_named("hl.exe"):
         raise Refused("hl.exe is already running; the probe never touches a game it didn't start")
@@ -319,8 +328,9 @@ def spectate(pid, hooklog, index, tries):
     return f"never reached player {index} (last seen: {seen_now[-1] if seen_now else 'none'})"
 
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+if WINDOWS:
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
 
 def screenshot(pid, path, timeout=15):
@@ -699,12 +709,13 @@ def window_state(pid):
             f"foreground={user32.GetForegroundWindow() == hwnd}, {mouse_capture(hwnd)}")
 
 
-class GUITHREADINFO(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
-                ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
-                ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
-                ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
-                ("rcCaret", wintypes.RECT)]
+if WINDOWS:
+    class GUITHREADINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
+                    ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                    ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
+                    ("rcCaret", wintypes.RECT)]
 
 
 def mouse_capture(hwnd):
