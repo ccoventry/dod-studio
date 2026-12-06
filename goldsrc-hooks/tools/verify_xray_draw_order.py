@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks the engine facts `spec_xray/defer.rs` rests on (#1603), per build.
 
-The module holds each glowing player back from the solid-entity pass and
+The module holds each x-rayed player back from the solid-entity pass and
 draws him from `HUD_DrawNormalTriangles` with the engine's `currententity`
 set to him. Nothing in it is a per-build address (it reads `currententity`'s
 address out of `GetCurrentEntity` at run time and refuses any other bytes),

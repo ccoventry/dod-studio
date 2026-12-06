@@ -387,7 +387,7 @@ pub(super) unsafe extern "C" fn tramp_hud_add_entity(
         // answer counts: it drops the player an HLTV camera watches in-eye.
         unsafe { crate::nameplates::note_added(ent as *const ClEntityS) };
     }
-    // Safety: as above; lets a player x-ray glows for past the engine's PVS
+    // Safety: as above; lets a player x-ray shows through walls past the engine's PVS
     // check, which runs next.
     unsafe { crate::spec_xray::after_add_entity(drawn != 0, ent as *const ClEntityS) };
     drawn

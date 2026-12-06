@@ -280,7 +280,7 @@ pub fn install() {
     if let Some(info) = register(crate::nameplates::NAME, "0") {
         crate::nameplates::CVAR.set(info);
     }
-    // Off by default: a glow through every wall changes the whole picture
+    // Off by default: players shown through every wall change the whole picture
     // (#1297).
     if let Some(xray) = register(crate::spec_xray::NAME, "0") {
         crate::spec_xray::XRAY.set_cvar(xray);
