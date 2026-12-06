@@ -461,12 +461,12 @@ struct Listing {
 /// with it, the walk stops at [`SCAN_MAX_DEPTH`] / [`SCAN_MAX_ENTRIES`] and
 /// says so in the result's `cap`.
 /// `progress(folders, demos)` is called as the counts grow (the caller
-/// throttles); `cancel` is checked at every entry.
+/// throttles); `cancelled()` is checked at every entry.
 fn list_scan_demos(
     dirs: &[PathBuf],
     include_subfolders: bool,
     list: &mut Vec<PathBuf>,
-    cancel: &std::sync::atomic::AtomicBool,
+    cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(u32, u32),
 ) -> Listing {
     let (mut visited, dirs) = VisitedFolders::new(dirs);
@@ -487,7 +487,7 @@ fn list_scan_demos(
         .max_depth(max_depth)
         .max_entries(SCAN_MAX_ENTRIES)
         .walk_roots(&dirs, &mut |found| {
-            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            if cancelled() {
                 return Step::Stop;
             }
             match found.kind {
@@ -519,10 +519,10 @@ fn list_scan_demos(
             progress(folders, list.len() as u32);
             Step::Enter
         });
-    let cancelled = cancel.load(std::sync::atomic::Ordering::Relaxed);
-    cap.entries = !outcome.complete && !cancelled;
+    let was_cancelled = cancelled();
+    cap.entries = !outcome.complete && !was_cancelled;
     Listing {
-        listed: outcome.complete || !cancelled,
+        listed: outcome.complete || !was_cancelled,
         cap,
     }
 }
@@ -949,14 +949,17 @@ fn skipped_demo_rows(mut skipped: Vec<(usize, String, String)>) -> Vec<serde_jso
 pub async fn scan_directory_impl(
     events: crate::scan_events::ScanEvents,
     is_scanning: Arc<std::sync::atomic::AtomicBool>,
-    cancel_token: Arc<std::sync::atomic::AtomicBool>,
+    stop_requested: Arc<std::sync::atomic::AtomicU64>,
     paths: Vec<String>,
     known: Vec<KnownDemo>,
     workers: usize,
     include_subfolders: bool,
 ) -> Result<ScanOutcome, String> {
     // ── Reset state flags ─────────────────────────────────────────────────────
-    cancel_token.store(false, std::sync::atomic::Ordering::SeqCst);
+    // Cancel names a scan by id (#1737): this scan stops when its own id was
+    // asked to, so a click meant for another scan cannot stop it.
+    let scan_id = events.scan_id();
+    let cancel_token = move || crate::scan_cmd::stop_asked(&stop_requested, scan_id);
     is_scanning.store(true, std::sync::atomic::Ordering::SeqCst);
 
     let is_scanning_end = Arc::clone(&is_scanning);
@@ -1177,7 +1180,7 @@ pub async fn scan_directory_impl(
                         // (I/O can be slow) -- a parse already in flight is not
                         // interrupted, same blind spot the patch loop's
                         // decal-flush pass has (#193).
-                        if cancel_token.load(std::sync::atomic::Ordering::SeqCst) {
+                        if cancel_token() {
                             break;
                         }
                         let Some(&idx) = plan
@@ -1275,7 +1278,7 @@ pub async fn scan_directory_impl(
             .into_iter()
             .flatten()
             .collect();
-        let was_cancelled = cancel_token.load(std::sync::atomic::Ordering::SeqCst);
+        let was_cancelled = cancel_token();
         let skipped = skipped_demo_rows(skipped.into_inner().unwrap_or_else(|p| p.into_inner()));
         let skipped_count = skipped.len() as u32;
 

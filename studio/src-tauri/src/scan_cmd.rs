@@ -8,10 +8,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub struct ScanManager {
     pub is_scanning: Arc<AtomicBool>,
-    pub cancel_token: Arc<AtomicBool>,
-    /// The id of the scan that started last (#1737): Cancel names the scan
-    /// it was clicked for, and only that one stops.
+    /// The id of the scan Cancel was last clicked for (#1737; 0 = none). Each
+    /// scan stops only when this is its own id, so a click for one scan
+    /// cannot stop another, and nothing is reset when a scan starts.
+    pub stop_requested: Arc<AtomicU64>,
+    /// The id of the scan that started last: only to say in the activity log
+    /// when a Cancel names another one.
     running_id: AtomicU64,
+}
+
+/// Whether Cancel was clicked for scan `scan_id`.
+pub fn stop_asked(stop_requested: &AtomicU64, scan_id: u64) -> bool {
+    stop_requested.load(Ordering::SeqCst) == scan_id
 }
 
 impl ScanManager {
@@ -20,15 +28,13 @@ impl ScanManager {
         self.running_id.store(scan_id, Ordering::SeqCst);
     }
 
-    /// Cancel was clicked for scan `scan_id`: stops it if it is the one
-    /// running, and says whether it did. A click that arrives after the next
-    /// scan started would otherwise stop that one.
-    fn cancel(&self, scan_id: u64) -> bool {
-        let is_running = self.running_id.load(Ordering::SeqCst) == scan_id;
-        if is_running {
-            self.cancel_token.store(true, Ordering::SeqCst);
+    /// Cancel was clicked for scan `scan_id`.
+    fn cancel(&self, scan_id: u64) {
+        self.stop_requested.store(scan_id, Ordering::SeqCst);
+        let running = self.running_id.load(Ordering::SeqCst);
+        if running != scan_id {
+            native::log_markdown(&messages::scan::cancel_ignored(scan_id, running));
         }
-        is_running
     }
 }
 
@@ -36,7 +42,7 @@ impl Default for ScanManager {
     fn default() -> Self {
         Self {
             is_scanning: Arc::new(AtomicBool::new(false)),
-            cancel_token: Arc::new(AtomicBool::new(false)),
+            stop_requested: Arc::new(AtomicU64::new(0)),
             running_id: AtomicU64::new(0),
         }
     }
@@ -57,7 +63,7 @@ pub async fn scan_directory(
     scan_manager::scan_directory_impl(
         crate::scan_events::ScanEvents::new(app_handle, scan_id),
         Arc::clone(&scan_state.is_scanning),
-        Arc::clone(&scan_state.cancel_token),
+        Arc::clone(&scan_state.stop_requested),
         paths,
         known.unwrap_or_default(),
         workers.unwrap_or(scan_manager::SCAN_CONCURRENCY),
@@ -144,23 +150,37 @@ pub fn cancel_scan(scan_state: tauri::State<'_, ScanManager>, scan_id: u64) -> R
 
 #[cfg(test)]
 mod tests {
+    use super::{ScanManager, one_estimate_at_a_time, stop_asked};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     #[test]
     fn cancel_stops_only_the_scan_it_was_clicked_for() {
         let scans = ScanManager::default();
         scans.started(1);
         scans.started(2);
         // A click for scan 1 arrives after scan 2 started.
-        assert!(!scans.cancel(1));
-        assert!(
-            !scans.cancel_token.load(Ordering::SeqCst),
-            "scan 2 keeps going"
-        );
-        assert!(scans.cancel(2));
-        assert!(scans.cancel_token.load(Ordering::SeqCst));
+        scans.cancel(1);
+        assert!(!stop_asked(&scans.stop_requested, 2), "scan 2 keeps going");
+        assert!(stop_asked(&scans.stop_requested, 1));
+        scans.cancel(2);
+        assert!(stop_asked(&scans.stop_requested, 2));
     }
 
-    use super::{ScanManager, one_estimate_at_a_time};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[test]
+    fn a_cancel_that_arrives_before_its_scan_starts_still_stops_it() {
+        let scans = ScanManager::default();
+        scans.cancel(2);
+        scans.started(2);
+        assert!(
+            stop_asked(&scans.stop_requested, 2),
+            "no reset at start wipes it"
+        );
+        scans.started(3);
+        assert!(
+            !stop_asked(&scans.stop_requested, 3),
+            "the next scan is not stopped"
+        );
+    }
 
     #[test]
     fn estimates_asked_for_at_once_read_one_at_a_time() {

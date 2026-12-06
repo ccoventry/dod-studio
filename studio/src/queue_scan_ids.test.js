@@ -125,7 +125,7 @@ describe('a scan ignores progress events from another scan', () => {
     await run;
   });
 
-  it('the running scan\'s own final event still counts', async () => {
+  it('the running scan\'s own final event disables Cancel, and its skipped list does not reach the end line', async () => {
     const { triggerAutoScan } = make();
     const run = triggerAutoScan(['a']);
     await tick();

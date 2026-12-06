@@ -14,7 +14,6 @@ fn with_scan_id(scan_id: u64, mut payload: serde_json::Value) -> serde_json::Val
 }
 
 /// One scan's way to send `scan_progress`: its app handle and its id.
-#[derive(Clone)]
 pub struct ScanEvents {
     app: tauri::AppHandle,
     scan_id: u64,
@@ -23,6 +22,10 @@ pub struct ScanEvents {
 impl ScanEvents {
     pub fn new(app: tauri::AppHandle, scan_id: u64) -> Self {
         Self { app, scan_id }
+    }
+
+    pub fn scan_id(&self) -> u64 {
+        self.scan_id
     }
 
     /// Sends one `scan_progress` event with this scan's id on it.
@@ -82,5 +85,22 @@ mod tests {
             named.is_empty(),
             "name the event only in scan_events.rs: {named:?}"
         );
+    }
+
+    /// The pages read `p.scan_id`, and this side writes it: a rename on one
+    /// side only would make both listeners drop every event.
+    #[test]
+    fn the_pages_read_the_field_name_this_side_writes() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("src");
+        for page in ["queue_scan.js", "rescan_recent.js"] {
+            let text = std::fs::read_to_string(src.join(page)).unwrap();
+            assert!(
+                text.contains("p.scan_id"),
+                "{page} reads the scan id from the event"
+            );
+        }
+        assert!(with_scan_id(1, serde_json::json!({}))["scan_id"] == 1);
     }
 }

@@ -116,7 +116,7 @@ fn listing_finds_demos_in_name_order_and_skips_system_folders() {
         std::slice::from_ref(&root),
         true,
         &mut list,
-        &std::sync::atomic::AtomicBool::new(false),
+        &|| false,
         &mut |folders, demos| last = (folders, demos),
     );
     assert!(listing.listed);
@@ -131,13 +131,14 @@ fn cancel_stops_the_listing_and_says_so() {
     let scratch = Scratch::new("list_scan_cancel");
     let root = drive_like(&scratch);
     let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancelled = || cancel.load(std::sync::atomic::Ordering::SeqCst);
     let mut list = Vec::new();
     let mut calls = 0;
     let listing = list_scan_demos(
         std::slice::from_ref(&root),
         true,
         &mut list,
-        &cancel,
+        &cancelled,
         &mut |_, _| {
             calls += 1;
             // The first call is the start line; cancel on the next.
@@ -157,7 +158,7 @@ fn cancel_stops_the_listing_and_says_so() {
             std::slice::from_ref(&root),
             true,
             &mut list,
-            &cancel,
+            &cancelled,
             &mut |_, _| {}
         )
         .listed
@@ -168,13 +169,7 @@ fn cancel_stops_the_listing_and_says_so() {
 /// Lists `dirs` with nothing cancelled; the demos relative to `root`.
 fn list_rel(root: &Path, dirs: &[PathBuf], subfolders: bool) -> (Vec<String>, Listing) {
     let mut list = Vec::new();
-    let listing = list_scan_demos(
-        dirs,
-        subfolders,
-        &mut list,
-        &std::sync::atomic::AtomicBool::new(false),
-        &mut |_, _| {},
-    );
+    let listing = list_scan_demos(dirs, subfolders, &mut list, &|| false, &mut |_, _| {});
     let mut rel: Vec<String> = list
         .iter()
         .map(|p| {
