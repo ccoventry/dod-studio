@@ -264,6 +264,21 @@ gun on idle, with the sleeves of the player on screen, when that player
 switches. Nothing is timed, so a seek or a restart needs no handling. In a
 POV demo the same frames are the recorder's real animations and pass
 unchanged; any other sequence passes too.
+
+A POV demo forced to HLTV (`dem_forcehltv 1`, #1755) reads as a spectated
+view to the engine (`IsSpectateOnly()`), but any of its frames would still be
+the recorder's real animations. So they pass while the first-person view is
+on the recorder, and the resets are dropped while it is on anyone else. The
+hook takes which kind of demo it is from the file (`lookahead::Recording`:
+every proxy and spectator-client recording surveyed carries `svc_hltv`, no
+POV demo does) and the recorder from its `svc_serverinfo` player slot + 1;
+until the file is read, or if it can't be, a demo loaded with
+`dem_forcehltv 1` passes everything. In practice none arrive: in 120 s of
+`ktps8w1-m00cat_soul_lenn_h2` forced to HLTV on POST (60 s in first person
+on its recorder, 60 s on another player) not one weapon-animation frame
+reached the hook, as `DemoPlayer.dll` keeps a POV demo's own frames out of
+a forced load (`goldsrc_forcehltv_pov.md`). The rule covers any build where
+that changes; PRE could not be tried (#1783).
 In game on the owner's demo (PRE and POST, `viewdemo`), with the switch off
 18 of the 49 resets cut an animation under 0.5 s old (12 draws of the
 recorder's target, and six of other players: grenade pin pulls, a draw,
