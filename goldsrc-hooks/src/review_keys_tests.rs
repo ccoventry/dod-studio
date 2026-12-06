@@ -70,6 +70,41 @@ fn a_taken_press_stays_taken_until_its_release() {
 }
 
 #[test]
+fn a_posted_hold_stays_one_press_after_its_bit_is_dropped() {
+    // #1758: X posted every 33 ms with no release, the key up on the
+    // keyboard. forget_released dropped X's held bit (it reads the key up).
+    let bit = 1u32 << action_for(i32::from(b'x')).unwrap().0;
+    let up = || false;
+    // Every posted repeat is the rest of that press, and X stays in the set.
+    for _ in 0..120 {
+        assert_eq!(posted_repeat(true, bit, bit, up), (true, bit));
+    }
+    // The posted release ends it, and the next posted press counts.
+    assert_eq!(posted_repeat(false, bit, bit, up), (false, 0));
+    assert_eq!(posted_repeat(true, bit, 0, up), (false, 0));
+}
+
+#[test]
+fn a_real_press_after_a_missed_release_still_counts() {
+    // #1320: the release went to the menu; the next press is real, so the
+    // key reads down when its down arrives.
+    let y_bit = 1u32 << action_for(Y).unwrap().0;
+    let x_bit = 1u32 << action_for(i32::from(b'x')).unwrap().0;
+    assert_eq!(
+        posted_repeat(true, y_bit, y_bit | x_bit, || true),
+        (false, x_bit)
+    );
+    // A key outside the set never asks the keyboard.
+    let asked = std::cell::Cell::new(false);
+    let ask = || {
+        asked.set(true);
+        false
+    };
+    assert_eq!(posted_repeat(true, y_bit, x_bit, ask), (false, x_bit));
+    assert!(!asked.get());
+}
+
+#[test]
 fn a_press_during_the_lockout_is_taken_but_does_nothing() {
     // The second press of a double Y: neither an answer nor chat.
     let (swallow, action, held) = decide(true, Y, KeyMode::Lockout, 0);
