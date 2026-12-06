@@ -6,7 +6,7 @@ import unittest
 
 try:
     from name_hw_dll import check_merged, merge_maps
-except ImportError:  # the matcher's third-party libraries are not installed
+except (ImportError, SystemExit):  # libraries missing: survey_hw_dll sys.exits on import
     check_merged = merge_maps = None
 
 
