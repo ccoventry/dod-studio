@@ -305,17 +305,22 @@ fn replay(s: &[Snap], setting: &Setting, seed: u64) -> (u64, u64) {
             arrived += 1;
         }
         // The drawn origin: a lerp at the render time over the snapshots
-        // seen so far, held at the newest past its end.
+        // seen so far; past the newest it carries on along the last two for
+        // up to a fifth of their gap, then holds (as the game's does, see
+        // the test `Sim::drawn`).
         let r = (t - f64::from(setting.interp)) as f32;
         lo = lo.min(arrived);
         while lo < arrived && s[lo + 1].t <= r {
             lo += 1;
         }
-        let drawn_z = if lo >= arrived || r <= s[lo].t {
-            s[lo].z
-        } else {
+        let drawn_z = if lo < arrived {
             let (a, b) = (s[lo], s[lo + 1]);
             a.z + (b.z - a.z) * ((r - a.t) / (b.t - a.t)).clamp(0.0, 1.0)
+        } else if lo > 0 {
+            let (a, b) = (s[lo - 1], s[lo]);
+            a.z + (b.z - a.z) * ((r - a.t) / (b.t - a.t)).clamp(0.0, 1.2)
+        } else {
+            s[lo].z
         };
         let snapshot = |k: usize| Snapshot {
             msg_time: s[k].t,

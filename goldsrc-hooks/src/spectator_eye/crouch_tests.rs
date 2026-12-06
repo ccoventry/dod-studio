@@ -50,16 +50,20 @@ impl Sim {
     }
 
     /// The game's drawn origin at `t`: lerp at `t - interp` over the
-    /// snapshots it has, held at the newest past its end.
+    /// snapshots it has. Past the newest it carries on along the last two
+    /// for up to a fifth of their gap, then holds: what the per-frame traces
+    /// showed on POST and PRE at `ex_interp 0.05` (3.6 units past an 18-unit
+    /// step at most, #1793).
     fn drawn(&self, t: f32) -> f32 {
         let r = t - self.interp;
         let seen = &self.snapshots[..=self.newest_seen(t)];
         let i = seen.iter().rposition(|s| s.msg_time <= r).unwrap_or(0);
-        let a = seen[i];
-        let Some(b) = seen.get(i + 1) else {
-            return a.z;
+        let (a, b, most) = match seen.get(i + 1) {
+            Some(b) => (seen[i], *b, 1.0),
+            None if i > 0 => (seen[i - 1], seen[i], 1.2),
+            None => return seen[i].z,
         };
-        let f = ((r - a.msg_time) / (b.msg_time - a.msg_time)).clamp(0.0, 1.0);
+        let f = ((r - a.msg_time) / (b.msg_time - a.msg_time)).clamp(0.0, most);
         a.z + (b.z - a.z) * f
     }
 
@@ -564,25 +568,40 @@ fn a_flip_seen_late_with_no_hitch_keeps_the_crouch_height() {
             sim.timeline = vec![arrival(&sim, 1.0)];
         }
         let frames = run(&mut sim, 0.2, 3.0, 144.0);
-        assert_between_crouch_and_standing(&frames);
         let case = format!("look-ahead {look_ahead}");
+        assert_within_the_games_overshoot(&frames, &case);
         assert_crouched_then_standing(&frames, (1.55, 2.0), 2.3, &case);
+    }
+}
+
+/// Between crouch and standing height, give or take the game's own
+/// overshoot past a step when the render time runs past the newest snapshot
+/// (a fifth of 18, see [`Sim::drawn`]), which moves the camera with it.
+/// Anything further is the ease.
+fn assert_within_the_games_overshoot(frames: &[(f32, f32)], case: &str) {
+    for (t, cam) in frames {
+        assert!(
+            (31.9..=62.1).contains(cam),
+            "{case}, {t:.3}: camera {cam:.2}, outside crouch (36) to standing (58) and the overshoot"
+        );
     }
 }
 
 #[test]
 fn a_flip_seen_late_at_a_50_ms_interpolation_keeps_the_crouch_height() {
-    // `ex_interp 0.05`, the engine's floor: the drawn origin runs past the
-    // newest snapshot and holds there until the next arrives, so the frame
-    // that sees the flip jumps most of the way across the step at once.
+    // `ex_interp 0.05`: the drawn origin runs past the newest snapshot
+    // until the next arrives, so the frame that sees the flip jumps most of
+    // the way across the step at once. In game, dev's rule left the camera
+    // 18 under crouch height or 18 over standing for 0.3 s on most ground
+    // crouches this way, on POST and PRE (#1793).
     for (every, arrives_after) in [(0.08, 0.04), (0.053, 0.03), (1.0 / 30.0, 0.02)] {
         for fps in [60.0, 144.0] {
             let mut sim = crouch_every(every, 1.0, 2.0, 3.2);
             sim.arrives_after = arrives_after;
             sim.interp = 0.05;
             let frames = run(&mut sim, 0.2, 3.0, fps);
-            assert_between_crouch_and_standing(&frames);
             let case = format!("snapshots {every} s apart, {arrives_after} s late, {fps} fps");
+            assert_within_the_games_overshoot(&frames, &case);
             assert_crouched_then_standing(&frames, (1.55, 2.0), 2.3, &case);
         }
     }
