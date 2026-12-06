@@ -156,12 +156,13 @@ pub(super) unsafe fn restore(header: *mut u8, cleared: &Cleared) {
     }
 }
 
+/// Made-up model headers for the tests here and in `spec_xray.rs`.
 #[cfg(test)]
-mod tests {
+pub(super) mod made_up {
     use super::*;
 
     /// A header with `flags.len()` textures right after its fixed part.
-    fn header(flags: &[i32]) -> Vec<u8> {
+    pub(in crate::spec_xray) fn header(flags: &[i32]) -> Vec<u8> {
         let length = HEADER_READ + flags.len() * TEXTURE_SIZE;
         let mut bytes = vec![0u8; length];
         write_i32(&mut bytes, HEADER_LENGTH, length as i32);
@@ -177,11 +178,18 @@ mod tests {
         bytes
     }
 
-    fn flags_of(bytes: &[u8], count: usize) -> Vec<i32> {
+    /// The flags of the first `count` textures of a [`header`].
+    pub(in crate::spec_xray) fn flags_of(bytes: &[u8], count: usize) -> Vec<i32> {
         (0..count)
             .map(|i| read_i32(bytes, HEADER_READ + i * TEXTURE_SIZE + TEXTURE_FLAGS))
             .collect()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::made_up::{flags_of, header};
+    use super::*;
 
     #[test]
     fn masked_and_additive_bits_are_off_for_the_draw_and_back_exactly_after_it() {

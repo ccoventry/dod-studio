@@ -103,11 +103,17 @@ hue, and nothing is outlined. Where two layers of the model overlap on
 screen (an arm over the chest) the overlap is a touch more opaque as well.
 In game 0.4 of the light left the shading too faint to tell an arm from the
 chest, 0.9 turned a player in shade brown, and 80 % opacity showed the
-overlaps as patchy facets on a near player. `glBlendColor` is GL 1.4 and
+overlaps as patchy facets on a near player. Light above half of full clamps
+to the whole team colour after it is taken twice, so a model lit very
+brightly all over would lose its shading; in game it held at both ends of
+the range checked on PRE: the movie installs' `brightness 10`, `gamma 3`,
+`lightgamma 2` with the player in sunlight, and the stock `brightness 1`,
+`gamma 2.5`, `lightgamma 2.5` indoors. `glBlendColor` is GL 1.4 and
 not one of `opengl32.dll`'s exports: it is asked of the driver once
 (`wglGetProcAddress`), inside the first pass, where the engine's context is
 current. A driver without it gets the silhouette opaque, in the team colour
-lifted towards white by the light.
+lifted towards white by the light. The hook log says which, once, at that
+first pass, and so does the x-ray line of `ds_debug_status`.
 
 The renderer draws a player part by part (body, helmet, head, gear, then the
 gun), each through its own `StudioDrawPoints`. Nothing in the pass writes
@@ -133,9 +139,9 @@ round the body or inside it: a 1 px dark rim, drawn as lines, read as a
 stair-stepped border without anti-aliasing and drew stiff lines wherever one
 part overlapped another.
 
-Both with:
+The silhouette is drawn with:
 
-- the depth test turned round (`GL_GREATER`), so they only land where
+- the depth test turned round (`GL_GREATER`), so it only lands where
   something already drawn is in front of the player; drawn before the
   player himself, so his own body never hides his other limbs;
 - after every solid entity (#1603). The engine draws the solid entities in
@@ -288,8 +294,9 @@ fps between rounds; read them as a range, not a percentage. Average fps:
 | POST | soft | 348 / 358 / 382 | 217 / 258 / 297 | 193 / 261 / 278 |
 
 With one draw a part instead of two (two instead of three with `2`) the
-soft silhouette costs no more than the flat one: within the noise on POST,
-ahead on PRE, and every sample but one stays above 190 fps.
+soft silhouette is not measurably costlier than the flat one, and every
+sample but one stays above 190 fps. The noise is too large to say more: an
+idle-PC run (#1766) will replace this table.
 
 Flat silhouettes (#1742), measured 2026-12-05: `wsod25_grp1_h1_hltv` at
 2560x1440, the chase camera pulled back (`mirv_cameraofs_cs 0 600 -900`) at
@@ -337,7 +344,12 @@ The silhouette is drawn into the frame like any model, so HLAE records it: the
 probe's `shot`/`clip` steps are HLAE recordings (`mirv_streams`), and show
 it on both builds. With HLAE 2.192.4's split streams (`mirv_movie_splitstreams
 3`) and its key matte (`mirv_matte_method 1`, the default) the silhouettes
-land in the entity stream and not the world stream. With the alpha matte
+land in the entity stream and not the world stream. In that stream the
+world is the matte's black, so the 15 % that shows through the silhouette
+is black, not the wall: measured on both builds, the Axis red comes out
+about 130-147 of 255 in red there, and keyed over the world stream the
+silhouette is a darker, solid shape where the main picture shows the wall
+a little through it. With the alpha matte
 (`mirv_matte_method 2`) they keep their team colour in the entity stream
 where the player himself comes out white: HLAE whitens an entity through its
 texture, and the silhouette's colour comes from fog and blending, which HLAE

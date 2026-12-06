@@ -29,8 +29,8 @@
 //! During our pass the engine's `StudioDrawPoints` (wrapped through the
 //! `engine_studio_api_t` the client copies, [`install`]) draws each part of
 //! the model once per step of the look (the silhouette; the outline first
-//! with `2`), each step setting the
-//! pass's whole GL state before it draws; what the GL state was before the
+//! with `2`), each step setting the pass's whole GL state before it draws;
+//! what the GL state was before the
 //! renderer's draw is saved once and put back after it. For each of those
 //! draws the model's masked and additive texture flags are off
 //! (`textures.rs`: they would turn depth writes back on), and `r_shadows` is
@@ -301,14 +301,13 @@ pub unsafe fn before_player_drawn(real: DrawPlayerFn, flags: i32, pplayer: *mut 
         } else {
             &raw mut (*shadows).value
         };
-        with_plain_render(
+        with_pass_holds(
             &raw mut (*state).rendermode,
             &raw mut (*state).renderfx,
+            shadows,
             || {
-                held(shadows, 0.0, || {
-                    gl::silhouette_pass(look, || {
-                        real(STUDIO_RENDER, pplayer);
-                    })
+                gl::silhouette_pass(look, || {
+                    real(STUDIO_RENDER, pplayer);
                 })
             },
         )
@@ -316,6 +315,20 @@ pub unsafe fn before_player_drawn(real: DrawPlayerFn, flags: i32, pplayer: *mut 
     if drawn {
         PASSES.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// Runs `draw` with the player's render mode and fx plain
+/// ([`with_plain_render`]) and `r_shadows` at 0 ([`shadows_cvar`]), then
+/// puts all three back. A null `shadows` (no such cvar) is left alone.
+///
+/// Safety: as [`held`], for all three.
+unsafe fn with_pass_holds<R>(
+    mode: *mut i32,
+    fx: *mut i32,
+    shadows: *mut f32,
+    draw: impl FnOnce() -> R,
+) -> R {
+    unsafe { with_plain_render(mode, fx, || held(shadows, 0.0, draw)) }
 }
 
 /// Runs `draw` with the render mode and fx at `mode` and `fx` normal, then
@@ -437,13 +450,20 @@ unsafe extern "C" fn draw_points() {
     if !gl::in_pass() {
         return unsafe { real() };
     }
-    let header = HEADER.load(Ordering::Relaxed);
-    // Safety: on the engine's thread, inside the pass's draw; `header` is the
-    // one the client just handed the engine for this draw, put back right
-    // after it.
+    // Safety: on the engine's thread, inside the pass's draw; the header is
+    // the one the client just handed the engine for this draw.
+    unsafe { draw_part(HEADER.load(Ordering::Relaxed), || gl::draw_steps(|| real())) }
+}
+
+/// Runs `draw` (one part's steps) with `header`'s masked and additive
+/// texture flags off, then puts them back exactly.
+///
+/// Safety: on the engine's thread; `header` is null or the `studiohdr_t`
+/// `draw` draws from.
+unsafe fn draw_part(header: *mut u8, draw: impl FnOnce()) {
     unsafe {
         let cleared = textures::clear(header);
-        gl::draw_steps(|| real());
+        draw();
         textures::restore(header, &cleared);
     }
 }
@@ -466,8 +486,9 @@ pub fn status() -> String {
         return "not installed (the studio API was never handed over)".to_string();
     }
     format!(
-        "{} player silhouette(s) drawn so far, {}",
+        "{} player silhouette(s) drawn so far, {}, {}",
         PASSES.load(Ordering::Relaxed),
+        gl::blend_colour_status(),
         defer::status()
     )
 }
@@ -535,6 +556,38 @@ mod tests {
         assert_eq!(shadows, 1.0);
         let ran = unsafe { held(std::ptr::null_mut::<f32>(), 0.0, || true) };
         assert!(ran, "no cvar: the pass still draws");
+    }
+
+    #[test]
+    fn the_pass_holds_r_shadows_at_0_and_the_render_plain_and_puts_all_back() {
+        let (mut mode, mut fx, mut shadows) = (5, 19, 1.0f32);
+        let (m, f, s) = (&raw mut mode, &raw mut fx, &raw mut shadows);
+        let during = unsafe { with_pass_holds(m, f, s, || (*m, *f, *s)) };
+        assert_eq!(
+            during,
+            (RENDER_NORMAL, RENDER_FX_NONE, 0.0),
+            "no shadow blob"
+        );
+        assert_eq!((mode, fx, shadows), (5, 19, 1.0));
+        let ran = unsafe { with_pass_holds(m, f, std::ptr::null_mut(), || true) };
+        assert!(ran, "no r_shadows: the pass still draws");
+    }
+
+    #[test]
+    fn a_part_drawn_in_the_pass_has_its_masked_flags_off_during_the_draw_and_back_after() {
+        // Masked (the Luger), plain, additive | chrome.
+        let before = [0x40, 0, 0x20 | 0x02];
+        let mut bytes = textures::made_up::header(&before);
+        let ptr = bytes.as_mut_ptr();
+        let mut during = Vec::new();
+        unsafe {
+            draw_part(ptr, || {
+                let now = std::slice::from_raw_parts(ptr, bytes.len());
+                during = textures::made_up::flags_of(now, 3);
+            })
+        };
+        assert_eq!(during, [0, 0, 0x02], "no depth writes from the Luger");
+        assert_eq!(textures::made_up::flags_of(&bytes, 3), before);
     }
 
     #[test]
