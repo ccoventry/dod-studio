@@ -251,7 +251,10 @@ just before `V_CalcRefdef` to `22 + shown - depth`, where `depth` is the
 eased drop (0 to 22) and `shown` is how much of the 18-unit origin step the
 interpolated origin already shows, read off the origin between the last
 standing snapshot and the first crouched one. So the camera moves only as
-`depth` does, at any `ex_interp`, update rate or capture frame rate.
+`depth` does, as long as `shown` is read right. That is the hard part: the
+drawn origin has to have reached the step for its height to say anything
+(below), and how often that is misread depends on `ex_interp`, the update
+rate, how late snapshots are seen and the frame rate.
 
 It settles at the game's heights, with no ease, on a seek, a switch of player,
 a teleport, an in-air flip, while prone (#329's height wins), and when the
@@ -260,6 +263,116 @@ switch is off or a POV demo plays.
 Not covered: a duck tapped for under 0.4 s never flips `usehull`, so an HLTV
 demo shows nothing of it; and POV's eye sometimes sinks from 18 to 0 for
 about 0.2 s on a duck-jump landing, which HLTV has no trace of.
+
+### When the drawn origin has reached the step (#1791)
+
+The interpolated origin can sit between a flip's two snapshot heights while
+it is still in an earlier interval (climbing stairs into a crouch), so a
+step counts only once the drawn origin has reached its start, the last
+snapshot's height before the flip: it is within 1 unit of it now, was within
+1 unit of it on the frame before the flip arrived, or is on the other side
+of it from where it was on that frame. Until then the step shows nothing; a
+step not crossed 0.35 s after its flip arrived is taken as crossed.
+
+The frame before the flip arrived is what #1791 added. The frame that first
+sees a flip can already be several units into the step: after a hitch, with
+frames further apart than the snapshots, or when the snapshot is seen late.
+In #1791's trace (POST, `hltv-ktps5-wk5-gold-saints-over-vs-bandits-half1`,
+BAN m00cat, frames 0.05 s apart) the drawn origin was at the step's start on
+the frame before and 2.45 units in on the frame that saw the flip; read as
+not reached, the camera sat 18 units under crouch height (the feet + 18;
+prone is + 12) for 0.35 s. In the per-frame traces on POST and PRE, the frame
+that first saw a new snapshot was from 0.04 s before to 0.06 s after its
+`msg_time`.
+
+A lower `ex_interp` makes it common at any frame rate. The drawn origin then
+runs close behind the newest snapshot, and past it when the next one is
+late: it carries on along the last two snapshots for up to a fifth of their
+gap (3.6 units past an 18-unit step), then holds; the camera follows that
+overshoot as the game's own does. At `ex_interp 0.05` (0.034-0.049 s
+measured behind the clock), about 160 fps:
+
+| `ex_interp 0.05`, per-frame trace | before #1791's fix | after |
+| --- | --- | --- |
+| POST, the demo above, 20:00-20:12, BAN m00cat | 155 frames 18 under crouch height and 75 frames 18 over standing, 0.30 s at a time | none past the game's own overshoot |
+| PRE, `wsod25_grp4_h1_hltv`, 13:40-13:54, dicE element | 57 frames 18 over standing (stand-ups), 0.30 s at a time | none |
+
+At the default `ex_interp 0.1` and a normal frame rate it needs a slow frame
+at the flip: in a 160 fps trace on POST, 0 of 861 snapshots arrived with the
+drawn origin over 1 unit into the interval.
+
+Each waiting step keeps the drawn origin from the frame before its own flip
+arrived. A step queued behind another must not take later frames instead:
+when the first step is given up, the queued one would start from wherever
+the drawn origin had got to, often past its start, and wait out its own
+give-up too (a short crouch on a rising ramp: the camera 18 over standing
+height 0.1 s longer).
+
+Still wrong, filed as #1792:
+
+- **A flip seen late on a slope or stairs**, when the drawn origin comes
+  toward the step's start from the side the step goes to (a crouch at the
+  top of a ramp walked up, a stand-up at the bottom of a ramp crouch-walked
+  down): the frame before is more than 1 unit short of the start and the
+  first frame after a hitch is already inside the step, on the same side, so
+  nothing marks it reached: 18 off for 0.35 s. A wider rule (also reached
+  when the drawn origin is past the start and moved further in since the
+  last frame) fixes those but shows a jump take-off followed by a crouch,
+  read as a ground step, before the drawn origin gets there; it waits on the
+  ground test below.
+- **A crouch under 0.35 s whose crouched origin moves off the down step's
+  end** (a tap, or a short crouch on a rising ramp): the down step is never
+  seen fully crossed and waits for its give-up, the camera up to 18 over
+  standing height.
+- **A jump take-off followed by a crouch** with a small drop, which the
+  ground test reads as an 18-unit step.
+- **An early reach:** the drawn origin can pass a step's start while still
+  in an earlier interval (a crouched landing just before a stand-up, a
+  crouch-jump onto a ledge), and the step is read as reached early. Over the
+  survey's demos that put the camera at most 7.4 units off for 0.07-0.2 s;
+  the test `a_stand_up_right_after_a_crouched_landing_is_off_by_a_few_units_at_most`
+  pins it under 8 units and 0.2 s.
+
+### Measuring the reach rule
+
+`goldsrc-hooks/src/spectator_eye/crouch_replay_tests.rs` is an ignored test
+that replays the ease over real HLTV demos, so the next change to the rule
+can be measured the same way:
+
+    cargo test --release -p goldsrc-hooks --lib crouch_replay -- --ignored --nocapture
+
+It reads 13 HLTV demos named in the test (from `DOD_ANALYSIS_DEMOS`, else the
+PRE and POST installs' `dod` folders): 157 player-halves of 97 player names,
+70.9 hours, about 12 s in a release build. For every player who changes hull
+it takes each snapshot's height and `usehull` on the `svc_time` clock. Then,
+per setting, it plays frames at a frame rate (with a chance per frame of a
+0.03-0.15 s hitch), sees each snapshot a set time after its `msg_time`,
+draws the origin the way the game interpolates it at the setting's
+`ex_interp` (overshoot included), and runs `CrouchEase` on every frame
+without the look-ahead. A reference that knows the render time says exactly
+how much of each ground step the drawn origin shows; a frame whose `shown`
+is more than 2 units off it is bad. Bad frames, of 5.1 million (20 fps) to
+70.8 million (300 fps):
+
+| fps, hitch chance, seen late, `ex_interp` | dev before #1791 | #1793 as first opened | now |
+| --- | --- | --- | --- |
+| 20, none, 0, 0.1 | 20,784 | 17,110 | 16,786 |
+| 20, none, 0.02 s, 0.1 | 42,960 | 18,542 | 18,162 |
+| 30, none, 0.02 s, 0.1 | 32,858 | 21,037 | 20,420 |
+| 60, none, 0, 0.1 | 20,597 | 20,467 | 19,567 |
+| 60, none, 0.02 s, 0.1 | 24,318 | 22,594 | 21,518 |
+| 60, 2%, 0.02 s, 0.1 | 48,132 | 27,167 | 26,120 |
+| 144, none, 0.02 s, 0.1 | 11,576 | 10,284 | 7,441 |
+| 144, 1%, 0.02 s, 0.1 | 79,183 | 29,078 | 26,470 |
+| 300, 0.3%, 0.02 s, 0.1 | 117,437 | 45,044 | 39,268 |
+| 20, none, 0.02 s, 0.05 | 209,590 | 17,920 | 17,154 |
+| 60, 2%, 0.02 s, 0.05 | 483,998 | 21,966 | 20,495 |
+| 144, none, 0.02 s, 0.05 | 1,121,339 | 9,022 | 7,106 |
+
+What is left is mostly #1792's cases. Against #1793 as first opened, the
+steps that keep the frame before their flip are better in every setting;
+the 0-27 worse stretches per setting are all a jump take-off read as a
+ground crouch (#1792), where the reference itself uses the same misreading.
 
 ### Look-ahead: starting with POV (#1154)
 
