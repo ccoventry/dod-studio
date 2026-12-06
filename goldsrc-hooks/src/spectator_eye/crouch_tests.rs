@@ -10,8 +10,13 @@ struct Sim {
     /// `msg_time`s (look-ahead, #1154). Empty: no timeline.
     timeline: Vec<f32>,
     /// How long after its `msg_time` a snapshot reaches the game. In
-    /// #1791's in-game runs the flips were first seen 0.01-0.03 s after it.
+    /// #1791's in-game traces (POST and PRE) the frame that first saw a new
+    /// snapshot was from 0.04 s before to 0.06 s after its `msg_time`; the
+    /// three late flips the fix handled on POST were 0.034, 0.045 and
+    /// 0.048 s after.
     arrives_after: f32,
+    /// `ex_interp`: the game draws the origin this far behind the clock.
+    interp: f32,
 }
 
 const SNAP: f32 = 1.0 / 30.0;
@@ -24,6 +29,7 @@ impl Sim {
             snapshots: vec![],
             timeline: vec![],
             arrives_after: 0.0,
+            interp: INTERP,
         }
     }
 
@@ -35,16 +41,22 @@ impl Sim {
         });
     }
 
-    /// The game's drawn origin at `t`: lerp at `t - INTERP`.
-    fn drawn(&self, t: f32) -> f32 {
-        let r = t - INTERP;
-        let i = self
-            .snapshots
+    /// The newest snapshot the game has at `t`.
+    fn newest_seen(&self, t: f32) -> usize {
+        self.snapshots
             .iter()
-            .rposition(|s| s.msg_time <= r)
-            .unwrap_or(0);
-        let a = self.snapshots[i];
-        let Some(b) = self.snapshots.get(i + 1) else {
+            .rposition(|s| s.msg_time + self.arrives_after <= t)
+            .unwrap_or(0)
+    }
+
+    /// The game's drawn origin at `t`: lerp at `t - interp` over the
+    /// snapshots it has, held at the newest past its end.
+    fn drawn(&self, t: f32) -> f32 {
+        let r = t - self.interp;
+        let seen = &self.snapshots[..=self.newest_seen(t)];
+        let i = seen.iter().rposition(|s| s.msg_time <= r).unwrap_or(0);
+        let a = seen[i];
+        let Some(b) = seen.get(i + 1) else {
             return a.z;
         };
         let f = ((r - a.msg_time) / (b.msg_time - a.msg_time)).clamp(0.0, 1.0);
@@ -53,11 +65,7 @@ impl Sim {
 
     /// Camera height above the ground (standing origin 100 = feet 64).
     fn camera(&mut self, t: f32) -> f32 {
-        let n = self
-            .snapshots
-            .iter()
-            .rposition(|s| s.msg_time + self.arrives_after <= t)
-            .unwrap_or(0);
+        let n = self.newest_seen(t);
         let snapshot = self.snapshots[n];
         let previous = self.snapshots[n.saturating_sub(1)];
         let drawn_z = self.drawn(t);
@@ -478,21 +486,328 @@ fn frames_further_apart_than_the_snapshots_keep_the_crouch_height() {
     // #1791's demo: snapshots about every 0.053 s, drawn at 20 frames a
     // second (an in-game run with `host_framerate 0.05` dropped the
     // camera 18 units under crouch height this way).
-    // Every phase of the frames against the snapshots.
+    // Every phase of the frames against the snapshots, with snapshots seen
+    // 0.03 s late and 0.05 s late (the latest the traces had).
     for phase in 0..10 {
-        for look_ahead in [false, true] {
-            let mut sim = Sim::new();
-            sim.arrives_after = 0.03;
-            for i in 0..60 {
-                let t = i as f32 * 0.053;
-                let small = (1.0..2.5).contains(&t);
-                sim.snap(t, if small { 82.0 } else { 100.0 }, small);
+        for arrives_after in [0.03, 0.05] {
+            for look_ahead in [false, true] {
+                let mut sim = Sim::new();
+                sim.arrives_after = arrives_after;
+                for i in 0..60 {
+                    let t = i as f32 * 0.053;
+                    let small = (1.0..2.5).contains(&t);
+                    sim.snap(t, if small { 82.0 } else { 100.0 }, small);
+                }
+                if look_ahead {
+                    sim.timeline = vec![arrival(&sim, 1.0)];
+                }
+                let frames = run(&mut sim, 0.2 + phase as f32 * 0.005, 3.0, 20.0);
+                assert_between_crouch_and_standing(&frames);
+                let case =
+                    format!("phase {phase}, {arrives_after} s late, look-ahead {look_ahead}");
+                assert_crouched_then_standing(&frames, (1.6, 2.4), 2.85, &case);
             }
-            if look_ahead {
-                sim.timeline = vec![arrival(&sim, 1.0)];
-            }
-            let frames = run(&mut sim, 0.2 + phase as f32 * 0.005, 3.0, 20.0);
+        }
+    }
+}
+
+/// Exactly crouch height (36) through `crouched`, and standing height (58)
+/// from `standing_from` on.
+fn assert_crouched_then_standing(
+    frames: &[(f32, f32)],
+    crouched: (f32, f32),
+    standing_from: f32,
+    case: &str,
+) {
+    for (t, cam) in frames {
+        if (crouched.0..crouched.1).contains(t) {
+            assert!(
+                (cam - 36.0).abs() < 0.6,
+                "{case}, {t:.3}: camera {cam:.2}, not crouched"
+            );
+        }
+        if *t >= standing_from {
+            assert!(
+                (cam - 58.0).abs() < 0.6,
+                "{case}, {t:.3}: camera {cam:.2}, not standing"
+            );
+        }
+    }
+}
+
+/// Snapshots every `every` s from 0 to `end`, crouched (origin 82) from
+/// `down` to `up`.
+fn crouch_every(every: f32, down: f32, up: f32, end: f32) -> Sim {
+    let mut sim = Sim::new();
+    let mut i = 0;
+    loop {
+        let t = i as f32 * every;
+        if t > end {
+            break;
+        }
+        let small = t >= down && t < up;
+        sim.snap(t, if small { 82.0 } else { 100.0 }, small);
+        i += 1;
+    }
+    sim
+}
+
+#[test]
+fn a_flip_seen_late_with_no_hitch_keeps_the_crouch_height() {
+    // Snapshots 0.08 s apart, each seen 0.04 s late, smooth 144 fps: the
+    // frame that sees the flip has the drawn origin already 4.5 units into
+    // the step. The commonest way a normal frame rate meets #1791.
+    for look_ahead in [false, true] {
+        let mut sim = crouch_every(0.08, 1.0, 2.0, 3.2);
+        sim.arrives_after = 0.04;
+        if look_ahead {
+            sim.timeline = vec![arrival(&sim, 1.0)];
+        }
+        let frames = run(&mut sim, 0.2, 3.0, 144.0);
+        assert_between_crouch_and_standing(&frames);
+        let case = format!("look-ahead {look_ahead}");
+        assert_crouched_then_standing(&frames, (1.55, 2.0), 2.3, &case);
+    }
+}
+
+#[test]
+fn a_flip_seen_late_at_a_50_ms_interpolation_keeps_the_crouch_height() {
+    // `ex_interp 0.05`, the engine's floor: the drawn origin runs past the
+    // newest snapshot and holds there until the next arrives, so the frame
+    // that sees the flip jumps most of the way across the step at once.
+    for (every, arrives_after) in [(0.08, 0.04), (0.053, 0.03), (1.0 / 30.0, 0.02)] {
+        for fps in [60.0, 144.0] {
+            let mut sim = crouch_every(every, 1.0, 2.0, 3.2);
+            sim.arrives_after = arrives_after;
+            sim.interp = 0.05;
+            let frames = run(&mut sim, 0.2, 3.0, fps);
             assert_between_crouch_and_standing(&frames);
+            let case = format!("snapshots {every} s apart, {arrives_after} s late, {fps} fps");
+            assert_crouched_then_standing(&frames, (1.55, 2.0), 2.3, &case);
+        }
+    }
+}
+
+#[test]
+fn two_flips_in_one_frame_start_the_second_from_the_last_drawn_origin() {
+    // At a height below 0, so a `last_drawn_z` lost to `settle` (0) is far
+    // from the step's start. One frame, 0.09 s after the last, sees a crouch
+    // with no origin step (read as in the air: the ease settles) and the
+    // stand-up after it, already 4 units across.
+    let mut ease = CrouchEase::new();
+    let stand = |t: f32| Snapshot {
+        msg_time: t,
+        z: -400.0,
+        small_hull: false,
+    };
+    let mut frame = Frame {
+        time: 1.00,
+        target: 3,
+        drawn_z: -400.0,
+        snapshot: stand(0.98),
+        previous: stand(0.95),
+        upcoming_down: None,
+    };
+    assert_eq!(ease.eye_height(&frame), 22.0);
+    frame.time = 1.05;
+    assert_eq!(ease.eye_height(&frame), 22.0);
+    frame.previous = Snapshot {
+        msg_time: 1.02,
+        z: -400.0,
+        small_hull: true,
+    };
+    frame.snapshot = Snapshot {
+        msg_time: 1.05,
+        z: -382.0,
+        small_hull: false,
+    };
+    let mut heights = vec![];
+    let mut t = 1.14f64;
+    while t < 1.45 {
+        frame.time = t;
+        frame.drawn_z = (-400.0 + 4.0 + 140.0 * (t - 1.14) as f32).min(-382.0);
+        heights.push((t, ease.eye_height(&frame)));
+        t += 1.0 / 120.0;
+    }
+    // Read as reached, the step is crossed with the drawn origin and the
+    // camera is back at standing height 0.16 s later, not 0.35 s.
+    let (_, at) = heights.iter().find(|(t, _)| *t >= 1.30).unwrap();
+    assert!((at - 22.0).abs() < 0.01, "0.16 s after the stand-up: {at}");
+}
+
+/// `wsod25_grp1_h1_hltv`, dicE Gorilla, about 2313.6 s on the server clock:
+/// walking down a slope, a jump's first snapshot (up 17.5), then the hull
+/// flips with a 1-unit drop, which the ground test reads as a crouch's
+/// 18-unit step. The drawn origin is far below the step's start, moving
+/// toward it: taking that as reached (a wider rule than the one in `shown`)
+/// shows the step before the drawn origin gets there, the camera up to 18
+/// too high.
+#[test]
+fn a_jump_then_crouch_does_not_show_the_step_before_the_drawn_origin_gets_there() {
+    let mut sim = Sim::new();
+    sim.arrives_after = 0.02;
+    for (t, z, small) in [
+        (0.000, -506.0, false),
+        (0.035, -507.5, false),
+        (0.070, -509.0, false),
+        (0.105, -510.5, false),
+        (0.140, -512.50, false),
+        (0.180, -515.38, false),
+        (0.216, -517.38, false),
+        (0.239, -518.81, false),
+        (0.278, -501.31, false),
+        (0.302, -502.34, true),
+        (0.339, -504.56, true),
+        (0.374, -507.78, true),
+        (0.408, -511.97, true),
+        (0.435, -516.03, true),
+        (0.474, -523.09, true),
+        (0.500, -527.22, true),
+    ] {
+        sim.snap(t, z, small);
+    }
+    for (t, cam) in run(&mut sim, 0.15, 0.37, 60.0) {
+        let added = cam - (sim.drawn(t) - 64.0);
+        assert!(
+            added <= 22.01,
+            "{t:.3}: {added:.2} added to the drawn origin"
+        );
+    }
+}
+
+/// `wsod25_grp1_h1_hltv`, gskiLL motiv, 425.87-426.42 s on the server clock:
+/// a 0.1 s crouch walking up a gentle ramp. The crouched origin rises off
+/// the down step's end, so that step is never seen fully crossed and waits
+/// for its give-up. The stand-up step queued behind it must then be read
+/// from where the drawn origin was when it arrived (at its start), not from
+/// where it got to while waiting (past its start), or it waits out its own
+/// give-up too, the camera 18 above standing height 0.1 s longer.
+#[test]
+fn a_short_crouch_on_a_rising_ramp_is_back_at_standing_height_when_its_first_step_is_given_up() {
+    let mut sim = Sim::new();
+    sim.arrives_after = 0.02;
+    // Times from 425.8652 s.
+    for (t, z, small) in [
+        (0.0000, -536.97, false),
+        (0.0365, -536.62, false),
+        (0.0584, -536.50, false),
+        (0.0901, -536.22, false),
+        (0.1212, -535.97, false),
+        (0.1546, -553.69, true),
+        (0.1895, -553.25, true),
+        (0.2244, -552.94, true),
+        (0.2582, -534.66, false),
+        (0.2928, -534.19, false),
+        (0.3239, -533.50, false),
+        (0.3572, -532.06, false),
+        (0.3907, -531.03, false),
+        (0.4153, -530.50, false),
+        (0.4579, -527.97, false),
+        (0.4891, -527.97, false),
+        (0.5210, -527.97, false),
+        (0.5551, -527.97, false),
+        (0.5898, -527.97, false),
+        (0.6248, -527.97, false),
+        (0.6598, -527.97, false),
+        (0.6948, -527.97, false),
+        (0.7348, -527.97, false),
+        (0.7748, -527.97, false),
+    ] {
+        sim.snap(t, z, small);
+    }
+    let down_arrives = 0.1546 + 0.02;
+    for (t, cam) in run(&mut sim, 0.05, 0.75, 144.0) {
+        let added = cam - (sim.drawn(t) - 64.0);
+        if t > down_arrives + STEP_GIVE_UP_SECONDS as f32 + 0.01 {
+            assert!(
+                (added - 22.0).abs() < 0.6,
+                "{:.3} s after the down flip: {added:.2} added",
+                t - down_arrives
+            );
+        }
+    }
+}
+
+/// `ktps9qf-dice_clinic_m2_harr_h1_hltv`, dicE stealthlol, 501.70-502.14 s
+/// on the server clock: a crouched fall lands at -351.84, bounces and
+/// settles at -351.19, and the stand-up's flip follows one snapshot later.
+/// On its way down to the landing the drawn origin passes -351.19, the
+/// stand-up step's start, while still in an earlier interval, and a frame
+/// there can read the step as reached early (the known bound in `shown`).
+/// This pins how far that goes: under 8 units off, for under 0.2 s.
+#[test]
+fn a_stand_up_right_after_a_crouched_landing_is_off_by_a_few_units_at_most() {
+    const SNAPSHOTS: [(f32, f32, bool); 40] = [
+        (0.7003, -328.84, true),
+        (0.7087, -330.75, true),
+        (0.7182, -333.78, true),
+        (0.7368, -339.59, true),
+        (0.7462, -342.94, true),
+        (0.7546, -346.03, true),
+        (0.7641, -348.28, true),
+        (0.7725, -351.84, true),
+        (0.7910, -347.97, true),
+        (0.8005, -348.53, true),
+        (0.8089, -349.12, true),
+        (0.8174, -349.50, true),
+        (0.8259, -349.88, true),
+        (0.8353, -350.22, true),
+        (0.8527, -351.19, true),
+        (0.8622, -335.59, false),
+        (0.8705, -335.81, false),
+        (0.8789, -336.03, false),
+        (0.8884, -336.19, false),
+        (0.9070, -336.34, false),
+        (0.9158, -336.25, false),
+        (0.9245, -336.12, false),
+        (0.9331, -335.97, false),
+        (0.9427, -335.78, false),
+        (0.9603, -334.78, false),
+        (0.9688, -334.44, false),
+        (0.9774, -333.94, false),
+        (0.9951, -333.19, false),
+        (1.0121, -332.31, false),
+        (1.0206, -331.72, false),
+        (1.0292, -331.19, false),
+        (1.0384, -330.81, false),
+        (1.0555, -329.84, false),
+        (1.0651, -329.28, false),
+        (1.0736, -328.84, false),
+        (1.0831, -328.69, false),
+        (1.0923, -328.25, false),
+        (1.1093, -327.94, false),
+        (1.1178, -327.88, false),
+        (1.1263, -327.84, false),
+    ];
+    // The step: from the last crouched snapshot to the first standing one.
+    let (step_start, step_end) = (0.8527f32, 0.8622f32);
+    for fps in [60.0, 120.0, 144.0, 300.0] {
+        for arrives_after in [0.0, 0.02] {
+            for phase in 0..8 {
+                let mut sim = Sim::new();
+                sim.arrives_after = arrives_after;
+                for (t, z, small) in SNAPSHOTS {
+                    sim.snap(t, z, small);
+                }
+                let (mut worst, mut off_for) = (0.0f32, 0.0f32);
+                let mut t = 0.75 + phase as f32 * 0.002;
+                while t <= 1.12 {
+                    let added = sim.camera(t) - (sim.drawn(t) - 64.0);
+                    let shown = added - STAND_EYE + sim.ease.depth;
+                    // What the drawn origin really shows of the step.
+                    let r = t - sim.interp;
+                    let across = ((r - step_start) / (step_end - step_start)).clamp(0.0, 1.0);
+                    let error = (shown - HULL_STEP * (1.0 - across)).abs();
+                    worst = worst.max(error);
+                    if error > 2.0 {
+                        off_for += 1.0 / fps;
+                    }
+                    t += 1.0 / fps;
+                }
+                let case = format!("{fps} fps, {arrives_after} s late, phase {phase}");
+                assert!(worst < 8.0, "{case}: {worst:.2} units off");
+                assert!(off_for < 0.2, "{case}: over 2 units off for {off_for:.3} s");
+            }
         }
     }
 }

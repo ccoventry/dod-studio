@@ -36,7 +36,11 @@
 //! `shown` is read off the origin itself: across the step, the interpolated
 //! origin goes from the last standing snapshot's height to the first
 //! crouched one's, so how far along it is says how much of the step it
-//! shows. That holds at any `ex_interp` and any update rate.
+//! shows. The hard part is telling when the drawn origin has reached the
+//! step rather than still being in an earlier interval, from frames that see
+//! the flip late or far apart: `shown` has the rule, and
+//! `docs/goldsrc_spectator_camera.md` what it gets right and wrong over real
+//! demos.
 
 /// The standing eye, above the origin.
 const STAND_EYE: f32 = 22.0;
@@ -139,11 +143,14 @@ struct Step {
     /// Whether the drawn origin has reached `from_z`. Until it does it is
     /// still in an earlier snapshot interval and shows none of the step.
     reached: bool,
-    /// The drawn origin's height above `from_z` on the last frame, to see
-    /// it pass `from_z`, or leave it, between two frames. Starts from the
-    /// frame before the flip arrived: on a hitch the frame that sees the
-    /// flip can already be part-way across (#1791).
-    last_offset: f32,
+    /// The drawn origin's height above `from_z` on the frame before the flip
+    /// arrived: on a hitch the frame that sees the flip can already be
+    /// part-way across (#1791). Kept as it was: `reached` is checked on every
+    /// frame while the step is first in line, so later frames add nothing,
+    /// and a step waiting behind another that took the latest frame instead
+    /// would start from wherever the drawn origin had got to, often past its
+    /// start, and wait out its give-up.
+    offset_before: f32,
 }
 
 /// Where `depth` is heading.
@@ -250,16 +257,7 @@ impl CrouchEase {
         self.look_ahead(frame, now);
         self.depth = self.depth_at(now);
         let shown = self.shown(frame.drawn_z, now);
-        self.remember_drawn(frame.drawn_z);
         STAND_EYE + shown - self.depth
-    }
-
-    /// Keeps this frame's drawn origin against every waiting step, for the
-    /// next frame to see which way it moved.
-    fn remember_drawn(&mut self, drawn_z: f32) {
-        for step in self.steps.iter_mut().flatten() {
-            step.last_offset = drawn_z - step.from_z;
-        }
     }
 
     /// A new player, a seek or a teleport: nothing before it says anything
@@ -313,7 +311,7 @@ impl CrouchEase {
             crossed: 0.0,
             reached: false,
             // `last_drawn_z` is still the frame before this one's.
-            last_offset: self.last_drawn_z - newest.z,
+            offset_before: self.last_drawn_z - newest.z,
         };
         match self.steps.iter_mut().find(|s| s.is_none()) {
             Some(free) => *free = Some(new_step),
@@ -408,19 +406,25 @@ impl CrouchEase {
             // between the two snapshots' heights while still in an earlier
             // interval: a crouch at the top of a stair climb read 16 of 18
             // crossed before this. It has reached the step once it is at
-            // `from_z`, was there on the last frame, or has passed it since.
-            // The last frame counts from before the flip arrived: after a
-            // hitch, or with frames further apart than the snapshots, the
-            // first frame to see the flip can already be several units into
-            // the step, with the frame before it still at `from_z` (#1791:
-            // read as not there yet, the camera sat 18 units under crouch
-            // height for 0.35 s).
+            // `from_z`, was there on the frame before the flip arrived, or
+            // has passed it since that frame. After a hitch, or with frames
+            // further apart than the snapshots, the first frame to see the
+            // flip can already be several units into the step, with the
+            // frame before it still at `from_z` (#1791: read as not there
+            // yet, the camera sat 18 units under crouch height for 0.35 s).
+            //
+            // Known bound: the drawn origin can pass `from_z` while still in
+            // an earlier interval (a crouched landing just before a stand-up,
+            // a crouch-jump onto a ledge), and the step is then read as
+            // reached early. Over the survey's real demos (#1793) that put the camera
+            // at most 7.4 units off for 0.07-0.2 s
+            // (`a_stand_up_right_after_a_crouched_landing_is_off_by_a_few_units_at_most`).
             let timed_out = now - step.arrived >= STEP_GIVE_UP_SECONDS;
             let offset = drawn_z - step.from_z;
             let span = step.to_z - step.from_z;
             step.reached |= offset.abs() <= REACHED_UNITS
-                || step.last_offset.abs() <= REACHED_UNITS
-                || step.last_offset * offset < 0.0;
+                || step.offset_before.abs() <= REACHED_UNITS
+                || step.offset_before * offset < 0.0;
             if !step.reached && !timed_out {
                 return self.settled_shown;
             }
@@ -449,3 +453,7 @@ impl CrouchEase {
 #[cfg(test)]
 #[path = "crouch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "crouch_replay_tests.rs"]
+mod replay_tests;
