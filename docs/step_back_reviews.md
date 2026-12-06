@@ -39,3 +39,4 @@ The review itself is a report kept outside the repo (it cites logs and local fil
 
 | Date | Area | Recommendation | Owner's decision |
 |---|---|---|---|
+| 2026-12-06 | Capture | Keep HLAE; time-boxed R&D spike on the render step, the slowest part (~17x the footage length): DNxHR HQ and direct NVENC capture against Ut Video + ProRes 422 | Spike: #1816 |
