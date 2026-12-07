@@ -2,7 +2,7 @@
 
 An HLTV demo is quieter than the match was (a POV demo too, less so: §6). Whole bursts play with no sound,
 no muzzle flash and no bullet impact, while the player's model stands there
-firing. `ds_sound_restore_gunshots 1` (the default) puts those rounds back,
+firing. `ds_sound_restore_gunshots 1` (off by default since #1822) puts those rounds back,
 in HLTV and POV demos alike (§6, §7). It was part of `ds_spec_match_pov`
 until #1036, and before that a cvar of its own,
 `dodstudio_hltv_play_missing_gunshots`; a config that sets

@@ -52,8 +52,9 @@
 //! the landing marks him dead as before, and the switch on it, or
 //! `ds_spec_lock` against it, works as for anyone else.
 //!
-//! On by default, like `env_models`: it only stops wrong state steering the
-//! viewer's camera. `GOLDSRC_HOOKS_FORCEHLTV_CAMERA=0` turns it off.
+//! On by default with no cvar: a function fix, it only stops wrong state
+//! steering the viewer's camera and changes nothing a demo draws or plays
+//! (#1822). `GOLDSRC_HOOKS_FORCEHLTV_CAMERA=0` turns it off.
 //! `tools/verify_forcehltv_camera.py` checks the slot, the copies and their
 //! offsets.
 

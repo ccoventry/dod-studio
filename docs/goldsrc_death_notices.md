@@ -424,8 +424,9 @@ While spectating, the feed's `~95 + 20` starts above the bottom of the spectator
 bar, which is `64 * ScreenHeight / 480` tall (`BAR_UNITS` in `spectator_hud.rs`;
 the `54` the survey docs mention is how far the game pushes the *other*
 elements down, not the bar's height). So the feed's first line overlaps
-the bar. `goldsrc-hooks/src/spectator_hud.rs` sets the feed's y through this
-detour whenever no `offset` has been typed:
+the bar. With `ds_spec_hud_below_bar 1` (off by default, #1822),
+`goldsrc-hooks/src/spectator_hud.rs` sets the feed's y through this detour
+whenever no `offset` has been typed:
 
 - bar shown: 20 below the bar;
 - `ds_spec_hide_bars 1`: 20, as in a POV demo.
