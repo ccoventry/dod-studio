@@ -131,6 +131,18 @@ mod tests {
         assert!(text.ends_with('\n') && text.matches('\n').count() == 1);
     }
 
+    /// `more_about` keys its extra sentence on the new name, so a second old
+    /// `ds_` name renamed to the MG prompt's setting would get the hint-box
+    /// sentence too, whether or not it ever hid the hint box.
+    #[test]
+    fn only_one_renamed_name_gets_the_hint_box_sentence() {
+        let rows = OLD_NAMES
+            .iter()
+            .filter(|(old, new)| old.starts_with("ds_") && *new == crate::mg_reload_hint::NAME)
+            .count();
+        assert_eq!(rows, 1);
+    }
+
     #[test]
     fn a_new_name_or_a_dodstudio_name_prints_nothing() {
         assert_eq!(notice("ds_view_follow_cl_bob"), None);
