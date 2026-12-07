@@ -21,23 +21,28 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod game_folder;
 pub mod game_remote;
+pub mod game_requests;
 pub mod game_reuse;
 pub mod headshot_louder;
 pub mod hook_dll;
 pub mod killfeed_layout;
 pub mod map_builds;
+pub mod map_check;
 pub mod map_wads;
 pub mod menu_scale;
 pub mod movie_copy;
-pub mod overview_image;
+pub mod overview;
 pub mod player_origins;
 pub mod player_overrides;
 pub mod problem_report;
 pub mod protocol47;
+pub mod release_history;
 pub mod render;
 pub mod repair;
 pub mod schedule;
+pub mod source_copies;
 pub mod take_delete;
 pub mod tool_versions;
 pub mod windows_drive;
@@ -128,6 +133,31 @@ pub fn demo_could_not_be_rewritten(err: impl Display) -> String {
 /// One map of a split that could not be written ([`demo_could_not_be_rewritten`]).
 pub fn split_part_not_written(part: usize, map: &str, err: impl Display) -> String {
     format!("map {part} ({map}) could not be written: {err}")
+}
+
+/// A demo file the analysis could not be opened.
+pub fn analysis_could_not_open(path: impl Display, err: impl Display) -> String {
+    format!("Could not open {path}: {err}")
+}
+
+/// A demo file the analysis could not be read.
+pub fn analysis_could_not_read(path: impl Display, err: impl Display) -> String {
+    format!("Could not read {path}: {err}")
+}
+
+/// A demo the highlight patcher could not parse.
+pub fn highlight_demo_not_parsed(err: impl Display) -> String {
+    format!("Could not parse demo file: {err}")
+}
+
+/// A capture batch built from no clips.
+pub fn batch_has_no_clips() -> String {
+    "the batch has no clips".to_string()
+}
+
+/// A source demo whose scan has no `viewdemo` times for its kills.
+pub fn no_demo_player_times(demo: impl Display) -> String {
+    format!("{demo} has no demo-player times for its kills (scan it again)")
 }
 
 // ── shared/hlae_ffmpeg.rs ────────────────────────────────────────────────

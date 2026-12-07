@@ -102,9 +102,8 @@ pub(crate) fn clock_for<'a>(demo: &str, streaks: &'a [CaptureStreak]) -> Result<
         })
         .collect();
     if anchors.is_empty() {
-        return Err(format!(
-            "{} has no demo-player times for its kills (scan it again)",
-            Path::new(demo).display()
+        return Err(crate::messages::no_demo_player_times(
+            Path::new(demo).display(),
         ));
     }
     let frame_times = mine

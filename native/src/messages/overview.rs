@@ -1,4 +1,4 @@
-//! Why an overview image can't be written as a TGA (`overview/image.rs`).
+//! Why an overview image or its map can't be used (`overview/`: `image.rs`, `level.rs`, `reach.rs`).
 
 /// The HD overview must cut into 8x6 square tiles.
 pub fn not_tileable(width: u32, height: u32) -> String {
@@ -18,4 +18,19 @@ pub fn not_a_multiple_of_128(width: u32, height: u32) -> String {
 /// The image is bigger than the game's 1024x768 texture limit.
 pub fn bigger_than_the_game_allows(width: u32, height: u32) -> String {
     format!("{width}x{height} is more than the game's 1024x768")
+}
+
+/// The texture lump's count is more than its bytes can hold.
+pub fn texture_count_too_big(count: usize, bytes: usize) -> String {
+    format!("texture lump claims {count} textures but holds only {bytes} bytes")
+}
+
+/// The map file's version is not GoldSrc's.
+pub fn not_goldsrc_30(version: i32) -> String {
+    format!("BSP version {version} is not GoldSrc's 30")
+}
+
+/// The map has no walkable floor to measure reach on.
+pub fn map_has_no_floors() -> String {
+    "the map has no floors".to_string()
 }

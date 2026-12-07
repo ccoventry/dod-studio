@@ -423,6 +423,16 @@ pub fn ffmpeg_wait_failed(err: impl Display) -> String {
     format!("Failed to wait for FFmpeg: {err}")
 }
 
+/// A source-copy job reached the FFmpeg codec path, which it never should.
+pub fn source_copy_reached_codec_path() -> String {
+    "Internal error: SourceCopy reached the FFmpeg codec path.".to_string()
+}
+
+/// The custom codec has no arguments to run.
+pub fn custom_codec_needs_arguments() -> String {
+    "Custom codec selected but no FFmpeg arguments were entered.".to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

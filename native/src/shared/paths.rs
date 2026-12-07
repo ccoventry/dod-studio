@@ -300,19 +300,13 @@ static GAME_FOLDER: std::sync::RwLock<String> = std::sync::RwLock::new(String::n
 /// engine reads differently from the folder we write to.
 pub fn validate_game_folder(name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
-        return Err(
-            "The game folder is empty: it is the folder beside hl.exe, such as dod".to_string(),
-        );
+        return Err(crate::messages::game_folder::empty());
     }
     if name != name.trim() {
-        return Err(format!(
-            "The game folder \"{name}\" starts or ends with a space; the engine would not find it"
-        ));
+        return Err(crate::messages::game_folder::edge_space(name));
     }
     if name == "." || name == ".." || name.contains("..") {
-        return Err(format!(
-            "The game folder \"{name}\" contains \"..\": give the name of a folder beside hl.exe"
-        ));
+        return Err(crate::messages::game_folder::has_dots(name));
     }
     let bad = |c: char| {
         matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
@@ -320,14 +314,12 @@ pub fn validate_game_folder(name: &str) -> Result<(), String> {
             || c.is_whitespace()
     };
     if let Some(c) = name.chars().find(|&c| bad(c)) {
-        return Err(format!(
-            "The game folder \"{name}\" contains \"{c}\": give just the name of a folder beside hl.exe, such as dod"
-        ));
+        return Err(crate::messages::game_folder::bad_character(name, c));
     }
     if name.starts_with(['-', '+']) {
-        return Err(format!(
-            "The game folder \"{name}\" starts with \"{}\", which the engine reads as another launch option",
-            &name[..1]
+        return Err(crate::messages::game_folder::looks_like_option(
+            name,
+            &name[..1],
         ));
     }
     Ok(())

@@ -370,19 +370,19 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
         "player_origins: skipping a.dem: bad"
     );
     assert_eq!(
-        overview_image::not_tileable(100, 50),
+        overview::not_tileable(100, 50),
         "100x50 doesn't cut into 8x6 square tiles of 128 to 2048 pixels"
     );
     assert_eq!(
-        overview_image::pixel_data_wrong_size(),
+        overview::pixel_data_wrong_size(),
         "the pixel data is not the image's size"
     );
     assert_eq!(
-        overview_image::not_a_multiple_of_128(100, 50),
+        overview::not_a_multiple_of_128(100, 50),
         "100x50: the game needs both sides a multiple of 128"
     );
     assert_eq!(
-        overview_image::bigger_than_the_game_allows(2048, 2048),
+        overview::bigger_than_the_game_allows(2048, 2048),
         "2048x2048 is more than the game's 1024x768"
     );
     assert_eq!(game_remote::empty_command(), "empty console command");
@@ -423,4 +423,105 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
         "Take folder not found: t"
     );
     assert_eq!(render::audio_file_not_found("w"), "Audio file not found: w");
+}
+
+#[test]
+fn request_folder_and_map_check_text_keeps_its_wording() {
+    use game_requests as r;
+    assert_eq!(r::not_a_full_path("a"), "a is not a full path");
+    assert_eq!(r::not_a_dem_file("a"), "a is not a .dem file");
+    assert_eq!(r::demo_isnt_there("a"), "a isn't there");
+    assert_eq!(r::not_a_convert_request(), "not a convert request");
+    assert_eq!(
+        r::not_a_review_request(),
+        "not \"review start\" or \"review at\""
+    );
+    assert_eq!(r::no_demo_after_the_time(), "no demo after the time");
+    assert_eq!(r::not_a_time("x"), "\"x\" is not a time");
+    assert_eq!(r::no_reason(), "no reason");
+    assert_eq!(r::no_demo(), "no demo");
+    assert_eq!(r::not_a_reason("X"), "\"X\" is not a reason");
+    assert_eq!(r::not_an_analyze_request(), "not an analyze request");
+    assert_eq!(r::path_not_absolute(), "the path is not absolute");
+    assert_eq!(r::not_a_demo_file(), "not a .dem file");
+    assert_eq!(r::no_such_demo(), "no such demo");
+    assert_eq!(
+        game_folder::empty(),
+        "The game folder is empty: it is the folder beside hl.exe, such as dod"
+    );
+    assert_eq!(
+        game_folder::edge_space("a "),
+        "The game folder \"a \" starts or ends with a space; the engine would not find it"
+    );
+    assert_eq!(
+        game_folder::has_dots("a..b"),
+        "The game folder \"a..b\" contains \"..\": give the name of a folder beside hl.exe"
+    );
+    assert_eq!(
+        game_folder::bad_character("a:b", ':'),
+        "The game folder \"a:b\" contains \":\": give just the name of a folder beside hl.exe, such as dod"
+    );
+    assert_eq!(
+        game_folder::looks_like_option("-a", "-"),
+        "The game folder \"-a\" starts with \"-\", which the engine reads as another launch option"
+    );
+    assert_eq!(map_check::could_not_open("d", "e"), "d: e");
+    assert_eq!(
+        map_check::shorter_than_header("d"),
+        "d: shorter than a demo header"
+    );
+    assert_eq!(map_check::not_a_hldemo("d"), "d: not a HLDEMO file");
+    assert_eq!(
+        map_check::no_usable_map_name("d"),
+        "d: header carries no usable map name"
+    );
+    assert_eq!(
+        overview::texture_count_too_big(9, 4),
+        "texture lump claims 9 textures but holds only 4 bytes"
+    );
+    assert_eq!(
+        overview::not_goldsrc_30(29),
+        "BSP version 29 is not GoldSrc's 30"
+    );
+    assert_eq!(overview::map_has_no_floors(), "the map has no floors");
+}
+
+#[test]
+fn copy_release_and_analysis_text_keeps_its_wording() {
+    assert_eq!(source_copies::cant_read("d", "e"), "can't read d: e");
+    assert_eq!(
+        source_copies::drive_too_full(1.04, 2.0, 5.0),
+        "the game's drive has 1.0 GB free, and copying the demos there needs 2.0 GB plus 5 GB to spare"
+    );
+    assert_eq!(
+        source_copies::could_not_copy("a", "b", "e"),
+        "could not copy a to b: e"
+    );
+    assert_eq!(
+        release_history::list_unreadable("e"),
+        "GitHub's release list could not be read: e"
+    );
+    assert_eq!(
+        release_history::could_not_save("p", "e"),
+        "Could not save p: e"
+    );
+    assert_eq!(analysis_could_not_open("d", "e"), "Could not open d: e");
+    assert_eq!(analysis_could_not_read("d", "e"), "Could not read d: e");
+    assert_eq!(
+        highlight_demo_not_parsed("e"),
+        "Could not parse demo file: e"
+    );
+    assert_eq!(batch_has_no_clips(), "the batch has no clips");
+    assert_eq!(
+        no_demo_player_times("d"),
+        "d has no demo-player times for its kills (scan it again)"
+    );
+    assert_eq!(
+        render::source_copy_reached_codec_path(),
+        "Internal error: SourceCopy reached the FFmpeg codec path."
+    );
+    assert_eq!(
+        render::custom_codec_needs_arguments(),
+        "Custom codec selected but no FFmpeg arguments were entered."
+    );
 }

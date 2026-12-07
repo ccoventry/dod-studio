@@ -13,8 +13,8 @@ pub fn patch_demo_highlights(
     intervals: &[(f32, f32)], // (start_time, stop_time)
     options: &PatchOptions,
 ) -> Result<Vec<u8>, String> {
-    let mut demo = open_demo_from_bytes(demo_bytes)
-        .map_err(|e| format!("Could not parse demo file: {}", e))?;
+    let mut demo =
+        open_demo_from_bytes(demo_bytes).map_err(crate::messages::highlight_demo_not_parsed)?;
 
     // Find the Playback entry
     let mut entry = demo.directory.entries.iter_mut().find(|e| e.type_ == 1);

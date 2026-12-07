@@ -63,15 +63,19 @@ pub fn parse_notice(line: &str) -> Result<DamageNotice, String> {
         .ok_or("not a damaged-demo notice")?;
     let mut fields = rest.splitn(3, ' ');
     let seconds = fields.next().ok_or("no time")?;
-    let reason = fields.next().ok_or("no reason")?;
-    let path = fields.next().ok_or("no demo")?;
+    let reason = fields
+        .next()
+        .ok_or_else(crate::messages::game_requests::no_reason)?;
+    let path = fields
+        .next()
+        .ok_or_else(crate::messages::game_requests::no_demo)?;
     let seconds = match seconds {
         "-" => None,
         s => Some(
             s.parse::<f64>()
                 .ok()
                 .filter(|s| s.is_finite() && *s >= 0.0)
-                .ok_or_else(|| format!("{s:?} is not a time"))?,
+                .ok_or_else(|| crate::messages::game_requests::not_a_time(s))?,
         ),
     };
     let well_formed = !reason.is_empty()
@@ -79,17 +83,21 @@ pub fn parse_notice(line: &str) -> Result<DamageNotice, String> {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
     if !well_formed {
-        return Err(format!("{reason:?} is not a reason"));
+        return Err(crate::messages::game_requests::not_a_reason(reason));
     }
     let path = Path::new(path.trim());
     if !path.is_absolute() {
-        return Err(format!("{} is not a full path", path.display()));
+        return Err(crate::messages::game_requests::not_a_full_path(
+            path.display(),
+        ));
     }
     let is_demo = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dem"));
     if !is_demo {
-        return Err(format!("{} is not a .dem file", path.display()));
+        return Err(crate::messages::game_requests::not_a_dem_file(
+            path.display(),
+        ));
     }
     Ok(DamageNotice {
         demo: crate::shared::paths::without_dots(path),

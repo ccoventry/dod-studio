@@ -115,9 +115,7 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
             // codec typed directly at a terminal.
             RenderCodec::Custom => {
                 if config.custom_codec_args.trim().is_empty() {
-                    return Err(
-                        "Custom codec selected but no FFmpeg arguments were entered.".to_string(),
-                    );
+                    return Err(crate::messages::render::custom_codec_needs_arguments());
                 }
                 codec_args.extend(config.custom_codec_args.split_whitespace());
                 ".mkv"
@@ -131,7 +129,7 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
             // loudly through the normal update channel costs nothing today
             // and is safe if it ever turns out to be reachable.
             RenderCodec::SourceCopy => {
-                return Err("Internal error: SourceCopy reached the FFmpeg codec path.".to_string());
+                return Err(crate::messages::render::source_copy_reached_codec_path());
             }
         }
     };

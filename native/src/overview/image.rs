@@ -38,10 +38,10 @@ pub fn tga(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
 pub fn tga_hd(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let tile = width / 8;
     if !width.is_multiple_of(8) || height != tile * 6 || !(128..=2048).contains(&tile) {
-        return Err(crate::messages::overview_image::not_tileable(width, height));
+        return Err(crate::messages::overview::not_tileable(width, height));
     }
     if rgba.len() != width as usize * height as usize * 4 {
-        return Err(crate::messages::overview_image::pixel_data_wrong_size());
+        return Err(crate::messages::overview::pixel_data_wrong_size());
     }
     let mut out = Vec::with_capacity(rgba.len() / 8);
     out.extend_from_slice(&[0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -159,15 +159,17 @@ pub fn bmp(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
 
 fn check(width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
     if width == 0 || height == 0 || !width.is_multiple_of(128) || !height.is_multiple_of(128) {
-        return Err(crate::messages::overview_image::not_a_multiple_of_128(
+        return Err(crate::messages::overview::not_a_multiple_of_128(
             width, height,
         ));
     }
     if width as usize * height as usize * 4 > 0x30_0000 {
-        return Err(crate::messages::overview_image::bigger_than_the_game_allows(width, height));
+        return Err(crate::messages::overview::bigger_than_the_game_allows(
+            width, height,
+        ));
     }
     if rgba.len() != width as usize * height as usize * 4 {
-        return Err(crate::messages::overview_image::pixel_data_wrong_size());
+        return Err(crate::messages::overview::pixel_data_wrong_size());
     }
     Ok(())
 }

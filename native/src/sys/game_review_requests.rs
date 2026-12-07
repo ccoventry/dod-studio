@@ -120,25 +120,31 @@ pub fn parse_request(line: &str) -> Result<(PathBuf, ReviewStart), String> {
     let (start, path) = if let Some(path) = rest.strip_prefix("start ") {
         (ReviewStart::First, path)
     } else if let Some(rest) = rest.strip_prefix("at ") {
-        let (seconds, path) = rest.split_once(' ').ok_or("no demo after the time")?;
+        let (seconds, path) = rest
+            .split_once(' ')
+            .ok_or_else(crate::messages::game_requests::no_demo_after_the_time)?;
         let seconds: f64 = seconds
             .parse()
             .ok()
             .filter(|s: &f64| s.is_finite() && *s >= 0.0)
-            .ok_or_else(|| format!("{seconds:?} is not a time"))?;
+            .ok_or_else(|| crate::messages::game_requests::not_a_time(seconds))?;
         (ReviewStart::At(seconds), path)
     } else {
-        return Err("not \"review start\" or \"review at\"".to_string());
+        return Err(crate::messages::game_requests::not_a_review_request());
     };
     let path = Path::new(path.trim());
     if !path.is_absolute() {
-        return Err(format!("{} is not a full path", path.display()));
+        return Err(crate::messages::game_requests::not_a_full_path(
+            path.display(),
+        ));
     }
     let is_demo = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dem"));
     if !is_demo {
-        return Err(format!("{} is not a .dem file", path.display()));
+        return Err(crate::messages::game_requests::not_a_dem_file(
+            path.display(),
+        ));
     }
     Ok((crate::shared::paths::without_dots(path), start))
 }

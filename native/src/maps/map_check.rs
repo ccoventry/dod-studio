@@ -130,13 +130,14 @@ pub fn map_reference(demo: &Path) -> Result<MapReference, String> {
 fn read_header(demo: &Path) -> Result<(std::fs::File, String, u32), String> {
     use std::io::Read;
 
-    let mut file = std::fs::File::open(demo).map_err(|e| format!("{}: {}", demo.display(), e))?;
+    let mut file = std::fs::File::open(demo)
+        .map_err(|e| crate::messages::map_check::could_not_open(demo.display(), e))?;
     let mut head = vec![0u8; HEADER_READ_LEN];
     file.read_exact(&mut head)
-        .map_err(|_| format!("{}: shorter than a demo header", demo.display()))?;
+        .map_err(|_| crate::messages::map_check::shorter_than_header(demo.display()))?;
 
     if &head[..MAGIC.len()] != MAGIC {
-        return Err(format!("{}: not a HLDEMO file", demo.display()));
+        return Err(crate::messages::map_check::not_a_hldemo(demo.display()));
     }
 
     let raw = &head[MAP_NAME_AT..MAP_NAME_AT + MAP_NAME_LEN];
@@ -150,9 +151,8 @@ fn read_header(demo: &Path) -> Result<(std::fs::File, String, u32), String> {
     .to_lowercase();
 
     if name.is_empty() || !is_safe_map_name(&name) {
-        return Err(format!(
-            "{}: header carries no usable map name",
-            demo.display()
+        return Err(crate::messages::map_check::no_usable_map_name(
+            demo.display(),
         ));
     }
 
