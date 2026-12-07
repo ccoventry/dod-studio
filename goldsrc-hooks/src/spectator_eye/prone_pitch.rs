@@ -43,11 +43,22 @@
 //! camera can't simply be given the filled-in pitch: on the frames between a real
 //! snapshot and a zeroed one the drawn pitch is part way between. This keeps
 //! the snapshots the camera saw, each with the pitch sent and the pitch to
-//! show, interpolates both at the time the engine draws (the frame's clock
-//! less `ex_interp`) and moves the drawn pitch by the difference. Where no
-//! zeroed snapshot is involved the two are the same and the drawn pitch is
-//! left exactly as the engine made it, so a misjudged draw time can only
-//! shift when a fill-in starts and ends, never move the camera otherwise.
+//! show, finds the two either side of the time the engine draws (the frame's
+//! clock less `ex_interp`) and shows the pitch part way between theirs. How
+//! far along comes from the engine's own drawn pitch where the two were sent
+//! with different pitches (a crawl's first or last snapshot): the engine's
+//! draw time runs up to a snapshot apart from that estimate, and going by
+//! the clock there dipped the camera by up to 0.8 degrees for two frames at
+//! the start of a crawl (PRE, `wsod25_ply2_m1_h1_hltv`, player 10 at 6:28).
+//! For the same reason a drawn pitch outside the clock's pair but between
+//! the pair before or after is taken as drawn from that pair: at 100
+//! updates a second (`dem_forcehltv 1`) the engine was a snapshot ahead and
+//! the camera dipped 1.5 degrees for a frame each time a crawl's 0 flickered
+//! in (POST, `wsod25_ply2_m1_h1_m00cat`, player 11 at 12:05).
+//! Between two sent alike it goes by the clock. Where no zeroed snapshot is
+//! involved the drawn pitch is left exactly as the engine made it, so a
+//! misjudged draw time can only shift when a fill-in starts and ends, never
+//! move the camera otherwise.
 
 /// Snapshots kept at most: a POV demo forced to HLTV (`dem_forcehltv 1`)
 /// updates its players about 100 times a second, and `ex_interp` can be
@@ -69,6 +80,13 @@ const TELEPORT_UNITS: f32 = 64.0;
 /// is a seek: under `viewdemo` a seek moves the one and not the other. It
 /// jitters by about a snapshot interval as read.
 const CLOCK_JUMP_SECONDS: f64 = 0.25;
+
+/// Two snapshots whose sent pitches differ by more than this (body degrees)
+/// are a step the engine's drawn pitch can be measured along.
+const SENT_STEP: f32 = 0.01;
+
+/// What [`PronePitch::describe_line`] says outside a crawl.
+pub(crate) const NO_CRAWL: &str = "no crawl";
 
 /// Whether a snapshot's body pitch is the server's crawl 0 rather than a
 /// pitch the player looks at: he is `lying` down (prone, or for the
@@ -216,7 +234,8 @@ impl PronePitch {
     /// leave the engine's drawn pitch as it is. Notes the frame's newest
     /// snapshot first.
     pub(crate) fn body_pitch(&mut self, frame: &Frame) -> Option<f32> {
-        let seek = self.starts_over(frame);
+        // Another player is not a seek, though his origin is elsewhere.
+        let seek = frame.target == self.target && self.starts_over(frame);
         if frame.target != self.target || seek {
             let restarts = self.restarts + u32::from(seek);
             *self = Self::new();
@@ -230,10 +249,7 @@ impl PronePitch {
         self.note(frame.newest, frame.resume);
         let at = frame.time - frame.interp;
         self.forget_before(at);
-        let sent = self.at(at, |k| k.sent)?;
-        let shown = self.at(at, |k| k.shown)?;
-        let correction = shown - sent;
-        (correction != 0.0).then_some(frame.drawn + correction)
+        self.shown_at(at, frame.drawn)
     }
 
     /// Whether `snapshot` of `target` is one not noted yet, so worth
@@ -254,6 +270,13 @@ impl PronePitch {
         self.newest().is_some_and(|k| k.shown != k.sent)
     }
 
+    /// Forgets everything but the restart count: nobody is watched in eye.
+    pub(crate) fn forget(&mut self) {
+        let restarts = self.restarts;
+        *self = Self::new();
+        self.restarts = restarts;
+    }
+
     /// How many times a seek or a teleport started it over.
     pub(crate) fn restarts(&self) -> u32 {
         self.restarts
@@ -264,7 +287,7 @@ impl PronePitch {
     pub(crate) fn describe_line(&self) -> String {
         let view = |body: f32| -3.0 * wrap(body);
         match self.run {
-            None => "no crawl".to_string(),
+            None => NO_CRAWL.to_string(),
             Some(run) => {
                 let from = run
                     .from
@@ -361,29 +384,57 @@ impl PronePitch {
         }
     }
 
-    /// One of the kept values interpolated at `time` the way the engine
-    /// interpolates the body: linearly between the snapshots either side,
-    /// held at the newest after it. `None` before the oldest kept: the
-    /// engine is drawing from snapshots this never saw.
-    fn at(&self, time: f64, value: impl Fn(&Kept) -> f32) -> Option<f32> {
+    /// The body pitch to show at the draw time `at`, or `None` to leave the
+    /// engine's `drawn` pitch alone: before the oldest snapshot kept (the
+    /// engine is drawing from snapshots this never saw), and wherever
+    /// neither snapshot around it was filled in. Held at the newest after
+    /// it. See the module doc for how far between two snapshots it goes.
+    fn shown_at(&self, at: f64, drawn: f32) -> Option<f32> {
         let kept = &self.kept[..self.count];
-        let first = kept.first()?;
-        if time < first.time {
+        if at < kept.first()?.time {
             return None;
         }
-        for pair in kept.windows(2) {
-            let [older, newer] = pair else { continue };
-            if time < newer.time {
-                let span = newer.time - older.time;
+        let drawn = wrap(drawn);
+        let last = kept.len() - 1;
+        // Pair `i` is the snapshots `i` and `i + 1`; the last is the newest
+        // alone.
+        let pair = |i: usize| (kept[i], kept[(i + 1).min(last)]);
+        let (clock, by_clock) = match kept.windows(2).position(|pair| at < pair[1].time) {
+            Some(i) => {
+                let span = kept[i + 1].time - kept[i].time;
                 let fraction = if span > 0.0 {
-                    ((time - older.time) / span) as f32
+                    ((at - kept[i].time) / span) as f32
                 } else {
                     1.0
                 };
-                return Some(value(older) + (value(newer) - value(older)) * fraction);
+                (i, fraction)
             }
+            None => (last, 1.0),
+        };
+        // Two snapshots sent with different pitches, the drawn pitch between.
+        let holds_drawn = |(older, newer): (Kept, Kept)| {
+            (newer.sent - older.sent).abs() > SENT_STEP
+                && (drawn - older.sent) * (drawn - newer.sent) <= 0.0
+        };
+        // The engine draws up to a snapshot either side of this clock (100
+        // updates a second): a drawn pitch outside the clock's pair but
+        // between the next or the last pair's is drawn from that pair.
+        let engine = [Some(clock), Some(clock + 1), clock.checked_sub(1)]
+            .into_iter()
+            .flatten()
+            .filter(|&i| i <= last)
+            .find(|&i| holds_drawn(pair(i)));
+        let (older, newer) = pair(engine.unwrap_or(clock));
+        if older.shown == older.sent && newer.shown == newer.sent {
+            return None;
         }
-        kept.last().map(value)
+        let step = newer.sent - older.sent;
+        let fraction = if step.abs() > SENT_STEP {
+            ((drawn - older.sent) / step).clamp(0.0, 1.0)
+        } else {
+            by_clock
+        };
+        Some(older.shown + (newer.shown - older.shown) * fraction)
     }
 }
 
@@ -575,6 +626,56 @@ mod tests {
         frame.time = f64::from(real.msg_time) + f64::from(SNAPSHOT_SECONDS * fraction) + INTERP;
         let pitch = hold.body_pitch(&frame).unwrap();
         assert!((pitch - wrap(LOOKING_DOWN)).abs() < 0.01, "{pitch}");
+    }
+
+    #[test]
+    fn at_a_crawl_s_first_snapshot_the_engine_s_drawn_pitch_says_how_far_along_it_is() {
+        let mut hold = PronePitch::new();
+        let real = snapshot(0, LOOKING_DOWN, true);
+        hold.body_pitch(&frame_at(real, LOOKING_DOWN));
+        let zeroed = snapshot(1, 0.0, true);
+        // By the clock three quarters of the way to the zeroed snapshot, but
+        // the engine has only drawn a quarter of the way: the camera keeps
+        // the pitch the engine was leaving, not a dip toward level.
+        let mut frame = frame_at(zeroed, wrap(LOOKING_DOWN) * 0.75);
+        frame.resume = Some(resume_at(10, 1.0));
+        frame.time = f64::from(real.msg_time) + f64::from(SNAPSHOT_SECONDS * 0.75) + INTERP;
+        let pitch = hold.body_pitch(&frame).unwrap();
+        let shown_at_zeroed = hold.newest().unwrap().shown;
+        let expected = wrap(LOOKING_DOWN) + (shown_at_zeroed - wrap(LOOKING_DOWN)) * 0.25;
+        assert!((pitch - expected).abs() < 0.001, "{pitch} vs {expected}");
+    }
+
+    #[test]
+    fn the_engine_drawing_a_snapshot_ahead_of_the_clock_still_gets_the_fill_in() {
+        let mut hold = PronePitch::new();
+        let real = snapshot(0, LOOKING_DOWN, true);
+        hold.body_pitch(&frame_at(real, LOOKING_DOWN));
+        // He looks a little further down on the next one.
+        let lower = snapshot(1, LOOKING_DOWN - 0.5, true);
+        hold.body_pitch(&frame_at(lower, lower.pitch));
+        let zeroed = snapshot(2, 0.0, true);
+        // The clock says between the two real snapshots, but the engine has
+        // drawn half way from the second toward the zeroed one: without the
+        // fill-in the camera would dip half way to level for that frame.
+        let mut frame = frame_at(zeroed, wrap(lower.pitch) * 0.5);
+        frame.resume = Some(resume_at(10, 1.0));
+        frame.time = f64::from(real.msg_time) + f64::from(SNAPSHOT_SECONDS * 0.5) + INTERP;
+        let pitch = hold.body_pitch(&frame).unwrap();
+        let shown_at_zeroed = hold.newest().unwrap().shown;
+        let expected = wrap(lower.pitch) + (shown_at_zeroed - wrap(lower.pitch)) * 0.5;
+        assert!((pitch - expected).abs() < 0.001, "{pitch} vs {expected}");
+    }
+
+    #[test]
+    fn switching_players_is_not_counted_as_a_seek() {
+        let mut hold = PronePitch::new();
+        hold.body_pitch(&frame_at(snapshot(0, LOOKING_DOWN, false), LOOKING_DOWN));
+        let mut other = frame_at(snapshot(1, LOOKING_DOWN, false), LOOKING_DOWN);
+        other.target = TARGET + 1;
+        other.drawn_origin = [1000.0, 0.0, 0.0];
+        hold.body_pitch(&other);
+        assert_eq!(hold.restarts(), 0);
     }
 
     #[test]

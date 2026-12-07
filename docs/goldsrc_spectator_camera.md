@@ -506,10 +506,23 @@ line from the last real pitch to the resume, by time, and the line stays
 for the run: when the resume only comes into view part way (a run over 8 s,
 the look-ahead landing mid-crawl, a lookup that misses once), the line
 starts there, from the pitch the camera showed, so it never jumps. It
-interpolates both at the time the engine draws him (the clock minus
-`ex_interp`) and adds the difference to his drawn pitch, so a frame with no
-zeroed snapshot around it keeps exactly the engine's value, and a draw time
-older than anything kept is left alone. The pitch is written into `+0xb54`
+finds the two snapshots either side of the time the engine draws him (the
+clock minus `ex_interp`) and shows the pitch part way between their filled-in
+ones. Where the two were sent with different pitches (a crawl's first or
+last snapshot), how far along is read off the engine's own drawn pitch, and
+a drawn pitch that lies between the pair before or after is taken as drawn
+from that pair: the engine's draw time runs up to a snapshot from the
+clock's (by the clock alone the camera dipped 0.8 degrees for two frames at
+a crawl's start on PRE, and 1.5 degrees for a frame each time a crawl's 0
+flickered in at 100 updates a second on POST). A frame with no zeroed
+snapshot around it keeps exactly the engine's value, and a draw time older
+than anything kept is left alone.
+
+The pitch as sent is read from the engine's position history (`ph`, the
+newest entry), not from `curstate.angles`: by the time a frame reads it,
+`curstate`'s pitch has been rewritten (a sent 359.10 read back as 0.30, a
+third of it with the sign flipped; which code does it is not pinned down),
+while the history entry reads 359.10. The pitch is written into `+0xb54`
 for `client.dll`'s `V_CalcRefdef` and put back right after it, before his
 body draws: nothing in `client.dll` is patched, and the body still lies as
 the server sent it.
@@ -521,8 +534,12 @@ sent. A seek starts over: under `viewdemo` every `msg_time` runs on through
 one, so it is told by the demo player's clock moving against the game's
 (more than 0.25 s), by a frame more than 0.25 s from the last, or by his
 drawn origin moving more than 64 units in a frame (the crouch ease's rule).
-A clock that goes back (a new load) starts over too.
-`ds_debug_log_weapon_model 1` logs when a fill-in starts and ends.
+A clock that goes back (a new load) starts over too; a switch of player
+starts over without counting as a seek. Under `playdemo` the demo player's
+clock doesn't run, so the resumes can't be placed and every crawl holds the
+last real pitch; `ds_debug_status` says so. `ds_debug_log_weapon_model 1`
+logs when a fill-in starts and ends, each new line, each start-over, and
+per snapshot the camera pitch the engine drew and the one put in its place.
 
 ### Not covered
 

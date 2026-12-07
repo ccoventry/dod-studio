@@ -361,7 +361,7 @@ fn fill_in_crawl_pitch(time: f64) {
         .flatten()
         .and_then(|target| watched_entity(target).map(|player| (target, player)));
     let Some((target, player)) = watched else {
-        PRONE_PITCH.with(|hold| *hold.borrow_mut() = prone_pitch::PronePitch::new());
+        PRONE_PITCH.with(|hold| hold.borrow_mut().forget());
         note_filling(false, time);
         return;
     };
@@ -374,9 +374,12 @@ fn fill_in_crawl_pitch(time: f64) {
     // so a snapshot just in is judged from its own hull, body and gait. Only
     // a new one is looked at: one already noted is skipped.
     let prone = is_new && snapshot_is_prone(entity.model, state);
+    // The pitch as sent, from the position history the engine interpolates
+    // from: `curstate.angles` has been rewritten by then.
+    let (history_time, history_angles) = entity.newest_position();
     let newest = prone_pitch::Snapshot {
         msg_time: state.msg_time,
-        pitch: state.angles.x,
+        pitch: history_angles.x,
         prone,
     };
     let view = crate::lookahead::timeline(f64::from(newest.msg_time));
@@ -407,7 +410,14 @@ fn fill_in_crawl_pitch(time: f64) {
     });
     note_filling(filling, time);
     if let Some(line) = line {
-        log_crawl_pitch(time, restarts, line, is_new.then_some((frame.drawn, pitch)));
+        let snapshot = is_new.then_some(CrawlSnapshot {
+            msg_time: newest.msg_time,
+            history_time,
+            sent: newest.pitch,
+            drawn: frame.drawn,
+            lent: pitch,
+        });
+        log_crawl_pitch(time, restarts, line, snapshot);
     }
     if let Some(pitch) = pitch {
         LENT_PITCH.with(|lent| lent.set(Some((player, entity.angles.x))));
@@ -415,12 +425,24 @@ fn fill_in_crawl_pitch(time: f64) {
     }
 }
 
+/// One new snapshot of the watched player, for [`log_crawl_pitch`].
+struct CrawlSnapshot {
+    msg_time: f32,
+    /// The position history's time for it, which should be `msg_time`.
+    history_time: f32,
+    /// Body pitches: as sent, as the engine drew it, and as lent.
+    sent: f32,
+    drawn: f32,
+    lent: Option<f32>,
+}
+
 /// Logs, under `ds_debug_log_weapon_model`, what the crawl pitch did this
 /// frame: a start-over (a seek or a teleport), a new line, and on each new
 /// snapshot the camera pitch the engine drew and the one lent, in view
 /// degrees (down positive): a picture can't judge a few degrees, a log can.
-fn log_crawl_pitch(time: f64, restarts: u32, line: String, snapshot: Option<(f32, Option<f32>)>) {
+fn log_crawl_pitch(time: f64, restarts: u32, line: String, snapshot: Option<CrawlSnapshot>) {
     let view = |body: f32| -3.0 * ((body + 180.0).rem_euclid(360.0) - 180.0);
+    let crawling = line != prone_pitch::NO_CRAWL;
     let mut lines = Vec::new();
     CRAWL_LOG.with(|logged| {
         let mut logged = logged.borrow_mut();
@@ -437,11 +459,14 @@ fn log_crawl_pitch(time: f64, restarts: u32, line: String, snapshot: Option<(f32
             logged.1 = line;
         }
     });
-    if let Some((drawn, Some(lent))) = snapshot {
+    if let Some(s) = snapshot.filter(|s| crawling || s.lent.is_some()) {
         lines.push(format!(
-            "spectator_eye: crawl pitch at {time:.3}: drawn {:.2}, lent {:.2}",
-            view(drawn),
-            view(lent)
+            "spectator_eye: crawl pitch at {time:.3}: snapshot {:.3} (history {:.3}) sent {:.2}, drawn {:.2}, lent {}",
+            s.msg_time,
+            s.history_time,
+            view(s.sent),
+            view(s.drawn),
+            s.lent.map_or("nothing".to_string(), |lent| format!("{:.2}", view(lent)))
         ));
     }
     for line in lines {
@@ -597,7 +622,18 @@ pub fn status() -> String {
     } else {
         "keeps a crawling player's pitch (nobody crawling now)"
     };
-    format!("the in-eye camera {heights}; it {pitch}")
+    // The look-ahead's crawl ends are on the demo player's clock, which only
+    // `viewdemo` runs (`lookahead::timeline`).
+    let ends = if crate::anim_fix::active()
+        && crate::demo_seek::clock()
+            .filter(|clock| clock.active && !clock.loading)
+            .is_none()
+    {
+        ", holding the last pitch sent: turning to where he stops needs the demo player's clock (viewdemo), not running now"
+    } else {
+        ""
+    };
+    format!("the in-eye camera {heights}; it {pitch}{ends}")
 }
 
 #[cfg(test)]
