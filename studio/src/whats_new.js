@@ -27,7 +27,7 @@ const BUNDLED_URL = '/release_notes.md';
 
 /** Draws `markdown` (a release body) into `container`, replacing what was
  *  there. Returns false, leaving `emptyText`, when the body has no notes. */
-export function renderNotesInto(container, markdown, emptyText = STRINGS.WHATS_NEW.NO_NOTES) {
+function renderNotesInto(container, markdown, emptyText = STRINGS.WHATS_NEW.NO_NOTES) {
   container.replaceChildren();
   const { blocks, more } = parseReleaseNotes(markdown);
   if (blocks.length === 0 && !more) {
@@ -122,7 +122,7 @@ function writeSeen(version) {
  * `getVersion()`, `getChannel()`, `canReadGitHub()` (update checks on),
  * `loadBundled()` (this build's notes or null), `loadHistory(offline)`.
  */
-export function createWhatsNew(deps) {
+function createWhatsNew(deps) {
   const modal = document.querySelector('#whats-new-modal');
   const S = STRINGS.WHATS_NEW;
   let history = null; // { releases, from_cache, error } once read this session
