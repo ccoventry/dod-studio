@@ -1,7 +1,8 @@
 # Checks that read the workspace's source files and compile none of them: the
 # file-size ceilings, the "test fn without #[test]" scan, the console-name
 # table, the crash-site table, private paths, double-encoded text and test
-# code making scratch folders with temp_dir() (#1595). No dependencies, so CI's `Source checks` job fails a
+# code making scratch folders with temp_dir() (#1595), and empty JS catch
+# handlers with no reason comment (#1836). No dependencies, so CI's `Source checks` job fails a
 # slipped one in about a minute instead of after `native`'s compile.
 [package]
 name = "source-checks"
