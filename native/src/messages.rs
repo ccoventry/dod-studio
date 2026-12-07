@@ -55,6 +55,17 @@ pub mod windows_drive;
 
 use std::fmt::Display;
 
+// ── lib.rs (activity log) ───────────────────────────────────────────────
+
+/// First line of a redirected activity log, so a binary built with the test
+/// redirect (#1883) says where its log went.
+pub fn activity_log_redirected_by_build(dir: impl Display) -> String {
+    format!(
+        "[log] this build redirects the activity log to {} (test build or the test-log-redirect feature); the real log is untouched",
+        dir
+    )
+}
+
 // ── maps/map_fetch.rs ───────────────────────────────────────────────────
 
 pub fn not_a_usable_map_name(map_name: &str) -> String {

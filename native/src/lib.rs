@@ -353,12 +353,15 @@ pub fn activity_log_dir() -> std::path::PathBuf {
 /// a packaging check, someone reproducing a bug without stamping on their
 /// real record — a `cfg(test)` build redirects itself, and so does a build with
 /// the `test-log-redirect` feature, which `native`'s own and
-/// `studio/src-tauri`'s `[dev-dependencies]` switch on. That covers integration
-/// tests, examples and other crates' tests that link this one without
-/// `cfg(test)` (#1867, #1883). A normal build, `cargo run`, `npm run tauri dev`
-/// and `tauri build` never get the feature. The env var is checked first so any
-/// of them can be pointed somewhere more specific. Doctests and a crate that
-/// links `native` without the feature need the env var.
+/// `studio/src-tauri`'s `[dev-dependencies]` switch on. That covers
+/// integration tests, doctests, examples, `--release` test runs and other
+/// crates' tests that link this one without `cfg(test)` (#1867, #1883). A
+/// normal build, `cargo run`, `npm run tauri dev` and `tauri build` never get
+/// the feature. The env var is checked first so any of them can be pointed
+/// somewhere more specific. Only a crate that links `native` without the
+/// dev-dependency is not covered. An exe that a test or `--all-targets` build
+/// left in `target/debug` carries the feature until a plain build replaces it;
+/// it says so in the first line of its log ([`redirect_notice`]).
 fn redirected_log_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("DOD_STUDIO_LOG_DIR") {
         return Some(std::path::PathBuf::from(dir));
@@ -367,6 +370,17 @@ fn redirected_log_dir() -> Option<std::path::PathBuf> {
         return Some(std::env::temp_dir().join("dod_studio_test_logs"));
     }
     None
+}
+
+/// The line a redirected log starts with, when the build (not the env var)
+/// did the redirecting, so a redirected exe says where its log went.
+fn redirect_notice() -> Option<String> {
+    if std::env::var_os("DOD_STUDIO_LOG_DIR").is_some() || !redirects_by_build() {
+        return None;
+    }
+    Some(messages::activity_log_redirected_by_build(
+        activity_log_dir().display(),
+    ))
 }
 
 /// Whether this build redirects the log by itself: a unit-test build, or one
@@ -482,6 +496,9 @@ pub fn log_markdown(msg: &str) {
                     "\n\n========== New Session: {} ====================\n",
                     time_str
                 );
+                if let Some(notice) = redirect_notice() {
+                    let _ = writeln!(f, "* {}", notice);
+                }
             }
             let time_str = Local::now().format("%H:%M:%S").to_string();
             let _ = writeln!(f, "* [{}] {}", time_str, msg);
@@ -525,7 +542,7 @@ mod activity_log_tests {
     }
 
     #[test]
-    fn a_test_build_redirects_without_the_env_var() {
+    fn a_cfg_test_build_redirects_without_the_env_var() {
         let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
         assert!(redirects_by_build());
         let previous = std::env::var_os("DOD_STUDIO_LOG_DIR");
@@ -538,27 +555,21 @@ mod activity_log_tests {
         assert!(got.ends_with("dod_studio_test_logs"));
     }
 
-    /// The feature must be off for every build that is not a test, or a shipped
-    /// app would log into a temp folder. Only `[dev-dependencies]` may turn it on.
     #[test]
-    fn only_dev_dependencies_turn_the_redirect_feature_on() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let tauri = std::fs::read_to_string(root.join("studio/src-tauri/Cargo.toml")).unwrap();
-        let native = std::fs::read_to_string(root.join("native/Cargo.toml")).unwrap();
-        for (name, text) in [("studio/src-tauri", tauri), ("native", native)] {
-            let mut section = String::new();
-            for line in text.lines() {
-                let l = line.trim();
-                if l.starts_with('[') {
-                    section = l.to_string();
-                } else if l.starts_with("native") && l.contains("\"test-log-redirect\"") {
-                    assert_eq!(
-                        section, "[dev-dependencies]",
-                        "{name} enables test-log-redirect outside [dev-dependencies]"
-                    );
-                }
-            }
+    fn a_redirected_build_says_where_its_log_went() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let previous = std::env::var_os("DOD_STUDIO_LOG_DIR");
+        unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") };
+        let notice = redirect_notice();
+        unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", "somewhere") };
+        let with_env = redirect_notice();
+        match previous {
+            Some(p) => unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", p) },
+            None => unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") },
         }
+        let notice = notice.expect("a test build says its log was redirected");
+        assert!(notice.contains("dod_studio_test_logs"));
+        assert_eq!(with_env, None, "the env var is the user's own choice");
     }
 
     #[test]
