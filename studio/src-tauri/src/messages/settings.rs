@@ -9,6 +9,10 @@ use std::path::Path;
 pub const POV_OWN_SPRAY_RETIRED: &str =
     "[settings] POV fallback spray: \"Their own spray\" is gone, so it is now \"No spray\" (#1322)";
 
+/// Studio said at start, once, that hints in demos follow `_ah`: a list
+/// held `ds_hud_hide_hints` (#1819).
+pub const HINTS_FOLLOW_AH_AT_START: &str = "[settings] Told the user at start: hints in demos now follow _ah, and the ds_hud_hide_hints in your lists is now ds_hud_hide_mg_hint (#1819)";
+
 /// The Commands tab said once that hints in demos follow `_ah` (#1819).
 pub const HINTS_FOLLOW_AH: &str = "[settings] Told the user once: hints in demos now follow _ah, and ds_hud_hide_hints is ds_hud_hide_mg_hint (#1819)";
 

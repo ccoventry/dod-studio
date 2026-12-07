@@ -904,7 +904,8 @@ pub fn noop_commands_in_init(commands: &[String]) -> Vec<(String, String)> {
     commands_matching(NOOP_IN_INIT_COMMANDS, commands)
 }
 
-/// Hook console names from before #555 in Initial or Scheduled Commands, as
+/// Renamed hook console names (#555's, or a `ds_` one since) in Initial or
+/// Scheduled Commands, as
 /// (old name, new name, whole trimmed command). Studio moves its saved lists
 /// to the new names when settings load, so this only finds one typed or
 /// pasted since. Reported as doing nothing, like `NOOP_IN_INIT_COMMANDS`: the

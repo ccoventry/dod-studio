@@ -2,6 +2,15 @@
 //! runs at every load. `AppSettings::load_or_default` runs both.
 
 use crate::settings_manager::AppSettings;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set by migration 5 when a list held `ds_hud_hide_hints`: the hints
+/// notice then shows at Studio start too, not only on the Commands tab
+/// (#1819). This session only, so not in the settings file.
+pub static HINTS_NOTICE_AT_START: AtomicBool = AtomicBool::new(false);
+
+/// The name #1819 renamed, as Initial and Scheduled Commands may hold it.
+const OLD_HINTS_NAME: &str = "ds_hud_hide_hints";
 
 /// How many one-time changes to saved values exist; `migrate` runs the ones
 /// past a file's `settings_migrations`. The frontend saves settings without
@@ -37,6 +46,25 @@ impl AppSettings {
             }
         }
         changed
+    }
+
+    /// Whether Initial or Scheduled Commands, or a profile, hold
+    /// `ds_hud_hide_hints` (before `migrate_console_names` moves it).
+    pub fn lists_hold_old_hints_name(&self) -> bool {
+        let holds = |c: &str| {
+            native::game_config::console_prefix::old_names_in(c)
+                .iter()
+                .any(|(old, _)| old.eq_ignore_ascii_case(OLD_HINTS_NAME))
+        };
+        std::iter::once((&self.init_commands, &self.custom_commands))
+            .chain(
+                self.command_profiles
+                    .iter()
+                    .map(|p| (&p.init_commands, &p.custom_commands)),
+            )
+            .any(|(init, scheduled)| {
+                init.iter().any(|c| holds(c)) || scheduled.iter().any(|p| holds(&p.command))
+            })
     }
 
     /// Runs `migrate` and `migrate_console_names` for a load, hands each
@@ -90,6 +118,9 @@ impl AppSettings {
             // Hints in demos follow `_ah` since #1819: the Commands tab says
             // so once (`settings_cmd::take_hints_follow_ah_notice`).
             self.hints_follow_ah_notice = true;
+            if self.lists_hold_old_hints_name() {
+                HINTS_NOTICE_AT_START.store(true, Ordering::Relaxed);
+            }
         }
         // `max`: a file a newer build saved has run more of them, and
         // lowering the count would run that build's again after an upgrade

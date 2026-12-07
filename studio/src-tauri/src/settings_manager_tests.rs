@@ -586,6 +586,18 @@ fn the_hints_notice_is_not_for_a_new_or_current_file() {
     assert!(!fresh.hints_follow_ah_notice);
 }
 
+/// #1819: the hints notice also shows at Studio start when a list held the
+/// old name (in any case), and not for another rename or none.
+#[test]
+fn the_hints_notice_comes_at_start_only_when_a_list_held_the_old_name() {
+    let held = file_with_init_commands(4, r#"["DS_HUD_HIDE_HINTS 1"]"#);
+    assert!(held.lists_hold_old_hints_name());
+    let other_rename = file_with_init_commands(4, r#"["dodstudio_hide_scoreboard 1"]"#);
+    assert!(!other_rename.lists_hold_old_hints_name());
+    let clean = file_with_init_commands(4, FIRST_CLEAN_CLIPS);
+    assert!(!clean.lists_hold_old_hints_name());
+}
+
 /// #1819: an old Initial Commands line `ds_hud_hide_hints 1` moves to the
 /// setting that kept the name's other half, the MG prompt's.
 #[test]

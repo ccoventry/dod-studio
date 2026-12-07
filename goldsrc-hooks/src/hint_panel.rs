@@ -261,7 +261,9 @@ fn ah() -> Option<f32> {
 
 /// Follows demo playback and `_ah`. Called every frame from `commands::poll`.
 pub fn poll() {
-    let wanted = hide_hints(playing_demo(), ah());
+    // `_ah` is only looked up while a demo plays: live play never needs it.
+    let playing = playing_demo();
+    let wanted = hide_hints(playing, if playing { ah() } else { None });
     if wanted {
         TOUCHED.store(true, Ordering::Relaxed);
     } else {

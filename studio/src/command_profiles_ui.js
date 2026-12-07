@@ -199,12 +199,15 @@ export function initCommandProfiles({ getLists: get, applyLists: apply, onChange
   });
   notice.set(noticeNames);
 
-  // #1819: hints in demos follow `_ah` now. Said once, the first time the
-  // Commands tab opens after the update.
+  // #1819: hints in demos follow `_ah` now. Said once: at start when a list
+  // held ds_hud_hide_hints (so a capture run without opening the tab isn't a
+  // surprise), else the first time the Commands tab opens after the update.
+  const sayHintsNotice = (show) => {
+    if (show) showToast(STRINGS.CAPTURE_CONFIG.HINTS_FOLLOW_AH_NOTICE, 'info', HINTS_NOTICE_TOAST_MS);
+  };
+  takeHintsFollowAhNotice({ atStart: true }).then(sayHintsNotice);
   $('.config-tab-btn[data-tab="tab-custom-commands"]')?.addEventListener('click', () => {
-    takeHintsFollowAhNotice().then((show) => {
-      if (show) showToast(STRINGS.CAPTURE_CONFIG.HINTS_FOLLOW_AH_NOTICE, 'info', HINTS_NOTICE_TOAST_MS);
-    });
+    takeHintsFollowAhNotice().then(sayHintsNotice);
   }, { once: true });
 
   select?.addEventListener('change', (e) => {

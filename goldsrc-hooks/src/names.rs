@@ -61,8 +61,8 @@ pub(crate) const SPEC_MATCH_POV: &str = console_name!("spec_match_pov");
 /// ([`crate::old_names::OLD_NAMES`]).
 pub(crate) const OLD_PREFIX: &str = "dodstudio_";
 
-/// The name that replaced a pre-#555 one (case does not matter, as it does
-/// not to the console); any other name as it is.
+/// The name that replaced a renamed one (#555's, or a `ds_` one since; case
+/// does not matter, as it does not to the console); any other name as it is.
 pub(crate) fn current_name(name: &str) -> std::borrow::Cow<'_, str> {
     crate::old_names::OLD_NAMES
         .iter()

@@ -471,10 +471,10 @@ export async function setPlayerOverrides(on) {
     });
 }
 
-/** Whether the Commands tab still has to say that hints in demos follow
- *  `_ah` (#1819). True once. */
-export async function takeHintsFollowAhNotice() {
-  return invoke('take_hints_follow_ah_notice')
+/** Whether Studio still has to say that hints in demos follow `_ah`
+ *  (#1819). True once. `atStart`: only when a list held the old name. */
+export async function takeHintsFollowAhNotice({ atStart = false } = {}) {
+  return invoke('take_hints_follow_ah_notice', { atStart })
     .catch((err) => {
       console.error("IPC Execution Error (take_hints_follow_ah_notice):", err);
       return false;
