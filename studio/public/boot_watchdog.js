@@ -62,7 +62,7 @@
       // meantime stays.
       Promise.resolve()
         .then(() => log(TEXT.stuck(secs, scripts)))
-        .catch(() => {})
+        .catch(() => {}) // a lost log line must not stop the reload
         .then(() => { if (state === 'reloading') reload(); });
     }
 

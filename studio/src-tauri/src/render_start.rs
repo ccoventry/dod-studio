@@ -13,19 +13,38 @@ use native::log_markdown;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
+/// What a Start's claim came to.
+pub(super) enum StartClaim {
+    /// The run is claimed: start a batch with this config and row count.
+    Run(RenderConfig, usize),
+    /// A batch already runs and takes the clip; nothing to start.
+    HandedOff,
+}
+
 impl RenderManager {
-    /// Claims the run for a Start and says what it runs with and how many
-    /// rows it starts. Refused (and nothing claimed) while a batch runs or
-    /// when no config is known; writes nothing, so a Start that a later step
-    /// refuses leaves no file (`write_start_autosave` is the step after).
-    pub(super) fn claim_start(&self) -> Result<(RenderConfig, usize), String> {
+    /// Claims the run for a Start, in one step, and says what it runs with
+    /// and how many rows it starts. A batch that already runs refuses it,
+    /// unless `handoff` (Render While Capturing's, which has just queued a
+    /// clip) and the batch is not being cancelled: the batch's scheduler picks
+    /// every Queued row up on its own, so that is `HandedOff`, a success
+    /// (#1868). Logs one line either way a running batch answers: the
+    /// hand-off or the rejection. Refused (and nothing claimed) when no
+    /// config is known; writes nothing, so a Start that a later step refuses
+    /// leaves no file (`write_start_autosave` is the step after).
+    pub(super) fn claim_start(&self, handoff: bool) -> Result<StartClaim, String> {
         if self.is_rendering.swap(true, Ordering::SeqCst) {
+            if handoff && !self.global_cancel.load(Ordering::SeqCst) {
+                log_markdown(crate::messages::render::HANDED_TO_RUNNING_BATCH);
+                return Ok(StartClaim::HandedOff);
+            }
             log_markdown(crate::messages::render::START_REJECTED);
             return Err(crate::messages::RENDER_BATCH_ALREADY_IN_PROGRESS.to_string());
         }
-        self.start_config().inspect_err(|_| {
-            self.is_rendering.store(false, Ordering::SeqCst);
-        })
+        self.start_config()
+            .map(|(config, starting)| StartClaim::Run(config, starting))
+            .inspect_err(|_| {
+                self.is_rendering.store(false, Ordering::SeqCst);
+            })
     }
 
     /// Writes the recovery file from the rows as they are, as the last step

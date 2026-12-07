@@ -35,7 +35,7 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
 /** How long after the last change the library is written. */
-export const SAVE_DELAY_MS = 400;
+const SAVE_DELAY_MS = 400;
 
 /** The demo's contents key, the same on every highlight a scan made. */
 export function demoKey(demo) {
@@ -44,13 +44,13 @@ export function demoKey(demo) {
 
 /** What tells two scans of one path apart: the highlights' contents key,
  *  and the demo's own file key, which a demo with no highlights still has. */
-export function contentKeys(demo) {
+function contentKeys(demo) {
   return { key: demoKey(demo), fileKey: demo?.file_key || null };
 }
 
 /** Whether two scans at one path read the same file: compared by whichever
  *  key both have, and the same when neither pair can tell (an older scan). */
-export function sameContents(a, b) {
+function sameContents(a, b) {
   if (a.key && b.key) return a.key === b.key;
   if (a.fileKey && b.fileKey) return a.fileKey === b.fileKey;
   return true;
@@ -67,7 +67,7 @@ export function highlightId(streak) {
 
 /** True when the highlight has work the library keeps: a mark, a note or a
  *  narrowed Kill Range. Status, ticks and clip names stay in the project. */
-export function hasLibraryWork(streak) {
+function hasLibraryWork(streak) {
   return !!streak.curation || !!(streak.notes && streak.notes.trim()) || isRangeModified(streak);
 }
 

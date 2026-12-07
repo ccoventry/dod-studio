@@ -15,7 +15,9 @@
 //!   replaces it.
 //!
 //! A few `ds_` names were renamed since (`ds_view_use_cl_bob`, #1847); they
-//! sit at the end of the same table and move the same way.
+//! sit at the end of the same table and move the same way, and, unlike the
+//! `dodstudio_` ones, print their new name in the game, still setting
+//! nothing (`goldsrc-hooks/src/old_name_notice.rs`, #1857).
 
 /// The prefix of every console name the hook registers (`goldsrc-hooks`'
 /// `names.rs`).

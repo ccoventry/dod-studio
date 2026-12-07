@@ -10,7 +10,7 @@
 /** name -> what it does. `saved` is true when the game writes the value to
  *  config.cfg on quit, so it carries into live play; false when it never
  *  does; absent when not measured, and then the line says nothing about it. */
-export const STOCK_MOVIE_CVARS = {
+const STOCK_MOVIE_CVARS = {
   hud_saytext_internal: { text: 'Chat: 0 hides it.', saved: false },
   cl_hud_objectives: { text: 'Objective icons and capture bars: 0 hides them.', saved: true },
   cl_hud_objtimer: { text: 'Objective timer: 0 hides it.', saved: true },

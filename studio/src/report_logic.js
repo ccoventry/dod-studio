@@ -23,7 +23,7 @@ export const REPORT_TEXT_NAME = 'report.txt';
 
 /** The label each kind of report asks for. GitHub applies it only for
  *  people who may label issues; for others the page ignores it. */
-export const ISSUE_LABELS = { problem: 'bug', suggestion: 'enhancement' };
+const ISSUE_LABELS = { problem: 'bug', suggestion: 'enhancement' };
 
 /** Which logs are ticked for where a problem happened. A suggestion ticks
  *  none (#934's table). */

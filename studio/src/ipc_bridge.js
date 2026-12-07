@@ -876,11 +876,11 @@ export async function queueRenderBatch(payload) {
     });
 }
 
-/** Starts the staged batch. `jobIds` (#70) names the ticked rows: only the
- *  Queued jobs among them render, the other Queued rows wait for a later
- *  Start. `null` starts every Queued job. */
-export async function startQueuedRender() {
-  return invoke("start_queued_render")
+/** Starts the batch: every Queued row renders (#70). `handoff` (#1868) is
+ *  Render While Capturing's: a batch that already runs takes the clip, which
+ *  is no error; any other Start while one runs is refused. */
+export async function startQueuedRender({ handoff = false } = {}) {
+  return invoke("start_queued_render", { handoff })
     .catch((err) => {
       console.error("IPC Execution Error (start_queued_render):", err);
       throw err;
@@ -938,14 +938,6 @@ export async function clearRenderQueue() {
     });
 }
 
-export async function cancelRenderBatch() {
-  return invoke("cancel_render_batch")
-    .catch((err) => {
-      console.error("IPC Execution Error (cancel_render_batch):", err);
-      throw err;
-    });
-}
-
 export async function cancelRenderJob(jobId) {
   return invoke("cancel_render_job", { jobId })
     .catch((err) => {
@@ -962,32 +954,12 @@ export async function resetRenderJob(jobId) {
     });
 }
 
-/** Requeues every Cancelled/Finished/Error job in one shot — resumes the
- *  scheduler immediately if nothing else is currently Rendering, same as a
- *  single Reset does. */
-export async function resetAllRenderJobs() {
-  return invoke("reset_all_render_jobs")
-    .catch((err) => {
-      console.error("IPC Execution Error (reset_all_render_jobs):", err);
-      throw err;
-    });
-}
-
 /** Deletes one render job's row outright — no Reset back from this, unlike
  *  Cancel. Refused server-side for a Rendering job. */
 export async function removeRenderJob(jobId) {
   return invoke("remove_render_job", { jobId })
     .catch((err) => {
       console.error("IPC Execution Error (remove_render_job):", err);
-      throw err;
-    });
-}
-
-/** Clears every row except whatever is actively Rendering. */
-export async function removeNonRenderingRenderJobs() {
-  return invoke("remove_non_rendering_render_jobs")
-    .catch((err) => {
-      console.error("IPC Execution Error (remove_non_rendering_render_jobs):", err);
       throw err;
     });
 }
