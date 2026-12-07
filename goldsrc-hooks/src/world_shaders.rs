@@ -43,7 +43,9 @@
 //! It acts only while `pDemoAPI->IsPlayingback()` is true, so it never
 //! overrides a live server's own `allow_shaders 0`. `gl_use_shaders` is not
 //! touched: it is archived, so writing it would end up in the user's
-//! `config.cfg`. If it is 0, turning this on says so in the console.
+//! `config.cfg`. If it is 0, turning this on says so in the console; on the
+//! pre-Anniversary engine it says instead that the engine has no world
+//! shaders.
 //!
 //! Default 0, like every other `ds_` switch: nothing changes until it
 //! is asked for.
@@ -104,6 +106,24 @@ fn use_shaders(engfuncs: &ClEngineFuncsPartial) -> f32 {
     unsafe { (engfuncs.pfn_get_cvar_float)(USE_SHADERS_CVAR.as_ptr()) }
 }
 
+/// The console line for turning the switch on, or `None` when nothing stands
+/// in the way. The engine check comes first: the pre-Anniversary engine has
+/// no world shaders at all, so telling its user to set `gl_use_shaders 1`
+/// would send them after a cvar that changes nothing there.
+fn turned_on_note(has_engine_cvar: bool, use_shaders: f32) -> Option<String> {
+    if !has_engine_cvar {
+        Some(format!(
+            "{NAME}: the pre-Anniversary engine has no world shaders, so this does nothing -- play the demo in the 25th Anniversary install to use them\n"
+        ))
+    } else if use_shaders == 0.0 {
+        Some(format!(
+            "{NAME}: gl_use_shaders is 0, so the world still won't use shaders -- set gl_use_shaders 1 as well\n"
+        ))
+    } else {
+        None
+    }
+}
+
 /// Called every frame from `commands::poll`.
 pub fn poll() {
     let Some(wanted) = CVAR.try_on() else {
@@ -120,10 +140,10 @@ pub fn poll() {
                 if wanted { "1" } else { "0" }
             ))
         };
-        if wanted && use_shaders(engfuncs) == 0.0 {
-            crate::commands::console_print(&format!(
-                "{NAME}: gl_use_shaders is 0, so the world still won't use shaders -- set gl_use_shaders 1 as well\n"
-            ));
+        if wanted
+            && let Some(note) = turned_on_note(target(engfuncs).is_some(), use_shaders(engfuncs))
+        {
+            crate::commands::console_print(&note);
         }
     }
 
@@ -177,4 +197,29 @@ pub fn status_line() -> Option<String> {
         use_shaders(engfuncs),
         if playing_back(engfuncs) { "yes" } else { "no" }
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pre_anniversary_names_the_engine_not_gl_use_shaders() {
+        for use_shaders in [0.0, 1.0] {
+            let note = turned_on_note(false, use_shaders).expect("a note on PRE");
+            assert!(note.contains("pre-Anniversary engine has no world shaders"));
+            assert!(!note.contains("gl_use_shaders"));
+        }
+    }
+
+    #[test]
+    fn anniversary_with_gl_use_shaders_0_asks_for_it() {
+        let note = turned_on_note(true, 0.0).expect("a note when gl_use_shaders is 0");
+        assert!(note.contains("set gl_use_shaders 1"));
+    }
+
+    #[test]
+    fn anniversary_with_gl_use_shaders_on_says_nothing() {
+        assert_eq!(turned_on_note(true, 1.0), None);
+    }
 }
