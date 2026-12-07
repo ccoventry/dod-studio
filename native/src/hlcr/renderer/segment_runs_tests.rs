@@ -10,7 +10,7 @@ use super::*;
 use crate::hlcr::config::RenderConfig;
 use crate::hlcr::renderer::segment_runners::SegmentRunners;
 use crate::hlcr::renderer::thread_share::LiveThreadShare;
-use crate::hlcr::scanner::ClipData;
+use crate::hlcr::scanner::{ClipData, ClipType};
 
 fn job_with(runners: &SegmentRunners) -> RenderJob {
     let (tx, _rx) = mpsc::channel();
@@ -21,7 +21,7 @@ fn job_with(runners: &SegmentRunners) -> RenderJob {
     let clip = ClipData {
         clip_name: None,
         take_folder: "D:/takes/s/take0000".to_string(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: Some("sound.wav".to_string()),
         base_name: "t".to_string(),

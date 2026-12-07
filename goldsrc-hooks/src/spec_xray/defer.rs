@@ -117,13 +117,13 @@ impl HeldPass {
 
     /// Whether another player may be held back now.
     fn may_hold(&self, flush_hooked: bool, view_hooked: bool) -> bool {
-        may_hold(
-            self.flushing.load(Ordering::Relaxed),
+        may_hold(HoldState {
+            flushing: self.flushing.load(Ordering::Relaxed),
             flush_hooked,
             view_hooked,
-            self.gave_up.load(Ordering::Relaxed),
-            self.count.load(Ordering::Relaxed),
-        )
+            gave_up: self.gave_up.load(Ordering::Relaxed),
+            held: self.count.load(Ordering::Relaxed),
+        })
     }
 
     /// Keeps one draw call for [`HeldPass::flush`]; `false` when the list is
@@ -224,17 +224,30 @@ pub fn mark_view_hooked() {
     VIEW_HOOKED.store(true, Ordering::Release);
 }
 
+/// What [`may_hold`] reads about a pass.
+#[derive(Clone, Copy)]
+struct HoldState {
+    /// The held draws are being drawn now.
+    flushing: bool,
+    /// The flush hook is in.
+    flush_hooked: bool,
+    /// The per-view [`forget`] hook is in.
+    view_hooked: bool,
+    /// The pass gave up on a missed flush.
+    gave_up: bool,
+    /// Draws held so far.
+    held: usize,
+}
+
 /// Whether a pass may hold another player back: not while the held ones are
 /// drawn, not without the flush or the per-view [`forget`] that gives up on
 /// a missed flush, not once given up, not past the list's end.
-fn may_hold(
-    flushing: bool,
-    flush_hooked: bool,
-    view_hooked: bool,
-    gave_up: bool,
-    held: usize,
-) -> bool {
-    !flushing && flush_hooked && view_hooked && !gave_up && held < MAX_HELD
+fn may_hold(state: HoldState) -> bool {
+    !state.flushing
+        && state.flush_hooked
+        && state.view_hooked
+        && !state.gave_up
+        && state.held < MAX_HELD
 }
 
 /// What to do with the draw of a player who shows through, in the solid pass.
@@ -489,23 +502,51 @@ mod tests {
 
     #[test]
     fn a_pass_holds_back_only_while_it_safely_can() {
-        assert!(may_hold(false, true, true, false, 0));
-        assert!(may_hold(false, true, true, false, MAX_HELD - 1));
+        let ready = HoldState {
+            flushing: false,
+            flush_hooked: true,
+            view_hooked: true,
+            gave_up: false,
+            held: 0,
+        };
+        assert!(may_hold(ready));
+        assert!(may_hold(HoldState {
+            held: MAX_HELD - 1,
+            ..ready
+        }));
         assert!(
-            !may_hold(true, true, true, false, 0),
+            !may_hold(HoldState {
+                flushing: true,
+                ..ready
+            }),
             "while flushing: draw"
         );
         assert!(
-            !may_hold(false, true, false, false, 0),
+            !may_hold(HoldState {
+                view_hooked: false,
+                ..ready
+            }),
             "no V_CalcRefdef hook: a missed flush would never give up"
         );
         assert!(
-            !may_hold(false, false, true, false, 0),
+            !may_hold(HoldState {
+                flush_hooked: false,
+                ..ready
+            }),
             "no flush hook: never drawn"
         );
-        assert!(!may_hold(false, true, true, true, 0), "given up");
         assert!(
-            !may_hold(false, true, true, false, MAX_HELD),
+            !may_hold(HoldState {
+                gave_up: true,
+                ..ready
+            }),
+            "given up"
+        );
+        assert!(
+            !may_hold(HoldState {
+                held: MAX_HELD,
+                ..ready
+            }),
             "the 33rd player"
         );
     }

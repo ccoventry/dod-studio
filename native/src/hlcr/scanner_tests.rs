@@ -343,7 +343,7 @@ fn test_hud_pair_carries_both_folder_names_as_written() {
     let clips = scan(&take);
     let hud = clips
         .iter()
-        .find(|c| c.clip_type == "hud_only")
+        .find(|c| c.clip_type == ClipType::HudOnly)
         .expect("hud pair was not bundled");
     assert_eq!(hud.img_folder, "hudColor");
     assert_eq!(hud.alpha_folder.as_deref(), Some("hudAlpha"));
@@ -352,7 +352,7 @@ fn test_hud_pair_carries_both_folder_names_as_written() {
     assert_eq!(clips.len(), 2, "expected exactly the all + hud pair");
     let all = clips
         .iter()
-        .find(|c| c.clip_type == "single")
+        .find(|c| c.clip_type == ClipType::Single)
         .expect("all stream missing");
     assert_eq!(all.img_folder, "all");
     assert_eq!(all.alpha_folder, None);
@@ -374,7 +374,7 @@ fn test_video_take_hud_pair_names_the_video_in_both_halves() {
     let clips = scan(&take);
     let hud = clips
         .iter()
-        .find(|c| c.clip_type == "hud_only")
+        .find(|c| c.clip_type == ClipType::HudOnly)
         .expect("hud pair was not bundled");
     assert_eq!(hud.video_file.as_deref(), Some(VIDEO_FILE));
     assert_eq!(hud.alpha_folder.as_deref(), Some("hudalpha"));
@@ -557,7 +557,48 @@ fn a_hud_bundle_with_no_wav_admits_all_but_not_the_hud_pair() {
             .map(|c| (&c.img_folder, &c.clip_type))
             .collect::<Vec<_>>()
     );
-    assert_eq!(clips[0].clip_type, "single");
+    assert_eq!(clips[0].clip_type, ClipType::Single);
     assert_eq!(clips[0].img_folder, "all");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A clip as an autosave from before `ClipType` was an enum wrote it: the type
+/// is the plain text `single` or `hud_only` (#1811).
+fn old_clip_json(clip_type: &str) -> String {
+    format!(
+        r#"{{"take_folder":"t","clip_type":"{clip_type}","img_folder":"i","wav_file":null,"base_name":"b","frame_count":3,"date":"d"}}"#
+    )
+}
+
+#[test]
+fn a_saved_clip_with_the_old_text_clip_type_still_loads_and_saves_the_same_text() {
+    for (text, expected) in [
+        ("single", ClipType::Single),
+        ("hud_only", ClipType::HudOnly),
+    ] {
+        let clip: ClipData = serde_json::from_str(&old_clip_json(text)).unwrap();
+        assert_eq!(clip.clip_type, expected);
+        let saved = serde_json::to_value(&clip).unwrap();
+        assert_eq!(
+            saved["clip_type"], text,
+            "the spelling on disk is unchanged"
+        );
+    }
+}
+
+#[test]
+fn a_clip_type_this_build_does_not_know_reads_as_single() {
+    let clip: ClipData = serde_json::from_str(&old_clip_json("something_newer")).unwrap();
+    assert_eq!(clip.clip_type, ClipType::Single);
+}
+
+/// The order the scanner's deterministic sort relies on: the HUD stream of a
+/// take sorts before its plain one, as the text `hud_only` < `single` did.
+#[test]
+fn clip_types_sort_hud_only_before_single_like_their_text() {
+    assert!(ClipType::HudOnly < ClipType::Single);
+    assert_eq!(
+        ClipType::HudOnly.as_str().cmp(ClipType::Single.as_str()),
+        ClipType::HudOnly.cmp(&ClipType::Single)
+    );
 }

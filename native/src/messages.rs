@@ -97,6 +97,10 @@ pub fn source_demo_changed(demo: impl Display) -> String {
     )
 }
 
+pub fn demo_bytes_too_short(at: usize, wanted: usize) -> String {
+    format!("The demo ends early: {wanted} bytes were expected at byte {at}")
+}
+
 pub fn scanner_alignment_lost(len: usize, pos: usize) -> String {
     format!(
         "Scanner alignment lost! Read impossible packet size: {} bytes at pos {}",
