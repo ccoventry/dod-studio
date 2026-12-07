@@ -1082,7 +1082,8 @@ export function initOverviewsPane() {
     if (!(await themedConfirm(STRINGS.OVERVIEWS.resetConfirm(scene.map), { destructive: true }))) return;
     try {
       await overviewResetEdits(scene.map);
-    } catch {
+    } catch (err) {
+      showToast(STRINGS.OVERVIEWS.resetFailed(err), 'error');
       return;
     }
     clearTimeout(saveTimer);

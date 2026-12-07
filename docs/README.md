@@ -15,6 +15,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [direct_to_video_capture.md](direct_to_video_capture.md) — capturing straight to video with `mirv_movie_ffmpeg`.
 - [hlae_ffmpeg_ini_reading.md](hlae_ffmpeg_ini_reading.md) — how Windows reads HLAE's `ffmpeg.ini` (measured), which the HLAE FFmpeg row copies.
 - [intermediate_codec_comparison.md](intermediate_codec_comparison.md) — which codec to render 300 fps clips to for VEGAS: render time, size and VMAF on the slow-motion and Frame Blend paths, measured (#1816).
+- [nvenc_direct_capture.md](nvenc_direct_capture.md) — capturing straight to HEVC NVENC through HLAE's pipe with no render step, measured on both builds: quality, capture speed by preset, frames, sound sync, VEGAS import (#1863).
 - [obs_alternate_capture.md](obs_alternate_capture.md) — OBS as a capture method: the settings Studio gives OBS, OBS measured against HLAE, how it is driven, failure modes, open questions.
 - [vegas_nameplates.md](vegas_nameplates.md) — each player's nameplate picture on its own track above their clips in VEGAS Pro: setting it on the Players tab, the clip list the EDL export saves, and the VEGAS script (#429).
 - [capture_to_vegas_path.md](capture_to_vegas_path.md) — the whole path from a captured highlight to a clip on the VEGAS timeline: each step, who does it, what it costs, and what the step-back review of that area checked.

@@ -391,6 +391,7 @@ mod msglog;
 mod nameplates;
 mod names;
 mod objicons;
+mod old_name_notice;
 mod old_names;
 mod old_protocol;
 mod overview_hd;

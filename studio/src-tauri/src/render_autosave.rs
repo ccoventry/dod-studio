@@ -360,6 +360,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                 )),
                 history: history_for(&rj.take_folder),
                 current_attempt: None,
+                attempt_clock: None,
             }
         })
         .collect()

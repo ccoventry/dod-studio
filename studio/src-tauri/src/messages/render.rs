@@ -3,6 +3,7 @@
 // history's helpers (`capture_history_manager.rs`, `render_autosave.rs`)
 // (#237).
 
+use crate::render_log_stats::{BatchTotals, RenderStats};
 use std::fmt::{Debug, Display};
 
 /// A lookup of rendered videos that had to search the export folders.
@@ -36,20 +37,103 @@ pub fn history_start_not_recorded(take_folder: impl Display, error: impl Display
     format!("[render-history] couldn't record the start of a render of {take_folder}: {error}")
 }
 
+/// A render's numbers for the log (#1864), each left out when unknown:
+/// ` took=1m05s size=123.4MB footage=6.1s ratio=10.7x`. The ratio is render
+/// time over footage length.
+pub fn stats_suffix(stats: &RenderStats) -> String {
+    let mut out = String::new();
+    if let Some(ms) = stats.took_ms {
+        out.push_str(&format!(" took={}", duration_token(ms)));
+    }
+    if let Some(bytes) = stats.size_bytes {
+        out.push_str(&format!(" size={}", size_token(bytes)));
+    }
+    if let Some(ms) = stats.footage_ms {
+        out.push_str(&format!(" footage={}", duration_token(ms)));
+    }
+    if let Some(ratio) = stats.ratio() {
+        out.push_str(&format!(" ratio={}", ratio_token(ratio)));
+    }
+    out
+}
+
+fn duration_token(ms: u64) -> String {
+    native::utils::duration_text::duration_token(ms as f64 / 1000.0)
+}
+
+/// Three decimals under 0.1 (`0.040x`), two under 1 (`0.45x`), so a fast job
+/// never reads `0.0x`; one decimal from 1 up (`10.7x`).
+fn ratio_token(ratio: f64) -> String {
+    if ratio < 0.1 {
+        format!("{ratio:.3}x")
+    } else if ratio < 1.0 {
+        format!("{ratio:.2}x")
+    } else {
+        format!("{ratio:.1}x")
+    }
+}
+
+/// `912B`, `12.3KB`, `123.4MB`, `2.61GB`, `1.50TB` (1024-based, the way
+/// Explorer shows it). The unit is picked after rounding, so a size just
+/// under a boundary reads `1.0MB`, never `1024.0KB`.
+fn size_token(bytes: u64) -> String {
+    const STEP: f64 = 1024.0;
+    if bytes < 1024 {
+        return format!("{bytes}B");
+    }
+    let units = [("KB", 1), ("MB", 2), ("GB", 3), ("TB", 4)];
+    let mut index = 0;
+    while index + 1 < units.len() {
+        let value = bytes as f64 / STEP.powi(units[index].1);
+        let rounded = if index >= 2 {
+            (value * 100.0).round() / 100.0
+        } else {
+            (value * 10.0).round() / 10.0
+        };
+        if rounded < STEP {
+            break;
+        }
+        index += 1;
+    }
+    let (unit, power) = units[index];
+    let value = bytes as f64 / STEP.powi(power);
+    if power >= 3 {
+        format!("{value:.2}{unit}")
+    } else {
+        format!("{value:.1}{unit}")
+    }
+}
+
+/// A finished render's line: the old start, then which codec rendered it
+/// and its numbers (#1864).
 pub fn take_finished(
     job_id: impl Display,
     key: impl Debug,
     take_folder: impl Display,
     base_name: impl Display,
     clip_type: impl Display,
+    codec: impl Display,
+    stats: &RenderStats,
 ) -> String {
     format!(
-        "[render-take-finished] job {job_id} take_key={key:?} take_folder={take_folder} base_name={base_name} clip_type={clip_type}"
+        "[render-take-finished] job {job_id} take_key={key:?} take_folder={take_folder} base_name={base_name} clip_type={clip_type} codec={codec}{}",
+        stats_suffix(stats)
     )
 }
 
-pub fn take_failed(job_id: impl Display, base_name: impl Display, error: impl Display) -> String {
-    format!("[render-take-failed] job {job_id} base_name={base_name} error={error}")
+/// A render that failed or was cancelled still says how long it ran, with no
+/// size. The error stays last.
+pub fn take_failed(
+    job_id: impl Display,
+    base_name: impl Display,
+    error: impl Display,
+    codec: impl Display,
+    stats: &RenderStats,
+) -> String {
+    format!(
+        "[render-take-failed] job {job_id} base_name={base_name} codec={codec}{} error={error}",
+        stats_suffix(stats)
+    )
 }
 
 pub const CLEAR_QUEUE_EMPTIED: &str =
@@ -64,8 +148,36 @@ pub fn export_dirs_changed(dirs: &[std::path::PathBuf]) -> String {
     )
 }
 
-pub const SCHEDULER_EXITING: &str =
-    "[render] scheduler loop exiting: nothing left Rendering or Queued";
+/// The batch's end line. The totals follow when any render ended in it
+/// (#1864): counts and sums, never a list. `render_time` adds up every
+/// render's own time, so with renders at once it is longer than `wall`, how
+/// long the batch ran. `wall` includes the idle time of a Render While
+/// Capturing batch waiting for takes, so there it can be many hours beside a
+/// short `render_time`.
+pub fn scheduler_exiting(totals: &BatchTotals, wall_ms: u64) -> String {
+    let mut line =
+        String::from("[render] scheduler loop exiting: nothing left Rendering or Queued");
+    if totals.is_empty() {
+        return line;
+    }
+    line.push_str(&format!(
+        "; finished={} failed={} cancelled={} render_time={} wall={} size={}",
+        totals.finished,
+        totals.failed,
+        totals.cancelled,
+        duration_token(totals.render_time_ms),
+        duration_token(wall_ms),
+        size_token(totals.size_bytes),
+    ));
+    if let Some(ratio) = totals.ratio() {
+        line.push_str(&format!(
+            " footage={} ratio={}",
+            duration_token(totals.ratio_footage_ms),
+            ratio_token(ratio)
+        ));
+    }
+    line
+}
 
 pub fn queue_batch_starting(
     source_dirs: usize,
@@ -132,6 +244,11 @@ pub fn ffmpeg_pick_missing(picked: &str, using: Option<&str>) -> String {
 pub const START_REJECTED: &str =
     "[render] start_queued_render rejected: a batch is already in progress";
 
+/// Render While Capturing's Start found a batch running: that batch's
+/// scheduler takes every Queued row, the clip's included (#1868). The
+/// `queue_render_batch` line before it says what was queued.
+pub const HANDED_TO_RUNNING_BATCH: &str = "[render] start_queued_render: a batch is already running and takes the rows Render While Capturing queued";
+
 pub fn scheduler_starting(jobs: usize) -> String {
     format!("[render] start_queued_render: starting scheduler on {jobs} job(s)")
 }
@@ -186,6 +303,7 @@ pub fn queue_cleared(rows: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use native::hlcr::take_meta::RenderOutcome;
 
     #[test]
     fn render_lines_keep_their_wording() {
@@ -208,10 +326,21 @@ mod tests {
     }
 
     #[test]
+    fn a_handoff_line_does_not_read_as_a_rejection() {
+        assert!(!HANDED_TO_RUNNING_BATCH.contains("rejected"));
+        assert!(HANDED_TO_RUNNING_BATCH.contains("already running and takes the rows"));
+    }
+
+    #[test]
+    fn the_rejection_line_still_says_rejected() {
+        assert!(START_REJECTED.contains("rejected"));
+    }
+
+    #[test]
     fn queue_lines_keep_their_wording() {
         assert_eq!(
-            take_finished("j", Some(7), "D:/t", "b", "c"),
-            "[render-take-finished] job j take_key=Some(7) take_folder=D:/t base_name=b clip_type=c"
+            take_finished("j", Some(7), "D:/t", "b", "c", "x", &RenderStats::default()),
+            "[render-take-finished] job j take_key=Some(7) take_folder=D:/t base_name=b clip_type=c codec=x"
         );
         assert_eq!(
             queue_batch_found(5, 1, 2, 3, 4, 5),
@@ -236,6 +365,96 @@ mod tests {
         assert_eq!(
             queue_cleared(3),
             "[render] clear_render_queue: 3 row(s) removed"
+        );
+    }
+
+    fn stats(took: u64, size: Option<u64>, footage: u64) -> RenderStats {
+        RenderStats {
+            took_ms: Some(took),
+            size_bytes: size,
+            footage_ms: Some(footage),
+        }
+    }
+
+    #[test]
+    fn a_finished_line_keeps_its_start_and_adds_codec_time_size_footage_and_ratio() {
+        let line = take_finished(
+            "j",
+            Some(7),
+            "D:/t",
+            "b",
+            "c",
+            "prores",
+            &stats(107_000, Some(129_400_000), 10_000),
+        );
+        assert!(line.starts_with(
+            "[render-take-finished] job j take_key=Some(7) take_folder=D:/t base_name=b clip_type=c"
+        ));
+        assert!(
+            line.ends_with(" codec=prores took=1m47s size=123.4MB footage=10.0s ratio=10.7x"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_failed_line_has_codec_and_time_and_no_size_and_the_error_last() {
+        let line = take_failed("j", "b", "ffmpeg died", "h264", &stats(6_100, None, 2_500));
+        assert_eq!(
+            line,
+            "[render-take-failed] job j base_name=b codec=h264 took=6.1s footage=2.5s ratio=2.4x error=ffmpeg died"
+        );
+        let unknown = take_failed("j", "b", "e", "h264", &RenderStats::default());
+        assert_eq!(
+            unknown,
+            "[render-take-failed] job j base_name=b codec=h264 error=e"
+        );
+    }
+
+    #[test]
+    fn a_duration_just_under_a_minute_rolls_over_to_the_minute() {
+        assert_eq!(duration_token(59_949), "59.9s");
+        assert_eq!(duration_token(59_950), "1m00s");
+        assert_eq!(duration_token(59_999), "1m00s");
+        assert_eq!(duration_token(51_485_000), "14h18m05s");
+    }
+
+    #[test]
+    fn a_size_picks_its_unit_after_rounding_and_reaches_terabytes() {
+        assert_eq!(size_token(1023), "1023B");
+        assert_eq!(size_token(1024), "1.0KB");
+        assert_eq!(size_token(1_048_575), "1.0MB");
+        assert_eq!(size_token(1_073_741_823), "1.00GB");
+        assert_eq!(size_token(2_802_000_000), "2.61GB");
+        assert_eq!(size_token(1u64 << 40), "1.00TB");
+        assert_eq!(size_token(3 << 40), "3.00TB");
+    }
+
+    #[test]
+    fn a_ratio_has_three_decimals_under_a_tenth_and_two_under_one() {
+        assert_eq!(ratio_token(0.04), "0.040x");
+        assert_eq!(ratio_token(0.45), "0.45x");
+        assert_eq!(ratio_token(10.74), "10.7x");
+        let fast = stats(400, Some(1), 10_000);
+        assert!(stats_suffix(&fast).ends_with(" ratio=0.040x"));
+    }
+
+    #[test]
+    fn the_batch_end_line_keeps_its_start_and_says_summed_time_and_wall_time_apart() {
+        let empty = scheduler_exiting(&BatchTotals::default(), 5_000);
+        assert_eq!(
+            empty,
+            "[render] scheduler loop exiting: nothing left Rendering or Queued"
+        );
+        let mut totals = BatchTotals::default();
+        totals.add(
+            RenderOutcome::Finished,
+            &stats(20_000, Some(1_048_576), 10_000),
+        );
+        totals.add(RenderOutcome::Failed, &stats(5_000, None, 10_000));
+        totals.add(RenderOutcome::Cancelled, &stats(1_000, None, 10_000));
+        assert_eq!(
+            scheduler_exiting(&totals, 15_000),
+            "[render] scheduler loop exiting: nothing left Rendering or Queued; finished=1 failed=1 cancelled=1 render_time=26.0s wall=15.0s size=1.0MB footage=10.0s ratio=2.0x"
         );
     }
 }
