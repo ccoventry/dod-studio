@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use crate::hlcr::config::{RenderCodec, RenderConfig};
-use crate::hlcr::scanner::ClipData;
+use crate::hlcr::scanner::{ClipData, ClipType};
 
 /// The HUD pass's merge: the HUD's colour (input 0) with the matte HLAE
 /// writes into the red channel of `hudalpha` (input 1).
@@ -204,7 +204,7 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
     // predate the field, so fall back to the literal the renderer used to
     // hardcode — that is exactly what those takes were scanned as.
     let alpha_folder = clip.alpha_folder.as_deref().unwrap_or("hudalpha");
-    let is_hud = clip.clip_type == "hud_only";
+    let is_hud = clip.clip_type == ClipType::HudOnly;
     let mut args: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| args.extend(items.iter().map(|s| s.to_string()));
 
@@ -395,7 +395,7 @@ mod tests {
     }
 
     fn clip(
-        clip_type: &str,
+        clip_type: ClipType,
         img: &str,
         wav: Option<&str>,
         video: Option<&str>,
@@ -404,7 +404,7 @@ mod tests {
         ClipData {
             clip_name: None,
             take_folder: String::new(),
-            clip_type: clip_type.to_string(),
+            clip_type,
             img_folder: img.to_string(),
             wav_file: wav.map(str::to_string),
             base_name: "t".to_string(),
@@ -591,12 +591,12 @@ mod tests {
         let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
         let cases = [
             (
-                clip("single", "all", Some("sound.wav"), None, None),
+                clip(ClipType::Single, "all", Some("sound.wav"), None, None),
                 format!("{bmp_in} all/%05d.bmp -i sound.wav"),
             ),
             (
                 clip(
-                    "hud_only",
+                    ClipType::HudOnly,
                     "hudcolor",
                     Some("sound.wav"),
                     None,
@@ -608,18 +608,24 @@ mod tests {
             ),
             // An older autosave with no alpha folder recorded.
             (
-                clip("hud_only", "hudcolor", Some("sound.wav"), None, None),
+                clip(ClipType::HudOnly, "hudcolor", Some("sound.wav"), None, None),
                 format!(
                     "{bmp_in} hudcolor/%05d.bmp {bmp_in} hudalpha/%05d.bmp -i sound.wav {merge}"
                 ),
             ),
             (
-                clip("single", "all", Some("alt.wav"), Some("video.avi"), None),
+                clip(
+                    ClipType::Single,
+                    "all",
+                    Some("alt.wav"),
+                    Some("video.avi"),
+                    None,
+                ),
                 "-i all/video.avi -i alt.wav".to_string(),
             ),
             (
                 clip(
-                    "hud_only",
+                    ClipType::HudOnly,
                     "hudcolor",
                     Some("sound.wav"),
                     Some("video.avi"),
@@ -628,7 +634,7 @@ mod tests {
                 format!("-i hudcolor/video.avi -i hudalpha/video.avi -i sound.wav {merge}"),
             ),
             (
-                clip("single", "all", None, Some("video.mp4"), None),
+                clip(ClipType::Single, "all", None, Some("video.mp4"), None),
                 "-i all/video.mp4".to_string(),
             ),
         ];
@@ -641,7 +647,7 @@ mod tests {
     /// render before #1177 split `run_render_job`.
     #[test]
     fn a_whole_command_line_runs_inputs_encoder_threads_audio_then_output() {
-        let clip = clip("single", "all", Some("sound.wav"), None, None);
+        let clip = clip(ClipType::Single, "all", Some("sound.wav"), None, None);
         let config = config(RenderCodec::H264Software, "");
         let encode = encode_settings(false, &config).unwrap();
         let out_file = PathBuf::from("export").join("bmp_h264.mp4");
@@ -664,7 +670,7 @@ mod tests {
 
     #[test]
     fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
-        let clip = clip("single", "all", Some("sound.wav"), None, None);
+        let clip = clip(ClipType::Single, "all", Some("sound.wav"), None, None);
         let config = config(RenderCodec::ProRes, "");
         let encode = encode_settings(false, &config).unwrap();
         let out_file = PathBuf::from("export").join("clip.mov");
@@ -729,7 +735,7 @@ mod tests {
         assert!(run(&wav).status.success(), "makes sound.wav");
 
         let hud = clip(
-            "hud_only",
+            ClipType::HudOnly,
             "hudcolor",
             Some("sound.wav"),
             Some("video.avi"),
