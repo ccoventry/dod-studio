@@ -140,16 +140,19 @@ thread_local! {
     static CRAWL_LOG: RefCell<CrawlLog> = const {
         RefCell::new(CrawlLog {
             restarts: 0,
+            restart_logged_at: f64::NEG_INFINITY,
             line: String::new(),
             snapshots: 0,
         })
     };
 }
 
-/// What [`log_crawl_pitch`] last logged: the restart count, the line, and
-/// how many snapshots of this crawl.
+/// What [`log_crawl_pitch`] last logged: the restart count and when a
+/// start-over was last logged, the line, and how many snapshots of this
+/// crawl.
 struct CrawlLog {
     restarts: u32,
+    restart_logged_at: f64,
     line: String,
     snapshots: u32,
 }
@@ -476,6 +479,8 @@ struct CrawlSnapshot {
 /// updates a second they would bury the rest of the log. Start-overs and
 /// line changes are always logged.
 const CRAWL_LINES_PER_CRAWL: u32 = 100;
+/// Start-overs closer together than this are logged once.
+const RESTART_LOG_SECONDS: f64 = 1.0;
 
 /// Logs, under `ds_debug_log_weapon_model`, what the crawl pitch did this
 /// frame: a start-over (a seek or a teleport), a new line, and on each new
@@ -488,11 +493,16 @@ fn log_crawl_pitch(time: f64, restarts: u32, line: String, snapshot: Option<Craw
     let mut lines = Vec::new();
     CRAWL_LOG.with(|logged| {
         let mut logged = logged.borrow_mut();
+        // A stepped seek starts it over on every frame of its steps: one
+        // line a second says so.
         if logged.restarts != restarts {
             logged.restarts = restarts;
-            lines.push(format!(
-                "spectator_eye: crawl pitch starts over (a seek or a teleport) at {time:.3}"
-            ));
+            if (time - logged.restart_logged_at).abs() > RESTART_LOG_SECONDS {
+                logged.restart_logged_at = time;
+                lines.push(format!(
+                    "spectator_eye: crawl pitch starts over (a seek or a teleport) at {time:.3}"
+                ));
+            }
         }
         if logged.line != line {
             lines.push(format!(

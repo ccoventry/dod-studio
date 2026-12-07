@@ -63,7 +63,8 @@
 //! player 10 at 6:28) and 1.5 degrees for a frame each time a crawl's 0
 //! flickered in at 100 updates a second (POST, `wsod25_ply2_m1_h1_m00cat`
 //! with `dem_forcehltv 1`, player 11 at 12:05). Between two sent alike it
-//! goes by the clock. Where no zeroed snapshot is involved the drawn pitch
+//! goes by the draw time on the `msg_time` clock the run's line is on, which
+//! keeps it on the line. Where no zeroed snapshot is involved the drawn pitch
 //! is left exactly as the engine made it, so a misjudged draw time can only
 //! shift when a fill-in starts and ends, never move the camera otherwise.
 
@@ -182,6 +183,8 @@ pub(crate) struct Frame {
 struct Kept {
     /// The history entry's time.
     time: f64,
+    /// The snapshot's `msg_time`, the clock its filled-in pitch is on.
+    msg_time: f64,
     /// The pitch the server sent, -180..180.
     sent: f32,
     /// The pitch the camera should take from it: `sent`, or the filled-in
@@ -198,6 +201,7 @@ impl Kept {
 /// A slot of [`PronePitch::kept`] not in use yet.
 const UNUSED: Kept = Kept {
     time: 0.0,
+    msg_time: 0.0,
     sent: 0.0,
     shown: 0.0,
 };
@@ -447,7 +451,12 @@ impl PronePitch {
             self.kept.copy_within(1.., 0);
             self.count -= 1;
         }
-        self.kept[self.count] = Kept { time, sent, shown };
+        self.kept[self.count] = Kept {
+            time,
+            msg_time,
+            sent,
+            shown,
+        };
         self.count += 1;
     }
 
@@ -485,18 +494,10 @@ impl PronePitch {
         // Pair `i` is the snapshots `i` and `i + 1`; the last is the newest
         // alone.
         let pair = |i: usize| (kept[i], kept[(i + 1).min(last)]);
-        let (clock, by_clock) = match kept.windows(2).position(|pair| at < pair[1].time) {
-            Some(i) => {
-                let span = kept[i + 1].time - kept[i].time;
-                let fraction = if span > 0.0 {
-                    ((at - kept[i].time) / span) as f32
-                } else {
-                    1.0
-                };
-                (i, fraction)
-            }
-            None => (last, 1.0),
-        };
+        let clock = kept
+            .windows(2)
+            .position(|pair| at < pair[1].time)
+            .unwrap_or(last);
         // Whether the engine can be drawing from a pair: one sent with
         // different pitches has the drawn pitch between them, one sent alike
         // has it equal to what they sent (a crawl's two zeroed snapshots
@@ -524,12 +525,20 @@ impl PronePitch {
         let step = newer.sent - older.sent;
         let fraction = if step.abs() > SENT_STEP {
             ((drawn - older.sent) / step).clamp(0.0, 1.0)
-        } else if engine.is_none_or(|i| i == clock) {
-            by_clock
         } else {
-            // A neighbour sent alike: where in it the engine is, the drawn
-            // pitch can't say; its middle is at most half a snapshot out.
-            0.5
+            // Two sent alike: the drawn pitch can't say where the engine is,
+            // so the draw time does, on the clock the filled-in pitches are
+            // on. Two of one run lie on its line, so this is the line at
+            // `at` whichever pair the history clock picked; going by the
+            // history clock instead stepped up to 2.6 times the line's
+            // slope between frames (its entries are 0.01 s apart where the
+            // messages are 0.033).
+            let span = newer.msg_time - older.msg_time;
+            if span > 0.0 {
+                (((at - older.msg_time) / span) as f32).clamp(-1.0, 2.0)
+            } else {
+                1.0
+            }
         };
         Some(older.shown + (newer.shown - older.shown) * fraction)
     }
@@ -1093,6 +1102,55 @@ mod tests {
     fn mid_crawl_the_pitch_goes_by_the_clock() {
         let (got, expected) = half_way(0.0, 5, 3, resume_at(10, 1.0));
         assert!((got - expected).abs() < 0.001, "{got} vs {expected}");
+    }
+
+    #[test]
+    fn between_zeroed_snapshots_the_pitch_follows_the_line_whatever_the_history_clock() {
+        // Messages 0.033 s apart; the history's entries on a 0.01 s grid
+        // and jittering by one step, as the engine's animtime does.
+        let at = |i: u32, pitch: f32| {
+            let msg_time = 100.0 + f64::from(i) * 0.033;
+            let history = (msg_time * 100.0).floor() / 100.0 - 0.01 * f64::from(i % 2);
+            Snapshot {
+                time: history as f32,
+                msg_time: msg_time as f32,
+                ..snapshot(i, pitch, true)
+            }
+        };
+        let end = Resume {
+            time: f64::from(at(30, 0.0).msg_time),
+            pitch: 1.0,
+        };
+        let slope = f64::from(wrap(end.pitch) - wrap(LOOKING_DOWN))
+            / (end.time - f64::from(at(0, 0.0).msg_time));
+        let mut hold = PronePitch::new();
+        hold.body_pitch(&frame_at(at(0, LOOKING_DOWN), LOOKING_DOWN));
+        let mut last: Option<(f64, f32)> = None;
+        for i in 1..29 {
+            let newest = at(i, 0.0);
+            let mut time = f64::from(newest.msg_time);
+            while time < f64::from(newest.msg_time) + 0.033 {
+                let frame = Frame {
+                    time,
+                    resume: Some(end),
+                    ..frame_at(newest, 0.0)
+                };
+                let shown = hold.body_pitch(&frame);
+                // Once the draw time is between two zeroed snapshots.
+                if i > 3 {
+                    let shown = shown.unwrap();
+                    if let Some((t0, p0)) = last {
+                        let allowed = (slope * (time - t0)).abs() as f32 * 1.01 + 1e-4;
+                        assert!(
+                            (shown - p0).abs() <= allowed,
+                            "{time}: {p0} -> {shown}, allowed {allowed}"
+                        );
+                    }
+                    last = Some((time, shown));
+                }
+                time += 0.006;
+            }
+        }
     }
 
     #[test]

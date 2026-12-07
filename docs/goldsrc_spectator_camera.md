@@ -527,7 +527,10 @@ the engine draws him (the clock minus `ex_interp`) and shows the pitch part
 way between their filled-in ones. Where the two were sent with different
 pitches (a crawl's first or last snapshot), how far along is read off the
 engine's own drawn pitch; two sent alike hold a drawn pitch equal to what
-they sent, by the clock. A drawn pitch that the clock's pair doesn't hold
+they sent, and go by the draw time on the `msg_time` clock the line is on
+(by the history's clock the camera stepped up to 2.6 times the line's slope
+between frames, its entries being 0.01 s apart where the messages are
+0.033). A drawn pitch that the clock's pair doesn't hold
 but the pair before or after does is taken as drawn from that pair: the
 engine's draw time runs up to a snapshot from the estimate (by the clock
 alone the camera dipped 0.8 degrees for two frames at a crawl's start on
