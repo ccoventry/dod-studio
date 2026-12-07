@@ -51,9 +51,13 @@ pub struct Timeline {
     /// hook names them from the model it draws him with.
     pub body_changes: Vec<Vec<(f32, u16)>>,
     /// For each player slot, every snapshot that ends a run of small-hull
-    /// snapshots whose body pitch is exactly 0, which is how the server
-    /// sends a prone player who is moving (#1892): (`svc_time`, the body
-    /// pitch that snapshot sends, 0..360 as decoded), in order.
+    /// snapshots sent at pitch 0, which is how the server sends a prone
+    /// player who is moving (#1892): (`svc_time`, the body pitch that
+    /// snapshot sends, 0..360 as decoded), in order. The file has no labels
+    /// to tell prone from crouched: a crouched player whose pitch crosses
+    /// exactly level ends a run the same way, with a real pitch, so most of
+    /// these are a crouched player's (232 of the 296 in
+    /// `wsod25_grp2_h1_hltv`), and only the run the hook asks about matters.
     pub pitch_resumes: Vec<Vec<(f32, f32)>>,
     /// The recorder's stair smoothing on every network frame from his first
     /// living one, as his client drew it: a POV demo's; empty for an HLTV
@@ -151,7 +155,7 @@ impl Timeline {
     /// One line on what it holds, for the hook log and `ds_debug_status`.
     pub fn summary(&self) -> String {
         format!(
-            "{} ground crouches, {} body changes, {} prone moves and {} recorded views over {:.0} s of demo ({} network frames), {} KB",
+            "{} ground crouches, {} body changes, {} small-hull pitch-0 run ends and {} recorded views over {:.0} s of demo ({} network frames), {} KB",
             self.crouch_downs.iter().map(Vec::len).sum::<usize>(),
             self.body_changes.iter().map(Vec::len).sum::<usize>(),
             self.pitch_resumes.iter().map(Vec::len).sum::<usize>(),
@@ -410,11 +414,9 @@ impl Reader {
                     self.downs[k].push(time);
                 }
             }
-            let zeroed = pitch_zeroed(slot.small_hull, slot.pitch);
-            if slot.pitch_zeroed && !zeroed {
-                self.resumes[k].push((time, slot.pitch));
+            if let Some(resume) = slot.note_pitch(time) {
+                self.resumes[k].push(resume);
             }
-            slot.pitch_zeroed = zeroed;
             slot.older = slot.newest;
             slot.newest = Some(snap);
         }
@@ -480,12 +482,17 @@ fn recorded_view(view: &dem::types::RefParams) -> Sample {
     }
 }
 
-/// Whether a snapshot sends the body pitch the server gives a prone player
-/// while he moves: exactly 0, in the small hull (#1892). A crouched player
-/// looking exactly level reads the same; a run of those ends with his real
-/// pitch too, so the resume it records is still right.
-fn pitch_zeroed(small_hull: bool, pitch: f32) -> bool {
-    small_hull && pitch == 0.0
+impl Slot {
+    /// Notes this snapshot's pitch: the end of a run sent at pitch 0 in the
+    /// small hull (`spectator_eye::crawl_pitch_sent_as_zero`, the hook's own
+    /// rule with the small hull for prone, #1892), when it is one: when, and
+    /// the pitch it sends.
+    fn note_pitch(&mut self, time: f32) -> Option<(f32, f32)> {
+        let zeroed = crate::spectator_eye::crawl_pitch_sent_as_zero(self.small_hull, self.pitch);
+        let ended = (self.pitch_zeroed && !zeroed).then_some((time, self.pitch));
+        self.pitch_zeroed = zeroed;
+        ended
+    }
 }
 
 /// Whether a flip from `newest` to `snap` came with the hull's 18-unit
@@ -613,11 +620,43 @@ mod tests {
         assert_eq!(t.next_pitch_resume(0, 9.0, 12.0), None);
     }
 
+    /// One snapshot of a slot: in the small hull or not, at what pitch.
+    fn note(slot: &mut Slot, time: f32, small_hull: bool, pitch: f32) -> Option<(f32, f32)> {
+        slot.small_hull = small_hull;
+        slot.pitch = pitch;
+        slot.note_pitch(time)
+    }
+
     #[test]
-    fn only_a_level_pitch_in_the_small_hull_is_zeroed() {
-        assert!(pitch_zeroed(true, 0.0));
-        assert!(!pitch_zeroed(true, 359.1));
-        assert!(!pitch_zeroed(false, 0.0));
+    fn a_run_sent_at_pitch_0_in_the_small_hull_ends_with_his_pitch() {
+        let mut slot = Slot::default();
+        assert_eq!(note(&mut slot, 1.0, true, 357.0), None);
+        assert_eq!(note(&mut slot, 1.1, true, 0.0), None);
+        assert_eq!(note(&mut slot, 1.2, true, 0.0), None);
+        assert_eq!(note(&mut slot, 1.3, true, 2.5), Some((1.3, 2.5)));
+        // Standing at a level pitch is no run: nothing to end.
+        assert_eq!(note(&mut slot, 1.4, false, 0.0), None);
+        assert_eq!(note(&mut slot, 1.5, false, 1.0), None);
+        // Leaving the small hull ends one, at the pitch he stands up with.
+        assert_eq!(note(&mut slot, 1.6, true, 0.0), None);
+        assert_eq!(note(&mut slot, 1.7, false, 0.0), Some((1.7, 0.0)));
+    }
+
+    #[test]
+    fn the_summary_counts_crouched_and_prone_ends_alike() {
+        let mut t = Timeline {
+            pitch_resumes: vec![Vec::new(); PLAYERS],
+            ..Default::default()
+        };
+        // One crouched player whose pitch crossed exactly level, one prone
+        // player's crawl: the file can't tell them apart.
+        t.pitch_resumes[0] = vec![(10.0, 1.5)];
+        t.pitch_resumes[1] = vec![(12.0, 357.0)];
+        let summary = t.summary();
+        assert!(
+            summary.contains("2 small-hull pitch-0 run ends"),
+            "{summary}"
+        );
     }
 
     #[test]

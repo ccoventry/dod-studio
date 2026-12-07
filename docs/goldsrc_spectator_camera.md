@@ -432,9 +432,19 @@ still moves), the server sends his body `angles[0]` as exactly 0.0 (and
 `blending[1]` as 127, the middle). His real pitch comes back on the first
 snapshot after his speed reaches 0. So the camera goes level for the whole
 crawl, the engine's interpolation sliding it there and back over
-`ex_interp` at each end. `angles[0]` is a 16-bit angle in `delta.lst`, so a
-real pitch reads exactly 0.0 only when it is level within 0.006 degrees; a
-standing player's 0.0 is left alone.
+`ex_interp` at each end. A standing or crouched player's 0.0 is left alone.
+
+A prone player lying still at exactly 0.0 is filled in too. Across the 81
+POV demos of the survey below there are 50 such runs, all but two under 0.1
+s, nearly all the first snapshots of a `get_down` from a standstill; the
+longest, 0.24 s, was really level. In the 34 demos kept, the player's own
+view is off level on those frames (136 frames: median 3.13 degrees, p90
+7.88), and the straight line below brings them to 0.11 (p90 0.94). HLTV
+demos have longer ones no POV shows (player 10 in `wsod25_ply2_m1_h1_hltv`
+goes prone on the spot at 6:04:79 and lies still at 0, gait `prone_idle`,
+until he crawls at 6:17:22); with no view to check them against they are
+filled in the same way, so the camera turns slowly toward the crawl's end
+pitch while he still lies there.
 
 The yaw sways too, about ±3 degrees per crawl cycle, but that is DoD
 swaying the player's own `cl_viewangles`: POV shows the same sway, and the
@@ -448,53 +458,84 @@ units/s at most). Neither is a difference.
 and every player entity's replicated fields. A POV demo's recorder's own
 entity rows carry the same body angles an HLTV demo gets, so one POV demo
 holds both the reference (his recorded view) and what an HLTV camera would
-be built from, with no lining up of two demos. A POV demo counts only when
-its own entity rows follow the recorded view while he lies still (median
-under 0.5 degrees), which drops the ones with stale rows.
+be built from, with no lining up of two demos. The rule, run over the
+probe's rows:
 
-34 POV demos of 23 players (the WSOD25 group and player POVs of six dicE
-players and the `solifotw-*` set), 11,470 frames of crawling with the pitch
-sent as 0, error against the recorded view pitch in degrees:
+- **Frames scored:** a recorded view at prone eye height (`view_ofs[2]`
+  -6) whose newest own-entity snapshot is prone (the hook's `is_prone` on
+  the model's labels) with its body pitch exactly 0.
+- **Error:** the recorded view pitch against the camera pitch each way
+  gives (-3 x the body pitch it fills in), taken at that newest snapshot's
+  time, without the engine's interpolation.
+- **Demos kept:** only those whose own entity follows the recorded view
+  while he lies still (median under 0.5 degrees over prone frames at under
+  1 unit/s with a real pitch): some POV demos' own rows are stale.
+
+81 POV demos tried (the WSOD25 group and player POVs of six dicE players
+and the `solifotw-*` set); 42 have prone frames at pitch 0, 8 of those are
+dropped as stale, and 34 are kept: 19 players, five of them dicE (element's
+demos were all dropped or had none). 11,899 frames, weighted by frame, so
+the five dicE players give 45% of them. Error against the recorded view
+pitch in degrees:
 
 | fill-in | median | p90 | p99 | max |
 | --- | --- | --- | --- | --- |
-| the game (level) | 4.44 | 9.77 | 21.33 | 70.87 |
-| hold the last real pitch | 1.22 | 8.19 | 24.49 | 38.47 |
-| **straight line, last real pitch to the next one, by time** | **0.55** | **3.76** | **16.91** | **25.52** |
-| hold, easing to the next one over its last 0.3 s | 0.87 | 6.84 | 22.11 | 25.52 |
+| the game (level) | 4.43 | 9.77 | 23.39 | 70.87 |
+| hold the last real pitch | 1.19 | 8.18 | 24.49 | 39.41 |
+| **straight line, last real pitch to the next one, by time** | **0.53** | **3.70** | **17.01** | **25.52** |
 
-A crawling player still turns his view, and the straight line follows a
-slow turn where the hold doesn't.
+The hook's own way (the end only from up to 8 s ahead, the line kept for
+the run) gives the same numbers here: no surveyed run's end was out of
+reach. A crawling player still turns his view, and the straight line
+follows a slow turn where the hold doesn't. Against the game, the line wins
+on the pooled median, p90 and p99 and in 32 of the 34 demos (median); the
+hold wins on the pooled median and p90 only, and loses at p99 and in 7
+demos.
 
 ### What the fix does
 
 The next real pitch is ahead of playback, so the look-ahead read of the
 `.dem` (#1154, above) keeps each player's resumes: the `svc_time` and pitch
-of every snapshot that ends a run sent as 0 in the small hull. Each frame,
-from `V_CalcRefdef`'s trampoline, the fix keeps the watched player's last 16
-snapshots twice over: as sent and as they should have been (a snapshot sent
-as 0 while prone gets the straight line from the last real pitch to the
-resume, by time). It interpolates both at the time the engine draws him
-(the clock minus `ex_interp`) and adds the difference to his drawn pitch,
-so a frame with no zeroed snapshot around it keeps exactly the engine's
-value. The pitch is written into `+0xb54` for `client.dll`'s
-`V_CalcRefdef` and put back right after it, before his body draws: nothing
-in `client.dll` is patched, and the body still lies as the server sent it.
+of every snapshot that ends a run sent as 0 in the small hull (it has no
+labels, so most of them are a crouched player's level crossings, which are
+never asked for). Each frame, from `V_CalcRefdef`'s trampoline, the fix
+keeps the watched player's snapshots from just before the engine's draw
+time on, twice over: as sent and as they should have been. A snapshot sent
+as 0 while prone (judged from its own hull, body and gait) gets a straight
+line from the last real pitch to the resume, by time, and the line stays
+for the run: when the resume only comes into view part way (a run over 8 s,
+the look-ahead landing mid-crawl, a lookup that misses once), the line
+starts there, from the pitch the camera showed, so it never jumps. It
+interpolates both at the time the engine draws him (the clock minus
+`ex_interp`) and adds the difference to his drawn pitch, so a frame with no
+zeroed snapshot around it keeps exactly the engine's value, and a draw time
+older than anything kept is left alone. The pitch is written into `+0xb54`
+for `client.dll`'s `V_CalcRefdef` and put back right after it, before his
+body draws: nothing in `client.dll` is patched, and the body still lies as
+the server sent it.
 
-Without a resume (no look-ahead for this demo, or none within 8 s) a
-zeroed snapshot holds the last real pitch; coming on mid-crawl (a seek, a
-switch of player) it takes the resume's pitch, and with neither it is left
-as sent. A clock going back (a rewind) forgets what it kept.
+Without a resume (no look-ahead for this demo, or none yet) a zeroed
+snapshot holds the last real pitch; coming onto him mid-crawl (a switch of
+player, a seek) it takes the resume's pitch, and with neither it is left as
+sent. A seek starts over: under `viewdemo` every `msg_time` runs on through
+one, so it is told by the demo player's clock moving against the game's
+(more than 0.25 s), by a frame more than 0.25 s from the last, or by his
+drawn origin moving more than 64 units in a frame (the crouch ease's rule).
+A clock that goes back (a new load) starts over too.
 `ds_debug_log_weapon_model 1` logs when a fill-in starts and ends.
 
 ### Not covered
 
 - **The pitch between the two ends.** The straight line is a guess: a
   player who looks down and back up mid-crawl shows neither (the p99 and
-  max above; `solifotw-hopper2` crawls looking far down and turns, 8.8
+  max above; `solifotw-hopper2` crawls looking far down and turns, 12.7
   degrees median even with the fix).
 - **The recording rate.** The resumes come at the server's snapshot rate,
   so the end of a crawl is as sharp as the demo is.
+- **Free look entered mid-crawl.** `client.dll` calls `V_GetInEyePos` from
+  two places outside `V_CalcRefdef` (`+0x389aa`, switching from in-eye to
+  free look, and `+0x39bd2`), which read the pitch as sent, so free look
+  entered mid-crawl starts from the level view.
 
 ---
 

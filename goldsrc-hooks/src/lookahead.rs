@@ -113,6 +113,13 @@ pub struct View {
 }
 
 impl View {
+    /// The demo player's clock less the game's. A seek under `viewdemo`
+    /// moves it while every `msg_time` runs on, so a change says one
+    /// happened (#1892).
+    pub fn svc_offset(&self) -> f64 {
+        self.svc_offset
+    }
+
     /// Entity `entity`'s next ground crouch after `newest` (his newest
     /// snapshot's `msg_time`) and no more than `ahead` seconds past it: when
     /// its flip will arrive, on the game's clock.
@@ -124,7 +131,7 @@ impl View {
     }
 
     /// The snapshot that ends entity `entity`'s run of zeroed body pitch
-    /// (a prone move, #1892) after `newest` (a `msg_time`) and no more than
+    /// (a crawl, #1892) after `newest` (a `msg_time`) and no more than
     /// `ahead` seconds past it: when it will arrive, on the game's clock, and
     /// the body pitch it sends.
     pub fn next_pitch_resume(&self, entity: i32, newest: f32, ahead: f32) -> Option<(f64, f32)> {
