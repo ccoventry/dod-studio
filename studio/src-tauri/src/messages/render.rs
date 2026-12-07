@@ -132,10 +132,10 @@ pub fn ffmpeg_pick_missing(picked: &str, using: Option<&str>) -> String {
 pub const START_REJECTED: &str =
     "[render] start_queued_render rejected: a batch is already in progress";
 
-/// Render While Capturing queued a clip while a batch was running; that
-/// batch renders it (#1868).
-pub const HANDED_TO_RUNNING_BATCH: &str =
-    "[render] a clip from Render While Capturing was added to the running render batch";
+/// Render While Capturing's Start found a batch running: that batch's
+/// scheduler takes every Queued row, the clip's included (#1868). The
+/// `queue_render_batch` line before it says what was queued.
+pub const HANDED_TO_RUNNING_BATCH: &str = "[render] start_queued_render: a batch is already running and takes the rows Render While Capturing queued";
 
 pub fn scheduler_starting(jobs: usize) -> String {
     format!("[render] start_queued_render: starting scheduler on {jobs} job(s)")
@@ -215,7 +215,11 @@ mod tests {
     #[test]
     fn a_handoff_line_does_not_read_as_a_rejection() {
         assert!(!HANDED_TO_RUNNING_BATCH.contains("rejected"));
-        assert!(HANDED_TO_RUNNING_BATCH.contains("added to the running render batch"));
+        assert!(HANDED_TO_RUNNING_BATCH.contains("already running and takes the rows"));
+    }
+
+    #[test]
+    fn the_rejection_line_still_says_rejected() {
         assert!(START_REJECTED.contains("rejected"));
     }
 

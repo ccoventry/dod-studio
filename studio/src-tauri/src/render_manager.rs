@@ -49,6 +49,7 @@ use autosave::{
     RecoverySettings, autosave_entry, autosave_path, mark_finished_in_autosave_to,
     recovered_config, recovered_jobs, recovery_summary, save_autosave, write_autosave,
 };
+use start::StartClaim;
 
 #[path = "render_slots.rs"]
 mod slots;
@@ -1535,10 +1536,10 @@ pub async fn start_queued_render(
     state: tauri::State<'_, RenderManager>,
     handoff: Option<bool>,
 ) -> Result<(), String> {
-    if handoff == Some(true) && state.hand_off_to_running_batch() {
-        return Ok(());
-    }
-    let (config, starting) = state.claim_start()?;
+    let (config, starting) = match state.claim_start(handoff == Some(true))? {
+        StartClaim::Run(config, starting) => (config, starting),
+        StartClaim::HandedOff => return Ok(()),
+    };
     // A missing FFmpeg refuses Start here, before the recovery file is
     // written below (#1731).
     let started = state.ffmpeg().start_for(&app, config).await;

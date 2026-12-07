@@ -292,9 +292,11 @@ fn recovered_manager_of(
 
 /// Start as `start_queued_render` runs it: the claim, then the write.
 fn start(manager: &RenderManager, path: &Path) -> Result<(RenderConfig, usize), String> {
-    let started = manager.claim_start()?;
-    manager.write_start_autosave_to(path, &started.0);
-    Ok(started)
+    let StartClaim::Run(config, starting) = manager.claim_start(false)? else {
+        unreachable!("a plain Start never hands off");
+    };
+    manager.write_start_autosave_to(path, &config);
+    Ok((config, starting))
 }
 
 /// The scheduler's real end of batch, which needs every row settled.
@@ -488,13 +490,13 @@ fn a_reset_before_the_end_check_keeps_the_batch_and_its_file() {
 fn a_claim_alone_writes_no_file_so_a_start_refused_after_it_leaves_none() {
     let (manager, _dir, path) = recovered_manager("rm_1690_refused_after");
     std::fs::remove_file(&path).unwrap();
-    manager.claim_start().expect("claims");
+    manager.claim_start(false).expect("claims");
     assert!(
         !path.exists(),
         "the write is its own step, after the last refusal"
     );
     assert!(
-        manager.claim_start().is_err(),
+        manager.claim_start(false).is_err(),
         "a second Start is refused while claimed"
     );
 }
@@ -645,19 +647,33 @@ fn the_missing_ffmpeg_line_names_the_path_and_what_runs_instead() {
 }
 
 #[test]
-fn a_clip_handed_to_a_running_batch_is_taken_and_one_with_none_running_is_not() {
-    let (manager, _dir, _path) = recovered_manager("rm_1868_handoff");
-    assert!(
-        !manager.hand_off_to_running_batch(),
-        "no batch runs, so the caller starts one"
-    );
-    manager.claim_start().expect("claims");
-    assert!(
-        manager.hand_off_to_running_batch(),
-        "the running batch takes the clip"
-    );
-    assert!(
-        manager.claim_start().is_err(),
-        "a plain Start while it runs is still refused"
-    );
+fn a_handoff_start_with_no_batch_running_claims_the_run() {
+    let (manager, _dir, _path) = recovered_manager("rm_1868_handoff_idle");
+    let claim = manager.claim_start(true).expect("claims");
+    assert!(matches!(claim, StartClaim::Run(..)));
+    assert!(manager.is_rendering.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_handoff_start_with_a_batch_running_is_handed_off_and_leaves_it_running() {
+    let (manager, _dir, _path) = recovered_manager("rm_1868_handoff_running");
+    manager.claim_start(false).expect("claims");
+    let claim = manager.claim_start(true).expect("handed off");
+    assert!(matches!(claim, StartClaim::HandedOff));
+    assert!(manager.is_rendering.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_plain_start_with_a_batch_running_is_refused() {
+    let (manager, _dir, _path) = recovered_manager("rm_1868_plain_refused");
+    manager.claim_start(false).expect("claims");
+    assert!(manager.claim_start(false).is_err());
+}
+
+#[test]
+fn a_handoff_start_is_refused_while_the_batch_is_being_cancelled() {
+    let (manager, _dir, _path) = recovered_manager("rm_1868_handoff_cancel");
+    manager.claim_start(false).expect("claims");
+    manager.global_cancel.store(true, Ordering::SeqCst);
+    assert!(manager.claim_start(true).is_err());
 }

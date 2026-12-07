@@ -87,7 +87,8 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
     try {
       await start();
     } catch (err) {
-      // The running batch picks the new row up on its own.
+      // A hand-off to a running batch is a success, so this error is the
+      // batch being cleared (Clear Queue), which drops the row anyway.
       if (!alreadyRendering(err)) onError?.(err);
     }
   }
