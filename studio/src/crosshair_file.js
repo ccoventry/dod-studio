@@ -8,10 +8,10 @@ import { fileNameOf } from './path_display.js';
 
 /** Vertex's crosshair creator, opened in the browser. */
 export const CREATOR_URL = 'https://vertexs-custom-crosshair-creator.replit.app/';
-export const PREFIX = 'customxhair-';
+const PREFIX = 'customxhair-';
 export const MAX_NAME_CHARS = 40;
 /** The name box's value when the picked file's name gives nothing. */
-export const FALLBACK_NAME = 'my-crosshair';
+const FALLBACK_NAME = 'my-crosshair';
 
 /** Lower-case letters, digits, `-` and `_`; other ASCII becomes one `-`,
  *  anything else is dropped; a trailing `.spr` and a leading `customxhair` go

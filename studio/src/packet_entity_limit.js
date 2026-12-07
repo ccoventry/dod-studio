@@ -11,7 +11,7 @@ import { enginePacketEntityLimit } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 
 /** The pre-Anniversary engine's limit, assumed until the engine is read. */
-export const PRE_ANNIVERSARY_LIMIT = 256;
+const PRE_ANNIVERSARY_LIMIT = 256;
 
 let limit = PRE_ANNIVERSARY_LIMIT;
 let limitFor = null;
@@ -28,11 +28,6 @@ export async function refreshPacketEntityLimit(gamePath) {
   const read = await enginePacketEntityLimit(gamePath);
   limit = Number.isInteger(read) && read > 0 ? read : PRE_ANNIVERSARY_LIMIT;
   limitFor = gamePath;
-  return limit;
-}
-
-/** The limit in effect. */
-export function packetEntityLimit() {
   return limit;
 }
 

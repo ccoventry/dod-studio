@@ -11,7 +11,7 @@ import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 
 /** The order the chips show in. */
-export const FLAG_TAGS = ['while_capping', 'flag_defence', 'cleared_flag'];
+const FLAG_TAGS = ['while_capping', 'flag_defence', 'cleared_flag'];
 
 /** How many of the Kill Range's kills carry each tag, as `[tag, count]` in
  *  `FLAG_TAGS` order, only tags with a count. Empty when the highlight

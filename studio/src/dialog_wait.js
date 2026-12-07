@@ -12,9 +12,9 @@ import { STRINGS } from './strings.js';
 
 /** How long a dialog may take before the notice shows: most appear in well
  *  under half a second. */
-export const NOTICE_DELAY_MS = 500;
+const NOTICE_DELAY_MS = 500;
 /** How often, once the notice is up, Studio checks whether the dialog is. */
-export const POLL_MS = 100;
+const POLL_MS = 100;
 
 /** The busy cursor over the whole window (styles.css `html.picking-path`). */
 function showBusyCursor(on) {

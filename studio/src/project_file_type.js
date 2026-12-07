@@ -11,7 +11,7 @@ import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf } from './path_display.js';
 
 export const PROJECT_EXTENSION = 'dodstudio';
-export const DEFAULT_PROJECT_NAME = `dod_project.${PROJECT_EXTENSION}`;
+const DEFAULT_PROJECT_NAME = `dod_project.${PROJECT_EXTENSION}`;
 
 /** Options for the first save's Save As dialog: `.dodstudio` in the
  *  projects folder. `.json` is a second filter, for a user who wants it. */

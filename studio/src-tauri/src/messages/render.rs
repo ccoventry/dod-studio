@@ -219,8 +219,6 @@ pub fn scheduler_starting(jobs: usize) -> String {
     format!("[render] start_queued_render: starting scheduler on {jobs} job(s)")
 }
 
-pub const CANCEL_BATCH_REQUESTED: &str = "[render] cancel_render_batch requested";
-
 pub fn job_codec_set(job_id: impl Display, codec: impl Display) -> String {
     format!("[render] set_render_job_codec {job_id} -> {codec}")
 }
@@ -233,10 +231,6 @@ pub fn job_removed(job_id: impl Display) -> String {
     format!("[render] remove_render_job {job_id} removed")
 }
 
-pub fn non_rendering_removed(count: usize) -> String {
-    format!("[render] remove_non_rendering_render_jobs removed {count} job(s)")
-}
-
 pub fn requeued_into_running_batch(context: impl Display) -> String {
     format!("[render] {context} queued; the running batch picks it up")
 }
@@ -247,10 +241,6 @@ pub fn requeued_waits_for_start(context: impl Display) -> String {
 
 pub fn job_reset(job_id: impl Display, previous_status: impl Debug) -> String {
     format!("[render] reset_render_job {job_id} (was {previous_status:?}) -> Queued")
-}
-
-pub fn all_jobs_reset(count: usize) -> String {
-    format!("[render] reset_all_render_jobs: {count} job(s) -> Queued")
 }
 
 pub fn ticked_jobs_cancelled(cancelled: usize, ticked: usize) -> String {
