@@ -151,16 +151,14 @@ impl Workspace {
         let exit_trigger = hl_exe_parent.join("DOD_STUDIO_EXIT_TRIGGER");
         let session_junction = hl_exe_parent.join("dodstudio_session");
 
-        let mut cleanup = CaptureCleanupGuard::new(
-            exit_trigger.clone(),
-            session_junction.clone(),
-            ScratchClear {
-                auto_clear_logs: config.auto_clear_logs,
-                auto_clear_temp_demos: config.auto_clear_temp_demos,
-                auto_clear_previews: config.auto_clear_previews,
-                save_local_patched_copy: config.save_local_patched_copy,
-            },
-        );
+        let scratch = ScratchClear {
+            auto_clear_logs: config.auto_clear_logs,
+            auto_clear_temp_demos: config.auto_clear_temp_demos,
+            auto_clear_previews: config.auto_clear_previews,
+            save_local_patched_copy: config.save_local_patched_copy,
+        };
+        let mut cleanup =
+            CaptureCleanupGuard::new(exit_trigger.clone(), session_junction.clone(), scratch);
         if let Some(batch) = runtime_batch {
             cleanup.source_copies = batch.source_copies.clone();
         }
@@ -208,10 +206,7 @@ impl Workspace {
             exit_trigger: exit_trigger.clone(),
             pool_junctions: pool_junctions.clone(),
             route_junctions,
-            auto_clear_logs: config.auto_clear_logs,
-            auto_clear_temp_demos: config.auto_clear_temp_demos,
-            auto_clear_previews: config.auto_clear_previews,
-            save_local_patched_copy: config.save_local_patched_copy,
+            scratch,
         };
         Some(Self {
             _links: links,

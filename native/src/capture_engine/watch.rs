@@ -279,12 +279,16 @@ fn batch_complete(elapsed: Duration, markers: CompleteMarkers, folders: &impl Do
 fn completion_source(markers: CompleteMarkers, folders: &impl DoneFolders) -> String {
     if markers.pipe {
         messages::COMPLETION_VIA_PIPE.to_string()
-    } else if markers.obs && !folders.exit_trigger() {
-        // The common OBS-mode case: caught it off the marker, ahead of
-        // exit_trigger ever needing to be written.
-        messages::COMPLETION_VIA_OBS_MARKER.to_string()
     } else {
-        messages::completion_via_folders(folders.done_marker(), folders.exit_trigger())
+        // Each folder is looked at once, so the choice and the line agree.
+        let (done_marker, exit_trigger) = (folders.done_marker(), folders.exit_trigger());
+        if markers.obs && !exit_trigger {
+            // The common OBS-mode case: caught it off the marker, ahead of
+            // exit_trigger ever needing to be written.
+            messages::COMPLETION_VIA_OBS_MARKER.to_string()
+        } else {
+            messages::completion_via_folders(done_marker, exit_trigger)
+        }
     }
 }
 

@@ -15,10 +15,7 @@ pub struct WorkspaceGuard {
     /// folder indefinitely after a capture. Tracked here so they go the same way
     /// as the pool junctions — when the batch ends, not when another begins.
     pub route_junctions: Vec<std::path::PathBuf>,
-    pub auto_clear_logs: bool,
-    pub auto_clear_temp_demos: bool,
-    pub auto_clear_previews: bool,
-    pub save_local_patched_copy: bool,
+    pub scratch: crate::shared::paths::ScratchClear,
 }
 
 impl Drop for WorkspaceGuard {
@@ -60,15 +57,7 @@ impl Drop for WorkspaceGuard {
             ));
         }
         if let Some(game_root) = self.exit_trigger.parent() {
-            crate::shared::paths::clear_capture_scratch(
-                game_root,
-                crate::shared::paths::ScratchClear {
-                    auto_clear_logs: self.auto_clear_logs,
-                    auto_clear_temp_demos: self.auto_clear_temp_demos,
-                    auto_clear_previews: self.auto_clear_previews,
-                    save_local_patched_copy: self.save_local_patched_copy,
-                },
-            );
+            crate::shared::paths::clear_capture_scratch(game_root, self.scratch);
         }
     }
 }
