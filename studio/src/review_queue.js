@@ -89,7 +89,7 @@ export const HLTV_PLAYERS = { MISSING: 'missing', RECORDERS: 'recorders', ALL: '
  * hasn't placed can't say who recorded that half, so it gets every
  * recorder rather than none.
  */
-export function playersMissingThisHalf(hltvDemo, demos, recorders, recorderOf) {
+function playersMissingThisHalf(hltvDemo, demos, recorders, recorderOf) {
   const info = hltvDemo?.match_info;
   if (!info || info.half === null || info.half === undefined) return recorders;
   const recordedHere = new Set(
@@ -129,7 +129,7 @@ const byTime = (a, b) => a.kill_times[0] - b.kill_times[0];
 /** Sorts one demo's review rows: by first kill, two at the same moment by
  *  player A to Z; or by player, each player's by first kill. The game
  *  seeks to each highlight, backwards as readily as forwards. */
-export function sortReviewRows(rows, order = REVIEW_ORDER.TIME) {
+function sortReviewRows(rows, order = REVIEW_ORDER.TIME) {
   return rows.sort(order === REVIEW_ORDER.PLAYER
     ? (a, b) => byName(a, b) || byTime(a, b)
     : (a, b) => byTime(a, b) || byName(a, b));

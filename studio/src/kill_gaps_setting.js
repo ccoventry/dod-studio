@@ -8,7 +8,7 @@
 // settings share one idea of a long gap. Mirrors KillGaps::default().
 export const KILL_GAPS_DEFAULTS = Object.freeze({ mode: 'keep', over_seconds: 8, speed: 4 });
 // Review's own clamp (`MAX_KILL_GAP_SPEED`).
-export const MAX_KILL_GAP_SPEED = 16;
+const MAX_KILL_GAP_SPEED = 16;
 const MODES = ['keep', 'fast_forward'];
 
 const SECONDS = '#config-kill-gap-seconds';
