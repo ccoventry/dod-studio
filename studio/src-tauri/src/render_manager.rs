@@ -129,6 +129,10 @@ struct RenderJobRuntime {
     history: Vec<HistoryEntry>,
     /// When the attempt in progress started, to find it again when it ends.
     current_attempt: Option<u64>,
+    /// A monotonic clock for the same attempt, so the render time in the log
+    /// ignores the system clock being set mid-render (#1864). `None` for a
+    /// row that has not started here.
+    attempt_clock: Option<std::time::Instant>,
 }
 
 /// One past attempt as the job table shows it: the recorded attempt, and
@@ -727,6 +731,39 @@ fn emit_jobs_snapshot(app: &AppHandle, jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>)
     let _ = app.emit("render_jobs_snapshot", views);
 }
 
+/// What the log says about a render that just ended (#1864). `took_ms` is
+/// measured by the caller. Footage is the take's frames over the rate it was
+/// captured at: a video take carries its own rate and ignores Render
+/// Settings' Source FPS, so without a recorded rate its footage is left out.
+/// It is left out too when the attempt before this one for the same stream
+/// was cut off: a resumed render reuses the segments that attempt finished
+/// and times only the rest, so time against the whole take would flatter
+/// the ratio. The file's size is only for a render that finished.
+fn ended_render_stats(job: &RenderJobRuntime, success: bool, took_ms: Option<u64>) -> RenderStats {
+    let rate = if job.clip.video_file.is_some() {
+        job.take_fps
+    } else {
+        Some(job.take_fps.unwrap_or(job.fps))
+    };
+    let resumed = job.current_attempt.is_some_and(|started| {
+        let stream = attempt_stream(&job.clip);
+        job.history
+            .iter()
+            .rev()
+            .find(|h| h.attempt.stream == stream && h.attempt.started_unix_ms < started)
+            .is_some_and(|h| h.attempt.outcome != RenderOutcome::Finished)
+    });
+    RenderStats {
+        took_ms,
+        size_bytes: if success { job.output_size_bytes } else { None },
+        footage_ms: if resumed {
+            None
+        } else {
+            rate.and_then(|fps| render_log_stats::footage_ms(job.clip.frame_count, fps))
+        },
+    }
+}
+
 /// Milliseconds since the Unix epoch, 0 when the clock reads before it.
 fn unix_now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -800,21 +837,21 @@ fn apply_render_update(
             // How long it took, how big the file is and how long the footage
             // plays, for the log lines and the batch's totals (#1864).
             let mut stats = RenderStats::default();
+            let mut outcome_seen: Option<RenderOutcome> = None;
+            let mut codec_id = String::new();
             {
                 let mut guard = lock_or_recover(jobs);
                 if let Some(job) = guard.iter_mut().find(|j| j.id == id) {
                     // #438: how this attempt ended, for the take's history.
                     // Status updates have already run, so "Cancelled" is
                     // already set for a cancelled job.
-                    stats.footage_ms = render_log_stats::footage_ms(
-                        job.clip.frame_count,
-                        job.take_fps.unwrap_or(job.fps),
-                    );
-                    if success {
-                        stats.size_bytes = job.output_size_bytes;
-                    }
+                    let took_ms = job
+                        .attempt_clock
+                        .take()
+                        .map(|clock| clock.elapsed().as_millis() as u64);
+                    stats = ended_render_stats(job, success, took_ms);
+                    codec_id = job.codec.to_str_id().to_string();
                     if let Some(started) = job.current_attempt.take() {
-                        stats.took_ms = render_log_stats::elapsed_ms(started, unix_now_ms());
                         let outcome = if success {
                             RenderOutcome::Finished
                         } else if job.status == "Cancelled" {
@@ -822,6 +859,7 @@ fn apply_render_update(
                         } else {
                             RenderOutcome::Failed
                         };
+                        outcome_seen = Some(outcome);
                         let error = (outcome == RenderOutcome::Failed)
                             .then(|| err_log.as_deref().and_then(first_error_line))
                             .flatten();
@@ -879,7 +917,9 @@ fn apply_render_update(
                     job.error_log = err_log;
                 }
             }
-            totals.add(success, &stats);
+            if let Some(outcome) = outcome_seen {
+                totals.add(outcome, &stats);
+            }
             if let Some((take_folder, started, stream, outcome, path, size, error)) = attempt_ended
                 && let Err(e) = native::hlcr::take_meta::record_render_end(
                     std::path::Path::new(&take_folder),
@@ -908,6 +948,7 @@ fn apply_render_update(
                     take_folder,
                     base_name,
                     clip_type,
+                    &codec_id,
                     &stats,
                 ));
                 let _ = app.emit(
@@ -928,6 +969,7 @@ fn apply_render_update(
                     &id,
                     base_name,
                     err_log.as_deref().unwrap_or("(no error log)"),
+                    &codec_id,
                     &stats,
                 ));
             }
@@ -962,6 +1004,7 @@ fn spawn_scheduler(
         let mut finished_takes: Vec<String> = Vec::new();
         // What this run's renders add up to, for its end line (#1864).
         let mut totals = BatchTotals::default();
+        let batch_started = std::time::Instant::now();
         // The export pool follows Settings while the batch runs (#1430):
         // Render While Capturing keeps one batch going for days.
         let mut export_dirs = handles.export_dirs.follow(&config.export_directories);
@@ -1117,6 +1160,7 @@ fn spawn_scheduler(
                                 error: None,
                             };
                             job.current_attempt = Some(attempt.started_unix_ms);
+                            job.attempt_clock = Some(std::time::Instant::now());
                             // #1442: the tag the project finds this video by.
                             let clip_tag = take_key(std::path::Path::new(&job.clip.take_folder))
                                 .map(|key| {
@@ -1205,7 +1249,10 @@ fn spawn_scheduler(
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
 
-        log_markdown(&crate::messages::render::scheduler_exiting(&totals));
+        log_markdown(&crate::messages::render::scheduler_exiting(
+            &totals,
+            batch_started.elapsed().as_millis() as u64,
+        ));
         emit_jobs_snapshot(&app, &handles.jobs);
         let _ = app.emit("render_batch_finished", serde_json::json!({}));
         // After the batch's own end, so its summary and the finish step

@@ -643,3 +643,108 @@ fn the_missing_ffmpeg_line_names_the_path_and_what_runs_instead() {
     let none = crate::messages::render::ffmpeg_pick_missing("Z:/a/ffmpeg.exe", None);
     assert!(none.contains("will fail"), "{none}");
 }
+
+fn ended_job(frames: usize, take_fps: Option<u32>, video: bool) -> RenderJobRuntime {
+    let mut clip = crate::render_manager::autosave::fixtures::clip("Z:/no-such-takes/a");
+    clip.frame_count = frames;
+    clip.video_file = video.then(|| "take.avi".to_string());
+    RenderJobRuntime {
+        id: "1".to_string(),
+        clip,
+        status: "Rendering".to_string(),
+        speed: String::new(),
+        progress: 0,
+        error_log: None,
+        output_path: String::new(),
+        output_size_bytes: Some(7),
+        cancel_flag: Arc::new(AtomicBool::new(false)),
+        codec: RenderCodec::ProRes,
+        custom_codec_args: String::new(),
+        fps: 60,
+        take_fps,
+        history: Vec::new(),
+        current_attempt: Some(2_000),
+        attempt_clock: None,
+    }
+}
+
+fn earlier_attempt(job: &RenderJobRuntime, started: u64, outcome: RenderOutcome) -> HistoryEntry {
+    HistoryEntry {
+        attempt: RenderAttempt {
+            started_unix_ms: started,
+            stream: attempt_stream(&job.clip),
+            codec: "prores".to_string(),
+            custom_codec_args: String::new(),
+            fps: 300,
+            outcome,
+            output_path: String::new(),
+            output_size_bytes: None,
+            error: None,
+        },
+        output_exists: false,
+    }
+}
+
+#[test]
+fn a_finished_render_reads_footage_at_the_takes_rate_and_its_size() {
+    let job = ended_job(3000, Some(300), false);
+    let stats = ended_render_stats(&job, true, Some(107_000));
+    assert_eq!(stats.footage_ms, Some(10_000));
+    assert_eq!(stats.size_bytes, Some(7));
+    assert_eq!(stats.took_ms, Some(107_000));
+}
+
+#[test]
+fn a_failed_render_has_no_size_even_when_the_row_holds_an_old_one() {
+    let job = ended_job(3000, Some(300), false);
+    assert_eq!(ended_render_stats(&job, false, Some(5)).size_bytes, None);
+}
+
+#[test]
+fn a_frame_take_without_a_recorded_rate_uses_render_settings_rate() {
+    let job = ended_job(3000, None, false);
+    assert_eq!(
+        ended_render_stats(&job, true, None).footage_ms,
+        Some(50_000)
+    );
+    assert_eq!(ended_render_stats(&job, true, None).took_ms, None);
+}
+
+#[test]
+fn a_video_take_without_a_recorded_rate_has_no_footage() {
+    assert_eq!(
+        ended_render_stats(&ended_job(3000, None, true), true, Some(1)).footage_ms,
+        None
+    );
+    assert_eq!(
+        ended_render_stats(&ended_job(3000, Some(300), true), true, Some(1)).footage_ms,
+        Some(10_000)
+    );
+}
+
+#[test]
+fn a_take_with_no_frame_count_has_no_footage() {
+    assert_eq!(
+        ended_render_stats(&ended_job(0, Some(300), false), true, Some(1)).footage_ms,
+        None
+    );
+}
+
+#[test]
+fn a_render_after_a_cut_off_attempt_of_its_stream_has_no_footage() {
+    let mut job = ended_job(3000, Some(300), false);
+    let cut = earlier_attempt(&job, 1_000, RenderOutcome::Cancelled);
+    job.history.push(cut);
+    assert_eq!(ended_render_stats(&job, true, Some(1)).footage_ms, None);
+}
+
+#[test]
+fn a_render_after_a_finished_attempt_still_has_its_footage() {
+    let mut job = ended_job(3000, Some(300), false);
+    let done = earlier_attempt(&job, 1_000, RenderOutcome::Finished);
+    job.history.push(done);
+    assert_eq!(
+        ended_render_stats(&job, true, Some(1)).footage_ms,
+        Some(10_000)
+    );
+}

@@ -183,6 +183,7 @@ pub(super) fn merge_scan(
             take_fps: take.take_fps,
             history: take.history,
             current_attempt: None,
+            attempt_clock: None,
         });
         *next_id += 1;
         summary.added += 1;
@@ -230,6 +231,7 @@ mod tests {
             take_fps: None,
             history: Vec::new(),
             current_attempt: None,
+            attempt_clock: None,
         }
     }
 

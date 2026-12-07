@@ -2,7 +2,8 @@
 //! under a minute, then whole seconds as `6 min 12 s` and `1 h 2 min 3 s`.
 //! The activity log's lines use it; the frontend's twin is
 //! `studio/src/time_format.js`'s `durationText`, and the tests below pin the
-//! same cases as its tests.
+//! same cases as its tests. `duration_token` is the same value with no
+//! spaces (`1m05s`), for a `key=value` token in a log line.
 
 /// `secs` as `2.1 s`, `6 min 12 s` or `1 h 2 min 3 s`. Negative or NaN reads
 /// `0.0 s`.
@@ -22,6 +23,27 @@ pub fn duration_text(secs: f64) -> String {
         format!("{h} h {m} min {s} s")
     } else {
         format!("{m} min {s} s")
+    }
+}
+
+/// `secs` as one space-free token: `2.1s` under a minute, `6m12s`, `1h02m03s`.
+/// The same rounding and cut-over as [`duration_text`], so 59.96 reads `1m00s`.
+pub fn duration_token(secs: f64) -> String {
+    let x = if secs.is_finite() && secs > 0.0 {
+        secs
+    } else {
+        0.0
+    };
+    let tenths = (x * 10.0).round();
+    if tenths < 600.0 {
+        return format!("{:.1}s", tenths / 10.0);
+    }
+    let whole = x.round() as u64;
+    let (h, m, s) = (whole / 3600, (whole % 3600) / 60, whole % 60);
+    if h > 0 {
+        format!("{h}h{m:02}m{s:02}s")
+    } else {
+        format!("{m}m{s:02}s")
     }
 }
 
@@ -54,5 +76,22 @@ mod tests {
     fn negative_or_nan_reads_zero() {
         assert_eq!(duration_text(-4.0), "0.0 s");
         assert_eq!(duration_text(f64::NAN), "0.0 s");
+    }
+
+    #[test]
+    fn the_token_rounds_up_into_the_minute_like_the_spaced_form() {
+        assert_eq!(duration_token(59.94), "59.9s");
+        assert_eq!(duration_token(59.95), "1m00s");
+        assert_eq!(duration_token(59.999), "1m00s");
+        assert_eq!(duration_token(60.0), "1m00s");
+    }
+
+    #[test]
+    fn the_token_has_no_spaces_at_any_scale() {
+        assert_eq!(duration_token(0.0), "0.0s");
+        assert_eq!(duration_token(65.0), "1m05s");
+        assert_eq!(duration_token(3723.0), "1h02m03s");
+        assert_eq!(duration_token(51_485.0), "14h18m05s");
+        assert_eq!(duration_token(f64::NAN), "0.0s");
     }
 }
