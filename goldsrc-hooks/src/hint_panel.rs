@@ -245,9 +245,15 @@ fn close_open_hint(base: usize) -> Result<bool, String> {
 
 /// Whether the hint panel is kept shut: only with `ds_hud_hints_follow_ah`
 /// on, while a demo plays, when the viewer's `_ah` is `0`. `_ah` not
-/// registered (yet) leaves it alone.
-fn hide_hints(follow_ah: bool, playing_demo: bool, ah: Option<f32>) -> bool {
-    follow_ah && playing_demo && ah == Some(0.0)
+/// registered (yet) leaves it alone. The lookups are closures so `_ah` is
+/// never read with the cvar off or outside a demo, and demo playback is not
+/// asked about with the cvar off.
+fn hide_hints(
+    follow_ah: bool,
+    playing_demo: impl FnOnce() -> bool,
+    ah: impl FnOnce() -> Option<f32>,
+) -> bool {
+    follow_ah && playing_demo() && ah() == Some(0.0)
 }
 
 fn playing_demo() -> bool {
@@ -279,9 +285,7 @@ fn ah() -> Option<f32> {
 pub fn poll() {
     // `_ah` is only looked up with the cvar on, while a demo plays: off, and
     // in live play, it has no say here.
-    let follow = CVAR.on();
-    let playing = follow && playing_demo();
-    let wanted = hide_hints(follow, playing, if playing { ah() } else { None });
+    let wanted = hide_hints(CVAR.on(), playing_demo, ah);
     if wanted {
         TOUCHED.store(true, Ordering::Relaxed);
     } else {
@@ -357,12 +361,13 @@ mod tests {
     /// registered yet changes nothing.
     #[test]
     fn hints_hide_only_in_a_demo_with_ah_0() {
-        assert!(hide_hints(true, true, Some(0.0)));
-        assert!(!hide_hints(true, true, Some(1.0)));
-        assert!(!hide_hints(true, true, None));
-        assert!(!hide_hints(true, false, Some(0.0)));
-        assert!(!hide_hints(true, false, Some(1.0)));
-        assert!(!hide_hints(true, false, None));
+        let hide = |playing: bool, ah: Option<f32>| hide_hints(true, || playing, || ah);
+        assert!(hide(true, Some(0.0)));
+        assert!(!hide(true, Some(1.0)));
+        assert!(!hide(true, None));
+        assert!(!hide(false, Some(0.0)));
+        assert!(!hide(false, Some(1.0)));
+        assert!(!hide(false, None));
     }
 
     /// With `ds_hud_hints_follow_ah 0`, its default, a demo shows its hints
@@ -371,10 +376,45 @@ mod tests {
     fn follow_off_shows_hints_as_recorded_whatever_ah() {
         for playing in [true, false] {
             for ah in [Some(0.0), Some(1.0), None] {
-                assert!(!hide_hints(false, playing, ah), "{playing} {ah:?}");
+                assert!(!hide_hints(false, || playing, || ah), "{playing} {ah:?}");
             }
         }
         assert_eq!(DEFAULT, "0");
+    }
+
+    /// `_ah` is never read with the cvar off or outside a demo, and demo
+    /// playback is not asked about with the cvar off (#1819: off, the hook
+    /// leaves `_ah` alone entirely).
+    #[test]
+    fn ah_is_read_only_with_follow_on_during_a_demo() {
+        use std::cell::Cell;
+        for follow in [false, true] {
+            for playing in [false, true] {
+                let asked_playing = Cell::new(false);
+                let read_ah = Cell::new(false);
+                hide_hints(
+                    follow,
+                    || {
+                        asked_playing.set(true);
+                        playing
+                    },
+                    || {
+                        read_ah.set(true);
+                        Some(0.0)
+                    },
+                );
+                assert_eq!(
+                    asked_playing.get(),
+                    follow,
+                    "follow {follow} playing {playing}"
+                );
+                assert_eq!(
+                    read_ah.get(),
+                    follow && playing,
+                    "follow {follow} playing {playing}"
+                );
+            }
+        }
     }
 
     #[test]

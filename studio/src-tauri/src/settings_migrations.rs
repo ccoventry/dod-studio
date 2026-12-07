@@ -4,10 +4,10 @@
 use crate::settings_manager::AppSettings;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Set by migration 5 when a list held `ds_hud_hide_hints`: the hints
-/// notice then shows at Studio start too, not only on the Commands tab
-/// (#1819). This session only, so not in the settings file.
-pub static HINTS_NOTICE_AT_START: AtomicBool = AtomicBool::new(false);
+/// Set by migration 5 when a list held `ds_hud_hide_hints`, so the activity
+/// log says the user's own lines were renamed (#1819). This session only, so
+/// not in the settings file.
+pub static HINTS_LISTS_HELD_OLD_NAME: AtomicBool = AtomicBool::new(false);
 
 /// The name #1819 renamed, as Initial and Scheduled Commands may hold it.
 const OLD_HINTS_NAME: &str = "ds_hud_hide_hints";
@@ -117,11 +117,13 @@ impl AppSettings {
         if self.settings_migrations < 5 {
             // #1819: `ds_hud_hide_hints` is `ds_hud_hide_mg_hint`, and a
             // demo's hint box follows `_ah` only with
-            // `ds_hud_hints_follow_ah 1`: the Commands tab says so once
-            // (`settings_cmd::take_hints_follow_ah_notice`).
+            // `ds_hud_hints_follow_ah 1`: Studio says so once, at start,
+            // for every file from before this migration, whether or not a
+            // list held the old name: hints that were hidden before show
+            // now (`settings_cmd::take_hints_follow_ah_notice`).
             self.hints_follow_ah_notice = true;
             if self.lists_hold_old_hints_name() {
-                HINTS_NOTICE_AT_START.store(true, Ordering::Relaxed);
+                HINTS_LISTS_HELD_OLD_NAME.store(true, Ordering::Relaxed);
             }
         }
         // `max`: a file a newer build saved has run more of them, and

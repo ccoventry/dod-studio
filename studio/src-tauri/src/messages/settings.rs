@@ -9,11 +9,11 @@ use std::path::Path;
 pub const POV_OWN_SPRAY_RETIRED: &str =
     "[settings] POV fallback spray: \"Their own spray\" is gone, so it is now \"No spray\" (#1322)";
 
-/// Studio gave the hints notice at start, once: a list held
-/// `ds_hud_hide_hints` (#1819).
-pub const HINTS_FOLLOW_AH_AT_START: &str = "[settings] Told the user at start: the ds_hud_hide_hints in your lists is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
+/// Studio gave the hints notice once, and a list held `ds_hud_hide_hints`
+/// (#1819).
+pub const HINTS_FOLLOW_AH_LISTS_RENAMED: &str = "[settings] Told the user once: the ds_hud_hide_hints in your lists is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
 
-/// The Commands tab gave the hints notice once (#1819).
+/// Studio gave the hints notice once; no list held the old name (#1819).
 pub const HINTS_FOLLOW_AH: &str = "[settings] Told the user once: ds_hud_hide_hints is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
 
 pub fn players_table_not_written(err: impl Display) -> String {

@@ -65,7 +65,7 @@ const CLEAN_CLIPS: &[&str] = &[
 /// Every earlier version of Clean clips that settings migration 2 could have
 /// copied into a settings file, oldest first (from git history: #898 in
 /// dbfcaa64, b2b638f0, then b1d05fcb's, the last one migration 2 added; #284 then added
-/// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the last
+/// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the fourth
 /// entry is that version, with `ds_view_use_cl_bob 0`). A copy equal to any of
 /// these was never changed by the user. The newest entry is the version with
 /// `ds_hud_hide_hints 1`, before #1819.
@@ -323,6 +323,19 @@ mod tests {
     #[test]
     fn the_current_version_is_not_also_listed_as_an_old_one() {
         assert!(!CLEAN_CLIPS_SHIPPED.contains(&CLEAN_CLIPS));
+    }
+
+    /// Two open PRs that each add the version they replace can both add the
+    /// same one when they merge (#1819, #1833); a copy is dead weight that
+    /// hides which versions really shipped.
+    #[test]
+    fn no_shipped_version_is_listed_twice() {
+        for (i, version) in CLEAN_CLIPS_SHIPPED.iter().enumerate() {
+            assert!(
+                !CLEAN_CLIPS_SHIPPED[i + 1..].contains(version),
+                "entry {i} is listed again"
+            );
+        }
     }
 
     #[test]

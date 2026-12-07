@@ -473,10 +473,9 @@ export async function setPlayerOverrides(on) {
 
 /** Whether Studio still has to give the hints notice (#1819:
  *  ds_hud_hide_hints is ds_hud_hide_mg_hint, and ds_hud_hints_follow_ah 1
- *  lets _ah hide a demo's hints). True once. `atStart`: only when a list
- *  held the old name. */
-export async function takeHintsFollowAhNotice({ atStart = false } = {}) {
-  return invoke('take_hints_follow_ah_notice', { atStart })
+ *  lets _ah hide a demo's hints). True once. */
+export async function takeHintsFollowAhNotice() {
+  return invoke('take_hints_follow_ah_notice')
     .catch((err) => {
       console.error("IPC Execution Error (take_hints_follow_ah_notice):", err);
       return false;

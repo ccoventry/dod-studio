@@ -20,23 +20,20 @@ pub async fn get_settings(state: tauri::State<'_, SettingsManager>) -> Result<Ap
     .await
 }
 
-/// Whether the Commands tab still has to give the hints notice (#1819):
+/// Whether Studio still has to give the hints notice (#1819):
 /// `ds_hud_hide_hints` is `ds_hud_hide_mg_hint`, and a demo's hint box
 /// follows `_ah` only with `ds_hud_hints_follow_ah 1`. True once: this clears
 /// the notice once the save worked.
-/// `at_start`: asked as Studio starts, which shows it only when a list held
-/// `ds_hud_hide_hints` (migration 5); the Commands tab asks without it.
+/// Asked as Studio starts (`hints_notice.js`), and again on the Commands tab
+/// when that failed.
 #[tauri::command(async)]
 pub fn take_hints_follow_ah_notice(
     state: tauri::State<'_, SettingsManager>,
-    at_start: bool,
 ) -> Result<bool, String> {
-    use crate::settings_migrations::HINTS_NOTICE_AT_START;
+    use crate::settings_migrations::HINTS_LISTS_HELD_OLD_NAME;
     use std::sync::atomic::Ordering;
     let mut settings = lock_or_recover(&state.inner);
-    if !settings.hints_follow_ah_notice
-        || (at_start && !HINTS_NOTICE_AT_START.load(Ordering::Relaxed))
-    {
+    if !settings.hints_follow_ah_notice {
         return Ok(false);
     }
     settings.hints_follow_ah_notice = false;
@@ -44,9 +41,8 @@ pub fn take_hints_follow_ah_notice(
         settings.hints_follow_ah_notice = true;
         return Err(err);
     }
-    HINTS_NOTICE_AT_START.store(false, Ordering::Relaxed);
-    native::log_markdown(if at_start {
-        messages::settings::HINTS_FOLLOW_AH_AT_START
+    native::log_markdown(if HINTS_LISTS_HELD_OLD_NAME.load(Ordering::Relaxed) {
+        messages::settings::HINTS_FOLLOW_AH_LISTS_RENAMED
     } else {
         messages::settings::HINTS_FOLLOW_AH
     });

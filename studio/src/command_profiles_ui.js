@@ -17,12 +17,8 @@ import {
 import {
   mergeProfiles, savedProfiles, isBuiltinName, duplicateName, createBuiltinProfileNotice,
 } from './builtin_profiles.js';
-import { takeHintsFollowAhNotice } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
-
-// A one-time notice worth reading: longer than a status toast.
-const HINTS_NOTICE_TOAST_MS = 15000;
 
 // Built-in profiles first, then the user's (mergeProfiles).
 let profiles = [];
@@ -198,18 +194,6 @@ export function initCommandProfiles({ getLists: get, applyLists: apply, onChange
     onDismiss: () => onProfilesChange(),
   });
   notice.set(noticeNames);
-
-  // #1819: ds_hud_hide_hints is ds_hud_hide_mg_hint, and demo hints follow
-  // `_ah` only with ds_hud_hints_follow_ah 1. Said once: at start when a list
-  // held ds_hud_hide_hints (so a capture run without opening the tab isn't a
-  // surprise), else the first time the Commands tab opens after the update.
-  const sayHintsNotice = (show) => {
-    if (show) showToast(STRINGS.CAPTURE_CONFIG.HINTS_FOLLOW_AH_NOTICE, 'info', HINTS_NOTICE_TOAST_MS);
-  };
-  takeHintsFollowAhNotice({ atStart: true }).then(sayHintsNotice);
-  $('.config-tab-btn[data-tab="tab-custom-commands"]')?.addEventListener('click', () => {
-    takeHintsFollowAhNotice().then(sayHintsNotice);
-  }, { once: true });
 
   select?.addEventListener('change', (e) => {
     if (e.target.value) {

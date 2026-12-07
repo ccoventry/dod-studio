@@ -554,9 +554,8 @@ const FIRST_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90", "ds_spec_matc
     "ds_player_hide_hand_signals 0", "ds_sound_mute_voice_commands 0",
     "ds_map_allow_shaders 0"]"#;
 
-/// #1819: a file from before migration 5 gets the one-time Commands-tab
-/// hints notice, asks for a save, and keeps its lists: no list is
-/// rewritten (migration 4, #1770's hint line, is gone).
+/// #1819: a file from before migration 5 gets the one-time hints notice,
+/// asks for a save, and keeps its lists: no list is rewritten (migration 4, #1770's hint line, is gone).
 #[test]
 fn migration_5_sets_the_hints_notice_and_rewrites_no_list() {
     for migrations in [3, 4] {
@@ -575,6 +574,50 @@ fn migration_5_sets_the_hints_notice_and_rewrites_no_list() {
     }
 }
 
+/// Clean clips as it last shipped with `ds_hud_hide_hints 1`, before #1819
+/// (`CLEAN_CLIPS_SHIPPED`'s newest entry).
+const LAST_HIDE_HINTS_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90",
+    "ds_spec_match_pov 1", "ds_spec_hide_hltv_messages 1", "ds_spec_hide_bars 1",
+    "ds_spec_deathcam 0", "ds_spec_hide_text 1", "ds_hud_hide_scoreboard 1",
+    "ds_hud_hide_voice_menus 1", "ds_hud_hide_hints 1", "ds_hud_hide_crosshair 0",
+    "ds_hud_hide_map_text 1", "ds_hud_hide_clan_text 1", "ds_hud_hide_center_text 1",
+    "ds_hud_show_scope 1", "ds_hud_overview_players 0", "ds_hud_overview_team_marker 0",
+    "ds_hud_overview_hide_speaker 0", "ds_view_use_cl_bob 1",
+    "ds_view_hide_headshot_red_screen 1", "ds_view_hide_screen_shake 1",
+    "ds_player_hide_hand_signals 0", "ds_sound_mute_voice_commands 0",
+    "ds_sound_mute_victory_music 0", "ds_sound_mute_flag_capture 0",
+    "ds_map_allow_shaders 0"]"#;
+
+/// An unchanged "Clean clips" copy of a version with `ds_hud_hide_hints 1` is
+/// dropped through the whole load, with no "(mine)" notice: the built-in
+/// copies are sorted out before `migrate_console_names` renames the line, so
+/// the copy still matches its shipped version (#1819). The `cl_bob 0` copy
+/// (the fourth shipped entry) pins that order today: renamed first, it would
+/// match no version and be kept as "(mine)". The newest entry pins it once
+/// Clean clips changes again (#1833).
+#[test]
+fn an_unchanged_hide_hints_clean_clips_copy_is_dropped_on_load() {
+    for bob in ["ds_view_use_cl_bob 1", "ds_view_use_cl_bob 0"] {
+        let lines = LAST_HIDE_HINTS_CLEAN_CLIPS.replace("ds_view_use_cl_bob 1", bob);
+        let mut settings: AppSettings = serde_json::from_str(&format!(
+            r#"{{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6,
+            "settings_migrations": 4, "command_profile_active": "Clean clips",
+            "command_profiles": [{{"name": "FOTW", "init_commands": ["mirv_fov 100"]}},
+                {{"name": "Clean clips", "init_commands": {lines}}}]}}"#
+        ))
+        .expect("a settings file");
+        assert!(settings.migrate_and_log(|_| {}));
+        let names: Vec<_> = settings
+            .command_profiles
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(names, ["FOTW"], "{bob}");
+        assert!(settings.builtin_profile_notice.is_empty(), "{bob}");
+    }
+}
+
 /// A file that already had migration 5, and a fresh install, get no notice.
 #[test]
 fn the_hints_notice_is_not_for_a_new_or_current_file() {
@@ -586,16 +629,21 @@ fn the_hints_notice_is_not_for_a_new_or_current_file() {
     assert!(!fresh.hints_follow_ah_notice);
 }
 
-/// #1819: the hints notice also shows at Studio start when a list held the
-/// old name (in any case), and not for another rename or none.
+/// #1819: every file from before migration 5 gets the hints notice, whether
+/// or not a list held the old name; `lists_hold_old_hints_name` (in any case)
+/// only picks the activity-log line, and another rename is not the old name.
 #[test]
-fn the_hints_notice_comes_at_start_only_when_a_list_held_the_old_name() {
+fn every_file_before_migration_5_gets_the_hints_notice() {
     let held = file_with_init_commands(4, r#"["DS_HUD_HIDE_HINTS 1"]"#);
     assert!(held.lists_hold_old_hints_name());
     let other_rename = file_with_init_commands(4, r#"["dodstudio_hide_scoreboard 1"]"#);
     assert!(!other_rename.lists_hold_old_hints_name());
     let clean = file_with_init_commands(4, FIRST_CLEAN_CLIPS);
     assert!(!clean.lists_hold_old_hints_name());
+    for mut settings in [held, other_rename, clean] {
+        let _ = settings.migrate_and_log(|_| {});
+        assert!(settings.hints_follow_ah_notice);
+    }
 }
 
 /// #1819: an old Initial Commands line `ds_hud_hide_hints 1` moves to the
