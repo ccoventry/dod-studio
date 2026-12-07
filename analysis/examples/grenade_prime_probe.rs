@@ -330,7 +330,8 @@ fn main() {
                             throw_sounds.push((time, entity));
                         } else if name.is_some_and(|name| name.contains("weaponpickup")) {
                             let bits = |b: &Option<dem::types::BitVec>| {
-                                b.as_ref().map_or("-".to_string(), |b| b.to_u32().to_string())
+                                b.as_ref()
+                                    .map_or("-".to_string(), |b| b.to_u32().to_string())
                             };
                             let shape = format!(
                                 "ch {} vol {} attn {} pitch {} flags {:#x}",

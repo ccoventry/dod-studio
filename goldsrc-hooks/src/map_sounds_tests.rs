@@ -431,3 +431,13 @@ fn each_build_has_two_static_calls_and_one_dynamic() {
         assert_eq!(kinds.iter().filter(|k| **k == Kind::Dynamic).count(), 1);
     }
 }
+
+/// Only a dynamic sound starting reaches anim_fix: a stop carries the same
+/// sample and is no catch (#1817's review).
+#[test]
+fn only_a_dynamic_sound_starting_is_handed_on() {
+    assert!(hands_on(Kind::Dynamic, 0));
+    assert!(hands_on(Kind::Dynamic, 0x6));
+    assert!(!hands_on(Kind::Dynamic, SND_STOP));
+    assert!(!hands_on(Kind::Static, 0));
+}
