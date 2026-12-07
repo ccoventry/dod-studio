@@ -161,7 +161,7 @@ function render() {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = S.OPEN_FOLDER;
-        btn.addEventListener('click', () => revealInExplorer(row.folder).catch(() => {}));
+        btn.addEventListener('click', () => revealInExplorer(row.folder).catch(() => {})); // revealInExplorer already toasts and logs the failure
         open.append(btn);
       }
       const cells = [status, label, size];

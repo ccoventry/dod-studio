@@ -97,6 +97,18 @@ pub fn set_aside_if_dropped(path: &Path, on_disk: &[u8], version: &str) -> Resul
     Ok(())
 }
 
+/// Where [`before_save`] copies a settings file at `path` that isn't a JSON
+/// object.
+pub fn unreadable_copy(path: &Path) -> PathBuf {
+    copy_path(path, UNREADABLE)
+}
+
+/// Whether [`before_save`] copies `on_disk` to [`unreadable_copy`] before a
+/// save replaces it: text that isn't a JSON object, blank text aside.
+pub fn copied_as_unreadable(on_disk: &[u8]) -> bool {
+    !on_disk.iter().all(u8::is_ascii_whitespace) && as_object(on_disk).is_none()
+}
+
 /// Before a save over `on_disk` (the file at `path` now, as read): copies a
 /// file from a build before the stamp, or one that isn't a JSON object.
 /// Each copy made is logged.
@@ -105,7 +117,7 @@ pub fn before_save(path: &Path, on_disk: &[u8]) -> Result<(), String> {
         return Ok(());
     }
     let Some(map) = as_object(on_disk) else {
-        let copy = copy_path(path, UNREADABLE);
+        let copy = unreadable_copy(path);
         fs::write(&copy, on_disk).map_err(|e| msg::copy_not_written(&copy, e))?;
         native::log_markdown(&msg::backed_up(&copy));
         return Ok(());

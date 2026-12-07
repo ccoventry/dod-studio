@@ -177,27 +177,34 @@ fn hide_menu(voice: bool, hide_voice: bool, hide_plugin: bool) -> bool {
     if voice { hide_voice } else { hide_plugin }
 }
 
-/// What to do with `CHudMenu`'s flags this frame, or `None` to leave them.
-///
-/// `hide`: the held menu's cvar ([`hide_menu`]). `hid`: this module cleared
-/// the bit on it. `timed_out`: its shut-off time has passed, so `Draw` would
-/// close it without drawing.
-fn wanted_flags(
+/// What [`wanted_flags`] reads of `CHudMenu` this frame.
+#[derive(Clone, Copy, Default)]
+struct MenuState {
+    /// The menu's flags word.
     flags: u32,
+    /// The game has a menu on screen.
     displayed: bool,
+    /// The held menu's cvar says hide it ([`hide_menu`]).
     hide: bool,
+    /// This module cleared the active bit on it.
     hid: bool,
+    /// Its shut-off time has passed, so `Draw` would close it without
+    /// drawing.
     timed_out: bool,
-) -> Option<u32> {
-    if !displayed {
+}
+
+/// What to do with `CHudMenu`'s flags this frame, or `None` to leave them.
+fn wanted_flags(menu: MenuState) -> Option<u32> {
+    if !menu.displayed {
         return None;
     }
+    let flags = menu.flags;
     let active = flags & HUD_ACTIVE != 0;
-    if hide && !timed_out {
+    if menu.hide && !menu.timed_out {
         return active.then_some(flags & !HUD_ACTIVE);
     }
     // Showing it again, or letting the game's Draw time it out.
-    if hid && !active {
+    if menu.hid && !active {
         return Some(flags | HUD_ACTIVE);
     }
     None
@@ -291,7 +298,14 @@ fn apply_menu(hide_voice: bool, hide_plugin: bool) -> Result<(), String> {
         let hid = HID_CURRENT.load(Ordering::Relaxed);
         let voice = CURRENT_IS_VOICE.load(Ordering::Relaxed);
         let hide = hide_menu(voice, hide_voice, hide_plugin);
-        if let Some(new) = wanted_flags(flags, displayed, hide, hid, timed_out) {
+        let state = MenuState {
+            flags,
+            displayed,
+            hide,
+            hid,
+            timed_out,
+        };
+        if let Some(new) = wanted_flags(state) {
             std::ptr::write_volatile((menu + FLAGS) as *mut u32, new);
             HID_CURRENT.store(new & HUD_ACTIVE == 0, Ordering::Relaxed);
         }
@@ -507,9 +521,26 @@ mod tests {
 
     #[test]
     fn a_hidden_menu_loses_only_the_active_bit() {
-        assert_eq!(wanted_flags(0x3, true, true, false, false), Some(0x2));
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x3,
+                displayed: true,
+                hide: true,
+                ..Default::default()
+            }),
+            Some(0x2)
+        );
         // Already hidden: nothing to write.
-        assert_eq!(wanted_flags(0x2, true, true, true, false), None);
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x2,
+                displayed: true,
+                hide: true,
+                hid: true,
+                ..Default::default()
+            }),
+            None
+        );
     }
 
     /// Each kind of menu follows its own cvar, and only its own.
@@ -523,28 +554,89 @@ mod tests {
 
     #[test]
     fn a_menu_whose_cvar_is_off_is_left_alone() {
-        assert_eq!(wanted_flags(0x1, true, false, false, false), None);
-        assert_eq!(wanted_flags(0x0, true, false, false, false), None);
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x1,
+                displayed: true,
+                ..Default::default()
+            }),
+            None
+        );
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x0,
+                displayed: true,
+                ..Default::default()
+            }),
+            None
+        );
     }
 
     #[test]
     fn nothing_is_touched_while_no_menu_is_held() {
-        assert_eq!(wanted_flags(0x1, false, true, false, false), None);
-        assert_eq!(wanted_flags(0x0, false, false, true, false), None);
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x1,
+                hide: true,
+                ..Default::default()
+            }),
+            None
+        );
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x0,
+                hid: true,
+                ..Default::default()
+            }),
+            None
+        );
     }
 
     #[test]
     fn turning_it_off_puts_back_only_what_it_hid() {
-        assert_eq!(wanted_flags(0x0, true, false, true, false), Some(0x1));
-        assert_eq!(wanted_flags(0x0, true, false, false, false), None);
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x0,
+                displayed: true,
+                hid: true,
+                ..Default::default()
+            }),
+            Some(0x1)
+        );
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x0,
+                displayed: true,
+                ..Default::default()
+            }),
+            None
+        );
     }
 
     /// Past its shut-off time the game's own Draw has to run to close the
     /// menu, and it does so before drawing anything.
     #[test]
     fn a_timed_out_hidden_menu_is_handed_back_to_draw() {
-        assert_eq!(wanted_flags(0x0, true, true, true, true), Some(0x1));
-        assert_eq!(wanted_flags(0x1, true, true, false, true), None);
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x0,
+                displayed: true,
+                hide: true,
+                hid: true,
+                timed_out: true,
+            }),
+            Some(0x1)
+        );
+        assert_eq!(
+            wanted_flags(MenuState {
+                flags: 0x1,
+                displayed: true,
+                hide: true,
+                timed_out: true,
+                ..Default::default()
+            }),
+            None
+        );
     }
 
     #[test]

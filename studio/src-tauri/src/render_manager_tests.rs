@@ -104,7 +104,7 @@ fn a_recovered_batch_starts_with_a_config_rebuilt_from_autosave_and_settings() {
 fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
     let clip = |frames: usize| ClipData {
         take_folder: "Z:/no-such-take".to_string(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: Some("sound.wav".to_string()),
         base_name: "t".to_string(),

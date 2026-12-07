@@ -193,6 +193,10 @@ export const WORKSPACE_STRINGS = {
     },
     toast: (names, count) =>
       `${count === 1 ? 'A saved setting' : `${count} saved settings`} couldn't be read by this version and show${count === 1 ? 's' : ''} the default: ${names}. ${count === 1 ? 'It stays' : 'They stay'} in the settings file until you change ${count === 1 ? 'it' : 'them'}.`,
+    // The whole settings file couldn't be read, so Studio started with a new
+    // install's settings (#1820). The activity log names the file and its copy.
+    RESET_TOAST:
+      "Studio's settings file couldn't be read, so your settings were reset to a new install's. The activity log says where a copy of the old file is kept.",
   },
   // After a .json project loads (#528, project_convert.js).
   PROJECT_CONVERT: {
