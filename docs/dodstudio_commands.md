@@ -31,13 +31,14 @@ standing "user `.cfg` files are never written" rule (`CLAUDE.md`).
 A setting changes nothing about what a demo looks or sounds like by default
 (#1740, #1822): anything that changes the picture or the sound defaults to
 `0` and has its own cvar, bug fix or not, however much of an improvement it
-seems (hiding part of the HUD, the death cam, the pixel-perfect crosshair,
-the restored gunshots, #467's fix for `gl_spriteblend 0` set before a demo
-loads). Only crash, stability and function fixes that change neither default
-on, and so may a setting of Studio's own that changes neither (a resizable
-window, how fast a demo loads, the Load Demo list). Not built yet: some fixes
-are still on, a few with no cvar, until #1822 flips them (the list is on
-#1822). The rule and its reasons are in `CLAUDE.md`, "Stock look by default".
+seems (hiding part of the HUD, the death cam, the pixel-perfect crosshair).
+Only crash, stability and function fixes that change neither default on, and
+so may a setting of Studio's own that changes neither (a resizable window,
+how fast a demo loads, the Load Demo list) and a setting that acts only on
+files the user installed (HD textures, map cfgs and lighting). Not built yet:
+some fixes are still on, most with no cvar, until #1822 flips them (the list
+is on #1822), among them the restored gunshots and #467's fix for
+`gl_spriteblend 0` set before a demo loads. The rule and its reasons are in `CLAUDE.md`, "Stock look by default".
 `Commands.txt` marks the ones on by default "(on by default)". Match POV, the
 sniper scope and the hint box default to `0` for this reason (#1770).
 
