@@ -1,7 +1,5 @@
 //! Parsers, mappers, and other utilities for reading data structures in Day of Defeat demo files.
 
-#![allow(dead_code)]
-
 use nom::{
     IResult, Parser,
     branch::alt,
@@ -539,13 +537,13 @@ pub struct Health(pub u8);
 /// - Value: 9 after YouDied; 0 otherwise
 #[derive(Debug)]
 pub struct HideWeapon {
-    flags: u8,
+    pub flags: u8,
 }
 
 #[derive(Debug)]
 pub struct Hltv {
-    client_id: u8,
-    flags: u8,
+    pub client_id: u8,
+    pub flags: u8,
 }
 
 #[derive(Debug)]
@@ -784,18 +782,18 @@ pub struct ScoreShort {
 /// Sent when the screen should fade to a color.
 #[derive(Debug)]
 pub struct ScreenFade {
-    duration: u16,  // Sometimes in 1<<12, usually not
-    hold_time: u16, // Sometimes in 1<<12, usually not
-    flags: u16,
-    color: (u8, u8, u8, u8),
+    pub duration: u16,  // Sometimes in 1<<12, usually not
+    pub hold_time: u16, // Sometimes in 1<<12, usually not
+    pub flags: u16,
+    pub color: (u8, u8, u8, u8),
 }
 
 /// Sent when the POV should render a screen shake animation, such as after a grenade explosion.
 #[derive(Debug)]
 pub struct ScreenShake {
-    amplitude: u16,
-    duration: Duration,
-    frequency: u16,
+    pub amplitude: u16,
+    pub duration: Duration,
+    pub frequency: u16,
 }
 
 /// Sent when the client connects to a server.
@@ -892,8 +890,8 @@ pub struct VGUIMenu {}
 
 #[derive(Debug)]
 pub struct VoiceMask {
-    audible_players: i32,
-    banned_players: i32,
+    pub audible_players: i32,
+    pub banned_players: i32,
 }
 
 /// Sent when the state of the reinforcements timer changes.
