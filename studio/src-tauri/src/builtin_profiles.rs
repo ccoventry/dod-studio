@@ -257,7 +257,10 @@ fn is_unchanged_copy(builtin: &Builtin, copy: &CommandProfile) -> bool {
         .chain(builtin.shipped.iter().copied())
         .any(|version| {
             lines.len() == version.len()
-                && lines.iter().zip(version.iter()).all(|(a, b)| *a == current(b))
+                && lines
+                    .iter()
+                    .zip(version.iter())
+                    .all(|(a, b)| *a == current(b))
         })
 }
 
@@ -424,13 +427,12 @@ mod tests {
             };
             assert!(is_unchanged_copy(&BUILTINS[0], &copy), "{copy:?}");
         }
-        // The bob line's value still counts.
-        let mut flipped = renamed(last_shipped);
-        let at = flipped
+        // The bob line's value still counts (the newest shipped version is
+        // the current one with the bob at 0, so a value no version had).
+        let flipped: Vec<String> = CLEAN_CLIPS
             .iter()
-            .position(|l| l == "ds_view_follow_cl_bob 0")
-            .unwrap();
-        flipped[at] = "ds_view_follow_cl_bob 1".to_string();
+            .map(|l| l.replace("ds_view_follow_cl_bob 1", "ds_view_use_cl_bob 2"))
+            .collect();
         let copy = CommandProfile {
             name: "Clean clips".to_string(),
             init_commands: flipped,
