@@ -418,15 +418,17 @@ before it takes a lock, then holds it for one store:
   counts (`folder_counts`) and the demo span read (`studio_panel/hook/load_progress`).
   Where the engine thread reads one every frame it uses `try_lock`/`try_read`
   and skips that frame when the worker holds it, except `spray_hltv`'s table,
-  which the worker only reads (readers don't wait on readers). Its blocking
-  takes are on events (a command, a demo picked, a folder listed, a table
+  which only the engine thread writes, so its blocking read never waits (a
+  second writer would break that). The engine thread's blocking takes are on events (a command, a demo picked, a folder listed, a table
   change), where the wait is at most the worker's one store.
 - **Threads that share no lock with the frame path:** the pipe servers
   (`remote`, `events`: channels), the hang watchdog, the frame-times writer,
-  the rosters fill, the damaged-demo walk and tell, and `debug::report`, which
-  any thread may call (one append, no lock).
-- **`patch::WRITE_LOCK`** is shared on purpose: every code write goes through
-  it (CLAUDE.md, "One thread patches the game").
+  the rosters fill, the damaged-demo walk and tell, the DllMain worker
+  (`lib.rs`), the protocol-47 answer reader (`old_protocol`), and
+  `debug::report`, which any thread may call (one append, no lock).
+- **`patch::WRITE_LOCK`** is shared on purpose with the HLAE window watch
+  (`hlae_window`): every code write goes through it (CLAUDE.md, "One thread
+  patches the game").
 - **The fallback timer** (`engine/frame.rs`) runs the per-frame callbacks only
   when the `HUD_Frame` hook never landed; it then shares the engine thread's
   locks, a degraded start the log names.
