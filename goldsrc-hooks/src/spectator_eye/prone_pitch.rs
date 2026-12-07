@@ -190,6 +190,8 @@ struct Kept {
     /// The pitch the camera should take from it: `sent`, or the filled-in
     /// pitch for a snapshot sent as 0.
     shown: f32,
+    /// The line it was filled in along, for a snapshot sent as 0.
+    line: Option<Run>,
 }
 
 impl Kept {
@@ -204,6 +206,7 @@ const UNUSED: Kept = Kept {
     msg_time: 0.0,
     sent: 0.0,
     shown: 0.0,
+    line: None,
 };
 
 /// The line one run of zeroed snapshots is filled in along, kept for the
@@ -414,6 +417,7 @@ impl PronePitch {
         }
         let msg_time = f64::from(snapshot.msg_time);
         let sent = wrap(snapshot.pitch);
+        let mut line = None;
         let shown = if self.wants_resume(&snapshot) {
             let before = self.newest().map(|k| k.shown);
             // An end not after this snapshot has already arrived.
@@ -440,6 +444,7 @@ impl PronePitch {
                 Some(run) => run,
             };
             self.run = Some(run);
+            line = Some(run);
             run.at(msg_time).unwrap_or(sent)
         } else {
             self.held = Some((msg_time, sent));
@@ -456,6 +461,7 @@ impl PronePitch {
             msg_time,
             sent,
             shown,
+            line,
         };
         self.count += 1;
     }
@@ -528,14 +534,20 @@ impl PronePitch {
         } else {
             // Two sent alike: the drawn pitch can't say where the engine is,
             // so the draw time does, on the clock the filled-in pitches are
-            // on. Two of one run lie on its line, so this is the line at
-            // `at` whichever pair the history clock picked; going by the
-            // history clock instead stepped up to 2.6 times the line's
-            // slope between frames (its entries are 0.01 s apart where the
-            // messages are 0.033).
+            // on. Two filled in along one line lie on it, so past either
+            // end of the pair this is still the line at `at`, whichever
+            // pair the history clock picked; going by the history clock
+            // instead stepped up to 2.6 times the line's slope between
+            // frames (its entries are 0.01 s apart where the messages are
+            // 0.033). Across two lines it stays between the pair.
             let span = newer.msg_time - older.msg_time;
+            let (low, high) = if older.line.is_some() && older.line == newer.line {
+                (-1.0, 2.0)
+            } else {
+                (0.0, 1.0)
+            };
             if span > 0.0 {
-                (((at - older.msg_time) / span) as f32).clamp(-1.0, 2.0)
+                (((at - older.msg_time) / span) as f32).clamp(low, high)
             } else {
                 1.0
             }
@@ -1051,12 +1063,12 @@ mod tests {
         assert!(!hold.filling());
     }
 
-    /// The newest kept snapshot whose time is `index`'s.
+    /// The filled-in pitch of the kept snapshot whose message is `index`'s.
     fn shown(hold: &PronePitch, index: u32) -> f32 {
-        let time = f64::from(snapshot(index, 0.0, true).time);
+        let time = f64::from(snapshot(index, 0.0, true).msg_time);
         hold.kept[..hold.count]
             .iter()
-            .find(|k| k.time == time)
+            .find(|k| k.msg_time == time)
             .unwrap()
             .shown
     }
@@ -1151,6 +1163,30 @@ mod tests {
                 time += 0.006;
             }
         }
+    }
+
+    #[test]
+    fn where_a_new_line_starts_the_pitch_stays_between_the_two_snapshots() {
+        // The history's entries 0.02 s before their messages.
+        let at = |i: u32, pitch: f32| Snapshot {
+            time: snapshot(i, pitch, true).time - 0.02,
+            ..snapshot(i, pitch, true)
+        };
+        let mut hold = PronePitch::new();
+        hold.body_pitch(&frame_at(at(0, LOOKING_DOWN), LOOKING_DOWN));
+        // No end in view for two snapshots (held), then the end comes in.
+        hold.body_pitch(&frame_at(at(1, 0.0), 0.0));
+        hold.body_pitch(&frame_at(at(2, 0.0), 0.0));
+        let mut frame = frame_at(at(3, 0.0), 0.0);
+        frame.resume = Some(resume_at(10, 1.0));
+        // Drawn just after the second's history entry, before its message.
+        frame.time = f64::from(at(2, 0.0).time) + 0.005 + INTERP;
+        let pitch = hold.body_pitch(&frame).unwrap();
+        let (held, lined) = (shown(&hold, 2), shown(&hold, 3));
+        assert!(
+            pitch >= held.min(lined) - 1e-5 && pitch <= held.max(lined) + 1e-5,
+            "{pitch} outside {held}..{lined}"
+        );
     }
 
     #[test]
