@@ -40,6 +40,10 @@ describe('suggestions (#215)', () => {
     expect(suggestions('dodstudio_hd').map((s) => s.name)).toEqual(['ds_hd_enabled', 'ds_hd_style']);
     expect(acceptSuggestion('dodstudio_spec_lock 1', 'ds_spec_lock')).toBe('ds_spec_lock 1');
     expect(suggestions('dodstudio_').every((s) => s.name.startsWith('ds_'))).toBe(true);
+    // A ds_ name renamed since #555 (#1819): its old spelling lists the new one.
+    expect(suggestions('ds_hud_hide_hints').map((s) => s.name)).toEqual(['ds_hud_hide_mg_hint']);
+    expect(suggestions('ds_hud_hide_hi').map((s) => s.name)).toContain('ds_hud_hide_mg_hint');
+    expect(acceptSuggestion('ds_hud_hide_hints 1', 'ds_hud_hide_mg_hint')).toBe('ds_hud_hide_mg_hint 1');
   });
 
   it('stops at the limit', () => {

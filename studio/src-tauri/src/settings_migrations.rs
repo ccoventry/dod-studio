@@ -2,11 +2,20 @@
 //! runs at every load. `AppSettings::load_or_default` runs both.
 
 use crate::settings_manager::AppSettings;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set by migration 5 when a list held `ds_hud_hide_hints`, so the activity
+/// log says the user's own lines were renamed (#1819). This session only, so
+/// not in the settings file.
+pub static HINTS_LISTS_HELD_OLD_NAME: AtomicBool = AtomicBool::new(false);
+
+/// The name #1819 renamed, as Initial and Scheduled Commands may hold it.
+const OLD_HINTS_NAME: &str = "ds_hud_hide_hints";
 
 /// How many one-time changes to saved values exist; `migrate` runs the ones
 /// past a file's `settings_migrations`. The frontend saves settings without
 /// this field, so `save_settings` keeps the loaded value.
-pub const MIGRATIONS: u32 = 4;
+pub const MIGRATIONS: u32 = 5;
 
 impl AppSettings {
     /// Moves every hook console name from before #555 (`dodstudio_*`) in
@@ -39,6 +48,25 @@ impl AppSettings {
         changed
     }
 
+    /// Whether Initial or Scheduled Commands, or a profile, hold
+    /// `ds_hud_hide_hints` (before `migrate_console_names` moves it).
+    pub fn lists_hold_old_hints_name(&self) -> bool {
+        let holds = |c: &str| {
+            native::game_config::console_prefix::old_names_in(c)
+                .iter()
+                .any(|(old, _)| old.eq_ignore_ascii_case(OLD_HINTS_NAME))
+        };
+        std::iter::once((&self.init_commands, &self.custom_commands))
+            .chain(
+                self.command_profiles
+                    .iter()
+                    .map(|p| (&p.init_commands, &p.custom_commands)),
+            )
+            .any(|(init, scheduled)| {
+                init.iter().any(|c| holds(c)) || scheduled.iter().any(|p| holds(&p.command))
+            })
+    }
+
     /// Runs `migrate` and `migrate_console_names` for a load, hands each
     /// line `migrate` returns to `log` (the activity log; the only word a user
     /// gets that a list of theirs changed), and says whether the file needs
@@ -55,7 +83,9 @@ impl AppSettings {
     /// activity-log lines for what they changed.
     #[must_use = "the lines are the activity log's word on what changed"]
     pub fn migrate(&mut self) -> Vec<String> {
-        let mut notes = Vec::new();
+        // No one-time change writes a log line today; the list stays for the
+        // next one that does.
+        let notes = Vec::new();
         if self.settings_migrations < 1 {
             // Seek Between Clips was off by default while experimental; a
             // file saved then has the old default and gets the new one once
@@ -80,21 +110,20 @@ impl AppSettings {
             // "Their own spray" left the POV fallback (#1322).
             self.pov_own_spray_notice = self.players.retire_own_fallback();
         }
-        if self.settings_migrations < 4 {
-            // An old Clean clips applied to Initial Commands or saved as a
-            // profile left the hint box to the hook, which shows it since
-            // #1770; such a list gets the line its later versions have.
-            let lists = std::iter::once(&mut self.init_commands).chain(
-                self.command_profiles
-                    .iter_mut()
-                    .map(|p| &mut p.init_commands),
-            );
-            let added = lists
-                .map(crate::builtin_profiles::add_hint_hiding_to_old_clean_clips)
-                .filter(|&added| added)
-                .count();
-            if added > 0 {
-                notes.push(crate::messages::settings::clean_clips_hints_added(added));
+        // Migration 4 added `ds_hud_hide_hints 1` to old Clean clips lists
+        // (#1770); it never reached a release, and #1819 renamed that cvar
+        // to the MG prompt's alone, so it does nothing now. No list gains
+        // `ds_hud_hints_follow_ah` or `_ah`.
+        if self.settings_migrations < 5 {
+            // #1819: `ds_hud_hide_hints` is `ds_hud_hide_mg_hint`, and a
+            // demo's hint box follows `_ah` only with
+            // `ds_hud_hints_follow_ah 1`: Studio says so once, at start,
+            // for every file from before this migration, whether or not a
+            // list held the old name: hints that were hidden before show
+            // now (`settings_cmd::take_hints_follow_ah_notice`).
+            self.hints_follow_ah_notice = true;
+            if self.lists_hold_old_hints_name() {
+                HINTS_LISTS_HELD_OLD_NAME.store(true, Ordering::Relaxed);
             }
         }
         // `max`: a file a newer build saved has run more of them, and

@@ -234,9 +234,14 @@ pub const AREAS: &[Area] = &[
                 "hide the numbered voice-command and hand-signal menus a POV demo's player opened.",
             ),
             check(
-                console_name!("hud_hide_hints"),
-                "Hide the hints and MG prompt",
-                "hide the auto-help hint box in the top-left corner and the machine gun's 'Deploy... to Reload!' prompt.",
+                console_name!("hud_hide_mg_hint"),
+                "Hide the MG reload prompt",
+                "hide the machine gun's 'Deploy... to Reload!' prompt.",
+            ),
+            check(
+                console_name!("hud_hints_follow_ah"),
+                "Demo hints follow my _ah",
+                "_ah 0 hides a demo's hint box; off: hints show as recorded.",
             ),
             check(
                 console_name!("hud_hide_teammate_info"),
@@ -1057,7 +1062,7 @@ mod tests {
             );
         }
         assert!(row(console_name!("spec_lock")).is_none());
-        assert!(row(console_name!("hud_hide_hints")).is_some());
+        assert!(row(console_name!("hud_hide_mg_hint")).is_some());
     }
 
     /// Each row's area is the word after the prefix, as the names are

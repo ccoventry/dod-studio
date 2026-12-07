@@ -471,6 +471,17 @@ export async function setPlayerOverrides(on) {
     });
 }
 
+/** Whether Studio still has to give the hints notice (#1819:
+ *  ds_hud_hide_hints is ds_hud_hide_mg_hint, and ds_hud_hints_follow_ah 1
+ *  lets _ah hide a demo's hints). True once. */
+export async function takeHintsFollowAhNotice() {
+  return invoke('take_hints_follow_ah_notice')
+    .catch((err) => {
+      console.error("IPC Execution Error (take_hints_follow_ah_notice):", err);
+      return false;
+    });
+}
+
 /** Whether the POV fallback spray was changed for the user and hasn't been
  *  said yet (#1322). True once. */
 export async function takePovOwnSprayNotice() {

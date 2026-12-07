@@ -93,11 +93,13 @@
 //!   numbered voice-command menus and the hand-signal command menu a POV
 //!   demo's player opened; and the menu half of `ds_hud_hide_plugin_text`,
 //!   every other `ShowMenu` menu (#342).
-//! - `hint_panel`: the `ds_hud_hide_hints` cvar (off by default) -- keep
-//!   DoD's auto-help hint panel shut, which a POV demo recorded with `_ah 1`
-//!   opens and the viewer's own `_ah` can't stop (#286).
-//! - `mg_reload_hint`: the machine gun's "Deploy your machine gun to
-//!   Reload!" prompt, under the same `ds_hud_hide_hints` (#342).
+//! - `hint_panel`: the `ds_hud_hints_follow_ah` cvar (off by default) -- with
+//!   `ds_hud_hints_follow_ah 1`, in demo playback the viewer's own `_ah` decides whether DoD's auto-help
+//!   hint panel opens, which the game leaves to the recording (#286, #1819).
+//!   Live play is untouched.
+//! - `mg_reload_hint`: the `ds_hud_hide_mg_hint` cvar (off by default) --
+//!   hide the machine gun's "Deploy your machine gun to Reload!" prompt
+//!   (#342).
 //! - `teammate_info`: the `ds_hud_hide_teammate_info` cvar -- hide the
 //!   teammate name and health line under a POV demo's crosshair, through
 //!   `hudelement`'s vftable stub (#342).

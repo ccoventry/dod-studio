@@ -32,7 +32,8 @@ pub use old_names::OLD_NAMES;
 /// (`dodstudio_hide_scoreboard` gives `ds_hud_hide_scoreboard`,
 /// `ds_view_use_cl_bob` gives `ds_view_follow_cl_bob`), or `None` for any
 /// other word. Case does not matter, as it does not to the console; a folder
-/// or file that shares the old prefix (`dodstudio_hd`, `dodstudio_helper`) is no console name and gives
+/// or file that shares the old prefix (`dodstudio_hd`, `dodstudio_helper`)
+/// is no console name and gives
 /// `None`.
 pub fn current_name(word: &str) -> Option<String> {
     OLD_NAMES
@@ -152,6 +153,14 @@ mod tests {
         );
         assert!(old_names_in("exec dodstudio_helper.cfg").is_empty());
         assert!(old_names_in("ds_hud_hide_scoreboard 1").is_empty());
+        // A `ds_` name renamed since #555 (#1819).
+        assert_eq!(
+            old_names_in("ds_hud_hide_hints 1"),
+            vec![(
+                "ds_hud_hide_hints".to_string(),
+                "ds_hud_hide_mg_hint".to_string()
+            )]
+        );
         // A `ds_` name renamed since #555 (#1847).
         assert_eq!(
             old_names_in("bind v \"ds_view_use_cl_bob 1\""),

@@ -34,5 +34,7 @@ describe('console_renames (#555)', () => {
     expect(currentName('ds_view_follow_cl_bob')).toBeNull();
     // A ds_ name renamed since #555 (#1847).
     expect(currentName('DS_View_Use_Cl_Bob')).toBe('ds_view_follow_cl_bob');
+    // #1819.
+    expect(currentName('ds_hud_hide_hints')).toBe('ds_hud_hide_mg_hint');
   });
 });
