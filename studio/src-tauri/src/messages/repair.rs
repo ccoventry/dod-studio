@@ -1,10 +1,6 @@
 //! Activity-log lines and errors of the damaged-demo repair (#15):
 //! `demo_repair_manager.rs`.
 
-pub fn not_a_folder(folder: &str) -> String {
-    format!("{folder} is not a folder")
-}
-
 pub fn cannot_read(path: &str, err: std::io::Error) -> String {
     format!("{path}: cannot read the file: {err}")
 }

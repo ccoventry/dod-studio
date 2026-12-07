@@ -441,7 +441,7 @@ fn read_error(bytes: &[u8], err: impl std::fmt::Display) -> String {
 /// the full parse when the walk can't read a frame.
 pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> {
     let bytes =
-        std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     match quick_segments(&bytes) {
         Some(segs) => Ok(segs),
         None => {
@@ -610,7 +610,7 @@ fn segments_from_frames(
 /// The maps of the demo at `path`, from a full parse.
 pub fn demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> {
     let bytes =
-        std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
     Ok(segments(&demo))
 }
@@ -725,7 +725,7 @@ pub fn split_file_cancellable(
     cancel: &dyn Fn() -> bool,
 ) -> Result<(Vec<Written>, bool), String> {
     let bytes =
-        std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes_with_progress(&bytes, &mut |read, total| {
         progress(SplitProgress {
             fraction: READ_SHARE * read as f32 / total.max(1) as f32,
@@ -743,7 +743,9 @@ pub fn split_file_cancellable(
     };
     let parts = keep.len().max(1);
     let share = (1.0 - READ_SHARE) / parts as f32;
-    let dir = path.parent().ok_or("the demo has no folder")?;
+    let dir = path
+        .parent()
+        .ok_or_else(crate::messages::demo_split::demo_has_no_folder)?;
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
@@ -763,7 +765,7 @@ pub fn split_file_cancellable(
         }
         let seg = segs
             .get(i)
-            .ok_or_else(|| format!("the demo has no map {}", i + 1))?;
+            .ok_or_else(|| crate::messages::demo_split::demo_has_no_map(i + 1))?;
         let start = READ_SHARE + share * k as f32;
         progress(SplitProgress {
             fraction: start,
@@ -772,8 +774,9 @@ pub fn split_file_cancellable(
             part: k + 1,
             parts,
         });
-        let part = extract(&demo, i, &find_bsp)
-            .ok_or_else(|| format!("map {} ({}) could not be cut out", i + 1, seg.map))?;
+        let part = extract(&demo, i, &find_bsp).ok_or_else(|| {
+            crate::messages::demo_split::map_could_not_be_cut_out(i + 1, &seg.map)
+        })?;
         let Some(out) = part
             .write_to_bytes_reusing_source_cancellable(&bytes, cancel)
             .map_err(|e| crate::messages::split_part_not_written(i + 1, &seg.map, e))?
@@ -789,14 +792,13 @@ pub fn split_file_cancellable(
                 parts,
             })
         })
-        .map_err(|e| format!("map {} ({}) did not read back: {e}", i + 1, seg.map))?;
+        .map_err(|e| crate::messages::demo_split::map_did_not_read_back(i + 1, &seg.map, e))?;
         let back_segs = segments(&back);
         if back_segs.len() != 1 || back_segs[0].map != seg.map {
-            return Err(format!(
-                "map {} ({}) read back as {} map(s); nothing more was written",
+            return Err(crate::messages::demo_split::map_read_back_as_other_maps(
                 i + 1,
-                seg.map,
-                back_segs.len()
+                &seg.map,
+                back_segs.len(),
             ));
         }
         if cancel() {
@@ -804,7 +806,7 @@ pub fn split_file_cancellable(
         }
         let target = free_path(dir, &split_name(&stem, &segs, seg));
         std::fs::write(&target, &out)
-            .map_err(|e| format!("could not write {}: {e}", target.display()))?;
+            .map_err(|e| crate::messages::could_not_write(target.display(), e))?;
         written.push(Written {
             index: i,
             path: target.to_string_lossy().to_string(),

@@ -4,7 +4,8 @@
 // startup load. Moved out of main.js (#683), which keeps the lists themselves
 // (pinned folders, capture drives, ...) and hands them over through getState().
 
-import { saveSettings } from './ipc_bridge.js';
+import { saveSettings, logFrontendEvent } from './ipc_bridge.js';
+import { STRINGS } from './strings.js';
 import { getCommandsState, getFastForwardStep, setFastForwardStep } from './capture_pane.js';
 import { renderTimingDiagram } from './timing_diagram.js';
 import { readReviewSettings, applyReviewSettings } from './review_settings.js';
@@ -39,7 +40,19 @@ import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
  *   and currentCaptureMode().
  */
 export function createSettingsSync({ getState, currentCaptureMode }) {
+  // Set when the startup load failed: the form then holds its blank defaults
+  // (Flush Decals off over a saved on, empty paths), so no save may write them
+  // over the file (#1820 review).
+  let loadFailed = false;
+  function settingsLoadFailed() {
+    loadFailed = true;
+  }
+
   async function persistAppSettings() {
+    if (loadFailed) {
+      logFrontendEvent(STRINGS.IPC.SETTINGS_SAVE_SKIPPED);
+      return;
+    }
     const state = getState();
     const hlaePath = document.querySelector('#hlae-path-input')?.value?.trim() || "";
     const hlPath = document.querySelector('#hl-path-input')?.value?.trim() || "";
@@ -54,9 +67,9 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
 
     const resWidth = numberField('#config-res-width', 1280, { integer: true, positive: true });
     const resHeight = numberField('#config-res-height', 720, { integer: true, positive: true });
-    // Defaults on when the element is missing, matching the backend default —
-    // `?? true` rather than `|| false`, which would silently disable it.
-    const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? true;
+    // Off when the element is missing, as a fresh install's backend default
+    // is (#1820).
+    const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? false;
     const captureMode = currentCaptureMode();
     // Derived from the mode, never read from the checkbox — the select is the
     // authority and the checkbox is a compatibility mirror.
@@ -213,7 +226,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     }
   }
 
-  return { persistAppSettings };
+  return { persistAppSettings, settingsLoadFailed };
 }
 
 /**
@@ -307,7 +320,9 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
     if (inputEl) inputEl.value = settings.resolution_height;
   }
   const decalFlushEl = document.querySelector('#config-decal-flush');
-  if (decalFlushEl) decalFlushEl.checked = settings.decal_flush !== false;
+  // The backend always sends the field (a file from before it existed loads
+  // it on, `decal_flush_when_missing`), so only a true ticks the box.
+  if (decalFlushEl) decalFlushEl.checked = settings.decal_flush === true;
   const ffmpegCaptureEl = document.querySelector('#config-ffmpeg-capture');
   if (ffmpegCaptureEl) ffmpegCaptureEl.checked = !!settings.ffmpeg_capture;
   setSelectKeeping(document.querySelector('#config-capture-codec'), settings.ffmpeg_capture_codec, 'utvideo');

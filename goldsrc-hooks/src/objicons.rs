@@ -575,11 +575,13 @@ fn usage() -> String {
          \x20 {COMMAND} <any> default      hand that one back to the default layout\n\
          \x20 All are absolute screen positions, and mean the same thing in a POV\n\
          \x20 demo and while spectating -- which the game's own values do not. The\n\
-         \x20 timer has no x: the game draws it at a fixed one. While spectating,\n\
-         \x20 the default layout puts the icons and timer just below the spectator\n\
-         \x20 bar, or at the top as in a POV demo while the bar is hidden. A scale\n\
-         \x20 grows each from its top-left corner, so offset, xoffset and timer\n\
-         \x20 still say where that corner goes.\n"
+         \x20 timer has no x: the game draws it at a fixed one. The default layout\n\
+         \x20 is the game's; with {below_bar} 1, while spectating, it puts the\n\
+         \x20 icons and timer just below the spectator bar, or at the top as in a\n\
+         \x20 POV demo while the bar is hidden. A scale grows each from its\n\
+         \x20 top-left corner, so offset, xoffset and timer still say where that\n\
+         \x20 corner goes.\n",
+        below_bar = crate::spectator_hud::NAME,
     )
 }
 

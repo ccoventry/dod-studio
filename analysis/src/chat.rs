@@ -2,23 +2,37 @@ use crate::mortality::MortalityState;
 use crate::{AnalyzerEvent, AnalyzerState, time::GameTime};
 use dod::{Team, UserMessage};
 
+/// Which channel a chat line came from.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ChatType {
-    Mm1,    // Public chat
-    Mm2,    // Team chat
-    System, // System message / Console
+    /// Public chat.
+    Mm1,
+    /// Team chat.
+    Mm2,
+    /// A system message or console line.
+    System,
 }
 
+/// One chat or system line of a demo.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChatMessage {
+    /// When the line appeared.
     pub time: GameTime,
+    /// Index of the frame that carried it.
     pub frame_index: usize,
+    /// The channel it came from.
     pub chat_type: ChatType,
+    /// The sender's name; none for a system message.
     pub sender_name: Option<String>,
+    /// The sender's team; none for a system message.
     pub sender_team: Option<Team>,
+    /// Whether the sender was dead when they wrote it.
     pub sender_dead: bool,
+    /// The line as shown, with a system message's token already translated.
     pub text: String,
+    /// The untranslated localization token of a system message.
     pub system_token: Option<String>,
+    /// The values filling the `%s` slots of a system message's token.
     pub system_args: Vec<Option<String>>,
 }
 
@@ -259,6 +273,7 @@ fn is_raw_command(s: &str) -> bool {
     false
 }
 
+/// Turns a system message `token` and its four arguments into the text the game shows, or an empty string when the token is a raw console command.
 pub fn translate_system_message(
     token: &str,
     arg1: Option<&str>,

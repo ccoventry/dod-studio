@@ -2,7 +2,7 @@ SPECTATING (HLTV demos)
   ds_spec_match_pov 0/1
       Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the gun lowering.
   ds_spec_skip_recorded_gun_resets 0/1
-      With ds_spec_match_pov on: drop the gun resets a demo recorded on an HLTV holds (its recorder's own, at each switch of the player he watched), so the gun never snaps to idle in the middle of a draw, shot or reload (on by default).
+      With ds_spec_match_pov on: drop the gun resets a demo recorded on an HLTV holds (its recorder's own, at each switch of the player he watched), so the gun never snaps to idle in the middle of a draw, shot or reload.
   ds_spec_lock 0/1
       Keep the camera on the player you are watching when they die.
   ds_spec_deathcam 0/1
@@ -11,6 +11,10 @@ SPECTATING (HLTV demos)
       Put the camera on a player (number 1-32; ds_hud_deathmsg players lists them).
   ds_spec_hide_bars 0/1
       Hide the spectator bars and everything on them.
+  ds_spec_hud_below_bar 0/1
+      While spectating, put the objectives, their timer, the kill feed and the minimap just below the spectator bar, where the game draws them over it; with ds_spec_hide_bars on, at the top as in a POV demo.
+  ds_spec_fix_chase_culling 0/1
+      HLTV demos: the chase cameras draw the players and models around them, which the game culls from the wrong spot (on some maps nearly everyone goes missing).
   ds_spec_hide_text 0/1
       Hide the camera mode's name ('Free Look', ...) and the green 'Press DUCK for Spectator Menu' (POV deaths too).
   ds_spec_hide_hltv_messages 0/1
@@ -29,18 +33,26 @@ HUD
       Stop a POV demo's recorded TAB presses showing the scoreboard.
   ds_hud_hide_crosshair 0/1
       Hide the crosshair and keep it hidden.
+  ds_hud_ignore_pov_map_keys 0/1
+      POV demos: ignore the recorder's +map and +mapzoom presses. The map never draws in POV playback, but the presses leave _cl_minimap on, which hides the crosshair and the flag row, in later demos too.
+  ds_hud_hide_weapon_list 0/1
+      With hud_fastswitch 1, keep the weapon list off screen while a demo plays, where the recorder's grenade presses can still bring it up. With hud_fastswitch 0 it shows as the player saw it.
   ds_hud_crosshair_scale <n>
       Draw the crosshair n times bigger, for movies at high resolutions (default 1, at most 8).
   ds_hud_crosshair_pixel_perfect 0/1
       Draw the crosshair at exactly its own pixels. With it on at scale 1, gl_spriteblend does nothing to the crosshair (no half pixels to blend); at a bigger ds_hud_crosshair_scale the art is stretched, so gl_spriteblend 1 softens it and 0 keeps its outer edge crisp (where two colours meet inside the art they still blend). Default 0: the game's own stretched draw, the one gl_spriteblend 0 makes bolder; that bold look needs this off.
+  ds_hud_crosshair_follow_dynamic 0/1
+      POV demos: the red crosshair (cl_xhair_style 0) opens while the recorder runs, as cl_dynamic_xhair 1 did when he played; cl_dynamic_xhair 0 still holds it fixed. Default 0: the resting gap, as stock playback shows it.
   ds_hud_crosshair_outline_size <px>
       Draw a border this many pixels thick around the crosshair (default 0, off; at most 8).
   ds_hud_crosshair_outline_color "R G B"
       The crosshair border's colour, three whole numbers 0-255 (default "0 0 0", black).
   ds_hud_hide_voice_menus 0/1
       Hide the numbered voice-command and hand-signal menus a POV demo's player opened.
-  ds_hud_hide_hints 0/1
-      Hide the auto-help hint box in the top-left corner and the machine gun's 'Deploy... to Reload!' prompt.
+  ds_hud_hide_mg_hint 0/1
+      Hide the machine gun's 'Deploy... to Reload!' prompt.
+  ds_hud_hints_follow_ah 0/1
+      Let your own _ah decide whether a demo shows its auto-help hint box in the top-left corner: with this on, _ah 0 hides it. Off, a demo shows its hints as recorded.
   ds_hud_hide_teammate_info 0/1
       Hide the teammate's name and health under the crosshair in POV demos.
   ds_hud_hide_map_text 0/1
@@ -69,7 +81,7 @@ HUD
       Show the sniper scope while a demo plays; in-eye it is the watched player's rifle.
 
 VIEW (POV demos: the recording player's own view)
-  ds_view_use_cl_bob 0/1
+  ds_view_follow_cl_bob 0/1
       POV demos: the view and gun bob by your cl_bob, cl_bobcycle and cl_bobup, as in live play (0: the bob the demo recorded, the recording player's own).
   ds_view_hide_headshot_red_screen 0/1
       No red screen when the player is hit in the head.
@@ -77,6 +89,8 @@ VIEW (POV demos: the recording player's own view)
       No screen shake from grenades going off nearby.
   ds_view_show_own_blood 0-4
       Show the player's own blood when they're hit, which the game skips this close to the camera: 0 the game's own, 2 most of it, 4 all (blocky up close).
+  ds_view_fix_dark_sprites 0/1
+      With gl_spriteblend 0 when the game first loads a sprite, sprites (the crosshair too) no longer draw dark and dotted until the game restarts. Reaches only sprites loaded after it is set: set it before the first demo (the Settings tab keeps it for the next start).
 
 PLAYERS
   ds_player_change_name add id <slot|SteamID|self> [in <demo>,...] to <name>
@@ -84,7 +98,7 @@ PLAYERS
   ds_player_hide_hand_signals 0/1
       Replace players' hand-signal animations.
   ds_player_fix_model_flicker 0/1
-      HLTV demos: strafing players' models no longer flicker round for a frame when the demo clock steps back (on by default).
+      HLTV demos: strafing players' models no longer flicker round for a frame when the demo clock steps back.
   ds_player_overrides 0/1
       Sprays and crosshairs in demos follow DoD Studio's Players table (Configuration > Players); 0 is the game's own. Studio sets it.
   ds_player_spray [<name>|players]
@@ -108,7 +122,13 @@ MAP
   ds_map_reload_lighting
       Read the map's _light.txt again and apply it now, for trying a new scale without reloading the demo.
   ds_map_fix_old_build 0/1
-      Demos recorded on an older build of the map: draw each wall, door and water with the piece it was spawned with, and hide what today's map no longer has (on by default).
+      Demos recorded on an older build of the map: draw each wall, door and water with the piece it was spawned with, and hide what today's map no longer has.
+  ds_map_fix_dark_first_load 0/1
+      Pre-25th Anniversary: the first demo of a session no longer plays with its lighting far too dark. Acts as a map loads, so set it before the demo starts.
+  ds_map_relight_on_gamma 0/1
+      Pre-25th Anniversary: a brightness, gamma or lightgamma change relights the map at once, as the 25th Anniversary engine does, so the world matches the players. Takes effect at the next change.
+  ds_map_fix_forcehltv_models 0/1
+      A POV demo played as HLTV (dem_forcehltv 1): draw the map's own models (sandbags, banisters, a tank), which the game leaves out there. Turned off, they go at the next map load.
 
 SOUND
   ds_sound_mute_voice_commands 0/1
@@ -118,7 +138,7 @@ SOUND
   ds_sound_mute_flag_capture 0/1
       Silence the map's point-captured announcements, and also its objective-secured ones (dod_escape's).
   ds_sound_restore_gunshots 0/1
-      HLTV and POV demos: play the gunshots a demo left silent, every player's, the recorder's too (on by default).
+      HLTV and POV demos: play the gunshots a demo left silent, every player's, the recorder's too.
   ds_sound_headshot_farther 0/1
       Hear a headshot (player/helmet_hit.wav) twice as far away: it fades half as fast with distance.
   ds_sound_headshot_pov_farther 0/1
@@ -217,7 +237,7 @@ DEBUG
   ds_debug_log_texture_loads 0/1
       Log every HD texture load.
   ds_debug_log_view_bob 0/1
-      Log the live and recorded bob every frame (ds_view_use_cl_bob).
+      Log the live and recorded bob every frame (ds_view_follow_cl_bob).
   ds_debug_log_server_sounds 0/1
       Log every sound the server sends, and whether ds_sound_mute_victory_music or ds_sound_mute_flag_capture muted it.
   ds_debug_keep_detail_cache 0/1

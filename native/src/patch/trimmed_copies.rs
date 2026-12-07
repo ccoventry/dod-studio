@@ -279,7 +279,7 @@ fn read_map(demo: &Path, engine: &Engine) -> MapFile {
         None => Ok(None),
         Some(path) => std::fs::read(&path)
             .map(Some)
-            .map_err(|e| format!("{}: {e}", path.display())),
+            .map_err(|e| crate::messages::path_failed(path.display(), e)),
     };
     MapFile {
         tag: map_tag(bytes.as_ref().ok().and_then(|b| b.as_deref())),
@@ -346,7 +346,10 @@ fn save_map_marker(path: &Path, map_tag: &str) {
 /// the new map beside it would have it reused with the wrong map for good.
 fn store_copy(path: &Path, bytes: &[u8], map_tag: &str) -> Result<(), TrimError> {
     let saved = save_copy(path, bytes).map_err(|e| {
-        TrimError::CheckFailed(format!("it could not be saved to {}: {e}", path.display()))
+        TrimError::CheckFailed(crate::messages::trimmed_copies::could_not_be_saved(
+            path.display(),
+            e,
+        ))
     })?;
     if saved {
         save_map_marker(path, map_tag);

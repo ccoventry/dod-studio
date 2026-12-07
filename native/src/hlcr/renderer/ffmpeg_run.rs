@@ -190,13 +190,12 @@ pub(super) async fn run_to_end(
                 .code()
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "Unknown".to_string());
-            RunEnd::Failed(format!(
-                "FFmpeg failed with exit code: {}. Log: {}",
-                exit_code,
-                err_log.as_deref().unwrap_or("")
+            RunEnd::Failed(crate::messages::render::ffmpeg_failed(
+                &exit_code,
+                err_log.as_deref().unwrap_or(""),
             ))
         }
-        Err(e) => RunEnd::Lost(format!("Failed to wait for FFmpeg: {}", e)),
+        Err(e) => RunEnd::Lost(crate::messages::render::ffmpeg_wait_failed(e)),
     }
 }
 
@@ -219,9 +218,9 @@ fn ffmpeg_command(job: &RenderJob, args: Vec<String>, cwd: &Path) -> Command {
 /// there is no FFmpeg at all, the OS error otherwise.
 fn spawn_error_text(e: &std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
-        "FFmpeg not found. Please install FFmpeg or set a custom path in Settings.".to_string()
+        crate::messages::render::ffmpeg_not_installed()
     } else {
-        format!("Failed to spawn FFmpeg process: {}", e)
+        crate::messages::render::ffmpeg_would_not_start(e)
     }
 }
 

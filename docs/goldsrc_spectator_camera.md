@@ -7,8 +7,8 @@ how high the in-eye camera is when that player goes prone (#329, second) and
 as he crouches (#1144, third), and what it shows when he dies (#709,
 fourth). The first two were
 `goldsrc_spectator_follow.md` and `goldsrc_spectator_eye_height.md`. A fourth,
-always on, makes the chase cameras draw the players around them (#918, last
-section).
+`ds_spec_fix_chase_culling` (off by default, #1822), makes the chase cameras
+draw the players around them (#918, last section).
 
 ---
 
@@ -542,8 +542,10 @@ from a solid leaf), but players after free roaming.
 `V_CalcRefdef`. In a chase mode of an HLTV demo, on the main view (not a
 picture-in-picture inset), it writes the camera's position into `simorg`, so
 entities are culled from the camera, as the world is. No code is patched and
-`hw.dll` is not touched, so there is no per-build table. On by default;
-`GOLDSRC_HOOKS_CHASE_PVS=0` turns it off.
+`hw.dll` is not touched, so there is no per-build table. Off by default, like
+every change to a demo's picture (#1822): `ds_spec_fix_chase_culling 1` turns
+it on, mid-demo too. `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for the session
+whatever the cvar says.
 
 Checked on PRE and POST (2026-10-22): `wsod25-po_r4_up_ko_f-soul_under_harr_h2`
 (`dod_harrington`) from first person into locked chase, two target switches

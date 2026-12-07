@@ -311,6 +311,7 @@ mod tests {
             crate::spectator_text::NAME,
             crate::plugin_text::NAME,
             crate::teammate_info::NAME,
+            crate::mg_reload_hint::NAME,
             crate::hint_panel::NAME,
             crate::strafe_twitch::NAME,
             missing_shots::NAME,
@@ -319,6 +320,14 @@ mod tests {
             crate::map_wind::NAME,
             crate::nameplates::NAME,
             crate::map_old_build::NAME,
+            crate::lightmap_gamma::NAME,
+            crate::lightmap_rebuild::NAME,
+            crate::env_models::NAME,
+            crate::spectator_hud::NAME,
+            crate::spectator_chase_pvs::NAME,
+            crate::pov_map_keys::NAME,
+            crate::sprite_blend::NAME,
+            crate::weapon_list::NAME,
         ];
         let mut all: Vec<String> = Vec::new();
         for entry in std::fs::read_dir("src")
@@ -371,9 +380,14 @@ mod tests {
     /// The settings that change what a demo shows, so `install` registers
     /// them at `0` as the game plays a demo (#1770): each name with the
     /// default it must be registered with, as the source spells both.
-    const STOCK_LOOK: [(&str, &str); 2] = [
+    const STOCK_LOOK: [(&str, &str); 4] = [
+        (
+            "crate::mg_reload_hint::NAME",
+            "crate::mg_reload_hint::DEFAULT",
+        ),
         ("crate::hint_panel::NAME", "crate::hint_panel::DEFAULT"),
         ("crate::demo_scope::NAME", "crate::demo_scope::DEFAULT"),
+        ("pov_gap::NAME", "pov_gap::DEFAULT"),
     ];
 
     /// `install` is not callable from a test (it needs the engine), so its

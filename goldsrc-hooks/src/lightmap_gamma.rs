@@ -29,10 +29,10 @@
 //!
 //! ## The fix
 //!
-//! A detour on `GL_BuildLightmaps`' entry calls `V_CheckGamma` first. It is the
-//! engine's own check, cdecl with no arguments, and does nothing unless a cvar
-//! changed since it last ran, so every map load builds its lightmaps from the
-//! cvars as they are. That covers every path to `GL_BuildLightmaps`: a map
+//! A detour on `GL_BuildLightmaps`' entry calls `V_CheckGamma` first, through
+//! [`before_build`], while [`NAME`] is on. It is the engine's own check, cdecl
+//! with no arguments, and does nothing unless a cvar changed since it last
+//! ran, so every map load builds its lightmaps from the cvars as they are. That covers every path to `GL_BuildLightmaps`: a map
 //! load (`R_NewMap`), and the `sv_cheats` clamp's rebuild when it forces
 //! `lightgamma` up to 1.8, which has the same stale-table problem.
 //!
@@ -44,9 +44,15 @@
 //! (build 7561, 1,622,704 bytes: the same code a little lower, `V_CheckGamma`
 //! at +0xbf790 without the 2020 build's cvar clamp, `GL_BuildLightmaps`
 //! +0x48a50); elsewhere the signatures don't match and it logs "not
-//! installed". On by default, since it only
-//! makes the first map match every later one;
-//! `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` turns it off.
+//! installed".
+//!
+//! Its own switch, [`NAME`], off by default: it changes how the first map
+//! looks, and every change to a demo's picture is opt-in (#1822). The detour
+//! is in either way and reads the cvar at each map load, so the cvar must be
+//! on before the map loads to reach it (the Settings tab saves it for the
+//! next start); a change mid-demo shows from the next map load.
+//! `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` installs nothing for the session, whatever
+//! the cvar says.
 //! `tools/verify_lightmap_gamma_offsets.py` checks every fact above against
 //! the binary.
 //!
@@ -71,7 +77,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::detour;
+use crate::names::console_name;
 use crate::scan;
+use crate::setting::Setting;
+
+/// The switch: 1 refreshes the gamma tables before a map's lightmaps are
+/// built.
+pub const NAME: &str = console_name!("map_fix_dark_first_load");
+
+/// The cvar, or its default (off) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, false);
 
 /// `GL_BuildLightmaps`' entry: the prologue the stub reproduces, then the
 /// `memset` of the lightmap allocation blocks (0x8000 bytes). Unique.
@@ -111,11 +126,14 @@ const CHECKS: [Check; 2] = [
     },
 ];
 
-/// Whether to install at all -- `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` turns it off.
+/// Whether to install at all -- `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` turns it off
+/// for the session, whatever [`SETTING`] says.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
-/// `V_CheckGamma`'s address, which the stub calls through.
+/// `V_CheckGamma`'s address, which [`before_build`] calls.
 static CHECK_GAMMA: AtomicUsize = AtomicUsize::new(0);
+/// [`before_build`]'s address, which the stub calls through.
+static BEFORE_BUILD: AtomicUsize = AtomicUsize::new(0);
 /// Where the stub jumps back to: the instruction after the stolen bytes.
 static RESUME: AtomicUsize = AtomicUsize::new(0);
 /// Lightmap builds that found the tables stale and refreshed them first.
@@ -128,29 +146,40 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 static DETOUR: Mutex<Option<detour::Detour>> = Mutex::new(None);
 
 /// The stub, hand-assembled. At entry nothing is in a register a cdecl
-/// callee must keep, so `V_CheckGamma` may clobber eax/ecx/edx freely.
+/// callee must keep, so [`before_build`] may clobber eax/ecx/edx freely.
 ///
 /// ```asm
-///         call dword ptr [CHECK_GAMMA]   ; 1 when it rebuilt the tables
-///         test eax, eax
-///         jz   .build
-///         lock inc dword ptr [REFRESHED]
-/// .build: push ebp; mov ebp, esp; push ecx; push ebx
+///         call dword ptr [BEFORE_BUILD]
+///         push ebp; mov ebp, esp; push ecx; push ebx
 ///         jmp  dword ptr [RESUME]
 /// ```
-fn stub(check_gamma: usize, refreshed: usize, resume: usize) -> Vec<u8> {
-    const BUILD: usize = 17;
+fn stub(before_build: usize, resume: usize) -> Vec<u8> {
     let mut code = vec![0xff, 0x15]; // call dword ptr [abs32]
-    code.extend_from_slice(&(check_gamma as u32).to_le_bytes());
-    code.extend_from_slice(&[0x85, 0xc0]); // test eax, eax
-    code.extend_from_slice(&[0x74, (BUILD - 10) as u8]); // jz .build
-    code.extend_from_slice(&[0xf0, 0xff, 0x05]); // lock inc dword ptr [abs32]
-    code.extend_from_slice(&(refreshed as u32).to_le_bytes());
-    debug_assert_eq!(code.len(), BUILD);
+    code.extend_from_slice(&(before_build as u32).to_le_bytes());
     code.extend_from_slice(&STOLEN);
     code.extend_from_slice(&[0xff, 0x25]); // jmp dword ptr [abs32]
     code.extend_from_slice(&(resume as u32).to_le_bytes());
     code
+}
+
+type CheckGammaFn = unsafe extern "C" fn() -> i32;
+
+/// Runs at `GL_BuildLightmaps`' entry, on the engine's thread: while [`NAME`]
+/// is on, has the engine's own `V_CheckGamma` bring the gamma tables up to
+/// date first, and counts the builds that found them stale.
+unsafe extern "C" fn before_build() {
+    if !SETTING.on() {
+        return;
+    }
+    let check = CHECK_GAMMA.load(Ordering::Acquire);
+    if check == 0 {
+        return;
+    }
+    // Safety: `V_CheckGamma`, found by its unique signature; cdecl with no
+    // arguments, returning 1 when it rebuilt the tables.
+    if unsafe { std::mem::transmute::<usize, CheckGammaFn>(check)() } != 0 {
+        REFRESHED.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Patches `GL_BuildLightmaps` in the loaded `hw.dll`. A second call does
@@ -202,12 +231,12 @@ fn install_at(base: usize) -> Result<(detour::Detour, usize, usize), String> {
         ));
     }
     CHECK_GAMMA.store(check, Ordering::Release);
-    RESUME.store(build + STOLEN.len(), Ordering::Release);
-    let code = stub(
-        CHECK_GAMMA.as_ptr() as usize,
-        REFRESHED.as_ptr() as usize,
-        RESUME.as_ptr() as usize,
+    BEFORE_BUILD.store(
+        before_build as unsafe extern "C" fn() as usize,
+        Ordering::Release,
     );
+    RESUME.store(build + STOLEN.len(), Ordering::Release);
+    let code = stub(BEFORE_BUILD.as_ptr() as usize, RESUME.as_ptr() as usize);
     // Safety: the span was checked byte for byte above, and nothing branches
     // into it -- checked by tools/verify_lightmap_gamma_offsets.py.
     let detour = unsafe { detour::install(build, STOLEN.len(), &code) }?;
@@ -247,7 +276,8 @@ pub fn poll() {
 pub fn status_line() -> Option<String> {
     INSTALLED.load(Ordering::Relaxed).then(|| {
         format!(
-            "first-load lighting fix: on, refreshed stale gamma tables before {} lightmap build(s)",
+            "first-load lighting fix ({NAME}): {}, refreshed stale gamma tables before {} lightmap build(s)",
+            if SETTING.on() { "on" } else { "off" },
             REFRESHED.load(Ordering::Relaxed)
         )
     })
@@ -261,16 +291,19 @@ mod tests {
     fn the_stub_assembles_to_what_the_comment_claims() {
         #[rustfmt::skip]
         assert_eq!(
-            stub(0x1111_1111, 0x2222_2222, 0x3333_3333),
+            stub(0x1111_1111, 0x3333_3333),
             vec![
-                0xff, 0x15, 0x11, 0x11, 0x11, 0x11,       //  0 call dword [CHECK_GAMMA]
-                0x85, 0xc0,                               //  6 test eax, eax
-                0x74, 0x07,                               //  8 jz   .build (17)
-                0xf0, 0xff, 0x05, 0x22, 0x22, 0x22, 0x22, // 10 lock inc [REFRESHED]
-                0x55, 0x8b, 0xec, 0x51, 0x53,             // 17 .build: the stolen bytes
-                0xff, 0x25, 0x33, 0x33, 0x33, 0x33,       // 22 jmp dword [RESUME]
+                0xff, 0x15, 0x11, 0x11, 0x11, 0x11,       //  0 call dword [BEFORE_BUILD]
+                0x55, 0x8b, 0xec, 0x51, 0x53,             //  6 the stolen bytes
+                0xff, 0x25, 0x33, 0x33, 0x33, 0x33,       // 11 jmp dword [RESUME]
             ]
         );
+    }
+
+    /// #1822: off by default.
+    #[test]
+    fn off_by_default() {
+        assert!(!SETTING.fallback.load(Ordering::Relaxed));
     }
 
     #[test]

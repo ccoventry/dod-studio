@@ -290,7 +290,7 @@ pub async fn find_protocol47_demos_cmd(
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let folder = PathBuf::from(&folder);
         if !folder.is_dir() {
-            return Err(msg::not_a_folder(folder.display()));
+            return Err(crate::messages::not_a_folder(folder.display()));
         }
         let started = Instant::now();
         native::log_markdown(&msg::scan_started(folder.display(), recursive));

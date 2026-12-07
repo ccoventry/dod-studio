@@ -198,7 +198,8 @@ at +0x150). All three inputs are things a spectator sees, so this is not
 prediction-only state: `crosshair_gap.rs` points the draw's gap call
 (`client+0x2cda9`) at a hook, and while spectating `spectator_crosshair_gap.rs`
 works the gap out for the watched player. In a POV demo the hook runs the
-game's own function with the recorded velocity (below); in live play it is
+game's own function with the recorded velocity when
+`ds_hud_crosshair_follow_dynamic` is on (below); in live play it is
 the game's own, untouched.
 
 | input | POV | spectated, from |
@@ -233,7 +234,8 @@ level) does not widen it, and neither does a plain fall, which POV's 3D
 velocity would. The easing runs per frame, as in POV, so the arms move at the
 frame rate in both.
 
-**A POV demo widens it too (`pov_crosshair_gap.rs`).** The game reads the
+**A POV demo widens it too, with `ds_hud_crosshair_follow_dynamic 1`
+(`pov_crosshair_gap.rs`, off by default, #1823).** The game reads the
 speed from the velocity at `client+0x1080f8`, and its one writer is
 `HUD_WeaponsPostThink` (`client+0x12360`), copying in the client's own
 prediction, which does not run while a demo plays. So the stock game keeps a
@@ -244,7 +246,10 @@ rush (326 frames with the crosshair), where the spectated view of him in
 `CurWeapon`) and the deploy terms (`g_iUser3` and the sandbag flag, from the
 recorded entity state) are recorded and always showed.
 
-While a POV demo plays, the gap call goes to a hook that puts the view's
+At the default `0` the hook leaves the call alone and a POV demo keeps that
+stock resting gap: a moving crosshair changes the demo's look (CLAUDE.md,
+"Stock look by default"). While a POV demo plays with the setting on, the
+gap call goes to a hook that puts the view's
 velocity (`ref_params_s.simvel` at `V_CalcRefdef`, the recorder's predicted
 velocity as recorded) in that slot for one call of the game's own function,
 then puts the old value back. Everything else is the game's: the weapon
@@ -514,7 +519,7 @@ the same picture. At a bigger scale the fitted art is stretched again and
 `customxhair.spr` tile with a black border): fitted, the red arms are 1 px
 and identical at 0 and 1; unfitted, 2 px and solid red at 0, 2 px and
 see-through at 1; the tile's border unfitted is solid black at 0 and a grey
-blur at 1. #467's sprite-upload patch plays no part: with it off and
+blur at 1. #467's sprite-upload patch (`ds_view_fix_dark_sprites`) plays no part: with it off and
 `gl_spriteblend 0` from launch (PRE), the same draws look the same.
 
 With the fit on (`ds_hud_crosshair_pixel_perfect 1`), measured at scale 1

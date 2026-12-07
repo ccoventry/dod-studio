@@ -47,6 +47,7 @@ pub struct BrokenDelta {
     /// The viewdemo clock (the last `SvcTime`) at that frame, in seconds; the
     /// frame's own time before the first `SvcTime`.
     pub time: f32,
+    /// What kind of delta it was.
     pub kind: DeltaKind,
     /// The frame's own `incoming_sequence`.
     pub incoming_seq: i32,
@@ -61,6 +62,7 @@ pub struct IntegrityReport {
     pub frames: usize,
     /// Delta-compressed messages checked (both kinds).
     pub delta_messages: usize,
+    /// Every broken delta found, in frame order.
     pub broken: Vec<BrokenDelta>,
     /// [`BrokenDelta::time`] of the first broken delta.
     pub first_broken_time: Option<f32>,
@@ -70,6 +72,7 @@ pub struct IntegrityReport {
 }
 
 impl IntegrityReport {
+    /// Whether the demo has no broken delta and carries a camera.
     pub fn is_ok(&self) -> bool {
         self.broken.is_empty() && !self.camera.is_missing()
     }

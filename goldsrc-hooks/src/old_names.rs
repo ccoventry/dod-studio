@@ -1,5 +1,6 @@
 //! Every console name the hook registered before #555, with the name that
-//! replaced it (the signed-off table on #555). #555 changed the prefix
+//! replaced it (the signed-off table on #555), and the few `ds_` names
+//! renamed since (at the end). #555 changed the prefix
 //! (`dodstudio_` to `ds_`) and put the area a name belongs to second
 //! (`ds_hud_hide_scoreboard`), so a new name is not the old one with the
 //! prefix swapped: it comes from this table.
@@ -14,9 +15,16 @@
 //! No `use` and no other item here: `native` compiles this file as a module
 //! of its own.
 
-/// (old name, new name), sorted by old name. Frozen: a name added since #555
-/// never had an old one. A name since retired leaves the table with it:
-/// `dodstudio_hide_hudelement` went with `ds_hud_hide_element` (#342).
+/// (old name, new name): the #555 names sorted by old name, then the `ds_`
+/// names renamed since, oldest first. The #555 part is frozen: a name added
+/// since #555 never had a `dodstudio_` one. A name since retired leaves the
+/// table with it: `dodstudio_hide_hudelement` went with
+/// `ds_hud_hide_element` (#342). `ds_hud_hide_hints` hid the hint box and
+/// the MG reload prompt; since #1819 the hint box has
+/// `ds_hud_hints_follow_ah`, so the name went to the prompt's setting.
+/// A name renamed again points every older name straight at its newest
+/// one (`dodstudio_pov_live_bob` and `ds_view_use_cl_bob` both give
+/// `ds_view_follow_cl_bob`, #1847), since a lookup is one step.
 pub const OLD_NAMES: &[(&str, &str)] = &[
     ("dodstudio_allow_shaders", "ds_map_allow_shaders"),
     ("dodstudio_batch", "ds_capture_batch"),
@@ -89,7 +97,7 @@ pub const OLD_NAMES: &[(&str, &str)] = &[
     ("dodstudio_overviewmap", "ds_hud_overview_layout"),
     ("dodstudio_panel", "ds_ui_panel"),
     ("dodstudio_player_overrides", "ds_player_overrides"),
-    ("dodstudio_pov_live_bob", "ds_view_use_cl_bob"),
+    ("dodstudio_pov_live_bob", "ds_view_follow_cl_bob"),
     ("dodstudio_reload_demo", "ds_demo_reload"),
     ("dodstudio_remember_window_layout", "ds_ui_remember_layout"),
     ("dodstudio_resizable_windows", "ds_ui_resizable_windows"),
@@ -113,4 +121,6 @@ pub const OLD_NAMES: &[(&str, &str)] = &[
         "ds_capture_stay_behind",
     ),
     ("dodstudio_viewdemo_in_panel", "ds_ui_viewdemo_in_panel"),
+    ("ds_hud_hide_hints", "ds_hud_hide_mg_hint"),
+    ("ds_view_use_cl_bob", "ds_view_follow_cl_bob"),
 ];
