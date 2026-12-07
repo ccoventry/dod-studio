@@ -295,11 +295,17 @@ pub fn install() {
     {
         use crate::crosshair_outline as outline;
         use crate::crosshair_scale as scale;
+        use crate::pov_crosshair_gap as pov_gap;
         use crate::spec_xray::colour;
         if let Some(pixel_perfect) =
             register(scale::PIXEL_PERFECT.name, scale::PIXEL_PERFECT_DEFAULT)
         {
             scale::PIXEL_PERFECT.set_cvar(pixel_perfect);
+        }
+        // Off by default: a moving crosshair changes a POV demo's look
+        // (#1823).
+        if let Some(dynamic) = register(pov_gap::NAME, pov_gap::DEFAULT) {
+            pov_gap::DYNAMIC.set_cvar(dynamic);
         }
         if let Some(size) = register(outline::SIZE_NAME, "0") {
             outline::SIZE.set(size);

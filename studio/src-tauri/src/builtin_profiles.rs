@@ -44,6 +44,9 @@ const CLEAN_CLIPS: &[&str] = &[
     "ds_hud_hide_voice_menus 1",
     "ds_hud_hide_mg_hint 1",
     "ds_hud_hide_crosshair 0",
+    // A POV demo's red crosshair opens while the recorder runs, as it did
+    // live (#1823).
+    "ds_hud_crosshair_follow_dynamic 1",
     "ds_hud_hide_map_text 1",
     "ds_hud_hide_clan_text 1",
     "ds_hud_hide_center_text 1",
@@ -69,7 +72,7 @@ const CLEAN_CLIPS: &[&str] = &[
 /// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the fourth
 /// entry is that version, with `ds_view_use_cl_bob 0`). A copy equal to any of
 /// these was never changed by the user. The newest entry is the version with
-/// `ds_hud_hide_hints 1`, before #1819.
+/// `ds_hud_hide_mg_hint 1`, before #1823 added `ds_hud_crosshair_follow_dynamic 1`.
 const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
     &[
         "r_decals 256",
@@ -179,6 +182,34 @@ const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
         "ds_hud_hide_scoreboard 1",
         "ds_hud_hide_voice_menus 1",
         "ds_hud_hide_hints 1",
+        "ds_hud_hide_crosshair 0",
+        "ds_hud_hide_map_text 1",
+        "ds_hud_hide_clan_text 1",
+        "ds_hud_hide_center_text 1",
+        "ds_hud_show_scope 1",
+        "ds_hud_overview_players 0",
+        "ds_hud_overview_team_marker 0",
+        "ds_hud_overview_hide_speaker 0",
+        "ds_view_use_cl_bob 1",
+        "ds_view_hide_headshot_red_screen 1",
+        "ds_view_hide_screen_shake 1",
+        "ds_player_hide_hand_signals 0",
+        "ds_sound_mute_voice_commands 0",
+        "ds_sound_mute_victory_music 0",
+        "ds_sound_mute_flag_capture 0",
+        "ds_map_allow_shaders 0",
+    ],
+    &[
+        "r_decals 256",
+        "mirv_fov 90",
+        "ds_spec_match_pov 1",
+        "ds_spec_hide_hltv_messages 1",
+        "ds_spec_hide_bars 1",
+        "ds_spec_deathcam 0",
+        "ds_spec_hide_text 1",
+        "ds_hud_hide_scoreboard 1",
+        "ds_hud_hide_voice_menus 1",
+        "ds_hud_hide_mg_hint 1",
         "ds_hud_hide_crosshair 0",
         "ds_hud_hide_map_text 1",
         "ds_hud_hide_clan_text 1",
