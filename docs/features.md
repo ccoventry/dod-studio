@@ -199,7 +199,7 @@ A batch that cannot run this way (no hook DLL, or a demo whose kills still have 
 
 Nothing in your original demo changes. The app writes:
 
-- `dod/dodstudio_primer.dem`, only when the batch launches without the hook DLL: a copy of the first demo that plays for 500 frames and then chains to the first real job. It exists because the first demo of a game session renders too dark. With the hook DLL there is no primer (#365): its `lightmap_gamma` fixes the lighting on PRE (#397; the 25th Anniversary build never had the bug), and the first demo is sent over its pipe after `config.cfg`/`movie.cfg` have run (#705).
+- `dod/dodstudio_primer.dem`, only when the batch launches without the hook DLL: a copy of the first demo that plays for 500 frames and then chains to the first real job. It exists because the first demo of a game session renders too dark. With the hook DLL there is no primer (#365): the first demo is sent over its pipe after `config.cfg`/`movie.cfg` have run (#705), which plays it at full brightness on PRE (measured in #1822), and `ds_map_fix_dark_first_load 1` (off by default) also fixes a demo named at launch (#397; the 25th Anniversary build never had the bug).
 - `dod/dodstudio_chain_NN.dem`: one patched copy per demo and player. Each carries:
   - your Initial Commands plus the app's own (`mirv_movie_fps`, OBS frame pacing, and `r_decals` when the decal flush needs it and you did not set it);
   - per block: return to normal speed, sync audio, point `mirv_movie_filename` at the block's folder, start recording, stop recording, fast-forward again;
