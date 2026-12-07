@@ -217,7 +217,7 @@ export function createObsCaptureTest({ getState, persist }) {
     } catch (err) {
       return { rate, error: stopRequested ? STRINGS.OBS_TEST.STOPPED : String(err) };
     } finally {
-      obsTestCancel().catch(() => {});
+      obsTestCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
       if (takeFolder) {
         step(prefix + STRINGS.OBS_TEST.DELETING);
         await obsTestDeleteTake(takeFolder).catch((err) => console.error('OBS test: delete the clip:', err));
@@ -288,7 +288,7 @@ export function createObsCaptureTest({ getState, persist }) {
     } finally {
       // OBS's profile was set to each rate in turn: back to the user's.
       step(STRINGS.OBS_TEST.RESTORING);
-      await runObsConnectionTest({ auto: true }).catch(() => {});
+      await runObsConnectionTest({ auto: true }).catch(() => {}); // best-effort re-check of the connection; it can be run again
       setRunning(false);
     }
   });
@@ -328,8 +328,8 @@ export function createObsCaptureTest({ getState, persist }) {
   stopBtn.addEventListener('click', () => {
     stopRequested = true;
     stopBtn.disabled = true;
-    obsTestCancel().catch(() => {});
-    if (batchActive) cancelCaptureBatch().catch(() => {});
+    obsTestCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
+    if (batchActive) cancelCaptureBatch().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
 
   applyBtn.addEventListener('click', () => {
@@ -340,7 +340,7 @@ export function createObsCaptureTest({ getState, persist }) {
     if (persist) persist();
     showResult([...resultEl.textContent.split('\n'), STRINGS.OBS_TEST.applied(applyRate)], 'steady');
     applyBtn.hidden = true;
-    runObsConnectionTest({ auto: true }).catch(() => {});
+    runObsConnectionTest({ auto: true }).catch(() => {}); // best-effort re-check of the connection; it can be run again
   });
 
   return { isRunning: () => running };

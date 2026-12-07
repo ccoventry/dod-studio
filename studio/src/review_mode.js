@@ -120,7 +120,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       // Launch Preview or a seek sent during a review (#880): the game
       // refused it, so say why and offer the way out.
       showToast(STRINGS.REVIEW.refusedToast(e.command), 'warning', 8000, {
-        action: { label: STRINGS.REVIEW.STOP, onClick: () => stopHighlightReview().catch(() => {}) },
+        action: { label: STRINGS.REVIEW.STOP, onClick: () => stopHighlightReview().catch(() => {}) }, // best-effort cancel: the job ends or fails by itself, nothing to add
       });
     }
   }).catch((err) => console.error('[review] could not listen for answers:', err));
@@ -211,7 +211,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       answers = 0;
       if (repeats > 0) logFrontendEvent(STRINGS.SAME_HIGHLIGHT.reviewLeftOutLog(repeats));
       showToast(STRINGS.REVIEW.startedToast(started.count, started.launched, skipped), 'success', 8000, {
-        action: { label: STRINGS.REVIEW.STOP, onClick: () => stopHighlightReview().catch(() => {}) },
+        action: { label: STRINGS.REVIEW.STOP, onClick: () => stopHighlightReview().catch(() => {}) }, // best-effort cancel: the job ends or fails by itself, nothing to add
       });
       return null;
     } catch (err) {

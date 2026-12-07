@@ -152,7 +152,7 @@ export function initOverviewsPane() {
     const snapshot = edits;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      overviewSaveEdits(map, snapshot).catch(() => {});
+      overviewSaveEdits(map, snapshot).catch((err) => showToast(STRINGS.OVERVIEWS.saveFailed(err), 'error'));
       const entry = maps.find((m) => m.name === map);
       if (entry && !entry.has_edits) {
         entry.has_edits = true;

@@ -96,10 +96,10 @@ export function createP47ConvertPane() {
 
   listen('p47_scan_progress', (event) => {
     if (scanning) showProgress(scanProgressView(event.payload));
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
   listen('p47_convert_progress', (event) => {
     if (running) showProgress(progressView(running, event.payload));
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   /** Shows the last check of converts cut short, once: a toast when it
    *  finished or put back anything, and the steps that still wait. The
@@ -117,7 +117,7 @@ export function createP47ConvertPane() {
     if (toast) showToast(toast.text, toast.type, 10000);
     drawWaiting(summary.waiting || []);
   }
-  listen('p47_recovered', showRecovery).catch(() => {});
+  listen('p47_recovered', showRecovery).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   /** The steps cut short that wait (their files away or in use), each with
    *  its reason and a Forget for one that will never come back. */
@@ -194,7 +194,7 @@ export function createP47ConvertPane() {
   // The tab's Find lists both kinds; its Cancel stops this search too.
   findBtn.addEventListener('click', find);
   cancelBtn?.addEventListener('click', () => {
-    if (scanning) cancelProtocol47Scan().catch(() => {});
+    if (scanning) cancelProtocol47Scan().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
   runCancelBtn?.addEventListener('click', () => {
     if (!running) return;
