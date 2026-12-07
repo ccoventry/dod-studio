@@ -76,6 +76,7 @@ mod scan_manager;
 mod settings_backup;
 mod settings_cmd;
 mod settings_keep;
+mod settings_load;
 mod settings_manager;
 mod settings_migrations;
 mod take_checks_manager;
@@ -367,6 +368,7 @@ pub fn run() {
             settings_cmd::get_settings,
             settings_cmd::save_settings,
             settings_cmd::take_unread_settings_notice,
+            settings_cmd::take_settings_reset_notice,
             settings_cmd::builtin_command_profiles,
             project_session_cmd::save_project_session,
             project_session_cmd::load_project_session,

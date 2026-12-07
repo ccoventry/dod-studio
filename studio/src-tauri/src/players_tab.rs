@@ -67,7 +67,7 @@ pub fn crosshair_sprite_image(
         return Err(crate::messages::not_a_sprite_file_name(&sprite));
     }
     let dir = game_dir(&game_path, &game_folder)
-        .ok_or_else(|| "set the Half-Life executable and game folder first".to_string())?;
+        .ok_or_else(crate::messages::game_setup::set_the_executable_and_folder_first)?;
     player_overrides::sprite_image(&player_overrides::sprite_path(&dir, sprite.trim()))
 }
 
@@ -83,7 +83,7 @@ pub fn add_crosshair_file(
     name: String,
 ) -> Result<String, String> {
     let dir = game_dir(&game_path, &game_folder)
-        .ok_or_else(|| "set the Half-Life executable and game folder first".to_string())?;
+        .ok_or_else(crate::messages::game_setup::set_the_executable_and_folder_first)?;
     native::crosshair_import::import_crosshair(&dir, Path::new(&source), &name)
         .map_err(|e| e.to_string())
 }

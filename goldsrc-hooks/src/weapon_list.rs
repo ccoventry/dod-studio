@@ -1,8 +1,11 @@
-//! `hud_fastswitch 1` keeps the weapon-selection list (the column of weapon
-//! icons on the middle right) off screen while a demo plays (#1032). With
-//! `hud_fastswitch 0` playback shows the list as the recording player saw
-//! it, and live play is left as shipped either way. The weapon still
-//! switches as recorded; only the list is not drawn.
+//! `ds_hud_hide_weapon_list 1` with `hud_fastswitch 1` keeps the
+//! weapon-selection list (the column of weapon icons on the middle right) off
+//! screen while a demo plays (#1032). With `hud_fastswitch 0` playback shows
+//! the list as the recording player saw it, and live play is left as shipped
+//! either way. The weapon still switches as recorded; only the list is not
+//! drawn. Its own switch, off by default: a stock cvar is not a switch for a
+//! change to a demo's picture (#1822). Read every frame, so it can be switched
+//! mid-demo.
 //!
 //! ## What brings the list up in playback
 //!
@@ -55,15 +58,22 @@
 //! on the `xor`, so the function always returns without drawing. The opcode
 //! stays, and nothing that selects a weapon is touched: `gpActiveSel`,
 //! `SelectSlot`, the `+attack` pick in `CHudAmmo::Think` all run as shipped.
-//! [`poll`] writes it only while a demo plays with `hud_fastswitch` on, and
-//! puts the shipped byte back the frame either stops being true, so live
-//! play is left as shipped.
+//! [`poll`] writes it only while a demo plays with [`NAME`] and
+//! `hud_fastswitch` on, and puts the shipped byte back the frame any of them
+//! stops being true, so live play is left as shipped.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine::{self};
+use crate::names::console_name;
 use crate::scan;
-use crate::setting::Cvar;
+use crate::setting::{Cvar, Setting};
+
+/// The switch: 1 hides the list in playback while `hud_fastswitch` is 1.
+pub const NAME: &str = console_name!("hud_hide_weapon_list");
+
+/// The cvar, or its default (off) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, false);
 
 /// The stock cvar this follows. Registered by `client.dll` (`gHUD+0x6e2b8`
 /// caches its pointer), looked up by name.
@@ -97,10 +107,10 @@ static ACTIVE_SEL: AtomicUsize = AtomicUsize::new(0);
 /// So a failure is reported once, not every frame.
 static COMPLAINED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the list should be kept off screen: only in demo playback, and
-/// only for a viewer who chose fast switch.
-fn should_hide(playing_demo: bool, fastswitch: bool) -> bool {
-    playing_demo && fastswitch
+/// Whether the list should be kept off screen: only in demo playback, only
+/// with [`NAME`] on, and only for a viewer who chose fast switch.
+fn should_hide(playing_demo: bool, setting: bool, fastswitch: bool) -> bool {
+    playing_demo && setting && fastswitch
 }
 
 /// The byte `apply` wants at the displacement, or an error naming a byte
@@ -167,21 +177,20 @@ fn apply(hide: bool) -> Result<(), String> {
     }
     if hide != HIDDEN.swap(hide, Ordering::Relaxed) {
         unsafe {
-            crate::debug::report(&format!(
-                "weapon_list: {}",
-                if hide {
-                    "demo playback with hud_fastswitch 1, the weapon list is not drawn"
-                } else {
-                    "the weapon list draws as shipped"
-                }
-            ))
+            crate::debug::report(&if hide {
+                format!(
+                    "weapon_list: demo playback with {NAME} 1 and hud_fastswitch 1, the weapon list is not drawn"
+                )
+            } else {
+                "weapon_list: the weapon list draws as shipped".to_string()
+            })
         };
     }
     Ok(())
 }
 
 /// Called every frame from `commands::poll`: hides the list while a demo
-/// plays with `hud_fastswitch` on, and puts it back otherwise. Until the
+/// plays with [`NAME`] and `hud_fastswitch` on, and puts it back otherwise. Until the
 /// first time that holds, `client.dll` stays exactly as shipped.
 pub fn poll() {
     if engine::client_module_base().is_none() {
@@ -190,7 +199,7 @@ pub fn poll() {
     let Some(fastswitch) = fastswitch_on() else {
         return;
     };
-    let hide = should_hide(crate::spray_hltv::playing_demo(), fastswitch);
+    let hide = should_hide(crate::spray_hltv::playing_demo(), SETTING.on(), fastswitch);
     if (hide || HIDDEN.load(Ordering::Relaxed))
         && let Err(why) = apply(hide)
         && !COMPLAINED.swap(true, Ordering::Relaxed)
@@ -214,13 +223,13 @@ pub fn status_line() -> Option<String> {
     if !hidden && frames == 0 {
         return None;
     }
+    let state = if hidden {
+        format!("not drawn (demo playback, {NAME} 1, hud_fastswitch 1)")
+    } else {
+        "drawn as shipped".to_string()
+    };
     Some(format!(
-        "weapon list: {}; it was up, unseen, for {frames} frame(s) this session",
-        if hidden {
-            "not drawn (demo playback, hud_fastswitch 1)"
-        } else {
-            "drawn as shipped"
-        }
+        "weapon list: {state}; it was up, unseen, for {frames} frame(s) this session"
     ))
 }
 
@@ -233,14 +242,26 @@ mod tests {
     }
 
     #[test]
-    fn hidden_only_in_playback_with_fastswitch() {
-        assert!(should_hide(true, true));
+    fn hidden_only_in_playback_with_the_setting_and_fastswitch() {
+        assert!(should_hide(true, true, true));
         assert!(
-            !should_hide(true, false),
+            !should_hide(true, true, false),
             "fastswitch 0: as the recorder saw it"
         );
-        assert!(!should_hide(false, true), "live play is left as shipped");
-        assert!(!should_hide(false, false));
+        assert!(
+            !should_hide(false, true, true),
+            "live play is left as shipped"
+        );
+        assert!(!should_hide(false, true, false));
+    }
+
+    /// #1822: off, the default, the list shows as stock whatever
+    /// `hud_fastswitch` says.
+    #[test]
+    fn the_setting_off_leaves_the_list_as_stock() {
+        assert!(!SETTING.fallback.load(Ordering::Relaxed), "off by default");
+        assert!(!should_hide(true, false, true));
+        assert!(!should_hide(true, false, false));
     }
 
     #[test]

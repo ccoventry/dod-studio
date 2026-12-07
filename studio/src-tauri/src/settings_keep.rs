@@ -30,6 +30,9 @@ pub struct KeptFields {
     unread: Vec<Unread>,
     /// Whether the player has been told about `unread` (#1623).
     told: bool,
+    /// The settings file couldn't be read at all, so these are a fresh
+    /// install's settings, until the player has been told (#1820).
+    reset: bool,
 }
 
 /// A saved value this build couldn't parse, and what it loaded in its
@@ -56,6 +59,17 @@ impl KeptFields {
             return Vec::new();
         }
         self.unread.iter().map(|u| u.path.clone()).collect()
+    }
+
+    /// Marks these settings as standing in for a file that couldn't be read.
+    pub fn mark_reset(&mut self) {
+        self.reset = true;
+    }
+
+    /// True the first time it is asked after [`Self::mark_reset`], for the
+    /// toast that says the settings were reset (#1820); false after that.
+    pub fn take_reset_notice(&mut self) -> bool {
+        std::mem::take(&mut self.reset)
     }
 
     /// After a save of `written`: it is the copy later saves keep from, and
@@ -85,6 +99,7 @@ pub fn read(text: &str) -> Option<AppSettings> {
         raw,
         unread,
         told: false,
+        reset: false,
     };
     Some(settings)
 }
@@ -99,7 +114,8 @@ fn as_written<T: serde::Serialize>(value: &T) -> Result<Value, serde_json::Error
 /// A value that doesn't is left as the default; inside an object (the
 /// Players table) only the field that fails is. A field the file doesn't
 /// have then gets its serde default, as the strict parse gives it, not
-/// `Default`'s (which seeds a new install's init commands).
+/// `Default`'s (a fresh install's, which starts the decal flush off, #1820,
+/// where a file from before that setting keeps it on).
 fn read_leniently(raw: &Map<String, Value>) -> Option<(AppSettings, Vec<Unread>)> {
     let mut root = as_written(&AppSettings::default()).ok()?;
     let mut unread = Vec::new();

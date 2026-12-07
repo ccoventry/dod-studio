@@ -45,10 +45,10 @@
 //! The playback's calls go straight to the engine's function, past both
 //! function tables; [`super::demo_weapon_anim`] points them here.
 //!
-//! Its own switch, `ds_spec_skip_recorded_gun_resets` (on by default: a
-//! reset from another player's switch is a bug, not a look; why it is not
-//! part of `ds_spec_match_pov` is on #1768), read only while
-//! `ds_spec_match_pov` drives the view.
+//! Its own switch, `ds_spec_skip_recorded_gun_resets`, off by default: it
+//! changes what the gun does on screen, and every change to a demo's picture
+//! is opt-in (#1822). Why it is not part of `ds_spec_match_pov` is on #1768;
+//! it is read only while `ds_spec_match_pov` drives the view.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -60,8 +60,8 @@ use crate::setting::Setting;
 /// The switch: 1 drops the demo's recorded resets in a view the fix drives.
 pub const NAME: &str = console_name!("spec_skip_recorded_gun_resets");
 
-/// The cvar, or its default (on) when it could not be registered.
-pub static SKIP_RECORDED_RESETS: Setting = Setting::new(NAME, true);
+/// The cvar, or its default (off) when it could not be registered.
+pub static SKIP_RECORDED_RESETS: Setting = Setting::new(NAME, false);
 
 /// The sequence a recorded weapon-change reset puts the gun on.
 const RESET_SEQUENCE: i32 = 0;
@@ -815,17 +815,17 @@ mod tests {
         assert_eq!(next_line(passes_full, 3, Call::Drop).1, Line::Write);
     }
 
-    /// The cvar reaches the rule, on by default.
+    /// The cvar reaches the rule, off by default (#1822).
     #[test]
-    fn the_switch_reaches_the_rule_and_is_on_by_default() {
+    fn the_switch_reaches_the_rule_and_is_off_by_default() {
         let _statics = super::super::tests::lock_statics();
         assert!(SKIP_RECORDED_RESETS.value().is_none());
-        assert_eq!(Skip::now(), Skip::On, "on by default");
+        assert_eq!(Skip::now(), Skip::Off, "off by default");
+        SKIP_RECORDED_RESETS.fallback.store(true, Ordering::Relaxed);
+        let on = Skip::now();
         SKIP_RECORDED_RESETS
             .fallback
             .store(false, Ordering::Relaxed);
-        let off = Skip::now();
-        SKIP_RECORDED_RESETS.fallback.store(true, Ordering::Relaxed);
-        assert_eq!(off, Skip::Off);
+        assert_eq!(on, Skip::On);
     }
 }

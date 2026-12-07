@@ -320,6 +320,14 @@ mod tests {
             crate::map_wind::NAME,
             crate::nameplates::NAME,
             crate::map_old_build::NAME,
+            crate::lightmap_gamma::NAME,
+            crate::lightmap_rebuild::NAME,
+            crate::env_models::NAME,
+            crate::spectator_hud::NAME,
+            crate::spectator_chase_pvs::NAME,
+            crate::pov_map_keys::NAME,
+            crate::sprite_blend::NAME,
+            crate::weapon_list::NAME,
         ];
         let mut all: Vec<String> = Vec::new();
         for entry in std::fs::read_dir("src")

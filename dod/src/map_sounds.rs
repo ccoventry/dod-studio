@@ -70,6 +70,7 @@ pub struct MuteSelection {
 }
 
 impl MuteSelection {
+    /// Whether any sound family is selected.
     pub fn any(&self) -> bool {
         self.capture || self.round_win
     }
@@ -78,7 +79,9 @@ impl MuteSelection {
 /// The sample names one map plays for each family, [`normalise`]d.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapSounds {
+    /// Sample names of the flag-capture sounds.
     pub capture: BTreeSet<String>,
+    /// Sample names of the round-win music.
     pub round_win: BTreeSet<String>,
 }
 
@@ -95,6 +98,7 @@ impl MapSounds {
         out
     }
 
+    /// Whether the map plays no sound of either family.
     pub fn is_empty(&self) -> bool {
         self.capture.is_empty() && self.round_win.is_empty()
     }

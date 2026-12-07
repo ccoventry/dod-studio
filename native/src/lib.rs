@@ -140,12 +140,12 @@ where
     let mut file = fs::OpenOptions::new()
         .read(true)
         .open(demo_path)
-        .map_err(|e| format!("Could not open {}: {}", demo_path.display(), e))?;
+        .map_err(|e| messages::demo_files::analysis_could_not_open(demo_path.display(), e))?;
 
     let mut bytes: Vec<u8> = vec![];
 
     file.read_to_end(&mut bytes)
-        .map_err(|e| format!("Could not read {}: {}", demo_path.display(), e))?;
+        .map_err(|e| messages::demo_files::analysis_could_not_read(demo_path.display(), e))?;
 
     let analysis = Analysis::try_from_bytes_decoding(bytes.as_slice(), sounds, progress_cb)?;
     let file_info = FileInfo::of(demo_path)?;

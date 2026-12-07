@@ -41,7 +41,13 @@
 //!
 //! `client.dll` is byte-identical in both movie installs, so one set of
 //! patterns covers both; `tools/verify_env_models_offsets.py` checks them.
-//! On by default; `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off.
+//!
+//! Its own switch, [`NAME`], off by default: it adds models stock playback
+//! doesn't draw, and every change to a demo's picture is opt-in (#1822).
+//! Turned on mid-demo, the models appear on the next frame. Turned off, the
+//! carrier already made stays until the next map load (the game's `InitHUD`
+//! drops it), so the models go only then. `GOLDSRC_HOOKS_ENV_MODELS=0` turns
+//! it off for the session, whatever the cvar says.
 
 // The call is a thiscall, which only the 32-bit build has; the host build
 // (clippy, tests) compiles the rest.
@@ -50,9 +56,18 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;
+use crate::names::console_name;
 use crate::scan;
+use crate::setting::Setting;
 
-/// Whether to act at all -- `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off.
+/// The switch: 1 draws the map's models in a POV demo played as HLTV.
+pub const NAME: &str = console_name!("map_fix_forcehltv_models");
+
+/// The cvar, or its default (off) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, false);
+
+/// Whether to act at all -- `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off for the
+/// session, whatever [`SETTING`] says.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// `Parse_env_model`'s call to `CClientEnvModel::AddEnvModel`:
@@ -242,7 +257,11 @@ unsafe fn call_think(_code: Code) {}
 /// as HLTV left it missing. Runs once a frame from the command poll; only
 /// acts on the engine's thread (`HUD_Frame`), never the fallback timer.
 pub fn poll() {
-    if !ENABLED.load(Ordering::Relaxed) || !engine::hud_frame_driving() || !spectating_a_demo() {
+    if !ENABLED.load(Ordering::Relaxed)
+        || !SETTING.on()
+        || !engine::hud_frame_driving()
+        || !spectating_a_demo()
+    {
         return;
     }
     let Some(code) = locate() else {
@@ -361,6 +380,12 @@ mod tests {
         assert!(!needs_carrier(0, 0));
         assert!(!needs_carrier(-1, 0));
         assert!(!needs_carrier(MAX_MODELS + 1, 0));
+    }
+
+    /// #1822.
+    #[test]
+    fn off_by_default() {
+        assert!(!SETTING.fallback.load(Ordering::Relaxed));
     }
 
     #[test]

@@ -1265,8 +1265,9 @@ fn usage() -> String {
         "usage:\n\
          \x20 {COMMAND} max <{STOCK_MAX}..{MAX_LINES}>      lines of kill feed shown at once (default {STOCK_MAX})\n\
          \x20 {COMMAND} offset <{MIN_OFFSET}..{MAX_OFFSET}> y the feed starts at (default {STOCK_OFFSET})\n\
-         \x20 {COMMAND} offset default      hand y back to the default layout: while\n\
-         \x20                               spectating, just below the spectator bar (at the\n\
+         \x20 {COMMAND} offset default      hand y back to the default layout: the game's,\n\
+         \x20                               or with {below_bar} 1, while spectating,\n\
+         \x20                               just below the spectator bar (at the\n\
          \x20                               top while it is hidden; under the minimap\n\
          \x20                               while _cl_minimap 2 shows it)\n\
          \x20 {COMMAND} block <id>...       hide frags involving these players\n\
@@ -1333,6 +1334,7 @@ fn usage() -> String {
         even::GAME_GAP_BEFORE,
         backdrop::MAX_OUTLINE,
         backdrop::DEFAULT_PADDING,
+        below_bar = crate::spectator_hud::NAME,
     )
 }
 

@@ -417,7 +417,7 @@ pub fn read_map_keys(bsp: &Path, wads: &mut WadCache) -> Result<MapKeys, String>
     file.read_exact(&mut header)
         .map_err(|e| crate::messages::labeled(bsp.display(), e))?;
     let [entities, textures] =
-        scan_lumps(&header).ok_or_else(|| format!("{}: not a BSP", bsp.display()))?;
+        scan_lumps(&header).ok_or_else(|| crate::messages::hd::not_a_bsp(bsp.display()))?;
     let read_lump = |file: &mut std::fs::File, (offset, length): (usize, usize)| {
         let mut bytes = vec![0u8; length];
         file.seek(SeekFrom::Start(offset as u64))
@@ -526,7 +526,7 @@ pub fn world_coverage_with(
         progress(done, maps.len());
         let keys = match bsp_path(game, map) {
             Some(path) => cache.keys(game, &path, || read_map_keys(&path, &mut wads)),
-            None => Err(format!("{map}.bsp: not found")),
+            None => Err(crate::messages::hd::bsp_not_found(map)),
         };
         let keys = match keys {
             Ok(keys) => keys,

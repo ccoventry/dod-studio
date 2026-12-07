@@ -16,6 +16,28 @@ pub const HINTS_FOLLOW_AH_LISTS_RENAMED: &str = "[settings] Told the user once: 
 /// Studio gave the hints notice once; no list held the old name (#1819).
 pub const HINTS_FOLLOW_AH: &str = "[settings] Told the user once: ds_hud_hide_hints is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
 
+/// The settings file at `path` exists but couldn't be loaded (`why`), so
+/// Studio starts with a fresh install's settings (#1820). `copy` is where the
+/// next save copies the file first, when it does; else that save replaces it.
+pub fn file_unreadable_reset(path: &Path, why: impl Display, copy: Option<&Path>) -> String {
+    let keep = match copy {
+        Some(copy) => format!(
+            "it is copied to {} before Studio next saves the settings",
+            copy.display()
+        ),
+        None => "copy it somewhere now to keep it: Studio's next save of the settings replaces it"
+            .to_string(),
+    };
+    format!(
+        "⚠️ **Settings** — {} couldn't be read ({why}), so Studio started with a new install's settings; {keep}.",
+        path.display()
+    )
+}
+
+/// `file_unreadable_reset`'s reason for a file that opened but isn't a
+/// settings object.
+pub const NOT_A_SETTINGS_OBJECT: &str = "it isn't a JSON settings object";
+
 pub fn players_table_not_written(err: impl Display) -> String {
     format!("⚠️ **Players** — {err}. The game keeps the table it last read.")
 }

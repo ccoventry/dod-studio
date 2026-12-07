@@ -502,6 +502,16 @@ export async function takeUnreadSettingsNotice() {
     });
 }
 
+/** Whether the settings file couldn't be read, so Studio started with a new
+ *  install's settings: true once after the load, then false (#1820). */
+export async function takeSettingsResetNotice() {
+  return invoke('take_settings_reset_notice')
+    .catch((err) => {
+      console.error("IPC Execution Error (take_settings_reset_notice):", err);
+      return false;
+    });
+}
+
 export async function checkHlaeFfmpeg(hlaePath, ffmpegPath, hlPath = '') {
   return await invoke('check_hlae_ffmpeg', { hlaePath, ffmpegPath, hlPath })
     .catch((err) => {

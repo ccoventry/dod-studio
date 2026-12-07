@@ -514,7 +514,7 @@ the same picture. At a bigger scale the fitted art is stretched again and
 `customxhair.spr` tile with a black border): fitted, the red arms are 1 px
 and identical at 0 and 1; unfitted, 2 px and solid red at 0, 2 px and
 see-through at 1; the tile's border unfitted is solid black at 0 and a grey
-blur at 1. #467's sprite-upload patch plays no part: with it off and
+blur at 1. #467's sprite-upload patch (`ds_view_fix_dark_sprites`) plays no part: with it off and
 `gl_spriteblend 0` from launch (PRE), the same draws look the same.
 
 With the fit on (`ds_hud_crosshair_pixel_perfect 1`), measured at scale 1

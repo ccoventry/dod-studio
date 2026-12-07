@@ -68,6 +68,7 @@ impl RepairStep {
 /// Progress through a repair.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct RepairProgress {
+    /// The step the repair is in.
     pub step: RepairStep,
     /// Through the whole repair, 0.0 to 1.0.
     pub fraction: f32,
@@ -111,26 +112,45 @@ pub struct RepairChecks {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Refusal {
     /// The repaired demo does not parse.
-    DoesNotParse { reason: String },
+    DoesNotParse {
+        /// Why the parser gave up, in words.
+        reason: String,
+    },
     /// Fewer frames survived than the bridge kept: a directory entry ends
     /// early.
-    FramesLost { kept: usize, parsed: usize },
+    FramesLost {
+        /// Frames the bridge kept.
+        kept: usize,
+        /// Frames the repaired demo parses to.
+        parsed: usize,
+    },
     /// The engine would throw away this many entity packets.
-    PacketsDiscarded { count: usize },
+    PacketsDiscarded {
+        /// How many packets.
+        count: usize,
+    },
     /// This many entity counts still disagree with what the engine carries.
-    CountsDisagree { count: usize },
+    CountsDisagree {
+        /// How many counts.
+        count: usize,
+    },
     /// A join got no snapshot: no frame carrying entity data followed it.
-    JoinWithoutSnapshot { join: usize },
+    JoinWithoutSnapshot {
+        /// Index of the join, in order.
+        join: usize,
+    },
 }
 
 /// What a repair found and did.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct RepairReport {
+    /// The damaged stretches found.
     pub holes: Vec<Hole>,
     /// The recording breaks once more after the last hole (or, with none,
     /// once at all) and never resumes: the repair ends at that break, which
     /// is not one of `holes`.
     pub ends_at_last_hole: bool,
+    /// The places where undamaged stretches were joined.
     pub joins: Vec<JoinReport>,
     /// Damaged frames left out at the edges of holes.
     pub edge_frames_dropped: usize,
@@ -139,7 +159,9 @@ pub struct RepairReport {
     pub views_restated: usize,
     /// Bytes of the original's frames kept, and the original's frames.
     pub bytes_kept: u64,
+    /// Bytes in all of the original's frames.
     pub bytes_total: u64,
+    /// What the checks of the repaired demo found.
     pub checks: RepairChecks,
 }
 
@@ -165,12 +187,16 @@ pub enum RepairOutcome {
     NotDamaged,
     /// The repaired demo, which passed every check.
     Repaired {
+        /// The repaired demo file.
         bytes: Vec<u8>,
+        /// What the repair found and did.
         report: RepairReport,
     },
     /// A result was built and failed a check, so it is not returned.
     Refused {
+        /// What the repair found and did.
         report: RepairReport,
+        /// Every check the result failed.
         reasons: Vec<Refusal>,
     },
 }
@@ -188,6 +214,7 @@ pub enum RepairError {
     /// The joined recording does not fit its own delta tables, so it cannot
     /// be written back out (#1510); the reason in words.
     DoesNotWrite(String),
+    /// The caller asked to stop.
     Cancelled,
 }
 

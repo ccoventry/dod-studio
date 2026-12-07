@@ -416,14 +416,17 @@ pub fn poll() {
     crate::hint_panel::poll();
     // ds_hud_hide_mg_hint: one call, byte-checked each frame.
     crate::mg_reload_hint::poll();
-    // Keeps the weapon list off screen in demo playback with hud_fastswitch 1:
-    // one code byte, checked each frame.
+    // Keeps the weapon list off screen in demo playback with
+    // ds_hud_hide_weapon_list and hud_fastswitch 1: one code byte, checked
+    // each frame.
     crate::weapon_list::poll();
     // Follows ds_hd_enabled / ds_hd_style, then notes what each map
     // uses for ds_debug_hd_misses. Cheap unless one of them changed.
     log_level_changes();
     crate::lightmap_gamma::poll();
     crate::lightmap_rebuild::poll();
+    // ds_view_fix_dark_sprites: two code bytes, written only when it changes.
+    crate::sprite_blend::poll();
     crate::tempent_fix::poll();
     crate::hull_trace_guard::poll();
     // One atomic load unless a demo just stopped on a damaged frame.

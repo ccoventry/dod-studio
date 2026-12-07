@@ -57,6 +57,13 @@ pub fn take_unread_settings_notice(state: tauri::State<'_, SettingsManager>) -> 
     lock_or_recover(&state.inner).kept.take_unread_notice()
 }
 
+/// True the first time it is asked when the settings file couldn't be read
+/// and Studio started with a fresh install's settings (#1820); false after.
+#[tauri::command(async)]
+pub fn take_settings_reset_notice(state: tauri::State<'_, SettingsManager>) -> bool {
+    lock_or_recover(&state.inner).kept.take_reset_notice()
+}
+
 #[tauri::command]
 pub async fn save_settings(
     state: tauri::State<'_, SettingsManager>,

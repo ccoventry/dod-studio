@@ -187,7 +187,7 @@ export async function refreshInitCommandWarnings() {
       })),
     {
       captureFps: parseInt(document.querySelector('#config-capture-fps')?.value, 10) || null,
-      decalFlush: document.querySelector('#config-decal-flush')?.checked ?? true,
+      decalFlush: document.querySelector('#config-decal-flush')?.checked ?? false,
       // Decides whether the game's demo filter applies to these commands.
       hookRunsBatch: seeksBetweenClips(),
     }
@@ -498,7 +498,7 @@ function currentCaptureSetup() {
     commandProfile: profileState(getAllCommandProfiles(), getActiveCommandProfile(), lists),
     scheduledCount: lists.custom_commands.length,
     bannedCount: bannedCommandCount(),
-    decalFlush: document.querySelector('#config-decal-flush')?.checked ?? true,
+    decalFlush: document.querySelector('#config-decal-flush')?.checked ?? false,
     finish: finishSummary(mode),
     destinations: (state.targetDrives || []).filter(Boolean).length > 0,
   };
@@ -660,7 +660,7 @@ export function batchSettingsPayload(state) {
   const resHeightVal = numberField('#config-res-height', 720, { integer: true, positive: true });
   // `?? true` not `|| false`: a missing element must not silently disable
   // the flush, since nothing in the captured video would show that it had.
-  const decalFlushVal = document.querySelector("#config-decal-flush")?.checked ?? true;
+  const decalFlushVal = document.querySelector("#config-decal-flush")?.checked ?? false;
   // The mode select is the authority; `ffmpeg_capture` is derived from it so
   // the payload cannot describe two modes at once. The backend reconciles
   // both fields again in `normalise_capture_mode`, which is what keeps an

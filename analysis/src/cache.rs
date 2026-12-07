@@ -38,8 +38,11 @@ pub const SCHEMA_VERSION: u32 = 20;
 pub struct FileInfo {
     /// The file's last modification time (the name is historical).
     pub created_at: SystemTime,
+    /// The demo's file name.
     pub name: String,
+    /// The demo's full path.
     pub path: String,
+    /// The demo's size in bytes.
     pub size_bytes: u64,
 }
 
@@ -55,6 +58,9 @@ impl Default for FileInfo {
 }
 
 impl FileInfo {
+    /// Reads the size, name and modification time of the demo at `demo_path`.
+    ///
+    /// Returns the error text when the file's metadata cannot be read.
     pub fn of(demo_path: &Path) -> Result<Self, String> {
         let metadata =
             std::fs::metadata(demo_path).map_err(|e| format!("Could not read metadata: {}", e))?;
@@ -105,9 +111,13 @@ fn entry_name(demo_path: &Path) -> Option<String> {
 /// One entry: the demo file's stamp when it was analysed, and the analysis.
 #[derive(serde::Deserialize)]
 pub struct Entry {
+    /// Size of the demo file when it was analysed.
     pub size_bytes: u64,
+    /// Modification time of the demo file when it was analysed, in Unix seconds.
     pub modified_unix_secs: u64,
+    /// The demo file the analysis came from.
     pub file_info: FileInfo,
+    /// The analysis itself.
     pub analysis: Analysis,
 }
 
@@ -309,6 +319,7 @@ impl WorkPlan {
         Self::from_parts(fresh, sizes)
     }
 
+    /// Builds a plan from per-demo flags saying whether each is cached (`fresh`) and per-demo file `sizes`, both in the order of the demos.
     pub fn from_parts(fresh: Vec<bool>, sizes: Vec<u64>) -> Self {
         let order = work_order(&fresh, &sizes);
         Self {
@@ -353,6 +364,9 @@ pub enum CacheState {
     NeedsParse(u64),
 }
 
+/// How the cache stands for `demo_path` under `root`.
+///
+/// Returns `None` when the demo file cannot be read.
 pub fn cache_state(root: &Path, demo_path: &Path) -> Option<CacheState> {
     let size = std::fs::metadata(demo_path).ok()?.len();
     Some(if is_fresh(root, demo_path) {
@@ -380,9 +394,13 @@ pub fn is_full_read(root: &Path, demo_path: &Path) -> bool {
 /// demo that can't be read is in none of them: the scan skips it at once.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RescanEstimate {
+    /// Demos with a current entry.
     pub cached: u32,
+    /// Demos whose older entry a migration step upgrades.
     pub upgradable: u32,
+    /// Demos that need a full parse.
     pub to_parse: u32,
+    /// Total size in bytes of the demos that need a full parse.
     pub bytes_to_parse: u64,
 }
 
@@ -585,6 +603,7 @@ pub struct DemoPlayer {
 pub struct DemoPlayers {
     /// "POV" or "HLTV".
     pub demo_type: String,
+    /// The players seen in the demo.
     pub players: Vec<DemoPlayer>,
 }
 

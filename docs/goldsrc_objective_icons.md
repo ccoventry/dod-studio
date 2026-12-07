@@ -264,7 +264,8 @@ bar's height. The bar is `GetProportionalScaledValue(64)` tall (`client+0x82dae`
 so the icons and timer overlap its bottom ~10 pixels. With
 `ds_spec_hide_bars 1` the bar is gone and the gap remains.
 
-`goldsrc-hooks/src/spectator_hud.rs` fixes both. While spectating, and while no
+`goldsrc-hooks/src/spectator_hud.rs` fixes both, with `ds_spec_hud_below_bar 1`
+(off by default, #1822). While spectating, and while no
 value has been typed, it sets the icon row's y and the timer's y through the two
 detours above:
 

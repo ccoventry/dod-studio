@@ -24,17 +24,16 @@ pub fn events_pipe_name(pid: u32) -> String {
 /// Why a command can't be sent as it is.
 pub fn check_command(command: &str) -> Result<(), String> {
     if command.trim().is_empty() {
-        return Err("empty console command".to_string());
+        return Err(crate::messages::game_remote::empty_command());
     }
     if command.len() > 1024 {
-        return Err(format!(
-            "console command is {} bytes, over the 1024 the game accepts",
-            command.len()
+        return Err(crate::messages::game_remote::command_too_long(
+            command.len(),
         ));
     }
     if command.chars().any(|c| c.is_control() && c != '\t') {
-        return Err(format!(
-            "console command {command:?} contains a line break or control character"
+        return Err(crate::messages::game_remote::command_has_control_character(
+            command,
         ));
     }
     Ok(())
@@ -72,14 +71,14 @@ pub fn send_console_commands(pid: u32, commands: &[String]) -> Result<Sent, Stri
                 attempt += 1;
                 std::thread::sleep(BUSY_WAIT);
             }
-            Err(e) => return Err(format!("could not open {name}: {e}")),
+            Err(e) => return Err(crate::messages::game_remote::could_not_open_pipe(name, e)),
         }
     };
     let mut message = commands.join("\n");
     message.push('\n');
     pipe.write_all(message.as_bytes())
         .and_then(|()| pipe.flush())
-        .map_err(|e| format!("could not write to {name}: {e}"))?;
+        .map_err(|e| crate::messages::game_remote::could_not_write_to_pipe(name, e))?;
     Ok(Sent::Delivered)
 }
 

@@ -85,13 +85,13 @@ pub struct Level {
 fn rd_i32(b: &[u8], at: usize) -> Result<i32, String> {
     b.get(at..at + 4)
         .map(|s| i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-        .ok_or_else(|| format!("truncated at byte {at}"))
+        .ok_or_else(|| crate::messages::bsp::truncated_at(at))
 }
 
 fn rd_i16(b: &[u8], at: usize) -> Result<i16, String> {
     b.get(at..at + 2)
         .map(|s| i16::from_le_bytes([s[0], s[1]]))
-        .ok_or_else(|| format!("truncated at byte {at}"))
+        .ok_or_else(|| crate::messages::bsp::truncated_at(at))
 }
 
 fn rd_f32(b: &[u8], at: usize) -> Result<f32, String> {
@@ -108,7 +108,7 @@ fn lump(bytes: &[u8], index: usize) -> Result<&[u8], String> {
     let length = rd_i32(bytes, at + 4)? as usize;
     bytes
         .get(offset..offset.saturating_add(length))
-        .ok_or_else(|| format!("lump {index} runs past the end of the file"))
+        .ok_or_else(|| crate::messages::bsp::lump_past_end(index))
 }
 
 fn entries<T>(
@@ -126,9 +126,9 @@ fn texture_names(data: &[u8]) -> Result<Vec<String>, String> {
     // Check the directory fits before reserving: a corrupt count would
     // otherwise ask for tens of GB and abort the app (#1236).
     if count > data.len().saturating_sub(4) / 4 {
-        return Err(format!(
-            "texture lump claims {count} textures but holds only {} bytes",
-            data.len()
+        return Err(crate::messages::overview::texture_count_too_big(
+            count,
+            data.len(),
         ));
     }
     let mut names = Vec::with_capacity(count);
@@ -155,11 +155,11 @@ fn parse_origin(text: &str) -> Option<[f32; 3]> {
 impl Level {
     pub fn parse(name: &str, bytes: &[u8]) -> Result<Level, String> {
         if bytes.len() < 4 + LUMP_COUNT * 8 {
-            return Err("file is shorter than a BSP header".to_string());
+            return Err(crate::messages::bsp::SHORTER_THAN_HEADER.to_string());
         }
         let version = rd_i32(bytes, 0)?;
         if version != 30 {
-            return Err(format!("BSP version {version} is not GoldSrc's 30"));
+            return Err(crate::messages::overview::not_goldsrc_30(version));
         }
         let planes = entries(lump(bytes, LUMP_PLANES)?, 20, |b, at| {
             Ok(Plane {
@@ -264,11 +264,11 @@ impl Level {
             {
                 let edge = edges
                     .get(surfedge.unsigned_abs() as usize)
-                    .ok_or("a face names an edge past the end")?;
+                    .ok_or_else(crate::messages::overview::face_edge_past_the_end)?;
                 let vertex = if surfedge >= 0 { edge[0] } else { edge[1] };
                 let v = vertices
                     .get(vertex as usize)
-                    .ok_or("an edge names a vertex past the end")?;
+                    .ok_or_else(crate::messages::overview::edge_vertex_past_the_end)?;
                 points.push([v[0] + offset[0], v[1] + offset[1], v[2] + offset[2]]);
             }
             let normal_z = planes
@@ -301,7 +301,8 @@ impl Level {
     }
 
     pub fn from_file(path: &std::path::Path) -> Result<Level, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes =
+            std::fs::read(path).map_err(|e| crate::messages::path_failed(path.display(), e))?;
         let name = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())

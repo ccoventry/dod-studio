@@ -216,7 +216,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   startScanWorkers({ persist: () => persistAppSettings() });
 
   // Saving the settings file from the form: settings_sync.js.
-  const { persistAppSettings } = createSettingsSync({
+  const { persistAppSettings, settingsLoadFailed } = createSettingsSync({
     getState: () => ({
       ...demoFolders.settingsState(),
       ...layoutSplits.settingsState(),
@@ -240,7 +240,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Load persistent settings on startup
   let settings = null;
   try {
-    settings = await getSettings();
+    settings = await getSettings().catch((err) => { settingsLoadFailed(); throw err; });
     if (settings) {
       updateNotificationSettings(settings);
       applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCaptureModeUI });
