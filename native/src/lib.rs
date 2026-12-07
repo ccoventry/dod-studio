@@ -366,21 +366,24 @@ fn redirected_log_dir() -> Option<std::path::PathBuf> {
     None
 }
 
-/// Whether this process is a test binary cargo built, by where its exe sits:
-/// `target/<profile>/deps/`. `cfg(test)` is off in this crate for another
-/// crate's tests and for `native/tests/*.rs`, so a test there that logged
-/// without remembering the env var wrote into the real log (#1867:
-/// `render_exit`, and Studio's `render_live_ffmpeg` tests). The app, the CLIs
-/// and examples run from `target/<profile>/` or `.../examples/`, never `deps/`.
+/// Whether this process is a test binary cargo built, by its file name: cargo
+/// names every test executable `<name>-<16 hex digits>`, and nothing that
+/// ships or runs as the app does. (Its `deps/` folder is not a safe signal:
+/// CI's newer cargo keeps test binaries elsewhere, #1867.) `cfg(test)` is off
+/// in this crate for another crate's tests and for `native/tests/*.rs`, so a
+/// test there that logged without remembering the env var wrote into the real
+/// log (`render_exit`, and Studio's `render_live_ffmpeg` tests).
 fn running_as_cargo_test_binary() -> bool {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(is_cargo_deps_dir))
-        .unwrap_or(false)
+        .is_some_and(|exe| is_cargo_test_exe(&exe))
 }
 
-fn is_cargo_deps_dir(dir: &std::path::Path) -> bool {
-    dir.file_name().is_some_and(|n| n == "deps")
+fn is_cargo_test_exe(exe: &std::path::Path) -> bool {
+    exe.file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.rsplit_once('-'))
+        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Path `log_markdown` is currently writing to — one file per calendar day
@@ -533,11 +536,20 @@ mod activity_log_tests {
     }
 
     #[test]
-    fn a_binary_in_cargos_deps_folder_is_a_test_binary_and_other_folders_are_not() {
+    fn cargos_hashed_test_executables_are_test_binaries_and_the_app_is_not() {
         use std::path::Path;
-        assert!(is_cargo_deps_dir(Path::new("target/debug/deps")));
-        assert!(!is_cargo_deps_dir(Path::new("target/debug")));
-        assert!(!is_cargo_deps_dir(Path::new("target/debug/examples")));
+        assert!(is_cargo_test_exe(Path::new(
+            "target/debug/deps/render_exit-0123456789abcdef.exe"
+        )));
+        assert!(!is_cargo_test_exe(Path::new(
+            "target/debug/desktop-studio.exe"
+        )));
+        assert!(!is_cargo_test_exe(Path::new(
+            "target/debug/dod-studio-cli.exe"
+        )));
+        assert!(!is_cargo_test_exe(Path::new(
+            "target/debug/preview_cli.exe"
+        )));
     }
 
     #[test]

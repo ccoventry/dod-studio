@@ -55,7 +55,7 @@
   var is checked **first**, because `cfg(test)` only covers this crate's own unit tests — an
   integration test, a bin target, or another crate's tests linking this one as an ordinary
   dependency all compile it without `cfg(test)` and would otherwise write to the real log. Verified
-  by running the whole workspace suite and confirming the real log's size and mtime are unchanged. Since #1867 the fallback also covers any binary cargo built as a test (its exe sits in `target/<profile>/deps/`): `native/tests/*.rs` and Studio's tests that never called `quiet_activity_log()` wrote there.
+  by running the whole workspace suite and confirming the real log's size and mtime are unchanged. Since #1867 the fallback also covers any binary cargo built as a test (its exe is named `<name>-<16 hex digits>`, as cargo names every test executable): `native/tests/*.rs` and Studio's tests that never called `quiet_activity_log()` wrote there.
 - **A Test That Writes Into a Game Folder Needs Its Own.** `build_batch_queue` writes `dodstudio_helper.cfg` and `dodstudio_chain_*.cfg` into the game folder, and deletes the previous run's on the way in. Tests sharing one folder therefore delete each other's files mid-write — a sharing violation on Windows, surfacing as an `Err` from a call every test unwraps, on a random subset of tests, only under parallelism. Name the folder from `std::thread::current().name()`: unique per test, stable across runs, so temp usage stays bounded instead of growing by one folder per run.
 
 ## Architectural Non-Goals
