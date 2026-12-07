@@ -82,9 +82,9 @@ const MAX_PLAYERS: usize = 32;
 const MAX_STEP_BACK: f64 = 0.05;
 
 /// A player further than this (units) from his mark has jumped (a seek, a
-/// respawn), not stepped back: he is drawn where he is. Measured on 6,006
-/// held frames over 4 HLTV and 2 POV demos (PRE, #1827): half under 0.12 u,
-/// 99.9% under 2 u, the largest 4.3 u.
+/// respawn), not stepped back: he is drawn where he is. Measured over 4 HLTV
+/// and 2 POV demos (#1827): of 6,006 held frames on PRE and 4,419 on POST,
+/// half were under 0.12 u, 99.9% under 2 u, the largest 4.5 u.
 const MAX_HOLD_DISTANCE: f32 = 8.0;
 
 use crate::spec_xray::DrawPlayerFn;
