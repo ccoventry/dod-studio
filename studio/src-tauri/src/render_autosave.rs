@@ -438,4 +438,43 @@ mod tests {
         .expect("a pending job is worth recovering");
         assert_eq!((summary.pending_count, summary.completed_count), (1, 1));
     }
+
+    /// An autosave with HUD rows, as the old text-typed build wrote it: it
+    /// loads into the same rows (clip types, pending and finished) and saves
+    /// back the same JSON, so a batch recovered after an update is the one
+    /// that was saved (#1811).
+    #[test]
+    fn an_autosave_with_hud_rows_loads_and_saves_back_unchanged() {
+        let mut hud = autosave_job("hud", AutosaveJobStatus::Pending, true);
+        if let Some(clip) = hud.clip.as_mut() {
+            clip.clip_type = ClipType::HudOnly;
+            clip.img_folder = "hudcolor".to_string();
+            clip.alpha_folder = Some("hudalpha".to_string());
+        }
+        let session = session(vec![
+            autosave_job("plain", AutosaveJobStatus::Pending, true),
+            hud,
+            autosave_job("done", AutosaveJobStatus::Completed, true),
+        ]);
+        let saved = serde_json::to_string(&session).unwrap();
+        // The spelling the old build wrote, taken from the text itself.
+        assert!(saved.contains(r#""clip_type":"hud_only""#));
+        assert!(saved.contains(r#""clip_type":"single""#));
+
+        let loaded: RenderSessionData = serde_json::from_str(&saved).unwrap();
+        assert_eq!(serde_json::to_string(&loaded).unwrap(), saved);
+        let rows = recovered_jobs(&loaded);
+        let kinds: Vec<_> = rows
+            .iter()
+            .map(|j| (j.clip.clip_type, j.status.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (ClipType::Single, "Queued"),
+                (ClipType::HudOnly, "Queued"),
+                (ClipType::Single, "Finished"),
+            ]
+        );
+    }
 }

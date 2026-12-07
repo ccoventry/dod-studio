@@ -604,6 +604,25 @@ mod tests {
         assert_eq!(FrameRate { num: 1, den: 100 }.frames_in(10), 1);
     }
 
+    /// Segment folders a half-done render left behind are found again after
+    /// the enum change: the take key is the hash of the same text as before
+    /// (#1811), `hud_only` and `single` as spelled on disk.
+    #[test]
+    fn the_take_key_hashes_the_old_text_spelling_of_the_clip_type() {
+        for (hud, text) in [(true, "hud_only"), (false, "single")] {
+            let c = clip(Some("video.avi"), hud);
+            let by_text = hex(&[
+                &c.take_folder,
+                text,
+                &c.img_folder,
+                c.alpha_folder.as_deref().unwrap_or(""),
+                c.wav_file.as_deref().unwrap_or(""),
+                c.video_file.as_deref().unwrap_or(""),
+            ]);
+            assert_eq!(take_key(&c), by_text, "{text}");
+        }
+    }
+
     fn clip(video: Option<&str>, hud: bool) -> ClipData {
         ClipData {
             clip_name: None,

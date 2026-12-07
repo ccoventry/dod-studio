@@ -21,7 +21,9 @@ pub(crate) fn avi_video_frames(path: &Path) -> Option<usize> {
 
 /// What a clip's frames are. Saved renders and settings spell it `"single"`
 /// and `"hud_only"`; a spelling this build does not know reads as `single`,
-/// as the text comparisons it replaces did.
+/// as the text comparisons it replaces did. It is saved back as `"single"`,
+/// so the row's `take_key` (a hash of the spelling) then changes, and
+/// segment folders a half-done render left for it are no longer found.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
 )]

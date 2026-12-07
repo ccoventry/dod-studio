@@ -591,3 +591,14 @@ fn a_clip_type_this_build_does_not_know_reads_as_single() {
     let clip: ClipData = serde_json::from_str(&old_clip_json("something_newer")).unwrap();
     assert_eq!(clip.clip_type, ClipType::Single);
 }
+
+/// The order the scanner's deterministic sort relies on: the HUD stream of a
+/// take sorts before its plain one, as the text `hud_only` < `single` did.
+#[test]
+fn clip_types_sort_hud_only_before_single_like_their_text() {
+    assert!(ClipType::HudOnly < ClipType::Single);
+    assert_eq!(
+        ClipType::HudOnly.as_str().cmp(ClipType::Single.as_str()),
+        ClipType::HudOnly.cmp(&ClipType::Single)
+    );
+}
