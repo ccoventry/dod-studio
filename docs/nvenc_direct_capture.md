@@ -125,6 +125,14 @@ Quality on the same frames (VMAF mean / 1st percentile, SSIM, PSNR Y / Cb / Cr i
 | POST: through HLAE's pipe, p6 qp 15 | 98.94 / 95.59 | 0.99962 | 46.3 / 45.3 / 43.6 |
 | POST: through HLAE's pipe, p4 qp 15 | 98.91 / 95.52 | 0.99962 | 46.2 / 45.3 / 43.6 |
 
+Doubled frames: neighbouring frames of every take compared. Exact repeats in the NVENC takes appear only
+where the Ut Video take of the same moment holds still too: the 1.2 s after `solifotw-stamp2`'s recorder
+dies (41-110 repeats per NVENC take, 2-102 per Ut Video take of that clip) and, on PRE's 60 s clip, a few
+spells of 1-6 frames where the view does not move (Ut Video's take of the same clip has 63 such
+repeats; one NVENC run of 6 at 6.4 s lines up with a 5-frame still run in the Ut Video take 52 ms
+earlier, the two recordings' start difference). The 6 s clips 1 and 2 and POST's 60 s clip have no
+repeat in any NVENC take. No repeat sits where the picture moves.
+
 The pipe's luma PSNR is 0.8 dB below the render's: the render converts the Ut Video take's planar RGB,
 the pipe HLAE's packed bgr24, and the two conversions round differently; VMAF does not see it.
 
