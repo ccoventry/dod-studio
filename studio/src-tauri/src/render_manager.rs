@@ -50,6 +50,7 @@ use autosave::{
     RecoverySettings, autosave_entry, autosave_path, mark_finished_in_autosave_to,
     recovered_config, recovered_jobs, recovery_summary, save_autosave, write_autosave,
 };
+use start::StartClaim;
 
 #[path = "render_slots.rs"]
 mod slots;
@@ -1622,12 +1623,20 @@ fn first_wave_pieces(
 ///
 /// Every Queued row renders (#70): the tick boxes scope Cancel, Retry,
 /// Remove and Delete, not Start. A row to leave out is cancelled or removed.
+///
+/// `handoff` is Render While Capturing's: it queues each clip and calls this,
+/// and a batch that already runs takes the clip, so that is a success
+/// (#1868). Any other Start while a batch runs is refused.
 #[tauri::command]
 pub async fn start_queued_render(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
+    handoff: Option<bool>,
 ) -> Result<(), String> {
-    let (config, starting) = state.claim_start()?;
+    let (config, starting) = match state.claim_start(handoff == Some(true))? {
+        StartClaim::Run(config, starting) => (config, starting),
+        StartClaim::HandedOff => return Ok(()),
+    };
     // A missing FFmpeg refuses Start here, before the recovery file is
     // written below (#1731).
     let started = state.ffmpeg().start_for(&app, config).await;

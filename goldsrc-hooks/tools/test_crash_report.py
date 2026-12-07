@@ -2,13 +2,17 @@
 
 usage: python -I test_crash_report.py
 """
+import contextlib
+import io
 import os
 import sys
 import unittest
+from unittest import mock
 
 # `python -I` leaves the script folder off sys.path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import crash_report
 from crash_report import SLOW_LOAD_WHERE, known, log_crashes
 
 START = "[02:49:17.271] [dodstudio_goldsrc_hooks] goldsrc-hooks worker thread started"
@@ -62,6 +66,49 @@ class KnownHookReadTests(unittest.TestCase):
 
     def test_a_hook_dll_crash_with_no_detail_is_not_known(self):
         self.assertTrue(known("dodstudio_goldsrc_hooks.dll+0x10", None).startswith("NOT KNOWN"))
+
+
+# The ucrtbase crash of #1851, as the hook's crash recorder wrote it (its 2026-12-07 log).
+H = "[02:11:43.132] [demo     4.912] [dodstudio_goldsrc_hooks] CRASH:"
+UCRT_BLOCK = [
+    H + " access violation (0xc0000005) at ucrtbase.dll+0x61cc6 (0x76591cc6) -- reading 0x25",
+    H + "   eip=0x76591cc6 eax=0x00000025 ebx=0x0022df80 ecx=0x00000025 edx=0x00000040 "
+        "esi=0x7fffffff edi=0x0000001b esp=0x0022df60 ebp=0x0022df78",
+    H + "   [esp+0x000] hw.dll+0x53b8e2",
+    H + "   [esp+0x01c] ucrtbase.dll+0x308ed",
+    H + "   [esp+0x040] ntdll.dll+0x921a6",
+]
+NO_MODULE = H + " access violation (0xc0000005) at 0x901f8 (no module) -- writing 0x0"
+HYPHEN_MODULE = H + " access violation (0xc0000005) at my-mod.dll+0x10 (0x10001010) -- reading 0x0"
+
+
+class MainReportTests(unittest.TestCase):
+    def run_main(self, crashes, errors):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["crash_report.py", "--game", "x"]),                 mock.patch.object(crash_report, "hook_crashes", return_value=crashes),                 mock.patch.object(crash_report, "engine_errors", return_value=errors),                 contextlib.redirect_stdout(out):
+            crash_report.main()
+        return out.getvalue()
+
+    def test_a_ucrtbase_crash_called_from_hw_dll_is_reported_not_a_traceback(self):
+        crashes = log_crashes(UCRT_BLOCK, "2026-12-07", 8)
+        text = self.run_main(crashes, {})
+        self.assertIn("ucrtbase.dll+0x61cc6  x1  (access violation (0xc0000005), reading 0x25)", text)
+        self.assertIn("NOT KNOWN YET", text)
+        self.assertIn("call stack runs through: hw.dll <- ucrtbase.dll <- ntdll.dll", text)
+
+    def test_a_crash_at_an_address_in_no_module_is_listed(self):
+        found = log_crashes([NO_MODULE], "2026-11-06", 8)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][3], "0x901f8 (no module)")
+        self.assertIn("0x901f8 (no module)", self.run_main(found, {}))
+
+    def test_a_crash_in_a_module_with_a_hyphen_is_listed(self):
+        found = log_crashes([HYPHEN_MODULE], "2026-11-06", 8)
+        self.assertEqual([c[3] for c in found], ["my-mod.dll+0x10"])
+
+    def test_an_engine_error_is_reported_with_its_known_note(self):
+        text = self.run_main([], {"Cannot continue without model x": ["demo1"]})
+        self.assertIn("a demo needs a file that is missing", text)
 
 
 if __name__ == "__main__":
