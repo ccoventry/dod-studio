@@ -83,7 +83,8 @@ pub struct CfgScan {
     pub renamed: Vec<RenamedConsoleName>,
 }
 
-/// A config line using a console name #555 renamed: the old name as written,
+/// A config line using a renamed console name (#555's, or a `ds_` one
+/// since): the old name as written,
 /// the name that replaced it, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenamedConsoleName {
@@ -1076,6 +1077,9 @@ pub struct InitialExec {
     /// order the game runs them. Bounded like the start-up scan: depth, file
     /// count and size, and each file read once, so an exec loop ends.
     pub settings: Vec<CvarSetting>,
+    /// Every renamed console name in those files, as the start-up scan
+    /// lists them (#1819: a project's own cfg is often exec'd only here).
+    pub renamed: Vec<RenamedConsoleName>,
 }
 
 /// Follows `command` when it is an `exec`, reading only. `game_dir` is the
@@ -1092,6 +1096,7 @@ pub fn follow_initial_exec(game_dir: &Path, command: &str) -> Option<InitialExec
         command: command.trim().to_string(),
         file,
         settings: out.settings,
+        renamed: out.renamed,
     })
 }
 
