@@ -55,7 +55,9 @@ impl AppSettings {
     /// activity-log lines for what they changed.
     #[must_use = "the lines are the activity log's word on what changed"]
     pub fn migrate(&mut self) -> Vec<String> {
-        let mut notes = Vec::new();
+        // No one-time change writes a log line today; the list stays for the
+        // next one that does.
+        let notes = Vec::new();
         if self.settings_migrations < 1 {
             // Seek Between Clips was off by default while experimental; a
             // file saved then has the old default and gets the new one once

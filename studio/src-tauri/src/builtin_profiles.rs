@@ -324,10 +324,6 @@ mod tests {
         profile(name, lines)
     }
 
-    fn lines(version: &[&str]) -> Vec<String> {
-        version.iter().map(|c| c.to_string()).collect()
-    }
-
     #[test]
     fn the_current_version_is_not_also_listed_as_an_old_one() {
         assert!(!CLEAN_CLIPS_SHIPPED.contains(&CLEAN_CLIPS));
