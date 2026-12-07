@@ -33,7 +33,7 @@ export async function refreshRollFloors() {
 
   const preRoll = parseFloat(document.querySelector('#config-pre-roll')?.value) || 0;
   const postRoll = parseFloat(document.querySelector('#config-post-roll')?.value) || 0;
-  const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? true;
+  const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? false;
   const customCommands = (getCustomCommands() || [])
     .filter((c) => c?.command?.trim())
     .map((c) => ({

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::config::{RenderCodec, RenderConfig};
-use super::scanner::ClipData;
+use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
 
 mod clip_frames;
@@ -138,7 +138,7 @@ fn rate_key(clip: &ClipData, codec: RenderCodec, custom_args: &str) -> Option<Ra
     if clip.width == 0 || clip.height == 0 || clip.frame_count == 0 {
         return None;
     }
-    let hud = clip.clip_type == "hud_only";
+    let hud = clip.clip_type == ClipType::HudOnly;
     Some(RateKey {
         codec: if hud {
             String::new()
@@ -569,7 +569,7 @@ impl RenderJob {
         cancel: Arc<AtomicBool>,
     ) -> Self {
         let take_folder = PathBuf::from(&clip.take_folder);
-        let is_hud = clip.clip_type == "hud_only";
+        let is_hud = clip.clip_type == ClipType::HudOnly;
         let is_source_copy = config.target_codec == RenderCodec::SourceCopy;
         Self {
             job_id,

@@ -478,6 +478,16 @@ pub fn remove_console_log(game_root: &Path) {
     let _ = std::fs::remove_file(console_log_path(game_root));
 }
 
+/// Which of a batch's scratch files [`clear_capture_scratch`] removes: the
+/// Auto-clear checkboxes, and "keep a local copy of the patched demos".
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScratchClear {
+    pub auto_clear_logs: bool,
+    pub auto_clear_temp_demos: bool,
+    pub auto_clear_previews: bool,
+    pub save_local_patched_copy: bool,
+}
+
 /// Every scratch file a capture batch leaves in the game folder, cleared
 /// according to the four auto-clear settings.
 ///
@@ -494,13 +504,13 @@ pub fn remove_console_log(game_root: &Path) {
 /// files; adding a scratch file to one and forgetting the other left it in the
 /// user's game folder with no error and no log line. Add new scratch filenames
 /// here and both paths get them.
-pub fn clear_capture_scratch(
-    game_root: &Path,
-    auto_clear_logs: bool,
-    auto_clear_temp_demos: bool,
-    auto_clear_previews: bool,
-    save_local_patched_copy: bool,
-) {
+pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
+    let ScratchClear {
+        auto_clear_logs,
+        auto_clear_temp_demos,
+        auto_clear_previews,
+        save_local_patched_copy,
+    } = clear;
     let dod_dir = mod_dir(game_root);
 
     if auto_clear_logs {

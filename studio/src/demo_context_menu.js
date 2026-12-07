@@ -60,7 +60,7 @@ export function startDemoContextMenu({
       openInAnalyzer: whenPresent(demo, () => { switchNavTab('demo-analyzer'); openAnalyzerDemo(demo.path); }),
       openFolder: whenPresent(demo, () => {
         logFrontendEvent(STRINGS.CONTEXT_MENU.openFolderLog(demo.path));
-        revealInExplorer(demo.path).catch(() => {});
+        revealInExplorer(demo.path).catch(() => {}); // revealInExplorer already toasts and logs the failure
       }),
       split: rowButton(row, '.multimap-split-btn'),
       splitBlocked: splitBlockedReason(row),
