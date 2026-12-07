@@ -132,6 +132,11 @@ pub fn ffmpeg_pick_missing(picked: &str, using: Option<&str>) -> String {
 pub const START_REJECTED: &str =
     "[render] start_queued_render rejected: a batch is already in progress";
 
+/// Render While Capturing queued a clip while a batch was running; that
+/// batch renders it (#1868).
+pub const HANDED_TO_RUNNING_BATCH: &str =
+    "[render] a clip from Render While Capturing was added to the running render batch";
+
 pub fn scheduler_starting(jobs: usize) -> String {
     format!("[render] start_queued_render: starting scheduler on {jobs} job(s)")
 }
@@ -215,6 +220,13 @@ mod tests {
             autosave_parse_failed("C:/x", "bad"),
             "Couldn't parse C:/x: bad"
         );
+    }
+
+    #[test]
+    fn a_handoff_line_does_not_read_as_a_rejection() {
+        assert!(!HANDED_TO_RUNNING_BATCH.contains("rejected"));
+        assert!(HANDED_TO_RUNNING_BATCH.contains("added to the running render batch"));
+        assert!(START_REJECTED.contains("rejected"));
     }
 
     #[test]

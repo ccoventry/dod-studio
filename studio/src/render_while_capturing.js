@@ -206,7 +206,7 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
 
   const renders = createClipRenderQueue({
     queue: queueRenderBatch,
-    start: startQueuedRender,
+    start: () => startQueuedRender({ handoff: true }),
     payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode),
     wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     onSkip: (reason) => showToast(

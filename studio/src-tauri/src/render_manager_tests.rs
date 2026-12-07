@@ -643,3 +643,21 @@ fn the_missing_ffmpeg_line_names_the_path_and_what_runs_instead() {
     let none = crate::messages::render::ffmpeg_pick_missing("Z:/a/ffmpeg.exe", None);
     assert!(none.contains("will fail"), "{none}");
 }
+
+#[test]
+fn a_clip_handed_to_a_running_batch_is_taken_and_one_with_none_running_is_not() {
+    let (manager, _dir, _path) = recovered_manager("rm_1868_handoff");
+    assert!(
+        !manager.hand_off_to_running_batch(),
+        "no batch runs, so the caller starts one"
+    );
+    manager.claim_start().expect("claims");
+    assert!(
+        manager.hand_off_to_running_batch(),
+        "the running batch takes the clip"
+    );
+    assert!(
+        manager.claim_start().is_err(),
+        "a plain Start while it runs is still refused"
+    );
+}

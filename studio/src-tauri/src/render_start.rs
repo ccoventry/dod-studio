@@ -28,6 +28,18 @@ impl RenderManager {
         })
     }
 
+    /// Whether a running batch takes a clip Render While Capturing just
+    /// queued: its scheduler picks every Queued row up on its own, so the
+    /// clip is added and nothing is rejected (#1868). False when no batch
+    /// runs, and the caller starts one.
+    pub(super) fn hand_off_to_running_batch(&self) -> bool {
+        if !self.is_rendering.load(Ordering::SeqCst) {
+            return false;
+        }
+        log_markdown(crate::messages::render::HANDED_TO_RUNNING_BATCH);
+        true
+    }
+
     /// Writes the recovery file from the rows as they are, as the last step
     /// before the scheduler starts. A batch that Retry, Reset or a recovery
     /// brought back after an earlier batch ended has none (that batch's end

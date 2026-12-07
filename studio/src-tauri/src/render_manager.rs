@@ -1525,11 +1525,19 @@ fn first_wave_pieces(
 ///
 /// Every Queued row renders (#70): the tick boxes scope Cancel, Retry,
 /// Remove and Delete, not Start. A row to leave out is cancelled or removed.
+///
+/// `handoff` is Render While Capturing's: it queues each clip and calls this,
+/// and a batch that already runs takes the clip, so that is a success
+/// (#1868). Any other Start while a batch runs is refused.
 #[tauri::command]
 pub async fn start_queued_render(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
+    handoff: Option<bool>,
 ) -> Result<(), String> {
+    if handoff == Some(true) && state.hand_off_to_running_batch() {
+        return Ok(());
+    }
     let (config, starting) = state.claim_start()?;
     // A missing FFmpeg refuses Start here, before the recovery file is
     // written below (#1731).
