@@ -283,11 +283,11 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 /// [`NAME`] `2`: a log line for every round, not only the first few. For
 /// checking a session against the offline probe.
 static EVERY_ROUND: AtomicBool = AtomicBool::new(false);
-/// [`NAME`]'s cvar, or, when it could not be one, on, as the cvar's
-/// default is.
-pub static SETTING: Setting = Setting::new(NAME, true);
+/// [`NAME`]'s cvar, or, when it could not be one, off, as the cvar's
+/// default is (#1822).
+pub static SETTING: Setting = Setting::new(NAME, false);
 
-/// [`NAME`]'s value: its cvar, or its default (on) without one. `0` off,
+/// [`NAME`]'s value: its cvar, or its default (off) without one. `0` off,
 /// `1` on, `2` on and logging every round.
 pub(crate) fn level() -> f32 {
     SETTING

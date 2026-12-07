@@ -52,17 +52,32 @@
 //! Textures are not rebuilt: a `texgamma` change still needs a map reload, on
 //! both builds.
 //!
-//! On by default, since it makes the pre-Anniversary engine do what the 25th
-//! Anniversary one does; `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` turns it off. The
-//! signatures match nothing in the Anniversary `hw.dll`, which logs "not
-//! installed". `tools/verify_lightmap_rebuild_offsets.py` checks every fact
+//! Its own switch, [`NAME`], off by default: it changes how the map looks
+//! after a gamma change, and every change to a demo's picture is opt-in
+//! (#1822). Both calls are retargeted either way; [`rebuild_lightmaps`] reads
+//! the cvar each time the flush runs and does nothing while it is off, as the
+//! stock `ret` did, so it can be switched mid-demo and takes effect at the
+//! next `brightness`, `gamma` or `lightgamma` change. The display-list guard
+//! stays on with it off: it changes nothing on screen, it only stops the
+//! engine's own rebuild chaining a second polygon onto every surface.
+//! `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` installs neither for the session,
+//! whatever the cvar says. The signatures match nothing in the Anniversary
+//! `hw.dll`, which logs "not installed". `tools/verify_lightmap_rebuild_offsets.py` checks every fact
 //! above against both builds (`--anniversary`).
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::hw_call_site::{Build, CallSite, call_bytes};
+use crate::names::console_name;
 use crate::scan;
+use crate::setting::Setting;
+
+/// The switch: 1 rebuilds the map's lightmaps on a gamma change.
+pub const NAME: &str = console_name!("map_relight_on_gamma");
+
+/// The cvar, or its default (off) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, false);
 
 /// `V_CheckGamma`'s call to the empty flush, after it stores the cvar values
 /// it compares against next time; then `mov eax, 1` and the store before its
@@ -105,7 +120,8 @@ static DISPLAY_LIST: CallSite = CallSite::new(
     &DISPLAY_LIST_BUILDS,
 );
 
-/// Whether to install at all -- `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` turns it off.
+/// Whether to install at all -- `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` turns it
+/// off for the session, whatever [`SETTING`] says.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// `GL_BuildLightmaps`, which [`rebuild_lightmaps`] calls.
@@ -176,9 +192,13 @@ fn install_both() -> Result<usize, String> {
     Ok(build - base)
 }
 
-/// `V_CheckGamma`'s flush: rebuilds every lightmap from the new table while
-/// a map is loaded. Runs on the engine's thread, from the screen update.
+/// `V_CheckGamma`'s flush: while [`NAME`] is on, rebuilds every lightmap from
+/// the new table while a map is loaded; off, does nothing, as the stock flush.
+/// Runs on the engine's thread, from the screen update.
 unsafe extern "C" fn rebuild_lightmaps() {
+    if !SETTING.on() {
+        return;
+    }
     if !world_loaded() {
         NO_MAP.fetch_add(1, Ordering::Relaxed);
         return;
@@ -242,7 +262,8 @@ pub fn poll() {
 pub fn status_line() -> Option<String> {
     INSTALLED.load(Ordering::Relaxed).then(|| {
         format!(
-            "gamma relights the map: on, {} rebuild(s), {} change(s) with no map loaded",
+            "gamma relights the map ({NAME}): {}, {} rebuild(s), {} change(s) with no map loaded",
+            if SETTING.on() { "on" } else { "off" },
             REBUILT.load(Ordering::Relaxed),
             NO_MAP.load(Ordering::Relaxed)
         )
@@ -252,6 +273,12 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1822.
+    #[test]
+    fn off_by_default() {
+        assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn both_signatures_pin_a_call() {

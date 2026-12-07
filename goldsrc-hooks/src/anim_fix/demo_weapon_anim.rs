@@ -256,6 +256,10 @@ mod tests {
         let _statics = super::super::tests::lock_statics();
         let level = super::super::LEVEL.load(Ordering::Relaxed);
         super::super::LEVEL.store(1, Ordering::Relaxed);
+        // The switch is off by default (#1822); this test is about it on.
+        recorded_resets::SKIP_RECORDED_RESETS
+            .fallback
+            .store(true, Ordering::Relaxed);
         let original = ORIGINAL.swap(hook_test_engine as WeaponAnimFn as usize, Ordering::AcqRel);
         let dropped_before = recorded_resets::dropped();
         unsafe {
@@ -269,6 +273,9 @@ mod tests {
         unsafe { demo_weapon_anim(0, 2) };
         ORIGINAL.store(original, Ordering::Release);
         super::super::LEVEL.store(level, Ordering::Relaxed);
+        recorded_resets::SKIP_RECORDED_RESETS
+            .fallback
+            .store(false, Ordering::Relaxed);
         assert_eq!(*HOOK_TEST_CALLS.lock().unwrap(), vec![(3, 2), (0, 2)]);
         assert_eq!(dropped, 1, "the one drop is counted");
     }

@@ -50,21 +50,42 @@
 //! patched. `goldsrc-hooks/tools/verify_spriteblend_offsets.py` re-derives
 //! both sites offline.
 //!
-//! Installed from `install_fixes`, once `client.dll` has initialised and
-//! before any map (and so any HUD sprite) loads. On by default;
-//! `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` turns it off.
+//! Its own switch, [`NAME`], off by default: it changes how sprites look,
+//! and every change to a demo's picture is opt-in (#1822). The site is found
+//! from `install_fixes`, once `client.dll` has initialised and before any map
+//! (and so any HUD sprite) loads; [`poll`] then writes the `nop`s while the
+//! cvar is on and puts the `jnp` back while it is off. The engine keeps an
+//! uploaded sprite for the whole session, so a change reaches only sprites
+//! loaded after it: the switch is for setting before the first demo (the
+//! Settings tab saves it for the next start). `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0`
+//! leaves the code alone for the session, whatever the cvar says.
 
 use std::ffi::CString;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;
+use crate::names::console_name;
 use crate::scan;
+use crate::setting::Setting;
 
-/// Whether to install at all -- `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` turns it off.
+/// The switch: 1 bleeds edge colour into every sprite uploaded from then on.
+pub const NAME: &str = console_name!("hud_fix_dark_sprites");
+
+/// The cvar, or its default (off) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, false);
+
+/// Whether to look for the site at all -- `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0`
+/// turns it off for the session, whatever [`SETTING`] says.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
-/// The patched `jnp`, as an RVA, or 0 while not installed.
-static PATCHED_RVA: AtomicUsize = AtomicUsize::new(0);
+/// The `jnp`'s address, or 0 while not found (or given up on).
+static JNP_ADDRESS: AtomicUsize = AtomicUsize::new(0);
+/// The `jnp`'s RVA, for the log.
+static JNP_RVA: AtomicUsize = AtomicUsize::new(0);
+/// The stock two bytes (`7B xx`), little-endian, read when the site was found.
+static STOCK: AtomicU32 = AtomicU32::new(0);
+/// Whether the `nop`s are in.
+static PATCHED: AtomicBool = AtomicBool::new(false);
 
 /// One build's view of the upload-time check.
 struct Site {
@@ -95,9 +116,11 @@ const SITES: &[Site] = &[
 ];
 
 const JNP_REL8: u8 = 0x7b;
+/// What [`poll`] writes over the `jnp` while the cvar is on.
+const NOPS: [u8; 2] = [0x90, 0x90];
 
-/// Makes sprite uploads always bleed colour into transparent texels. A second
-/// call does nothing.
+/// Finds the upload-time check, so [`poll`] can patch it while the cvar is
+/// on. Writes nothing. A second call does nothing.
 pub fn install() {
     if !ENABLED.load(Ordering::Relaxed) {
         unsafe {
@@ -107,15 +130,19 @@ pub fn install() {
         };
         return;
     }
-    if PATCHED_RVA.load(Ordering::Acquire) != 0 {
+    if JNP_ADDRESS.load(Ordering::Acquire) != 0 {
         return;
     }
     match install_inner() {
-        Ok((build, rva)) => {
-            PATCHED_RVA.store(rva, Ordering::Release);
+        Ok((build, jnp, rva)) => {
+            // Safety: inside the matched span, checked to be `7B xx`.
+            let stock = unsafe { std::ptr::read_unaligned(jnp as *const [u8; 2]) };
+            STOCK.store(u32::from(u16::from_le_bytes(stock)), Ordering::Release);
+            JNP_RVA.store(rva, Ordering::Release);
+            JNP_ADDRESS.store(jnp, Ordering::Release);
             unsafe {
                 crate::debug::report(&format!(
-                    "sprite_blend: {build} hw.dll -- sprite uploads always bleed edge colour (jnp at +{rva:#x} removed, #467)"
+                    "sprite_blend: {build} hw.dll -- found the upload-time gl_spriteblend check (jnp at +{rva:#x}); {NAME} 1 removes it (#467)"
                 ))
             };
         }
@@ -125,7 +152,74 @@ pub fn install() {
     }
 }
 
-fn install_inner() -> Result<(&'static str, usize), String> {
+/// The two bytes [`poll`] should write over the `jnp`, `None` when `present`
+/// already holds them, or an error when `present` is neither the stock bytes
+/// nor ours (something else patched it).
+fn wanted_bytes(present: [u8; 2], stock: [u8; 2], on: bool) -> Result<Option<[u8; 2]>, String> {
+    let want = if on { NOPS } else { stock };
+    if present == want {
+        return Ok(None);
+    }
+    if present != NOPS && present != stock {
+        return Err(format!(
+            "the jnp holds {present:02x?}, neither the stock {stock:02x?} nor our nops -- something else has patched it"
+        ));
+    }
+    Ok(Some(want))
+}
+
+/// Puts the `nop`s in while [`NAME`] is on and the stock `jnp` back while it
+/// is off. Runs every frame from `commands::poll`, on the engine's thread; one
+/// load and a compare unless the cvar changed.
+pub fn poll() {
+    let jnp = JNP_ADDRESS.load(Ordering::Acquire);
+    if jnp == 0 {
+        return;
+    }
+    let on = SETTING.on();
+    if on == PATCHED.load(Ordering::Relaxed) {
+        return;
+    }
+    let stock = (STOCK.load(Ordering::Acquire) as u16).to_le_bytes();
+    // Safety: the address `install` found and checked, inside hw.dll's code.
+    let present = unsafe { std::ptr::read_unaligned(jnp as *const [u8; 2]) };
+    let result = wanted_bytes(present, stock, on).and_then(|want| match want {
+        // Safety: two bytes of the instruction `install` identified.
+        Some(bytes) if !unsafe { crate::patch::write_code_bytes(jnp, &bytes) } => {
+            Err("could not make it writable".to_string())
+        }
+        _ => Ok(()),
+    });
+    let rva = JNP_RVA.load(Ordering::Relaxed);
+    match result {
+        Ok(()) => {
+            PATCHED.store(on, Ordering::Relaxed);
+            unsafe {
+                crate::debug::report(&if on {
+                    format!(
+                        "sprite_blend: {NAME} 1 -- sprites uploaded from now on always bleed edge colour (jnp at +{rva:#x} removed, #467)"
+                    )
+                } else {
+                    format!(
+                        "sprite_blend: {NAME} 0 -- sprite uploads follow gl_spriteblend again (jnp at +{rva:#x} put back)"
+                    )
+                })
+            };
+        }
+        Err(why) => {
+            // Given up for the session, so the failure is logged once.
+            JNP_ADDRESS.store(0, Ordering::Release);
+            unsafe {
+                crate::debug::report(&format!(
+                    "sprite_blend: {NAME} {} not applied, and left alone for the session: +{rva:#x} {why}",
+                    u8::from(on)
+                ))
+            };
+        }
+    }
+}
+
+fn install_inner() -> Result<(&'static str, usize, usize), String> {
     let base = engine::engine_module_base().ok_or("hw.dll is not loaded yet")?;
 
     let mut errors = Vec::new();
@@ -158,12 +252,7 @@ fn install_inner() -> Result<(&'static str, usize), String> {
                 jnp - base
             ));
         }
-        // Safety: two bytes of an instruction the pattern and the operand
-        // check have just identified.
-        if !unsafe { crate::patch::write_code_bytes(jnp, &[0x90, 0x90]) } {
-            return Err(format!("could not make +{:#x} writable", jnp - base));
-        }
-        return Ok((site.build, jnp - base));
+        return Ok((site.build, jnp, jnp - base));
     }
     Err(format!("no known build matched ({})", errors.join("; ")))
 }
@@ -213,9 +302,9 @@ unsafe fn check_is_spriteblend_value(base: usize, operand: usize) -> Result<(), 
     Ok(())
 }
 
-/// One `ds_debug_status` line, once installed.
+/// One `ds_debug_status` line, while the fix is in.
 pub fn status_line() -> Option<String> {
-    (PATCHED_RVA.load(Ordering::Relaxed) != 0)
+    PATCHED.load(Ordering::Relaxed)
         .then(|| "sprite uploads: edge colour always bled (gl_spriteblend at load no longer sticks, #467)".to_string())
 }
 
@@ -254,5 +343,28 @@ mod tests {
     #[test]
     fn the_patterns_differ_so_one_build_cannot_match_the_other() {
         assert_ne!(SITES[0].pattern, SITES[1].pattern);
+    }
+
+    const STOCK_JNP: [u8; 2] = [JNP_REL8, 0x2a];
+
+    /// #1822: the cvar decides, both ways, and a write happens only on a
+    /// change.
+    #[test]
+    fn the_cvar_puts_the_nops_in_and_takes_them_out() {
+        assert_eq!(wanted_bytes(STOCK_JNP, STOCK_JNP, true), Ok(Some(NOPS)));
+        assert_eq!(wanted_bytes(NOPS, STOCK_JNP, false), Ok(Some(STOCK_JNP)));
+        assert_eq!(wanted_bytes(NOPS, STOCK_JNP, true), Ok(None));
+        assert_eq!(wanted_bytes(STOCK_JNP, STOCK_JNP, false), Ok(None));
+    }
+
+    #[test]
+    fn bytes_someone_else_wrote_are_left_alone() {
+        assert!(wanted_bytes([0xeb, 0x2a], STOCK_JNP, true).is_err());
+        assert!(wanted_bytes([0xeb, 0x2a], STOCK_JNP, false).is_err());
+    }
+
+    #[test]
+    fn off_by_default() {
+        assert!(!SETTING.fallback.load(Ordering::Relaxed));
     }
 }
