@@ -62,10 +62,12 @@ impl Drop for WorkspaceGuard {
         if let Some(game_root) = self.exit_trigger.parent() {
             crate::shared::paths::clear_capture_scratch(
                 game_root,
-                self.auto_clear_logs,
-                self.auto_clear_temp_demos,
-                self.auto_clear_previews,
-                self.save_local_patched_copy,
+                crate::shared::paths::ScratchClear {
+                    auto_clear_logs: self.auto_clear_logs,
+                    auto_clear_temp_demos: self.auto_clear_temp_demos,
+                    auto_clear_previews: self.auto_clear_previews,
+                    save_local_patched_copy: self.save_local_patched_copy,
+                },
             );
         }
     }
