@@ -1,10 +1,12 @@
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import pipe_ceiling
 
@@ -123,6 +125,36 @@ class PipeCeilingTests(unittest.TestCase):
         self.assertIsNotNone(r.returncode)
         self.assertFalse(r.ok)
         self.assertIn("FFmpeg killed", r.line("hang"))
+
+    def test_an_encoder_is_ended_when_the_writing_stops_early(self):
+        """An error that is not the child's (Ctrl+C, a bug) still ends the child on the way out."""
+        started = []
+        real_popen = subprocess.Popen
+
+        class StopOnSecondFrame:
+            def __init__(self, inner):
+                self.inner, self.writes = inner, 0
+
+            def write(self, data):
+                self.writes += 1
+                if self.writes == 2:
+                    raise RuntimeError("stopped")
+                return self.inner.write(data)
+
+            def close(self):
+                self.inner.close()
+
+        def popen(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            proc.stdin = StopOnSecondFrame(proc.stdin)
+            started.append(proc)
+            return proc
+
+        with mock.patch.object(pipe_ceiling.subprocess, "Popen", popen):
+            with self.assertRaises(RuntimeError):
+                pipe_ceiling.run_encoder(self.cmd("read"), self.frames, FRAME, COUNT, 30)
+        self.assertEqual(len(started), 1)
+        self.assertIsNotNone(started[0].poll(), "the child outlived run_encoder")
 
     def test_a_decode_keeps_whole_frames_in_one_buffer(self):
         d = pipe_ceiling.read_frames(self.cmd("emit", str(FRAME * 2 + 100)), FRAME, 5, 30)

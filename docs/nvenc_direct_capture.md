@@ -9,6 +9,11 @@ Render step and the 85 GB per minute Ut Video takes go away, without losing qual
 sound sync? Follows #1816 ([intermediate_codec_comparison.md](intermediate_codec_comparison.md)), whose
 three moments and scoring it reuses. Read every number as "on these clips, on this PC, to this drive".
 
+HLAE's capture is not real time: the game draws a frame, hands it to the pipe and waits for it to be
+taken, so a slow stage makes a capture take longer and loses no frame. Every fps figure here is frames
+recorded per second of wall time, set by the slowest stage (the game, the encoder or the drive);
+`mirv_movie_fps 300` is the recording's frame rate, not a speed the capture has to reach.
+
 ## Short answer
 
 - **Quality: on the same frames, within 0.07 VMAF of rendering the Ut Video take, and 0.8 dB lower in
@@ -20,13 +25,15 @@ three moments and scoring it reuses. Read every number as "on these clips, on th
   option likely closes that gap; it was not run through the pipe. The issue's planned test (a direct
   capture scored against a separate Ut Video capture) cannot tell encoders apart: two Ut Video captures of
   the same moment score only 47-50 VMAF against each other (below), so every encoder passes it.
-- **Speed at the issue's `-preset p6`: the same pace as Ut Video written to a SATA SSD, within the
-  run-to-run spread.** HEVC NVENC p6 takes at most about 90 frames a second at 2560x1440 through the pipe
+- **Speed at the issue's `-preset p6`: the same pace as Ut Video written to a SATA SSD on the pooled
+  clips and on POST; slower than both Ut Video runs on PRE clip 2** (22.5 s against 17.2 s and 18.1 s,
+  where those two differ by 5%), and Ut Video's fastest PRE takes (95-104 fps) are above p6's ceiling.
+  HEVC NVENC p6 takes at most about 90 frames a second at 2560x1440 through the pipe
   on this card with no game; in capture it ran at 72-80 fps (39 on one clip in a launch where every
   encoder was slow there). Ut Video ran at 36-104 fps, writing 171-492 MB/s: 373-413 MB/s on every POST
   take and 457-492 MB/s on PRE's three fastest (clips 2 and 3), about what a SATA SSD writes, so an NVMe drive may lift it. Two
   Ut Video runs of the same clip in one launch differ by up to 68% (PRE clip 3: 18.8 s and 31.7 s), more
-  than any difference between p6 and Ut Video.
+  than the difference between p6 and Ut Video on every other clip.
 - **`-preset p4` raises the pipe's ceiling to about 195 fps** at the same VMAF to within 0.04, and in
   capture was no slower than Ut Video on the pooled clips. Per clip it was faster than every Ut Video run
   on 5 of the 8 clip and install pairs, about the same on POST clip 2, slower than both Ut Video runs on
@@ -64,7 +71,7 @@ three moments and scoring it reuses. Read every number as "on these clips, on th
 | Pass mark | PRE | POST |
 |---|---|---|
 | Quality within the noise floor of the reference render | pass, though the noise floor (47 VMAF) is too loose to rank encoders; on the same frames p6 98.81 and p4 98.77 against the render's 98.84, luma PSNR 0.8 dB lower | pass, the same caveat (noise floor 50); p6 98.94 and p4 98.91 against 98.95, luma PSNR 0.8 dB lower |
-| No slower than the Ut Video captures (written to a SATA SSD) | p6: the same pace within the run-to-run spread (short clips 5.1x against 4.5x and 5.5x; 60 s 3.7x against 4.7x). p4: no slower on the pooled clips (2.7x short, 2.0x 60 s), slower on clip 2; one run, a separate launch | p6: the same pace (4.0x against 3.8x and 4.0x; 60 s 3.8x against 3.9x). p4: no slower on the pooled clips (2.6x, 3.1x), the same on clip 2; one run, a separate launch |
+| No slower than the Ut Video captures (written to a SATA SSD) | p6: the same pace on the pooled clips (short clips 5.1x against 4.5x and 5.5x; 60 s 3.7x against 4.7x), slower than both Ut Video runs on clip 2. p4: no slower on the pooled clips (2.7x short, 2.0x 60 s), slower on clip 2; one run, a separate launch | p6: the same pace (4.0x against 3.8x and 4.0x; 60 s 3.8x against 3.9x). p4: no slower on the pooled clips (2.6x, 3.1x), the same on clip 2; one run, a separate launch |
 | Every frame in the file | pass | pass |
 | None doubled | likely: repeats only on clip 3 and the 60 s clip, where the view holds still; one (frame 1928 of the 60 s clip) not explained by the check; not shown frame for frame | likely: none on clips 1, 2 and the 60 s clip; clip 3's repeats where the view holds still |
 | 60 s sound sync | sound against sound: p6 constant (53.3 ms), p4 within one frame; picture against sound inferred | sound against sound: p6 and p4 0 ms throughout; picture against sound inferred |
@@ -74,7 +81,8 @@ three moments and scoring it reuses. Read every number as "on these clips, on th
 the hook recorded; its sound is as long as its picture and lines up with the Ut Video take's sound; it
 finishes with a stream-copy mux; VEGAS imports PRE's p6 files; it is 25-40 times smaller; and on the same
 frames it is within 0.07 VMAF of rendering the Ut Video take. At `-preset p6` it records at Ut Video's
-pace; `-preset p4` lifts the encoder's ceiling to about 195 fps and was no slower than Ut Video on the
+pace on the pooled clips and on POST, but slower on PRE clip 2, and its ceiling is below Ut Video's
+fastest PRE takes; `-preset p4` lifts the encoder's ceiling to about 195 fps and was no slower than Ut Video on the
 pooled clips. Not shown: that p4 is faster than Ut Video (one run each, a separate launch, Ut Video on a
 SATA SSD); picture against sound in a take; VEGAS import of POST's or any p4 file; each repeated frame
 matched to a still view in the Ut Video take; other maps, resolutions, GPUs or drives. The test steps for
@@ -138,7 +146,7 @@ MB/s written to the SATA SSD. One run each; p4 in a second launch.
 | 60 s | POST | 3.9x (77 fps, 402 MB/s) | 3.8x (79 fps) | - | 3.1x (96 fps) |
 
 PRE clip 1 was slow in the first launch for every encoder (36-40 fps); the same clip ran at 114 fps in
-the p4 launch, so it was that launch, not the clip. It is 45 s of PRE's 81 s short-clip total for Ut Video
+the p4 launch, so it was that launch, not the clip. It is 45 s of PRE's 82 s short-clip total for Ut Video
 run 1, so the pooled PRE figures below lean on it: without clip 1, Ut Video run 1 took 36.1 s, run 2
 49.7 s, p6 45.7 s and p4 32.3 s for clips 2 and 3. The game's own frame rate while recording was not
 measured.
@@ -214,9 +222,9 @@ start, to the millisecond; one frame is 3.3 ms), not the encoder:
 
 | Start difference from Ut Video run 1 | Pairs | VMAF |
 |---|---|---|
-| 0-1 ms | PRE p4 clips 1-3; PRE Ut Video run 2 clip 3; POST p4 clip 3 | 61-96 |
-| 2 ms | POST p4 clip 1; POST Ut Video run 2 clip 3 | 53-60 |
-| 3 ms | PRE p6 clips 1-3; POST Ut Video run 2 clip 2; POST p4 clip 2 | 47-54, and 85 (POST p4 clip 2) |
+| 0-1 ms | PRE p4 clips 1-3; PRE Ut Video run 2 clip 3; POST p4 clips 2 and 3 | 61-96 |
+| 2 ms | POST p4 clip 1; POST Ut Video run 2 clip 3 | 54-60 |
+| 3 ms | PRE p6 clips 1-3; POST Ut Video run 2 clip 2 | 47-54 |
 | 4-6 ms | PRE Ut Video run 2 clip 2; POST p6 clips 1-3; POST Ut Video run 2 clip 1 | 37-47 |
 | 35 ms | PRE Ut Video run 2 clip 1 | 16 |
 
@@ -225,14 +233,14 @@ better. Two recordings of a moment start at different points on the demo clock, 
 frame N of one is not quite frame N of the other: the view is interpolated at a slightly different time,
 and every edge moves. A frame-300 difference of PRE clip 1's two Ut Video runs (the pair 35 ms, about 10
 frames, apart; a still kept out of the repo) shows every edge in the picture moved. Scored by index, even
-recordings 0-2 ms apart lose 3-46 VMAF. So these numbers only show that every capture differs from every
+recordings 0-2 ms apart lose 4-46 VMAF. So these numbers only show that every capture differs from every
 other by far more than any encoder costs, not which encoder is better.
 
 ## What it means
 
 - **On the same frames the pipe is within 0.07 VMAF of the render**; its 0.8 dB lower luma PSNR comes
   from FFmpeg's default bgr24 conversion, which an output option likely removes (not tested in the pipe).
-- **The preset matters at 300 fps.** p6's ceiling (about 90 fps) is close to what its captures reached
+- **The preset sets the capture's pace.** p6's ceiling (about 90 fps) is close to what its captures reached
   (72-80 fps); p4's (about 195) is not. #1816 found its NVENC renders limited by the Ut Video decode, so p4
   is expected to render no faster than p6 there; not measured. `h264_nvenc` p6's ceiling (147 fps) is
   above every capture speed seen here, but it was never captured or scored.

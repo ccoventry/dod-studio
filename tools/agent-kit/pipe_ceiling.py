@@ -90,7 +90,7 @@ def video_size(ffmpeg, src, timeout=60):
     try:
         r = subprocess.run([probe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                             "-of", "csv=p=0", src], capture_output=True, text=True, timeout=timeout,
-                           creationflags=NO_WINDOW)
+                           stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired) as e:
         sys.exit(f"ffprobe ({probe}) could not read {src}: {e}")
     parts = r.stdout.strip().split(",")[:2]
@@ -135,7 +135,9 @@ def read_frames(cmd, frame_bytes, count, timeout):
     got = 0
     fired = threading.Event()
     with tempfile.TemporaryFile() as err:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, creationflags=NO_WINDOW)
+        # No console stdin: FFmpeg reads keys from it, and a typed q would end the decode early.
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
+                                creationflags=NO_WINDOW)
         timer = _watchdog(proc, timeout, fired)
         try:
             with memoryview(buf) as view:
