@@ -103,7 +103,7 @@ Today, all in CI (#1179):
 - Clippy `unwrap_used` and `expect_used` outside tests (section 4).
 - `source-checks/tests/test_attribute_scan.rs` (CLAUDE.md, #743): a `fn` in a `#[cfg(test)] mod` with no `#[test]` that nothing calls fails the build. The heuristic is written at the top of the file.
 - Guideline tests for file size, like `main_js_budget.test.js`: `source-checks/tests/file_ceilings.rs` and `studio/src/file_ceilings.test.js` hold a non-test line ceiling per hot file. A prompt to look, not a limit: raise a number with a reason in the PR.
-- `source-checks/tests/silent_catches.rs` (#1836): an empty `.catch(() => {})` in any tracked script needs a reason comment after the call or on the line above it (section 5). A fallback value (`.catch(() => null)`) is not a swallow.
+- `source-checks/tests/silent_catches.rs` (#1836): an empty catch handler in any tracked script (`.catch(() => {})` in any of its forms, or a `try`/`catch` block holding nothing or only `return;`) needs a reason comment inside it or after it on the same line (section 5). A fallback value (`.catch(() => null)`) is not a swallow.
 - ESLint on `studio/src` (`npm run lint`, CI job "Frontend lint"): `no-unused-vars` is an error, `max-params` (5) a warning. A leading underscore marks a name taken only to be left out.
 
 Measured, not gated (a warning would fail `-D warnings`): `cognitive_complexity` at Clippy's default threshold of 25 (`clippy.toml`). Run it when touching a long function, or before a refactor PR:

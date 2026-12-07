@@ -760,6 +760,20 @@ test("the title card's second line is the map's credit, typed over or cleared, w
   await expect(credit).toHaveValue('by Holeman');
 });
 
+test('a Reset the backend refuses says so and keeps the edits (#1836)', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.overview_reset_edits = () => { throw new Error('disk full'); };
+  });
+  await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await page.click('#ov-reset-btn');
+  await expect(page.locator('#themed-confirm-message')).toContainText('dod_test');
+  await page.click('#themed-confirm-ok-btn');
+  await expect(page.locator('.toast-error')).toContainText('Could not reset the overview edits');
+  // Still marked edited: nothing was thrown away on the page.
+  await expect(page.locator('.ov-map-row', { hasText: 'dod_test' })).toContainText('edited');
+});
+
 test('Save says which of its two steps it is on, with the sliding block (#958)', async ({ page }) => {
   await loadHarness(page);
   await page.evaluate(() => {
