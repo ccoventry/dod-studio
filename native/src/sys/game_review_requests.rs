@@ -116,7 +116,7 @@ pub fn parse_request(line: &str) -> Result<(PathBuf, ReviewStart), String> {
     let rest = line
         .trim_end_matches(['\r', '\n'])
         .strip_prefix("review ")
-        .ok_or("not a review request")?;
+        .ok_or_else(crate::messages::game_requests::not_a_review_request)?;
     let (start, path) = if let Some(path) = rest.strip_prefix("start ") {
         (ReviewStart::First, path)
     } else if let Some(rest) = rest.strip_prefix("at ") {
@@ -130,7 +130,7 @@ pub fn parse_request(line: &str) -> Result<(PathBuf, ReviewStart), String> {
             .ok_or_else(|| crate::messages::game_requests::not_a_time(seconds))?;
         (ReviewStart::At(seconds), path)
     } else {
-        return Err(crate::messages::game_requests::not_a_review_request());
+        return Err(crate::messages::game_requests::not_review_start_or_at());
     };
     let path = Path::new(path.trim());
     if !path.is_absolute() {

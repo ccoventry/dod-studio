@@ -264,11 +264,11 @@ impl Level {
             {
                 let edge = edges
                     .get(surfedge.unsigned_abs() as usize)
-                    .ok_or("a face names an edge past the end")?;
+                    .ok_or_else(crate::messages::overview::face_edge_past_the_end)?;
                 let vertex = if surfedge >= 0 { edge[0] } else { edge[1] };
                 let v = vertices
                     .get(vertex as usize)
-                    .ok_or("an edge names a vertex past the end")?;
+                    .ok_or_else(crate::messages::overview::edge_vertex_past_the_end)?;
                 points.push([v[0] + offset[0], v[1] + offset[1], v[2] + offset[2]]);
             }
             let normal_z = planes

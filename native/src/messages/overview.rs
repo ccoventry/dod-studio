@@ -30,6 +30,21 @@ pub fn not_goldsrc_30(version: i32) -> String {
     format!("BSP version {version} is not GoldSrc's 30")
 }
 
+/// A face names an edge that is not in the edge list.
+pub fn face_edge_past_the_end() -> String {
+    "a face names an edge past the end".to_string()
+}
+
+/// An edge names a vertex that is not in the vertex list.
+pub fn edge_vertex_past_the_end() -> String {
+    "an edge names a vertex past the end".to_string()
+}
+
+/// No point of the map can be reached from the spawn points.
+pub fn nothing_reachable_from_spawns() -> String {
+    "nothing is reachable from the spawns".to_string()
+}
+
 /// The map has no walkable floor to measure reach on.
 pub fn map_has_no_floors() -> String {
     "the map has no floors".to_string()

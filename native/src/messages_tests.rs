@@ -433,7 +433,7 @@ fn request_folder_and_map_check_text_keeps_its_wording() {
     assert_eq!(r::demo_isnt_there("a"), "a isn't there");
     assert_eq!(r::not_a_convert_request(), "not a convert request");
     assert_eq!(
-        r::not_a_review_request(),
+        r::not_review_start_or_at(),
         "not \"review start\" or \"review at\""
     );
     assert_eq!(r::no_demo_after_the_time(), "no demo after the time");
@@ -465,7 +465,6 @@ fn request_folder_and_map_check_text_keeps_its_wording() {
         game_folder::looks_like_option("-a", "-"),
         "The game folder \"-a\" starts with \"-\", which the engine reads as another launch option"
     );
-    assert_eq!(map_check::could_not_open("d", "e"), "d: e");
     assert_eq!(
         map_check::shorter_than_header("d"),
         "d: shorter than a demo header"
@@ -484,6 +483,10 @@ fn request_folder_and_map_check_text_keeps_its_wording() {
         "BSP version 29 is not GoldSrc's 30"
     );
     assert_eq!(overview::map_has_no_floors(), "the map has no floors");
+    assert_eq!(
+        overview::nothing_reachable_from_spawns(),
+        "nothing is reachable from the spawns"
+    );
 }
 
 #[test]
@@ -505,15 +508,24 @@ fn copy_release_and_analysis_text_keeps_its_wording() {
         release_history::could_not_save("p", "e"),
         "Could not save p: e"
     );
-    assert_eq!(analysis_could_not_open("d", "e"), "Could not open d: e");
-    assert_eq!(analysis_could_not_read("d", "e"), "Could not read d: e");
     assert_eq!(
-        highlight_demo_not_parsed("e"),
+        demo_files::analysis_could_not_open("d", "e"),
+        "Could not open d: e"
+    );
+    assert_eq!(
+        demo_files::analysis_could_not_read("d", "e"),
+        "Could not read d: e"
+    );
+    assert_eq!(
+        demo_files::highlight_demo_not_parsed("e"),
         "Could not parse demo file: e"
     );
-    assert_eq!(batch_has_no_clips(), "the batch has no clips");
     assert_eq!(
-        no_demo_player_times("d"),
+        runtime_batch::batch_has_no_clips(),
+        "the batch has no clips"
+    );
+    assert_eq!(
+        viewdemo_clock::no_demo_player_times("d"),
         "d has no demo-player times for its kills (scan it again)"
     );
     assert_eq!(
@@ -541,5 +553,62 @@ fn hd_and_bench_text_keeps_its_wording() {
     assert_eq!(
         obs_bench::ffmpeg_could_not_read("v.mkv", "bad"),
         "FFmpeg could not read v.mkv: bad"
+    );
+}
+
+#[test]
+fn round_two_text_keeps_its_wording() {
+    use game_requests as r;
+    assert_eq!(r::not_a_review_request(), "not a review request");
+    assert_eq!(r::not_a_damaged_notice(), "not a damaged-demo notice");
+    assert_eq!(r::no_time(), "no time");
+    assert_eq!(
+        overview::face_edge_past_the_end(),
+        "a face names an edge past the end"
+    );
+    assert_eq!(
+        overview::edge_vertex_past_the_end(),
+        "an edge names a vertex past the end"
+    );
+    assert_eq!(demo_split::demo_has_no_folder(), "the demo has no folder");
+    assert_eq!(
+        obs_bench::ffmpeg_gave_no_output(),
+        "FFmpeg gave no output to read"
+    );
+    assert_eq!(
+        obs_bench::ffmpeg_took_too_long_for_sound("v.mkv"),
+        "FFmpeg took too long to read the sound of v.mkv"
+    );
+    assert_eq!(
+        bsp::MODELS_LUMP_PAST_END,
+        "the models lump runs past the end of the file"
+    );
+    assert_eq!(
+        demo_files::no_playback_entry(),
+        "Could not find Playback entry in demo directory"
+    );
+    assert_eq!(
+        trimmed_copies::could_not_be_saved("p", "e"),
+        "it could not be saved to p: e"
+    );
+    assert_eq!(
+        render::skip_needs_video(),
+        "Skip (keep original) requires a captured video file, but this take has none."
+    );
+    assert_eq!(
+        render::hud_needs_separate_audio(),
+        "HUD/alpha clips need a separate audio track (sound.wav), but this take has none."
+    );
+    assert_eq!(
+        render::no_audio_source(),
+        "No audio source for this take: no sound.wav and no audio-bearing video."
+    );
+    assert_eq!(
+        render::skip_not_for_hud(),
+        "Skip (keep original) isn't available for HUD/alpha clips \u{2014} pick a codec to render them."
+    );
+    assert_eq!(
+        render::skip_not_with_separate_audio(),
+        "Skip (keep original) isn't available for a take with its own separate audio track \u{2014} pick a codec to render it."
     );
 }

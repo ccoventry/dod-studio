@@ -17,6 +17,7 @@
 pub mod bsp;
 pub mod decal_probe;
 pub mod demo_bar_res;
+pub mod demo_files;
 pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
@@ -43,10 +44,13 @@ pub mod protocol47;
 pub mod release_history;
 pub mod render;
 pub mod repair;
+pub mod runtime_batch;
 pub mod schedule;
 pub mod source_copies;
 pub mod take_delete;
 pub mod tool_versions;
+pub mod trimmed_copies;
+pub mod viewdemo_clock;
 pub mod windows_drive;
 
 use std::fmt::Display;
@@ -135,31 +139,6 @@ pub fn demo_could_not_be_rewritten(err: impl Display) -> String {
 /// One map of a split that could not be written ([`demo_could_not_be_rewritten`]).
 pub fn split_part_not_written(part: usize, map: &str, err: impl Display) -> String {
     format!("map {part} ({map}) could not be written: {err}")
-}
-
-/// A demo file the analysis could not be opened.
-pub fn analysis_could_not_open(path: impl Display, err: impl Display) -> String {
-    format!("Could not open {path}: {err}")
-}
-
-/// A demo file the analysis could not be read.
-pub fn analysis_could_not_read(path: impl Display, err: impl Display) -> String {
-    format!("Could not read {path}: {err}")
-}
-
-/// A demo the highlight patcher could not parse.
-pub fn highlight_demo_not_parsed(err: impl Display) -> String {
-    format!("Could not parse demo file: {err}")
-}
-
-/// A capture batch built from no clips.
-pub fn batch_has_no_clips() -> String {
-    "the batch has no clips".to_string()
-}
-
-/// A source demo whose scan has no `viewdemo` times for its kills.
-pub fn no_demo_player_times(demo: impl Display) -> String {
-    format!("{demo} has no demo-player times for its kills (scan it again)")
 }
 
 // ── shared/hlae_ffmpeg.rs ────────────────────────────────────────────────
@@ -1702,6 +1681,7 @@ pub fn could_not_write(path: impl std::fmt::Display, why: impl std::fmt::Display
     format!("could not write {path}: {why}")
 }
 
+/// `could not read <path>: <why>`, a file that would not open or read.
 pub fn could_not_read(path: impl std::fmt::Display, why: impl std::fmt::Display) -> String {
     format!("could not read {path}: {why}")
 }

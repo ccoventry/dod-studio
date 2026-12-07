@@ -410,7 +410,7 @@ pub async fn analyze_file(
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| "FFmpeg gave no output to read".to_string())?;
+        .ok_or_else(crate::messages::obs_bench::ffmpeg_gave_no_output)?;
     let mut stderr = child.stderr.take();
     let mut lines = BufReader::new(stdout).lines();
     let mut ydif: Vec<f64> = Vec::with_capacity(expected as usize);
@@ -488,12 +488,7 @@ pub async fn analyze_file(
             ),
         )
         .await
-        .map_err(|_| {
-            format!(
-                "FFmpeg took too long to read the sound of {}",
-                video.display()
-            )
-        })?
+        .map_err(|_| crate::messages::obs_bench::ffmpeg_took_too_long_for_sound(video.display()))?
         .map_err(|e| crate::messages::labeled("FFmpeg", e))?;
         let (mean, peak) = parse_volumedetect(&String::from_utf8_lossy(&out.stderr));
         report.audio_mean_db = mean;

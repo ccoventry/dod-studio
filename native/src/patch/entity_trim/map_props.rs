@@ -26,7 +26,7 @@ impl MapProps {
         let (offset, length) = dod::map_entities::lump_span(bsp, LUMP_MODELS)?;
         let models = bsp
             .get(offset..offset.saturating_add(length))
-            .ok_or("the models lump runs past the end of the file")?;
+            .ok_or(crate::messages::bsp::MODELS_LUMP_PAST_END)?;
         // `as_chunks` hands out whole 64-byte models, so every read below is
         // inside its chunk; a partial model at the end is left out.
         let centres = models

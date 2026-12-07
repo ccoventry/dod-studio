@@ -743,7 +743,9 @@ pub fn split_file_cancellable(
     };
     let parts = keep.len().max(1);
     let share = (1.0 - READ_SHARE) / parts as f32;
-    let dir = path.parent().ok_or("the demo has no folder")?;
+    let dir = path
+        .parent()
+        .ok_or_else(crate::messages::demo_split::demo_has_no_folder)?;
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())

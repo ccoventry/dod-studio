@@ -151,7 +151,7 @@ pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Stri
         .headers()
         .get("x-overview")
         .and_then(|v| v.to_str().ok())
-        .ok_or("the high-quality image arrived without its details")?;
+        .ok_or_else(crate::messages::overview::hd_image_without_details)?;
     let decoded: String = url::form_urlencoded::parse(format!("m={header}").as_bytes())
         .find(|(k, _)| k == "m")
         .map(|(_, v)| v.into_owned())

@@ -24,8 +24,8 @@ pub fn not_a_convert_request() -> String {
     "not a convert request".to_string()
 }
 
-/// The line is not a `review` request.
-pub fn not_a_review_request() -> String {
+/// The line is neither `review start` nor `review at`.
+pub fn not_review_start_or_at() -> String {
     "not \"review start\" or \"review at\"".to_string()
 }
 
@@ -52,6 +52,21 @@ pub fn no_demo() -> String {
 /// The reason in the damage notice is not a lower-case word.
 pub fn not_a_reason(reason: impl Debug) -> String {
     format!("{reason:?} is not a reason")
+}
+
+/// The line is not a `review` request.
+pub fn not_a_review_request() -> String {
+    "not a review request".to_string()
+}
+
+/// The line is not a `damaged` notice.
+pub fn not_a_damaged_notice() -> String {
+    "not a damaged-demo notice".to_string()
+}
+
+/// The damage notice carries no time.
+pub fn no_time() -> String {
+    "no time".to_string()
 }
 
 /// The line is not an `analyze` request.

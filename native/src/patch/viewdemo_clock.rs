@@ -102,7 +102,7 @@ pub(crate) fn clock_for<'a>(demo: &str, streaks: &'a [CaptureStreak]) -> Result<
         })
         .collect();
     if anchors.is_empty() {
-        return Err(crate::messages::no_demo_player_times(
+        return Err(crate::messages::viewdemo_clock::no_demo_player_times(
             Path::new(demo).display(),
         ));
     }

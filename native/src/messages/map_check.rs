@@ -2,11 +2,6 @@
 
 use std::fmt::Display;
 
-/// The file could not be opened.
-pub fn could_not_open(path: impl Display, err: impl Display) -> String {
-    format!("{path}: {err}")
-}
-
 /// The file ends before the header does.
 pub fn shorter_than_header(path: impl Display) -> String {
     format!("{path}: shorter than a demo header")

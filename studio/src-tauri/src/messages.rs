@@ -33,13 +33,16 @@ pub mod capture;
 pub mod catch_up;
 pub mod clip_relink;
 pub mod combine;
-pub mod demo_split;
 pub mod game_process;
+pub mod game_setup;
 pub mod hd;
+pub mod hook_batch;
+pub mod movie_copy;
 pub mod open_with;
 pub mod overview;
 pub mod preview;
 pub mod preview_start;
+pub mod project_convert;
 pub mod protocol47_convert;
 pub mod render;
 pub mod repair;
@@ -113,10 +116,20 @@ pub fn failed_to_read_file(path: &str, err: impl Display) -> String {
     format!("Failed to read {}: {}", path, err)
 }
 
+/// The folder a command was asked to work in is not a folder.
+pub fn not_a_folder(folder: impl Display) -> String {
+    format!("{folder} is not a folder")
+}
+
 pub const HLAE_EXECUTABLE_NOT_FOUND: &str = "HLAE executable not found at the specified path.";
 pub const HL_EXECUTABLE_NOT_FOUND: &str = "Half-Life executable not found at the specified path.";
 pub const STEAM_NOT_FOUND: &str =
     "Couldn't find Steam to start it. Start Steam yourself, then try again.";
+
+/// [`STEAM_NOT_FOUND`] with the reason Windows gave for failing to start it.
+pub fn steam_would_not_start(err: impl Display) -> String {
+    format!("{STEAM_NOT_FOUND} ({err})")
+}
 
 pub fn demo_file_not_found(demo_path: &str) -> String {
     format!("Demo file not found: {}", demo_path)

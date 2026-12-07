@@ -130,8 +130,8 @@ pub fn map_reference(demo: &Path) -> Result<MapReference, String> {
 fn read_header(demo: &Path) -> Result<(std::fs::File, String, u32), String> {
     use std::io::Read;
 
-    let mut file = std::fs::File::open(demo)
-        .map_err(|e| crate::messages::map_check::could_not_open(demo.display(), e))?;
+    let mut file =
+        std::fs::File::open(demo).map_err(|e| crate::messages::path_failed(demo.display(), e))?;
     let mut head = vec![0u8; HEADER_READ_LEN];
     file.read_exact(&mut head)
         .map_err(|_| crate::messages::map_check::shorter_than_header(demo.display()))?;

@@ -60,9 +60,11 @@ pub fn parse_notice(line: &str) -> Result<DamageNotice, String> {
     let rest = line
         .trim_end_matches(['\r', '\n'])
         .strip_prefix("damaged ")
-        .ok_or("not a damaged-demo notice")?;
+        .ok_or_else(crate::messages::game_requests::not_a_damaged_notice)?;
     let mut fields = rest.splitn(3, ' ');
-    let seconds = fields.next().ok_or("no time")?;
+    let seconds = fields
+        .next()
+        .ok_or_else(crate::messages::game_requests::no_time)?;
     let reason = fields
         .next()
         .ok_or_else(crate::messages::game_requests::no_reason)?;
