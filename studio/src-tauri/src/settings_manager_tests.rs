@@ -696,12 +696,17 @@ const FIRST_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90", "ds_spec_matc
     "ds_map_allow_shaders 0"]"#;
 
 /// #1819: a file from before migration 5 gets the one-time hints notice,
-/// asks for a save, and keeps its lists: no list is rewritten (migration 4, #1770's hint line, is gone).
+/// asks for a save, and keeps its lists: no list is rewritten (migration 4, #1770's hint line, is gone)
+/// but for the renamed names (`ds_view_use_cl_bob`, #1847).
 #[test]
 fn migration_5_sets_the_hints_notice_and_rewrites_no_list() {
     for migrations in [3, 4] {
         let mut settings = file_with_init_commands(migrations, FIRST_CLEAN_CLIPS);
-        let before = settings.init_commands.clone();
+        let before: Vec<String> = settings
+            .init_commands
+            .iter()
+            .map(|c| native::game_config::console_prefix::migrated(c).unwrap_or_else(|| c.clone()))
+            .collect();
         let mut logged = Vec::new();
         assert!(settings.migrate_and_log(|line| logged.push(line.to_owned())));
         assert!(settings.hints_follow_ah_notice, "from {migrations}");
@@ -716,7 +721,7 @@ fn migration_5_sets_the_hints_notice_and_rewrites_no_list() {
 }
 
 /// Clean clips as it last shipped with `ds_hud_hide_hints 1`, before #1819
-/// (`CLEAN_CLIPS_SHIPPED`'s newest entry).
+/// (the current version with both names renamed since).
 const LAST_HIDE_HINTS_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90",
     "ds_spec_match_pov 1", "ds_spec_hide_hltv_messages 1", "ds_spec_hide_bars 1",
     "ds_spec_deathcam 0", "ds_spec_hide_text 1", "ds_hud_hide_scoreboard 1",
@@ -730,12 +735,10 @@ const LAST_HIDE_HINTS_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90",
     "ds_map_allow_shaders 0"]"#;
 
 /// An unchanged "Clean clips" copy of a version with `ds_hud_hide_hints 1` is
-/// dropped through the whole load, with no "(mine)" notice: the built-in
-/// copies are sorted out before `migrate_console_names` renames the line, so
-/// the copy still matches its shipped version (#1819). The `cl_bob 0` copy
-/// (the fourth shipped entry) pins that order today: renamed first, it would
-/// match no version and be kept as "(mine)". The newest entry pins it once
-/// Clean clips changes again (#1833).
+/// dropped through the whole load, with no "(mine)" notice (#1819). Copies
+/// and shipped versions are compared after renames (#1847), so this holds
+/// whether the built-in copies are sorted out before `migrate_console_names`
+/// renames the lines or after.
 #[test]
 fn an_unchanged_hide_hints_clean_clips_copy_is_dropped_on_load() {
     for bob in ["ds_view_use_cl_bob 1", "ds_view_use_cl_bob 0"] {

@@ -2384,8 +2384,9 @@ mod hook {
                 let Some(cvar) = bound_cvar(&name) else {
                     continue;
                 };
-                // A Settings.res edited under an older DLL still names the
-                // pre-#555 cvars; the layout is ours, so the box still works.
+                // A Settings.res edited under an older DLL still names
+                // renamed cvars (#555's `dodstudio_*` and the `ds_` renames
+                // since); the layout is ours, so the box still works.
                 let current = crate::names::current_name(cvar);
                 let cvar: &str = &current;
                 let object = vgui.object(control);
@@ -3028,8 +3029,9 @@ mod hook {
                 Ok(())
             }
             Action::Engine(line) => {
-                // A layout edited under an older DLL keeps its pre-#555
-                // names: the layouts are ours, so they still run.
+                // A layout edited under an older DLL keeps its renamed
+                // names (#555's `dodstudio_*` and the `ds_` renames since):
+                // the layouts are ours, so they still run.
                 let line = crate::names::current_command(line);
                 let ran = std::ffi::CString::new(format!("{line}\n"))
                     .is_ok_and(|l| crate::engine::client_cmd(&l));

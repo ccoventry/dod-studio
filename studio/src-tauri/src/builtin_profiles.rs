@@ -31,7 +31,8 @@ const MINE_SUFFIX: &str = "mine";
 /// decision (#1819).
 ///
 /// Changing it: add the version being replaced to `CLEAN_CLIPS_SHIPPED`, so a
-/// copy of it in someone's settings is still recognised as unchanged.
+/// copy of it in someone's settings is still recognised as unchanged; a
+/// change that only renames a console name needs no entry (#1847).
 const CLEAN_CLIPS: &[&str] = &[
     "r_decals 256",
     "mirv_fov 90",
@@ -68,10 +69,11 @@ const CLEAN_CLIPS: &[&str] = &[
 /// dbfcaa64, b2b638f0, then b1d05fcb's, the last one migration 2 added; #284 then added
 /// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the fourth
 /// entry is that version, with `ds_view_use_cl_bob 0`). A copy equal to any of
-/// these was never changed by the user. The newest entry is the version with
-/// `ds_hud_hide_hints 1`, before #1819. Each keeps the console names it
+/// these was never changed by the user. Each keeps the console names it
 /// shipped with: [`is_unchanged_copy`] compares after renames, so a renamed
-/// name alone needs no new entry (`ds_view_follow_cl_bob`, #1847).
+/// name alone needs no new entry. The version with `ds_hud_hide_hints 1`
+/// (before #1819) and the one with `ds_view_use_cl_bob 1` (before #1847) read
+/// as the current one that way, so neither is listed.
 const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
     &[
         "r_decals 256",
@@ -170,34 +172,6 @@ const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
         "ds_sound_mute_flag_capture 0",
         "ds_map_allow_shaders 0",
     ],
-    &[
-        "r_decals 256",
-        "mirv_fov 90",
-        "ds_spec_match_pov 1",
-        "ds_spec_hide_hltv_messages 1",
-        "ds_spec_hide_bars 1",
-        "ds_spec_deathcam 0",
-        "ds_spec_hide_text 1",
-        "ds_hud_hide_scoreboard 1",
-        "ds_hud_hide_voice_menus 1",
-        "ds_hud_hide_hints 1",
-        "ds_hud_hide_crosshair 0",
-        "ds_hud_hide_map_text 1",
-        "ds_hud_hide_clan_text 1",
-        "ds_hud_hide_center_text 1",
-        "ds_hud_show_scope 1",
-        "ds_hud_overview_players 0",
-        "ds_hud_overview_team_marker 0",
-        "ds_hud_overview_hide_speaker 0",
-        "ds_view_use_cl_bob 1",
-        "ds_view_hide_headshot_red_screen 1",
-        "ds_view_hide_screen_shake 1",
-        "ds_player_hide_hand_signals 0",
-        "ds_sound_mute_voice_commands 0",
-        "ds_sound_mute_victory_music 0",
-        "ds_sound_mute_flag_capture 0",
-        "ds_map_allow_shaders 0",
-    ],
 ];
 
 fn profile(name: &str, init_commands: &[&str]) -> CommandProfile {
@@ -244,25 +218,26 @@ fn is_unchanged_copy(builtin: &Builtin, copy: &CommandProfile) -> bool {
     {
         return false;
     }
-    let current = |line: &str| {
-        native::game_config::console_prefix::migrated(line).unwrap_or_else(|| line.to_string())
-    };
     let lines: Vec<String> = copy
         .init_commands
         .iter()
         .map(|c| c.trim())
         .filter(|c| !c.is_empty())
-        .map(current)
+        .map(at_current_names)
         .collect();
     std::iter::once(builtin.current)
         .chain(builtin.shipped.iter().copied())
-        .any(|version| {
-            lines.len() == version.len()
-                && lines
-                    .iter()
-                    .zip(version.iter())
-                    .all(|(a, b)| *a == current(b))
-        })
+        .any(|version| lines == version_at_current_names(version))
+}
+
+/// `line` with every renamed console name at its current name (#1847).
+fn at_current_names(line: &str) -> String {
+    native::game_config::console_prefix::migrated(line).unwrap_or_else(|| line.to_string())
+}
+
+/// A built-in profile's version as [`is_unchanged_copy`] compares it.
+fn version_at_current_names(version: &[&str]) -> Vec<String> {
+    version.iter().map(|l| at_current_names(l)).collect()
 }
 
 /// "Clean clips (mine)", or "(mine 2)", "(mine 3)"… past the names `taken`.
@@ -338,7 +313,14 @@ mod tests {
 
     #[test]
     fn the_current_version_is_not_also_listed_as_an_old_one() {
-        assert!(!CLEAN_CLIPS_SHIPPED.contains(&CLEAN_CLIPS));
+        // Compared after renames, as copies are (#1847): an entry that only
+        // spells a name the old way is the current version too.
+        let current = version_at_current_names(CLEAN_CLIPS);
+        assert!(
+            CLEAN_CLIPS_SHIPPED
+                .iter()
+                .all(|v| version_at_current_names(v) != current)
+        );
     }
 
     /// Two open PRs that each add the version they replace can both add the
@@ -346,10 +328,14 @@ mod tests {
     /// hides which versions really shipped.
     #[test]
     fn no_shipped_version_is_listed_twice() {
-        for (i, version) in CLEAN_CLIPS_SHIPPED.iter().enumerate() {
+        let versions: Vec<Vec<String>> = CLEAN_CLIPS_SHIPPED
+            .iter()
+            .map(|v| version_at_current_names(v))
+            .collect();
+        for (i, version) in versions.iter().enumerate() {
             assert!(
-                !CLEAN_CLIPS_SHIPPED[i + 1..].contains(version),
-                "entry {i} is listed again"
+                !versions[i + 1..].contains(version),
+                "entry {i} is listed again (after renames)"
             );
         }
     }
@@ -388,9 +374,11 @@ mod tests {
             .map(|l| l.replace("ds_view_follow_cl_bob", "ds_view_use_cl_bob"))
             .collect();
         assert!(old_current.iter().any(|l| l == "ds_view_use_cl_bob 1"));
-        let last_shipped = CLEAN_CLIPS_SHIPPED.last().unwrap();
-        assert!(last_shipped.contains(&"ds_view_use_cl_bob 0"));
-        for lines in [old_current, renamed(last_shipped)] {
+        let bob_off = CLEAN_CLIPS_SHIPPED
+            .iter()
+            .find(|v| v.contains(&"ds_view_use_cl_bob 0"))
+            .expect("a shipped version with the bob off");
+        for lines in [old_current, renamed(bob_off)] {
             let copy = CommandProfile {
                 name: "Clean clips".to_string(),
                 init_commands: lines,
@@ -398,8 +386,7 @@ mod tests {
             };
             assert!(is_unchanged_copy(&BUILTINS[0], &copy), "{copy:?}");
         }
-        // The bob line's value still counts (the newest shipped version is
-        // the current one with the bob at 0, so a value no version had).
+        // The bob line's value still counts (a value no version had).
         let flipped: Vec<String> = CLEAN_CLIPS
             .iter()
             .map(|l| l.replace("ds_view_follow_cl_bob 1", "ds_view_use_cl_bob 2"))

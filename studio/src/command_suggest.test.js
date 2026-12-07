@@ -44,6 +44,9 @@ describe('suggestions (#215)', () => {
     expect(suggestions('ds_hud_hide_hints').map((s) => s.name)).toEqual(['ds_hud_hide_mg_hint']);
     expect(suggestions('ds_hud_hide_hi').map((s) => s.name)).toContain('ds_hud_hide_mg_hint');
     expect(acceptSuggestion('ds_hud_hide_hints 1', 'ds_hud_hide_mg_hint')).toBe('ds_hud_hide_mg_hint 1');
+    // #1847: the old bob name, whole or begun, lists only its new name.
+    expect(suggestions('ds_view_use').map((s) => s.name)).toEqual(['ds_view_follow_cl_bob']);
+    expect(acceptSuggestion('ds_view_use_cl_bob 1', 'ds_view_follow_cl_bob')).toBe('ds_view_follow_cl_bob 1');
   });
 
   it('stops at the limit', () => {
