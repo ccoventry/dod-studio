@@ -6,7 +6,25 @@ reserved totals, the largest free gaps, and the biggest allocations by owner.
 For a game that runs out of memory (HD textures, many maps in one run): a 32-bit
 `hl.exe` has 2 GB of address space, and a big texture upload fails once no free
 gap is large enough, even with plenty free in total. Only reads the process
-(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ). Windows only.
+(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ). Windows only; run it with 64-bit
+Python (it reads a 32-bit game fine from there).
+
+Which `--top-gb`: check the game's large-address-aware bit (PE `Characteristics`
+0x20). Measured against a running game with a demo loaded (#1671):
+
+- PRE-Anniversary `hl.exe` (32-bit, not large-address-aware): 2 GB. Use the
+  default. `--top-gb 4` only adds the 2 GB above the limit as "reserved" (the
+  free total and gaps are unchanged), so it overstates reserved space.
+- POST-Anniversary `hl.exe` (32-bit, large-address-aware): up to 4 GB on
+  64-bit Windows. Use `--top-gb 4`: it shows the extra ~2 GB free gap that the
+  default 2 GB view cuts off.
+
+Reference numbers with a demo playing: PRE 741 MB free in 350 gaps (largest 164
+MB), 315 MB private committed; POST 693 MB free below 2 GB, 2738 MB free below
+4 GB (largest gap 2040 MB), 309 MB private committed. No VMMap on the machine
+to compare; PowerShell's PrivateMemorySize64 (449 MB PRE, 463 MB POST) is
+the same order and runs above the private-committed figure, which leaves out
+writable image pages.
 """
 import collections
 import sys
