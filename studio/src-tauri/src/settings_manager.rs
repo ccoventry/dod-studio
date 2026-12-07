@@ -612,13 +612,13 @@ impl Default for AppSettings {
             fast_forward_speed: default_fast_forward_speed(),
             target_drives: Vec::new(),
             // Empty, so a fresh install plays demos as the stock game does
-            // (#1820, CLAUDE.md "Stock look by default"). `Default` is reached
-            // only when there is no settings file Studio can read, so a saved
-            // list, the
+            // (#1820, CLAUDE.md "Stock look by default"). `Default` stands in
+            // only when there is no settings file Studio can read (or for a
+            // saved value that no longer parses), so a saved list, the
             // `r_decals 256` and `mirv_fov 90` older installs started with
-            // included, is never touched. With neither line the pipeline
-            // reads the values from the game's configs, then its own
-            // defaults (`decal_ring::ring_limit`,
+            // included, is never touched. With neither line the game's
+            // configs and the engine's own values stand, and the pipeline
+            // reads them in that order (`decal_ring::ring_limit`,
             // `capture_fov::capture_fov_resolved`).
             init_commands: Vec::new(),
             custom_commands: Vec::new(),
