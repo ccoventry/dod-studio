@@ -31,8 +31,9 @@
 //!   (`g_iUser1` not 0), when `spectator_crosshair` routes the spectator
 //!   draw to the style-0 draw (#308): the watched player's gap, worked out
 //!   from what a spectator sees.
-//! - `pov_crosshair_gap`, in a POV demo's own view (`g_iUser1` 0): the
-//!   game's own function, with the recorded velocity in place for the call.
+//! - `pov_crosshair_gap`, in a POV demo's own view (`g_iUser1` 0) with
+//!   `ds_hud_crosshair_dynamic 1`: the game's own function, with the
+//!   recorded velocity in place for the call.
 //!
 //! Anything else -- live play above all -- gets the game's own function,
 //! and while neither wants it the call is the game's bytes.
@@ -176,7 +177,8 @@ pub fn set_spectator_hook(on: bool) -> Result<bool, String> {
     apply()
 }
 
-/// The POV demo side's wish (`pov_crosshair_gap`, while a POV demo plays).
+/// The POV demo side's wish (`pov_crosshair_gap`, while a POV demo plays
+/// with `ds_hud_crosshair_dynamic 1`).
 /// Returns whether the call was written.
 pub fn set_pov_demo_hook(on: bool) -> Result<bool, String> {
     POV_DEMO_WANTS.store(on, Ordering::Release);

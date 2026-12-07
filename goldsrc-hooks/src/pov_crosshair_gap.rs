@@ -66,7 +66,7 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 /// [`DYNAMIC`] on, and back at the game's own otherwise, so a switch
 /// mid-demo takes the next frame. Called once a frame from `commands::poll`.
 pub fn poll() {
-    let playing = crate::anim_fix::pov_demo_playing() && DYNAMIC.on();
+    let playing = wanted(crate::anim_fix::pov_demo_playing(), DYNAMIC.on());
     if PLAYING.swap(playing, Ordering::AcqRel) && !playing {
         forget_velocity();
     }
@@ -95,6 +95,12 @@ pub fn poll() {
             }
         }
     }
+}
+
+/// Whether the gap call comes here: only in a POV demo, only with the
+/// setting on.
+fn wanted(pov_demo: bool, dynamic: bool) -> bool {
+    pov_demo && dynamic
 }
 
 /// Whether a POV demo is playing with [`DYNAMIC`] on: the gap hook's test
@@ -191,6 +197,16 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The call is ours only in a POV demo with the setting on: live play,
+    /// HLTV and `0` keep the game's own (#1823).
+    #[test]
+    fn the_call_is_wanted_only_in_a_pov_demo_with_the_setting_on() {
+        assert!(wanted(true, true));
+        assert!(!wanted(true, false));
+        assert!(!wanted(false, true));
+        assert!(!wanted(false, false));
+    }
 
     /// Stock playback keeps the resting gap unless asked (#1823).
     #[test]
