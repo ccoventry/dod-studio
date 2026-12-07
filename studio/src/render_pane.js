@@ -239,10 +239,10 @@ function wireActionsCell(cell) {
     btn.addEventListener('click', () => cancelRenderJob(btn.dataset.jobId).catch(() => {})); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
   cell.querySelectorAll('.render-job-reset-btn').forEach((btn) => {
-    btn.addEventListener('click', () => resetRenderJob(btn.dataset.jobId).catch(() => {})); // a failed reset leaves the row as it was; the list redraws from the backend
+    btn.addEventListener('click', () => resetRenderJob(btn.dataset.jobId).catch((err) => showToast(STRINGS.RENDER.resetJobFailed(err), 'error')));
   });
   cell.querySelectorAll('.render-job-remove-btn').forEach((btn) => {
-    btn.addEventListener('click', () => removeRenderJob(btn.dataset.jobId).catch(() => {})); // a failed remove leaves the row as it was; the list redraws from the backend
+    btn.addEventListener('click', () => removeRenderJob(btn.dataset.jobId).catch((err) => showToast(STRINGS.RENDER.removeJobFailed(err), 'error')));
   });
   cell.querySelectorAll('.render-job-reveal-btn').forEach((btn) => {
     btn.addEventListener('click', () => {

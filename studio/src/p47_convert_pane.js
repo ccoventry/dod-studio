@@ -117,7 +117,7 @@ export function createP47ConvertPane() {
     if (toast) showToast(toast.text, toast.type, 10000);
     drawWaiting(summary.waiting || []);
   }
-  listen('p47_recovered', showRecovery).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
+  listen('p47_recovered', showRecovery).catch(() => {}); // without it the start-up recovery toast and waiting list do not appear until the pane starts again
 
   /** The steps cut short that wait (their files away or in use), each with
    *  its reason and a Forget for one that will never come back. */

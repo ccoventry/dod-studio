@@ -288,7 +288,7 @@ export function createObsCaptureTest({ getState, persist }) {
     } finally {
       // OBS's profile was set to each rate in turn: back to the user's.
       step(STRINGS.OBS_TEST.RESTORING);
-      await runObsConnectionTest({ auto: true }).catch(() => {}); // best-effort re-check of the connection; it can be run again
+      await runObsConnectionTest({ auto: true }).catch(() => {}); // runObsConnectionTest catches its own failure and shows it in the pane
       setRunning(false);
     }
   });
@@ -340,7 +340,7 @@ export function createObsCaptureTest({ getState, persist }) {
     if (persist) persist();
     showResult([...resultEl.textContent.split('\n'), STRINGS.OBS_TEST.applied(applyRate)], 'steady');
     applyBtn.hidden = true;
-    runObsConnectionTest({ auto: true }).catch(() => {}); // best-effort re-check of the connection; it can be run again
+    runObsConnectionTest({ auto: true }).catch(() => {}); // runObsConnectionTest catches its own failure and shows it in the pane
   });
 
   return { isRunning: () => running };
