@@ -23,7 +23,7 @@ The render figures come from #1816's bench: three clips on one map on one PC (se
 - **Renaming after the render forces a relink.** The Clip Name Template has no round placeholder, so a movie whose clips are named in round order is renamed by hand after the render, and every rename mid-edit is a relink.
 - **The VEGAS hand steps are minutes per movie**, small next to the render's hours. The bridge could do them (#1533), but it needs the extension installed and signed.
 - **VEGAS can't take the capture as it is.** VEGAS 21 on the test PC did not import Ut Video, HuffYUV, MagicYUV, or CineForm and DNxHR in `.mov`. The codecs it imports decode at roughly 70-170 frames a second, enough for slow-motion playback at 60p, never the 300 that real-time Frame Blend at normal speed would need, whichever codec is picked (#1816).
-- **Per-render time and size are not in the activity log**, only batch totals, so the per-clip render cost comes from the #1816 bench, not from real use.
+- **Each render's time, size, footage length and ratio are on its `[render-take-finished]` line** since #1864 (with the codec), and the batch's end line adds totals. The figures above still come from the #1816 bench; real use will add to them from the log. A take with no frame count (OBS MP4/MKV) or no recorded rate, or a render that resumes a cut-off attempt (Resumable renders on, the attempt before it for the same video cancelled or failed with the same codec, custom arguments and frame rate), logs no footage or ratio. The batch's `wall=` counts the time a Render While Capturing batch waits for takes.
 
 ## What the 2026-12-07 review checked
 
