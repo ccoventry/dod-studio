@@ -53,7 +53,7 @@ export function newestChangeMs(dir, recentAfterMs, nowMs = Date.now()) {
     try {
       children = fs.readdirSync(current, { withFileTypes: true });
     } catch {
-      continue;
+      continue; // a folder gone or locked mid-walk has nothing newer to offer
     }
     for (const child of children) {
       const full = path.join(current, child.name);

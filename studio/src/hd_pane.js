@@ -1260,7 +1260,7 @@ export function initHdPane() {
     try {
       await hdSetUpscaler(null);
     } catch {
-      return;
+      return; // hdSetUpscaler already toasts the failure
     }
     refresh();
   });
@@ -1269,7 +1269,7 @@ export function initHdPane() {
     try {
       await hdSetPython(null);
     } catch {
-      return;
+      return; // hdSetPython already toasts the failure
     }
     refresh();
   });
