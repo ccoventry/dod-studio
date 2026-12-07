@@ -22,7 +22,7 @@ use native::hlcr::renderer::{
     RenderUpdate, RenderWakeLock, hold_render_wake_lock, job_peak_reservation_estimate,
     job_reservation_estimate, run_render_job,
 };
-use native::hlcr::scanner::{ClipData, clip_is_skip_eligible, scan_folder_background};
+use native::hlcr::scanner::{ClipData, ClipType, clip_is_skip_eligible, scan_folder_background};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
 use native::log_markdown;
@@ -284,7 +284,7 @@ impl RenderJobRuntime {
                 .clip_name
                 .clone()
                 .unwrap_or_else(|| self.clip.base_name.clone()),
-            stream: if self.clip.clip_type == "hud_only" {
+            stream: if self.clip.clip_type == ClipType::HudOnly {
                 "HUD ONLY".to_string()
             } else {
                 self.clip.img_folder.clone()
@@ -849,7 +849,7 @@ fn apply_render_update(
                         just_finished = Some((
                             job.clip.take_folder.clone(),
                             job.clip.base_name.clone(),
-                            job.clip.clip_type.clone(),
+                            job.clip.clip_type,
                             job.output_path.clone(),
                         ));
                     } else {

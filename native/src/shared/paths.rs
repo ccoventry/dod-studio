@@ -300,19 +300,13 @@ static GAME_FOLDER: std::sync::RwLock<String> = std::sync::RwLock::new(String::n
 /// engine reads differently from the folder we write to.
 pub fn validate_game_folder(name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
-        return Err(
-            "The game folder is empty: it is the folder beside hl.exe, such as dod".to_string(),
-        );
+        return Err(crate::messages::game_folder::empty());
     }
     if name != name.trim() {
-        return Err(format!(
-            "The game folder \"{name}\" starts or ends with a space; the engine would not find it"
-        ));
+        return Err(crate::messages::game_folder::edge_space(name));
     }
     if name == "." || name == ".." || name.contains("..") {
-        return Err(format!(
-            "The game folder \"{name}\" contains \"..\": give the name of a folder beside hl.exe"
-        ));
+        return Err(crate::messages::game_folder::has_dots(name));
     }
     let bad = |c: char| {
         matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
@@ -320,14 +314,12 @@ pub fn validate_game_folder(name: &str) -> Result<(), String> {
             || c.is_whitespace()
     };
     if let Some(c) = name.chars().find(|&c| bad(c)) {
-        return Err(format!(
-            "The game folder \"{name}\" contains \"{c}\": give just the name of a folder beside hl.exe, such as dod"
-        ));
+        return Err(crate::messages::game_folder::bad_character(name, c));
     }
     if name.starts_with(['-', '+']) {
-        return Err(format!(
-            "The game folder \"{name}\" starts with \"{}\", which the engine reads as another launch option",
-            &name[..1]
+        return Err(crate::messages::game_folder::looks_like_option(
+            name,
+            &name[..1],
         ));
     }
     Ok(())
@@ -486,6 +478,16 @@ pub fn remove_console_log(game_root: &Path) {
     let _ = std::fs::remove_file(console_log_path(game_root));
 }
 
+/// Which of a batch's scratch files [`clear_capture_scratch`] removes: the
+/// Auto-clear checkboxes, and "keep a local copy of the patched demos".
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScratchClear {
+    pub auto_clear_logs: bool,
+    pub auto_clear_temp_demos: bool,
+    pub auto_clear_previews: bool,
+    pub save_local_patched_copy: bool,
+}
+
 /// Every scratch file a capture batch leaves in the game folder, cleared
 /// according to the four auto-clear settings.
 ///
@@ -502,13 +504,13 @@ pub fn remove_console_log(game_root: &Path) {
 /// files; adding a scratch file to one and forgetting the other left it in the
 /// user's game folder with no error and no log line. Add new scratch filenames
 /// here and both paths get them.
-pub fn clear_capture_scratch(
-    game_root: &Path,
-    auto_clear_logs: bool,
-    auto_clear_temp_demos: bool,
-    auto_clear_previews: bool,
-    save_local_patched_copy: bool,
-) {
+pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
+    let ScratchClear {
+        auto_clear_logs,
+        auto_clear_temp_demos,
+        auto_clear_previews,
+        save_local_patched_copy,
+    } = clear;
     let dod_dir = mod_dir(game_root);
 
     if auto_clear_logs {

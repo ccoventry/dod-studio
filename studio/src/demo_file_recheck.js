@@ -41,7 +41,7 @@ export function createDemoFileRecheck({
 
   function look(demos, options) {
     const run = chain.then(() => lookNow(demos, options));
-    chain = run.catch(() => {});
+    chain = run.catch(() => {}); // keeps the chain alive; the caller of the run handles its error
     return run;
   }
 

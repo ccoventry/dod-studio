@@ -4,7 +4,7 @@
 // in the file until changed, which the log already said and a player who sees
 // a setting reset never reads (#1623, #1580).
 
-import { takeUnreadSettingsNotice } from './ipc_bridge.js';
+import { takeSettingsResetNotice, takeUnreadSettingsNotice } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -32,10 +32,14 @@ export function unreadSettingsLine(paths) {
   return STRINGS.SETTINGS_UNREAD.toast(rest > 0 ? `${shown} and ${rest} more` : shown, list.length);
 }
 
-/** Asks once for the values kept unread and says so in a toast. */
+/** Asks once for the values kept unread, and whether the whole file couldn't
+ *  be read (#1820), and says so in a toast. */
 export function startUnreadSettingsNotice() {
   takeUnreadSettingsNotice().then((paths) => {
     const line = unreadSettingsLine(paths);
     if (line) showToast(line, 'warning', UNREAD_TOAST_MS);
   }).catch((err) => console.error('Failed to show the unread settings notice:', err));
+  takeSettingsResetNotice().then((reset) => {
+    if (reset) showToast(STRINGS.SETTINGS_UNREAD.RESET_TOAST, 'warning', UNREAD_TOAST_MS);
+  }).catch((err) => console.error('Failed to show the settings reset notice:', err));
 }

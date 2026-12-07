@@ -214,7 +214,7 @@ export function initCombineClips({ finishedRenders, ffmpegPath }) {
       await combineClips(clips, output, ffmpegPath());
       outcome = 'saved';
       showToast(STRINGS.COMBINE.saved(fileNameOf(output)), 'success', 6000, {
-        action: { label: STRINGS.COMBINE.SHOW_FILE, onClick: () => revealInExplorer(output).catch(() => {}) },
+        action: { label: STRINGS.COMBINE.SHOW_FILE, onClick: () => revealInExplorer(output).catch(() => {}) }, // revealInExplorer already toasts and logs the failure
       });
     } catch (err) {
       // ipc_bridge already said why (and nothing for a cancel).
@@ -225,7 +225,7 @@ export function initCombineClips({ finishedRenders, ffmpegPath }) {
       if (statusEl) statusEl.textContent = endText(outcome, Date.now() - startedAt);
     }
   });
-  cancelBtn.addEventListener('click', () => combineCancel().catch(() => {}));
+  cancelBtn.addEventListener('click', () => combineCancel().catch(() => {})); // best-effort cancel: the job ends or fails by itself, nothing to add
 
   listen('combine_progress', (event) => {
     if (!running) return;

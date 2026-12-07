@@ -16,13 +16,21 @@ const RESOURCE_MODEL: u8 = 2;
 /// One brush entity's first spawn baseline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BrushBaseline {
+    /// The entity's index.
     pub entity: u16,
+    /// Where and how big the entity spawned.
     pub spawned: Spawned,
+    /// The baseline's render mode.
     pub rendermode: i32,
+    /// The baseline's render amount (opacity).
     pub renderamt: i32,
+    /// The baseline's render effect.
     pub renderfx: i32,
+    /// The baseline's skin.
     pub skin: i32,
+    /// The baseline's solidity.
     pub solid: i32,
+    /// The baseline's effect flags.
     pub effects: i32,
     /// How many packets carried the entity: one the server never sends
     /// (`EF_NODRAW` triggers) is never drawn, whatever its baseline says.

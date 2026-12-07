@@ -75,11 +75,11 @@ export function createRepairPane() {
     if (!scanning) return;
     const { done, total, demo } = event.payload || {};
     showProgress(total ? (done / total) * 100 : 0, R.scanning(done, total, demo));
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
   listen('repair_progress', (event) => {
     const bar = bars.get(event.payload?.path);
     bar?.update(event.payload.progress);
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   findBtn.addEventListener('click', async () => {
     const folder = folderInput?.value?.trim();
@@ -275,7 +275,7 @@ export function createRepairPane() {
       show.type = 'button';
       show.className = 'repair-show-btn';
       show.textContent = R.SHOW_IN_FOLDER;
-      show.addEventListener('click', () => revealInExplorer(result.written).catch(() => {}));
+      show.addEventListener('click', () => revealInExplorer(result.written).catch(() => {})); // revealInExplorer already toasts and logs the failure
       row.result.append(' ', show);
     }
   }

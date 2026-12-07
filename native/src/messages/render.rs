@@ -366,6 +366,73 @@ pub fn join_list_failed(list: impl Display, err: impl Display) -> String {
     format!("Rendered every segment, but could not write the list to join them, {list}: {err}")
 }
 
+/// The take's folder is gone.
+pub fn take_folder_not_found(folder: impl Display) -> String {
+    format!("Take folder not found: {folder}")
+}
+
+/// The take's `sound.wav` is gone.
+pub fn audio_file_not_found(path: impl Display) -> String {
+    format!("Audio file not found: {path}")
+}
+
+/// A HUD/alpha composite has no sound of its own.
+pub fn hud_needs_separate_audio() -> String {
+    "HUD/alpha clips need a separate audio track (sound.wav), but this take has none.".to_string()
+}
+
+/// Neither a wav nor a video with sound to render from.
+pub fn no_audio_source() -> String {
+    "No audio source for this take: no sound.wav and no audio-bearing video.".to_string()
+}
+
+/// "Skip (keep original)" on a HUD/alpha clip.
+pub fn skip_not_for_hud() -> String {
+    "Skip (keep original) isn't available for HUD/alpha clips \u{2014} pick a codec to render them."
+        .to_string()
+}
+
+/// "Skip (keep original)" on a take with its own audio track.
+pub fn skip_not_with_separate_audio() -> String {
+    "Skip (keep original) isn't available for a take with its own separate audio track \u{2014} pick a codec to render it."
+        .to_string()
+}
+
+/// "Skip (keep original)" on a take with no captured video.
+pub fn skip_needs_video() -> String {
+    "Skip (keep original) requires a captured video file, but this take has none.".to_string()
+}
+
+/// FFmpeg is not on the path and no custom path is set.
+pub fn ffmpeg_not_installed() -> String {
+    "FFmpeg not found. Please install FFmpeg or set a custom path in Settings.".to_string()
+}
+
+/// FFmpeg exists but could not be started.
+pub fn ffmpeg_would_not_start(err: impl Display) -> String {
+    format!("Failed to spawn FFmpeg process: {err}")
+}
+
+/// FFmpeg ran and exited with an error.
+pub fn ffmpeg_failed(exit_code: &str, log: &str) -> String {
+    format!("FFmpeg failed with exit code: {exit_code}. Log: {log}")
+}
+
+/// FFmpeg's end could not be awaited.
+pub fn ffmpeg_wait_failed(err: impl Display) -> String {
+    format!("Failed to wait for FFmpeg: {err}")
+}
+
+/// A source-copy job reached the FFmpeg codec path, which it never should.
+pub fn source_copy_reached_codec_path() -> String {
+    "Internal error: SourceCopy reached the FFmpeg codec path.".to_string()
+}
+
+/// The custom codec has no arguments to run.
+pub fn custom_codec_needs_arguments() -> String {
+    "Custom codec selected but no FFmpeg arguments were entered.".to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
