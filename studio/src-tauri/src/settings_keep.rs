@@ -99,7 +99,8 @@ fn as_written<T: serde::Serialize>(value: &T) -> Result<Value, serde_json::Error
 /// A value that doesn't is left as the default; inside an object (the
 /// Players table) only the field that fails is. A field the file doesn't
 /// have then gets its serde default, as the strict parse gives it, not
-/// `Default`'s (which seeds a new install's init commands).
+/// `Default`'s (a fresh install's, which starts the decal flush off, #1820,
+/// where a file from before that setting keeps it on).
 fn read_leniently(raw: &Map<String, Value>) -> Option<(AppSettings, Vec<Unread>)> {
     let mut root = as_written(&AppSettings::default()).ok()?;
     let mut unread = Vec::new();

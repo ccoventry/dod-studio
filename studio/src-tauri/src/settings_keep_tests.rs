@@ -335,6 +335,9 @@ fn a_lenient_load_gives_missing_fields_their_serde_defaults() {
         loaded.init_commands
     );
     assert_eq!(loaded.settings_migrations, 0);
+    // A file from before the decal flush setting captured with it on; a
+    // fresh install's `Default` has it off (#1820).
+    assert!(loaded.decal_flush);
 }
 
 #[test]
