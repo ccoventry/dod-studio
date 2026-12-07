@@ -12,7 +12,7 @@ use native::hlcr::autosave::{
     RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus, RenderSessionData,
 };
 use native::hlcr::config::{RenderCodec, RenderConfig};
-use native::hlcr::scanner::ClipData;
+use native::hlcr::scanner::{ClipData, ClipType};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::log_markdown;
 use serde::Serialize;
@@ -324,7 +324,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                 clip: rj.clip.clone().unwrap_or_else(|| ClipData {
                     clip_name: None,
                     take_folder: rj.take_folder.clone(),
-                    clip_type: "single".to_string(),
+                    clip_type: ClipType::Single,
                     img_folder: String::new(),
                     // The autosave snapshot stores take_folder/name/status only, so
                     // this reconstruction cannot know which kind of take it was —
@@ -373,7 +373,7 @@ pub(super) mod fixtures {
         ClipData {
             clip_name: None,
             take_folder: take_folder.to_string(),
-            clip_type: "single".to_string(),
+            clip_type: ClipType::Single,
             img_folder: "all".to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "take".to_string(),
@@ -437,5 +437,44 @@ mod tests {
         ]))
         .expect("a pending job is worth recovering");
         assert_eq!((summary.pending_count, summary.completed_count), (1, 1));
+    }
+
+    /// An autosave with HUD rows, as the old text-typed build wrote it: it
+    /// loads into the same rows (clip types, pending and finished) and saves
+    /// back the same JSON, so a batch recovered after an update is the one
+    /// that was saved (#1811).
+    #[test]
+    fn an_autosave_with_hud_rows_loads_and_saves_back_unchanged() {
+        let mut hud = autosave_job("hud", AutosaveJobStatus::Pending, true);
+        if let Some(clip) = hud.clip.as_mut() {
+            clip.clip_type = ClipType::HudOnly;
+            clip.img_folder = "hudcolor".to_string();
+            clip.alpha_folder = Some("hudalpha".to_string());
+        }
+        let session = session(vec![
+            autosave_job("plain", AutosaveJobStatus::Pending, true),
+            hud,
+            autosave_job("done", AutosaveJobStatus::Completed, true),
+        ]);
+        let saved = serde_json::to_string(&session).unwrap();
+        // The spelling the old build wrote, taken from the text itself.
+        assert!(saved.contains(r#""clip_type":"hud_only""#));
+        assert!(saved.contains(r#""clip_type":"single""#));
+
+        let loaded: RenderSessionData = serde_json::from_str(&saved).unwrap();
+        assert_eq!(serde_json::to_string(&loaded).unwrap(), saved);
+        let rows = recovered_jobs(&loaded);
+        let kinds: Vec<_> = rows
+            .iter()
+            .map(|j| (j.clip.clip_type, j.status.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (ClipType::Single, "Queued"),
+                (ClipType::HudOnly, "Queued"),
+                (ClipType::Single, "Finished"),
+            ]
+        );
     }
 }

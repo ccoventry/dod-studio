@@ -27,8 +27,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("studio/src-tauri/src/scan_manager.rs", 1325),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
-    // settings struct this file holds, so still its one job.
-    ("studio/src-tauri/src/settings_manager.rs", 850),
+    // settings struct this file holds, so still its one job. Raised to 860
+    // by #1819: the hints notice's saved flag, one more field of that struct.
+    ("studio/src-tauri/src/settings_manager.rs", 860),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),

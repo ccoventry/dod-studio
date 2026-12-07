@@ -10,9 +10,10 @@ use super::*;
 /// One line of the saved settings file: `name value`, `name` a plain cvar
 /// name and `value` a number or one plain word (an HD style, #899), so the
 /// file can never run anything else. A
-/// name a DLL from before #555 saved (`dodstudio_...`) reads as the name
-/// that replaced it: the file is ours, so it moves to the new names rather than losing
-/// the user's settings.
+/// renamed name an older DLL saved (#555's `dodstudio_*` and the `ds_`
+/// renames since, `old_names.rs`) reads as the name that replaced it: the
+/// file is ours, so it moves to the new names rather than losing the user's
+/// settings.
 fn settings_line(line: &str) -> Option<(std::borrow::Cow<'_, str>, &str)> {
     let (name, value) = line.trim().split_once(' ')?;
     let value = value.trim();
@@ -38,17 +39,23 @@ fn settings_with(text: &str, name: &str, value: &str) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The saved settings with every pre-#555 name moved to its new name, or
-/// `None` when no line has one, so the file is rewritten once at most.
+/// The saved settings with every renamed name (`old_names.rs`: #555's and
+/// the `ds_` renames since) moved to its new name, or
+/// `None` when no line has one, so the file is rewritten once at most. A
+/// file holding both an old and a new name keeps the later line, the one
+/// [`saved_value_in`] and the game (which runs them in order) end on.
 fn migrated_settings(text: &str) -> Option<String> {
     text.lines()
         .any(|l| {
             settings_line(l).is_some_and(|(name, _)| !l.trim_start().starts_with(name.as_ref()))
         })
         .then(|| {
-            text.lines()
-                .filter_map(settings_line)
-                .map(|(n, v)| format!("{n} {v}\n"))
+            let lines: Vec<_> = text.lines().filter_map(settings_line).collect();
+            lines
+                .iter()
+                .enumerate()
+                .filter(|(i, (n, _))| !lines[i + 1..].iter().any(|(later, _)| later == n))
+                .map(|(_, (n, v))| format!("{n} {v}\n"))
                 .collect()
         })
 }
@@ -57,6 +64,38 @@ fn migrated_settings(text: &str) -> Option<String> {
 /// the user's `config.cfg`.
 fn settings_path() -> std::path::PathBuf {
     res_dir().join("settings.cfg")
+}
+
+/// The saved settings a map load reads before the first frame, where
+/// [`apply_saved_settings`] (first frame, through the command buffer) is too
+/// late for a demo named at launch (#1837 review): their cvars are
+/// registered with the saved value instead. Each with the default it is
+/// registered at without one, which Reset puts back.
+pub(crate) const READ_AT_START: [(&str, &str); 2] = [
+    (crate::lightmap_gamma::NAME, "0"),
+    (crate::sprite_blend::NAME, "0"),
+];
+
+/// The value to register a [`READ_AT_START`] cvar at: the one saved in
+/// `settings.cfg`, else its default. Runs at start-up, before any frame.
+pub(crate) fn start_value(name: &str) -> String {
+    let default = READ_AT_START
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or("0", |(_, d)| d);
+    std::fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|text| saved_value_in(&text, name))
+        .unwrap_or_else(|| default.to_string())
+}
+
+/// `name`'s value in the saved settings `text`, the last line for it winning
+/// as it does when they are applied.
+fn saved_value_in(text: &str, name: &str) -> Option<String> {
+    text.lines()
+        .filter_map(settings_line)
+        .rfind(|(n, _)| n == name)
+        .map(|(_, v)| v.to_string())
 }
 
 /// Each cvar's value before the saved settings were applied, so Reset can
@@ -89,11 +128,10 @@ pub(super) fn apply_saved_settings() {
         let done = std::fs::write(settings_path(), migrated).is_ok();
         unsafe {
             crate::debug::report(&format!(
-                "studio_panel: {} the pre-#555 {}* names in {} to {}*",
+                "studio_panel: {} the renamed names ({}* and later renames) in {} to their new names",
                 if done { "moved" } else { "could not move" },
                 crate::names::OLD_PREFIX,
-                settings_path().display(),
-                console_name!("")
+                settings_path().display()
             ))
         };
     }
@@ -103,8 +141,14 @@ pub(super) fn apply_saved_settings() {
         let Ok(c_name) = std::ffi::CString::new(name.as_ref()) else {
             continue;
         };
+        // A READ_AT_START cvar already holds the saved value: its default
+        // is the one it is registered at without one.
+        let registered = READ_AT_START
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, d)| d.to_string());
         if !defaults.iter().any(|(n, _)| *n == name)
-            && let Some(before) = cvar_text(&c_name)
+            && let Some(before) = registered.or_else(|| cvar_text(&c_name))
         {
             defaults.push((name.to_string(), before));
         }
@@ -274,6 +318,23 @@ mod tests {
     /// #555 renamed every name. The settings file is ours, so a line an older
     /// DLL saved still applies, under the new name, and is written back that
     /// way.
+    /// The saved value a load-time fix starts at: the last line for it;
+    /// nothing saved or a line that isn't a plain value, nothing read (#1837
+    /// review).
+    #[test]
+    fn a_saved_value_is_read_by_its_name() {
+        let name = crate::lightmap_gamma::NAME;
+        let text = format!("{name} 0\nhud_draw 1\n{name} 1\n");
+        assert_eq!(saved_value_in(&text, name).as_deref(), Some("1"));
+        assert_eq!(saved_value_in("hud_draw 1\n", name), None);
+        assert_eq!(saved_value_in("", name), None);
+        let sprites = crate::sprite_blend::NAME;
+        assert_eq!(
+            saved_value_in(&format!("{sprites} 1;quit\n"), sprites),
+            None
+        );
+    }
+
     #[test]
     fn saved_settings_with_the_old_prefix_read_as_the_new_names() {
         let old = format!("{}hide_scoreboard 1", crate::names::OLD_PREFIX);
@@ -304,6 +365,30 @@ mod tests {
             migrated_settings("ds_hud_hide_scoreboard 1\nhud_draw 0\n"),
             None
         );
+        // A `ds_` name renamed since #555 (#1847).
+        assert_eq!(
+            migrated_settings("ds_view_use_cl_bob 1\nhud_draw 0\n").as_deref(),
+            Some("ds_view_follow_cl_bob 1\nhud_draw 0\n")
+        );
+        // Both names: the later line wins, read and rewritten alike, and the
+        // file keeps one line for it.
+        for (file, value) in [
+            ("ds_view_follow_cl_bob 0\nds_view_use_cl_bob 1\n", "1"),
+            (
+                "ds_view_use_cl_bob 1\nhud_draw 0\nds_view_follow_cl_bob 0\n",
+                "0",
+            ),
+        ] {
+            let name = console_name!("view_follow_cl_bob");
+            assert_eq!(saved_value_in(file, name).as_deref(), Some(value), "{file}");
+            let moved = migrated_settings(file).expect("an old name");
+            assert_eq!(
+                saved_value_in(&moved, name).as_deref(),
+                Some(value),
+                "{moved}"
+            );
+            assert_eq!(moved.matches(name).count(), 1, "{moved}");
+        }
 
         // Saving a setting over an old line replaces it instead of keeping both.
         assert_eq!(

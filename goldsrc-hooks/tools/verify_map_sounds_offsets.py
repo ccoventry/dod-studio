@@ -26,7 +26,9 @@ Usage:
     python goldsrc-hooks/tools/verify_map_sounds_offsets.py --anniversary
 
 No path checks both movie installs; `--anniversary` only the 25th Anniversary
-one (POST-Anniversary for Movies). Needs `pip install pefile capstone`.
+one (POST-Anniversary for Movies). `--build-7561 <folder>` also checks the
+2017 build's hw.dll (`build_7561.py`): its calls match the pre-Anniversary
+patterns. Needs `pip install pefile capstone`.
 """
 
 import re
@@ -36,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from survey_hw_dll import Image, svc_table  # noqa: E402
+import build_7561  # noqa: E402
 
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps\common")
 PRE = STEAM / "Half-Life - PRE-Anniversary for Movies" / "hw.dll"
@@ -134,6 +137,7 @@ def check(path, all_builds):
 
 
 def main():
+    extra = build_7561.take()
     args = sys.argv[1:]
     if args == ["--anniversary"]:
         dlls = [POST]
@@ -144,6 +148,12 @@ def main():
     for path in dlls:
         print(path)
         ok &= check(path, all_builds)
+    if extra:
+        path = build_7561.dll(extra, "hw.dll")
+        print(f"{build_7561.NAME}: {path}")
+        ok &= check(path, all_builds)
+    else:
+        build_7561.skipped()
     sys.exit(0 if ok else 1)
 
 

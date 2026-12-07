@@ -25,7 +25,7 @@ fn batch_file_path() -> PathBuf {
 /// The game folder for `config` (`dod`, or the Game Folder setting, #402).
 fn dod_dir(config: &PatcherConfig) -> Result<PathBuf, String> {
     native::shared::paths::mod_dir_for_exe(Path::new(&config.game_path))
-        .ok_or_else(|| format!("{} has no folder", config.game_path))
+        .ok_or_else(|| crate::messages::hook_batch::game_path_has_no_folder(&config.game_path))
 }
 
 /// Reads again every demo whose highlights have kills but no demo-player

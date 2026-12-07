@@ -1,6 +1,7 @@
 /**
  * Every hook console name from before #555, with the name that replaced it
- * (the signed-off table on #555). The new names put the area second
+ * (the signed-off table on #555), then the `ds_` names renamed since
+ * (`ds_hud_hide_hints`, #1819; `ds_view_use_cl_bob`, #1847). The new names put the area second
  * (`ds_hud_hide_scoreboard`), so they come from this table, not from a
  * prefix swap. A copy of `goldsrc-hooks/src/old_names.rs`, which the Rust
  * side shares; `console_renames.test.js` checks the two agree.
@@ -47,7 +48,7 @@ export const OLD_NAMES = Object.freeze({
   dodstudio_overviewmap: 'ds_hud_overview_layout',
   dodstudio_panel: 'ds_ui_panel',
   dodstudio_player_overrides: 'ds_player_overrides',
-  dodstudio_pov_live_bob: 'ds_view_use_cl_bob',
+  dodstudio_pov_live_bob: 'ds_view_follow_cl_bob',
   dodstudio_reload_demo: 'ds_demo_reload',
   dodstudio_remember_window_layout: 'ds_ui_remember_layout',
   dodstudio_resizable_windows: 'ds_ui_resizable_windows',
@@ -65,12 +66,14 @@ export const OLD_NAMES = Object.freeze({
   dodstudio_spray: 'ds_player_spray',
   dodstudio_stay_behind_while_capturing: 'ds_capture_stay_behind',
   dodstudio_viewdemo_in_panel: 'ds_ui_viewdemo_in_panel',
+  ds_hud_hide_hints: 'ds_hud_hide_mg_hint',
+  ds_view_use_cl_bob: 'ds_view_follow_cl_bob',
 });
 
 /** The hook's console prefix before #555. */
 export const OLD_PREFIX = 'dodstudio_';
 
-/** The current name for a pre-#555 one, or null. Case does not matter, as it
+/** The current name for a renamed one, or null. Case does not matter, as it
  * does not to the console. */
 export function currentName(word) {
   return OLD_NAMES[String(word).toLowerCase()] ?? null;

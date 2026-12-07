@@ -270,7 +270,7 @@ pub fn build_until(level: &Level, progress: &dyn Fn(f32) -> bool) -> Result<Reac
         .filter(|&i| is_floor(level, &level.faces[i]) && level.faces[i].points.len() >= 3)
         .collect();
     if floors.is_empty() {
-        return Err("the map has no floors".to_string());
+        return Err(crate::messages::overview::map_has_no_floors());
     }
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for &f in &floors {
