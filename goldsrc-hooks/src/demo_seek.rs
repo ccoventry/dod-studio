@@ -574,8 +574,6 @@ pub fn demo_started(command: DemoCommand) {
     // The client keeps the last demo's zooms otherwise (#830); none of this
     // demo's messages have arrived yet.
     crate::hltv_fov::clear_logged("a demo was loaded");
-    // Nor is a player held where the last demo drew him (#1827).
-    crate::strafe_twitch::forget_marks();
     let armed = match command {
         DemoCommand::Viewdemo => ARMED_VIEWDEMO,
         DemoCommand::Playdemo => ARMED_PLAYDEMO,
@@ -1291,9 +1289,6 @@ mod player {
             let get_start: TimeFn = slot(player, SLOT_GET_START_TIME);
             let (now, start, end) = (get_now(player), get_start(player), get_end(player));
             let set_world_time: SetWorldTimeFn = slot(player, SLOT_SET_WORLD_TIME);
-            // A seek back shorter than the clock's own jitter must not hold
-            // every player where he was before it (#1827).
-            crate::strafe_twitch::forget_marks();
             let mut pending = lock_or_recover(&PENDING);
             crate::deathmsg::seek_restamp::cancel(); // a stepped one notes anew from its clear
             // A seek on its way: count from where it is heading (`chain.rs`).

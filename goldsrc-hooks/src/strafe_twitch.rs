@@ -45,10 +45,13 @@
 //! change. The model is drawn at most a fraction of a unit from where it would
 //! have been, for those few frames.
 //!
-//! A seek and a demo load drop every mark ([`forget_marks`], #1827): a seek
-//! back shorter than [`MAX_STEP_BACK`] looks like the jitter, and would hold
-//! every player at the origin he had before it for as long as the demo stayed
-//! paused there.
+//! A player more than [`MAX_HOLD_DISTANCE`] from his mark is never held
+//! (#1827). A seek does not move the client clock back (measured: `cl.time`
+//! runs on through a seek, a rewind and a pause), but it does move every
+//! player, so a step back on a frame right after one held a player at the
+//! spot he had before the seek: one frame drawn 10 u away at a landing, and
+//! 380-580 u away during a rewind's steps. A respawn or any other teleport
+//! did the same. A real step back moves a player a unit or two at most.
 //!
 //! It has to be the renderer's call: `HUD_AddEntity` sees the same entity,
 //! but the engine sets the origin it draws from after that (measured: an
@@ -77,6 +80,12 @@ const MAX_PLAYERS: usize = 32;
 
 /// A step back larger than this is a seek or a new demo, not jitter.
 const MAX_STEP_BACK: f64 = 0.05;
+
+/// A player further than this (units) from his mark has jumped (a seek, a
+/// respawn), not stepped back: he is drawn where he is. Measured on 6,006
+/// held frames over 4 HLTV and 2 POV demos (PRE, #1827): half under 0.12 u,
+/// 99.9% under 2 u, the largest 4.3 u.
+const MAX_HOLD_DISTANCE: f32 = 8.0;
 
 use crate::spec_xray::DrawPlayerFn;
 /// `cl_entity_t *GetCurrentEntity(void)`.
@@ -112,75 +121,30 @@ static HELD_CLOCK: [AtomicU64; MAX_PLAYERS + 1] =
 /// Player frames held so far, for `ds_debug_status`.
 static HELD: AtomicU32 = AtomicU32::new(0);
 
-/// The clock (f64 bits) when a seek or a demo load asked for every mark to
-/// go, [`NEVER`] for none. See [`forget_marks`].
-static FORGET_ASKED_AT: AtomicU64 = AtomicU64::new(NEVER);
-
-/// Drops every player's mark once the clock has moved: on a seek and on a
-/// demo load (#1827). A seek back under [`MAX_STEP_BACK`] looks like the
-/// clock's own jitter, so without this every player was held at the origin
-/// he had before the seek for as long as the demo stayed paused there.
-///
-/// The seek lands a frame or more after the command, and frames drawn in
-/// between still carry the old clock and would set a new mark. So the marks
-/// are dropped before every draw from now until the clock has gone behind
-/// the clock of this call, or [`MAX_STEP_BACK`] past it.
-pub fn forget_marks() {
-    let now = engine_clock().unwrap_or_else(|| FRAME_CLOCK.load(Ordering::Relaxed));
-    FORGET_ASKED_AT.store(now, Ordering::Relaxed);
-}
-
-/// The client clock (`cl.time`, f64 bits) the renderer reads, or `None`
-/// before the renderer's interface was handed over.
-fn engine_clock() -> Option<u64> {
-    let studio = engine::engine_studio()?;
-    let times_slot = studio.slots_before_view_info()[4];
-    if times_slot.is_null() {
-        return None;
-    }
-    // Safety: the engine's own accessor; it only reads the client's clocks.
-    let get_times: GetTimesFn = unsafe { std::mem::transmute(times_slot) };
-    let (mut frame, mut now, mut old) = (0i32, 0f64, 0f64);
-    unsafe { get_times(&mut frame, &mut now, &mut old) };
-    Some(now.to_bits())
-}
-
-/// What one draw does with a forget asked for at clock `asked` (f64 bits,
-/// [`NEVER`] for none) when this frame's clock is `now`: whether every mark
-/// goes before it, and the forget still waiting after it.
-fn forget_step(asked: u64, now: f64) -> (bool, u64) {
-    if asked == NEVER {
-        return (false, NEVER);
-    }
-    let at = f64::from_bits(asked);
-    let moved = now < at || now - at >= MAX_STEP_BACK;
-    (true, if moved { NEVER } else { asked })
-}
-
-fn forget_every_mark() {
-    for slot in 0..=MAX_PLAYERS {
-        MARK_CLOCK[slot].store(NEVER, Ordering::Relaxed);
-        LAST_CLOCK[slot].store(NEVER, Ordering::Relaxed);
-        HELD_CLOCK[slot].store(NEVER, Ordering::Relaxed);
-    }
-}
-
 /// Whether a player is held this frame. `now` is this frame's clock,
 /// `previous` the last frame's, `mark` the clock of the frame the player was
 /// last drawn on unheld, `last_drawn` the clock of the frame he was last drawn
 /// on held or not, `last_held` the clock of the frame he was last held on (f64
-/// bits, [`NEVER`] for none).
+/// bits, [`NEVER`] for none), `near_mark` whether he is within
+/// [`MAX_HOLD_DISTANCE`] of the mark's origin.
 ///
 /// Every frame below the mark is held, not just the first: at 1/4 speed a
 /// frame moves the clock about as far as the step back, so the frames after
 /// one are still behind the mark, and drawing him there points his legs
 /// backwards just the same (#927, seen at `fps_max 239.5`).
-fn should_hold(now: f64, previous: f64, mark: u64, last_drawn: u64, last_held: u64) -> bool {
+fn should_hold(
+    now: f64,
+    previous: f64,
+    mark: u64,
+    last_drawn: u64,
+    last_held: u64,
+    near_mark: bool,
+) -> bool {
     if last_held == now.to_bits() {
         // Drawn twice this frame: the same answer both times.
         return true;
     }
-    if mark == NEVER {
+    if mark == NEVER || !near_mark {
         return false;
     }
     let mark = f64::from_bits(mark);
@@ -188,6 +152,13 @@ fn should_hold(now: f64, previous: f64, mark: u64, last_drawn: u64, last_held: u
     // A player missing from the frame right before has gone out of view; his
     // mark may be anywhere by now.
     behind && last_drawn == previous.to_bits()
+}
+
+/// Whether `origin` is within [`MAX_HOLD_DISTANCE`] of the mark's origin.
+fn within_hold_distance(origin: Vec3, mark: [f32; 3]) -> bool {
+    let (dx, dy, dz) = (origin.x - mark[0], origin.y - mark[1], origin.z - mark[2]);
+    // A NaN (a mark never written) compares false: not near.
+    dx * dx + dy * dy + dz * dz <= MAX_HOLD_DISTANCE * MAX_HOLD_DISTANCE
 }
 
 /// One player's clocks, f64 bits: the mark's, the last frame he was drawn on,
@@ -202,9 +173,16 @@ struct Track {
 impl Track {
     /// Decides this draw and moves the clocks on: true when he is drawn at
     /// the mark's origin, false when he is drawn where he is and that becomes
-    /// the mark.
-    fn draw(&mut self, now: f64, previous: f64) -> bool {
-        let hold = should_hold(now, previous, self.mark, self.last_drawn, self.last_held);
+    /// the mark. `near_mark` as [`should_hold`] takes it.
+    fn draw(&mut self, now: f64, previous: f64, near_mark: bool) -> bool {
+        let hold = should_hold(
+            now,
+            previous,
+            self.mark,
+            self.last_drawn,
+            self.last_held,
+            near_mark,
+        );
         if hold {
             self.last_held = now.to_bits();
         } else {
@@ -299,13 +277,6 @@ unsafe extern "C" fn draw_player(flags: i32, pplayer: *mut c_void) -> i32 {
         PREVIOUS_CLOCK.store(frame_clock, Ordering::Relaxed);
     }
     let previous = f64::from_bits(PREVIOUS_CLOCK.load(Ordering::Relaxed));
-    let asked = FORGET_ASKED_AT.load(Ordering::Relaxed);
-    let (forget, still) = forget_step(asked, now);
-    if forget {
-        forget_every_mark();
-        let _ =
-            FORGET_ASKED_AT.compare_exchange(asked, still, Ordering::Relaxed, Ordering::Relaxed);
-    }
     // Safety: the entity being drawn, valid for this call.
     let e = unsafe { &mut *ent };
     let index = e.index;
@@ -319,7 +290,16 @@ unsafe extern "C" fn draw_player(flags: i32, pplayer: *mut c_void) -> i32 {
         last_held: HELD_CLOCK[slot].load(Ordering::Relaxed),
     };
     let held_before = track.last_held;
-    let hold = track.draw(now, previous);
+    let mark_origin = &MARK_ORIGIN[slot];
+    let near_mark = within_hold_distance(
+        e.origin,
+        [
+            f32::from_bits(mark_origin[0].load(Ordering::Relaxed)),
+            f32::from_bits(mark_origin[1].load(Ordering::Relaxed)),
+            f32::from_bits(mark_origin[2].load(Ordering::Relaxed)),
+        ],
+    );
+    let hold = track.draw(now, previous, near_mark);
     MARK_CLOCK[slot].store(track.mark, Ordering::Relaxed);
     LAST_CLOCK[slot].store(track.last_drawn, Ordering::Relaxed);
     HELD_CLOCK[slot].store(track.last_held, Ordering::Relaxed);
@@ -386,10 +366,83 @@ mod tests {
                 frame = now.to_bits();
             }
             if drawn {
-                held.push(track.draw(now, f64::from_bits(previous)));
+                held.push(track.draw(now, f64::from_bits(previous), true));
             }
         }
         held
+    }
+
+    /// [`play`] with where he is: each draw is a frame's clock and his x (y
+    /// and z stay 0), and the mark's origin moves as [`draw_player`] moves it.
+    fn play_at(draws: &[(f64, f32)]) -> Vec<bool> {
+        let mut track = Track {
+            mark: NEVER,
+            last_drawn: NEVER,
+            last_held: NEVER,
+        };
+        let (mut frame, mut previous, mut mark_x) = (NEVER, 0u64, f32::NAN);
+        let mut held = Vec::new();
+        for &(now, x) in draws {
+            if frame != now.to_bits() {
+                previous = frame;
+                frame = now.to_bits();
+            }
+            let origin = Vec3 { x, y: 0.0, z: 0.0 };
+            let near = within_hold_distance(origin, [mark_x, 0.0, 0.0]);
+            let hold = track.draw(now, f64::from_bits(previous), near);
+            if !hold {
+                mark_x = x;
+            }
+            held.push(hold);
+        }
+        held
+    }
+
+    /// #1827: a seek moves every player but not the client clock, so a step
+    /// back right after one would draw him at the spot he had before it (10 u
+    /// at a landing, hundreds during a rewind's steps).
+    #[test]
+    fn a_step_back_right_after_a_jump_draws_where_he_is() {
+        let held = play_at(&[(17.9270, 0.0), (17.9295, 0.4), (17.9281, 10.2)]);
+        assert_eq!(held, [false, false, false]);
+        let held = play_at(&[(17.9270, 0.0), (17.9295, 0.4), (17.9281, 578.0)]);
+        assert_eq!(held, [false, false, false]);
+    }
+
+    /// The step backs the hold is for move him a unit or two at most: up to
+    /// the limit, he is held.
+    #[test]
+    fn a_step_back_within_the_hold_distance_holds() {
+        let held = play_at(&[(17.9270, 0.0), (17.9295, 0.4), (17.9281, 0.3)]);
+        assert_eq!(held, [false, false, true]);
+        let held = play_at(&[(17.9295, 0.0), (17.9281, MAX_HOLD_DISTANCE)]);
+        assert_eq!(held, [false, true]);
+        let held = play_at(&[(17.9295, 0.0), (17.9281, MAX_HOLD_DISTANCE + 0.5)]);
+        assert_eq!(held, [false, false]);
+    }
+
+    /// The mark stays where he was last drawn unheld, so the distance is from
+    /// there, through every held frame.
+    #[test]
+    fn the_distance_counts_from_the_mark_through_held_frames() {
+        let held = play_at(&[
+            (17.9295, 0.0),
+            (17.9281, 3.0),
+            (17.9284, 6.0),
+            (17.9288, 9.0),
+        ]);
+        assert_eq!(held, [false, true, true, false]);
+    }
+
+    #[test]
+    fn a_mark_never_written_is_not_near() {
+        let origin = Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        assert!(!within_hold_distance(origin, [f32::NAN, 0.0, 0.0]));
+        assert!(within_hold_distance(origin, [0.0, 0.0, 0.0]));
     }
 
     fn drawn(clocks: &[f64]) -> Vec<(f64, bool)> {
@@ -441,99 +494,6 @@ mod tests {
         assert_eq!(held, [false, false, true, true, true, true, false, false]);
     }
 
-    /// One step of [`play_with_seeks`]: a draw at a frame's clock, or a seek
-    /// (or demo load) run while the engine's clock reads this.
-    enum Step {
-        Draw(f64),
-        Seek(f64),
-    }
-
-    /// [`play`] with seeks: each seek asks for the marks to go, and every draw
-    /// first does what [`draw_player`] does with that ask.
-    fn play_with_seeks(steps: &[Step]) -> Vec<bool> {
-        let fresh = Track {
-            mark: NEVER,
-            last_drawn: NEVER,
-            last_held: NEVER,
-        };
-        let mut track = fresh;
-        let (mut frame, mut previous, mut asked) = (NEVER, 0u64, NEVER);
-        let mut held = Vec::new();
-        for step in steps {
-            match *step {
-                Step::Seek(clock) => asked = clock.to_bits(),
-                Step::Draw(now) => {
-                    if frame != now.to_bits() {
-                        previous = frame;
-                        frame = now.to_bits();
-                    }
-                    let (forget, still) = forget_step(asked, now);
-                    if forget {
-                        track = fresh;
-                        asked = still;
-                    }
-                    held.push(track.draw(now, f64::from_bits(previous)));
-                }
-            }
-        }
-        held
-    }
-
-    /// #1827: paused, a seek back shorter than `MAX_STEP_BACK` looks like
-    /// the clock's jitter, and with no forget every frame from there holds
-    /// at the later origin, for as long as the demo stays paused.
-    #[test]
-    fn a_paused_short_seek_back_holds_when_nothing_forgets() {
-        use Step::Draw;
-        let held = play_with_seeks(&[Draw(10.0), Draw(10.0), Draw(9.98), Draw(9.98), Draw(9.98)]);
-        assert_eq!(held, [false, false, true, true, true]);
-    }
-
-    /// The seek lands a frame or two after the command: the frames between
-    /// still carry the old clock and must not leave a mark for the landing to
-    /// fall behind.
-    #[test]
-    fn a_short_seek_back_draws_where_it_lands() {
-        use Step::{Draw, Seek};
-        let held = play_with_seeks(&[
-            Draw(10.0),
-            Draw(10.0),
-            Seek(10.0),
-            Draw(10.0),
-            Draw(10.0),
-            Draw(9.98),
-            Draw(9.98),
-            Draw(9.98),
-        ]);
-        assert_eq!(held, [false; 7]);
-    }
-
-    /// Once the clock has moved past the seek, a step back is jitter again.
-    #[test]
-    fn the_hold_comes_back_once_the_clock_moves_on_after_a_seek() {
-        use Step::{Draw, Seek};
-        let held = play_with_seeks(&[
-            Seek(10.0),
-            Draw(10.0),
-            Draw(10.02),
-            Draw(10.06),
-            Draw(10.07),
-            Draw(10.069),
-            Draw(10.075),
-        ]);
-        assert_eq!(held, [false, false, false, false, true, false]);
-    }
-
-    #[test]
-    fn a_forget_waits_until_the_clock_goes_back_or_well_past_it() {
-        let at = 10.0f64.to_bits();
-        assert_eq!(forget_step(NEVER, 10.0), (false, NEVER));
-        assert_eq!(forget_step(at, 10.0), (true, at), "not moved yet");
-        assert_eq!(forget_step(at, 10.01), (true, at), "jitter-sized move");
-        assert_eq!(forget_step(at, 9.98), (true, NEVER), "landed behind");
-        assert_eq!(forget_step(at, 10.0 + MAX_STEP_BACK), (true, NEVER));
-    }
-
     #[test]
     fn nothing_holds_before_a_first_draw() {
         assert!(!should_hold(
@@ -541,7 +501,8 @@ mod tests {
             17.9295,
             NEVER,
             17.9295f64.to_bits(),
-            NEVER
+            NEVER,
+            true
         ));
     }
 
