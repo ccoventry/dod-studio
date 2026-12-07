@@ -776,6 +776,15 @@ pub fn apply() {
         previous_state.is_some() && state.is_some() && previous_state != state;
 
     let now = engine::client_time();
+    // A seek or another demo ends any throw being followed (#1817's review).
+    grenade::follow_playback(grenade::Playback {
+        client: now,
+        world: crate::demo_seek::clock()
+            .filter(|clock| clock.active && !clock.loading)
+            .map(|clock| (clock.now, f64::from(clock.time_scale))),
+        play: crate::demo_locate::plays(),
+        sounds_heard: crate::map_sounds::server_sounds_heard(),
+    });
     let viewmodel_changed = viewmodel_changed_to_a_new_weapon(viewmodel_model, now);
 
     if switched_players {

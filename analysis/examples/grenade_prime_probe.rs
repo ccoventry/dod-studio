@@ -96,11 +96,31 @@ struct PickupTally {
     delays: Vec<f32>,
     /// A pickup outside the window, within 2 s.
     late: usize,
+    /// How each pickup in the window was sent, by what the throw was:
+    /// (`caught` / `kept` / `unseen`, channel, volume, ...) -> count.
+    shapes: BTreeMap<(&'static str, String), usize>,
+    /// Never seen, no pickup in the window: how many had a grenade of the
+    /// thrower's turn up later with no throw sound, and how many did not.
+    unseen_silent_later: [usize; 2],
 }
 
 impl PickupTally {
-    fn add(&mut self, caught: Option<bool>, pickup: Option<f32>) {
+    fn add_unseen_later(&mut self, pickup: Option<f32>, later: Option<f32>) {
+        if !pickup.is_some_and(|d| (PICKUP_FROM..=PICKUP_UNTIL).contains(&d)) {
+            self.unseen_silent_later[usize::from(later.is_none())] += 1;
+        }
+    }
+
+    fn add(&mut self, caught: Option<bool>, pickup: Option<f32>, shape: &str) {
         let in_window = pickup.is_some_and(|d| (PICKUP_FROM..=PICKUP_UNTIL).contains(&d));
+        if in_window {
+            let class = match caught {
+                Some(true) => "caught",
+                Some(false) => "kept",
+                None => "unseen",
+            };
+            *self.shapes.entry((class, shape.to_string())).or_insert(0) += 1;
+        }
         if pickup.is_some() && !in_window {
             self.late += 1;
         }
@@ -132,6 +152,13 @@ impl PickupTally {
             self.unseen[0], self.unseen[1]
         );
         println!("  a pickup outside the window (within 2 s): {}", self.late);
+        println!(
+            "  never seen, no pickup in the window: {} with a soundless grenade of theirs later, {} without",
+            self.unseen_silent_later[0], self.unseen_silent_later[1]
+        );
+        for ((class, shape), n) in &self.shapes {
+            println!("  pickup shape [{class}] {shape}: {n}");
+        }
         println!(
             "  pickup after the throw sound (caught or unseen): {}",
             spread(&mut self.delays)
@@ -173,7 +200,8 @@ fn main() {
     // (time, player)
     let mut throw_sounds: Vec<(f32, u16)> = Vec::new();
     // (time, entity): `items/weaponpickup.wav`, which a catch plays (#1817).
-    let mut pickup_sounds: Vec<(f32, u16)> = Vec::new();
+    // (time, entity, channel / volume / attenuation / pitch / flags as sent).
+    let mut pickup_sounds: Vec<(f32, u16, String)> = Vec::new();
     // player -> (time, sequence) / (time, held model index) / (time, origin)
     let mut sequences: HashMap<u16, Vec<(f32, u32)>> = HashMap::new();
     let mut held: HashMap<u16, Vec<(f32, u32)>> = HashMap::new();
@@ -301,7 +329,18 @@ fn main() {
                         if name.is_some_and(|name| name.contains("grenthrow")) {
                             throw_sounds.push((time, entity));
                         } else if name.is_some_and(|name| name.contains("weaponpickup")) {
-                            pickup_sounds.push((time, entity));
+                            let bits = |b: &Option<dem::types::BitVec>| {
+                                b.as_ref().map_or("-".to_string(), |b| b.to_u32().to_string())
+                            };
+                            let shape = format!(
+                                "ch {} vol {} attn {} pitch {} flags {:#x}",
+                                s.channel.to_u32(),
+                                bits(&s.volume),
+                                bits(&s.attenuation),
+                                s.pitch.to_u32(),
+                                s.flags.to_u32()
+                            );
+                            pickup_sounds.push((time, entity, shape));
                         }
                     }
                     _ => {}
@@ -349,18 +388,33 @@ fn main() {
             continue;
         };
         // The thrower's first pickup sound around the throw (#1817).
-        let pickup = pickup_sounds
+        let pickup_heard = pickup_sounds
             .iter()
-            .filter(|(t, p)| p == player && *t >= time - 0.2 && *t <= time + 2.0)
-            .map(|(t, _)| t - time)
-            .next();
+            .find(|(t, p, _)| p == player && *t >= time - 0.2 && *t <= time + 2.0);
+        let pickup = pickup_heard.map(|(t, _, _)| t - time);
+        let shape = pickup_heard.map_or("", |(_, _, shape)| shape.as_str());
         // The grenade this throw put in the world.
         let Some(thrown) = grenades
             .iter()
             .find(|g| (g.born - time).abs() <= 0.15 && distance(g.origin, here) <= ARM_REACH)
         else {
             no_grenade += 1;
-            tally.add(None, pickup);
+            tally.add(None, pickup, shape);
+            // A grenade of his that turns up later with no throw sound is the
+            // primed throw of one he caught (#1817's review, step 12).
+            let later = grenades
+                .iter()
+                .find(|g| {
+                    g.born > time + 0.3
+                        && g.born - time <= 8.0
+                        && position_at(*player, g.born)
+                            .is_some_and(|p| distance(g.origin, p) <= ARM_REACH)
+                        && !throw_sounds
+                            .iter()
+                            .any(|(t, p)| p == player && (t - g.born).abs() <= 0.15)
+                })
+                .map(|g| g.born - time);
+            tally.add_unseen_later(pickup, later);
             if list {
                 // The nearest grenade born with the throw, at any distance:
                 // a thrower on the run can outpace the reach.
@@ -370,9 +424,10 @@ fn main() {
                     .map(|g| distance(g.origin, here))
                     .min_by(f32::total_cmp);
                 println!(
-                    "{time:8.2}s player {player:2}: no world grenade; pickup {}; nearest new grenade {}",
+                    "{time:8.2}s player {player:2}: no world grenade; pickup {} {shape}; nearest new grenade {}; later soundless grenade {}",
                     pickup.map_or("none".to_string(), |d| format!("{d:+.3}s")),
-                    nearest.map_or("none".to_string(), |d| format!("{d:.0} units"))
+                    nearest.map_or("none".to_string(), |d| format!("{d:.0} units")),
+                    later.map_or("none".to_string(), |d| format!("{d:+.2}s"))
                 );
             }
             continue;
@@ -380,10 +435,10 @@ fn main() {
         appears_after_sound.push(thrown.born - time);
         let life = thrown.gone.map(|gone| gone - thrown.born);
         let was_caught = life.is_some_and(|l| l <= CAUGHT_WITHIN);
-        tally.add(Some(was_caught), pickup);
+        tally.add(Some(was_caught), pickup, shape);
         if list && !was_caught {
             println!(
-                "{time:8.2}s player {player:2}: left to its fuse; pickup {}",
+                "{time:8.2}s player {player:2}: left to its fuse; pickup {} {shape}",
                 pickup.map_or("none".to_string(), |d| format!("{d:+.3}s"))
             );
         }
@@ -408,7 +463,7 @@ fn main() {
                     .any(|(t, p)| p == player && (t - g.born).abs() <= 0.15)
         });
         let mut line = format!(
-            "{time:8.2}s player {player:2}: caught after {:.3}s; pickup {}",
+            "{time:8.2}s player {player:2}: caught after {:.3}s; pickup {} {shape}",
             catch - thrown.born,
             pickup.map_or("none".to_string(), |d| format!("{d:+.3}s"))
         );

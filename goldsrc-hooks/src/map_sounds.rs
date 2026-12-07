@@ -672,7 +672,7 @@ unsafe fn start(
 ) {
     // Safety: the engine passes an sfx_t or its 64-byte sentence buffer.
     let name = unsafe { name_of(sfx) };
-    if kind == Kind::Dynamic {
+    if hands_on(kind, flags) {
         crate::anim_fix::on_server_sound(entnum, name);
     }
     let muted = {
@@ -852,6 +852,13 @@ fn redirect() -> Result<&'static str, String> {
     ))
 }
 
+/// Whether `start` hands a sound on to `anim_fix::on_server_sound`: one
+/// `svc_sound` plays (its dynamic call), not a stop of a sound already
+/// playing, which carries the same sample name (#1817's review).
+fn hands_on(kind: Kind, flags: i32) -> bool {
+    kind == Kind::Dynamic && flags & SND_STOP == 0
+}
+
 /// Redirects the calls the first time either setting, the log or
 /// `ds_spec_match_pov` is on, then reads each map's own names as it loads.
 /// Every frame, from `commands::poll`, on the engine thread.
@@ -862,18 +869,25 @@ pub fn poll() {
             return;
         }
         let line = match redirect() {
-            Ok(build) => format!("map sound mutes: svc sound calls redirected ({build} hw.dll)"),
+            Ok(build) => format!(
+                "server sounds: svc sound calls redirected ({build} hw.dll), for the map sound mutes, their log and Match POV's grenade catches"
+            ),
             Err(why) => {
                 GAVE_UP.store(true, Ordering::Relaxed);
-                format!("map sound mutes: {why}")
+                format!(
+                    "server sounds: {why} -- the map sound mutes can't act, and Match POV reads a grenade never seen as caught"
+                )
             }
         };
         unsafe { crate::debug::report(&line) };
     }
-    if let Some(build) = REDIRECTED
-        .load(Ordering::Acquire)
-        .checked_sub(1)
-        .and_then(|index| BUILDS.get(index))
+    // The map's own names matter only to the mutes and their log, not to a
+    // redirect Match POV alone put in (#1817's review).
+    if (any_on() || logging())
+        && let Some(build) = REDIRECTED
+            .load(Ordering::Acquire)
+            .checked_sub(1)
+            .and_then(|index| BUILDS.get(index))
     {
         read_map(build);
     }
@@ -881,7 +895,8 @@ pub fn poll() {
 
 /// Whether every sound the server sends goes past `anim_fix::on_server_sound`:
 /// the redirect is in. False before it is, and for good on a build it could
-/// not find the calls in (build 7561 has no entry).
+/// not find the calls in (the 2017 build 7561 matches the pre-Anniversary
+/// patterns, `verify_map_sounds_offsets.py --build-7561`).
 pub fn server_sounds_heard() -> bool {
     REDIRECTED.load(Ordering::Acquire) != 0
 }
