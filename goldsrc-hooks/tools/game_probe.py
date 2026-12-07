@@ -239,6 +239,12 @@ def hook_log_path():
 
 # ── The game ─────────────────────────────────────────────────────────────────
 
+def play_command(play, demo):
+    """`playdemo "<demo>"`: quoted, because the console splits an unquoted name at
+    every space (a `../Half-Life - POST.../x` path played nothing, #1671)."""
+    return f'{play} "{demo}"'
+
+
 def send_commands(pid, commands, timeout=30):
     """Writes console commands to the hook's remote pipe, retrying while the
     game is still starting (the pipe opens once the engine is ready)."""
@@ -818,7 +824,7 @@ def run(args):
         if args.demo and not args.at_launch:
             # Through the pipe, not `+playdemo` on the command line: the engine
             # splits its command line at every '-', which cuts most demo names.
-            err = send_commands(pid, [f"{args.play} {args.demo}"], timeout=60)
+            err = send_commands(pid, [play_command(args.play, args.demo)], timeout=60)
             if err:
                 report["error"] = f"could not start the demo: {err}"
                 return report, out
