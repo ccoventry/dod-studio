@@ -351,48 +351,28 @@ pub fn activity_log_dir() -> std::path::PathBuf {
 ///
 /// Three ways in. `DOD_STUDIO_LOG_DIR` redirects it for anyone who needs it —
 /// a packaging check, someone reproducing a bug without stamping on their
-/// real record — a `cfg(test)` build redirects itself, and so does a debug
-/// binary cargo built as a test (see [`running_as_cargo_test_binary`]), which
-/// covers integration tests and other crates' tests that link this one
-/// without `cfg(test)` (#1867). The env var is checked first so any of them
-/// can be pointed somewhere more specific. Examples, doctests, any
-/// un-hashed exe a test starts, and a `--release` test run of anything but
-/// this crate's unit tests are not covered and need the env var.
+/// real record — a `cfg(test)` build redirects itself, and so does a build with
+/// the `test-log-redirect` feature, which `native`'s own and
+/// `studio/src-tauri`'s `[dev-dependencies]` switch on. That covers integration
+/// tests, examples and other crates' tests that link this one without
+/// `cfg(test)` (#1867, #1883). A normal build, `cargo run`, `npm run tauri dev`
+/// and `tauri build` never get the feature. The env var is checked first so any
+/// of them can be pointed somewhere more specific. Doctests and a crate that
+/// links `native` without the feature need the env var.
 fn redirected_log_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("DOD_STUDIO_LOG_DIR") {
         return Some(std::path::PathBuf::from(dir));
     }
-    if cfg!(test) || running_as_cargo_test_binary() {
+    if redirects_by_build() {
         return Some(std::env::temp_dir().join("dod_studio_test_logs"));
     }
     None
 }
 
-/// Cargo names a test executable `<name>-<hash>`, the hash this many hex digits.
-const CARGO_TEST_HASH_HEX_DIGITS: usize = 16;
-
-/// Whether this process is a debug binary cargo built as a test, so a test
-/// that logs without setting the env var cannot reach the user's log. Only a
-/// debug build can match: a shipped (release) exe never redirects its log,
-/// whatever it is called. The file name is the signal because `cfg(test)` is
-/// off in this crate for `native/tests/*.rs` and for other crates' tests, and
-/// a `deps/` folder is not reliable (CI's cargo keeps test binaries elsewhere).
-fn running_as_cargo_test_binary() -> bool {
-    cfg!(debug_assertions)
-        && std::env::current_exe()
-            .ok()
-            .is_some_and(|exe| is_cargo_test_exe(&exe))
-}
-
-fn is_cargo_test_exe(exe: &std::path::Path) -> bool {
-    exe.file_stem()
-        .and_then(|s| s.to_str())
-        .and_then(|s| s.rsplit_once('-'))
-        .is_some_and(|(name, hash)| {
-            !name.is_empty()
-                && hash.len() == CARGO_TEST_HASH_HEX_DIGITS
-                && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        })
+/// Whether this build redirects the log by itself: a unit-test build, or one
+/// with the `test-log-redirect` feature.
+const fn redirects_by_build() -> bool {
+    cfg!(any(test, feature = "test-log-redirect"))
 }
 
 /// Path `log_markdown` is currently writing to — one file per calendar day
@@ -545,28 +525,40 @@ mod activity_log_tests {
     }
 
     #[test]
-    fn cargos_hashed_test_executables_are_test_binaries_and_the_app_is_not() {
-        use std::path::Path;
-        assert!(is_cargo_test_exe(Path::new(
-            "target/debug/deps/render_exit-0123456789abcdef.exe"
-        )));
-        assert!(!is_cargo_test_exe(Path::new(
-            "target/debug/desktop-studio.exe"
-        )));
-        assert!(!is_cargo_test_exe(Path::new(
-            "target/debug/dod-studio-cli.exe"
-        )));
-        assert!(!is_cargo_test_exe(Path::new(
-            "target/debug/preview_cli.exe"
-        )));
-        // Stamped or oddly cased names are not cargo's: lower-case hex only, a name before it.
-        assert!(!is_cargo_test_exe(Path::new(
-            "dod-studio-0123456789ABCDEF.exe"
-        )));
-        assert!(!is_cargo_test_exe(Path::new("-0123456789abcdef.exe")));
-        assert!(!is_cargo_test_exe(Path::new(
-            "dod-studio-0123456789abcde.exe"
-        )));
+    fn a_test_build_redirects_without_the_env_var() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        assert!(redirects_by_build());
+        let previous = std::env::var_os("DOD_STUDIO_LOG_DIR");
+        unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") };
+        let got = redirected_log_dir();
+        if let Some(p) = previous {
+            unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", p) };
+        }
+        let got = got.expect("a test build redirects the activity log");
+        assert!(got.ends_with("dod_studio_test_logs"));
+    }
+
+    /// The feature must be off for every build that is not a test, or a shipped
+    /// app would log into a temp folder. Only `[dev-dependencies]` may turn it on.
+    #[test]
+    fn only_dev_dependencies_turn_the_redirect_feature_on() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let tauri = std::fs::read_to_string(root.join("studio/src-tauri/Cargo.toml")).unwrap();
+        let native = std::fs::read_to_string(root.join("native/Cargo.toml")).unwrap();
+        for (name, text) in [("studio/src-tauri", tauri), ("native", native)] {
+            let mut section = String::new();
+            for line in text.lines() {
+                let l = line.trim();
+                if l.starts_with('[') {
+                    section = l.to_string();
+                } else if l.starts_with("native") && l.contains("\"test-log-redirect\"") {
+                    assert_eq!(
+                        section, "[dev-dependencies]",
+                        "{name} enables test-log-redirect outside [dev-dependencies]"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
