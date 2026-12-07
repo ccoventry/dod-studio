@@ -25,7 +25,7 @@ export const GROUP_BY = {
 };
 
 /** Where the choice is kept: a per-install view preference, not project data. */
-export const GROUP_BY_STORE_KEY = 'dodstudio.queueGroupBy';
+const GROUP_BY_STORE_KEY = 'dodstudio.queueGroupBy';
 
 /** A stored or picked value as a GROUP_BY value; anything unknown is None. */
 export function parseGroupBy(value) {

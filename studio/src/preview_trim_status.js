@@ -12,7 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { showToast } from './toast.js';
 
 /** The backend's event: `{ status, done }`. */
-export const PREVIEW_TRIM_EVENT = 'preview_trim';
+const PREVIEW_TRIM_EVENT = 'preview_trim';
 
 /** How long the "plays a trimmed copy" toast stays. */
 const DONE_TOAST_MS = 8000;

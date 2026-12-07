@@ -1598,37 +1598,6 @@ pub async fn start_queued_render(
     Ok(())
 }
 
-#[tauri::command]
-pub async fn cancel_render_batch(
-    app: AppHandle,
-    state: tauri::State<'_, RenderManager>,
-) -> Result<(), String> {
-    log_markdown(crate::messages::render::CANCEL_BATCH_REQUESTED);
-    if state.is_rendering.load(Ordering::SeqCst) {
-        state.global_cancel.store(true, Ordering::SeqCst);
-    } else {
-        // Nothing is actively rendering, so this is a staged batch (queued
-        // via queue_render_batch, Start not yet clicked) — no scheduler loop
-        // is running to ever observe global_cancel in that state. Mark every
-        // Queued job Cancelled directly instead — mirrors exactly what the
-        // scheduler loop above does when global_cancel fires mid-render, so
-        // Cancel All behaves the same regardless of whether Start was ever
-        // clicked. Rows stay in the list (Reset can still revive one, Remove
-        // All clears them) rather than being wiped outright.
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut() {
-            if job.status == "Queued" {
-                job.cancel_flag.store(true, Ordering::Relaxed);
-                job.status = "Cancelled".to_string();
-            }
-        }
-        drop(jobs);
-        state.sync_idle_autosave();
-        emit_jobs_snapshot(&app, &state.jobs);
-    }
-    Ok(())
-}
-
 /// Changes one Queued job's codec — the VirtualDub-style per-job setting
 /// `RenderJobRuntime` already carries, exposed here specifically so a job can
 /// be flipped to/from `SourceCopy` ("Skip, keep original") before it starts.
@@ -1712,8 +1681,8 @@ pub async fn cancel_render_job(
 }
 
 /// Once a removal empties the job list entirely, there's nothing left to
-/// Reset against — clear the same batch-scoped state `cancel_render_batch`
-/// used to wipe unconditionally, so a stale `last_config`/autosave file
+/// Reset against — clear the batch-scoped state
+/// (the old whole-batch cancel wiped it unconditionally), so a stale `last_config`/autosave file
 /// doesn't linger describing a batch that no longer has any rows.
 fn settle_batch_state(state: &RenderManager) {
     if lock_or_recover(&state.jobs).is_empty() {
@@ -1748,29 +1717,6 @@ pub async fn remove_render_job(
     jobs.remove(idx);
     drop(jobs);
     log_markdown(&crate::messages::render::job_removed(&job_id));
-    settle_batch_state(&state);
-    emit_jobs_snapshot(&app, &state.jobs);
-    Ok(())
-}
-
-/// Bulk form of `remove_render_job` — clears every row except whatever is
-/// actively Rendering (Queued, Cancelled, Finished and Error all qualify).
-#[tauri::command]
-pub async fn remove_non_rendering_render_jobs(
-    app: AppHandle,
-    state: tauri::State<'_, RenderManager>,
-) -> Result<(), String> {
-    let mut jobs = lock_or_recover(&state.jobs);
-    let before = jobs.len();
-    jobs.retain(|j| j.status == "Rendering");
-    let removed_count = before - jobs.len();
-    drop(jobs);
-    if removed_count == 0 {
-        return Ok(());
-    }
-    log_markdown(&crate::messages::render::non_rendering_removed(
-        removed_count,
-    ));
     settle_batch_state(&state);
     emit_jobs_snapshot(&app, &state.jobs);
     Ok(())
@@ -1811,25 +1757,6 @@ pub async fn reset_render_job(
     ));
     emit_jobs_snapshot(&app, &state.jobs);
     log_requeued(&state, &format!("reset_render_job {}", job_id));
-    Ok(())
-}
-
-/// Bulk form of `reset_render_job` — every Cancelled/Finished/Error row goes
-/// back to Queued in one shot, e.g. after fixing whatever caused a batch of
-/// failures and wanting to retry all of them without clicking Reset one row
-/// at a time.
-#[tauri::command]
-pub async fn reset_all_render_jobs(
-    app: AppHandle,
-    state: tauri::State<'_, RenderManager>,
-) -> Result<(), String> {
-    let reset_count = state.requeue_rows(&autosave_path(), is_terminal).len();
-    if reset_count == 0 {
-        return Ok(());
-    }
-    log_markdown(&crate::messages::render::all_jobs_reset(reset_count));
-    emit_jobs_snapshot(&app, &state.jobs);
-    log_requeued(&state, "reset_all_render_jobs");
     Ok(())
 }
 
