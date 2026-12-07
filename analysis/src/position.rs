@@ -73,8 +73,8 @@ impl EntityFields for PlayerPose {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 /// One kill with where both players stood.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KillPosition {
     /// When the kill happened.
     pub time: GameTime,

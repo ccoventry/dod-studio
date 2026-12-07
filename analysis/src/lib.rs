@@ -116,8 +116,8 @@ pub use crate::{
 };
 pub use dod::{Team, Weapon};
 
-#[derive(Debug)]
 /// One step of a demo walk, handed to every analyzer in turn.
+#[derive(Debug)]
 pub enum AnalyzerEvent<'a> {
     /// The walk is about to start.
     Initialization,
@@ -132,8 +132,8 @@ pub enum AnalyzerEvent<'a> {
     UserMessage(UserMessage),
 }
 
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 /// Everything the analyzers learned while walking one demo.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AnalyzerState {
     clan_match_detection: ClanMatchDetection,
     /// Set to `true` as soon as any definitive clan-match signal is observed
@@ -188,7 +188,7 @@ pub struct AnalyzerState {
     pub allies_are_british: bool,
     /// The server's hostname.
     pub server_name: Option<String>,
-    /// The server's address, when a console command in the demo names it.
+    /// The server's address, from the hostname, a stuffed console command (`SvcStuffText`) or a console command frame.
     pub server_address: Option<String>,
     /// Every kill, with where both players stood (#448). Defaulted so a
     /// cache entry written before it existed still loads.
@@ -243,8 +243,8 @@ pub enum Sounds {
     Skip,
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
 /// The result of analysing one demo.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Analysis {
     /// What the demo's header and directory say.
     pub demo_info: DemoInfo,

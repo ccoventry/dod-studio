@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 /// A player's id within one demo: the SteamID64 when the demo has one, else a stand-in made from the player's slot.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlayerGlobalId(String);
 
 impl Display for PlayerGlobalId {
@@ -22,8 +22,8 @@ pub fn steam_id_of(id: &str) -> Option<String> {
     (id.len() == 17 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_string())
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
 /// One player of a demo and what they did.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Player {
     /// The player's id.
     pub id: PlayerGlobalId,
@@ -208,8 +208,8 @@ impl Player {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 /// A SteamID in the `STEAM_0:X:Y` form.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SteamId(String);
 
 impl Display for SteamId {

@@ -323,8 +323,8 @@ pub(crate) fn recount_cancels(
     Ok(tally)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 /// How a capture attempt ended.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AttemptOutcome {
     /// Still running when the demo ended.
     InProgress,

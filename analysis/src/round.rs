@@ -2,8 +2,8 @@ use crate::time::GameTime;
 use crate::{AnalyzerEvent, AnalyzerState};
 use dod::{RoundState, Team, UserMessage};
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
 /// One round of a match.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Round {
     /// A round that has started and not ended.
     Active {

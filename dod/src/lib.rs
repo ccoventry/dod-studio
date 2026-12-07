@@ -50,146 +50,146 @@ pub enum Version {
 /// Kinds of messages registered by the mod.
 #[derive(Debug)]
 pub enum UserMessage {
+    /// [`AmmoPickup`]: Sent when the POV picks up ammo so the HUD can show an ammo icon.
     #[deprecated(
         note = "This is registered as a message, but never sent. The mod does not show anything on \
         screen when a client picks up ammo."
     )]
-    /// A [`AmmoPickup`] message.
     AmmoPickup(AmmoPickup),
-    /// A [`AmmoShort`] message.
+    /// [`AmmoShort`]: Sent when the remaining ammo for the POV's current weapon has changed.
     AmmoShort(AmmoShort),
-    /// A [`AmmoX`] message.
+    /// [`AmmoX`]: Sent when the remaining ammo for the POV's current weapon has changed.
     AmmoX(AmmoX),
-    /// A [`BloodPuff`] message.
+    /// [`BloodPuff`]: Sent when a blood sprite should be rendered.
     BloodPuff(BloodPuff),
-    /// A [`CameraView`] message.
+    /// [`CameraView`]: Carries the name of a camera entity; the client handles it in `CHudDoDCommon`, and what it does with it is not known here.
     CameraView(CameraView),
-    /// A [`CancelProg`] message.
+    /// [`CancelProg`]: Sent when objective capture is interrupted.
     CancelProg(CancelProg),
-    /// A [`CapMsg`] message.
+    /// [`CapMsg`]: Sent when an objective is captured by a player so that a message can be displayed to clients.
     CapMsg(CapMsg),
-    /// A [`ClanTimer`] message.
+    /// [`ClanTimer`]: Sent when the countdown to a clan match begins.
     ClanTimer(ClanTimer),
-    /// A [`ClCorpse`] message.
+    /// [`ClCorpse`]: Sent when the client should spawn a corpse at a given location.
     ClCorpse(ClCorpse),
-    /// A [`ClientAreas`] message.
+    /// The [`ClientAreas`] message; its purpose is not documented.
     ClientAreas(ClientAreas),
-    /// A [`CurMarker`] message.
+    /// The [`CurMarker`] message; its purpose is not documented.
     CurMarker(CurMarker),
-    /// A [`CurWeapon`] message.
+    /// [`CurWeapon`]: Sent when the state of a [Weapon] changes.
     CurWeapon(CurWeapon),
-    /// A [`DeathMsg`] message.
+    /// [`DeathMsg`]: Sent when a player kills another player to rerender the HUD.
     DeathMsg(DeathMsg),
-    /// A [`Frags`] message.
+    /// [`Frags`]: Sent when a player's frag total has updated.
     Frags(Frags),
-    /// A [`GameRules`] message.
+    /// The [`GameRules`] message; its purpose is not documented.
     GameRules(GameRules),
-    /// A [`HandSignal`] message.
+    /// [`HandSignal`]: Sent when a player should play a hand signal animation.
     HandSignal(HandSignal),
-    /// A [`Health`] message.
+    /// [`Health`]: Sent when the POV's health changes to rerender the HUD.
     Health(Health),
-    /// A [`HideWeapon`] message.
+    /// [`HideWeapon`]: Sent when the POV's weapon should be holstered or removed from holster.
     HideWeapon(HideWeapon),
-    /// A [`Hltv`] message.
+    /// [`Hltv`]: Sent to spectators with a player's health: `BYTE player, BYTE health | 0x80`, player 0 meaning everyone (`docs/goldsrc_player_info.md`).
     Hltv(Hltv),
-    /// A [`HudText`] message.
+    /// [`HudText`]: Sent when the HUD should print a line of text.
     HudText(HudText),
-    /// A [`InitHUD`] message.
+    /// [`InitHUD`]: Sent when the POV joins the game to prepare their HUD.
     InitHUD(InitHUD),
-    /// A [`InitObj`] message.
+    /// The [`InitObj`] message; its purpose is not documented.
     InitObj(InitObj),
-    /// A [`MapMarker`] message.
+    /// The [`MapMarker`] message; its purpose is not documented.
     MapMarker(MapMarker),
-    /// A [`Motd`] message.
+    /// [`Motd`]: Sent when the POV connects to the server so it can render the MOTD window.
     Motd(Motd),
-    /// A [`ObjScore`] message.
+    /// [`ObjScore`]: Sent when a player's objective score changes.
     ObjScore(ObjScore),
-    /// A [`Object`] message.
+    /// The [`Object`] message; its purpose is not documented.
     Object(Object),
-    /// A [`PClass`] message.
+    /// [`PClass`]: Sent when player class changes.
     PClass(PClass),
-    /// A [`PShoot`] message.
+    /// The [`PShoot`] message; its purpose is not documented.
     PShoot(PShoot),
-    /// A [`PStatus`] message.
+    /// [`PStatus`]: Sent with a player's status. Only 0 (the player spawned) is known to occur in demos; other values are unknown.
     PStatus(PStatus),
-    /// A [`PTeam`] message.
+    /// [`PTeam`]: Sent when a player joins a team.
     PTeam(PTeam),
-    /// A [`PlayersIn`] message.
+    /// [`PlayersIn`]: Sent when one or more players enter a capture area to rerender the HUD.
     PlayersIn(PlayersIn),
-    /// A [`ReloadDone`] message.
+    /// [`ReloadDone`]: Sent when the POV has completed a reload.
     ReloadDone(ReloadDone),
-    /// A [`ReqState`] message.
+    /// [`ReqState`]: Carries no data; what it is for is not known.
     ReqState(ReqState),
-    /// A [`ResetHUD`] message.
+    /// [`ResetHUD`]: Sent when the POV spawns to reset their HUD state for the new life.
     ResetHUD(ResetHUD),
-    /// A [`ResetSens`] message.
+    /// The [`ResetSens`] message; its purpose is not documented.
     ResetSens(ResetSens),
-    /// A [`RoundState`] message.
+    /// The [`RoundState`] message; its purpose is not documented.
     RoundState(RoundState),
-    /// A [`SayText`] message.
+    /// [`SayText`]: Sent when a player sends a message in chat.
     SayText(SayText),
-    /// A [`Scope`] message.
+    /// [`Scope`]: Sent when the POV looks through a scope of a weapon.
     Scope(Scope),
-    /// A [`ScoreInfo`] message.
+    /// [`ScoreInfo`]: Possibly deprecated and replaced by [ScoreShort].
     ScoreInfo(ScoreInfo),
-    /// A [`ScoreInfoLong`] message.
+    /// [`ScoreInfoLong`]: Intended to be sent when the values in a [ScoreInfo] would overflow, but [ScoreInfoLong].
     ScoreInfoLong(ScoreInfoLong),
-    /// A [`ScoreShort`] message.
+    /// The [`ScoreShort`] message; its purpose is not documented.
     ScoreShort(ScoreShort),
-    /// A [`ScreenFade`] message.
+    /// [`ScreenFade`]: Sent when the screen should fade to a color.
     ScreenFade(ScreenFade),
-    /// A [`ScreenShake`] message.
+    /// [`ScreenShake`]: Sent when the POV should render a screen shake animation, such as after a grenade explosion.
     ScreenShake(ScreenShake),
-    /// A [`ServerName`] message.
+    /// [`ServerName`]: Sent when the client connects to a server.
     ServerName(ServerName),
-    /// A [`SetFOV`] message.
+    /// [`SetFOV`]: Sent when the POV's field of view changes.
     SetFOV(SetFOV),
-    /// A [`SetObj`] message.
+    /// The [`SetObj`] message; its purpose is not documented.
     SetObj(SetObj),
-    /// A [`ShowMenu`] message.
+    /// The [`ShowMenu`] message; its purpose is not documented.
     ShowMenu(ShowMenu),
-    /// A [`Spectator`] message.
+    /// [`Spectator`]: Sent when a player's spectator state changes.
     Spectator(Spectator),
-    /// A [`StartProg`] message.
+    /// [`StartProg`]: Sent when objective capture progress has started.
     StartProg(StartProg),
-    /// A [`StartProgF`] message.
+    /// The [`StartProgF`] message; its purpose is not documented.
     StartProgF(StartProgF),
-    /// A [`StatusValue`] message.
+    /// The [`StatusValue`] message; its purpose is not documented.
     StatusValue(StatusValue),
-    /// A [`TeamScore`] message.
+    /// [`TeamScore`]: Sent when a team scores points either by objective or tick.
     TeamScore(TeamScore),
-    /// A [`TextMsg`] message.
+    /// [`TextMsg`]: Sent when the server prints a localized or plain text message to a client.
     TextMsg(TextMsg),
-    /// A [`TimeLeft`] message.
+    /// [`TimeLeft`]: Sent in response to a `timeleft` command from the client.
     TimeLeft(TimeLeft),
-    /// A [`TimerStatus`] message.
+    /// The [`TimerStatus`] message; its purpose is not documented.
     TimerStatus(TimerStatus),
-    /// A [`UseSound`] message.
+    /// [`UseSound`]: Sent in response to a `use` command from the client.
     UseSound(UseSound),
-    /// A [`VGUIMenu`] message.
+    /// [`VGUIMenu`]: Sent when the POV needs to render a VGUI menu?
     VGUIMenu(VGUIMenu),
-    /// A [`VoiceMask`] message.
+    /// [`VoiceMask`]: Sent to say which players' voices a client may hear.
     VoiceMask(VoiceMask),
-    /// A [`WaveStatus`] message.
+    /// [`WaveStatus`]: Sent when the state of the reinforcements timer changes.
     WaveStatus(WaveStatus),
-    /// A [`WaveTime`] message.
+    /// [`WaveTime`]: Sent when the reinforcements timer's should be set to a value.
     WaveTime(WaveTime),
-    /// A [`WeaponList`] message.
+    /// [`WeaponList`]: Sent when the client should be updated with a list of known weapons.
     WeaponList(WeaponList),
+    /// [`WeapPickup`]: Sent when the client picks up a weapon so the HUD can show a weapon icon.
     #[deprecated(
         note = "This is registered as a message, but never sent. The mod does not show anything on \
         screen when a client picks up a weapon."
     )]
-    /// A [`WeapPickup`] message.
     WeapPickup(WeapPickup),
-    /// A [`Weather`] message.
+    /// The [`Weather`] message; its purpose is not documented.
     Weather(Weather),
-    /// A [`YouDied`] message.
+    /// [`YouDied`]: Sent when the POV dies.
     YouDied(YouDied),
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 /// The side a player is on.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Team {
     /// The Allied team.
     Allies,
@@ -203,8 +203,8 @@ pub enum Team {
     British,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 /// A player class, as the mod numbers them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Class {
     /// The Axis Mortar class.
     AxisMortar,
@@ -279,8 +279,8 @@ impl Class {
     }
 }
 
+/// A weapon id as used in [`DeathMsg`], [`CurWeapon`] and [`WeaponList`].
 #[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
-/// A weapon id as used in kill and ammo messages.
 pub enum Weapon {
     /// A weapon id this crate does not know.
     Unknown = 0,
@@ -318,7 +318,7 @@ pub enum Weapon {
     Mg42 = 17,
     /// The US Browning .30 cal machine gun.
     Browning30Cal = 18,
-    /// The US entrenching spade.
+    /// A spade (melee). Its models are `v_spade`, `p_spade` and `w_spade`; the game files and docs here do not say which side carries it.
     Spade = 19,
     /// The US M1 Carbine.
     M1Carbine = 20,
@@ -509,10 +509,10 @@ pub struct AmmoX {
 #[derive(Debug)]
 pub struct BloodPuff(pub (i16, i16, i16));
 
+/// Carries the name of a camera entity; the client handles it in `CHudDoDCommon`, and what it does with it is not known here.
 #[derive(Debug)]
-/// Names the camera entity the POV should view through.
 pub struct CameraView {
-    /// The camera entity's `targetname`.
+    /// The camera entity's name.
     pub target_name: String,
 }
 
@@ -621,7 +621,7 @@ impl From<u8> for ClientAreaStatus {
 /// - Length: 1
 #[derive(Debug)]
 pub struct CurMarker {
-    /// Id of the marker the POV is currently in.
+    /// The map marker the player cycled to (`NextMapMarker` / `PrevMapMarker`).
     pub marker_id: u8,
 }
 
@@ -710,19 +710,19 @@ pub struct HideWeapon {
     flags: u8,
 }
 
+/// Sent to spectators with a player's health: `BYTE player, BYTE health | 0x80`, player 0 meaning everyone (`docs/goldsrc_player_info.md`).
 #[derive(Debug)]
-/// Sent to an HLTV proxy to tell it which client it follows.
 pub struct Hltv {
     client_id: u8,
     flags: u8,
 }
 
-#[derive(Debug)]
 /// Sent when the HUD should print a line of text.
+#[derive(Debug)]
 pub struct HudText {
     /// The text to show.
     pub text: String,
-    /// The HUD text style the server asked for.
+    /// A style byte the message carries; its meaning is not known.
     pub init_hud_style: u8,
 }
 
@@ -733,8 +733,8 @@ pub struct HudText {
 #[derive(Debug)]
 pub struct InitHUD {}
 
-#[derive(Debug)]
 /// One capture objective as listed in an [`InitObj`].
+#[derive(Debug)]
 pub struct Objective {
     /// Entity index of the objective.
     pub entity_index: u16,
@@ -742,7 +742,7 @@ pub struct Objective {
     pub area_index: u8,
     /// Team that owns the objective, or none while neutral.
     pub team: Option<Team>, // u8
-    /// A byte whose meaning is not known.
+    /// Read as `! (spawnflags & 1)` by the parser; what it stands for is not known.
     pub _unk1: u8,
     /// HUD icon index while the objective is neutral.
     pub neutral_icon_index: u8,
@@ -813,13 +813,13 @@ pub struct PClass {
 #[derive(Debug)]
 pub struct PShoot {}
 
+/// Sent with a player's status. Only 0 (the player spawned) is known to occur in demos; other values are unknown.
 #[derive(Debug)]
-/// Sent when a player's status flags change.
 pub struct PStatus {
     /// Client index of the updated player.
     pub client_index: u8,
 
-    /// The new status flags.
+    /// The status: 0 means the player spawned.
     pub status: u8,
 }
 
@@ -861,8 +861,8 @@ pub struct PlayersIn {
 #[derive(Debug)]
 pub struct ReloadDone {}
 
+/// Carries no data; what it is for is not known.
 #[derive(Debug)]
-/// Sent when the server asks a client to report its state; carries no data.
 pub struct ReqState {}
 
 /// Sent when the POV spawns to reset their HUD state for the new life.
@@ -1063,14 +1063,14 @@ pub struct StatusValue(pub u8);
 /// - Length: 3
 #[derive(Debug)]
 pub struct TeamScore {
-    /// The team that scored.
+    /// The team the score belongs to.
     pub team: Team,
     /// The team's new score.
     pub score: u16,
 }
 
-#[derive(Debug)]
 /// Sent when the server prints a localized or plain text message to a client.
+#[derive(Debug)]
 pub struct TextMsg {
     /// Where the text is shown (console, chat or center of the screen).
     pub destination: u8,
@@ -1109,8 +1109,8 @@ pub struct UseSound {
 #[derive(Debug)]
 pub struct VGUIMenu {}
 
-#[derive(Debug)]
 /// Sent to say which players' voices a client may hear.
+#[derive(Debug)]
 pub struct VoiceMask {
     audible_players: i32,
     banned_players: i32,
@@ -1292,10 +1292,10 @@ fn ammo(i: &[u8]) -> IResult<&[u8], Ammo> {
 }
 
 impl UserMessage {
-    #[allow(deprecated)]
     /// Decodes the user message named `msg_name` from its payload `msg_data`.
     ///
     /// Returns [`Error::ParserError`] when the name is not valid text, the message is unknown, or the payload does not fit the message's layout.
+    #[allow(deprecated)]
     pub fn new<'a>(msg_name: &'a [u8], msg_data: &'a [u8]) -> Result<UserMessage, Error> {
         let msg_name = from_utf8(msg_name).map_err(|_| Error::ParserError)?;
         let msg_name = msg_name.trim_end_matches('\x00');

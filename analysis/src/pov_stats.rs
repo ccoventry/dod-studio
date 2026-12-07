@@ -5,8 +5,8 @@ use crate::{AnalyzerEvent, AnalyzerState, wire_index::wire_slot};
 use dem::types::EngineMessage;
 use dod::{UserMessage, Weapon};
 
-#[derive(Clone, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 /// The recorder's counts for one weapon.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponPovStats {
     /// Shots fired.
     pub bullets_fired: u32,
@@ -20,8 +20,8 @@ pub struct WeaponPovStats {
     pub scoped_kills: u32,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 /// The recorder's own counts in a POV demo.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PovStats {
     /// Whether the recorder is looking through a scope right now.
     pub is_scoped: bool,
@@ -41,7 +41,7 @@ pub struct PovStats {
     // Tracking state
     /// The weapon the recorder holds.
     pub current_weapon: Option<Weapon>,
-    /// The clip size the last weapon message reported.
+    /// Rounds left in the clip, as the last `CurWeapon` reported.
     pub prev_clip_ammo: u32,
     /// The health the last health message reported.
     pub prev_health: u32,

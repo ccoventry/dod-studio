@@ -2,19 +2,19 @@ use crate::mortality::MortalityState;
 use crate::{AnalyzerEvent, AnalyzerState, time::GameTime};
 use dod::{Team, UserMessage};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// Which channel a chat line came from.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ChatType {
     /// Public chat.
-    Mm1, // Public chat
+    Mm1,
     /// Team chat.
-    Mm2, // Team chat
+    Mm2,
     /// A system message or console line.
-    System, // System message / Console
+    System,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// One chat or system line of a demo.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChatMessage {
     /// When the line appeared.
     pub time: GameTime,

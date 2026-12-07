@@ -98,8 +98,8 @@ pub struct ReplayCounters {
     pub missing_reference: usize,
 }
 
-#[derive(Clone, Debug)]
 /// The entity states of a demo, replayed packet by packet.
+#[derive(Clone, Debug)]
 pub struct EntityReplay<S> {
     tracked: RangeInclusive<u16>,
     frames: Vec<Option<Snapshot<S>>>,
