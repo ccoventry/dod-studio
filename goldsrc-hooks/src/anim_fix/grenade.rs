@@ -95,6 +95,15 @@ const FIND_WITHIN_SECONDS: f64 = 0.35;
 /// one left to its fuse lived 1.53s; the longest catch took 1.5s. The
 /// thrower's pickup sound counts as the catch within the same time.
 const CAUGHT_WITHIN_SECONDS: f64 = 1.5;
+/// Where no server sound can be heard (`map_sounds` found no call to
+/// redirect), a thrown grenade never seen in the world by this long after the
+/// throw is taken as caught before the next update could carry it: right on
+/// a proxy's recording, which shows a plain throw's grenade, wrong on a
+/// spectator client's, which shows almost none (#1817). Seen on Gorilla, who
+/// primes nearly every stick and catches it 0.0-0.2s after the throw in his
+/// own POV demo (`wsod25_ply2_m1_h1_gorilla`): in the HLTV demo of that half
+/// (`monday-wsod25_r07_m1_h1_hltv`, 873.7s) the grenade never appears.
+const UNSEEN_MEANS_CAUGHT_SECONDS: f64 = 0.2;
 /// The sample the server plays on the thrower when he catches his grenade
 /// (`items/weaponpickup.wav`), in the same update as the catch (#1817).
 const PICKUP_SAMPLE: &[u8] = b"weaponpickup.wav";
@@ -316,6 +325,13 @@ enum Step {
     Forget,
 }
 
+/// Whether the hook hears the sounds the server sends.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Sounds {
+    Heard,
+    Unheard,
+}
+
 /// What told a catch.
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Caught {
@@ -324,6 +340,8 @@ enum Caught {
     /// The thrown grenade was never seen, and the thrower's pickup sound came
     /// this many seconds after the throw.
     PickupSound { after: f64 },
+    /// The thrown grenade was never seen, and no sound can tell.
+    NeverSeen,
 }
 
 /// Everything [`next_step`] decides from.
@@ -338,6 +356,9 @@ struct Throw {
     /// Seconds from the throw to the thrower's pickup sound, when it came
     /// within the catch's time of it ([`pickup_after_throw`]).
     pickup_after: Option<f64>,
+    /// Whether server sounds reach the hook at all, so a missing pickup
+    /// sound means something.
+    sounds: Sounds,
     /// Seconds since it was caught.
     since_catch: Option<f64>,
     /// Seconds since the primed grenade was thrown.
@@ -385,6 +406,11 @@ fn next_step(t: Throw) -> Step {
                 Step::Catch(Caught::LeftTheWorld)
             } else if let Some(after) = t.pickup_after.filter(|_| !t.found) {
                 Step::Catch(Caught::PickupSound { after })
+            } else if !t.found
+                && t.sounds == Sounds::Unheard
+                && t.since_throw >= UNSEEN_MEANS_CAUGHT_SECONDS
+            {
+                Step::Catch(Caught::NeverSeen)
             } else if !t.drew_next && t.since_throw >= NEXT_GRENADE_SECONDS {
                 Step::DrawNext
             } else {
@@ -537,6 +563,11 @@ pub(super) fn each_frame(
         found: watched >= 0,
         present,
         pickup_after: pickup,
+        sounds: if crate::map_sounds::server_sounds_heard() {
+            Sounds::Heard
+        } else {
+            Sounds::Unheard
+        },
         since_catch: caught_at.map(|at| now - at),
         since_primed_throw: primed_at.map(|at| now - at),
         new_grenade,
@@ -557,6 +588,9 @@ pub(super) fn each_frame(
                     ),
                     Caught::PickupSound { after } => format!(
                         "the thrower's pickup sound came {after:.3}s after the throw, its grenade never seen in the world -- caught, so it is primed"
+                    ),
+                    Caught::NeverSeen => format!(
+                        "no thrown grenade appeared in the world by {since_throw:.3}s after the throw, and server sounds are not heard here -- caught before the next update, so it is primed"
                     ),
                 },
                 state,
@@ -669,6 +703,7 @@ mod tests {
             found: true,
             present: true,
             pickup_after: None,
+            sounds: Sounds::Heard,
             since_catch: None,
             since_primed_throw: None,
             new_grenade: false,
@@ -755,6 +790,27 @@ mod tests {
                 ..unseen(1.4)
             }),
             Step::Nothing
+        );
+    }
+
+    /// Where server sounds never reach the hook (no redirect on this build),
+    /// a missing pickup sound says nothing, and an unseen grenade is read as
+    /// caught at once, as before #1817.
+    #[test]
+    fn without_server_sounds_a_grenade_never_seen_was_caught_at_once() {
+        let deaf = |since: f64| Throw {
+            sounds: Sounds::Unheard,
+            ..unseen(since)
+        };
+        assert_eq!(next_step(deaf(0.1)), Step::Nothing);
+        assert_eq!(next_step(deaf(0.2)), Step::Catch(Caught::NeverSeen));
+        // A seen grenade still out is not caught, sounds or not.
+        assert_eq!(
+            next_step(Throw {
+                sounds: Sounds::Unheard,
+                ..out(0.5)
+            }),
+            Step::DrawNext
         );
     }
 

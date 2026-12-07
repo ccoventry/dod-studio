@@ -879,13 +879,20 @@ pub fn poll() {
     }
 }
 
+/// Whether every sound the server sends goes past `anim_fix::on_server_sound`:
+/// the redirect is in. False before it is, and for good on a build it could
+/// not find the calls in (build 7561 has no entry).
+pub fn server_sounds_heard() -> bool {
+    REDIRECTED.load(Ordering::Acquire) != 0
+}
+
 /// For `ds_debug_status`.
 pub fn status() -> String {
     match REDIRECTED.load(Ordering::Acquire) {
         0 if GAVE_UP.load(Ordering::Relaxed) => {
             "could not find the svc sound calls (see the log)".into()
         }
-        0 => "not installed yet (it installs the first time it is on)".into(),
+        0 => "not installed yet (it installs the first time a mute, its log or ds_spec_match_pov is on)".into(),
         n => format!(
             "installed ({} hw.dll), {} sounds muted this session",
             BUILDS[n - 1].name,

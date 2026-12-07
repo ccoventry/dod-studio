@@ -492,7 +492,9 @@ a plain throw. One POV demo forced to HLTV
 (`ktps8w1-stealth_soul_lenn_h1_forcehltv`) has 12 such throws of 237: a POV
 recording only carries the sounds near the recorder. The sounds come from
 `map_sounds`' redirect of `svc_sound`'s call, which `ds_spec_match_pov` puts
-in.
+in. Where that redirect can't go in (build 7561 has no entry for it), no
+sound is heard and the old rule stays: a grenade never seen by 0.2 s is a
+catch.
 
 The world grenade is found by walking the entity list for a grenade model
 within 96 units of the thrower in the current update, only while a throw is
