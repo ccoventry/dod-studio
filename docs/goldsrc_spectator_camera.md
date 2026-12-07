@@ -1,12 +1,13 @@
 # The spectator camera under `spec_match_pov`: following one player, the in-eye height, and the death cam
 
-Four fixes to where the camera sits while watching a player from an HLTV
+Five fixes to where the camera sits while watching a player from an HLTV
 demo, all part of the `ds_spec_match_pov` / `spec_lock` / `spec_target`
 family in the hook DLL: which player the camera is on (#206, first section),
 how high the in-eye camera is when that player goes prone (#329, second) and
-as he crouches (#1144, third), and what it shows when he dies (#709,
-fourth). The first two were
-`goldsrc_spectator_follow.md` and `goldsrc_spectator_eye_height.md`. A fourth,
+as he crouches (#1144, third), which way it looks while he crawls prone
+(#1892, fourth), and what it shows when he dies (#709, fifth). The first two
+were `goldsrc_spectator_follow.md` and `goldsrc_spectator_eye_height.md`.
+Another,
 `ds_spec_fix_chase_culling` (off by default, #1822), makes the chase cameras
 draw the players around them (#918, last section).
 
@@ -411,6 +412,89 @@ for), a looked-ahead flip that hasn't come 0.15 s after it was due lets the
 camera back up, and so does one the file stops promising while it is still
 0.1 s off (a seek moved the world clock). `ds_debug_status` says which demo
 the look-ahead has read, or why it has none.
+
+---
+
+## The in-eye camera while a prone player crawls (#1892)
+
+Watching a prone player crawl in first person from an HLTV demo, the camera
+levels out while he moves and snaps back to where he was looking when he
+stops. His own view keeps looking where he looks. The fix is part of
+`ds_spec_match_pov`, in `goldsrc-hooks/src/spectator_eye/prone_pitch.rs`.
+
+### Why the game gets it wrong
+
+`V_GetInEyePos` (`client.dll+0x50c90`, one file on both builds) takes the
+watched player's drawn angles (`cl_entity_t::angles`, `+0xb54`) and turns
+his body pitch into a view pitch by multiplying it by -3. While a player is
+prone and moving (gait `prone_forward`, or body sequence `get_down` while he
+still moves), the server sends his body `angles[0]` as exactly 0.0 (and
+`blending[1]` as 127, the middle). His real pitch comes back on the first
+snapshot after his speed reaches 0. So the camera goes level for the whole
+crawl, the engine's interpolation sliding it there and back over
+`ex_interp` at each end. `angles[0]` is a 16-bit angle in `delta.lst`, so a
+real pitch reads exactly 0.0 only when it is level within 0.006 degrees; a
+standing player's 0.0 is left alone.
+
+The yaw sways too, about ±3 degrees per crawl cycle, but that is DoD
+swaying the player's own `cl_viewangles`: POV shows the same sway, and the
+body yaw an HLTV demo gets follows it within 0.35 degrees. The view bob is
+the viewer's `cl_bob` on the snapshot velocity, tiny at crawl speed (50
+units/s at most). Neither is a difference.
+
+### The survey
+
+`analysis/examples/prone_crawl_probe.rs` prints every frame's recorded view
+and every player entity's replicated fields. A POV demo's recorder's own
+entity rows carry the same body angles an HLTV demo gets, so one POV demo
+holds both the reference (his recorded view) and what an HLTV camera would
+be built from, with no lining up of two demos. A POV demo counts only when
+its own entity rows follow the recorded view while he lies still (median
+under 0.5 degrees), which drops the ones with stale rows.
+
+34 POV demos of 23 players (the WSOD25 group and player POVs of six dicE
+players and the `solifotw-*` set), 11,470 frames of crawling with the pitch
+sent as 0, error against the recorded view pitch in degrees:
+
+| fill-in | median | p90 | p99 | max |
+| --- | --- | --- | --- | --- |
+| the game (level) | 4.44 | 9.77 | 21.33 | 70.87 |
+| hold the last real pitch | 1.22 | 8.19 | 24.49 | 38.47 |
+| **straight line, last real pitch to the next one, by time** | **0.55** | **3.76** | **16.91** | **25.52** |
+| hold, easing to the next one over its last 0.3 s | 0.87 | 6.84 | 22.11 | 25.52 |
+
+A crawling player still turns his view, and the straight line follows a
+slow turn where the hold doesn't.
+
+### What the fix does
+
+The next real pitch is ahead of playback, so the look-ahead read of the
+`.dem` (#1154, above) keeps each player's resumes: the `svc_time` and pitch
+of every snapshot that ends a run sent as 0 in the small hull. Each frame,
+from `V_CalcRefdef`'s trampoline, the fix keeps the watched player's last 16
+snapshots twice over: as sent and as they should have been (a snapshot sent
+as 0 while prone gets the straight line from the last real pitch to the
+resume, by time). It interpolates both at the time the engine draws him
+(the clock minus `ex_interp`) and adds the difference to his drawn pitch,
+so a frame with no zeroed snapshot around it keeps exactly the engine's
+value. The pitch is written into `+0xb54` for `client.dll`'s
+`V_CalcRefdef` and put back right after it, before his body draws: nothing
+in `client.dll` is patched, and the body still lies as the server sent it.
+
+Without a resume (no look-ahead for this demo, or none within 8 s) a
+zeroed snapshot holds the last real pitch; coming on mid-crawl (a seek, a
+switch of player) it takes the resume's pitch, and with neither it is left
+as sent. A clock going back (a rewind) forgets what it kept.
+`ds_debug_log_weapon_model 1` logs when a fill-in starts and ends.
+
+### Not covered
+
+- **The pitch between the two ends.** The straight line is a guess: a
+  player who looks down and back up mid-crawl shows neither (the p99 and
+  max above; `solifotw-hopper2` crawls looking far down and turns, 8.8
+  degrees median even with the fix).
+- **The recording rate.** The resumes come at the server's snapshot rate,
+  so the end of a crawl is as sharp as the demo is.
 
 ---
 

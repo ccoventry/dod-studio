@@ -1,6 +1,6 @@
 SPECTATING (HLTV demos)
   ds_spec_match_pov 0/1
-      Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the gun lowering.
+      Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the pitch while crawling, the gun lowering.
   ds_spec_skip_recorded_gun_resets 0/1
       With ds_spec_match_pov on: drop the gun resets a demo recorded on an HLTV holds (its recorder's own, at each switch of the player he watched), so the gun never snaps to idle in the middle of a draw, shot or reload.
   ds_spec_lock 0/1

@@ -9,7 +9,9 @@
 //! already in the newest snapshot when it arrives), so the only way to start
 //! the camera's ease with POV's is to know the flip is coming. The other
 //! user is the sprint let-go in a fall off an edge (#704): the body leaving
-//! `sprint_*` says the key was let go, and the file says it first.
+//! `sprint_*` says the key was let go, and the file says it first. The third
+//! is a prone player's pitch while he moves (#1892): the server sends it as
+//! 0 until he stops, and the file says what it will be then.
 //!
 //! So when an HLTV demo plays with `ds_spec_match_pov` on, a thread of its
 //! own at below-normal priority reads the `.dem` at each play of it
@@ -119,6 +121,17 @@ impl View {
         self.timeline
             .next_crouch_down(entity, svc, svc + ahead)
             .map(|t| f64::from(t) - self.svc_offset + ARRIVAL_LAG_SECONDS)
+    }
+
+    /// The snapshot that ends entity `entity`'s run of zeroed body pitch
+    /// (a prone move, #1892) after `newest` (a `msg_time`) and no more than
+    /// `ahead` seconds past it: when it will arrive, on the game's clock, and
+    /// the body pitch it sends.
+    pub fn next_pitch_resume(&self, entity: i32, newest: f32, ahead: f32) -> Option<(f64, f32)> {
+        let svc = (f64::from(newest) + self.svc_offset) as f32;
+        self.timeline
+            .next_pitch_resume(entity, svc, svc + ahead)
+            .map(|(t, pitch)| (f64::from(t) - self.svc_offset + ARRIVAL_LAG_SECONDS, pitch))
     }
 
     /// Entity `entity`'s body changes after `newest` (a `msg_time`) and no
