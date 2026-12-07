@@ -446,6 +446,53 @@ fn a_fresh_install_saves_no_profiles() {
     assert!(again.builtin_profile_notice.is_empty());
 }
 
+/// #1820: a fresh install plays demos as the stock game does, so it starts
+/// with no Initial Commands and the decal flush off, migrations included.
+#[test]
+fn a_fresh_install_starts_with_no_initial_commands_and_the_flush_off() {
+    let mut fresh = AppSettings::default();
+    let _ = fresh.migrate();
+    assert!(fresh.init_commands.is_empty());
+    assert!(!fresh.decal_flush);
+    // Saved and read back, it stays that way.
+    let json = serde_json::to_string(&fresh).unwrap();
+    let restored = crate::settings_keep::read(&json).expect("a fresh install's file");
+    assert!(restored.init_commands.is_empty());
+    assert!(!restored.decal_flush);
+}
+
+/// #1820 changes fresh installs only: a file saved with the old first-run
+/// lines and the flush on keeps them, and a file from before the flush
+/// setting existed keeps the flush on it captured with.
+#[test]
+fn saved_initial_commands_and_flush_survive_the_new_defaults() {
+    let mut old: AppSettings = crate::settings_keep::read(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0,
+            "decal_flush": true, "init_commands": ["r_decals 256", "mirv_fov 90"]}"#,
+    )
+    .expect("a file saved by an older build");
+    let _ = old.migrate();
+    assert_eq!(old.init_commands, ["r_decals 256", "mirv_fov 90"]);
+    assert!(old.decal_flush);
+
+    let before_the_flush: AppSettings = crate::settings_keep::read(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0}"#,
+    )
+    .expect("a file from before decal_flush existed");
+    assert!(before_the_flush.decal_flush);
+
+    let turned_off: AppSettings = crate::settings_keep::read(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0,
+            "decal_flush": false, "init_commands": []}"#,
+    )
+    .expect("a file that emptied the list and turned the flush off");
+    assert!(!turned_off.decal_flush);
+    assert!(turned_off.init_commands.is_empty());
+}
+
 /// #911: settings migration 2 copied Clean clips into the file as an
 /// editable profile. An unchanged copy goes (the built-in one replaces
 /// it); a changed one stays as "Clean clips (mine)", with the notice.

@@ -118,8 +118,10 @@ pub struct AppSettings {
     /// holes and all" — which `r_decals 0` cannot express, since that turns
     /// decals off entirely and changes how the capture looks.
     ///
-    /// Defaults on, including for settings files written before it existed.
-    #[serde(default = "default_decal_flush")]
+    /// A fresh install starts with it off, capturing the walls as the stock
+    /// game shows them (#1820). A settings file written before the field
+    /// existed captured with the flush on, so it keeps it on.
+    #[serde(default = "decal_flush_when_missing")]
     pub decal_flush: bool,
     /// Whether HLAE pipes frames to FFmpeg instead of writing a BMP sequence.
     #[serde(default)]
@@ -463,7 +465,7 @@ fn default_scan_workers() -> i32 {
 fn default_analyzer_explorer_width() -> i32 {
     260
 }
-fn default_decal_flush() -> bool {
+fn decal_flush_when_missing() -> bool {
     true
 }
 fn default_capture_codec() -> String {
@@ -591,7 +593,8 @@ impl Default for AppSettings {
             post_roll_seconds: 1.0,
             resolution_width: default_resolution_width(),
             resolution_height: default_resolution_height(),
-            decal_flush: default_decal_flush(),
+            // Off on a fresh install (#1820): see the field.
+            decal_flush: false,
             ffmpeg_capture: false,
             ffmpeg_capture_codec: default_capture_codec(),
             capture_mode: default_capture_mode(),
@@ -608,18 +611,16 @@ impl Default for AppSettings {
             initial_delay: default_initial_delay(),
             fast_forward_speed: default_fast_forward_speed(),
             target_drives: Vec::new(),
-            // Seeded on first run only. `Default` is reached when there is no
-            // settings file at all, so nobody's saved init commands are ever
-            // appended to — silently changing the FOV or the decal ring of a
-            // capture someone had already configured would be a far worse
-            // trade than a new user having to discover these two lines exist.
-            //
-            // Both are values the pipeline reads back: `r_decals` states the
-            // decal ring the flush sizes its sweep to, and `mirv_fov` states
-            // the FOV the on-screen test is derived from. 90 is the engine's
-            // own default and the right starting point; change it here and the
-            // flush follows.
-            init_commands: vec!["r_decals 256".to_string(), "mirv_fov 90".to_string()],
+            // Empty, so a fresh install plays demos as the stock game does
+            // (#1820, CLAUDE.md "Stock look by default"). `Default` is reached
+            // only when there is no settings file Studio can read, so a saved
+            // list, the
+            // `r_decals 256` and `mirv_fov 90` older installs started with
+            // included, is never touched. With neither line the pipeline
+            // reads the values from the game's configs, then its own
+            // defaults (`decal_ring::ring_limit`,
+            // `capture_fov::capture_fov_resolved`).
+            init_commands: Vec::new(),
             custom_commands: Vec::new(),
             command_profiles: Vec::new(),
             command_profile_active: String::new(),

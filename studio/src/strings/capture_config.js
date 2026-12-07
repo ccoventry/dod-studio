@@ -591,7 +591,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     hazardRow: (command) => `${command} — runs during playback`,
     DECAL_DEFAULT_TITLE: 'No r_decals value is set anywhere:',
     DECAL_DEFAULT_ADVICE:
-      "The engine will use its default, 256, for the decal ring. That's a safe value on most maps — state r_decals in Initial Commands if you want a different one.",
+      "Flush Decals Between Clips sets the decal ring to 256 for each demo, so its sweep stays short (the game's own default is 4096). That's a safe value on most maps — state r_decals in Initial Commands if you want a different one.",
     decalDefaultRow: (ring) => `r_decals — defaulting to ${ring}`,
     DECAL_NOOP_TITLE: 'Flush Decals Between Clips has nothing to clear:',
     DECAL_NOOP_ADVICE:
