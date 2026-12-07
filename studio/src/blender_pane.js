@@ -235,7 +235,7 @@ export function initBlenderPane() {
     try {
       await blenderSetExe(null);
     } catch {
-      return;
+      return; // blenderSetExe already toasts the failure
     }
     refresh();
   });
