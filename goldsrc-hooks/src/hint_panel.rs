@@ -1,7 +1,8 @@
 //! DoD's auto-help hint panel, the boxed tip with a soldier's head in the
 //! top-left corner that a POV demo shows wherever the recording player had
-//! `_ah 1` (#286): in demo playback the viewer's own `_ah` decides whether it
-//! opens, as it does in live play (#1819).
+//! `_ah 1` (#286). `ds_hud_hints_follow_ah 1` lets the viewer's own `_ah`
+//! decide whether it opens in demo playback, as it does in live play
+//! (#1819). Off by default: a demo shows its hints as recorded, as stock.
 //!
 //! ## Why the game ignores `_ah` in a demo
 //!
@@ -30,7 +31,8 @@
 //!
 //! ## The patch
 //!
-//! While a demo plays and the viewer's `_ah` is `0`, `ret 4` (`C2 04 00`)
+//! While `ds_hud_hints_follow_ah` is on, a demo plays and the viewer's `_ah`
+//! is `0`, `ret 4` (`C2 04 00`)
 //! over `ShowHintMessage`'s first three bytes: the hint is dropped and its
 //! one argument comes off the stack as the tail-jump's `ret 4` would have
 //! taken it. The first instruction is `mov eax, [team global]`, whose
@@ -38,14 +40,16 @@
 //! stock bytes are read at the scan and written back otherwise, the way
 //! `spectator_text.rs` keeps its own.
 //!
-//! `_ah 1`, the game's default, leaves the function alone, so a demo shows
-//! its hints as stock playback does. Live play is never patched: the server
-//! already obeys `_ah` there. No `ds_` setting: `_ah` is the viewer's own
-//! choice to see hints, and this makes a demo follow it, as live play does.
+//! With the cvar at `0` (its default) `_ah` is never read and the function
+//! is left alone, so a demo shows its hints as stock playback does: a stock
+//! cvar is not a fix's switch (CLAUDE.md, "Stock look by default"). `_ah 1`,
+//! the game's default, leaves it alone too. Live play is never patched: the
+//! server already obeys `_ah` there.
 //!
 //! Like `crosshair.rs`, the decision comes from the bytes every frame: a
 //! re-loaded `client.dll` is patched again. Hiding after hints could show
-//! (`_ah` set to 0 mid-demo, or a demo starting) also closes a hint already
+//! (`_ah` set to 0 or the cvar turned on mid-demo, or a demo starting) also
+//! closes a hint already
 //! up (only from the engine's own thread) (`SetVisible(false)` on the
 //! viewport's hint panel, the slot `ShowHintMessage` itself shows it
 //! through): its own timer can leave it up for many seconds after a seek.
@@ -62,8 +66,18 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine::{self};
+use crate::names::console_name;
 use crate::scan;
 use crate::setting::Cvar;
+
+pub const NAME: &str = console_name!("hud_hints_follow_ah");
+
+/// Off by default: a demo shows the hints it recorded, as stock playback
+/// does, whatever the viewer's `_ah` (CLAUDE.md, "Stock look by default").
+pub const DEFAULT: &str = "0";
+
+/// `ds_hud_hints_follow_ah`.
+pub static CVAR: Cvar = Cvar::new();
 
 /// The game's own auto-help cvar, registered by `client.dll` (default `1`).
 const AH_NAME: &std::ffi::CStr = c"_ah";
@@ -229,10 +243,11 @@ fn close_open_hint(base: usize) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Whether the hint panel is kept shut: only while a demo plays, when the
-/// viewer's `_ah` is `0`. `_ah` not registered (yet) leaves it alone.
-fn hide_hints(playing_demo: bool, ah: Option<f32>) -> bool {
-    playing_demo && ah == Some(0.0)
+/// Whether the hint panel is kept shut: only with `ds_hud_hints_follow_ah`
+/// on, while a demo plays, when the viewer's `_ah` is `0`. `_ah` not
+/// registered (yet) leaves it alone.
+fn hide_hints(follow_ah: bool, playing_demo: bool, ah: Option<f32>) -> bool {
+    follow_ah && playing_demo && ah == Some(0.0)
 }
 
 fn playing_demo() -> bool {
@@ -259,11 +274,14 @@ fn ah() -> Option<f32> {
     AH.value()
 }
 
-/// Follows demo playback and `_ah`. Called every frame from `commands::poll`.
+/// Follows `ds_hud_hints_follow_ah`, demo playback and `_ah`. Called every
+/// frame from `commands::poll`.
 pub fn poll() {
-    // `_ah` is only looked up while a demo plays: live play never needs it.
-    let playing = playing_demo();
-    let wanted = hide_hints(playing, if playing { ah() } else { None });
+    // `_ah` is only looked up with the cvar on, while a demo plays: off, and
+    // in live play, it has no say here.
+    let follow = CVAR.on();
+    let playing = follow && playing_demo();
+    let wanted = hide_hints(follow, playing, if playing { ah() } else { None });
     if wanted {
         TOUCHED.store(true, Ordering::Relaxed);
     } else {
@@ -295,9 +313,9 @@ pub fn poll() {
                     crate::debug::report(&format!(
                         "hint_panel: {}{closed}",
                         if wanted {
-                            "demo playback with _ah 0 -- auto-help hints hidden"
+                            "ds_hud_hints_follow_ah 1, demo playback with _ah 0 -- auto-help hints hidden"
                         } else {
-                            "auto-help hints show again (_ah 1 or no demo)"
+                            "auto-help hints show again (follow off, _ah 1 or no demo)"
                         }
                     ))
                 };
@@ -308,7 +326,7 @@ pub fn poll() {
             if wanted && !COMPLAINED.swap(true, Ordering::Relaxed) {
                 unsafe {
                     crate::debug::report(&format!(
-                        "hint_panel: demo playback with _ah 0, but the hints can't be hidden yet -- {why}"
+                        "hint_panel: ds_hud_hints_follow_ah 1, demo playback with _ah 0, but the hints can't be hidden yet -- {why}"
                     ))
                 };
             }
@@ -322,10 +340,10 @@ pub fn status_line() -> Option<String> {
         return None;
     }
     Some(if HIDDEN_NOW.load(Ordering::Relaxed) {
-        "auto-help hints: hidden (demo playback with _ah 0; DoDViewport::ShowHintMessage is stubbed)"
+        "auto-help hints: hidden (ds_hud_hints_follow_ah 1, demo playback with _ah 0; DoDViewport::ShowHintMessage is stubbed)"
             .to_string()
     } else {
-        "auto-help hints: show (_ah 1, or no demo playing)".to_string()
+        "auto-help hints: show (ds_hud_hints_follow_ah 0, _ah 1, or no demo playing)".to_string()
     })
 }
 
@@ -333,17 +351,30 @@ pub fn status_line() -> Option<String> {
 mod tests {
     use super::*;
 
-    /// Only demo playback with `_ah 0` hides hints (#1819): `_ah 1` (the
-    /// game's default) shows them as stock, live play is the server's call,
-    /// and an `_ah` not registered yet changes nothing.
+    /// Only demo playback with `_ah 0` hides hints, and only with
+    /// `ds_hud_hints_follow_ah` on (#1819): `_ah 1` (the game's default)
+    /// shows them as stock, live play is the server's call, and an `_ah` not
+    /// registered yet changes nothing.
     #[test]
     fn hints_hide_only_in_a_demo_with_ah_0() {
-        assert!(hide_hints(true, Some(0.0)));
-        assert!(!hide_hints(true, Some(1.0)));
-        assert!(!hide_hints(true, None));
-        assert!(!hide_hints(false, Some(0.0)));
-        assert!(!hide_hints(false, Some(1.0)));
-        assert!(!hide_hints(false, None));
+        assert!(hide_hints(true, true, Some(0.0)));
+        assert!(!hide_hints(true, true, Some(1.0)));
+        assert!(!hide_hints(true, true, None));
+        assert!(!hide_hints(true, false, Some(0.0)));
+        assert!(!hide_hints(true, false, Some(1.0)));
+        assert!(!hide_hints(true, false, None));
+    }
+
+    /// With `ds_hud_hints_follow_ah 0`, its default, a demo shows its hints
+    /// as recorded whatever the viewer's `_ah`, as stock playback does.
+    #[test]
+    fn follow_off_shows_hints_as_recorded_whatever_ah() {
+        for playing in [true, false] {
+            for ah in [Some(0.0), Some(1.0), None] {
+                assert!(!hide_hints(false, playing, ah), "{playing} {ah:?}");
+            }
+        }
+        assert_eq!(DEFAULT, "0");
     }
 
     #[test]

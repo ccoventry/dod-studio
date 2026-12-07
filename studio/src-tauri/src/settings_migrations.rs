@@ -111,12 +111,14 @@ impl AppSettings {
             self.pov_own_spray_notice = self.players.retire_own_fallback();
         }
         // Migration 4 added `ds_hud_hide_hints 1` to old Clean clips lists
-        // (#1770); it never reached a release, and #1819 gave the hint box
-        // to the viewer's `_ah`, so it does nothing now. No list is
-        // rewritten for `_ah`.
+        // (#1770); it never reached a release, and #1819 renamed that cvar
+        // to the MG prompt's alone, so it does nothing now. No list gains
+        // `ds_hud_hints_follow_ah` or `_ah`.
         if self.settings_migrations < 5 {
-            // Hints in demos follow `_ah` since #1819: the Commands tab says
-            // so once (`settings_cmd::take_hints_follow_ah_notice`).
+            // #1819: `ds_hud_hide_hints` is `ds_hud_hide_mg_hint`, and a
+            // demo's hint box follows `_ah` only with
+            // `ds_hud_hints_follow_ah 1`: the Commands tab says so once
+            // (`settings_cmd::take_hints_follow_ah_notice`).
             self.hints_follow_ah_notice = true;
             if self.lists_hold_old_hints_name() {
                 HINTS_NOTICE_AT_START.store(true, Ordering::Relaxed);

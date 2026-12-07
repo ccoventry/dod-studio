@@ -377,7 +377,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     PROFILE_NOTICE_OK: 'OK',
     // #1819, once after the update.
     HINTS_FOLLOW_AH_NOTICE:
-      "Hints in demos now follow the game's own _ah: set _ah 0 to hide them (the game saves it, so live hints go off too). ds_hud_hide_hints is now ds_hud_hide_mg_hint and hides only the machine gun's reload prompt.",
+      "ds_hud_hide_hints is now ds_hud_hide_mg_hint and hides only the machine gun's reload prompt. Demos show their auto-help hints as recorded: to hide them, set ds_hud_hints_follow_ah 1 and _ah 0 (the game saves _ah, so live hints go off too).",
     INIT_COMMANDS_LABEL: 'Initial Commands (run once at demo load):',
     INIT_COMMANDS_INFO_TITLE:
       "If you already exec a movie config from your config.cfg or autoexec, you don't need to add anything here. If you exec one manually instead, add exec and its name here (it runs with Seek Between Clips on), or use Import Config below to pull its lines in as Initial Commands. Only a capture batch runs these: Launch Preview and Launch Game don't.",

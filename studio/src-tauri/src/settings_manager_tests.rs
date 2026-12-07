@@ -555,8 +555,8 @@ const FIRST_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90", "ds_spec_matc
     "ds_map_allow_shaders 0"]"#;
 
 /// #1819: a file from before migration 5 gets the one-time Commands-tab
-/// notice that hints follow `_ah`, asks for a save, and keeps its lists:
-/// no list is rewritten (migration 4, #1770's hint line, is gone).
+/// hints notice, asks for a save, and keeps its lists: no list is
+/// rewritten (migration 4, #1770's hint line, is gone).
 #[test]
 fn migration_5_sets_the_hints_notice_and_rewrites_no_list() {
     for migrations in [3, 4] {

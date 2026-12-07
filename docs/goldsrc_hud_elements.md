@@ -219,7 +219,7 @@ separate, internally-gated block inside the same function, distinct from
 the stub could not.
 
 None of this reaches the VGUI2 spectator bars (`goldsrc_spectator_bars.md`)
-or the auto-help panel (#286; in demos it follows `_ah`, #1819): those are not HUD
+or the auto-help panel (#286, `ds_hud_hints_follow_ah`, #1819): those are not HUD
 elements. Nor the overview map, a mortar aiming HUD, or the sniper scope --
 see the five exclusions above, none of which turned out to be drawn by any
 `Draw` override at all.

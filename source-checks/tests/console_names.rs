@@ -29,6 +29,7 @@ const NEW_SINCE_555: &[&str] = &[
     "demo_show_load_progress",
     "hud_hide_center_text",
     "hud_hide_plugin_text",
+    "hud_hints_follow_ah",
     "hud_hide_teammate_info",
     "hud_overview_hide_speaker",
     "map_apply_lighting",

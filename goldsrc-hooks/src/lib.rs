@@ -93,9 +93,10 @@
 //!   numbered voice-command menus and the hand-signal command menu a POV
 //!   demo's player opened; and the menu half of `ds_hud_hide_plugin_text`,
 //!   every other `ShowMenu` menu (#342).
-//! - `hint_panel`: in demo playback the viewer's own `_ah` decides whether
-//!   DoD's auto-help hint panel opens, which the game leaves to the
-//!   recording (#286, #1819). No `ds_` setting; live play is untouched.
+//! - `hint_panel`: the `ds_hud_hints_follow_ah` cvar (off by default) -- in
+//!   demo playback the viewer's own `_ah` decides whether DoD's auto-help
+//!   hint panel opens, which the game leaves to the recording (#286, #1819).
+//!   Live play is untouched.
 //! - `mg_reload_hint`: the `ds_hud_hide_mg_hint` cvar (off by default) --
 //!   hide the machine gun's "Deploy your machine gun to Reload!" prompt
 //!   (#342).

@@ -199,7 +199,8 @@ export function initCommandProfiles({ getLists: get, applyLists: apply, onChange
   });
   notice.set(noticeNames);
 
-  // #1819: hints in demos follow `_ah` now. Said once: at start when a list
+  // #1819: ds_hud_hide_hints is ds_hud_hide_mg_hint, and demo hints follow
+  // `_ah` only with ds_hud_hints_follow_ah 1. Said once: at start when a list
   // held ds_hud_hide_hints (so a capture run without opening the tab isn't a
   // surprise), else the first time the Commands tab opens after the update.
   const sayHintsNotice = (show) => {

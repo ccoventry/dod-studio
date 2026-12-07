@@ -221,7 +221,7 @@ pub struct AppSettings {
     /// carry this field; `save_settings` keeps the loaded value.
     #[serde(default)]
     pub pov_own_spray_notice: bool,
-    /// Migration 5's notice that hints follow `_ah` (#1819), kept on save as above.
+    /// Migration 5's hints notice (#1819), kept on save as above.
     #[serde(default)]
     pub hints_follow_ah_notice: bool,
     /// `PatcherConfig::keep_game_behind`.

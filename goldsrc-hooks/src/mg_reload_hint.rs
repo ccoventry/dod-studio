@@ -1,9 +1,9 @@
 //! `ds_hud_hide_mg_hint`: hide the machine gun's "Deploy your machine gun to
 //! Reload!" prompt (#342): it is the game teaching the recording player, and
 //! tells a viewer nothing about the footage. Off by default, so a demo shows
-//! it as the game does (#1770). It had the hint panel's cvar until #1819
-//! gave the hint panel to the viewer's `_ah`; its old name,
-//! `ds_hud_hide_hints`, is in `old_names.rs`.
+//! it as the game does (#1770). It shared the hint panel's cvar until #1819
+//! gave the hint panel `ds_hud_hints_follow_ah` (`hint_panel.rs`); its old
+//! name, `ds_hud_hide_hints`, is in `old_names.rs`.
 //!
 //! ## Where it comes from
 //!

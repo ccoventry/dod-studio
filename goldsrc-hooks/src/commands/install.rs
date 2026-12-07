@@ -200,9 +200,14 @@ pub fn install() {
         crate::teammate_info::CVAR.set(teammate_info);
     }
     // Off by default (#1770); `1` hides the recorder's own MG reload prompt
-    // (#342). The hint box follows the viewer's `_ah` (#1819).
+    // (#342).
     if let Some(mg_hint) = register(crate::mg_reload_hint::NAME, crate::mg_reload_hint::DEFAULT) {
         crate::mg_reload_hint::CVAR.set(mg_hint);
+    }
+    // Off by default: a demo shows its recorded hint box as stock; `1` lets
+    // the viewer's `_ah` decide (#1819).
+    if let Some(follow_ah) = register(crate::hint_panel::NAME, crate::hint_panel::DEFAULT) {
+        crate::hint_panel::CVAR.set(follow_ah);
     }
     if let Some(voice_menus) = register(crate::voice_menus::NAME, "0") {
         crate::voice_menus::CVAR.set(voice_menus);

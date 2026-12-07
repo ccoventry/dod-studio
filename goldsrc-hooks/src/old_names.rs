@@ -20,8 +20,8 @@
 /// since #555 never had a `dodstudio_` one. A name since retired leaves the
 /// table with it: `dodstudio_hide_hudelement` went with
 /// `ds_hud_hide_element` (#342). `ds_hud_hide_hints` hid the hint box and
-/// the MG reload prompt; the hint box follows the viewer's `_ah` since #1819,
-/// so the name went to the setting left, the prompt's.
+/// the MG reload prompt; since #1819 the hint box has
+/// `ds_hud_hints_follow_ah`, so the name went to the prompt's setting.
 pub const OLD_NAMES: &[(&str, &str)] = &[
     ("dodstudio_allow_shaders", "ds_map_allow_shaders"),
     ("dodstudio_batch", "ds_capture_batch"),

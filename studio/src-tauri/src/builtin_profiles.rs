@@ -25,9 +25,9 @@ const MINE_SUFFIX: &str = "mine";
 /// replaces Initial Commands, and those two are the first-run lines the
 /// pipeline reads back.
 ///
-/// `_ah 0` hides the auto-help hint box in demos (#1819); since the game saves
-/// `_ah` to `config.cfg`, applying the profile also turns hints off in live
-/// play.
+/// `ds_hud_hints_follow_ah` is the one clip-look setting left out: whether
+/// a built-in profile turns on a fix that is off by default is #1824's
+/// decision (#1819).
 ///
 /// Changing it: add the version being replaced to `CLEAN_CLIPS_SHIPPED`, so a
 /// copy of it in someone's settings is still recognised as unchanged.
@@ -41,10 +41,6 @@ const CLEAN_CLIPS: &[&str] = &[
     "ds_spec_hide_text 1",
     "ds_hud_hide_scoreboard 1",
     "ds_hud_hide_voice_menus 1",
-    // The hint box follows the viewer's `_ah` in demos (#1819). The game
-    // saves `_ah` to config.cfg and sends it to servers, so this also turns
-    // hints off in live play.
-    "_ah 0",
     "ds_hud_hide_mg_hint 1",
     "ds_hud_hide_crosshair 0",
     "ds_hud_hide_map_text 1",

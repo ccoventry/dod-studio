@@ -216,7 +216,12 @@ pub const AREAS: &[Area] = &[
             check(
                 console_name!("hud_hide_mg_hint"),
                 "Hide the MG reload prompt",
-                "hide the MG's 'Deploy... to Reload!' prompt; _ah 0 hides the hint box.",
+                "hide the machine gun's 'Deploy... to Reload!' prompt.",
+            ),
+            check(
+                console_name!("hud_hints_follow_ah"),
+                "Demo hints follow my _ah",
+                "_ah 0 hides a demo's hint box; off: hints show as recorded.",
             ),
             check(
                 console_name!("hud_hide_teammate_info"),

@@ -471,8 +471,10 @@ export async function setPlayerOverrides(on) {
     });
 }
 
-/** Whether Studio still has to say that hints in demos follow `_ah`
- *  (#1819). True once. `atStart`: only when a list held the old name. */
+/** Whether Studio still has to give the hints notice (#1819:
+ *  ds_hud_hide_hints is ds_hud_hide_mg_hint, and ds_hud_hints_follow_ah 1
+ *  lets _ah hide a demo's hints). True once. `atStart`: only when a list
+ *  held the old name. */
 export async function takeHintsFollowAhNotice({ atStart = false } = {}) {
   return invoke('take_hints_follow_ah_notice', { atStart })
     .catch((err) => {

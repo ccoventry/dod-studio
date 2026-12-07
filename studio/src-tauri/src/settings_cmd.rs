@@ -20,8 +20,10 @@ pub async fn get_settings(state: tauri::State<'_, SettingsManager>) -> Result<Ap
     .await
 }
 
-/// Whether the Commands tab still has to say that hints in demos follow
-/// `_ah` (#1819). True once: this clears the notice once the save worked.
+/// Whether the Commands tab still has to give the hints notice (#1819):
+/// `ds_hud_hide_hints` is `ds_hud_hide_mg_hint`, and a demo's hint box
+/// follows `_ah` only with `ds_hud_hints_follow_ah 1`. True once: this clears
+/// the notice once the save worked.
 /// `at_start`: asked as Studio starts, which shows it only when a list held
 /// `ds_hud_hide_hints` (migration 5); the Commands tab asks without it.
 #[tauri::command(async)]
