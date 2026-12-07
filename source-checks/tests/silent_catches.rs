@@ -23,8 +23,9 @@
 //! as code) and regex literals are blanked before matching, and the tree scan
 //! fails a file whose blanked text has unpaired brackets, the sign that this
 //! reader lost its place. Not covered (#1873): `.catch(noop)`,
-//! `.then(ok, () => {})`, a handler wrapped in extra brackets, a regex right
-//! after `)` or `}`, and inline scripts in `.html` files.
+//! `.then(ok, () => {})`, `p['catch'](...)`, a handler wrapped in extra
+//! brackets, a regex right after `)` or `}`, a division after a variable named
+//! `in` or `of`, and inline scripts in `.html` files.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
