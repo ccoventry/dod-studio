@@ -162,6 +162,16 @@ pub const AREAS: &[Area] = &[
                 "hide the spectator bars and everything on them.",
             ),
             check(
+                console_name!("spec_hud_below_bar"),
+                "HUD below the spectator bar",
+                "the objectives, timer, kill feed and minimap sit below the bar, not over it.",
+            ),
+            check(
+                console_name!("spec_fix_chase_culling"),
+                "Chase cameras show everyone",
+                "the chase cameras draw the players and models the game culls from the wrong spot.",
+            ),
+            check(
                 console_name!("spec_hide_text"),
                 "Hide the camera mode's name",
                 "hide 'Free Look' and the rest, and 'Press DUCK for Spectator Menu'.",
@@ -200,6 +210,16 @@ pub const AREAS: &[Area] = &[
                 console_name!("hud_hide_crosshair"),
                 "Hide the crosshair",
                 "hide the crosshair and keep it hidden.",
+            ),
+            check(
+                console_name!("hud_ignore_pov_map_keys"),
+                "Ignore a POV demo's map keys",
+                "the recorder's +map presses can't hide the crosshair and the flag row.",
+            ),
+            check(
+                console_name!("hud_hide_weapon_list"),
+                "Hide the weapon list (fast switch)",
+                "with hud_fastswitch 1, the weapon list doesn't show while a demo plays.",
             ),
             check(
                 console_name!("hud_crosshair_pixel_perfect"),
@@ -298,6 +318,11 @@ pub const AREAS: &[Area] = &[
                 "show the player's own blood when they're hit (All is blocky up close).",
                 OWN_BLOOD,
             ),
+            check(
+                console_name!("view_fix_dark_sprites"),
+                "Fix dark sprites",
+                "gl_spriteblend 0 at the first load no longer darkens sprites; set before a demo.",
+            ),
         ],
     },
     Area {
@@ -347,6 +372,21 @@ pub const AREAS: &[Area] = &[
                 console_name!("map_fix_old_build"),
                 "Fix demos on an older map build",
                 "demos recorded on an older build of the map: draw each piece the demo spawned, hide what today's map no longer has.",
+            ),
+            check(
+                console_name!("map_fix_dark_first_load"),
+                "Fix the dark first demo",
+                "pre-Anniversary: the session's first demo is no longer far too dark; acts as a map loads.",
+            ),
+            check(
+                console_name!("map_relight_on_gamma"),
+                "Gamma changes relight the map",
+                "pre-Anniversary: a brightness, gamma or lightgamma change relights the map at once.",
+            ),
+            check(
+                console_name!("map_fix_forcehltv_models"),
+                "Map models with dem_forcehltv",
+                "a POV demo played as HLTV draws the map's own models (sandbags, banisters).",
             ),
         ],
     },
@@ -843,11 +883,21 @@ mod tests {
             .collect()
     }
 
-    /// The settings `Commands.txt` may say are "on by default": ones
-    /// `commands/install.rs` registers at `1`, each with its `NAME` as that
-    /// file spells it and the setting static it hands the cvar to. Match
-    /// POV, the scope and the hint hiding are not among them (#1770).
-    const SAID_ON_BY_DEFAULT: [(&str, &str, &str); 4] = [
+    /// Every change the hook makes to a demo's picture or sound, each with its
+    /// own switch, registered at `0` (#1822, CLAUDE.md "Stock look by
+    /// default"): each with its `NAME` as `commands/install.rs` spells it and
+    /// the setting static it hands the cvar to.
+    const OPT_IN_FIXES: [(&str, &str, &str); 12] = [
+        (
+            crate::anim_fix::RECORDED_RESETS_NAME,
+            "crate::anim_fix::RECORDED_RESETS_NAME",
+            "crate::anim_fix::SKIP_RECORDED_RESETS",
+        ),
+        (
+            crate::missing_shots::NAME,
+            "missing_shots::NAME",
+            "missing_shots::SETTING",
+        ),
         (
             crate::strafe_twitch::NAME,
             "crate::strafe_twitch::NAME",
@@ -859,45 +909,100 @@ mod tests {
             "crate::map_old_build::SETTING",
         ),
         (
-            crate::missing_shots::NAME,
-            "missing_shots::NAME",
-            "missing_shots::SETTING",
+            crate::spectator_hud::NAME,
+            "crate::spectator_hud::NAME",
+            "crate::spectator_hud::SETTING",
         ),
         (
-            crate::anim_fix::RECORDED_RESETS_NAME,
-            "crate::anim_fix::RECORDED_RESETS_NAME",
-            "crate::anim_fix::SKIP_RECORDED_RESETS",
+            crate::pov_map_keys::NAME,
+            "crate::pov_map_keys::NAME",
+            "crate::pov_map_keys::SETTING",
+        ),
+        (
+            crate::sprite_blend::NAME,
+            "crate::sprite_blend::NAME",
+            "crate::sprite_blend::SETTING",
+        ),
+        (
+            crate::lightmap_gamma::NAME,
+            "crate::lightmap_gamma::NAME",
+            "crate::lightmap_gamma::SETTING",
+        ),
+        (
+            crate::lightmap_rebuild::NAME,
+            "crate::lightmap_rebuild::NAME",
+            "crate::lightmap_rebuild::SETTING",
+        ),
+        (
+            crate::spectator_chase_pvs::NAME,
+            "crate::spectator_chase_pvs::NAME",
+            "crate::spectator_chase_pvs::SETTING",
+        ),
+        (
+            crate::weapon_list::NAME,
+            "crate::weapon_list::NAME",
+            "crate::weapon_list::SETTING",
+        ),
+        (
+            crate::env_models::NAME,
+            "crate::env_models::NAME",
+            "crate::env_models::SETTING",
         ),
     ];
 
     /// The list above is typed by hand; this holds it to what `install`
-    /// registers, so a setting turned off later cannot keep its "(on by
-    /// default)" with every test green.
+    /// registers, so none of them can drift back to on (#1822).
     #[test]
-    fn the_settings_said_on_by_default_register_at_1() {
+    fn the_opt_in_fixes_register_at_0() {
         let source: String = include_str!("commands/install.rs")
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        for (name, spelled, _) in SAID_ON_BY_DEFAULT {
+        for (name, spelled, _) in OPT_IN_FIXES {
             assert!(
-                source.contains(&format!("register({spelled},\"1\")")),
-                "install.rs does not register {name} at 1: take it out of SAID_ON_BY_DEFAULT and Commands.txt"
+                registration(&source, spelled).is_some(),
+                "install.rs does not register {name} at 0: every change to a demo's picture or sound is opt-in (#1822)"
             );
         }
+        // The two registered at their saved value fall back to 0 too.
+        for (name, default) in crate::studio_panel::READ_AT_START {
+            assert_eq!(
+                default, "0",
+                "{name} starts at {default} without a saved value"
+            );
+        }
+    }
+
+    /// How install.rs registers an opt-in fix, whitespace removed: at `"0"`,
+    /// or at its saved value (`studio_panel::start_value`, whose default
+    /// [`the_opt_in_fixes_register_at_0`] checks is 0). `None` when neither.
+    fn registration(source: &str, spelled: &str) -> Option<String> {
+        let plain = format!("register({spelled},\"0\")");
+        if source.contains(&plain) {
+            return Some(plain);
+        }
+        let start = format!("=crate::studio_panel::start_value({spelled});");
+        let at = source.find(&start)?;
+        let var = source[..at].rsplit("let").next()?;
+        let saved = format!("register({spelled},&{var})");
+        source.contains(&saved).then_some(saved)
     }
 
     /// A cvar registered but never handed to its setting leaves the setting
     /// on its default whatever the player types (#1755's review: nothing
     /// caught it for `ds_spec_skip_recorded_gun_resets`).
     #[test]
-    fn every_setting_on_by_default_gets_its_cvar() {
+    fn every_opt_in_fix_gets_its_cvar() {
         let source: String = include_str!("commands/install.rs")
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        for (name, spelled, setting) in SAID_ON_BY_DEFAULT {
-            let call = format!("=register({spelled},\"1\"){{");
+        for (name, spelled, setting) in OPT_IN_FIXES {
+            let call = format!(
+                "={}{{",
+                registration(&source, spelled)
+                    .unwrap_or_else(|| panic!("install.rs registers {name}"))
+            );
             let at = source
                 .find(&call)
                 .unwrap_or_else(|| panic!("install.rs registers {name} in `if let`"));
@@ -914,27 +1019,20 @@ mod tests {
     }
 
     /// The in-game Commands tab said the hint hiding was "on by default"
-    /// after #1770 made it `0`; a row may only say so for a setting that is.
+    /// after #1770 made it `0`, and four fixes said so until #1822 made them
+    /// `0`: none of the opt-in fixes may say it.
     #[test]
-    fn commands_txt_says_on_by_default_only_for_settings_registered_on() {
+    fn commands_txt_never_says_an_opt_in_fix_is_on_by_default() {
         let mut name = "";
-        let mut said = Vec::new();
         for line in COMMANDS_TXT.lines() {
             if let Some(entry) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) {
                 name = entry.split(' ').next().unwrap_or_default();
             } else if line.contains("(on by default)") {
-                said.push(name);
+                assert!(
+                    !OPT_IN_FIXES.iter().any(|&(fix, _, _)| fix == name),
+                    "Commands.txt says {name} is on by default: it is off (#1822)"
+                );
             }
-        }
-        assert!(
-            !said.is_empty(),
-            "the phrase is still used for the settings that are on"
-        );
-        for name in said {
-            assert!(
-                SAID_ON_BY_DEFAULT.iter().any(|&(on, _, _)| on == name),
-                "Commands.txt says {name} is on by default: it is not in SAID_ON_BY_DEFAULT"
-            );
         }
     }
 

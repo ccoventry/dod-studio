@@ -36,8 +36,8 @@
 //!   found from his clip count instead (#1029).
 //! - `strafe_twitch`: `ds_player_fix_model_flicker`, player models hold
 //!   still for the frame an HLTV demo's clock steps back, which would turn a
-//!   strafing model round (#927). Its own switch, on by default: a bug in how
-//!   the game draws, not a difference in what HLTV records.
+//!   strafing model round (#927). Its own switch, not part of match POV: a
+//!   bug in how the game draws, not a difference in what HLTV records.
 //! - `spectator_deathcam`: `ds_spec_deathcam`, the game's own death cam
 //!   when the watched player dies, as his recording shows it, instead of the
 //!   rolled view from his dead eyes. Its own switch: a movie wants it, a
@@ -57,7 +57,7 @@
 //!   (renamed from `ds_hide_sprite`, #333) -- suppress specific world entities
 //!   by model path, an allow-list rather than a blanket toggle. Full design
 //!   write-up in the module doc itself (issue #315).
-//! - `map_old_build`: `ds_map_fix_old_build`, on by default -- a demo
+//! - `map_old_build`: `ds_map_fix_old_build` -- a demo
 //!   recorded on an older build of its map draws each brush entity with the
 //!   piece its spawn bounds fit, or hides it when today's map has none, from
 //!   `HUD_AddEntity` (#1540). Demo playback only; a demo on the map's own
@@ -104,8 +104,9 @@
 //! - `nameplates`: the `ds_spec_show_player_info` cvar -- a name, a
 //!   health bar or both over each player drawn, in demo playback, from `player_info`'s read of
 //!   `client.dll`'s `g_PlayerExtraInfo` (#1130).
-//! - `weapon_list`: no cvar of its own -- with the stock `hud_fastswitch 1`,
-//!   keep the weapon-selection list off screen while a demo plays (#1032).
+//! - `weapon_list`: the `ds_hud_hide_weapon_list` cvar -- with it and the
+//!   stock `hud_fastswitch 1`, keep the weapon-selection list off screen
+//!   while a demo plays (#1032).
 //! - `crosshair`: the `ds_hud_hide_crosshair` cvar -- hide the crosshair and have
 //!   it stay hidden, which the stock `crosshair` cvar cannot do because
 //!   `CHud::Redraw` forces the value back every frame.
@@ -124,13 +125,14 @@
 //!
 //! - `lightmap_gamma`: the first demo of a session no longer renders with its
 //!   lighting far too dark (issue #365): the gamma tables are refreshed from the
-//!   current cvars before a map's lightmaps are built. On by default;
-//!   `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` turns it off. Pre-Anniversary only: the
+//!   current cvars before a map's lightmaps are built, with
+//!   `ds_map_fix_dark_first_load 1`; `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` installs
+//!   nothing. Pre-Anniversary only: the
 //!   Anniversary engine rebuilds its lightmaps on a gamma change itself (#370).
 //! - `lightmap_rebuild`: a `brightness`, `gamma` or `lightgamma` change
 //!   relights the map on the pre-Anniversary engine too, as the Anniversary
-//!   engine does (#662). On by default; `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0`
-//!   turns it off.
+//!   engine does (#662), with `ds_map_relight_on_gamma 1`;
+//!   `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` installs nothing.
 //! - `hud_sprites`: `ds_map_hide_asset` for the HUD's own 2D sprites, by
 //!   sheet path or `hud.txt` icon name, through client.dll's `SPR_*` engine
 //!   function pointers (#808). Installed when client.dll initialises.
@@ -155,7 +157,8 @@
 //!   same reason; `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` turns it off.
 //! - `spectator_chase_pvs`: an HLTV demo's chase cameras draw the players and
 //!   models around them, which the engine culled from the map's origin
-//!   (issue #918). On by default; `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off.
+//!   (issue #918), with `ds_spec_fix_chase_culling 1`;
+//!   `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for the session.
 //! - `demo_list_folders`: the `ds_ui_demo_list_folders` cvar -- the Load
 //!   Demo window lists folders (and `../`) as well as demos, and opens them,
 //!   so `viewdemo` can reach demos outside `dod/` (issue #408).
@@ -202,12 +205,12 @@
 //! - `env_models`: a POV demo played as HLTV (`dem_forcehltv 1`) draws the
 //!   map's own models (sandbags, banisters) again: the game's
 //!   `CClientEnvModel::Think`, which that session never calls, is called once
-//!   the models are loaded. On by default; `GOLDSRC_HOOKS_ENV_MODELS=0` turns
-//!   it off.
+//!   the models are loaded, with `ds_map_fix_forcehltv_models 1`;
+//!   `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off for the session.
 //! - `sprite_blend`: `gl_spriteblend 0` at the session's first sprite load no
 //!   longer darkens sprites until the game restarts (issue #467). Two bytes in
-//!   `GL_Upload32`, both builds. On by default; `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0`
-//!   turns it off.
+//!   `GL_Upload32`, both builds, with `ds_view_fix_dark_sprites 1`;
+//!   `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` leaves them alone.
 //! - `game_dir_check`: demos recorded in `dod` play in a copy of the game
 //!   folder (`-game dod_movies`), which the engine otherwise refuses with
 //!   "Server is running game dod" (#402). One byte in `CL_ParseServerInfo`'s
@@ -226,7 +229,8 @@
 //! - `pov_map_keys`: `+map` and `+mapzoom` do nothing while a POV demo
 //!   plays, so the recorder's presses can't leave `_cl_minimap` on the full
 //!   map, which hides the crosshair and the flag row and never draws there
-//!   (#1441). On by default; `GOLDSRC_HOOKS_POV_MAP_KEYS=0` turns it off.
+//!   (#1441), with `ds_hud_ignore_pov_map_keys 1`;
+//!   `GOLDSRC_HOOKS_POV_MAP_KEYS=0` leaves the commands unwrapped.
 //! - `remote`: DoD Studio can send console commands to the running game over
 //!   a local named pipe, `\\.\pipe\dodstudio-hl-<pid>` (issue #413) -- e.g.
 //!   Launch Preview while the game is open. `GOLDSRC_HOOKS_REMOTE=0` turns it
@@ -277,9 +281,10 @@
 //!   two dark bands a spectator sees and everything on them, on screen and
 //!   without a capture running (issue #328). A filter on vgui2's `IPanel::PaintTraverse`;
 //!   see `docs/goldsrc_spectator_bars.md`.
-//! - `spectator_hud`: no command of its own -- while spectating, keeps the
-//!   objectives, the objective timer, the kill feed and the minimap just below
-//!   the spectator bar, or at the top as in a POV demo while the bar is hidden.
+//! - `spectator_hud`: the `ds_spec_hud_below_bar` cvar -- while spectating,
+//!   keeps the objectives, the objective timer, the kill feed and the minimap
+//!   just below the spectator bar, or at the top as in a POV demo while the
+//!   bar is hidden.
 //!
 //! The scoreboard/voice/crosshair/spectator_crosshair four are all in
 //! `docs/goldsrc_hud_suppression.md`.
@@ -515,14 +520,13 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         studio_panel::write_game_menu();
     }
     anim_fix::LEVEL.store(spec_match_pov_start(), Ordering::Relaxed);
-    // Only makes the first map's lighting match every later map's, so on
-    // unless asked not to.
+    // The environment switches below that sit beside a `ds_` cvar only take
+    // the fix out of the session for a diagnosis: the cvar, off by default,
+    // is the player's switch (#1822).
     lightmap_gamma::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_LIGHTMAP_GAMMA", true),
         Ordering::Relaxed,
     );
-    // Makes the pre-Anniversary engine do what the Anniversary one does on a
-    // gamma change, so on unless asked not to.
     lightmap_rebuild::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_LIGHTMAP_REBUILD", true),
         Ordering::Relaxed,
@@ -552,7 +556,7 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         env_flag("GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX", true),
         Ordering::Relaxed,
     );
-    // Only restores what a chase camera can see, so on unless asked not to.
+    // `ds_spec_fix_chase_culling` decides; see the comment above.
     spectator_chase_pvs::ENABLED
         .store(env_flag("GOLDSRC_HOOKS_CHASE_PVS", true), Ordering::Relaxed);
     // Restores the pre-Anniversary behaviour on the Anniversary build and
@@ -564,8 +568,7 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         env_flag("GOLDSRC_HOOKS_ENGINE_BUTTONS", true),
         Ordering::Relaxed,
     );
-    // Only makes the call the game makes in every other session, so on unless
-    // asked not to.
+    // `ds_map_fix_forcehltv_models` decides; see the comment above.
     env_models::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_ENV_MODELS", true),
         Ordering::Relaxed,
@@ -581,8 +584,7 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         env_flag("GOLDSRC_HOOKS_PMOVE_GUARD", true),
         Ordering::Relaxed,
     );
-    // Restores the engine's own default upload behaviour, so on unless asked
-    // not to.
+    // `ds_view_fix_dark_sprites` decides; see the comment above.
     sprite_blend::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_SPRITEBLEND_FIX", true),
         Ordering::Relaxed,
@@ -593,8 +595,7 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         env_flag("GOLDSRC_HOOKS_DEMO_CONSOLE_KEYS", true),
         Ordering::Relaxed,
     );
-    // The map can't draw in POV playback, so its keys there only break the
-    // HUD (#1441): on unless asked not to.
+    // `ds_hud_ignore_pov_map_keys` decides; see the comment above.
     pov_map_keys::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_POV_MAP_KEYS", true),
         Ordering::Relaxed,

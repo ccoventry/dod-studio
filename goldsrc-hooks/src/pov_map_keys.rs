@@ -34,8 +34,13 @@
 //! whoever pressed them, since the map they would open can't draw there.
 //! `-map` and `-mapzoom` only let go of a button and pass as before. Live
 //! play and HLTV demos, where the map draws, are unchanged. A `_cl_minimap`
-//! the viewer set themselves stays as they set it. On by default;
-//! `GOLDSRC_HOOKS_POV_MAP_KEYS=0` turns it off.
+//! the viewer set themselves stays as they set it.
+//!
+//! Its own switch, [`NAME`], off by default: a recorder's presses change the
+//! HUD as they did in stock playback, and every change to a demo's picture is
+//! opt-in (#1822). The wrappers are in either way and read the cvar at each
+//! press, so it can be switched mid-demo. `GOLDSRC_HOOKS_POV_MAP_KEYS=0`
+//! leaves the commands unwrapped for the session, whatever the cvar says.
 //!
 //! The cvar is archived, so a value left by an earlier session (or by live
 //! play) comes back with config.cfg, and with `+map` dropped nothing in a POV
@@ -49,8 +54,17 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::cmd_list::{self, call_real, wrap};
+use crate::names::console_name;
+use crate::setting::Setting;
 
-/// Whether to wrap at all: `GOLDSRC_HOOKS_POV_MAP_KEYS=0` turns it off.
+/// The switch: 1 ignores a POV demo's `+map` and `+mapzoom` presses.
+pub const NAME: &str = console_name!("hud_ignore_pov_map_keys");
+
+/// The cvar, or its default (off) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, false);
+
+/// Whether to wrap at all: `GOLDSRC_HOOKS_POV_MAP_KEYS=0` turns it off for
+/// the session, whatever [`SETTING`] says.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// client.dll's own handlers, called by the wrappers outside POV playback.
@@ -85,15 +99,16 @@ fn warn_on_pov_start() {
         return;
     };
     let value = unsafe { (engfuncs.pfn_get_cvar_float)(c"_cl_minimap".as_ptr()) };
-    if let Some(line) = stuck_map_warning(value) {
+    if let Some(line) = stuck_map_warning(value, SETTING.on()) {
         unsafe { crate::debug::report(&format!("pov_map_keys: {line}")) };
         crate::commands::console_print(&format!("{line}\n"));
     }
 }
 
 /// The warning for a POV demo starting with `_cl_minimap` at `value`, or
-/// None when the map is off.
-fn stuck_map_warning(value: f32) -> Option<String> {
+/// None when the map is off. `ignoring` is [`SETTING`]: while it is off the
+/// warning also names it, since the recorder's presses can set the map again.
+fn stuck_map_warning(value: f32, ignoring: bool) -> Option<String> {
     if value == 0.0 {
         return None;
     }
@@ -102,8 +117,13 @@ fn stuck_map_warning(value: f32) -> Option<String> {
     } else {
         "the minimap: the kill feed sits lower"
     };
+    let keep = if ignoring {
+        String::new()
+    } else {
+        format!(", and {NAME} 1 to stop the recorder's +map presses changing it")
+    };
     Some(format!(
-        "_cl_minimap is {value} ({which}), and the map never draws in a POV demo. Type _cl_minimap 0 to put the HUD back (#1441)"
+        "_cl_minimap is {value} ({which}), and the map never draws in a POV demo. Type _cl_minimap 0 to put the HUD back{keep} (#1441)"
     ))
 }
 
@@ -125,7 +145,7 @@ fn poll_wrap() {
         RETRIES_LEFT.store(0, Ordering::Relaxed);
         unsafe {
             crate::debug::report(
-                "pov_map_keys: wrapped +map and +mapzoom -- they do nothing while a POV demo plays, so a recorder's presses can't hide the crosshair and flags (#1441)",
+                "pov_map_keys: wrapped +map and +mapzoom -- with ds_hud_ignore_pov_map_keys 1 they do nothing while a POV demo plays, so a recorder's presses can't hide the crosshair and flags (#1441)",
             )
         };
     } else if RETRIES_LEFT.fetch_sub(1, Ordering::Relaxed) == 1 {
@@ -157,13 +177,14 @@ fn try_wrap() -> bool {
     done
 }
 
-/// Whether a press goes through: anywhere but a POV demo's playback.
-fn lets_through(pov_demo_playing: bool) -> bool {
-    !pov_demo_playing
+/// Whether a press goes through: anywhere but a POV demo's playback with
+/// [`SETTING`] on.
+fn lets_through(pov_demo_playing: bool, ignoring: bool) -> bool {
+    !(pov_demo_playing && ignoring)
 }
 
 fn press(real: &AtomicUsize, name: &str) {
-    if lets_through(crate::anim_fix::pov_demo_playing()) {
+    if lets_through(crate::anim_fix::pov_demo_playing(), SETTING.on()) {
         unsafe { call_real(real) };
         return;
     }
@@ -196,24 +217,36 @@ mod tests {
 
     #[test]
     fn presses_go_through_outside_pov_playback() {
-        assert!(lets_through(false));
+        assert!(lets_through(false, true));
+        assert!(lets_through(false, false));
     }
 
     #[test]
-    fn presses_are_dropped_while_a_pov_demo_plays() {
-        assert!(!lets_through(true));
+    fn presses_are_dropped_while_a_pov_demo_plays_with_the_setting_on() {
+        assert!(!lets_through(true, true));
+    }
+
+    /// #1822: off, the default, a POV demo's presses go through as stock.
+    #[test]
+    fn presses_go_through_with_the_setting_off() {
+        assert!(lets_through(true, false));
+        assert!(!SETTING.fallback.load(Ordering::Relaxed), "off by default");
     }
 
     #[test]
     fn no_warning_while_the_map_is_off() {
-        assert_eq!(stuck_map_warning(0.0), None);
+        assert_eq!(stuck_map_warning(0.0, false), None);
+        assert_eq!(stuck_map_warning(0.0, true), None);
     }
 
     #[test]
     fn a_map_left_on_is_named_with_the_way_out() {
-        let full = stuck_map_warning(1.0).unwrap();
+        let full = stuck_map_warning(1.0, true).unwrap();
         assert!(full.contains("full map") && full.contains("_cl_minimap 0"));
-        let mini = stuck_map_warning(2.0).unwrap();
+        assert!(!full.contains(NAME));
+        let mini = stuck_map_warning(2.0, true).unwrap();
         assert!(mini.contains("minimap") && mini.contains("_cl_minimap 0"));
+        // With the setting off, the presses can set it again: name the switch.
+        assert!(stuck_map_warning(1.0, false).unwrap().contains(NAME));
     }
 }

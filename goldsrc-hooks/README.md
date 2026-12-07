@@ -23,8 +23,8 @@ switch rather than adding a command:
   pull, the throw, and the catch and wind-up of a primed one. A demo recorded
   by a spectator's client on an HLTV proxy also holds that client's own resets
   of the gun to idle, which would cut those animations short;
-  `ds_spec_skip_recorded_gun_resets` (on by default, its own switch for A/B
-  checks, #1768) drops them (in a POV demo forced to HLTV, only while the view
+  `ds_spec_skip_recorded_gun_resets` (off by default like every picture fix,
+  #1822; its own switch, #1768) drops them (in a POV demo forced to HLTV, only while the view
   is on someone other than its recorder). See
   `docs/goldsrc_hltv_animation_fix.md`.
 - **Spectator crosshair**: drawn from `sprites/customXHair.spr`, using the same
@@ -52,7 +52,7 @@ switch rather than adding a command:
   back up as theirs does, read ahead in the demo file too (#1154). See
   `src/spectator_gun.rs`.
 
-**Missing gunshots** (`ds_sound_restore_gunshots 1`, on by default; its own
+**Missing gunshots** (`ds_sound_restore_gunshots 1`, off by default, #1822; its own
 switch since #1036, because POV demos lose them too): an HLTV demo has no fire
 event for about 60% of the rounds fired in some recordings, and a POV demo for
 about 1 in 7 of the other players' rounds, so they play with no sound, flash
@@ -144,7 +144,7 @@ is the complete list):
   which `V_CalcRefdef` never reaches for a spectator. A movie wants it, a
   shoutcast does not, so it is not part of `spec_match_pov`. See
   `docs/goldsrc_spectator_camera.md`.
-- **Model flicker fix** (`ds_player_fix_model_flicker 1`, on by default): in
+- **Model flicker fix** (`ds_player_fix_model_flicker 1`, off by default): in
   an HLTV demo under `viewdemo` above the packet rate, the client clock steps
   back about 1 ms on some frames, and a strafing player's model turns round
   for that frame, so his upper body flickers. This draws each player model at
@@ -189,7 +189,7 @@ is the complete list):
   `message` the loaded map's own entities declare (read from the map's BSP once
   per level). Same prepend/forward hook as `ds_hud_deathmsg`; nothing is
   patched. See the module doc in `src/map_text.rs` (issue #287).
-- **Old map builds** (`ds_map_fix_old_build 1`, on by default): a demo
+- **Old map builds** (`ds_map_fix_old_build 1`, off by default): a demo
   (in practice an HLTV one) recorded on an older build of its map draws each
   brush entity with the piece of today's map its spawn bounds fit, and hides
   one that fits none, instead of black boxes over triggers and solid water
@@ -598,12 +598,23 @@ pipe for the copy (`convert <path>`) on a thread of its own, and plays the copy
 on a later frame. Without Studio, or when the copy can't be made, the console
 says why and a centre print points there. No engine code is patched.
 
-`src/pov_map_keys.rs` makes `+map` and `+mapzoom` do nothing while a POV demo
-plays (#1441). The recorder's presses replay there and cycle the viewer's
-`_cl_minimap`; the map never draws in POV playback (#897), so all that shows
-is the full map's side effects: no crosshair and no flag row, for the rest of
-the session. Wrapped through the command list, no code patch. On by default;
-`GOLDSRC_HOOKS_POV_MAP_KEYS=0` turns it off.
+### Picture fixes, off by default (#1822)
+
+Each changes what a demo looks like, so each has its own cvar, `0` by default
+(CLAUDE.md, "Stock look by default"). The environment variable beside it takes
+the fix out of the session for a diagnosis, whatever the cvar says.
+`docs/dodstudio_commands.md` has each in full.
+
+| Module | cvar | What `1` does | Session off switch |
+| --- | --- | --- | --- |
+| `src/spectator_hud.rs` | `ds_spec_hud_below_bar` | While spectating, the objectives, their timer, the kill feed and the minimap sit below the spectator bar instead of under it. | none |
+| `src/spectator_chase_pvs.rs` | `ds_spec_fix_chase_culling` | An HLTV demo's chase cameras draw the players and models the engine culled from the map's origin (#918). | `GOLDSRC_HOOKS_CHASE_PVS=0` |
+| `src/pov_map_keys.rs` | `ds_hud_ignore_pov_map_keys` | `+map` and `+mapzoom` do nothing while a POV demo plays (#1441): the recorder's presses would cycle the viewer's `_cl_minimap`, and the map never draws in POV playback (#897), so all that shows is the full map's side effects, no crosshair and no flag row, for the rest of the session. Wrapped through the command list, no code patch. | `GOLDSRC_HOOKS_POV_MAP_KEYS=0` |
+| `src/sprite_blend.rs` | `ds_view_fix_dark_sprites` | No dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds; reaches sprites loaded after it is set. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
+| `src/weapon_list.rs` | `ds_hud_hide_weapon_list` | With `hud_fastswitch 1`, no weapon list while a demo plays (#1032). | none |
+| `src/lightmap_gamma.rs` | `ds_map_fix_dark_first_load` | PRE: the session's first demo is not far too dark (#365). Read as a map loads. | `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` |
+| `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
+| `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. | `GOLDSRC_HOOKS_ENV_MODELS=0` |
 
 ### Always-on crash guards
 
@@ -617,7 +628,6 @@ crash. Set the variable to `0` to turn it off.
 | `src/demoplayer_dict_cache.rs` | `DemoPlayer.dll+0x48e0` crash on a second `viewdemo` of an HLTV demo in one session (25th Anniversary): the demo player's event dictionary grows and keeps a lookup cache that points into the freed array (part of #1392). Both builds patched (`tools/verify_demoplayer_dict_cache_offsets.py`). `ds_debug_status` shows how often it cleared the cache. | `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` |
 | `src/map_file_leak.rs` | `Fatal Error: COM_LoadFile: not enough space for maps/<map>.bsp`, or a silent exit, after about 30 map loads on the pre-Anniversary build: DoD's client leaks a copy of every map's `.bsp` (#1232). `ds_debug_status` shows how many it freed. | `GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX=0` |
 | `src/pmove_guard.rs` | `hw.dll+0x3a77c` crash when the session's first demo sends `InitHUD` before the engine's `pmove` pointer is set (#546). | `GOLDSRC_HOOKS_PMOVE_GUARD=0` |
-| `src/sprite_blend.rs` | Dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
 
 A crash inside the game leaves no dump, WER record or event-log entry, because
 GoldSrc installs its own unhandled-exception filter. `src/crash.rs` logs the
