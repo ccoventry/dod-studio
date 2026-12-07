@@ -623,10 +623,12 @@ export const CAPTURE_CONFIG_STRINGS = {
       return isPlainSource ? `${command} — ${reason}` : `${command} — ${reason} (${source})`;
     },
     // #555: the hook's console names went from dodstudio_ to ds_; #1819
-    // renamed ds_hud_hide_hints and #1847 ds_view_use_cl_bob.
+    // renamed ds_hud_hide_hints and #1847 ds_view_use_cl_bob. The ds_ ones
+    // still work but are deprecated (#1877), except the MEANING_CHANGED rows
+    // of goldsrc-hooks/src/old_names.rs, which this text names (a test checks).
     RENAMED_TITLE: 'These DoD Studio commands have new names:',
     RENAMED_ADVICE:
-      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_, and a few were renamed since. The old names do nothing in the game any more, so change these lines to the new name. DoD Studio never changes your config files.",
+      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_, and a few were renamed since. The dodstudio_ names do nothing in the game any more. The ds_ names renamed since still work for now but are deprecated: they set the new name and say so in the console. The exception is ds_hud_hide_hints, which sets nothing, because its new name only hides the MG reload prompt. Change these lines to the new name. DoD Studio never changes your config files.",
     renamedRow: (oldName, newName, source) => {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${oldName} → ${newName}` : `${oldName} → ${newName} (${source})`;

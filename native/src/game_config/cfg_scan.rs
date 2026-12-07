@@ -1161,8 +1161,8 @@ fn read_config(
             let Some(head) = parts.next() else { continue };
             let head_lower = head.to_lowercase();
 
-            // Ahead of the bind/alias skip: an old name in a bind fails just
-            // the same, only later, when the key is pressed.
+            // Ahead of the bind/alias skip: an old name in a bind matters
+            // just the same, only later, when the key is pressed.
             for (old, new) in super::console_prefix::old_names_in(&command) {
                 if out.renamed.len() < MAX_SETTINGS {
                     out.renamed.push(RenamedConsoleName {

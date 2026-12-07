@@ -7,7 +7,9 @@ nodes (issue #330). It needs no per-build address, but it does rely on four
 facts only the binary can prove:
 
   1. The engine's `cl_enginefunc_t` is where the SDK says: slots 38/39 are
-     `Cmd_Argc`/`Cmd_Argv` and slot 20 is `pfnClientCmd`. The table is found
+     `Cmd_Argc`/`Cmd_Argv`, slot 20 is `pfnClientCmd` and slot 37 is
+     `Cvar_SetValue`, which `old_name_notice.rs` sets a renamed name's new
+     cvar with (#1877). The table is found
      by its shape -- `.text` pointers, then the six API-struct pointers at
      82..87 (`pTriAPI` .. `pVoiceTweak`), then `.text` again.
   2. Slot 102 returns the list head (`mov eax, [head]; ret`, possibly behind
@@ -121,6 +123,11 @@ def verify(path):
     check(any("[ebp + 8]" in i for i in argv), f"slot 39 (Cmd_Argv) takes an index: {argv[:6]}")
     client_cmd = rust_const("SLOT_CLIENT_CMD")
     check(client_cmd == 20, f"SLOT_CLIENT_CMD is 20 (pfnClientCmd), as engine/client_cmd.rs documents")
+    # Cvar_SetValue writes a whole number with "%d" before it calls Cvar_Set.
+    set_value = body(slot(37), limit=40)
+    pushed = [int(i.split()[1], 16) - base for i in set_value if re.match(r"push 0x[0-9a-f]+$", i)]
+    check(any(img[p:p + 3] == b"%d\0" for p in pushed if 0 <= p < len(img) - 3),
+          f"slot 37 (Cvar_SetValue) pushes \"%d\": {set_value[:8]}")
 
     # -- 2. the list walkers --------------------------------------------------
     first = rust_const("SLOT_GET_FIRST_CMD_FUNCTION_HANDLE")

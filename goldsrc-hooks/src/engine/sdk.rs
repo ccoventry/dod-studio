@@ -263,6 +263,13 @@ pub type ConsolePrintFn = unsafe extern "C" fn(text: *const c_char);
 /// it only through `demo_damage::tell::center_print`, which checks the slot
 /// still points at the wrapper each build is known to have.
 pub type CenterPrintFn = unsafe extern "C" fn(text: *const c_char);
+/// Slot 37, `Cvar_SetValue(name, value)`: sets a cvar at once, writing a
+/// whole number as `%d` and any other as `%f`, then `Cvar_Set`. DoD's
+/// `client.dll` calls it 7 times (`call [gEngfuncs+0x94]`, `_cl_minimap` at
+/// `+0x2293b`, `scr_ofsx` at `+0x4f2e8`), and on both engine builds the
+/// slot's function pushes `"%d"` and ends in `Cvar_Set`
+/// (`tools/verify_cmd_list_slots.py`).
+pub type CvarSetValueFn = unsafe extern "C" fn(name: *const c_char, value: f32);
 pub type CmdArgcFn = unsafe extern "C" fn() -> i32;
 pub type CmdArgvFn = unsafe extern "C" fn(arg: i32) -> *const c_char;
 pub type RegisterVariableFn = unsafe extern "C" fn(
@@ -629,7 +636,8 @@ impl EngineStudioApiPartial {
 /// lists every field of the real struct in declaration order -- confirmed
 /// against it field-by-field. Every field up through `IsSpectateOnly` is
 /// present, in order, so the ones we actually use (`pfn_add_command`,
-/// `pfn_get_player_info`, `pfn_text_message_get`, `pfn_console_print`, `cmd_argc`,
+/// `pfn_get_player_info`, `pfn_text_message_get`, `pfn_console_print`,
+/// `cvar_set_value`, `cmd_argc`,
 /// `cmd_argv`, `pfn_weapon_anim`,
 /// `pfn_get_game_directory`, `pfn_get_level_name`, `p_event_api`,
 /// `is_spectate_only`) land at the
@@ -675,7 +683,9 @@ pub struct ClEngineFuncsPartial {
     /// pre-Anniversary `hw.dll+0x1362dc` (`+0xb0e0`) and 25th Anniversary
     /// `+0x319b84` (`+0x195480`), 31 slots in (`tools/verify_center_print_offsets.py`).
     pub pfn_center_print: CenterPrintFn,
-    _slots_before_cmd_argc: [*mut c_void; 6], // GetWindowCenterX .. Cvar_SetValue
+    _slots_before_cvar_set_value: [*mut c_void; 5], // GetWindowCenterX .. GetMaxClients
+    /// Slot 37. See [`CvarSetValueFn`].
+    pub cvar_set_value: CvarSetValueFn,
     pub cmd_argc: CmdArgcFn,
     pub cmd_argv: CmdArgvFn,
     _slots_before_get_local_player: [*mut c_void; 11], // Con_Printf .. IsNoClipping

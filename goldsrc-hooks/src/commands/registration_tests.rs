@@ -290,7 +290,7 @@ fn registered_cvars_are_stored_by_a_setting() {
 fn registered_names_are_listed_in_commands_txt() {
     let registered = registered_by_install();
     let listed: BTreeSet<&str> = listed_names().into_iter().map(|(name, _)| name).collect();
-    // The renamed names only print their new one (#1857) and stay unlisted.
+    // The renamed names are deprecated (#1877) and stay unlisted.
     let old = crate::old_name_notice::old_ds_names();
     let unlisted: Vec<&String> = registered
         .cvars
@@ -306,7 +306,7 @@ fn registered_names_are_listed_in_commands_txt() {
 }
 
 /// Each renamed `ds_` name is a command, never a cvar (a cvar would take
-/// the value and do nothing, silently, #1857), and none is the whole start
+/// the value and pass nothing on, silently, #1857, #1877), and none is the whole start
 /// of another registered name or has one as its start: the console's
 /// autocomplete would swap it on space.
 fn old_names_are_notice_commands_only() {

@@ -5,7 +5,7 @@
 
 #[path = "../../goldsrc-hooks/src/old_names.rs"]
 mod old_names;
-use old_names::OLD_NAMES;
+use old_names::{MEANING_CHANGED, OLD_NAMES};
 
 /// The prefix of every console name the hook registers (`goldsrc-hooks`'
 /// `names.rs`; `native::game_config::console_prefix::PREFIX` is the same string).
@@ -100,11 +100,12 @@ fn every_new_name_is_one_the_hook_registers() {
     );
     for (old, new) in OLD_NAMES {
         // A `ds_` name renamed since #555 (#1819, #1847) keeps its old name
-        // too, and the hook no longer registers it as a cvar: the game has
-        // no aliases. It is a command that only prints the new name
-        // (`old_name_notice.rs`, #1857), registered from this table rather
-        // than through `console_name!`. Nor is it listed as a name the hook
-        // still registers.
+        // too, and the hook no longer registers it as a cvar. It is a
+        // deprecated command that passes its arguments on to the new name,
+        // or only prints it when the meaning changed (`old_name_notice.rs`,
+        // #1857, #1877), registered from this table rather than through
+        // `console_name!`. Nor is it listed as a name the hook still
+        // registers.
         assert!(
             old.starts_with(OLD_PREFIX) || old.starts_with(PREFIX),
             "{old}"
@@ -153,6 +154,19 @@ fn every_new_name_is_one_the_hook_registers() {
         assert!(
             OLD_NAMES.iter().any(|(_, new)| *new == name) || NEW_SINCE_555.contains(&suffix),
             "{name} has no old name in old_names.rs; a name added since #555 goes in NEW_SINCE_555"
+        );
+    }
+}
+
+/// A row that is not passed on to its new name is named by its old `ds_`
+/// spelling, exactly as the table has it, or the hook would pass a line on
+/// that it means to stop (#1877).
+#[test]
+fn every_meaning_changed_name_is_a_renamed_ds_row() {
+    for changed in MEANING_CHANGED {
+        assert!(
+            changed.starts_with(PREFIX) && OLD_NAMES.iter().any(|(old, _)| old == changed),
+            "{changed} is in MEANING_CHANGED but no ds_ row of OLD_NAMES"
         );
     }
 }

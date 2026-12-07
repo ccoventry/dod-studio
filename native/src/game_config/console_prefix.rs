@@ -4,7 +4,7 @@
 //! prefix became `ds_` and the area a name belongs to comes second
 //! (`dodstudio_hide_scoreboard` is `ds_hud_hide_scoreboard`). The old -> new
 //! table is the hook's own `old_names.rs`, compiled in here as a module so
-//! both sides read one list. The game gets no aliases, so an old
+//! both sides read one list. The game gets no aliases for these, so an old
 //! name typed in the console, or left in a config, does nothing. What the app
 //! can do about that lives here:
 //!
@@ -15,9 +15,12 @@
 //!   replaces it.
 //!
 //! A few `ds_` names were renamed since (`ds_view_use_cl_bob`, #1847); they
-//! sit at the end of the same table and move the same way, and, unlike the
-//! `dodstudio_` ones, print their new name in the game, still setting
-//! nothing (`goldsrc-hooks/src/old_name_notice.rs`, #1857).
+//! sit at the end of the same table and move the same way. Unlike the
+//! `dodstudio_` ones they still work in the game, as deprecated names that
+//! set the new one and say so, except those in [`MEANING_CHANGED`], which
+//! only print the new name and set nothing
+//! (`goldsrc-hooks/src/old_name_notice.rs`, #1857, #1877). `cfg_scan` still
+//! reports them, so a config moves off a deprecated name.
 
 /// The prefix of every console name the hook registers (`goldsrc-hooks`'
 /// `names.rs`).
@@ -28,7 +31,7 @@ pub const OLD_PREFIX: &str = "dodstudio_";
 
 #[path = "../../../goldsrc-hooks/src/old_names.rs"]
 mod old_names;
-pub use old_names::OLD_NAMES;
+pub use old_names::{MEANING_CHANGED, OLD_NAMES};
 
 /// The name that replaced a renamed one, #555's or a `ds_` one since
 /// (`dodstudio_hide_scoreboard` gives `ds_hud_hide_scoreboard`,

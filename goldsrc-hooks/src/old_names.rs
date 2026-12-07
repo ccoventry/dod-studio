@@ -5,17 +5,20 @@
 //! (`ds_hud_hide_scoreboard`), so a new name is not the old one with the
 //! prefix swapped: it comes from this table.
 //!
-//! The game gets no aliases for the old names. Only DoD Studio's own files
-//! move to the new ones: the in-game window's saved settings and layouts
-//! (`names::current_name`), and Studio's settings, with a warning for the
-//! game's own configs (`native::game_config::console_prefix`, which includes this
-//! file). `studio/src/console_renames.js` is the copy Studio's frontend
-//! uses; a test there checks it against this one. The `ds_` rows are also
-//! console commands that only print the new name and set nothing
-//! (`old_name_notice.rs`, #1857), so a cfg line with one says so in game.
+//! DoD Studio's own files move to the new names: the in-game window's saved
+//! settings and layouts (`names::current_name`), and Studio's settings, with
+//! a warning for the game's own configs (`native::game_config::console_prefix`,
+//! which includes this file). `studio/src/console_renames.js` is the copy
+//! Studio's frontend uses; a test there checks it against this one.
 //!
-//! No `use` and no other item here: `native` compiles this file as a module
-//! of its own.
+//! In the game, the `dodstudio_` names do nothing. The `ds_` rows are
+//! deprecated names that still work (`old_name_notice.rs`, #1877): each is a
+//! console command that runs its new name with the same arguments and says
+//! the old one is deprecated, except the rows in [`MEANING_CHANGED`], which
+//! only print the new name and set nothing (#1857).
+//!
+//! No `use` and no items but these two lists: `native` compiles this file as
+//! a module of its own.
 
 /// (old name, new name): the #555 names sorted by old name, then the `ds_`
 /// names renamed since, oldest first. The #555 part is frozen: a name added
@@ -126,3 +129,14 @@ pub const OLD_NAMES: &[(&str, &str)] = &[
     ("ds_hud_hide_hints", "ds_hud_hide_mg_hint"),
     ("ds_view_use_cl_bob", "ds_view_follow_cl_bob"),
 ];
+
+/// The `ds_` old names whose meaning changed with the rename, so a line with
+/// one is not passed on to the new name: it only prints the new name and sets
+/// nothing. `ds_hud_hide_hints` hid the hint box and the MG reload prompt;
+/// its new name hides only the prompt (#1819), so passing a `1` on would
+/// quietly bring the hint box back. Every other `ds_` row is passed on
+/// (#1877), and so is a new row unless it is added here. Studio's warning
+/// for the game's configs (`RENAMED_ADVICE` in
+/// `studio/src/strings/capture_config.js`) names each one; a test there
+/// checks it.
+pub const MEANING_CHANGED: &[&str] = &["ds_hud_hide_hints"];
