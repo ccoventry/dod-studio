@@ -15,8 +15,13 @@ stopped by PID, never the user's Studio or the user's settings.
     studio_live.py start <worktree> <live-dir> --vite-port 5222 --cdp-port 9322 [--exe EXE] [--fresh]
         Starts Vite and the Studio exe with CDP on that port; PIDs and the
         user's settings.json hash go in <live-dir>\state.json. `--fresh` starts
-        it with no settings file at all, as a new install's first run (no seed;
-        the setup prompt shows).
+        it with no settings file at all, as a new install's first run, in a
+        folder it makes if missing. Nothing is seeded, so none of seed's safety
+        settings apply: update checks run, the Setup prompt shows and the game
+        would come to the front. Never launch the game from a --fresh Studio;
+        for a game test, `seed` with the values under test set instead. (Seeding
+        only the safety settings would not help: a file without `decal_flush`
+        loads it on, as an older install's does, so it is no longer a first run.)
     studio_live.py stop <live-dir>
         Closes Studio (WM_CLOSE on its own windows, then its PID), stops Vite's
         PID tree, and fails loudly (exit 3) if the user's settings.json changed.
@@ -218,6 +223,14 @@ def default_exe(worktree):
     return target / "debug" / "desktop-studio.exe"
 
 
+def prepare_fresh(live):
+    """A live folder for `start --fresh`: made when missing, refused when it already
+    holds settings, since then Studio would not start as a new install."""
+    if (live / "dod-studio" / "settings.json").is_file():
+        raise Refused(f"--fresh, but {live} already has settings: pick an empty live folder")
+    live.mkdir(parents=True, exist_ok=True)
+
+
 def cmd_start(args):
     user_file = kit_paths.studio_appdata() / "settings.json"
     live = check_live_dir(args.live_dir, kit_paths.studio_appdata())
@@ -227,10 +240,9 @@ def cmd_start(args):
         raise Refused(f"{worktree / PATHS_RS} does not read {LIVE_ENV}: run `patch` and rebuild")
     if not exe.is_file():
         raise Refused(f"no Studio build at {exe}: run `build` (or pass --exe)")
-    has_settings = (live / "dod-studio" / "settings.json").is_file()
-    if args.fresh and has_settings:
-        raise Refused(f"--fresh, but {live} already has settings: pick an empty live folder")
-    if not args.fresh and not has_settings:
+    if args.fresh:
+        prepare_fresh(live)
+    elif not (live / "dod-studio" / "settings.json").is_file():
         raise Refused(f"no settings in {live}: run `seed {live}` first (or pass --fresh for a first run)")
     for port in (args.vite_port, args.cdp_port):
         if not port_free(port):
