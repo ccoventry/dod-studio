@@ -279,6 +279,55 @@ fn test_old_console_names_migrate_on_load() {
     assert!(!AppSettings::default().migrate_console_names());
 }
 
+/// #1847: `ds_view_use_cl_bob` (shipped in 0.2.0 and 0.2.1) moves to
+/// `ds_view_follow_cl_bob` in every list at load, in any case, and the
+/// pre-#555 name goes straight to the newest one. Clean clips applied to
+/// Initial Commands before the rename matches the built-in one after it.
+#[test]
+fn the_old_bob_name_moves_to_follow_cl_bob_on_load() {
+    let scheduled = |command: &str| CustomCommandPayload {
+        command: command.to_string(),
+        relation: "After".to_string(),
+        offset_seconds: 0.5,
+    };
+    let clean_clips = crate::builtin_profiles::builtin_command_profiles()
+        .into_iter()
+        .find(|p| p.name == crate::builtin_profiles::CLEAN_CLIPS_PROFILE)
+        .expect("Clean clips")
+        .init_commands;
+    let applied_before: Vec<String> = clean_clips
+        .iter()
+        .map(|l| l.replace("ds_view_follow_cl_bob", "ds_view_use_cl_bob"))
+        .collect();
+    assert_ne!(applied_before, clean_clips);
+    let mut settings = AppSettings {
+        init_commands: applied_before,
+        custom_commands: vec![scheduled("DS_View_Use_Cl_Bob 0")],
+        command_profiles: vec![CommandProfile {
+            name: "Mine".to_string(),
+            init_commands: vec!["dodstudio_pov_live_bob 1".to_string()],
+            custom_commands: vec![scheduled("ds_view_use_cl_bob 1;cl_bob 0.02")],
+        }],
+        ..AppSettings::default()
+    };
+
+    assert!(settings.migrate_and_log(|_| {}));
+    assert_eq!(settings.init_commands, clean_clips);
+    assert_eq!(
+        settings.custom_commands[0].command,
+        "ds_view_follow_cl_bob 0"
+    );
+    assert_eq!(
+        settings.command_profiles[0].init_commands,
+        ["ds_view_follow_cl_bob 1"]
+    );
+    assert_eq!(
+        settings.command_profiles[0].custom_commands[0].command,
+        "ds_view_follow_cl_bob 1;cl_bob 0.02"
+    );
+    assert!(!settings.migrate_console_names());
+}
+
 #[test]
 fn test_default_settings_serialize_and_deserialize_roundtrip() {
     let original = AppSettings::default();
@@ -647,12 +696,17 @@ const FIRST_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90", "ds_spec_matc
     "ds_map_allow_shaders 0"]"#;
 
 /// #1819: a file from before migration 5 gets the one-time hints notice,
-/// asks for a save, and keeps its lists: no list is rewritten (migration 4, #1770's hint line, is gone).
+/// asks for a save, and keeps its lists: no list is rewritten (migration 4, #1770's hint line, is gone)
+/// but for the renamed names (`ds_view_use_cl_bob`, #1847).
 #[test]
 fn migration_5_sets_the_hints_notice_and_rewrites_no_list() {
     for migrations in [3, 4] {
         let mut settings = file_with_init_commands(migrations, FIRST_CLEAN_CLIPS);
-        let before = settings.init_commands.clone();
+        let before: Vec<String> = settings
+            .init_commands
+            .iter()
+            .map(|c| native::game_config::console_prefix::migrated(c).unwrap_or_else(|| c.clone()))
+            .collect();
         let mut logged = Vec::new();
         assert!(settings.migrate_and_log(|line| logged.push(line.to_owned())));
         assert!(settings.hints_follow_ah_notice, "from {migrations}");
@@ -667,7 +721,7 @@ fn migration_5_sets_the_hints_notice_and_rewrites_no_list() {
 }
 
 /// Clean clips as it last shipped with `ds_hud_hide_hints 1`, before #1819
-/// (`CLEAN_CLIPS_SHIPPED`'s newest entry).
+/// (the current version with both names renamed since).
 const LAST_HIDE_HINTS_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90",
     "ds_spec_match_pov 1", "ds_spec_hide_hltv_messages 1", "ds_spec_hide_bars 1",
     "ds_spec_deathcam 0", "ds_spec_hide_text 1", "ds_hud_hide_scoreboard 1",
@@ -681,12 +735,10 @@ const LAST_HIDE_HINTS_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90",
     "ds_map_allow_shaders 0"]"#;
 
 /// An unchanged "Clean clips" copy of a version with `ds_hud_hide_hints 1` is
-/// dropped through the whole load, with no "(mine)" notice: the built-in
-/// copies are sorted out before `migrate_console_names` renames the line, so
-/// the copy still matches its shipped version (#1819). The `cl_bob 0` copy
-/// (the fourth shipped entry) pins that order today: renamed first, it would
-/// match no version and be kept as "(mine)". The newest entry pins it once
-/// Clean clips changes again (#1833).
+/// dropped through the whole load, with no "(mine)" notice (#1819). Copies
+/// and shipped versions are compared after renames (#1847), so this holds
+/// whether the built-in copies are sorted out before `migrate_console_names`
+/// renames the lines or after.
 #[test]
 fn an_unchanged_hide_hints_clean_clips_copy_is_dropped_on_load() {
     for bob in ["ds_view_use_cl_bob 1", "ds_view_use_cl_bob 0"] {

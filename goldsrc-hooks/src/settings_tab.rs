@@ -229,6 +229,11 @@ pub const AREAS: &[Area] = &[
                 "at scale 1 gl_spriteblend does nothing; bold look: off",
             ),
             check(
+                console_name!("hud_crosshair_follow_dynamic"),
+                "Moving POV crosshair",
+                "POV demos: the red crosshair opens while the recorder runs.",
+            ),
+            check(
                 console_name!("hud_hide_voice_menus"),
                 "Hide the voice-command menus",
                 "hide the numbered voice-command and hand-signal menus a POV demo's player opened.",
@@ -303,7 +308,7 @@ pub const AREAS: &[Area] = &[
                 "the gun in first person.",
             ),
             check(
-                console_name!("view_use_cl_bob"),
+                console_name!("view_follow_cl_bob"),
                 "Bob by your own cl_bob",
                 "the view and gun bob by your cl_bob settings, not the recorded bob.",
             ),

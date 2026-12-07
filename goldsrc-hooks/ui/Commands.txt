@@ -41,6 +41,8 @@ HUD
       Draw the crosshair n times bigger, for movies at high resolutions (default 1, at most 8).
   ds_hud_crosshair_pixel_perfect 0/1
       Draw the crosshair at exactly its own pixels. With it on at scale 1, gl_spriteblend does nothing to the crosshair (no half pixels to blend); at a bigger ds_hud_crosshair_scale the art is stretched, so gl_spriteblend 1 softens it and 0 keeps its outer edge crisp (where two colours meet inside the art they still blend). Default 0: the game's own stretched draw, the one gl_spriteblend 0 makes bolder; that bold look needs this off.
+  ds_hud_crosshair_follow_dynamic 0/1
+      POV demos: the red crosshair (cl_xhair_style 0) opens while the recorder runs, as cl_dynamic_xhair 1 did when he played; cl_dynamic_xhair 0 still holds it fixed. Default 0: the resting gap, as stock playback shows it.
   ds_hud_crosshair_outline_size <px>
       Draw a border this many pixels thick around the crosshair (default 0, off; at most 8).
   ds_hud_crosshair_outline_color "R G B"
@@ -79,7 +81,7 @@ HUD
       Show the sniper scope while a demo plays; in-eye it is the watched player's rifle.
 
 VIEW (POV demos: the recording player's own view)
-  ds_view_use_cl_bob 0/1
+  ds_view_follow_cl_bob 0/1
       POV demos: the view and gun bob by your cl_bob, cl_bobcycle and cl_bobup, as in live play (0: the bob the demo recorded, the recording player's own).
   ds_view_hide_headshot_red_screen 0/1
       No red screen when the player is hit in the head.
@@ -235,7 +237,7 @@ DEBUG
   ds_debug_log_texture_loads 0/1
       Log every HD texture load.
   ds_debug_log_view_bob 0/1
-      Log the live and recorded bob every frame (ds_view_use_cl_bob).
+      Log the live and recorded bob every frame (ds_view_follow_cl_bob).
   ds_debug_log_server_sounds 0/1
       Log every sound the server sends, and whether ds_sound_mute_victory_music or ds_sound_mute_flag_capture muted it.
   ds_debug_keep_detail_cache 0/1

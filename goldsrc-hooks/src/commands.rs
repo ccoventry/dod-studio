@@ -380,13 +380,14 @@ mod tests {
     /// The settings that change what a demo shows, so `install` registers
     /// them at `0` as the game plays a demo (#1770): each name with the
     /// default it must be registered with, as the source spells both.
-    const STOCK_LOOK: [(&str, &str); 3] = [
+    const STOCK_LOOK: [(&str, &str); 4] = [
         (
             "crate::mg_reload_hint::NAME",
             "crate::mg_reload_hint::DEFAULT",
         ),
         ("crate::hint_panel::NAME", "crate::hint_panel::DEFAULT"),
         ("crate::demo_scope::NAME", "crate::demo_scope::DEFAULT"),
+        ("pov_gap::NAME", "pov_gap::DEFAULT"),
     ];
 
     /// `install` is not callable from a test (it needs the engine), so its

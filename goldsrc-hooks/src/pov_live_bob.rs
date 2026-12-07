@@ -1,4 +1,4 @@
-//! `ds_view_use_cl_bob`: a POV demo bobs the view and the gun by the `cl_bob`,
+//! `ds_view_follow_cl_bob`: a POV demo bobs the view and the gun by the `cl_bob`,
 //! `cl_bobcycle` and `cl_bobup` set now (#359), the way live play and an
 //! HLTV demo watched in first person do. Off (0), a POV demo shows the bob it
 //! recorded, the recording player's own, whatever `cl_bob` says here: 15 of
@@ -86,7 +86,7 @@ use crate::names::console_name;
 use crate::scan;
 use crate::setting::Cvar;
 
-pub const NAME: &str = console_name!("view_use_cl_bob");
+pub const NAME: &str = console_name!("view_follow_cl_bob");
 pub const LOG_NAME: &str = console_name!("debug_log_view_bob");
 
 /// One build's call to the demo view override in `V_RenderView`.

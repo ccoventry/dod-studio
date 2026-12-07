@@ -10,9 +10,10 @@ use super::*;
 /// One line of the saved settings file: `name value`, `name` a plain cvar
 /// name and `value` a number or one plain word (an HD style, #899), so the
 /// file can never run anything else. A
-/// name a DLL from before #555 saved (`dodstudio_...`) reads as the name
-/// that replaced it: the file is ours, so it moves to the new names rather than losing
-/// the user's settings.
+/// renamed name an older DLL saved (#555's `dodstudio_*` and the `ds_`
+/// renames since, `old_names.rs`) reads as the name that replaced it: the
+/// file is ours, so it moves to the new names rather than losing the user's
+/// settings.
 fn settings_line(line: &str) -> Option<(std::borrow::Cow<'_, str>, &str)> {
     let (name, value) = line.trim().split_once(' ')?;
     let value = value.trim();
@@ -40,16 +41,21 @@ fn settings_with(text: &str, name: &str, value: &str) -> String {
 
 /// The saved settings with every renamed name (`old_names.rs`: #555's and
 /// the `ds_` renames since) moved to its new name, or
-/// `None` when no line has one, so the file is rewritten once at most.
+/// `None` when no line has one, so the file is rewritten once at most. A
+/// file holding both an old and a new name keeps the later line, the one
+/// [`saved_value_in`] and the game (which runs them in order) end on.
 fn migrated_settings(text: &str) -> Option<String> {
     text.lines()
         .any(|l| {
             settings_line(l).is_some_and(|(name, _)| !l.trim_start().starts_with(name.as_ref()))
         })
         .then(|| {
-            text.lines()
-                .filter_map(settings_line)
-                .map(|(n, v)| format!("{n} {v}\n"))
+            let lines: Vec<_> = text.lines().filter_map(settings_line).collect();
+            lines
+                .iter()
+                .enumerate()
+                .filter(|(i, (n, _))| !lines[i + 1..].iter().any(|(later, _)| later == n))
+                .map(|(_, (n, v))| format!("{n} {v}\n"))
                 .collect()
         })
 }
@@ -359,6 +365,30 @@ mod tests {
             migrated_settings("ds_hud_hide_scoreboard 1\nhud_draw 0\n"),
             None
         );
+        // A `ds_` name renamed since #555 (#1847).
+        assert_eq!(
+            migrated_settings("ds_view_use_cl_bob 1\nhud_draw 0\n").as_deref(),
+            Some("ds_view_follow_cl_bob 1\nhud_draw 0\n")
+        );
+        // Both names: the later line wins, read and rewritten alike, and the
+        // file keeps one line for it.
+        for (file, value) in [
+            ("ds_view_follow_cl_bob 0\nds_view_use_cl_bob 1\n", "1"),
+            (
+                "ds_view_use_cl_bob 1\nhud_draw 0\nds_view_follow_cl_bob 0\n",
+                "0",
+            ),
+        ] {
+            let name = console_name!("view_follow_cl_bob");
+            assert_eq!(saved_value_in(file, name).as_deref(), Some(value), "{file}");
+            let moved = migrated_settings(file).expect("an old name");
+            assert_eq!(
+                saved_value_in(&moved, name).as_deref(),
+                Some(value),
+                "{moved}"
+            );
+            assert_eq!(moved.matches(name).count(), 1, "{moved}");
+        }
 
         // Saving a setting over an old line replaces it instead of keeping both.
         assert_eq!(

@@ -13,6 +13,9 @@
 //! - The game's `.cfg` files are the user's and are never written:
 //!   `cfg_scan` reports a line that still uses an old name, and which name
 //!   replaces it.
+//!
+//! A few `ds_` names were renamed since (`ds_view_use_cl_bob`, #1847); they
+//! sit at the end of the same table and move the same way.
 
 /// The prefix of every console name the hook registers (`goldsrc-hooks`'
 /// `names.rs`).
@@ -26,10 +29,11 @@ mod old_names;
 pub use old_names::OLD_NAMES;
 
 /// The name that replaced a renamed one, #555's or a `ds_` one since
-/// (`dodstudio_hide_scoreboard` gives
-/// `ds_hud_hide_scoreboard`), or `None` for any other word. Case does not
-/// matter, as it does not to the console; a folder or file that shares the old
-/// prefix (`dodstudio_hd`, `dodstudio_helper`) is no console name and gives
+/// (`dodstudio_hide_scoreboard` gives `ds_hud_hide_scoreboard`,
+/// `ds_view_use_cl_bob` gives `ds_view_follow_cl_bob`), or `None` for any
+/// other word. Case does not matter, as it does not to the console; a folder
+/// or file that shares the old prefix (`dodstudio_hd`, `dodstudio_helper`)
+/// is no console name and gives
 /// `None`.
 pub fn current_name(word: &str) -> Option<String> {
     OLD_NAMES
@@ -109,7 +113,7 @@ mod tests {
         );
         assert_eq!(
             current_name("dodstudio_pov_live_bob").as_deref(),
-            Some("ds_view_use_cl_bob")
+            Some("ds_view_follow_cl_bob")
         );
         // Not console names: folders, files, the bare prefix, unknown names,
         // names already moved.
@@ -157,6 +161,15 @@ mod tests {
                 "ds_hud_hide_mg_hint".to_string()
             )]
         );
+        // A `ds_` name renamed since #555 (#1847).
+        assert_eq!(
+            old_names_in("bind v \"ds_view_use_cl_bob 1\""),
+            vec![(
+                "ds_view_use_cl_bob".to_string(),
+                "ds_view_follow_cl_bob".to_string()
+            )]
+        );
+        assert!(old_names_in("ds_view_follow_cl_bob 1").is_empty());
         assert!(old_names_in("xdodstudio_hide_scoreboard 1").is_empty());
     }
 

@@ -99,6 +99,11 @@ mod tests {
         assert_eq!(current_name("dodstudio_"), "dodstudio_");
         assert_eq!(current_name("dodstudio_hd"), "dodstudio_hd");
         assert_eq!(current_name("hud_draw"), "hud_draw");
+        // A `ds_` name renamed since #555 (#1847).
+        assert_eq!(
+            current_name("ds_view_use_cl_bob"),
+            console_name!("view_follow_cl_bob")
+        );
         assert_eq!(
             current_command("dodstudio_seek_by -10"),
             "ds_demo_seek_by -10"
