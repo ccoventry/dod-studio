@@ -314,7 +314,7 @@ pub fn start_steam() -> Result<(), String> {
         .arg(exe)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("{} ({e})", crate::messages::STEAM_NOT_FOUND))
+        .map_err(crate::messages::steam_would_not_start)
 }
 
 /// Aggressively terminates every running `hl.exe`/`hlae.exe` instance.
