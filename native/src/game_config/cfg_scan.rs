@@ -78,8 +78,10 @@ pub struct CfgScan {
     /// they set nothing today, but a `movie.cfg` is one `exec` away from doing
     /// so, and a user reading a warning deserves to know it is there.
     pub unreferenced: Vec<PathBuf>,
-    /// Lines that use a hook console name from before #555 (`dodstudio_*`),
-    /// which the game no longer knows. Reported, never rewritten.
+    /// Lines that use a renamed hook console name: a `dodstudio_*` one from
+    /// before #555, which does nothing in the game, or a `ds_` one since,
+    /// which still works as a deprecated name unless its meaning changed
+    /// (`MEANING_CHANGED`, #1877). Reported, never rewritten.
     pub renamed: Vec<RenamedConsoleName>,
 }
 
@@ -216,6 +218,12 @@ fn same_value(a: &str, b: &str) -> bool {
     }
 }
 
+/// The name a value stated as `cvar` lands on: a renamed `ds_` name the hook
+/// passes on sets its new name (#1877), so the two spellings pool together.
+fn name_set(cvar: &str) -> &str {
+    super::console_prefix::passed_on_to(cvar).unwrap_or(cvar)
+}
+
 /// The two value-conflict rules from #216, replacing the old override,
 /// shadowed and "Scheduled Commands override earlier values" warnings.
 ///
@@ -266,6 +274,7 @@ pub fn value_warnings_with_execs(
     // A Vec rather than a map: a config is a couple of hundred lines.
     let mut pool: Vec<(String, Vec<StatedValue>)> = Vec::new();
     let mut add = |cvar: &str, value: String, source: ValueSource| {
+        let cvar = name_set(cvar);
         let stated = StatedValue { value, source };
         match pool.iter_mut().find(|(c, _)| c.eq_ignore_ascii_case(cvar)) {
             Some((_, values)) => values.push(stated),
@@ -343,6 +352,7 @@ pub fn value_warnings_with_execs(
     let mut last_after: Vec<(String, StatedValue)> = Vec::new();
     for s in scheduled.iter().filter(|s| s.after) {
         if let Some((cvar, value)) = assigned_cvar(s.command) {
+            let cvar = name_set(&cvar).to_string();
             let stated = StatedValue {
                 value,
                 source: ValueSource::ScheduledAfter {
@@ -909,8 +919,10 @@ pub fn noop_commands_in_init(commands: &[String]) -> Vec<(String, String)> {
 /// Scheduled Commands, as
 /// (old name, new name, whole trimmed command). Studio moves its saved lists
 /// to the new names when settings load, so this only finds one typed or
-/// pasted since. Reported as doing nothing, like `NOOP_IN_INIT_COMMANDS`: the
-/// game no longer knows the name.
+/// pasted since. A `dodstudio_` name does nothing in the game; a `ds_` one
+/// still works as a deprecated name, except the `MEANING_CHANGED` rows,
+/// which set nothing (#1877). Either way the line should move to the new
+/// name.
 pub fn renamed_commands(commands: &[String]) -> Vec<(String, String, String)> {
     commands
         .iter()

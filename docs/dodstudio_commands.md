@@ -854,12 +854,17 @@ its arguments on to the new name and prints
 `ds_view_use_cl_bob is deprecated: it now sets ds_view_follow_cl_bob. Use the new name.`
 in the console, so a cfg run by hand or from a bind, a map cfg
 (`ds_map_run_cfgs`) and the hook used without Studio all keep working and say
-which name to use. Typed bare, an old name runs its new name bare, which shows
-its value. A number for a setting is set at once, in order with the lines
-around it; anything else is passed on as a line of its own, which runs after
-the lines already waiting (the rest of the cfg, and any `exec` after it), and
-an argument with a quote, a `;` or a control character is refused with a line
-saying so (`goldsrc-hooks/src/old_name_notice.rs`). The exception is
+which name to use. Typed bare, an old name shows its new name's value, as
+typing the new name does. A number for a setting is set at once, in order with
+the lines around it, when the game would store that exact number (it keeps six
+decimals, so `0.1234567` would not be); anything else is passed on as a line
+of its own, which runs after the lines already waiting (the rest of the cfg,
+and any `exec` after it). That line is refused, with a line saying so, when an
+argument holds a quote, a `;`, a control character or bytes that are not text,
+or when it would be longer than the 1,023 bytes the console runs whole
+(`goldsrc-hooks/src/old_name_notice.rs`). Studio's Commands tab treats an old
+name and its new one as one setting, so a config's `ds_view_use_cl_bob 1`
+against an Initial Command's `ds_view_follow_cl_bob 0` is a conflict. The exception is
 `ds_hud_hide_hints`, whose new name hides only the MG prompt: passing its `1`
 on would bring the hint box back without a word, so it sets nothing and only
 prints `ds_hud_hide_hints is now ds_hud_hide_mg_hint` with how to hide the

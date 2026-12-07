@@ -356,6 +356,29 @@ fn old_names_are_notice_commands_only() {
     }
 }
 
+/// Every renamed `ds_` name the hook passes on (#1877) has a cvar as its new
+/// name, which `old_name_notice` sets at once with `Cvar_SetValue`, in order
+/// with the cfg lines around it. A command as the new name would go through
+/// `pfnClientCmd` and run after the lines already queued. When a renamed
+/// command arrives, have `old_name_notice` call its handler directly instead
+/// (its node on the engine's command list, as `cmd_list::wrap` finds it;
+/// `Cmd_Argv` still holds the old line's arguments), then let it through here.
+fn passed_on_names_are_cvars() {
+    let registered = registered_by_install();
+    let passed_on = crate::old_names::OLD_NAMES.iter().filter(|(old, _)| {
+        old.starts_with(console_name!(""))
+            && !crate::old_names::MEANING_CHANGED
+                .iter()
+                .any(|changed| changed.eq_ignore_ascii_case(old))
+    });
+    for (old, new) in passed_on {
+        assert!(
+            registered.cvars.contains_key(*new),
+            "{old} is passed on to {new}, which install does not register as a cvar"
+        );
+    }
+}
+
 /// Commands.txt is the in-game window's list, so an old name there would be
 /// shown to the player. (Studio's suggestions come from `console_name!`
 /// spellings; `console_renames.test.js` keeps old names out of them.)
@@ -370,6 +393,10 @@ fn commands_txt_lists_no_renamed_name() {
 own_process_test!(
     renamed_names_are_registered_only_as_notice_commands,
     old_names_are_notice_commands_only
+);
+own_process_test!(
+    every_passed_on_renamed_name_sets_a_cvar,
+    passed_on_names_are_cvars
 );
 own_process_test!(
     every_setting_on_the_settings_tab_is_registered_as_a_cvar,

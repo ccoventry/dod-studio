@@ -26,8 +26,9 @@ The offsets come out of the Rust sources rather than being restated here.
 Usage:
     python goldsrc-hooks/tools/verify_cmd_list_slots.py [path-to-hw.dll ...]
 
-Defaults to both installs: the pre-Anniversary movies build and the stock
-25th Anniversary one (read only). Needs `pip install pefile capstone`.
+Defaults to both movie installs: `Half-Life - PRE-Anniversary for Movies`
+and `Half-Life - POST-Anniversary for Movies` (25th Anniversary engine), read
+only. Needs `pip install pefile capstone`.
 """
 
 import re
@@ -128,6 +129,25 @@ def verify(path):
     pushed = [int(i.split()[1], 16) - base for i in set_value if re.match(r"push 0x[0-9a-f]+$", i)]
     check(any(img[p:p + 3] == b"%d\0" for p in pushed if 0 <= p < len(img) - 3),
           f"slot 37 (Cvar_SetValue) pushes \"%d\": {set_value[:8]}")
+    # ...and it calls Cvar_Set: the function that pushes "Cvar_Set: variable
+    # %s not found". Read straight through, not by `body`, since the 25th
+    # Anniversary build jumps over its "%f" branch, and any call counts, since
+    # that build's last one is the stack-cookie check.
+    calls = []
+    for ins in md.disasm(img[slot(37):slot(37) + 0xc0], base + slot(37)):
+        if ins.mnemonic == "call" and ins.op_str.startswith("0x"):
+            calls.append(int(ins.op_str, 16) - base)
+        if ins.mnemonic == "ret":
+            break
+    not_found = img.find(b"Cvar_Set: variable %s not found")
+    def pushes_not_found(rva):
+        return not_found >= 0 and any(
+            f"push {base + not_found:#x}" == f"{i.mnemonic} {i.op_str}"
+            for i in md.disasm(img[rva:rva + 0x80], base + rva))
+    cvar_set = [c for c in calls if pushes_not_found(c)]
+    check(len(cvar_set) == 1,
+          f"slot 37 calls Cvar_Set once, the function that pushes \"Cvar_Set: variable %s not found\": "
+          f"{[hex(c) for c in cvar_set]} of calls {[hex(c) for c in calls]}")
 
     # -- 2. the list walkers --------------------------------------------------
     first = rust_const("SLOT_GET_FIRST_CMD_FUNCTION_HANDLE")

@@ -7,8 +7,8 @@
 //! hand or from a bind, a map cfg (`ds_map_run_cfgs`) and the hook used
 //! without Studio get no word. So each old name is a command that passes
 //! its arguments on to the new name and prints "<old> is deprecated: it now
-//! sets <new>. Use the new name." With no arguments it runs the new name
-//! bare, which for a cvar echoes its value.
+//! sets <new>. Use the new name." With no arguments it shows the new
+//! name's value, or runs a command bare.
 //!
 //! A row in `MEANING_CHANGED` is not passed on: its new name does something
 //! else, so it prints "<old> is now <new>" and sets nothing, as every old
@@ -29,16 +29,24 @@
 //! win. So a number for a cvar, which is what every renamed setting takes,
 //! is set at once through the engine's `Cvar_SetValue` (`cl_enginefunc_t`
 //! slot 37, the call DoD's own client sets cvars with), in order with the
-//! lines around it. Only a new name that is a command, an argument that is
-//! not a number, and the bare echo go through `pfnClientCmd`; they still run
-//! in the same frame, before the hook's per-frame `commands::poll` reads the
-//! settings (`Cbuf_Execute` runs all of `cmd_text` each frame, up to a
-//! `wait`), but after the lines already queued. A cvar takes only its first
-//! argument, as the engine's own `Cvar_Command` does.
+//! lines around it, as long as the engine would store that number exactly
+//! (`Cvar_SetValue` writes `%d` or `%f`, so `0.1234567` would become
+//! `0.123457`). A bare old name whose new name is a cvar prints the cvar's
+//! value at once, as the engine does for a cvar typed bare. Only a new name
+//! that is a command, an argument that is not such a number, and a bare
+//! command go through `pfnClientCmd`; they still run in the same frame,
+//! before the hook's per-frame `commands::poll` reads the settings
+//! (`Cbuf_Execute` runs all of `cmd_text` each frame, up to a `wait`), but
+//! after the lines already queued. Every renamed name passed on today has a
+//! cvar as its new name (`commands::registration_tests` checks it). A cvar
+//! takes only its first argument, as the engine's own `Cvar_Command` does.
 //!
-//! Each forwarded argument is quoted, and one that holds a quote, a `;` or a
-//! control character is refused with a line saying so: in the queued line it
-//! could end the quote or the command and run text the player never typed.
+//! Each queued argument is quoted, and the line is refused, with a line
+//! saying so, when an argument holds a quote, a `;` or a control character
+//! (in the queued line it could end the quote or the command and run text
+//! the player never typed), when an argument was not UTF-8 (the console hands
+//! it back with U+FFFD in place of its bytes), or when the line would pass
+//! the 1,023 bytes `Cbuf_Execute` runs whole.
 //!
 //! Only the `ds_` rows: the `dodstudio_` names went with #555's prefix
 //! change, and Studio's warnings cover them. The old names stay out of
@@ -85,7 +93,7 @@ fn row(typed: &str) -> Option<Row> {
 
 /// Whether a line with this old name is passed on to its new name: every
 /// row but those whose meaning changed (`MEANING_CHANGED`).
-fn forwards(row: Row) -> bool {
+fn is_passed_on(row: Row) -> bool {
     !MEANING_CHANGED
         .iter()
         .any(|changed| changed.eq_ignore_ascii_case(row.old))
@@ -141,54 +149,112 @@ enum Forward {
     /// Set the new cvar to this at once (`Cvar_SetValue`), in order with the
     /// lines around it.
     SetNow(f32),
+    /// Print the new cvar's value at once, as typing it bare does.
+    EchoNow,
     /// Run this line through `pfnClientCmd`, after what is already queued.
     Queue(String),
-    /// An argument the queued line could not carry safely.
-    Refused,
+    /// Arguments the queued line could not carry as typed.
+    Refused(Refusal),
 }
 
+/// Why arguments were not passed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refusal {
+    /// A quote, a `;` or a control character, which could end the quoted
+    /// argument or the command.
+    Character,
+    /// The line would pass [`MAX_QUEUED_LINE`] and the engine would cut it.
+    TooLong,
+    /// An argument was not UTF-8 text, so it came back from the console
+    /// with U+FFFD in place of its bytes and would not be passed on as typed.
+    NotText,
+}
+
+/// The longest line `Cbuf_Execute` runs whole: it copies a line into 1,024
+/// bytes with its terminating zero, cutting the rest.
+const MAX_QUEUED_LINE: usize = 1023;
+
 /// What to do with `args` for a new name `new` of kind `target`: a number
-/// for a cvar is set at once, anything else is queued as a line.
+/// for a cvar is set at once, a bare cvar shows its value at once, anything
+/// else is queued as a line.
 fn forward(new: &str, target: Target, args: &[String]) -> Forward {
+    if args.is_empty() && target == Target::Cvar {
+        return Forward::EchoNow;
+    }
     if target == Target::Cvar
         && let Some(value) = args.first().and_then(|arg| number(arg))
     {
         return Forward::SetNow(value);
     }
     match queued_line(new, args) {
-        Some(line) => Forward::Queue(line),
-        None => Forward::Refused,
+        Ok(line) => Forward::Queue(line),
+        Err(why) => Forward::Refused(why),
     }
 }
 
-/// `arg` as a finite number, or `None` (`inf` and `nan` included, which
-/// `Cvar_SetValue` would write as text the engine reads back differently).
+/// `arg` as a number `Cvar_SetValue` stores exactly, or `None`: `inf`, `nan`,
+/// a value outside `i32` (the engine casts it to `int` first), and a value
+/// whose engine text reads back as another number (`0.0000005` would be
+/// written `0`, `0.1234567` as `0.123457`). Those go through the queue
+/// instead, as the text typed.
 fn number(arg: &str) -> Option<f32> {
-    arg.parse::<f32>().ok().filter(|value| value.is_finite())
+    let value = arg.parse::<f32>().ok()?;
+    let in_range = value.is_finite() && value.abs() < 2_147_483_648.0;
+    (in_range && set_value_text(value).parse::<f32>() == Ok(value)).then_some(value)
 }
 
-/// `new` with every argument in quotes and a newline, or `None` when an
-/// argument holds a quote, a `;` or a control character: the tokenizer has
-/// no escapes, so a quote would end the quoted argument, and a `;` or a
-/// newline could end the command and start one the player never typed.
-fn queued_line(new: &str, args: &[String]) -> Option<String> {
+/// The text `Cvar_SetValue` writes for `value`: `%d` of the value cut to an
+/// `int` when it is within 0.000001 of it, `%f` otherwise (both builds;
+/// `tools/verify_cmd_list_slots.py`). `value` must be inside `i32`.
+fn set_value_text(value: f32) -> String {
+    // Truncates toward zero, as the engine's `(int)` cast does.
+    let whole = value as i32;
+    if f64::from(value - whole as f32).abs() < 0.000_001 {
+        whole.to_string()
+    } else {
+        format!("{:.6}", f64::from(value))
+    }
+}
+
+/// `new` with every argument in quotes and a newline, or why not: the
+/// tokenizer has no escapes, so a quote would end the quoted argument and a
+/// `;` or a newline could end the command and start one the player never
+/// typed; a line past [`MAX_QUEUED_LINE`] would be cut; and an argument with
+/// U+FFFD was not text the console could hand on as typed.
+fn queued_line(new: &str, args: &[String]) -> Result<String, Refusal> {
     let mut line = new.to_string();
     for arg in args {
+        if arg.contains('\u{FFFD}') {
+            return Err(Refusal::NotText);
+        }
         if arg.chars().any(|c| c == '"' || c == ';' || c.is_control()) {
-            return None;
+            return Err(Refusal::Character);
         }
         line.push_str(&format!(" \"{arg}\""));
     }
+    if line.len() > MAX_QUEUED_LINE {
+        return Err(Refusal::TooLong);
+    }
     line.push('\n');
-    Some(line)
+    Ok(line)
 }
 
-/// The line printed when [`forward`] refuses a row's arguments.
-fn refusal(row: Row) -> String {
+/// The line printed, and logged, when [`forward`] refuses a row's arguments.
+fn refusal(row: Row, why: Refusal) -> String {
+    let reason = match why {
+        Refusal::Character => "an argument holds a quote, a ; or a control character",
+        Refusal::TooLong => "the line would be too long for the console",
+        Refusal::NotText => "an argument is not text the console can pass on",
+    };
     format!(
-        "{} was not passed on to {}: an argument holds a quote, a ; or a control character.\n",
+        "{} was not passed on to {}: {reason}. Nothing was set.\n",
         row.old, row.new
     )
+}
+
+/// The engine's answer to a cvar typed bare: its name and its text.
+fn echo(new: &str, text: &str) -> String {
+    format!("\"{new}\" is \"{text}\"\n")
 }
 
 /// The handler every old name is registered with, for the registration
@@ -206,7 +272,7 @@ pub(crate) fn install() {
             names.len(),
             names
                 .iter()
-                .filter(|name| row(name).is_some_and(forwards))
+                .filter(|name| row(name).is_some_and(is_passed_on))
                 .count()
         ))
     };
@@ -221,7 +287,7 @@ unsafe extern "C" fn command() {
     let Some(row) = row(typed) else {
         return;
     };
-    if !forwards(row) {
+    if !is_passed_on(row) {
         let text = note(row);
         crate::commands::console_print(&text);
         unsafe { crate::debug::report(&format!("old_name_notice: {}", text.trim_end())) };
@@ -250,6 +316,13 @@ fn pass_on(row: Row, target: Target, args: &[String]) -> String {
                 "the engine's function table is not available; nothing set".to_string()
             }
         }
+        Forward::EchoNow => match cvar_text(row.new) {
+            Some(text) => {
+                crate::commands::console_print(&echo(row.new, &text));
+                format!("showed {} at once: {text}", row.new)
+            }
+            None => "the cvar's text is not available; nothing shown".to_string(),
+        },
         Forward::Queue(line) => {
             let queued = CString::new(line.as_str()).is_ok_and(|c| crate::engine::client_cmd(&c));
             if queued {
@@ -258,9 +331,10 @@ fn pass_on(row: Row, target: Target, args: &[String]) -> String {
                 "the engine's function table is not available; nothing run".to_string()
             }
         }
-        Forward::Refused => {
-            crate::commands::console_print(&refusal(row));
-            "refused: an argument holds a quote, a ; or a control character".to_string()
+        Forward::Refused(why) => {
+            let text = refusal(row, why);
+            crate::commands::console_print(&text);
+            text.trim_end().to_string()
         }
     }
 }
@@ -268,19 +342,38 @@ fn pass_on(row: Row, target: Target, args: &[String]) -> String {
 /// Whether `new` is a cvar the engine knows; a command otherwise (or when
 /// the engine's function table is not there yet, when nothing runs anyway).
 fn target(new: &str) -> Target {
-    let Some(engfuncs) = crate::engine::engfuncs() else {
-        return Target::Command;
-    };
-    let Ok(name) = CString::new(new) else {
-        return Target::Command;
-    };
-    // Safety: the engine's own lookup by name; it returns null for a name
-    // that is no cvar.
-    if unsafe { (engfuncs.pfn_get_cvar_pointer)(name.as_ptr()) }.is_null() {
+    if cvar_named(new).is_null() {
         Target::Command
     } else {
         Target::Cvar
     }
+}
+
+/// The engine's cvar called `new`, or null when there is none (or no
+/// function table yet).
+fn cvar_named(new: &str) -> *mut crate::engine::CvarSPartial {
+    let Some(engfuncs) = crate::engine::engfuncs() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(name) = CString::new(new) else {
+        return std::ptr::null_mut();
+    };
+    // Safety: the engine's own lookup by name; it returns null for a name
+    // that is no cvar.
+    unsafe { (engfuncs.pfn_get_cvar_pointer)(name.as_ptr()) }
+}
+
+/// The text the cvar `new` holds now, or `None` when there is no such cvar.
+fn cvar_text(new: &str) -> Option<String> {
+    let cvar = cvar_named(new);
+    // Safety: a non-null pointer is a cvar the engine keeps for the session;
+    // its `string` is the engine's own copy of the value.
+    let text = (!cvar.is_null()).then(|| unsafe { (*cvar).string })?;
+    (!text.is_null()).then(|| {
+        unsafe { std::ffi::CStr::from_ptr(text) }
+            .to_string_lossy()
+            .into_owned()
+    })
 }
 
 /// Sets the cvar `new` to `value` through the engine's `Cvar_SetValue`. False
@@ -344,7 +437,7 @@ mod tests {
 
     #[test]
     fn a_plain_rename_is_passed_on_with_a_deprecation_line() {
-        assert!(forwards(bob()));
+        assert!(is_passed_on(bob()));
         assert_eq!(
             deprecation(bob(), Target::Cvar),
             "ds_view_use_cl_bob is deprecated: it now sets ds_view_follow_cl_bob. Use the new name.\n"
@@ -375,6 +468,25 @@ mod tests {
         );
     }
 
+    /// `Cvar_SetValue` writes a value within 0.000001 of a whole number as
+    /// that number, and any other with six decimals, so these would be
+    /// stored as another number: they are queued as typed instead.
+    #[test]
+    fn a_number_the_engine_would_store_differently_is_queued() {
+        let new = bob().new;
+        for word in ["0.0000005", "1.0000004", "0.1234567", "3000000000"] {
+            assert_eq!(
+                forward(new, Target::Cvar, &args(&[word])),
+                Forward::Queue(format!("ds_view_follow_cl_bob \"{word}\"\n")),
+                "{word}"
+            );
+        }
+        assert_eq!(set_value_text(1.0), "1");
+        assert_eq!(set_value_text(-2.0), "-2");
+        assert_eq!(set_value_text(0.25), "0.250000");
+        assert_eq!(set_value_text(-0.5), "-0.500000");
+    }
+
     #[test]
     fn a_plain_rename_queues_the_new_name_with_the_same_arguments() {
         let new = bob().new;
@@ -396,15 +508,16 @@ mod tests {
         }
     }
 
-    /// Typed bare, the new name runs bare: a cvar echoes its value.
+    /// Typed bare, a cvar shows its value at once, as the engine prints it,
+    /// rather than after the rest of a cfg has run; a command runs bare.
     #[test]
-    fn no_arguments_runs_the_new_name_bare() {
-        for target in [Target::Cvar, Target::Command] {
-            assert_eq!(
-                forward(bob().new, target, &[]),
-                Forward::Queue("ds_view_follow_cl_bob\n".to_string())
-            );
-        }
+    fn no_arguments_shows_a_cvar_at_once_and_runs_a_command_bare() {
+        assert_eq!(forward(bob().new, Target::Cvar, &[]), Forward::EchoNow);
+        assert_eq!(echo(bob().new, "1"), "\"ds_view_follow_cl_bob\" is \"1\"\n");
+        assert_eq!(
+            forward(bob().new, Target::Command, &[]),
+            Forward::Queue("ds_view_follow_cl_bob\n".to_string())
+        );
     }
 
     /// A quote would end the quoted argument and a `;` or a newline the
@@ -422,19 +535,49 @@ mod tests {
         ] {
             assert_eq!(
                 forward(new, Target::Command, &args(&["ok", word])),
-                Forward::Refused,
+                Forward::Refused(Refusal::Character),
                 "{word:?}"
             );
             assert_eq!(
                 forward(new, Target::Cvar, &args(&[word])),
-                Forward::Refused,
+                Forward::Refused(Refusal::Character),
                 "{word:?}"
             );
         }
-        assert!(
-            refusal(bob())
-                .starts_with("ds_view_use_cl_bob was not passed on to ds_view_follow_cl_bob: ")
+        assert_eq!(
+            refusal(bob(), Refusal::Character),
+            "ds_view_use_cl_bob was not passed on to ds_view_follow_cl_bob: an argument holds a quote, a ; or a control character. Nothing was set.\n"
         );
+    }
+
+    /// `Cbuf_Execute` cuts a line past 1,023 bytes, so a longer one would
+    /// run cut short.
+    #[test]
+    fn a_line_too_long_for_the_console_is_refused() {
+        let new = bob().new;
+        // `new`, a space and two quotes around the argument.
+        let fits = "x".repeat(MAX_QUEUED_LINE - new.len() - 3);
+        assert!(matches!(
+            forward(new, Target::Command, &args(&[&fits])),
+            Forward::Queue(line) if line.len() == MAX_QUEUED_LINE + 1
+        ));
+        let over = format!("{fits}x");
+        assert_eq!(
+            forward(new, Target::Command, &args(&[&over])),
+            Forward::Refused(Refusal::TooLong)
+        );
+        assert!(refusal(bob(), Refusal::TooLong).contains(": the line would be too long"));
+    }
+
+    /// `cmd_list::argv` reads an argument that is not UTF-8 with U+FFFD in
+    /// place of its bytes, which would not pass on what was typed.
+    #[test]
+    fn an_argument_that_was_not_text_is_refused() {
+        assert_eq!(
+            forward(bob().new, Target::Command, &args(&["caf\u{FFFD}"])),
+            Forward::Refused(Refusal::NotText)
+        );
+        assert!(refusal(bob(), Refusal::NotText).contains(": an argument is not text"));
     }
 
     /// Its new name hides only the MG prompt, so passing `1` on would bring
@@ -442,7 +585,7 @@ mod tests {
     #[test]
     fn the_hide_hints_row_is_never_passed_on() {
         let hints = row("DS_HUD_HIDE_HINTS").unwrap();
-        assert!(!forwards(hints));
+        assert!(!is_passed_on(hints));
         let text = note(hints);
         assert!(
             text.starts_with("ds_hud_hide_hints is now ds_hud_hide_mg_hint, "),

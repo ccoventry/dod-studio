@@ -264,11 +264,13 @@ pub type ConsolePrintFn = unsafe extern "C" fn(text: *const c_char);
 /// still points at the wrapper each build is known to have.
 pub type CenterPrintFn = unsafe extern "C" fn(text: *const c_char);
 /// Slot 37, `Cvar_SetValue(name, value)`: sets a cvar at once, writing a
-/// whole number as `%d` and any other as `%f`, then `Cvar_Set`. DoD's
-/// `client.dll` calls it 7 times (`call [gEngfuncs+0x94]`, `_cl_minimap` at
-/// `+0x2293b`, `scr_ofsx` at `+0x4f2e8`), and on both engine builds the
-/// slot's function pushes `"%d"` and ends in `Cvar_Set`
-/// (`tools/verify_cmd_list_slots.py`).
+/// value within 0.000001 of a whole number as `%d` and any other as `%f`,
+/// then `Cvar_Set`. DoD's `client.dll` calls it 7 times
+/// (`call [gEngfuncs+0x94]`, `_cl_minimap` at `+0x2293b`, `scr_ofsx` at
+/// `+0x4f2e8`), and on both engine builds the slot's function pushes `"%d"`
+/// and calls the `Cvar_Set` that pushes "Cvar_Set: variable %s not found"
+/// (`tools/verify_cmd_list_slots.py`; the `"%f"` branch and the 1e-6 were
+/// read by hand from the same functions).
 pub type CvarSetValueFn = unsafe extern "C" fn(name: *const c_char, value: f32);
 pub type CmdArgcFn = unsafe extern "C" fn() -> i32;
 pub type CmdArgvFn = unsafe extern "C" fn(arg: i32) -> *const c_char;
