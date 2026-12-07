@@ -29,13 +29,16 @@ game never writes one into the user's `config.cfg`, matching the pipeline's
 standing "user `.cfg` files are never written" rule (`CLAUDE.md`).
 
 A setting changes nothing about what a demo looks or sounds like by default
-(#1740): only a straight fix for a bug defaults to `1` (#467's fix for
-`gl_spriteblend 0` set before a demo loads, the restored gunshots), and
-anything else that changes the picture or the sound defaults to `0`, however
-much of an improvement it seems (hiding part of the HUD, the death cam, the
-pixel-perfect crosshair). Making a demo show what the recording player saw
-does not count as a fix. A setting that changes neither (a resizable window,
-how fast a demo loads, the Load Demo list) may default to `1`.
+(#1740, #1822): anything that changes the picture or the sound defaults to
+`0` and has its own cvar, bug fix or not, however much of an improvement it
+seems (hiding part of the HUD, the death cam, the pixel-perfect crosshair).
+Only crash, stability and function fixes that change neither default on, and
+so may a setting of Studio's own that changes neither (a resizable window,
+how fast a demo loads, the Load Demo list) and a setting that acts only on
+files the user installed (HD textures, map cfgs and lighting). Not built yet:
+some fixes are still on, most with no cvar, until #1822 flips them (the list
+is on #1822), among them the restored gunshots and #467's fix for
+`gl_spriteblend 0` set before a demo loads. The rule and its reasons are in `CLAUDE.md`, "Stock look by default".
 `Commands.txt` marks the ones on by default "(on by default)". Match POV, the
 sniper scope and the hint box default to `0` for this reason (#1770).
 
@@ -791,6 +794,8 @@ Save. A button's `Command` can be a VCR command (`play`, `pause`, `faster`,
 or `engine <console command>`. See `src/studio_panel.rs` (#408).
 
 ## Stock settings the hook extends
+
+These are on today with no `ds_` setting, against the rule (`CLAUDE.md`, "Stock look by default"): a stock cvar is not a fix's switch. The weapon list moves behind a `ds_` cvar that defaults to `0` when #1822 is built, and the red crosshair behind `ds_hud_crosshair_dynamic` (default `0`) when #1823 is.
 
 - **`hud_fastswitch 1` also keeps the weapon list hidden in demo playback (#1032).** A POV demo replays the player's number keys, and the game's own `SelectSlot` opens the weapon list even with fast switch when the key's slot holds two weapons. In DoD that happens to the grenade key after a primed grenade is caught with USE: the caught one becomes a weapon of its own beside the class's grenade. While a demo plays with `hud_fastswitch 1`, the hook skips drawing the list (one code byte in `CHudAmmo::DrawWeaponList`); the weapon still switches as recorded. With `hud_fastswitch 0` playback shows the list as the player saw it, and live play is unchanged either way. `ds_debug_status` gets a `weapon list:` line once it has hidden it. `goldsrc-hooks/src/weapon_list.rs`.
 - **`cl_dynamic_xhair 1` also opens a POV demo's red crosshair while its recorder runs.** With `cl_xhair_style 0`, the game widens the gap above 105 u/s from a velocity only its own prediction writes, and prediction does not run while a demo plays, so a POV demo kept the resting gap however fast the recorder ran. While a POV demo plays, the hook hands the game's gap function the velocity the demo recorded for the view, for that one call; the weapon, the bipod and sandbag, grenades and rockets (a fixed 4 px) and `cl_dynamic_xhair 0` (a fixed 4 px) are the game's own as before. HLTV demos follow the watched player through `ds_spec_match_pov` (#308), and live play is unchanged. `ds_debug_status` gets a `POV demo red crosshair:` line while a POV demo plays. `goldsrc-hooks/src/pov_crosshair_gap.rs`, [`goldsrc_crosshair.md`](goldsrc_crosshair.md) §2.
