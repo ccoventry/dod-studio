@@ -434,17 +434,18 @@ snapshot after his speed reaches 0. So the camera goes level for the whole
 crawl, the engine's interpolation sliding it there and back over
 `ex_interp` at each end. A standing or crouched player's 0.0 is left alone.
 
-A prone player lying still at exactly 0.0 is filled in too. Across the 81
-POV demos of the survey below there are 50 such runs, all but two under 0.1
-s, nearly all the first snapshots of a `get_down` from a standstill; the
-longest, 0.24 s, was really level. In the 34 demos kept, the player's own
-view is off level on those frames (136 frames: median 3.13 degrees, p90
-7.88), and the straight line below brings them to 0.11 (p90 0.94). HLTV
-demos have longer ones no POV shows (player 10 in `wsod25_ply2_m1_h1_hltv`
-goes prone on the spot at 6:04:79 and lies still at 0, gait `prone_idle`,
-until he crawls at 6:17:22); with no view to check them against they are
-filled in the same way, so the camera turns slowly toward the crawl's end
-pitch while he still lies there.
+A prone player not moving at exactly 0.0 comes in two kinds, scored apart
+from the crawl in the survey below (125 frames in its kept demos). 89 are
+the first snapshots of a `get_down` from a standstill: the player's own
+view is off level there (median 3.54 degrees, p90 7.88), and the straight
+line below brings them to 0.21 (p90 0.93), so they count as sent as 0. 36
+have him lying still in a prone aim (`prone_idle`): his own view is level
+there to within the game's own (median 0.03, p90 0.44), so they are left as
+sent. HLTV demos have long ones of those: player 10 in
+`wsod25_ply2_m1_h1_hltv` goes prone on the spot at 6:04:79 and lies still
+at 0 with his mouse untouched (yaw 182.263 on all 376 snapshots) until he
+crawls at 6:17:22; filled in, the camera drifted about 1.9 degrees toward
+the crawl's end pitch while he lay there.
 
 The yaw sways too, about ±3 degrees per crawl cycle, but that is DoD
 swaying the player's own `cl_viewangles`: POV shows the same sway, and the
@@ -463,7 +464,10 @@ probe's rows:
 
 - **Frames scored:** a recorded view at prone eye height (`view_ofs[2]`
   -6) whose newest own-entity snapshot is prone (the hook's `is_prone` on
-  the model's labels) with its body pitch exactly 0.
+  the model's labels) with its body pitch exactly 0 and him moving (his
+  origin moved across the ground since his last snapshot, or gait
+  `prone_forward`). The frames of a player not moving at 0 are scored apart
+  (above).
 - **Error:** the recorded view pitch against the camera pitch each way
   gives (-3 x the body pitch it fills in), taken at that newest snapshot's
   time, without the engine's interpolation.
@@ -474,9 +478,10 @@ probe's rows:
 81 POV demos tried (the WSOD25 group and player POVs of six dicE players
 and the `solifotw-*` set); 42 have prone frames at pitch 0, 8 of those are
 dropped as stale, and 34 are kept: 19 players, five of them dicE (element's
-demos were all dropped or had none). 11,899 frames, weighted by frame, so
-the five dicE players give 45% of them. Error against the recorded view
-pitch in degrees:
+demos were all dropped or had none); a 35th, `solifotw-m00cat2`, has still
+frames only. 11,899 moving frames, weighted by frame, so the five dicE
+players give 45% of them. Error against the recorded view pitch in
+degrees:
 
 | fill-in | median | p90 | p99 | max |
 | --- | --- | --- | --- | --- |
@@ -496,33 +501,49 @@ demos.
 
 The next real pitch is ahead of playback, so the look-ahead read of the
 `.dem` (#1154, above) keeps each player's resumes: the `svc_time` and pitch
-of every snapshot that ends a run sent as 0 in the small hull (it has no
-labels, so most of them are a crouched player's level crossings, which are
-never asked for). Each frame, from `V_CalcRefdef`'s trampoline, the fix
-keeps the watched player's snapshots from just before the engine's draw
-time on, twice over: as sent and as they should have been. A snapshot sent
-as 0 while prone (judged from its own hull, body and gait) gets a straight
-line from the last real pitch to the resume, by time, and the line stays
-for the run: when the resume only comes into view part way (a run over 8 s,
-the look-ahead landing mid-crawl, a lookup that misses once), the line
-starts there, from the pitch the camera showed, so it never jumps. It
-finds the two snapshots either side of the time the engine draws him (the
-clock minus `ex_interp`) and shows the pitch part way between their filled-in
-ones. Where the two were sent with different pitches (a crawl's first or
-last snapshot), how far along is read off the engine's own drawn pitch, and
-a drawn pitch that lies between the pair before or after is taken as drawn
-from that pair: the engine's draw time runs up to a snapshot from the
-clock's (by the clock alone the camera dipped 0.8 degrees for two frames at
-a crawl's start on PRE, and 1.5 degrees for a frame each time a crawl's 0
-flickered in at 100 updates a second on POST). A frame with no zeroed
-snapshot around it keeps exactly the engine's value, and a draw time older
-than anything kept is left alone.
+of every snapshot that ends a run sent as 0 in the small hull while his
+origin moves (it has no labels, so many of them are a crouched player's
+level crossings, which are never asked for; in `wsod25_grp2_h1_hltv` 164 of
+the 229 ends a probe dump counts, the reader's 225 less a few runs it
+forgets when the player drops out of the snapshots). Each frame, from
+`V_CalcRefdef`'s trampoline, the fix keeps the watched player's snapshots
+from just before the engine's draw time on, twice over: as sent and as they
+should have been. A snapshot sent as 0 while prone and moving (judged from
+its own hull, body, gait and origin) gets a straight line from the last
+real pitch to the resume, by time, and the line stays for the run: when the
+resume only comes into view part way (a run over 8 s, the look-ahead
+landing mid-crawl, a lookup that misses once), or the end it had passed
+over 0.1 s ago with him still crawling (the lookup runs up to a snapshot
+behind, so after a one-snapshot pause it can give the pause itself), the
+line starts there, from the pitch the camera showed, so it never jumps. An
+end not after the snapshot is never taken.
 
-The pitch as sent is read from the engine's position history (`ph`, the
-newest entry), not from `curstate.angles`: by the time a frame reads it,
-`curstate`'s pitch has been rewritten (a sent 359.10 read back as 0.30, a
-third of it with the sign flipped; which code does it is not pinned down),
-while the history entry reads 359.10. The pitch is written into `+0xb54`
+The snapshots are the engine's position history (`cl_entity_t::ph`), on its
+own clock: `CL_UpdatePositions` pushes an entry with the snapshot's
+`curstate.animtime`, not `msg_time` (0.007 s earlier at the median, up to
+0.041), and none when the animtime did not change (to 1 ms; 100 of 1,712
+logged snapshots). The fix finds the two entries either side of the time
+the engine draws him (the clock minus `ex_interp`) and shows the pitch part
+way between their filled-in ones. Where the two were sent with different
+pitches (a crawl's first or last snapshot), how far along is read off the
+engine's own drawn pitch; two sent alike hold a drawn pitch equal to what
+they sent, by the clock. A drawn pitch that the clock's pair doesn't hold
+but the pair before or after does is taken as drawn from that pair: the
+engine's draw time runs up to a snapshot from the estimate (by the clock
+alone the camera dipped 0.8 degrees for two frames at a crawl's start on
+PRE, and 1.5 degrees for a frame each time a crawl's 0 flickered in at 100
+updates a second on POST). A frame with no zeroed snapshot around it keeps
+exactly the engine's value. A draw time older than anything kept (after a
+seek or a switch of player only the newest is) is left alone, unless that
+snapshot is filled in and the engine already draws what it sent: then it
+gets the filled-in pitch at once.
+
+The pitch as sent is read from the position history, not from
+`curstate.angles`: right after the push `CL_ProcessEntityUpdate` divides a
+player's `curstate.angles[PITCH]` by -3 (PRE `hw.dll+0x1207c`..`+0x1208b`,
+an x87 `fdiv` by -3.0; POST `+0x19feb0`..`+0x19fec9`, `divsd`), so a sent
+359.10 reads back from `curstate` as 0.30 and from the history as 359.10.
+The pitch is written into `+0xb54`
 for `client.dll`'s `V_CalcRefdef` and put back right after it, before his
 body draws: nothing in `client.dll` is patched, and the body still lies as
 the server sent it.
@@ -539,13 +560,14 @@ starts over without counting as a seek. Under `playdemo` the demo player's
 clock doesn't run, so the resumes can't be placed and every crawl holds the
 last real pitch; `ds_debug_status` says so. `ds_debug_log_weapon_model 1`
 logs when a fill-in starts and ends, each new line, each start-over, and
-per snapshot the camera pitch the engine drew and the one put in its place.
+per snapshot (the first 100 of each crawl) the camera pitch the engine drew
+and the one put in its place.
 
 ### Not covered
 
 - **The pitch between the two ends.** The straight line is a guess: a
   player who looks down and back up mid-crawl shows neither (the p99 and
-  max above; `solifotw-hopper2` crawls looking far down and turns, 12.7
+  max above; `solifotw-hopper2` crawls looking far down and turns, 12.02
   degrees median even with the fix).
 - **The recording rate.** The resumes come at the server's snapshot rate,
   so the end of a crawl is as sharp as the demo is.

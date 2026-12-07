@@ -51,13 +51,14 @@ pub struct Timeline {
     /// hook names them from the model it draws him with.
     pub body_changes: Vec<Vec<(f32, u16)>>,
     /// For each player slot, every snapshot that ends a run of small-hull
-    /// snapshots sent at pitch 0, which is how the server sends a prone
-    /// player who is moving (#1892): (`svc_time`, the body pitch that
-    /// snapshot sends, 0..360 as decoded), in order. The file has no labels
-    /// to tell prone from crouched: a crouched player whose pitch crosses
-    /// exactly level ends a run the same way, with a real pitch, so most of
-    /// these are a crouched player's (232 of the 296 in
-    /// `wsod25_grp2_h1_hltv`), and only the run the hook asks about matters.
+    /// snapshots sent at pitch 0 while his origin moves across the ground,
+    /// which is how the server sends a prone player who is moving (#1892):
+    /// (`svc_time`, the body pitch that snapshot sends, 0..360 as decoded),
+    /// in order. The end is a snapshot with a real pitch, or one at 0 with
+    /// him standing still (lying still at 0 is a level look). The file has
+    /// no labels to tell prone from crouched: a crouched player moving with
+    /// his pitch exactly level ends a run the same way, so many of these are
+    /// a crouched player's, and only the run the hook asks about matters.
     pub pitch_resumes: Vec<Vec<(f32, f32)>>,
     /// The recorder's stair smoothing on every network frame from his first
     /// living one, as his client drew it: a POV demo's; empty for an HLTV
@@ -236,6 +237,10 @@ struct Slot {
     sequence: u16,
     /// `angles[0]`, the body's pitch.
     pitch: f32,
+    /// `origin[0]`, `origin[1]`: where he is across the ground.
+    across: [f32; 2],
+    /// Where he was across the ground at his last snapshot.
+    noted_across: Option<[f32; 2]>,
     /// Whether his last snapshot was in the small hull with a pitch of
     /// exactly 0.
     pitch_zeroed: bool,
@@ -375,6 +380,11 @@ impl Reader {
         if let Some(z) = field(delta, "origin[2]") {
             slot.z = f32::from_bits(z);
         }
+        for (axis, name) in ["origin[0]", "origin[1]"].into_iter().enumerate() {
+            if let Some(v) = field(delta, name) {
+                slot.across[axis] = f32::from_bits(v);
+            }
+        }
         if let Some(h) = field(delta, "usehull") {
             slot.small_hull = h == 1;
         }
@@ -395,6 +405,7 @@ impl Reader {
                 slot.older = None;
                 slot.newest = None;
                 slot.pitch_zeroed = false;
+                slot.noted_across = None;
                 continue;
             }
             if slot.recorded_sequence != Some(slot.sequence) {
@@ -484,11 +495,16 @@ fn recorded_view(view: &dem::types::RefParams) -> Sample {
 
 impl Slot {
     /// Notes this snapshot's pitch: the end of a run sent at pitch 0 in the
-    /// small hull (`spectator_eye::crawl_pitch_sent_as_zero`, the hook's own
-    /// rule with the small hull for prone, #1892), when it is one: when, and
-    /// the pitch it sends.
+    /// small hull while he moves (`spectator_eye::prone_pitch::sent_as_zero`,
+    /// the hook's own rule with the small hull for prone and his origin for
+    /// moving, #1892), when it is one: when, and the pitch it sends.
     fn note_pitch(&mut self, time: f32) -> Option<(f32, f32)> {
-        let zeroed = crate::spectator_eye::crawl_pitch_sent_as_zero(self.small_hull, self.pitch);
+        let moved = self
+            .noted_across
+            .is_some_and(|was| crate::spectator_eye::prone_pitch::moved_across(was, self.across));
+        self.noted_across = Some(self.across);
+        let zeroed =
+            crate::spectator_eye::prone_pitch::sent_as_zero(self.small_hull, moved, self.pitch);
         let ended = (self.pitch_zeroed && !zeroed).then_some((time, self.pitch));
         self.pitch_zeroed = zeroed;
         ended
@@ -620,11 +636,27 @@ mod tests {
         assert_eq!(t.next_pitch_resume(0, 9.0, 12.0), None);
     }
 
-    /// One snapshot of a slot: in the small hull or not, at what pitch.
+    /// One snapshot of a slot: in the small hull or not, at what pitch,
+    /// a unit further across the ground than the last.
     fn note(slot: &mut Slot, time: f32, small_hull: bool, pitch: f32) -> Option<(f32, f32)> {
+        slot.across[0] += 1.0;
         slot.small_hull = small_hull;
         slot.pitch = pitch;
         slot.note_pitch(time)
+    }
+
+    #[test]
+    fn a_run_sent_at_pitch_0_ends_when_he_stops_moving() {
+        let mut slot = Slot::default();
+        assert_eq!(note(&mut slot, 1.0, true, 357.0), None);
+        assert_eq!(note(&mut slot, 1.1, true, 0.0), None);
+        // Lying still at 0 is a level look: the run ends there, at 0.
+        slot.small_hull = true;
+        slot.pitch = 0.0;
+        assert_eq!(slot.note_pitch(1.2), Some((1.2, 0.0)));
+        // Still at 0 is no run of its own.
+        assert_eq!(slot.note_pitch(1.3), None);
+        assert_eq!(note(&mut slot, 1.4, true, 2.0), None);
     }
 
     #[test]

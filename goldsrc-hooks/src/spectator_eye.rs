@@ -70,7 +70,7 @@
 //! his body is drawn.
 
 mod crouch;
-mod prone_pitch;
+pub(crate) mod prone_pitch;
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -136,8 +136,22 @@ thread_local! {
     /// The body pitch `before_calc_refdef` lent the in-eye camera, and the
     /// entity it lent it to, for `after_calc_refdef` to put back.
     static LENT_PITCH: Cell<Option<(*mut ClEntityS, f32)>> = const { Cell::new(None) };
-    /// The restart count and line `log_crawl_pitch` last logged.
-    static CRAWL_LOG: RefCell<(u32, String)> = const { RefCell::new((0, String::new())) };
+    /// What `log_crawl_pitch` last logged.
+    static CRAWL_LOG: RefCell<CrawlLog> = const {
+        RefCell::new(CrawlLog {
+            restarts: 0,
+            line: String::new(),
+            snapshots: 0,
+        })
+    };
+}
+
+/// What [`log_crawl_pitch`] last logged: the restart count, the line, and
+/// how many snapshots of this crawl.
+struct CrawlLog {
+    restarts: u32,
+    line: String,
+    snapshots: u32,
 }
 
 /// Whether these replicated fields say the player is prone.
@@ -368,52 +382,20 @@ fn fill_in_crawl_pitch(time: f64) {
     // Safety: the engine's entity for this frame, non-null
     // (`watched_entity`), on the engine's thread.
     let entity = unsafe { &mut *player };
-    let state = &entity.curstate;
-    let is_new = PRONE_PITCH.with(|hold| hold.borrow().is_new(target, state.msg_time));
-    // `PRONE` is set from `HUD_Frame`, before this frame's packets are read,
-    // so a snapshot just in is judged from its own hull, body and gait. Only
-    // a new one is looked at: one already noted is skipped.
-    let prone = is_new && snapshot_is_prone(entity.model, state);
-    // The pitch as sent, from the position history the engine interpolates
-    // from: `curstate.angles` has been rewritten by then.
-    let (history_time, history_angles) = entity.newest_position();
-    let newest = prone_pitch::Snapshot {
-        msg_time: state.msg_time,
-        pitch: history_angles.x,
-        prone,
-    };
-    let view = crate::lookahead::timeline(f64::from(newest.msg_time));
-    // Only a snapshot sent as 0 needs the end of its run.
-    let resume = view
-        .as_ref()
-        .filter(|_| is_new && prone_pitch::PronePitch::wants_resume(&newest))
-        .and_then(|view| {
-            view.next_pitch_resume(target, newest.msg_time, prone_pitch::RESUME_AHEAD_SECONDS)
-        })
-        .map(|(time, pitch)| prone_pitch::Resume { time, pitch });
-    let frame = prone_pitch::Frame {
-        time,
-        interp: f64::from(ex_interp_seconds()),
-        target,
-        newest,
-        resume,
-        drawn: entity.angles.x,
-        drawn_origin: [entity.origin.x, entity.origin.y, entity.origin.z],
-        clock_offset: view.as_ref().map(crate::lookahead::View::svc_offset),
-    };
     let logging = crate::anim_fix::LOG_HELD_MODELS.load(Ordering::Relaxed);
-    let (pitch, filling, restarts, line) = PRONE_PITCH.with(|hold| {
+    let (frame, is_new, pitch, filling, restarts, line) = PRONE_PITCH.with(|hold| {
         let mut hold = hold.borrow_mut();
+        let (frame, is_new) = crawl_frame(&mut hold, time, target, entity);
         let pitch = hold.body_pitch(&frame);
         let line = logging.then(|| hold.describe_line());
-        (pitch, hold.filling(), hold.restarts(), line)
+        (frame, is_new, pitch, hold.filling(), hold.restarts(), line)
     });
     note_filling(filling, time);
     if let Some(line) = line {
         let snapshot = is_new.then_some(CrawlSnapshot {
-            msg_time: newest.msg_time,
-            history_time,
-            sent: newest.pitch,
+            time: frame.newest.time,
+            msg_time: frame.newest.msg_time,
+            sent: frame.newest.pitch,
             drawn: frame.drawn,
             lent: pitch,
         });
@@ -425,75 +407,152 @@ fn fill_in_crawl_pitch(time: f64) {
     }
 }
 
+/// What the crawl pitch works from this frame, and whether its newest
+/// snapshot is one `hold` has not noted. Starts `hold`'s frame first (a
+/// switch of player, a seek or a teleport starts it over), so a seek
+/// noticed on a frame that brings no new snapshot still has the one it
+/// holds judged afresh.
+fn crawl_frame(
+    hold: &mut prone_pitch::PronePitch,
+    time: f64,
+    target: i32,
+    entity: &ClEntityS,
+) -> (prone_pitch::Frame, bool) {
+    let state = &entity.curstate;
+    let drawn_origin = [entity.origin.x, entity.origin.y, entity.origin.z];
+    let view = crate::lookahead::timeline(f64::from(state.msg_time));
+    let clock_offset = view.as_ref().map(crate::lookahead::View::svc_offset);
+    hold.begin_frame(target, time, drawn_origin, clock_offset);
+    // The snapshot as the engine interpolates it: the position history's
+    // newest entry, its pitch as sent (`curstate`'s has been divided by -3,
+    // `engine/sdk.rs`).
+    let (history_time, history_origin, history_angles) = entity.newest_position();
+    let is_new = hold.is_new(target, history_time);
+    // `PRONE` is set from `HUD_Frame`, before this frame's packets are read,
+    // so a snapshot just in is judged from its own hull, body and gait. Only
+    // a new one is looked at: one already noted is skipped.
+    let labels = is_new.then(|| snapshot_labels(entity.model, state));
+    let newest = prone_pitch::Snapshot {
+        time: history_time,
+        msg_time: state.msg_time,
+        pitch: history_angles.x,
+        prone: labels.as_ref().is_some_and(|l| l.prone),
+        crawl_body: labels.as_ref().is_some_and(|l| l.crawl_body),
+        origin: [history_origin.x, history_origin.y],
+    };
+    // Only a snapshot sent as 0 needs the end of its run.
+    let resume = view
+        .as_ref()
+        .filter(|_| is_new && hold.wants_resume(&newest))
+        .and_then(|view| {
+            view.next_pitch_resume(target, newest.msg_time, prone_pitch::RESUME_AHEAD_SECONDS)
+        })
+        .map(|(time, pitch)| prone_pitch::Resume { time, pitch });
+    let frame = prone_pitch::Frame {
+        time,
+        interp: f64::from(ex_interp_seconds()),
+        target,
+        newest,
+        resume,
+        drawn: entity.angles.x,
+        drawn_origin,
+        clock_offset,
+    };
+    (frame, is_new)
+}
+
 /// One new snapshot of the watched player, for [`log_crawl_pitch`].
 struct CrawlSnapshot {
+    /// The position history's time for it (`curstate.animtime`).
+    time: f32,
     msg_time: f32,
-    /// The position history's time for it, which should be `msg_time`.
-    history_time: f32,
     /// Body pitches: as sent, as the engine drew it, and as lent.
     sent: f32,
     drawn: f32,
     lent: Option<f32>,
 }
 
+/// Per-snapshot crawl-pitch lines logged in one crawl at most: at up to 100
+/// updates a second they would bury the rest of the log. Start-overs and
+/// line changes are always logged.
+const CRAWL_LINES_PER_CRAWL: u32 = 100;
+
 /// Logs, under `ds_debug_log_weapon_model`, what the crawl pitch did this
 /// frame: a start-over (a seek or a teleport), a new line, and on each new
-/// snapshot the camera pitch the engine drew and the one lent, in view
-/// degrees (down positive): a picture can't judge a few degrees, a log can.
+/// snapshot (up to [`CRAWL_LINES_PER_CRAWL`] a crawl) the camera pitch the
+/// engine drew and the one lent, in view degrees (down positive): a picture
+/// can't judge a few degrees, a log can.
 fn log_crawl_pitch(time: f64, restarts: u32, line: String, snapshot: Option<CrawlSnapshot>) {
-    let view = |body: f32| -3.0 * ((body + 180.0).rem_euclid(360.0) - 180.0);
+    let view = prone_pitch::view_degrees;
     let crawling = line != prone_pitch::NO_CRAWL;
     let mut lines = Vec::new();
     CRAWL_LOG.with(|logged| {
         let mut logged = logged.borrow_mut();
-        if logged.0 != restarts {
-            logged.0 = restarts;
+        if logged.restarts != restarts {
+            logged.restarts = restarts;
             lines.push(format!(
                 "spectator_eye: crawl pitch starts over (a seek or a teleport) at {time:.3}"
             ));
         }
-        if logged.1 != line {
+        if logged.line != line {
             lines.push(format!(
                 "spectator_eye: crawl pitch line {line} at {time:.3}"
             ));
-            logged.1 = line;
+            if !crawling {
+                logged.snapshots = 0;
+            }
+            logged.line = line;
+        }
+        let Some(s) = snapshot.filter(|s| crawling || s.lent.is_some()) else {
+            return;
+        };
+        logged.snapshots += 1;
+        if logged.snapshots <= CRAWL_LINES_PER_CRAWL {
+            lines.push(format!(
+                "spectator_eye: crawl pitch at {time:.3}: snapshot {:.3} (message {:.3}) sent {:.2}, drawn {:.2}, lent {}",
+                s.time,
+                s.msg_time,
+                view(s.sent),
+                view(s.drawn),
+                s.lent
+                    .map_or("nothing".to_string(), |lent| format!("{:.2}", view(lent)))
+            ));
+        } else if logged.snapshots == CRAWL_LINES_PER_CRAWL + 1 {
+            lines.push(format!(
+                "spectator_eye: crawl pitch: {CRAWL_LINES_PER_CRAWL} snapshots of this crawl logged; no more are until it ends"
+            ));
         }
     });
-    if let Some(s) = snapshot.filter(|s| crawling || s.lent.is_some()) {
-        lines.push(format!(
-            "spectator_eye: crawl pitch at {time:.3}: snapshot {:.3} (history {:.3}) sent {:.2}, drawn {:.2}, lent {}",
-            s.msg_time,
-            s.history_time,
-            view(s.sent),
-            view(s.drawn),
-            s.lent.map_or("nothing".to_string(), |lent| format!("{:.2}", view(lent)))
-        ));
-    }
     for line in lines {
         unsafe { crate::debug::report(&line) };
     }
 }
 
-/// Whether the player is prone in this entity state, from the labels of
-/// the model he is drawn with.
-fn snapshot_is_prone(model: *mut engine::ModelSPartial, state: &engine::EntityStateS) -> bool {
+/// What a snapshot's labels say for the crawl pitch.
+struct CrawlLabels {
+    /// Prone ([`is_prone`]).
+    prone: bool,
+    /// Gait `prone_forward` or body `get_down`: moving whatever his origin
+    /// does (`prone_pitch::sent_as_zero`).
+    crawl_body: bool,
+}
+
+/// Reads the labels of the model he is drawn with for this entity state.
+fn snapshot_labels(model: *mut engine::ModelSPartial, state: &engine::EntityStateS) -> CrawlLabels {
     if model.is_null() {
-        return false;
+        return CrawlLabels {
+            prone: false,
+            crawl_body: false,
+        };
     }
     let label = |index: i32| crate::anim_fix::sequence_label(model, index.max(0) as usize);
     let body = label(state.sequence);
     let gait = label(state.gaitsequence);
-    is_prone(
-        state.usehull,
-        body.as_deref().unwrap_or(""),
-        gait.as_deref().unwrap_or(""),
-    )
-}
-
-/// The rule for a body pitch sent as a crawl's 0 (#1892), for the
-/// look-ahead's reader, which has the hull but no labels.
-pub(crate) fn crawl_pitch_sent_as_zero(small_hull: bool, pitch: f32) -> bool {
-    prone_pitch::sent_as_zero(small_hull, pitch)
+    let (body, gait) = (body.as_deref().unwrap_or(""), gait.as_deref().unwrap_or(""));
+    CrawlLabels {
+        prone: is_prone(state.usehull, body, gait),
+        crawl_body: gait == "prone_forward" || body == "get_down",
+    }
 }
 
 /// Puts back the body pitch [`fill_in_crawl_pitch`] lent the in-eye camera.

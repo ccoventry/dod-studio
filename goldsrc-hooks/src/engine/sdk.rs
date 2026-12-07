@@ -466,15 +466,20 @@ pub struct ClEntityS {
 
 impl ClEntityS {
     /// The newest entry of the engine's position history (`ph`, 64 deep):
-    /// the time and angles of the latest snapshot, as the server sent them,
-    /// which the engine interpolates `angles` from. A player's
-    /// `curstate.angles[PITCH]` is not that: by the time a frame reads it,
-    /// it has been rewritten (in `wsod25_ply2_m1_h1_hltv` a sent 359.10 read
-    /// back as 0.30, a third of it with the sign flipped, #1892; which code
-    /// rewrites it is not pinned down). This entry read back 359.10.
-    pub fn newest_position(&self) -> (f32, Vec3) {
+    /// its time, origin and angles, which the engine interpolates `origin`
+    /// and `angles` from. `CL_UpdatePositions` (PRE `hw.dll+0x14f60`, POST
+    /// `+0x1a0ce0`) pushes it with the snapshot's `curstate.animtime`, not
+    /// `msg_time`, and pushes nothing when `CL_CompareTimestamps` says the
+    /// animtime did not change (to 1 ms), so it can be the snapshot before
+    /// the newest message. The angles are as the server sent them: right
+    /// after the push `CL_ProcessEntityUpdate` divides a player's
+    /// `curstate.angles[PITCH]` by -3 (PRE `hw.dll+0x1207c`..`+0x1208b`,
+    /// POST `+0x19feb0`..`+0x19fec9`), so in `wsod25_ply2_m1_h1_hltv` a sent
+    /// 359.10 reads back from `curstate` as 0.30 and from here as 359.10
+    /// (#1892).
+    pub fn newest_position(&self) -> (f32, Vec3, Vec3) {
         let entry = &self.ph[(self.current_position & 63) as usize];
-        (entry.animtime, entry.angles)
+        (entry.animtime, entry.origin, entry.angles)
     }
 }
 
