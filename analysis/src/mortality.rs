@@ -5,10 +5,13 @@ use std::time::Duration;
 /// Represents whether something is alive.
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Mortality {
+    /// Alive.
     Alive,
+    /// Dead.
     Dead,
 }
 
+/// Something that lives and dies in a demo, with its history of changes.
 pub trait MortalityState {
     /// Invoked when the [Mortality] state has changed.
     fn mortality_changed(&mut self, change: MortalityChange);
@@ -37,6 +40,7 @@ pub trait MortalityState {
             .map(|change| change.mortality())
     }
 
+    /// How long each life lasted, in order.
     fn lifespans(&self) -> Vec<Duration> {
         use std::sync::atomic::{AtomicBool, Ordering};
         static LOGGED_ONCE: AtomicBool = AtomicBool::new(false);
@@ -83,6 +87,7 @@ pub trait MortalityState {
             .lifespans
     }
 
+    /// The shortest life, or zero when there was none.
     fn min_lifespan(&self) -> Duration {
         let lifespans = self.lifespans();
         let duration = lifespans.iter().min().unwrap_or(&Duration::ZERO);
@@ -90,6 +95,7 @@ pub trait MortalityState {
         *duration
     }
 
+    /// The longest life, or zero when there was none.
     fn max_lifespan(&self) -> Duration {
         let lifespans = self.lifespans();
         let duration = lifespans.iter().max().unwrap_or(&Duration::ZERO);
@@ -97,6 +103,7 @@ pub trait MortalityState {
         *duration
     }
 
+    /// The average life, or zero when there was none.
     fn avg_lifespan(&self) -> Duration {
         let lifespans = self.lifespans();
         let num_spawns = lifespans.len();
@@ -115,14 +122,17 @@ pub trait MortalityState {
 pub struct MortalityChange(GameTime, Mortality);
 
 impl MortalityChange {
+    /// Records that the state became `mortality` at `time`.
     pub fn new(time: GameTime, mortality: Mortality) -> Self {
         Self(time, mortality)
     }
 
+    /// When the state changed.
     pub fn time(&self) -> &GameTime {
         &self.0
     }
 
+    /// The state it changed to.
     pub fn mortality(&self) -> &Mortality {
         &self.1
     }

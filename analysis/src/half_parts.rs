@@ -88,6 +88,7 @@ pub struct HalfParts<I> {
     pub recorder_name: String,
     /// The first part's hostname, if it had one.
     pub server: Option<String>,
+    /// How sure the grouping is that the parts belong to one half.
     pub confidence: PartsConfidence,
     /// What each join saw, for a tooltip or a log: "part 2 starts 15 s after
     /// part 1 on the server clock; scores 12-2 then 13-3".

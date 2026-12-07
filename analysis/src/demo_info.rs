@@ -8,6 +8,7 @@ use dem::{
 };
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
+/// What a demo's header, directory and server info say about it.
 pub struct DemoInfo {
     /// Version of the demo protocol used to encode the demo.
     pub demo_protocol: i32,

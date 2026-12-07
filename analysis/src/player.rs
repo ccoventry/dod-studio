@@ -6,6 +6,7 @@ use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+/// A player's id within one demo: the SteamID64 when the demo has one, else a stand-in made from the player's slot.
 pub struct PlayerGlobalId(String);
 
 impl Display for PlayerGlobalId {
@@ -22,21 +23,37 @@ pub fn steam_id_of(id: &str) -> Option<String> {
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
+/// One player of a demo and what they did.
 pub struct Player {
+    /// The player's id.
     pub id: PlayerGlobalId,
+    /// Whether the player is connected.
     pub connection: Connection,
+    /// The player's last name.
     pub name: String,
+    /// The player's current team.
     pub team: Option<Team>,
+    /// The player's current class.
     pub class: Option<Class>,
+    /// Points, kills and deaths over the whole demo, reconnects included.
     pub stats: (i32, i32, i32),
+    /// Points, kills and deaths since the player's latest connection.
     pub session_stats: (i32, i32, i32),
+    /// Points, kills and deaths from earlier connections.
     pub accumulated_stats: (i32, i32, i32),
+    /// Set when the player reconnects, so the next stats update decides whether the counters restarted.
     pub needs_reconnect_sync: bool,
+    /// Whether the first stats update has been seen.
     pub stats_seeded: bool,
+    /// Whether the player had already scored when the demo began.
     pub has_pre_demo_activity: bool,
+    /// Whether the player's counters restarted, which means they reconnected.
     pub has_reconnected: bool,
+    /// The player's kill streaks.
     pub kill_streaks: Vec<KillStreak>,
+    /// Kills and teamkills per weapon.
     pub weapon_breakdown: HashMap<Weapon, (u32, u32)>,
+    /// When the player lived and died.
     pub mortality: Vec<MortalityChange>,
 
     /// Objective points: the sum of this player's `ObjScore` *increments*
@@ -121,6 +138,7 @@ impl Player {
         self
     }
 
+    /// Records the scoreboard values `score`, `kills` and `deaths`, folding in the earlier connection when the counters restarted.
     pub fn update_session_stats(&mut self, score: i32, kills: i32, deaths: i32) {
         let new_stats = (score, kills, deaths);
         if !self.stats_seeded {
@@ -148,18 +166,21 @@ impl Player {
         );
     }
 
+    /// Sets the kill count to `frags`, keeping score and deaths.
     pub fn update_frags(&mut self, frags: i32) {
         let score = self.session_stats.0;
         let deaths = self.session_stats.2;
         self.update_session_stats(score, frags, deaths);
     }
 
+    /// Sets the points to `score`, keeping kills and deaths.
     pub fn update_obj_score(&mut self, score: i32) {
         let frags = self.session_stats.1;
         let deaths = self.session_stats.2;
         self.update_session_stats(score, frags, deaths);
     }
 
+    /// A connected player with the id and name a test needs.
     #[cfg(test)]
     pub fn new_mock(client_id: u8, name: &str) -> Self {
         Self {
@@ -188,6 +209,7 @@ impl Player {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+/// A SteamID in the `STEAM_0:X:Y` form.
 pub struct SteamId(String);
 
 impl Display for SteamId {
@@ -224,6 +246,7 @@ pub enum Connection {
         client_id: u8,
     },
 
+    /// The player has left the server.
     Disconnected,
 }
 
