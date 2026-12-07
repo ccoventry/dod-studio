@@ -221,6 +221,7 @@ export const HIGHLIGHTS_STRINGS = {
     NOTHING_TO_REVIEW: 'The Master Demo Queue shows no demos to review: add some, or clear its search and filters.',
     ONLY_OLD_HIGHLIGHTS: 'These highlights were found before DoD Studio kept their demo-player times. Rescan the demos, then review them.',
     STOP: 'Stop',
+    stopFailed: (err) => `Could not stop the review: ${err}`,
     NOT_STARTED: 'The review was not started.',
     // Review reached a demo whose file is missing (review_missing_demos.js).
     MISSING_TITLE: 'Demo not found',
