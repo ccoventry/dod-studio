@@ -17,6 +17,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [intermediate_codec_comparison.md](intermediate_codec_comparison.md) — which codec to render 300 fps clips to for VEGAS: render time, size and VMAF on the slow-motion and Frame Blend paths, measured (#1816).
 - [obs_alternate_capture.md](obs_alternate_capture.md) — OBS as a capture method: the settings Studio gives OBS, OBS measured against HLAE, how it is driven, failure modes, open questions.
 - [vegas_nameplates.md](vegas_nameplates.md) — each player's nameplate picture on its own track above their clips in VEGAS Pro: setting it on the Players tab, the clip list the EDL export saves, and the VEGAS script (#429).
+- [capture_to_vegas_path.md](capture_to_vegas_path.md) — the whole path from a captured highlight to a clip on the VEGAS timeline: each step, who does it, what it costs, and what the step-back review of that area checked.
 - [vegas_relink.md](vegas_relink.md) — relinking a VEGAS project you are already editing after its clips were renamed or moved, keeping the edit: the relink list Studio saves, the VEGAS script, and its format (#1514).
 
 ## Demo analysis
