@@ -291,7 +291,7 @@ function render() {
   // is an FYI rather than something to fix, unlike everything above it.
   if (decalDefaultRing != null) {
     const rows = `<li><code>${STRINGS.CFG.decalDefaultRow(decalDefaultRing)}</code></li>`;
-    initParts.push(section(STRINGS.CFG.DECAL_DEFAULT_TITLE, STRINGS.CFG.DECAL_DEFAULT_ADVICE, rows));
+    initParts.push(section(STRINGS.CFG.DECAL_DEFAULT_TITLE, STRINGS.CFG.decalDefaultAdvice(decalDefaultRing), rows));
   }
   // Weakest signal of all — not wrong, not silently changing behavior, just
   // wasted keystrokes — so it goes last and gets no accent, same as the

@@ -590,8 +590,9 @@ export const CAPTURE_CONFIG_STRINGS = {
       "mirv_movie_fps is already pinned every capture from Output Format's own Capture FPS setting, so a scheduled one just fights it. fps_max, fps_override and gl_vsync are set by the fast-forward between clips and put back to your Initial Commands (or config) value at every clip's pre-roll, so a scheduled one lasts only until the next clip. Not dangerous, just short-lived — set them in Initial Commands instead.",
     hazardRow: (command) => `${command} — runs during playback`,
     DECAL_DEFAULT_TITLE: 'No r_decals value is set anywhere:',
-    DECAL_DEFAULT_ADVICE:
-      "Flush Decals Between Clips sets the decal ring to 256 for each demo, so its sweep stays short (the game's own default is 4096). That's a safe value on most maps — state r_decals in Initial Commands if you want a different one.",
+    // `ring` is what the flush sets (`decal_default_ring`); 4096 is the game's own default (docs/goldsrc_dod_quirks.md).
+    decalDefaultAdvice: (ring) =>
+      `Flush Decals Between Clips sets the decal ring to ${ring} for each demo, so its sweep stays short (the game's own default is 4096). That's a safe value on most maps — state r_decals in Initial Commands if you want a different one.`,
     decalDefaultRow: (ring) => `r_decals — defaulting to ${ring}`,
     DECAL_NOOP_TITLE: 'Flush Decals Between Clips has nothing to clear:',
     DECAL_NOOP_ADVICE:
