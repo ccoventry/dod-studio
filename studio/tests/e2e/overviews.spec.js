@@ -760,7 +760,7 @@ test("the title card's second line is the map's credit, typed over or cleared, w
   await expect(credit).toHaveValue('by Holeman');
 });
 
-test('a Reset the backend refuses says so and keeps the edits (#1836)', async ({ page }) => {
+test('a Start over the backend refuses says so and keeps the edits (#1836)', async ({ page }) => {
   await loadHarness(page);
   await page.evaluate(() => {
     window.__mockInvokeHandlers.overview_reset_edits = () => { throw new Error('disk full'); };

@@ -7,19 +7,24 @@
 //! every empty catch handler in a tracked script that has no reason comment.
 //!
 //! What counts as empty:
-//! - a `.catch(...)` (or `?.catch(...)`) whose handler is an arrow function or
-//!   a `function`, `async` or not, with any parameters, whose body is `{}`,
-//!   `{ return; }`, `undefined` or `void 0`;
-//! - a `try { ... } catch (e) {}` block that holds nothing or only `return;`
-//!   (an early exit that tells nobody is still a swallow).
+//! - a `.catch(...)` (also `?.catch(...)` and `.catch?.(...)`) whose handler is
+//!   an arrow function or a `function`, `async` or not, with its parameters in
+//!   brackets or one bare name, whose body is `{}`, `{;}`, `{ return; }`,
+//!   `undefined` or `void 0`;
+//! - a `try { ... } catch (e) {}` block that holds nothing or only `return;`,
+//!   `continue;` or `break;` (an early exit that tells nobody is still a
+//!   swallow).
 //!
 //! A handler that returns a fallback (`.catch(() => null)`) is not silent: its
 //! caller sees the `null` and decides. The reason is a comment with some text
-//! in it, either inside the handler or after it on the line the handler ends
-//! on (before any other catch on that line). Text inside comments, strings,
-//! template literals and regex literals is never read as code. Not covered
-//! (#1873): `.catch(noop)`, `.then(ok, () => {})` and inline scripts in
-//! `.html` files.
+//! in it, either in the handler's body or after the handler on the line it
+//! ends on, in the same statement (not after a `;` and more code, or a new
+//! `{`). Comments, strings, template text (templates nest; `${...}` is read
+//! as code) and regex literals are blanked before matching, and the tree scan
+//! fails a file whose blanked text has unpaired brackets, the sign that this
+//! reader lost its place. Not covered (#1873): `.catch(noop)`,
+//! `.then(ok, () => {})`, a handler wrapped in extra brackets, a regex right
+//! after `)` or `}`, and inline scripts in `.html` files.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -33,10 +38,9 @@ use source_tree::{relative, tracked_files};
 /// Script extensions the check reads.
 const SCRIPTS: &[&str] = &["js", "mjs", "cjs", "ts"];
 
-/// A comment's byte range in the source, and whether it holds any text.
+/// Where a comment starts in the source, and whether it holds any text.
 struct Comment {
     start: usize,
-    end: usize,
     has_text: bool,
 }
 
@@ -49,8 +53,10 @@ struct Masked {
     comments: Vec<Comment>,
 }
 
+/// A byte of an identifier; any non-ASCII byte counts, since JS allows
+/// Unicode letters in names.
 fn is_ident_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80
 }
 
 /// Whether a `/` at this point starts a regex literal rather than a division:
@@ -61,6 +67,10 @@ fn slash_starts_regex(code: &[u8]) -> bool {
     let Some(last) = end else {
         return true;
     };
+    // `a++ / b`: a value ends at a postfix `++` or `--`.
+    if last > 0 && matches!(&code[last - 1..=last], b"++" | b"--") {
+        return false;
+    }
     if is_ident_byte(code[last]) {
         let word_start = code[..=last]
             .iter()
@@ -84,21 +94,77 @@ fn slash_starts_regex(code: &[u8]) -> bool {
     !matches!(code[last], b')' | b']' | b'}' | b'"' | b'\'' | b'`')
 }
 
+/// Blanks `code[from..to]` to spaces, keeping line breaks.
+fn blank(code: &mut [u8], from: usize, to: usize) {
+    for byte in &mut code[from..to] {
+        if *byte != b'\n' {
+            *byte = b' ';
+        }
+    }
+}
+
+/// Reads a template literal's text from `from` (just past a backtick, or past
+/// the `}` that closes a `${...}`), blanking it. Returns where code resumes and
+/// whether that is inside a new `${...}` (true) or after the closing backtick.
+fn template_text(bytes: &[u8], code: &mut [u8], from: usize) -> (usize, bool) {
+    let mut at = from;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 2,
+            b'`' => {
+                blank(code, from, at);
+                return (at + 1, false);
+            }
+            b'$' if bytes.get(at + 1) == Some(&b'{') => {
+                blank(code, from, at);
+                return (at + 2, true);
+            }
+            _ => at += 1,
+        }
+    }
+    blank(code, from, bytes.len());
+    (bytes.len(), false)
+}
+
 fn mask(src: &str) -> Masked {
     let bytes = src.as_bytes();
     let mut code = bytes.to_vec();
     let mut comments = Vec::new();
-    let blank = |code: &mut Vec<u8>, from: usize, to: usize| {
-        for byte in &mut code[from..to] {
-            if *byte != b'\n' {
-                *byte = b' ';
-            }
-        }
-    };
+    // The brace depth at each open `${`: a `}` at that depth closes it and
+    // the template's text goes on, so templates nest to any level.
+    let mut templates: Vec<usize> = Vec::new();
+    let mut depth = 0usize;
     let mut at = 0;
     while at < bytes.len() {
         let next = bytes.get(at + 1).copied();
         let end = match (bytes[at], next) {
+            (b'{', _) => {
+                depth += 1;
+                at += 1;
+                continue;
+            }
+            (b'}', _) if templates.last() == Some(&depth) => {
+                templates.pop();
+                let (resume, in_expr) = template_text(bytes, &mut code, at + 1);
+                if in_expr {
+                    templates.push(depth);
+                }
+                at = resume;
+                continue;
+            }
+            (b'}', _) => {
+                depth = depth.saturating_sub(1);
+                at += 1;
+                continue;
+            }
+            (b'`', _) => {
+                let (resume, in_expr) = template_text(bytes, &mut code, at + 1);
+                if in_expr {
+                    templates.push(depth);
+                }
+                at = resume;
+                continue;
+            }
             (b'/', Some(b'/')) => {
                 let end = bytes[at..]
                     .iter()
@@ -107,30 +173,25 @@ fn mask(src: &str) -> Masked {
                 let text = &src[at + 2..end];
                 comments.push(Comment {
                     start: at,
-                    end,
                     has_text: !text.trim().is_empty(),
                 });
                 end
             }
             (b'/', Some(b'*')) => {
-                let end = src[at + 2..]
+                let (text_end, end) = src[at + 2..]
                     .find("*/")
-                    .map_or(bytes.len(), |p| at + 2 + p + 2);
-                let text = src[at + 2..end.saturating_sub(2).max(at + 2)]
-                    .trim_matches(|c: char| c == '*' || c.is_whitespace());
+                    .map_or((bytes.len(), bytes.len()), |p| (at + 2 + p, at + 2 + p + 2));
+                let text =
+                    src[at + 2..text_end].trim_matches(|c: char| c == '*' || c.is_whitespace());
                 comments.push(Comment {
                     start: at,
-                    end,
                     has_text: !text.is_empty(),
                 });
                 end
             }
-            (quote @ (b'\'' | b'"' | b'`'), _) => {
+            (quote @ (b'\'' | b'"'), _) => {
                 let mut end = at + 1;
-                while end < bytes.len()
-                    && bytes[end] != quote
-                    && (quote == b'`' || bytes[end] != b'\n')
-                {
+                while end < bytes.len() && bytes[end] != quote && bytes[end] != b'\n' {
                     end += if bytes[end] == b'\\' { 2 } else { 1 };
                 }
                 (end + 1).min(bytes.len())
@@ -157,7 +218,7 @@ fn mask(src: &str) -> Masked {
         let end = end.min(bytes.len());
         blank(&mut code, at, end);
         // Keep a string's quotes, so `slash_starts_regex` still sees a value.
-        if matches!(bytes[at], b'\'' | b'"' | b'`') {
+        if matches!(bytes[at], b'\'' | b'"') {
             code[at] = bytes[at];
         }
         at = end;
@@ -208,16 +269,35 @@ fn close_of(code: &[u8], open: usize) -> Option<usize> {
     None
 }
 
-/// Whether the masked text between two braces does nothing.
+/// Whether the masked text between two braces does nothing: empty, stray
+/// semicolons, or a bare `return`, `continue` or `break` (an early exit that
+/// tells nobody is still a swallow).
 fn is_empty_block(inner: &[u8]) -> bool {
     let text = String::from_utf8_lossy(inner);
     let words: String = text.split_whitespace().collect();
-    words.is_empty() || words == "return" || words == "return;"
+    let words = words.trim_matches(';');
+    ["", "return", "returnundefined", "continue", "break"].contains(&words)
 }
 
-/// Where the handler of the `.catch(` call whose `(` is at `open` ends (just
-/// past the call's `)`), when the handler does nothing.
-fn empty_call_handler(code: &[u8], open: usize) -> Option<usize> {
+/// Whether a handler's expression body (`=> undefined`) gives back nothing.
+fn is_empty_expression(expr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(expr);
+    let words: String = text.split_whitespace().collect();
+    let words = words.trim_end_matches(',');
+    let words = words.trim_start_matches('(').trim_end_matches(')');
+    words == "undefined" || words == "void0"
+}
+
+/// An empty handler found: where its body starts (a reason comment may sit
+/// inside it) and where it ends.
+struct Handler {
+    body: usize,
+    end: usize,
+}
+
+/// The handler of the `.catch(` call whose `(` is at `open`, when it does
+/// nothing; `end` is just past the call's `)`.
+fn empty_call_handler(code: &[u8], open: usize) -> Option<Handler> {
     let call_end = close_of(code, open)?;
     let mut at = skip_space(code, open + 1);
     if let Some(end) = eat_word(code, at, "async") {
@@ -236,44 +316,103 @@ fn empty_call_handler(code: &[u8], open: usize) -> Option<usize> {
         } else {
             eat_ident(code, at)?
         };
-        let arrow = skip_space(code, params_end);
+        let mut arrow = skip_space(code, params_end);
+        // A TypeScript return type: `(e): void => {}`.
+        if code.get(arrow) == Some(&b':') {
+            arrow = skip_space(code, eat_ident(code, skip_space(code, arrow + 1))?);
+        }
         (code.get(arrow..arrow + 2) == Some(b"=>")).then_some(())?;
         skip_space(code, arrow + 2)
     };
-    let tail_from = if code.get(body) == Some(&b'{') {
-        let block_end = close_of(code, body)?;
-        is_empty_block(&code[body + 1..block_end - 1]).then_some(())?;
-        block_end
-    } else {
-        (body < call_end).then_some(())?;
-        let expr = String::from_utf8_lossy(&code[body..call_end - 1]);
-        let expr: Vec<&str> = expr
-            .trim()
-            .trim_end_matches(',')
-            .split_whitespace()
-            .collect();
-        (expr == ["undefined"] || expr == ["void", "0"]).then_some(())?;
-        return Some(call_end);
-    };
-    let rest = skip_space(code, tail_from);
+    if code.get(body) != Some(&b'{') {
+        (body < call_end && is_empty_expression(&code[body..call_end - 1])).then_some(())?;
+        return Some(Handler {
+            body,
+            end: call_end,
+        });
+    }
+    let block_end = close_of(code, body)?;
+    is_empty_block(&code[body + 1..block_end - 1]).then_some(())?;
+    let rest = skip_space(code, block_end);
     let rest = if code.get(rest) == Some(&b',') {
         skip_space(code, rest + 1)
     } else {
         rest
     };
-    (rest + 1 == call_end).then_some(call_end)
+    (rest + 1 == call_end).then_some(Handler {
+        body,
+        end: call_end,
+    })
 }
 
-/// Where the `catch` block of a `try` statement ends (just past its `}`), when
-/// the block is empty; `at` is just past the word `catch`.
-fn empty_catch_block(code: &[u8], at: usize) -> Option<usize> {
+/// The position of the bracket that opens the one closing at `close`.
+fn open_of(code: &[u8], close: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for at in (0..=close).rev() {
+        match code[at] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The `catch` block of a `try` statement, when it is empty; `brace` is the
+/// `}` before the word `catch` and `at` is just past that word. A `}` that
+/// does not close a `try` block (a class method named `catch`) is no match.
+fn empty_catch_block(code: &[u8], brace: usize, at: usize) -> Option<Handler> {
+    let try_open = open_of(code, brace)?;
+    let word_end = code[..try_open]
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())?
+        + 1;
+    (word_end >= 3 && &code[word_end - 3..word_end] == b"try").then_some(())?;
+    (word_end == 3 || !is_ident_byte(code[word_end - 4])).then_some(())?;
     let mut at = skip_space(code, at);
     if code.get(at) == Some(&b'(') {
         at = skip_space(code, close_of(code, at)?);
     }
     (code.get(at) == Some(&b'{')).then_some(())?;
     let end = close_of(code, at)?;
-    is_empty_block(&code[at + 1..end - 1]).then_some(end)
+    is_empty_block(&code[at + 1..end - 1]).then_some(Handler { body: at, end })
+}
+
+/// The empty handler of the `catch` at `at` (the method or the keyword), if
+/// that is what it is.
+fn empty_handler_at(code: &[u8], at: usize) -> Option<Handler> {
+    let after_word = at + "catch".len();
+    let before = code[..at].iter().rposition(|b| !b.is_ascii_whitespace())?;
+    match code[before] {
+        b'.' => {
+            let mut open = skip_space(code, after_word);
+            // `p.catch?.(...)`
+            if code.get(open..open + 2) == Some(b"?.") {
+                open = skip_space(code, open + 2);
+            }
+            (code.get(open) == Some(&b'(')).then_some(())?;
+            empty_call_handler(code, open)
+        }
+        b'}' => empty_catch_block(code, before, after_word),
+        _ => None,
+    }
+}
+
+/// Whether the code between a handler's end and a comment stays on one line
+/// and in the handler's statement: no line break, no new block, and after the
+/// statement's `;` only closing brackets and separators.
+fn same_statement(gap: &[u8]) -> bool {
+    let closing = |b: &u8| matches!(b, b' ' | b'\t' | b';' | b',' | b')' | b']' | b'}');
+    let after_end = gap
+        .iter()
+        .position(|&b| b == b';')
+        .map_or(&gap[gap.len()..], |p| &gap[p..]);
+    !gap.contains(&b'\n') && !gap.contains(&b'{') && after_end.iter().all(closing)
 }
 
 /// Line numbers (1-based) of empty catch handlers in `src` that give no reason.
@@ -286,39 +425,48 @@ fn silent_catches(src: &str) -> Vec<usize> {
         .collect();
     let line_of = |at: usize| code[..at].iter().filter(|&&b| b == b'\n').count() + 1;
     let mut hits = Vec::new();
-    for (index, &at) in catches.iter().enumerate() {
-        let after_word = at + "catch".len();
-        let before = code[..at]
-            .iter()
-            .rposition(|b| !b.is_ascii_whitespace())
-            .map(|p| code[p]);
-        let end = match before {
-            Some(b'.') => {
-                let open = skip_space(&code, after_word);
-                if code.get(open) != Some(&b'(') {
-                    continue;
-                }
-                empty_call_handler(&code, open)
-            }
-            Some(b'}') => empty_catch_block(&code, after_word),
-            _ => None,
-        };
-        let Some(end) = end else {
+    for &at in &catches {
+        let Some(handler) = empty_handler_at(&code, at) else {
             continue;
         };
-        let line_end = code[end..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(code.len(), |p| end + p);
-        let next_catch = catches.get(index + 1).copied().unwrap_or(usize::MAX);
-        let reason = comments.iter().any(|c| {
-            c.has_text && c.start >= at && c.start < line_end.min(next_catch).max(end) && c.end > at
+        // A reason sits in the handler's body, or after the handler on the
+        // line it ends on, within the same statement: a comment after the next
+        // statement or block is about that one.
+        let reason = comments.iter().any(|comment| {
+            let in_body = comment.start > handler.body && comment.start < handler.end;
+            let trailing =
+                comment.start >= handler.end && same_statement(&code[handler.end..comment.start]);
+            comment.has_text && (in_body || trailing)
         });
         if !reason {
             hits.push(line_of(at));
         }
     }
     hits
+}
+
+/// Whether the masked text's brackets pair up. A masker that loses its place
+/// (a string or template read as code, or code blanked as one) almost always
+/// leaves them unpaired, so the tree scan checks this before trusting a file.
+fn brackets_pair_up(code: &[u8]) -> bool {
+    let mut stack = Vec::new();
+    for &byte in code {
+        match byte {
+            b'(' | b'[' | b'{' => stack.push(byte),
+            b')' | b']' | b'}' => {
+                let open = match byte {
+                    b')' => b'(',
+                    b']' => b'[',
+                    _ => b'{',
+                };
+                if stack.pop() != Some(open) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    stack.is_empty()
 }
 
 #[test]
@@ -335,6 +483,13 @@ fn every_empty_catch_handler_says_why() {
             continue; // deleted in the working tree
         };
         let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+        if !brackets_pair_up(&mask(&text).code) {
+            report.push(format!(
+                "{}: this check lost its place reading the file (a string, template or regex it \
+                 misread); fix the masker in silent_catches.rs",
+                relative(&path)
+            ));
+        }
         for line in silent_catches(&text) {
             report.push(format!("{}:{line}", relative(&path)));
         }
@@ -342,8 +497,8 @@ fn every_empty_catch_handler_says_why() {
     assert!(
         report.is_empty(),
         "an empty catch handler swallows the error with no reason given (#1836): handle the error \
-         (toast or log it), or say why nothing needs doing in a comment after the handler on the \
-         same line, or inside it:\n{}",
+         (toast or log it), or say why nothing needs doing in a comment inside the handler or \
+         after it on the same line:\n{}",
         report.join("\n")
     );
 }
@@ -355,26 +510,41 @@ fn an_empty_handler_with_no_reason_is_found() {
         "p.catch((e) => {});",
         "p.catch(err=>{});",
         "p?.catch(() => {});",
+        "p.catch?.(() => {});",
         "p.catch (() => {});",
         "p.catch(async () => {});",
         "p.catch(async e => {});",
         "p.catch(({ message }) => {});",
         "p.catch((e = null, f) => {},);",
         "p.catch((e: unknown) => {});",
+        "p.catch((e): void => {});",
+        "p.catch(fehler => {});",
         "p.catch(function () {});",
         "p.catch(async function onErr(e) { });",
         "p.catch(() => { return; });",
+        "p.catch(() => {;});",
         "p.catch(() => undefined);",
+        "p.catch(() => (undefined));",
         "p.catch(() => void 0);",
         "try { go(); } catch (e) {}",
         "try { go(); } catch {}",
-        "try { go(); } catch {\n  return;\n}",
+        "try { go(); } catch { return undefined; }",
+        "for (const x of xs) { try { go(x); } catch { continue; } }",
+        "while (true) { try { go(); } catch { break; } }",
     ] {
         assert_eq!(silent_catches(bare), vec![1], "{bare}");
     }
+}
+
+#[test]
+fn a_handler_split_over_lines_is_found_on_its_catch_line() {
     assert_eq!(
         silent_catches("p\n  .catch(() => {\n  })\n  .then(go);"),
         vec![2]
+    );
+    assert_eq!(
+        silent_catches("try {\n  go();\n} catch {\n  return;\n}"),
+        vec![3]
     );
 }
 
@@ -386,10 +556,18 @@ fn a_comment_that_is_not_a_reason_does_not_count() {
         "p.catch(() => {}); log('// not a comment');",
         "p.catch(() => {}); q.catch(() => {}); // reason for q only",
         "p.catch(() => {}); /* */",
+        "p.catch((/* e */) => {});",
+        "p.catch(() => {}); go(); // about go",
+        "try { go(); } catch (/* e */ e) {}",
+        "try { go(); } catch {} finally { done(); } // about done",
     ] {
         assert_eq!(silent_catches(bare), vec![1], "{bare}");
     }
     assert_eq!(silent_catches("// TODO\np.catch(() => {});"), vec![2]);
+    assert_eq!(
+        silent_catches("p.catch(() => {});\n// about the next line"),
+        vec![1]
+    );
 }
 
 #[test]
@@ -401,6 +579,7 @@ fn an_empty_handler_with_a_reason_passes() {
         "p\n  .catch(() => {\n  }) // keeps the chain alive\n  .then(go);",
         "try { go(); } catch { /* optional feature */ }",
         "try { go(); } catch (e) {} // probe only",
+        "try { go(); } catch {\n  return; // go already toasts\n}",
     ] {
         assert!(silent_catches(fine).is_empty(), "{fine}");
     }
@@ -414,6 +593,7 @@ fn a_handler_that_does_something_passes() {
         "p.catch((e) => { log(e); });",
         "p.catch(showError);",
         "try { go(); } catch (e) { report(e); }",
+        "class Q { then() {} catch(e) {} }",
     ] {
         assert!(silent_catches(fine).is_empty(), "{fine}");
     }
@@ -428,7 +608,27 @@ fn catch_text_outside_code_is_not_read() {
         "const t = `p.catch(() => {})`;",
         "const r = /\\.catch\\(\\(\\) => \\{\\}\\)/;",
         "const d = a / b; p.catch(() => null);",
+        "const e = i++ / 2; p.catch(() => null); // x/",
+        "/* unclosed comment ending in a multi-byte character \u{20ac}",
     ] {
         assert!(silent_catches(fine).is_empty(), "{fine}");
     }
+}
+
+#[test]
+fn templates_nest_and_their_expressions_are_code() {
+    // Text in a template inside a template's `${...}` is not code: the `</b>`
+    // must not start a regex that hides the rest of the file.
+    let nested = "const h = `<td>${n ? `<b>${n}</b>` : ''}</td>`;\np.catch(() => {});";
+    assert_eq!(silent_catches(nested), vec![2]);
+    assert!(brackets_pair_up(&mask(nested).code));
+    // Code inside `${...}` is read.
+    assert_eq!(
+        silent_catches("const t = `${await p.catch(() => {})}`;"),
+        vec![1]
+    );
+    // A `//` or a brace in a template's text is not code either.
+    let text = "const u = `see http://x { and ${a + `}`} too`;\np.catch(() => {});";
+    assert_eq!(silent_catches(text), vec![2]);
+    assert!(brackets_pair_up(&mask(text).code));
 }
