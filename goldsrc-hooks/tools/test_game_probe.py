@@ -77,6 +77,12 @@ class SpectateTests(unittest.TestCase):
         self.assertIn("last seen: 2", err)
 
 
+class PlayCommandTests(unittest.TestCase):
+    def test_a_demo_path_with_spaces_stays_one_argument(self):
+        self.assertEqual(game_probe.play_command("playdemo", "../Half-Life - X/dod/a"),
+                         'playdemo "../Half-Life - X/dod/a"')
+
+
 class PreflightTests(unittest.TestCase):
     def test_off_windows_it_refuses_before_any_win32_call(self):
         with mock.patch.object(game_probe, "WINDOWS", False), \

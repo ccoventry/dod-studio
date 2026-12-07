@@ -4,27 +4,35 @@ reserved totals, the largest free gaps, and the biggest allocations by owner.
     vmmap.py <pid> [--top-gb 2|4]
 
 For a game that runs out of memory (HD textures, many maps in one run): a 32-bit
-`hl.exe` has 2 GB of address space, and a big texture upload fails once no free
+`hl.exe` has 2 GB of address space (4 GB when large-address-aware, see
+below), and a big texture upload fails once no free
 gap is large enough, even with plenty free in total. Only reads the process
 (PROCESS_QUERY_INFORMATION | PROCESS_VM_READ). Windows only; run it with 64-bit
 Python (it reads a 32-bit game fine from there).
 
 Which `--top-gb`: check the game's large-address-aware bit (PE `Characteristics`
-0x20). Measured against a running game with a demo loaded (#1671):
+0x20, e.g. `pefile`).
 
 - PRE-Anniversary `hl.exe` (32-bit, not large-address-aware): 2 GB. Use the
-  default. `--top-gb 4` only adds the 2 GB above the limit as "reserved" (the
-  free total and gaps are unchanged), so it overstates reserved space.
+  default. `--top-gb 4` leaves the free total and gaps unchanged but adds the 2
+  GB above the limit as one 2048 MB private reserve (a row in the span list),
+  so reserved jumps by 2 GB.
 - POST-Anniversary `hl.exe` (32-bit, large-address-aware): up to 4 GB on
-  64-bit Windows. Use `--top-gb 4`: it shows the extra ~2 GB free gap that the
-  default 2 GB view cuts off.
+  64-bit Windows. Use `--top-gb 4`: the default view cuts off everything above
+  2 GB (free gaps, mapped files, reserves), so it understates the free space.
 
-Reference numbers with a demo playing: PRE 741 MB free in 350 gaps (largest 164
-MB), 315 MB private committed; POST 693 MB free below 2 GB, 2738 MB free below
-4 GB (largest gap 2040 MB), 309 MB private committed. No VMMap on the machine
-to compare; PowerShell's PrivateMemorySize64 (449 MB PRE, 463 MB POST) is
-the same order and runs above the private-committed figure, which leaves out
-writable image pages.
+Measured 2026-12-07 as a rough guide, not a limit: demo `solifotw-baush1` (map
+dod_solitude2) playing about 15 s after the level loaded, hook DLL and HLAE
+loaded, HD textures indexed.
+
+    install  view   free (largest gap)  private committed  PrivateMemorySize64
+    PRE      2 GB   702 MB (164 MB)     331 MB             469 MB
+    PRE      4 GB   702 MB (164 MB)     332 MB
+    POST     2 GB   300 MB (32 MB)      352 MB             508 MB
+    POST     4 GB   2295 MB (1990 MB)   352 MB
+
+PrivateMemorySize64 (PowerShell, read at the same moment) runs 117 to 156 MB
+above the private committed figure here; the gap is not explained.
 """
 import collections
 import sys
