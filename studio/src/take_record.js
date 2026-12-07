@@ -29,7 +29,7 @@ const CAPTURES = 'takeCaptures';
 const CAPTURE_FIELDS = ['session_id', 'captured_at', 'capture_mode', 'capture_fps', 'take_folder', 'settings'];
 
 /** The index's capture map, made on first use. */
-export function captureMapOf(takeIndex) {
+function captureMapOf(takeIndex) {
   if (!Object.prototype.hasOwnProperty.call(takeIndex, CAPTURES)) {
     Object.defineProperty(takeIndex, CAPTURES, { value: {}, enumerable: false, writable: true, configurable: true });
   }

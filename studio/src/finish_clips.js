@@ -22,7 +22,7 @@ import { JOB_STATUS } from './render_jobs.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
-export const FINISH_CODEC_RENDER_TAB = 'render_tab';
+const FINISH_CODEC_RENDER_TAB = 'render_tab';
 
 /**
  * The codec a batch captured in `mode` is finished with.
@@ -97,7 +97,7 @@ export function finishProgress(jobs, folders) {
 }
 
 /** Whether the Render tab has anything staged or running that a new batch would clobber. */
-export function renderQueueBusy(jobs) {
+function renderQueueBusy(jobs) {
   return (jobs || []).some((j) => j.status === JOB_STATUS.QUEUED || j.status === JOB_STATUS.RENDERING);
 }
 

@@ -70,7 +70,7 @@ export function countsCell(parts) {
  * Fills a header's legend (`.count-legend` inside the th) with the parts'
  * short letters in their colours, never greyed: P / C / R, – / K / M / S.
  */
-export function fillLegend(el, parts) {
+function fillLegend(el, parts) {
   if (!el) return;
   el.textContent = '';
   const full = parts.map((p) => ({ ...p, color: p.key in STATUS_COLORS ? STATUS_COLORS[p.key] : REVIEW_COLORS[p.key] }));

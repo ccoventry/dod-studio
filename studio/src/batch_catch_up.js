@@ -32,7 +32,7 @@ import { createBatchResume } from './batch_resume.js';
 import { createBatchUntick } from './batch_untick.js';
 
 /** The event the backend sends once a running game has closed. */
-export const CATCH_UP_EVENT = 'batch_catch_up';
+const CATCH_UP_EVENT = 'batch_catch_up';
 
 /** How long the "still running in the game" toast stays up. */
 const WAITING_TOAST_MS = 10000;

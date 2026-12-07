@@ -16,7 +16,7 @@ import { showToast } from './toast.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { STRINGS } from './strings.js';
 
-export const DEM_TARGETS = ['analyzer', 'queue'];
+const DEM_TARGETS = ['analyzer', 'queue'];
 
 /** Studio's Highlights sub-tab, where the Master Demo Queue is: Studio
  *  otherwise reopens on whichever sub-tab was last shown. */
