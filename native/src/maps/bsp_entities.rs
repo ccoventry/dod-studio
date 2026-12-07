@@ -41,7 +41,7 @@ use dod::map_entities::{HEADER_SIZE, LUMP_COUNT, LUMP_ENTITIES, lump_span};
 /// last three engine assumptions in this codebase were wrong.
 pub fn rewrite_entity_lump(bytes: &[u8], entity_text: &str) -> Result<Vec<u8>, String> {
     if bytes.len() < HEADER_SIZE {
-        return Err("file is shorter than a BSP header".to_string());
+        return Err(crate::messages::bsp::SHORTER_THAN_HEADER.to_string());
     }
 
     let mut spans = Vec::with_capacity(LUMP_COUNT);
@@ -74,7 +74,7 @@ pub fn rewrite_entity_lump(bytes: &[u8], entity_text: &str) -> Result<Vec<u8>, S
             let (o, l) = spans[index];
             let data = bytes
                 .get(o..o + l)
-                .ok_or_else(|| format!("lump {index} runs past the end of the file"))?;
+                .ok_or_else(|| crate::messages::bsp::lump_past_end(index))?;
             out.extend_from_slice(data);
         }
         new_spans[index] = (offset, out.len() - offset);

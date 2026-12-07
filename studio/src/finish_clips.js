@@ -426,7 +426,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
       const firstOutput = (jobs || []).find((j) => j.status === JOB_STATUS.FINISHED && j.output_path)?.output_path;
       const level = c.failed > 0 ? 'error' : (c.finished > 0 ? 'success' : 'info');
       showToast(summary, level, 10000, firstOutput ? {
-        action: { label: STRINGS.FINISH.OPEN_EXPORT_FOLDER, onClick: () => revealInExplorer(firstOutput).catch(() => {}) },
+        action: { label: STRINGS.FINISH.OPEN_EXPORT_FOLDER, onClick: () => revealInExplorer(firstOutput).catch(() => {}) }, // revealInExplorer already toasts and logs the failure
       } : {});
       if (level === 'error') notify('error', STRINGS.NOTIFICATIONS.RENDERS_ERROR_TITLE, summary);
       else if (level === 'success') notify('renders_done', STRINGS.FINISH.NOTIFY_TITLE, summary);

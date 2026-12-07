@@ -13,7 +13,7 @@ use crate::hlcr::renderer::ffmpeg_args::{FfmpegArgs, encode_settings};
 use crate::hlcr::renderer::segment_plan::SegmentArgs;
 use crate::hlcr::renderer::segment_runners::Runners;
 use crate::hlcr::renderer::{RenderJob, RenderUpdate, run_render_job};
-use crate::hlcr::scanner::ClipData;
+use crate::hlcr::scanner::{ClipData, ClipType};
 use crate::test_support::Scratch;
 
 const FRAMES: usize = 70;
@@ -23,7 +23,11 @@ fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
     ClipData {
         clip_name: Some(if hud { "long hud" } else { "long take" }.to_string()),
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: if hud { "hud_only" } else { "single" }.to_string(),
+        clip_type: if hud {
+            ClipType::HudOnly
+        } else {
+            ClipType::Single
+        },
         img_folder: if hud { "hudcolor" } else { "all" }.to_string(),
         wav_file: Some("sound.wav".to_string()),
         base_name: "t".to_string(),
@@ -688,7 +692,7 @@ fn sound_bytes(ffmpeg: &str, file: &Path) -> Vec<u8> {
 
 /// The same take rendered in one piece, as before segments.
 fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
-    let encode = encode_settings(clip.clip_type == "hud_only", config).unwrap();
+    let encode = encode_settings(clip.clip_type == ClipType::HudOnly, config).unwrap();
     let mut args = FfmpegArgs {
         clip,
         fps: FPS,

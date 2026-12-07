@@ -6,10 +6,10 @@ fn scratch(name: &str) -> Scratch {
     Scratch::new(format_args!("renderer_test_{name}"))
 }
 
-fn sized_clip(width: u32, height: u32, frame_count: usize, clip_type: &str) -> ClipData {
+fn sized_clip(width: u32, height: u32, frame_count: usize, clip_type: ClipType) -> ClipData {
     ClipData {
         take_folder: String::new(),
-        clip_type: clip_type.to_string(),
+        clip_type,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "t".to_string(),
@@ -150,7 +150,7 @@ fn a_folder_full_by_the_usual_margin_is_not_held_back_by_the_setting() {
 #[test]
 fn reservations_learn_from_finished_renders() {
     // Frame sizes no other test uses, since the rates are session-wide.
-    let first = sized_clip(1234, 567, 100, "single");
+    let first = sized_clip(1234, 567, 100, ClipType::Single);
     let raw = 1234 * 567 * 3 * 100;
     assert_eq!(
         job_reservation_estimate(&first, RenderCodec::H264Software, ""),
@@ -158,7 +158,7 @@ fn reservations_learn_from_finished_renders() {
     );
 
     record_output_size(&first, RenderCodec::H264Software, "", 1_000_000);
-    let later = sized_clip(1234, 567, 200, "single");
+    let later = sized_clip(1234, 567, 200, ClipType::Single);
     assert_eq!(
         job_reservation_estimate(&later, RenderCodec::H264Software, ""),
         (1_000_000.0 / 100.0 * LEARNED_RATE_MARGIN * 200.0) as u64
@@ -174,7 +174,7 @@ fn reservations_learn_from_finished_renders() {
         job_reservation_estimate(&later, RenderCodec::ProRes, ""),
         raw * 2
     );
-    let hud = sized_clip(1234, 567, 200, "hud_only");
+    let hud = sized_clip(1234, 567, 200, ClipType::HudOnly);
     assert_eq!(
         job_reservation_estimate(&hud, RenderCodec::H264Software, ""),
         raw * 2
@@ -185,7 +185,7 @@ fn reservations_learn_from_finished_renders() {
         raw * 2
     );
     // Never above raw, however much a render wrote.
-    let big = sized_clip(1234, 568, 10, "single");
+    let big = sized_clip(1234, 568, 10, ClipType::Single);
     record_output_size(&big, RenderCodec::DnxHr, "", u64::MAX / 4);
     assert_eq!(
         job_reservation_estimate(&big, RenderCodec::DnxHr, ""),
@@ -198,7 +198,7 @@ fn reservations_learn_from_finished_renders() {
 #[test]
 fn a_prores_profile_borrows_another_profiles_rate_until_it_has_its_own() {
     // A frame size no other test uses, since the rates are session-wide.
-    let clip = sized_clip(1236, 571, 100, "single");
+    let clip = sized_clip(1236, 571, 100, ClipType::Single);
     let raw = 1236 * 571 * 3 * 100;
     assert_eq!(
         job_reservation_estimate(&clip, RenderCodec::ProResLt, ""),
@@ -231,7 +231,7 @@ fn a_prores_profile_borrows_another_profiles_rate_until_it_has_its_own() {
     );
     // Not for another codec, nor the HUD stream.
     assert_eq!(job_reservation_estimate(&clip, RenderCodec::DnxHr, ""), raw);
-    let hud = sized_clip(1236, 571, 100, "hud_only");
+    let hud = sized_clip(1236, 571, 100, ClipType::HudOnly);
     assert_eq!(
         job_reservation_estimate(&hud, RenderCodec::ProRes422, ""),
         raw
@@ -309,7 +309,7 @@ async fn prores_choices_render_with_their_profile() {
         let clip = ClipData {
             clip_name: Some(codec.to_str_id().to_string()),
             take_folder: take_folder.to_string_lossy().into_owned(),
-            clip_type: "single".to_string(),
+            clip_type: ClipType::Single,
             img_folder: "all".to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "t".to_string(),
@@ -426,7 +426,7 @@ async fn skip_copies_the_source_video_into_the_export_pool() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -480,7 +480,7 @@ async fn a_render_with_no_export_folder_is_refused() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "no-export-take".to_string(),
@@ -535,7 +535,7 @@ async fn a_clip_name_names_the_file_and_never_overwrites() {
     let clip = ClipData {
         clip_name: Some("anzio_krod_4k".to_string()),
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -574,7 +574,7 @@ fn a_clip_name_is_cut_to_fit_a_longer_export_folder() {
     let long = PathBuf::from(format!("E:/{}", "f".repeat(100)));
     let clip = ClipData {
         clip_name: Some(long_name.clone()),
-        ..sized_clip(1, 1, 1, "single")
+        ..sized_clip(1, 1, 1, ClipType::Single)
     };
     let room = name_room(short, "-sound", true, ".mov");
     let stem = clip_file_stem(&clip, "-sound", true, room).unwrap();
@@ -607,7 +607,7 @@ fn the_reserved_and_partial_names_are_the_cut_clip_name() {
     let folder = root.join("f".repeat(OUTPUT_PATH_LIMIT - used - 60));
     let clip = ClipData {
         clip_name: Some("x".repeat(200)),
-        ..sized_clip(1, 1, 1, "single")
+        ..sized_clip(1, 1, 1, ClipType::Single)
     };
     let (tx, _rx) = mpsc::channel();
     let job = RenderJob::new(
@@ -658,7 +658,7 @@ async fn skip_is_refused_for_a_hud_clip() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "hud_only".to_string(),
+        clip_type: ClipType::HudOnly,
         img_folder: "hudcolor".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -702,7 +702,7 @@ async fn a_clip_with_no_audio_source_at_all_is_refused() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -747,7 +747,7 @@ async fn skip_is_refused_when_the_source_video_is_missing() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -797,7 +797,7 @@ async fn skip_is_refused_when_the_clip_still_has_a_separate_wav() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: Some("sound.wav".to_string()),
         base_name: "demo-take".to_string(),
@@ -893,7 +893,7 @@ fn take_clip(take_folder: &Path) -> ClipData {
     ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "t".to_string(),
@@ -1001,7 +1001,7 @@ async fn refusals_before_any_work_send_one_finished_with_their_text() {
     );
 
     let mut hud = take_clip(&take_folder);
-    hud.clip_type = "hud_only".to_string();
+    hud.clip_type = ClipType::HudOnly;
     hud.video_file = Some("video.avi".to_string());
     let updates = run(hud, h264("ffmpeg"), false).await;
     only_refusal(
@@ -1017,7 +1017,7 @@ async fn refusals_before_any_work_send_one_finished_with_their_text() {
 
     std::fs::write(take_folder.join("sound.wav"), b"wav").unwrap();
     let mut hud = with_wav.clone();
-    hud.clip_type = "hud_only".to_string();
+    hud.clip_type = ClipType::HudOnly;
     hud.video_file = Some("video.avi".to_string());
     let updates = run(hud, source_copy_config(&export_dir), false).await;
     only_refusal(
@@ -1493,7 +1493,7 @@ fn uncompressed_rgb_reservation_covers_the_real_file() {
         .status()
         .expect("FFmpeg starts");
     assert!(made.success(), "FFmpeg failed to write {}", wav.display());
-    let mut clip = sized_clip(66, 50, 60, "single");
+    let mut clip = sized_clip(66, 50, 60, ClipType::Single);
     clip.take_folder = dir.to_string_lossy().into_owned();
     clip.wav_file = Some("take.wav".to_string());
     let config = RenderConfig {

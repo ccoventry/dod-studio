@@ -88,7 +88,7 @@ export function createAuditFolders({ onChange = () => {}, onSettingsChange = () 
 
   listFixedDrives()
     .then((roots) => { if (allDrivesText && Array.isArray(roots)) allDrivesText.textContent = allDrivesLabel(roots); })
-    .catch(() => {});
+    .catch(() => {}); // best-effort: without the drive list the label keeps its default
 
   followTarget();
   render();

@@ -5,10 +5,6 @@
 use native::patch::protocol47_files::UndoWhich;
 use std::fmt::Display;
 
-pub fn not_a_folder(folder: impl Display) -> String {
-    format!("{folder} is not a folder")
-}
-
 /// A second Convert or Undo while one runs.
 pub const BUSY: &str = "a protocol-47 convert or undo is already running: wait for it to end";
 

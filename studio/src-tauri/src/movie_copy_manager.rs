@@ -36,7 +36,7 @@ fn game_root(game_path: &str) -> Result<PathBuf, String> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
-        .ok_or_else(|| format!("{game_path} is not a path to hl.exe"))
+        .ok_or_else(|| crate::messages::movie_copy::not_a_path_to_hl_exe(game_path))
 }
 
 /// The sizes and names the dialog needs, for the `dod` beside `game_path`.

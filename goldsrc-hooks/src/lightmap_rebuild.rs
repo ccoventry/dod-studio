@@ -206,16 +206,22 @@ fn write_both() -> Result<(), String> {
     Ok(())
 }
 
-/// Whether [`poll`] should write the calls now: found, not yet written, the
-/// cvar on and the poll on the engine's thread.
-fn time_to_write(
+/// What [`poll`] knows when it decides whether to write the calls; named
+/// fields rather than five bool arguments (`fn_params_excessive_bools`, #1812).
+struct WriteState {
     prepared: bool,
     installed: bool,
     gave_up: bool,
     on: bool,
     engine_thread: bool,
-) -> bool {
-    prepared && !installed && !gave_up && on && engine_thread
+}
+
+impl WriteState {
+    /// Whether [`poll`] should write the calls now: found, not yet written,
+    /// the cvar on and the poll on the engine's thread.
+    fn time_to_write(&self) -> bool {
+        self.prepared && !self.installed && !self.gave_up && self.on && self.engine_thread
+    }
 }
 
 /// `V_CheckGamma`'s flush: while [`NAME`] is on, rebuilds every lightmap from
@@ -273,13 +279,14 @@ fn world_loaded() -> bool {
 /// `commands::poll`; writes only on the engine's thread (`HUD_Frame`),
 /// between frames.
 pub fn poll() {
-    if time_to_write(
-        PREPARED.load(Ordering::Acquire),
-        INSTALLED.load(Ordering::Acquire),
-        GAVE_UP.load(Ordering::Relaxed),
-        SETTING.on(),
-        crate::engine::hud_frame_driving(),
-    ) {
+    let state = WriteState {
+        prepared: PREPARED.load(Ordering::Acquire),
+        installed: INSTALLED.load(Ordering::Acquire),
+        gave_up: GAVE_UP.load(Ordering::Relaxed),
+        on: SETTING.on(),
+        engine_thread: crate::engine::hud_frame_driving(),
+    };
+    if state.time_to_write() {
         match write_both() {
             Ok(()) => {
                 INSTALLED.store(true, Ordering::Release);
@@ -340,12 +347,49 @@ mod tests {
     /// The engine stays stock until the cvar is first on (#1837 review).
     #[test]
     fn the_calls_go_in_only_once_the_cvar_is_on() {
-        assert!(!time_to_write(true, false, false, false, true));
-        assert!(time_to_write(true, false, false, true, true));
-        assert!(!time_to_write(true, true, false, true, true));
-        assert!(!time_to_write(false, false, false, true, true));
-        assert!(!time_to_write(true, false, true, true, true));
-        assert!(!time_to_write(true, false, false, true, false));
+        let ready = || WriteState {
+            prepared: true,
+            installed: false,
+            gave_up: false,
+            on: true,
+            engine_thread: true,
+        };
+        assert!(ready().time_to_write());
+        assert!(
+            !WriteState {
+                on: false,
+                ..ready()
+            }
+            .time_to_write()
+        );
+        assert!(
+            !WriteState {
+                installed: true,
+                ..ready()
+            }
+            .time_to_write()
+        );
+        assert!(
+            !WriteState {
+                prepared: false,
+                ..ready()
+            }
+            .time_to_write()
+        );
+        assert!(
+            !WriteState {
+                gave_up: true,
+                ..ready()
+            }
+            .time_to_write()
+        );
+        assert!(
+            !WriteState {
+                engine_thread: false,
+                ..ready()
+            }
+            .time_to_write()
+        );
     }
 
     #[test]

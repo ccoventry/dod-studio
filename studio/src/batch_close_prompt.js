@@ -15,6 +15,7 @@
 
 import { themedConfirm, dismissThemedConfirm, setThemedConfirmMessage } from './themed_confirm.js';
 import { waitForBatchStart, cancelCaptureBatch } from './ipc_bridge.js';
+import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
 /** How long a close waits for the batch's start to reach the game. The
@@ -130,7 +131,7 @@ async function askBeforeClose({
   // Cancelled, the batch closes the game and records itself as cancelled,
   // so the next start has nothing to catch up on.
   await whileWaiting(async () => {
-    await cancelBatch().catch(() => {});
+    await cancelBatch().catch((err) => showToast(s.cancelFailed(err), 'error'));
     await untilStopped(isRunning, CANCEL_WAIT_MS);
   }, { ms: CANCEL_WAIT_MS, message: s.CANCELLING, canKeepOpen: false });
   return true;
