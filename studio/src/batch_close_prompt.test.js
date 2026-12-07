@@ -151,7 +151,11 @@ describe('closing Studio during a batch (#545)', () => {
     vi.useFakeTimers();
     try {
       const pending = confirmCloseDuringBatch(failingClose(vi.fn(async () => {})).args);
-      await vi.advanceTimersByTimeAsync(CANCEL_WAIT_MS + 500);
+      let settled = false;
+      pending.then(() => { settled = true; });
+      // Advance in steps: the wait's timers only start once the earlier
+      // awaits have run.
+      for (let i = 0; i < 400 && !settled; i += 1) await vi.advanceTimersByTimeAsync(100);
       expect(await pending).toBe(false);
       expect(toast.showToast).toHaveBeenCalledWith(s.cancelTimedOut(CANCEL_WAIT_MS / 1000), 'error', 0, { sticky: true });
       expect(logFrontendEvent).toHaveBeenCalledWith(s.cancelTimedOutLog(CANCEL_WAIT_MS / 1000));
