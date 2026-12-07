@@ -349,20 +349,38 @@ pub fn activity_log_dir() -> std::path::PathBuf {
 /// from a genuine capture that failed. It also means `cargo test` silently
 /// mutates a user file outside the repo. See issue #64.
 ///
-/// Two ways in. `DOD_STUDIO_LOG_DIR` redirects it for anyone who needs it —
-/// an integration test, a packaging check, someone reproducing a bug without
-/// stamping on their real record — and a `cfg(test)` build redirects itself.
-/// The env var is checked first so a test binary compiled *without* `cfg(test)`
-/// (an integration test, or another crate's tests linking this one as an
-/// ordinary dependency) can still be pointed somewhere safe.
+/// Three ways in. `DOD_STUDIO_LOG_DIR` redirects it for anyone who needs it —
+/// a packaging check, someone reproducing a bug without stamping on their
+/// real record — a `cfg(test)` build redirects itself, and so does any binary
+/// cargo built as a test (see [`running_as_cargo_test_binary`]), which covers
+/// integration tests and other crates' tests that link this one without
+/// `cfg(test)`. The env var is checked first so any of them can be pointed
+/// somewhere more specific.
 fn redirected_log_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("DOD_STUDIO_LOG_DIR") {
         return Some(std::path::PathBuf::from(dir));
     }
-    if cfg!(test) {
+    if cfg!(test) || running_as_cargo_test_binary() {
         return Some(std::env::temp_dir().join("dod_studio_test_logs"));
     }
     None
+}
+
+/// Whether this process is a test binary cargo built, by where its exe sits:
+/// `target/<profile>/deps/`. `cfg(test)` is off in this crate for another
+/// crate's tests and for `native/tests/*.rs`, so a test there that logged
+/// without remembering the env var wrote into the real log (#1867:
+/// `render_exit`, and Studio's `render_live_ffmpeg` tests). The app, the CLIs
+/// and examples run from `target/<profile>/` or `.../examples/`, never `deps/`.
+fn running_as_cargo_test_binary() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(is_cargo_deps_dir))
+        .unwrap_or(false)
+}
+
+fn is_cargo_deps_dir(dir: &std::path::Path) -> bool {
+    dir.file_name().is_some_and(|n| n == "deps")
 }
 
 /// Path `log_markdown` is currently writing to — one file per calendar day
@@ -512,6 +530,15 @@ mod activity_log_tests {
             !activity_log_path().starts_with(&real),
             "the log file landed inside the user's own log directory"
         );
+    }
+
+    #[test]
+    fn a_binary_in_cargos_deps_folder_is_a_test_binary_and_other_folders_are_not() {
+        use std::path::Path;
+        assert!(is_cargo_deps_dir(Path::new("target/debug/deps")));
+        assert!(!is_cargo_deps_dir(Path::new("target/debug")));
+        assert!(!is_cargo_deps_dir(Path::new("target/debug/examples")));
+        assert!(running_as_cargo_test_binary());
     }
 
     #[test]
