@@ -1,4 +1,4 @@
-//! `ds_map_fix_old_build` (on by default): a demo recorded on an older build
+//! `ds_map_fix_old_build` (off by default, #1822): a demo recorded on an older build
 //! of its map draws its brush entities with the pieces they were spawned
 //! with, so it shows no black boxes or solid water where the map changed
 //! (#1540).
@@ -65,9 +65,10 @@ use world::{Fingerprint, NotRead};
 
 pub const NAME: &str = console_name!("map_fix_old_build");
 
-/// The switch, or its default (on) when the cvar could not be registered: a
-/// demo on the map's own build is never changed, so it is safe for everyone.
-pub static SETTING: Setting = Setting::new(NAME, true);
+/// The switch, or its default (off) when the cvar could not be registered:
+/// it changes what an older build's demo draws, and every change to a demo's
+/// picture is opt-in (#1822).
+pub static SETTING: Setting = Setting::new(NAME, false);
 
 /// How often [`poll`] reads the playing demo's name: a new demo's line comes
 /// at most this late, and its decisions are already right when its world or
@@ -544,11 +545,6 @@ mod tests {
         assert!(line.contains("no origins: its entity text"), "{line}");
     }
 
-    #[test]
-    fn on_by_default() {
-        assert!(SETTING.on());
-    }
-
     /// A zeroed `cl_entity_t` whose current state names model index `index`.
     fn entity(modelindex: i32) -> Box<ClEntityS> {
         // Safety: plain data and a raw pointer; all zeros is a valid value.
@@ -571,9 +567,12 @@ mod tests {
         }
     }
 
-    /// The only test that writes `PLAYING`, so no other test sees it change.
+    /// The only test that writes `PLAYING` or the setting's fallback, so no
+    /// other test sees either change.
     #[test]
     fn live_play_is_never_changed() {
+        assert!(!SETTING.on(), "off by default (#1822)");
+        SETTING.fallback.store(true, Ordering::Relaxed);
         // No demo playing (what `poll` reads in live play): inactive, the
         // entity is drawn as the engine set it up, and nothing is decided.
         PLAYING.store(false, Ordering::Relaxed);
@@ -584,9 +583,12 @@ mod tests {
         assert!(matches!(redirect, Redirect::Keep));
         assert!(entity.model.is_null());
         STATE.with(|state| assert!(matches!(*state.borrow(), State::Stale)));
-        // A demo playing, with the setting at its default: active.
+        // A demo playing, with the setting on: active.
         PLAYING.store(true, Ordering::Relaxed);
         assert!(is_active());
+        // The setting at its default, off: inactive.
+        SETTING.fallback.store(false, Ordering::Relaxed);
+        assert!(!is_active());
         PLAYING.store(false, Ordering::Relaxed);
     }
 

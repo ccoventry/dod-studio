@@ -30,6 +30,7 @@ use dod::{Team, UserMessage, Weapon};
 /// is updated for every player on nearly every packet.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerPose {
+    /// Where the player stands, in world units.
     pub origin: [f32; 3],
     /// Some origin field has been seen. A player entity's baseline has none,
     /// so a `false` here means "position unknown", not "at 0,0,0".
@@ -37,6 +38,7 @@ pub struct PlayerPose {
 }
 
 impl PlayerPose {
+    /// The origin, or `None` when the demo has not shown one yet.
     pub fn known_origin(&self) -> Option<[f32; 3]> {
         self.has_origin.then_some(self.origin)
     }
@@ -71,18 +73,26 @@ impl EntityFields for PlayerPose {
     }
 }
 
+/// One kill with where both players stood.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KillPosition {
+    /// When the kill happened.
     pub time: GameTime,
+    /// The weapon used.
     pub weapon: Weapon,
     /// `None` when the world or the victim themself did it.
     pub killer: Option<PlayerGlobalId>,
+    /// Who died; none when the victim is unknown.
     pub victim: Option<PlayerGlobalId>,
+    /// The killer's team.
     pub killer_team: Option<Team>,
+    /// The victim's team.
     pub victim_team: Option<Team>,
+    /// Whether the killer and victim were on the same team.
     pub teamkill: bool,
     /// World coordinates, `None` when the snapshot did not have the player.
     pub killer_origin: Option<[f32; 3]>,
+    /// Where the victim stood, in world units, or none when unknown.
     pub victim_origin: Option<[f32; 3]>,
     /// Straight-line distance between the two players, in world units (one
     /// unit is about an inch). Only for a kill by another player with both

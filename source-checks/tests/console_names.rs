@@ -28,13 +28,19 @@ const NEW_SINCE_555: &[&str] = &[
     "hud_crosshair_scale",
     "demo_forcehltv_now",
     "demo_show_load_progress",
+    "view_fix_dark_sprites",
     "hud_hide_center_text",
-    "hud_hide_hints",
     "hud_hide_plugin_text",
+    "hud_hints_follow_ah",
     "hud_hide_teammate_info",
+    "hud_hide_weapon_list",
+    "hud_ignore_pov_map_keys",
     "hud_overview_hide_speaker",
     "map_apply_lighting",
+    "map_fix_dark_first_load",
+    "map_fix_forcehltv_models",
     "map_fix_old_build",
+    "map_relight_on_gamma",
     "map_reload_lighting",
     "map_run_cfgs",
     "map_weather",
@@ -48,7 +54,9 @@ const NEW_SINCE_555: &[&str] = &[
     "sound_mute_flag_capture",
     "sound_mute_victory_music",
     "sound_restore_gunshots",
+    "spec_fix_chase_culling",
     "spec_hide_text",
+    "spec_hud_below_bar",
     "spec_show_player_info",
     "spec_skip_recorded_gun_resets",
     "spec_xray_allies_color",
@@ -83,7 +91,12 @@ fn every_new_name_is_one_the_hook_registers() {
         "names.rs no longer uses {PREFIX}"
     );
     for (old, new) in OLD_NAMES {
-        assert!(old.starts_with(OLD_PREFIX), "{old}");
+        // A `ds_` name renamed since #555 (#1819) keeps its old name too.
+        assert!(
+            old.starts_with(OLD_PREFIX) || old.starts_with(PREFIX),
+            "{old}"
+        );
+        assert_ne!(old, new);
         let suffix = new.strip_prefix(PREFIX).unwrap();
         assert!(
             code.contains(&format!("console_name!(\"{suffix}\")")),

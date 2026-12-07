@@ -11,7 +11,7 @@ describe('console_renames (#555)', () => {
       'utf8',
     );
     const pairs = Object.fromEntries(
-      [...rust.matchAll(/\(\s*"(dodstudio_[a-z0-9_]+)",\s*"(ds_[a-z0-9_]+)",?\s*\)/g)].map((m) => [m[1], m[2]]),
+      [...rust.matchAll(/\(\s*"((?:dodstudio|ds)_[a-z0-9_]+)",\s*"(ds_[a-z0-9_]+)",?\s*\)/g)].map((m) => [m[1], m[2]]),
     );
     expect(Object.keys(pairs).length).toBeGreaterThan(0);
     expect({ ...OLD_NAMES }).toEqual(pairs);
@@ -28,5 +28,7 @@ describe('console_renames (#555)', () => {
     expect(currentName('DodStudio_Pov_Live_Bob')).toBe('ds_view_use_cl_bob');
     expect(currentName('dodstudio_hd')).toBeNull();
     expect(currentName('ds_view_use_cl_bob')).toBeNull();
+    // A ds_ name renamed since #555 (#1819).
+    expect(currentName('ds_hud_hide_hints')).toBe('ds_hud_hide_mg_hint');
   });
 });

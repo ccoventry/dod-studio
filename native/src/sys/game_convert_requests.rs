@@ -36,19 +36,25 @@ pub fn parse_request(line: &str) -> Result<PathBuf, String> {
     let path = line
         .trim_end_matches(['\r', '\n'])
         .strip_prefix("convert ")
-        .ok_or("not a convert request")?;
+        .ok_or_else(crate::messages::game_requests::not_a_convert_request)?;
     let path = Path::new(path.trim());
     if !path.is_absolute() {
-        return Err(format!("{} is not a full path", path.display()));
+        return Err(crate::messages::game_requests::not_a_full_path(
+            path.display(),
+        ));
     }
     let is_demo = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dem"));
     if !is_demo {
-        return Err(format!("{} is not a .dem file", path.display()));
+        return Err(crate::messages::game_requests::not_a_dem_file(
+            path.display(),
+        ));
     }
     if !path.is_file() {
-        return Err(format!("{} isn't there", path.display()));
+        return Err(crate::messages::game_requests::demo_isnt_there(
+            path.display(),
+        ));
     }
     Ok(crate::shared::paths::without_dots(path))
 }

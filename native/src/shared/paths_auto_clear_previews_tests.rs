@@ -20,7 +20,13 @@ fn a_preview_with_its_sidecar_is_removed() {
     let root = scratch("pair");
     let (demo, sidecar) = make_preview(&root.join("dod"), "match1");
 
-    clear_capture_scratch(&root, false, false, true, false);
+    clear_capture_scratch(
+        &root,
+        ScratchClear {
+            auto_clear_previews: true,
+            ..Default::default()
+        },
+    );
 
     assert!(!demo.exists(), "the preview demo should be gone");
     assert!(!sidecar.exists(), "its sidecar should be gone with it");
@@ -32,7 +38,13 @@ fn a_user_named_preview_without_a_sidecar_is_left_alone() {
     let demo = root.join("dod").join("my_own_preview.dem");
     std::fs::write(&demo, b"demo").unwrap();
 
-    clear_capture_scratch(&root, false, false, true, false);
+    clear_capture_scratch(
+        &root,
+        ScratchClear {
+            auto_clear_previews: true,
+            ..Default::default()
+        },
+    );
 
     assert!(
         demo.exists(),
@@ -68,7 +80,13 @@ fn a_sidecar_outlives_a_demo_that_could_not_be_removed() {
         "the fixture itself is wrong if a plain remove_file succeeds here"
     );
 
-    clear_capture_scratch(&root, false, false, true, false);
+    clear_capture_scratch(
+        &root,
+        ScratchClear {
+            auto_clear_previews: true,
+            ..Default::default()
+        },
+    );
 
     assert!(demo.exists(), "the locked demo could not have been removed");
     assert!(

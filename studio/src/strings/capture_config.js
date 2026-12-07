@@ -375,6 +375,9 @@ export const CAPTURE_CONFIG_STRINGS = {
     profileDuplicatedToast: (name) => `Made "${name}", your own copy. Save Changes now saves into it.`,
     builtinProfileNotice: (names) => `Built-in profiles now stay up to date and can't be changed. You had changed your copy, so it's kept as ${names.map((n) => `"${n}"`).join(' and ')}.`,
     PROFILE_NOTICE_OK: 'OK',
+    // #1819, once after the update.
+    HINTS_FOLLOW_AH_NOTICE:
+      "ds_hud_hide_hints is now ds_hud_hide_mg_hint and hides only the machine gun's reload prompt. Demos show their auto-help hints as recorded: to hide them, set ds_hud_hints_follow_ah 1 and _ah 0 (the game saves _ah, so live hints go off too).",
     INIT_COMMANDS_LABEL: 'Initial Commands (run once at demo load):',
     INIT_COMMANDS_INFO_TITLE:
       "If you already exec a movie config from your config.cfg or autoexec, you don't need to add anything here. If you exec one manually instead, add exec and its name here (it runs with Seek Between Clips on), or use Import Config below to pull its lines in as Initial Commands. Only a capture batch runs these: Launch Preview and Launch Game don't.",
@@ -590,8 +593,9 @@ export const CAPTURE_CONFIG_STRINGS = {
       "mirv_movie_fps is already pinned every capture from Output Format's own Capture FPS setting, so a scheduled one just fights it. fps_max, fps_override and gl_vsync are set by the fast-forward between clips and put back to your Initial Commands (or config) value at every clip's pre-roll, so a scheduled one lasts only until the next clip. Not dangerous, just short-lived — set them in Initial Commands instead.",
     hazardRow: (command) => `${command} — runs during playback`,
     DECAL_DEFAULT_TITLE: 'No r_decals value is set anywhere:',
-    DECAL_DEFAULT_ADVICE:
-      "The engine will use its default, 256, for the decal ring. That's a safe value on most maps — state r_decals in Initial Commands if you want a different one.",
+    // `ring` is what the flush sets (`decal_default_ring`); 4096 is the game's own default (docs/goldsrc_dod_quirks.md).
+    decalDefaultAdvice: (ring) =>
+      `Flush Decals Between Clips sets the decal ring to ${ring} for each demo, so its sweep stays short (the game's own default is 4096). That's a safe value on most maps — state r_decals in Initial Commands if you want a different one.`,
     decalDefaultRow: (ring) => `r_decals — defaulting to ${ring}`,
     DECAL_NOOP_TITLE: 'Flush Decals Between Clips has nothing to clear:',
     DECAL_NOOP_ADVICE:
@@ -618,10 +622,11 @@ export const CAPTURE_CONFIG_STRINGS = {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${command} — ${reason}` : `${command} — ${reason} (${source})`;
     },
-    // #555: the hook's console names went from dodstudio_ to ds_.
+    // #555: the hook's console names went from dodstudio_ to ds_; #1819
+    // renamed ds_hud_hide_hints.
     RENAMED_TITLE: 'These DoD Studio commands have new names:',
     RENAMED_ADVICE:
-      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_. The old names do nothing in the game any more, so change these lines to the new name. DoD Studio never changes your config files.",
+      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_, and a few were renamed since. The old names do nothing in the game any more, so change these lines to the new name. DoD Studio never changes your config files.",
     renamedRow: (oldName, newName, source) => {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${oldName} → ${newName}` : `${oldName} → ${newName} (${source})`;

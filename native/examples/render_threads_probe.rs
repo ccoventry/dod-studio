@@ -32,7 +32,7 @@ use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::renderer::segment_runners::{Runners, SegmentRunners, occupied, plan_grants};
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare, ShareCount, thread_share};
 use native::hlcr::renderer::{RenderUpdate, run_render_job};
-use native::hlcr::scanner::ClipData;
+use native::hlcr::scanner::{ClipData, ClipType};
 
 const FPS: u32 = 300;
 const DISTINCT_FRAMES: usize = 300;
@@ -122,7 +122,7 @@ fn clip_for(take: &Path, name: &str, frames: usize) -> ClipData {
     ClipData {
         clip_name: Some(name.to_string()),
         take_folder: take.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: Some("sound.wav".to_string()),
         base_name: name.to_string(),

@@ -39,7 +39,9 @@ const STALE_AFTER: Duration = Duration::from_millis(500);
 /// Whether a player stood in a capture area their team can capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Capping {
+    /// The player stood in an area their team can capture.
     Yes,
+    /// The player did not.
     No,
     /// The demo does not say: anyone but a POV demo's recorder.
     #[default]
@@ -90,6 +92,7 @@ impl KillAreaTags {
 pub struct AreaVisit {
     /// `ClientAreas`' area index.
     pub area: u8,
+    /// When the recorder entered the area.
     pub entered: GameTime,
     /// `None` while still in it when the demo ended.
     pub left: Option<GameTime>,
@@ -98,12 +101,14 @@ pub struct AreaVisit {
 /// A change in how many attackers stand in a point's area (`PlayersIn`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttackerCount {
+    /// When the count changed.
     pub time: GameTime,
     /// `PlayersIn`' point index.
     pub point: u8,
     /// [Team::Unassigned] with a count of 0: nobody, both teams, or only the
     /// owners stand in it.
     pub team: Team,
+    /// How many attackers stand in the area.
     pub count: u8,
     /// Players the area needs to be captured.
     pub required: u8,

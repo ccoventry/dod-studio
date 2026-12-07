@@ -1243,3 +1243,46 @@ fn renamed_names_list_the_configs_then_initial_then_scheduled_commands() {
         ]
     );
 }
+
+/// #1819: a `ds_` name renamed since #555, in a config that only Initial
+/// Commands exec (as a project's own cfg is), is named with its new name.
+#[test]
+fn a_renamed_ds_name_in_a_config_initial_commands_exec_is_named() {
+    let r = report_with_files(
+        "renamed_initial_exec",
+        &[
+            ("dod/config.cfg", "cl_bob 0\n"),
+            ("dod/hints_test.cfg", "_ah 0\nds_hud_hide_hints 1\n"),
+        ],
+        &["exec hints_test.cfg"],
+        vec![],
+        None,
+    );
+
+    let rows: Vec<(&str, &str, &str)> = r
+        .renamed
+        .iter()
+        .map(|n| (n.old.as_str(), n.new.as_str(), n.source.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [(
+            "ds_hud_hide_hints",
+            "ds_hud_hide_mg_hint",
+            "hints_test.cfg, line 2"
+        )]
+    );
+
+    // The same file exec'd by config.cfg as well: listed once.
+    let both = report_with_files(
+        "renamed_initial_exec_both",
+        &[
+            ("dod/config.cfg", "exec hints_test.cfg\n"),
+            ("dod/hints_test.cfg", "_ah 0\nds_hud_hide_hints 1\n"),
+        ],
+        &["exec hints_test.cfg"],
+        vec![],
+        None,
+    );
+    assert_eq!(both.renamed.len(), 1, "{:?}", both.renamed);
+}

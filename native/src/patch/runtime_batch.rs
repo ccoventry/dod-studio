@@ -195,7 +195,7 @@ pub fn batch_file_playing(
         }
     }
     if demos == 0 {
-        return Err("the batch has no clips".to_string());
+        return Err(crate::messages::runtime_batch::batch_has_no_clips());
     }
     out.push("end\tsys_capture_done_path".to_string());
     out.push(String::new());

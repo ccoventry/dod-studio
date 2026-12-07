@@ -411,16 +411,22 @@ pub fn poll() {
     // hidden while ds_hud_hide_voice_menus is on, and every other menu while
     // ds_hud_hide_plugin_text is (after plugin_text::poll, which it reads).
     crate::voice_menus::poll();
-    // ds_hud_hide_hints: one code patch, byte-checked each frame.
+    // With ds_hud_hints_follow_ah 1 the hint box follows _ah in demo
+    // playback: one code patch, byte-checked each frame.
     crate::hint_panel::poll();
-    // Keeps the weapon list off screen in demo playback with hud_fastswitch 1:
-    // one code byte, checked each frame.
+    // ds_hud_hide_mg_hint: one call, byte-checked each frame.
+    crate::mg_reload_hint::poll();
+    // Keeps the weapon list off screen in demo playback with
+    // ds_hud_hide_weapon_list and hud_fastswitch 1: one code byte, checked
+    // each frame.
     crate::weapon_list::poll();
     // Follows ds_hd_enabled / ds_hd_style, then notes what each map
     // uses for ds_debug_hd_misses. Cheap unless one of them changed.
     log_level_changes();
     crate::lightmap_gamma::poll();
     crate::lightmap_rebuild::poll();
+    // ds_view_fix_dark_sprites: two code bytes, written only when it changes.
+    crate::sprite_blend::poll();
     crate::tempent_fix::poll();
     crate::hull_trace_guard::poll();
     // One atomic load unless a demo just stopped on a damaged frame.
