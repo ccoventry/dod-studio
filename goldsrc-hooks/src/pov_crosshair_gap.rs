@@ -46,9 +46,11 @@ use crate::setting::Setting;
 
 /// `ds_hud_crosshair_dynamic`: 1 opens a POV demo's red crosshair with the
 /// recorder's speed, 0 (the default) leaves the game's own gap call. Read
-/// once a frame by [`poll`]; registered in `commands/install.rs` at `0`.
+/// once a frame by [`poll`]; registered in `commands/install.rs` with
+/// [`DEFAULT`], which matches the fallback here.
 pub const NAME: &str = console_name!("hud_crosshair_dynamic");
 pub static DYNAMIC: Setting = Setting::new(NAME, false);
+pub const DEFAULT: &str = "0";
 
 /// Whether a POV demo is playing with [`DYNAMIC`] on, as of this frame's
 /// [`poll`].
@@ -189,6 +191,13 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stock playback keeps the resting gap unless asked (#1823).
+    #[test]
+    fn the_moving_crosshair_is_off_by_default() {
+        assert_eq!(DEFAULT, "0");
+        assert!(!DYNAMIC.on(), "the fallback before the cvar registers");
+    }
 
     #[test]
     fn the_call_sees_the_view_velocity_and_the_slot_gets_its_own_back() {
