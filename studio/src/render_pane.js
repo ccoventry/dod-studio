@@ -236,20 +236,20 @@ function actionsCellHtml(j, rowState = {}) {
 
 function wireActionsCell(cell) {
   cell.querySelectorAll('.render-job-cancel-btn').forEach((btn) => {
-    btn.addEventListener('click', () => cancelRenderJob(btn.dataset.jobId).catch(() => {}));
+    btn.addEventListener('click', () => cancelRenderJob(btn.dataset.jobId).catch(() => {})); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
   cell.querySelectorAll('.render-job-reset-btn').forEach((btn) => {
-    btn.addEventListener('click', () => resetRenderJob(btn.dataset.jobId).catch(() => {}));
+    btn.addEventListener('click', () => resetRenderJob(btn.dataset.jobId).catch((err) => showToast(STRINGS.RENDER.resetJobFailed(err), 'error')));
   });
   cell.querySelectorAll('.render-job-remove-btn').forEach((btn) => {
-    btn.addEventListener('click', () => removeRenderJob(btn.dataset.jobId).catch(() => {}));
+    btn.addEventListener('click', () => removeRenderJob(btn.dataset.jobId).catch((err) => showToast(STRINGS.RENDER.removeJobFailed(err), 'error')));
   });
   cell.querySelectorAll('.render-job-reveal-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const job = jobs.find((j) => j.id === btn.dataset.jobId);
       if (!job) return;
       const target = (job.status === JOB_STATUS.FINISHED && job.output_path) ? job.output_path : job.take_folder;
-      if (target) revealInExplorer(target).catch(() => {});
+      if (target) revealInExplorer(target).catch(() => {}); // revealInExplorer already toasts and logs the failure
     });
   });
   cell.querySelectorAll('.render-job-delete-take-btn').forEach((btn) => {
