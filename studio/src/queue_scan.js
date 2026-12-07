@@ -186,7 +186,7 @@ export function createQueueScan({
     }
     scansInFlight += 1;
     const run = scanChain.then(() => runScan(pathsToScan, options));
-    scanChain = run.catch(() => {});
+    scanChain = run.catch(() => {}); // keeps the chain alive; the caller of the run handles its error
     // The copies question waits for the user, so it comes after this
     // scan's turn, not inside it: the next scan need not wait for an answer.
     return run

@@ -68,7 +68,7 @@ function aborted(signal) {
 export async function fetchWads(wads, gamePath, { get = (...a) => fetchMissingWads(...a), toast = showToast, cancel = (...a) => cancelWadDownload(...a), signal = null } = {}) {
   // Two downloads of one WAD would race onto the same file. A signal that
   // fires while this waits ends the wait at once: nothing of it runs yet.
-  while (running && !signal?.aborted) await Promise.race([running.catch(() => {}), aborted(signal)]);
+  while (running && !signal?.aborted) await Promise.race([running.catch(() => {}), aborted(signal)]); // only waits for the earlier download to end; its own caller reports its error
   if (signal?.aborted) return [...wads];
   const job = runDownload(wads, gamePath, { get, toast, cancel, signal });
   running = job;

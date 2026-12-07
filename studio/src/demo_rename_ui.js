@@ -412,7 +412,7 @@ export function initDemoRenamePane({ projectTeams, onChange } = {}) {
   $('#rename-list-btn')?.addEventListener('click', listDemos);
   $('#rename-cancel-btn')?.addEventListener('click', () => {
     cancelRequested = true;
-    demoRenameCancel().catch(() => {});
+    demoRenameCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
   $('#rename-apply-btn')?.addEventListener('click', applyRenames);
   $('#rename-undo-btn')?.addEventListener('click', undoLast);

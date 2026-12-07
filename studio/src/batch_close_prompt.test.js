@@ -22,6 +22,9 @@ vi.mock('./themed_confirm.js', () => ({
 }));
 vi.mock('./ipc_bridge.js', () => ({ waitForBatchStart: vi.fn(), cancelCaptureBatch: vi.fn() }));
 
+const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
+vi.mock('./toast.js', () => toast);
+
 import { confirmCloseDuringBatch, START_WAIT_MS } from './batch_close_prompt.js';
 import { STRINGS } from './strings.js';
 
@@ -112,6 +115,14 @@ describe('closing Studio during a batch (#545)', () => {
     expect(dialog.calls[2].message).toBe(s.CANCELLING);
     expect(dialog.calls[2].opts.hideCancel).toBe(true);
     expect(b.cancelBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a cancel that fails says so instead of waiting in silence (#1807)', async () => {
+    dialog.answers = [true];
+    const b = batch(['pending', 'pending']);
+    b.args.cancelBatch = vi.fn(async () => { await b.cancelBatch(); throw new Error('pipe closed'); });
+    await confirmCloseDuringBatch(b.args);
+    expect(toast.showToast).toHaveBeenCalledWith(s.cancelFailed(new Error('pipe closed')), 'error');
   });
 
   it('a batch still being prepared has not started: no wait, same question', async () => {

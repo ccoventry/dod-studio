@@ -57,6 +57,18 @@ describe('review_event toasts', () => {
     expect(stopHighlightReview).toHaveBeenCalledTimes(1);
   });
 
+  it('a Stop that could not be sent says so in an error toast (#1807)', async () => {
+    const onEvent = wire();
+    onEvent({ payload: { kind: 'refused', command: 'viewdemo' } });
+    const { action } = showToast.mock.calls[0][3];
+    showToast.mockClear();
+    stopHighlightReview.mockRejectedValueOnce(new Error('pipe closed'));
+    action.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(showToast).toHaveBeenCalledWith(STRINGS.REVIEW.stopFailed(new Error('pipe closed')), 'error');
+  });
+
   it("puts the game form's kill range and note on the row, quietly (#1139)", () => {
     const streak = { player_index: 2, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep' };
     const onChanged = vi.fn();
