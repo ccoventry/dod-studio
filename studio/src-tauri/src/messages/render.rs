@@ -61,8 +61,8 @@ fn duration_token(ms: u64) -> String {
     native::utils::duration_text::duration_token(ms as f64 / 1000.0)
 }
 
-/// Two significant digits for a ratio under 1, so a fast job reads `0.04x`
-/// and not `0.0x`; one decimal from 1 up (`10.7x`).
+/// Three decimals under 0.1 (`0.040x`), two under 1 (`0.45x`), so a fast job
+/// never reads `0.0x`; one decimal from 1 up (`10.7x`).
 fn ratio_token(ratio: f64) -> String {
     if ratio < 0.1 {
         format!("{ratio:.3}x")
@@ -151,7 +151,9 @@ pub fn export_dirs_changed(dirs: &[std::path::PathBuf]) -> String {
 /// The batch's end line. The totals follow when any render ended in it
 /// (#1864): counts and sums, never a list. `render_time` adds up every
 /// render's own time, so with renders at once it is longer than `wall`, how
-/// long the batch ran.
+/// long the batch ran. `wall` includes the idle time of a Render While
+/// Capturing batch waiting for takes, so there it can be many hours beside a
+/// short `render_time`.
 pub fn scheduler_exiting(totals: &BatchTotals, wall_ms: u64) -> String {
     let mut line =
         String::from("[render] scheduler loop exiting: nothing left Rendering or Queued");
@@ -366,14 +368,14 @@ mod tests {
             "D:/t",
             "b",
             "c",
-            "prores_ks",
+            "prores",
             &stats(107_000, Some(129_400_000), 10_000),
         );
         assert!(line.starts_with(
             "[render-take-finished] job j take_key=Some(7) take_folder=D:/t base_name=b clip_type=c"
         ));
         assert!(
-            line.ends_with(" codec=prores_ks took=1m47s size=123.4MB footage=10.0s ratio=10.7x"),
+            line.ends_with(" codec=prores took=1m47s size=123.4MB footage=10.0s ratio=10.7x"),
             "{line}"
         );
     }
@@ -412,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn a_small_ratio_keeps_two_significant_digits() {
+    fn a_ratio_has_three_decimals_under_a_tenth_and_two_under_one() {
         assert_eq!(ratio_token(0.04), "0.040x");
         assert_eq!(ratio_token(0.45), "0.45x");
         assert_eq!(ratio_token(10.74), "10.7x");

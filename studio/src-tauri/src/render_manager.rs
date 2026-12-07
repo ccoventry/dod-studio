@@ -735,24 +735,45 @@ fn emit_jobs_snapshot(app: &AppHandle, jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>)
 /// measured by the caller. Footage is the take's frames over the rate it was
 /// captured at: a video take carries its own rate and ignores Render
 /// Settings' Source FPS, so without a recorded rate its footage is left out.
-/// It is left out too when the attempt before this one for the same stream
-/// was cut off: a resumed render reuses the segments that attempt finished
-/// and times only the rest, so time against the whole take would flatter
-/// the ratio. The file's size is only for a render that finished.
-fn ended_render_stats(job: &RenderJobRuntime, success: bool, took_ms: Option<u64>) -> RenderStats {
+/// It is left out too when this render resumed an earlier one: a resumed
+/// render reuses the segments that attempt finished and times only the rest,
+/// so time against the whole take would flatter the ratio. That is when the
+/// batch's Resumable renders is on and the attempt before this one for the
+/// same stream (the entry before the current one in the history, by
+/// position, so a clock set back cannot hide it) was cut off and used the
+/// same codec, custom args and fps; any other retry renders everything
+/// again. The file's size is only for a render that finished.
+fn ended_render_stats(
+    job: &RenderJobRuntime,
+    success: bool,
+    took_ms: Option<u64>,
+    resumable: bool,
+) -> RenderStats {
     let rate = if job.clip.video_file.is_some() {
         job.take_fps
     } else {
         Some(job.take_fps.unwrap_or(job.fps))
     };
-    let resumed = job.current_attempt.is_some_and(|started| {
-        let stream = attempt_stream(&job.clip);
-        job.history
-            .iter()
-            .rev()
-            .find(|h| h.attempt.stream == stream && h.attempt.started_unix_ms < started)
-            .is_some_and(|h| h.attempt.outcome != RenderOutcome::Finished)
-    });
+    let resumed = resumable
+        && job.current_attempt.is_some_and(|started| {
+            let stream = attempt_stream(&job.clip);
+            let of_stream: Vec<&HistoryEntry> = job
+                .history
+                .iter()
+                .filter(|h| h.attempt.stream == stream)
+                .collect();
+            of_stream
+                .iter()
+                .rposition(|h| h.attempt.started_unix_ms == started)
+                .and_then(|i| i.checked_sub(1))
+                .map(|i| &of_stream[i].attempt)
+                .is_some_and(|before| {
+                    before.outcome != RenderOutcome::Finished
+                        && before.codec == job.codec.to_str_id()
+                        && before.custom_codec_args == job.custom_codec_args
+                        && before.fps == job.fps
+                })
+        });
     RenderStats {
         took_ms,
         size_bytes: if success { job.output_size_bytes } else { None },
@@ -779,6 +800,7 @@ fn apply_render_update(
     jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
     totals: &mut BatchTotals,
+    resumable: bool,
     update: RenderUpdate,
 ) -> Option<String> {
     match update {
@@ -849,7 +871,7 @@ fn apply_render_update(
                         .attempt_clock
                         .take()
                         .map(|clock| clock.elapsed().as_millis() as u64);
-                    stats = ended_render_stats(job, success, took_ms);
+                    stats = ended_render_stats(job, success, took_ms, resumable);
                     codec_id = job.codec.to_str_id().to_string();
                     if let Some(started) = job.current_attempt.take() {
                         let outcome = if success {
@@ -1058,6 +1080,7 @@ fn spawn_scheduler(
                     &handles.jobs,
                     &handles.render_session,
                     &mut totals,
+                    handles.resumable.is_on(),
                     update,
                 ) {
                     // A HUD pair's two jobs can finish in one pass: the take
