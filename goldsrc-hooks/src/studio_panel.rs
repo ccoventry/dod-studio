@@ -96,6 +96,9 @@ pub use panel_toggles::{
     CONSOLE_IN_PANEL, CONSOLE_NAME, VIEWDEMO_IN_PANEL, VIEWDEMO_NAME, after_viewdemo,
     bare_viewdemo, engine_toggleconsole, write_game_menu,
 };
+#[cfg(test)]
+pub(crate) use saved_settings::READ_AT_START;
+pub(crate) use saved_settings::start_value;
 use saved_settings::*;
 
 pub const NAME: &str = console_name!("ui_panel");
