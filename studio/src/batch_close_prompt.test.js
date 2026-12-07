@@ -20,7 +20,8 @@ vi.mock('./themed_confirm.js', () => ({
   }),
   setThemedConfirmMessage: vi.fn(),
 }));
-vi.mock('./ipc_bridge.js', () => ({ waitForBatchStart: vi.fn(), cancelCaptureBatch: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ waitForBatchStart: vi.fn(), cancelCaptureBatch: vi.fn(), logFrontendEvent: vi.fn() }));
+import { logFrontendEvent } from './ipc_bridge.js';
 
 const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('./toast.js', () => toast);
@@ -117,12 +118,31 @@ describe('closing Studio during a batch (#545)', () => {
     expect(b.cancelBatch).toHaveBeenCalledTimes(1);
   });
 
-  it('a cancel that fails says so instead of waiting in silence (#1807)', async () => {
+  it('a cancel that fails says so, logs it and keeps Studio open (#1807, #1835)', async () => {
     dialog.answers = [true];
     const b = batch(['pending', 'pending']);
     b.args.cancelBatch = vi.fn(async () => { await b.cancelBatch(); throw new Error('pipe closed'); });
-    await confirmCloseDuringBatch(b.args);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
     expect(toast.showToast).toHaveBeenCalledWith(s.cancelFailed(new Error('pipe closed')), 'error');
+    expect(logFrontendEvent).toHaveBeenCalledWith(expect.stringContaining('pipe closed'));
+    // Spend the quit-on-second-close, which the module keeps between tests.
+    expect(await confirmCloseDuringBatch(b.args)).toBe(true);
+  });
+
+  it('closing again after a failed cancel quits without asking (#1835)', async () => {
+    dialog.answers = [true];
+    const failing = batch(['pending', 'pending']);
+    failing.args.isRunning = () => true;
+    failing.args.cancelBatch = vi.fn(async () => { throw new Error('pipe closed'); });
+    expect(await confirmCloseDuringBatch(failing.args)).toBe(false);
+    dialog.calls = [];
+    expect(await confirmCloseDuringBatch(failing.args)).toBe(true);
+    expect(dialog.calls).toEqual([]);
+    // Only once: the close after that asks again.
+    dialog.answers = [false];
+    const next = batch(['preparing']);
+    expect(await confirmCloseDuringBatch(next.args)).toBe(false);
+    expect(titles()).toEqual([s.NOT_STARTED_TITLE]);
   });
 
   it('a batch still being prepared has not started: no wait, same question', async () => {

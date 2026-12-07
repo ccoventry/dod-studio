@@ -104,7 +104,7 @@ export const CAPTURE_STRINGS = {
     NOT_STARTED_MESSAGE: 'The batch has not started in the game yet, so the game cannot capture it on its own. Closing DoD Studio cancels the batch and closes the game.',
     CANCEL_AND_CLOSE_BUTTON: 'Cancel batch and close',
     CANCELLING: 'Cancelling the batch and closing the game…',
-    cancelFailed: (err) => `Could not cancel the capture batch: ${err}`,
+    cancelFailed: (err) => `Could not cancel the capture batch, so DoD Studio stays open. Close it again to quit anyway. (${err})`,
   },
   // ── What a running batch holds back (batch_guard.js, #1085) ──
   BATCH_GUARD: {

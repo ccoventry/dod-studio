@@ -14,7 +14,7 @@
 // it never gets there, says the batch has not started and cancels it.
 
 import { themedConfirm, dismissThemedConfirm, setThemedConfirmMessage } from './themed_confirm.js';
-import { waitForBatchStart, cancelCaptureBatch } from './ipc_bridge.js';
+import { waitForBatchStart, cancelCaptureBatch, logFrontendEvent } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -81,8 +81,18 @@ async function untilStopped(isRunning, ms) {
  * one wait dismissed the other's question and Studio stayed open.
  */
 export async function confirmCloseDuringBatch(args) {
-  if (!args.isRunning()) return true;
+  if (!args.isRunning()) {
+    cancelFailedLastClose = false;
+    return true;
+  }
   if (asking) return false;
+  // The last close's cancel failed and Studio stayed open to say so; closing
+  // again means the user accepts leaving the batch (#1835).
+  if (cancelFailedLastClose) {
+    cancelFailedLastClose = false;
+    logFrontendEvent('Closing DoD Studio with the batch still running: closed again after its cancel failed');
+    return true;
+  }
   asking = true;
   try {
     return await askBeforeClose(args);
@@ -92,6 +102,8 @@ export async function confirmCloseDuringBatch(args) {
 }
 
 let asking = false;
+/** The last close tried to cancel the batch and could not. */
+let cancelFailedLastClose = false;
 
 async function askBeforeClose({
   isRunning, waitForStart = waitForBatchStart, cancelBatch = cancelCaptureBatch,
@@ -130,9 +142,22 @@ async function askBeforeClose({
   if (!close) return false;
   // Cancelled, the batch closes the game and records itself as cancelled,
   // so the next start has nothing to catch up on.
+  let cancelFailed = false;
   await whileWaiting(async () => {
-    await cancelBatch().catch((err) => showToast(s.cancelFailed(err), 'error'));
+    try {
+      await cancelBatch();
+    } catch (err) {
+      cancelFailed = true;
+      logFrontendEvent(`Closing DoD Studio: cancelling the batch failed: ${err}`);
+      showToast(s.cancelFailed(err), 'error');
+      return;
+    }
     await untilStopped(isRunning, CANCEL_WAIT_MS);
   }, { ms: CANCEL_WAIT_MS, message: s.CANCELLING, canKeepOpen: false });
+  if (cancelFailed) {
+    // The batch may still be alive: stay open; closing again quits anyway.
+    cancelFailedLastClose = true;
+    return false;
+  }
   return true;
 }
