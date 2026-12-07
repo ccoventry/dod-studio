@@ -77,19 +77,26 @@ fn slash_starts_regex(code: &[u8]) -> bool {
             .rposition(|b| !is_ident_byte(*b))
             .map_or(0, |p| p + 1);
         let word = &code[word_start..=last];
-        return [
-            &b"return"[..],
-            b"typeof",
-            b"case",
-            b"do",
-            b"else",
-            b"in",
-            b"of",
-            b"void",
-            b"yield",
-            b"await",
-        ]
-        .contains(&word);
+        // `o.in / 2`: a property is a value whatever its name.
+        let is_property = code[..word_start]
+            .iter()
+            .rposition(|b| !b.is_ascii_whitespace())
+            .is_some_and(|p| code[p] == b'.');
+        return !is_property
+            && [
+                &b"return"[..],
+                b"throw",
+                b"typeof",
+                b"case",
+                b"do",
+                b"else",
+                b"in",
+                b"of",
+                b"void",
+                b"yield",
+                b"await",
+            ]
+            .contains(&word);
     }
     !matches!(code[last], b')' | b']' | b'}' | b'"' | b'\'' | b'`')
 }
@@ -288,8 +295,8 @@ fn is_empty_expression(expr: &[u8]) -> bool {
     words == "undefined" || words == "void0"
 }
 
-/// An empty handler found: where its body starts (a reason comment may sit
-/// inside it) and where it ends.
+/// An empty handler found: the position after which a reason comment counts as
+/// inside it (its `=>` or `)`, or a catch block's `{`) and where it ends.
 struct Handler {
     body: usize,
     end: usize,
@@ -303,13 +310,16 @@ fn empty_call_handler(code: &[u8], open: usize) -> Option<Handler> {
     if let Some(end) = eat_word(code, at, "async") {
         at = skip_space(code, end);
     }
-    let body = if let Some(end) = eat_word(code, at, "function") {
+    // `reason_from`: the last byte before the body, so a comment after `=>`
+    // (`() => /* why */ undefined`) counts while one in the parameters does not.
+    let (reason_from, body) = if let Some(end) = eat_word(code, at, "function") {
         let mut at = skip_space(code, end);
         if let Some(end) = eat_ident(code, at) {
             at = skip_space(code, end);
         }
         (code.get(at) == Some(&b'(')).then_some(())?;
-        skip_space(code, close_of(code, at)?)
+        let params_end = close_of(code, at)?;
+        (params_end - 1, skip_space(code, params_end))
     } else {
         let params_end = if code.get(at) == Some(&b'(') {
             close_of(code, at)?
@@ -322,12 +332,12 @@ fn empty_call_handler(code: &[u8], open: usize) -> Option<Handler> {
             arrow = skip_space(code, eat_ident(code, skip_space(code, arrow + 1))?);
         }
         (code.get(arrow..arrow + 2) == Some(b"=>")).then_some(())?;
-        skip_space(code, arrow + 2)
+        (arrow + 1, skip_space(code, arrow + 2))
     };
     if code.get(body) != Some(&b'{') {
         (body < call_end && is_empty_expression(&code[body..call_end - 1])).then_some(())?;
         return Some(Handler {
-            body,
+            body: reason_from,
             end: call_end,
         });
     }
@@ -340,7 +350,7 @@ fn empty_call_handler(code: &[u8], open: usize) -> Option<Handler> {
         rest
     };
     (rest + 1 == call_end).then_some(Handler {
-        body,
+        body: reason_from,
         end: call_end,
     })
 }
@@ -498,7 +508,7 @@ fn every_empty_catch_handler_says_why() {
         report.is_empty(),
         "an empty catch handler swallows the error with no reason given (#1836): handle the error \
          (toast or log it), or say why nothing needs doing in a comment inside the handler or \
-         after it on the same line:\n{}",
+         straight after it on its line, before the next statement or block:\n{}",
         report.join("\n")
     );
 }
@@ -531,6 +541,10 @@ fn an_empty_handler_with_no_reason_is_found() {
         "try { go(); } catch { return undefined; }",
         "for (const x of xs) { try { go(x); } catch { continue; } }",
         "while (true) { try { go(); } catch { break; } }",
+        // A property named like a keyword is a value, and a regex after
+        // `throw` is a regex: either misread would hide the handler.
+        "f(o.in / 2); p.catch(() => {});",
+        "if (bad) throw /a'/; p.catch(() => {});",
     ] {
         assert_eq!(silent_catches(bare), vec![1], "{bare}");
     }
@@ -574,6 +588,7 @@ fn a_comment_that_is_not_a_reason_does_not_count() {
 fn an_empty_handler_with_a_reason_passes() {
     for fine in [
         "p.catch(() => {}); // the callee already toasts",
+        "p.catch(() => /* best-effort */ undefined);",
         "p.catch(() => { /* best-effort */ });",
         "p.catch(() => {\n  // keeps the chain alive\n});",
         "p\n  .catch(() => {\n  }) // keeps the chain alive\n  .then(go);",
