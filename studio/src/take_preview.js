@@ -24,7 +24,7 @@ export const RECHECK_MS = 60_000;
 /** A failed picture is retried after this, doubling per failure up to the
  *  cap, so a take FFmpeg can't read isn't hammered. */
 export const RETRY_MS = 30_000;
-export const RETRY_MAX_MS = 5 * 60_000;
+const RETRY_MAX_MS = 5 * 60_000;
 
 /** One picture per take stream; '' for a row that has none to show. */
 export function previewKey(job) {
@@ -225,7 +225,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
 
 /** The hover preview and the contact sheet window, on the Render table.
  *  `getJob(key)` is the row a thumbnail belongs to. */
-export function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
+function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
   if (!table) return;
   const hoverImg = hover?.querySelector('img');
 

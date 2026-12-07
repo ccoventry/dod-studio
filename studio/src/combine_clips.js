@@ -26,7 +26,7 @@ export function isCombineRunning() {
 }
 
 /** Adds `paths` to `list`, leaving out any already in it (case-insensitive). */
-export function addClips(list, paths) {
+function addClips(list, paths) {
   const seen = new Set(list.map((p) => p.toLowerCase()));
   const out = [...list];
   for (const p of paths || []) {
@@ -39,7 +39,7 @@ export function addClips(list, paths) {
 }
 
 /** `list` with the clip at `index` moved by `delta` (kept in range). */
-export function moveClip(list, index, delta) {
+function moveClip(list, index, delta) {
   const to = Math.max(0, Math.min(list.length - 1, index + delta));
   if (to === index) return list;
   const out = [...list];
@@ -50,7 +50,7 @@ export function moveClip(list, index, delta) {
 
 /** Where the joined video goes by default: beside the first clip, named
  *  after it, in its container when nothing is re-encoded, else MP4. */
-export function defaultOutput(first, streamCopy) {
+function defaultOutput(first, streamCopy) {
   const name = fileNameOf(first);
   const dot = name.lastIndexOf('.');
   const stem = dot > 0 ? name.slice(0, dot) : name;

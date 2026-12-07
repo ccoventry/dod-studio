@@ -37,7 +37,7 @@ const INVALID_CHARS_ALL = /[\\/:*?"<>|\x00-\x1f]/g;
 /** A file name past this is flagged in the preview. */
 export const NAME_WARN_LENGTH = 120;
 /** The full output path is kept under this, below Windows' 260. */
-export const PATH_LIMIT = 250;
+const PATH_LIMIT = 250;
 /** Room for what the renderer adds: `_hud`, a wav suffix, `_NN`, extension,
  *  and the `.partial` mark the file carries until it is finished (#1439);
  *  `name_room` in renderer.rs counts the mark too, so a name cut here isn't
@@ -123,7 +123,7 @@ export function parseTemplate(template, rules = CLIP_RULES) {
 }
 
 /** A value made safe for a file name. */
-export function cleanValue(value) {
+function cleanValue(value) {
   return String(value ?? '').replace(INVALID_CHARS_ALL, '_').trim();
 }
 

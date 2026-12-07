@@ -12,7 +12,7 @@ import { OLD_NAMES, OLD_PREFIX } from './console_renames.js';
 import { stockMovieHint } from './stock_movie_cvars.js';
 
 /** At most this many suggestions show at once. */
-export const MAX_SUGGESTIONS = 12;
+const MAX_SUGGESTIONS = 12;
 
 // Copies of native::game_config::cfg_scan's tiers (command_suggest.test.js checks
 // them against cfg_scan.rs). Banned for two reasons, so two lists.

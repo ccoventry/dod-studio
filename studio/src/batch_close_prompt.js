@@ -21,11 +21,11 @@ import { STRINGS } from './strings.js';
  *  pipe opens early in the game's start-up, so this clears a slow one. */
 export const START_WAIT_MS = 30000;
 /** How long a close waits for a cancelled batch to stop. */
-export const CANCEL_WAIT_MS = 15000;
+const CANCEL_WAIT_MS = 15000;
 
 /** Whether a start state from `waitForStart` means the game runs the batch
  *  without Studio. */
-export function batchRunsWithoutStudio(state) {
+function batchRunsWithoutStudio(state) {
   return state === 'sent' || state === 'not_needed';
 }
 

@@ -221,7 +221,7 @@ export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = ()
 
 /** The checks on the contact sheet: the list under its frames, filled when a
  *  take's picture is clicked, from what was already checked. */
-export function wireSheetChecks({ table, checks, modal }) {
+function wireSheetChecks({ table, checks, modal }) {
   const list = modal?.querySelector('.take-sheet-checks');
   if (!table || !list) return;
   table.addEventListener('click', (e) => {

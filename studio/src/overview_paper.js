@@ -95,7 +95,7 @@ export function squaredPaper(ctx, scene, s) {
 }
 
 /** The frame's width, in 1024x768 pixels. */
-export const FRAME = 16;
+const FRAME = 16;
 
 /** The Classic theme's ink: a black frame with paper-coloured cells, and a
  *  brown grid. A theme can bring its own (overview_themes.js `ink`). */

@@ -78,7 +78,7 @@ function fileRow(file, ticked, onToggle, onShow) {
  * to their text. A new save replaces the saved zip's send buttons. Once a
  * zip is saved, Start a new report clears the form for another one.
  */
-export function createProblemReport(deps) {
+function createProblemReport(deps) {
   const R = STRINGS.REPORT;
   let files = [];
   let desktopDir = null;
