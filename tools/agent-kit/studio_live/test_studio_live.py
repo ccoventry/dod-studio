@@ -66,6 +66,21 @@ class LiveDirTests(unittest.TestCase):
             live = Path(tmp) / "scratch" / "live"
             self.assertEqual(sl.check_live_dir(live, user), live.resolve())
 
+    def test_a_fresh_start_makes_a_missing_live_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            live = Path(tmp) / "not" / "made" / "yet"
+            sl.prepare_fresh(live)
+            self.assertTrue(live.is_dir())
+            sl.prepare_fresh(live)  # an empty existing one is fine too
+
+    def test_a_fresh_start_refuses_a_folder_with_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            live = Path(tmp)
+            (live / "dod-studio").mkdir()
+            (live / "dod-studio" / "settings.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(sl.Refused):
+                sl.prepare_fresh(live)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,8 +22,9 @@ const MINE_SUFFIX: &str = "mine";
 /// it gives the same clip whatever was changed elsewhere. Settings Studio
 /// sends itself, the in-game window's `ds_ui_*` and `ds_debug_*` are left out.
 /// `r_decals 256` and `mirv_fov 90` lead it because applying a profile
-/// replaces Initial Commands, and those two are the first-run lines the
-/// pipeline reads back.
+/// replaces Initial Commands, and those two are the lines installs before
+/// #1820 started with, which the pipeline reads back. A fresh install starts
+/// with neither.
 ///
 /// Changing it: add the version being replaced to `CLEAN_CLIPS_SHIPPED`, so a
 /// copy of it in someone's settings is still recognised as unchanged.
@@ -454,9 +455,9 @@ mod tests {
     fn clean_clips_holds_nothing_refused_or_renamed() {
         let profile = profile(CLEAN_CLIPS_PROFILE, CLEAN_CLIPS);
         assert!(profile.custom_commands.is_empty());
-        // Starts with the first-run lines, since applying it replaces the list.
-        let fresh = crate::settings_manager::AppSettings::default();
-        assert_eq!(profile.init_commands[..2], fresh.init_commands[..]);
+        // Starts with the lines installs before #1820 started with, since
+        // applying it replaces the list.
+        assert_eq!(profile.init_commands[..2], ["r_decals 256", "mirv_fov 90"]);
         assert!(
             profile
                 .init_commands
