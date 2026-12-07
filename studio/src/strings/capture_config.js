@@ -375,6 +375,9 @@ export const CAPTURE_CONFIG_STRINGS = {
     profileDuplicatedToast: (name) => `Made "${name}", your own copy. Save Changes now saves into it.`,
     builtinProfileNotice: (names) => `Built-in profiles now stay up to date and can't be changed. You had changed your copy, so it's kept as ${names.map((n) => `"${n}"`).join(' and ')}.`,
     PROFILE_NOTICE_OK: 'OK',
+    // #1819, once after the update.
+    HINTS_FOLLOW_AH_NOTICE:
+      "ds_hud_hide_hints is now ds_hud_hide_mg_hint and hides only the machine gun's reload prompt. Demos show their auto-help hints as recorded: to hide them, set ds_hud_hints_follow_ah 1 and _ah 0 (the game saves _ah, so live hints go off too).",
     INIT_COMMANDS_LABEL: 'Initial Commands (run once at demo load):',
     INIT_COMMANDS_INFO_TITLE:
       "If you already exec a movie config from your config.cfg or autoexec, you don't need to add anything here. If you exec one manually instead, add exec and its name here (it runs with Seek Between Clips on), or use Import Config below to pull its lines in as Initial Commands. Only a capture batch runs these: Launch Preview and Launch Game don't.",
@@ -619,10 +622,11 @@ export const CAPTURE_CONFIG_STRINGS = {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${command} — ${reason}` : `${command} — ${reason} (${source})`;
     },
-    // #555: the hook's console names went from dodstudio_ to ds_.
+    // #555: the hook's console names went from dodstudio_ to ds_; #1819
+    // renamed ds_hud_hide_hints.
     RENAMED_TITLE: 'These DoD Studio commands have new names:',
     RENAMED_ADVICE:
-      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_. The old names do nothing in the game any more, so change these lines to the new name. DoD Studio never changes your config files.",
+      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_, and a few were renamed since. The old names do nothing in the game any more, so change these lines to the new name. DoD Studio never changes your config files.",
     renamedRow: (oldName, newName, source) => {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${oldName} → ${newName}` : `${oldName} → ${newName} (${source})`;

@@ -1,15 +1,18 @@
-//! `ds_hud_hide_hints`: hide DoD's auto-help hint panel, the boxed tip with a
-//! soldier's head in the top-left corner that a POV demo shows wherever the
-//! recording player had `_ah 1` (#286).
+//! DoD's auto-help hint panel, the boxed tip with a soldier's head in the
+//! top-left corner that a POV demo shows wherever the recording player had
+//! `_ah 1` (#286). `ds_hud_hints_follow_ah 1` lets the viewer's own `_ah`
+//! decide whether it opens in demo playback, as it does in live play
+//! (#1819). Off by default: a demo shows its hints as recorded, as stock.
 //!
-//! ## Why `_ah 0` can't do it
+//! ## Why the game ignores `_ah` in a demo
 //!
 //! `client.dll` registers `_ah` and never reads it: one store of its
 //! `cvar_t*` (`gHUD+0x6e2a8`), no load, no lookup by name. It only rides in
 //! userinfo to the server, which decides whether to send a hint. The hint
 //! then reaches the client as a `HudText` user message whose flag byte
-//! (after the text) is nonzero, and that message is in the demo. So the
-//! viewer's `_ah` has no say in playback.
+//! (after the text) is nonzero, and that message is in the demo. So in stock
+//! playback the viewer's `_ah` has no say, and `_ah 0` still shows every
+//! hint the recorder got.
 //!
 //! ## What opens the panel
 //!
@@ -28,19 +31,28 @@
 //!
 //! ## The patch
 //!
-//! `ret 4` (`C2 04 00`) over `ShowHintMessage`'s first three bytes: the hint is
-//! dropped and its one argument comes off the stack as the tail-jump's
-//! `ret 4` would have taken it. The first instruction is
-//! `mov eax, [team global]`, whose operand is an absolute address that
-//! moves with the load base, so the stock bytes are read at the scan and
-//! written back at 0, the way `spectator_text.rs` keeps its own.
+//! While `ds_hud_hints_follow_ah` is on, a demo plays and the viewer's `_ah`
+//! is `0`, `ret 4` (`C2 04 00`)
+//! over `ShowHintMessage`'s first three bytes: the hint is dropped and its
+//! one argument comes off the stack as the tail-jump's `ret 4` would have
+//! taken it. The first instruction is `mov eax, [team global]`, whose
+//! operand is an absolute address that moves with the load base, so the
+//! stock bytes are read at the scan and written back otherwise, the way
+//! `spectator_text.rs` keeps its own.
+//!
+//! With the cvar at `0` (its default) `_ah` is never read and the function
+//! is left alone, so a demo shows its hints as stock playback does: a stock
+//! cvar is not a fix's switch (CLAUDE.md, "Stock look by default"). `_ah 1`,
+//! the game's default, leaves it alone too. Live play is never patched: the
+//! server already obeys `_ah` there.
 //!
 //! Like `crosshair.rs`, the decision comes from the bytes every frame: a
-//! re-loaded `client.dll` is patched again. Turning the cvar on after it was
-//! off also closes a hint already up (not at launch, when none can be, and
-//! only from the engine's own thread) (`SetVisible(false)` on the viewport's hint panel, the
-//! slot `ShowHintMessage` itself shows it through): its own timer can leave it up
-//! for many seconds after a seek.
+//! re-loaded `client.dll` is patched again. Hiding after hints could show
+//! (`_ah` set to 0 or the cvar turned on mid-demo, or a demo starting) also
+//! closes a hint already
+//! up (only from the engine's own thread) (`SetVisible(false)` on the
+//! viewport's hint panel, the slot `ShowHintMessage` itself shows it
+//! through): its own timer can leave it up for many seconds after a seek.
 //!
 //! `client.dll` is one file, identical in every install, so one pattern
 //! covers both engine builds. `tools/verify_hint_panel_offsets.py` checks it
@@ -48,13 +60,8 @@
 //! `MsgFunc_HudText` calls through the viewport, the `ret 4` it ends in, and
 //! that nothing branches into the three bytes.
 //!
-//! Off by default, so a demo shows the hint box as the game does (#1770).
-//! `1` hides it: the panel is the recorder's own tutorial, it tells a viewer
-//! nothing about the footage, and it covers a corner of the shot.
-//!
-//! The same cvar hides the machine gun's "Deploy your machine gun to
-//! Reload!" prompt (#342), for the same reason: `mg_reload_hint.rs`, a patch
-//! of its own that [`poll`] drives.
+//! The machine gun's "Deploy your machine gun to Reload!" prompt has its own
+//! setting, `ds_hud_hide_mg_hint` (`mg_reload_hint.rs`).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
@@ -63,11 +70,17 @@ use crate::names::console_name;
 use crate::scan;
 use crate::setting::Cvar;
 
-pub const NAME: &str = console_name!("hud_hide_hints");
+pub const NAME: &str = console_name!("hud_hints_follow_ah");
 
-/// Off by default: the hint box is part of what the recording shows, and
-/// Studio changes nothing about a demo's look unless asked (#1770).
+/// Off by default: a demo shows the hints it recorded, as stock playback
+/// does, whatever the viewer's `_ah` (CLAUDE.md, "Stock look by default").
 pub const DEFAULT: &str = "0";
+
+/// `ds_hud_hints_follow_ah`.
+pub static CVAR: Cvar = Cvar::new();
+
+/// The game's own auto-help cvar, registered by `client.dll` (default `1`).
+const AH_NAME: &std::ffi::CStr = c"_ah";
 
 /// `DoDViewport::ShowHintMessage`, whole: from its first instruction
 /// (`mov eax, [abs]`) through the team check, the `CHintPanel::ShowHintMessage` call on
@@ -95,7 +108,8 @@ const HINT_PANEL_OFFSET: usize = 0x14;
 #[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 const SET_VISIBLE_SLOT: usize = 0x74 / 4;
 
-pub static CVAR: Cvar = Cvar::new();
+/// `_ah`, found by name once `client.dll` has registered it.
+static AH: Cvar = Cvar::new();
 /// `ShowHintMessage`'s address, 0 before a successful scan.
 static ADDRESS: AtomicUsize = AtomicUsize::new(0);
 /// The module base [`ADDRESS`] belongs to.
@@ -104,8 +118,8 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 static FAILED_BASE: AtomicUsize = AtomicUsize::new(0);
 /// The three stock bytes, little-endian.
 static STOCK: AtomicU32 = AtomicU32::new(0);
-/// Set the first time the cvar is on, so a session that never asks for it
-/// never scans.
+/// Set the first time hints are to be hidden, so a session that never
+/// needs it never scans.
 static TOUCHED: AtomicBool = AtomicBool::new(false);
 /// Whether hints are blocked right now.
 static HIDDEN_NOW: AtomicBool = AtomicBool::new(false);
@@ -229,12 +243,49 @@ fn close_open_hint(base: usize) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Follows the cvar. Called every frame from `commands::poll`.
-pub fn poll() {
-    let Some(wanted) = CVAR.try_on() else {
-        return;
+/// Whether the hint panel is kept shut: only with `ds_hud_hints_follow_ah`
+/// on, while a demo plays, when the viewer's `_ah` is `0`. `_ah` not
+/// registered (yet) leaves it alone. The lookups are closures so `_ah` is
+/// never read with the cvar off or outside a demo, and demo playback is not
+/// asked about with the cvar off.
+fn hide_hints(
+    follow_ah: bool,
+    playing_demo: impl FnOnce() -> bool,
+    ah: impl FnOnce() -> Option<f32>,
+) -> bool {
+    follow_ah && playing_demo() && ah() == Some(0.0)
+}
+
+fn playing_demo() -> bool {
+    let Some(engfuncs) = engine::engfuncs() else {
+        return false;
     };
-    crate::mg_reload_hint::poll(wanted);
+    let api = engfuncs.p_demo_api;
+    // Safety: the engine's own demo API table, for the session.
+    !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
+}
+
+/// `_ah`'s value, looking the cvar up until `client.dll` has registered it.
+fn ah() -> Option<f32> {
+    if AH.ptr().is_null() {
+        let engfuncs = engine::engfuncs()?;
+        // Safety: the engine's own cvar lookup, with a NUL-terminated name;
+        // the cvar it returns lives for the session.
+        let cvar = unsafe { (engfuncs.pfn_get_cvar_pointer)(AH_NAME.as_ptr()) };
+        if cvar.is_null() {
+            return None;
+        }
+        AH.set(cvar);
+    }
+    AH.value()
+}
+
+/// Follows `ds_hud_hints_follow_ah`, demo playback and `_ah`. Called every
+/// frame from `commands::poll`.
+pub fn poll() {
+    // `_ah` is only looked up with the cvar on, while a demo plays: off, and
+    // in live play, it has no say here.
+    let wanted = hide_hints(CVAR.on(), playing_demo, ah);
     if wanted {
         TOUCHED.store(true, Ordering::Relaxed);
     } else {
@@ -251,9 +302,8 @@ pub fn poll() {
         Ok(wrote) => {
             COMPLAINED.store(false, Ordering::Relaxed);
             HIDDEN_NOW.store(wanted, Ordering::Relaxed);
-            // Only a switch-on after hints could open has one to close: the
-            // default's first apply at launch has none, and VGUI is only
-            // called from the engine's own thread.
+            // Only hiding after hints could open has one to close, and VGUI
+            // is only called from the engine's own thread.
             let close = wrote
                 && wanted
                 && COULD_SHOW.swap(false, Ordering::Relaxed)
@@ -265,9 +315,12 @@ pub fn poll() {
                 };
                 unsafe {
                     crate::debug::report(&format!(
-                        "hint_panel: {NAME} = {} -- auto-help hints {}{closed}",
-                        u8::from(wanted),
-                        if wanted { "hidden" } else { "show again" }
+                        "hint_panel: {}{closed}",
+                        if wanted {
+                            "ds_hud_hints_follow_ah 1, demo playback with _ah 0 -- auto-help hints hidden"
+                        } else {
+                            "auto-help hints show again (follow off, _ah 1 or no demo)"
+                        }
                     ))
                 };
             }
@@ -276,28 +329,25 @@ pub fn poll() {
             HIDDEN_NOW.store(false, Ordering::Relaxed);
             if wanted && !COMPLAINED.swap(true, Ordering::Relaxed) {
                 unsafe {
-                    crate::debug::report(&format!("hint_panel: {NAME} not applied yet -- {why}"))
+                    crate::debug::report(&format!(
+                        "hint_panel: ds_hud_hints_follow_ah 1, demo playback with _ah 0, but the hints can't be hidden yet -- {why}"
+                    ))
                 };
             }
         }
     }
 }
 
-/// One line for `ds_debug_status`, once the cvar has been on.
+/// One line for `ds_debug_status`, once hints have been hidden.
 pub fn status_line() -> Option<String> {
     if !TOUCHED.load(Ordering::Relaxed) {
         return None;
     }
     Some(if HIDDEN_NOW.load(Ordering::Relaxed) {
-        format!(
-            "{NAME} = 1 -- DoDViewport::ShowHintMessage is stubbed, so auto-help hints do not open; {}",
-            crate::mg_reload_hint::status()
-        )
+        "auto-help hints: hidden (ds_hud_hints_follow_ah 1, demo playback with _ah 0; DoDViewport::ShowHintMessage is stubbed)"
+            .to_string()
     } else {
-        format!(
-            "{NAME}: auto-help hints show; {}",
-            crate::mg_reload_hint::status()
-        )
+        "auto-help hints: show (ds_hud_hints_follow_ah 0, _ah 1, or no demo playing)".to_string()
     })
 }
 
@@ -305,10 +355,66 @@ pub fn status_line() -> Option<String> {
 mod tests {
     use super::*;
 
-    /// The hint box shows as stock unless asked to hide (#1770).
+    /// Only demo playback with `_ah 0` hides hints, and only with
+    /// `ds_hud_hints_follow_ah` on (#1819): `_ah 1` (the game's default)
+    /// shows them as stock, live play is the server's call, and an `_ah` not
+    /// registered yet changes nothing.
     #[test]
-    fn hints_show_by_default() {
+    fn hints_hide_only_in_a_demo_with_ah_0() {
+        let hide = |playing: bool, ah: Option<f32>| hide_hints(true, || playing, || ah);
+        assert!(hide(true, Some(0.0)));
+        assert!(!hide(true, Some(1.0)));
+        assert!(!hide(true, None));
+        assert!(!hide(false, Some(0.0)));
+        assert!(!hide(false, Some(1.0)));
+        assert!(!hide(false, None));
+    }
+
+    /// With `ds_hud_hints_follow_ah 0`, its default, a demo shows its hints
+    /// as recorded whatever the viewer's `_ah`, as stock playback does.
+    #[test]
+    fn follow_off_shows_hints_as_recorded_whatever_ah() {
+        for playing in [true, false] {
+            for ah in [Some(0.0), Some(1.0), None] {
+                assert!(!hide_hints(false, || playing, || ah), "{playing} {ah:?}");
+            }
+        }
         assert_eq!(DEFAULT, "0");
+    }
+
+    /// `_ah` is never read with the cvar off or outside a demo, and demo
+    /// playback is not asked about with the cvar off (#1819: off, the hook
+    /// leaves `_ah` alone entirely).
+    #[test]
+    fn ah_is_read_only_with_follow_on_during_a_demo() {
+        use std::cell::Cell;
+        for follow in [false, true] {
+            for playing in [false, true] {
+                let asked_playing = Cell::new(false);
+                let read_ah = Cell::new(false);
+                hide_hints(
+                    follow,
+                    || {
+                        asked_playing.set(true);
+                        playing
+                    },
+                    || {
+                        read_ah.set(true);
+                        Some(0.0)
+                    },
+                );
+                assert_eq!(
+                    asked_playing.get(),
+                    follow,
+                    "follow {follow} playing {playing}"
+                );
+                assert_eq!(
+                    read_ah.get(),
+                    follow && playing,
+                    "follow {follow} playing {playing}"
+                );
+            }
+        }
     }
 
     #[test]

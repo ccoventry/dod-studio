@@ -396,7 +396,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         filter_applies: filter.applies,
         missing_exec: values.missing_exec,
         fatal_cvars: fatal_rows(&scan),
-        renamed: renamed_everywhere(&scan, init_commands, &command_texts),
+        renamed: renamed_everywhere(&scan, &values.exec_renamed, init_commands, &command_texts),
         config_cfg_writable,
     }
 }
@@ -648,6 +648,8 @@ struct ValueRules {
     conflicts: Vec<ValueConflictRow>,
     asymmetric: Vec<AsymmetricAfterRow>,
     missing_exec: Vec<String>,
+    /// Renamed names in the files Initial Commands exec.
+    exec_renamed: Vec<crate::game_config::cfg_scan::RenamedConsoleName>,
 }
 
 /// The two value rules (#216) over the configs, Initial Commands and
@@ -695,6 +697,7 @@ fn value_rules(input: ValueRuleInputs) -> ValueRules {
             .map(AsymmetricAfterRow::from)
             .collect(),
         missing_exec,
+        exec_renamed: execs.into_iter().flat_map(|e| e.renamed).collect(),
     }
 }
 
@@ -737,16 +740,20 @@ fn fatal_rows(scan: &crate::game_config::cfg_scan::CfgScan) -> Vec<CfgFatalRow> 
         .collect()
 }
 
-/// Hook console names from before #555 in the configs, Initial Commands and
+/// Renamed hook console names in the configs (the start-up ones, then the
+/// ones Initial Commands exec, each line once), Initial Commands and
 /// Scheduled Commands. Configs first, as the engine runs them first.
 fn renamed_everywhere(
     scan: &crate::game_config::cfg_scan::CfgScan,
+    exec_renamed: &[crate::game_config::cfg_scan::RenamedConsoleName],
     init_commands: &[String],
     command_texts: &[String],
 ) -> Vec<RenamedCommandRow> {
+    let from_execs = exec_renamed.iter().filter(|r| !scan.renamed.contains(r));
     let mut rows: Vec<RenamedCommandRow> = scan
         .renamed
         .iter()
+        .chain(from_execs)
         .map(|r| RenamedCommandRow {
             old: r.old.clone(),
             new: r.new.clone(),

@@ -26,6 +26,10 @@ const MINE_SUFFIX: &str = "mine";
 /// #1820 started with, which the pipeline reads back. A fresh install starts
 /// with neither.
 ///
+/// `ds_hud_hints_follow_ah` is the one clip-look setting left out: whether
+/// a built-in profile turns on a fix that is off by default is #1824's
+/// decision (#1819).
+///
 /// Changing it: add the version being replaced to `CLEAN_CLIPS_SHIPPED`, so a
 /// copy of it in someone's settings is still recognised as unchanged.
 const CLEAN_CLIPS: &[&str] = &[
@@ -38,7 +42,7 @@ const CLEAN_CLIPS: &[&str] = &[
     "ds_spec_hide_text 1",
     "ds_hud_hide_scoreboard 1",
     "ds_hud_hide_voice_menus 1",
-    "ds_hud_hide_hints 1",
+    "ds_hud_hide_mg_hint 1",
     "ds_hud_hide_crosshair 0",
     "ds_hud_hide_map_text 1",
     "ds_hud_hide_clan_text 1",
@@ -62,9 +66,10 @@ const CLEAN_CLIPS: &[&str] = &[
 /// Every earlier version of Clean clips that settings migration 2 could have
 /// copied into a settings file, oldest first (from git history: #898 in
 /// dbfcaa64, b2b638f0, then b1d05fcb's, the last one migration 2 added; #284 then added
-/// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the last
+/// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the fourth
 /// entry is that version, with `ds_view_use_cl_bob 0`). A copy equal to any of
-/// these was never changed by the user.
+/// these was never changed by the user. The newest entry is the version with
+/// `ds_hud_hide_hints 1`, before #1819.
 const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
     &[
         "r_decals 256",
@@ -163,39 +168,35 @@ const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
         "ds_sound_mute_flag_capture 0",
         "ds_map_allow_shaders 0",
     ],
+    &[
+        "r_decals 256",
+        "mirv_fov 90",
+        "ds_spec_match_pov 1",
+        "ds_spec_hide_hltv_messages 1",
+        "ds_spec_hide_bars 1",
+        "ds_spec_deathcam 0",
+        "ds_spec_hide_text 1",
+        "ds_hud_hide_scoreboard 1",
+        "ds_hud_hide_voice_menus 1",
+        "ds_hud_hide_hints 1",
+        "ds_hud_hide_crosshair 0",
+        "ds_hud_hide_map_text 1",
+        "ds_hud_hide_clan_text 1",
+        "ds_hud_hide_center_text 1",
+        "ds_hud_show_scope 1",
+        "ds_hud_overview_players 0",
+        "ds_hud_overview_team_marker 0",
+        "ds_hud_overview_hide_speaker 0",
+        "ds_view_use_cl_bob 1",
+        "ds_view_hide_headshot_red_screen 1",
+        "ds_view_hide_screen_shake 1",
+        "ds_player_hide_hand_signals 0",
+        "ds_sound_mute_voice_commands 0",
+        "ds_sound_mute_victory_music 0",
+        "ds_sound_mute_flag_capture 0",
+        "ds_map_allow_shaders 0",
+    ],
 ];
-
-/// The hint-hiding line the first three Clean clips versions left out: they
-/// relied on the hook hiding the hint box by default, which it stopped doing
-/// in #1770.
-const HINTS_LINE: &str = "ds_hud_hide_hints 1";
-/// The line [`HINTS_LINE`] follows in every later version.
-const HINTS_AFTER: &str = "ds_hud_hide_voice_menus 1";
-
-/// Adds [`HINTS_LINE`] to `lines` when they are exactly a shipped Clean clips
-/// version that has none (trimmed, blank rows dropped, as
-/// [`is_unchanged_copy`] compares), so a list applied from one still hides
-/// the hint box after #1770. Any other list is left alone: a user who wrote
-/// their own decides. True when it added the line.
-pub fn add_hint_hiding_to_old_clean_clips(lines: &mut Vec<String>) -> bool {
-    let kept: Vec<&str> = lines
-        .iter()
-        .map(|c| c.trim())
-        .filter(|c| !c.is_empty())
-        .collect();
-    let old = CLEAN_CLIPS_SHIPPED
-        .iter()
-        .any(|version| *version == kept.as_slice() && !version.contains(&HINTS_LINE));
-    if !old {
-        return false;
-    }
-    let at = lines
-        .iter()
-        .position(|c| c.trim() == HINTS_AFTER)
-        .map_or(lines.len(), |i| i + 1);
-    lines.insert(at, HINTS_LINE.to_string());
-    true
-}
 
 fn profile(name: &str, init_commands: &[&str]) -> CommandProfile {
     CommandProfile {
@@ -320,52 +321,22 @@ mod tests {
         profile(name, lines)
     }
 
-    fn lines(version: &[&str]) -> Vec<String> {
-        version.iter().map(|c| c.to_string()).collect()
-    }
-
-    /// #1770: the first three versions left the hint box to the hook's
-    /// default, which is now to show it.
-    #[test]
-    fn an_old_clean_clips_list_without_hint_hiding_gains_it() {
-        let without: Vec<_> = CLEAN_CLIPS_SHIPPED
-            .iter()
-            .filter(|v| !v.contains(&HINTS_LINE))
-            .collect();
-        assert_eq!(without.len(), 3);
-        for version in without {
-            let mut list = lines(version);
-            assert!(add_hint_hiding_to_old_clean_clips(&mut list));
-            let at = list.iter().position(|c| c == HINTS_LINE).expect("added");
-            assert_eq!(list[at - 1], HINTS_AFTER);
-            assert_eq!(list.len(), version.len() + 1);
-            // Once is enough: the list is no longer an old version.
-            assert!(!add_hint_hiding_to_old_clean_clips(&mut list));
-        }
-    }
-
-    #[test]
-    fn any_other_list_is_left_alone() {
-        let mut changed = lines(CLEAN_CLIPS_SHIPPED[0]);
-        changed.push("host_framerate 60".into());
-        let before = changed.clone();
-        assert!(!add_hint_hiding_to_old_clean_clips(&mut changed));
-        assert_eq!(changed, before);
-        for version in CLEAN_CLIPS_SHIPPED
-            .iter()
-            .filter(|v| v.contains(&HINTS_LINE))
-            .chain(std::iter::once(&CLEAN_CLIPS))
-        {
-            assert!(!add_hint_hiding_to_old_clean_clips(&mut lines(version)));
-        }
-        let mut first_run = lines(&["r_decals 256", "mirv_fov 90"]);
-        assert!(!add_hint_hiding_to_old_clean_clips(&mut first_run));
-        assert!(!add_hint_hiding_to_old_clean_clips(&mut Vec::new()));
-    }
-
     #[test]
     fn the_current_version_is_not_also_listed_as_an_old_one() {
         assert!(!CLEAN_CLIPS_SHIPPED.contains(&CLEAN_CLIPS));
+    }
+
+    /// Two open PRs that each add the version they replace can both add the
+    /// same one when they merge (#1819, #1833); a copy is dead weight that
+    /// hides which versions really shipped.
+    #[test]
+    fn no_shipped_version_is_listed_twice() {
+        for (i, version) in CLEAN_CLIPS_SHIPPED.iter().enumerate() {
+            assert!(
+                !CLEAN_CLIPS_SHIPPED[i + 1..].contains(version),
+                "entry {i} is listed again"
+            );
+        }
     }
 
     #[test]
