@@ -26,7 +26,7 @@ import { logFrontendEvent } from './ipc_bridge.js';
 const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('./toast.js', () => toast);
 
-import { confirmCloseDuringBatch, START_WAIT_MS } from './batch_close_prompt.js';
+import { confirmCloseDuringBatch, resetBatchClosePrompt, START_WAIT_MS, CANCEL_WAIT_MS } from './batch_close_prompt.js';
 import { STRINGS } from './strings.js';
 
 const s = STRINGS.BATCH_CLOSE_MODAL;
@@ -52,6 +52,8 @@ const titles = () => dialog.calls.map((c) => c.opts.title);
 
 describe('closing Studio during a batch (#545)', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    resetBatchClosePrompt();
     dialog.answers = [];
     dialog.calls = [];
     dialog.pending = null;
@@ -118,31 +120,109 @@ describe('closing Studio during a batch (#545)', () => {
     expect(b.cancelBatch).toHaveBeenCalledTimes(1);
   });
 
-  it('a cancel that fails says so, logs it and keeps Studio open (#1807, #1835)', async () => {
+  /** A not-started batch whose close was answered Cancel batch and close,
+   *  with a cancel that `cancelBatch` decides. */
+  function failingClose(cancelBatch, id = () => 1) {
     dialog.answers = [true];
     const b = batch(['pending', 'pending']);
-    b.args.cancelBatch = vi.fn(async () => { await b.cancelBatch(); throw new Error('pipe closed'); });
-    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
-    expect(toast.showToast).toHaveBeenCalledWith(s.cancelFailed(new Error('pipe closed')), 'error');
-    expect(logFrontendEvent).toHaveBeenCalledWith(expect.stringContaining('pipe closed'));
-    // Spend the quit-on-second-close, which the module keeps between tests.
-    expect(await confirmCloseDuringBatch(b.args)).toBe(true);
+    b.args.isRunning = () => true;
+    b.args.cancelBatch = cancelBatch;
+    b.args.batchId = id;
+    return b;
+  }
+  const refuse = () => vi.fn(async () => { throw new Error('pipe closed'); });
+
+  it('a refused cancel keeps Studio open (#1835)', async () => {
+    expect(await confirmCloseDuringBatch(failingClose(refuse()).args)).toBe(false);
   });
 
-  it('closing again after a failed cancel quits without asking (#1835)', async () => {
-    dialog.answers = [true];
-    const failing = batch(['pending', 'pending']);
-    failing.args.isRunning = () => true;
-    failing.args.cancelBatch = vi.fn(async () => { throw new Error('pipe closed'); });
-    expect(await confirmCloseDuringBatch(failing.args)).toBe(false);
+  it('a refused cancel shows a sticky error that says to close again (#1807, #1835)', async () => {
+    await confirmCloseDuringBatch(failingClose(refuse()).args);
+    expect(toast.showToast).toHaveBeenCalledWith(s.cancelFailed(new Error('pipe closed')), 'error', 0, { sticky: true });
+  });
+
+  it('a refused cancel is logged once, by what Studio did (#1835)', async () => {
+    await confirmCloseDuringBatch(failingClose(refuse()).args);
+    expect(logFrontendEvent).toHaveBeenCalledTimes(1);
+    expect(logFrontendEvent).toHaveBeenCalledWith(s.cancelFailedLog(new Error('pipe closed')));
+  });
+
+  it('a cancel that does not stop the batch in time keeps Studio open (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = confirmCloseDuringBatch(failingClose(vi.fn(async () => {})).args);
+      await vi.advanceTimersByTimeAsync(CANCEL_WAIT_MS + 500);
+      expect(await pending).toBe(false);
+      expect(toast.showToast).toHaveBeenCalledWith(s.cancelTimedOut(CANCEL_WAIT_MS / 1000), 'error', 0, { sticky: true });
+      expect(logFrontendEvent).toHaveBeenCalledWith(s.cancelTimedOutLog(CANCEL_WAIT_MS / 1000));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closing again after a failed cancel of the same batch quits without asking (#1835)', async () => {
+    const f = failingClose(refuse());
+    await confirmCloseDuringBatch(f.args);
     dialog.calls = [];
-    expect(await confirmCloseDuringBatch(failing.args)).toBe(true);
+    expect(await confirmCloseDuringBatch(f.args)).toBe(true);
     expect(dialog.calls).toEqual([]);
-    // Only once: the close after that asks again.
+    expect(f.args.cancelBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('quitting on the second close is logged (#1835)', async () => {
+    const f = failingClose(refuse());
+    await confirmCloseDuringBatch(f.args);
+    logFrontendEvent.mockClear();
+    await confirmCloseDuringBatch(f.args);
+    expect(logFrontendEvent).toHaveBeenCalledWith(s.CLOSED_AFTER_FAILED_CANCEL_LOG);
+  });
+
+  it('the quit is for one second close: the third asks again (#1835)', async () => {
+    const f = failingClose(refuse());
+    await confirmCloseDuringBatch(f.args);
+    await confirmCloseDuringBatch(f.args);
     dialog.answers = [false];
-    const next = batch(['preparing']);
-    expect(await confirmCloseDuringBatch(next.args)).toBe(false);
+    dialog.calls = [];
+    expect(await confirmCloseDuringBatch({ ...f.args, waitForStart: async () => 'preparing' })).toBe(false);
     expect(titles()).toEqual([s.NOT_STARTED_TITLE]);
+  });
+
+  it('a failed cancel on batch A does not let batch B quit unasked (#1835)', async () => {
+    let id = 1;
+    const f = failingClose(refuse(), () => id);
+    await confirmCloseDuringBatch(f.args);
+    // A ended, B started.
+    id = 2;
+    dialog.answers = [false];
+    dialog.calls = [];
+    expect(await confirmCloseDuringBatch({ ...f.args, waitForStart: async () => 'preparing' })).toBe(false);
+    expect(titles()).toEqual([s.NOT_STARTED_TITLE]);
+  });
+
+  it('a failed cancel is forgotten once no batch runs (#1835)', async () => {
+    const f = failingClose(refuse());
+    await confirmCloseDuringBatch(f.args);
+    expect(await confirmCloseDuringBatch({ ...f.args, isRunning: () => false })).toBe(true);
+    dialog.answers = [false];
+    expect(await confirmCloseDuringBatch({ ...f.args, waitForStart: async () => 'preparing' })).toBe(false);
+    expect(titles()).toContain(s.NOT_STARTED_TITLE);
+  });
+
+  it('Keep Studio open at the question arms nothing (#1835)', async () => {
+    dialog.answers = [false, false];
+    const b = batch(['preparing', 'preparing', 'preparing']);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
+    expect(titles()).toEqual([s.NOT_STARTED_TITLE, s.NOT_STARTED_TITLE]);
+  });
+
+  it('a cancel that works arms nothing: the next close asks (#1835)', async () => {
+    dialog.answers = [true, false];
+    const b = batch(['pending', 'pending', 'preparing']);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(true);
+    b.args.isRunning = () => true;
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
+    expect(titles().filter((x) => x === s.NOT_STARTED_TITLE)).toHaveLength(2);
   });
 
   it('a batch still being prepared has not started: no wait, same question', async () => {

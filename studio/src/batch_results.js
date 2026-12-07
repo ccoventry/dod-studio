@@ -187,8 +187,17 @@ function render() {
   el.replaceChildren(...children);
 }
 
+// Counts the batches started in this window; names the running one (#1835).
+let serial = 0;
+
+/** Which batch is running: changes with every new batch. */
+export function batchSerial() {
+  return serial;
+}
+
 /** A new batch: the last one's results go. */
 export function batchStarted() {
+  serial += 1;
   state = null;
   obsClips = [];
   render();
