@@ -31,12 +31,17 @@ The render figures come from #1816's bench: three clips on one map on one PC (se
 |---|---|---|
 | Render to NVENC at constant QP 15 (or `-cq 15` with the level and ceiling raised) instead of ProRes | Switch proposed: #1853 | Measured by #1816: a quarter to a third of the render time, a seventh to an eighth of the size, closer to lossless on luma VMAF and PSNR (ProRes keeps slightly more chroma) |
 | ProRes through `prores_aw` | Switch proposed: #1854 (for PCs without an NVIDIA GPU) | Measured by #1816: about a third of the time, higher than `prores_ks` HQ on every measure, 1.5x the size |
-| Capture straight to NVENC through HLAE's pipe, no render | Spike proposed (below) | Would remove the render and the 85 GB per minute takes; whether capture keeps up at 1440p 300 fps, and the stream-copy finish, are unmeasured. It gives up the lossless master, and HUD alpha passes stay on Ut Video |
+| Capture straight to NVENC through HLAE's pipe, no render | Spike run (#1863, [nvenc_direct_capture.md](nvenc_direct_capture.md)), on one PC, three demos on one map, 1440p, takes on a SATA SSD: at `-preset p6` the capture keeps Ut Video's pace on the pooled clips but was slower on one PRE clip; at `-preset p4` it was no slower than Ut Video on the pooled clips (one run, a separate launch; how much faster is not established) | Removes the render and the 85 GB per minute takes. Measured by #1863: every frame in the file, within 0.07 VMAF of the render on the same frames, and a stream-copy finish of under 0.5 s per 6 s clip (6.6-78 s per 60 s clip). Not yet measured: picture against sound in a take, VEGAS import of p4 files, takes on NVMe. It gives up the lossless master, and HUD alpha passes stay on Ut Video |
 | Ut Video straight into VEGAS | Turned down | Would need a codec installed in Windows (untested); at 85 GB per minute the WSOD25 takes did not fit one drive |
 | A pre-blended 60 fps render beside the 300 fps one (#1039) | Not now | The owner mixes slow motion and normal speed within one clip; the Frame Blend Media FX with a subclip per event (`blend_by_speed`, #1117) handles that, a separate file does not |
 | Studio builds the VEGAS project through the bridge (#1533) | Not now | Saves minutes per movie; the extension install and signing are undecided |
 
-## The proposed spike: capture straight to NVENC
+## The spike as planned: capture straight to NVENC
+
+Run as #1863; results in [nvenc_direct_capture.md](nvenc_direct_capture.md), which also says why its
+noise-floor test could not rank encoders. HLAE's capture is not real time, so "keep up" and "dropped
+frames" in the plan below mean capture time and repeated frames: a slow encoder makes a capture take
+longer and loses no frame.
 
 **"[R&D] Capture straight to HEVC NVENC and skip the render step: does HLAE keep up at 1440p 300 fps?"** Time box 3 h. On the {$T} Brain account, on both the pre-Anniversary and the 25th Anniversary install, each reported on its own.
 
