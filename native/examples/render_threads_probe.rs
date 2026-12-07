@@ -13,8 +13,8 @@
 //! BMPs are hard links to 300 distinct frames, so a 10,500-frame take costs
 //! 300 frames of disk.
 //!
-//! Usage (set DOD_STUDIO_LOG_DIR so the activity log, which holds the
-//! thread-change line, stays out of your own):
+//! Usage (the activity log, which holds the thread-change line, goes to a temp
+//! folder by itself; `DOD_STUDIO_LOG_DIR` only picks where):
 //!   cargo run -p native --example render_threads_probe -- <ffmpeg.exe> <work dir> <alone|onepiece|old|new|shared>
 //!
 //! Environment: `PROBE_KEEP=1` keeps the long clip (its path is printed);
