@@ -37,6 +37,7 @@ pub struct HighlightKill {
     pub real_secs: f32,
     /// Seconds on the `viewdemo` bar (what `ds_demo_seek_to` takes).
     pub viewdemo_secs: f32,
+    /// The weapon the kill was made with.
     pub weapon: Weapon,
     /// Whether it was a headshot, from the helmet event (#1128); `Unknown`
     /// when the demo can't say (see `headshot.rs`).
@@ -49,6 +50,7 @@ pub struct HighlightKill {
 /// One life's kills by one player.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Highlight {
+    /// The player's name.
     pub player: String,
     /// The analysis' player id: a SteamID64 when the demo has one.
     pub player_id: String,
@@ -112,9 +114,11 @@ pub struct Highlights {
     /// in the order they happened. [`Highlights::shown`] keeps this order:
     /// the Highlights page's row order, which saved projects index into.
     pub all: Vec<Highlight>,
+    /// Whether the demo is an HLTV recording.
     pub hltv: bool,
     /// A POV demo's recording player.
     pub recorder: Option<String>,
+    /// Which highlights are shown.
     pub rule: Rule,
 }
 
