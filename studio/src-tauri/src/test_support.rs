@@ -105,13 +105,12 @@ impl AsRef<Path> for Scratch {
 mod tests {
     use super::*;
 
+    /// Holds with or without `DOD_STUDIO_LOG_DIR` set: the env var points it
+    /// somewhere else, and without it a cargo test exe redirects itself (#1867).
     #[test]
-    fn a_test_with_a_scratch_logs_away_from_the_real_activity_log() {
-        let _dir = Scratch::new("test_support_quiet_log");
-        assert_eq!(
-            native::activity_log_dir(),
-            std::env::temp_dir().join("dod_studio_test_logs")
-        );
+    fn a_studio_test_never_logs_to_the_real_activity_log() {
+        let real = native::shared::paths::get_appdata_dir().join("logs");
+        assert_ne!(native::activity_log_dir(), real);
     }
 
     #[test]

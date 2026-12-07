@@ -355,8 +355,9 @@ pub fn activity_log_dir() -> std::path::PathBuf {
 /// binary cargo built as a test (see [`running_as_cargo_test_binary`]), which
 /// covers integration tests and other crates' tests that link this one
 /// without `cfg(test)` (#1867). The env var is checked first so any of them
-/// can be pointed somewhere more specific. Examples, doctests and any
-/// un-hashed exe a test starts are not covered and need the env var.
+/// can be pointed somewhere more specific. Examples, doctests, any
+/// un-hashed exe a test starts, and a `--release` test run of anything but
+/// this crate's unit tests are not covered and need the env var.
 fn redirected_log_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("DOD_STUDIO_LOG_DIR") {
         return Some(std::path::PathBuf::from(dir));

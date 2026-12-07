@@ -55,8 +55,8 @@
   binary cargo built as a test, recognised by its `<name>-<16 hex digits>` file name (#1867).
   `cfg(test)` alone covers only this crate's own unit tests: an integration test, a bin target, or
   another crate's tests linking this one as an ordinary dependency compile it without `cfg(test)`.
-  Examples, doctests and any un-hashed exe a test starts are not covered and still need
-  `DOD_STUDIO_LOG_DIR`. Verify by running the suite and checking that the real log's size and mtime
+  Examples, doctests, any un-hashed exe a test starts, and a `--release` test run of anything but
+  this crate's own unit tests (`--lib`) are not covered and still need `DOD_STUDIO_LOG_DIR`. Verify by running the suite and checking that the real log's size and mtime
   are unchanged.
 - **A Test That Writes Into a Game Folder Needs Its Own.** `build_batch_queue` writes `dodstudio_helper.cfg` and `dodstudio_chain_*.cfg` into the game folder, and deletes the previous run's on the way in. Tests sharing one folder therefore delete each other's files mid-write — a sharing violation on Windows, surfacing as an `Err` from a call every test unwraps, on a random subset of tests, only under parallelism. Name the folder from `std::thread::current().name()`: unique per test, stable across runs, so temp usage stays bounded instead of growing by one folder per run.
 
