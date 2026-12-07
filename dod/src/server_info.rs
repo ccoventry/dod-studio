@@ -39,6 +39,7 @@ pub struct ServerInfoStamp {
     pub scrambled_map_checksum: u32,
     /// The recorder's slot, which keys the scramble.
     pub player_index: u8,
+    /// How many players the server allows.
     pub max_players: u8,
     /// What is believed to be the MD5 of the server's `client.dll`: all zeros from a modern 1.3 server.
     pub client_dll_hash: [u8; CLIENT_DLL_HASH_LEN],

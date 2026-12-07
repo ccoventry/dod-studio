@@ -1,5 +1,6 @@
 //! Parsers, mappers, and other utilities for reading data structures in Day of Defeat demo files.
 
+#![warn(missing_docs)]
 #![allow(dead_code)]
 
 use nom::{
@@ -24,17 +25,25 @@ pub mod server_info;
 #[cfg(test)]
 mod tests;
 
+/// Why a user message could not be parsed.
 pub enum Error {
+    /// The message bytes did not match the layout of the message named.
     ParserError,
 }
 
 /// Version of Day of Defeat that was used to record the demo.
 pub enum Version {
+    /// Day of Defeat 1.0.
     V1_0,
+    /// Day of Defeat 1.1.
     V1_1,
+    /// Day of Defeat 1.1b.
     V1_1b,
+    /// Day of Defeat 1.1c.
     V1_1c,
+    /// Day of Defeat 1.2.
     V1_2,
+    /// Day of Defeat 1.3.
     V1_3,
 }
 
@@ -45,118 +54,218 @@ pub enum UserMessage {
         note = "This is registered as a message, but never sent. The mod does not show anything on \
         screen when a client picks up ammo."
     )]
+    /// A [`AmmoPickup`] message.
     AmmoPickup(AmmoPickup),
+    /// A [`AmmoShort`] message.
     AmmoShort(AmmoShort),
+    /// A [`AmmoX`] message.
     AmmoX(AmmoX),
+    /// A [`BloodPuff`] message.
     BloodPuff(BloodPuff),
+    /// A [`CameraView`] message.
     CameraView(CameraView),
+    /// A [`CancelProg`] message.
     CancelProg(CancelProg),
+    /// A [`CapMsg`] message.
     CapMsg(CapMsg),
+    /// A [`ClanTimer`] message.
     ClanTimer(ClanTimer),
+    /// A [`ClCorpse`] message.
     ClCorpse(ClCorpse),
+    /// A [`ClientAreas`] message.
     ClientAreas(ClientAreas),
+    /// A [`CurMarker`] message.
     CurMarker(CurMarker),
+    /// A [`CurWeapon`] message.
     CurWeapon(CurWeapon),
+    /// A [`DeathMsg`] message.
     DeathMsg(DeathMsg),
+    /// A [`Frags`] message.
     Frags(Frags),
+    /// A [`GameRules`] message.
     GameRules(GameRules),
+    /// A [`HandSignal`] message.
     HandSignal(HandSignal),
+    /// A [`Health`] message.
     Health(Health),
+    /// A [`HideWeapon`] message.
     HideWeapon(HideWeapon),
+    /// A [`Hltv`] message.
     Hltv(Hltv),
+    /// A [`HudText`] message.
     HudText(HudText),
+    /// A [`InitHUD`] message.
     InitHUD(InitHUD),
+    /// A [`InitObj`] message.
     InitObj(InitObj),
+    /// A [`MapMarker`] message.
     MapMarker(MapMarker),
+    /// A [`Motd`] message.
     Motd(Motd),
+    /// A [`ObjScore`] message.
     ObjScore(ObjScore),
+    /// A [`Object`] message.
     Object(Object),
+    /// A [`PClass`] message.
     PClass(PClass),
+    /// A [`PShoot`] message.
     PShoot(PShoot),
+    /// A [`PStatus`] message.
     PStatus(PStatus),
+    /// A [`PTeam`] message.
     PTeam(PTeam),
+    /// A [`PlayersIn`] message.
     PlayersIn(PlayersIn),
+    /// A [`ReloadDone`] message.
     ReloadDone(ReloadDone),
+    /// A [`ReqState`] message.
     ReqState(ReqState),
+    /// A [`ResetHUD`] message.
     ResetHUD(ResetHUD),
+    /// A [`ResetSens`] message.
     ResetSens(ResetSens),
+    /// A [`RoundState`] message.
     RoundState(RoundState),
+    /// A [`SayText`] message.
     SayText(SayText),
+    /// A [`Scope`] message.
     Scope(Scope),
+    /// A [`ScoreInfo`] message.
     ScoreInfo(ScoreInfo),
+    /// A [`ScoreInfoLong`] message.
     ScoreInfoLong(ScoreInfoLong),
+    /// A [`ScoreShort`] message.
     ScoreShort(ScoreShort),
+    /// A [`ScreenFade`] message.
     ScreenFade(ScreenFade),
+    /// A [`ScreenShake`] message.
     ScreenShake(ScreenShake),
+    /// A [`ServerName`] message.
     ServerName(ServerName),
+    /// A [`SetFOV`] message.
     SetFOV(SetFOV),
+    /// A [`SetObj`] message.
     SetObj(SetObj),
+    /// A [`ShowMenu`] message.
     ShowMenu(ShowMenu),
+    /// A [`Spectator`] message.
     Spectator(Spectator),
+    /// A [`StartProg`] message.
     StartProg(StartProg),
+    /// A [`StartProgF`] message.
     StartProgF(StartProgF),
+    /// A [`StatusValue`] message.
     StatusValue(StatusValue),
+    /// A [`TeamScore`] message.
     TeamScore(TeamScore),
+    /// A [`TextMsg`] message.
     TextMsg(TextMsg),
+    /// A [`TimeLeft`] message.
     TimeLeft(TimeLeft),
+    /// A [`TimerStatus`] message.
     TimerStatus(TimerStatus),
+    /// A [`UseSound`] message.
     UseSound(UseSound),
+    /// A [`VGUIMenu`] message.
     VGUIMenu(VGUIMenu),
+    /// A [`VoiceMask`] message.
     VoiceMask(VoiceMask),
+    /// A [`WaveStatus`] message.
     WaveStatus(WaveStatus),
+    /// A [`WaveTime`] message.
     WaveTime(WaveTime),
+    /// A [`WeaponList`] message.
     WeaponList(WeaponList),
     #[deprecated(
         note = "This is registered as a message, but never sent. The mod does not show anything on \
         screen when a client picks up a weapon."
     )]
+    /// A [`WeapPickup`] message.
     WeapPickup(WeapPickup),
+    /// A [`Weather`] message.
     Weather(Weather),
+    /// A [`YouDied`] message.
     YouDied(YouDied),
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+/// The side a player is on.
 pub enum Team {
+    /// The Allied team.
     Allies,
+    /// The Axis team.
     Axis,
+    /// Players watching without playing.
     Spectators,
+    /// A player who has not picked a team yet.
     Unassigned,
+    /// The British team (Allies using British classes).
     British,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+/// A player class, as the mod numbers them.
 pub enum Class {
+    /// The Axis Mortar class.
     AxisMortar,
+    /// The Bazooka class.
     Bazooka,
+    /// The British Mortar class.
     BritishMortar,
+    /// The British Rifleman class.
     BritishRifleman,
+    /// The Fg42 Zielfernrohr class.
     Fg42Zielfernrohr,
+    /// The Fg42 Zweibein class.
     Fg42Zweibein,
+    /// The Grenadier class.
     Grenadier,
+    /// The Gunner class.
     Gunner,
+    /// The MG34 Schutze class.
     MG34Schutze,
+    /// The MG42 Schutze class.
     MG42Schutze,
+    /// The Machine Gunner class.
     MachineGunner,
+    /// The Marksman class.
     Marksman,
+    /// The Master Sergeant class.
     MasterSergeant,
+    /// The Mortar class.
     Mortar,
+    /// The Panzerschreck class.
     Panzerschreck,
+    /// A random class, picked by the server.
     Random,
+    /// The Rifleman class.
     Rifleman,
+    /// The Rocket Infantry class.
     RocketInfantry,
+    /// The Scharfschutze class.
     Scharfschutze,
+    /// The Sergeant class.
     Sergeant,
+    /// The Sergeant Major class.
     SergeantMajor,
+    /// The Sniper class.
     Sniper,
+    /// The Staff Sergeant class.
     StaffSergeant,
+    /// The Stosstruppe class.
     Stosstruppe,
+    /// The Sturmtruppe class.
     Sturmtruppe,
+    /// The Support Infantry class.
     SupportInfantry,
+    /// The Unteroffizer class.
     Unteroffizer,
+    /// No class chosen yet.
     Unassigned,
 }
 
 impl Class {
+    /// Whether this is one of the British classes.
     pub fn is_british(&self) -> bool {
         matches!(
             self,
@@ -171,54 +280,95 @@ impl Class {
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+/// A weapon id as used in kill and ammo messages.
 pub enum Weapon {
+    /// A weapon id this crate does not know.
     Unknown = 0,
+    /// The US Kabar combat knife.
     Kabar = 1,
+    /// The German knife.
     GermanKnife = 2,
+    /// The US M1911 pistol.
     M1911 = 3,
+    /// The German Luger pistol.
     Luger = 4,
+    /// The US M1 Garand rifle.
     Garand = 5,
+    /// The German scoped Kar98k sniper rifle.
     ScopedK98 = 6,
+    /// The US Thompson submachine gun.
     Thompson = 7,
+    /// The German StG 44 assault rifle.
     Stg44 = 8,
+    /// The US Springfield sniper rifle.
     Springfield = 9,
+    /// The German Kar98k rifle.
     K98 = 10,
+    /// The US Browning Automatic Rifle.
     Bar = 11,
+    /// The German MP40 submachine gun.
     Mp40 = 12,
+    /// The US Mk II hand grenade.
     Mk2Grenade = 13,
+    /// The German stick grenade.
     StickGrenade = 14,
     // 15 ? Something related to grenades...
     // 16 ? Something related to grenades...
+    /// The German MG42 machine gun.
     Mg42 = 17,
+    /// The US Browning .30 cal machine gun.
     Browning30Cal = 18,
+    /// The US entrenching spade.
     Spade = 19,
+    /// The US M1 Carbine.
     M1Carbine = 20,
+    /// The German MG34 machine gun.
     Mg34 = 21,
+    /// The US M3 Grease Gun.
     GreaseGun = 22,
+    /// The German FG42 rifle.
     Fg42 = 23,
+    /// The German K43 rifle.
     K43 = 24,
+    /// The British Lee-Enfield rifle.
     LeeEnfield = 25,
+    /// The British Sten submachine gun.
     Sten = 26,
+    /// The British Bren light machine gun.
     Bren = 27,
+    /// The British Webley revolver.
     Webley = 28,
+    /// The US Bazooka.
     Bazooka = 29,
+    /// The German Panzerschreck.
     Panzerschreck = 30,
+    /// The British PIAT.
     Piat = 31,
+    /// The mortar.
     Mortar = 32,
     // 33 ?
     // 34 ?
+    /// The German FG42 with its scope.
     ScopedFg42 = 35,
+    /// The US M1A1 Carbine (folding stock).
     M1A1Carbine = 36,
+    /// The Kar98k bayonet.
     K98Bayonet = 37,
+    /// The British scoped Lee-Enfield sniper rifle.
     ScopedLeeEnfield = 38,
+    /// The British Mills bomb grenade.
     MillsBomb = 39,
+    /// The British knife.
     BritishKnife = 40,
     // 41 ?
+    /// A rifle butt-stroke, one id shared by the Garand and the K43.
     ButtStock = 42, // Same id for Garand/K43
+    /// The Lee-Enfield bayonet.
     EnfieldBayonet = 43,
 }
 
 impl Weapon {
+    /// A hand grenade of any nation.
     pub fn is_grenade(&self) -> bool {
         matches!(
             self,
@@ -241,6 +391,7 @@ impl Weapon {
 /// Ammunition used by a [Weapon].
 #[derive(Debug)]
 pub enum Ammo {
+    /// An ammo id this crate does not know.
     Unknown,
 
     /// Ammo for melee weapons or weapons with infinite ammo.
@@ -339,14 +490,18 @@ pub struct AmmoPickup {}
 /// This is only used when the amount would overflow an [AmmoX] message.
 #[derive(Debug)]
 pub struct AmmoShort {
+    /// The ammo type that changed.
     pub ammo: Ammo,
+    /// The new amount left.
     pub amount: u16,
 }
 
 /// Sent when the remaining ammo for the POV's current weapon has changed.
 #[derive(Debug)]
 pub struct AmmoX {
+    /// The ammo type that changed.
     pub ammo: Ammo,
+    /// The new amount left.
     pub amount: u8,
 }
 
@@ -355,13 +510,16 @@ pub struct AmmoX {
 pub struct BloodPuff(pub (i16, i16, i16));
 
 #[derive(Debug)]
+/// Names the camera entity the POV should view through.
 pub struct CameraView {
+    /// The camera entity's `targetname`.
     pub target_name: String,
 }
 
 /// Sent when objective capture is interrupted.
 #[derive(Debug)]
 pub struct CancelProg {
+    /// Index of the capture area whose capture stopped.
     pub area_index: u8,
     _unk2: u8,
 }
@@ -388,11 +546,17 @@ pub struct ClanTimer(pub Duration);
 /// Sent when the client should spawn a corpse at a given location.
 #[derive(Debug)]
 pub struct ClCorpse {
+    /// Path of the corpse model.
     pub model_name: String,
+    /// Where the corpse lies, in map units.
     pub origin: (i16, i16, i16),
+    /// Which way the corpse faces, as three angles.
     pub angle: (i8, i8, i8),
+    /// Animation sequence the corpse plays.
     pub animation_sequence: u8,
+    /// Model body group of the corpse.
     pub body: u16,
+    /// Team of the player the corpse belonged to.
     pub team: Team,
 }
 
@@ -418,8 +582,11 @@ pub struct ClCorpse {
 /// recorder alone and an HLTV demo only the icons and the reset.
 #[derive(Debug)]
 pub struct ClientAreas {
+    /// Index of the area icon the status applies to.
     pub icon_index: u8,
+    /// What happened with the area.
     pub status: ClientAreaStatus,
+    /// Name of the HUD icon when the status is [`ClientAreaStatus::Icon`], otherwise none.
     pub hud_icon: Option<String>,
 }
 
@@ -454,6 +621,7 @@ impl From<u8> for ClientAreaStatus {
 /// - Length: 1
 #[derive(Debug)]
 pub struct CurMarker {
+    /// Id of the marker the POV is currently in.
     pub marker_id: u8,
 }
 
@@ -543,14 +711,18 @@ pub struct HideWeapon {
 }
 
 #[derive(Debug)]
+/// Sent to an HLTV proxy to tell it which client it follows.
 pub struct Hltv {
     client_id: u8,
     flags: u8,
 }
 
 #[derive(Debug)]
+/// Sent when the HUD should print a line of text.
 pub struct HudText {
+    /// The text to show.
     pub text: String,
+    /// The HUD text style the server asked for.
     pub init_hud_style: u8,
 }
 
@@ -562,20 +734,30 @@ pub struct HudText {
 pub struct InitHUD {}
 
 #[derive(Debug)]
+/// One capture objective as listed in an [`InitObj`].
 pub struct Objective {
+    /// Entity index of the objective.
     pub entity_index: u16,
+    /// Index of the capture area the objective belongs to.
     pub area_index: u8,
+    /// Team that owns the objective, or none while neutral.
     pub team: Option<Team>, // u8
+    /// A byte whose meaning is not known.
     pub _unk1: u8,
+    /// HUD icon index while the objective is neutral.
     pub neutral_icon_index: u8,
+    /// HUD icon index while the Allies own the objective.
     pub allies_icon_index: u8,
+    /// HUD icon index while the Axis own the objective.
     pub axis_icon_index: u8,
+    /// Where the objective sits on the map, in map units.
     pub origin: (i16, i16),
 }
 
 /// - Length: varies
 #[derive(Debug)]
 pub struct InitObj {
+    /// Every objective of the map.
     pub objectives: Vec<Objective>,
 }
 
@@ -588,6 +770,7 @@ pub struct MapMarker {}
 pub struct Motd {
     /// True if there are no more MOTD messages following this one, false otherwise.
     pub is_terminal: bool,
+    /// The message text.
     pub text: String,
 }
 
@@ -631,10 +814,12 @@ pub struct PClass {
 pub struct PShoot {}
 
 #[derive(Debug)]
+/// Sent when a player's status flags change.
 pub struct PStatus {
     /// Client index of the updated player.
     pub client_index: u8,
 
+    /// The new status flags.
     pub status: u8,
 }
 
@@ -677,6 +862,7 @@ pub struct PlayersIn {
 pub struct ReloadDone {}
 
 #[derive(Debug)]
+/// Sent when the server asks a client to report its state; carries no data.
 pub struct ReqState {}
 
 /// Sent when the POV spawns to reset their HUD state for the new life.
@@ -751,11 +937,17 @@ pub struct Scope {}
 /// CDoDTeamPlay::UpdateData
 #[derive(Debug)]
 pub struct ScoreInfo {
+    /// Client index of the player.
     pub client_index: u8,
+    /// The player's objective points.
     pub points: i8,
+    /// The player's kills.
     pub kills: i8,
+    /// The player's deaths.
     pub deaths: i8,
+    /// The player's class.
     pub class: Class,
+    /// The player's team.
     pub team: Team,
 }
 
@@ -764,20 +956,30 @@ pub struct ScoreInfo {
 /// - Length: 10
 #[derive(Debug)]
 pub struct ScoreInfoLong {
+    /// Client index of the player.
     pub client_index: u8,
+    /// The player's score.
     pub score: i16,
+    /// The player's frags.
     pub frags: i16,
+    /// The player's deaths.
     pub deaths: i16,
+    /// The player's class.
     pub class: Class,
+    /// The player's team.
     pub team: Team,
 }
 
 /// - Length: 8
 #[derive(Debug)]
 pub struct ScoreShort {
+    /// Client index of the player.
     pub client_index: u8,
+    /// The player's score.
     pub score: i16,
+    /// The player's kills.
     pub kills: i16,
+    /// The player's deaths.
     pub deaths: i16,
 }
 
@@ -810,7 +1012,9 @@ pub struct SetFOV(pub u8);
 /// - Value: (0..4, 0..2, 0)
 #[derive(Debug)]
 pub struct SetObj {
+    /// Index of the capture area.
     pub area_index: u8,
+    /// Team that owns the area, or none while neutral.
     pub team: Option<Team>,
 }
 
@@ -831,16 +1035,22 @@ pub struct Spectator {
 /// Sent when objective capture progress has started.
 #[derive(Debug)]
 pub struct StartProg {
+    /// Index of the capture area being captured.
     pub area_index: u8,
+    /// Team capturing the area.
     pub team: Team,
+    /// How long the capture takes.
     pub cap_duration: Duration, // u16
 }
 
 /// - Length: 6
 #[derive(Debug)]
 pub struct StartProgF {
+    /// Index of the capture area being captured.
     pub area_index: u8,
+    /// Team capturing the area.
     pub team: Team,
+    /// How long the capture takes.
     pub cap_duration: Duration, // f32 -> WRITE_COORD -> u16 -> f32 -> Duration
 }
 
@@ -853,17 +1063,26 @@ pub struct StatusValue(pub u8);
 /// - Length: 3
 #[derive(Debug)]
 pub struct TeamScore {
+    /// The team that scored.
     pub team: Team,
+    /// The team's new score.
     pub score: u16,
 }
 
 #[derive(Debug)]
+/// Sent when the server prints a localized or plain text message to a client.
 pub struct TextMsg {
+    /// Where the text is shown (console, chat or center of the screen).
     pub destination: u8,
+    /// The text, or a localization key such as `#Game_...`.
     pub text: String,
+    /// Value filling the first `%s` of the text.
     pub arg1: Option<String>,
+    /// Value filling the second `%s` of the text.
     pub arg2: Option<String>,
+    /// Value filling the third `%s` of the text.
     pub arg3: Option<String>,
+    /// Value filling the fourth `%s` of the text.
     pub arg4: Option<String>,
 }
 
@@ -891,6 +1110,7 @@ pub struct UseSound {
 pub struct VGUIMenu {}
 
 #[derive(Debug)]
+/// Sent to say which players' voices a client may hear.
 pub struct VoiceMask {
     audible_players: i32,
     banned_players: i32,
@@ -909,15 +1129,23 @@ pub struct WaveTime(pub Duration); // u8
 /// Sent when the client should be updated with a list of known weapons.
 #[derive(Debug)]
 pub struct WeaponList {
+    /// Ammo type of the primary fire.
     pub primary_ammo: Ammo,
+    /// Most primary ammo the weapon can carry.
     pub primary_ammo_max: u8,
+    /// Ammo type of the secondary fire.
     pub secondary_ammo: Ammo,
+    /// Most secondary ammo the weapon can carry.
     pub secondary_ammo_max: u8,
+    /// Weapon selection slot on the HUD.
     pub slot: u8,
+    /// Position of the weapon inside its slot.
     pub position_in_slot: u8,
+    /// The weapon this entry describes.
     pub weapon: Weapon, // possible u16?
     _unk1: u8,
     _unk2: u8,
+    /// Rounds one clip holds.
     pub clip_size: u8,
 }
 
@@ -1065,6 +1293,9 @@ fn ammo(i: &[u8]) -> IResult<&[u8], Ammo> {
 
 impl UserMessage {
     #[allow(deprecated)]
+    /// Decodes the user message named `msg_name` from its payload `msg_data`.
+    ///
+    /// Returns [`Error::ParserError`] when the name is not valid text, the message is unknown, or the payload does not fit the message's layout.
     pub fn new<'a>(msg_name: &'a [u8], msg_data: &'a [u8]) -> Result<UserMessage, Error> {
         let msg_name = from_utf8(msg_name).map_err(|_| Error::ParserError)?;
         let msg_name = msg_name.trim_end_matches('\x00');

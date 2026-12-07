@@ -1,3 +1,4 @@
+#![warn(missing_docs)]
 mod british;
 /// Every brush entity's spawn baseline, for matching a demo against a map
 /// build (#1540).
