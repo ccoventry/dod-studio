@@ -10,7 +10,9 @@
 //! (`names::current_name`), and Studio's settings, with a warning for the
 //! game's own configs (`native::game_config::console_prefix`, which includes this
 //! file). `studio/src/console_renames.js` is the copy Studio's frontend
-//! uses; a test there checks it against this one.
+//! uses; a test there checks it against this one. The `ds_` rows are also
+//! console commands that only print the new name and set nothing
+//! (`old_name_notice.rs`, #1857), so a cfg line with one says so in game.
 //!
 //! No `use` and no other item here: `native` compiles this file as a module
 //! of its own.

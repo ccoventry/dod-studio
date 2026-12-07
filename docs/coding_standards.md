@@ -103,6 +103,7 @@ Today, all in CI (#1179):
 - Clippy `unwrap_used` and `expect_used` outside tests (section 4).
 - `source-checks/tests/test_attribute_scan.rs` (CLAUDE.md, #743): a `fn` in a `#[cfg(test)] mod` with no `#[test]` that nothing calls fails the build. The heuristic is written at the top of the file.
 - Guideline tests for file size, like `main_js_budget.test.js`: `source-checks/tests/file_ceilings.rs` and `studio/src/file_ceilings.test.js` hold a non-test line ceiling per hot file. A prompt to look, not a limit: raise a number with a reason in the PR.
+- `source-checks/tests/silent_catches.rs` (#1836): an empty catch handler in any tracked script (`.catch(() => {})` in any of its forms, or a `try`/`catch` block holding nothing or only `return;`) needs a reason comment inside it or after it on the same line (section 5). A fallback value (`.catch(() => null)`) is not a swallow.
 - ESLint on `studio/src` (`npm run lint`, CI job "Frontend lint"): `no-unused-vars` is an error, `max-params` (5) a warning. A leading underscore marks a name taken only to be left out.
 
 Measured, not gated (a warning would fail `-D warnings`): `cognitive_complexity` at Clippy's default threshold of 25 (`clippy.toml`). Run it when touching a long function, or before a refactor PR:
@@ -112,7 +113,7 @@ Measured, not gated (a warning would fail `-D warnings`): `cognitive_complexity`
 On the day it was added it flagged 23 functions (12 outside `examples/`). Lower `cognitive-complexity-threshold` in `clippy.toml` to see more (15 flagged 81). Turn it on as a CI gate only once the list is short.
 
 Candidates, not yet turned on (lint rules change only with the owner's OK), each enabled by name rather than as a group, since Clippy's `pedantic` group is known for false positives:
-- A check for JS exports nothing imports (knip or `import/no-unused-modules`, #1809), and a `source-checks` test for a bare `.catch(() => {})` with no comment (#1807).
+- A check for JS exports nothing imports (knip or `import/no-unused-modules`, #1809).
 - More ESLint rules: `max-params` as an error once its warnings are gone (`docs/housekeeping.md` section 7 counts them), `no-magic-numbers` with the usual 0, 1, -1 and array-index exceptions. Not `max-lines-per-function`: length is the weak signal (section 2).
 
 Everything else here is for review: the person writing the code checks it, and a reviewer (or a review agent) checks it again. Rules that a tool can check should move to the tool over time: a 2026 study of agent instruction files found they help with the conventions an agent can't guess from the code and cost context for everything else, which is why this doc is separate from CLAUDE.md and CLAUDE.md only points here.
