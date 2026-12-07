@@ -1,22 +1,26 @@
 //! The `ds_` names renamed since #555 (the `ds_` rows of `old_names.rs`)
 //! as console commands that only say the new name (#1857).
 //!
-//! A cfg line with a renamed name (`ds_view_use_cl_bob 1`) used to do nothing
-//! and print nothing while a demo played. Studio's Commands tab only warns
-//! about the configs the game runs at start, so a cfg run by hand or from a
-//! bind, a map cfg (`ds_map_run_cfgs`) and the hook used without Studio got
-//! no word at all. Each old name is now a command that prints
+//! Without this, a cfg line with a renamed name (`ds_view_use_cl_bob 1`)
+//! does nothing and prints nothing while a demo plays, and Studio's Commands
+//! tab only warns about the configs the game runs at start: a cfg run by
+//! hand or from a bind, a map cfg (`ds_map_run_cfgs`) and the hook used
+//! without Studio get no word. So each old name is a command that prints
 //! "<old> is now <new>" and sets nothing: it is not an alias (#555 gave the
 //! game none), so the line still has to be changed to take effect.
 //!
 //! Only the `ds_` rows: the `dodstudio_` names went with #555's prefix
-//! change, and Studio's warnings cover them. The old names are not in
-//! `ui/Commands.txt` and so not in Studio's suggestions, which offer the new
-//! name for an old one (`command_suggest.js`).
+//! change, and Studio's warnings cover them. The old names stay out of
+//! `ui/Commands.txt`, the in-game window's list, so the player is never
+//! shown one there; Studio's suggestions are built from `console_name!`
+//! spellings, which these are not, and `console_renames.test.js` keeps them
+//! out. Being commands, they do show in the game console's own type-ahead.
 //!
 //! Registered with the rest of the console surface (`commands::install`),
 //! through the client's `pfnAddCommand`, the same slot on both engine
-//! builds; nothing here touches `hw.dll`.
+//! builds; nothing here touches `hw.dll`. That slot flags a command as the
+//! client's, and the engine writes a flagged command's name into a demo
+//! being recorded in live play, as it does for every `ds_` command.
 
 use crate::names::console_name;
 use crate::old_names::OLD_NAMES;
@@ -36,8 +40,28 @@ fn notice(typed: &str) -> Option<String> {
     OLD_NAMES
         .iter()
         .find(|(old, _)| old.starts_with(console_name!("")) && old.eq_ignore_ascii_case(typed))
-        .map(|(old, new)| format!("{old} is now {new}\n"))
+        .map(|(old, new)| format!("{old} is now {new}{}\n", more_about(new)))
 }
+
+/// What a new name does not say on its own, keyed on the new name so no
+/// old name is spelled outside `old_names.rs`. `ds_hud_hide_hints` also hid
+/// the hint box, which has its own setting since #1819 (Studio's
+/// `HINTS_FOLLOW_AH_NOTICE` says the same).
+fn more_about(new: &str) -> String {
+    if new == crate::mg_reload_hint::NAME {
+        format!(
+            ", which hides only the MG reload prompt; to hide the hint box set {} 1 and _ah 0",
+            crate::hint_panel::NAME
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// The handler every old name is registered with, for the registration
+/// tests to tell it from any other.
+#[cfg(test)]
+pub(crate) const HANDLER: crate::engine::ConsoleCommandFn = command;
 
 /// Registers every old `ds_` name as a command that runs [`command`].
 pub(crate) fn install() {
@@ -80,15 +104,31 @@ mod tests {
     }
 
     #[test]
-    fn an_old_name_in_any_case_prints_its_new_name() {
+    fn a_plain_rename_prints_one_sentence() {
         assert_eq!(
             notice("ds_view_use_cl_bob").as_deref(),
             Some("ds_view_use_cl_bob is now ds_view_follow_cl_bob\n")
         );
         assert_eq!(
-            notice("DS_HUD_HIDE_HINTS").as_deref(),
-            Some("ds_hud_hide_hints is now ds_hud_hide_mg_hint\n")
+            notice("DS_VIEW_USE_CL_BOB").as_deref(),
+            Some("ds_view_use_cl_bob is now ds_view_follow_cl_bob\n")
         );
+    }
+
+    /// Following the first half alone would bring the hint box back without
+    /// a word (#1819).
+    #[test]
+    fn the_hints_notice_also_names_the_hint_box_setting() {
+        let text = notice("DS_HUD_HIDE_HINTS").unwrap();
+        assert!(
+            text.starts_with("ds_hud_hide_hints is now ds_hud_hide_mg_hint, "),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("{} 1 and _ah 0", crate::hint_panel::NAME)),
+            "{text}"
+        );
+        assert!(text.ends_with('\n') && text.matches('\n').count() == 1);
     }
 
     #[test]

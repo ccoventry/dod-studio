@@ -31,7 +31,8 @@ const DATA_SLOTS: std::ops::RangeInclusive<usize> = 82..=87;
 
 /// What a registered cvar came back as: its name to the pointer handed out.
 static CVARS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
-static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Each registered command: its name and its handler's address.
+static COMMANDS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
 
 unsafe fn text(pointer: *const c_char) -> String {
     unsafe { CStr::from_ptr(pointer) }
@@ -61,11 +62,11 @@ unsafe extern "C" fn fake_register_variable(
     cvar
 }
 
-unsafe extern "C" fn fake_add_command(name: *const c_char, _function: ConsoleCommandFn) {
+unsafe extern "C" fn fake_add_command(name: *const c_char, function: ConsoleCommandFn) {
     COMMANDS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(unsafe { text(name) });
+        .push((unsafe { text(name) }, function as usize));
 }
 
 /// Stands in for every engine function `install` is not expected to call, so
@@ -96,6 +97,10 @@ struct Registered {
     /// Each cvar's name to the pointer the fake handed out.
     cvars: BTreeMap<String, usize>,
     commands: BTreeSet<String>,
+    /// Every registration in order, repeats kept: each cvar's name, and
+    /// each command's name with its handler's address.
+    cvar_calls: Vec<String>,
+    command_calls: Vec<(String, usize)>,
     /// The pointers a `Cvar::set` was given.
     stored: BTreeSet<usize>,
 }
@@ -116,19 +121,13 @@ fn registered_by_install() -> Registered {
     engine::set_engfuncs_for_test(table.cast::<ClEngineFuncsPartial>());
     super::install::install();
     engine::set_engfuncs_for_test(std::ptr::null_mut());
+    let cvars = CVARS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let commands = COMMANDS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     Registered {
-        cvars: CVARS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .cloned()
-            .collect(),
-        commands: COMMANDS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .cloned()
-            .collect(),
+        cvar_calls: cvars.iter().map(|(name, _)| name.clone()).collect(),
+        cvars: cvars.into_iter().collect(),
+        commands: commands.iter().map(|(name, _)| name.clone()).collect(),
+        command_calls: commands,
         stored: crate::setting::stored_pointers().into_iter().collect(),
     }
 }
@@ -317,10 +316,32 @@ fn old_names_are_notice_commands_only() {
         .keys()
         .chain(registered.commands.iter())
         .collect();
-    for old in crate::old_name_notice::old_ds_names() {
+    // The engine refuses a second registration of a name, as a command or a
+    // cvar and in any case, and keeps the first: a repeat could leave an old
+    // name running another command's handler.
+    let mut seen = BTreeSet::new();
+    for name in registered
+        .cvar_calls
+        .iter()
+        .chain(registered.command_calls.iter().map(|(name, _)| name))
+    {
         assert!(
-            registered.commands.contains(old),
-            "{old} is not registered as a command"
+            seen.insert(name.to_ascii_lowercase()),
+            "{name} is registered more than once"
+        );
+    }
+    let notice = crate::old_name_notice::HANDLER as usize;
+    for old in crate::old_name_notice::old_ds_names() {
+        let handlers: Vec<usize> = registered
+            .command_calls
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(old))
+            .map(|(_, handler)| *handler)
+            .collect();
+        assert_eq!(
+            handlers,
+            [notice],
+            "{old} is not registered once, with the notice handler"
         );
         assert!(
             !registered.cvars.contains_key(old),
@@ -335,8 +356,9 @@ fn old_names_are_notice_commands_only() {
     }
 }
 
-/// Commands.txt feeds `console_commands_data.js`, so an old name there would
-/// be offered by Studio's suggestions.
+/// Commands.txt is the in-game window's list, so an old name there would be
+/// shown to the player. (Studio's suggestions come from `console_name!`
+/// spellings; `console_renames.test.js` keeps old names out of them.)
 #[test]
 fn commands_txt_lists_no_renamed_name() {
     let old = crate::old_name_notice::old_ds_names();

@@ -118,7 +118,7 @@ fn every_new_name_is_one_the_hook_registers() {
             assert!(
                 !code.contains(&format!("console_name!(\"{old_suffix}\")"))
                     && !code.contains(&format!("\"{old}\"")),
-                "{old} is renamed to {new} but goldsrc-hooks still registers it as a cvar"
+                "{old} is renamed to {new} but goldsrc-hooks still spells it outside old_names.rs (a registration through console_name!, or a string literal); the old name is registered only by old_name_notice.rs"
             );
         }
         // One step reaches the newest name.
