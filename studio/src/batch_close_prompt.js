@@ -74,9 +74,10 @@ async function untilStopped(isRunning, ms) {
  * started in the game, "Cancel batch and close" once the batch has stopped)
  * says yes. When the cancel is refused or the batch is still running after
  * `CANCEL_WAIT_MS` the answer is no with a sticky error toast, and the next
- * close of that same batch answers yes without a question (#1835).
+ * close of that same batch answers yes without a question (#1835). When that
+ * batch stops by itself the offer and the toast go.
  *
- * `batchId()` names the running batch (batch_results' batchSerial); a
+ * `batchId()` names the running batch (batch_serial's batchSerial); a
  * failed cancel only lets that batch's next close through.
  *
  * `waitForStart(ms)` resolves to where the batch's start stands once it is
@@ -88,10 +89,9 @@ async function untilStopped(isRunning, ms) {
  * element, and a second one over it took the first's answer, so the end of
  * one wait dismissed the other's question and Studio stayed open.
  */
-export async function confirmCloseDuringBatch({ batchId = () => 0, ...args }) {
-  args = { ...args, batchId };
+export async function confirmCloseDuringBatch(args) {
   if (!args.isRunning()) {
-    failedBatch = null;
+    forgetFailedCancel();
     return true;
   }
   if (asking) return false;
@@ -100,14 +100,17 @@ export async function confirmCloseDuringBatch({ batchId = () => 0, ...args }) {
   // different batch is a new question.
   const batch = args.batchId();
   if (failedBatch !== null && failedBatch === batch) {
-    failedBatch = null;
+    forgetFailedCancel();
     logFrontendEvent(STRINGS.BATCH_CLOSE_MODAL.CLOSED_AFTER_FAILED_CANCEL_LOG);
     return true;
   }
-  failedBatch = null;
+  forgetFailedCancel();
   asking = true;
   try {
-    return await askBeforeClose({ ...args, onCancelFailed: () => { failedBatch = batch; } });
+    return await askBeforeClose({
+      ...args,
+      onCancelFailed: (toast) => armSecondClose(batch, args.isRunning, toast),
+    });
   } finally {
     asking = false;
   }
@@ -117,6 +120,33 @@ let asking = false;
 /** The batch (`batchId()`) whose cancel the last close could not finish, or
  *  null. */
 let failedBatch = null;
+/** The sticky toast of that failed cancel, and the poll that watches for the
+ *  batch to stop. */
+let failedToast = null;
+let failedWatch = null;
+
+/** Ms between looks at whether a batch with a failed cancel has stopped. */
+const STOP_WATCH_MS = 500;
+
+/** The next close of `batch` quits; once the batch stops by itself the quit
+ *  offer and its toast go (#1835). */
+function armSecondClose(batch, isRunning, toast) {
+  forgetFailedCancel();
+  failedBatch = batch;
+  failedToast = toast ?? null;
+  failedWatch = setInterval(() => {
+    if (!isRunning()) forgetFailedCancel();
+  }, STOP_WATCH_MS);
+}
+
+/** Drops the quit offer, its toast and its poll. */
+function forgetFailedCancel() {
+  failedBatch = null;
+  if (failedWatch !== null) clearInterval(failedWatch);
+  failedWatch = null;
+  failedToast?.remove?.();
+  failedToast = null;
+}
 
 async function askBeforeClose({
   isRunning, waitForStart = waitForBatchStart, cancelBatch = cancelCaptureBatch, onCancelFailed,
@@ -171,13 +201,13 @@ async function askBeforeClose({
   // close of this batch quits anyway.
   const seconds = CANCEL_WAIT_MS / 1000;
   logFrontendEvent(refusal === null ? s.cancelTimedOutLog(seconds) : s.cancelFailedLog(refusal));
-  showToast(refusal === null ? s.cancelTimedOut(seconds) : s.cancelFailed(refusal), 'error', 0, { sticky: true });
-  onCancelFailed();
+  const toast = showToast(refusal === null ? s.cancelTimedOut(seconds) : s.cancelFailed(refusal), 'error', 0, { sticky: true });
+  onCancelFailed(toast);
   return false;
 }
 
 /** Forgets a failed cancel; for tests. */
 export function resetBatchClosePrompt() {
   asking = false;
-  failedBatch = null;
+  forgetFailedCancel();
 }

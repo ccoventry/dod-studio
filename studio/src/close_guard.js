@@ -7,7 +7,7 @@
 
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirmCloseDuringBatch } from './batch_close_prompt.js';
-import { batchSerial } from './batch_results.js';
+import { batchSerial } from './batch_serial.js';
 import { isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';

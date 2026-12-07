@@ -107,9 +107,9 @@ export const CAPTURE_STRINGS = {
     // The cancel was refused, or the batch was still running after the wait
     // (#1835): Studio stays open, and closing it again quits anyway.
     cancelFailed: (err) => `Could not cancel the capture batch (${err}), so DoD Studio stays open. Close it again to quit anyway; the batch may keep running.`,
-    cancelTimedOut: (seconds) => `The capture batch did not stop within ${seconds} s, so DoD Studio stays open. Close it again to quit anyway; the batch may keep running.`,
-    cancelFailedLog: (err) => `Closing DoD Studio: cancelling the batch failed (${err}); Studio stays open and the next close of this batch quits`,
-    cancelTimedOutLog: (seconds) => `Closing DoD Studio: the cancelled batch was still running after ${seconds} s; Studio stays open and the next close of this batch quits`,
+    cancelTimedOut: (seconds) => `A capture batch is still running ${seconds} s after the cancel, so DoD Studio stays open. Close it again to quit anyway; the batch may keep running.`,
+    cancelFailedLog: (err) => `Closing DoD Studio: cancelling the batch failed (${err}); Studio stays open and the next close quits`,
+    cancelTimedOutLog: (seconds) => `Closing DoD Studio: a capture batch was still running ${seconds} s after the cancel; Studio stays open and the next close quits`,
     CLOSED_AFTER_FAILED_CANCEL_LOG: 'Closing DoD Studio with the batch still running: closed again after its cancel did not stop it',
   },
   // ── What a running batch holds back (batch_guard.js, #1085) ──

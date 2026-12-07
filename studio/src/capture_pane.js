@@ -9,6 +9,7 @@ import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
+import { bumpBatchSerial } from './batch_serial.js';
 import { showToast } from './toast.js';
 import { requestProcessGuardedLaunch } from './detail_pane.js';
 import { createListEditor } from './list_editor.js';
@@ -955,7 +956,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // The first running report of a batch: the last one's results go.
         // A Cancel clears capturingInFlight before the takes are checked,
         // and that check still reports as running: it is the same batch.
-        if (!testBatch && !capturingInFlight && !captureProgress.isRunning()) batchStarted();
+        if (!capturingInFlight && !captureProgress.isRunning()) { bumpBatchSerial(); if (!testBatch) batchStarted(); }
         capturingInFlight = true;
         setBatchRunning(true);
         captureProgress.update(payload);

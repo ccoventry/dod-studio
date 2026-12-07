@@ -5,13 +5,15 @@ const destroy = vi.fn();
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ onCloseRequested: (cb) => { closeHandler = cb; }, destroy }),
 }));
-vi.mock('./batch_close_prompt.js', () => ({ confirmCloseDuringBatch: async () => true }));
+const batchPrompt = vi.hoisted(() => ({ confirmCloseDuringBatch: vi.fn(async () => true) }));
+vi.mock('./batch_close_prompt.js', () => batchPrompt);
 vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false }));
 vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async () => true }));
 vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
 vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
 
 const { startCloseGuard } = await import('./close_guard.js');
+const { batchSerial, bumpBatchSerial } = await import('./batch_serial.js');
 
 function guard(overrides = {}) {
   const app = {
@@ -44,5 +46,14 @@ describe('close guard (#1747)', () => {
     const app = guard({ needsSavePrompt: () => false });
     await closeHandler({ preventDefault: () => {} });
     expect(app.requestUnsavedChangesConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('names the running batch to the batch prompt by its serial (#1835)', async () => {
+    guard();
+    await closeHandler({ preventDefault: () => {} });
+    const { batchId } = batchPrompt.confirmCloseDuringBatch.mock.calls.at(-1)[0];
+    expect(batchId()).toBe(batchSerial());
+    bumpBatchSerial();
+    expect(batchId()).toBe(batchSerial());
   });
 });

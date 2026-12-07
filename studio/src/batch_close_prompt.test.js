@@ -44,7 +44,8 @@ function batch(states, { cancelStops = true } = {}) {
   return {
     waitForStart,
     cancelBatch,
-    args: { isRunning: () => running, waitForStart, cancelBatch },
+    args: { isRunning: () => running, waitForStart, cancelBatch, batchId: () => 1 },
+    stop: () => { running = false; },
   };
 }
 
@@ -125,7 +126,10 @@ describe('closing Studio during a batch (#545)', () => {
   function failingClose(cancelBatch, id = () => 1) {
     dialog.answers = [true];
     const b = batch(['pending', 'pending']);
-    b.args.isRunning = () => true;
+    let running = true;
+    b.args.isRunning = () => running;
+    b.stop = () => { running = false; };
+    b.start = () => { running = true; };
     b.args.cancelBatch = cancelBatch;
     b.args.batchId = id;
     return b;
@@ -210,6 +214,95 @@ describe('closing Studio during a batch (#545)', () => {
     dialog.answers = [false];
     expect(await confirmCloseDuringBatch({ ...f.args, waitForStart: async () => 'preparing' })).toBe(false);
     expect(titles()).toContain(s.NOT_STARTED_TITLE);
+  });
+
+  /** Runs `pending` while stepping the fake clock until it settles. */
+  async function settle(pending, step = 100, limit = 400) {
+    let settled = false;
+    pending.then(() => { settled = true; });
+    for (let i = 0; i < limit && !settled; i += 1) await vi.advanceTimersByTimeAsync(step);
+    return pending;
+  }
+
+  it('closing again after a cancel that timed out quits without asking (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = failingClose(vi.fn(async () => {}));
+      expect(await settle(confirmCloseDuringBatch(f.args))).toBe(false);
+      dialog.calls = [];
+      expect(await confirmCloseDuringBatch(f.args)).toBe(true);
+      expect(dialog.calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a cancelled batch that stops 5 s into the wait closes Studio (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = failingClose(vi.fn(async () => {}));
+      setTimeout(() => f.stop(), 5000);
+      expect(await settle(confirmCloseDuringBatch(f.args))).toBe(true);
+      expect(toast.showToast).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a refused cancel keeps Studio open even when the batch has stopped (#1835)', async () => {
+    const f = failingClose(vi.fn(async () => { f.stop(); throw new Error('pipe closed'); }));
+    expect(await confirmCloseDuringBatch(f.args)).toBe(false);
+  });
+
+  it('a failed cancel is forgotten when its batch stops, with no close in between (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = failingClose(refuse());
+      await confirmCloseDuringBatch(f.args);
+      f.stop();
+      await vi.advanceTimersByTimeAsync(1000);
+      // The same serial runs again (an OBS test's batch): asked, not quit.
+      f.start();
+      dialog.answers = [false];
+      dialog.calls = [];
+      expect(await confirmCloseDuringBatch({ ...f.args, waitForStart: async () => 'preparing' })).toBe(false);
+      expect(titles()).toEqual([s.NOT_STARTED_TITLE]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the sticky toast goes when the batch stops by itself (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const element = { remove: vi.fn() };
+      toast.showToast.mockReturnValue(element);
+      const f = failingClose(refuse());
+      await confirmCloseDuringBatch(f.args);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(element.remove).not.toHaveBeenCalled();
+      f.stop();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(element.remove).toHaveBeenCalledTimes(1);
+      // Nothing keeps polling once the offer is gone.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      toast.showToast.mockReset();
+      vi.useRealTimers();
+    }
+  });
+
+  it('quitting on the second close ends the watch (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = failingClose(refuse());
+      await confirmCloseDuringBatch(f.args);
+      expect(vi.getTimerCount()).toBe(1);
+      await confirmCloseDuringBatch(f.args);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('Keep Studio open at the question arms nothing (#1835)', async () => {
