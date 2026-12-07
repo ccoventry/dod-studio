@@ -529,25 +529,25 @@ impl PronePitch {
             return None;
         }
         let step = newer.sent - older.sent;
+        if step.abs() <= SENT_STEP
+            && let Some(line) = older.line.filter(|line| Some(*line) == newer.line)
+        {
+            // Two filled in along one line: the drawn pitch can't say where
+            // the engine is, so the line at the draw time does, on the
+            // `msg_time` clock the line is on, whichever pair the history
+            // clock picked. Going by the history clock stepped the camera
+            // up to 2.6 times the line's slope between frames (its entries
+            // are 0.01 s apart where the messages are 0.033).
+            return line.at(at);
+        }
         let fraction = if step.abs() > SENT_STEP {
             ((drawn - older.sent) / step).clamp(0.0, 1.0)
         } else {
-            // Two sent alike: the drawn pitch can't say where the engine is,
-            // so the draw time does, on the clock the filled-in pitches are
-            // on. Two filled in along one line lie on it, so past either
-            // end of the pair this is still the line at `at`, whichever
-            // pair the history clock picked; going by the history clock
-            // instead stepped up to 2.6 times the line's slope between
-            // frames (its entries are 0.01 s apart where the messages are
-            // 0.033). Across two lines it stays between the pair.
+            // Two sent alike across a line's restart, or a filled-in one
+            // and a real one: by the draw time, between the two.
             let span = newer.msg_time - older.msg_time;
-            let (low, high) = if older.line.is_some() && older.line == newer.line {
-                (-1.0, 2.0)
-            } else {
-                (0.0, 1.0)
-            };
             if span > 0.0 {
-                (((at - older.msg_time) / span) as f32).clamp(low, high)
+                (((at - older.msg_time) / span) as f32).clamp(0.0, 1.0)
             } else {
                 1.0
             }
@@ -1187,6 +1187,28 @@ mod tests {
             pitch >= held.min(lined) - 1e-5 && pitch <= held.max(lined) + 1e-5,
             "{pitch} outside {held}..{lined}"
         );
+    }
+
+    #[test]
+    fn before_a_line_starts_the_pitch_does_not_run_back_past_its_start() {
+        let at = |i: u32, pitch: f32| Snapshot {
+            time: snapshot(i, pitch, true).time - 0.02,
+            ..snapshot(i, pitch, true)
+        };
+        let mut hold = PronePitch::new();
+        hold.body_pitch(&frame_at(at(0, LOOKING_DOWN), LOOKING_DOWN));
+        hold.body_pitch(&frame_at(at(1, 0.0), 0.0));
+        // The end comes into view on the second zeroed snapshot: its line
+        // starts there, at its message time.
+        let mut second = frame_at(at(2, 0.0), 0.0);
+        second.resume = Some(resume_at(10, 1.0));
+        hold.body_pitch(&second);
+        let mut frame = frame_at(at(3, 0.0), 0.0);
+        frame.resume = Some(resume_at(10, 1.0));
+        // Drawn after the second's history entry but before its message.
+        frame.time = f64::from(at(2, 0.0).time) + 0.005 + INTERP;
+        let pitch = hold.body_pitch(&frame).unwrap();
+        assert!(pitch >= wrap(LOOKING_DOWN) - 1e-5, "{pitch}");
     }
 
     #[test]
