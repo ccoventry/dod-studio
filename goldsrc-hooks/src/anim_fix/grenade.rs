@@ -891,8 +891,10 @@ mod tests {
     /// KTP proxy, 17 `grenthrow.wav` throws, no thrown grenade in the world
     /// beside any): the thrower's pickup sound after each, as
     /// `grenade_prime_probe --list` reads it. The old rule read all 17 as
-    /// caught at 0.2 s; entity 10's at 50.81 s has no pickup sound and is a
-    /// plain throw, and every catch lands when its sound did.
+    /// caught at 0.2 s; every catch now lands when its sound did. Entity
+    /// 10's at 50.81 s has no pickup sound, so the sound reads no catch: it
+    /// was his last grenade, and [`weapon_changed`] catches it on its own when
+    /// it comes back into his hand 0.70 s later (seen in the game).
     #[test]
     fn a_spectator_clients_recording_reads_catches_from_the_pickup_sound() {
         let pickups = [
@@ -905,7 +907,7 @@ mod tests {
             Some(0.168),
             Some(0.618),
             Some(0.336), // gskiLL, viewdemo bar 18:31:41, caught at 18:31:75
-            None,        // entity 10 at 50.81 s
+            None,        // entity 10 at 50.81 s, his last grenade
             Some(0.225),
             Some(0.221),
             Some(0.054),
@@ -916,7 +918,7 @@ mod tests {
         ];
         let read: Vec<Option<f64>> = pickups.iter().map(|p| catch_time(None, *p)).collect();
         assert_eq!(read.iter().filter(|c| c.is_some()).count(), 16);
-        assert_eq!(read[9], None, "entity 10's plain throw");
+        assert_eq!(read[9], None, "entity 10's throw has no pickup sound");
         for (pickup, caught) in pickups.iter().zip(&read) {
             if let (Some(pickup), Some(caught)) = (pickup, caught) {
                 assert!(

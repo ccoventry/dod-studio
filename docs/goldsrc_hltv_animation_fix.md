@@ -487,8 +487,11 @@ still out. So:
 
 On the proxy recordings this reads 6 throws of 8,413 differently from the old
 rule (never seen, no sound; what they were is not known). On `rolyat5k` 16 of
-17 are catches, each at its sound (0.05-1.29 s), and entity 10's at 50.8 s is
-a plain throw. One POV demo forced to HLTV
+17 are catches, each at its sound (0.05-1.29 s). Entity 10's at 50.8 s has no
+sound, but it was his last grenade: the Garand came up at the throw and the
+grenade came back into his hand 0.70 s later, which reads as a catch on its
+own (the row above), so a sound can be missing from a catch. No plain throw
+with its grenade left out was found there. One POV demo forced to HLTV
 (`ktps8w1-stealth_soul_lenn_h1_forcehltv`) has 12 such throws of 237: a POV
 recording only carries the sounds near the recorder. The sounds come from
 `map_sounds`' redirect of `svc_sound`'s call, which `ds_spec_match_pov` puts
