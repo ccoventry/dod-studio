@@ -67,12 +67,8 @@ fn may_rename(path: &Path) -> bool {
 
 /// Renames `path` to its `.dodstudio` name; never replaces a file there.
 pub fn convert(path: &Path) -> Result<PathBuf, String> {
-    let target = converted_path(path).ok_or_else(|| {
-        format!(
-            "{} is not a .json project, so it was not switched to .dodstudio",
-            path.display()
-        )
-    })?;
+    let target = converted_path(path)
+        .ok_or_else(|| crate::messages::project_convert::not_a_json_project(path.display()))?;
     if target.exists() {
         return Err(already_there(&target));
     }

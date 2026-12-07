@@ -410,7 +410,7 @@ pub async fn analyze_file(
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| "FFmpeg gave no output to read".to_string())?;
+        .ok_or_else(crate::messages::obs_bench::ffmpeg_gave_no_output)?;
     let mut stderr = child.stderr.take();
     let mut lines = BufReader::new(stdout).lines();
     let mut ydif: Vec<f64> = Vec::with_capacity(expected as usize);
@@ -422,10 +422,9 @@ pub async fn analyze_file(
             return Err(CANCELLED.to_string());
         }
         if Instant::now() >= deadline {
-            return Err(format!(
-                "FFmpeg took over {} s to read {}",
+            return Err(crate::messages::obs_bench::ffmpeg_took_too_long(
                 ANALYSIS_TIMEOUT.as_secs(),
-                video.display()
+                video.display(),
             ));
         }
         // Bounded so a cancel is seen even while FFmpeg says nothing.
@@ -444,7 +443,7 @@ pub async fn analyze_file(
                 }
             }
             Ok(None) => break,
-            Err(e) => return Err(format!("reading FFmpeg's output: {e}")),
+            Err(e) => return Err(crate::messages::obs_bench::ffmpeg_output_unreadable(e)),
         }
     }
     let status = child
@@ -456,10 +455,9 @@ pub async fn analyze_file(
         if let Some(err) = stderr.as_mut() {
             let _ = err.read_to_string(&mut text).await;
         }
-        return Err(format!(
-            "FFmpeg could not read {}: {}",
+        return Err(crate::messages::obs_bench::ffmpeg_could_not_read(
             video.display(),
-            text.trim()
+            text.trim(),
         ));
     }
     report.frames = ydif.len() as u64;
@@ -490,12 +488,7 @@ pub async fn analyze_file(
             ),
         )
         .await
-        .map_err(|_| {
-            format!(
-                "FFmpeg took too long to read the sound of {}",
-                video.display()
-            )
-        })?
+        .map_err(|_| crate::messages::obs_bench::ffmpeg_took_too_long_for_sound(video.display()))?
         .map_err(|e| crate::messages::labeled("FFmpeg", e))?;
         let (mean, peak) = parse_volumedetect(&String::from_utf8_lossy(&out.stderr));
         report.audio_mean_db = mean;

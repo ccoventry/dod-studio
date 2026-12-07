@@ -402,6 +402,41 @@ tester's DLLs: the verify scripts take `--build-7561 <folder>` (or
 `DODSTUDIO_BUILD_7561`) and otherwise say they skipped it
 (`tools/build_7561.py`). `docs/features.md` §10 lists what differs there.
 
+## Threads and locks
+
+Almost everything here runs on the engine's thread: `commands::poll` from
+`HUD_Frame`, the render and engine detours, console commands and user-message
+handlers. A lock only that thread takes never waits, so most of the crate's
+`Mutex`es are fine on the frame path (#1808 audited all of them). Other threads
+are few, and each does its slow part (a file, a pipe, a UDP query, a demo read)
+before it takes a lock, then holds it for one store:
+
+- **Workers that hand a result back:** the look-ahead read (`lookahead`), the
+  spray lambda read (`spray_lambda`), the HLTV spray builder (`spray_hltv`),
+  the streaks analysis (`streaks`), the review ask (`review_ask`), the
+  protocol-47 ask (`old_protocol`), the connect check (`connect_guard`), folder
+  counts (`folder_counts`) and the demo span read (`studio_panel/hook/load_progress`).
+  Where the engine thread reads one every frame it uses `try_lock`/`try_read`
+  and skips that frame when the worker holds it, except `spray_hltv`'s table,
+  which only the engine thread writes, so its blocking read never waits (a
+  second writer would break that). The engine thread's blocking takes are on events (a command, a demo picked, a folder listed, a table
+  change), where the wait is at most the worker's one store.
+- **Threads that share no lock with the frame path:** the pipe servers
+  (`remote`, `events`: channels), the hang watchdog, the frame-times writer,
+  the rosters fill, the damaged-demo walk and tell, the DllMain worker
+  (`lib.rs`), the protocol-47 answer reader (`old_protocol`), and
+  `debug::report`, which any thread may call (one append, no lock).
+- **`patch::WRITE_LOCK`** is shared on purpose with the HLAE window watch
+  (`hlae_window`): every code write goes through it (CLAUDE.md, "One thread
+  patches the game").
+- **The fallback timer** (`engine/frame.rs`) runs the per-frame callbacks only
+  when the `HUD_Frame` hook never landed; it then shares the engine thread's
+  locks, a degraded start the log names.
+
+A new thread follows the same pattern: do the slow work outside the lock, hand
+the result over with one store (or a channel), and read it from the frame path
+with `try_lock`/`try_read`, never a blocking `lock`.
+
 ## Building
 
 DoD 1.3 (and the whole GoldSrc engine) is **32-bit**, so this must be built

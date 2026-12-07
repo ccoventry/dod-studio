@@ -641,10 +641,10 @@ fn workspace_guard_drop_actually_removes_chain_demos_when_auto_clear_is_on() {
             exit_trigger: exit_trigger.clone(),
             pool_junctions: Vec::new(),
             route_junctions: Vec::new(),
-            auto_clear_logs: false,
-            auto_clear_temp_demos: true,
-            auto_clear_previews: false,
-            save_local_patched_copy: false,
+            scratch: crate::shared::paths::ScratchClear {
+                auto_clear_temp_demos: true,
+                ..Default::default()
+            },
         };
     }
 
@@ -2107,10 +2107,11 @@ fn dropping_the_workspace_guard_keeps_demos_when_a_local_copy_was_requested() {
             exit_trigger: root.join("exit_trigger"),
             pool_junctions: vec![],
             route_junctions: vec![],
-            auto_clear_logs: false,
-            auto_clear_temp_demos: true,
-            auto_clear_previews: false,
-            save_local_patched_copy: true,
+            scratch: crate::shared::paths::ScratchClear {
+                auto_clear_temp_demos: true,
+                save_local_patched_copy: true,
+                ..Default::default()
+            },
         };
     }
 

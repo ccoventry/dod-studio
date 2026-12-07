@@ -17,7 +17,7 @@ fn game_dir(game_path: &str, game_folder: &str) -> Result<PathBuf, String> {
         .parent()
         .filter(|_| !game_path.trim().is_empty())
         .map(|root| root.join(folder))
-        .ok_or_else(|| "set the Half-Life executable first".to_string())
+        .ok_or_else(crate::messages::game_setup::set_the_executable_first)
 }
 
 /// The setting's state for `game_path` (hl.exe) and `game_folder`; brings

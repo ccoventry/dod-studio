@@ -108,7 +108,8 @@ pub fn harvest_player_positions(
     want_checksum: u32,
     want_map_name: &str,
 ) -> Result<HashSet<(i32, i32, i32)>, String> {
-    let demo = open_demo_from_bytes(bytes).map_err(|e| format!("parse: {e}"))?;
+    let demo =
+        open_demo_from_bytes(bytes).map_err(crate::messages::player_origins::parse_failed)?;
     if demo.header.map_checksum == 0 {
         let name = String::from_utf8_lossy(
             &demo
@@ -123,14 +124,15 @@ pub fn harvest_player_positions(
         .trim()
         .to_lowercase();
         if name != want_map_name.to_lowercase() {
-            return Err(format!(
-                "no map checksum in this header (an HLTV recording) and map name {name:?} does not match {want_map_name:?}, skipping"
+            return Err(crate::messages::player_origins::other_map_by_name(
+                &name,
+                want_map_name,
             ));
         }
     } else if demo.header.map_checksum != want_checksum {
-        return Err(format!(
-            "map checksum 0x{:08X} does not match 0x{want_checksum:08X} -- different map or build, skipping",
-            demo.header.map_checksum
+        return Err(crate::messages::player_origins::other_map_by_checksum(
+            demo.header.map_checksum,
+            want_checksum,
         ));
     }
     let mut cells: HashSet<(i32, i32, i32)> = HashSet::new();
@@ -189,7 +191,8 @@ pub fn harvest_directory(
     want_map_name: &str,
 ) -> Result<HashSet<(i32, i32, i32)>, String> {
     let mut merged: HashSet<(i32, i32, i32)> = HashSet::new();
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| crate::messages::path_failed(dir.display(), e))?;
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
@@ -199,12 +202,16 @@ pub fn harvest_directory(
         {
             continue;
         }
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes =
+            std::fs::read(&path).map_err(|e| crate::messages::path_failed(path.display(), e))?;
         match harvest_player_positions(&bytes, want_checksum, want_map_name) {
             Ok(cells) => merged.extend(cells),
             // One unusable demo (wrong map, wrong build, corrupt file) should
             // not sink the whole harvest -- report and move on.
-            Err(e) => eprintln!("player_origins: skipping {}: {e}", path.display()),
+            Err(e) => eprintln!(
+                "{}",
+                crate::messages::player_origins::skipping_demo(path.display(), e)
+            ),
         }
     }
     Ok(merged)
