@@ -64,7 +64,7 @@ export function initSplitPane() {
     if (!scanning || reading) return;
     const { done, total, demo } = event.payload || {};
     showProgress(total ? (done / total) * 50 : 0, STRINGS.SPLIT.scanning(done, total, demo));
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   findBtn.addEventListener('click', async () => {
     const folder = folderInput?.value?.trim();
@@ -184,7 +184,7 @@ export function initSplitPane() {
       e.currentTarget.disabled = true;
       const note = box.querySelector('.split-cancel-note');
       if (note) note.textContent = STRINGS.SPLIT.CANCELLING_SPLIT;
-      cancelDemoSplit(d.path).catch(() => {});
+      cancelDemoSplit(d.path).catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
     });
     box.querySelectorAll('.split-keep').forEach((c) => c.addEventListener('change', () => updateGo(box)));
     updateGo(box);
@@ -232,7 +232,7 @@ export function initSplitPane() {
           <button type="button" class="split-reveal" data-k="${k}">${escapeHtml(STRINGS.SPLIT.SHOW_IN_FOLDER)}</button></li>`).join('')
       }</ul>`;
       result.querySelectorAll('.split-reveal').forEach((b) => {
-        b.addEventListener('click', () => revealInExplorer(written[Number(b.dataset.k)].path).catch(() => {}));
+        b.addEventListener('click', () => revealInExplorer(written[Number(b.dataset.k)].path).catch(() => {})); // revealInExplorer already toasts and logs the failure
       });
       demo.split_files = demo.split_files || demo.maps.map(() => null);
       for (const w of written.filter((x) => Number.isInteger(x.index))) {

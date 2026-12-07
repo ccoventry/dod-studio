@@ -120,6 +120,9 @@ export const SHELL_STRINGS = {
     killEngineFailed: (err) => `Failed to close running engine processes: ${err}`,
     cancelScanError: (err) => `Cancel scan error: ${err}`,
     settingsLoadFailed: (err) => `Failed to load settings: ${err}`,
+    // Logged when a save is skipped because the startup load failed: saving the
+    // form then would write its blank defaults over the file (#1820 review).
+    SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the settings could not be loaded at startup, and saving now would replace them with the blank form. Restart DoD Studio.',
     settingsSaveFailed: (err) => `Failed to save settings: ${err}`,
     auditFailed: (err) => `Audit failed: ${err}`,
     combineFailed: (err) => `Combining the clips failed: ${err}`,

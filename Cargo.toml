@@ -104,6 +104,10 @@ unnecessary_unwrap = "allow"
 # file root.
 unwrap_used = "warn"
 expect_used = "warn"
+# Four or more `bool` parameters make a call read as `f(true, false, true,
+# false)`: name them with an options struct or small enums (#1812;
+# docs/coding_standards.md). Clippy's default limit, 3 bools, is the gate.
+fn_params_excessive_bools = "warn"
 
 [patch.crates-io]
 dem = { path = "./dem-patch" }

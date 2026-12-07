@@ -276,15 +276,19 @@ fn batch_complete(elapsed: Duration, markers: CompleteMarkers, folders: &impl Do
 /// exit-trigger folder appears a few frames after the marker, so both are
 /// usually there by the same check; naming the folder then hid that the pipe
 /// had already delivered.
-fn completion_source(pipe_seen: bool, obs_seen: bool, dummy: bool, trigger: bool) -> String {
-    if pipe_seen {
+fn completion_source(markers: CompleteMarkers, folders: &impl DoneFolders) -> String {
+    if markers.pipe {
         messages::COMPLETION_VIA_PIPE.to_string()
-    } else if obs_seen && !trigger {
-        // The common OBS-mode case: caught it off the marker, ahead of
-        // exit_trigger ever needing to be written.
-        messages::COMPLETION_VIA_OBS_MARKER.to_string()
     } else {
-        messages::completion_via_folders(dummy, trigger)
+        // Each folder is looked at once, so the choice and the line agree.
+        let (done_marker, exit_trigger) = (folders.done_marker(), folders.exit_trigger());
+        if markers.obs && !exit_trigger {
+            // The common OBS-mode case: caught it off the marker, ahead of
+            // exit_trigger ever needing to be written.
+            messages::COMPLETION_VIA_OBS_MARKER.to_string()
+        } else {
+            messages::completion_via_folders(done_marker, exit_trigger)
+        }
     }
 }
 
@@ -797,12 +801,7 @@ impl<'a> BatchWatch<'a> {
         if !batch_complete(self.start_time.elapsed(), self.complete, &folders) {
             return ControlFlow::Continue(());
         }
-        let via = completion_source(
-            self.complete.pipe,
-            self.complete.obs,
-            folders.done_marker(),
-            folders.exit_trigger(),
-        );
+        let via = completion_source(self.complete, &folders);
         log_markdown(&messages::batch_complete_log(
             self.elapsed_text(),
             via,
