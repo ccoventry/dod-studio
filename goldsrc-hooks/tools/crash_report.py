@@ -113,10 +113,10 @@ NOISE = re.compile(r"texture_hires: (world|model|sprite) \"|texture_hires: detai
 
 LOGS = os.path.join(os.environ.get("APPDATA", ""), "dod-studio", "logs")
 HEADER = re.compile(r"^\[(?P<time>[\d:.]+)\](?: \[demo +(?P<demo>[\d.]+)\])? \[dodstudio_goldsrc_hooks\] (?P<msg>.*)$")
-CRASH = re.compile(r"CRASH: (?P<what>.+?) at (?P<where>[\w.]+\+0x[0-9a-f]+)(?: \(0x[0-9a-f]+\))?(?: -- (?P<detail>.*))?$")
+CRASH = re.compile(r"CRASH: (?P<what>.+?) at (?P<where>[^\s+]+\+0x[0-9a-f]+|0x[0-9a-f]+ \(no module\))(?: \(0x[0-9a-f]+\))?(?: -- (?P<detail>.*))?$")
 # A panic in the DLL (panic_log.rs): the abort that follows skips crash.rs.
 PANIC = re.compile(r"PANIC: (?P<what>.+) at (?P<where>\S+:\d+:\d+) \(thread [^)]*\)$")
-FRAME = re.compile(r"CRASH:\s+\[esp\+0x[0-9a-f]+\] (?P<frame>[\w.]+\+0x[0-9a-f]+)")
+FRAME = re.compile(r"CRASH:\s+\[esp\+0x[0-9a-f]+\] (?P<frame>[^\s+]+\+0x[0-9a-f]+)")
 # A freeze (src/hang.rs): the engine thread drew no frame for the threshold.
 # The head line says where it was stopped; the block holds the `ebp` chain,
 # the stack scan and the dump's path; a later `HANG-END:` says it came back.
