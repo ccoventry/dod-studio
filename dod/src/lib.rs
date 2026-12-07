@@ -536,14 +536,30 @@ pub struct Health(pub u8);
 /// - Length: 1
 /// - Value: 9 after YouDied; 0 otherwise
 #[derive(Debug)]
+// Only the library build reports these fields as unread; the test build does not, so an unconditional expect would be unfulfilled there.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "wire-format fields parsed to keep the message layout; no caller reads them yet"
+    )
+)]
 pub struct HideWeapon {
-    pub flags: u8,
+    flags: u8,
 }
 
 #[derive(Debug)]
+// Only the library build reports these fields as unread; the test build does not, so an unconditional expect would be unfulfilled there.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "wire-format fields parsed to keep the message layout; no caller reads them yet"
+    )
+)]
 pub struct Hltv {
-    pub client_id: u8,
-    pub flags: u8,
+    client_id: u8,
+    flags: u8,
 }
 
 #[derive(Debug)]
@@ -781,19 +797,35 @@ pub struct ScoreShort {
 
 /// Sent when the screen should fade to a color.
 #[derive(Debug)]
+// Only the library build reports these fields as unread; the test build does not, so an unconditional expect would be unfulfilled there.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "wire-format fields parsed to keep the message layout; no caller reads them yet"
+    )
+)]
 pub struct ScreenFade {
-    pub duration: u16,  // Sometimes in 1<<12, usually not
-    pub hold_time: u16, // Sometimes in 1<<12, usually not
-    pub flags: u16,
-    pub color: (u8, u8, u8, u8),
+    duration: u16,  // Sometimes in 1<<12, usually not
+    hold_time: u16, // Sometimes in 1<<12, usually not
+    flags: u16,
+    color: (u8, u8, u8, u8),
 }
 
 /// Sent when the POV should render a screen shake animation, such as after a grenade explosion.
 #[derive(Debug)]
+// Only the library build reports these fields as unread; the test build does not, so an unconditional expect would be unfulfilled there.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "wire-format fields parsed to keep the message layout; no caller reads them yet"
+    )
+)]
 pub struct ScreenShake {
-    pub amplitude: u16,
-    pub duration: Duration,
-    pub frequency: u16,
+    amplitude: u16,
+    duration: Duration,
+    frequency: u16,
 }
 
 /// Sent when the client connects to a server.
@@ -889,9 +921,17 @@ pub struct UseSound {
 pub struct VGUIMenu {}
 
 #[derive(Debug)]
+// Only the library build reports these fields as unread; the test build does not, so an unconditional expect would be unfulfilled there.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "wire-format fields parsed to keep the message layout; no caller reads them yet"
+    )
+)]
 pub struct VoiceMask {
-    pub audible_players: i32,
-    pub banned_players: i32,
+    audible_players: i32,
+    banned_players: i32,
 }
 
 /// Sent when the state of the reinforcements timer changes.

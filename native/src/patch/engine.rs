@@ -641,6 +641,11 @@ mod tests;
 #[path = "engine_director_event_tests.rs"]
 mod director_event_tests;
 
+/// A truncated demo is an error, and the patched fixture is byte-stable (#1810).
+#[cfg(test)]
+#[path = "engine_truncated_tests.rs"]
+mod truncated_tests;
+
 /// `viewdemo` follows the trailing directory where `playdemo` streams past it:
 /// `Core.dll`'s `DemoFile` starts at the first entry's offset and jumps to the
 /// next entry's offset at each `NextSection` frame. So every byte the patcher
