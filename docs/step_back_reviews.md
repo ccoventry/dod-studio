@@ -46,3 +46,5 @@ The row goes in a docs PR (`Release note: none`), with the date since it dates t
 | Date | Area | Recommendation | Owner's decision |
 |---|---|---|---|
 | 2026-12-06 | Capture | Timed R&D spike: DNxHR HQ render and direct NVENC capture against today's Ut Video + ProRes 422, to cut the render step | Spike: #1816 |
+| 2026-12-07 | Rendering | The #1816 codec measurement (spike from the Capture review): switch the render to HEVC/H.264 NVENC at constant QP 15 (#1853), and ProRes to `prores_aw` where there is no NVIDIA GPU (#1854) | waiting |
+| 2026-12-07 | Capture → render → VEGAS | Timed R&D spike: capture straight to HEVC NVENC through HLAE's pipe with a stream-copy finish, no render step, if it keeps up at 1440p 300 fps (`capture_to_vegas_path.md`) | waiting |
