@@ -282,7 +282,7 @@ export function initBlenderPane() {
   });
 
   openWorkBtn.addEventListener('click', () => {
-    if (agr) revealInExplorer(workDirFor(agr)).catch(() => {});
+    if (agr) revealInExplorer(workDirFor(agr)).catch(() => {}); // revealInExplorer already toasts and logs the failure
   });
 
   importBtn.addEventListener('click', () => runStep({ kind: 'import' }, STRINGS.BLENDER.IMPORT_LABEL));
@@ -304,7 +304,7 @@ export function initBlenderPane() {
 
   cancelBtn.addEventListener('click', () => {
     cancelBtn.disabled = true;
-    blenderCancel().catch(() => {});
+    blenderCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
 
   // First look when the page is opened, not at app start: finding Blender

@@ -256,7 +256,7 @@ export function createSetup({
     openMovieCopy: () => movieCopy.open(),
     showLanguageFile: () => {
       const path = snapshot?.gameFolderLanguage?.show;
-      if (path) revealInExplorer(path).catch(() => {});
+      if (path) revealInExplorer(path).catch(() => {}); // revealInExplorer already toasts and logs the failure
     },
     openFfmpegPage: () => openUrl(STRINGS.SETUP.FFMPEG_URL).catch((err) => console.error('Error opening the FFmpeg page:', err)),
     addFolder,

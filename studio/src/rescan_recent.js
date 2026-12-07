@@ -242,7 +242,7 @@ export function createRescanRecent({
     // the queue's scan starts, after any scan ahead of it has ended.
     if (!scanning || p.scan_id !== scanning.id || !(p.total > 0)) return;
     setFraction(overallFraction(scanning.weights, scanning.i, 0.05 + (0.9 * (p.scanned || 0)) / p.total));
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   function setFraction(f) {
     if (fillEl) fillEl.style.width = `${Math.round(f * 1000) / 10}%`;

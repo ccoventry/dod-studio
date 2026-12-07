@@ -1,11 +1,9 @@
-// Fixed-width header slices and queues just peeked; error paths for these are tracked on #1179.
-#![allow(clippy::unwrap_used)]
-
 // patch/engine.rs
 // Binary stream manipulation against the GoldSrc .dem wire format.
 // Reads/writes to disk — native-only.
 // Strict 468-byte NetworkMessage alignment must be preserved; see ai_project_context.md.
 
+use crate::patch::le_bytes::{le_f32, le_i32, le_u32};
 use crate::patch::types::{PatchJob, PatcherConfig};
 use crate::patch::{MAX_PAYLOAD_LIMIT_BYTES, NETWORK_HEADER_ALIGNMENT, SCANNER_SECTION_BOUNDARY};
 use std::sync::{
@@ -238,11 +236,7 @@ impl StreamPatcher {
         read_exact(&mut reader, &mut header, "Header")?;
 
         // Extract directory offset (i32 is at offset 540..544)
-        let original_offset = i32::from_le_bytes(
-            header[crate::patch::DIRECTORY_OFFSET_POS..crate::patch::DEMO_HEADER_SIZE]
-                .try_into()
-                .unwrap(),
-        );
+        let original_offset = le_i32(&header, crate::patch::DIRECTORY_OFFSET_POS)?;
 
         // The copy says it was recorded in the running game folder, in the
         // header here and in each svc_serverinfo below, or a copy of DoD
@@ -279,8 +273,8 @@ impl StreamPatcher {
                 for _ in 0..dir_count {
                     let mut entry = [0u8; crate::patch::DIR_ENTRY_SIZE];
                     if reader.read_exact(&mut entry).is_ok() {
-                        let offset = i32::from_le_bytes(entry[84..88].try_into().unwrap());
-                        let file_length = i32::from_le_bytes(entry[88..92].try_into().unwrap());
+                        let offset = le_i32(&entry, 84)?;
+                        let file_length = le_i32(&entry, 88)?;
                         dir_entries.push((offset, file_length));
                     }
                 }
@@ -354,8 +348,8 @@ impl StreamPatcher {
             frame_counter += 1;
 
             let type_byte = frame_hdr[0];
-            let time = f32::from_le_bytes(frame_hdr[1..5].try_into().unwrap());
-            let file_tick = i32::from_le_bytes(frame_hdr[5..9].try_into().unwrap());
+            let time = le_f32(&frame_hdr, 1)?;
+            let file_tick = le_i32(&frame_hdr, 5)?;
 
             if type_byte == 2 && is_first_frame {
                 playback_started = true;
@@ -366,31 +360,23 @@ impl StreamPatcher {
                     bytes_injected += b;
                 }
 
-                while let Some((target_tick, _cmd)) = scheduled_queue.front() {
-                    let actual_target = *target_tick;
-                    if playback_started && frame_counter >= actual_target {
-                        let (_, cmd) = scheduled_queue.pop_front().unwrap();
-                        let b = write_console_cmd(&mut writer, time, file_tick, &cmd)?;
-                        update_injection(pos, b, 1);
-                        bytes_injected += b;
-                    } else {
-                        break;
-                    }
+                while let Some((_, cmd)) = scheduled_queue
+                    .pop_front_if(|(tick, _)| playback_started && frame_counter >= *tick)
+                {
+                    let b = write_console_cmd(&mut writer, time, file_tick, &cmd)?;
+                    update_injection(pos, b, 1);
+                    bytes_injected += b;
                 }
                 is_first_frame = false;
                 continue;
             }
 
-            while let Some((target_tick, _cmd)) = scheduled_queue.front() {
-                let actual_target = *target_tick;
-                if playback_started && frame_counter >= actual_target {
-                    let (_, cmd) = scheduled_queue.pop_front().unwrap();
-                    let b = write_console_cmd(&mut writer, time, file_tick, &cmd)?;
-                    update_injection(pos, b, 1);
-                    bytes_injected += b;
-                } else {
-                    break;
-                }
+            while let Some((_, cmd)) =
+                scheduled_queue.pop_front_if(|(tick, _)| playback_started && frame_counter >= *tick)
+            {
+                let b = write_console_cmd(&mut writer, time, file_tick, &cmd)?;
+                update_injection(pos, b, 1);
+                bytes_injected += b;
             }
             // Determine payload size to read/write and write frame header where appropriate
             match type_byte {
@@ -436,8 +422,7 @@ impl StreamPatcher {
                     let mut prefix = [0u8; 8];
                     read_exact(&mut reader, &mut prefix, "Sound Prefix")?;
                     writer.write_all(&prefix)?;
-                    let sample_length =
-                        u32::from_le_bytes(prefix[4..8].try_into().unwrap()) as usize;
+                    let sample_length = le_u32(&prefix, 4)? as usize;
 
                     if sample_length > MAX_PAYLOAD_LIMIT_BYTES {
                         crate::log_markdown(&crate::messages::demo_alignment_lost(
@@ -482,21 +467,18 @@ impl StreamPatcher {
                     read_exact(&mut reader, &mut scratch_buf, "NetworkMessage Info")?;
 
                     // Inject svc_director STUFFTEXT events at highlight start ticks
-                    while let Some((target_tick, _)) = director_queue.front() {
-                        if playback_started && frame_counter >= *target_tick {
-                            let (_, label) = director_queue.pop_front().unwrap();
-                            let b = write_director_event_payload(
-                                &mut writer,
-                                time,
-                                file_tick,
-                                &scratch_buf,
-                                &label,
-                            )?;
-                            update_injection(pos, b, 1);
-                            bytes_injected += b;
-                        } else {
-                            break;
-                        }
+                    while let Some((_, label)) = director_queue
+                        .pop_front_if(|(tick, _)| playback_started && frame_counter >= *tick)
+                    {
+                        let b = write_director_event_payload(
+                            &mut writer,
+                            time,
+                            file_tick,
+                            &scratch_buf,
+                            &label,
+                        )?;
+                        update_injection(pos, b, 1);
+                        bytes_injected += b;
                     }
 
                     // Write original frame header and info block
@@ -600,15 +582,15 @@ impl StreamPatcher {
                     let inj_bytes = *injected_per_entry.get(idx).unwrap_or(&0);
                     let inj_frames = *frames_per_entry.get(idx).unwrap_or(&0);
 
-                    let mut frame_count = i32::from_le_bytes(entry[80..84].try_into().unwrap());
+                    let mut frame_count = le_i32(&entry, 80)?;
                     frame_count += inj_frames;
                     entry[80..84].copy_from_slice(&frame_count.to_le_bytes());
 
-                    let mut offset = i32::from_le_bytes(entry[84..88].try_into().unwrap());
+                    let mut offset = le_i32(&entry, 84)?;
                     offset += accumulated_shift;
                     entry[84..88].copy_from_slice(&offset.to_le_bytes());
 
-                    let mut file_length = i32::from_le_bytes(entry[88..92].try_into().unwrap());
+                    let mut file_length = le_i32(&entry, 88)?;
                     file_length += inj_bytes;
                     entry[88..92].copy_from_slice(&file_length.to_le_bytes());
 
@@ -658,6 +640,11 @@ mod tests;
 #[cfg(test)]
 #[path = "engine_director_event_tests.rs"]
 mod director_event_tests;
+
+/// A truncated demo is an error, and the patched fixture is byte-stable (#1810).
+#[cfg(test)]
+#[path = "engine_truncated_tests.rs"]
+mod truncated_tests;
 
 /// `viewdemo` follows the trailing directory where `playdemo` streams past it:
 /// `Core.dll`'s `DemoFile` starts at the first entry's offset and jumps to the

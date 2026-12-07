@@ -212,6 +212,6 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
 
   return {
     regroup,
-    cancel: () => queueMatchGroupsCancel().catch(() => {}),
+    cancel: () => queueMatchGroupsCancel().catch(() => {}), // best-effort cancel: the job ends or fails by itself, nothing to add
   };
 }
