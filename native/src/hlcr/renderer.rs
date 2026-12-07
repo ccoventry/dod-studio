@@ -653,42 +653,35 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
         ));
     }
     if !job.take_folder.exists() || !job.take_folder.is_dir() {
-        return Err(format!(
-            "Take folder not found: {}",
-            job.take_folder.display()
+        return Err(crate::messages::render::take_folder_not_found(
+            job.take_folder.display(),
         ));
     }
     if let Some(wav) = &wav_file
         && !wav.exists()
     {
-        return Err(format!("Audio file not found: {}", wav.display()));
+        return Err(crate::messages::render::audio_file_not_found(wav.display()));
     }
     // The alpha stream carries no sound of its own, so a HUD/alpha composite
     // always needs a separate wav — an OBS take's muxed-in audio can't cover it.
     if job.is_hud && wav_file.is_none() {
-        return Err(
-            "HUD/alpha clips need a separate audio track (sound.wav), but this take has none."
-                .to_string(),
-        );
+        return Err(crate::messages::render::hud_needs_separate_audio());
     }
     if clip.video_file.is_none() && wav_file.is_none() {
-        return Err(
-            "No audio source for this take: no sound.wav and no audio-bearing video.".to_string(),
-        );
+        return Err(crate::messages::render::no_audio_source());
     }
     // Gated on the same predicate the Tauri layer uses to decide whether to
     // offer the toggle at all (`clip_is_skip_eligible`), so this can never
     // quietly diverge from what the frontend thinks is skippable — this is
     // the actual enforcement, the frontend gate is only a convenience.
     if job.is_source_copy && !super::scanner::clip_is_skip_eligible(clip) {
-        let reason = if job.is_hud {
-            "Skip (keep original) isn't available for HUD/alpha clips — pick a codec to render them."
+        return Err(if job.is_hud {
+            crate::messages::render::skip_not_for_hud()
         } else if clip.wav_file.is_some() {
-            "Skip (keep original) isn't available for a take with its own separate audio track — pick a codec to render it."
+            crate::messages::render::skip_not_with_separate_audio()
         } else {
-            "Skip (keep original) requires a captured video file, but this take has none."
-        };
-        return Err(reason.to_string());
+            crate::messages::render::skip_needs_video()
+        });
     }
     Ok(())
 }

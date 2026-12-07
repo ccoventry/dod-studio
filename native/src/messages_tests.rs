@@ -320,3 +320,107 @@ fn take_check_end_lines_say_time_frames_and_error() {
         "Take check of stream video ended after 301 s: FFmpeg made no progress for 5 min checking the take and was stopped"
     );
 }
+
+#[test]
+fn native_error_catalog_keeps_the_wording_it_replaced() {
+    assert_eq!(
+        could_not_read("a.txt", "denied"),
+        "could not read a.txt: denied"
+    );
+    assert_eq!(
+        demo_bar_res::no_layout_file("D.res", "g/resource", "v/resource"),
+        "no D.res in g/resource or v/resource"
+    );
+    assert_eq!(
+        demo_bar_res::utf16_cannot_add("d.res"),
+        "d.res is UTF-16 text, which this can't add to"
+    );
+    assert_eq!(
+        demo_bar_res::utf16_left_as_it_is("d.res"),
+        "d.res is UTF-16 text, which this can't add to; it was left as it is"
+    );
+    assert_eq!(
+        demo_bar_res::holds_no_layout("d.res"),
+        "d.res holds no layout to add to"
+    );
+    assert_eq!(demo_split::demo_has_no_map(3), "the demo has no map 3");
+    assert_eq!(
+        demo_split::map_could_not_be_cut_out(2, "dod_anzio"),
+        "map 2 (dod_anzio) could not be cut out"
+    );
+    assert_eq!(
+        demo_split::map_did_not_read_back(2, "dod_anzio", "bad"),
+        "map 2 (dod_anzio) did not read back: bad"
+    );
+    assert_eq!(
+        demo_split::map_read_back_as_other_maps(2, "dod_anzio", 0),
+        "map 2 (dod_anzio) read back as 0 map(s); nothing more was written"
+    );
+    assert_eq!(player_origins::parse_failed("x"), "parse: x");
+    assert_eq!(
+        player_origins::other_map_by_name("a", "b"),
+        "no map checksum in this header (an HLTV recording) and map name \"a\" does not match \"b\", skipping"
+    );
+    assert_eq!(
+        player_origins::other_map_by_checksum(0xAB, 0xCD),
+        "map checksum 0x000000AB does not match 0x000000CD -- different map or build, skipping"
+    );
+    assert_eq!(
+        player_origins::skipping_demo("a.dem", "bad"),
+        "player_origins: skipping a.dem: bad"
+    );
+    assert_eq!(
+        overview_image::not_tileable(100, 50),
+        "100x50 doesn't cut into 8x6 square tiles of 128 to 2048 pixels"
+    );
+    assert_eq!(
+        overview_image::pixel_data_wrong_size(),
+        "the pixel data is not the image's size"
+    );
+    assert_eq!(
+        overview_image::not_a_multiple_of_128(100, 50),
+        "100x50: the game needs both sides a multiple of 128"
+    );
+    assert_eq!(
+        overview_image::bigger_than_the_game_allows(2048, 2048),
+        "2048x2048 is more than the game's 1024x768"
+    );
+    assert_eq!(game_remote::empty_command(), "empty console command");
+    assert_eq!(
+        game_remote::command_too_long(2000),
+        "console command is 2000 bytes, over the 1024 the game accepts"
+    );
+    assert_eq!(
+        game_remote::command_has_control_character("a\nb"),
+        "console command \"a\\nb\" contains a line break or control character"
+    );
+    assert_eq!(
+        game_remote::could_not_open_pipe("p", "e"),
+        "could not open p: e"
+    );
+    assert_eq!(
+        game_remote::could_not_write_to_pipe("p", "e"),
+        "could not write to p: e"
+    );
+    assert_eq!(
+        render::ffmpeg_not_installed(),
+        "FFmpeg not found. Please install FFmpeg or set a custom path in Settings."
+    );
+    assert_eq!(
+        render::ffmpeg_would_not_start("e"),
+        "Failed to spawn FFmpeg process: e"
+    );
+    assert_eq!(
+        render::ffmpeg_failed("1", "log"),
+        "FFmpeg failed with exit code: 1. Log: log"
+    );
+    assert_eq!(
+        render::ffmpeg_wait_failed("e"),
+        "Failed to wait for FFmpeg: e"
+    );
+    assert_eq!(
+        render::take_folder_not_found("t"),
+        "Take folder not found: t"
+    );
+    assert_eq!(render::audio_file_not_found("w"), "Audio file not found: w");
+}

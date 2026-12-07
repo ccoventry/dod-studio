@@ -16,9 +16,12 @@
 
 pub mod bsp;
 pub mod decal_probe;
+pub mod demo_bar_res;
 pub mod demo_groups;
+pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod game_remote;
 pub mod game_reuse;
 pub mod headshot_louder;
 pub mod hook_dll;
@@ -27,6 +30,8 @@ pub mod map_builds;
 pub mod map_wads;
 pub mod menu_scale;
 pub mod movie_copy;
+pub mod overview_image;
+pub mod player_origins;
 pub mod player_overrides;
 pub mod problem_report;
 pub mod protocol47;
@@ -1663,6 +1668,10 @@ pub fn could_not_create(path: impl std::fmt::Display, why: impl std::fmt::Displa
 
 pub fn could_not_write(path: impl std::fmt::Display, why: impl std::fmt::Display) -> String {
     format!("could not write {path}: {why}")
+}
+
+pub fn could_not_read(path: impl std::fmt::Display, why: impl std::fmt::Display) -> String {
+    format!("could not read {path}: {why}")
 }
 
 // ── crosshair_import.rs (#237) ────────────────────────────────────────────
