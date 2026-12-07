@@ -85,6 +85,11 @@ fn every_new_name_is_one_the_hook_registers() {
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|e| e == "rs") && !tests_file {
+                // The table itself is the one file allowed to spell an old
+                // name, and it registers nothing.
+                if path.file_name().is_some_and(|n| n == "old_names.rs") {
+                    continue;
+                }
                 code.push_str(&shipped_code(&std::fs::read_to_string(&path).unwrap()));
             }
         }
@@ -95,8 +100,11 @@ fn every_new_name_is_one_the_hook_registers() {
     );
     for (old, new) in OLD_NAMES {
         // A `ds_` name renamed since #555 (#1819, #1847) keeps its old name
-        // too, and the hook no longer registers it: the game has no aliases.
-        // Nor is it listed as a name the hook still registers.
+        // too, and the hook no longer registers it as a cvar: the game has
+        // no aliases. It is a command that only prints the new name
+        // (`old_name_notice.rs`, #1857), registered from this table rather
+        // than through `console_name!`. Nor is it listed as a name the hook
+        // still registers.
         assert!(
             old.starts_with(OLD_PREFIX) || old.starts_with(PREFIX),
             "{old}"
@@ -108,8 +116,9 @@ fn every_new_name_is_one_the_hook_registers() {
                 "{old} is renamed to {new} but still in NEW_SINCE_555"
             );
             assert!(
-                !code.contains(&format!("console_name!(\"{old_suffix}\")")),
-                "{old} is renamed to {new} but goldsrc-hooks still registers it"
+                !code.contains(&format!("console_name!(\"{old_suffix}\")"))
+                    && !code.contains(&format!("\"{old}\"")),
+                "{old} is renamed to {new} but goldsrc-hooks still registers it as a cvar"
             );
         }
         // One step reaches the newest name.

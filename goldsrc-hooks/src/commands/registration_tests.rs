@@ -291,11 +291,14 @@ fn registered_cvars_are_stored_by_a_setting() {
 fn registered_names_are_listed_in_commands_txt() {
     let registered = registered_by_install();
     let listed: BTreeSet<&str> = listed_names().into_iter().map(|(name, _)| name).collect();
+    // The renamed names only print their new one (#1857) and stay unlisted.
+    let old = crate::old_name_notice::old_ds_names();
     let unlisted: Vec<&String> = registered
         .cvars
         .keys()
         .chain(registered.commands.iter())
         .filter(|name| name.starts_with(console_name!("")) && !listed.contains(name.as_str()))
+        .filter(|name| !old.contains(&name.as_str()))
         .collect();
     assert!(
         unlisted.is_empty(),
@@ -303,6 +306,49 @@ fn registered_names_are_listed_in_commands_txt() {
     );
 }
 
+/// Each renamed `ds_` name is a command, never a cvar (a cvar would take
+/// the value and do nothing, silently, #1857), and none is the whole start
+/// of another registered name or has one as its start: the console's
+/// autocomplete would swap it on space.
+fn old_names_are_notice_commands_only() {
+    let registered = registered_by_install();
+    let all: Vec<&String> = registered
+        .cvars
+        .keys()
+        .chain(registered.commands.iter())
+        .collect();
+    for old in crate::old_name_notice::old_ds_names() {
+        assert!(
+            registered.commands.contains(old),
+            "{old} is not registered as a command"
+        );
+        assert!(
+            !registered.cvars.contains_key(old),
+            "{old} is registered as a cvar"
+        );
+        for name in &all {
+            assert!(
+                name.as_str() == old || (!name.starts_with(old) && !old.starts_with(name.as_str())),
+                "{old} and {name}: one is the whole start of the other"
+            );
+        }
+    }
+}
+
+/// Commands.txt feeds `console_commands_data.js`, so an old name there would
+/// be offered by Studio's suggestions.
+#[test]
+fn commands_txt_lists_no_renamed_name() {
+    let old = crate::old_name_notice::old_ds_names();
+    for (name, _) in listed_names() {
+        assert!(!old.contains(&name), "ui/Commands.txt lists {name}");
+    }
+}
+
+own_process_test!(
+    renamed_names_are_registered_only_as_notice_commands,
+    old_names_are_notice_commands_only
+);
 own_process_test!(
     every_setting_on_the_settings_tab_is_registered_as_a_cvar,
     settings_tab_rows_are_registered
