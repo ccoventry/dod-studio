@@ -20,6 +20,35 @@ pub async fn get_settings(state: tauri::State<'_, SettingsManager>) -> Result<Ap
     .await
 }
 
+/// Whether Studio still has to give the hints notice (#1819):
+/// `ds_hud_hide_hints` is `ds_hud_hide_mg_hint`, and a demo's hint box
+/// follows `_ah` only with `ds_hud_hints_follow_ah 1`. True once: this clears
+/// the notice once the save worked.
+/// Asked as Studio starts (`hints_notice.js`), and again on the Commands tab
+/// when that failed.
+#[tauri::command(async)]
+pub fn take_hints_follow_ah_notice(
+    state: tauri::State<'_, SettingsManager>,
+) -> Result<bool, String> {
+    use crate::settings_migrations::HINTS_LISTS_HELD_OLD_NAME;
+    use std::sync::atomic::Ordering;
+    let mut settings = lock_or_recover(&state.inner);
+    if !settings.hints_follow_ah_notice {
+        return Ok(false);
+    }
+    settings.hints_follow_ah_notice = false;
+    if let Err(err) = settings.save() {
+        settings.hints_follow_ah_notice = true;
+        return Err(err);
+    }
+    native::log_markdown(if HINTS_LISTS_HELD_OLD_NAME.load(Ordering::Relaxed) {
+        messages::settings::HINTS_FOLLOW_AH_LISTS_RENAMED
+    } else {
+        messages::settings::HINTS_FOLLOW_AH
+    });
+    Ok(true)
+}
+
 /// The settings values this build couldn't read, as paths into the settings
 /// file, the first time it is asked after the load; empty after that (#1623).
 /// They show their defaults and are kept in the file until changed.
@@ -72,6 +101,7 @@ pub async fn save_settings(
         // migration would run again at every start.
         settings.settings_migrations = guard.settings_migrations.max(settings.settings_migrations);
         settings.pov_own_spray_notice = guard.pov_own_spray_notice;
+        settings.hints_follow_ah_notice = guard.hints_follow_ah_notice;
         // Nor what this build can't read of the file, which the save puts
         // back (#1580).
         settings.kept = guard.kept.clone();

@@ -76,6 +76,7 @@ import { initReviewMode } from './review_mode.js';
 import { startReviewFromGame } from './review_from_game.js';
 import { startDamagedDemoToasts } from './damaged_demo_toast.js';
 import { startUnreadSettingsNotice } from './settings_unread_notice.js';
+import { startHintsNotice } from './hints_notice.js';
 import { createReviewLibrary } from './review_library.js';
 import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createHltvPicker } from './review_hltv_picker.js';
@@ -426,6 +427,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths) => triggerAutoScan(paths, { pickedFiles: true }) });
   startDamagedDemoToasts({ getDemos: queue.getDemos, repairQueuedDemo, isHeld: batchGuard.isHeld }); // the game's damaged-demo notice (#1373)
   startUnreadSettingsNotice(); // settings this version couldn't read show their default (#1623)
+  startHintsNotice(); // once after ds_hud_hide_hints became ds_hud_hide_mg_hint (#1819)
 
   initCaptureUI(() => ({
     scanPaths: demoFolders.pinned(),

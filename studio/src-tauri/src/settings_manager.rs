@@ -223,6 +223,9 @@ pub struct AppSettings {
     /// carry this field; `save_settings` keeps the loaded value.
     #[serde(default)]
     pub pov_own_spray_notice: bool,
+    /// Migration 5's hints notice (#1819), kept on save as above.
+    #[serde(default)]
+    pub hints_follow_ah_notice: bool,
     /// `PatcherConfig::keep_game_behind`.
     #[serde(default = "default_keep_game_behind")]
     pub keep_game_behind: bool,
@@ -629,6 +632,7 @@ impl Default for AppSettings {
             hook_runs_batch: native::patch::types::default_hook_runs_batch(),
             settings_migrations: MIGRATIONS,
             pov_own_spray_notice: false,
+            hints_follow_ah_notice: false,
             keep_game_behind: default_keep_game_behind(),
             render_codec: default_render_codec(),
             render_custom_codec_args: String::new(),

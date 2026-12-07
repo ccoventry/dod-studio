@@ -9,13 +9,12 @@ use std::path::Path;
 pub const POV_OWN_SPRAY_RETIRED: &str =
     "[settings] POV fallback spray: \"Their own spray\" is gone, so it is now \"No spray\" (#1322)";
 
-/// Settings migration 4 added `ds_hud_hide_hints 1` to `lists` lists that
-/// were an old Clean clips (#1770).
-pub fn clean_clips_hints_added(lists: usize) -> String {
-    format!(
-        "[settings] Added ds_hud_hide_hints 1 to {lists} command list(s) applied from an older Clean clips: the hint box shows by default since #1770, and those lists relied on it being hidden"
-    )
-}
+/// Studio gave the hints notice once, and a list held `ds_hud_hide_hints`
+/// (#1819).
+pub const HINTS_FOLLOW_AH_LISTS_RENAMED: &str = "[settings] Told the user once: the ds_hud_hide_hints in your lists is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
+
+/// Studio gave the hints notice once; no list held the old name (#1819).
+pub const HINTS_FOLLOW_AH: &str = "[settings] Told the user once: ds_hud_hide_hints is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
 
 /// The settings file at `path` exists but couldn't be loaded (`why`), so
 /// Studio starts with a fresh install's settings (#1820). `copy` is where the
