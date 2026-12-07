@@ -340,6 +340,21 @@ fn a_lenient_load_gives_missing_fields_their_serde_defaults() {
     assert!(loaded.decal_flush);
 }
 
+/// #1820 review: a garbled `decal_flush` loads as a fresh install's (off),
+/// is listed as unread for the log and the toast, and the save puts the
+/// saved value back while the player hasn't changed it.
+#[test]
+fn a_garbled_decal_flush_loads_off_is_unread_and_survives_a_save() {
+    let mut file = newer_file();
+    file["decal_flush"] = json!("yes");
+    let mut loaded = read(&file.to_string()).unwrap();
+    assert!(!loaded.decal_flush);
+    assert_eq!(loaded.kept.unread_paths(), ["/decal_flush"]);
+    assert_eq!(loaded.kept.take_unread_notice(), ["/decal_flush"]);
+    let out = saved(&through_the_frontend(&loaded));
+    assert_eq!(out["decal_flush"], json!("yes"));
+}
+
 #[test]
 fn floats_keep_their_short_text() {
     let mut file = newer_file();

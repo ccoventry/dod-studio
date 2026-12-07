@@ -30,6 +30,9 @@ pub struct KeptFields {
     unread: Vec<Unread>,
     /// Whether the player has been told about `unread` (#1623).
     told: bool,
+    /// The settings file couldn't be read at all, so these are a fresh
+    /// install's settings, until the player has been told (#1820).
+    reset: bool,
 }
 
 /// A saved value this build couldn't parse, and what it loaded in its
@@ -56,6 +59,17 @@ impl KeptFields {
             return Vec::new();
         }
         self.unread.iter().map(|u| u.path.clone()).collect()
+    }
+
+    /// Marks these settings as standing in for a file that couldn't be read.
+    pub fn mark_reset(&mut self) {
+        self.reset = true;
+    }
+
+    /// True the first time it is asked after [`Self::mark_reset`], for the
+    /// toast that says the settings were reset (#1820); false after that.
+    pub fn take_reset_notice(&mut self) -> bool {
+        std::mem::take(&mut self.reset)
     }
 
     /// After a save of `written`: it is the copy later saves keep from, and
@@ -85,6 +99,7 @@ pub fn read(text: &str) -> Option<AppSettings> {
         raw,
         unread,
         told: false,
+        reset: false,
     };
     Some(settings)
 }

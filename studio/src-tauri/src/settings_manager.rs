@@ -702,26 +702,71 @@ fn pinned_review_done_in(text: &str) -> bool {
         .is_ok_and(|v| v["pinned_folders_reviewed"] == true)
 }
 
+/// What [`AppSettings::read_file`] found.
+pub(crate) enum Loaded {
+    /// No settings file: a fresh install.
+    Missing,
+    /// A file that exists but couldn't be read, with the activity-log line
+    /// that says so.
+    Unreadable(String),
+    Read(Box<AppSettings>),
+}
+
 impl AppSettings {
     pub fn load_or_default() -> Self {
         let path = settings_path();
-        if path.exists()
-            && let Ok(content) = fs::read_to_string(&path)
-            && let Some(mut settings) = crate::settings_keep::read(&content)
-        {
-            let unread = settings.kept.unread_paths();
-            if !unread.is_empty() {
-                native::log_markdown(&crate::messages::settings::values_kept_unread(&unread));
+        let mut settings = match Self::read_file(&path) {
+            Loaded::Missing => return Self::default(),
+            Loaded::Unreadable(line) => {
+                native::log_markdown(&line);
+                return Self::fresh_after_unreadable();
             }
-            if settings.migrate_and_log(native::log_markdown) {
-                // Saved at once, so the file on disk matches what Studio
-                // shows, and a one-time change is only ever said once. A
-                // failed save runs it again next start, which is harmless.
-                let _ = settings.save();
-            }
-            return settings;
+            Loaded::Read(settings) => *settings,
+        };
+        let unread = settings.kept.unread_paths();
+        if !unread.is_empty() {
+            native::log_markdown(&crate::messages::settings::values_kept_unread(&unread));
         }
-        Self::default()
+        if settings.migrate_and_log(native::log_markdown) {
+            // Saved at once, so the file on disk matches what Studio
+            // shows, and a one-time change is only ever said once. A
+            // failed save runs it again next start, which is harmless.
+            let _ = settings.save();
+        }
+        settings
+    }
+
+    /// The settings file at `path`, as this build reads it.
+    pub(crate) fn read_file(path: &std::path::Path) -> Loaded {
+        use crate::messages::settings as msg;
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
+            // Not readable at all: the save's copy reads the file the same
+            // way, so it makes none.
+            Err(e) => return Loaded::Unreadable(msg::file_unreadable_reset(path, e, None)),
+        };
+        if let Some(settings) = std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(crate::settings_keep::read)
+        {
+            return Loaded::Read(Box::new(settings));
+        }
+        let copy = crate::settings_backup::copied_as_unreadable(&bytes)
+            .then(|| crate::settings_backup::unreadable_copy(path));
+        Loaded::Unreadable(msg::file_unreadable_reset(
+            path,
+            msg::NOT_A_SETTINGS_OBJECT,
+            copy.as_deref(),
+        ))
+    }
+
+    /// A fresh install's settings, standing in for a file that exists but
+    /// couldn't be read (#1820): the toast at start-up says so.
+    pub(crate) fn fresh_after_unreadable() -> Self {
+        let mut settings = Self::default();
+        settings.kept.mark_reset();
+        settings
     }
 
     pub fn save(&mut self) -> Result<(), String> {

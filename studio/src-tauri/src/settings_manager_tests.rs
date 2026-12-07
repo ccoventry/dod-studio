@@ -493,6 +493,51 @@ fn saved_initial_commands_and_flush_survive_the_new_defaults() {
     assert!(turned_off.init_commands.is_empty());
 }
 
+/// #1820 review: a settings file that exists but isn't JSON loads a fresh
+/// install's settings, names the file and the copy the next save makes in
+/// the log line, raises the reset toast once, and the save does keep a copy.
+#[test]
+fn an_unreadable_settings_file_resets_says_so_and_is_copied_on_save() {
+    use crate::settings_manager::Loaded;
+    let dir = crate::test_support::Scratch::new("settings_unreadable_reset");
+    let path = dir.path().join("settings.json");
+    assert!(matches!(AppSettings::read_file(&path), Loaded::Missing));
+
+    std::fs::write(&path, b"this is not json").unwrap();
+    let Loaded::Unreadable(line) = AppSettings::read_file(&path) else {
+        panic!("a non-JSON file must read as unreadable");
+    };
+    assert!(line.contains(&path.display().to_string()), "{line}");
+    assert!(line.contains("settings.unreadable.json"), "{line}");
+
+    let mut fresh = AppSettings::fresh_after_unreadable();
+    assert!(fresh.init_commands.is_empty());
+    assert!(!fresh.decal_flush);
+    assert!(fresh.kept.take_reset_notice(), "the toast is raised once");
+    assert!(!fresh.kept.take_reset_notice(), "and only once");
+
+    fresh.save_to(&path, "0.0.0-test").unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("settings.unreadable.json")).unwrap(),
+        b"this is not json"
+    );
+    assert!(matches!(AppSettings::read_file(&path), Loaded::Read(_)));
+}
+
+/// A blank file has nothing to copy, so the line says the next save
+/// replaces it rather than naming a copy that never appears.
+#[test]
+fn a_blank_settings_file_names_no_copy() {
+    use crate::settings_manager::Loaded;
+    let dir = crate::test_support::Scratch::new("settings_blank_reset");
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, b"  \n").unwrap();
+    let Loaded::Unreadable(line) = AppSettings::read_file(&path) else {
+        panic!("a blank file must read as unreadable");
+    };
+    assert!(!line.contains("settings.unreadable.json"), "{line}");
+}
+
 /// #911: settings migration 2 copied Clean clips into the file as an
 /// editable profile. An unchanged copy goes (the built-in one replaces
 /// it); a changed one stays as "Clean clips (mine)", with the notice.
