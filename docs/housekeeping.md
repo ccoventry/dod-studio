@@ -156,7 +156,7 @@ The process has to learn from its own misses without the owner having to ask for
 **Every full pass:**
 - **Lessons since the last pass:** the agents' notes added or changed since the last full pass in the log below (lessons and preferences especially). Each one that is a repo-wide rule moves to its home (section 11); each one that is personal stays. Check that the rules added since the last pass were followed since: a rule broken again needs a check, not more words.
 - **What this pass found late:** for each finding of this pass, ask which earlier step (a review, a test, a CI check, a section of this checklist) should have caught it, and propose that change. Things a later session turned up that the last pass missed count too.
-- **Read the rules end to end** once a month (every fourth pass): CLAUDE.md, this file and `coding_standards.md`, for contradictions, rules nobody follows, and rules a test could enforce (section 6).
+- **Read the rules end to end** once a month (every fourth pass): CLAUDE.md, this file, `step_back_reviews.md` and `coding_standards.md`, for contradictions, rules nobody follows, and rules a test could enforce (section 6).
 - **Log the pass** below, in the same docs PR as its section 7 numbers: the date, `full`, and what changed in the process. Only full passes get a row (a decline is not logged, section "When"). This log, not section 7's table, is the one the session-start check reads.
 
 | Date | Pass | What changed in the process |
