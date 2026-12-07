@@ -14,9 +14,9 @@ import { openProjectText } from './project_file.js';
 import { edlDefaultPath, EDL_DEFAULT_FILE_NAME } from './vegas_edl.js';
 import { pathKey } from './path_display.js';
 
-export const RELINK_FORMAT = 'dodstudio-relink-map';
-export const RELINK_VERSION = 1;
-export const RELINK_DEFAULT_FILE_NAME = 'dod_highlights.relink.json';
+const RELINK_FORMAT = 'dodstudio-relink-map';
+const RELINK_VERSION = 1;
+const RELINK_DEFAULT_FILE_NAME = 'dod_highlights.relink.json';
 export const RELINK_SAVE_FILTER = { name: 'VEGAS relink list (*.json)', extensions: ['json'] };
 
 /** Every render the project records: `{ takeKey, render }`. */
