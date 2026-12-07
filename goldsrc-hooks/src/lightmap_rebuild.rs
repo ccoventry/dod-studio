@@ -54,12 +54,14 @@
 //!
 //! Its own switch, [`NAME`], off by default: it changes how the map looks
 //! after a gamma change, and every change to a demo's picture is opt-in
-//! (#1822). Both calls are retargeted either way; [`rebuild_lightmaps`] reads
-//! the cvar each time the flush runs and does nothing while it is off, as the
-//! stock `ret` did, so it can be switched mid-demo and takes effect at the
-//! next `brightness`, `gamma` or `lightgamma` change. The display-list guard
-//! stays on with it off: it changes nothing on screen, it only stops the
-//! engine's own rebuild chaining a second polygon onto every surface.
+//! (#1822). [`install`] only finds both calls (before `lightmap_gamma`'s
+//! detour changes the bytes the signature starts with); [`poll`] writes them,
+//! guard first, on the engine's thread the first time the cvar is on, so a
+//! session that never turns it on runs the stock engine. Once in they stay:
+//! [`rebuild_lightmaps`] reads the cvar each time the flush runs and does
+//! nothing while it is off, as the stock `ret` did, so it can be switched
+//! mid-demo and takes effect at the next `brightness`, `gamma` or
+//! `lightgamma` change.
 //! `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` installs neither for the session,
 //! whatever the cvar says. The signatures match nothing in the Anniversary
 //! `hw.dll`, which logs "not installed". `tools/verify_lightmap_rebuild_offsets.py` checks every fact
@@ -136,14 +138,18 @@ static NO_MAP: AtomicU32 = AtomicU32::new(0);
 static LOGGED: AtomicU32 = AtomicU32::new(0);
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// Both calls found by [`install`], ready for [`poll`] to write.
+static PREPARED: AtomicBool = AtomicBool::new(false);
+/// A write that failed, logged once; [`poll`] does not try again.
+static GAVE_UP: AtomicBool = AtomicBool::new(false);
 
 type BuildLightmapsFn = unsafe extern "C" fn();
 type BuildDisplayListFn = unsafe extern "C" fn(surface: *mut c_void);
 
-/// Patches both calls in the loaded `hw.dll`. Runs before
-/// `lightmap_gamma::install`, whose detour overwrites the start of
-/// `GL_BuildLightmaps` that the signature here begins with. A second call
-/// does nothing.
+/// Finds both calls in the loaded `hw.dll`; [`poll`] writes them the first
+/// time [`NAME`] is on. Runs before `lightmap_gamma::install`, whose detour
+/// overwrites the start of `GL_BuildLightmaps` that the signature here begins
+/// with. A second call does nothing.
 pub fn install() {
     if !ENABLED.load(Ordering::Relaxed) {
         unsafe {
@@ -153,15 +159,15 @@ pub fn install() {
         };
         return;
     }
-    if INSTALLED.load(Ordering::Acquire) {
+    if PREPARED.load(Ordering::Acquire) {
         return;
     }
-    match install_both() {
+    match find_both() {
         Ok(build) => {
-            INSTALLED.store(true, Ordering::Release);
+            PREPARED.store(true, Ordering::Release);
             unsafe {
                 crate::debug::report(&format!(
-                    "lightmap_rebuild: a gamma change rebuilds the lightmaps (GL_BuildLightmaps +{build:#x}), display lists built once per surface (#662)"
+                    "lightmap_rebuild: found GL_BuildLightmaps (+{build:#x}) and both calls; written the first time {NAME} is 1 (#662)"
                 ))
             };
         }
@@ -171,9 +177,9 @@ pub fn install() {
     }
 }
 
-/// Finds `GL_BuildLightmaps`, then writes the guard and the flush, in that
-/// order. Returns `GL_BuildLightmaps`' offset in `hw.dll`.
-fn install_both() -> Result<usize, String> {
+/// Finds `GL_BuildLightmaps` and both calls. Returns `GL_BuildLightmaps`'
+/// offset in `hw.dll`.
+fn find_both() -> Result<usize, String> {
     let base = crate::engine::engine_module_base().ok_or("hw.dll is not loaded yet")?;
     // Safety: `base` is the loaded hw.dll.
     let build = unsafe { scan::find_unique(base, crate::lightmap_gamma::BUILD_PATTERN) }
@@ -183,13 +189,33 @@ fn install_both() -> Result<usize, String> {
     let stock_display_list = DISPLAY_LIST
         .original_target()
         .ok_or("BuildSurfaceDisplayList's call was not read")?;
+    if flush_at == 0 || display_list_at == 0 {
+        return Err("a call resolved to address 0".into());
+    }
     BUILD_LIGHTMAPS.store(build, Ordering::Release);
     BUILD_DISPLAY_LIST.store(stock_display_list, Ordering::Release);
-    let guard = build_display_list_once as BuildDisplayListFn as usize;
-    DISPLAY_LIST.put(true, call_bytes(display_list_at, guard))?;
-    let flush = rebuild_lightmaps as BuildLightmapsFn as usize;
-    FLUSH.put(true, call_bytes(flush_at, flush))?;
     Ok(build - base)
+}
+
+/// Writes the guard, then the flush, at the calls [`find_both`] found.
+fn write_both() -> Result<(), String> {
+    let guard = build_display_list_once as BuildDisplayListFn as usize;
+    DISPLAY_LIST.put(true, call_bytes(DISPLAY_LIST.resolve()?, guard))?;
+    let flush = rebuild_lightmaps as BuildLightmapsFn as usize;
+    FLUSH.put(true, call_bytes(FLUSH.resolve()?, flush))?;
+    Ok(())
+}
+
+/// Whether [`poll`] should write the calls now: found, not yet written, the
+/// cvar on and the poll on the engine's thread.
+fn time_to_write(
+    prepared: bool,
+    installed: bool,
+    gave_up: bool,
+    on: bool,
+    engine_thread: bool,
+) -> bool {
+    prepared && !installed && !gave_up && on && engine_thread
 }
 
 /// `V_CheckGamma`'s flush: while [`NAME`] is on, rebuilds every lightmap from
@@ -242,9 +268,35 @@ fn world_loaded() -> bool {
     model != 0 && crate::map_light::world::model_loaded(model)
 }
 
-/// Logs the lightmap rebuilds, the first and then every tenfold. Runs every
-/// frame from `commands::poll`.
+/// Writes both calls the first time [`NAME`] is on, then logs the lightmap
+/// rebuilds, the first and then every tenfold. Runs every frame from
+/// `commands::poll`; writes only on the engine's thread (`HUD_Frame`),
+/// between frames.
 pub fn poll() {
+    if time_to_write(
+        PREPARED.load(Ordering::Acquire),
+        INSTALLED.load(Ordering::Acquire),
+        GAVE_UP.load(Ordering::Relaxed),
+        SETTING.on(),
+        crate::engine::hud_frame_driving(),
+    ) {
+        match write_both() {
+            Ok(()) => {
+                INSTALLED.store(true, Ordering::Release);
+                unsafe {
+                    crate::debug::report(&format!(
+                        "lightmap_rebuild: {NAME} 1 -- a gamma change rebuilds the lightmaps, display lists built once per surface (#662)"
+                    ))
+                };
+            }
+            Err(why) => {
+                GAVE_UP.store(true, Ordering::Relaxed);
+                unsafe {
+                    crate::debug::report(&format!("lightmap_rebuild: not installed -- {why}"))
+                };
+            }
+        }
+    }
     let now = REBUILT.load(Ordering::Relaxed);
     let logged = LOGGED.load(Ordering::Relaxed);
     if now == logged || !crate::tempent_fix::worth_logging(logged, now) {
@@ -258,12 +310,17 @@ pub fn poll() {
     };
 }
 
-/// The `ds_debug_status` line, or `None` when it was never installed.
+/// The `ds_debug_status` line, or `None` when the calls were never found.
 pub fn status_line() -> Option<String> {
-    INSTALLED.load(Ordering::Relaxed).then(|| {
+    PREPARED.load(Ordering::Relaxed).then(|| {
         format!(
-            "gamma relights the map ({NAME}): {}, {} rebuild(s), {} change(s) with no map loaded",
+            "gamma relights the map ({NAME}): {}{}, {} rebuild(s), {} change(s) with no map loaded",
             if SETTING.on() { "on" } else { "off" },
+            if INSTALLED.load(Ordering::Relaxed) {
+                ""
+            } else {
+                " (calls not written yet: stock engine)"
+            },
             REBUILT.load(Ordering::Relaxed),
             NO_MAP.load(Ordering::Relaxed)
         )
@@ -278,6 +335,17 @@ mod tests {
     #[test]
     fn off_by_default() {
         assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    }
+
+    /// The engine stays stock until the cvar is first on (#1837 review).
+    #[test]
+    fn the_calls_go_in_only_once_the_cvar_is_on() {
+        assert!(!time_to_write(true, false, false, false, true));
+        assert!(time_to_write(true, false, false, true, true));
+        assert!(!time_to_write(true, true, false, true, true));
+        assert!(!time_to_write(false, false, false, true, true));
+        assert!(!time_to_write(true, false, true, true, true));
+        assert!(!time_to_write(true, false, false, true, false));
     }
 
     #[test]
