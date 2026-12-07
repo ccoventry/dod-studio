@@ -422,7 +422,7 @@ pub fn poll() {
     log_level_changes();
     crate::lightmap_gamma::poll();
     crate::lightmap_rebuild::poll();
-    // ds_hud_fix_dark_sprites: two code bytes, written only when it changes.
+    // ds_view_fix_dark_sprites: two code bytes, written only when it changes.
     crate::sprite_blend::poll();
     crate::tempent_fix::poll();
     crate::hull_trace_guard::poll();

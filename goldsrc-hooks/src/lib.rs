@@ -209,7 +209,7 @@
 //!   `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off for the session.
 //! - `sprite_blend`: `gl_spriteblend 0` at the session's first sprite load no
 //!   longer darkens sprites until the game restarts (issue #467). Two bytes in
-//!   `GL_Upload32`, both builds, with `ds_hud_fix_dark_sprites 1`;
+//!   `GL_Upload32`, both builds, with `ds_view_fix_dark_sprites 1`;
 //!   `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` leaves them alone.
 //! - `game_dir_check`: demos recorded in `dod` play in a copy of the game
 //!   folder (`-game dod_movies`), which the engine otherwise refuses with
@@ -584,7 +584,7 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         env_flag("GOLDSRC_HOOKS_PMOVE_GUARD", true),
         Ordering::Relaxed,
     );
-    // `ds_hud_fix_dark_sprites` decides; see the comment above.
+    // `ds_view_fix_dark_sprites` decides; see the comment above.
     sprite_blend::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_SPRITEBLEND_FIX", true),
         Ordering::Relaxed,

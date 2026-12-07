@@ -27,7 +27,7 @@ const NEW_SINCE_555: &[&str] = &[
     "hud_crosshair_scale",
     "demo_forcehltv_now",
     "demo_show_load_progress",
-    "hud_fix_dark_sprites",
+    "view_fix_dark_sprites",
     "hud_hide_center_text",
     "hud_hide_hints",
     "hud_hide_plugin_text",

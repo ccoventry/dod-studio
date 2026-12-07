@@ -262,25 +262,11 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_ignore_pov_map_keys: the recorder's +map presses can't hide the crosshair and the flag row."
 	}
-	"cvar_ds_hud_fix_dark_sprites"
-	{
-		"ControlName"		"CheckButton"
-		"fieldName"		"cvar_ds_hud_fix_dark_sprites"
-		"xpos"		"8"
-		"ypos"		"230"
-		"wide"		"246"
-		"tall"		"22"
-		"visible"		"1"
-		"enabled"		"1"
-		"labelText"		"Fix dark sprites"
-		"textAlignment"		"west"
-		"helptext"		"ds_hud_fix_dark_sprites: gl_spriteblend 0 at the first load no longer darkens sprites; set before a demo."
-	}
 	"cvar_ds_hud_hide_weapon_list"
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_weapon_list"
-		"xpos"		"262"
+		"xpos"		"8"
 		"ypos"		"230"
 		"wide"		"246"
 		"tall"		"22"
@@ -294,8 +280,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_crosshair_pixel_perfect"
-		"xpos"		"8"
-		"ypos"		"252"
+		"xpos"		"262"
+		"ypos"		"230"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -308,7 +294,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_voice_menus"
-		"xpos"		"262"
+		"xpos"		"8"
 		"ypos"		"252"
 		"wide"		"246"
 		"tall"		"22"
@@ -322,8 +308,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_hints"
-		"xpos"		"8"
-		"ypos"		"274"
+		"xpos"		"262"
+		"ypos"		"252"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -336,7 +322,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_teammate_info"
-		"xpos"		"262"
+		"xpos"		"8"
 		"ypos"		"274"
 		"wide"		"246"
 		"tall"		"22"
@@ -350,8 +336,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_map_text"
-		"xpos"		"8"
-		"ypos"		"296"
+		"xpos"		"262"
+		"ypos"		"274"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -364,7 +350,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_clan_text"
-		"xpos"		"262"
+		"xpos"		"8"
 		"ypos"		"296"
 		"wide"		"246"
 		"tall"		"22"
@@ -378,8 +364,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_center_text"
-		"xpos"		"8"
-		"ypos"		"318"
+		"xpos"		"262"
+		"ypos"		"296"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -392,7 +378,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_plugin_text"
-		"xpos"		"262"
+		"xpos"		"8"
 		"ypos"		"318"
 		"wide"		"246"
 		"tall"		"22"
@@ -406,8 +392,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_show_scope"
-		"xpos"		"8"
-		"ypos"		"340"
+		"xpos"		"262"
+		"ypos"		"318"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -420,7 +406,7 @@
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_hud_overview_players"
-		"xpos"		"266"
+		"xpos"		"12"
 		"ypos"		"340"
 		"wide"		"100"
 		"tall"		"22"
@@ -434,7 +420,7 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_hud_overview_players"
-		"xpos"		"366"
+		"xpos"		"112"
 		"ypos"		"341"
 		"wide"		"142"
 		"tall"		"20"
@@ -447,8 +433,8 @@
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_hud_overview_team_marker"
-		"xpos"		"12"
-		"ypos"		"362"
+		"xpos"		"266"
+		"ypos"		"340"
 		"wide"		"100"
 		"tall"		"22"
 		"visible"		"1"
@@ -461,8 +447,8 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_hud_overview_team_marker"
-		"xpos"		"112"
-		"ypos"		"363"
+		"xpos"		"366"
+		"ypos"		"341"
 		"wide"		"142"
 		"tall"		"20"
 		"visible"		"1"
@@ -474,7 +460,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_overview_hide_speaker"
-		"xpos"		"262"
+		"xpos"		"8"
 		"ypos"		"362"
 		"wide"		"246"
 		"tall"		"22"
@@ -579,6 +565,20 @@
 		"enabled"		"1"
 		"editable"		"0"
 		"helptext"		"ds_view_show_own_blood: show the player's own blood when they're hit (All is blocky up close)."
+	}
+	"cvar_ds_view_fix_dark_sprites"
+	{
+		"ControlName"		"CheckButton"
+		"fieldName"		"cvar_ds_view_fix_dark_sprites"
+		"xpos"		"262"
+		"ypos"		"454"
+		"wide"		"246"
+		"tall"		"22"
+		"visible"		"1"
+		"enabled"		"1"
+		"labelText"		"Fix dark sprites"
+		"textAlignment"		"west"
+		"helptext"		"ds_view_fix_dark_sprites: gl_spriteblend 0 at the first load no longer darkens sprites; set before a demo."
 	}
 	"HeadingPlayer"
 	{
