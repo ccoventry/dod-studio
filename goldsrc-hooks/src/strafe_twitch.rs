@@ -42,16 +42,18 @@
 //! speed and 239.5 fps a frame moves the clock about 1 ms, the size of the
 //! step back, so the few frames after one are behind the mark too. The
 //! entity's own origin is put back after the call, so nothing else sees a
-//! change. The model is drawn at most a fraction of a unit from where it would
-//! have been, for those few frames.
+//! change. For those few frames the model is drawn usually under a unit from
+//! where it would have been, up to about 5 u measured at normal speed (see
+//! [`BASE_HOLD_DISTANCE`]).
 //!
-//! A player more than [`MAX_HOLD_DISTANCE`] from his mark is never held
+//! A player further from his mark than [`hold_distance`] allows is never held
 //! (#1827). A seek does not move the client clock back (measured: `cl.time`
 //! runs on through a seek, a rewind and a pause), but it does move every
-//! player, so a step back on a frame right after one held a player at the
-//! spot he had before the seek: one frame drawn 10 u away at a landing, and
-//! 380-580 u away during a rewind's steps. A respawn or any other teleport
-//! did the same. A real step back moves a player a unit or two at most.
+//! player, so without the limit a step back on a frame right after one holds
+//! him at the spot he had before the seek for a frame: 10-40 u away at a
+//! landing, 380-1,080 u away during a rewind's steps (measured). Respawns are
+//! not shown to need it: over 90 s of wave respawns on PRE and on POST, no
+//! held frame is over 2.7 u.
 //!
 //! It has to be the renderer's call: `HUD_AddEntity` sees the same entity,
 //! but the engine sets the origin it draws from after that (measured: an
@@ -78,14 +80,36 @@ pub fn enabled() -> bool {
 /// GoldSrc's player slots, entity indices 1..=32.
 const MAX_PLAYERS: usize = 32;
 
-/// A step back larger than this is a seek or a new demo, not jitter.
+/// A clock further than this behind a player's mark is not jitter: a new demo
+/// or a clock reset, so he is drawn where he is. Seeks never step the clock
+/// back (#1827); the largest jitter steps measured are about 120 ms (one each
+/// in the 28 Hz monday-wsod25 logs `monday_pre` and
+/// `r2_monday_fps60_capon_post`), which this leaves unheld.
 const MAX_STEP_BACK: f64 = 0.05;
 
-/// A player further than this (units) from his mark has jumped (a seek, a
-/// respawn), not stepped back: he is drawn where he is. Measured over 4 HLTV
-/// and 2 POV demos (#1827): of 6,006 held frames on PRE and 4,419 on POST,
-/// half were under 0.12 u, 99.9% under 2 u, the largest 4.5 u.
-const MAX_HOLD_DISTANCE: f32 = 8.0;
+/// How far (units) a held player may be from his mark on a step back of
+/// about 1.44 ms, the usual size: further, and he has jumped (a seek), not
+/// stepped back, so he is drawn where he is. The hold undoes the frames the
+/// step back covers, so a held player's distance from his mark is how far the
+/// interpolation moved him over those frames, not his speed times the step.
+/// Measured at `fps_max 164.5` (#1827, logs in the issue): 5,959 held frames
+/// on PRE over 4 HLTV and 2 POV demos (`clinic_pre`, `monday_pre`,
+/// `chi1_pre`, `grp2_pre`, `povgaulon_pre`, `povm00caton_pre`), half under
+/// 0.11 u, 99.85% under 2 u, the largest 4.86 u (`grp2_pre`); 4,419 on POST
+/// over 4 HLTV and 1 POV, 99.89% under 2 u, the largest 4.49 u; 7.36 u in a
+/// seek test (`seekfix_post`). The seek pops this must catch were 9.8 u and
+/// up at a 1.44 ms step back.
+const BASE_HOLD_DISTANCE: f32 = 8.0;
+
+/// What each millisecond of the step back adds to [`BASE_HOLD_DISTANCE`]:
+/// a larger step back undoes more frames. At 1/4 speed and `fps_max 239.5`
+/// the steps reach 6-17 ms and a held player drifts up to 1.8 u per ms of
+/// step (10.8 u on a 6 ms step, `r2_clinic_q239_capoff_pre`).
+const HOLD_DISTANCE_PER_MS: f32 = 1.0;
+
+/// The most [`hold_distance`] ever allows, so a long step back never holds a
+/// player who jumped. The rewind pops measured were 380 u and more.
+const MAX_HOLD_DISTANCE: f32 = 24.0;
 
 use crate::spec_xray::DrawPlayerFn;
 /// `cl_entity_t *GetCurrentEntity(void)`.
@@ -121,7 +145,7 @@ static HELD_CLOCK: [AtomicU64; MAX_PLAYERS + 1] =
 /// Player frames held so far, for `ds_debug_status`.
 static HELD: AtomicU32 = AtomicU32::new(0);
 /// Draws on a step-back frame left where they are because the player was
-/// further than [`MAX_HOLD_DISTANCE`] from his mark, for `ds_debug_status`.
+/// further from his mark than [`hold_distance`] allows, for `ds_debug_status`.
 static REFUSED: AtomicU32 = AtomicU32::new(0);
 
 /// Whether a player is held this frame. `now` is this frame's clock,
@@ -150,10 +174,18 @@ fn should_hold(now: f64, previous: f64, mark: u64, last_drawn: u64, last_held: u
     behind && last_drawn == previous.to_bits()
 }
 
-/// Whether `a` and `b` are within [`MAX_HOLD_DISTANCE`] of each other.
-fn within_hold_distance(a: [f32; 3], b: [f32; 3]) -> bool {
+/// How far a held player may be from his mark when the clock is `behind`
+/// seconds behind it: [`BASE_HOLD_DISTANCE`] plus [`HOLD_DISTANCE_PER_MS`]
+/// per millisecond, at most [`MAX_HOLD_DISTANCE`].
+fn hold_distance(behind: f64) -> f32 {
+    let extra = (behind * 1000.0) as f32 * HOLD_DISTANCE_PER_MS;
+    (BASE_HOLD_DISTANCE + extra.max(0.0)).min(MAX_HOLD_DISTANCE)
+}
+
+/// Whether `a` and `b` are within `limit` units of each other.
+fn within(a: [f32; 3], b: [f32; 3], limit: f32) -> bool {
     let (dx, dy, dz) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-    dx * dx + dy * dy + dz * dz <= MAX_HOLD_DISTANCE * MAX_HOLD_DISTANCE
+    dx * dx + dy * dy + dz * dz <= limit * limit
 }
 
 /// One player's state between frames: the mark (clock, f64 bits, and the
@@ -174,13 +206,14 @@ enum Draw {
     AsIs,
     /// Drawn at the mark's origin: a step back.
     Held([f32; 3]),
-    /// A step-back frame, but he is further than [`MAX_HOLD_DISTANCE`] from
+    /// A step-back frame, but he is further than [`hold_distance`] allows from
     /// the mark (a seek moved him): drawn where he is, which becomes the mark.
     TooFar,
 }
 
 impl Track {
-    /// No mark yet.
+    /// No mark yet (the tests start from it; the statics start as it).
+    #[cfg(test)]
     const NONE: Track = Track {
         mark: NEVER,
         mark_origin: [0.0; 3],
@@ -193,7 +226,8 @@ impl Track {
         let behind = should_hold(now, previous, self.mark, self.last_drawn, self.last_held);
         let again = self.last_held == now.to_bits();
         self.last_drawn = now.to_bits();
-        if behind && (again || within_hold_distance(origin, self.mark_origin)) {
+        let limit = hold_distance(f64::from_bits(self.mark) - now);
+        if behind && (again || within(origin, self.mark_origin, limit)) {
             self.last_held = now.to_bits();
             return Draw::Held(self.mark_origin);
         }
@@ -412,9 +446,10 @@ mod tests {
     fn a_step_back_within_the_hold_distance_holds() {
         let draws = play_at(&[(17.9270, 0.0), (17.9295, 0.4), (17.9281, 0.3)]);
         assert_eq!(draws[2], Draw::Held([0.4, 0.0, 0.0]));
-        let draws = play_at(&[(17.9295, 0.0), (17.9281, MAX_HOLD_DISTANCE)]);
+        let limit = hold_distance(17.9295 - 17.9281);
+        let draws = play_at(&[(17.9295, 0.0), (17.9281, limit - 0.01)]);
         assert_eq!(draws[1], Draw::Held([0.0; 3]));
-        let draws = play_at(&[(17.9295, 0.0), (17.9281, MAX_HOLD_DISTANCE + 0.5)]);
+        let draws = play_at(&[(17.9295, 0.0), (17.9281, limit + 0.01)]);
         assert_eq!(draws[1], Draw::TooFar);
     }
 
@@ -423,7 +458,7 @@ mod tests {
     /// new mark.
     #[test]
     fn the_distance_counts_from_the_mark_through_held_frames() {
-        let step = MAX_HOLD_DISTANCE * 0.4;
+        let step = BASE_HOLD_DISTANCE * 0.4;
         let draws = play_at(&[
             (17.9295, 0.0),
             (17.9281, step),
@@ -434,6 +469,27 @@ mod tests {
         assert_eq!(held(&draws), [false, true, true, false, true]);
         assert_eq!(draws[3], Draw::TooFar);
         assert_eq!(draws[4], Draw::Held([3.0 * step, 0.0, 0.0]));
+    }
+
+    /// The limit grows with the step back (#1827): 1/4 speed at a high
+    /// `fps_max` steps back about 6 ms and moves a held player up to 10.8 u,
+    /// while a usual 1.44 ms step back still refuses the 9.8 u seek pop.
+    #[test]
+    fn a_larger_step_back_allows_more_drift() {
+        let draws = play_at(&[(182.4780, 0.0), (182.4720, 10.8)]);
+        assert_eq!(draws[1], Draw::Held([0.0; 3]));
+        let draws = play_at(&[(17.9295, 0.0), (17.92806, 9.8)]);
+        assert_eq!(draws[1], Draw::TooFar);
+    }
+
+    /// However long the step back, a jump past [`MAX_HOLD_DISTANCE`] is
+    /// never held.
+    #[test]
+    fn the_limit_stops_at_the_maximum() {
+        assert_eq!(hold_distance(0.049), MAX_HOLD_DISTANCE);
+        assert_eq!(hold_distance(0.0), BASE_HOLD_DISTANCE);
+        let draws = play_at(&[(17.9800, 0.0), (17.9400, MAX_HOLD_DISTANCE + 1.0)]);
+        assert_eq!(draws[1], Draw::TooFar);
     }
 
     /// No per-player reset on a new demo or map (#1827): a mark left by the
