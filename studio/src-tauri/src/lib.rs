@@ -65,6 +65,7 @@ mod protocol48_demos;
 mod render_export_dirs;
 mod render_live_ffmpeg;
 mod render_live_resumable;
+mod render_log_stats;
 mod render_manager;
 mod report_cmd;
 mod review_copies;

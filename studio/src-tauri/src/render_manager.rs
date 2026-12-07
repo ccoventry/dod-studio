@@ -12,6 +12,7 @@
 use crate::render_export_dirs::LiveExportDirs;
 use crate::render_live_ffmpeg::{FfmpegInUse, LiveFfmpegPath, path_for_setting};
 use crate::render_live_resumable::LiveResumable;
+use crate::render_log_stats::{self, BatchTotals, RenderStats};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::RenderSessionData;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
@@ -726,12 +727,21 @@ fn emit_jobs_snapshot(app: &AppHandle, jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>)
     let _ = app.emit("render_jobs_snapshot", views);
 }
 
+/// Milliseconds since the Unix epoch, 0 when the clock reads before it.
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Applies one update from a running job. Returns the take folder of a job
 /// that just finished successfully, for the automatic take cleanup (#644).
 fn apply_render_update(
     app: &AppHandle,
     jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    totals: &mut BatchTotals,
     update: RenderUpdate,
 ) -> Option<String> {
     match update {
@@ -787,13 +797,24 @@ fn apply_render_update(
             // with `render_take_finished` so the project records the video
             // (#1264).
             let mut finished_attempt: Option<RenderAttempt> = None;
+            // How long it took, how big the file is and how long the footage
+            // plays, for the log lines and the batch's totals (#1864).
+            let mut stats = RenderStats::default();
             {
                 let mut guard = lock_or_recover(jobs);
                 if let Some(job) = guard.iter_mut().find(|j| j.id == id) {
                     // #438: how this attempt ended, for the take's history.
                     // Status updates have already run, so "Cancelled" is
                     // already set for a cancelled job.
+                    stats.footage_ms = render_log_stats::footage_ms(
+                        job.clip.frame_count,
+                        job.take_fps.unwrap_or(job.fps),
+                    );
+                    if success {
+                        stats.size_bytes = job.output_size_bytes;
+                    }
                     if let Some(started) = job.current_attempt.take() {
+                        stats.took_ms = render_log_stats::elapsed_ms(started, unix_now_ms());
                         let outcome = if success {
                             RenderOutcome::Finished
                         } else if job.status == "Cancelled" {
@@ -858,6 +879,7 @@ fn apply_render_update(
                     job.error_log = err_log;
                 }
             }
+            totals.add(success, &stats);
             if let Some((take_folder, started, stream, outcome, path, size, error)) = attempt_ended
                 && let Err(e) = native::hlcr::take_meta::record_render_end(
                     std::path::Path::new(&take_folder),
@@ -886,6 +908,7 @@ fn apply_render_update(
                     take_folder,
                     base_name,
                     clip_type,
+                    &stats,
                 ));
                 let _ = app.emit(
                     "render_take_finished",
@@ -905,6 +928,7 @@ fn apply_render_update(
                     &id,
                     base_name,
                     err_log.as_deref().unwrap_or("(no error log)"),
+                    &stats,
                 ));
             }
             // Autosave only tracks success; the row is checked under the jobs
@@ -936,6 +960,8 @@ fn spawn_scheduler(
         // Takes with a job that finished in this run, for the automatic take
         // cleanup (#644) once the run ends.
         let mut finished_takes: Vec<String> = Vec::new();
+        // What this run's renders add up to, for its end line (#1864).
+        let mut totals = BatchTotals::default();
         // The export pool follows Settings while the batch runs (#1430):
         // Render While Capturing keeps one batch going for days.
         let mut export_dirs = handles.export_dirs.follow(&config.export_directories);
@@ -984,9 +1010,13 @@ fn spawn_scheduler(
             let mut dirty = false;
             let mut rendered_now: Vec<String> = Vec::new();
             while let Ok(update) = rx.try_recv() {
-                if let Some(take_folder) =
-                    apply_render_update(&app, &handles.jobs, &handles.render_session, update)
-                {
+                if let Some(take_folder) = apply_render_update(
+                    &app,
+                    &handles.jobs,
+                    &handles.render_session,
+                    &mut totals,
+                    update,
+                ) {
                     // A HUD pair's two jobs can finish in one pass: the take
                     // is looked at once.
                     if while_capturing && !rendered_now.contains(&take_folder) {
@@ -1072,10 +1102,7 @@ fn spawn_scheduler(
                             // #438: recorded as Started before
                             // FFmpeg runs, written once the lock is released.
                             let attempt = RenderAttempt {
-                                started_unix_ms: std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_millis() as u64)
-                                    .unwrap_or(0),
+                                started_unix_ms: unix_now_ms(),
                                 stream: attempt_stream(&job.clip),
                                 codec: job.codec.to_str_id().to_string(),
                                 custom_codec_args: if job.codec == RenderCodec::Custom {
@@ -1178,7 +1205,7 @@ fn spawn_scheduler(
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
 
-        log_markdown(crate::messages::render::SCHEDULER_EXITING);
+        log_markdown(&crate::messages::render::scheduler_exiting(&totals));
         emit_jobs_snapshot(&app, &handles.jobs);
         let _ = app.emit("render_batch_finished", serde_json::json!({}));
         // After the batch's own end, so its summary and the finish step
