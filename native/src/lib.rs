@@ -351,11 +351,12 @@ pub fn activity_log_dir() -> std::path::PathBuf {
 ///
 /// Three ways in. `DOD_STUDIO_LOG_DIR` redirects it for anyone who needs it —
 /// a packaging check, someone reproducing a bug without stamping on their
-/// real record — a `cfg(test)` build redirects itself, and so does any binary
-/// cargo built as a test (see [`running_as_cargo_test_binary`]), which covers
-/// integration tests and other crates' tests that link this one without
-/// `cfg(test)`. The env var is checked first so any of them can be pointed
-/// somewhere more specific.
+/// real record — a `cfg(test)` build redirects itself, and so does a debug
+/// binary cargo built as a test (see [`running_as_cargo_test_binary`]), which
+/// covers integration tests and other crates' tests that link this one
+/// without `cfg(test)` (#1867). The env var is checked first so any of them
+/// can be pointed somewhere more specific. Examples, doctests and any
+/// un-hashed exe a test starts are not covered and need the env var.
 fn redirected_log_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("DOD_STUDIO_LOG_DIR") {
         return Some(std::path::PathBuf::from(dir));
@@ -366,24 +367,31 @@ fn redirected_log_dir() -> Option<std::path::PathBuf> {
     None
 }
 
-/// Whether this process is a test binary cargo built, by its file name: cargo
-/// names every test executable `<name>-<16 hex digits>`, and nothing that
-/// ships or runs as the app does. (Its `deps/` folder is not a safe signal:
-/// CI's newer cargo keeps test binaries elsewhere, #1867.) `cfg(test)` is off
-/// in this crate for another crate's tests and for `native/tests/*.rs`, so a
-/// test there that logged without remembering the env var wrote into the real
-/// log (`render_exit`, and Studio's `render_live_ffmpeg` tests).
+/// Cargo names a test executable `<name>-<hash>`, the hash this many hex digits.
+const CARGO_TEST_HASH_HEX_DIGITS: usize = 16;
+
+/// Whether this process is a debug binary cargo built as a test, so a test
+/// that logs without setting the env var cannot reach the user's log. Only a
+/// debug build can match: a shipped (release) exe never redirects its log,
+/// whatever it is called. The file name is the signal because `cfg(test)` is
+/// off in this crate for `native/tests/*.rs` and for other crates' tests, and
+/// a `deps/` folder is not reliable (CI's cargo keeps test binaries elsewhere).
 fn running_as_cargo_test_binary() -> bool {
-    std::env::current_exe()
-        .ok()
-        .is_some_and(|exe| is_cargo_test_exe(&exe))
+    cfg!(debug_assertions)
+        && std::env::current_exe()
+            .ok()
+            .is_some_and(|exe| is_cargo_test_exe(&exe))
 }
 
 fn is_cargo_test_exe(exe: &std::path::Path) -> bool {
     exe.file_stem()
         .and_then(|s| s.to_str())
         .and_then(|s| s.rsplit_once('-'))
-        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .is_some_and(|(name, hash)| {
+            !name.is_empty()
+                && hash.len() == CARGO_TEST_HASH_HEX_DIGITS
+                && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
 }
 
 /// Path `log_markdown` is currently writing to — one file per calendar day
@@ -549,6 +557,14 @@ mod activity_log_tests {
         )));
         assert!(!is_cargo_test_exe(Path::new(
             "target/debug/preview_cli.exe"
+        )));
+        // Stamped or oddly cased names are not cargo's: lower-case hex only, a name before it.
+        assert!(!is_cargo_test_exe(Path::new(
+            "dod-studio-0123456789ABCDEF.exe"
+        )));
+        assert!(!is_cargo_test_exe(Path::new("-0123456789abcdef.exe")));
+        assert!(!is_cargo_test_exe(Path::new(
+            "dod-studio-0123456789abcde.exe"
         )));
     }
 
