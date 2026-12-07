@@ -46,7 +46,7 @@ pub async fn find_multi_map_demos_cmd(
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let folder = PathBuf::from(&folder);
         if !folder.is_dir() {
-            return Err(format!("{} is not a folder", folder.display()));
+            return Err(crate::messages::demo_split::not_a_folder(folder.display()));
         }
         let started = std::time::Instant::now();
         let last = AtomicU32::new(0);

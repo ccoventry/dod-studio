@@ -279,7 +279,7 @@ fn read_map(demo: &Path, engine: &Engine) -> MapFile {
         None => Ok(None),
         Some(path) => std::fs::read(&path)
             .map(Some)
-            .map_err(|e| format!("{}: {e}", path.display())),
+            .map_err(|e| crate::messages::path_failed(path.display(), e)),
     };
     MapFile {
         tag: map_tag(bytes.as_ref().ok().and_then(|b| b.as_deref())),

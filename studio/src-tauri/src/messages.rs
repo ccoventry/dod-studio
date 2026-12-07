@@ -33,6 +33,7 @@ pub mod capture;
 pub mod catch_up;
 pub mod clip_relink;
 pub mod combine;
+pub mod demo_split;
 pub mod game_process;
 pub mod hd;
 pub mod open_with;

@@ -48,8 +48,8 @@ impl MapProps {
     /// [`MapProps::parse`] of the file at `path`.
     pub fn from_file(path: &std::path::Path) -> Result<Self, String> {
         let bytes =
-            std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
-        Self::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+            std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
+        Self::parse(&bytes).map_err(|e| crate::messages::path_failed(path.display(), e))
     }
 
     /// The class of the entity drawing brush model `*n`.

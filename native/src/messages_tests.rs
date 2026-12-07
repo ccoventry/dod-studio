@@ -525,3 +525,21 @@ fn copy_release_and_analysis_text_keeps_its_wording() {
         "Custom codec selected but no FFmpeg arguments were entered."
     );
 }
+
+#[test]
+fn hd_and_bench_text_keeps_its_wording() {
+    assert_eq!(hd::not_a_bsp("m.bsp"), "m.bsp: not a BSP");
+    assert_eq!(hd::bsp_not_found("dod_x"), "dod_x.bsp: not found");
+    assert_eq!(
+        obs_bench::ffmpeg_took_too_long(30, "v.mkv"),
+        "FFmpeg took over 30 s to read v.mkv"
+    );
+    assert_eq!(
+        obs_bench::ffmpeg_output_unreadable("e"),
+        "reading FFmpeg's output: e"
+    );
+    assert_eq!(
+        obs_bench::ffmpeg_could_not_read("v.mkv", "bad"),
+        "FFmpeg could not read v.mkv: bad"
+    );
+}
