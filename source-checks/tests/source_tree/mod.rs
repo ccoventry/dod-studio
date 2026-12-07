@@ -53,6 +53,23 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Every file git tracks in the workspace, as absolute paths, lockfiles left
+/// out (their text is generated). `local/` is gitignored, so it never appears.
+pub fn tracked_files() -> Vec<PathBuf> {
+    let out = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(workspace_root())
+        .output()
+        .expect("running git ls-files");
+    assert!(out.status.success(), "git ls-files failed");
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .filter(|p| !p.ends_with(".lock") && !p.ends_with("package-lock.json"))
+        .map(|p| workspace_root().join(p))
+        .collect()
+}
+
 /// `path` relative to the workspace root, with forward slashes.
 pub fn relative(path: &Path) -> String {
     path.strip_prefix(workspace_root())
