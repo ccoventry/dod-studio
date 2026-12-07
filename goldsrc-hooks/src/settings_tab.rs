@@ -209,6 +209,11 @@ pub const AREAS: &[Area] = &[
                 "at scale 1 gl_spriteblend does nothing; bold look: off",
             ),
             check(
+                console_name!("hud_crosshair_dynamic"),
+                "Moving POV crosshair",
+                "POV demos: the red crosshair opens while the recorder runs.",
+            ),
+            check(
                 console_name!("hud_hide_voice_menus"),
                 "Hide the voice-command menus",
                 "hide the numbered voice-command and hand-signal menus a POV demo's player opened.",

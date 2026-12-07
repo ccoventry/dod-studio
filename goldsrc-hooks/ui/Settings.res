@@ -234,11 +234,25 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_crosshair_pixel_perfect: at scale 1 gl_spriteblend does nothing; bold look: off"
 	}
+	"cvar_ds_hud_crosshair_dynamic"
+	{
+		"ControlName"		"CheckButton"
+		"fieldName"		"cvar_ds_hud_crosshair_dynamic"
+		"xpos"		"8"
+		"ypos"		"208"
+		"wide"		"246"
+		"tall"		"22"
+		"visible"		"1"
+		"enabled"		"1"
+		"labelText"		"Moving POV crosshair"
+		"textAlignment"		"west"
+		"helptext"		"ds_hud_crosshair_dynamic: POV demos: the red crosshair opens while the recorder runs."
+	}
 	"cvar_ds_hud_hide_voice_menus"
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_voice_menus"
-		"xpos"		"8"
+		"xpos"		"262"
 		"ypos"		"208"
 		"wide"		"246"
 		"tall"		"22"
@@ -252,8 +266,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_hints"
-		"xpos"		"262"
-		"ypos"		"208"
+		"xpos"		"8"
+		"ypos"		"230"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -266,7 +280,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_teammate_info"
-		"xpos"		"8"
+		"xpos"		"262"
 		"ypos"		"230"
 		"wide"		"246"
 		"tall"		"22"
@@ -280,8 +294,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_map_text"
-		"xpos"		"262"
-		"ypos"		"230"
+		"xpos"		"8"
+		"ypos"		"252"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -294,7 +308,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_clan_text"
-		"xpos"		"8"
+		"xpos"		"262"
 		"ypos"		"252"
 		"wide"		"246"
 		"tall"		"22"
@@ -308,8 +322,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_center_text"
-		"xpos"		"262"
-		"ypos"		"252"
+		"xpos"		"8"
+		"ypos"		"274"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -322,7 +336,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_hide_plugin_text"
-		"xpos"		"8"
+		"xpos"		"262"
 		"ypos"		"274"
 		"wide"		"246"
 		"tall"		"22"
@@ -336,8 +350,8 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_show_scope"
-		"xpos"		"262"
-		"ypos"		"274"
+		"xpos"		"8"
+		"ypos"		"296"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
@@ -350,7 +364,7 @@
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_hud_overview_players"
-		"xpos"		"12"
+		"xpos"		"266"
 		"ypos"		"296"
 		"wide"		"100"
 		"tall"		"22"
@@ -364,7 +378,7 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_hud_overview_players"
-		"xpos"		"112"
+		"xpos"		"366"
 		"ypos"		"297"
 		"wide"		"142"
 		"tall"		"20"
@@ -377,8 +391,8 @@
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_hud_overview_team_marker"
-		"xpos"		"266"
-		"ypos"		"296"
+		"xpos"		"12"
+		"ypos"		"318"
 		"wide"		"100"
 		"tall"		"22"
 		"visible"		"1"
@@ -391,8 +405,8 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_hud_overview_team_marker"
-		"xpos"		"366"
-		"ypos"		"297"
+		"xpos"		"112"
+		"ypos"		"319"
 		"wide"		"142"
 		"tall"		"20"
 		"visible"		"1"
@@ -404,7 +418,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_overview_hide_speaker"
-		"xpos"		"8"
+		"xpos"		"262"
 		"ypos"		"318"
 		"wide"		"246"
 		"tall"		"22"

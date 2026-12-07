@@ -216,8 +216,9 @@
 //!   opens while its recorder runs, as it did live, where the game, which
 //!   reads the velocity only prediction writes, would keep it at rest. The
 //!   red crosshair's gap call (`crosshair_gap`) gets the recorded velocity
-//!   for the game's own gap function, only while a POV demo plays. No
-//!   setting of its own: the stock `cl_dynamic_xhair` still decides.
+//!   for the game's own gap function, only while a POV demo plays with
+//!   `ds_hud_crosshair_dynamic 1` (off by default, #1823); the stock
+//!   `cl_dynamic_xhair` still decides within it.
 //! - `demo_console_keys`: in a POV demo only the console key opens the
 //!   console; the engine otherwise opens it for Alt (so Alt+Tab), Tab and
 //!   every printable key, as it never does in an HLTV demo (#894). One byte in

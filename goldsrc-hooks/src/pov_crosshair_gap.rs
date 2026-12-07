@@ -27,9 +27,12 @@
 //! view. It is the full 3D velocity, as live: a fall widens it too.
 //!
 //! Live play and HLTV demos are untouched: the call is pointed here only
-//! while a POV demo plays, and [`gap`] only runs in the demo's own view
-//! (`g_iUser1` 0). No setting: the player's choice is the stock
-//! `cl_dynamic_xhair`, which the game's function reads as before.
+//! while a POV demo plays with `ds_hud_crosshair_dynamic 1`, and [`gap`]
+//! only runs in the demo's own view (`g_iUser1` 0). Off by default: stock
+//! playback keeps the resting gap, and a moving crosshair changes the
+//! demo's look (CLAUDE.md, "Stock look by default"; #1823). At `1` the stock
+//! `cl_dynamic_xhair` still decides, read by the game's function as before:
+//! `0` holds the gap fixed.
 
 // The hook's half is 32-bit only; the host build (clippy, tests) compiles
 // the rest.
@@ -38,8 +41,17 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use crate::engine::RefParamsPartial;
+use crate::names::console_name;
+use crate::setting::Setting;
 
-/// Whether a POV demo is playing, as of this frame's [`poll`].
+/// `ds_hud_crosshair_dynamic`: 1 opens a POV demo's red crosshair with the
+/// recorder's speed, 0 (the default) leaves the game's own gap call. Read
+/// once a frame by [`poll`]; registered in `commands/install.rs` at `0`.
+pub const NAME: &str = console_name!("hud_crosshair_dynamic");
+pub static DYNAMIC: Setting = Setting::new(NAME, false);
+
+/// Whether a POV demo is playing with [`DYNAMIC`] on, as of this frame's
+/// [`poll`].
 static PLAYING: AtomicBool = AtomicBool::new(false);
 /// The main view's `simvel`, as f32 bits.
 static VELOCITY: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
@@ -48,10 +60,11 @@ static SHOWN: AtomicI32 = AtomicI32::new(-1);
 /// Whether setting the call up has failed and said so, so it is said once.
 static FAILED: AtomicBool = AtomicBool::new(false);
 
-/// Points the red crosshair's gap call here while a POV demo plays, and back
-/// at the game's own otherwise. Called once a frame from `commands::poll`.
+/// Points the red crosshair's gap call here while a POV demo plays with
+/// [`DYNAMIC`] on, and back at the game's own otherwise, so a switch
+/// mid-demo takes the next frame. Called once a frame from `commands::poll`.
 pub fn poll() {
-    let playing = crate::anim_fix::pov_demo_playing();
+    let playing = crate::anim_fix::pov_demo_playing() && DYNAMIC.on();
     if PLAYING.swap(playing, Ordering::AcqRel) && !playing {
         forget_velocity();
     }
@@ -62,9 +75,9 @@ pub fn poll() {
                 // Safety: plain file append; once per change, not per frame.
                 unsafe {
                     crate::debug::report(if playing {
-                        "pov_crosshair_gap: a POV demo is playing: the red crosshair's gap gets its recorded velocity"
+                        "pov_crosshair_gap: a POV demo is playing with ds_hud_crosshair_dynamic 1: the red crosshair's gap gets its recorded velocity"
                     } else {
-                        "pov_crosshair_gap: no POV demo: the red crosshair's gap call is the game's again"
+                        "pov_crosshair_gap: no POV demo or ds_hud_crosshair_dynamic 0: the red crosshair's gap call is the game's again"
                     })
                 };
             }
@@ -82,8 +95,8 @@ pub fn poll() {
     }
 }
 
-/// Whether a POV demo is playing: the gap hook's test for sending the call
-/// to [`gap`].
+/// Whether a POV demo is playing with [`DYNAMIC`] on: the gap hook's test
+/// for sending the call to [`gap`].
 pub fn playing() -> bool {
     PLAYING.load(Ordering::Relaxed)
 }

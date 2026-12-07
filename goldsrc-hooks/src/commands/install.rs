@@ -294,6 +294,11 @@ pub fn install() {
         {
             scale::PIXEL_PERFECT.set_cvar(pixel_perfect);
         }
+        // Off by default: a moving crosshair changes a POV demo's look
+        // (#1823).
+        if let Some(dynamic) = register(crate::pov_crosshair_gap::NAME, "0") {
+            crate::pov_crosshair_gap::DYNAMIC.set_cvar(dynamic);
+        }
         if let Some(size) = register(outline::SIZE_NAME, "0") {
             outline::SIZE.set(size);
         }
