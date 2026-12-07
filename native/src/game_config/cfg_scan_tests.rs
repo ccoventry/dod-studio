@@ -220,6 +220,55 @@ fn an_init_command_that_overrides_a_config_value_is_a_conflict() {
     );
 }
 
+/// A renamed `ds_` name the hook passes on sets its new name (#1877), so a
+/// config's old spelling and an Initial Command's new one are one setting.
+#[test]
+fn a_deprecated_name_and_its_new_name_are_one_setting() {
+    let dir = scratch("deprecated_name");
+    std::fs::write(dir.join("config.cfg"), "ds_view_use_cl_bob 1\n").unwrap();
+    let w = value_warnings(&scan(&dir), &init(&["ds_view_follow_cl_bob 0"]), 1, &[]);
+    assert_eq!(w.conflicts.len(), 1, "{:?}", w.conflicts);
+    assert_eq!(w.conflicts[0].cvar, "ds_view_follow_cl_bob");
+    assert_eq!(w.conflicts[0].effective.value, "0");
+}
+
+/// `ds_hud_hide_hints` sets nothing (its meaning changed), so it never
+/// conflicts with the name it was renamed to.
+#[test]
+fn a_name_whose_meaning_changed_is_not_its_new_name() {
+    let dir = scratch("meaning_changed");
+    std::fs::write(dir.join("config.cfg"), "ds_hud_hide_hints 1\n").unwrap();
+    let w = value_warnings(&scan(&dir), &init(&["ds_hud_hide_mg_hint 0"]), 1, &[]);
+    assert!(w.conflicts.is_empty(), "{:?}", w.conflicts);
+}
+
+/// The tiers match a command by the name as typed, so a deprecated name
+/// would slip past one its new name is in. None is today; if one ever is,
+/// match the tiers through `console_prefix::passed_on_to` too.
+#[test]
+fn no_passed_on_name_is_in_a_command_tier() {
+    let fatal: Vec<&str> = FATAL_CVARS.iter().map(|f| f.cvar).collect();
+    let tiers: [&[&str]; 6] = [
+        MID_DEMO_HAZARDS,
+        FAST_FORWARD_CVARS,
+        BANNED_COMMANDS,
+        SCHEDULED_BANNED_COMMANDS,
+        NOOP_IN_INIT_COMMANDS,
+        &fatal,
+    ];
+    for (old, _) in crate::game_config::console_prefix::OLD_NAMES {
+        let Some(new) = crate::game_config::console_prefix::passed_on_to(old) else {
+            continue;
+        };
+        for tier in tiers {
+            assert!(
+                !tier.iter().any(|t| t.eq_ignore_ascii_case(new)),
+                "{old} passes on to {new}, which is in a command tier"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_command_beaten_by_a_later_one_in_the_same_list_is_a_conflict() {
     // The real shape: the user types `mirv_movie_fps 500`, and the pipeline

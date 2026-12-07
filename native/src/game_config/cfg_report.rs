@@ -170,10 +170,12 @@ pub struct NoopCommandRow {
     pub source: String,
 }
 
-/// A hook console name from before #555 (`dodstudio_*`), in a config or a
-/// command list (`cfg_scan::renamed_commands`, `CfgScan::renamed`). The game
-/// no longer knows it, so the line does nothing; never blocking, and the app
-/// never rewrites the config.
+/// A renamed hook console name (#555's `dodstudio_*`, or a `ds_` one since),
+/// in a config or a command list (`cfg_scan::renamed_commands`,
+/// `CfgScan::renamed`). The game no longer knows a `dodstudio_` name, so its
+/// line does nothing; a `ds_` one still works as a deprecated name, unless
+/// its meaning changed (#1877). Never blocking, and the app never rewrites
+/// the config.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenamedCommandRow {

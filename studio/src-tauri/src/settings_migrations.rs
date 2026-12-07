@@ -23,7 +23,9 @@ impl AppSettings {
     /// Initial Commands, Scheduled Commands and the command profiles to the
     /// name that replaced it (`native::game_config::console_prefix::migrated`, from
     /// the hook's own old -> new table). The game has no
-    /// aliases for the old names, so a list left as it was would do nothing.
+    /// aliases for the `dodstudio_` names, so a list left as it was would do
+    /// nothing, and the renamed `ds_` names only still work as deprecated
+    /// names (#1877).
     /// True when anything changed.
     pub fn migrate_console_names(&mut self) -> bool {
         fn fix(command: &mut String, changed: &mut bool) {

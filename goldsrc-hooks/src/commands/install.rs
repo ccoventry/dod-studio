@@ -59,7 +59,8 @@ pub fn install() {
     add_command(crate::batch::NAME, crate::batch::command);
     add_command(crate::spray::NAME, crate::spray::command);
     add_command(crate::player_names::NAME, crate::player_names::command);
-    // Renamed `ds_` names: commands that only print the new name (#1857).
+    // Renamed `ds_` names: deprecated commands that pass their arguments on
+    // to the new name (#1877), or only print it when its meaning changed.
     crate::old_name_notice::install();
 
     // Standalone, like `ds_hd_enabled`: the seek reads it when it runs,

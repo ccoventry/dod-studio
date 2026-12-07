@@ -4,7 +4,7 @@
 //! prefix became `ds_` and the area a name belongs to comes second
 //! (`dodstudio_hide_scoreboard` is `ds_hud_hide_scoreboard`). The old -> new
 //! table is the hook's own `old_names.rs`, compiled in here as a module so
-//! both sides read one list. The game gets no aliases, so an old
+//! both sides read one list. The game gets no aliases for these, so an old
 //! name typed in the console, or left in a config, does nothing. What the app
 //! can do about that lives here:
 //!
@@ -15,9 +15,13 @@
 //!   replaces it.
 //!
 //! A few `ds_` names were renamed since (`ds_view_use_cl_bob`, #1847); they
-//! sit at the end of the same table and move the same way, and, unlike the
-//! `dodstudio_` ones, print their new name in the game, still setting
-//! nothing (`goldsrc-hooks/src/old_name_notice.rs`, #1857).
+//! sit at the end of the same table and move the same way. Unlike the
+//! `dodstudio_` ones they still work in the game, as deprecated names that
+//! set the new one and say so, except those in `MEANING_CHANGED`, which
+//! only print the new name and set nothing
+//! (`goldsrc-hooks/src/old_name_notice.rs`, #1857, #1877). `cfg_scan` still
+//! reports them, so a config moves off a deprecated name, and reads a value
+//! one sets as the new name's ([`passed_on_to`]).
 
 /// The prefix of every console name the hook registers (`goldsrc-hooks`'
 /// `names.rs`).
@@ -28,7 +32,27 @@ pub const OLD_PREFIX: &str = "dodstudio_";
 
 #[path = "../../../goldsrc-hooks/src/old_names.rs"]
 mod old_names;
+use old_names::MEANING_CHANGED;
 pub use old_names::OLD_NAMES;
+
+/// The new name a renamed `ds_` name sets in the game (#1877), or `None`
+/// for any other word: a `dodstudio_` name (it does nothing), a row in
+/// `MEANING_CHANGED` (it sets nothing), or a name that was never renamed.
+/// Case does not matter, as it does not to the console. `cfg_scan` pools a
+/// value under the name it sets, so an old and a new spelling of one setting
+/// are seen to conflict. The command tiers still match names as spelled: a
+/// passed-on new name in a tier list would need them to go through this too
+/// (`cfg_scan_tests`' `no_passed_on_name_is_in_a_command_tier` checks none is).
+pub fn passed_on_to(word: &str) -> Option<&'static str> {
+    OLD_NAMES
+        .iter()
+        .find(|(old, _)| {
+            old.starts_with(PREFIX)
+                && old.eq_ignore_ascii_case(word)
+                && !MEANING_CHANGED.iter().any(|m| m.eq_ignore_ascii_case(old))
+        })
+        .map(|(_, new)| *new)
+}
 
 /// The name that replaced a renamed one, #555's or a `ds_` one since
 /// (`dodstudio_hide_scoreboard` gives `ds_hud_hide_scoreboard`,
@@ -173,6 +197,20 @@ mod tests {
         );
         assert!(old_names_in("ds_view_follow_cl_bob 1").is_empty());
         assert!(old_names_in("xdodstudio_hide_scoreboard 1").is_empty());
+    }
+
+    #[test]
+    fn only_a_passed_on_ds_name_sets_its_new_name() {
+        assert_eq!(
+            passed_on_to("DS_View_Use_Cl_Bob"),
+            Some("ds_view_follow_cl_bob")
+        );
+        // Its meaning changed, so the hook sets nothing (#1877).
+        assert_eq!(passed_on_to("ds_hud_hide_hints"), None);
+        // The game knows no `dodstudio_` name.
+        assert_eq!(passed_on_to("dodstudio_pov_live_bob"), None);
+        assert_eq!(passed_on_to("ds_view_follow_cl_bob"), None);
+        assert_eq!(passed_on_to("mirv_fov"), None);
     }
 
     #[test]

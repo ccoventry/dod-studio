@@ -3,13 +3,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { OLD_NAMES, currentName } from './console_renames.js';
 import { DODSTUDIO_NAMES } from './console_commands_data.js';
+import { STRINGS } from './strings.js';
+
+const OLD_NAMES_RS = fileURLToPath(new URL('../../goldsrc-hooks/src/old_names.rs', import.meta.url));
 
 describe('console_renames (#555)', () => {
   it('matches the hook\'s old_names.rs, the table the Rust side uses', () => {
-    const rust = readFileSync(
-      fileURLToPath(new URL('../../goldsrc-hooks/src/old_names.rs', import.meta.url)),
-      'utf8',
-    );
+    const rust = readFileSync(OLD_NAMES_RS, 'utf8');
     const pairs = Object.fromEntries(
       [...rust.matchAll(/\(\s*"((?:dodstudio|ds)_[a-z0-9_]+)",\s*"(ds_[a-z0-9_]+)",?\s*\)/g)].map((m) => [m[1], m[2]]),
     );
@@ -36,5 +36,19 @@ describe('console_renames (#555)', () => {
     expect(currentName('DS_View_Use_Cl_Bob')).toBe('ds_view_follow_cl_bob');
     // #1819.
     expect(currentName('ds_hud_hide_hints')).toBe('ds_hud_hide_mg_hint');
+  });
+
+  // The renamed ds_ names still work in game, but not those whose meaning
+  // changed (#1877): the Commands tab's advice names each of those.
+  it('names every row the hook does not pass on in the renamed-names advice', () => {
+    const rust = readFileSync(OLD_NAMES_RS, 'utf8');
+    const list = rust.match(/MEANING_CHANGED: &\[&str\] = &\[([^\]]*)\]/);
+    expect(list).not.toBeNull();
+    const changed = [...list[1].matchAll(/"(ds_[a-z0-9_]+)"/g)].map((m) => m[1]);
+    expect(changed.length).toBeGreaterThan(0);
+    for (const name of changed) {
+      expect(OLD_NAMES[name], name).toBeDefined();
+      expect(STRINGS.CFG.RENAMED_ADVICE).toContain(name);
+    }
   });
 });

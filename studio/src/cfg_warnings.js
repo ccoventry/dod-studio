@@ -268,7 +268,9 @@ function render() {
     const rows = missingExec.map((c) => `<li><code>${escapeHtml(c)}</code></li>`).join('');
     initParts.push(section(STRINGS.CFG.MISSING_EXEC_TITLE, STRINGS.CFG.MISSING_EXEC_ADVICE, rows, 'var(--warn-salmon)'));
   }
-  // Same: the game no longer knows an old dodstudio_ name (#555).
+  // An old dodstudio_ name does nothing in the game (#555); a ds_ one renamed
+  // since still works but is deprecated, except the MEANING_CHANGED rows of
+  // goldsrc-hooks/src/old_names.rs, which set nothing (#1877).
   if (renamedInit.length > 0) {
     initParts.push(renamedSection(renamedInit));
   }
