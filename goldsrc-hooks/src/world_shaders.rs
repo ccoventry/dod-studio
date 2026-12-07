@@ -68,6 +68,9 @@ pub static CVAR: Cvar = Cvar::new();
 /// process, so one lookup is enough.
 static TARGET: Cvar = Cvar::new();
 static LOOKED_UP: AtomicBool = AtomicBool::new(false);
+/// Set when the lookup got a cvar back under another name, so the console
+/// does not blame the engine build for it.
+static WRONG_NAME: AtomicBool = AtomicBool::new(false);
 /// This switch's value as last seen, so a change is logged once.
 static WANTED: AtomicBool = AtomicBool::new(false);
 /// Set when the engine's 1 is one this module wrote, so turning the switch
@@ -78,6 +81,12 @@ static RAISES: AtomicU32 = AtomicU32::new(0);
 
 /// `sv_allow_shaders`, or `None` on an engine without it. Looks it up once,
 /// and checks the name it got back before trusting the pointer.
+///
+/// Caching a miss is safe however early the first call comes: the engine
+/// registers `sv_allow_shaders` in its server init with the other `sv_`
+/// cvars (`hw.dll+0x20b4f0` on the 25th Anniversary build), before any frame
+/// runs and before a cfg, the launch line or the console can turn
+/// `ds_map_allow_shaders` on, and only that turns this lookup on.
 fn target(engfuncs: &ClEngineFuncsPartial) -> Option<*mut CvarSPartial> {
     if !LOOKED_UP.swap(true, Ordering::AcqRel) {
         let found = unsafe { (engfuncs.pfn_get_cvar_pointer)(ENGINE_CVAR.as_ptr()) };
@@ -89,6 +98,7 @@ fn target(engfuncs: &ClEngineFuncsPartial) -> Option<*mut CvarSPartial> {
         } else if found.is_null() {
             "world_shaders: this engine has no sv_allow_shaders -- the pre-Anniversary build has no world shaders, so ds_map_allow_shaders does nothing".to_string()
         } else {
+            WRONG_NAME.store(true, Ordering::Relaxed);
             "world_shaders: pfnGetCvarPointer returned a cvar with the wrong name -- not touching it".to_string()
         };
         unsafe { crate::debug::report(&report) };
@@ -106,21 +116,42 @@ fn use_shaders(engfuncs: &ClEngineFuncsPartial) -> f32 {
     unsafe { (engfuncs.pfn_get_cvar_float)(USE_SHADERS_CVAR.as_ptr()) }
 }
 
+/// What the lookup of `sv_allow_shaders` found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum EngineSwitch {
+    Found,
+    /// No such cvar: the pre-Anniversary engine.
+    Absent,
+    /// A cvar came back under another name and is left alone.
+    WrongName,
+}
+
+fn engine_switch(engfuncs: &ClEngineFuncsPartial) -> EngineSwitch {
+    if target(engfuncs).is_some() {
+        EngineSwitch::Found
+    } else if WRONG_NAME.load(Ordering::Relaxed) {
+        EngineSwitch::WrongName
+    } else {
+        EngineSwitch::Absent
+    }
+}
+
 /// The console line for turning the switch on, or `None` when nothing stands
 /// in the way. The engine check comes first: the pre-Anniversary engine has
 /// no world shaders at all, so telling its user to set `gl_use_shaders 1`
 /// would send them after a cvar that changes nothing there.
-fn turned_on_note(has_engine_cvar: bool, use_shaders: f32) -> Option<String> {
-    if !has_engine_cvar {
-        Some(format!(
-            "{NAME}: the pre-Anniversary engine has no world shaders, so this does nothing -- play the demo in the 25th Anniversary install to use them\n"
-        ))
-    } else if use_shaders == 0.0 {
-        Some(format!(
+fn turned_on_note(engine: EngineSwitch, use_shaders: f32) -> Option<String> {
+    match engine {
+        EngineSwitch::Absent => Some(format!(
+            "{NAME}: the pre-Anniversary engine has no world shaders, so this does nothing -- play the demo in the 25th Anniversary version of the game to use them\n"
+        )),
+        EngineSwitch::WrongName => Some(format!(
+            "{NAME}: could not find the engine's shader switch, so this does nothing\n"
+        )),
+        EngineSwitch::Found if use_shaders == 0.0 => Some(format!(
             "{NAME}: gl_use_shaders is 0, so the world still won't use shaders -- set gl_use_shaders 1 as well\n"
-        ))
-    } else {
-        None
+        )),
+        EngineSwitch::Found => None,
     }
 }
 
@@ -140,8 +171,7 @@ pub fn poll() {
                 if wanted { "1" } else { "0" }
             ))
         };
-        if wanted
-            && let Some(note) = turned_on_note(target(engfuncs).is_some(), use_shaders(engfuncs))
+        if wanted && let Some(note) = turned_on_note(engine_switch(engfuncs), use_shaders(engfuncs))
         {
             crate::commands::console_print(&note);
         }
@@ -206,20 +236,31 @@ mod tests {
     #[test]
     fn pre_anniversary_names_the_engine_not_gl_use_shaders() {
         for use_shaders in [0.0, 1.0] {
-            let note = turned_on_note(false, use_shaders).expect("a note on PRE");
+            let note = turned_on_note(EngineSwitch::Absent, use_shaders).expect("a note on PRE");
             assert!(note.contains("pre-Anniversary engine has no world shaders"));
             assert!(!note.contains("gl_use_shaders"));
         }
     }
 
     #[test]
+    fn wrong_name_does_not_claim_pre_anniversary() {
+        for use_shaders in [0.0, 1.0] {
+            let note = turned_on_note(EngineSwitch::WrongName, use_shaders)
+                .expect("a note when the lookup is refused");
+            assert!(note.contains("could not find the engine's shader switch"));
+            assert!(!note.contains("pre-Anniversary"));
+        }
+    }
+
+    #[test]
     fn anniversary_with_gl_use_shaders_0_asks_for_it() {
-        let note = turned_on_note(true, 0.0).expect("a note when gl_use_shaders is 0");
+        let note =
+            turned_on_note(EngineSwitch::Found, 0.0).expect("a note when gl_use_shaders is 0");
         assert!(note.contains("set gl_use_shaders 1"));
     }
 
     #[test]
     fn anniversary_with_gl_use_shaders_on_says_nothing() {
-        assert_eq!(turned_on_note(true, 1.0), None);
+        assert_eq!(turned_on_note(EngineSwitch::Found, 1.0), None);
     }
 }
