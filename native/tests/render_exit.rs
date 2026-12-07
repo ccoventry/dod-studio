@@ -8,7 +8,7 @@
 
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::renderer::{RenderUpdate, run_render_job, stop_renders_for_exit};
-use native::hlcr::scanner::ClipData;
+use native::hlcr::scanner::{ClipData, ClipType};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -75,7 +75,7 @@ async fn closing_studio_stops_a_render_silently_and_leaves_no_file() {
     let clip = ClipData {
         clip_name: Some("exit_test".to_string()),
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: Some("sound.wav".to_string()),
         base_name: "t".to_string(),

@@ -36,7 +36,7 @@ use analysis::fnv1a::Fnv1a;
 
 use super::ffmpeg_args::{Encode, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
 use crate::hlcr::config::RenderCodec;
-use crate::hlcr::scanner::ClipData;
+use crate::hlcr::scanner::{ClipData, ClipType};
 
 /// Seconds of take per segment. At the measured ~15x real time for a
 /// 2560x1440 300 fps take to ProRes 422 (a 10 s clip in about 2.5 min), a
@@ -258,7 +258,7 @@ impl SegmentArgs<'_> {
     fn picture_inputs(&self) -> Vec<String> {
         let clip = self.clip;
         let mut folders = vec![clip.img_folder.as_str()];
-        if clip.clip_type == "hud_only" {
+        if clip.clip_type == ClipType::HudOnly {
             // Older autosaves predate the field; see `input_args`.
             folders.push(clip.alpha_folder.as_deref().unwrap_or("hudalpha"));
         }
@@ -436,7 +436,7 @@ pub(super) fn segment_key(clip: &ClipData, settings: &KeySettings) -> SegmentKey
 pub(super) fn take_key(clip: &ClipData) -> String {
     hex(&[
         &clip.take_folder,
-        &clip.clip_type,
+        clip.clip_type.as_str(),
         &clip.img_folder,
         clip.alpha_folder.as_deref().unwrap_or(""),
         clip.wav_file.as_deref().unwrap_or(""),
@@ -608,7 +608,11 @@ mod tests {
         ClipData {
             clip_name: None,
             take_folder: "D:/takes/s/take0000".to_string(),
-            clip_type: if hud { "hud_only" } else { "single" }.to_string(),
+            clip_type: if hud {
+                ClipType::HudOnly
+            } else {
+                ClipType::Single
+            },
             img_folder: if hud { "hudcolor" } else { "all" }.to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "t".to_string(),
@@ -648,7 +652,7 @@ mod tests {
 
     fn args_line(clip: &ClipData, pictures: Pictures, index: usize) -> String {
         let config = config(RenderCodec::ProRes422);
-        let encode = encode_settings(clip.clip_type == "hud_only", &config).unwrap();
+        let encode = encode_settings(clip.clip_type == ClipType::HudOnly, &config).unwrap();
         let plan = plan_of(pictures);
         let out = PathBuf::from("seg").join("0001.partial.seg");
         SegmentArgs {

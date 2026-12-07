@@ -12,7 +12,7 @@ use native::hlcr::autosave::{
     RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus, RenderSessionData,
 };
 use native::hlcr::config::{RenderCodec, RenderConfig};
-use native::hlcr::scanner::ClipData;
+use native::hlcr::scanner::{ClipData, ClipType};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::log_markdown;
 use serde::Serialize;
@@ -324,7 +324,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                 clip: rj.clip.clone().unwrap_or_else(|| ClipData {
                     clip_name: None,
                     take_folder: rj.take_folder.clone(),
-                    clip_type: "single".to_string(),
+                    clip_type: ClipType::Single,
                     img_folder: String::new(),
                     // The autosave snapshot stores take_folder/name/status only, so
                     // this reconstruction cannot know which kind of take it was —
@@ -373,7 +373,7 @@ pub(super) mod fixtures {
         ClipData {
             clip_name: None,
             take_folder: take_folder.to_string(),
-            clip_type: "single".to_string(),
+            clip_type: ClipType::Single,
             img_folder: "all".to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "take".to_string(),

@@ -194,12 +194,13 @@ pub(super) fn merge_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use native::hlcr::scanner::ClipType;
 
     fn clip(take_folder: &str, img_folder: &str) -> ClipData {
         ClipData {
             clip_name: None,
             take_folder: take_folder.to_string(),
-            clip_type: "single".to_string(),
+            clip_type: ClipType::Single,
             img_folder: img_folder.to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "take".to_string(),
@@ -395,11 +396,11 @@ mod tests {
     #[test]
     fn rows_are_matched_by_take_and_stream_not_by_position() {
         let mut hud = row("1", "T:/a", "Finished");
-        hud.clip.clip_type = "hud_only".to_string();
+        hud.clip.clip_type = ClipType::HudOnly;
         hud.clip.img_folder = "hudcolor".to_string();
         let existing = vec![row("0", "T:/a", "Cancelled"), hud];
         let mut hud_scan = scanned("T:/a", 10);
-        hud_scan.clip.clip_type = "hud_only".to_string();
+        hud_scan.clip.clip_type = ClipType::HudOnly;
         hud_scan.clip.img_folder = "hudcolor".to_string();
         let (rows, summary) = merge(existing, vec![hud_scan, scanned("T:/a", 20)], &[]);
         assert_eq!(rows.len(), 2);
