@@ -87,9 +87,9 @@ export function typedName(value, cursor = value.length) {
   return before.trimStart();
 }
 
-/** The new names of the pre-#555 names starting with `typed`, exact match
- *  first, so an old name lists the name that replaced it and taking it fixes
- *  the line. */
+/** The new names of the renamed names (#555's and the `ds_` ones since)
+ *  starting with `typed`, exact match first, so an old name lists the name
+ *  that replaced it and taking it fixes the line. */
 function renamedFrom(typed) {
   const olds = Object.keys(OLD_NAMES).filter((old) => old.startsWith(typed)).sort();
   olds.sort((a, b) => (b === typed) - (a === typed));
@@ -99,7 +99,9 @@ function renamedFrom(typed) {
 /**
  * The names starting with `prefix` (case doesn't matter), an exact match
  * first, then alphabetical; at most `limit`. A name typed the pre-#555 way
- * (`dodstudio_…`) lists the names that replaced it. Each carries its `note`
+ * (`dodstudio_…`) lists only the names that replaced it; any other prefix
+ * also lists, after its own hits, the new name of a renamed one it starts
+ * (`ds_hud_hide_hi` lists `ds_hud_hide_mg_hint`, #1819). Each carries its `note`
  * for Initial (`scheduled: false`) or Scheduled Commands.
  */
 export function suggestions(prefix, { scheduled = false, seeks = true, limit = MAX_SUGGESTIONS } = {}) {
@@ -111,6 +113,8 @@ export function suggestions(prefix, { scheduled = false, seeks = true, limit = M
   } else {
     hits = ALL.filter((e) => e.name.startsWith(p));
     hits.sort((a, b) => (b.name === p) - (a.name === p));
+    const renamed = renamedFrom(p).map((name) => ALL.find((e) => e.name === name));
+    for (const e of renamed) if (e && !hits.includes(e)) hits.push(e);
   }
   return hits.slice(0, limit).map((e) => ({ ...e, note: tierNote(e.name, { scheduled, seeks }) }));
 }

@@ -28,6 +28,7 @@ pub const HEADER_SIZE: usize = 4 + LUMP_COUNT * 8;
 /// compilers).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapEntity {
+    /// The entity's key/value pairs, in the order the map file lists them.
     pub pairs: Vec<(String, String)>,
 }
 
@@ -40,6 +41,7 @@ impl MapEntity {
             .map(|(_, v)| v.as_str())
     }
 
+    /// The entity's `classname`, or an empty string when it has none.
     pub fn classname(&self) -> &str {
         self.get("classname").unwrap_or("")
     }
@@ -192,6 +194,9 @@ pub fn text_up_to_nul(raw: &[u8]) -> String {
     String::from_utf8_lossy(&raw[..end]).into_owned()
 }
 
+/// Reads the entity lump of the BSP file `bytes` and parses it into entities.
+///
+/// Returns the error text when the file is not a BSP or the lump is malformed.
 pub fn parse_entities(bytes: &[u8]) -> Result<Vec<MapEntity>, String> {
     parse_entity_text(&entity_text(bytes)?)
 }

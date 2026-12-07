@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::hlcr::scanner::{ClipData, scan_folder_background};
+use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
 
@@ -73,7 +73,7 @@ impl CleanupPolicy {
 /// The stream a render attempt is recorded under (#438): one take can be two
 /// jobs, its picture and its HUD pair.
 pub fn attempt_stream(clip: &ClipData) -> String {
-    if clip.clip_type == "hud_only" {
+    if clip.clip_type == ClipType::HudOnly {
         format!("hud:{}", clip.img_folder)
     } else {
         clip.img_folder.clone()

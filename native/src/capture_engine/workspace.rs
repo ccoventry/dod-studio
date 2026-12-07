@@ -5,6 +5,7 @@
 use super::leftovers::Leftovers;
 use super::{CaptureJob, EngineEvent, abort};
 use crate::log_markdown;
+use crate::shared::paths::ScratchClear;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
@@ -12,10 +13,7 @@ use std::sync::mpsc::Sender;
 pub(super) struct CaptureCleanupGuard {
     exit_trigger: PathBuf,
     session_junction: PathBuf,
-    auto_clear_logs: bool,
-    auto_clear_temp_demos: bool,
-    auto_clear_previews: bool,
-    save_local_patched_copy: bool,
+    scratch: ScratchClear,
     /// OBS's connection, when this batch is driving one.
     ///
     /// Here rather than in the batch loop because this guard is the only thing
@@ -39,10 +37,7 @@ impl CaptureCleanupGuard {
     pub(super) fn new(
         exit_trigger: PathBuf,
         session_junction: PathBuf,
-        auto_clear_logs: bool,
-        auto_clear_temp_demos: bool,
-        auto_clear_previews: bool,
-        save_local_patched_copy: bool,
+        scratch: ScratchClear,
     ) -> Self {
         // Pre-clean any stale signal dirs/junctions from a previous aborted run.
         if let Err(e) = std::fs::remove_dir_all(&exit_trigger)
@@ -66,10 +61,7 @@ impl CaptureCleanupGuard {
         Self {
             exit_trigger,
             session_junction,
-            auto_clear_logs,
-            auto_clear_temp_demos,
-            auto_clear_previews,
-            save_local_patched_copy,
+            scratch,
             obs: None,
             source_copies: Vec::new(),
             _wake_lock: keepawake::Builder::default()
@@ -117,13 +109,7 @@ impl Drop for CaptureCleanupGuard {
         }
 
         if let Some(game_root) = self.exit_trigger.parent() {
-            crate::shared::paths::clear_capture_scratch(
-                game_root,
-                self.auto_clear_logs,
-                self.auto_clear_temp_demos,
-                self.auto_clear_previews,
-                self.save_local_patched_copy,
-            );
+            crate::shared::paths::clear_capture_scratch(game_root, self.scratch);
         }
         // Whatever the auto-clear settings say: these are never the user's.
         crate::patch::source_copies::remove_all(self.source_copies.iter().map(PathBuf::as_path));
@@ -165,14 +151,14 @@ impl Workspace {
         let exit_trigger = hl_exe_parent.join("DOD_STUDIO_EXIT_TRIGGER");
         let session_junction = hl_exe_parent.join("dodstudio_session");
 
-        let mut cleanup = CaptureCleanupGuard::new(
-            exit_trigger.clone(),
-            session_junction.clone(),
-            config.auto_clear_logs,
-            config.auto_clear_temp_demos,
-            config.auto_clear_previews,
-            config.save_local_patched_copy,
-        );
+        let scratch = ScratchClear {
+            auto_clear_logs: config.auto_clear_logs,
+            auto_clear_temp_demos: config.auto_clear_temp_demos,
+            auto_clear_previews: config.auto_clear_previews,
+            save_local_patched_copy: config.save_local_patched_copy,
+        };
+        let mut cleanup =
+            CaptureCleanupGuard::new(exit_trigger.clone(), session_junction.clone(), scratch);
         if let Some(batch) = runtime_batch {
             cleanup.source_copies = batch.source_copies.clone();
         }
@@ -220,10 +206,7 @@ impl Workspace {
             exit_trigger: exit_trigger.clone(),
             pool_junctions: pool_junctions.clone(),
             route_junctions,
-            auto_clear_logs: config.auto_clear_logs,
-            auto_clear_temp_demos: config.auto_clear_temp_demos,
-            auto_clear_previews: config.auto_clear_previews,
-            save_local_patched_copy: config.save_local_patched_copy,
+            scratch,
         };
         Some(Self {
             _links: links,
@@ -527,10 +510,10 @@ mod tests {
             let _guard = CaptureCleanupGuard::new(
                 root.join("exit_trigger"),
                 root.join("session_junction"),
-                false,
-                true,
-                false,
-                false,
+                ScratchClear {
+                    auto_clear_temp_demos: true,
+                    ..Default::default()
+                },
             );
         }
 
@@ -557,10 +540,11 @@ mod tests {
             let _guard = CaptureCleanupGuard::new(
                 root.join("exit_trigger"),
                 root.join("session_junction"),
-                false,
-                true,
-                false,
-                true,
+                ScratchClear {
+                    auto_clear_temp_demos: true,
+                    save_local_patched_copy: true,
+                    ..Default::default()
+                },
             );
         }
 
@@ -583,10 +567,7 @@ mod tests {
             let mut guard = CaptureCleanupGuard::new(
                 root.join("exit_trigger"),
                 root.join("session_junction"),
-                false,
-                false,
-                false,
-                false,
+                ScratchClear::default(),
             );
             guard.source_copies = vec![copy.clone()];
         }

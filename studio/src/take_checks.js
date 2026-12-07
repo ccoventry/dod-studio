@@ -106,7 +106,7 @@ export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = ()
    *  every progress event, so a cancel that reached the backend just before
    *  the check claimed its flag still stops it. */
   function yieldIfHeld() {
-    if (running && current && held()) cancel().catch(() => {});
+    if (running && current && held()) cancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   }
 
   listen?.('take_checks_progress', (event) => {
@@ -142,7 +142,7 @@ export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = ()
       if (!states.has(key)) states.set(key, { status: CHECK_STATE.WAITING, take: j.take_folder, stream: j.stream_folder });
     }
     // A take no longer listed (another project, removed) isn't read on.
-    if (running && current && !states.has(current.key)) cancel().catch(() => {});
+    if (running && current && !states.has(current.key)) cancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
     yieldIfHeld();
     run();
   }
@@ -183,7 +183,7 @@ export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = ()
 
   function pause() {
     paused = true;
-    if (running) cancel().catch(() => {});
+    if (running) cancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   }
 
   function resume() {

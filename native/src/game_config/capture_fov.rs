@@ -18,8 +18,8 @@ pub fn capture_fov(config: &PatcherConfig) -> f32 {
 ///
 /// Separate from `capture_fov` because "nothing was stated" and "the stated
 /// value happens to equal the default" are different facts, and collapsing them
-/// into one number loses the difference. `capture_fov_resolved` needs it: the
-/// app's own seeded default is `mirv_fov 90`, so a user who takes the defaults
+/// into one number loses the difference. `capture_fov_resolved` needs it: a
+/// user who states `mirv_fov 90` (the line installs before #1820 started with)
 /// and has `mirv_fov 105` in a config would otherwise have their explicit 90
 /// silently replaced by the config's 105.
 pub fn capture_fov_from_init(init_commands: &[String]) -> Option<f32> {
@@ -69,9 +69,11 @@ pub fn capture_fov_from_init(init_commands: &[String]) -> Option<f32> {
 /// Reads config files. Never writes one.
 pub fn capture_fov_resolved(config: &PatcherConfig) -> f32 {
     // An init command is the app's own statement and outranks a config —
-    // including when it states the same number the default happens to be. The
-    // seeded default IS `mirv_fov 90`, so treating that as "nothing was said"
-    // would hand every defaulted install over to whatever its movie.cfg says.
+    // including when it states the same number the default happens to be.
+    // Installs before #1820 started with `mirv_fov 90`, so treating that as
+    // "nothing was said" would hand each of them over to whatever its
+    // movie.cfg says. A fresh install states nothing, and the config's value
+    // is the one the game runs at.
     if let Some(stated) = capture_fov_from_init(&config.init_commands) {
         return stated;
     }
@@ -118,8 +120,8 @@ mod tests {
 
     #[test]
     fn an_init_command_stating_the_default_value_still_outranks_the_config() {
-        // The trap: `mirv_fov 90` is what the app seeds into a new install's
-        // init commands, and 90 is also the configured default. Deciding
+        // The trap: `mirv_fov 90` is what installs before #1820 started with
+        // in their init commands, and 90 is also the configured default. Deciding
         // "was one stated?" by comparing against the default would read that as
         // silence and hand every defaulted install to its movie.cfg — here,
         // rendering the cone for 105 when the user asked for 90.

@@ -22,11 +22,17 @@ const MINE_SUFFIX: &str = "mine";
 /// it gives the same clip whatever was changed elsewhere. Settings Studio
 /// sends itself, the in-game window's `ds_ui_*` and `ds_debug_*` are left out.
 /// `r_decals 256` and `mirv_fov 90` lead it because applying a profile
-/// replaces Initial Commands, and those two are the first-run lines the
-/// pipeline reads back.
+/// replaces Initial Commands, and those two are the lines installs before
+/// #1820 started with, which the pipeline reads back. A fresh install starts
+/// with neither.
+///
+/// `ds_hud_hints_follow_ah` is the one clip-look setting left out: whether
+/// a built-in profile turns on a fix that is off by default is #1824's
+/// decision (#1819).
 ///
 /// Changing it: add the version being replaced to `CLEAN_CLIPS_SHIPPED`, so a
-/// copy of it in someone's settings is still recognised as unchanged.
+/// copy of it in someone's settings is still recognised as unchanged; a
+/// change that only renames a console name needs no entry (#1847).
 const CLEAN_CLIPS: &[&str] = &[
     "r_decals 256",
     "mirv_fov 90",
@@ -37,8 +43,11 @@ const CLEAN_CLIPS: &[&str] = &[
     "ds_spec_hide_text 1",
     "ds_hud_hide_scoreboard 1",
     "ds_hud_hide_voice_menus 1",
-    "ds_hud_hide_hints 1",
+    "ds_hud_hide_mg_hint 1",
     "ds_hud_hide_crosshair 0",
+    // A POV demo's red crosshair opens while the recorder runs, as it did
+    // live (#1823).
+    "ds_hud_crosshair_follow_dynamic 1",
     "ds_hud_hide_map_text 1",
     "ds_hud_hide_clan_text 1",
     "ds_hud_hide_center_text 1",
@@ -48,7 +57,7 @@ const CLEAN_CLIPS: &[&str] = &[
     "ds_hud_overview_hide_speaker 0",
     // DoD's own bob model (#904): a POV clip bobs by this install's cl_bob,
     // the same in every clip, not by each recorder's own settings.
-    "ds_view_use_cl_bob 1",
+    "ds_view_follow_cl_bob 1",
     "ds_view_hide_headshot_red_screen 1",
     "ds_view_hide_screen_shake 1",
     "ds_player_hide_hand_signals 0",
@@ -61,9 +70,14 @@ const CLEAN_CLIPS: &[&str] = &[
 /// Every earlier version of Clean clips that settings migration 2 could have
 /// copied into a settings file, oldest first (from git history: #898 in
 /// dbfcaa64, b2b638f0, then b1d05fcb's, the last one migration 2 added; #284 then added
-/// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the last
+/// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the fourth
 /// entry is that version, with `ds_view_use_cl_bob 0`). A copy equal to any of
-/// these was never changed by the user.
+/// these was never changed by the user. Each keeps the console names it
+/// shipped with: [`is_unchanged_copy`] compares after renames, so a renamed
+/// name alone needs no new entry. The newest entry is the version before
+/// #1823 added `ds_hud_crosshair_follow_dynamic 1`, as it shipped with
+/// `ds_hud_hide_hints 1` and `ds_view_use_cl_bob 1`; the same version with
+/// `ds_hud_hide_mg_hint 1` (#1819) reads as it, so it is not listed again.
 const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
     &[
         "r_decals 256",
@@ -162,39 +176,35 @@ const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
         "ds_sound_mute_flag_capture 0",
         "ds_map_allow_shaders 0",
     ],
+    &[
+        "r_decals 256",
+        "mirv_fov 90",
+        "ds_spec_match_pov 1",
+        "ds_spec_hide_hltv_messages 1",
+        "ds_spec_hide_bars 1",
+        "ds_spec_deathcam 0",
+        "ds_spec_hide_text 1",
+        "ds_hud_hide_scoreboard 1",
+        "ds_hud_hide_voice_menus 1",
+        "ds_hud_hide_hints 1",
+        "ds_hud_hide_crosshair 0",
+        "ds_hud_hide_map_text 1",
+        "ds_hud_hide_clan_text 1",
+        "ds_hud_hide_center_text 1",
+        "ds_hud_show_scope 1",
+        "ds_hud_overview_players 0",
+        "ds_hud_overview_team_marker 0",
+        "ds_hud_overview_hide_speaker 0",
+        "ds_view_use_cl_bob 1",
+        "ds_view_hide_headshot_red_screen 1",
+        "ds_view_hide_screen_shake 1",
+        "ds_player_hide_hand_signals 0",
+        "ds_sound_mute_voice_commands 0",
+        "ds_sound_mute_victory_music 0",
+        "ds_sound_mute_flag_capture 0",
+        "ds_map_allow_shaders 0",
+    ],
 ];
-
-/// The hint-hiding line the first three Clean clips versions left out: they
-/// relied on the hook hiding the hint box by default, which it stopped doing
-/// in #1770.
-const HINTS_LINE: &str = "ds_hud_hide_hints 1";
-/// The line [`HINTS_LINE`] follows in every later version.
-const HINTS_AFTER: &str = "ds_hud_hide_voice_menus 1";
-
-/// Adds [`HINTS_LINE`] to `lines` when they are exactly a shipped Clean clips
-/// version that has none (trimmed, blank rows dropped, as
-/// [`is_unchanged_copy`] compares), so a list applied from one still hides
-/// the hint box after #1770. Any other list is left alone: a user who wrote
-/// their own decides. True when it added the line.
-pub fn add_hint_hiding_to_old_clean_clips(lines: &mut Vec<String>) -> bool {
-    let kept: Vec<&str> = lines
-        .iter()
-        .map(|c| c.trim())
-        .filter(|c| !c.is_empty())
-        .collect();
-    let old = CLEAN_CLIPS_SHIPPED
-        .iter()
-        .any(|version| *version == kept.as_slice() && !version.contains(&HINTS_LINE));
-    if !old {
-        return false;
-    }
-    let at = lines
-        .iter()
-        .position(|c| c.trim() == HINTS_AFTER)
-        .map_or(lines.len(), |i| i + 1);
-    lines.insert(at, HINTS_LINE.to_string());
-    true
-}
 
 fn profile(name: &str, init_commands: &[&str]) -> CommandProfile {
     CommandProfile {
@@ -228,7 +238,10 @@ pub fn builtin_command_profiles() -> Vec<CommandProfile> {
 
 /// Whether `copy` holds exactly what some version of `builtin` held: the same
 /// Initial Commands in the same order (trimmed, blank rows dropped, as the
-/// frontend saves them) and no Scheduled Commands.
+/// frontend saves them) and no Scheduled Commands. Both sides are read with
+/// every renamed console name at its current name, so a copy is the same
+/// whether Studio's own rename (`migrate_console_names`) has run over it yet
+/// or not (#1847).
 fn is_unchanged_copy(builtin: &Builtin, copy: &CommandProfile) -> bool {
     if !copy
         .custom_commands
@@ -237,15 +250,26 @@ fn is_unchanged_copy(builtin: &Builtin, copy: &CommandProfile) -> bool {
     {
         return false;
     }
-    let lines: Vec<&str> = copy
+    let lines: Vec<String> = copy
         .init_commands
         .iter()
         .map(|c| c.trim())
         .filter(|c| !c.is_empty())
+        .map(at_current_names)
         .collect();
     std::iter::once(builtin.current)
         .chain(builtin.shipped.iter().copied())
-        .any(|version| lines == version)
+        .any(|version| lines == version_at_current_names(version))
+}
+
+/// `line` with every renamed console name at its current name (#1847).
+fn at_current_names(line: &str) -> String {
+    native::game_config::console_prefix::migrated(line).unwrap_or_else(|| line.to_string())
+}
+
+/// A built-in profile's version as [`is_unchanged_copy`] compares it.
+fn version_at_current_names(version: &[&str]) -> Vec<String> {
+    version.iter().map(|l| at_current_names(l)).collect()
 }
 
 /// "Clean clips (mine)", or "(mine 2)", "(mine 3)"… past the names `taken`.
@@ -319,52 +343,33 @@ mod tests {
         profile(name, lines)
     }
 
-    fn lines(version: &[&str]) -> Vec<String> {
-        version.iter().map(|c| c.to_string()).collect()
-    }
-
-    /// #1770: the first three versions left the hint box to the hook's
-    /// default, which is now to show it.
-    #[test]
-    fn an_old_clean_clips_list_without_hint_hiding_gains_it() {
-        let without: Vec<_> = CLEAN_CLIPS_SHIPPED
-            .iter()
-            .filter(|v| !v.contains(&HINTS_LINE))
-            .collect();
-        assert_eq!(without.len(), 3);
-        for version in without {
-            let mut list = lines(version);
-            assert!(add_hint_hiding_to_old_clean_clips(&mut list));
-            let at = list.iter().position(|c| c == HINTS_LINE).expect("added");
-            assert_eq!(list[at - 1], HINTS_AFTER);
-            assert_eq!(list.len(), version.len() + 1);
-            // Once is enough: the list is no longer an old version.
-            assert!(!add_hint_hiding_to_old_clean_clips(&mut list));
-        }
-    }
-
-    #[test]
-    fn any_other_list_is_left_alone() {
-        let mut changed = lines(CLEAN_CLIPS_SHIPPED[0]);
-        changed.push("host_framerate 60".into());
-        let before = changed.clone();
-        assert!(!add_hint_hiding_to_old_clean_clips(&mut changed));
-        assert_eq!(changed, before);
-        for version in CLEAN_CLIPS_SHIPPED
-            .iter()
-            .filter(|v| v.contains(&HINTS_LINE))
-            .chain(std::iter::once(&CLEAN_CLIPS))
-        {
-            assert!(!add_hint_hiding_to_old_clean_clips(&mut lines(version)));
-        }
-        let mut first_run = lines(&["r_decals 256", "mirv_fov 90"]);
-        assert!(!add_hint_hiding_to_old_clean_clips(&mut first_run));
-        assert!(!add_hint_hiding_to_old_clean_clips(&mut Vec::new()));
-    }
-
     #[test]
     fn the_current_version_is_not_also_listed_as_an_old_one() {
-        assert!(!CLEAN_CLIPS_SHIPPED.contains(&CLEAN_CLIPS));
+        // Compared after renames, as copies are (#1847): an entry that only
+        // spells a name the old way is the current version too.
+        let current = version_at_current_names(CLEAN_CLIPS);
+        assert!(
+            CLEAN_CLIPS_SHIPPED
+                .iter()
+                .all(|v| version_at_current_names(v) != current)
+        );
+    }
+
+    /// Two open PRs that each add the version they replace can both add the
+    /// same one when they merge (#1819, #1833); a copy is dead weight that
+    /// hides which versions really shipped.
+    #[test]
+    fn no_shipped_version_is_listed_twice() {
+        let versions: Vec<Vec<String>> = CLEAN_CLIPS_SHIPPED
+            .iter()
+            .map(|v| version_at_current_names(v))
+            .collect();
+        for (i, version) in versions.iter().enumerate() {
+            assert!(
+                !versions[i + 1..].contains(version),
+                "entry {i} is listed again (after renames)"
+            );
+        }
     }
 
     #[test]
@@ -384,6 +389,46 @@ mod tests {
             assert_eq!(profiles[0].name, "FOTW");
             assert_eq!(active, CLEAN_CLIPS_PROFILE);
         }
+    }
+
+    /// #1847: a copy is recognised with the old bob name or the new one,
+    /// whichever side of Studio's own rename it is on.
+    #[test]
+    fn a_copy_is_unchanged_under_the_old_or_the_new_bob_name() {
+        let renamed = |version: &[&str]| -> Vec<String> {
+            version
+                .iter()
+                .map(|l| l.replace("ds_view_use_cl_bob", "ds_view_follow_cl_bob"))
+                .collect()
+        };
+        let old_current: Vec<String> = CLEAN_CLIPS
+            .iter()
+            .map(|l| l.replace("ds_view_follow_cl_bob", "ds_view_use_cl_bob"))
+            .collect();
+        assert!(old_current.iter().any(|l| l == "ds_view_use_cl_bob 1"));
+        let bob_off = CLEAN_CLIPS_SHIPPED
+            .iter()
+            .find(|v| v.contains(&"ds_view_use_cl_bob 0"))
+            .expect("a shipped version with the bob off");
+        for lines in [old_current, renamed(bob_off)] {
+            let copy = CommandProfile {
+                name: "Clean clips".to_string(),
+                init_commands: lines,
+                custom_commands: Vec::new(),
+            };
+            assert!(is_unchanged_copy(&BUILTINS[0], &copy), "{copy:?}");
+        }
+        // The bob line's value still counts (a value no version had).
+        let flipped: Vec<String> = CLEAN_CLIPS
+            .iter()
+            .map(|l| l.replace("ds_view_follow_cl_bob 1", "ds_view_use_cl_bob 2"))
+            .collect();
+        let copy = CommandProfile {
+            name: "Clean clips".to_string(),
+            init_commands: flipped,
+            custom_commands: Vec::new(),
+        };
+        assert!(!is_unchanged_copy(&BUILTINS[0], &copy));
     }
 
     #[test]
@@ -454,9 +499,9 @@ mod tests {
     fn clean_clips_holds_nothing_refused_or_renamed() {
         let profile = profile(CLEAN_CLIPS_PROFILE, CLEAN_CLIPS);
         assert!(profile.custom_commands.is_empty());
-        // Starts with the first-run lines, since applying it replaces the list.
-        let fresh = crate::settings_manager::AppSettings::default();
-        assert_eq!(profile.init_commands[..2], fresh.init_commands[..]);
+        // Starts with the lines installs before #1820 started with, since
+        // applying it replaces the list.
+        assert_eq!(profile.init_commands[..2], ["r_decals 256", "mirv_fov 90"]);
         assert!(
             profile
                 .init_commands

@@ -199,10 +199,15 @@ pub fn install() {
     if let Some(teammate_info) = register(crate::teammate_info::NAME, "0") {
         crate::teammate_info::CVAR.set(teammate_info);
     }
-    // Off by default (#1770); `1` hides the recorder's own tutorial, which
-    // covers a corner of the shot (#286).
-    if let Some(hints) = register(crate::hint_panel::NAME, crate::hint_panel::DEFAULT) {
-        crate::hint_panel::CVAR.set(hints);
+    // Off by default (#1770); `1` hides the recorder's own MG reload prompt
+    // (#342).
+    if let Some(mg_hint) = register(crate::mg_reload_hint::NAME, crate::mg_reload_hint::DEFAULT) {
+        crate::mg_reload_hint::CVAR.set(mg_hint);
+    }
+    // Off by default: a demo shows its recorded hint box as stock; `1` lets
+    // the viewer's `_ah` decide (#1819).
+    if let Some(follow_ah) = register(crate::hint_panel::NAME, crate::hint_panel::DEFAULT) {
+        crate::hint_panel::CVAR.set(follow_ah);
     }
     if let Some(voice_menus) = register(crate::voice_menus::NAME, "0") {
         crate::voice_menus::CVAR.set(voice_menus);
@@ -231,21 +236,23 @@ pub fn install() {
     if let Some(speaker) = register(crate::overview_speaker::NAME, "0") {
         crate::overview_speaker::CVAR.set(speaker);
     }
-    // On by default: a model turned round for a frame is wrong in any demo
-    // (#927).
-    if let Some(flicker) = register(crate::strafe_twitch::NAME, "1") {
+    // Off by default: it changes how a demo's models move on screen, and
+    // every change to a demo's picture or sound is opt-in (#1822). `1` holds
+    // a model turned round for a frame (#927).
+    if let Some(flicker) = register(crate::strafe_twitch::NAME, "0") {
         crate::strafe_twitch::FIX_MODEL_FLICKER.set_cvar(flicker);
     }
-    // On by default: a reset recorded for another player's weapon switch is
-    // a bug in any spectated view (#1768). Read only while match POV drives
-    // the view.
-    if let Some(skip) = register(crate::anim_fix::RECORDED_RESETS_NAME, "1") {
+    // Off by default (#1822); `1` drops a reset recorded for another
+    // player's weapon switch (#1768). Read only while match POV drives the
+    // view.
+    if let Some(skip) = register(crate::anim_fix::RECORDED_RESETS_NAME, "0") {
         crate::anim_fix::SKIP_RECORDED_RESETS.set_cvar(skip);
     }
-    // On by default: a round fired in view should be heard (#1036). One
-    // switch for every gunshot path, read by `missing_shots::poll` and
-    // `pov_recorder_shots::poll` themselves; `2` also logs every round.
-    if let Some(restore) = register(missing_shots::NAME, "1") {
+    // Off by default (#1822); `1` plays the rounds a demo left silent
+    // (#1036). One switch for every gunshot path, read by
+    // `missing_shots::poll` and `pov_recorder_shots::poll` themselves; `2`
+    // also logs every round.
+    if let Some(restore) = register(missing_shots::NAME, "0") {
         missing_shots::SETTING.set_cvar(restore);
     }
     // Off by default (#1770); `1` shows the sniper scope the player saw.
@@ -288,11 +295,17 @@ pub fn install() {
     {
         use crate::crosshair_outline as outline;
         use crate::crosshair_scale as scale;
+        use crate::pov_crosshair_gap as pov_gap;
         use crate::spec_xray::colour;
         if let Some(pixel_perfect) =
             register(scale::PIXEL_PERFECT.name, scale::PIXEL_PERFECT_DEFAULT)
         {
             scale::PIXEL_PERFECT.set_cvar(pixel_perfect);
+        }
+        // Off by default: a moving crosshair changes a POV demo's look
+        // (#1823).
+        if let Some(dynamic) = register(pov_gap::NAME, pov_gap::DEFAULT) {
+            pov_gap::DYNAMIC.set_cvar(dynamic);
         }
         if let Some(size) = register(outline::SIZE_NAME, "0") {
             outline::SIZE.set(size);
@@ -321,9 +334,43 @@ pub fn install() {
     if let Some(cvar) = register(crate::map_light::NAME, "1") {
         crate::map_light::SETTING.set_cvar(cvar);
     }
-    // On by default: a demo on the map's own build is never changed (#1540).
-    if let Some(cvar) = register(crate::map_old_build::NAME, "1") {
+    // Off by default (#1822); `1` redraws a demo recorded on an older build
+    // of its map (#1540).
+    if let Some(cvar) = register(crate::map_old_build::NAME, "0") {
         crate::map_old_build::SETTING.set_cvar(cvar);
+    }
+    // Every change to a demo's picture is opt-in, each with its own switch
+    // (#1822). Each is read where its fix acts: the lightmap detour and
+    // flush at a map load or gamma change, the sprite upload patch by
+    // `sprite_blend::poll`, the rest every frame. The two a map load reads
+    // start at their saved value (`studio_panel::READ_AT_START`): the saved
+    // settings are otherwise applied at the first frame, after a demo named
+    // at launch has loaded its map.
+    let lightmap_gamma = crate::studio_panel::start_value(crate::lightmap_gamma::NAME);
+    if let Some(cvar) = register(crate::lightmap_gamma::NAME, &lightmap_gamma) {
+        crate::lightmap_gamma::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::lightmap_rebuild::NAME, "0") {
+        crate::lightmap_rebuild::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::env_models::NAME, "0") {
+        crate::env_models::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::spectator_hud::NAME, "0") {
+        crate::spectator_hud::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::spectator_chase_pvs::NAME, "0") {
+        crate::spectator_chase_pvs::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::pov_map_keys::NAME, "0") {
+        crate::pov_map_keys::SETTING.set_cvar(cvar);
+    }
+    let sprite_blend = crate::studio_panel::start_value(crate::sprite_blend::NAME);
+    if let Some(cvar) = register(crate::sprite_blend::NAME, &sprite_blend) {
+        crate::sprite_blend::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::weapon_list::NAME, "0") {
+        crate::weapon_list::SETTING.set_cvar(cvar);
     }
     for family in crate::map_sounds::Family::ALL {
         if let Some(mute) = register(family.setting(), "0") {

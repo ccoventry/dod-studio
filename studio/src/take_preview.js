@@ -156,7 +156,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
   /** Stops the pass (Delete Take is about to move takes). */
   function pause() {
     paused = true;
-    if (running) cancel().catch(() => {});
+    if (running) cancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   }
 
   function resume() {

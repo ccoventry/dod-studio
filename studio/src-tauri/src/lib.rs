@@ -76,6 +76,7 @@ mod scan_manager;
 mod settings_backup;
 mod settings_cmd;
 mod settings_keep;
+mod settings_load;
 mod settings_manager;
 mod settings_migrations;
 mod take_checks_manager;
@@ -289,6 +290,7 @@ pub fn run() {
             players_tab::add_crosshair_file,
             players_tab::set_player_overrides,
             players_tab::take_pov_own_spray_notice,
+            settings_cmd::take_hints_follow_ah_notice,
             executable_paths_cmd::link_hlae_ffmpeg,
             analyzer_cmd::analyze_demo_full,
             analyzer_cmd::get_weapon_display_names,
@@ -362,6 +364,7 @@ pub fn run() {
             settings_cmd::get_settings,
             settings_cmd::save_settings,
             settings_cmd::take_unread_settings_notice,
+            settings_cmd::take_settings_reset_notice,
             settings_cmd::builtin_command_profiles,
             project_session_cmd::save_project_session,
             project_session_cmd::load_project_session,

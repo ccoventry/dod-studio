@@ -279,6 +279,55 @@ fn test_old_console_names_migrate_on_load() {
     assert!(!AppSettings::default().migrate_console_names());
 }
 
+/// #1847: `ds_view_use_cl_bob` (shipped in 0.2.0 and 0.2.1) moves to
+/// `ds_view_follow_cl_bob` in every list at load, in any case, and the
+/// pre-#555 name goes straight to the newest one. Clean clips applied to
+/// Initial Commands before the rename matches the built-in one after it.
+#[test]
+fn the_old_bob_name_moves_to_follow_cl_bob_on_load() {
+    let scheduled = |command: &str| CustomCommandPayload {
+        command: command.to_string(),
+        relation: "After".to_string(),
+        offset_seconds: 0.5,
+    };
+    let clean_clips = crate::builtin_profiles::builtin_command_profiles()
+        .into_iter()
+        .find(|p| p.name == crate::builtin_profiles::CLEAN_CLIPS_PROFILE)
+        .expect("Clean clips")
+        .init_commands;
+    let applied_before: Vec<String> = clean_clips
+        .iter()
+        .map(|l| l.replace("ds_view_follow_cl_bob", "ds_view_use_cl_bob"))
+        .collect();
+    assert_ne!(applied_before, clean_clips);
+    let mut settings = AppSettings {
+        init_commands: applied_before,
+        custom_commands: vec![scheduled("DS_View_Use_Cl_Bob 0")],
+        command_profiles: vec![CommandProfile {
+            name: "Mine".to_string(),
+            init_commands: vec!["dodstudio_pov_live_bob 1".to_string()],
+            custom_commands: vec![scheduled("ds_view_use_cl_bob 1;cl_bob 0.02")],
+        }],
+        ..AppSettings::default()
+    };
+
+    assert!(settings.migrate_and_log(|_| {}));
+    assert_eq!(settings.init_commands, clean_clips);
+    assert_eq!(
+        settings.custom_commands[0].command,
+        "ds_view_follow_cl_bob 0"
+    );
+    assert_eq!(
+        settings.command_profiles[0].init_commands,
+        ["ds_view_follow_cl_bob 1"]
+    );
+    assert_eq!(
+        settings.command_profiles[0].custom_commands[0].command,
+        "ds_view_follow_cl_bob 1;cl_bob 0.02"
+    );
+    assert!(!settings.migrate_console_names());
+}
+
 #[test]
 fn test_default_settings_serialize_and_deserialize_roundtrip() {
     let original = AppSettings::default();
@@ -446,6 +495,98 @@ fn a_fresh_install_saves_no_profiles() {
     assert!(again.builtin_profile_notice.is_empty());
 }
 
+/// #1820: a fresh install plays demos as the stock game does, so it starts
+/// with no Initial Commands and the decal flush off, migrations included.
+#[test]
+fn a_fresh_install_starts_with_no_initial_commands_and_the_flush_off() {
+    let mut fresh = AppSettings::default();
+    let _ = fresh.migrate();
+    assert!(fresh.init_commands.is_empty());
+    assert!(!fresh.decal_flush);
+    // Saved and read back, it stays that way.
+    let json = serde_json::to_string(&fresh).unwrap();
+    let restored = crate::settings_keep::read(&json).expect("a fresh install's file");
+    assert!(restored.init_commands.is_empty());
+    assert!(!restored.decal_flush);
+}
+
+/// #1820 changes fresh installs only: a file saved with the old first-run
+/// lines and the flush on keeps them, and a file from before the flush
+/// setting existed keeps the flush on it captured with.
+#[test]
+fn saved_initial_commands_and_flush_survive_the_new_defaults() {
+    let mut old: AppSettings = crate::settings_keep::read(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0,
+            "decal_flush": true, "init_commands": ["r_decals 256", "mirv_fov 90"]}"#,
+    )
+    .expect("a file saved by an older build");
+    let _ = old.migrate();
+    assert_eq!(old.init_commands, ["r_decals 256", "mirv_fov 90"]);
+    assert!(old.decal_flush);
+
+    let before_the_flush: AppSettings = crate::settings_keep::read(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0}"#,
+    )
+    .expect("a file from before decal_flush existed");
+    assert!(before_the_flush.decal_flush);
+
+    let turned_off: AppSettings = crate::settings_keep::read(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0,
+            "decal_flush": false, "init_commands": []}"#,
+    )
+    .expect("a file that emptied the list and turned the flush off");
+    assert!(!turned_off.decal_flush);
+    assert!(turned_off.init_commands.is_empty());
+}
+
+/// #1820 review: a settings file that exists but isn't JSON loads a fresh
+/// install's settings, names the file and the copy the next save makes in
+/// the log line, raises the reset toast once, and the save does keep a copy.
+#[test]
+fn an_unreadable_settings_file_resets_says_so_and_is_copied_on_save() {
+    use crate::settings_load::{Loaded, fresh_after_unreadable, read_file};
+    let dir = crate::test_support::Scratch::new("settings_unreadable_reset");
+    let path = dir.path().join("settings.json");
+    assert!(matches!(read_file(&path), Loaded::Missing));
+
+    std::fs::write(&path, b"this is not json").unwrap();
+    let Loaded::Unreadable(line) = read_file(&path) else {
+        panic!("a non-JSON file must read as unreadable");
+    };
+    assert!(line.contains(&path.display().to_string()), "{line}");
+    assert!(line.contains("settings.unreadable.json"), "{line}");
+
+    let mut fresh = fresh_after_unreadable();
+    assert!(fresh.init_commands.is_empty());
+    assert!(!fresh.decal_flush);
+    assert!(fresh.kept.take_reset_notice(), "the toast is raised once");
+    assert!(!fresh.kept.take_reset_notice(), "and only once");
+
+    fresh.save_to(&path, "0.0.0-test").unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("settings.unreadable.json")).unwrap(),
+        b"this is not json"
+    );
+    assert!(matches!(read_file(&path), Loaded::Read(_)));
+}
+
+/// A blank file has nothing to copy, so the line says the next save
+/// replaces it rather than naming a copy that never appears.
+#[test]
+fn a_blank_settings_file_names_no_copy() {
+    use crate::settings_load::{Loaded, read_file};
+    let dir = crate::test_support::Scratch::new("settings_blank_reset");
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, b"  \n").unwrap();
+    let Loaded::Unreadable(line) = read_file(&path) else {
+        panic!("a blank file must read as unreadable");
+    };
+    assert!(!line.contains("settings.unreadable.json"), "{line}");
+}
+
 /// #911: settings migration 2 copied Clean clips into the file as an
 /// editable profile. An unchanged copy goes (the built-in one replaces
 /// it); a changed one stays as "Clean clips (mine)", with the notice.
@@ -554,60 +695,110 @@ const FIRST_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90", "ds_spec_matc
     "ds_player_hide_hand_signals 0", "ds_sound_mute_voice_commands 0",
     "ds_map_allow_shaders 0"]"#;
 
-/// #1770: the load step hands migration 4's line to the activity log, the
-/// only word a user gets that their Initial Commands changed, and asks for
-/// a save; a second load logs nothing.
+/// #1819: a file from before migration 5 gets the one-time hints notice,
+/// asks for a save, and keeps its lists: no list is rewritten (migration 4, #1770's hint line, is gone)
+/// but for the renamed names (`ds_view_use_cl_bob`, #1847).
 #[test]
-fn a_migration_note_reaches_the_log() {
-    let mut settings = file_with_init_commands(3, FIRST_CLEAN_CLIPS);
-    let mut logged = Vec::new();
-    let save = settings.migrate_and_log(|line| logged.push(line.to_owned()));
-    assert!(save);
-    assert_eq!(
-        logged,
-        vec![crate::messages::settings::clean_clips_hints_added(2)]
-    );
-
-    let mut again = Vec::new();
-    let save_again = settings.migrate_and_log(|line| again.push(line.to_owned()));
-    assert!(!save_again);
-    assert!(again.is_empty(), "{again:?}");
-}
-
-/// #1770: Initial Commands applied from the first Clean clips (no hint line)
-/// gain `ds_hud_hide_hints 1` once, with a log line; a later file or a list
-/// of the user's own is left alone.
-#[test]
-fn migration_4_adds_hint_hiding_to_an_old_clean_clips_list() {
-    let file = file_with_init_commands;
-    let shipped = FIRST_CLEAN_CLIPS;
-
-    let mut old = file(3, shipped);
-    let notes = old.migrate();
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    for list in [&old.init_commands, &old.command_profiles[0].init_commands] {
-        let at = list.iter().position(|c| c == "ds_hud_hide_hints 1");
-        assert_eq!(at, Some(8), "{list:?}");
-    }
-    assert_eq!(old.settings_migrations, MIGRATIONS);
-    // Run again (a later load): nothing more.
-    assert!(old.migrate().is_empty());
-
-    // A file that already had migration 4 keeps its list as it is.
-    let mut done = file(4, shipped);
-    assert!(done.migrate().is_empty());
-    assert!(
-        !done
+fn migration_5_sets_the_hints_notice_and_rewrites_no_list() {
+    for migrations in [3, 4] {
+        let mut settings = file_with_init_commands(migrations, FIRST_CLEAN_CLIPS);
+        let before: Vec<String> = settings
             .init_commands
             .iter()
-            .any(|c| c == "ds_hud_hide_hints 1")
-    );
+            .map(|c| native::game_config::console_prefix::migrated(c).unwrap_or_else(|| c.clone()))
+            .collect();
+        let mut logged = Vec::new();
+        assert!(settings.migrate_and_log(|line| logged.push(line.to_owned())));
+        assert!(settings.hints_follow_ah_notice, "from {migrations}");
+        assert!(logged.is_empty(), "{logged:?}");
+        assert_eq!(settings.init_commands, before);
+        assert_eq!(settings.command_profiles[0].init_commands, before);
+        assert_eq!(settings.settings_migrations, MIGRATIONS);
 
-    // A list of the user's own.
-    let mut own = file(
-        3,
-        r#"["r_decals 256", "mirv_fov 90", "ds_spec_match_pov 1"]"#,
+        // A later load: nothing more to save.
+        assert!(!settings.migrate_and_log(|_| {}));
+    }
+}
+
+/// Clean clips as it last shipped with `ds_hud_hide_hints 1`, before #1819
+/// (the current version with both names renamed since).
+const LAST_HIDE_HINTS_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90",
+    "ds_spec_match_pov 1", "ds_spec_hide_hltv_messages 1", "ds_spec_hide_bars 1",
+    "ds_spec_deathcam 0", "ds_spec_hide_text 1", "ds_hud_hide_scoreboard 1",
+    "ds_hud_hide_voice_menus 1", "ds_hud_hide_hints 1", "ds_hud_hide_crosshair 0",
+    "ds_hud_hide_map_text 1", "ds_hud_hide_clan_text 1", "ds_hud_hide_center_text 1",
+    "ds_hud_show_scope 1", "ds_hud_overview_players 0", "ds_hud_overview_team_marker 0",
+    "ds_hud_overview_hide_speaker 0", "ds_view_use_cl_bob 1",
+    "ds_view_hide_headshot_red_screen 1", "ds_view_hide_screen_shake 1",
+    "ds_player_hide_hand_signals 0", "ds_sound_mute_voice_commands 0",
+    "ds_sound_mute_victory_music 0", "ds_sound_mute_flag_capture 0",
+    "ds_map_allow_shaders 0"]"#;
+
+/// An unchanged "Clean clips" copy of a version with `ds_hud_hide_hints 1` is
+/// dropped through the whole load, with no "(mine)" notice (#1819). Copies
+/// and shipped versions are compared after renames (#1847), so this holds
+/// whether the built-in copies are sorted out before `migrate_console_names`
+/// renames the lines or after.
+#[test]
+fn an_unchanged_hide_hints_clean_clips_copy_is_dropped_on_load() {
+    for bob in ["ds_view_use_cl_bob 1", "ds_view_use_cl_bob 0"] {
+        let lines = LAST_HIDE_HINTS_CLEAN_CLIPS.replace("ds_view_use_cl_bob 1", bob);
+        let mut settings: AppSettings = serde_json::from_str(&format!(
+            r#"{{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6,
+            "settings_migrations": 4, "command_profile_active": "Clean clips",
+            "command_profiles": [{{"name": "FOTW", "init_commands": ["mirv_fov 100"]}},
+                {{"name": "Clean clips", "init_commands": {lines}}}]}}"#
+        ))
+        .expect("a settings file");
+        assert!(settings.migrate_and_log(|_| {}));
+        let names: Vec<_> = settings
+            .command_profiles
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(names, ["FOTW"], "{bob}");
+        assert!(settings.builtin_profile_notice.is_empty(), "{bob}");
+    }
+}
+
+/// A file that already had migration 5, and a fresh install, get no notice.
+#[test]
+fn the_hints_notice_is_not_for_a_new_or_current_file() {
+    let mut current = file_with_init_commands(MIGRATIONS, FIRST_CLEAN_CLIPS);
+    let _ = current.migrate();
+    assert!(!current.hints_follow_ah_notice);
+    let mut fresh = AppSettings::default();
+    let _ = fresh.migrate();
+    assert!(!fresh.hints_follow_ah_notice);
+}
+
+/// #1819: every file from before migration 5 gets the hints notice, whether
+/// or not a list held the old name; `lists_hold_old_hints_name` (in any case)
+/// only picks the activity-log line, and another rename is not the old name.
+#[test]
+fn every_file_before_migration_5_gets_the_hints_notice() {
+    let held = file_with_init_commands(4, r#"["DS_HUD_HIDE_HINTS 1"]"#);
+    assert!(held.lists_hold_old_hints_name());
+    let other_rename = file_with_init_commands(4, r#"["dodstudio_hide_scoreboard 1"]"#);
+    assert!(!other_rename.lists_hold_old_hints_name());
+    let clean = file_with_init_commands(4, FIRST_CLEAN_CLIPS);
+    assert!(!clean.lists_hold_old_hints_name());
+    for mut settings in [held, other_rename, clean] {
+        let _ = settings.migrate_and_log(|_| {});
+        assert!(settings.hints_follow_ah_notice);
+    }
+}
+
+/// #1819: an old Initial Commands line `ds_hud_hide_hints 1` moves to the
+/// setting that kept the name's other half, the MG prompt's.
+#[test]
+fn the_old_hint_name_moves_to_the_mg_prompt_setting() {
+    let mut settings = file_with_init_commands(MIGRATIONS, r#"["ds_hud_hide_hints 1"]"#);
+    assert!(settings.migrate_console_names());
+    assert_eq!(settings.init_commands, ["ds_hud_hide_mg_hint 1"]);
+    assert_eq!(
+        settings.command_profiles[0].init_commands,
+        ["ds_hud_hide_mg_hint 1"]
     );
-    assert!(own.migrate().is_empty());
-    assert_eq!(own.init_commands.len(), 3);
 }

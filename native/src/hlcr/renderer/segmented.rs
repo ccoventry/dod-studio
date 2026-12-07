@@ -38,7 +38,7 @@ use super::segment_runs::{SegmentRun, Step, render_segment, run_segments};
 use super::thread_share::SegmentThreads;
 use super::{LEARNED_RATE_MARGIN, RenderJob, RenderUpdate, RoomAsk, remove_partial_output};
 use crate::hlcr::config::RenderCodec;
-use crate::hlcr::scanner::ClipData;
+use crate::hlcr::scanner::{ClipData, ClipType};
 use crate::messages::render as msg;
 
 /// The folder in each export folder that holds renders' segments.
@@ -92,7 +92,7 @@ pub(super) fn take_facts(clip: &ClipData, codec: RenderCodec, fps_used: u32) -> 
         .and_then(|wav| crate::hlcr::take_length::wav_seconds(&take_folder.join(wav)));
     TakeFacts {
         codec,
-        is_hud: clip.clip_type == "hud_only",
+        is_hud: clip.clip_type == ClipType::HudOnly,
         frame_count: clip.frame_count,
         pictures,
         wav_seconds,

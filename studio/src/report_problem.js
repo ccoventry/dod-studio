@@ -400,8 +400,7 @@ export function startProblemReport() {
     saveZip: saveProblemReport,
     // A failure reaches openGitHub, which shows it in the dialog.
     openIssue: (url) => openUrl(url),
-    // revealInExplorer toasts its own failure.
-    revealFile: (path) => revealInExplorer(path).catch(() => {}),
+    revealFile: (path) => revealInExplorer(path).catch(() => {}), // revealInExplorer already toasts and logs the failure
     copyText: (text) => navigator.clipboard.writeText(text),
     log: logFrontendEvent,
     now: () => new Date(),

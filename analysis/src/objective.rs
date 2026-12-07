@@ -85,6 +85,7 @@ pub struct Objectives {
 pub struct Flag {
     /// The area index `SetObj`, `StartProg` and `CancelProg` use.
     pub area_index: u8,
+    /// The flag's entity index, when `InitObj` named one.
     pub entity_index: Option<u16>,
 
     /// Overview-map position, from `InitObj`.
@@ -101,6 +102,7 @@ pub struct Flag {
 /// One completed flag capture.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct FlagCapture {
+    /// When the capture completed.
     pub time: GameTime,
 
     /// Display name from `CapMsg`: a literal name or a map token such as
@@ -152,12 +154,16 @@ impl FlagCapture {
 /// One timed capture attempt, from `StartProg` to whatever ended it.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct CaptureAttempt {
+    /// Index of the capture area the attempt was at.
     pub area_index: u8,
 
     /// The attacking team.
     pub team: Team,
+    /// When the attempt started.
     pub started: GameTime,
+    /// When it ended, or none while it was still running.
     pub ended: Option<GameTime>,
+    /// How it ended.
     pub outcome: AttemptOutcome,
 
     /// For a cancelled attempt, what cancelled it as far as the demo shows
@@ -172,7 +178,10 @@ pub struct CaptureAttempt {
 pub enum CancelCause {
     /// A defender killed one of the attacking team within [BREAK_WINDOW]
     /// before the cancel: a cap break, credited to that defender.
-    Break { breaker: PlayerGlobalId },
+    Break {
+        /// The defender who made the kill.
+        breaker: PlayerGlobalId,
+    },
 
     /// An attacker died within the window, but not by a defender's hand:
     /// killed by a teammate, the world or themselves, or by a player whose
@@ -314,6 +323,7 @@ pub(crate) fn recount_cancels(
     Ok(tally)
 }
 
+/// How a capture attempt ended.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AttemptOutcome {
     /// Still running when the demo ended.
@@ -371,6 +381,7 @@ impl Objectives {
             .count()
     }
 
+    /// The flag at `area_index`, if the map has one.
     pub fn flag(&self, area_index: u8) -> Option<&Flag> {
         self.flags.iter().find(|f| f.area_index == area_index)
     }

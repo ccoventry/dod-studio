@@ -45,14 +45,27 @@
 //!
 //! First person and free roaming already keep `simorg` on the camera, and a
 //! POV demo or a game joined as a player is not spectate-only, so all of
-//! those are left alone. On by default, since it only restores what the camera can see;
-//! `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for a session.
+//! those are left alone.
+//!
+//! Its own switch, [`NAME`], off by default: it changes what a chase camera
+//! draws, and every change to a demo's picture is opt-in (#1822). Read every
+//! frame, so it can be switched mid-demo. `GOLDSRC_HOOKS_CHASE_PVS=0` turns it
+//! off for a session, whatever the cvar says.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine::{self, RefParamsPartial};
+use crate::names::console_name;
+use crate::setting::Setting;
 
-/// Whether to act at all -- `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off.
+/// The switch: 1 culls a chase camera's entities from the camera.
+pub const NAME: &str = console_name!("spec_fix_chase_culling");
+
+/// The cvar, or its default (off) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, false);
+
+/// Whether to act at all -- `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for the
+/// session, whatever [`SETTING`] says.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Whether the first chase frame has been reported, so it is said once.
@@ -83,7 +96,7 @@ pub unsafe fn is_main_view(pparams: *const RefParamsPartial) -> bool {
 /// Safety: `pparams` is the engine's `ref_params_s` for this view, valid for
 /// the call, or null.
 pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial, main_view: bool) {
-    if pparams.is_null() || !ENABLED.load(Ordering::Relaxed) {
+    if pparams.is_null() || !ENABLED.load(Ordering::Relaxed) || !SETTING.on() {
         return;
     }
     let Some(engfuncs) = engine::engfuncs() else {
@@ -108,6 +121,12 @@ pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial, main_view: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1822.
+    #[test]
+    fn off_by_default() {
+        assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn only_the_main_view_of_a_chase_camera_in_an_hltv_demo() {

@@ -183,8 +183,8 @@ fn status_text() -> String {
     if ex_interp::active() != 0 && ex_interp::active() != ex_interp::STOCK_MS {
         lines.push(format!("interpolation: {}", ex_interp::status()));
     }
-    // Always shown once installed: it is on by default, and "did it ever
-    // catch anything?" is the question a crash-free session raises.
+    // Always shown once installed, with the switch's state: "did it ever
+    // catch anything?" is the question a session raises.
     if let Some(lighting) = crate::lightmap_gamma::status_line() {
         lines.push(lighting);
     }
@@ -313,6 +313,9 @@ fn status_text() -> String {
     }
     if let Some(hints) = crate::hint_panel::status_line() {
         lines.push(hints);
+    }
+    if let Some(mg_hint) = crate::mg_reload_hint::status_line() {
+        lines.push(mg_hint);
     }
     if let Some(plugin_text) = crate::plugin_text::status_line() {
         lines.push(plugin_text);
