@@ -349,20 +349,50 @@ pub fn activity_log_dir() -> std::path::PathBuf {
 /// from a genuine capture that failed. It also means `cargo test` silently
 /// mutates a user file outside the repo. See issue #64.
 ///
-/// Two ways in. `DOD_STUDIO_LOG_DIR` redirects it for anyone who needs it —
-/// an integration test, a packaging check, someone reproducing a bug without
-/// stamping on their real record — and a `cfg(test)` build redirects itself.
-/// The env var is checked first so a test binary compiled *without* `cfg(test)`
-/// (an integration test, or another crate's tests linking this one as an
-/// ordinary dependency) can still be pointed somewhere safe.
+/// Three ways in. `DOD_STUDIO_LOG_DIR` redirects it for anyone who needs it —
+/// a packaging check, someone reproducing a bug without stamping on their
+/// real record — a `cfg(test)` build redirects itself, and so does a debug
+/// binary cargo built as a test (see [`running_as_cargo_test_binary`]), which
+/// covers integration tests and other crates' tests that link this one
+/// without `cfg(test)` (#1867). The env var is checked first so any of them
+/// can be pointed somewhere more specific. Examples, doctests, any
+/// un-hashed exe a test starts, and a `--release` test run of anything but
+/// this crate's unit tests are not covered and need the env var.
 fn redirected_log_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("DOD_STUDIO_LOG_DIR") {
         return Some(std::path::PathBuf::from(dir));
     }
-    if cfg!(test) {
+    if cfg!(test) || running_as_cargo_test_binary() {
         return Some(std::env::temp_dir().join("dod_studio_test_logs"));
     }
     None
+}
+
+/// Cargo names a test executable `<name>-<hash>`, the hash this many hex digits.
+const CARGO_TEST_HASH_HEX_DIGITS: usize = 16;
+
+/// Whether this process is a debug binary cargo built as a test, so a test
+/// that logs without setting the env var cannot reach the user's log. Only a
+/// debug build can match: a shipped (release) exe never redirects its log,
+/// whatever it is called. The file name is the signal because `cfg(test)` is
+/// off in this crate for `native/tests/*.rs` and for other crates' tests, and
+/// a `deps/` folder is not reliable (CI's cargo keeps test binaries elsewhere).
+fn running_as_cargo_test_binary() -> bool {
+    cfg!(debug_assertions)
+        && std::env::current_exe()
+            .ok()
+            .is_some_and(|exe| is_cargo_test_exe(&exe))
+}
+
+fn is_cargo_test_exe(exe: &std::path::Path) -> bool {
+    exe.file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.rsplit_once('-'))
+        .is_some_and(|(name, hash)| {
+            !name.is_empty()
+                && hash.len() == CARGO_TEST_HASH_HEX_DIGITS
+                && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
 }
 
 /// Path `log_markdown` is currently writing to — one file per calendar day
@@ -512,6 +542,31 @@ mod activity_log_tests {
             !activity_log_path().starts_with(&real),
             "the log file landed inside the user's own log directory"
         );
+    }
+
+    #[test]
+    fn cargos_hashed_test_executables_are_test_binaries_and_the_app_is_not() {
+        use std::path::Path;
+        assert!(is_cargo_test_exe(Path::new(
+            "target/debug/deps/render_exit-0123456789abcdef.exe"
+        )));
+        assert!(!is_cargo_test_exe(Path::new(
+            "target/debug/desktop-studio.exe"
+        )));
+        assert!(!is_cargo_test_exe(Path::new(
+            "target/debug/dod-studio-cli.exe"
+        )));
+        assert!(!is_cargo_test_exe(Path::new(
+            "target/debug/preview_cli.exe"
+        )));
+        // Stamped or oddly cased names are not cargo's: lower-case hex only, a name before it.
+        assert!(!is_cargo_test_exe(Path::new(
+            "dod-studio-0123456789ABCDEF.exe"
+        )));
+        assert!(!is_cargo_test_exe(Path::new("-0123456789abcdef.exe")));
+        assert!(!is_cargo_test_exe(Path::new(
+            "dod-studio-0123456789abcde.exe"
+        )));
     }
 
     #[test]
