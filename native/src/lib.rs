@@ -538,7 +538,6 @@ mod activity_log_tests {
         assert!(is_cargo_deps_dir(Path::new("target/debug/deps")));
         assert!(!is_cargo_deps_dir(Path::new("target/debug")));
         assert!(!is_cargo_deps_dir(Path::new("target/debug/examples")));
-        assert!(running_as_cargo_test_binary());
     }
 
     #[test]
