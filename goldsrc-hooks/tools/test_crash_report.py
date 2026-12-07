@@ -2,13 +2,17 @@
 
 usage: python -I test_crash_report.py
 """
+import contextlib
+import io
 import os
 import sys
 import unittest
+from unittest import mock
 
 # `python -I` leaves the script folder off sys.path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import crash_report
 from crash_report import SLOW_LOAD_WHERE, known, log_crashes
 
 START = "[02:49:17.271] [dodstudio_goldsrc_hooks] goldsrc-hooks worker thread started"
@@ -62,6 +66,32 @@ class KnownHookReadTests(unittest.TestCase):
 
     def test_a_hook_dll_crash_with_no_detail_is_not_known(self):
         self.assertTrue(known("dodstudio_goldsrc_hooks.dll+0x10", None).startswith("NOT KNOWN"))
+
+
+# The ucrtbase crash found by #1827's R&D (#1851): the fault is in ucrtbase, called from hw.dll.
+UCRT_CRASH = ("[02:10:05.000] [demo   135.830] [dodstudio_goldsrc_hooks] CRASH: access violation at "
+              "ucrtbase.dll+0x61cc6 (0x7ffa12341cc6) -- reading 0x25")
+UCRT_FRAME = ("[02:10:05.001] [demo   135.830] [dodstudio_goldsrc_hooks] CRASH:   [esp+0x10] "
+              "hw.dll+0x53b8e2")
+
+
+class MainReportTests(unittest.TestCase):
+    def run_main(self, crashes, errors):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["crash_report.py", "--game", "x"]),                 mock.patch.object(crash_report, "hook_crashes", return_value=crashes),                 mock.patch.object(crash_report, "engine_errors", return_value=errors),                 contextlib.redirect_stdout(out):
+            crash_report.main()
+        return out.getvalue()
+
+    def test_a_ucrtbase_crash_called_from_hw_dll_is_reported_not_a_traceback(self):
+        crashes = log_crashes([UCRT_CRASH, UCRT_FRAME], "2026-12-07", 8)
+        text = self.run_main(crashes, {})
+        self.assertIn("ucrtbase.dll+0x61cc6", text)
+        self.assertIn("NOT KNOWN YET", text)
+        self.assertIn("hw.dll", text.split("call stack runs through:")[1])
+
+    def test_an_engine_error_is_reported_with_its_known_note(self):
+        text = self.run_main([], {"Cannot continue without model x": ["demo1"]})
+        self.assertIn("a demo needs a file that is missing", text)
 
 
 if __name__ == "__main__":

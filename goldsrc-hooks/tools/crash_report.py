@@ -327,9 +327,9 @@ def main():
     for msg, demos in sorted(errors.items(), key=lambda kv: -len(kv[1])):
         named = collections.Counter(d or "(demo unknown)" for d in demos)
         print(f"\n{msg}  x{len(demos)}")
-        known = [note for key, note in KNOWN_ERRORS.items() if key in msg]
-        if known:
-            print(f"  ({known[0]})")
+        notes = [note for key, note in KNOWN_ERRORS.items() if key in msg]
+        if notes:
+            print(f"  ({notes[0]})")
         for d, n in named.most_common(5):
             print(f"  {d}" + (f" x{n}" if n > 1 else ""))
 
