@@ -248,19 +248,19 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_hide_voice_menus: hide the numbered voice-command and hand-signal menus a POV demo's player opened."
 	}
-	"cvar_ds_hud_hide_hints"
+	"cvar_ds_hud_hide_mg_hint"
 	{
 		"ControlName"		"CheckButton"
-		"fieldName"		"cvar_ds_hud_hide_hints"
+		"fieldName"		"cvar_ds_hud_hide_mg_hint"
 		"xpos"		"262"
 		"ypos"		"208"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"Hide the hints and MG prompt"
+		"labelText"		"Hide the MG reload prompt"
 		"textAlignment"		"west"
-		"helptext"		"ds_hud_hide_hints: hide the auto-help hint box in the top-left corner and the machine gun's 'Deploy... to Reload!' prompt."
+		"helptext"		"ds_hud_hide_mg_hint: hide the MG's 'Deploy... to Reload!' prompt; _ah 0 hides the hint box."
 	}
 	"cvar_ds_hud_hide_teammate_info"
 	{

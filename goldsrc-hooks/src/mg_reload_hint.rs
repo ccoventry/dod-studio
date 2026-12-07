@@ -1,7 +1,9 @@
-//! The machine gun's "Deploy your machine gun to Reload!" prompt, hidden under
-//! `ds_hud_hide_hints` (#342): like the hint panel, it is the game teaching
-//! the recording player, and tells a viewer nothing about the footage.
-//! `hint_panel.rs` owns the cvar and calls [`poll`].
+//! `ds_hud_hide_mg_hint`: hide the machine gun's "Deploy your machine gun to
+//! Reload!" prompt (#342): it is the game teaching the recording player, and
+//! tells a viewer nothing about the footage. Off by default, so a demo shows
+//! it as the game does (#1770). It had the hint panel's cvar until #1819
+//! gave the hint panel to the viewer's `_ah`; its old name,
+//! `ds_hud_hide_hints`, is in `old_names.rs`.
 //!
 //! ## Where it comes from
 //!
@@ -43,7 +45,17 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;
 use crate::hw_call_site::{CALL_LEN, call_bytes, call_target};
+use crate::names::console_name;
 use crate::scan;
+use crate::setting::Cvar;
+
+pub const NAME: &str = console_name!("hud_hide_mg_hint");
+
+/// Off by default: the prompt is part of what the recording shows, and
+/// Studio changes nothing about a demo's look unless asked (#1770).
+pub const DEFAULT: &str = "0";
+
+pub static CVAR: Cvar = Cvar::new();
 
 /// The three colour pushes, the two positions, the key, the object and the
 /// call, with its `rel32` pinned, then `mov al, bl; pop esi; pop ebx; ret`.
@@ -207,8 +219,11 @@ fn apply(base: usize, hidden: bool) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Follows `ds_hud_hide_hints`. Called every frame from `hint_panel::poll`.
-pub fn poll(wanted: bool) {
+/// Follows `ds_hud_hide_mg_hint`. Called every frame from `commands::poll`.
+pub fn poll() {
+    let Some(wanted) = CVAR.try_on() else {
+        return;
+    };
     if wanted {
         TOUCHED.store(true, Ordering::Relaxed);
     } else if !TOUCHED.load(Ordering::Relaxed) {
@@ -241,21 +256,30 @@ pub fn poll(wanted: bool) {
     }
 }
 
-/// Part of `ds_hud_hide_hints`'s `ds_debug_status` line.
-pub fn status() -> String {
-    if HIDDEN_NOW.load(Ordering::Relaxed) {
+/// One line for `ds_debug_status`, once the cvar has been on.
+pub fn status_line() -> Option<String> {
+    if !TOUCHED.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(if HIDDEN_NOW.load(Ordering::Relaxed) {
         format!(
-            "the MG reload prompt is hidden ({} dropped this session)",
+            "{NAME} = 1 -- the MG reload prompt is hidden ({} dropped this session)",
             DROPPED.load(Ordering::Relaxed)
         )
     } else {
-        "the MG reload prompt shows".to_string()
-    }
+        format!("{NAME}: the MG reload prompt shows")
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The prompt shows as stock unless asked to hide (#1770).
+    #[test]
+    fn the_prompt_shows_by_default() {
+        assert_eq!(DEFAULT, "0");
+    }
 
     #[test]
     fn the_pattern_parses_and_indexes_the_key_and_the_call() {

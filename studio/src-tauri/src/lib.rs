@@ -290,6 +290,7 @@ pub fn run() {
             players_tab::add_crosshair_file,
             players_tab::set_player_overrides,
             players_tab::take_pov_own_spray_notice,
+            settings_cmd::take_hints_follow_ah_notice,
             executable_paths_cmd::link_hlae_ffmpeg,
             analyzer_cmd::analyze_demo_full,
             analyzer_cmd::get_weapon_display_names,

@@ -6,7 +6,7 @@ use crate::settings_manager::AppSettings;
 /// How many one-time changes to saved values exist; `migrate` runs the ones
 /// past a file's `settings_migrations`. The frontend saves settings without
 /// this field, so `save_settings` keeps the loaded value.
-pub const MIGRATIONS: u32 = 4;
+pub const MIGRATIONS: u32 = 5;
 
 impl AppSettings {
     /// Moves every hook console name from before #555 (`dodstudio_*`) in
@@ -80,22 +80,14 @@ impl AppSettings {
             // "Their own spray" left the POV fallback (#1322).
             self.pov_own_spray_notice = self.players.retire_own_fallback();
         }
-        if self.settings_migrations < 4 {
-            // An old Clean clips applied to Initial Commands or saved as a
-            // profile left the hint box to the hook, which shows it since
-            // #1770; such a list gets the line its later versions have.
-            let lists = std::iter::once(&mut self.init_commands).chain(
-                self.command_profiles
-                    .iter_mut()
-                    .map(|p| &mut p.init_commands),
-            );
-            let added = lists
-                .map(crate::builtin_profiles::add_hint_hiding_to_old_clean_clips)
-                .filter(|&added| added)
-                .count();
-            if added > 0 {
-                notes.push(crate::messages::settings::clean_clips_hints_added(added));
-            }
+        // Migration 4 added `ds_hud_hide_hints 1` to old Clean clips lists
+        // (#1770); it never reached a release, and #1819 gave the hint box
+        // to the viewer's `_ah`, so it does nothing now. No list is
+        // rewritten for `_ah`.
+        if self.settings_migrations < 5 {
+            // Hints in demos follow `_ah` since #1819: the Commands tab says
+            // so once (`settings_cmd::take_hints_follow_ah_notice`).
+            self.hints_follow_ah_notice = true;
         }
         // `max`: a file a newer build saved has run more of them, and
         // lowering the count would run that build's again after an upgrade

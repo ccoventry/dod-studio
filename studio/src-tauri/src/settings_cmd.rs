@@ -20,6 +20,21 @@ pub async fn get_settings(state: tauri::State<'_, SettingsManager>) -> Result<Ap
     .await
 }
 
+/// Whether the Commands tab still has to say that hints in demos follow
+/// `_ah` (#1819). True once: this clears the notice and saves that.
+#[tauri::command(async)]
+pub fn take_hints_follow_ah_notice(
+    state: tauri::State<'_, SettingsManager>,
+) -> Result<bool, String> {
+    let mut settings = lock_or_recover(&state.inner);
+    if !std::mem::take(&mut settings.hints_follow_ah_notice) {
+        return Ok(false);
+    }
+    native::log_markdown(messages::settings::HINTS_FOLLOW_AH);
+    settings.save()?;
+    Ok(true)
+}
+
 /// The settings values this build couldn't read, as paths into the settings
 /// file, the first time it is asked after the load; empty after that (#1623).
 /// They show their defaults and are kept in the file until changed.
@@ -65,6 +80,7 @@ pub async fn save_settings(
         // migration would run again at every start.
         settings.settings_migrations = guard.settings_migrations.max(settings.settings_migrations);
         settings.pov_own_spray_notice = guard.pov_own_spray_notice;
+        settings.hints_follow_ah_notice = guard.hints_follow_ah_notice;
         // Nor what this build can't read of the file, which the save puts
         // back (#1580).
         settings.kept = guard.kept.clone();

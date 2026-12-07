@@ -311,7 +311,7 @@ mod tests {
             crate::spectator_text::NAME,
             crate::plugin_text::NAME,
             crate::teammate_info::NAME,
-            crate::hint_panel::NAME,
+            crate::mg_reload_hint::NAME,
             crate::strafe_twitch::NAME,
             missing_shots::NAME,
             crate::own_blood::NAME,
@@ -372,7 +372,10 @@ mod tests {
     /// them at `0` as the game plays a demo (#1770): each name with the
     /// default it must be registered with, as the source spells both.
     const STOCK_LOOK: [(&str, &str); 2] = [
-        ("crate::hint_panel::NAME", "crate::hint_panel::DEFAULT"),
+        (
+            "crate::mg_reload_hint::NAME",
+            "crate::mg_reload_hint::DEFAULT",
+        ),
         ("crate::demo_scope::NAME", "crate::demo_scope::DEFAULT"),
     ];
 

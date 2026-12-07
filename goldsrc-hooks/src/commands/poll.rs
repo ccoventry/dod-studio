@@ -411,8 +411,11 @@ pub fn poll() {
     // hidden while ds_hud_hide_voice_menus is on, and every other menu while
     // ds_hud_hide_plugin_text is (after plugin_text::poll, which it reads).
     crate::voice_menus::poll();
-    // ds_hud_hide_hints: one code patch, byte-checked each frame.
+    // The hint box follows _ah in demo playback: one code patch,
+    // byte-checked each frame.
     crate::hint_panel::poll();
+    // ds_hud_hide_mg_hint: one call, byte-checked each frame.
+    crate::mg_reload_hint::poll();
     // Keeps the weapon list off screen in demo playback with hud_fastswitch 1:
     // one code byte, checked each frame.
     crate::weapon_list::poll();

@@ -17,8 +17,12 @@ import {
 import {
   mergeProfiles, savedProfiles, isBuiltinName, duplicateName, createBuiltinProfileNotice,
 } from './builtin_profiles.js';
+import { takeHintsFollowAhNotice } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+
+// A one-time notice worth reading: longer than a status toast.
+const HINTS_NOTICE_TOAST_MS = 15000;
 
 // Built-in profiles first, then the user's (mergeProfiles).
 let profiles = [];
@@ -194,6 +198,14 @@ export function initCommandProfiles({ getLists: get, applyLists: apply, onChange
     onDismiss: () => onProfilesChange(),
   });
   notice.set(noticeNames);
+
+  // #1819: hints in demos follow `_ah` now. Said once, the first time the
+  // Commands tab opens after the update.
+  $('.config-tab-btn[data-tab="tab-custom-commands"]')?.addEventListener('click', () => {
+    takeHintsFollowAhNotice().then((show) => {
+      if (show) showToast(STRINGS.CAPTURE_CONFIG.HINTS_FOLLOW_AH_NOTICE, 'info', HINTS_NOTICE_TOAST_MS);
+    });
+  }, { once: true });
 
   select?.addEventListener('change', (e) => {
     if (e.target.value) {

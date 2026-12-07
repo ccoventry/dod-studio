@@ -554,60 +554,47 @@ const FIRST_CLEAN_CLIPS: &str = r#"["r_decals 256", "mirv_fov 90", "ds_spec_matc
     "ds_player_hide_hand_signals 0", "ds_sound_mute_voice_commands 0",
     "ds_map_allow_shaders 0"]"#;
 
-/// #1770: the load step hands migration 4's line to the activity log, the
-/// only word a user gets that their Initial Commands changed, and asks for
-/// a save; a second load logs nothing.
+/// #1819: a file from before migration 5 gets the one-time Commands-tab
+/// notice that hints follow `_ah`, asks for a save, and keeps its lists:
+/// no list is rewritten (migration 4, #1770's hint line, is gone).
 #[test]
-fn a_migration_note_reaches_the_log() {
-    let mut settings = file_with_init_commands(3, FIRST_CLEAN_CLIPS);
-    let mut logged = Vec::new();
-    let save = settings.migrate_and_log(|line| logged.push(line.to_owned()));
-    assert!(save);
-    assert_eq!(
-        logged,
-        vec![crate::messages::settings::clean_clips_hints_added(2)]
-    );
+fn migration_5_sets_the_hints_notice_and_rewrites_no_list() {
+    for migrations in [3, 4] {
+        let mut settings = file_with_init_commands(migrations, FIRST_CLEAN_CLIPS);
+        let before = settings.init_commands.clone();
+        let mut logged = Vec::new();
+        assert!(settings.migrate_and_log(|line| logged.push(line.to_owned())));
+        assert!(settings.hints_follow_ah_notice, "from {migrations}");
+        assert!(logged.is_empty(), "{logged:?}");
+        assert_eq!(settings.init_commands, before);
+        assert_eq!(settings.command_profiles[0].init_commands, before);
+        assert_eq!(settings.settings_migrations, MIGRATIONS);
 
-    let mut again = Vec::new();
-    let save_again = settings.migrate_and_log(|line| again.push(line.to_owned()));
-    assert!(!save_again);
-    assert!(again.is_empty(), "{again:?}");
+        // A later load: nothing more to save.
+        assert!(!settings.migrate_and_log(|_| {}));
+    }
 }
 
-/// #1770: Initial Commands applied from the first Clean clips (no hint line)
-/// gain `ds_hud_hide_hints 1` once, with a log line; a later file or a list
-/// of the user's own is left alone.
+/// A file that already had migration 5, and a fresh install, get no notice.
 #[test]
-fn migration_4_adds_hint_hiding_to_an_old_clean_clips_list() {
-    let file = file_with_init_commands;
-    let shipped = FIRST_CLEAN_CLIPS;
+fn the_hints_notice_is_not_for_a_new_or_current_file() {
+    let mut current = file_with_init_commands(MIGRATIONS, FIRST_CLEAN_CLIPS);
+    let _ = current.migrate();
+    assert!(!current.hints_follow_ah_notice);
+    let mut fresh = AppSettings::default();
+    let _ = fresh.migrate();
+    assert!(!fresh.hints_follow_ah_notice);
+}
 
-    let mut old = file(3, shipped);
-    let notes = old.migrate();
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    for list in [&old.init_commands, &old.command_profiles[0].init_commands] {
-        let at = list.iter().position(|c| c == "ds_hud_hide_hints 1");
-        assert_eq!(at, Some(8), "{list:?}");
-    }
-    assert_eq!(old.settings_migrations, MIGRATIONS);
-    // Run again (a later load): nothing more.
-    assert!(old.migrate().is_empty());
-
-    // A file that already had migration 4 keeps its list as it is.
-    let mut done = file(4, shipped);
-    assert!(done.migrate().is_empty());
-    assert!(
-        !done
-            .init_commands
-            .iter()
-            .any(|c| c == "ds_hud_hide_hints 1")
+/// #1819: an old Initial Commands line `ds_hud_hide_hints 1` moves to the
+/// setting that kept the name's other half, the MG prompt's.
+#[test]
+fn the_old_hint_name_moves_to_the_mg_prompt_setting() {
+    let mut settings = file_with_init_commands(MIGRATIONS, r#"["ds_hud_hide_hints 1"]"#);
+    assert!(settings.migrate_console_names());
+    assert_eq!(settings.init_commands, ["ds_hud_hide_mg_hint 1"]);
+    assert_eq!(
+        settings.command_profiles[0].init_commands,
+        ["ds_hud_hide_mg_hint 1"]
     );
-
-    // A list of the user's own.
-    let mut own = file(
-        3,
-        r#"["r_decals 256", "mirv_fov 90", "ds_spec_match_pov 1"]"#,
-    );
-    assert!(own.migrate().is_empty());
-    assert_eq!(own.init_commands.len(), 3);
 }

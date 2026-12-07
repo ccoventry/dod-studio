@@ -166,7 +166,8 @@ queued text went through the vtable slot the old `vgui2print` hide stubbed:
   into `CHudVGUI2Print`'s own fields; the pixels are drawn later, when
   `CHudVGUI2Print::Draw` runs and reads that state. That call
   (`client+0x3c011`) is the only one that queues `Dod_mg_reload`, so since
-  #342 `ds_hud_hide_hints` points it at a filter that drops the prompt
+  #342 `ds_hud_hide_mg_hint` (`ds_hud_hide_hints` until #1819) points it
+  at a filter that drops the prompt
   (`goldsrc-hooks/src/mg_reload_hint.rs`) and leaves the rest of the element
   drawing.
 - A second queueing method (`client+0x3a830`, the same fields) takes every
@@ -209,7 +210,7 @@ number press still goes to the menu rather than to weapon selection:
 | `statusbar` | the aimed-at teammate's name and health | `ds_hud_hide_teammate_info` (this mechanism). `CHudStatusBar::Draw` (`+0x477a0`) returns at once while spectating (`+0xe88d4`) or dead, so the line only ever shows for a living POV player's teammate |
 | `menu` | `ShowMenu` text menus | `ds_hud_hide_voice_menus`, `ds_hud_hide_plugin_text` (above) |
 | `train` | tram controls | nothing: no map in use has trams |
-| `vgui2print` | queued centre text and the MG reload prompt | `ds_hud_hide_center_text`, `ds_spec_hide_text`, `ds_hud_hide_hints` (above) |
+| `vgui2print` | queued centre text and the MG reload prompt | `ds_hud_hide_center_text`, `ds_spec_hide_text`, `ds_hud_hide_mg_hint` (above) |
 
 The objective-icons element is coarser than its name suggests:
 `CObjectiveIcons::Draw` also owns the reinforcement-wave countdown clock (a
@@ -218,7 +219,7 @@ separate, internally-gated block inside the same function, distinct from
 the stub could not.
 
 None of this reaches the VGUI2 spectator bars (`goldsrc_spectator_bars.md`)
-or the auto-help panel (#286, `ds_hud_hide_hints`): those are not HUD
+or the auto-help panel (#286; in demos it follows `_ah`, #1819): those are not HUD
 elements. Nor the overview map, a mortar aiming HUD, or the sniper scope --
 see the five exclusions above, none of which turned out to be drawn by any
 `Draw` override at all.

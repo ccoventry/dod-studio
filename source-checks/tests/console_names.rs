@@ -28,7 +28,6 @@ const NEW_SINCE_555: &[&str] = &[
     "demo_forcehltv_now",
     "demo_show_load_progress",
     "hud_hide_center_text",
-    "hud_hide_hints",
     "hud_hide_plugin_text",
     "hud_hide_teammate_info",
     "hud_overview_hide_speaker",
@@ -82,7 +81,12 @@ fn every_new_name_is_one_the_hook_registers() {
         "names.rs no longer uses {PREFIX}"
     );
     for (old, new) in OLD_NAMES {
-        assert!(old.starts_with(OLD_PREFIX), "{old}");
+        // A `ds_` name renamed since #555 (#1819) keeps its old name too.
+        assert!(
+            old.starts_with(OLD_PREFIX) || old.starts_with(PREFIX),
+            "{old}"
+        );
+        assert_ne!(old, new);
         let suffix = new.strip_prefix(PREFIX).unwrap();
         assert!(
             code.contains(&format!("console_name!(\"{suffix}\")")),
