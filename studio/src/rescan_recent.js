@@ -24,7 +24,7 @@ import { durationTextMs } from './time_format.js';
 export const SKIP_OVER_SECS = 60;
 /** The start-up offer needs this many sessions to rescan: one alone is
  *  covered by its own prompt when it opens. The File menu item takes one. */
-export const MIN_SESSIONS_AT_STARTUP = 2;
+const MIN_SESSIONS_AT_STARTUP = 2;
 /** Each session's backup: `<name>.before-rescan-<date>.json`. */
 const RESCAN_BACKUP = { label: 'rescan', extension: 'json' };
 

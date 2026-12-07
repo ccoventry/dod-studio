@@ -16,20 +16,20 @@ import { cleanUseAs, cleanNameplate } from './player_alias.js';
 
 /** The fallback sprays offered, for POV and HLTV demos alike: one picture or
  *  no spray (#1322). */
-export const SPRAY_FALLBACKS = ['png', 'none'];
-export const CROSSHAIR_FALLBACKS = ['game', 'sprite'];
+const SPRAY_FALLBACKS = ['png', 'none'];
+const CROSSHAIR_FALLBACKS = ['game', 'sprite'];
 
 /** The sprite DoD ships, whose tile `cl_xhair_style` picks. */
-export const DEFAULT_CROSSHAIR_SPRITE = 'customXHair.spr';
+const DEFAULT_CROSSHAIR_SPRITE = 'customXHair.spr';
 /** DoD's crosshair grid: 4x4 tiles of 64x64 (docs/goldsrc_crosshair.md). */
-export const TILE_SIZE = 64;
+const TILE_SIZE = 64;
 export const GRID = 4;
 export const TILES = GRID * GRID;
 /** A row's spray value for "From the demo" (native::player_overrides::OWN_SPRAY). */
 export const OWN_SPRAY = 'own';
 /** The spray sizes offered: the longer side of a spray built from a PNG. */
 export const SPRAY_SIZES = [64, 96, 128];
-export const DEFAULT_SPRAY_SIZE = 64;
+const DEFAULT_SPRAY_SIZE = 64;
 
 /** The table as a settings file without one gets it (matches
  *  `PlayerTable::default()`). */

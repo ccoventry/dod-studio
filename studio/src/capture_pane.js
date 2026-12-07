@@ -141,7 +141,7 @@ const FIELDS_THAT_BECOME_COMMANDS = [
 /** Seconds of demo per frame while a batch fast-forwards (`host_framerate`),
  *  the settings' `fast_forward_speed`. Fixed, and no longer shown: batches
  *  skip straight to each clip, and fast-forward is only their fallback. */
-export const FAST_FORWARD_STEP = 0.05;
+const FAST_FORWARD_STEP = 0.05;
 let fastForwardStep = FAST_FORWARD_STEP;
 /** The saved value, kept as it is (settings_sync.js sets it on load). */
 export function setFastForwardStep(value) {

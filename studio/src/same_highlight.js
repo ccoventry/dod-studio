@@ -49,7 +49,7 @@ export const KILL_TIME_TOLERANCE_SECONDS = 0.02;
  *  one is named as the other's Split Maps piece. One lone kill with the same
  *  victim, weapon and time in two different matches is unlikely, not
  *  impossible; three is not a coincidence. */
-export const MIN_SHARED_KILLS = 3;
+const MIN_SHARED_KILLS = 3;
 
 /**
  * Which recording `demo` is, for "same recording type": `pov:<recorder>`
@@ -135,7 +135,7 @@ export function killsContainedAt(inner, outer) {
 /** Share of a demo's kill ticks that may carry a time another tick also
  *  carries before the demo counts as having no clock. A real clock gives
  *  every tick its own time. */
-export const SHARED_TIME_SHARE = 0.5;
+const SHARED_TIME_SHARE = 0.5;
 
 /**
  * False when `demo`'s kill clock doesn't tick: half or more of its kills at
@@ -255,7 +255,7 @@ function plays(demo) {
 /** Two recordings' lengths (frames) within this share of the longer count
  *  as the same length: a rewritten copy (converted, patched, probed) gains
  *  or loses a frame or two, a cut-short copy far more. */
-export const SAME_LENGTH_SHARE = 0.01;
+const SAME_LENGTH_SHARE = 0.01;
 
 /** Longer first, with lengths within SAME_LENGTH_SHARE equal. */
 function byLength(a, b) {
@@ -281,7 +281,7 @@ function keepOrder(group) {
 }
 
 /** A highlight's answer for comparing copies: its Review mark and note. */
-export function answerOf(streak) {
+function answerOf(streak) {
   const notes = (streak?.notes || '').trim();
   const curation = streak?.curation || null;
   return curation || notes ? { curation, notes } : null;
