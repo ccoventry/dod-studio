@@ -69,7 +69,7 @@ use crate::scan;
 use crate::setting::Setting;
 
 /// The switch: 1 bleeds edge colour into every sprite uploaded from then on.
-pub const NAME: &str = console_name!("hud_fix_dark_sprites");
+pub const NAME: &str = console_name!("view_fix_dark_sprites");
 
 /// The cvar, or its default (off) when it could not be registered.
 pub static SETTING: Setting = Setting::new(NAME, false);
@@ -145,6 +145,11 @@ pub fn install() {
                     "sprite_blend: {build} hw.dll -- found the upload-time gl_spriteblend check (jnp at +{rva:#x}); {NAME} 1 removes it (#467)"
                 ))
             };
+            // Saved at 1, the cvar starts at 1 (`studio_panel::READ_AT_START`):
+            // write the nops now, before a demo named at launch uploads its
+            // first sprite, from this start-up call that writes the other
+            // install-time patches, before the engine runs a frame.
+            poll();
         }
         Err(why) => unsafe {
             crate::debug::report(&format!("sprite_blend: not installed -- {why}"))

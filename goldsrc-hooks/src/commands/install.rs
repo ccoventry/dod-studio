@@ -331,8 +331,12 @@ pub fn install() {
     // Every change to a demo's picture is opt-in, each with its own switch
     // (#1822). Each is read where its fix acts: the lightmap detour and
     // flush at a map load or gamma change, the sprite upload patch by
-    // `sprite_blend::poll`, the rest every frame.
-    if let Some(cvar) = register(crate::lightmap_gamma::NAME, "0") {
+    // `sprite_blend::poll`, the rest every frame. The two a map load reads
+    // start at their saved value (`studio_panel::READ_AT_START`): the saved
+    // settings are otherwise applied at the first frame, after a demo named
+    // at launch has loaded its map.
+    let lightmap_gamma = crate::studio_panel::start_value(crate::lightmap_gamma::NAME);
+    if let Some(cvar) = register(crate::lightmap_gamma::NAME, &lightmap_gamma) {
         crate::lightmap_gamma::SETTING.set_cvar(cvar);
     }
     if let Some(cvar) = register(crate::lightmap_rebuild::NAME, "0") {
@@ -350,7 +354,8 @@ pub fn install() {
     if let Some(cvar) = register(crate::pov_map_keys::NAME, "0") {
         crate::pov_map_keys::SETTING.set_cvar(cvar);
     }
-    if let Some(cvar) = register(crate::sprite_blend::NAME, "0") {
+    let sprite_blend = crate::studio_panel::start_value(crate::sprite_blend::NAME);
+    if let Some(cvar) = register(crate::sprite_blend::NAME, &sprite_blend) {
         crate::sprite_blend::SETTING.set_cvar(cvar);
     }
     if let Some(cvar) = register(crate::weapon_list::NAME, "0") {

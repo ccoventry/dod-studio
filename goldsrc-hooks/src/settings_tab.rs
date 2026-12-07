@@ -217,11 +217,6 @@ pub const AREAS: &[Area] = &[
                 "the recorder's +map presses can't hide the crosshair and the flag row.",
             ),
             check(
-                console_name!("hud_fix_dark_sprites"),
-                "Fix dark sprites",
-                "gl_spriteblend 0 at the first load no longer darkens sprites; set before a demo.",
-            ),
-            check(
                 console_name!("hud_hide_weapon_list"),
                 "Hide the weapon list (fast switch)",
                 "with hud_fastswitch 1, the weapon list doesn't show while a demo plays.",
@@ -322,6 +317,11 @@ pub const AREAS: &[Area] = &[
                 "Own blood",
                 "show the player's own blood when they're hit (All is blocky up close).",
                 OWN_BLOOD,
+            ),
+            check(
+                console_name!("view_fix_dark_sprites"),
+                "Fix dark sprites",
+                "gl_spriteblend 0 at the first load no longer darkens sprites; set before a demo.",
             ),
         ],
     },
@@ -960,10 +960,32 @@ mod tests {
             .collect();
         for (name, spelled, _) in OPT_IN_FIXES {
             assert!(
-                source.contains(&format!("register({spelled},\"0\")")),
+                registration(&source, spelled).is_some(),
                 "install.rs does not register {name} at 0: every change to a demo's picture or sound is opt-in (#1822)"
             );
         }
+        // The two registered at their saved value fall back to 0 too.
+        for (name, default) in crate::studio_panel::READ_AT_START {
+            assert_eq!(
+                default, "0",
+                "{name} starts at {default} without a saved value"
+            );
+        }
+    }
+
+    /// How install.rs registers an opt-in fix, whitespace removed: at `"0"`,
+    /// or at its saved value (`studio_panel::start_value`, whose default
+    /// [`the_opt_in_fixes_register_at_0`] checks is 0). `None` when neither.
+    fn registration(source: &str, spelled: &str) -> Option<String> {
+        let plain = format!("register({spelled},\"0\")");
+        if source.contains(&plain) {
+            return Some(plain);
+        }
+        let start = format!("=crate::studio_panel::start_value({spelled});");
+        let at = source.find(&start)?;
+        let var = source[..at].rsplit("let").next()?;
+        let saved = format!("register({spelled},&{var})");
+        source.contains(&saved).then_some(saved)
     }
 
     /// A cvar registered but never handed to its setting leaves the setting
@@ -976,7 +998,11 @@ mod tests {
             .filter(|c| !c.is_whitespace())
             .collect();
         for (name, spelled, setting) in OPT_IN_FIXES {
-            let call = format!("=register({spelled},\"0\"){{");
+            let call = format!(
+                "={}{{",
+                registration(&source, spelled)
+                    .unwrap_or_else(|| panic!("install.rs registers {name}"))
+            );
             let at = source
                 .find(&call)
                 .unwrap_or_else(|| panic!("install.rs registers {name} in `if let`"));
