@@ -308,7 +308,7 @@ pub const AREAS: &[Area] = &[
                 "the gun in first person.",
             ),
             check(
-                console_name!("view_use_cl_bob"),
+                console_name!("view_follow_cl_bob"),
                 "Bob by your own cl_bob",
                 "the view and gun bob by your cl_bob settings, not the recorded bob.",
             ),

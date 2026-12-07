@@ -18,7 +18,8 @@ const OLD_HINTS_NAME: &str = "ds_hud_hide_hints";
 pub const MIGRATIONS: u32 = 5;
 
 impl AppSettings {
-    /// Moves every hook console name from before #555 (`dodstudio_*`) in
+    /// Moves every renamed hook console name (#555's `dodstudio_*` and the
+    /// `ds_` renames since) in
     /// Initial Commands, Scheduled Commands and the command profiles to the
     /// name that replaced it (`native::game_config::console_prefix::migrated`, from
     /// the hook's own old -> new table). The game has no

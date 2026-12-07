@@ -79,10 +79,13 @@ fn every_new_name_is_one_the_hook_registers() {
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
+            let tests_file = path
+                .file_stem()
+                .is_some_and(|s| s.to_string_lossy().ends_with("_tests"));
             if path.is_dir() {
                 dirs.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                code.push_str(&std::fs::read_to_string(&path).unwrap());
+            } else if path.extension().is_some_and(|e| e == "rs") && !tests_file {
+                code.push_str(&shipped_code(&std::fs::read_to_string(&path).unwrap()));
             }
         }
     }
@@ -91,20 +94,37 @@ fn every_new_name_is_one_the_hook_registers() {
         "names.rs no longer uses {PREFIX}"
     );
     for (old, new) in OLD_NAMES {
-        // A `ds_` name renamed since #555 (#1819) keeps its old name too.
+        // A `ds_` name renamed since #555 (#1819, #1847) keeps its old name
+        // too, and the hook no longer registers it: the game has no aliases.
+        // Nor is it listed as a name the hook still registers.
         assert!(
             old.starts_with(OLD_PREFIX) || old.starts_with(PREFIX),
             "{old}"
         );
         assert_ne!(old, new);
+        if let Some(old_suffix) = old.strip_prefix(PREFIX) {
+            assert!(
+                !NEW_SINCE_555.contains(&old_suffix),
+                "{old} is renamed to {new} but still in NEW_SINCE_555"
+            );
+            assert!(
+                !code.contains(&format!("console_name!(\"{old_suffix}\")")),
+                "{old} is renamed to {new} but goldsrc-hooks still registers it"
+            );
+        }
+        // One step reaches the newest name.
+        assert!(
+            !OLD_NAMES.iter().any(|(o, _)| o == new),
+            "{old} -> {new}, which is renamed again: point {old} at the newest name"
+        );
         let suffix = new.strip_prefix(PREFIX).unwrap();
         assert!(
             code.contains(&format!("console_name!(\"{suffix}\")")),
             "{old} -> {new}: {new} is not registered by goldsrc-hooks"
         );
     }
-    // Every other suffix but the two doc examples in names.rs, and
-    // comments that write `console_name!("...")`.
+    // Every other suffix but the two doc examples in names.rs (comments
+    // and test code are already left out of `code`).
     let mut registered: Vec<&str> = code
         .split("console_name!(\"")
         .skip(1)
@@ -126,4 +146,31 @@ fn every_new_name_is_one_the_hook_registers() {
             "{name} has no old name in old_names.rs; a name added since #555 goes in NEW_SINCE_555"
         );
     }
+}
+
+/// `source` without its comment lines and its test module (the
+/// `#[cfg(test)] mod` that ends a file), so a name written only in a comment
+/// or a test counts as neither registered nor still registered.
+fn shipped_code(source: &str) -> String {
+    let lines: Vec<&str> = source.lines().collect();
+    let end = lines
+        .iter()
+        .enumerate()
+        .position(|(i, l)| {
+            l.trim() == "#[cfg(test)]"
+                && lines[i + 1..]
+                    .iter()
+                    .map(|n| n.trim())
+                    .find(|n| !n.starts_with("#["))
+                    .is_some_and(|n| {
+                        (n.starts_with("mod ") || n.starts_with("pub(crate) mod "))
+                            && n.ends_with('{')
+                    })
+        })
+        .unwrap_or(lines.len());
+    lines[..end]
+        .iter()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .map(|l| format!("{l}\n"))
+        .collect()
 }

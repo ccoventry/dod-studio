@@ -22,6 +22,9 @@
 /// `ds_hud_hide_element` (#342). `ds_hud_hide_hints` hid the hint box and
 /// the MG reload prompt; since #1819 the hint box has
 /// `ds_hud_hints_follow_ah`, so the name went to the prompt's setting.
+/// A name renamed again points every older name straight at its newest
+/// one (`dodstudio_pov_live_bob` and `ds_view_use_cl_bob` both give
+/// `ds_view_follow_cl_bob`, #1847), since a lookup is one step.
 pub const OLD_NAMES: &[(&str, &str)] = &[
     ("dodstudio_allow_shaders", "ds_map_allow_shaders"),
     ("dodstudio_batch", "ds_capture_batch"),
@@ -94,7 +97,7 @@ pub const OLD_NAMES: &[(&str, &str)] = &[
     ("dodstudio_overviewmap", "ds_hud_overview_layout"),
     ("dodstudio_panel", "ds_ui_panel"),
     ("dodstudio_player_overrides", "ds_player_overrides"),
-    ("dodstudio_pov_live_bob", "ds_view_use_cl_bob"),
+    ("dodstudio_pov_live_bob", "ds_view_follow_cl_bob"),
     ("dodstudio_reload_demo", "ds_demo_reload"),
     ("dodstudio_remember_window_layout", "ds_ui_remember_layout"),
     ("dodstudio_resizable_windows", "ds_ui_resizable_windows"),
@@ -119,4 +122,5 @@ pub const OLD_NAMES: &[(&str, &str)] = &[
     ),
     ("dodstudio_viewdemo_in_panel", "ds_ui_viewdemo_in_panel"),
     ("ds_hud_hide_hints", "ds_hud_hide_mg_hint"),
+    ("ds_view_use_cl_bob", "ds_view_follow_cl_bob"),
 ];

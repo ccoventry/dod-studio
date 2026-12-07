@@ -525,10 +525,10 @@
 		"textAlignment"		"west"
 		"helptext"		"r_drawviewmodel: the gun in first person."
 	}
-	"cvar_ds_view_use_cl_bob"
+	"cvar_ds_view_follow_cl_bob"
 	{
 		"ControlName"		"CheckButton"
-		"fieldName"		"cvar_ds_view_use_cl_bob"
+		"fieldName"		"cvar_ds_view_follow_cl_bob"
 		"xpos"		"262"
 		"ypos"		"432"
 		"wide"		"246"
@@ -537,7 +537,7 @@
 		"enabled"		"1"
 		"labelText"		"Bob by your own cl_bob"
 		"textAlignment"		"west"
-		"helptext"		"ds_view_use_cl_bob: the view and gun bob by your cl_bob settings, not the recorded bob."
+		"helptext"		"ds_view_follow_cl_bob: the view and gun bob by your cl_bob settings, not the recorded bob."
 	}
 	"cvar_ds_view_hide_headshot_red_screen"
 	{

@@ -1286,3 +1286,40 @@ fn a_renamed_ds_name_in_a_config_initial_commands_exec_is_named() {
     );
     assert_eq!(both.renamed.len(), 1, "{:?}", both.renamed);
 }
+
+/// #1847: a `ds_` name renamed since #555, in a config the game runs at
+/// start and in Initial Commands, is named with its new name.
+#[test]
+fn the_old_bob_name_is_named_with_its_new_name() {
+    let r = report_with_files(
+        "renamed_bob",
+        &[
+            ("dod/config.cfg", "exec movie.cfg\n"),
+            ("dod/movie.cfg", "cl_bob 0.01\nds_view_use_cl_bob \"1\"\n"),
+        ],
+        &["DS_VIEW_USE_CL_BOB 1"],
+        vec![],
+        None,
+    );
+
+    let rows: Vec<(&str, &str, &str)> = r
+        .renamed
+        .iter()
+        .map(|n| (n.old.as_str(), n.new.as_str(), n.source.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "ds_view_use_cl_bob",
+                "ds_view_follow_cl_bob",
+                "movie.cfg, line 2"
+            ),
+            (
+                "DS_VIEW_USE_CL_BOB",
+                "ds_view_follow_cl_bob",
+                "Initial Commands"
+            ),
+        ]
+    );
+}
