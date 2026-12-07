@@ -11,10 +11,12 @@
 // Start, Studio launches the game, waits for the hook's pipe and sends the
 // start about 5 s later. Closed before that, the game would sit at its main
 // menu. So a close in that window waits for the start first (bounded), and if
-// it never gets there, says the batch has not started and cancels it.
+// it never gets there, says the batch has not started and cancels it. If the
+// cancel is refused, or the batch is still running 15 s later, Studio stays
+// open and says so; a second close of that same batch quits anyway (#1835).
 
 import { themedConfirm, dismissThemedConfirm, setThemedConfirmMessage } from './themed_confirm.js';
-import { waitForBatchStart, cancelCaptureBatch } from './ipc_bridge.js';
+import { waitForBatchStart, cancelCaptureBatch, logFrontendEvent } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -22,7 +24,7 @@ import { STRINGS } from './strings.js';
  *  pipe opens early in the game's start-up, so this clears a slow one. */
 export const START_WAIT_MS = 30000;
 /** How long a close waits for a cancelled batch to stop. */
-const CANCEL_WAIT_MS = 15000;
+export const CANCEL_WAIT_MS = 15000;
 
 /** Whether a start state from `waitForStart` means the game runs the batch
  *  without Studio. */
@@ -69,7 +71,14 @@ async function untilStopped(isRunning, ms) {
 /**
  * Whether the window may close. True at once when no batch is running;
  * otherwise asks, and only "Close DoD Studio" (or, before the batch has
- * started in the game, "Cancel batch and close") says yes.
+ * started in the game, "Cancel batch and close" once the batch has stopped)
+ * says yes. When the cancel is refused or the batch is still running after
+ * `CANCEL_WAIT_MS` the answer is no with a sticky error toast, and the next
+ * close of that same batch answers yes without a question (#1835). When that
+ * batch stops by itself the offer and the toast go.
+ *
+ * `batchId()` names the running batch (batch_serial's batchSerial); a
+ * failed cancel only lets that batch's next close through.
  *
  * `waitForStart(ms)` resolves to where the batch's start stands once it is
  * no longer on its way to the game, or `ms` has passed (ipc_bridge's
@@ -81,20 +90,66 @@ async function untilStopped(isRunning, ms) {
  * one wait dismissed the other's question and Studio stayed open.
  */
 export async function confirmCloseDuringBatch(args) {
-  if (!args.isRunning()) return true;
+  if (!args.isRunning()) {
+    forgetFailedCancel();
+    return true;
+  }
   if (asking) return false;
+  // The last close of this very batch could not stop it and Studio stayed open
+  // to say so; closing again means the user accepts leaving it (#1835). A
+  // different batch is a new question.
+  const batch = args.batchId();
+  if (failedBatch !== null && failedBatch === batch) {
+    forgetFailedCancel();
+    logFrontendEvent(STRINGS.BATCH_CLOSE_MODAL.CLOSED_AFTER_FAILED_CANCEL_LOG);
+    return true;
+  }
+  forgetFailedCancel();
   asking = true;
   try {
-    return await askBeforeClose(args);
+    return await askBeforeClose({
+      ...args,
+      onCancelFailed: (toast) => armSecondClose(batch, args.isRunning, toast),
+    });
   } finally {
     asking = false;
   }
 }
 
 let asking = false;
+/** The batch (`batchId()`) whose cancel the last close could not finish, or
+ *  null. */
+let failedBatch = null;
+/** The sticky toast of that failed cancel, and the poll that watches for the
+ *  batch to stop. */
+let failedToast = null;
+let failedWatch = null;
+
+/** Ms between looks at whether a batch with a failed cancel has stopped. */
+const STOP_WATCH_MS = 500;
+
+/** The next close of `batch` quits; once the batch stops by itself the quit
+ *  offer and its toast go (#1835). */
+function armSecondClose(batch, isRunning, toast) {
+  forgetFailedCancel();
+  failedBatch = batch;
+  failedToast = toast ?? null;
+  failedWatch = setInterval(() => {
+    if (!isRunning()) forgetFailedCancel();
+  }, STOP_WATCH_MS);
+}
+
+/** Drops the quit offer, its toast and its poll. */
+function forgetFailedCancel() {
+  failedBatch = null;
+  if (failedWatch !== null) clearInterval(failedWatch);
+  failedWatch = null;
+  failedToast?.remove?.();
+  failedToast = null;
+}
 
 async function askBeforeClose({
-  isRunning, waitForStart = waitForBatchStart, cancelBatch = cancelCaptureBatch,
+  isRunning, waitForStart = waitForBatchStart, cancelBatch = cancelCaptureBatch, onCancelFailed,
 }) {
   const s = STRINGS.BATCH_CLOSE_MODAL;
 
@@ -130,9 +185,29 @@ async function askBeforeClose({
   if (!close) return false;
   // Cancelled, the batch closes the game and records itself as cancelled,
   // so the next start has nothing to catch up on.
+  let refusal = null;
   await whileWaiting(async () => {
-    await cancelBatch().catch((err) => showToast(s.cancelFailed(err), 'error'));
+    try {
+      await cancelBatch();
+    } catch (err) {
+      refusal = err;
+      return;
+    }
     await untilStopped(isRunning, CANCEL_WAIT_MS);
   }, { ms: CANCEL_WAIT_MS, message: s.CANCELLING, canKeepOpen: false });
-  return true;
+  if (refusal === null && !isRunning()) return true;
+  // The batch may still be alive: stay open, say why until dismissed (the
+  // toast is logged by toast.js; the line says what Studio did). A second
+  // close of this batch quits anyway.
+  const seconds = CANCEL_WAIT_MS / 1000;
+  logFrontendEvent(refusal === null ? s.cancelTimedOutLog(seconds) : s.cancelFailedLog(refusal));
+  const toast = showToast(refusal === null ? s.cancelTimedOut(seconds) : s.cancelFailed(refusal), 'error', 0, { sticky: true });
+  onCancelFailed(toast);
+  return false;
+}
+
+/** Forgets a failed cancel; for tests. */
+export function resetBatchClosePrompt() {
+  asking = false;
+  forgetFailedCancel();
 }

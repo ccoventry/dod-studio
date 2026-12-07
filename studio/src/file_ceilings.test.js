@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 // belongs to another area into its own module, or raise the number with the
 // reason in the PR. Each is the size on the day it was set plus about 3%.
 const CEILINGS = {
-  'capture_pane.js': 1406, // +1: the import of hl_path_watch's readHlPath for the error box (#1630)
+  'capture_pane.js': 1407, // +1: the import of batch_serial's bumpBatchSerial for the close prompt (#1835); was 1406 for hl_path_watch's readHlPath (#1630)
   'hd_pane.js': 1350,
   'render_pane.js': 1200,
   'overviews_pane.js': 1150,

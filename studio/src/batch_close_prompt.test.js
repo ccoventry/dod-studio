@@ -20,12 +20,13 @@ vi.mock('./themed_confirm.js', () => ({
   }),
   setThemedConfirmMessage: vi.fn(),
 }));
-vi.mock('./ipc_bridge.js', () => ({ waitForBatchStart: vi.fn(), cancelCaptureBatch: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ waitForBatchStart: vi.fn(), cancelCaptureBatch: vi.fn(), logFrontendEvent: vi.fn() }));
+import { logFrontendEvent } from './ipc_bridge.js';
 
 const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('./toast.js', () => toast);
 
-import { confirmCloseDuringBatch, START_WAIT_MS } from './batch_close_prompt.js';
+import { confirmCloseDuringBatch, resetBatchClosePrompt, START_WAIT_MS, CANCEL_WAIT_MS } from './batch_close_prompt.js';
 import { STRINGS } from './strings.js';
 
 const s = STRINGS.BATCH_CLOSE_MODAL;
@@ -43,7 +44,8 @@ function batch(states, { cancelStops = true } = {}) {
   return {
     waitForStart,
     cancelBatch,
-    args: { isRunning: () => running, waitForStart, cancelBatch },
+    args: { isRunning: () => running, waitForStart, cancelBatch, batchId: () => 1 },
+    stop: () => { running = false; },
   };
 }
 
@@ -51,6 +53,8 @@ const titles = () => dialog.calls.map((c) => c.opts.title);
 
 describe('closing Studio during a batch (#545)', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    resetBatchClosePrompt();
     dialog.answers = [];
     dialog.calls = [];
     dialog.pending = null;
@@ -117,12 +121,205 @@ describe('closing Studio during a batch (#545)', () => {
     expect(b.cancelBatch).toHaveBeenCalledTimes(1);
   });
 
-  it('a cancel that fails says so instead of waiting in silence (#1807)', async () => {
+  /** A not-started batch whose close was answered Cancel batch and close,
+   *  with a cancel that `cancelBatch` decides. */
+  function failingClose(cancelBatch, id = () => 1) {
     dialog.answers = [true];
     const b = batch(['pending', 'pending']);
-    b.args.cancelBatch = vi.fn(async () => { await b.cancelBatch(); throw new Error('pipe closed'); });
-    await confirmCloseDuringBatch(b.args);
-    expect(toast.showToast).toHaveBeenCalledWith(s.cancelFailed(new Error('pipe closed')), 'error');
+    let running = true;
+    b.args.isRunning = () => running;
+    b.stop = () => { running = false; };
+    b.start = () => { running = true; };
+    b.args.cancelBatch = cancelBatch;
+    b.args.batchId = id;
+    return b;
+  }
+  const refuse = () => vi.fn(async () => { throw new Error('pipe closed'); });
+
+  it('a refused cancel keeps Studio open (#1835)', async () => {
+    expect(await confirmCloseDuringBatch(failingClose(refuse()).args)).toBe(false);
+  });
+
+  it('a refused cancel shows a sticky error that says to close again (#1807, #1835)', async () => {
+    await confirmCloseDuringBatch(failingClose(refuse()).args);
+    expect(toast.showToast).toHaveBeenCalledWith(s.cancelFailed(new Error('pipe closed')), 'error', 0, { sticky: true });
+  });
+
+  it('a refused cancel is logged once, by what Studio did (#1835)', async () => {
+    await confirmCloseDuringBatch(failingClose(refuse()).args);
+    expect(logFrontendEvent).toHaveBeenCalledTimes(1);
+    expect(logFrontendEvent).toHaveBeenCalledWith(s.cancelFailedLog(new Error('pipe closed')));
+  });
+
+  it('a cancel that does not stop the batch in time keeps Studio open (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = confirmCloseDuringBatch(failingClose(vi.fn(async () => {})).args);
+      let settled = false;
+      pending.then(() => { settled = true; });
+      // Advance in steps: the wait's timers only start once the earlier
+      // awaits have run.
+      for (let i = 0; i < 400 && !settled; i += 1) await vi.advanceTimersByTimeAsync(100);
+      expect(await pending).toBe(false);
+      expect(toast.showToast).toHaveBeenCalledWith(s.cancelTimedOut(CANCEL_WAIT_MS / 1000), 'error', 0, { sticky: true });
+      expect(logFrontendEvent).toHaveBeenCalledWith(s.cancelTimedOutLog(CANCEL_WAIT_MS / 1000));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closing again after a failed cancel of the same batch quits without asking (#1835)', async () => {
+    const f = failingClose(refuse());
+    await confirmCloseDuringBatch(f.args);
+    dialog.calls = [];
+    expect(await confirmCloseDuringBatch(f.args)).toBe(true);
+    expect(dialog.calls).toEqual([]);
+    expect(f.args.cancelBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('quitting on the second close is logged (#1835)', async () => {
+    const f = failingClose(refuse());
+    await confirmCloseDuringBatch(f.args);
+    logFrontendEvent.mockClear();
+    await confirmCloseDuringBatch(f.args);
+    expect(logFrontendEvent).toHaveBeenCalledWith(s.CLOSED_AFTER_FAILED_CANCEL_LOG);
+  });
+
+  it('the quit is for one second close: the third asks again (#1835)', async () => {
+    const f = failingClose(refuse());
+    await confirmCloseDuringBatch(f.args);
+    await confirmCloseDuringBatch(f.args);
+    dialog.answers = [false];
+    dialog.calls = [];
+    expect(await confirmCloseDuringBatch({ ...f.args, waitForStart: async () => 'preparing' })).toBe(false);
+    expect(titles()).toEqual([s.NOT_STARTED_TITLE]);
+  });
+
+  it('a failed cancel on batch A does not let batch B quit unasked (#1835)', async () => {
+    let id = 1;
+    const f = failingClose(refuse(), () => id);
+    await confirmCloseDuringBatch(f.args);
+    // A ended, B started.
+    id = 2;
+    dialog.answers = [false];
+    dialog.calls = [];
+    expect(await confirmCloseDuringBatch({ ...f.args, waitForStart: async () => 'preparing' })).toBe(false);
+    expect(titles()).toEqual([s.NOT_STARTED_TITLE]);
+  });
+
+  it('a failed cancel is forgotten once no batch runs (#1835)', async () => {
+    const f = failingClose(refuse());
+    await confirmCloseDuringBatch(f.args);
+    expect(await confirmCloseDuringBatch({ ...f.args, isRunning: () => false })).toBe(true);
+    dialog.answers = [false];
+    expect(await confirmCloseDuringBatch({ ...f.args, waitForStart: async () => 'preparing' })).toBe(false);
+    expect(titles()).toContain(s.NOT_STARTED_TITLE);
+  });
+
+  /** Runs `pending` while stepping the fake clock until it settles. */
+  async function settle(pending, step = 100, limit = 400) {
+    let settled = false;
+    pending.then(() => { settled = true; });
+    for (let i = 0; i < limit && !settled; i += 1) await vi.advanceTimersByTimeAsync(step);
+    return pending;
+  }
+
+  it('closing again after a cancel that timed out quits without asking (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = failingClose(vi.fn(async () => {}));
+      expect(await settle(confirmCloseDuringBatch(f.args))).toBe(false);
+      dialog.calls = [];
+      expect(await confirmCloseDuringBatch(f.args)).toBe(true);
+      expect(dialog.calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a cancelled batch that stops 5 s into the wait closes Studio (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = failingClose(vi.fn(async () => {}));
+      setTimeout(() => f.stop(), 5000);
+      expect(await settle(confirmCloseDuringBatch(f.args))).toBe(true);
+      expect(toast.showToast).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a refused cancel keeps Studio open even when the batch has stopped (#1835)', async () => {
+    const f = failingClose(vi.fn(async () => { f.stop(); throw new Error('pipe closed'); }));
+    expect(await confirmCloseDuringBatch(f.args)).toBe(false);
+  });
+
+  it('a failed cancel is forgotten when its batch stops, with no close in between (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = failingClose(refuse());
+      await confirmCloseDuringBatch(f.args);
+      f.stop();
+      await vi.advanceTimersByTimeAsync(1000);
+      // The same serial runs again (an OBS test's batch): asked, not quit.
+      f.start();
+      dialog.answers = [false];
+      dialog.calls = [];
+      expect(await confirmCloseDuringBatch({ ...f.args, waitForStart: async () => 'preparing' })).toBe(false);
+      expect(titles()).toEqual([s.NOT_STARTED_TITLE]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the sticky toast goes when the batch stops by itself (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const element = { remove: vi.fn() };
+      toast.showToast.mockReturnValue(element);
+      const f = failingClose(refuse());
+      await confirmCloseDuringBatch(f.args);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(element.remove).not.toHaveBeenCalled();
+      f.stop();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(element.remove).toHaveBeenCalledTimes(1);
+      // Nothing keeps polling once the offer is gone.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      toast.showToast.mockReset();
+      vi.useRealTimers();
+    }
+  });
+
+  it('quitting on the second close ends the watch (#1835)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = failingClose(refuse());
+      await confirmCloseDuringBatch(f.args);
+      expect(vi.getTimerCount()).toBe(1);
+      await confirmCloseDuringBatch(f.args);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('Keep Studio open at the question arms nothing (#1835)', async () => {
+    dialog.answers = [false, false];
+    const b = batch(['preparing', 'preparing', 'preparing']);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
+    expect(titles()).toEqual([s.NOT_STARTED_TITLE, s.NOT_STARTED_TITLE]);
+  });
+
+  it('a cancel that works arms nothing: the next close asks (#1835)', async () => {
+    dialog.answers = [true, false];
+    const b = batch(['pending', 'pending', 'preparing']);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(true);
+    b.args.isRunning = () => true;
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
+    expect(titles().filter((x) => x === s.NOT_STARTED_TITLE)).toHaveLength(2);
   });
 
   it('a batch still being prepared has not started: no wait, same question', async () => {

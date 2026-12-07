@@ -11,6 +11,10 @@ function fakeElement() {
     style: {},
     classList: { add() {} },
     children: [],
+    // Like the DOM: a parent's text includes its children's.
+    ownText: '',
+    get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+    set textContent(value) { this.ownText = String(value); },
     appendChild(child) { this.children.push(child); child.parentNode = this; },
     removeChild(child) { this.children = this.children.filter((c) => c !== child); child.parentNode = null; },
     listeners: {},
@@ -76,5 +80,12 @@ describe('toast logging (#873)', () => {
     const close = toast.children.find((c) => c.className === 'toast-close');
     close.listeners.click();
     expect(container.children).toEqual([]);
+  });
+
+  it('shows the same sticky toast once while it is on screen (#1835)', () => {
+    const first = showToast('Could not cancel the batch.', 'error', 0, { sticky: true });
+    const second = showToast('Could not cancel the batch.', 'error', 0, { sticky: true });
+    expect(second).toBeUndefined();
+    expect(document.querySelector().children).toEqual([first]);
   });
 });

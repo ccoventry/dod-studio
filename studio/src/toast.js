@@ -7,6 +7,10 @@ export function toastLogLine(message, type = 'info') {
   return `[toast ${type}] ${String(message).replace(/\s*\n\s*/g, ' ').trim()}`;
 }
 
+/** The message each toast on screen was shown with: a sticky toast's
+ *  `textContent` also holds its × button, so it can't be compared (#1835). */
+const toastMessages = new WeakMap();
+
 /**
  * `action` ({ label, onClick }) adds a button to the toast, e.g. Undo;
  * `actions` adds several, in order (a question with Yes / Not now / Never,
@@ -21,7 +25,7 @@ export function showToast(message, type = 'info', duration = 3000, { action, act
   let container = document.querySelector('#toast-container');
   const className = `toast toast-${type}`;
   if (!buttons.length && container && [...container.children].some(
-    (t) => t.className === className && t.textContent === String(message),
+    (t) => t.className === className && toastMessages.get(t) === String(message),
   )) return;
 
   logFrontendEvent(toastLogLine(message, type));
@@ -36,6 +40,7 @@ export function showToast(message, type = 'info', duration = 3000, { action, act
   const toast = document.createElement('div');
   toast.className = className;
   toast.textContent = message;
+  toastMessages.set(toast, String(message));
 
   let bg = 'var(--info-bright)';
   if (type === 'success') bg = 'var(--ok)';
