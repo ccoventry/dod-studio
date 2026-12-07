@@ -33,8 +33,11 @@ pub enum Upgrade {
 
 /// One step: rewrites an entry's `analysis` from schema `from` to `to`.
 pub struct Migration {
+    /// Schema version the step reads.
     pub from: u32,
+    /// Schema version the step writes.
     pub to: u32,
+    /// Rewrites the entry in place and says whether it worked.
     pub upgrade: fn(&mut Value) -> Upgrade,
 }
 

@@ -87,7 +87,9 @@ struct Snapshot<S> {
 /// position stale, and this is where that shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReplayCounters {
+    /// Packets that carried a whole entity state.
     pub full_snapshots: usize,
+    /// Packets that carried only changes against an earlier one.
     pub delta_snapshots: usize,
     /// Discarded because the reference was too old (`CL_FlushEntityPacket`).
     pub flushed: usize,
@@ -96,6 +98,7 @@ pub struct ReplayCounters {
     pub missing_reference: usize,
 }
 
+/// The entity states of a demo, replayed packet by packet.
 #[derive(Clone, Debug)]
 pub struct EntityReplay<S> {
     tracked: RangeInclusive<u16>,
@@ -104,6 +107,7 @@ pub struct EntityReplay<S> {
     baselines: Vec<(u16, S)>,
     incoming_sequence: i32,
     current: Option<usize>,
+    /// How the replay went.
     pub counters: ReplayCounters,
 }
 
@@ -338,6 +342,7 @@ impl<S: EntityFields> ClientDataReplay<S> {
         self.current.as_ref()
     }
 
+    /// Applies one `svc_clientdata` message to the replay; any other message is ignored.
     pub fn apply(&mut self, message: &EngineMessage) {
         let EngineMessage::SvcClientData(cd) = message else {
             return;

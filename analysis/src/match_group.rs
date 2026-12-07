@@ -87,7 +87,9 @@ const WARM_UP_MARGIN_SECS: f64 = 120.0;
 /// The side a team played: the Allied side (US or British) or Axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Side {
+    /// The Allied side (US or British).
     Allied,
+    /// The Axis side.
     Axis,
 }
 
@@ -100,6 +102,7 @@ impl Side {
         }
     }
 
+    /// The opposing side.
     pub fn other(self) -> Side {
         match self {
             Side::Allied => Side::Axis,
@@ -111,7 +114,9 @@ impl Side {
 /// Which half of its match a demo records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Half {
+    /// The first half.
     First,
+    /// The second half.
     Second,
     /// No signal decided it. A real answer, not an error: a `{half}` built on
     /// it shows that it doesn't know rather than guessing.
@@ -152,7 +157,9 @@ pub enum HalfReason {
 /// A [`Half`] with the signal behind it and the numbers that signal saw.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HalfCall {
+    /// Which half it is.
     pub half: Half,
+    /// The signal that decided it.
     pub reason: HalfReason,
     /// What every signal saw, for a tooltip or a log.
     pub detail: String,
@@ -174,6 +181,7 @@ pub struct MatchHalf<I> {
     pub demos: Vec<I>,
     /// The side each of [`MatchGroup::teams`] played in this half.
     pub sides: [Side; 2],
+    /// The call for this half.
     pub call: HalfCall,
 }
 

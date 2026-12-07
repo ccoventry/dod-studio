@@ -7,6 +7,7 @@ use dem::{
     types::{Demo, EngineMessage, FrameData, MessageData, NetMessage},
 };
 
+/// What a demo's header, directory and server info say about it.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct DemoInfo {
     /// Version of the demo protocol used to encode the demo.

@@ -54,7 +54,9 @@ const HEAD_REACH: f32 = 120.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Headshot {
+    /// The kill was a headshot.
     Yes,
+    /// It was not.
     No,
     /// The demo cannot say (see the module docs). Also what a kill is before
     /// pairing has run.
