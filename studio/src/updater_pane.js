@@ -51,7 +51,7 @@ function setFooterButtonState(updateAvailable, version = null) {
 // "different" essentially always — for a local session in particular,
 // that's actively backwards (it's typically running the newest code,
 // ahead of anything published), not just a noisy false positive.
-export async function isLocalOrDebugBuild() {
+async function isLocalOrDebugBuild() {
   return import.meta.env.DEV || (await isDebugBuild());
 }
 
@@ -96,7 +96,7 @@ async function displayCurrentVersion() {
   if (aboutLabel) aboutLabel.textContent = STRINGS.UPDATE_MODAL.currentVersionLabel(version);
 }
 
-export async function checkForUpdatesNow(channel = currentChannel()) {
+async function checkForUpdatesNow(channel = currentChannel()) {
   if (await isLocalOrDebugBuild()) {
     await reportPublishedVersions();
     return;

@@ -16,7 +16,7 @@ const line = (text, title) => `<div class="same-highlight-badge" title="${escape
 /** The row Highlight Details gives `streak` in `demo` among the rows
  *  `isShown(demo, streak)` lets through (the Player filter), or null when
  *  it is filtered out. */
-export function shownRowNumber(demo, streak, isShown) {
+function shownRowNumber(demo, streak, isShown) {
   const n = (demo.streaks || []).filter((s) => isShown(demo, s)).indexOf(streak);
   return n < 0 ? null : n + 1;
 }

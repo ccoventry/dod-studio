@@ -17,7 +17,7 @@ export const SORT_BY = {
 };
 
 /** Where the choice is kept: a per-install view preference, not project data. */
-export const SORT_BY_STORE_KEY = 'dodstudio.queueSortBy';
+const SORT_BY_STORE_KEY = 'dodstudio.queueSortBy';
 
 /** A stored or picked value as a SORT_BY value; anything unknown is Added. */
 export function parseSortBy(value) {
