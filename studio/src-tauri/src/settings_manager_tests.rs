@@ -498,19 +498,19 @@ fn saved_initial_commands_and_flush_survive_the_new_defaults() {
 /// the log line, raises the reset toast once, and the save does keep a copy.
 #[test]
 fn an_unreadable_settings_file_resets_says_so_and_is_copied_on_save() {
-    use crate::settings_manager::Loaded;
+    use crate::settings_load::{Loaded, fresh_after_unreadable, read_file};
     let dir = crate::test_support::Scratch::new("settings_unreadable_reset");
     let path = dir.path().join("settings.json");
-    assert!(matches!(AppSettings::read_file(&path), Loaded::Missing));
+    assert!(matches!(read_file(&path), Loaded::Missing));
 
     std::fs::write(&path, b"this is not json").unwrap();
-    let Loaded::Unreadable(line) = AppSettings::read_file(&path) else {
+    let Loaded::Unreadable(line) = read_file(&path) else {
         panic!("a non-JSON file must read as unreadable");
     };
     assert!(line.contains(&path.display().to_string()), "{line}");
     assert!(line.contains("settings.unreadable.json"), "{line}");
 
-    let mut fresh = AppSettings::fresh_after_unreadable();
+    let mut fresh = fresh_after_unreadable();
     assert!(fresh.init_commands.is_empty());
     assert!(!fresh.decal_flush);
     assert!(fresh.kept.take_reset_notice(), "the toast is raised once");
@@ -521,18 +521,18 @@ fn an_unreadable_settings_file_resets_says_so_and_is_copied_on_save() {
         std::fs::read(dir.path().join("settings.unreadable.json")).unwrap(),
         b"this is not json"
     );
-    assert!(matches!(AppSettings::read_file(&path), Loaded::Read(_)));
+    assert!(matches!(read_file(&path), Loaded::Read(_)));
 }
 
 /// A blank file has nothing to copy, so the line says the next save
 /// replaces it rather than naming a copy that never appears.
 #[test]
 fn a_blank_settings_file_names_no_copy() {
-    use crate::settings_manager::Loaded;
+    use crate::settings_load::{Loaded, read_file};
     let dir = crate::test_support::Scratch::new("settings_blank_reset");
     let path = dir.path().join("settings.json");
     std::fs::write(&path, b"  \n").unwrap();
-    let Loaded::Unreadable(line) = AppSettings::read_file(&path) else {
+    let Loaded::Unreadable(line) = read_file(&path) else {
         panic!("a blank file must read as unreadable");
     };
     assert!(!line.contains("settings.unreadable.json"), "{line}");

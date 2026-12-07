@@ -76,6 +76,7 @@ mod scan_manager;
 mod settings_backup;
 mod settings_cmd;
 mod settings_keep;
+mod settings_load;
 mod settings_manager;
 mod settings_migrations;
 mod take_checks_manager;
