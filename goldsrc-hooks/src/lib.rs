@@ -217,7 +217,7 @@
 //!   reads the velocity only prediction writes, would keep it at rest. The
 //!   red crosshair's gap call (`crosshair_gap`) gets the recorded velocity
 //!   for the game's own gap function, only while a POV demo plays with
-//!   `ds_hud_crosshair_dynamic 1` (off by default, #1823); the stock
+//!   `ds_hud_crosshair_follow_dynamic 1` (off by default, #1823); the stock
 //!   `cl_dynamic_xhair` still decides within it.
 //! - `demo_console_keys`: in a POV demo only the console key opens the
 //!   console; the engine otherwise opens it for Alt (so Alt+Tab), Tab and

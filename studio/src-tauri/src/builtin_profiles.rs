@@ -41,7 +41,7 @@ const CLEAN_CLIPS: &[&str] = &[
     "ds_hud_hide_crosshair 0",
     // A POV demo's red crosshair opens while the recorder runs, as it did
     // live (#1823).
-    "ds_hud_crosshair_dynamic 1",
+    "ds_hud_crosshair_follow_dynamic 1",
     "ds_hud_hide_map_text 1",
     "ds_hud_hide_clan_text 1",
     "ds_hud_hide_center_text 1",
@@ -67,7 +67,7 @@ const CLEAN_CLIPS: &[&str] = &[
 /// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the last
 /// entry is that version, with `ds_view_use_cl_bob 0`). A copy equal to any of
 /// these was never changed by the user. The newest entry is the version before
-/// #1823 added `ds_hud_crosshair_dynamic 1`.
+/// #1823 added `ds_hud_crosshair_follow_dynamic 1`.
 const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
     &[
         "r_decals 256",

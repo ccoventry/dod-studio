@@ -199,7 +199,7 @@ prediction-only state: `crosshair_gap.rs` points the draw's gap call
 (`client+0x2cda9`) at a hook, and while spectating `spectator_crosshair_gap.rs`
 works the gap out for the watched player. In a POV demo the hook runs the
 game's own function with the recorded velocity when
-`ds_hud_crosshair_dynamic` is on (below); in live play it is
+`ds_hud_crosshair_follow_dynamic` is on (below); in live play it is
 the game's own, untouched.
 
 | input | POV | spectated, from |
@@ -234,7 +234,7 @@ level) does not widen it, and neither does a plain fall, which POV's 3D
 velocity would. The easing runs per frame, as in POV, so the arms move at the
 frame rate in both.
 
-**A POV demo widens it too, with `ds_hud_crosshair_dynamic 1`
+**A POV demo widens it too, with `ds_hud_crosshair_follow_dynamic 1`
 (`pov_crosshair_gap.rs`, off by default, #1823).** The game reads the
 speed from the velocity at `client+0x1080f8`, and its one writer is
 `HUD_WeaponsPostThink` (`client+0x12360`), copying in the client's own

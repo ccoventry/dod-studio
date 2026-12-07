@@ -234,10 +234,10 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_crosshair_pixel_perfect: at scale 1 gl_spriteblend does nothing; bold look: off"
 	}
-	"cvar_ds_hud_crosshair_dynamic"
+	"cvar_ds_hud_crosshair_follow_dynamic"
 	{
 		"ControlName"		"CheckButton"
-		"fieldName"		"cvar_ds_hud_crosshair_dynamic"
+		"fieldName"		"cvar_ds_hud_crosshair_follow_dynamic"
 		"xpos"		"8"
 		"ypos"		"208"
 		"wide"		"246"
@@ -246,7 +246,7 @@
 		"enabled"		"1"
 		"labelText"		"Moving POV crosshair"
 		"textAlignment"		"west"
-		"helptext"		"ds_hud_crosshair_dynamic: POV demos: the red crosshair opens while the recorder runs."
+		"helptext"		"ds_hud_crosshair_follow_dynamic: POV demos: the red crosshair opens while the recorder runs."
 	}
 	"cvar_ds_hud_hide_voice_menus"
 	{

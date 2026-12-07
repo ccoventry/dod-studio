@@ -371,7 +371,7 @@ pub fn poll() {
     // ds_hud_hide_teammate_info sets hudelement's bit, which the next line
     // writes.
     crate::teammate_info::poll();
-    // A POV demo's red crosshair gap, with ds_hud_crosshair_dynamic 1.
+    // A POV demo's red crosshair gap, with ds_hud_crosshair_follow_dynamic 1.
     crate::pov_crosshair_gap::poll();
     poll_hudelements();
     // ds_hud_overview_layout keeps its own state -- held rects, not a cvar --
