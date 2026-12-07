@@ -38,7 +38,8 @@ fn settings_with(text: &str, name: &str, value: &str) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The saved settings with every pre-#555 name moved to its new name, or
+/// The saved settings with every renamed name (`old_names.rs`: #555's and
+/// the `ds_` renames since) moved to its new name, or
 /// `None` when no line has one, so the file is rewritten once at most.
 fn migrated_settings(text: &str) -> Option<String> {
     text.lines()
@@ -89,11 +90,10 @@ pub(super) fn apply_saved_settings() {
         let done = std::fs::write(settings_path(), migrated).is_ok();
         unsafe {
             crate::debug::report(&format!(
-                "studio_panel: {} the pre-#555 {}* names in {} to {}*",
+                "studio_panel: {} the renamed names ({}* and later renames) in {} to their new names",
                 if done { "moved" } else { "could not move" },
                 crate::names::OLD_PREFIX,
-                settings_path().display(),
-                console_name!("")
+                settings_path().display()
             ))
         };
     }
@@ -303,6 +303,11 @@ mod tests {
         assert_eq!(
             migrated_settings("ds_hud_hide_scoreboard 1\nhud_draw 0\n"),
             None
+        );
+        // A `ds_` name renamed since #555 (#1847).
+        assert_eq!(
+            migrated_settings("ds_view_use_cl_bob 1\nhud_draw 0\n").as_deref(),
+            Some("ds_view_follow_cl_bob 1\nhud_draw 0\n")
         );
 
         // Saving a setting over an old line replaces it instead of keeping both.

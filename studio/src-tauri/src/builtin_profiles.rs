@@ -49,7 +49,7 @@ const CLEAN_CLIPS: &[&str] = &[
     "ds_hud_overview_hide_speaker 0",
     // DoD's own bob model (#904): a POV clip bobs by this install's cl_bob,
     // the same in every clip, not by each recorder's own settings.
-    "ds_view_use_cl_bob 1",
+    "ds_view_follow_cl_bob 1",
     "ds_view_hide_headshot_red_screen 1",
     "ds_view_hide_screen_shake 1",
     "ds_player_hide_hand_signals 0",
@@ -64,7 +64,9 @@ const CLEAN_CLIPS: &[&str] = &[
 /// dbfcaa64, b2b638f0, then b1d05fcb's, the last one migration 2 added; #284 then added
 /// `ds_sound_mute_victory_music 0` and `ds_sound_mute_flag_capture 0`; the last
 /// entry is that version, with `ds_view_use_cl_bob 0`). A copy equal to any of
-/// these was never changed by the user.
+/// these was never changed by the user. Each keeps the console names it
+/// shipped with: [`is_unchanged_copy`] compares after renames, so a renamed
+/// name alone needs no new entry (`ds_view_follow_cl_bob`, #1847).
 const CLEAN_CLIPS_SHIPPED: &[&[&str]] = &[
     &[
         "r_decals 256",
@@ -229,7 +231,10 @@ pub fn builtin_command_profiles() -> Vec<CommandProfile> {
 
 /// Whether `copy` holds exactly what some version of `builtin` held: the same
 /// Initial Commands in the same order (trimmed, blank rows dropped, as the
-/// frontend saves them) and no Scheduled Commands.
+/// frontend saves them) and no Scheduled Commands. Both sides are read with
+/// every renamed console name at its current name, so a copy is the same
+/// whether Studio's own rename (`migrate_console_names`) has run over it yet
+/// or not (#1847).
 fn is_unchanged_copy(builtin: &Builtin, copy: &CommandProfile) -> bool {
     if !copy
         .custom_commands
@@ -238,15 +243,22 @@ fn is_unchanged_copy(builtin: &Builtin, copy: &CommandProfile) -> bool {
     {
         return false;
     }
-    let lines: Vec<&str> = copy
+    let current = |line: &str| {
+        native::game_config::console_prefix::migrated(line).unwrap_or_else(|| line.to_string())
+    };
+    let lines: Vec<String> = copy
         .init_commands
         .iter()
         .map(|c| c.trim())
         .filter(|c| !c.is_empty())
+        .map(current)
         .collect();
     std::iter::once(builtin.current)
         .chain(builtin.shipped.iter().copied())
-        .any(|version| lines == version)
+        .any(|version| {
+            lines.len() == version.len()
+                && lines.iter().zip(version.iter()).all(|(a, b)| *a == current(b))
+        })
 }
 
 /// "Clean clips (mine)", or "(mine 2)", "(mine 3)"… past the names `taken`.
@@ -385,6 +397,46 @@ mod tests {
             assert_eq!(profiles[0].name, "FOTW");
             assert_eq!(active, CLEAN_CLIPS_PROFILE);
         }
+    }
+
+    /// #1847: a copy is recognised with the old bob name or the new one,
+    /// whichever side of Studio's own rename it is on.
+    #[test]
+    fn a_copy_is_unchanged_under_the_old_or_the_new_bob_name() {
+        let renamed = |version: &[&str]| -> Vec<String> {
+            version
+                .iter()
+                .map(|l| l.replace("ds_view_use_cl_bob", "ds_view_follow_cl_bob"))
+                .collect()
+        };
+        let old_current: Vec<String> = CLEAN_CLIPS
+            .iter()
+            .map(|l| l.replace("ds_view_follow_cl_bob", "ds_view_use_cl_bob"))
+            .collect();
+        assert!(old_current.iter().any(|l| l == "ds_view_use_cl_bob 1"));
+        let last_shipped = CLEAN_CLIPS_SHIPPED.last().unwrap();
+        assert!(last_shipped.contains(&"ds_view_use_cl_bob 0"));
+        for lines in [old_current, renamed(last_shipped)] {
+            let copy = CommandProfile {
+                name: "Clean clips".to_string(),
+                init_commands: lines,
+                custom_commands: Vec::new(),
+            };
+            assert!(is_unchanged_copy(&BUILTINS[0], &copy), "{copy:?}");
+        }
+        // The bob line's value still counts.
+        let mut flipped = renamed(last_shipped);
+        let at = flipped
+            .iter()
+            .position(|l| l == "ds_view_follow_cl_bob 0")
+            .unwrap();
+        flipped[at] = "ds_view_follow_cl_bob 1".to_string();
+        let copy = CommandProfile {
+            name: "Clean clips".to_string(),
+            init_commands: flipped,
+            custom_commands: Vec::new(),
+        };
+        assert!(!is_unchanged_copy(&BUILTINS[0], &copy));
     }
 
     #[test]

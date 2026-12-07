@@ -279,6 +279,55 @@ fn test_old_console_names_migrate_on_load() {
     assert!(!AppSettings::default().migrate_console_names());
 }
 
+/// #1847: `ds_view_use_cl_bob` (shipped in 0.2.0 and 0.2.1) moves to
+/// `ds_view_follow_cl_bob` in every list at load, in any case, and the
+/// pre-#555 name goes straight to the newest one. Clean clips applied to
+/// Initial Commands before the rename matches the built-in one after it.
+#[test]
+fn the_old_bob_name_moves_to_follow_cl_bob_on_load() {
+    let scheduled = |command: &str| CustomCommandPayload {
+        command: command.to_string(),
+        relation: "After".to_string(),
+        offset_seconds: 0.5,
+    };
+    let clean_clips = crate::builtin_profiles::builtin_command_profiles()
+        .into_iter()
+        .find(|p| p.name == crate::builtin_profiles::CLEAN_CLIPS_PROFILE)
+        .expect("Clean clips")
+        .init_commands;
+    let applied_before: Vec<String> = clean_clips
+        .iter()
+        .map(|l| l.replace("ds_view_follow_cl_bob", "ds_view_use_cl_bob"))
+        .collect();
+    assert_ne!(applied_before, clean_clips);
+    let mut settings = AppSettings {
+        init_commands: applied_before,
+        custom_commands: vec![scheduled("DS_View_Use_Cl_Bob 0")],
+        command_profiles: vec![CommandProfile {
+            name: "Mine".to_string(),
+            init_commands: vec!["dodstudio_pov_live_bob 1".to_string()],
+            custom_commands: vec![scheduled("ds_view_use_cl_bob 1;cl_bob 0.02")],
+        }],
+        ..AppSettings::default()
+    };
+
+    assert!(settings.migrate_and_log(|_| {}));
+    assert_eq!(settings.init_commands, clean_clips);
+    assert_eq!(
+        settings.custom_commands[0].command,
+        "ds_view_follow_cl_bob 0"
+    );
+    assert_eq!(
+        settings.command_profiles[0].init_commands,
+        ["ds_view_follow_cl_bob 1"]
+    );
+    assert_eq!(
+        settings.command_profiles[0].custom_commands[0].command,
+        "ds_view_follow_cl_bob 1;cl_bob 0.02"
+    );
+    assert!(!settings.migrate_console_names());
+}
+
 #[test]
 fn test_default_settings_serialize_and_deserialize_roundtrip() {
     let original = AppSettings::default();

@@ -619,10 +619,11 @@ export const CAPTURE_CONFIG_STRINGS = {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${command} — ${reason}` : `${command} — ${reason} (${source})`;
     },
-    // #555: the hook's console names went from dodstudio_ to ds_.
+    // #555: the hook's console names went from dodstudio_ to ds_; #1847
+    // renamed ds_view_use_cl_bob.
     RENAMED_TITLE: 'These DoD Studio commands have new names:',
     RENAMED_ADVICE:
-      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_. The old names do nothing in the game any more, so change these lines to the new name. DoD Studio never changes your config files.",
+      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_, and a few were renamed since. The old names do nothing in the game any more, so change these lines to the new name. DoD Studio never changes your config files.",
     renamedRow: (oldName, newName, source) => {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${oldName} → ${newName}` : `${oldName} → ${newName} (${source})`;

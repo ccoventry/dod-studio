@@ -11,7 +11,7 @@ describe('console_renames (#555)', () => {
       'utf8',
     );
     const pairs = Object.fromEntries(
-      [...rust.matchAll(/\(\s*"(dodstudio_[a-z0-9_]+)",\s*"(ds_[a-z0-9_]+)",?\s*\)/g)].map((m) => [m[1], m[2]]),
+      [...rust.matchAll(/\(\s*"((?:dodstudio|ds)_[a-z0-9_]+)",\s*"(ds_[a-z0-9_]+)",?\s*\)/g)].map((m) => [m[1], m[2]]),
     );
     expect(Object.keys(pairs).length).toBeGreaterThan(0);
     expect({ ...OLD_NAMES }).toEqual(pairs);
@@ -21,12 +21,18 @@ describe('console_renames (#555)', () => {
     const listed = new Set(DODSTUDIO_NAMES.map(([n]) => n));
     for (const [old, name] of Object.entries(OLD_NAMES)) {
       expect(listed.has(name), `${old} -> ${name}`).toBe(true);
+      // One step reaches the newest name, and an old name is never one the
+      // hook still registers (#1847).
+      expect(OLD_NAMES[name], `${old} -> ${name}`).toBeUndefined();
+      expect(listed.has(old), old).toBe(false);
     }
   });
 
   it('reads an old name in any case, and nothing else', () => {
-    expect(currentName('DodStudio_Pov_Live_Bob')).toBe('ds_view_use_cl_bob');
+    expect(currentName('DodStudio_Pov_Live_Bob')).toBe('ds_view_follow_cl_bob');
     expect(currentName('dodstudio_hd')).toBeNull();
-    expect(currentName('ds_view_use_cl_bob')).toBeNull();
+    expect(currentName('ds_view_follow_cl_bob')).toBeNull();
+    // A ds_ name renamed since #555 (#1847).
+    expect(currentName('DS_View_Use_Cl_Bob')).toBe('ds_view_follow_cl_bob');
   });
 });

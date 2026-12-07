@@ -82,7 +82,24 @@ fn every_new_name_is_one_the_hook_registers() {
         "names.rs no longer uses {PREFIX}"
     );
     for (old, new) in OLD_NAMES {
-        assert!(old.starts_with(OLD_PREFIX), "{old}");
+        // A `ds_` name renamed since #555 (#1847) keeps its old name too, and
+        // the hook no longer registers it: the game has no aliases.
+        assert!(
+            old.starts_with(OLD_PREFIX) || old.starts_with(PREFIX),
+            "{old}"
+        );
+        assert_ne!(old, new);
+        if let Some(old_suffix) = old.strip_prefix(PREFIX) {
+            assert!(
+                !code.contains(&format!("console_name!(\"{old_suffix}\")")),
+                "{old} is renamed to {new} but goldsrc-hooks still registers it"
+            );
+        }
+        // One step reaches the newest name.
+        assert!(
+            !OLD_NAMES.iter().any(|(o, _)| o == new),
+            "{old} -> {new}, which is renamed again: point {old} at the newest name"
+        );
         let suffix = new.strip_prefix(PREFIX).unwrap();
         assert!(
             code.contains(&format!("console_name!(\"{suffix}\")")),
