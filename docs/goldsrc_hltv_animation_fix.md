@@ -455,13 +455,44 @@ grenade's.
 | --- | --- | --- |
 | the release | the body enters `*_gren_shoot`, `*_stick_roll`, … | `pinpull`, and `throw` is booked 0.5 s on |
 | the throw | `grenthrow.wav`, and a world grenade (`w_stick`, `w_grenade`, `w_mills`) beside the thrower in the same update | `throw`; on a hand grenade `draw` right behind it |
-| the catch | that world grenade is gone again, a median 0.13 s later, while the thrower still holds the grenade model — or, when a last hand grenade had already given way to the rifle, the grenade model comes *back* within 1.5 s | `exploding_idle` |
+| the catch | that world grenade is gone again, a median 0.13 s later, while the thrower still holds the grenade model — or, when a last hand grenade had already given way to the rifle, the grenade model comes *back* within 1.5 s; in the same update, `items/weaponpickup.wav` on the thrower | `exploding_idle` |
 | the wind-up of the primed grenade | nothing | `exploding_pinpull` at the POV median: 0.7 s after the catch on the stick, 1.1 s on the hand grenade |
 | the primed throw | a new world grenade beside the thrower, no sound, and the held model changing in the same update (299 of 300) | the next weapon's `draw`, from the ordinary weapon-change path |
 | no catch, grenade still held at +0.5 s (stick) | the world grenade is still out | `draw` |
 
 A grenade that was not caught lives 1.5 s or more, to its fuse; the slowest
 catch took 1.5 s, the shortest uncaught one 1.53 s.
+
+**When the recording leaves the thrown grenade out (#1817).** A spectator
+client's recording of a proxy carries almost no thrown grenades: `rolyat5k`
+has 17 `grenthrow.wav` throws and no world grenade beside any of them. The
+fix used to read a grenade never seen by 0.2 s as caught before the next
+update, so every throw there played as primed, plain throws too. The catch's
+own sound is the sign it reads now: the server plays `items/weaponpickup.wav`
+on the thrower in the update he catches the grenade.
+`grenade_prime_probe --list` over 29 distinct proxy recordings (8,413 throws,
+15 matches) found it within 1.5 s of the throw, on the
+catch's own update, for 7,436 of the 7,442 catches seen in the world and for
+528 of the 534 throws whose grenade never appeared; 16 of the 437 grenades
+left to their fuse had a pickup sound in that time, while the grenade was
+still out. So:
+
+- the thrown grenade leaving the world soon is a catch, as before;
+- a grenade never seen, with the thrower's pickup sound from just before the
+  booked throw (0.15 s, the booking's slack) to 1.5 s after it, is a catch,
+  played when the sound comes, which is when he caught it;
+- a grenade never seen and no pickup sound is a plain throw: the stick is
+  drawn at +0.5 s as after any throw;
+- a pickup sound while the grenade is still out is some other pickup.
+
+On the proxy recordings this reads 6 throws of 8,413 differently from the old
+rule (never seen, no sound; what they were is not known). On `rolyat5k` 16 of
+17 are catches, each at its sound (0.05-1.29 s), and entity 10's at 50.8 s is
+a plain throw. One POV demo forced to HLTV
+(`ktps8w1-stealth_soul_lenn_h1_forcehltv`) has 12 such throws of 237: a POV
+recording only carries the sounds near the recorder. The sounds come from
+`map_sounds`' redirect of `svc_sound`'s call, which `ds_spec_match_pov` puts
+in.
 
 The world grenade is found by walking the entity list for a grenade model
 within 96 units of the thrower in the current update, only while a throw is

@@ -54,6 +54,15 @@
 //! plays still lets its stop arrive. Turning one on or off acts on the next
 //! sound the server sends; a sound already playing finishes.
 //!
+//! ## Who else listens
+//!
+//! These calls are the one place every sound the server sends goes past, so
+//! `svc_sound`'s dynamic call also hands each one to
+//! `anim_fix::on_server_sound`, which reads a thrower's
+//! `items/weaponpickup.wav` as the catch of his grenade (#1817). That is why
+//! `ds_spec_match_pov` puts the redirect in too, with both mute settings off.
+//! It only looks; what plays is decided here as before.
+//!
 //! ## Which names
 //!
 //! **The map's own, read as it loads.** Once per map, on the engine thread
@@ -663,6 +672,9 @@ unsafe fn start(
 ) {
     // Safety: the engine passes an sfx_t or its 64-byte sentence buffer.
     let name = unsafe { name_of(sfx) };
+    if kind == Kind::Dynamic {
+        crate::anim_fix::on_server_sound(entnum, name);
+    }
     let muted = {
         // Never waits: the only writer is the per-frame poll on this same
         // thread, so a lock it can't take means the lists alone.
@@ -840,12 +852,13 @@ fn redirect() -> Result<&'static str, String> {
     ))
 }
 
-/// Redirects the calls the first time either setting or the log is on, then
-/// reads each map's own names as it loads. Every frame, from
-/// `commands::poll`, on the engine thread.
+/// Redirects the calls the first time either setting, the log or
+/// `ds_spec_match_pov` is on, then reads each map's own names as it loads.
+/// Every frame, from `commands::poll`, on the engine thread.
 pub fn poll() {
     if REDIRECTED.load(Ordering::Acquire) == 0 {
-        if GAVE_UP.load(Ordering::Relaxed) || !(any_on() || logging()) {
+        if GAVE_UP.load(Ordering::Relaxed) || !(any_on() || logging() || crate::anim_fix::enabled())
+        {
             return;
         }
         let line = match redirect() {

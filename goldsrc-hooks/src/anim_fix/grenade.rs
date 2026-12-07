@@ -37,6 +37,17 @@
 //!   A hand grenade that was the last one has already given way to the next
 //!   weapon by then (it retires at the throw), so there the catch shows as
 //!   the held model changing *back* to the grenade within that time.
+//! - **The catch's sound.** The server plays `items/weaponpickup.wav` on the
+//!   thrower in the same update as the catch, and recordings that leave the
+//!   grenade out still carry it (#1817). Over 29 proxy recordings (8,413
+//!   throws) it came within 1.5s of the throw for 7,436 of the 7,442 catches
+//!   seen in the world, on the catch's own update, and for 528 of the 534
+//!   throws whose grenade was never seen. A spectator client's recording of a
+//!   proxy carries almost no thrown grenades (`rolyat5k`: none beside any of
+//!   17 throws, 16 with the sound), so there the sound is the only sign of a
+//!   catch, and a grenade never seen with no sound was a plain throw. A
+//!   pickup sound while the grenade is still out is some other pickup (16 of
+//!   437 grenades left to their fuse had one).
 //! - **The primed throw.** A new world grenade beside the thrower, with no
 //!   sound and usually no body animation, and the held model changing in the
 //!   same update (299 of 300).
@@ -53,7 +64,8 @@
 //!
 //! [`wind_up`] at the body change, [`each_frame`] once per frame while the
 //! spectated player holds a grenade, [`weapon_changed`] when the weapon in
-//! hand changes, [`forget`] when the camera does.
+//! hand changes, [`forget`] when the camera does; [`on_server_sound`] for
+//! every sound the server sends (`map_sounds` hands them on).
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 
@@ -79,18 +91,13 @@ const STALE_THROW_SECONDS: f64 = 1.0;
 /// world. It appears in the same update as the sound, but the throw here is
 /// booked off the body change and can be a few frames early.
 const FIND_WITHIN_SECONDS: f64 = 0.35;
-/// A thrown grenade never seen in the world by this long after the throw was
-/// caught before the next update could carry it. A thrown one flies for
-/// seconds and appears in the same update as the throw's sound; the booked
-/// throw lands within a frame or two of that. Seen on Gorilla, who primes
-/// nearly every stick and catches it 0.0-0.2s after the throw in his own POV
-/// demo (`wsod25_ply2_m1_h1_gorilla`): in the HLTV demo of that half
-/// (`monday-wsod25_r07_m1_h1_hltv`, 873.7s) the grenade never appears, and
-/// a fresh stick was drawn where his own view held the lit one.
-const UNSEEN_MEANS_CAUGHT_SECONDS: f64 = 0.2;
 /// A thrown grenade that leaves the world this soon was caught. The shortest
-/// one left to its fuse lived 1.53s; the longest catch took 1.5s.
+/// one left to its fuse lived 1.53s; the longest catch took 1.5s. The
+/// thrower's pickup sound counts as the catch within the same time.
 const CAUGHT_WITHIN_SECONDS: f64 = 1.5;
+/// The sample the server plays on the thrower when he catches his grenade
+/// (`items/weaponpickup.wav`), in the same update as the catch (#1817).
+const PICKUP_SAMPLE: &[u8] = b"weaponpickup.wav";
 /// With a stick grenade left, the thrower's own view draws it this long
 /// after the throw (+0.500s on every one of 12 such throws). The hand grenade
 /// draws at once instead; see [`draws_at_once`].
@@ -121,6 +128,11 @@ static PRIMED_THROWN_AT: AtomicU64 = AtomicU64::new(0);
 static WATCHED: AtomicI32 = AtomicI32::new(-1);
 static DREW_NEXT: AtomicBool = AtomicBool::new(false);
 static WOUND_UP: AtomicBool = AtomicBool::new(false);
+/// When each player (index 1 to 32; 0 unused) last played the pickup sound,
+/// on `engine::client_time`'s clock, as f64 bits; zero for never. That clock
+/// only runs forward, so a sound from before a seek or an earlier demo is
+/// always older than any throw followed since.
+static PICKUP_HEARD_AT: [AtomicU64; 33] = [const { AtomicU64::new(0) }; 33];
 /// When this player last threw a grenade and then changed weapon, so the
 /// grenade coming back into hand can be read as a catch.
 static THREW_THEN_SWITCHED_AT: AtomicU64 = AtomicU64::new(0);
@@ -169,6 +181,40 @@ const THROW_SLACK_SECONDS: f64 = 0.15;
 /// one was thrown is that grenade, caught.
 fn back_in_hand_is_a_catch(since_throw: f64) -> bool {
     (0.0..=CAUGHT_WITHIN_SECONDS).contains(&since_throw)
+}
+
+/// A sound the server sent: notes the pickup sound's time for the player it
+/// came from. Anything else, or an entity that is not a player, is ignored.
+pub(super) fn on_server_sound(entity: i32, sample: &[u8], now: f64) {
+    if !sample.ends_with(PICKUP_SAMPLE) {
+        return;
+    }
+    if let Some(cell) = usize::try_from(entity)
+        .ok()
+        .filter(|&index| index >= 1)
+        .and_then(|index| PICKUP_HEARD_AT.get(index))
+    {
+        cell.store(now.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// Seconds from the throw to the thrower's pickup sound, when one came close
+/// enough to it to be the catch: no sooner than the booked throw's slack
+/// before it (the booking can land a frame or two after the real throw, and
+/// a catch can come in the throw's own update), no later than the slowest
+/// catch.
+fn pickup_after_throw(pickup_at: Option<f64>, thrown_at: f64) -> Option<f64> {
+    pickup_at
+        .map(|at| at - thrown_at)
+        .filter(|since| (-THROW_SLACK_SECONDS..=CAUGHT_WITHIN_SECONDS).contains(since))
+}
+
+/// When `player` last played the pickup sound, if ever.
+fn pickup_heard_at(player: i32) -> Option<f64> {
+    usize::try_from(player)
+        .ok()
+        .and_then(|index| PICKUP_HEARD_AT.get(index))
+        .and_then(time)
 }
 
 /// The weapon in hand changed. Returns whether this played the animation for
@@ -259,8 +305,8 @@ fn take_due_throw(now: f64) -> bool {
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Step {
     Nothing,
-    /// The grenade left the world again: the thrower caught it.
-    Catch,
+    /// The thrower caught the grenade, as `Caught` says.
+    Catch(Caught),
     /// Time for the primed grenade's wind-up.
     WindUp,
     /// The primed grenade is in the world.
@@ -268,6 +314,16 @@ enum Step {
     /// A grenade is still in hand and nothing was caught: draw it.
     DrawNext,
     Forget,
+}
+
+/// What told a catch.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Caught {
+    /// The thrown grenade left the world again.
+    LeftTheWorld,
+    /// The thrown grenade was never seen, and the thrower's pickup sound came
+    /// this many seconds after the throw.
+    PickupSound { after: f64 },
 }
 
 /// Everything [`next_step`] decides from.
@@ -279,6 +335,9 @@ struct Throw {
     found: bool,
     /// Whether it is there now.
     present: bool,
+    /// Seconds from the throw to the thrower's pickup sound, when it came
+    /// within the catch's time of it ([`pickup_after_throw`]).
+    pickup_after: Option<f64>,
     /// Seconds since it was caught.
     since_catch: Option<f64>,
     /// Seconds since the primed grenade was thrown.
@@ -315,12 +374,17 @@ fn next_step(t: Throw) -> Step {
             }
         }
         None => {
-            // Caught: seen leaving the world soon after the throw, or never in
-            // it at all.
+            // Caught: seen leaving the world soon after the throw, or never
+            // seen in it and the thrower's pickup sound came. Never seen and
+            // no pickup sound is a plain throw the recording left out: a
+            // spectator client's recording carries almost no thrown grenades
+            // (#1817). A pickup sound while the grenade is still out is some
+            // other pickup.
             let left_soon = t.found && !t.present && t.since_throw <= CAUGHT_WITHIN_SECONDS;
-            let never_seen = !t.found && t.since_throw >= UNSEEN_MEANS_CAUGHT_SECONDS;
-            if left_soon || never_seen {
-                Step::Catch
+            if left_soon {
+                Step::Catch(Caught::LeftTheWorld)
+            } else if let Some(after) = t.pickup_after.filter(|_| !t.found) {
+                Step::Catch(Caught::PickupSound { after })
             } else if !t.drew_next && t.since_throw >= NEXT_GRENADE_SECONDS {
                 Step::DrawNext
             } else {
@@ -466,10 +530,13 @@ pub(super) fn each_frame(
     // Once caught, the next grenade to appear beside them is the live one.
     let new_grenade = caught_at.is_some() && primed_at.is_none() && appeared;
 
+    let pickup = pickup_after_throw(pickup_heard_at(player.index), thrown_at);
+
     let step = next_step(Throw {
         since_throw,
         found: watched >= 0,
         present,
+        pickup_after: pickup,
         since_catch: caught_at.map(|at| now - at),
         since_primed_throw: primed_at.map(|at| now - at),
         new_grenade,
@@ -480,18 +547,17 @@ pub(super) fn each_frame(
     match step {
         Step::Nothing => {}
         Step::Forget => forget("long after the throw"),
-        Step::Catch => {
+        Step::Catch(caught) => {
             CAUGHT_AT.store(now.to_bits(), Ordering::Relaxed);
             play_viewmodel_animation(
                 animation_lookup_sequence("exploding_idle", state, viewmodel),
-                &if WATCHED.load(Ordering::Relaxed) >= 0 {
-                    format!(
+                &match caught {
+                    Caught::LeftTheWorld => format!(
                         "the thrown grenade left the world {since_throw:.3}s after the throw -- caught, so it is primed"
-                    )
-                } else {
-                    format!(
-                        "no thrown grenade appeared in the world by {since_throw:.3}s after the throw -- caught before the next update, so it is primed"
-                    )
+                    ),
+                    Caught::PickupSound { after } => format!(
+                        "the thrower's pickup sound came {after:.3}s after the throw, its grenade never seen in the world -- caught, so it is primed"
+                    ),
                 },
                 state,
                 viewmodel,
@@ -602,6 +668,7 @@ mod tests {
             since_throw,
             found: true,
             present: true,
+            pickup_after: None,
             since_catch: None,
             since_primed_throw: None,
             new_grenade: false,
@@ -619,7 +686,7 @@ mod tests {
                 present: false,
                 ..out(0.13)
             }),
-            Step::Catch
+            Step::Catch(Caught::LeftTheWorld)
         );
         // The slowest catch measured.
         assert_eq!(
@@ -627,7 +694,7 @@ mod tests {
                 present: false,
                 ..out(1.5)
             }),
-            Step::Catch
+            Step::Catch(Caught::LeftTheWorld)
         );
         // One that lasted to its fuse exploded; nobody caught it.
         assert_ne!(
@@ -636,23 +703,192 @@ mod tests {
                 drew_next: true,
                 ..out(3.1)
             }),
-            Step::Catch
+            Step::Catch(Caught::LeftTheWorld)
         );
     }
 
-    #[test]
-    fn a_grenade_never_seen_in_the_world_was_caught_at_once() {
-        let unseen = |since: f64| Throw {
+    /// A throw whose grenade is never seen, `since_throw` seconds old.
+    fn unseen(since_throw: f64) -> Throw {
+        Throw {
             found: false,
             present: false,
-            ..out(since)
+            ..out(since_throw)
+        }
+    }
+
+    #[test]
+    fn a_grenade_never_seen_with_the_throwers_pickup_sound_was_caught() {
+        let heard = |since: f64, after: f64| Throw {
+            pickup_after: Some(after),
+            ..unseen(since)
         };
-        // Not yet: it can still turn up an update or two after the throw.
+        assert_eq!(
+            next_step(heard(0.25, 0.221)),
+            Step::Catch(Caught::PickupSound { after: 0.221 })
+        );
+        // In the throw's own update, before the booked throw has played.
+        assert_eq!(
+            next_step(heard(0.0, -0.03)),
+            Step::Catch(Caught::PickupSound { after: -0.03 })
+        );
+        // A slow catch after a stick's draw still counts.
+        assert_eq!(
+            next_step(Throw {
+                drew_next: true,
+                ..heard(1.3, 1.289)
+            }),
+            Step::Catch(Caught::PickupSound { after: 1.289 })
+        );
+    }
+
+    /// A spectator client's recording leaves out nearly every thrown grenade
+    /// (#1817): with no pickup sound either, the throw was a plain one, and a
+    /// stick still in hand is drawn as after any throw.
+    #[test]
+    fn a_grenade_never_seen_without_a_pickup_sound_is_a_plain_throw() {
         assert_eq!(next_step(unseen(0.1)), Step::Nothing);
-        // Caught before the next update -- the lit grenade is held, not a
-        // fresh one drawn.
-        assert_eq!(next_step(unseen(0.2)), Step::Catch);
-        assert_ne!(next_step(unseen(0.5)), Step::DrawNext);
+        assert_eq!(next_step(unseen(0.2)), Step::Nothing);
+        assert_eq!(next_step(unseen(0.5)), Step::DrawNext);
+        assert_eq!(
+            next_step(Throw {
+                drew_next: true,
+                ..unseen(1.4)
+            }),
+            Step::Nothing
+        );
+    }
+
+    /// A grenade still out is no catch, whatever the thrower picks up
+    /// meanwhile: a catch takes it out of the world in the same update.
+    #[test]
+    fn a_pickup_sound_while_the_grenade_is_still_out_is_not_a_catch() {
+        let t = Throw {
+            pickup_after: Some(0.3),
+            ..out(0.3)
+        };
+        assert_eq!(next_step(t), Step::Nothing);
+    }
+
+    #[test]
+    fn only_a_pickup_sound_near_the_throw_is_its_catch() {
+        assert_eq!(pickup_after_throw(None, 50.0), None);
+        assert_eq!(pickup_after_throw(Some(50.25), 50.0), Some(0.25));
+        assert_eq!(
+            pickup_after_throw(Some(50.0 + CAUGHT_WITHIN_SECONDS), 50.0),
+            Some(CAUGHT_WITHIN_SECONDS)
+        );
+        // Later than the slowest catch: something else was picked up.
+        assert_eq!(pickup_after_throw(Some(51.6), 50.0), None);
+        // A frame before the booked throw: the catch in the throw's update.
+        assert!(pickup_after_throw(Some(49.95), 50.0).is_some());
+        // The last throw's catch, a wind-up or more before this one.
+        assert_eq!(pickup_after_throw(Some(49.4), 50.0), None);
+    }
+
+    #[test]
+    fn the_pickup_sound_is_noted_for_the_player_it_came_from() {
+        let _statics = lock_statics();
+        on_server_sound(7, b"items/weaponpickup.wav", 12.5);
+        assert_eq!(pickup_heard_at(7), Some(12.5));
+        // Another sound, or one from an entity that is not a player, is not.
+        on_server_sound(7, b"weapons/grenthrow.wav", 13.0);
+        assert_eq!(pickup_heard_at(7), Some(12.5));
+        on_server_sound(0, b"items/weaponpickup.wav", 13.0);
+        on_server_sound(-1, b"items/weaponpickup.wav", 13.0);
+        on_server_sound(400, b"items/weaponpickup.wav", 13.0);
+        assert_eq!(pickup_heard_at(0), None);
+        assert_eq!(pickup_heard_at(400), None);
+        PICKUP_HEARD_AT[7].store(0, Ordering::Relaxed);
+    }
+
+    /// What the frames after one throw decide, played at 100 fps: the time
+    /// of the catch, or `None` for a plain throw. `grenade` is when the
+    /// thrown grenade appeared beside the thrower and how long it stayed, as
+    /// a recording carries it; `pickup` when the thrower's pickup sound came.
+    fn catch_time(grenade: Option<(f64, f64)>, pickup: Option<f64>) -> Option<f64> {
+        let mut drew_next = false;
+        let mut found = false;
+        for frame in 0..300 {
+            let since_throw = f64::from(frame) / 100.0;
+            let in_world = grenade
+                .is_some_and(|(born, life)| since_throw >= born && since_throw < born + life);
+            found |= in_world && since_throw <= FIND_WITHIN_SECONDS;
+            let heard = pickup.filter(|at| *at <= since_throw);
+            let step = next_step(Throw {
+                since_throw,
+                found,
+                present: in_world,
+                pickup_after: pickup_after_throw(heard, 0.0),
+                drew_next,
+                ..out(0.0)
+            });
+            match step {
+                Step::Catch(_) => return Some(since_throw),
+                Step::DrawNext => drew_next = true,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Every throw in `rolyat5k.dem` (a spectator client's recording of a
+    /// KTP proxy, 17 `grenthrow.wav` throws, no thrown grenade in the world
+    /// beside any): the thrower's pickup sound after each, as
+    /// `grenade_prime_probe --list` reads it. The old rule read all 17 as
+    /// caught at 0.2 s; entity 10's at 50.81 s has no pickup sound and is a
+    /// plain throw, and every catch lands when its sound did.
+    #[test]
+    fn a_spectator_clients_recording_reads_catches_from_the_pickup_sound() {
+        let pickups = [
+            Some(0.221),
+            Some(0.114),
+            Some(0.221),
+            Some(0.279),
+            Some(0.557),
+            Some(0.193),
+            Some(0.168),
+            Some(0.618),
+            Some(0.336), // gskiLL, viewdemo bar 18:31:41, caught at 18:31:75
+            None,        // entity 10 at 50.81 s
+            Some(0.225),
+            Some(0.221),
+            Some(0.054),
+            Some(1.289),
+            Some(0.618),
+            Some(0.111),
+            Some(0.225),
+        ];
+        let read: Vec<Option<f64>> = pickups.iter().map(|p| catch_time(None, *p)).collect();
+        assert_eq!(read.iter().filter(|c| c.is_some()).count(), 16);
+        assert_eq!(read[9], None, "entity 10's plain throw");
+        for (pickup, caught) in pickups.iter().zip(&read) {
+            if let (Some(pickup), Some(caught)) = (pickup, caught) {
+                assert!(
+                    (caught - pickup).abs() <= 0.011,
+                    "caught at {caught}, the sound at {pickup}"
+                );
+            }
+        }
+    }
+
+    /// The same rules on a proxy's own recording
+    /// (`wsod25_grp1_h1_hltv`), where the thrown grenade is in the world:
+    /// a catch seen leaving at the pickup sound's update, a grenade caught in
+    /// the throw's own update (never seen, the sound at once), one left to its
+    /// fuse with an unrelated pickup, and one left to its fuse with none.
+    #[test]
+    fn a_proxys_recording_reads_the_same_catches_as_before() {
+        // Caught after 0.130 s, pickup +0.130 s.
+        assert!(catch_time(Some((0.0, 0.13)), Some(0.13)).is_some_and(|t| t <= 0.14));
+        // Caught after 0.784 s.
+        assert!(catch_time(Some((0.0, 0.784)), Some(0.784)).is_some_and(|t| t <= 0.8));
+        // Never in the world, pickup +0.000 s.
+        assert_eq!(catch_time(None, Some(0.0)), Some(0.0));
+        // Left to its fuse; a pickup 1.789 s on is something else.
+        assert_eq!(catch_time(Some((0.0, 2.5)), Some(1.789)), None);
+        // Left to its fuse; the thrower picked something up 0.553 s on.
+        assert_eq!(catch_time(Some((0.0, 2.5)), Some(0.553)), None);
+        assert_eq!(catch_time(Some((0.0, 2.5)), None), None);
     }
 
     #[test]
@@ -673,7 +909,7 @@ mod tests {
                 present: false,
                 ..out(0.9)
             }),
-            Step::Catch
+            Step::Catch(Caught::LeftTheWorld)
         );
     }
 

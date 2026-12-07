@@ -570,6 +570,13 @@ pub fn on_weapon_fired(entity_index: i32) {
     play_viewmodel_animation(sequence, "spectated player fired (sound)", state, viewmodel);
 }
 
+/// A sound the server sent, as `map_sounds` hands it on from `svc_sound`'s
+/// call: the grenade fix reads the thrower's pickup sound as his catch
+/// (#1817). Engine thread, for every server sound while the redirect is in.
+pub fn on_server_sound(entity_index: i32, sample: &[u8]) {
+    grenade::on_server_sound(entity_index, sample, engine::client_time());
+}
+
 /// Runs once per client frame (see `engine::set_per_frame_callback`).
 pub fn apply() {
     // The demo's recorded weapon animations go through `recorded_resets`
