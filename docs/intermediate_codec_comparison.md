@@ -221,9 +221,6 @@ On the Frame Blend path the reference chain also runs `tmix=frames=5,framestep=5
 
 ## Not measured
 
-- Capture straight to NVENC from HLAE (no render): measured since by #1863 in
-  [nvenc_direct_capture.md](nvenc_direct_capture.md). The quality is the matching NVENC row's; at 1440p
-  300 fps `-preset p6` caps the capture at about 90 fps, `-preset p4` does not.
 - A wider sample: other maps, stock textures, smoke-heavy moments, 1080p, the pre-Anniversary build (#1860).
 - VEGAS's own slow motion and Frame Blend plugin in place of the scripted stand-ins (#1861), and
   whether each codec's colour matrix and range survive VEGAS (#1862).
@@ -234,3 +231,7 @@ On the Frame Blend path the reference chain also runs `tmix=frames=5,framestep=5
 - #1853 proposes that the Render tab's NVENC option render with constant QP (or a raised level and ceiling)
   instead of the capped `-cq`, and gain an HEVC NVENC choice.
 - #1854 proposes ProRes through `prores_aw` instead of `prores_ks`.
+- Capture straight to NVENC from HLAE (no render) is measured by #1863 in
+  [nvenc_direct_capture.md](nvenc_direct_capture.md), on one PC, three demos and a SATA SSD: on the same
+  frames within 0.07 VMAF of the matching HEVC NVENC render; through HLAE's pipe with no game `-preset p6`
+  tops out at about 90 fps at 1440p (its captures ran at 72-80 fps), `-preset p4` at about 195.
