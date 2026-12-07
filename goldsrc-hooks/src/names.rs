@@ -1,6 +1,8 @@
 //! The one place this DLL's console prefix is spelled.
 //!
-//! Every cvar and command it registers goes through [`console_name`], so
+//! Every cvar and command it registers goes through [`console_name`] (but
+//! the renamed `ds_` names, which come from [`crate::old_names`]'s table and
+//! only print their new name, `old_name_notice.rs`), so
 //! renaming the whole surface is a single edit here rather than a hunt through
 //! five files for string literals that happen to start the same way. The
 //! prefix is `ds_` (#555): short to type, and nothing in the engine, the DoD

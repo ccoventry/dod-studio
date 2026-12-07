@@ -6,6 +6,7 @@ export const OVERVIEWS_STRINGS = {
   OVERVIEWS: {
     MAPS_TITLE: 'Maps',
     saveFailed: (err) => `Could not save the overview edits: ${err}`,
+    resetFailed: (err) => `Could not reset the overview edits: ${err}`,
     INSTALL_LABEL: 'Half-Life install',
     FILTER_PLACEHOLDER: 'Filter maps',
     NO_INSTALLS: 'No Half-Life install with Day of Defeat was found. Set the Half-Life Executable in Configuration → Paths.',
