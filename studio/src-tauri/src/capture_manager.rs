@@ -835,6 +835,16 @@ fn end_unstarted_batch(app: &tauri::AppHandle, is_running: &Mutex<bool>, status:
     );
 }
 
+/// Ends a batch cancelled before its game started: clears the running flag
+/// and shows `status`, the step it was on, as a cancel (#1888).
+fn end_cancelled_batch(app: &tauri::AppHandle, is_running: &Mutex<bool>, status: &str) {
+    *lock_or_recover(is_running) = false;
+    let _ = app.emit(
+        "capture_status",
+        crate::capture_batch_end::cancelled_before_game(status),
+    );
+}
+
 /// Everything under `path`, in bytes. 0 for a folder that isn't there.
 fn folder_bytes(path: &Path) -> u64 {
     native::sys::folder_walk::Walker::new()
@@ -1388,16 +1398,11 @@ pub async fn start_capture_batch_impl(
                 },
             );
             if cancel_token_arc.load(std::sync::atomic::Ordering::Relaxed) {
-                let mut running = lock_or_recover(&is_running_arc);
-                *running = false;
-                let _ = app_handle_clone.emit(
-                    "capture_status",
-                    serde_json::json!({
-                        "running": false,
-                        "status": crate::messages::CAPTURE_CANCELLED_WHILE_MAKING_ROOM
-                    }),
+                return end_cancelled_batch(
+                    &app_handle_clone,
+                    &is_running_arc,
+                    crate::messages::CAPTURE_CANCELLED_WHILE_MAKING_ROOM,
                 );
-                return;
             }
         }
 
@@ -1494,6 +1499,10 @@ pub async fn start_capture_batch_impl(
             &cancel_token_arc,
         ) {
             Ok(copies) => copies,
+            // A cancel ends the copy step with its own line, as a cancel (#1888).
+            Err(status) if cancel_token_arc.load(std::sync::atomic::Ordering::Relaxed) => {
+                return end_cancelled_batch(&app_handle_clone, &is_running_arc, &status);
+            }
             Err(status) => return end_unstarted_batch(&app_handle_clone, &is_running_arc, status),
         };
         // ── Or hand the plan to the hook DLL instead of patching (#434) ─────────
@@ -1771,16 +1780,7 @@ pub async fn start_capture_batch_impl(
             return;
         }
         if was_cancelled {
-            let mut running = lock_or_recover(&is_running_arc);
-            *running = false;
-            let _ = app_handle_clone.emit(
-                "capture_status",
-                serde_json::json!({
-                    "running": false,
-                    "status": "Cancelled"
-                }),
-            );
-            return;
+            return end_cancelled_batch(&app_handle_clone, &is_running_arc, "Cancelled");
         }
 
         if total_patch_jobs > 0 {

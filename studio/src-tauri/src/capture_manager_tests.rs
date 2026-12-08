@@ -1009,9 +1009,15 @@ fn the_last_status_names_a_stop_for_room_and_a_cancel_does_not() {
     assert_eq!(status["clips_captured"], 12);
     assert!(status.get("error").is_none());
 
+    assert!(status.get("cancelled").is_none());
+
     let cancelled = BatchEnd::cancelled(Records::default()).status_event(None, None, None);
     assert_eq!(cancelled["status"], "Cancelled");
+    assert_eq!(cancelled["cancelled"], true);
     assert!(cancelled.get("stopped_for").is_none());
+
+    let complete = BatchEnd::complete().status_event(Some(3), Some(3), Some(0));
+    assert!(complete.get("cancelled").is_none());
 
     assert_eq!(serde_json::to_value(CutBy::Room).unwrap(), "room");
     assert_eq!(
@@ -1021,4 +1027,23 @@ fn the_last_status_names_a_stop_for_room_and_a_cancel_does_not() {
         .unwrap(),
         "room"
     );
+}
+
+/// #1888: a batch cancelled before its game started (while making room, a
+/// trimmed or protocol-48 copy, or patching) ends with the step's line and
+/// the `cancelled` key, never as an error.
+#[test]
+fn a_cancel_before_the_game_is_marked_cancelled_with_the_steps_line() {
+    for line in [
+        crate::messages::CAPTURE_CANCELLED_WHILE_MAKING_ROOM,
+        crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING,
+        crate::messages::CAPTURE_CANCELLED_WHILE_CONVERTING,
+        "Cancelled",
+    ] {
+        let event = crate::capture_batch_end::cancelled_before_game(line);
+        assert_eq!(event["running"], false);
+        assert_eq!(event["cancelled"], true);
+        assert_eq!(event["status"], line);
+        assert!(event.get("error").is_none());
+    }
 }

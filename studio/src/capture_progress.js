@@ -90,10 +90,11 @@ export function heldView(view, shown) {
 
 /// The line a batch ends on, from its last `capture_status` (`running:
 /// false`) and how long it ran: "Done in …" with the clips that landed, the
-/// error, or "Cancelled", as the toasts say.
+/// error, or "Cancelled", as the toasts say. A cancel before the game started
+/// keeps the step's own line ("Capture cancelled while making room. ...").
 export function endLine(p, ms) {
   if (p?.error) return STRINGS.CAPTURE.captureErrorStatusText(p.status || STRINGS.CAPTURE.CAPTURE_ERROR_TEXT_DEFAULT);
-  if (p?.status === 'Cancelled') return STRINGS.CAPTURE.CANCELLED;
+  if (isCancel(p)) return p.status && p.status !== 'Cancelled' ? p.status : STRINGS.CAPTURE.CANCELLED;
   if (p?.stopped_for === 'room') return STRINGS.CAPTURE.STOPPED_FOR_ROOM;
   return STRINGS.CAPTURE_PROGRESS.done(durationTextMs(ms), p?.clips_captured ?? null, p?.clips_total ?? null, p?.clips_short ?? 0);
 }
@@ -129,7 +130,13 @@ export function endKind(p) {
   if (p?.error) return 'error';
   // Render While Capturing ended it for lack of room, which is not a Cancel (#1685).
   if (p?.stopped_for === 'room') return 'room_stop';
-  return p?.status === 'Cancelled' ? 'cancelled' : 'completed';
+  return isCancel(p) ? 'cancelled' : 'completed';
+}
+
+/// The player cancelled the batch: every cancel's last report carries
+/// `cancelled`, whichever step it stopped in and whatever its line says (#1888).
+function isCancel(p) {
+  return p?.cancelled === true;
 }
 
 /// The footer's line and bar. `update(payload)` for every running report

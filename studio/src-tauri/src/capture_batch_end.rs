@@ -1,7 +1,16 @@
 //! How a batch that reached the game ended (#19, #1685): the footer's last
-//! line, the manifest's outcome and what cut the last clip short.
+//! line, the manifest's outcome and what cut the last clip short. Also the
+//! last line of one cancelled before its game started (#1888).
 
 use serde_json::{Value, json};
+
+/// The footer's last `capture_status` event for a batch cancelled before its
+/// game started. `status` is the step it was on ("Capture cancelled while
+/// making room. ..."), or "Cancelled"; `cancelled` is what tells the frontend
+/// it was a cancel, whatever the line says (#1888).
+pub(crate) fn cancelled_before_game(status: &str) -> Value {
+    json!({ "running": false, "cancelled": true, "status": status })
+}
 
 use crate::capture_manager::{CutBy, Records};
 use crate::clip_verdicts::ClipEvidence;
@@ -84,6 +93,9 @@ impl<'a> BatchEnd<'a> {
         });
         if self.error {
             status["error"] = Value::Bool(true);
+        }
+        if self.outcome == "cancelled" {
+            status["cancelled"] = Value::Bool(true);
         }
         if let Some((clip, why)) = &self.stopped_for {
             status["stopped_for"] = "room".into();
