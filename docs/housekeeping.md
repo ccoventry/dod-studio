@@ -38,6 +38,9 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 - **Out-of-date text:** the issue describes code or names that have changed since. Propose an edit.
 - **Naming and labels:** titles follow CLAUDE.md (no number, `[R&D]` / `[Chore]` only), and every issue has an `area:` label.
 - **Finished R&D:** an `[R&D]` issue whose finding is written up. Propose closing it, or a follow-up build issue.
+- **Every triage decision is written on the issue as it is made:** a kept issue gets a one-line comment with the reason and any priority or label change, a closed one says why and "reopen if it comes back", a moved one names where it went. An issue the owner only kept, with no note, looks unreviewed to the next pass.
+- **Questions go on one list:** an issue that is only a question for the owner gets the `needs-decision` label and goes on the owner's single waiting list, to be answered together in one session with a recommendation each, not asked one by one mid-review.
+- **Test-only issues:** an issue that only holds game or app checks from a merged PR goes into the standing test checklist (#1909) and closes with a link to its line (CLAUDE.md, "Test steps run before merge").
 - **Private details:** `source-checks/tests/private_paths.rs` covers tracked files only. Scan the week's issue and PR bodies and comments for a real user folder, email or machine name.
 
 ## 3. Decisions and specs
