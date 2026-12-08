@@ -85,14 +85,50 @@ KNOWN_HOOK_READS = {
 HOOK_DLL = "dodstudio_goldsrc_hooks.dll+"
 READING = re.compile(r"reading (0x[0-9a-f]+)")
 
+# #1851: hw.dll's SystemWrapper::DPrintf hands its formatted text to
+# Con_DPrintf as the format, so a `%s` in a demo's text (with developer on)
+# reads a stack value. It stops inside the C runtime, whose offsets move with
+# Windows updates, so it is matched by what does not move: a read of a small
+# address from ucrtbase.dll, with a stack word inside DPrintf's 8 KB text
+# buffer (the format reader's place in it). The buffer's start per build:
+DPRINTF_BUFFERS = {
+    0x6c3ad8: "pre-Anniversary",
+    0x53b8d0: "25th Anniversary",
+    0x6c05f8: "pre-Anniversary 2017 (7561)",
+}
+DPRINTF_BUFFER_BYTES = 0x2000
+# Reads below this are a small integer taken for a pointer, not a freed block.
+SMALL_ADDRESS = 0x10000
+HLTV_PRINT_NOTE = ("#1851: a demo's server text holding a % (usually 'Unknown command: %s') printed with "
+                   "developer on; the {build} engine uses that text as a printf format -- hltv_print_fix "
+                   "guards this; check its log line")
 
-def known(where, detail):
-    """What a crash at `where` (with the recorder's `detail`) is, if understood."""
+
+def dprintf_buffer_build(frames):
+    """The build whose DPrintf text buffer a stack word in `frames` points into."""
+    for frame in frames:
+        module, _, offset = frame.partition("+")
+        if module.lower() != "hw.dll":
+            continue
+        rva = int(offset, 16)
+        for start, build in DPRINTF_BUFFERS.items():
+            if start <= rva < start + DPRINTF_BUFFER_BYTES:
+                return build
+    return None
+
+
+def known(where, detail, frames=()):
+    """What a crash at `where` (with the recorder's `detail` and the stack's
+    module `frames`) is, if understood."""
     if where in KNOWN:
         return KNOWN[where]
-    read = READING.search(detail or "") if where.startswith(HOOK_DLL) else None
-    if read and read.group(1) in KNOWN_HOOK_READS:
+    read = READING.search(detail or "")
+    if read and where.startswith(HOOK_DLL) and read.group(1) in KNOWN_HOOK_READS:
         return KNOWN_HOOK_READS[read.group(1)]
+    if read and where.lower().startswith("ucrtbase.dll+") and int(read.group(1), 16) < SMALL_ADDRESS:
+        build = dprintf_buffer_build(frames)
+        if build:
+            return HLTV_PRINT_NOTE.format(build=build)
     return "NOT KNOWN YET: worth an issue"
 
 
@@ -327,7 +363,7 @@ def main():
         occ.sort(key=lambda c: (c[0], c[1]), reverse=True)
         first = occ[0]
         print(f"\n{where}  x{len(occ)}  ({first[4]}{', ' + first[5] if first[5] else ''})")
-        print(f"  {known(where, first[5])}")
+        print(f"  {known(where, first[5], first[6])}")
         modules = list(dict.fromkeys(f.split("+")[0] for f in first[6]))
         print(f"  call stack runs through: {' <- '.join(modules) or '(none recorded)'}")
         for date, time, demo, _, _, _, frames, before, level, session in (occ if args.all else occ[:1]):

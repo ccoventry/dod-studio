@@ -112,6 +112,30 @@ class KnownHookReadTests(unittest.TestCase):
         self.assertTrue(known("dodstudio_goldsrc_hooks.dll+0x10", None).startswith("NOT KNOWN"))
 
 
+class HltvPrintCrashTests(unittest.TestCase):
+    """#1851: a ucrtbase read of a small address with a stack word in hw.dll's DPrintf buffer."""
+
+    def test_each_builds_buffer_names_its_build(self):
+        for frame, build in (("hw.dll+0x53b8e2", "25th Anniversary engine"),
+                             ("hw.dll+0x6c3aea", "pre-Anniversary engine"),
+                             ("hw.dll+0x6c060a", "pre-Anniversary 2017 (7561) engine")):
+            note = known("ucrtbase.dll+0x61cc6", "reading 0x25", [frame, "ucrtbase.dll+0x308ed"])
+            self.assertIn("#1851", note, frame)
+            self.assertIn(build, note, frame)
+
+    def test_without_a_word_in_the_buffer_it_is_not_claimed(self):
+        note = known("ucrtbase.dll+0x61cc6", "reading 0x25", ["hw.dll+0x53d8d0", "hw.dll+0x1bb8e2"])
+        self.assertTrue(note.startswith("NOT KNOWN"))
+
+    def test_a_read_of_a_real_looking_address_is_not_claimed(self):
+        note = known("ucrtbase.dll+0x61cc6", "reading 0x12345678", ["hw.dll+0x53b8e2"])
+        self.assertTrue(note.startswith("NOT KNOWN"))
+
+    def test_the_same_stack_under_another_module_is_not_claimed(self):
+        note = known("hw.dll+0x1234", "reading 0x25", ["hw.dll+0x53b8e2"])
+        self.assertTrue(note.startswith("NOT KNOWN"))
+
+
 # The ucrtbase crash of #1851, as the hook's crash recorder wrote it (its 2026-12-07 log).
 H = "[02:11:43.132] [demo     4.912] [dodstudio_goldsrc_hooks] CRASH:"
 UCRT_BLOCK = [
@@ -137,7 +161,8 @@ class MainReportTests(unittest.TestCase):
         crashes = log_crashes(UCRT_BLOCK, "2026-12-07", 8)
         text = self.run_main(crashes, {})
         self.assertIn("ucrtbase.dll+0x61cc6  x1  (access violation (0xc0000005), reading 0x25)", text)
-        self.assertIn("NOT KNOWN YET", text)
+        self.assertIn("#1851", text)
+        self.assertIn("25th Anniversary engine", text)
         self.assertIn("call stack runs through: hw.dll <- ucrtbase.dll <- ntdll.dll", text)
 
     def test_a_crash_at_an_address_in_no_module_is_listed(self):

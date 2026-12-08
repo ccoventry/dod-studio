@@ -190,7 +190,7 @@ pub(super) async fn run_to_end(
                 .code()
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "Unknown".to_string());
-            RunEnd::Failed(crate::messages::render::ffmpeg_failed(
+            RunEnd::Failed(super::ffmpeg_failure::failure_text(
                 &exit_code,
                 err_log.as_deref().unwrap_or(""),
             ))

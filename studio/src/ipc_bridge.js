@@ -1032,6 +1032,37 @@ export async function deleteTakeFolders(takeFolders) {
     });
 }
 
+/** Tidy Take Folders (#1527): looks under `root` for take folders holding
+ *  only dodstudio_take.json. Reads only. Resolves to
+ *  `{ folders, left_alone, folders_checked }`; rejects with the reason the
+ *  folder couldn't be looked in. */
+export async function findJsonOnlyTakeFolders(root) {
+  return invoke("find_json_only_take_folders", { root })
+    .catch((err) => {
+      console.error("IPC Execution Error (find_json_only_take_folders):", err);
+      throw err;
+    });
+}
+
+/** Tidy Take Folders (#1527): keeps each folder's record in app data and
+ *  removes it. Resolves to `{ removed, sessions_removed, records_kept,
+ *  failed }`; rejects while a capture may be running. */
+export async function tidyJsonOnlyTakeFolders(root, folders) {
+  return invoke("tidy_json_only_take_folders", { root, folders })
+    .catch((err) => {
+      console.error("IPC Execution Error (tidy_json_only_take_folders):", err);
+      throw err;
+    });
+}
+
+/** Tidy Take Folders (#1527): stops a running look at its next folder. */
+export async function cancelTakeTidyLook() {
+  return invoke("cancel_take_tidy_look")
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_take_tidy_look):", err);
+    });
+}
+
 /** Take pictures (#1069): makes a take stream's frames when they aren't
  *  cached yet and resolves to `{ uri, cached }`, the middle frame as a data
  *  URI. Rejects with "cancelled" when `cancelTakePreviews` stopped it. */

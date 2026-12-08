@@ -9,6 +9,7 @@ use lock_recover::lock_or_recover;
 
 mod clip_frames;
 mod ffmpeg_args;
+mod ffmpeg_failure;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
@@ -103,7 +104,7 @@ pub fn job_reservation_estimate(clip: &ClipData, codec: RenderCodec, custom_args
                 .or_else(|| prores_rate_from_another_profile(&rates, &key, codec))
         })
         .map(|bytes_per_frame| {
-            let learned = bytes_per_frame * LEARNED_RATE_MARGIN * clip.frame_count as f64;
+            let learned = bytes_per_frame * learned_rate_margin(codec) * clip.frame_count as f64;
             (learned.ceil() as u64).min(raw)
         })
         .unwrap_or(raw)
@@ -123,6 +124,23 @@ pub fn job_reservation_estimate(clip: &ClipData, codec: RenderCodec, custom_args
 /// Head-room over the largest rate seen, since footage varies from clip to
 /// clip (smoke and fast motion compress worse).
 const LEARNED_RATE_MARGIN: f64 = 1.5;
+
+/// [`LEARNED_RATE_MARGIN`] for the codecs that code frames against their
+/// neighbours at a constant quality (both NVENC choices at constant QP,
+/// #1853, and libx264 at a CRF): their size follows how busy the clip is
+/// much more than an intra codec's. At 1440p 300 fps NVENC at QP 15 wrote
+/// 374 Mb/s on #1853's clips and 687 Mb/s on #1914's, a 1.84x spread.
+const INTER_FRAME_RATE_MARGIN: f64 = 2.5;
+
+/// The head-room a learned rate gets for `codec`.
+fn learned_rate_margin(codec: RenderCodec) -> f64 {
+    match codec {
+        RenderCodec::NvencH264 | RenderCodec::NvencHevc | RenderCodec::H264Software => {
+            INTER_FRAME_RATE_MARGIN
+        }
+        _ => LEARNED_RATE_MARGIN,
+    }
+}
 
 /// What a rate is learned per: codec (with its custom args, which can be
 /// anything), the HUD stream (always ProRes 4444 with alpha), frame size.
