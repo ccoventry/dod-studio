@@ -452,7 +452,7 @@ export const RENDER_STRINGS = {
       `Waiting for renders to free ${short || 'room'} for the next clip${minutes ? ` (about ${minutes} min)` : ''}`,
     stoppedToast: (clip, reason) =>
       `The batch stopped before clip ${clip}: ${reason}. The clips recorded so far are kept.`,
-    queueFailed: (err) => `Couldn't queue a recorded clip for rendering: ${err}`,
+    renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {

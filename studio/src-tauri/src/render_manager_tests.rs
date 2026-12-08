@@ -1449,3 +1449,38 @@ async fn a_waiting_handoff_gets_the_clear_queue_refusal_when_the_list_is_cleared
     let refused = waiter.await.expect("joins").unwrap_err();
     assert_eq!(refused, crate::messages::RENDER_QUEUE_CLEARING);
 }
+
+#[tokio::test]
+async fn a_waiting_handoff_whose_row_was_cleared_is_refused_though_a_scan_added_rows_since() {
+    let (manager, _dir, path) = recovered_manager("rm_1905_three_way_scan");
+    let manager = Arc::new(manager);
+    manager.claim_start(false).expect("claims");
+    let waiter = tokio::spawn({
+        let (manager, path) = (manager.clone(), path.clone());
+        async move {
+            manager
+                .claim_start_settled(true, &path, &|| {})
+                .await
+                .map(|claimed| claimed.is_some())
+        }
+    });
+    tokio::task::yield_now().await;
+    assert!(!waiter.is_finished(), "it waits for the other Start");
+    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.release_start(), Some(2));
+    // A scan that was already running merges its take before the hand-off
+    // looks again.
+    merge_new_take(&manager, &path).expect("merged");
+    let refused = waiter.await.expect("joins").unwrap_err();
+    assert_eq!(refused, crate::messages::RENDER_QUEUE_CLEARING);
+    assert!(
+        !manager.is_rendering.load(Ordering::SeqCst),
+        "the run it claimed is given back"
+    );
+    assert!(!manager.starting.load(Ordering::SeqCst));
+    assert_eq!(
+        status_of_row(&manager, 'c'),
+        "Queued",
+        "the scan's row waits"
+    );
+}

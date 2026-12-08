@@ -21,6 +21,7 @@ import { renderPayloadFor } from './finish_clips.js';
 import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
+import { toastRenderFailure } from './render_clear_refusals.js';
 import { renderSizeText } from './byte_size.js';
 
 /** The line under the setting, from it and "After a clip is finished". */
@@ -58,6 +59,15 @@ export function scanBusy(err) {
  *   wait(ms) -> Promise             a pause before trying again
  *   onSkip(reason), onError(err)
  */
+/**
+ * The toast for a clip whose render didn't start: a Clear Queue refusal is a
+ * warning in its own words, as on the Render tab, since nothing is wrong
+ * (#1881); any other error is an error. `show` is `showToast`.
+ */
+export function showClipRenderFailure(err, show = showToast) {
+  toastRenderFailure((text, level) => show(text, level, 8000), err, STRINGS.RENDER_WHILE_CAPTURING.renderNotStarted);
+}
+
 export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, onError, retries = 20 }) {
   let chain = Promise.resolve();
 
@@ -92,8 +102,7 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
   }
 
   return {
-    /** `clip` is a `capture_clip_ready` payload. Resolves once it is queued. */
-    clipReady(clip) {
+    /** `clip` is a `capture_clip_ready` payload. Resolves once it is queued. */    clipReady(clip) {
       chain = chain.then(() => render(clip));
       return chain;
     },
@@ -213,7 +222,7 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
       'warning',
       8000,
     ),
-    onError: (err) => showToast(STRINGS.RENDER_WHILE_CAPTURING.queueFailed(err), 'error', 8000),
+    onError: showClipRenderFailure,
   });
 
   // The backend only sends this with the setting on, for the batch it was

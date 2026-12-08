@@ -1620,7 +1620,8 @@ pub async fn start_queued_render(
     state: tauri::State<'_, RenderManager>,
     handoff: Option<bool>,
 ) -> Result<(), String> {
-    let (autosave, send_list) = (autosave_path(), || emit_jobs_snapshot(&app, &state.jobs));
+    let autosave = autosave_path();
+    let send_list = || emit_jobs_snapshot(&app, &state.jobs);
     let Some((claim, config, starting)) = state
         .claim_start_settled(handoff == Some(true), &autosave, &send_list)
         .await?

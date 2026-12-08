@@ -209,7 +209,7 @@ test.describe('scan stages a batch, Start is a separate step', () => {
   });
 });
 
-test.describe('issue #1881 — a scan Clear Queue refuses', () => {
+test.describe('what Clear Queue refuses (#1881, #1885)', () => {
   const CLEARING = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped. Scan for Takes once the list is empty to render what was left out.';
 
   async function scanRejectedWith(page, error) {

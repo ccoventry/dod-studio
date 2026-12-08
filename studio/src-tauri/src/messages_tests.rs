@@ -37,6 +37,9 @@ fn the_start_emptied_refusal_starts_with_the_words_the_frontend_matches() {
             .starts_with(&words),
         "RENDER_START_EMPTIED_BY_CLEAR must start with `{words}` (studio/src/render_clear_refusals.js)"
     );
+    // A Render While Capturing clip emptied this way is rendered only by a
+    // new scan, so the message says how.
+    assert!(RENDER_START_EMPTIED_BY_CLEAR.contains("Scan for Takes"));
 }
 
 #[test]

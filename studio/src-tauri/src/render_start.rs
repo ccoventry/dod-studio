@@ -217,9 +217,10 @@ impl RenderManager {
 
     /// The claim a hand-off got once its wait (begun at `since`, with
     /// `clears` Clear Queues honoured by then) ended: logs how long it
-    /// waited. A list emptied meanwhile by a Clear Queue that the other
-    /// Start's commit or refusal honoured is that refusal, not "nothing
-    /// queued" (#1881 review).
+    /// waited. When the other Start's commit or refusal honoured a Clear
+    /// Queue meanwhile, the hand-off's own row went with the list, whatever
+    /// the claim says (a scan may have added rows since): that is the Clear
+    /// Queue refusal, and a run it claimed is given back (#1881 review).
     fn after_wait(
         &self,
         claim: Result<StartClaim, String>,
@@ -229,16 +230,14 @@ impl RenderManager {
         log_markdown(&crate::messages::render::handoff_waited(
             since.elapsed().as_millis(),
         ));
-        match claim {
-            Err(e)
-                if e == crate::messages::NOTHING_QUEUED_TO_RENDER
-                    && self.clears.load(Ordering::SeqCst) != clears =>
-            {
-                log_markdown(crate::messages::render::HANDOFF_REFUSED_WHILE_CLEARING);
-                Err(crate::messages::RENDER_QUEUE_CLEARING.to_string())
-            }
-            claim => claim,
+        if self.clears.load(Ordering::SeqCst) == clears {
+            return claim;
         }
+        if let Ok(StartClaim::Run(..)) = claim {
+            self.release_start();
+        }
+        log_markdown(crate::messages::render::HANDOFF_REFUSED_WHILE_CLEARING);
+        Err(crate::messages::RENDER_QUEUE_CLEARING.to_string())
     }
 
     /// The claimed Start passed its last refusal (the FFmpeg check). With no

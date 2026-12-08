@@ -8,7 +8,7 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const {
   settingHint, scanBusy, createClipRenderQueue, roomStatusLine, holdsForRoom,
-  rendersAtOnceFrom, cpuSharePercent, rendersAtOnceLabel,
+  rendersAtOnceFrom, cpuSharePercent, rendersAtOnceLabel, showClipRenderFailure,
 } = await import('./render_while_capturing.js');
 const { STRINGS } = await import('./strings.js');
 
@@ -176,5 +176,23 @@ describe('holdsForRoom', () => {
     expect(holdsForRoom({ ...on, takeChoice: 'recycle' })).toBe(false);
     expect(holdsForRoom({ ...on, takeChoice: 'keep' })).toBe(false);
     expect(holdsForRoom({ ...on, captureMode: 'agr' })).toBe(false);
+  });
+});
+
+describe('showClipRenderFailure', () => {
+  const clearing = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped.';
+  const emptied = 'Clear Queue emptied the list before the batch started. Scan for Takes to queue the takes again.';
+
+  it('a Clear Queue refusal is a warning in its own words (#1881)', () => {
+    const show = vi.fn();
+    showClipRenderFailure(clearing, show);
+    showClipRenderFailure(new Error(emptied), show);
+    expect(show.mock.calls).toEqual([[clearing, 'warning', 8000], [emptied, 'warning', 8000]]);
+  });
+
+  it('any other error is an error saying the render did not start', () => {
+    const show = vi.fn();
+    showClipRenderFailure('disk gone', show);
+    expect(show.mock.calls).toEqual([["A recorded clip's render didn't start: disk gone", 'error', 8000]]);
   });
 });

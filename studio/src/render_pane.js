@@ -1109,7 +1109,10 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       const ids = selection.targets().retry;
       if (!ids.length) return;
       retryRenderBtn.disabled = true;
-      resetRenderJobs(ids).catch((err) => { toastRenderFailure(showToast, err, STRINGS.RENDER.resetJobsFailed); syncSelectionControls(); });
+      resetRenderJobs(ids).catch((err) => {
+        toastRenderFailure(showToast, err, STRINGS.RENDER.resetJobsFailed);
+        syncSelectionControls();
+      });
     });
   }
 
