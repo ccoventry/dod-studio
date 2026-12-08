@@ -47,6 +47,12 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   two running Vite servers (delete `.vite` in your copy).
 - JS: `npm run test:unit`; e2e `CI=1 npx playwright test`, always include `tests/e2e/app-boot.spec.js` for
   anything touching Studio.
+- Before the findings comment, run every review test step marked **agent** yourself: game steps on the
+  install it names, Brain account checked right before each launch, holding the game lock (wait in line for
+  it; never file a step because the lock is busy); app steps in your worktree's build. Its row's outcome
+  says what you saw: `No effect: ran on PRE and POST, <what showed>`, or `Fixed in <commit>: ...` when it
+  found a bug. Only **owner** steps, and a game step while Brain isn't signed in, are filed, as a comment
+  on the standing test checklist #1909 (`Filed #1909`), never as a new issue.
 - Commit WIP to your branch and push as you go (an editor restart kills agents).
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.
