@@ -353,14 +353,14 @@ pub async fn combine(
     tests::LAST_LIST.with(|last| *last.borrow_mut() = Some(list_file.0.clone()));
     let list = list_file.0.as_path();
     if plan.stream_copy {
-        std::fs::write(&list, concat_list(&plan.clips))
+        std::fs::write(list, concat_list(&plan.clips))
             .map_err(|e| crate::messages::labeled(list.display(), e))?;
     }
     let mut cmd = Command::new(ffmpeg);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000);
     cmd.kill_on_drop(true)
-        .args(combine_args(plan, &list, &held.partial))
+        .args(combine_args(plan, list, &held.partial))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child =
