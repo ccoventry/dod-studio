@@ -138,6 +138,19 @@ Functions the project had not named, checked against disassembly:
 
 One correction came out of it: survey §13.3 called the demo reader's `ConsoleCommand` call `Cbuf_AddText`. It goes to `+0x27350`, `Cbuf_AddFilteredText`, which matches what `filtered_commands.rs` found from the other side.
 
+The 25th Anniversary counterparts the hang reporter names (#1406), found from the pre-Anniversary ones above:
+
+| Function | Anniversary `hw.dll` | Evidence |
+|---|---|---|
+| `Cbuf_Init` | `+0x1b4e70` | the only user of `"cmd_text"` and `"filteredcmd_text"`, as pre's `+0x272b0` |
+| `Cbuf_Execute` | `+0x1b4cf0` | 0x20 bytes that run the buffer body `+0x1b4d10` twice (once per buffer), as pre's `+0x27570` |
+| `Cmd_ExecuteString` | `+0x1b5e30` | calls `+0x1b5e50` (the only user of `"Could not execute privileged command %s"`, as pre's `+0x284c0` is) with an extra argument of 1 |
+| `Host_Error` | `+0x1d27c0` | `"Host_Error: recursively entered"` |
+| `Host_EndGame` | `+0x1d26e0` | `"Host_EndGame: %s\n"` |
+| `CL_Record_f` | `+0x19a740` | `"Already recording."`, `"Can't record during demo playback."` |
+
+`goldsrc-hooks/tools/hang_names.py` turns these, `name_hw_dll.py`'s `KNOWN` and the table above into `goldsrc-hooks/src/hang/names_table.rs`, each start checked against the DLL's own function starts and sized by them; add a newly checked name there and run it with `--write`.
+
 ### Recipe: find a named Linux function in `hw.dll`
 
 1. `python goldsrc-hooks/tools/elf_symbols.py syms <sw.so> --grep "^CL_.*Demo" --demangle` to find the name.

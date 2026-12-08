@@ -8,7 +8,9 @@
 //! - a `HANG:` block in the hook log, in the shape `tools/crash_report.py`
 //!   reads: the registers, the return addresses up the `ebp` chain, then every
 //!   stack dword that points into a module (the same scan `crash.rs` does,
-//!   since GoldSrc omits frame pointers in places);
+//!   since GoldSrc omits frame pointers in places), each address followed by
+//!   the function it is in where the project has named it (`in
+//!   Cbuf_Execute+0x1a`, [`names`], #1406);
 //! - a minidump in `<log folder>\dumps\` ([`dump_dir`]), the newest
 //!   [`MAX_DUMPS`] kept, with every thread's stack and the modules' data
 //!   sections, so a debugger can walk the stack properly and read
@@ -87,6 +89,13 @@ use std::time::{Duration, Instant};
 
 use crate::names::console_name;
 use crate::setting::Cvar;
+
+use names::Kind;
+
+mod names;
+#[rustfmt::skip]
+mod names_table;
+pub mod test_command;
 
 pub const NAME: &str = console_name!("debug_hang_report_seconds");
 
@@ -423,8 +432,9 @@ fn report_hang(
     };
     unsafe {
         crate::debug::report(&format!(
-            "{head} at {}",
-            crate::crash::describe_address(snapshot.eip)
+            "{head} at {}{}",
+            crate::crash::describe_address(snapshot.eip),
+            names::suffix(snapshot.eip, Kind::Current)
         ))
     };
     unsafe { crate::debug::report(&format!("HANG:   {}", snapshot.registers)) };
@@ -434,7 +444,10 @@ fn report_hang(
         .enumerate()
     {
         let line = match crate::crash::locate(address) {
-            Some((module, rva)) => format!("HANG:   [ebp#{n:02}] {module}+{rva:#x}"),
+            Some((module, rva)) => format!(
+                "HANG:   [ebp#{n:02}] {module}+{rva:#x}{}",
+                names::suffix(address, Kind::Return)
+            ),
             None => format!("HANG:   [ebp#{n:02}] {address:#x} (no module)"),
         };
         unsafe { crate::debug::report(&line) };
@@ -443,7 +456,10 @@ fn report_hang(
     for (offset, value) in stack_dwords(copied, SCAN_DWORDS) {
         if let Some((module, rva)) = crate::crash::locate(value) {
             unsafe {
-                crate::debug::report(&format!("HANG:   [esp+{offset:#05x}] {module}+{rva:#x}"))
+                crate::debug::report(&format!(
+                    "HANG:   [esp+{offset:#05x}] {module}+{rva:#x}{}",
+                    names::suffix(value, Kind::Scanned)
+                ))
             };
             shown += 1;
             if shown == MAX_SCAN_FRAMES {

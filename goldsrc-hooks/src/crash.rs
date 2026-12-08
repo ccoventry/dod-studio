@@ -104,6 +104,13 @@ fn describe(code: u32) -> Option<&'static str> {
 /// mapped image. `AllocationBase` is the module's load address, so the
 /// difference is exactly the RVA a disassembler wants.
 pub(crate) fn locate(address: usize) -> Option<(String, usize)> {
+    module_at(address).map(|(file, base)| (file, address - base))
+}
+
+/// `(module file name, load address)` for an address in a mapped image:
+/// [`locate`]'s lookup, with the base for a caller that reads the module's
+/// headers (`hang::names`).
+pub(crate) fn module_at(address: usize) -> Option<(String, usize)> {
     if address == 0 {
         return None;
     }
@@ -134,7 +141,7 @@ pub(crate) fn locate(address: usize) -> Option<(String, usize)> {
     }
     let path = String::from_utf8_lossy(&name[..len as usize]).into_owned();
     let file = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_string();
-    Some((file, address - base))
+    Some((file, base))
 }
 
 /// `module+0x1234 (0xdeadbeef)`, or the bare address when it belongs to no

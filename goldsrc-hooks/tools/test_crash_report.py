@@ -51,6 +51,35 @@ class SlowLoadTests(unittest.TestCase):
         self.assertIn("came back after 47.0 s", found[0][5])
 
 
+HOOK = "[02:50:13.000] [dodstudio_goldsrc_hooks] "
+
+
+class NamedHangTests(unittest.TestCase):
+    """#1406: the hook adds ` in <function>+0x..` where its table names an address."""
+
+    def test_named_frames_are_listed_innermost_first_and_grouping_stays_by_offset(self):
+        lines = [START,
+                 HOOK + "HANG: no frame for 6.0 s (engine thread 39700) at hw.dll+0x27585 (0x1a27585) "
+                        "in Cbuf_Execute+0x15",
+                 HOOK + "HANG:   eax=0 ebx=0",
+                 HOOK + "HANG:   [ebp#00] hw.dll+0x284f0",
+                 HOOK + "HANG:   [esp+0x010] client.dll+0x2a640 in HUD_Frame+0x20",
+                 HOOK + "HANG:   [esp+0x020] hw.dll+0x2758a in Cbuf_Execute+0x1a",
+                 HOOK + "HANG-END: frames resumed after 6.5 s"]
+        found = log_crashes(lines, "2026-12-08", 8)
+        self.assertEqual(len(found), 1)
+        where, detail, frames = found[0][3], found[0][5], found[0][6]
+        self.assertEqual(where, "hw.dll+0x27585")
+        self.assertEqual(frames, ["hw.dll+0x284f0", "client.dll+0x2a640", "hw.dll+0x2758a"])
+        self.assertIn("stopped at hw.dll+0x27585 in Cbuf_Execute+0x15", detail)
+        self.assertIn("in named functions: Cbuf_Execute <- HUD_Frame", detail)
+
+    def test_a_block_with_no_names_reads_as_before(self):
+        found = log_crashes([START, HANG, HANG_END], "2026-11-28", 8)
+        self.assertEqual(found[0][3], "ntdll.dll+0x788ac")
+        self.assertNotIn("named", found[0][5])
+
+
 class KnownHookReadTests(unittest.TestCase):
     def test_a_hook_dll_read_of_0xbb8_is_the_local_player_before_a_level(self):
         note = known("dodstudio_goldsrc_hooks.dll+0x73e29", "reading 0xbb8")
