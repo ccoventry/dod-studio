@@ -160,6 +160,7 @@ pub fn custom_args_defined(args: &str) -> String {
         custom_args_hash(args)
     )
 }
+
 /// A finished render's line: the old start, then which codec rendered it
 /// and its numbers (#1864).
 pub fn take_finished(
@@ -533,6 +534,21 @@ mod tests {
         let long = custom_args_defined(&"x ".repeat(500));
         assert!(long.contains("(cut, 999 characters in all)"), "{long}");
         assert!(long.len() < 500);
+    }
+
+    /// #1886: blank arguments say so, and the cut starts past exactly 400
+    /// characters, counted in characters, not bytes.
+    #[test]
+    fn the_definition_line_says_empty_and_cuts_only_past_400_characters() {
+        assert!(custom_args_defined("  ").ends_with(": (empty)"));
+        let exact = custom_args_defined(&"é".repeat(400));
+        assert!(!exact.contains("(cut"), "{exact}");
+        assert!(exact.ends_with(&"é".repeat(400)));
+        let over = custom_args_defined(&"é".repeat(401));
+        assert!(
+            over.ends_with(&format!("{} (cut, 401 characters in all)", "é".repeat(400))),
+            "{over}"
+        );
     }
 
     #[test]

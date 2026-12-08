@@ -396,8 +396,7 @@ const fn redirects_by_build() -> bool {
 /// Exposed so the frontend can offer a "View Logs" affordance without
 /// duplicating the path logic.
 pub fn activity_log_path() -> std::path::PathBuf {
-    use chrono::Local;
-    activity_log_dir().join(format!("activity_{}.md", Local::now().format("%Y%m%d")))
+    activity_log_dir().join(format!("activity_{}.md", activity_log_day()))
 }
 
 /// Deletes `activity_*.md` files beyond `MAX_RETAINED_ACTIVITY_LOG_DAYS` —

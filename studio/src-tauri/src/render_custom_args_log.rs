@@ -14,10 +14,11 @@ use std::sync::Mutex;
 /// (day file, hash) pairs already defined in this run.
 type Seen = HashSet<(String, String)>;
 
-/// Whether `custom_args` (`Some` only for a Custom codec's render) still needs
-/// its definition line in log day file `day`. Records it as defined. A new
-/// day starts again, since each day's file is read on its own.
-fn needs_definition(seen: &mut Seen, day: &str, custom_args: Option<&str>) -> bool {
+/// Marks `custom_args` (`Some` only for a Custom codec's render) as defined
+/// in log day file `day`, and returns whether that is new, i.e. the line is
+/// still to be written. A new day starts again, since each day's file is read
+/// on its own.
+fn mark_defined(seen: &mut Seen, day: &str, custom_args: Option<&str>) -> bool {
     let Some(args) = custom_args else {
         return false;
     };
@@ -40,7 +41,7 @@ pub fn take_codec(codec: &RenderCodec, custom_args: &str) -> (String, Option<Str
 pub fn log_custom_args_once(custom_args: Option<&str>) {
     static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
     let day = native::activity_log_day();
-    let first = needs_definition(
+    let first = mark_defined(
         lock_or_recover(&SEEN).get_or_insert_with(Seen::new),
         &day,
         custom_args,
@@ -57,14 +58,14 @@ mod tests {
     #[test]
     fn a_hash_is_defined_once_per_day_and_never_for_other_codecs() {
         let mut seen = Seen::new();
-        assert!(!needs_definition(&mut seen, "20261207", None));
-        assert!(needs_definition(&mut seen, "20261207", Some("-crf 18")));
-        assert!(!needs_definition(&mut seen, "20261207", Some("-crf 18")));
+        assert!(!mark_defined(&mut seen, "20261207", None));
+        assert!(mark_defined(&mut seen, "20261207", Some("-crf 18")));
+        assert!(!mark_defined(&mut seen, "20261207", Some("-crf 18")));
         assert!(
-            !needs_definition(&mut seen, "20261207", Some("  -crf   18 ")),
+            !mark_defined(&mut seen, "20261207", Some("  -crf   18 ")),
             "the same arguments with other spacing are the same hash"
         );
-        assert!(needs_definition(&mut seen, "20261207", Some("-crf 20")));
+        assert!(mark_defined(&mut seen, "20261207", Some("-crf 20")));
     }
 
     #[test]
@@ -82,8 +83,8 @@ mod tests {
     #[test]
     fn a_new_log_day_defines_the_hash_again() {
         let mut seen = Seen::new();
-        assert!(needs_definition(&mut seen, "20261207", Some("-crf 18")));
-        assert!(needs_definition(&mut seen, "20261208", Some("-crf 18")));
-        assert!(!needs_definition(&mut seen, "20261208", Some("-crf 18")));
+        assert!(mark_defined(&mut seen, "20261207", Some("-crf 18")));
+        assert!(mark_defined(&mut seen, "20261208", Some("-crf 18")));
+        assert!(!mark_defined(&mut seen, "20261208", Some("-crf 18")));
     }
 }
