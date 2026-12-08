@@ -24,7 +24,8 @@ use std::collections::HashMap;
 /// the app with `prores_ks`. FFmpeg alone at 4 threads, ProRes 422 at
 /// 1440p 300 fps: `prores_aw` keeps 22% of the CPU busy against `prores_ks`'s
 /// 16% (#1914), so a render beside a capture takes a little more from the
-/// game than before, for about a quarter of the time.
+/// game than before, for about a third of the time (one 2 s clip alone: 8.9 s
+/// against 24.3 s).
 pub(super) fn concurrency_cap(configured: usize, while_capturing: Option<usize>) -> usize {
     let configured = configured.max(1);
     match while_capturing {

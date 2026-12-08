@@ -39,9 +39,9 @@ use crate::hlcr::config::RenderCodec;
 use crate::hlcr::scanner::{ClipData, ClipType};
 
 /// Seconds of take per segment. A 10 s segment of a 2560x1440 300 fps take
-/// to ProRes 422 through `prores_aw` is about 27 s of work alone on 16
-/// threads and about 80 s with three at once (FFmpeg 7.1.1, #1914; it was
-/// about 2.5 min through `prores_ks`): the most a stop can lose. Each segment
+/// to ProRes 422 through `prores_aw` is about 39 s of work with three renders
+/// at once (3.9x the footage, #1816's bench; `prores_ks` took 10.7x, about
+/// 1.8 min), less for a render alone: the most a stop can lose. Each segment
 /// costs one more FFmpeg start and one read of the wav, well under a second,
 /// and the join is a stream copy.
 pub(super) const SEGMENT_SECONDS: u32 = 10;
