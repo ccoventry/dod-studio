@@ -25,23 +25,29 @@
 //! 25th Anniversary build read `0x25` for that `%s` and died in `ucrtbase`,
 //! the pre-Anniversary build found a readable pointer and printed
 //! `Unknown command: Unknown command: %s` instead. `Printf` (slot 3) is not
-//! affected: both builds pass its buffer as `Con_DPrintf("%s", buffer)`.
+//! affected: both builds pass its buffer as `Con_Printf("%s", buffer)`.
 //!
 //! ## The fix
 //!
 //! The call is pointed at [`dprintf_text`], which takes the same one argument,
 //! cdecl, and calls the real `Con_DPrintf("%s", text)`: the text prints as
-//! written, and nothing reads the stack. It is a crash fix that changes
-//! neither the picture nor the sound, so it is always on, with no cvar; only
-//! `GOLDSRC_HOOKS_HLTV_PRINT_FIX=0` leaves it out, for a diagnosis.
+//! written, and nothing reads the stack. It is a crash fix, so it is always
+//! on, with no cvar; only `GOLDSRC_HOOKS_HLTV_PRINT_FIX=0` leaves it out, for a
+//! diagnosis. With `developer` at 0 (the default) nothing a viewer sees or
+//! hears changes. With `developer` on, text holding a `%` prints as recorded:
+//! on the pre-Anniversary build it used to print with stack data in its place
+//! (`Unknown command: Unknown command: %s`), in the console and in the notify
+//! lines at the top of the screen. Whether that should stay always on is the
+//! owner's call (#1927).
 //!
 //! | build | the call | `Con_DPrintf` |
 //! | --- | --- | --- |
 //! | pre-Anniversary | `hw.dll+0xb1dff` | `+0x2cc90` |
 //! | 25th Anniversary | `+0x224daf` | `+0x1bb8c0` |
+//! | pre-Anniversary 2017 (7561) | `+0xafcaf` | `+0x2c1a0` |
 //!
-//! The 2017 pre-Anniversary build (7561) is not mapped; its scan misses and the
-//! module says so. `tools/verify_hltv_print_offsets.py` checks both builds:
+//! `tools/verify_hltv_print_offsets.py` checks every build (7561 with a
+//! tester's DLLs, `--build-7561 <folder>`):
 //! the signature is unique, it is the function in slot 4 of the system
 //! interface, the call goes to a function that reads `developer` and takes a
 //! format and its arguments, and slot 3 already passes `"%s"`.
@@ -53,7 +59,7 @@ use crate::hw_call_site::{Build, CALL_LEN, CallSite, call_bytes};
 
 /// The whole of `SystemWrapper::DPrintf`, the buffer's address and the
 /// `vsnprintf` call left open; only the patched call's `rel32` is pinned.
-const BUILDS: [Build; 2] = [
+const BUILDS: [Build; 3] = [
     Build {
         name: "pre-Anniversary",
         pattern: "55 8B EC 8B 4D 0C 8D 45 10 50 51 68 00 20 00 00 68 ?? ?? ?? ?? \
@@ -66,6 +72,13 @@ const BUILDS: [Build; 2] = [
                   E8 ?? ?? ?? ?? 8B 08 FF 70 04 83 C9 01 51 FF 15 ?? ?? ?? ?? \
                   68 ?? ?? ?? ?? E8 0C 6B F9 FF 83 C4 20 5D C3",
         at: 47,
+    },
+    // The pre-Anniversary code at other addresses: only the pinned rel32 differs.
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        pattern: "55 8B EC 8B 4D 0C 8D 45 10 50 51 68 00 20 00 00 68 ?? ?? ?? ?? \
+                  E8 ?? ?? ?? ?? 68 ?? ?? ?? ?? E8 EC C4 F7 FF 83 C4 14 5D C3",
+        at: 31,
     },
 ];
 
@@ -152,7 +165,11 @@ mod tests {
     #[test]
     fn the_pinned_calls_go_where_the_table_says() {
         // From the doc table: (build, call RVA, Con_DPrintf RVA).
-        for (build, call, target) in [(0, 0xb1dff, 0x2cc90), (1, 0x224daf, 0x1bb8c0)] {
+        for (build, call, target) in [
+            (0, 0xb1dff, 0x2cc90),
+            (1, 0x224daf, 0x1bb8c0),
+            (2, 0xafcaf, 0x2c1a0),
+        ] {
             let tokens: Vec<u8> = BUILDS[build]
                 .pattern
                 .split_whitespace()
@@ -168,5 +185,47 @@ mod tests {
                 BUILDS[build].name
             );
         }
+    }
+
+    /// What the stand-in for `Con_DPrintf` was handed: (format, text), by value.
+    #[cfg(target_arch = "x86")]
+    static RECEIVED: std::sync::Mutex<Vec<(Vec<u8>, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+
+    /// cdecl and the caller pops, so on i686 a plain two-argument function
+    /// receives exactly what a call to the variadic `Con_DPrintf` pushes.
+    #[cfg(target_arch = "x86")]
+    unsafe extern "C" fn fake_con_dprintf(format: *const c_char, text: *const c_char) {
+        let read = |p: *const c_char| unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes().to_vec();
+        RECEIVED.lock().unwrap().push((read(format), read(text)));
+    }
+
+    // One test for every use of ORIGINAL, so no other test runs beside it.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn the_text_is_handed_over_behind_percent_s_and_nothing_is_called_without_a_target_or_text() {
+        let text = c"\x02Unknown command: %s %n %d\n";
+        ORIGINAL.store(0, Ordering::Release);
+        unsafe { dprintf_text(text.as_ptr()) };
+        assert!(RECEIVED.lock().unwrap().is_empty(), "no Con_DPrintf yet");
+
+        ORIGINAL.store(
+            fake_con_dprintf as unsafe extern "C" fn(*const c_char, *const c_char) as usize,
+            Ordering::Release,
+        );
+        unsafe { dprintf_text(std::ptr::null()) };
+        assert!(RECEIVED.lock().unwrap().is_empty(), "a null text");
+
+        for _ in 0..1000 {
+            unsafe { dprintf_text(text.as_ptr()) };
+        }
+        let received = std::mem::take(&mut *RECEIVED.lock().unwrap());
+        ORIGINAL.store(0, Ordering::Release);
+        assert_eq!(received.len(), 1000);
+        assert!(
+            received
+                .iter()
+                .all(|(format, got)| format == b"%s" && got == text.to_bytes()),
+            "every call is Con_DPrintf(\"%s\", text)"
+        );
     }
 }

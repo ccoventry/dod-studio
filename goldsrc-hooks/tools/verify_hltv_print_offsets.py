@@ -21,11 +21,13 @@ For each `hw.dll`:
 Every pattern is read out of the Rust rather than restated.
 
 Usage:
-    python goldsrc-hooks/tools/verify_hltv_print_offsets.py [--hw PATH]... [--build-7561 <folder>]
+    python goldsrc-hooks/tools/verify_hltv_print_offsets.py [--pre | --anniversary | --hw PATH ...] [--build-7561 <folder>]
 
-Defaults to both movie installs' `hw.dll`. The 2017 build (7561) is not mapped:
-given its folder, the script checks that no signature matches it, so the
-module refuses it. Requires `pefile` and `capstone`.
+With no install named it checks both movie installs' `hw.dll`, each against its
+own build's signature; `--pre` or `--anniversary` checks one, `--hw` any file.
+The 2017 build (7561) is checked the same way when its folder is given (see
+`build_7561.py`). Any other argument is refused. Requires `pefile` and
+`capstone`.
 """
 
 import re
@@ -169,13 +171,15 @@ def prints_with_percent_s(image, func):
     return last.mnemonic == "push" and last.op_str.startswith("0x") and image.cstr(int(last.op_str, 16)) == b"%s"
 
 
-def verify(path: Path, builds, failures):
+def verify(path: Path, builds, expected, failures):
     print(f"{path}")
     image = Image(path)
     hits = [(name, pattern, at, found) for name, pattern, at in builds for found in image.find_all(pattern)]
     check(f"exactly one signature matches once ({[h[0] for h in hits]})", len(hits) == 1, failures)
     if len(hits) != 1:
         return
+    if expected is not None:
+        check(f"it is the {expected} signature", hits[0][0] == expected, failures)
     name, pattern, at, func = hits[0]
     call = func + at
     print(f"  {name}: SystemWrapper::DPrintf at +{func:#x}, call at +{call:#x}")
@@ -198,22 +202,44 @@ def verify(path: Path, builds, failures):
               prints_with_percent_s(image, printf), failures)
 
 
+USAGE = ("usage: verify_hltv_print_offsets.py [--pre | --anniversary | --hw PATH ...] "
+         f"[{build_7561.FLAG} <folder>]")
+
+
+def parse_args(argv):
+    """[(hw.dll path, the build name it must match, or None)] from the arguments
+    left after `build_7561.take()`; exits with the usage line on anything else."""
+    paths, i = [], 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--pre":
+            paths.append((DEFAULT_HW[0], "pre-Anniversary"))
+        elif arg == "--anniversary":
+            paths.append((DEFAULT_HW[1], "25th Anniversary"))
+        elif arg == "--hw" and i + 1 < len(argv):
+            i += 1
+            paths.append((Path(argv[i]), None))
+        else:
+            sys.exit(f"unknown or incomplete argument {arg!r}\n{USAGE}")
+        i += 1
+    return paths or [(DEFAULT_HW[0], "pre-Anniversary"), (DEFAULT_HW[1], "25th Anniversary")]
+
+
 def main():
     folder = build_7561.take()
-    argv = sys.argv[1:]
-    paths = [Path(argv[i + 1]) for i, a in enumerate(argv) if a == "--hw"] or DEFAULT_HW
-    builds = rust_builds(SRC)
-    failures = []
-    for path in paths:
-        verify(path, builds, failures)
+    targets = parse_args(sys.argv[1:])
     if folder:
-        hw = Path(build_7561.dll(folder, "hw.dll"))
-        image = Image(hw)
-        hits = [n for n, p, _ in builds if image.find_all(p)]
-        print(f"{hw}")
-        check(f"{build_7561.NAME} is not mapped: no signature matches ({hits})", not hits, failures)
+        targets.append((Path(build_7561.dll(folder, "hw.dll")), build_7561.NAME))
     else:
         print(f"skipped {build_7561.NAME}: no {build_7561.FLAG} folder given")
+    builds = rust_builds(SRC)
+    failures = []
+    for path, expected in targets:
+        if not path.is_file():
+            print(path)
+            check(f"no hw.dll at {path}", False, failures)
+            continue
+        verify(path, builds, expected, failures)
     if failures:
         sys.exit(f"{len(failures)} check(s) failed")
     print("all checks passed")
