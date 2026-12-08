@@ -46,8 +46,11 @@
 //! +0x48a50); elsewhere the signatures don't match and it logs "not
 //! installed".
 //!
-//! Its own switch, [`NAME`], off by default: it changes how the first map
-//! looks, and every change to a demo's picture is opt-in (#1822). The detour
+//! Its own switch, [`NAME`], on by default (#1933): the dark first map is a
+//! fault, not a look anyone picks. The fix only builds that map from the
+//! gamma the player's own config sets, as the engine builds every later map,
+//! so it is a function fix under CLAUDE.md's "Stock look by default", not one
+//! of the opt-in changes to a demo's picture (#1822). The detour
 //! is in either way and reads the cvar at each map load, so the cvar must be
 //! on before the map loads to reach it (the Settings tab saves it for the
 //! next start); a change mid-demo shows from the next map load.
@@ -85,8 +88,9 @@ use crate::setting::Setting;
 /// built.
 pub const NAME: &str = console_name!("map_fix_dark_first_load");
 
-/// The cvar, or its default (off) when it could not be registered.
-pub static SETTING: Setting = Setting::new(NAME, false);
+/// The cvar, or its default (on) when it could not be registered. On by
+/// default: it fixes a fault rather than changing the look (#1933).
+pub static SETTING: Setting = Setting::new(NAME, true);
 
 /// `GL_BuildLightmaps`' entry: the prologue the stub reproduces, then the
 /// `memset` of the lightmap allocation blocks (0x8000 bytes). Unique.
@@ -300,10 +304,10 @@ mod tests {
         );
     }
 
-    /// #1822: off by default.
+    /// #1933: on by default, a fault fix rather than a look.
     #[test]
-    fn off_by_default() {
-        assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    fn on_by_default() {
+        assert!(SETTING.fallback.load(Ordering::Relaxed));
     }
 
     #[test]
