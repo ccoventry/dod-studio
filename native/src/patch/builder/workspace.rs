@@ -2,6 +2,7 @@
 //! channel-based patch worker.
 
 use super::*;
+use crate::sys::mklink::mklink_path;
 
 pub struct WorkspaceGuard {
     pub session_junction: std::path::PathBuf,
@@ -91,12 +92,12 @@ pub(super) fn make_route_junctions(
             let junction_path = hl_exe_parent.join(format!("_route_{}", drive_idx));
             let _ = std::fs::remove_dir(&junction_path);
 
-            let junction_str = junction_path.to_str().unwrap_or_default();
-            let target_str = session_dir.to_str().unwrap_or_default();
+            let junction_str = mklink_path(&junction_path).unwrap_or_default();
+            let target_str = mklink_path(&session_dir).unwrap_or_default();
 
             if !junction_str.is_empty() && !target_str.is_empty() {
                 let _ = std::process::Command::new("cmd")
-                    .args(["/C", "mklink", "/J", junction_str, target_str])
+                    .args(["/C", "mklink", "/J", &junction_str, &target_str])
                     .output();
             }
         }

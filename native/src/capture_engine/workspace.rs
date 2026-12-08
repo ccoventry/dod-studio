@@ -6,6 +6,7 @@ use super::leftovers::Leftovers;
 use super::{CaptureJob, EngineEvent, abort};
 use crate::log_markdown;
 use crate::shared::paths::ScratchClear;
+use crate::sys::mklink::mklink_path;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
@@ -221,8 +222,8 @@ impl Workspace {
 
 /// Links `session_junction` to `session_dir` with `mklink /J`.
 fn link_session(session_junction: &Path, session_dir: &Path) -> Result<(), String> {
-    let session_junction_str = session_junction.to_str().unwrap_or_default();
-    let session_dir_str = session_dir.to_str().unwrap_or_default();
+    let session_junction_str = mklink_path(session_junction).unwrap_or_default();
+    let session_dir_str = mklink_path(session_dir).unwrap_or_default();
     if session_junction_str.is_empty() || session_dir_str.is_empty() {
         return Err(crate::messages::mklink_unusable_path(
             session_junction.display(),
@@ -231,7 +232,13 @@ fn link_session(session_junction: &Path, session_dir: &Path) -> Result<(), Strin
     }
 
     match std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J", session_junction_str, session_dir_str])
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &session_junction_str,
+            &session_dir_str,
+        ])
         .output()
     {
         Ok(out) if !out.status.success() => Err(crate::messages::mklink_failed(
@@ -264,8 +271,8 @@ fn link_capture_folders(
                 e,
             ));
         }
-        let junction_str = junction_path.to_str().unwrap_or_default();
-        let target_str = target_dir.to_str().unwrap_or_default();
+        let junction_str = mklink_path(&junction_path).unwrap_or_default();
+        let target_str = mklink_path(target_dir).unwrap_or_default();
         if junction_str.is_empty() || target_str.is_empty() {
             return Err(crate::messages::capture_dir_unusable_path(
                 junction_path.display(),
@@ -273,7 +280,7 @@ fn link_capture_folders(
             ));
         }
         let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", junction_str, target_str])
+            .args(["/C", "mklink", "/J", &junction_str, &target_str])
             .output();
         match status {
             Ok(out) if out.status.success() => {
@@ -626,6 +633,40 @@ mod tests {
 
         files.remove_with_demo_copies();
         assert!(!demo.exists());
+    }
+
+    /// `root` written with forward slashes, the way a capture folder can be
+    /// typed into Destinations (#1846).
+    #[cfg(windows)]
+    fn forward_slashed(root: &Path, rest: &str) -> PathBuf {
+        PathBuf::from(format!("{}/{rest}", root.display()).replace('\\', "/"))
+    }
+
+    /// A capture folder typed with forward slashes, with or without a
+    /// trailing one and with a space in it, links like any other: `mklink`
+    /// read `/captures` as a switch and stopped every batch (#1846).
+    #[cfg(windows)]
+    #[test]
+    fn a_capture_folder_typed_with_forward_slashes_links() {
+        let root = Scratch::new("workspace_forward_slashes");
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        let plain = forward_slashed(&root, "captures/test");
+        let trailing = forward_slashed(&root, "my captures/test/");
+        let mut leftovers = Leftovers::default();
+        link_capture_folders(&[plain.clone(), trailing.clone()], &game, &mut leftovers).unwrap();
+        std::fs::write(plain.join("take.avi"), b"x").unwrap();
+        std::fs::write(trailing.join("take.avi"), b"x").unwrap();
+        assert!(game.join("dod_pool_0").join("take.avi").is_file());
+        assert!(game.join("dod_pool_1").join("take.avi").is_file());
+
+        let session_dir = plain.join("session_1");
+        std::fs::create_dir_all(&session_dir).unwrap();
+        std::fs::write(session_dir.join("take.avi"), b"x").unwrap();
+        let session = game.join("dodstudio_session");
+        link_session(&session, &session_dir).unwrap();
+        assert!(session.join("take.avi").is_file());
+        std::fs::remove_dir(&session).unwrap();
     }
 
     /// A capture folder that can't be made partway through stops the
