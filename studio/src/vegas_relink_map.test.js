@@ -15,7 +15,8 @@ function move(index, takeKey, started, to) {
   relocateRender(index, takeKey, known, { output_path: to });
 }
 
-const fromRecord = (index) => mergeMoves(index, movesFromRecord(index));
+const fromRecord = (index) => mergeMoves(index, movesFromRecord(index)).moves;
+const reusedFromRecord = (index) => mergeMoves(index, movesFromRecord(index)).reused;
 
 describe('the relink list from the moves Studio kept', () => {
   it('maps every old path of every render to where it is now', () => {
@@ -38,23 +39,97 @@ describe('the relink list from the moves Studio kept', () => {
     expect(fromRecord(undefined)).toEqual([]);
   });
 
-  it('leaves out a path a later render was saved to after the video there moved away', () => {
+  it('never maps a path a later render was saved to after the video there moved away', () => {
     const index = { a: ['u1'] };
     recordRender(index, 'a', render(1, 'E:/clip.mov'));
     move(index, 'a', 1, 'H:/movie/clip.mov');
     // A render made afterwards wrote the same name again: E:/clip.mov is that render now.
     recordRender(index, 'a', render(5, 'E:/clip.mov'));
     expect(fromRecord(index)).toEqual([]);
+    expect(reusedFromRecord(index)).toEqual([{ path: 'E:/clip.mov', could_be: ['E:/clip.mov', 'H:/movie/clip.mov'] }]);
   });
 
-  it('keeps the move when the render still claiming the old path is an older one it overwrote', () => {
+  it('never maps a path a newer render overwrote and then moved: the older clip may be the one meant', () => {
     const index = { a: ['u1'] };
     // The old render's file was overwritten by the newer render (Find Moved
     // Videos calls it superseded and leaves its record), which then moved.
+    // A VEGAS clip at E:/clip.mov may be the old capture, which is gone, so
+    // the newer one is never put in its place (#1526).
     recordRender(index, 'a', render(1, 'E:/clip.mov'));
     recordRender(index, 'a', render(5, 'E:/clip.mov'));
     move(index, 'a', 5, 'H:/movie/clip.mov');
-    expect(fromRecord(index)).toEqual([{ from: 'E:/clip.mov', to: 'H:/movie/clip.mov', why: 'moved' }]);
+    expect(fromRecord(index)).toEqual([]);
+    expect(reusedFromRecord(index)).toEqual([{ path: 'E:/clip.mov', could_be: ['E:/clip.mov', 'H:/movie/clip.mov'] }]);
+  });
+});
+
+describe('names reused across rename passes (#1526)', () => {
+  // Three clips renamed twice, with Find Moved Videos after each pass:
+  // pass 1 names them R01, R02, R03; pass 2 shifts x and y up one (x takes
+  // the R03 that y had, y takes R04) and leaves z.
+  function twoPasses() {
+    const index = { x: ['u1'], y: ['u2'], z: ['u3'] };
+    recordRender(index, 'x', render(3, 'E:/cap/x.mov'));
+    recordRender(index, 'y', render(2, 'E:/cap/y.mov'));
+    recordRender(index, 'z', render(1, 'E:/cap/z.mov'));
+    move(index, 'x', 3, 'H:/m/R02.mov');
+    move(index, 'y', 2, 'H:/m/R03.mov');
+    move(index, 'z', 1, 'H:/m/R01.mov');
+    move(index, 'y', 2, 'H:/m/R04.mov');
+    move(index, 'x', 3, 'H:/m/R03.mov');
+    return index;
+  }
+
+  it('maps every path only one clip ever had straight to where that clip is now', () => {
+    expect(fromRecord(twoPasses())).toEqual([
+      { from: 'E:/cap/x.mov', to: 'H:/m/R03.mov', why: 'moved' },
+      { from: 'H:/m/R02.mov', to: 'H:/m/R03.mov', why: 'moved' },
+      { from: 'E:/cap/y.mov', to: 'H:/m/R04.mov', why: 'moved' },
+      { from: 'E:/cap/z.mov', to: 'H:/m/R01.mov', why: 'moved' },
+    ]);
+  });
+
+  it('lists the name two clips had as reused, with both clips now, and maps it nowhere', () => {
+    const { moves, reused } = mergeMoves(twoPasses(), movesFromRecord(twoPasses()));
+    expect(moves.some((m) => m.from === 'H:/m/R03.mov')).toBe(false);
+    expect(reused).toEqual([{ path: 'H:/m/R03.mov', could_be: ['H:/m/R03.mov', 'H:/m/R04.mov'] }]);
+    // No move ends on a path that another move starts from, so no reader
+    // can chain one clip on to another clip's file.
+    const froms = new Set(moves.map((m) => m.from.toLowerCase()));
+    expect(moves.filter((m) => froms.has(m.to.toLowerCase()))).toEqual([]);
+  });
+
+  it('is the same whichever clip was rendered first', () => {
+    const index = { x: ['u1'], y: ['u2'] };
+    recordRender(index, 'x', render(1, 'E:/x.mov'));
+    recordRender(index, 'y', render(9, 'E:/y.mov'));
+    move(index, 'y', 9, 'H:/R03.mov');
+    move(index, 'y', 9, 'H:/R04.mov');
+    move(index, 'x', 1, 'H:/R03.mov');
+    expect(reusedFromRecord(index).map((r) => r.path)).toEqual(['H:/R03.mov']);
+    expect(fromRecord(index).map((m) => m.from)).toEqual(['E:/x.mov', 'E:/y.mov']);
+  });
+
+  it('two clips that swap names: neither old name is mapped', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'H:/A.mov'));
+    recordRender(index, 'b', render(2, 'H:/B.mov'));
+    move(index, 'a', 1, 'H:/tmp.mov');
+    move(index, 'b', 2, 'H:/A.mov');
+    move(index, 'a', 1, 'H:/B.mov');
+    const { moves, reused } = mergeMoves(index, movesFromRecord(index));
+    expect(moves).toEqual([{ from: 'H:/tmp.mov', to: 'H:/B.mov', why: 'moved' }]);
+    expect(reused.map((r) => r.path).sort()).toEqual(['H:/A.mov', 'H:/B.mov']);
+  });
+
+  it('two clips that each left the same path (case and slashes ignored) are reused, not newest-wins', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'E:/clip.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    recordRender(index, 'b', render(5, 'e:\\CLIP.mov'));
+    move(index, 'b', 5, 'H:/b.mov');
+    expect(fromRecord(index)).toEqual([]);
+    expect(reusedFromRecord(index)).toEqual([{ path: 'E:/clip.mov', could_be: ['H:/a.mov', 'H:/b.mov'] }]);
   });
 });
 
@@ -72,7 +147,7 @@ describe('the relink list from a project backup', () => {
       gone: [render(9, 'E:/gone.mov')],
     }));
     expect({ matched, unmatched }).toEqual({ matched: 3, unmatched: 1 });
-    expect(mergeMoves(index, moves)).toEqual([
+    expect(mergeMoves(index, moves).moves).toEqual([
       { from: 'E:/Unsorted/a.mov', to: 'H:/movie/a.mov', why: 'moved' },
       { from: 'D:/old/b_hud.mov', to: 'E:/b_hud.mov', why: 'moved' },
     ]);
@@ -83,9 +158,25 @@ describe('the relink list from a project backup', () => {
     recordRender(index, 'a', render(1, 'E:/a.mov'));
     move(index, 'a', 1, 'H:/a.mov');
     const { moves } = movesFromBackup(index, backup({ a: [render(1, 'e:\\A.MOV')] }));
-    expect(mergeMoves(index, [...movesFromRecord(index), ...moves])).toEqual([
+    expect(mergeMoves(index, [...movesFromRecord(index), ...moves]).moves).toEqual([
       { from: 'E:/a.mov', to: 'H:/a.mov', why: 'moved' },
     ]);
+  });
+
+  it('a path a render the project no longer has also had is reused, not mapped to the render still here', () => {
+    const index = { a: ['u1'] };
+    recordRender(index, 'a', render(1, 'H:/R01.mov'));
+    // The backup has a render of another take at the same old path, since
+    // dropped from the project: a VEGAS clip there may be that one.
+    const { moves, unmatchedPaths } = movesFromBackup(index, backup({
+      a: [render(1, 'E:/clip.mov')],
+      gone: [render(9, 'E:/clip.mov', { moved_from: ['E:/older.mov'] })],
+    }));
+    expect(unmatchedPaths).toEqual(['E:/clip.mov', 'E:/older.mov']);
+    expect(mergeMoves(index, moves).moves).toEqual([{ from: 'E:/clip.mov', to: 'H:/R01.mov', why: 'moved' }]);
+    const merged = mergeMoves(index, moves, unmatchedPaths);
+    expect(merged.moves).toEqual([]);
+    expect(merged.reused).toEqual([{ path: 'E:/clip.mov', could_be: ['H:/R01.mov'] }]);
   });
 
   it('reads an older project file format, and refuses text that is not a project', () => {
@@ -102,8 +193,10 @@ describe('the relink list from a project backup', () => {
 describe('the file', () => {
   it('has the format, version and moves, and counts the moves', () => {
     const moves = [{ from: 'a', to: 'b', why: 'moved' }, { from: 'c', to: 'd', why: 'moved' }];
-    expect(relinkMap(moves)).toEqual({ format: 'dodstudio-relink-map', version: 1, moves });
-    expect(moveCounts(moves)).toEqual({ moved: 2 });
+    const reused = [{ path: 'e', could_be: ['f', 'g'] }];
+    expect(relinkMap(moves, reused)).toEqual({ format: 'dodstudio-relink-map', version: 1, moves, reused });
+    expect(relinkMap(moves).reused).toEqual([]);
+    expect(moveCounts(moves, reused)).toEqual({ moved: 2, reused: 1 });
   });
 
   it('opens the save dialog in the folder holding most of the videos now', () => {
