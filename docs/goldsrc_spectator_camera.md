@@ -603,7 +603,14 @@ engine's own drawn pitch; two sent alike hold a drawn pitch equal to what
 they sent, and go by the draw time on the `msg_time` clock the line is on
 (by the history's clock the camera stepped up to 2.6 times the line's slope
 between frames, its entries being 0.01 s apart where the messages are
-0.033). A drawn pitch that the clock's pair doesn't hold
+0.033). A zeroed snapshot's own filled-in pitch is its line read at its
+history entry's time, where the engine draws it, so the pairs either side
+of a run pick the line up where the draw time has it: read at its message
+time, the camera stepped by the line's slope times that gap on the one
+frame it passed from one pair to the next (#1895: PRE `wsod25_grp2_h1_hltv`,
+player 3 at 8:18.5, 0.20 degrees in a 6 ms frame where a crawl went on
+after a pause, 3.6 times the line's slope, and a 0.11 degree step back
+against it). A drawn pitch that the clock's pair doesn't hold
 but the pair before or after does is taken as drawn from that pair: the
 engine's draw time runs up to a snapshot from the estimate (by the clock
 alone the camera dipped 0.8 degrees for two frames at a crawl's start on
