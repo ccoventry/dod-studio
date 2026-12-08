@@ -6,7 +6,7 @@ use super::leftovers::Leftovers;
 use super::{CaptureJob, EngineEvent, abort};
 use crate::log_markdown;
 use crate::shared::paths::ScratchClear;
-use crate::sys::mklink::mklink_path;
+use crate::sys::mklink::{MklinkError, link_junction};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
@@ -222,36 +222,17 @@ impl Workspace {
 
 /// Links `session_junction` to `session_dir` with `mklink /J`.
 fn link_session(session_junction: &Path, session_dir: &Path) -> Result<(), String> {
-    let session_junction_str = mklink_path(session_junction).unwrap_or_default();
-    let session_dir_str = mklink_path(session_dir).unwrap_or_default();
-    if session_junction_str.is_empty() || session_dir_str.is_empty() {
-        return Err(crate::messages::mklink_unusable_path(
+    link_junction(session_junction, session_dir).map_err(|e| match e {
+        MklinkError::UnusablePath => {
+            crate::messages::mklink_unusable_path(session_junction.display(), session_dir.display())
+        }
+        MklinkError::Failed(stderr) => crate::messages::mklink_failed(
             session_junction.display(),
             session_dir.display(),
-        ));
-    }
-
-    match std::process::Command::new("cmd")
-        .args([
-            "/C",
-            "mklink",
-            "/J",
-            &session_junction_str,
-            &session_dir_str,
-        ])
-        .output()
-    {
-        Ok(out) if !out.status.success() => Err(crate::messages::mklink_failed(
-            session_junction.display(),
-            session_dir.display(),
-            String::from_utf8_lossy(&out.stderr).trim(),
-        )),
-        Err(e) => Err(crate::messages::mklink_not_run(
-            session_junction.display(),
-            e,
-        )),
-        _ => Ok(()),
-    }
+            stderr,
+        ),
+        MklinkError::NotRun(e) => crate::messages::mklink_not_run(session_junction.display(), e),
+    })
 }
 
 /// Creates each capture folder and links `dod_pool_N` beside hl.exe to it,
@@ -271,34 +252,28 @@ fn link_capture_folders(
                 e,
             ));
         }
-        let junction_str = mklink_path(&junction_path).unwrap_or_default();
-        let target_str = mklink_path(target_dir).unwrap_or_default();
-        if junction_str.is_empty() || target_str.is_empty() {
-            return Err(crate::messages::capture_dir_unusable_path(
-                junction_path.display(),
-                target_dir.display(),
-            ));
-        }
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", &junction_str, &target_str])
-            .output();
-        match status {
-            Ok(out) if out.status.success() => {
+        match link_junction(&junction_path, target_dir) {
+            Ok(()) => {
                 log_markdown(&crate::messages::pool_junction_created(
                     junction_path.display(),
                     target_dir.display(),
                 ));
                 leftovers.add_pool_junction(junction_path);
             }
-            Ok(out) => {
-                let err_msg = String::from_utf8_lossy(&out.stderr);
+            Err(MklinkError::UnusablePath) => {
+                return Err(crate::messages::capture_dir_unusable_path(
+                    junction_path.display(),
+                    target_dir.display(),
+                ));
+            }
+            Err(MklinkError::Failed(stderr)) => {
                 return Err(crate::messages::capture_dir_link_failed(
                     junction_path.display(),
                     target_dir.display(),
-                    err_msg.trim(),
+                    stderr,
                 ));
             }
-            Err(e) => {
+            Err(MklinkError::NotRun(e)) => {
                 return Err(crate::messages::mklink_not_run(junction_path.display(), e));
             }
         }
@@ -666,6 +641,29 @@ mod tests {
         let session = game.join("dodstudio_session");
         link_session(&session, &session_dir).unwrap();
         assert!(session.join("take.avi").is_file());
+        std::fs::remove_dir(&session).unwrap();
+        drop(leftovers);
+
+        // The game folder typed with forward slashes too: the link side of
+        // each call.
+        let slashed_game = forward_slashed(&root, "slashed_game/");
+        std::fs::create_dir_all(&slashed_game).unwrap();
+        let mut leftovers = Leftovers::default();
+        link_capture_folders(std::slice::from_ref(&plain), &slashed_game, &mut leftovers).unwrap();
+        assert!(
+            root.join("slashed_game")
+                .join("dod_pool_0")
+                .join("take.avi")
+                .is_file()
+        );
+        let session = slashed_game.join("dodstudio_session");
+        link_session(&session, &session_dir).unwrap();
+        assert!(
+            root.join("slashed_game")
+                .join("dodstudio_session")
+                .join("take.avi")
+                .is_file()
+        );
         std::fs::remove_dir(&session).unwrap();
     }
 

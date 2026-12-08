@@ -1,22 +1,54 @@
-//! Paths for `cmd /C mklink /J`, which the capture batch links its folders
-//! with (#1846).
+//! `cmd /C mklink /J`, which the capture batch links its folders with
+//! (#1846).
 //!
 //! `mklink` is a `cmd` built-in with its own switch parser: any argument
 //! piece that starts with `/` is read as a switch, so a capture folder typed
-//! as `G:/captures/test` stops the batch with "Parameter format not correct -
+//! as `G:/captures/test` stopped the batch with "Parameter format not correct -
 //! "captures"". Windows takes `/` and `\` alike everywhere else, so a typed
-//! folder is accepted, shows as found, and only fails here.
+//! folder is accepted, shows as found, and only failed here.
 
 use std::path::Path;
 
+/// Why [`link_junction`] made no link.
+#[derive(Debug)]
+pub enum MklinkError {
+    /// A path is empty or not valid UTF-8, so it can't go on `cmd`'s line.
+    UnusablePath,
+    /// `cmd` could not be started.
+    NotRun(std::io::Error),
+    /// `mklink` ran and refused; what it printed.
+    Failed(String),
+}
+
+/// Makes `link` a junction to `target` with `cmd /C mklink /J`, both paths
+/// written by [`mklink_path`].
+pub fn link_junction(link: &Path, target: &Path) -> Result<(), MklinkError> {
+    let (Some(link_str), Some(target_str)) = (mklink_path(link), mklink_path(target)) else {
+        return Err(MklinkError::UnusablePath);
+    };
+    match std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J", &link_str, &target_str])
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => Err(MklinkError::Failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        )),
+        Err(e) => Err(MklinkError::NotRun(e)),
+    }
+}
+
 /// `path` as `mklink /J` takes it: every `/` turned into `\`, and a trailing
 /// separator dropped (Rust quotes a path with a space in it, and a quoted
-/// argument that ends in `\` reaches `cmd` with that `\` doubled). A drive
-/// root keeps its `\`. `None` when the path is empty or not valid UTF-8.
+/// argument that ends in `\` reaches `cmd` with that `\` doubled). A root
+/// (`G:\`, `\\?\Volume{...}\`, `\\server\share\`) keeps its `\`: without it
+/// `\\?\Volume{...}` names the volume device, not its root folder, and the
+/// link `mklink` makes to it can't be opened. `None` when the path is empty
+/// or not valid UTF-8.
 pub fn mklink_path(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     let mut fixed = text.replace('/', "\\");
-    while fixed.len() > 1 && fixed.ends_with('\\') && !fixed.ends_with(":\\") {
+    while fixed.ends_with('\\') && Path::new(&fixed).parent().is_some() {
         fixed.pop();
     }
     (!fixed.is_empty()).then_some(fixed)
@@ -57,11 +89,27 @@ mod tests {
         assert_eq!(mklink_path(Path::new(r"G:\")).as_deref(), Some(r"G:\"));
     }
 
+    /// A volume with no drive letter, named the way `mountvol` prints it:
+    /// its root keeps the `\`, a folder on it loses it.
+    #[test]
+    fn a_volume_guid_root_keeps_its_separator() {
+        let root = r"\\?\Volume{8a04a634-0000-0000-0000-100000000000}\";
+        assert_eq!(mklink_path(Path::new(root)).as_deref(), Some(root));
+        assert_eq!(
+            mklink_path(Path::new(&format!("{root}caps\\"))).as_deref(),
+            Some(r"\\?\Volume{8a04a634-0000-0000-0000-100000000000}\caps")
+        );
+    }
+
     #[test]
     fn a_unc_path_typed_with_forward_slashes_reads_as_unc() {
         assert_eq!(
             mklink_path(Path::new("//server/share/takes/")).as_deref(),
             Some(r"\\server\share\takes")
+        );
+        assert_eq!(
+            mklink_path(Path::new("//server/share/")).as_deref(),
+            Some(r"\\server\share\")
         );
     }
 
@@ -76,6 +124,10 @@ mod tests {
     #[test]
     fn an_empty_path_is_refused() {
         assert_eq!(mklink_path(Path::new("")), None);
+    }
+
+    #[test]
+    fn a_bare_root_is_kept() {
         assert_eq!(mklink_path(Path::new("/")).as_deref(), Some(r"\"));
     }
 }
