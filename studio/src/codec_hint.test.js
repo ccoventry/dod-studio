@@ -16,6 +16,12 @@ describe('codecHint', () => {
     expect(new Set(hints).size).toBe(2);
   });
 
+  it('has its own line for each NVENC choice', () => {
+    expect(codecHint('h264_nvenc')).toBe(STRINGS.RENDER.CODEC_HINT_H264_NVENC);
+    expect(codecHint('hevc_nvenc')).toBe(STRINGS.RENDER.CODEC_HINT_HEVC_NVENC);
+    expect(codecHint('h264_nvenc')).not.toBe(codecHint('hevc_nvenc'));
+  });
+
   it('has none for other codecs', () => {
     expect(codecHint('dnxhr')).toBe('');
     expect(codecHint('custom')).toBe('');

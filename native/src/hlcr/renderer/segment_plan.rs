@@ -528,12 +528,13 @@ mod tests {
         }
     }
 
-    /// H.264 renders carry AAC sound, which drifts at every join; Custom
-    /// can be anything.
+    /// H.264 and HEVC renders carry AAC sound, which drifts at every join;
+    /// Custom can be anything.
     #[test]
-    fn h264_custom_and_skip_render_in_one_piece() {
+    fn h264_hevc_custom_and_skip_render_in_one_piece() {
         for codec in [
             RenderCodec::NvencH264,
+            RenderCodec::NvencHevc,
             RenderCodec::H264Software,
             RenderCodec::Custom,
             RenderCodec::SourceCopy,
@@ -696,7 +697,7 @@ mod tests {
                 "-y -hide_banner -probesize 32 -analyzeduration 0 -start_number 300 -framerate 300 -i all/%05d.bmp \
                  -i sound.wav \
                  -filter_complex [0:v]null,trim=end_frame=300[v];[1:a]atrim=start=1.000000:end=2.000000,asetpts=PTS-STARTPTS[a] -map [v] -map [a] \
-                 -c:v prores_ks -profile:v standard -pix_fmt yuv422p10le -threads 4 -c:a pcm_s16le -progress pipe:1 -loglevel error -f mov {}",
+                 -c:v prores_aw -profile:v 2 -pix_fmt yuv422p10le -threads 4 -c:a pcm_s16le -progress pipe:1 -loglevel error -f mov {}",
                 out.display()
             )
         );

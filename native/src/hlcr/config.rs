@@ -6,7 +6,11 @@ use super::renderer::thread_share::LiveThreadShare;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub enum RenderCodec {
+    /// H.264 on an NVIDIA GPU at a constant QP of 15 (#1853).
     NvencH264,
+    /// HEVC on an NVIDIA GPU at a constant QP of 15: the same quality as
+    /// `NvencH264` in about 15% smaller files (#1853).
+    NvencHevc,
     /// Software libx264 — not in dev's original 3-variant enum. Added to
     /// preserve the Tauri rebuild's deliberate choice (see
     /// docs/archive/tauri_parity_audit.md Area 5) to keep both software and NVENC
@@ -110,6 +114,7 @@ impl RenderCodec {
         match id {
             "h264" => Self::H264Software,
             "h264_nvenc" => Self::NvencH264,
+            "hevc_nvenc" => Self::NvencHevc,
             "prores" => Self::ProRes,
             "prores_lt" => Self::ProResLt,
             "prores_4444" => Self::ProRes4444,
@@ -130,6 +135,7 @@ impl RenderCodec {
         match self {
             Self::H264Software => "h264",
             Self::NvencH264 => "h264_nvenc",
+            Self::NvencHevc => "hevc_nvenc",
             Self::DnxHr => "dnxhr",
             Self::HuffYuv => "huffyuv",
             Self::Uncompressed => "uncompressed",
@@ -143,18 +149,21 @@ impl RenderCodec {
         }
     }
 
-    /// `prores_ks`'s `-profile:v` and the pixel format for a ProRes choice,
-    /// with its expected size next to HQ's at the same frame size, for the
-    /// render reservation before a render of that profile has finished
-    /// (`renderer::job_reservation_estimate`). Measured on a 300 fps
-    /// 2560x1440 game capture: 422 0.67x, LT 0.47x, 4444 1.47x (from an HQ
-    /// copy, so slightly low); Apple's target rates give the same ratios.
+    /// `prores_aw`'s `-profile:v` (a number there: 1 LT, 2 standard, 3 HQ,
+    /// 4 4444) and the pixel format for a ProRes choice, with its expected
+    /// size next to HQ's at the same frame size, for the render reservation
+    /// before a render of that profile has finished
+    /// (`renderer::job_reservation_estimate`). `prores_aw` renders about 3x
+    /// faster than `prores_ks` and scores higher, at about 1.5x the size per
+    /// profile (#1854, `docs/intermediate_codec_comparison.md`). Ratios
+    /// measured with `prores_aw` on 300 fps 2560x1440 game captures: 422
+    /// 0.65x (#1816's comparison); LT and 4444 in #1854's PR.
     pub fn prores_profile(self) -> Option<(&'static str, &'static str, f64)> {
         match self {
-            Self::ProRes => Some(("hq", "yuv422p10le", 1.0)),
-            Self::ProRes422 => Some(("standard", "yuv422p10le", 0.67)),
-            Self::ProResLt => Some(("lt", "yuv422p10le", 0.47)),
-            Self::ProRes4444 => Some(("4444", "yuv444p10le", 1.5)),
+            Self::ProRes => Some(("3", "yuv422p10le", 1.0)),
+            Self::ProRes422 => Some(("2", "yuv422p10le", 0.67)),
+            Self::ProResLt => Some(("1", "yuv422p10le", 0.47)),
+            Self::ProRes4444 => Some(("4", "yuv444p10le", 1.5)),
             _ => None,
         }
     }
@@ -165,6 +174,7 @@ impl RenderCodec {
         match self {
             Self::H264Software => "H.264 (Software)",
             Self::NvencH264 => "H.264 (NVENC)",
+            Self::NvencHevc => "HEVC (NVENC)",
             Self::DnxHr => "DNxHR",
             Self::HuffYuv => "HuffYUV",
             Self::Uncompressed => "Uncompressed 4:2:2",
@@ -208,6 +218,7 @@ mod tests {
         // codec through exactly this pair.
         for codec in [
             RenderCodec::NvencH264,
+            RenderCodec::NvencHevc,
             RenderCodec::H264Software,
             RenderCodec::ProRes,
             RenderCodec::ProRes422,
@@ -233,6 +244,7 @@ mod tests {
     fn every_codec_has_its_own_label() {
         let labels: std::collections::HashSet<_> = [
             RenderCodec::NvencH264,
+            RenderCodec::NvencHevc,
             RenderCodec::H264Software,
             RenderCodec::ProRes,
             RenderCodec::ProRes422,
@@ -248,7 +260,7 @@ mod tests {
         .map(RenderCodec::label)
         .into_iter()
         .collect();
-        assert_eq!(labels.len(), 12);
+        assert_eq!(labels.len(), 13);
     }
 
     /// Settings, presets and autosaves written before the other profiles
@@ -260,23 +272,18 @@ mod tests {
             serde_json::from_str::<RenderCodec>("\"ProRes\"").unwrap(),
             RenderCodec::ProRes
         );
-        assert_eq!(RenderCodec::ProRes.prores_profile().unwrap().0, "hq");
+        assert_eq!(RenderCodec::ProRes.prores_profile().unwrap().0, "3");
     }
 
     #[test]
     fn each_prores_choice_has_its_own_profile() {
         let profile = |c: RenderCodec| c.prores_profile().map(|(p, f, _)| (p, f));
-        assert_eq!(profile(RenderCodec::ProRes), Some(("hq", "yuv422p10le")));
-        assert_eq!(
-            profile(RenderCodec::ProRes422),
-            Some(("standard", "yuv422p10le"))
-        );
-        assert_eq!(profile(RenderCodec::ProResLt), Some(("lt", "yuv422p10le")));
+        // `prores_aw`'s profile numbers (#1854).
+        assert_eq!(profile(RenderCodec::ProRes), Some(("3", "yuv422p10le")));
+        assert_eq!(profile(RenderCodec::ProRes422), Some(("2", "yuv422p10le")));
+        assert_eq!(profile(RenderCodec::ProResLt), Some(("1", "yuv422p10le")));
         // No alpha: the main picture is opaque; the HUD stream has its own.
-        assert_eq!(
-            profile(RenderCodec::ProRes4444),
-            Some(("4444", "yuv444p10le"))
-        );
+        assert_eq!(profile(RenderCodec::ProRes4444), Some(("4", "yuv444p10le")));
         assert_eq!(profile(RenderCodec::DnxHr), None);
         let ratio = |c: RenderCodec| c.prores_profile().unwrap().2;
         assert!(ratio(RenderCodec::ProResLt) < ratio(RenderCodec::ProRes422));
@@ -292,5 +299,23 @@ mod tests {
         );
         assert_eq!(RenderCodec::from_str_id(""), RenderCodec::ProRes422);
         assert_eq!(RenderConfig::default().target_codec, RenderCodec::ProRes422);
+    }
+
+    /// The HEVC NVENC choice (#1853) is its own id, and a saved
+    /// `h264_nvenc` still means H.264.
+    #[test]
+    fn hevc_nvenc_has_its_own_id_and_h264_nvenc_stays_h264() {
+        assert_eq!(
+            RenderCodec::from_str_id("hevc_nvenc"),
+            RenderCodec::NvencHevc
+        );
+        assert_eq!(
+            RenderCodec::from_str_id("h264_nvenc"),
+            RenderCodec::NvencH264
+        );
+        assert_eq!(
+            serde_json::from_str::<RenderCodec>("\"NvencH264\"").unwrap(),
+            RenderCodec::NvencH264
+        );
     }
 }

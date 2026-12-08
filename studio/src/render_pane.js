@@ -1165,8 +1165,9 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   // but commonly capped at 3-5 on consumer GeForce cards — exceeding it
   // doesn't fail upfront, it surfaces as an opaque FFmpeg error buried in
   // a job's error log. Warn eagerly rather than let that be a mystery.
+  const NVENC_CODECS = new Set(['h264_nvenc', 'hevc_nvenc']);
   function checkNvencConcurrencyWarning() {
-    const isNvenc = (codecEl?.value || '') === 'h264_nvenc';
+    const isNvenc = NVENC_CODECS.has(codecEl?.value || '');
     const maxConcurrent = parseInt(maxConcurrentEl?.value, 10) || 0;
     if (isNvenc && maxConcurrent > 3) {
       showToast(

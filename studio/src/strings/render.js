@@ -20,6 +20,8 @@ export const RENDER_STRINGS = {
     CODEC_HINT_UNCOMPRESSED: 'No compression at all, so files are huge. Half the colour detail, like ProRes 422; opens in VEGAS 14 and 21.',
     CODEC_HINT_UNCOMPRESSED_RGB: 'No compression, full colour detail, 1.5x the size of Uncompressed 4:2:2. Only worth it for heavy colour grading or small coloured text drawn into the picture; opens in VEGAS 14 and 21.',
     CODEC_HINT_PRORES_4444: 'Full colour detail, about 1.5x the size of HQ. Only worth it for heavy colour grading or small coloured text drawn into the picture. No transparency: the separate HUD stream always has its own.',
+    CODEC_HINT_H264_NVENC: 'Needs an NVIDIA graphics card. About 4x faster to render than ProRes and a fraction of the size, at a quality close to the capture. Busy clips make bigger files.',
+    CODEC_HINT_HEVC_NVENC: 'Needs an NVIDIA graphics card. The same quality as H.264 (NVENC) in files about 15% smaller, a little slower to render. VEGAS 21 opens it.',
     CODEC_DNXHR: 'DNxHR HQ',
     // #438: each take's render history.
     TABLE_HEADER_HISTORY: 'History',
@@ -124,6 +126,7 @@ export const RENDER_STRINGS = {
     CODEC_UNCOMPRESSED_RGB: 'Uncompressed RGB (AVI, 1.5x the size of 4:2:2)',
     CODEC_H264: 'H.264 (Software, MP4)',
     CODEC_H264_NVENC: 'H.264 (NVENC GPU, MP4)',
+    CODEC_HEVC_NVENC: 'HEVC (NVENC GPU, MP4)',
     CODEC_CUSTOM: 'Custom (paste FFmpeg args)',
     CUSTOM_CODEC_LABEL: 'Custom FFmpeg args:',
     CUSTOM_CODEC_PLACEHOLDER: '-c:v mpeg4 -q:v 3',

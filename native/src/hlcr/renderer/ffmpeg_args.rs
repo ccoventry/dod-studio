@@ -38,6 +38,16 @@ pub(super) struct Encode<'a> {
     pub(super) file_ext: &'static str,
 }
 
+/// Both NVENC choices' rate control (#1853): a constant QP of 15. NVENC's
+/// default VBR mode with `-cq 15` stops at the level's bitrate ceiling
+/// (about 120 Mb/s for H.264 and 95 for HEVC at 1440p 300 fps) whatever
+/// `-cq` says; constant QP has no ceiling, so 15 means 15 at any size and
+/// frame rate (`docs/intermediate_codec_comparison.md`). A busy clip makes
+/// a bigger file in exchange.
+const NVENC_CONSTANT_QP: &[&str] = &[
+    "-preset", "p6", "-tune", "hq", "-rc", "constqp", "-qp", "15", "-pix_fmt", "yuv420p",
+];
+
 /// The encoder and container for a job, or why it can't be rendered.
 /// Alpha/HUD output always needs a MOV container regardless of the selected
 /// codec (QuickTime-style alpha), matching dev's own behaviour and the
@@ -45,6 +55,8 @@ pub(super) struct Encode<'a> {
 pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Encode<'_>, String> {
     let mut codec_args: Vec<&str> = Vec::new();
     let file_ext = if is_hud {
+        // Still `prores_ks` where the main picture moved to `prores_aw`
+        // (#1854): whether VEGAS reads `prores_aw`'s alpha is not measured.
         codec_args.extend_from_slice(&[
             "-c:v",
             "prores_ks",
@@ -57,18 +69,16 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
     } else {
         match config.target_codec {
             RenderCodec::NvencH264 => {
-                codec_args.extend_from_slice(&[
-                    "-c:v",
-                    "h264_nvenc",
-                    "-preset",
-                    "p6",
-                    "-tune",
-                    "hq",
-                    "-cq",
-                    "15",
-                    "-pix_fmt",
-                    "yuv420p",
-                ]);
+                codec_args.extend_from_slice(&["-c:v", "h264_nvenc"]);
+                codec_args.extend_from_slice(NVENC_CONSTANT_QP);
+                ".mp4"
+            }
+            // `hvc1`, not FFmpeg's default `hev1`: the tag Apple's players
+            // and editors read HEVC in an MP4 by.
+            RenderCodec::NvencHevc => {
+                codec_args.extend_from_slice(&["-c:v", "hevc_nvenc"]);
+                codec_args.extend_from_slice(NVENC_CONSTANT_QP);
+                codec_args.extend_from_slice(&["-tag:v", "hvc1"]);
                 ".mp4"
             }
             RenderCodec::H264Software => {
@@ -140,12 +150,14 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
 }
 
 /// The main picture's `-c:v` args for a ProRes choice; empty for any other
-/// codec. The HUD stream never comes here: it is always 4444 with alpha.
+/// codec. `prores_aw`, which threads by frame, not `prores_ks`, which
+/// threads by slice and took about 3x as long (#1854). The HUD stream never
+/// comes here: it is always 4444 with alpha, still from `prores_ks`.
 pub(super) fn prores_args(codec: RenderCodec) -> Vec<&'static str> {
     match codec.prores_profile() {
         Some((profile, pix_fmt, _)) => vec![
             "-c:v",
-            "prores_ks",
+            "prores_aw",
             "-profile:v",
             profile,
             "-pix_fmt",
@@ -421,26 +433,40 @@ mod tests {
         format!("{} {}", e.video_args.join(" "), e.file_ext)
     }
 
+    /// ProRes renders through `prores_aw` with its numbered profiles
+    /// (#1854); `prores_ks` took about 3x as long.
     #[test]
-    fn each_prores_choice_renders_with_its_own_profile() {
+    fn each_prores_choice_renders_with_prores_aw_and_its_own_profile() {
         let args = |c: RenderCodec| prores_args(c).join(" ");
         assert_eq!(
             args(RenderCodec::ProRes),
-            "-c:v prores_ks -profile:v hq -pix_fmt yuv422p10le"
+            "-c:v prores_aw -profile:v 3 -pix_fmt yuv422p10le"
         );
         assert_eq!(
             args(RenderCodec::ProRes422),
-            "-c:v prores_ks -profile:v standard -pix_fmt yuv422p10le"
+            "-c:v prores_aw -profile:v 2 -pix_fmt yuv422p10le"
         );
         assert_eq!(
             args(RenderCodec::ProResLt),
-            "-c:v prores_ks -profile:v lt -pix_fmt yuv422p10le"
+            "-c:v prores_aw -profile:v 1 -pix_fmt yuv422p10le"
         );
         assert_eq!(
             args(RenderCodec::ProRes4444),
-            "-c:v prores_ks -profile:v 4444 -pix_fmt yuv444p10le"
+            "-c:v prores_aw -profile:v 4 -pix_fmt yuv444p10le"
         );
         assert_eq!(args(RenderCodec::DnxHr), "");
+    }
+
+    /// Both NVENC choices render at a constant QP of 15, which has no
+    /// bitrate ceiling, not `-cq 15`, which NVENC's VBR caps at about
+    /// 120 Mb/s at 1440p 300 fps (#1853).
+    #[test]
+    fn nvenc_renders_at_constant_qp_15_without_cq() {
+        for codec in [RenderCodec::NvencH264, RenderCodec::NvencHevc] {
+            let line = encode_line(false, codec, "");
+            assert!(line.contains(" -rc constqp -qp 15 "), "{codec:?}: {line}");
+            assert!(!line.contains("-cq"), "{codec:?}: {line}");
+        }
     }
 
     /// Every codec's encoder arguments and container, as renders ran them
@@ -451,7 +477,11 @@ mod tests {
         let cases = [
             (
                 NvencH264,
-                "-c:v h264_nvenc -preset p6 -tune hq -cq 15 -pix_fmt yuv420p .mp4",
+                "-c:v h264_nvenc -preset p6 -tune hq -rc constqp -qp 15 -pix_fmt yuv420p .mp4",
+            ),
+            (
+                NvencHevc,
+                "-c:v hevc_nvenc -preset p6 -tune hq -rc constqp -qp 15 -pix_fmt yuv420p -tag:v hvc1 .mp4",
             ),
             (
                 H264Software,
@@ -459,19 +489,19 @@ mod tests {
             ),
             (
                 ProRes,
-                "-c:v prores_ks -profile:v hq -pix_fmt yuv422p10le .mov",
+                "-c:v prores_aw -profile:v 3 -pix_fmt yuv422p10le .mov",
             ),
             (
                 ProRes422,
-                "-c:v prores_ks -profile:v standard -pix_fmt yuv422p10le .mov",
+                "-c:v prores_aw -profile:v 2 -pix_fmt yuv422p10le .mov",
             ),
             (
                 ProResLt,
-                "-c:v prores_ks -profile:v lt -pix_fmt yuv422p10le .mov",
+                "-c:v prores_aw -profile:v 1 -pix_fmt yuv422p10le .mov",
             ),
             (
                 ProRes4444,
-                "-c:v prores_ks -profile:v 4444 -pix_fmt yuv444p10le .mov",
+                "-c:v prores_aw -profile:v 4 -pix_fmt yuv444p10le .mov",
             ),
             (
                 DnxHr,
@@ -548,6 +578,74 @@ mod tests {
             assert!(status.success(), "FFmpeg failed to write {}", out.display());
             let bytes = std::fs::read(&out).unwrap();
             assert_eq!(video_format(&bytes), (compression, bits), "{codec:?}");
+        }
+    }
+
+    /// Each ProRes choice's `prores_aw` arguments run in a real FFmpeg and
+    /// write the profile's own QuickTime tag, which is how VEGAS and the
+    /// segment join (`combine.rs`) tell the profiles apart (#1854).
+    /// Skipped (passes) where no FFmpeg runs.
+    #[test]
+    fn each_prores_choice_writes_its_profile_tag_in_a_real_ffmpeg() {
+        let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+            eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+            return;
+        };
+        let dir = crate::test_support::Scratch::new("prores_aw_profiles");
+        for (codec, tag) in [
+            (RenderCodec::ProRes, "apch"),
+            (RenderCodec::ProRes422, "apcn"),
+            (RenderCodec::ProResLt, "apcs"),
+            (RenderCodec::ProRes4444, "ap4h"),
+        ] {
+            let config = config(codec, "");
+            let e = encode_settings(false, &config).unwrap();
+            let out = dir.join(format!("{}{}", codec.to_str_id(), e.file_ext));
+            let status = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+                .args(["-i", "testsrc2=size=64x48:rate=30", "-frames:v", "3"])
+                .args(&e.video_args)
+                .arg(&out)
+                .status()
+                .expect("FFmpeg starts");
+            assert!(status.success(), "FFmpeg failed to write {}", out.display());
+            let bytes = std::fs::read(&out).unwrap();
+            assert!(
+                bytes.windows(4).any(|w| w == tag.as_bytes()),
+                "{codec:?}: no {tag} in {}",
+                out.display()
+            );
+        }
+    }
+
+    /// Both NVENC choices' arguments run in a real FFmpeg on an NVIDIA GPU
+    /// (#1853). Ignored: CI has no GPU.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU and DODSTUDIO_TEST_FFMPEG"]
+    fn each_nvenc_choice_renders_in_a_real_ffmpeg() {
+        let ffmpeg = crate::test_support::test_ffmpeg().expect("FFmpeg runs");
+        let dir = crate::test_support::Scratch::new("nvenc_constqp");
+        for (codec, tag) in [
+            (RenderCodec::NvencH264, "avc1"),
+            (RenderCodec::NvencHevc, "hvc1"),
+        ] {
+            let config = config(codec, "");
+            let e = encode_settings(false, &config).unwrap();
+            let out = dir.join(format!("{}{}", codec.to_str_id(), e.file_ext));
+            let status = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+                .args(["-i", "testsrc2=size=256x144:rate=300", "-frames:v", "30"])
+                .args(&e.video_args)
+                .arg(&out)
+                .status()
+                .expect("FFmpeg starts");
+            assert!(status.success(), "FFmpeg failed to write {}", out.display());
+            let bytes = std::fs::read(&out).unwrap();
+            assert!(
+                bytes.windows(4).any(|w| w == tag.as_bytes()),
+                "{codec:?}: no {tag} in {}",
+                out.display()
+            );
         }
     }
 

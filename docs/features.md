@@ -264,16 +264,17 @@ Frame-sequence and video takes with HUD streams become two rows: the full pictur
 
 | Codec | FFmpeg video | Container | Audio |
 |---|---|---|---|
-| ProRes 422 (default) | `prores_ks -profile:v standard`, 10-bit 4:2:2 | `.mov` | PCM |
-| ProRes 422 HQ | `prores_ks -profile:v hq`, 10-bit 4:2:2 | `.mov` | PCM |
-| ProRes 422 LT | `prores_ks -profile:v lt`, 10-bit 4:2:2 | `.mov` | PCM |
-| ProRes 4444 | `prores_ks -profile:v 4444`, 10-bit 4:4:4, no alpha | `.mov` | PCM |
+| ProRes 422 (default) | `prores_aw -profile:v 2` (standard), 10-bit 4:2:2 | `.mov` | PCM |
+| ProRes 422 HQ | `prores_aw -profile:v 3`, 10-bit 4:2:2 | `.mov` | PCM |
+| ProRes 422 LT | `prores_aw -profile:v 1`, 10-bit 4:2:2 | `.mov` | PCM |
+| ProRes 4444 | `prores_aw -profile:v 4`, 10-bit 4:4:4, no alpha | `.mov` | PCM |
 | DNxHR HQ | `dnxhd -profile:v dnxhr_hq` | `.mov` | PCM |
 | HuffYUV | `huffyuv` | `.avi` | PCM |
 | Uncompressed 4:2:2 | `rawvideo`, packed 4:2:2 (YUY2; planar Y42B opens in neither VEGAS 14 nor 21, #1739) | `.avi` | PCM |
 | Uncompressed RGB | `rawvideo`, `bgr24`, 1.5x the size of 4:2:2 | `.avi` | PCM |
 | H.264 (software) | `libx264 -crf 16` | `.mp4` | AAC 192k |
-| H.264 (NVENC) | `h264_nvenc -cq 15` | `.mp4` | AAC 192k |
+| H.264 (NVENC) | `h264_nvenc -preset p6 -tune hq -rc constqp -qp 15` | `.mp4` | AAC 192k |
+| HEVC (NVENC) | `hevc_nvenc`, the same settings, tagged `hvc1` | `.mp4` | AAC 192k |
 | Custom | your arguments, unvalidated | `.mkv` | PCM |
 | Skip (OBS takes only) | no FFmpeg; the file is copied | source | — |
 
