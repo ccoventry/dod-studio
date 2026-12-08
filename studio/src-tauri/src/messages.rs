@@ -52,6 +52,7 @@ pub mod scan;
 pub mod settings;
 pub mod take_cleanup;
 pub mod take_delete;
+pub mod take_tidy;
 pub mod update;
 pub mod vegas;
 

@@ -161,13 +161,13 @@ fn reservations_learn_from_finished_renders() {
     let later = sized_clip(1234, 567, 200, ClipType::Single);
     assert_eq!(
         job_reservation_estimate(&later, RenderCodec::H264Software, ""),
-        (1_000_000.0 / 100.0 * LEARNED_RATE_MARGIN * 200.0) as u64
+        (1_000_000.0 / 100.0 * INTER_FRAME_RATE_MARGIN * 200.0) as u64
     );
     // A smaller clip never lowers the rate that's kept.
     record_output_size(&first, RenderCodec::H264Software, "", 10);
     assert_eq!(
         job_reservation_estimate(&later, RenderCodec::H264Software, ""),
-        (1_000_000.0 / 100.0 * LEARNED_RATE_MARGIN * 200.0) as u64
+        (1_000_000.0 / 100.0 * INTER_FRAME_RATE_MARGIN * 200.0) as u64
     );
     // Another codec, frame size, custom args or the HUD stream: raw.
     assert_eq!(
@@ -193,6 +193,32 @@ fn reservations_learn_from_finished_renders() {
     );
 }
 
+/// A constant-quality inter-frame codec's size follows the clip, so its
+/// learned rate gets more head-room than an intra codec's (#1853): NVENC
+/// at QP 15 wrote 1.84x more on one 1440p 300 fps clip than on others.
+#[test]
+fn a_constant_qp_codec_reserves_more_headroom_than_an_intra_one() {
+    // A frame size no other test uses, since the rates are session-wide.
+    let clip = sized_clip(1238, 573, 100, ClipType::Single);
+    for codec in [
+        RenderCodec::NvencH264,
+        RenderCodec::NvencHevc,
+        RenderCodec::DnxHr,
+    ] {
+        record_output_size(&clip, codec, "", 100_000);
+    }
+    let nvenc = job_reservation_estimate(&clip, RenderCodec::NvencH264, "");
+    assert_eq!(
+        nvenc,
+        job_reservation_estimate(&clip, RenderCodec::NvencHevc, "")
+    );
+    let intra = job_reservation_estimate(&clip, RenderCodec::DnxHr, "");
+    assert_eq!(intra, (1000.0 * LEARNED_RATE_MARGIN * 100.0).ceil() as u64);
+    // Room for the 1.84x spread measured, past the intra margin.
+    assert!(nvenc as f64 >= 1000.0 * 1.84 * 100.0, "{nvenc}");
+    assert!(nvenc > intra);
+}
+
 /// Each ProRes profile learns its own rate; until it has one, it borrows
 /// another profile's through their size ratio. Other codecs never do.
 #[test]
@@ -213,15 +239,15 @@ fn a_prores_profile_borrows_another_profiles_rate_until_it_has_its_own() {
     );
     assert_eq!(
         job_reservation_estimate(&clip, RenderCodec::ProRes422, ""),
-        expect(0.67)
+        expect(0.72)
     );
     assert_eq!(
         job_reservation_estimate(&clip, RenderCodec::ProResLt, ""),
-        expect(0.47)
+        expect(0.42)
     );
     assert_eq!(
         job_reservation_estimate(&clip, RenderCodec::ProRes4444, ""),
-        expect(1.5)
+        expect(1.35)
     );
     // LT's own measured rate wins over the borrowed one.
     record_output_size(&clip, RenderCodec::ProResLt, "", 30_000);
@@ -1172,9 +1198,16 @@ fn real_ffmpeg() -> PathBuf {
 
 /// A 10-frame BMP take with a sound.wav, made by FFmpeg.
 fn make_bmp_take(ffmpeg: &Path, take_folder: &Path) {
+    make_bmp_take_sized(ffmpeg, take_folder, "64x48");
+}
+
+/// [`make_bmp_take`] at a frame size: NVENC refuses frames as small as
+/// 64x48.
+fn make_bmp_take_sized(ffmpeg: &Path, take_folder: &Path, size: &str) {
     let made = std::process::Command::new(ffmpeg)
         .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-        .args(["-i", "testsrc2=size=64x48:rate=30:duration=0.334"])
+        .arg("-i")
+        .arg(format!("testsrc2=size={size}:rate=30:duration=0.334"))
         .args(["-frames:v", "10", "-start_number", "0"])
         .arg(take_folder.join("all").join("%05d.bmp"))
         .status()
@@ -1287,6 +1320,41 @@ async fn an_ffmpeg_render_reports_progress_then_finishes() {
         "{text:?}"
     );
     assert_eq!(files_in(&export_dir), vec!["bmp_take.mp4"]);
+}
+
+/// A whole render job finishes with each codec #1853 and #1854 changed:
+/// ProRes through `prores_aw`, both NVENC choices at constant QP. Needs an
+/// NVIDIA GPU as well as FFmpeg.
+#[tokio::test]
+#[ignore = "needs FFmpeg (DOD_FFMPEG) and an NVIDIA GPU"]
+async fn a_render_job_finishes_with_prores_aw_and_both_nvenc_choices() {
+    let ffmpeg = real_ffmpeg();
+    for (codec, file) in [
+        (RenderCodec::ProRes422, "take.mov"),
+        (RenderCodec::NvencH264, "take.mp4"),
+        (RenderCodec::NvencHevc, "take.mp4"),
+    ] {
+        let root = scratch(&format!("ffmpeg_codec_{}", codec.to_str_id()));
+        let (take_folder, export_dir) = take_dirs(&root);
+        make_bmp_take_sized(&ffmpeg, &take_folder, "320x240");
+        let mut clip = take_clip(&take_folder);
+        clip.wav_file = Some("sound.wav".to_string());
+        clip.frame_count = 10;
+        clip.clip_name = Some("take".to_string());
+        let config = RenderConfig {
+            ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
+            target_codec: codec,
+            fps: 30,
+            ..source_copy_config(&export_dir)
+        };
+        let text = describe(&run(clip, config, false).await);
+        assert_eq!(
+            text.last().map(String::as_str),
+            Some("7 finished true -"),
+            "{codec:?}: {text:?}"
+        );
+        assert_eq!(files_in(&export_dir), vec![file], "{codec:?}");
+    }
 }
 
 /// FFmpeg failing after it has started writing (a broken frame halfway,

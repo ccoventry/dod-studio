@@ -418,6 +418,24 @@ pub fn ffmpeg_failed(exit_code: &str, log: &str) -> String {
     format!("FFmpeg failed with exit code: {exit_code}. Log: {log}")
 }
 
+/// Leads a failed render's text when FFmpeg says an NVENC encoder could not
+/// start on this PC (#1853).
+pub fn nvenc_unavailable() -> String {
+    "This codec needs an NVIDIA graphics card that supports it: pick ProRes or H.264 (Software) instead.".to_string()
+}
+
+/// Leads a failed NVENC render's text when the card had no free encoder
+/// session (too many NVENC encodes at once, #1853).
+pub fn nvenc_sessions_full() -> String {
+    "The graphics card has no free NVENC encoder session: lower Max Concurrent Renders, or close other programs using the encoder (OBS), then retry.".to_string()
+}
+
+/// Leads a failed NVENC render's text when the card's encoder refused this
+/// clip with this codec: no support for it, or a frame too big for it (#1853).
+pub fn nvenc_cannot_encode() -> String {
+    "The graphics card's NVENC encoder cannot encode this clip with this codec (the card does not support it, or the frame is too big for it): pick HEVC (NVENC), ProRes or H.264 (Software).".to_string()
+}
+
 /// FFmpeg's end could not be awaited.
 pub fn ffmpeg_wait_failed(err: impl Display) -> String {
     format!("Failed to wait for FFmpeg: {err}")

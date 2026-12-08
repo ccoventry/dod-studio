@@ -48,6 +48,7 @@ export const PICK_FIELDS = {
   'capture.output_folder': 'videos',
   'render.export_folder': 'videos',
   'render.find_moved_videos': 'videos',
+  'render.tidy_take_folders': 'videos',
   'render.relink_backup': 'documents',
   'combine.add_files': 'videos',
   'queue.add_files': 'demos',
