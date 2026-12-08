@@ -20,7 +20,11 @@ use std::collections::HashMap;
 /// the batch's own number). Each of those renders still gets the threads one
 /// of the batch's usual renders would (the scheduler's `thread_share`), so
 /// the setting decides how much of the machine the renders take from the
-/// game: one render at 4 at once measured ~1/3 of a 16-thread CPU busy.
+/// game: one render at 4 at once measured ~1/3 of a 16-thread CPU busy in
+/// the app with `prores_ks`. FFmpeg alone at 4 threads, ProRes 422 at
+/// 1440p 300 fps: `prores_aw` keeps 22% of the CPU busy against `prores_ks`'s
+/// 16% (#1914), so a render beside a capture takes a little more from the
+/// game than before, for about a quarter of the time.
 pub(super) fn concurrency_cap(configured: usize, while_capturing: Option<usize>) -> usize {
     let configured = configured.max(1);
     match while_capturing {
@@ -47,7 +51,10 @@ pub(super) fn start_order(queued: impl IntoIterator<Item = (usize, bool)>) -> Ve
 /// fixed when it starts. Measured on 16 threads (ProRes 422, FFmpeg 7.1.1,
 /// three renders at once, one 10,500-frame): the long render's tail after the
 /// short ones ended was 207 s one segment at a time, 228 s with the extra
-/// segments' threads split by runners, 185 s split by renders.
+/// segments' threads split by runners, 185 s split by renders. Again with
+/// `prores_aw` (#1914; six 10 s segments of a 1440p 300 fps take, FFmpeg
+/// alone): 163 s one at a time, 171 s split by runners, 158 s split by
+/// renders, so splitting by renders still holds.
 pub(super) fn share_for(renders: usize, batch_renders: usize, game: Game) -> usize {
     thread_share(ShareCount {
         running: renders,
