@@ -285,17 +285,21 @@ impl RenderManager {
     /// before the scheduler starts. A batch that Retry, Reset or a recovery
     /// brought back after an earlier batch ended has none (that batch's end
     /// removed it), and Start is where every way of rendering passes.
+    /// Skipped when a Clear Queue was confirmed after the commit (during the
+    /// make-room cleanup): that Clear Queue already dropped the file (#1904),
+    /// and writing it now would offer the cleared batch back if Studio closed
+    /// before its renders stopped. Checked under the jobs lock the mark is
+    /// set under.
     pub(super) fn write_start_autosave(&self, config: &RenderConfig) {
         self.write_start_autosave_to(&autosave_path(), config);
     }
 
     pub(super) fn write_start_autosave_to(&self, path: &Path, config: &RenderConfig) {
-        write_autosave_to(
-            path,
-            &self.render_session,
-            &lock_or_recover(&self.jobs),
-            config,
-        );
+        let jobs = lock_or_recover(&self.jobs);
+        if self.clearing.load(Ordering::SeqCst) {
+            return;
+        }
+        write_autosave_to(path, &self.render_session, &jobs, config);
     }
 
     /// Puts the rows `wanted` picks back to Queued and returns each one's
