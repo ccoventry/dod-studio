@@ -503,12 +503,13 @@ fn lying_still_at_0_is_left_as_sent() {
     assert!(!hold.filling());
 }
 
-/// The filled-in pitch of the kept snapshot whose message is `index`'s.
-fn shown(hold: &PronePitch, index: u32) -> f32 {
-    let time = f64::from(snapshot(index, 0.0, true).msg_time);
+/// The filled-in pitch of the kept snapshot whose history entry is
+/// `snapshot`'s.
+fn shown(hold: &PronePitch, snapshot: Snapshot) -> f32 {
+    let time = f64::from(snapshot.time);
     hold.kept[..hold.count]
         .iter()
-        .find(|k| k.msg_time == time)
+        .find(|k| k.time == time)
         .unwrap()
         .shown
 }
@@ -534,7 +535,9 @@ fn half_way(drawn: f32, newest: u32, between: u32, end: Resume) -> (f32, f32) {
         }
         got = hold.body_pitch(&frame);
     }
-    let expected = (shown(&hold, between) + shown(&hold, between + 1)) / 2.0;
+    let expected = (shown(&hold, snapshot(between, 0.0, true))
+        + shown(&hold, snapshot(between + 1, 0.0, true)))
+        / 2.0;
     (got.unwrap(), expected)
 }
 
@@ -622,7 +625,7 @@ fn where_a_new_line_starts_the_pitch_stays_between_the_two_snapshots() {
     // Drawn just after the second's history entry, before its message.
     frame.time = f64::from(at(2, 0.0).time) + 0.005 + INTERP;
     let pitch = hold.body_pitch(&frame).unwrap();
-    let (held, lined) = (shown(&hold, 2), shown(&hold, 3));
+    let (held, lined) = (shown(&hold, at(2, 0.0)), shown(&hold, at(3, 0.0)));
     assert!(
         pitch >= held.min(lined) - 1e-5 && pitch <= held.max(lined) + 1e-5,
         "{pitch} outside {held}..{lined}"
@@ -762,92 +765,222 @@ fn an_end_given_a_little_late_is_replaced_once_it_has_passed() {
     assert!(shown > 1.5, "{shown}");
 }
 
-/// A crawl from a real snapshot at 0 to a one-snapshot pause at
-/// `pause`, then crawling on, drawn every 6 ms as the engine draws
-/// (between the history entries either side of the draw time, by the
-/// pitches sent), with each history entry `history_early` s before its
-/// message. Gives each frame's time and the pitch the camera shows, and
-/// the line's slope (body degrees a second).
-fn drawn_through_a_pause(history_early: f64) -> (Vec<(f64, f32)>, f64) {
-    const MESSAGES: f64 = 0.033;
-    let pause = 10;
-    let message = |i: u32| 100.0 + f64::from(i) * MESSAGES;
-    let pitch_at = |i: u32| match i {
-        0 => LOOKING_DOWN,
-        i if i == pause => 1.0,
-        _ => 0.0,
-    };
-    let snapshots: Vec<Snapshot> = (0..pause + 4)
-        .map(|i| Snapshot {
-            time: (message(i) - history_early) as f32,
-            msg_time: message(i) as f32,
-            ..snapshot(i, pitch_at(i), true)
-        })
-        .collect();
-    let end = Resume {
-        time: message(pause),
-        pitch: 1.0,
-    };
-    let slope = f64::from(wrap(end.pitch) - wrap(LOOKING_DOWN)) / (end.time - message(0));
-    let mut hold = PronePitch::new();
-    let mut shown = Vec::new();
-    let mut time = message(0);
-    while time < message(pause + 2) + INTERP {
-        // The newest message in, and the engine's pitch at the draw time.
-        let newest = snapshots
-            .iter()
-            .rposition(|s| f64::from(s.msg_time) <= time)
-            .unwrap();
-        let at = time - INTERP;
-        let history = &snapshots[..=newest];
-        let after = history
-            .iter()
-            .position(|s| f64::from(s.time) > at)
-            .unwrap_or(newest);
-        let before = after.saturating_sub(1);
-        let (older, newer) = (history[before], history[after]);
-        let span = f64::from(newer.time - older.time);
-        let fraction = if span > 0.0 {
-            ((at - f64::from(older.time)) / span).clamp(0.0, 1.0) as f32
-        } else {
-            1.0
-        };
-        let drawn = wrap(older.pitch) + (wrap(newer.pitch) - wrap(older.pitch)) * fraction;
-        let frame = Frame {
-            time,
-            // The run after the pause has no end in view: held.
-            resume: (newest < pause as usize).then_some(end),
-            drawn,
-            ..frame_at(snapshots[newest], drawn)
-        };
-        shown.push((time, hold.body_pitch(&frame).unwrap_or(drawn)));
-        time += 0.006;
+/// Messages 0.033 s apart, as in `wsod25_grp2_h1_hltv`.
+const MESSAGES: f64 = 0.033;
+
+/// A stretch of snapshots drawn every 6 ms the engine's way: between the
+/// history entries either side of the draw time, by the pitches sent.
+struct Scene {
+    /// How long before its message snapshot `i`'s history entry is.
+    gap: fn(u32) -> f64,
+    /// Snapshot `i`'s pitch as sent, and whether it is a real one (he is
+    /// still; else he crawls and it is sent as 0).
+    sent: fn(u32) -> (f32, bool),
+    /// The snapshot the look-ahead gives as the end while snapshot `i` is
+    /// the newest.
+    end: fn(u32) -> Option<u32>,
+    count: u32,
+}
+
+impl Scene {
+    /// Each frame's time and the pitch the camera shows.
+    fn play(&self) -> Vec<(f64, f32)> {
+        let message = |i: u32| 100.0 + f64::from(i) * MESSAGES;
+        let mut origin = 0.0;
+        let snapshots: Vec<Snapshot> = (0..self.count)
+            .map(|i| {
+                let (pitch, real) = (self.sent)(i);
+                if !real {
+                    origin += 1.0;
+                }
+                Snapshot {
+                    time: (message(i) - (self.gap)(i)) as f32,
+                    msg_time: message(i) as f32,
+                    pitch,
+                    prone: true,
+                    crawl_body: !real,
+                    origin: [origin, 0.0],
+                }
+            })
+            .collect();
+        let mut hold = PronePitch::new();
+        let mut shown = Vec::new();
+        let mut time = message(0);
+        while time < message(self.count - 1) + INTERP {
+            let newest = snapshots
+                .iter()
+                .rposition(|s| f64::from(s.msg_time) <= time)
+                .unwrap();
+            let at = time - INTERP;
+            let history = &snapshots[..=newest];
+            let after = history
+                .iter()
+                .position(|s| f64::from(s.time) > at)
+                .unwrap_or(newest);
+            let (older, newer) = (history[after.saturating_sub(1)], history[after]);
+            let span = f64::from(newer.time - older.time);
+            let fraction = if span > 0.0 {
+                ((at - f64::from(older.time)) / span).clamp(0.0, 1.0) as f32
+            } else {
+                1.0
+            };
+            let drawn = wrap(older.pitch) + (wrap(newer.pitch) - wrap(older.pitch)) * fraction;
+            let resume = (self.end)(newest as u32).map(|end| Resume {
+                time: f64::from(snapshots[end as usize].msg_time),
+                pitch: snapshots[end as usize].pitch,
+            });
+            let frame = Frame {
+                time,
+                resume,
+                drawn,
+                ..frame_at(snapshots[newest], drawn)
+            };
+            shown.push((time, hold.body_pitch(&frame).unwrap_or(drawn)));
+            time += 0.006;
+        }
+        shown
     }
-    (shown, slope)
+
+    /// Plays it and checks every frame-to-frame step: none over `factor`
+    /// times the line's `slope` (body degrees a second), none back against
+    /// it. Gives the pitch shown last.
+    fn check(&self, name: &str, slope: f64, factor: f64) -> f32 {
+        let shown = self.play();
+        for pair in shown.windows(2) {
+            let [(t0, p0), (t1, p1)] = pair else { continue };
+            let allowed = (slope.abs() * (t1 - t0) * factor) as f32 + 1e-4;
+            assert!(
+                (p1 - p0).abs() <= allowed,
+                "{name}: {t0:.4}: {p0} -> {p1}, allowed {allowed}"
+            );
+            assert!(
+                (p1 - p0) * slope.signum() as f32 >= -1e-4,
+                "{name}: {t0:.4}: {p0} -> {p1} is back against the line"
+            );
+        }
+        shown.last().unwrap().1
+    }
+}
+
+/// The line's slope from `from` to `to` over `snapshots` messages.
+fn slope_of(from: f32, to: f32, snapshots: u32) -> f64 {
+    f64::from(wrap(to) - wrap(from)) / (f64::from(snapshots) * MESSAGES)
+}
+
+/// What is left over the slope where a run ends: the line reaches the end at
+/// its message, the engine draws the end at its history entry, so the last
+/// snapshot before it turns the gap's worth more (#1895). Moving the line's
+/// ends onto the history clock too is #1921.
+fn over_the_end(gap: f64) -> f64 {
+    1.0 + gap / MESSAGES
+}
+
+/// A line from snapshot 0, looking down, to a one-snapshot pause at 10,
+/// then a crawl with no end in view yet.
+fn line_pause_hold(gap: fn(u32) -> f64) -> Scene {
+    Scene {
+        gap,
+        sent: |i| match i {
+            0 => (LOOKING_DOWN, true),
+            10 => (1.0, true),
+            _ => (0.0, false),
+        },
+        end: |i| (i < 10).then_some(10),
+        count: 14,
+    }
 }
 
 #[test]
-fn a_crawl_resuming_after_a_pause_turns_no_faster_than_the_line_then_holds() {
-    // POST, `wsod25_grp2_h1_hltv`, player 3 at 8:18.5: history entries
-    // up to 0.017 s before their messages, a one-snapshot pause after a
-    // line, then a crawl with no end in view yet.
-    for history_early in [0.0, 0.007, 0.017] {
-        let (shown, slope) = drawn_through_a_pause(history_early);
-        for pair in shown.windows(2) {
-            let [(t0, p0), (t1, p1)] = pair else { continue };
-            // What is left over the slope is spread over the one
-            // snapshot before the pause: the line reaches the pause at
-            // its message, the engine draws it at its history entry.
-            let allowed = (slope * (t1 - t0) * (1.0 + history_early / 0.033)) as f32 + 1e-4;
-            assert!(
-                (p1 - p0).abs() <= allowed,
-                "{history_early}: {t0:.4}: {p0} -> {p1}, allowed {allowed}"
-            );
-            // Never back against the line, which turns upward here.
-            assert!(*p1 >= *p0 - 1e-4, "{history_early}: {t0:.4}: {p0} -> {p1}");
-        }
+fn a_crawl_resuming_after_a_pause_turns_by_the_line_then_holds() {
+    // POST, `wsod25_grp2_h1_hltv`, player 3 at 8:18.5: history entries up
+    // to 0.017 s before their messages.
+    let gaps: [(f64, fn(u32) -> f64); 3] = [(0.0, |_| 0.0), (0.007, |_| 0.007), (0.017, |_| 0.017)];
+    for (gap, gaps) in gaps {
+        let slope = slope_of(LOOKING_DOWN, 1.0, 10);
+        let last = line_pause_hold(gaps).check(&format!("gap {gap}"), slope, over_the_end(gap));
         // After the pause it holds the pitch the pause sent.
-        let last = shown.last().unwrap().1;
-        assert!((last - 1.0).abs() < 1e-4, "{history_early}: {last}");
+        assert!((last - 1.0).abs() < 1e-4, "{gap}: {last}");
+    }
+}
+
+#[test]
+fn uneven_gaps_keep_a_crawl_on_its_line() {
+    // Entries alternately on their message and 0.017 s before it, as the
+    // engine's 0.01 s animtime grid gives them.
+    let scene = line_pause_hold(|i| if i % 2 == 0 { 0.0 } else { 0.017 });
+    scene.check(
+        "alternating",
+        slope_of(LOOKING_DOWN, 1.0, 10),
+        over_the_end(0.017),
+    );
+}
+
+#[test]
+fn a_new_line_after_the_pause_starts_without_a_step() {
+    // The run after the pause gets its end a snapshot late, as the
+    // look-ahead's lookup gives it: a line from the pause to 3.0 at 20.
+    let scene = Scene {
+        gap: |_| 0.017,
+        sent: |i| match i {
+            0 => (LOOKING_DOWN, true),
+            10 => (1.0, true),
+            i if i >= 20 => (3.0, true),
+            _ => (0.0, false),
+        },
+        end: |i| match i {
+            // Snapshot 11, the first zeroed one after the pause, gets none.
+            0..=9 => Some(10),
+            12..=19 => Some(20),
+            _ => None,
+        },
+        count: 24,
+    };
+    let steeper = slope_of(LOOKING_DOWN, 1.0, 10).max(slope_of(1.0, 3.0, 9));
+    let last = scene.check("new line", steeper, over_the_end(0.017));
+    assert!((last - 3.0).abs() < 1e-4, "{last}");
+}
+
+#[test]
+fn a_crawl_ending_on_a_level_look_has_no_step() {
+    // He stops looking exactly level: the pair across the end is sent alike
+    // (0 and 0) and goes by the draw time, on the clock the filled-in
+    // pitches are read on.
+    for (gap, gaps) in [(0.007, (|_| 0.007) as fn(u32) -> f64), (0.020, |_| 0.020)] {
+        let scene = Scene {
+            gap: gaps,
+            sent: |i| match i {
+                0 => (LOOKING_DOWN, true),
+                i if i >= 10 => (0.0, true),
+                _ => (0.0, false),
+            },
+            end: |i| (i < 10).then_some(10),
+            count: 14,
+        };
+        let slope = slope_of(LOOKING_DOWN, 0.0, 10);
+        let last = scene.check(&format!("ends level, gap {gap}"), slope, over_the_end(gap));
+        assert!(last.abs() < 1e-4, "{gap}: {last}");
+    }
+}
+
+#[test]
+fn a_crawl_starting_from_a_level_look_has_no_step() {
+    for (gap, gaps) in [(0.007, (|_| 0.007) as fn(u32) -> f64), (0.020, |_| 0.020)] {
+        let scene = Scene {
+            gap: gaps,
+            sent: |i| match i {
+                0 => (0.0, true),
+                i if i >= 10 => (3.0, true),
+                _ => (0.0, false),
+            },
+            end: |i| (i < 10).then_some(10),
+            count: 14,
+        };
+        let slope = slope_of(0.0, 3.0, 10);
+        let last = scene.check(
+            &format!("starts level, gap {gap}"),
+            slope,
+            over_the_end(gap),
+        );
+        assert!((last - 3.0).abs() < 1e-4, "{gap}: {last}");
     }
 }

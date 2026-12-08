@@ -188,8 +188,6 @@ pub(crate) struct Frame {
 struct Kept {
     /// The history entry's time.
     time: f64,
-    /// The snapshot's `msg_time`, the clock its filled-in pitch is on.
-    msg_time: f64,
     /// The pitch the server sent, -180..180.
     sent: f32,
     /// The pitch the camera should take from it: `sent`, or for a snapshot
@@ -208,7 +206,6 @@ impl Kept {
 /// A slot of [`PronePitch::kept`] not in use yet.
 const UNUSED: Kept = Kept {
     time: 0.0,
-    msg_time: 0.0,
     sent: 0.0,
     shown: 0.0,
     line: None,
@@ -453,8 +450,8 @@ impl PronePitch {
             // Read at the history entry's time, where the engine draws this
             // snapshot, as two zeroed ones read the line at the draw time:
             // read at its message time, the camera stepped by the line's
-            // slope times the gap between the two (0.23 degrees in one frame
-            // where a crawl resumes after a pause, #1895).
+            // slope times the gap between the two (0.20 degrees in one frame
+            // on PRE where a crawl went on after a pause, #1895).
             run.at(time).unwrap_or(sent)
         } else {
             self.held = Some((msg_time, sent));
@@ -468,7 +465,6 @@ impl PronePitch {
         }
         self.kept[self.count] = Kept {
             time,
-            msg_time,
             sent,
             shown,
             line,
@@ -557,10 +553,11 @@ impl PronePitch {
             ((drawn - older.sent) / step).clamp(0.0, 1.0)
         } else {
             // Two sent alike across a line's restart, or a filled-in one
-            // and a real one: by the draw time, between the two.
-            let span = newer.msg_time - older.msg_time;
+            // and a real one: by the draw time between the two, on the
+            // history's clock their filled-in pitches are read at (#1895).
+            let span = newer.time - older.time;
             if span > 0.0 {
-                (((at - older.msg_time) / span) as f32).clamp(0.0, 1.0)
+                (((at - older.time) / span) as f32).clamp(0.0, 1.0)
             } else {
                 1.0
             }
