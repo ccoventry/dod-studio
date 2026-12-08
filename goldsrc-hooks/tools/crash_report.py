@@ -156,8 +156,15 @@ FRAME = re.compile(r"CRASH:\s+\[esp\+0x[0-9a-f]+\] (?P<frame>[^\s+]+\+0x[0-9a-f]
 # A freeze (src/hang.rs): the engine thread drew no frame for the threshold.
 # The head line says where it was stopped; the block holds the `ebp` chain,
 # the stack scan and the dump's path; a later `HANG-END:` says it came back.
-HANG = re.compile(r"HANG: (?P<what>no frame for [\d.]+ s)[^)]*\)(?: at (?P<where>[\w.]+\+0x[0-9a-f]+))?")
-HANG_FRAME = re.compile(r"HANG:\s+\[(?:ebp#\d+|esp\+0x[0-9a-f]+)\] (?P<frame>[\w.]+\+0x[0-9a-f]+)")
+# An address in a function the hook's table names (#1406) ends ` in <name>+0x..`.
+HANG = re.compile(r"HANG: (?P<what>no frame for [\d.]+ s)[^)]*\)(?: at (?P<where>[\w.]+\+0x[0-9a-f]+))?"
+                  r"(?: \(0x[0-9a-f]+\))?(?: in (?P<name>\S+))?")
+HANG_FRAME = re.compile(r"HANG:\s+\[(?:ebp#\d+|esp\+0x[0-9a-f]+)\] (?P<frame>[\w.]+\+0x[0-9a-f]+)"
+                        r"(?: in (?P<name>\S+))?")
+# The hook marks the head line of a freeze `ds_debug_hang_test` makes on purpose (#1406).
+HANG_TEST_MARK = "made on purpose by ds_debug_hang_test"
+HANG_TEST_WHERE = "ds_debug_hang_test (a freeze made on purpose)"
+KNOWN[HANG_TEST_WHERE] = "a test of the hang reporter, not a bug: ds_debug_hang_test stopped the game"
 HANG_DUMP = re.compile(r"HANG:\s+dump (?P<path>.+) \([\d.]+ MB\)$")
 HANG_END = re.compile(r"HANG-END: frames resumed after (?P<secs>[\d.]+) s")
 # A stall where the engine kept loading textures (#1557): one line, no stack.
@@ -172,6 +179,10 @@ KNOWN[SLOW_LOAD_WHERE] = ("#1557: a long map load (usually the first map with HD
 # says whose wait it is is the first one outside Windows' own modules.
 SYSTEM_MODULES = {"ntdll.dll", "kernelbase.dll", "kernel32.dll", "win32u.dll", "user32.dll",
                   "gdi32.dll", "gdi32full.dll", "ucrtbase.dll", "msvcrt.dll", "combase.dll"}
+
+
+# How many distinct named functions a freeze's line lists, innermost first.
+MAX_NAMED = 6
 
 
 def first_own_frame(where, frames):
@@ -261,11 +272,14 @@ def log_crashes(lines, date, context):
         h = HANG.match(msg) if m else None
         if h:
             frames, dump = [], None
+            named = [h.group("name")] if h.group("name") else []
             j = i + 1
             while j < len(lines) and "HANG:   " in lines[j]:
                 f = HANG_FRAME.search(lines[j])
                 if f:
                     frames.append(f.group("frame"))
+                    if f.group("name"):
+                        named.append(f.group("name"))
                 d = HANG_DUMP.search(lines[j])
                 if d:
                     dump = d.group("path")
@@ -274,9 +288,15 @@ def log_crashes(lines, date, context):
             detail = hang_outcome(lines, j)
             if stopped:
                 detail += f"; stopped at {stopped}"
+                if h.group("name"):
+                    detail += f" in {h.group('name')}"
+            if named:
+                functions = list(dict.fromkeys(n.split("+")[0] for n in named))
+                detail += f"; in named functions: {' <- '.join(functions[:MAX_NAMED])}"
             if dump:
                 detail += f"; dump {dump}"
-            out.append((date, m.group("time"), m.group("demo"), first_own_frame(stopped, frames),
+            where = HANG_TEST_WHERE if HANG_TEST_MARK in msg else first_own_frame(stopped, frames)
+            out.append((date, m.group("time"), m.group("demo"), where,
                         "freeze: " + h.group("what"), detail, frames, list(before), level, session))
             i = j
             continue

@@ -651,6 +651,15 @@ fn banned_commands_covers_exactly_the_tier_1_set() {
 }
 
 #[test]
+fn the_hang_test_is_refused_in_a_batch_wherever_it_is_typed() {
+    // It only stops the game (#1406): no capture can want it, at demo load
+    // or scheduled.
+    let hits = banned_commands(&["ds_debug_hang_test 5".to_string()]);
+    let flagged: Vec<&str> = hits.iter().map(|(cvar, _)| cvar.as_str()).collect();
+    assert_eq!(flagged, vec!["ds_debug_hang_test"]);
+}
+
+#[test]
 fn the_fast_forward_cvars_are_a_hazard_only_when_scheduled() {
     // sys_fast_forward sets them between clips and sys_normal_speed puts
     // the Initial Commands value back at every pre-roll (#724): typed in

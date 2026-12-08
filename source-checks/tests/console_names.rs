@@ -16,6 +16,7 @@ const OLD_PREFIX: &str = "dodstudio_";
 /// Names the hook registers that never had a `dodstudio_` one.
 const NEW_SINCE_555: &[&str] = &[
     "debug_hang_report_seconds",
+    "debug_hang_test",
     "debug_log_gun_lowered",
     "debug_log_server_sounds",
     "debug_log_view_bob",
