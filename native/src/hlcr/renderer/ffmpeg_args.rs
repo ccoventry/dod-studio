@@ -469,8 +469,10 @@ mod tests {
         }
     }
 
-    /// Every codec's encoder arguments and container, as renders ran them
-    /// before #1177 split `run_render_job` (captured from its command lines).
+    /// Every codec's encoder arguments and container: as renders ran them
+    /// before #1177 split `run_render_job` (captured from its command lines),
+    /// with ProRes through `prores_aw` (#1854) and NVENC at constant QP and
+    /// HEVC NVENC (#1853) since.
     #[test]
     fn each_codec_has_its_encoder_and_container() {
         use RenderCodec::*;

@@ -59,7 +59,8 @@ import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER
 import { themedConfirm, isAnyDialogOpen } from './themed_confirm.js';
 import { createRenderSelection } from './render_selection.js';
 import { createRenderJobsRestore } from './render_jobs_restore.js';
-import { startCodecHint } from './codec_hint.js';
+import { startCodecHint, startFinishCodecHints } from './codec_hint.js';
+import { checkNvencSessions, startNvencSessionWarning } from './nvenc_sessions.js';
 import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { renderSizeText } from './byte_size.js';
@@ -977,7 +978,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       }
       const fpsVal = parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300;
       const maxConcurrentVal = Math.min(8, Math.max(1, parseInt(document.querySelector('#render-max-concurrent-input')?.value, 10) || 2));
-      checkNvencConcurrencyWarning();
+      checkNvencSessions();
       const exportDirs = (getExportDirs ? getExportDirs() : []).filter(Boolean);
       // #441: a bad template is caught here, before anything is queued, not
       // halfway through a batch.
@@ -1161,35 +1162,20 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   // wired their edits to a save.
   const codecEl = document.querySelector('#render-codec-select');
   const maxConcurrentEl = document.querySelector('#render-max-concurrent-input');
-  // NVENC's concurrent-session limit is unlocked on Quadro/RTX 40-series+
-  // but commonly capped at 3-5 on consumer GeForce cards — exceeding it
-  // doesn't fail upfront, it surfaces as an opaque FFmpeg error buried in
-  // a job's error log. Warn eagerly rather than let that be a mystery.
-  function checkNvencConcurrencyWarning() {
-    const isNvenc = ['h264_nvenc', 'hevc_nvenc'].includes(codecEl?.value || '');
-    const maxConcurrent = parseInt(maxConcurrentEl?.value, 10) || 0;
-    if (isNvenc && maxConcurrent > 3) {
-      showToast(
-        STRINGS.RENDER.nvencWarning(maxConcurrent),
-        'warning',
-        6000
-      );
-    }
-  }
   if (onSettingsChange) {
     if (codecEl) codecEl.addEventListener('change', () => onSettingsChange());
     const fpsEl = document.querySelector('#render-fps-input');
     if (fpsEl) fpsEl.addEventListener('input', () => onSettingsChange());
     if (maxConcurrentEl) maxConcurrentEl.addEventListener('input', () => onSettingsChange());
   }
-  if (codecEl) codecEl.addEventListener('change', checkNvencConcurrencyWarning);
-  if (maxConcurrentEl) maxConcurrentEl.addEventListener('change', checkNvencConcurrencyWarning);
+  startNvencSessionWarning();
   // Reflects whatever the select already shows at setup time too — it may
   // have just been restored from settings.render_codec to "custom" before
   // this runs, and the args input needs to be visible from the first paint.
   if (codecEl) codecEl.addEventListener('change', syncCustomCodecVisibility);
   syncCustomCodecVisibility();
   startCodecHint(codecEl, document.querySelector('#render-codec-hint'));
+  startFinishCodecHints();
 
   // Paints once at startup (before any snapshot has arrived, so before
   // anything could have changed) — the `render_jobs_snapshot` listener above

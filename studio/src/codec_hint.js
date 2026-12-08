@@ -32,3 +32,13 @@ export function startCodecHint(select, hint) {
   select.addEventListener('change', sync);
   sync();
 }
+
+/** The same hint under each Finish Clips codec picker (#1853). */
+export function startFinishCodecHints() {
+  for (const mode of ['obs', 'video', 'frames']) {
+    startCodecHint(
+      document.querySelector(`#config-finish-codec-${mode}`),
+      document.querySelector(`#config-finish-codec-${mode}-hint`),
+    );
+  }
+}

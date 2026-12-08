@@ -161,13 +161,13 @@ fn reservations_learn_from_finished_renders() {
     let later = sized_clip(1234, 567, 200, ClipType::Single);
     assert_eq!(
         job_reservation_estimate(&later, RenderCodec::H264Software, ""),
-        (1_000_000.0 / 100.0 * LEARNED_RATE_MARGIN * 200.0) as u64
+        (1_000_000.0 / 100.0 * INTER_FRAME_RATE_MARGIN * 200.0) as u64
     );
     // A smaller clip never lowers the rate that's kept.
     record_output_size(&first, RenderCodec::H264Software, "", 10);
     assert_eq!(
         job_reservation_estimate(&later, RenderCodec::H264Software, ""),
-        (1_000_000.0 / 100.0 * LEARNED_RATE_MARGIN * 200.0) as u64
+        (1_000_000.0 / 100.0 * INTER_FRAME_RATE_MARGIN * 200.0) as u64
     );
     // Another codec, frame size, custom args or the HUD stream: raw.
     assert_eq!(
@@ -191,6 +191,32 @@ fn reservations_learn_from_finished_renders() {
         job_reservation_estimate(&big, RenderCodec::DnxHr, ""),
         1234 * 568 * 3 * 10
     );
+}
+
+/// A constant-quality inter-frame codec's size follows the clip, so its
+/// learned rate gets more head-room than an intra codec's (#1853): NVENC
+/// at QP 15 wrote 1.84x more on one 1440p 300 fps clip than on others.
+#[test]
+fn a_constant_qp_codec_reserves_more_headroom_than_an_intra_one() {
+    // A frame size no other test uses, since the rates are session-wide.
+    let clip = sized_clip(1238, 573, 100, ClipType::Single);
+    for codec in [
+        RenderCodec::NvencH264,
+        RenderCodec::NvencHevc,
+        RenderCodec::DnxHr,
+    ] {
+        record_output_size(&clip, codec, "", 100_000);
+    }
+    let nvenc = job_reservation_estimate(&clip, RenderCodec::NvencH264, "");
+    assert_eq!(
+        nvenc,
+        job_reservation_estimate(&clip, RenderCodec::NvencHevc, "")
+    );
+    let intra = job_reservation_estimate(&clip, RenderCodec::DnxHr, "");
+    assert_eq!(intra, (1000.0 * LEARNED_RATE_MARGIN * 100.0).ceil() as u64);
+    // Room for the 1.84x spread measured, past the intra margin.
+    assert!(nvenc as f64 >= 1000.0 * 1.84 * 100.0, "{nvenc}");
+    assert!(nvenc > intra);
 }
 
 /// Each ProRes profile learns its own rate; until it has one, it borrows

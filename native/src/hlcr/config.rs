@@ -23,7 +23,7 @@ pub enum RenderCodec {
     /// ProRes 422 (Apple's "standard"): about 2/3 of HQ's size, looking the
     /// same in a game capture. The default for new installs.
     ProRes422,
-    /// ProRes 422 LT: about half of HQ's size.
+    /// ProRes 422 LT: about 2/5 of HQ's size.
     ProResLt,
     /// ProRes 4444 without alpha, for the main picture. The HUD stream's
     /// 4444 with alpha is separate and doesn't follow this choice.
@@ -154,8 +154,8 @@ impl RenderCodec {
     /// size next to HQ's at the same frame size, for the render reservation
     /// before a render of that profile has finished
     /// (`renderer::job_reservation_estimate`). `prores_aw` renders about 3x
-    /// faster than `prores_ks` and scores higher, at about 1.5x the size per
-    /// profile (#1854, `docs/intermediate_codec_comparison.md`). Ratios
+    /// faster than `prores_ks` and scores higher, at 1.2-1.5x the size per
+    /// profile (HQ 1.43x, 422 1.36x, LT 1.18x, 4444 1.25x on #1914's clip) (#1854, `docs/intermediate_codec_comparison.md`). Ratios
     /// measured with `prores_aw` on game captures: 422 0.63-0.72x, LT
     /// 0.38-0.42x, 4444 1.31-1.35x (a 1440p 300 fps and a 720p 60 fps
     /// clip; 422 0.65x on #1816's three 1440p clips). The larger figure is

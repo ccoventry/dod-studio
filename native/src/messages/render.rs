@@ -418,6 +418,12 @@ pub fn ffmpeg_failed(exit_code: &str, log: &str) -> String {
     format!("FFmpeg failed with exit code: {exit_code}. Log: {log}")
 }
 
+/// Leads a failed render's text when FFmpeg says an NVENC encoder could not
+/// start on this PC (#1853).
+pub fn nvenc_unavailable() -> String {
+    "This codec needs an NVIDIA graphics card that supports it: pick ProRes or H.264 (Software) instead.".to_string()
+}
+
 /// FFmpeg's end could not be awaited.
 pub fn ffmpeg_wait_failed(err: impl Display) -> String {
     format!("Failed to wait for FFmpeg: {err}")

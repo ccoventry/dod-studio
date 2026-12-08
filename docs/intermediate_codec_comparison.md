@@ -228,9 +228,10 @@ On the Frame Blend path the reference chain also runs `tmix=frames=5,framestep=5
 
 ## Follow-ups
 
-- #1853 proposes that the Render tab's NVENC option render with constant QP (or a raised level and ceiling)
-  instead of the capped `-cq`, and gain an HEVC NVENC choice.
-- #1854 proposes ProRes through `prores_aw` instead of `prores_ks`.
+- #1853: the Render tab's NVENC option renders with constant QP 15 instead of the capped `-cq`, and gained an
+  HEVC NVENC choice (PR #1914).
+- #1854: ProRes renders through `prores_aw` instead of `prores_ks` (PR #1914); the HUD stream's 4444 with alpha
+  stays on `prores_ks`.
 - Capture straight to NVENC from HLAE (no render) is measured by #1863 in
   [nvenc_direct_capture.md](nvenc_direct_capture.md), on one PC, three demos and a SATA SSD: on the same
   frames within 0.07 VMAF of the matching HEVC NVENC render; through HLAE's pipe with no game `-preset p6`

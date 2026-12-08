@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { codecHint, startCodecHint } from './codec_hint.js';
+import { codecHint, startCodecHint, startFinishCodecHints } from './codec_hint.js';
 import { STRINGS } from './strings.js';
 
 describe('codecHint', () => {
@@ -20,12 +20,40 @@ describe('codecHint', () => {
     expect(codecHint('h264_nvenc')).toBe(STRINGS.RENDER.CODEC_HINT_H264_NVENC);
     expect(codecHint('hevc_nvenc')).toBe(STRINGS.RENDER.CODEC_HINT_HEVC_NVENC);
     expect(codecHint('h264_nvenc')).not.toBe(codecHint('hevc_nvenc'));
+    // "4x faster" was against prores_ks; ProRes now renders through
+    // prores_aw (#1854), so no multiple is claimed.
+    expect(codecHint('h264_nvenc')).not.toMatch(/\dx faster/);
+  });
+
+  it('points ProRes 422 users short of disk at LT', () => {
+    expect(codecHint('prores_422')).toContain('ProRes LT');
   });
 
   it('has none for other codecs', () => {
     expect(codecHint('dnxhr')).toBe('');
     expect(codecHint('custom')).toBe('');
     expect(codecHint(undefined)).toBe('');
+  });
+});
+
+describe('startFinishCodecHints', () => {
+  it('gives each Finish Clips picker its own hint line', () => {
+    const els = {};
+    for (const mode of ['obs', 'video', 'frames']) {
+      els[`#config-finish-codec-${mode}`] = { value: 'hevc_nvenc', addEventListener: () => {} };
+      els[`#config-finish-codec-${mode}-hint`] = { textContent: '', hidden: true };
+    }
+    globalThis.document = { querySelector: (sel) => els[sel] || null };
+    try {
+      startFinishCodecHints();
+    } finally {
+      delete globalThis.document;
+    }
+    for (const mode of ['obs', 'video', 'frames']) {
+      const hint = els[`#config-finish-codec-${mode}-hint`];
+      expect(hint.textContent).toBe(STRINGS.RENDER.CODEC_HINT_HEVC_NVENC);
+      expect(hint.hidden).toBe(false);
+    }
   });
 });
 
