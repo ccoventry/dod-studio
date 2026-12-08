@@ -38,7 +38,7 @@ import { STRINGS } from './strings.js';
 import { historySummary, historyLines } from './render_history.js';
 import { sortJobs, nextSort, batchProgress, JOB_STATUS } from './render_jobs.js';
 import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
-import { scanMergeMessage } from './render_scan_summary.js';
+import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
 import { rowsOf, batchFrames, secondsLeft, renderingLine, scanEndLine, createRenderBatch } from './render_batch_progress.js';
 import { createClock, hideBar, showBar } from './progress_view.js';
 import { durationTextMs } from './time_format.js';
@@ -1034,10 +1034,11 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
           scanRenderBtn.disabled = false;
           scanClock.stop();
           hideBar(scanBar);
-          // The error is about the folders: show it at the folder field too.
-          setFieldError(document.querySelector('#drive-path-input'), STRINGS.RENDER.scanDirError(err),
+          // A refusal about the folders shows at the folder field too.
+          const failed = scanFailureMessage(err);
+          if (failed.atFolders) setFieldError(document.querySelector('#drive-path-input'), failed.toast,
             { list: document.querySelector('#target-drive-list') });
-          showToast(STRINGS.RENDER.scanDirError(err), 'error');
+          showToast(failed.toast, failed.level);
           setRenderStatus(renderStatusEl, STRINGS.RENDER.STATUS_SCAN_FAILED, JOB_STATUS.ERROR);
         });
     });

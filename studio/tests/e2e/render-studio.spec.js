@@ -209,6 +209,33 @@ test.describe('scan stages a batch, Start is a separate step', () => {
   });
 });
 
+test.describe('issue #1881 — a scan Clear Queue refuses', () => {
+  const CLEARING = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped. Scan for Takes once the list is empty to render what was left out.';
+
+  async function scanRejectedWith(page, error) {
+    await gotoHarness(page);
+    await page.evaluate((e) => {
+      window.__testCaptureLocations = ['C:\\captures'];
+      window.__mockInvokeHandlers['queue_render_batch'] = () => { throw e; };
+    }, error);
+    await page.locator('#scan-render-btn').click();
+    await expect(page.locator('#scan-render-btn')).toBeEnabled();
+  }
+
+  test('says why in its own words and marks nothing wrong with the folders', async ({ page }) => {
+    await scanRejectedWith(page, CLEARING);
+    await expect(page.locator('#toast-container')).toContainText(CLEARING);
+    await expect(page.locator('#toast-container')).not.toContainText('Error scanning render directories');
+    await expect(page.locator('#drive-path-input')).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  test('a folder problem still shows at the folder field', async ({ page }) => {
+    await scanRejectedWith(page, 'C:\\captures is not there');
+    await expect(page.locator('#toast-container')).toContainText('Error scanning render directories: C:\\captures is not there');
+    await expect(page.locator('#drive-path-input')).toHaveAttribute('aria-invalid', 'true');
+  });
+});
+
 test.describe('issue #772 — Scan for Takes merges into the queue', () => {
   test('Scan works while a take renders, is off only while the scan runs, and says what changed', async ({ page }) => {
     await gotoHarness(page);

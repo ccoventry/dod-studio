@@ -1,6 +1,13 @@
 use super::*;
 
 #[test]
+fn the_clear_queue_refusal_keeps_the_words_the_frontend_matches() {
+    // `scanFailureMessage` in studio/src/render_scan_summary.js matches these.
+    assert!(RENDER_QUEUE_CLEARING.starts_with("Clear Queue is stopping the render batch"));
+    assert!(!RENDER_QUEUE_CLEARING.contains("already in progress"));
+}
+
+#[test]
 fn dropped_when_patched_lists_each_command_or_says_nothing() {
     assert_eq!(dropped_when_patched(&[]), None);
     let dropped = native::game_config::cfg_scan::demo_filtered_commands(&[

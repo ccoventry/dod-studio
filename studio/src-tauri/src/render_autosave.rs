@@ -24,16 +24,8 @@ pub(super) fn autosave_path() -> PathBuf {
     native::shared::paths::get_appdata_dir().join(".render_autosave.json")
 }
 
-pub(super) fn write_autosave(
-    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
-    jobs: &[RenderJobRuntime],
-    config: &RenderConfig,
-) {
-    write_autosave_to(&autosave_path(), render_session, jobs, config);
-}
-
-/// `write_autosave` to a chosen file, so a test never touches the app data
-/// folder.
+/// Writes the recovery file for `jobs` to `path`: `autosave_path()` in the
+/// app, a scratch file in a test, so a test never touches the app data folder.
 pub(super) fn write_autosave_to(
     path: &Path,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,

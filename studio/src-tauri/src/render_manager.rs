@@ -39,18 +39,20 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, ScannedTake, merge_scan};
+use scan_merge::{NewJobSettings, ScannedTake};
 
 #[path = "render_autosave.rs"]
 mod autosave;
+#[path = "render_clear.rs"]
+mod clear;
 #[path = "render_start.rs"]
 mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
     RecoverySettings, autosave_entry, autosave_path, mark_finished_in_autosave_to,
-    recovered_config, recovered_jobs, recovery_summary, save_autosave, write_autosave,
+    recovered_config, recovered_jobs, recovery_summary, save_autosave,
 };
-use start::StartClaim;
+use clear::ClearOutcome;
 
 #[path = "render_slots.rs"]
 mod slots;
@@ -337,8 +339,17 @@ impl RenderJobRuntime {
 
 pub struct RenderManager {
     jobs: Arc<Mutex<Vec<RenderJobRuntime>>>,
+    /// A Start holds the run, from its claim until the batch's end or that
+    /// Start's refusal. Written only under `jobs`.
     is_rendering: Arc<AtomicBool>,
-    global_cancel: Arc<AtomicBool>,
+    /// The Start holding the run may still be refused (#1881): a hand-off
+    /// waits (`render_start.rs`).
+    starting: AtomicBool,
+    /// Clear Queue (#70) while a batch holds the run: the scheduler cancels
+    /// every row and the list is emptied once the renders have stopped, as a
+    /// Rendering row can't be removed under a live FFmpeg. Set and cleared
+    /// only under `jobs` (`render_clear.rs`, #1885).
+    clearing: Arc<AtomicBool>,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     /// Persisted so Start can run the existing job list again (after a
@@ -354,10 +365,6 @@ pub struct RenderManager {
     /// (which several jobs starting in the same scheduler tick would all
     /// see as identical).
     export_reservations: Arc<Mutex<HashMap<PathBuf, u64>>>,
-    /// Clear Queue (#70) while a batch runs: the scheduler empties the list
-    /// once the cancelled renders have stopped, since a Rendering row can't
-    /// be removed under a live FFmpeg.
-    clear_on_finish: Arc<AtomicBool>,
     /// A Scan for Takes is walking the folders (#772): a second one waits.
     scanning: AtomicBool,
     /// The next unused job id: a scan merges into the list (#772), so new
@@ -395,11 +402,10 @@ pub(crate) struct TakeRender {
 struct SchedulerHandles {
     jobs: Arc<Mutex<Vec<RenderJobRuntime>>>,
     is_rendering: Arc<AtomicBool>,
-    global_cancel: Arc<AtomicBool>,
+    clearing: Arc<AtomicBool>,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     export_reservations: Arc<Mutex<HashMap<PathBuf, u64>>>,
-    clear_on_finish: Arc<AtomicBool>,
     while_capturing: Arc<AtomicBool>,
     renders_while_capturing: Arc<AtomicUsize>,
     capture_held: Arc<AtomicBool>,
@@ -457,13 +463,13 @@ impl RenderManager {
         Self {
             jobs: Arc::new(Mutex::new(Vec::new())),
             is_rendering: Arc::new(AtomicBool::new(false)),
-            global_cancel: Arc::new(AtomicBool::new(false)),
+            starting: AtomicBool::new(false),
+            clearing: Arc::new(AtomicBool::new(false)),
             wake_lock: Arc::new(Mutex::new(None)),
             render_session: Arc::new(Mutex::new(None)),
             last_config: Arc::new(Mutex::new(None)),
             recovery_gap: Arc::new(Mutex::new(None)),
             export_reservations: Arc::new(Mutex::new(HashMap::new())),
-            clear_on_finish: Arc::new(AtomicBool::new(false)),
             scanning: AtomicBool::new(false),
             next_job_id: AtomicUsize::new(0),
             while_capturing: Arc::new(AtomicBool::new(false)),
@@ -656,11 +662,9 @@ impl RenderManager {
 
     /// What Start runs with, and how many rows it starts. A recovered batch
     /// that couldn't rebuild its config says what a scan has to fill in.
-    fn start_config(&self) -> Result<(RenderConfig, usize), String> {
-        let starting = lock_or_recover(&self.jobs)
-            .iter()
-            .filter(|j| j.status == "Queued")
-            .count();
+    /// `jobs` is the list, which the caller holds locked.
+    fn start_config(&self, jobs: &[RenderJobRuntime]) -> Result<(RenderConfig, usize), String> {
+        let starting = jobs.iter().filter(|j| j.status == "Queued").count();
         if starting == 0 {
             return Err(crate::messages::NOTHING_QUEUED_TO_RENDER.to_string());
         }
@@ -709,11 +713,10 @@ impl RenderManager {
         SchedulerHandles {
             jobs: self.jobs.clone(),
             is_rendering: self.is_rendering.clone(),
-            global_cancel: self.global_cancel.clone(),
+            clearing: self.clearing.clone(),
             wake_lock: self.wake_lock.clone(),
             render_session: self.render_session.clone(),
             export_reservations: self.export_reservations.clone(),
-            clear_on_finish: self.clear_on_finish.clone(),
             while_capturing: self.while_capturing.clone(),
             renders_while_capturing: self.renders_while_capturing.clone(),
             capture_held: self.capture_held.clone(),
@@ -1050,17 +1053,7 @@ fn spawn_scheduler(
             if native::hlcr::renderer::is_exiting() {
                 return;
             }
-            if handles.global_cancel.load(Ordering::SeqCst) {
-                let mut guard = lock_or_recover(&handles.jobs);
-                for job in guard.iter_mut() {
-                    if job.status == "Rendering" || job.status == "Queued" {
-                        job.cancel_flag.store(true, Ordering::Relaxed);
-                        if job.status == "Queued" {
-                            job.status = "Cancelled".to_string();
-                        }
-                    }
-                }
-            }
+            handles.cancel_rows_if_clearing();
 
             // Read every pass: a capture starting or ending changes it (#861).
             let while_capturing = handles.while_capturing.load(Ordering::SeqCst);
@@ -1121,8 +1114,12 @@ fn spawn_scheduler(
                 let active_count = runner_book.occupied(&guard);
                 let mut started = 0usize;
                 // Checked again under the lock: the way out may have begun
-                // since the top of this pass.
-                if active_count < max_concurrent && !native::hlcr::renderer::is_exiting() {
+                // since the top of this pass, and a Clear Queue (whose rows
+                // a Reset may have put back since) starts nothing.
+                if active_count < max_concurrent
+                    && !native::hlcr::renderer::is_exiting()
+                    && !handles.clearing.load(Ordering::SeqCst)
+                {
                     let limit = max_concurrent - active_count;
                     let queued_count = guard.iter().filter(|j| j.status == "Queued").count();
                     let jobs_starting = queued_count.min(limit);
@@ -1304,11 +1301,10 @@ impl SchedulerHandles {
         *lock_or_recover(&self.render_session) = None;
         // Clear Queue (#70) asked while this batch ran: every render has
         // stopped by now, so the whole list can go.
-        if self.clear_on_finish.swap(false, Ordering::SeqCst) {
+        if self.clearing.swap(false, Ordering::SeqCst) {
             guard.clear();
             log_markdown(crate::messages::render::CLEAR_QUEUE_EMPTIED);
         }
-        self.global_cancel.store(false, Ordering::SeqCst);
         self.is_rendering.store(false, Ordering::SeqCst);
         lock_or_recover(&STREAM_TAG_FAILURES).clear();
         true
@@ -1497,32 +1493,13 @@ async fn scan_and_merge(
         fps: config.fps,
     };
 
-    // The merge and the autosave rewrite share one jobs lock, so the
-    // scheduler can neither start a row mid-merge nor tear the autosave down
-    // between the two (see its exit check). Nothing here touches the disk
-    // but the autosave write itself. The merge works on a copy and the list
-    // is swapped only once it returns: taking the list out instead would
-    // leave it empty under a poisoned lock if the merge panicked, and the
-    // next lock_or_recover would read "nothing queued" while a render still
-    // runs (the scheduler's exit check would then drop the autosave and the
-    // session). A copy of a few hundred rows per scan is cheap.
-    let (summary, empty) = {
-        let mut guard = lock_or_recover(&state.jobs);
-        let mut next_id = state.next_job_id.load(Ordering::SeqCst);
-        let (merged, summary) = merge_scan(
-            guard.clone(),
-            scanned,
-            &gone_folders,
-            &new_job_settings,
-            &mut next_id,
-        );
-        state.next_job_id.store(next_id, Ordering::SeqCst);
-        *guard = merged;
-        if !guard.is_empty() {
-            write_autosave(&state.render_session, &guard, &config);
-        }
-        (summary, guard.is_empty())
-    };
+    let (summary, empty) = state.merge_into_list(
+        &autosave_path(),
+        scanned,
+        &gone_folders,
+        &new_job_settings,
+        &config,
+    )?;
     log_markdown(&crate::messages::render::queue_batch_found(
         summary.total,
         summary.added,
@@ -1626,22 +1603,23 @@ fn first_wave_pieces(
 ///
 /// `handoff` is Render While Capturing's: it queues each clip and calls this,
 /// and a batch that already runs takes the clip, so that is a success
-/// (#1868). Any other Start while a batch runs is refused.
+/// (#1868); it waits out another Start's FFmpeg check, and is refused while
+/// Clear Queue stops the batch (#1881, `claim_start`). Any other Start while
+/// a batch runs is refused.
 #[tauri::command]
 pub async fn start_queued_render(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
     handoff: Option<bool>,
 ) -> Result<(), String> {
-    let (config, starting) = match state.claim_start(handoff == Some(true))? {
-        StartClaim::Run(config, starting) => (config, starting),
-        StartClaim::HandedOff => return Ok(()),
+    let Some((config, starting)) = state.claim_start_settled(handoff == Some(true)).await? else {
+        return Ok(());
     };
     // A missing FFmpeg refuses Start here, before the recovery file is
     // written below (#1731).
     let started = state.ffmpeg().start_for(&app, config).await;
-    let (config, ffmpeg) =
-        started.inspect_err(|_| state.is_rendering.store(false, Ordering::SeqCst))?;
+    let (config, ffmpeg) = started.inspect_err(|_| start::refuse_claimed_start(&app, &state))?;
+    state.commit_start();
     // "Resumable renders" (#1451) as Settings has it now. Each render reads
     // it again as it starts (`job_config`), so a change reaches a running
     // batch's next renders; this is the value for the room made up front and
@@ -1649,8 +1627,12 @@ pub async fn start_queued_render(
     let resumable = state.resumable().is_on();
 
     // #644: with "Only when space is needed", finished takes make room on the
-    // export drives before the first jobs reserve theirs there.
-    if crate::take_cleanup_manager::makes_room(&app) && !config.export_directories.is_empty() {
+    // export drives before the first jobs reserve theirs there; not for a
+    // batch Clear Queue already stops, whose renders never start.
+    if crate::take_cleanup_manager::makes_room(&app)
+        && !config.export_directories.is_empty()
+        && !state.clearing.load(Ordering::SeqCst)
+    {
         let queued = state.queued_takes();
         let targets = config.export_directories.clone();
         let max_concurrent = config.max_concurrent_renders;
@@ -1686,7 +1668,6 @@ pub async fn start_queued_render(
             resumable,
         ));
     });
-    state.global_cancel.store(false, Ordering::SeqCst);
     // The last step that can still be refused is behind us: the recovery file
     // is written only for a batch that really starts (#1690).
     state.write_start_autosave(&config);
@@ -1979,24 +1960,16 @@ pub async fn remove_render_jobs(
 }
 
 /// Clear Queue (#70): every row goes. With a batch running, the renders are
-/// cancelled first and the scheduler empties the list once they have
-/// stopped (`clear_on_finish`); the frontend confirms before asking for that.
+/// cancelled first and the list is emptied once they have stopped
+/// (`render_clear.rs`); the frontend confirms before asking for that.
 #[tauri::command]
 pub async fn clear_render_queue(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
 ) -> Result<(), String> {
-    if state.is_rendering.load(Ordering::SeqCst) {
+    let ClearOutcome::Cleared(count) = state.clear_or_defer() else {
         log_markdown(crate::messages::render::CLEAR_QUEUE_CANCELLING);
-        state.clear_on_finish.store(true, Ordering::SeqCst);
-        state.global_cancel.store(true, Ordering::SeqCst);
         return Ok(());
-    }
-    let count = {
-        let mut jobs = lock_or_recover(&state.jobs);
-        let count = jobs.len();
-        jobs.clear();
-        count
     };
     log_markdown(&crate::messages::render::queue_cleared(count));
     settle_batch_state(&state);

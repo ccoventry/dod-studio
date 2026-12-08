@@ -1,9 +1,32 @@
 // render_scan_summary.js
 // What Scan for Takes says once it has merged into the queue (#772): how
-// many takes are new, how many rows were refreshed, how many are gone.
-// `summary` is the backend's ScanMergeSummary. Pure.
+// many takes are new, how many rows were refreshed, how many are gone, and
+// which refusal is not about the folders. `summary` is the backend's
+// ScanMergeSummary. Pure.
 
 import { STRINGS } from './strings.js';
+
+/**
+ * Whether a scan was refused because Clear Queue is stopping the render
+ * batch (#1881): nothing is wrong with the folders then, so the error is not
+ * shown at the folder field. Matches `RENDER_QUEUE_CLEARING`'s first words
+ * (`studio/src-tauri/src/messages.rs`, whose test keeps them).
+ */
+function queueIsClearing(err) {
+  return /^clear queue is stopping the render batch/i.test(String(err?.message || err || ''));
+}
+
+/**
+ * `{ toast, level, atFolders }` for a scan that failed: a folder problem is
+ * an error also shown at the folder field (`atFolders`); Clear Queue's
+ * refusal is a warning in its own words, as nothing is wrong with them.
+ */
+export function scanFailureMessage(err) {
+  if (queueIsClearing(err)) {
+    return { toast: String(err?.message || err), level: 'warning', atFolders: false };
+  }
+  return { toast: STRINGS.RENDER.scanDirError(err), level: 'error', atFolders: true };
+}
 
 /**
  * `{ toast, level, status }` for a finished scan. Nothing found and nothing
