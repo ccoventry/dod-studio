@@ -74,6 +74,16 @@ class NamedHangTests(unittest.TestCase):
         self.assertIn("stopped at hw.dll+0x27585 in Cbuf_Execute+0x15", detail)
         self.assertIn("in named functions: Cbuf_Execute <- HUD_Frame", detail)
 
+    def test_a_freeze_made_by_ds_debug_hang_test_is_listed_as_a_test_not_a_bug(self):
+        lines = [START,
+                 HOOK + "ds_debug_hang_test: stopping the engine thread for 6.0 s",
+                 HOOK + "HANG: no frame for 2.0 s (engine thread 1) at ntdll.dll+0x7837c (0x776d837c)",
+                 HOOK + "HANG:   [ebp#01] dodstudio_goldsrc_hooks.dll+0x2959b9",
+                 HOOK + "HANG-END: frames resumed after 6.0 s"]
+        found = log_crashes(lines, "2026-12-08", 8)
+        self.assertEqual(found[0][3], crash_report.HANG_TEST_WHERE)
+        self.assertIn("not a bug", known(found[0][3], found[0][5]))
+
     def test_a_block_with_no_names_reads_as_before(self):
         found = log_crashes([START, HANG, HANG_END], "2026-11-28", 8)
         self.assertEqual(found[0][3], "ntdll.dll+0x788ac")
