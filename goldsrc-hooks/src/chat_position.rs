@@ -304,15 +304,30 @@ fn describe(up: i32) -> String {
     }
 }
 
-/// One line for `ds_debug_status`, once the cvar has been set.
+/// One line for `ds_debug_status`, once the cvar has been set, with the y the
+/// chat's first line starts at now (the game's own is that plus the move):
+/// HLAE's frames leave out the chat, so the number is what a test can read.
 pub fn status_line() -> Option<String> {
-    TOUCHED.load(Ordering::Relaxed).then(|| {
+    if !TOUCHED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let up = IN_Y.load(Ordering::Relaxed);
+    let y = Y_ADDRESS.load(Ordering::Acquire) as *const i32;
+    let at = if y.is_null() {
+        String::new()
+    } else {
+        // Safety: `resolve` checked it is an aligned dword inside client.dll;
+        // status runs on the engine's thread, the one that writes it.
+        let now = unsafe { y.read() };
         format!(
-            "{NAME} = {}: the chat draws {}",
-            IN_Y.load(Ordering::Relaxed),
-            describe(IN_Y.load(Ordering::Relaxed))
+            " (first line at y {now}, the game's own {})",
+            now.wrapping_add(up)
         )
-    })
+    };
+    Some(format!(
+        "{NAME} = {up}: the chat draws {}{at}",
+        describe(up)
+    ))
 }
 
 #[cfg(test)]
