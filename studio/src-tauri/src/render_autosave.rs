@@ -20,7 +20,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+/// The app's recovery file in the app data folder. A test build panics here:
+/// tests pass their own scratch path to the `_to` functions, and one that
+/// reached the real file would delete a user's unfinished batch (#1881 review).
 pub(super) fn autosave_path() -> PathBuf {
+    #[cfg(test)]
+    panic!("tests pass their own recovery file path, never the app data folder's");
+    #[cfg(not(test))]
     native::shared::paths::get_appdata_dir().join(".render_autosave.json")
 }
 

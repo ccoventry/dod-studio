@@ -5,6 +5,7 @@ export const RENDER_STRINGS = {
   // ── Render Studio panel + render_pane.js ─────────────────────────────────
   RENDER: {
     resetJobFailed: (err) => `Could not reset the render job: ${err}`,
+    resetJobsFailed: (err) => `Could not retry the render jobs: ${err}`,
     removeJobFailed: (err) => `Could not remove the render job: ${err}`,
     PANEL_TITLE: 'Render Studio',
     CODEC_LABEL: 'Codec:',

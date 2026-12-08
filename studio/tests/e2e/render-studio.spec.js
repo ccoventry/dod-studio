@@ -239,6 +239,48 @@ test.describe('issue #1881 — a scan Clear Queue refuses', () => {
     await expect(page.locator('#render-status')).toHaveText('Status: Scan failed');
     expect(await page.locator('#render-status').evaluate((el) => el.style.color)).not.toBe('');
   });
+
+  async function rejectWith(page, command, error) {
+    await page.evaluate(([c, e]) => {
+      window.__mockInvokeHandlers[c] = () => { throw e; };
+    }, [command, error]);
+  }
+
+  test('Retry (N) refused while Clear Queue stops the batch warns in its own words and comes back on', async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [job({ id: '0', status: 'Cancelled' })]);
+    await rejectWith(page, 'reset_render_jobs', CLEARING);
+    await page.locator('#retry-render-btn').click();
+    await expect(page.locator('#toast-container .toast-warning')).toContainText(CLEARING);
+    await expect(page.locator('#retry-render-btn')).toBeEnabled();
+  });
+
+  test('a row\'s Reset refused while Clear Queue stops the batch warns, not a red error', async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [job({ id: '0', status: 'Cancelled' })]);
+    await rejectWith(page, 'reset_render_job', CLEARING);
+    await page.locator('tr[data-job-id="0"] .render-job-reset-btn').click();
+    await expect(page.locator('#toast-container .toast-warning')).toContainText(CLEARING);
+    await expect(page.locator('#toast-container')).not.toContainText('Could not reset the render job');
+  });
+
+  test('Retry (N) failing for another reason says so as an error', async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [job({ id: '0', status: 'Error' })]);
+    await rejectWith(page, 'reset_render_jobs', 'disk gone');
+    await page.locator('#retry-render-btn').click();
+    await expect(page.locator('#toast-container .toast-error')).toContainText('Could not retry the render jobs: disk gone');
+  });
+
+  test('a Start whose list Clear Queue emptied says so as a warning (#1885)', async ({ page }) => {
+    const EMPTIED = 'Clear Queue emptied the list before the batch started.';
+    await gotoHarness(page);
+    await emitSnapshot(page, [job({ id: '0', status: 'Queued' })]);
+    await rejectWith(page, 'start_queued_render', EMPTIED);
+    await page.locator('#start-render-btn').click();
+    await expect(page.locator('#toast-container .toast-warning')).toContainText(EMPTIED);
+    await expect(page.locator('#toast-container')).not.toContainText('Error executing render batch');
+  });
 });
 
 test.describe('issue #772 — Scan for Takes merges into the queue', () => {

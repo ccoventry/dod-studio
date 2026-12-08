@@ -7,7 +7,7 @@
 // `render_autosave.rs`.
 
 use super::autosave::{autosave_path, sync_idle_autosave_to, write_autosave_to};
-use super::{RenderJobRuntime, RenderManager, requeue, settle_batch_state};
+use super::{RenderJobRuntime, RenderManager, requeue, settle_batch_state_to};
 use lock_recover::lock_or_recover;
 use native::hlcr::config::RenderConfig;
 use native::log_markdown;
@@ -38,7 +38,9 @@ pub(super) enum StartClaim {
     /// `JoinError`) refuses a claimed Start; a missing FFmpeg does not (it
     /// falls back, or the render fails on its own). The wait guards any
     /// refusal step a later change puts between the claim and the commit.
-    WaitForStart,
+    /// `clears` is the Clear Queues honoured so far, read under the same
+    /// lock, so a clear honoured just after it counts as one (#1881 review).
+    WaitForStart { clears: usize },
 }
 
 /// A claimed run, from `claim_start_settled` (#1881 review). [`Self::commit`]
@@ -47,6 +49,10 @@ pub(super) enum StartClaim {
 /// claimed Start behind and every later hand-off waiting on it.
 pub(super) struct StartGuard<'a> {
     manager: &'a RenderManager,
+    /// The recovery file, removed with the batch state when the guard
+    /// honours a Clear Queue: `autosave_path()` in the app, a scratch file
+    /// in a test, so a test never touches the app data folder.
+    autosave: &'a Path,
     /// Sends the emptied list to the page when the guard honours a Clear
     /// Queue. A callback, not the app handle, so the tests build no app
     /// runtime (which needs the app's manifest to load).
@@ -54,23 +60,30 @@ pub(super) struct StartGuard<'a> {
     armed: bool,
 }
 
+/// Proof that a claimed Start was committed: the scheduler takes one, so no
+/// batch can start from a claim that was given back (#1881 review).
+pub(super) struct Committed(());
+
 impl StartGuard<'_> {
-    /// The Start goes ahead and starts its scheduler. Refused with the Clear
-    /// Queue message when one was confirmed while it checked: the list is
-    /// emptied now and no batch starts (no recovery file, wake lock or
-    /// scheduler), as at a refusal.
-    pub(super) fn commit(mut self) -> Result<(), String> {
+    /// The Start goes ahead and starts its scheduler. Refused when a Clear
+    /// Queue was confirmed while it checked: the list is emptied now and no
+    /// batch starts (no recovery file, wake lock or scheduler), as at a
+    /// refusal, and the message says the list was emptied.
+    pub(super) fn commit(mut self) -> Result<Committed, String> {
         self.armed = false;
         let Some(count) = self.manager.commit_start() else {
-            return Ok(());
+            return Ok(Committed(()));
         };
         log_markdown(&crate::messages::render::cleared_at_start_commit(count));
-        self.send_emptied_list();
-        Err(crate::messages::RENDER_QUEUE_CLEARING.to_string())
+        self.close_emptied_batch();
+        Err(crate::messages::RENDER_START_EMPTIED_BY_CLEAR.to_string())
     }
 
-    fn send_emptied_list(&self) {
-        settle_batch_state(self.manager);
+    /// After the guard emptied the list: resets the batch state and removes
+    /// the recovery file (`settle_batch_state_to`), then sends the empty
+    /// list to the page.
+    fn close_emptied_batch(&self) {
+        settle_batch_state_to(self.manager, self.autosave);
         (self.send_list)();
     }
 }
@@ -82,7 +95,7 @@ impl Drop for StartGuard<'_> {
         }
         if let Some(count) = self.manager.release_start() {
             log_markdown(&crate::messages::render::cleared_after_refused_start(count));
-            self.send_emptied_list();
+            self.close_emptied_batch();
         }
     }
 }
@@ -142,7 +155,8 @@ impl RenderManager {
             );
         }
         if self.starting.load(Ordering::SeqCst) {
-            return (Ok(StartClaim::WaitForStart), None);
+            let clears = self.clears.load(Ordering::SeqCst);
+            return (Ok(StartClaim::WaitForStart { clears }), None);
         }
         (
             Ok(StartClaim::HandedOff),
@@ -154,18 +168,20 @@ impl RenderManager {
     /// it says to wait, for at most [`HANDOFF_WAIT_LIMIT`] (then refused with
     /// a message). Logs when a wait starts and how long it took. `Some` is a
     /// claimed run, with the guard that gives it back unless committed;
-    /// `None` a running batch that took the clip. `send_list` sends a list the
-    /// guard empties to the page.
+    /// `None` a running batch that took the clip. A list the guard empties
+    /// takes the recovery file at `autosave` with it, and `send_list` sends
+    /// it to the page.
     pub(super) async fn claim_start_settled<'a>(
         &'a self,
         handoff: bool,
+        autosave: &'a Path,
         send_list: &'a (dyn Fn() + Send + Sync),
     ) -> Result<Option<(StartGuard<'a>, RenderConfig, usize)>, String> {
         let mut waiting: Option<(tokio::time::Instant, usize)> = None;
         loop {
             let mut claim = self.claim_start(handoff);
             if let Some((since, clears)) = waiting
-                && !matches!(claim, Ok(StartClaim::WaitForStart))
+                && !matches!(claim, Ok(StartClaim::WaitForStart { .. }))
             {
                 claim = self.after_wait(claim, since, clears);
             }
@@ -173,19 +189,17 @@ impl RenderManager {
                 StartClaim::Run(config, starting) => {
                     let guard = StartGuard {
                         manager: self,
+                        autosave,
                         send_list,
                         armed: true,
                     };
                     return Ok(Some((guard, config, starting)));
                 }
                 StartClaim::HandedOff => return Ok(None),
-                StartClaim::WaitForStart => {
+                StartClaim::WaitForStart { clears } => {
                     let (since, _) = *waiting.get_or_insert_with(|| {
                         log_markdown(crate::messages::render::HANDOFF_WAITS_FOR_START);
-                        (
-                            tokio::time::Instant::now(),
-                            self.clears.load(Ordering::SeqCst),
-                        )
+                        (tokio::time::Instant::now(), clears)
                     });
                     if since.elapsed() >= HANDOFF_WAIT_LIMIT {
                         log_markdown(&crate::messages::render::handoff_wait_gave_up(

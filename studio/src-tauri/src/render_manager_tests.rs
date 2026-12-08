@@ -1001,42 +1001,60 @@ fn a_clear_queue_while_a_start_checks_ffmpeg_is_honoured_at_the_commit_with_no_b
     assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
 }
 
+/// A `send_list` for the guard that counts how often it sent the list.
+fn counting_sender() -> (Arc<AtomicUsize>, impl Fn() + Send + Sync) {
+    let sends = Arc::new(AtomicUsize::new(0));
+    let counter = sends.clone();
+    (sends, move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    })
+}
+
 #[tokio::test]
-async fn a_committed_claim_with_a_clear_pending_is_refused_with_the_clear_queue_message() {
-    let (manager, _dir, _path) = recovered_manager("rm_1885_guard_commit_clear");
+async fn a_committed_claim_with_a_clear_pending_says_the_list_was_emptied_and_closes_the_batch() {
+    let (manager, _dir, path) = recovered_manager("rm_1885_guard_commit_clear");
+    assert!(path.exists());
+    let (sends, send_list) = counting_sender();
     let (claim, _, _) = manager
-        .claim_start_settled(false, &|| {})
+        .claim_start_settled(false, &path, &send_list)
         .await
         .expect("claims")
         .expect("a run");
     manager.clear_or_defer();
     assert_eq!(
-        claim.commit().unwrap_err(),
-        crate::messages::RENDER_QUEUE_CLEARING
+        claim.commit().err().expect("refused"),
+        crate::messages::RENDER_START_EMPTIED_BY_CLEAR
     );
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.is_rendering.load(Ordering::SeqCst));
+    assert_eq!(sends.load(Ordering::SeqCst), 1, "the empty list is sent");
+    assert!(!path.exists(), "the recovery file goes with the list");
+    assert!(lock_or_recover(&manager.last_config).is_none());
 }
 
 #[tokio::test]
 async fn a_committed_claim_keeps_the_run() {
-    let (manager, _dir, _path) = recovered_manager("rm_1881_guard_commit");
+    let (manager, _dir, path) = recovered_manager("rm_1881_guard_commit");
+    let (sends, send_list) = counting_sender();
     let (claim, _, _) = manager
-        .claim_start_settled(false, &|| {})
+        .claim_start_settled(false, &path, &send_list)
         .await
         .expect("claims")
         .expect("a run");
-    claim.commit().expect("commits");
+    assert!(claim.commit().is_ok());
     assert!(manager.is_rendering.load(Ordering::SeqCst));
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
+    assert!(lock_or_recover(&manager.last_config).is_some());
     let handoff = manager.claim_start(true).expect("handed off");
     assert!(matches!(handoff, StartClaim::HandedOff));
 }
 
 #[tokio::test]
 async fn a_claim_dropped_without_a_commit_gives_the_run_back() {
-    let (manager, _dir, _path) = recovered_manager("rm_1881_guard_drop");
+    let (manager, _dir, path) = recovered_manager("rm_1881_guard_drop");
+    let (sends, send_list) = counting_sender();
     let claimed = manager
-        .claim_start_settled(false, &|| {})
+        .claim_start_settled(false, &path, &send_list)
         .await
         .expect("claims");
     assert!(manager.is_rendering.load(Ordering::SeqCst));
@@ -1045,6 +1063,8 @@ async fn a_claim_dropped_without_a_commit_gives_the_run_back() {
     assert!(!manager.is_rendering.load(Ordering::SeqCst));
     assert!(!manager.starting.load(Ordering::SeqCst));
     assert_eq!(row_count(&manager), 2, "no clear was pending");
+    assert_eq!(sends.load(Ordering::SeqCst), 0, "the list did not change");
+    assert!(lock_or_recover(&manager.last_config).is_some());
     let claim = manager.claim_start(true).expect("claims");
     assert!(
         matches!(claim, StartClaim::Run(..)),
@@ -1053,16 +1073,30 @@ async fn a_claim_dropped_without_a_commit_gives_the_run_back() {
 }
 
 #[tokio::test]
-async fn a_claim_dropped_with_a_clear_pending_empties_the_list() {
-    let (manager, _dir, _path) = recovered_manager("rm_1885_guard_drop_clear");
+async fn a_claim_dropped_with_a_clear_pending_removes_its_recovery_file_and_config() {
+    let (manager, _dir, path) = recovered_manager("rm_1885_guard_drop_clear");
+    assert!(path.exists());
+    let (sends, send_list) = counting_sender();
     let claimed = manager
-        .claim_start_settled(false, &|| {})
+        .claim_start_settled(false, &path, &send_list)
         .await
         .expect("claims");
     manager.clear_or_defer();
     drop(claimed);
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.clearing.load(Ordering::SeqCst));
+    assert_eq!(sends.load(Ordering::SeqCst), 1, "the empty list is sent");
+    assert!(!path.exists(), "the recovery file goes with the list");
+    assert!(lock_or_recover(&manager.last_config).is_none());
+}
+
+#[test]
+fn a_waiting_handoff_carries_the_clear_count_read_under_the_lock() {
+    let (manager, _dir, _path) = recovered_manager("rm_1905_clears_baseline");
+    manager.claim_start(false).expect("claims");
+    manager.clears.store(3, Ordering::SeqCst);
+    let claim = manager.claim_start(true).expect("waits");
+    assert!(matches!(claim, StartClaim::WaitForStart { clears: 3 }));
 }
 
 #[test]
@@ -1298,7 +1332,7 @@ fn a_handoff_while_another_start_checks_ffmpeg_waits() {
     let (manager, _dir, _path) = recovered_manager("rm_1881_handoff_waits");
     manager.claim_start(false).expect("claims");
     let claim = manager.claim_start(true).expect("waits");
-    assert!(matches!(claim, StartClaim::WaitForStart));
+    assert!(matches!(claim, StartClaim::WaitForStart { .. }));
 }
 
 #[test]
@@ -1306,7 +1340,7 @@ fn a_handoff_after_a_start_refused_mid_check_claims_the_run_and_its_row_stays_qu
     let (manager, _dir, _path) = recovered_manager("rm_1881_refused_mid_check");
     manager.claim_start(false).expect("claims");
     let claim = manager.claim_start(true).expect("waits");
-    assert!(matches!(claim, StartClaim::WaitForStart));
+    assert!(matches!(claim, StartClaim::WaitForStart { .. }));
     // The first Start is refused before its commit (today only a JoinError
     // in its FFmpeg step does that).
     manager.release_start();
@@ -1326,14 +1360,14 @@ fn a_handoff_after_the_start_passed_its_check_is_handed_off() {
 
 #[tokio::test]
 async fn a_waiting_handoff_claims_the_run_itself_once_the_other_start_is_refused() {
-    let (manager, _dir, _path) = recovered_manager("rm_1881_settled_refused");
+    let (manager, _dir, path) = recovered_manager("rm_1881_settled_refused");
     let manager = Arc::new(manager);
     manager.claim_start(false).expect("claims");
     let waiter = tokio::spawn({
-        let manager = manager.clone();
+        let (manager, path) = (manager.clone(), path.clone());
         async move {
             manager
-                .claim_start_settled(true, &|| {})
+                .claim_start_settled(true, &path, &|| {})
                 .await
                 .map(|claimed| claimed.is_some())
         }
@@ -1347,14 +1381,14 @@ async fn a_waiting_handoff_claims_the_run_itself_once_the_other_start_is_refused
 
 #[tokio::test]
 async fn a_waiting_handoff_is_handed_off_once_the_other_start_passes_its_check() {
-    let (manager, _dir, _path) = recovered_manager("rm_1881_settled_committed");
+    let (manager, _dir, path) = recovered_manager("rm_1881_settled_committed");
     let manager = Arc::new(manager);
     manager.claim_start(false).expect("claims");
     let waiter = tokio::spawn({
-        let manager = manager.clone();
+        let (manager, path) = (manager.clone(), path.clone());
         async move {
             manager
-                .claim_start_settled(true, &|| {})
+                .claim_start_settled(true, &path, &|| {})
                 .await
                 .map(|claimed| claimed.is_some())
         }
@@ -1368,16 +1402,20 @@ async fn a_waiting_handoff_is_handed_off_once_the_other_start_passes_its_check()
 
 #[tokio::test(start_paused = true)]
 async fn a_handoff_stops_waiting_after_the_limit_and_says_so() {
-    let (manager, _dir, _path) = recovered_manager("rm_1905_wait_limit");
+    let (manager, _dir, path) = recovered_manager("rm_1905_wait_limit");
     manager.claim_start(false).expect("claims");
     // The paused clock jumps ahead whenever every task sleeps, so the 30 s
     // pass in no time.
     let began = tokio::time::Instant::now();
-    let refused = manager
-        .claim_start_settled(true, &|| {})
-        .await
-        .map(|claimed| claimed.is_some())
-        .unwrap_err();
+    // Bounded, so a wait that never gives up fails here instead of hanging.
+    let refused = tokio::time::timeout(
+        start::HANDOFF_WAIT_LIMIT * 2,
+        manager.claim_start_settled(true, &path, &|| {}),
+    )
+    .await
+    .expect("gives up by itself")
+    .map(|claimed| claimed.is_some())
+    .unwrap_err();
     assert_eq!(
         refused,
         crate::messages::handoff_wait_timed_out(start::HANDOFF_WAIT_LIMIT.as_secs())
@@ -1391,14 +1429,14 @@ async fn a_handoff_stops_waiting_after_the_limit_and_says_so() {
 
 #[tokio::test]
 async fn a_waiting_handoff_gets_the_clear_queue_refusal_when_the_list_is_cleared_meanwhile() {
-    let (manager, _dir, _path) = recovered_manager("rm_1905_three_way");
+    let (manager, _dir, path) = recovered_manager("rm_1905_three_way");
     let manager = Arc::new(manager);
     manager.claim_start(false).expect("claims");
     let waiter = tokio::spawn({
-        let manager = manager.clone();
+        let (manager, path) = (manager.clone(), path.clone());
         async move {
             manager
-                .claim_start_settled(true, &|| {})
+                .claim_start_settled(true, &path, &|| {})
                 .await
                 .map(|claimed| claimed.is_some())
         }

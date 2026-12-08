@@ -1022,12 +1022,14 @@ fn apply_render_update(
 /// segments (`RunnerBook`, #1512), sharing the CPU threads between the
 /// FFmpegs running (`share_for`, so a lone one gets them all) and keeping
 /// that share current for the segments (#1512), and tears down (wake lock,
-/// autosave lockfile) once nothing is Rendering or Queued.
+/// autosave lockfile) once nothing is Rendering or Queued. Only a committed
+/// Start runs one (`_committed`).
 fn spawn_scheduler(
     app: AppHandle,
     handles: SchedulerHandles,
     mut config: RenderConfig,
     mut ffmpeg: FfmpegInUse,
+    _committed: start::Committed,
 ) {
     tokio::spawn(async move {
         let (tx, rx) = std::sync::mpsc::channel::<RenderUpdate>();
@@ -1618,9 +1620,9 @@ pub async fn start_queued_render(
     state: tauri::State<'_, RenderManager>,
     handoff: Option<bool>,
 ) -> Result<(), String> {
-    let send_list = || emit_jobs_snapshot(&app, &state.jobs);
+    let (autosave, send_list) = (autosave_path(), || emit_jobs_snapshot(&app, &state.jobs));
     let Some((claim, config, starting)) = state
-        .claim_start_settled(handoff == Some(true), &send_list)
+        .claim_start_settled(handoff == Some(true), &autosave, &send_list)
         .await?
     else {
         return Ok(());
@@ -1630,7 +1632,7 @@ pub async fn start_queued_render(
     // its own. This fails only when its blocking task panicked or was
     // cancelled (a JoinError); `claim` then gives the run back as it drops.
     let (config, ffmpeg) = state.ffmpeg().start_for(&app, config).await?;
-    claim.commit()?;
+    let committed = claim.commit()?;
     // "Resumable renders" (#1451) as Settings has it now. Each render reads
     // it again as it starts (`job_config`), so a change reaches a running
     // batch's next renders; this is the value for the room made up front and
@@ -1682,7 +1684,7 @@ pub async fn start_queued_render(
     // is written only for a batch that really starts (#1690).
     state.write_start_autosave(&config);
     *lock_or_recover(&state.wake_lock) = hold_render_wake_lock();
-    spawn_scheduler(app, state.handles(), config, ffmpeg);
+    spawn_scheduler(app, state.handles(), config, ffmpeg, committed);
 
     Ok(())
 }

@@ -39,6 +39,7 @@ import { historySummary, historyLines } from './render_history.js';
 import { sortJobs, nextSort, batchProgress, JOB_STATUS } from './render_jobs.js';
 import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
 import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
+import { toastRenderFailure } from './render_clear_refusals.js';
 import { rowsOf, batchFrames, secondsLeft, renderingLine, scanEndLine, createRenderBatch } from './render_batch_progress.js';
 import { createClock, hideBar, showBar } from './progress_view.js';
 import { durationTextMs } from './time_format.js';
@@ -239,7 +240,7 @@ function wireActionsCell(cell) {
     btn.addEventListener('click', () => cancelRenderJob(btn.dataset.jobId).catch(() => {})); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
   cell.querySelectorAll('.render-job-reset-btn').forEach((btn) => {
-    btn.addEventListener('click', () => resetRenderJob(btn.dataset.jobId).catch((err) => showToast(STRINGS.RENDER.resetJobFailed(err), 'error')));
+    btn.addEventListener('click', () => resetRenderJob(btn.dataset.jobId).catch((err) => toastRenderFailure(showToast, err, STRINGS.RENDER.resetJobFailed)));
   });
   cell.querySelectorAll('.render-job-remove-btn').forEach((btn) => {
     btn.addEventListener('click', () => removeRenderJob(btn.dataset.jobId).catch((err) => showToast(STRINGS.RENDER.removeJobFailed(err), 'error')));
@@ -1067,7 +1068,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
           showToast(STRINGS.RENDER.RENDER_BATCH_QUEUED, 'success');
         })
         .catch((err) => {
-          showToast(STRINGS.RENDER.renderBatchError(err), 'error');
+          toastRenderFailure(showToast, err, STRINGS.RENDER.renderBatchError);
           if (!jobs.some((j) => j.status === JOB_STATUS.RENDERING)) renderBatch.discard();
           syncSelectionControls();
         });
@@ -1108,10 +1109,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       const ids = selection.targets().retry;
       if (!ids.length) return;
       retryRenderBtn.disabled = true;
-      resetRenderJobs(ids).catch((err) => {
-        console.error('IPC Execution Error (resetRenderJobs):', err);
-        syncSelectionControls();
-      });
+      resetRenderJobs(ids).catch((err) => { toastRenderFailure(showToast, err, STRINGS.RENDER.resetJobsFailed); syncSelectionControls(); });
     });
   }
 

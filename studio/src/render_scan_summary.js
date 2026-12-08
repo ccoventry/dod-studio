@@ -6,20 +6,7 @@
 
 import { STRINGS } from './strings.js';
 import { JOB_STATUS } from './render_jobs.js';
-
-/**
- * The first words of `RENDER_QUEUE_CLEARING` (studio/src-tauri/src/messages.rs):
- * a test there reads this line and checks the two agree, so keep it one line.
- */
-const CLEAR_QUEUE_WORDS = /^clear queue is stopping the render batch/i;
-
-/**
- * Whether a scan was refused because Clear Queue is stopping the render
- * batch (#1881): nothing is wrong with the folders then.
- */
-function queueIsClearing(err) {
-  return CLEAR_QUEUE_WORDS.test(String(err?.message || err || ''));
-}
+import { queueIsClearing } from './render_clear_refusals.js';
 
 /**
  * `{ toast, level, atFolders, status, statusState }` for a scan that failed.
@@ -29,6 +16,7 @@ function queueIsClearing(err) {
  * plain colour, as nothing is wrong with the folders.
  */
 export function scanFailureMessage(err) {
+  // Clear Queue stopping the batch (#1881): nothing is wrong with the folders.
   if (queueIsClearing(err)) {
     return {
       toast: String(err?.message || err),
