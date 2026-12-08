@@ -4,12 +4,15 @@
 `goldsrc-hooks/src/hang.rs` logs where the engine thread is stuck as
 `module+offset`. `src/hang/names_table.rs`, which this writes, lets it add the
 function's name for the functions this project has already named: the
-hand-checked `hw.dll` functions (`name_hw_dll.py`'s `KNOWN`, the cross-checks
-in `docs/goldsrc_linux_symbols.md` and the Anniversary counterparts listed
-here), and `client.dll`'s exports. Each name's start is checked to be a
-function start in the DLL, and its length is that function's, both found the
-way `name_client_dll.py` finds functions (each runs to the next start; a
-switch's jump table ends it early).
+hand-checked `hw.dll` functions (`hw_dll_known.py`'s `KNOWN`, evidence in
+`docs/goldsrc_linux_symbols.md`) and `client.dll`'s exports. Each name's start
+is checked to be a function start the way `name_client_dll.py` finds them.
+Its end is the end of the last instruction reachable from the start, followed
+through branches and switch tables and stopping at `ret`, a `jmp` out, and
+padding (`int3`, `nop`), never past the next start: so a name covers its own
+code, not the padding or a stub after it. Whether that last instruction is a
+`call` (a call that never returns) is written too: only then does a return
+address just past the end belong to the function.
 
 Every table carries its DLL's `TimeDateStamp` and `SizeOfImage`, so the hook
 names nothing in a build it was not made from (the 2017 build 7561 gets no
@@ -34,45 +37,11 @@ STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps\common")
 PRE_INSTALL = STEAM / "Half-Life - PRE-Anniversary for Movies"
 POST_INSTALL = STEAM / "Half-Life - POST-Anniversary for Movies"
 
-# Pre-Anniversary functions checked by hand in `docs/goldsrc_linux_symbols.md`
-# ("Cross-checks this pass made by hand"), beside `name_hw_dll.KNOWN["pre"]`.
-# `CL_StopPlayback` is left out: that table calls it the weakest and unchecked.
-EXTRA = {
-    "pre": {
-        "SZ_Alloc": 0x2AC10,
-        "Cbuf_AddText": 0x272E0,
-        "Cbuf_AddFilteredText": 0x27350,
-        "Cbuf_Execute": 0x27570,
-        "Cmd_AddCommand": 0x281A0,
-        "Cmd_ExecuteString": 0x286A0,
-        "Host_EndGame": 0x55EA0,
-        "Host_Error": 0x55F60,
-        "Con_Printf": 0x2CB70,
-        "CL_Record_f": 0x1010D,
-    },
-    # Found for #1406 from the pre-Anniversary ones above, the evidence beside
-    # each (also in `docs/goldsrc_linux_symbols.md`).
-    "anniversary": {
-        # The only user of "cmd_text" and "filteredcmd_text", as pre's.
-        "Cbuf_Init": 0x1B4E70,
-        # 0x20 bytes that run the command buffer's body (+0x1b4d10, which
-        # calls the command executor +0x1b5e50) twice, as pre's +0x27570 does.
-        "Cbuf_Execute": 0x1B4CF0,
-        # Calls +0x1b5e50, the only user of "Could not execute privileged
-        # command %s", with an extra argument of 1, as pre's +0x286a0 calls +0x284c0.
-        "Cmd_ExecuteString": 0x1B5E30,
-        # Their own messages, as pre's.
-        "Host_Error": 0x1D27C0,  # "Host_Error: recursively entered"
-        "Host_EndGame": 0x1D26E0,  # "Host_EndGame: %s\n"
-        "CL_Record_f": 0x19A740,  # "Already recording.", "Can't record during demo playback."
-    },
-}
-
 BUILD_LABEL = {"pre": "pre-Anniversary", "anniversary": "25th Anniversary"}
 
 
 def render(tables):
-    """The Rust source for `tables`: `[(module, build label, stamp, size, [(start, len, name)])]`.
+    """The Rust source for `tables`: `[(module, build label, stamp, size, [(start, len, ends_in_call, name)])]`.
 
     Functions are sorted by start, as the hook's lookup needs.
     """
@@ -91,8 +60,9 @@ def render(tables):
         out.append(f"        stamp: {stamp:#x},")
         out.append(f"        size: {size:#x},")
         out.append("        functions: &[")
-        for start, length, name in sorted(functions):
-            out.append(f'            Function {{ start: {start:#x}, len: {length:#x}, name: "{name}" }},')
+        for start, length, ends_in_call, name in sorted(functions):
+            out.append(f'            Function {{ start: {start:#x}, len: {length:#x}, '
+                       f'ends_in_call: {str(ends_in_call).lower()}, name: "{name}" }},')
         out.append("        ],")
         out.append("    },")
     out.append("];")
@@ -113,15 +83,104 @@ def readable(export):
     return "::".join(reversed(parts))
 
 
+# What an instruction does to the walk in `extent`.
+RET, JMP, JCC, CALL, PAD, OTHER = "ret", "jmp", "jcc", "call", "pad", "other"
+
+
+def extent(start, limit, decode):
+    """`(end, ends_in_call)` of the function at `start`: the end of the last
+    instruction reachable from it, never at or past `limit` (the next start).
+
+    `decode(address)` gives `(size, kind, targets)` for the instruction there,
+    or None when it can't be decoded (a ValueError then). Branch targets inside
+    `[start, limit)` are followed; a `ret`, a `jmp` (its targets followed) and
+    padding end a path, and padding is not counted as code.
+    """
+    seen = {}
+    todo = [start]
+    while todo:
+        address = todo.pop()
+        while start <= address < limit and address not in seen:
+            decoded = decode(address)
+            if decoded is None:
+                raise ValueError(f"no instruction decodes at +{address:#x}")
+            size, kind, targets = decoded
+            if kind == PAD:
+                break
+            seen[address] = (size, kind)
+            todo.extend(t for t in targets if start <= t < limit)
+            if kind in (RET, JMP):
+                break
+            address += size
+    if not seen:
+        raise ValueError(f"nothing decodes at the start +{start:#x}")
+    last = max(seen)
+    size, kind = seen[last]
+    return last + size, kind == CALL
+
+
+def decoder(dll):
+    """`extent`'s `decode` for a `name_client_dll.WindowsDll`, with capstone."""
+    import re
+
+    hex_value = re.compile(r"0x[0-9a-f]+")
+
+    def decode(address):
+        ins = next(dll.md.disasm(bytes(dll.image[address:address + 16]), address), None)
+        if ins is None:
+            return None
+        m, ops = ins.mnemonic, ins.op_str
+        if m in ("int3", "nop", "hlt", "ud2"):
+            return ins.size, PAD, []
+        if m.startswith("ret"):
+            return ins.size, RET, []
+        if m == "call":
+            return ins.size, CALL, []
+        if m == "jmp":
+            if ops.startswith("0x"):
+                return ins.size, JMP, [int(ops, 16)]
+            if "*4 +" in ops:
+                return ins.size, JMP, switch_targets(dll, ops, hex_value)
+            return ins.size, JMP, []
+        if m.startswith("j") or m.startswith("loop"):
+            return ins.size, JCC, [int(ops, 16)] if ops.startswith("0x") else []
+        return ins.size, OTHER, []
+
+    return decode
+
+
+def switch_targets(dll, ops, hex_value):
+    """The case addresses of `jmp dword ptr [reg*4 + table]`: the table's
+    entries while they point into `.text`."""
+    out = []
+    for h in hex_value.findall(ops):
+        table = int(h, 16) - dll.base
+        if not dll.in_text(table):
+            continue
+        for i in range(512):
+            target = dll.u32(table + 4 * i) - dll.base
+            if not dll.in_text(target):
+                break
+            out.append(target)
+    return out
+
+
 def sized(dll, names, what):
-    """`[(start, len, name)]` for `{name: start}`, each start checked against `dll`'s functions."""
+    """`[(start, len, ends_in_call, name)]` for `{name: start}`, each start
+    checked against `dll`'s functions and each end found by `extent`."""
     rows, bad = [], []
+    decode = decoder(dll)
     for name, start in names.items():
         fn = dll.functions.get(start)
         if fn is None:
             bad.append(f"{what}: {name} at +{start:#x} is not a function start")
             continue
-        rows.append((start, fn.end - fn.start, name))
+        try:
+            end, ends_in_call = extent(start, fn.end, decode)
+        except ValueError as e:
+            bad.append(f"{what}: {name}: {e}")
+            continue
+        rows.append((start, end - start, ends_in_call, name))
     return rows, bad
 
 
@@ -136,14 +195,13 @@ def build_tables(pre_install, post_install):
     sys.path.insert(0, str(HERE))
     import name_client_dll
     import name_hw_dll
+    from hw_dll_known import KNOWN
 
     tables, bad = [], []
     for key, install in (("pre", pre_install), ("anniversary", post_install)):
         path = install / "hw.dll"
         dll = name_hw_dll.EngineDll(path)
-        names = dict(name_hw_dll.KNOWN[key])
-        names.update(EXTRA[key])
-        rows, problems = sized(dll, names, f"hw.dll ({BUILD_LABEL[key]})")
+        rows, problems = sized(dll, KNOWN[key], f"hw.dll ({BUILD_LABEL[key]})")
         bad += problems
         tables.append(("hw.dll", BUILD_LABEL[key], *identity(path), rows))
 

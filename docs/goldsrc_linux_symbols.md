@@ -110,7 +110,7 @@ Areas `hw.so` adds over `sw.so` and `engine_i486.so` (pre-Anniversary: 679 funct
 
 **How right are they?** Three checks, all on the shipped DLLs:
 
-- **Known functions.** `KNOWN` in `name_hw_dll.py` holds the functions this project located by hand (survey §2, §3.1, §7, §8, §14.9 and the `goldsrc-hooks` modules' tables: `Cbuf_Init`, `CL_ParseServerMessage`, `CL_ParsePacketEntities`, `playdemo`/`viewdemo`/`timedemo`, `CL_HudMessage`, `SCR_CenterPrint`, `Con_ToggleConsole_f`, `Mod_LoadEntities`, `SV_RecursiveHullCheck`, ...). No map names any of them wrongly.
+- **Known functions.** `KNOWN` in `hw_dll_known.py` (read by `name_hw_dll.py`) holds the functions this project located by hand (survey §2, §3.1, §7, §8, §14.9 and the `goldsrc-hooks` modules' tables: `Cbuf_Init`, `CL_ParseServerMessage`, `CL_ParsePacketEntities`, `playdemo`/`viewdemo`/`timedemo`, `CL_HudMessage`, `SCR_CenterPrint`, `Con_ToggleConsole_f`, `Mod_LoadEntities`, `SV_RecursiveHullCheck`, ...). No map names any of them wrongly.
 - **Two `.so` files, one `hw.dll`.** `sw.so` and `engine_i486.so` are different builds by different compilers, so where both name a function they agree only if both are right. Pre-Anniversary: 474 of 482 shared names agree; Anniversary: 476 of 483. Every disagreement involves a call-graph pair (`Host_Frame`, `Cbuf_Execute`, `Q_atoi`, `NET_Config`, ...).
 - **Self-naming messages.** GoldSrc's errors start with the function's name. Of the named functions whose own message names a function, about 3 in 4 agree outright; the rest are nearly all messages that name a function inlined into this one or an old name (`Mod_LoadFaces` printing `MOD_LoadBmodel`, `Cmd_AddCommandWithFlags` printing `Cmd_AddCommand`), not wrong names.
 
@@ -149,7 +149,7 @@ The 25th Anniversary counterparts the hang reporter names (#1406), found from th
 | `Host_EndGame` | `+0x1d26e0` | `"Host_EndGame: %s\n"` |
 | `CL_Record_f` | `+0x19a740` | `"Already recording."`, `"Can't record during demo playback."` |
 
-`goldsrc-hooks/tools/hang_names.py` turns these, `name_hw_dll.py`'s `KNOWN` and the table above into `goldsrc-hooks/src/hang/names_table.rs`, each start checked against the DLL's own function starts and sized by them; add a newly checked name there and run it with `--write`.
+These, the pre-Anniversary cross-checks above and the rest of the hand-located functions live in `goldsrc-hooks/tools/hw_dll_known.py`'s `KNOWN` (the ones added for #1406 have not been through `name_hw_dll.py --check`, which needs the `.so` files). `goldsrc-hooks/tools/hang_names.py` turns `KNOWN` into `goldsrc-hooks/src/hang/names_table.rs`, each start checked against the DLL's own function starts and each end the last instruction reachable from it; add a newly checked name to `KNOWN` and run it with `--write` (`test_hang_names.py` fails until the two agree).
 
 ### Recipe: find a named Linux function in `hw.dll`
 

@@ -565,12 +565,19 @@ shows one map; `ds_debug_hd_misses clear` forgets the list.
 `ds_debug_hang_test <seconds>` (1 to 120) stops the game's engine thread
 that long on purpose, so you can see the hang reporter
 (`ds_debug_hang_report_seconds`) write its `HANG:` block and dump on this
-install. Set `ds_debug_hang_report_seconds` below the stall first (`2`, then
-`ds_debug_hang_test 5`). The stall sits in the command's own handler, under
+install. It runs only at the main menu, with no demo playing and no server
+connected, because a demo's commands and a server's `stufftext` reach it too
+and neither may freeze your game. Set `ds_debug_hang_report_seconds` at
+least 1 s below the stall first (`2`, then `ds_debug_hang_test 5`): a stall
+no report can follow (the reporter off, a debugger attached, too short) is
+refused with the reason. The stall sits in the command's own handler, under
 the engine's `Cbuf_Execute`, so the block should name that function on
-either engine build (#1406). The game draws again when it ends; nothing else
-changes. Like the other `ds_debug_` commands it has no Commands-tab tier, so
-keep it out of a batch's commands: there it would only freeze the capture.
+either engine build (#1406). Its `HANG:` line says it was made on purpose,
+and its dump is a `hangtest_` one, of which only the newest is kept, so it
+never pushes out a real freeze's dump. While it runs Windows shows the game
+as "Not Responding" after about 5 s and no sound plays; the game draws again
+when it ends. Studio refuses it in Initial and Scheduled Commands
+(`docs/command_tiers.md`).
 
 ### `ds_player_spray`
 

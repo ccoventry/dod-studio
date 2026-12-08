@@ -12,10 +12,15 @@
 //! Runs on the watchdog thread after the engine thread is resumed, once per
 //! hang: nothing here is on the frame path.
 
-/// One named function: `start..start + len` in its module, as offsets.
+/// One named function: `start..start + len` in its module, as offsets, `len`
+/// running to the end of its last instruction (no padding after it).
 pub(super) struct Function {
     pub start: u32,
     pub len: u32,
+    /// Whether the last instruction is a `call` (one that never returns, as
+    /// `Host_Error`'s): only then is a return address at `start + len` this
+    /// function's. Otherwise that address is the next function's first byte.
+    pub ends_in_call: bool,
     pub name: &'static str,
 }
 
@@ -38,7 +43,8 @@ pub(super) enum Kind {
     /// The instruction pointer: the instruction itself.
     Current,
     /// A return address: the call is the instruction just before it, and a
-    /// call that ends its function returns to the next function's first byte.
+    /// call that ends its function (`ends_in_call`) returns to the byte just
+    /// past it.
     Return,
     /// A stack dword that points into a module: a return address, or a
     /// function pointer passed as an argument. One that is exactly a named
@@ -69,7 +75,12 @@ pub(super) fn find(
     };
     let after = table.functions.partition_point(|f| f.start <= probe);
     let function = &table.functions[after.checked_sub(1)?];
-    (probe - function.start < function.len).then(|| (function.name, rva - function.start as usize))
+    if probe - function.start >= function.len {
+        return None;
+    }
+    // Just past the end is this function's only after a call that ends it.
+    let past_end = rva32 - function.start >= function.len;
+    (!past_end || function.ends_in_call).then(|| (function.name, rva - function.start as usize))
 }
 
 /// ` in Name+0x12` for an address in a named function, else empty: the
@@ -108,15 +119,25 @@ mod tests {
     const PRE: (u32, u32) = (0x5f3d_8dcc, 0x0125_9000);
 
     const FUNCTIONS: &[Function] = &[
+        // Ends in `ret` at 0x2758d.
         Function {
             start: 0x27570,
-            len: 0x20,
+            len: 0x1e,
+            ends_in_call: false,
             name: "Cbuf_Execute",
         },
         Function {
             start: 0x286a0,
-            len: 0x20,
+            len: 0x15,
+            ends_in_call: false,
             name: "Cmd_ExecuteString",
+        },
+        // Ends in a call that never returns.
+        Function {
+            start: 0x55f60,
+            len: 0xdb,
+            ends_in_call: true,
+            name: "Host_Error",
         },
     ];
 
@@ -156,13 +177,23 @@ mod tests {
     }
 
     #[test]
-    fn a_return_address_at_the_next_function_is_the_call_before_it() {
-        // `call` as Cbuf_Execute's last instruction returns to 0x27590.
+    fn just_past_the_end_is_the_function_only_when_a_call_ends_it() {
+        // Host_Error's last call never returns: its return address is the
+        // byte past the end.
         assert_eq!(
-            find(TABLES, "hw.dll", PRE, 0x27590, Kind::Return),
-            Some(("Cbuf_Execute", 0x20))
+            find(TABLES, "hw.dll", PRE, 0x5603b, Kind::Return),
+            Some(("Host_Error", 0xdb))
         );
-        assert_eq!(find(TABLES, "hw.dll", PRE, 0x27590, Kind::Current), None);
+        assert_eq!(
+            find(TABLES, "hw.dll", PRE, 0x5603b, Kind::Scanned),
+            Some(("Host_Error", 0xdb))
+        );
+        assert_eq!(find(TABLES, "hw.dll", PRE, 0x5603b, Kind::Current), None);
+        // Cbuf_Execute ends in `ret`: the byte past it is somebody else's
+        // (a pointer to the next function, or padding).
+        for kind in [Kind::Return, Kind::Scanned, Kind::Current] {
+            assert_eq!(find(TABLES, "hw.dll", PRE, 0x2758e, kind), None, "{kind:?}");
+        }
     }
 
     #[test]
@@ -180,10 +211,7 @@ mod tests {
             find(TABLES, "hw.dll", PRE, 0x2758a, Kind::Scanned),
             Some(("Cbuf_Execute", 0x1a))
         );
-        assert_eq!(
-            find(TABLES, "hw.dll", PRE, 0x27590, Kind::Scanned),
-            Some(("Cbuf_Execute", 0x20))
-        );
+        assert_eq!(find(TABLES, "hw.dll", PRE, 0x27590, Kind::Scanned), None);
     }
 
     #[test]

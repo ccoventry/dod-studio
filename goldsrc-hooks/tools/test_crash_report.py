@@ -77,10 +77,15 @@ class NamedHangTests(unittest.TestCase):
     def test_a_freeze_made_by_ds_debug_hang_test_is_listed_as_a_test_not_a_bug(self):
         lines = [START,
                  HOOK + "ds_debug_hang_test: stopping the engine thread for 6.0 s",
-                 HOOK + "HANG: no frame for 2.0 s (engine thread 1) at ntdll.dll+0x7837c (0x776d837c)",
+                 # Another thread's line between the two must not matter: the head line says it.
+                 HOOK + "texture_hires: folder index built",
+                 HOOK + "HANG: no frame for 2.0 s (engine thread 1, made on purpose by ds_debug_hang_test) "
+                        "at ntdll.dll+0x7837c (0x776d837c)",
                  HOOK + "HANG:   [ebp#01] dodstudio_goldsrc_hooks.dll+0x2959b9",
                  HOOK + "HANG-END: frames resumed after 6.0 s"]
         found = log_crashes(lines, "2026-12-08", 8)
+        self.assertEqual(found[0][4], "freeze: no frame for 2.0 s")
+        self.assertIn("stopped at ntdll.dll+0x7837c", found[0][5])
         self.assertEqual(found[0][3], crash_report.HANG_TEST_WHERE)
         self.assertIn("not a bug", known(found[0][3], found[0][5]))
 

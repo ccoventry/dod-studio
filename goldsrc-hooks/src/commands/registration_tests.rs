@@ -185,9 +185,10 @@ macro_rules! own_process_test {
 
 /// The argument hints of `ui/Commands.txt`'s commands (words, subcommands or
 /// a player), as opposed to a cvar's single value.
-const COMMAND_HINTS: [&str; 13] = [
+const COMMAND_HINTS: [&str; 14] = [
     "<name>...",
     "<player>",
+    "<seconds: 1-120>",
     "<time>",
     "[1|0|reset|<tab>]",
     "[<name>|players]",

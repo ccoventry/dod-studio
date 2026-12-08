@@ -125,8 +125,8 @@ HANG = re.compile(r"HANG: (?P<what>no frame for [\d.]+ s)[^)]*\)(?: at (?P<where
                   r"(?: \(0x[0-9a-f]+\))?(?: in (?P<name>\S+))?")
 HANG_FRAME = re.compile(r"HANG:\s+\[(?:ebp#\d+|esp\+0x[0-9a-f]+)\] (?P<frame>[\w.]+\+0x[0-9a-f]+)"
                         r"(?: in (?P<name>\S+))?")
-# `ds_debug_hang_test` logs this just before the freeze it makes on purpose (#1406).
-HANG_TEST_START = "ds_debug_hang_test: stopping the engine thread"
+# The hook marks the head line of a freeze `ds_debug_hang_test` makes on purpose (#1406).
+HANG_TEST_MARK = "made on purpose by ds_debug_hang_test"
 HANG_TEST_WHERE = "ds_debug_hang_test (a freeze made on purpose)"
 KNOWN[HANG_TEST_WHERE] = "a test of the hang reporter, not a bug: ds_debug_hang_test stopped the game"
 HANG_DUMP = re.compile(r"HANG:\s+dump (?P<path>.+) \([\d.]+ MB\)$")
@@ -259,8 +259,7 @@ def log_crashes(lines, date, context):
                 detail += f"; in named functions: {' <- '.join(functions[:MAX_NAMED])}"
             if dump:
                 detail += f"; dump {dump}"
-            on_purpose = bool(before) and HANG_TEST_START in before[-1]
-            where = HANG_TEST_WHERE if on_purpose else first_own_frame(stopped, frames)
+            where = HANG_TEST_WHERE if HANG_TEST_MARK in msg else first_own_frame(stopped, frames)
             out.append((date, m.group("time"), m.group("demo"), where,
                         "freeze: " + h.group("what"), detail, frames, list(before), level, session))
             i = j
