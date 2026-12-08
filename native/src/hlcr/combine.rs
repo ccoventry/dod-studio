@@ -445,10 +445,8 @@ mod tests {
             total_secs: 10.06,
             clips: vec![a.clone(), a],
         };
-        let output = std::env::temp_dir().join(format!(
-            "dodstudio_combine_test_{}_no_ffmpeg.mp4",
-            std::process::id()
-        ));
+        let dir = crate::test_support::Scratch::new("combine_no_ffmpeg");
+        let output = dir.join("out.mp4");
         let result = combine(
             Path::new("Z:/no/such/ffmpeg.exe"),
             &plan,
