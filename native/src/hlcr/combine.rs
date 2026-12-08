@@ -330,7 +330,14 @@ pub async fn combine(
     let held = in_flight
         .hold_combine(output.to_path_buf())
         .ok_or_else(|| crate::messages::COMBINE_NAME_BEING_WRITTEN.to_string())?;
-    let list = std::env::temp_dir().join(format!("dodstudio_combine_{}.txt", std::process::id()));
+    // One list file per combine, not per process: two combines at once
+    // (the tests run them in parallel) would otherwise read each other's.
+    static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
+    let list = std::env::temp_dir().join(format!(
+        "dodstudio_combine_{}_{}.txt",
+        std::process::id(),
+        NEXT_LIST.fetch_add(1, Ordering::Relaxed)
+    ));
     if plan.stream_copy {
         std::fs::write(&list, concat_list(&plan.clips))
             .map_err(|e| crate::messages::labeled(list.display(), e))?;
@@ -622,6 +629,53 @@ mod tests {
         assert_eq!((joined.width, joined.height), (320, 240));
         assert!(
             (joined.duration_secs - 2.0).abs() < 0.2,
+            "{}",
+            joined.duration_secs
+        );
+    }
+
+    /// A ProRes 422 render from before #1854 (`prores_ks`) and one after it
+    /// (`prores_aw`) carry the same `apcn` tag, so they join without a
+    /// re-encode and the joined file holds both. Needs an FFmpeg:
+    /// `DODSTUDIO_TEST_FFMPEG=<path to ffmpeg.exe>`.
+    #[tokio::test]
+    #[ignore]
+    async fn joins_a_prores_ks_and_a_prores_aw_render_without_re_encoding() {
+        let ffmpeg =
+            PathBuf::from(std::env::var("DODSTUDIO_TEST_FFMPEG").expect("DODSTUDIO_TEST_FFMPEG"));
+        let dir = crate::test_support::Scratch::new("combine_prores_ks_aw");
+        let make = |name: &str, encoder: [&str; 4]| {
+            let out = dir.join(name);
+            let status = std::process::Command::new(&ffmpeg)
+                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg("testsrc2=duration=1:size=320x240:rate=300")
+                .args(["-f", "lavfi", "-i", "sine=duration=1", "-shortest"])
+                .args(encoder)
+                .args(["-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"])
+                .arg(&out)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            out
+        };
+        let old = make("ks.mov", ["-c:v", "prores_ks", "-profile:v", "standard"]);
+        let new = make("aw.mov", ["-c:v", "prores_aw", "-profile:v", "2"]);
+        let joined_plan = plan(&ffmpeg, &[old, new]).await.unwrap();
+        assert!(joined_plan.stream_copy);
+        let out = dir.join("joined.mov");
+        combine(
+            &ffmpeg,
+            &joined_plan,
+            &out,
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let joined = probe(&ffmpeg, &out).await.unwrap();
+        assert_eq!(joined.video_tag.as_deref(), Some("apcn"));
+        assert!(
+            (joined.duration_secs - 2.0).abs() < 0.1,
             "{}",
             joined.duration_secs
         );
