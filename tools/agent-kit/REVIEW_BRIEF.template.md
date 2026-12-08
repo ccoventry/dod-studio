@@ -22,7 +22,10 @@ READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUD
 - **Coding-standards breaches** in their own section, numbered on from the bugs.
 - **Not tested:** each thing you could not check becomes a concrete test step (what to run, on
   which install, what to look for), not just "not tested", numbered on from the breaches, so it
-  gets a row of its own in the findings table.
+  gets a row of its own in the findings table. Mark each step **agent** (a game or app check the
+  PR's author runs before merge: Brain account, game lock, a worktree build) or **owner** (it needs
+  the owner's eyes, ears or own setup, such as VEGAS 14 or a real non-QWERTY keyboard). Most steps
+  are agent steps; "needs the game" alone never makes one an owner step.
 - **Checked and fine:** what you checked that held, so the fix round does not re-check it.
 
 Write the report to `{{OUT}}` and hand back a short summary. The fix round then posts the PR's
