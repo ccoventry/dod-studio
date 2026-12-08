@@ -275,9 +275,9 @@ fn poll_hudelements() {
 
 fn describe_spectator_eye(on: bool) -> &'static str {
     if on {
-        "on: the in-eye camera drops to the ground for a prone player and eases through a crouch"
+        "on: the in-eye camera drops to the ground for a prone player, keeps his pitch while he crawls and eases through a crouch"
     } else {
-        "off: the in-eye camera uses the game's own heights"
+        "off: the in-eye camera uses the game's own heights and pitch"
     }
 }
 

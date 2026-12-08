@@ -121,6 +121,7 @@ is `analysis::repair`, run by `hl-demo-auditor --repair` and Studio (#15);
 | `sprint_viewmodel_probe` | What DoD does to the first-person viewmodel while a player sprints. |
 | `crosshair_pov_probe` | What the recording player was doing, as far as the crosshair rule cares (#310). |
 | `crouch_eye_probe` | Camera and origin heights through a crouch: the POV recorder's per frame, every player's `usehull` and gait per snapshot (#1144). |
+| `prone_crawl_probe` | Every frame's recorded view and every player's replicated origin, angles, hull and sequences, for laying a crawling player's own view beside the body pitch an HLTV camera is built from (#1892). |
 | `screen_shake_probe` | Every `ScreenShake` in a POV demo and the recorded eye offset and roll around it: how much of a grenade's shake is in the recorded view (#910). |
 | `shake_step_probe` | The recorded body, eye height, duck and shakes per frame over a stretch of the viewdemo clock; `--survey` counts stair steps and duck changes inside shakes, `--model` checks the client's stair smoothing worked out on every recorded frame against the recorded eye, `--hook` plays it as the hook does at given frame rates and counts its misses; builds `goldsrc-hooks/src/stair_smoothing.rs` in, so it checks the hook's own code (#1745). |
 | `forcehltv_pov_probe` | What a POV demo loses under `dem_forcehltv 1`, and when it holds another player (`FH_TRACK`) (#1452). |

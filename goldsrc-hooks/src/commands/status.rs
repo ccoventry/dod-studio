@@ -85,7 +85,7 @@ fn status_text() -> String {
             crosshair::status()
         ),
         format!(
-            "{SPEC_MATCH_POV_NAME} = {} -- viewmodel animations, the spectator crosshair, the prone and crouch eye height and the gun lowering, as the player's own recording has them",
+            "{SPEC_MATCH_POV_NAME} = {} -- viewmodel animations, the spectator crosshair, the prone and crouch eye height, the pitch while crawling and the gun lowering, as the player's own recording has them",
             bit(anim_fix::enabled())
         ),
         format!(
@@ -103,9 +103,12 @@ fn status_text() -> String {
             "spectator crosshair: {}",
             spectator_crosshair::status()
         ));
-        lines.push(format!("spectator eye height: {}", spectator_eye::status()));
         lines.push(format!(
-            "look-ahead (crouch ease, sprint let-go): {}",
+            "spectator eye height and crawl pitch: {}",
+            spectator_eye::status()
+        ));
+        lines.push(format!(
+            "look-ahead (crouch ease, sprint let-go, crawl pitch): {}",
             crate::lookahead::status()
         ));
         lines.push(format!("spectator gun: {}", crate::spectator_gun::status()));

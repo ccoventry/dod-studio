@@ -1,7 +1,8 @@
 //! The eye-height part of `ds_spec_match_pov`: the in-eye camera drops
 //! to the ground when the spectated player goes prone, as his own view does
 //! (issue #329), and goes into and out of a crouch at his own view's speed
-//! (issue #1144, [`crouch`]).
+//! (issue #1144, [`crouch`]). It also keeps his pitch while he crawls, where
+//! the server sends it as level (issue #1892, [`prone_pitch`]).
 //!
 //! ## DoD's in-eye camera has no prone case
 //!
@@ -61,14 +62,22 @@
 //! The small hull's float holds 18.0, -6.0 for a prone player, or the crouch
 //! ease's height; the standing one 22.0 or the ease's height
 //! ([`crouch`], issue #1144). The dead branch is untouched.
+//!
+//! The pitch is not patched: `V_GetInEyePos` reads it from the watched
+//! player's drawn angles (`cl_entity_t::angles`, `+0xb54`), so for a crawl
+//! the pitch [`prone_pitch`] works out is written there just before
+//! `V_CalcRefdef` and the engine's own value put back just after it, before
+//! his body is drawn.
 
 mod crouch;
+pub(crate) mod prone_pitch;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-use crate::engine::{self, RefParamsPartial};
+use crate::engine::{self, ClEntityS, RefParamsPartial};
 use crate::scan;
+use crate::setting::Cvar;
 
 /// `usehull` test, both `fadd`s and both returns, with the two addresses
 /// wildcarded. Unique in `client.dll`, and the same in both builds.
@@ -109,10 +118,43 @@ static PRONE: AtomicBool = AtomicBool::new(false);
 /// height on the last frame (for `ds_debug_status`).
 static EASING: AtomicBool = AtomicBool::new(false);
 
+/// Whether the camera filled in a crawling player's pitch on the last frame
+/// (for `ds_debug_status`).
+static FILLING_PITCH: AtomicBool = AtomicBool::new(false);
+/// `ex_interp`, looked up on first use.
+static EX_INTERP: Cvar = Cvar::new();
+/// `ex_interp`'s stock value, used until the cvar is found.
+const STOCK_INTERP_SECONDS: f32 = 0.1;
+
 thread_local! {
     /// The crouch ease. Only `before_calc_refdef` touches it, on the
     /// engine's thread, so a thread-local rather than a lock.
     static CROUCH: RefCell<crouch::CrouchEase> = const { RefCell::new(crouch::CrouchEase::new()) };
+    /// The crawling player's filled-in pitch (#1892), the same way.
+    static PRONE_PITCH: RefCell<prone_pitch::PronePitch> =
+        const { RefCell::new(prone_pitch::PronePitch::new()) };
+    /// The body pitch `before_calc_refdef` lent the in-eye camera, and the
+    /// entity it lent it to, for `after_calc_refdef` to put back.
+    static LENT_PITCH: Cell<Option<(*mut ClEntityS, f32)>> = const { Cell::new(None) };
+    /// What `log_crawl_pitch` last logged.
+    static CRAWL_LOG: RefCell<CrawlLog> = const {
+        RefCell::new(CrawlLog {
+            restarts: 0,
+            restart_logged_at: f64::NEG_INFINITY,
+            line: String::new(),
+            snapshots: 0,
+        })
+    };
+}
+
+/// What [`log_crawl_pitch`] last logged: the restart count and when a
+/// start-over was last logged, the line, and how many snapshots of this
+/// crawl.
+struct CrawlLog {
+    restarts: u32,
+    restart_logged_at: f64,
+    line: String,
+    snapshots: u32,
 }
 
 /// Whether these replicated fields say the player is prone.
@@ -322,6 +364,262 @@ pub unsafe fn before_calc_refdef(pparams: *const RefParamsPartial) {
             ))
         };
     }
+    fill_in_crawl_pitch(time);
+}
+
+/// Lends the in-eye camera the crawling player's filled-in pitch for this
+/// frame's `V_CalcRefdef` (issue #1892, [`prone_pitch`]): writes it into his
+/// entity's drawn angles, which `V_GetInEyePos` reads, and keeps the
+/// engine's value for [`after_calc_refdef`] to put back before anything
+/// draws his body. Stands down where the crouch ease does.
+fn fill_in_crawl_pitch(time: f64) {
+    let watched = crate::anim_fix::active()
+        .then(crate::spectator_target::in_eye_target)
+        .flatten()
+        .and_then(|target| watched_entity(target).map(|player| (target, player)));
+    let Some((target, player)) = watched else {
+        PRONE_PITCH.with(|hold| hold.borrow_mut().forget());
+        note_filling(false, time);
+        return;
+    };
+    // Safety: the engine's entity for this frame, non-null
+    // (`watched_entity`), on the engine's thread.
+    let entity = unsafe { &mut *player };
+    let logging = crate::anim_fix::LOG_HELD_MODELS.load(Ordering::Relaxed);
+    let (frame, is_new, pitch, filling, restarts, line) = PRONE_PITCH.with(|hold| {
+        let mut hold = hold.borrow_mut();
+        let (frame, is_new) = crawl_frame(&mut hold, time, target, entity);
+        let pitch = hold.body_pitch(&frame);
+        let line = logging.then(|| hold.describe_line());
+        (frame, is_new, pitch, hold.filling(), hold.restarts(), line)
+    });
+    note_filling(filling, time);
+    if let Some(line) = line {
+        let snapshot = is_new.then_some(CrawlSnapshot {
+            time: frame.newest.time,
+            msg_time: frame.newest.msg_time,
+            sent: frame.newest.pitch,
+            drawn: frame.drawn,
+            lent: pitch,
+        });
+        log_crawl_pitch(time, restarts, line, snapshot);
+    }
+    if let Some(pitch) = pitch {
+        LENT_PITCH.with(|lent| lent.set(Some((player, entity.angles.x))));
+        entity.angles.x = pitch;
+    }
+}
+
+/// What the crawl pitch works from this frame, and whether its newest
+/// snapshot is one `hold` has not noted. Starts `hold`'s frame first (a
+/// switch of player, a seek or a teleport starts it over), so a seek
+/// noticed on a frame that brings no new snapshot still has the one it
+/// holds judged afresh.
+fn crawl_frame(
+    hold: &mut prone_pitch::PronePitch,
+    time: f64,
+    target: i32,
+    entity: &ClEntityS,
+) -> (prone_pitch::Frame, bool) {
+    let state = &entity.curstate;
+    let drawn_origin = [entity.origin.x, entity.origin.y, entity.origin.z];
+    let view = crate::lookahead::timeline(f64::from(state.msg_time));
+    let clock_offset = view.as_ref().map(crate::lookahead::View::svc_offset);
+    hold.begin_frame(target, time, drawn_origin, clock_offset);
+    // The snapshot as the engine interpolates it: the position history's
+    // newest entry, its pitch as sent (`curstate`'s has been divided by -3,
+    // `engine/sdk.rs`).
+    let (history_time, history_origin, history_angles) = entity.newest_position();
+    let is_new = hold.is_new(target, history_time);
+    // `PRONE` is set from `HUD_Frame`, before this frame's packets are read,
+    // so a snapshot just in is judged from its own hull, body and gait. Only
+    // a new one is looked at: one already noted is skipped.
+    let labels = is_new.then(|| snapshot_labels(entity.model, state));
+    let newest = prone_pitch::Snapshot {
+        time: history_time,
+        msg_time: state.msg_time,
+        pitch: history_angles.x,
+        prone: labels.as_ref().is_some_and(|l| l.prone),
+        crawl_body: labels.as_ref().is_some_and(|l| l.crawl_body),
+        origin: [history_origin.x, history_origin.y],
+    };
+    // Only a snapshot sent as 0 needs the end of its run.
+    let resume = view
+        .as_ref()
+        .filter(|_| is_new && hold.wants_resume(&newest))
+        .and_then(|view| {
+            view.next_pitch_resume(target, newest.msg_time, prone_pitch::RESUME_AHEAD_SECONDS)
+        })
+        .map(|(time, pitch)| prone_pitch::Resume { time, pitch });
+    let frame = prone_pitch::Frame {
+        time,
+        interp: f64::from(ex_interp_seconds()),
+        target,
+        newest,
+        resume,
+        drawn: entity.angles.x,
+        drawn_origin,
+        clock_offset,
+    };
+    (frame, is_new)
+}
+
+/// One new snapshot of the watched player, for [`log_crawl_pitch`].
+struct CrawlSnapshot {
+    /// The position history's time for it (`curstate.animtime`).
+    time: f32,
+    msg_time: f32,
+    /// Body pitches: as sent, as the engine drew it, and as lent.
+    sent: f32,
+    drawn: f32,
+    lent: Option<f32>,
+}
+
+/// Per-snapshot crawl-pitch lines logged in one crawl at most: at up to 100
+/// updates a second they would bury the rest of the log. Start-overs and
+/// line changes are always logged.
+const CRAWL_LINES_PER_CRAWL: u32 = 100;
+/// Start-overs closer together than this are logged once.
+const RESTART_LOG_SECONDS: f64 = 1.0;
+
+/// Logs, under `ds_debug_log_weapon_model`, what the crawl pitch did this
+/// frame: a start-over (a seek or a teleport), a new line, and on each new
+/// snapshot (up to [`CRAWL_LINES_PER_CRAWL`] a crawl) the camera pitch the
+/// engine drew and the one lent, in view degrees (down positive): a picture
+/// can't judge a few degrees, a log can.
+fn log_crawl_pitch(time: f64, restarts: u32, line: String, snapshot: Option<CrawlSnapshot>) {
+    let view = prone_pitch::view_degrees;
+    let crawling = line != prone_pitch::NO_CRAWL;
+    let mut lines = Vec::new();
+    CRAWL_LOG.with(|logged| {
+        let mut logged = logged.borrow_mut();
+        // A stepped seek starts it over on every frame of its steps: one
+        // line a second says so.
+        if logged.restarts != restarts {
+            logged.restarts = restarts;
+            if (time - logged.restart_logged_at).abs() > RESTART_LOG_SECONDS {
+                logged.restart_logged_at = time;
+                lines.push(format!(
+                    "spectator_eye: crawl pitch starts over (a seek or a teleport) at {time:.3}"
+                ));
+            }
+        }
+        if logged.line != line {
+            lines.push(format!(
+                "spectator_eye: crawl pitch line {line} at {time:.3}"
+            ));
+            if !crawling {
+                logged.snapshots = 0;
+            }
+            logged.line = line;
+        }
+        let Some(s) = snapshot.filter(|s| crawling || s.lent.is_some()) else {
+            return;
+        };
+        logged.snapshots += 1;
+        if logged.snapshots <= CRAWL_LINES_PER_CRAWL {
+            lines.push(format!(
+                "spectator_eye: crawl pitch at {time:.3}: snapshot {:.3} (message {:.3}) sent {:.2}, drawn {:.2}, lent {}",
+                s.time,
+                s.msg_time,
+                view(s.sent),
+                view(s.drawn),
+                s.lent
+                    .map_or("nothing".to_string(), |lent| format!("{:.2}", view(lent)))
+            ));
+        } else if logged.snapshots == CRAWL_LINES_PER_CRAWL + 1 {
+            lines.push(format!(
+                "spectator_eye: crawl pitch: {CRAWL_LINES_PER_CRAWL} snapshots of this crawl logged; no more are until it ends"
+            ));
+        }
+    });
+    for line in lines {
+        unsafe { crate::debug::report(&line) };
+    }
+}
+
+/// What a snapshot's labels say for the crawl pitch.
+struct CrawlLabels {
+    /// Prone ([`is_prone`]).
+    prone: bool,
+    /// Gait `prone_forward` or body `get_down`: moving whatever his origin
+    /// does (`prone_pitch::sent_as_zero`).
+    crawl_body: bool,
+}
+
+/// Reads the labels of the model he is drawn with for this entity state.
+fn snapshot_labels(model: *mut engine::ModelSPartial, state: &engine::EntityStateS) -> CrawlLabels {
+    if model.is_null() {
+        return CrawlLabels {
+            prone: false,
+            crawl_body: false,
+        };
+    }
+    let label = |index: i32| crate::anim_fix::sequence_label(model, index.max(0) as usize);
+    let body = label(state.sequence);
+    let gait = label(state.gaitsequence);
+    let (body, gait) = (body.as_deref().unwrap_or(""), gait.as_deref().unwrap_or(""));
+    CrawlLabels {
+        prone: is_prone(state.usehull, body, gait),
+        crawl_body: gait == "prone_forward" || body == "get_down",
+    }
+}
+
+/// Puts back the body pitch [`fill_in_crawl_pitch`] lent the in-eye camera.
+/// Called from the `V_CalcRefdef` trampoline right after `client.dll`'s own
+/// `V_CalcRefdef`, on the engine's thread.
+pub fn after_calc_refdef() {
+    if let Some((player, drawn)) = LENT_PITCH.with(Cell::take) {
+        // Safety: the entity `fill_in_crawl_pitch` wrote this frame, which the
+        // engine keeps for the frame.
+        unsafe { (*player).angles.x = drawn };
+    }
+}
+
+/// The watched player's entity, or `None` for a bad index.
+fn watched_entity(target: i32) -> Option<*mut ClEntityS> {
+    let engfuncs = engine::engfuncs()?;
+    // Safety: the engine's own entity table; null for a bad index.
+    let player = unsafe { (engfuncs.get_entity_by_index)(target) };
+    (!player.is_null()).then_some(player)
+}
+
+/// How far behind the clock the engine draws entities: `ex_interp`, which
+/// the engine clamps every frame and writes back (`crate::ex_interp`).
+fn ex_interp_seconds() -> f32 {
+    if EX_INTERP.ptr().is_null()
+        && let Some(engfuncs) = engine::engfuncs()
+    {
+        // Safety: the engine's own cvar lookup, with a NUL-terminated name;
+        // the cvar it returns lives for the session.
+        let cvar = unsafe { (engfuncs.pfn_get_cvar_pointer)(c"ex_interp".as_ptr()) };
+        if !cvar.is_null() {
+            EX_INTERP.set(cvar);
+        }
+    }
+    EX_INTERP
+        .value()
+        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        .unwrap_or(STOCK_INTERP_SECONDS)
+}
+
+/// Keeps [`FILLING_PITCH`] and logs each change under
+/// `ds_debug_log_weapon_model`, like the stance lines.
+fn note_filling(filling: bool, time: f64) {
+    if FILLING_PITCH.swap(filling, Ordering::Relaxed) != filling
+        && crate::anim_fix::LOG_HELD_MODELS.load(Ordering::Relaxed)
+    {
+        unsafe {
+            crate::debug::report(&format!(
+                "spectator_eye: {} at {time:.3}",
+                if filling {
+                    "crawling -- the server sends his pitch as 0, the camera fills it in"
+                } else {
+                    "crawl pitch fill-in ended"
+                }
+            ))
+        };
+    }
 }
 
 /// The crouch ease's height for this frame, or `None` when the game's own
@@ -346,12 +644,7 @@ fn crouch_frame(time: f64) -> Option<f32> {
 
 /// What the ease needs from the watched player's entity this frame.
 fn watched_frame(time: f64, target: i32) -> Option<crouch::Frame> {
-    let engfuncs = engine::engfuncs()?;
-    // Safety: the engine's own entity table; null for a bad index.
-    let player = unsafe { (engfuncs.get_entity_by_index)(target) };
-    if player.is_null() {
-        return None;
-    }
+    let player = watched_entity(target)?;
     // Safety: non-null, and the engine keeps it for the frame.
     let player = unsafe { &*player };
     let snapshot = |state: &engine::EntityStateS| crouch::Snapshot {
@@ -374,22 +667,42 @@ fn watched_frame(time: f64, target: i32) -> Option<crouch::Frame> {
 
 /// One line for `ds_debug_status`.
 pub fn status() -> String {
-    if !PATCHED.load(Ordering::Relaxed) {
-        return "the in-eye camera uses the game's own heights (a prone player is seen from crouch height, and a crouch drops at once)".to_string();
-    }
-    format!(
-        "the in-eye camera drops to the ground for a prone player and eases through a crouch; right now they are {}{}",
-        if PRONE.load(Ordering::Relaxed) {
-            "prone"
-        } else {
-            "not prone"
-        },
-        if EASING.load(Ordering::Relaxed) {
-            ", mid-crouch"
-        } else {
-            ""
-        }
-    )
+    let heights = if PATCHED.load(Ordering::Relaxed) {
+        format!(
+            "drops to the ground for a prone player and eases through a crouch (right now they are {}{})",
+            if PRONE.load(Ordering::Relaxed) {
+                "prone"
+            } else {
+                "not prone"
+            },
+            if EASING.load(Ordering::Relaxed) {
+                ", mid-crouch"
+            } else {
+                ""
+            },
+        )
+    } else {
+        "uses the game's own heights (a prone player is seen from crouch height, and a crouch drops at once)".to_string()
+    };
+    let pitch = if !crate::anim_fix::active() {
+        "goes level while a prone player crawls, as the game does"
+    } else if FILLING_PITCH.load(Ordering::Relaxed) {
+        "keeps a crawling player's pitch (filling it in now)"
+    } else {
+        "keeps a crawling player's pitch (nobody crawling now)"
+    };
+    // The look-ahead's crawl ends are on the demo player's clock, which only
+    // `viewdemo` runs (`lookahead::timeline`).
+    let ends = if crate::anim_fix::active()
+        && crate::demo_seek::clock()
+            .filter(|clock| clock.active && !clock.loading)
+            .is_none()
+    {
+        ", holding the last pitch sent: turning to where he stops needs the demo player's clock (viewdemo), not running now"
+    } else {
+        ""
+    };
+    format!("the in-eye camera {heights}; it {pitch}{ends}")
 }
 
 #[cfg(test)]
