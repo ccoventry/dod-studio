@@ -9,6 +9,7 @@
 // a `.render_autosave.json` crash-recovery lockfile, and a wake lock held
 // for the batch's duration.
 
+use crate::render_custom_args_log::{log_custom_args_once, take_codec};
 use crate::render_export_dirs::LiveExportDirs;
 use crate::render_live_ffmpeg::{FfmpegInUse, LiveFfmpegPath, path_for_setting};
 use crate::render_live_resumable::LiveResumable;
@@ -868,7 +869,7 @@ fn apply_render_update(
             // plays, for the log lines and the batch's totals (#1864).
             let mut stats = RenderStats::default();
             let mut outcome_seen: Option<RenderOutcome> = None;
-            let mut codec_id = String::new();
+            let (mut codec_label, mut custom_args) = (String::new(), None::<String>);
             {
                 let mut guard = lock_or_recover(jobs);
                 if let Some(job) = guard.iter_mut().find(|j| j.id == id) {
@@ -880,7 +881,7 @@ fn apply_render_update(
                         .take()
                         .map(|clock| clock.elapsed().as_millis() as u64);
                     stats = ended_render_stats(job, success, took_ms, resumable);
-                    codec_id = job.codec.to_str_id().to_string();
+                    (codec_label, custom_args) = take_codec(&job.codec, &job.custom_codec_args);
                     if let Some(started) = job.current_attempt.take() {
                         let outcome = if success {
                             RenderOutcome::Finished
@@ -966,6 +967,7 @@ fn apply_render_update(
                     &e,
                 ));
             }
+            log_custom_args_once(custom_args.as_deref());
             if let Some((take_folder, base_name, clip_type, _)) = &just_finished {
                 let key = take_key(std::path::Path::new(take_folder));
                 let content_hash = finished_attempt
@@ -978,7 +980,7 @@ fn apply_render_update(
                     take_folder,
                     base_name,
                     clip_type,
-                    &codec_id,
+                    &codec_label,
                     &stats,
                 ));
                 let _ = app.emit(
@@ -999,7 +1001,7 @@ fn apply_render_update(
                     &id,
                     base_name,
                     err_log.as_deref().unwrap_or("(no error log)"),
-                    &codec_id,
+                    &codec_label,
                     &stats,
                 ));
             }
