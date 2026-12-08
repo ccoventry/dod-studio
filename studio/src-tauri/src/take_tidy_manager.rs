@@ -135,49 +135,68 @@ pub async fn find_json_only_take_folders(
     let protected = capture_dirs(&settings);
     LOOK_CANCEL.store(false, Ordering::Relaxed);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        refuse_while_capturing(&app)?;
-        let started = Instant::now();
-        log_markdown(&msg::looking(Path::new(&root).display()));
+        let capturing = a_capture_may_be_running(&app);
         let mut progress = Progress::new(app, Step::Looking, 0);
         let mut checked = 0;
-        let plan = find_json_only_folders(Path::new(&root), &protected, &LOOK_CANCEL, |n| {
+        let found = look(Path::new(&root), &protected, capturing, |n| {
             checked = n;
             progress.report(n, false);
         });
-        progress.report(checked, true);
-        let plan = match plan {
-            Ok(plan) => plan,
-            Err(TidyError::Cancelled) => {
-                log_markdown(&msg::look_cancelled(checked, started.elapsed().as_millis()));
-                return Ok(FoundTakeFolders::cancelled(checked));
-            }
-            Err(e) => {
-                log_markdown(&msg::look_failed(&e));
-                return Err(e.to_string());
-            }
-        };
-        let (folders, planned) = split_off_planned(plan.folders);
-        let left_alone: Vec<String> = plan
-            .left_alone
-            .iter()
-            .map(ToString::to_string)
-            .chain(planned.iter().map(|f| msg::skipped_planned(f.display())))
-            .collect();
-        log_markdown(&msg::found(
-            folders.len(),
-            left_alone.len(),
-            plan.folders_checked,
-            started.elapsed().as_millis(),
-        ));
-        Ok(FoundTakeFolders {
-            folders: folders.iter().map(|f| f.display().to_string()).collect(),
-            left_alone,
-            folders_checked: plan.folders_checked,
-            records_folder: records_folder(),
-            cancelled: false,
-        })
+        if checked > 0 {
+            progress.report(checked, true);
+        }
+        found
     }))
     .await
+}
+
+/// The look, once Studio has said whether a capture may be running: refused
+/// (and logged) before anything is read when one may.
+fn look(
+    root: &Path,
+    protected: &[PathBuf],
+    capture_may_be_running: bool,
+    mut on_checked: impl FnMut(usize),
+) -> Result<FoundTakeFolders, String> {
+    refuse_while_capturing(capture_may_be_running)?;
+    let started = Instant::now();
+    log_markdown(&msg::looking(root.display()));
+    let mut checked = 0;
+    let plan = find_json_only_folders(root, protected, &LOOK_CANCEL, |n| {
+        checked = n;
+        on_checked(n);
+    });
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(TidyError::Cancelled) => {
+            log_markdown(&msg::look_cancelled(checked, started.elapsed().as_millis()));
+            return Ok(FoundTakeFolders::cancelled(checked));
+        }
+        Err(e) => {
+            log_markdown(&msg::look_failed(&e));
+            return Err(e.to_string());
+        }
+    };
+    let (folders, planned) = split_off_planned(plan.folders);
+    let left_alone: Vec<String> = plan
+        .left_alone
+        .iter()
+        .map(ToString::to_string)
+        .chain(planned.iter().map(|f| msg::skipped_planned(f.display())))
+        .collect();
+    log_markdown(&msg::found(
+        folders.len(),
+        left_alone.len(),
+        plan.folders_checked,
+        started.elapsed().as_millis(),
+    ));
+    Ok(FoundTakeFolders {
+        folders: folders.iter().map(|f| f.display().to_string()).collect(),
+        left_alone,
+        folders_checked: plan.folders_checked,
+        records_folder: records_folder(),
+        cancelled: false,
+    })
 }
 
 /// Stops a running look at its next folder; it then resolves as cancelled.
@@ -202,7 +221,7 @@ pub async fn tidy_json_only_take_folders(
     }
     let protected = capture_dirs(&settings);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        refuse_while_capturing(&app)?;
+        refuse_while_capturing(a_capture_may_be_running(&app))?;
         let started = Instant::now();
         let root = PathBuf::from(root);
         log_markdown(&msg::tidying(folders.len(), root.display()));
@@ -240,10 +259,11 @@ pub async fn tidy_json_only_take_folders(
 }
 
 /// Refuses (and logs) while a capture batch of this Studio runs or a game
-/// with HLAE in it is open: a batch writes into its session folders, and a
-/// game left open may be one Studio isn't watching after a restart (#545).
-fn refuse_while_capturing(app: &AppHandle) -> Result<(), String> {
-    if a_capture_may_be_running(app) {
+/// with HLAE in it is open (`a_capture_may_be_running`): a batch writes into
+/// its session folders, and a game left open may be one Studio isn't
+/// watching after a restart (#545).
+fn refuse_while_capturing(capture_may_be_running: bool) -> Result<(), String> {
+    if capture_may_be_running {
         log_markdown(&msg::failed(msg::CAPTURE_MAY_BE_RUNNING));
         return Err(msg::CAPTURE_MAY_BE_RUNNING.to_string());
     }
@@ -289,6 +309,18 @@ fn result_of(run: TidyRun, planned: &[PathBuf]) -> TidyTakeFoldersResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The look is refused before it reads anything while a capture may be
+    /// running, so nobody waits for a look only to be refused at the end.
+    #[test]
+    fn the_look_is_refused_before_it_starts_while_a_capture_may_be_running() {
+        // A folder that isn't there: a look that ran would fail differently.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("take_tidy_no_such_folder");
+        let mut looked = 0;
+        let refused = look(&root, &[], true, |_| looked += 1);
+        assert_eq!(refused.unwrap_err(), msg::CAPTURE_MAY_BE_RUNNING);
+        assert_eq!(looked, 0, "no folder was looked in");
+    }
 
     #[test]
     fn a_planned_batch_s_folder_is_left_alone_not_failed() {

@@ -13,10 +13,43 @@ pub fn is_a_link(folder: impl Display) -> String {
     format!("{folder} is a link or junction; pick the folder it points to")
 }
 
+pub fn in_a_system_folder(folder: impl Display) -> String {
+    format!(
+        "{folder} is in the Recycle Bin or System Volume Information; pick a folder outside them"
+    )
+}
+
+pub fn link_left_alone(folder: impl Display) -> String {
+    format!("{folder} is a link or junction, so it was left alone")
+}
+
+pub fn destinations(folder: impl Display) -> String {
+    format!("{folder} is a Destinations folder, so it was left alone")
+}
+
+pub fn shares_its_block(folder: impl Display) -> String {
+    format!(
+        "{folder}: the folder above it holds other things too, and its record would answer for them, so it was left alone; {BY_HAND}"
+    )
+}
+
+/// The way out offered for a folder whose record can't be kept.
+const BY_HAND: &str = "delete the folder by hand if you don't need its history";
+
 pub fn record_conflict(folder: impl Display) -> String {
     format!(
-        "{folder}: another take's record is kept for the same take folder, and this one would replace it, so it was left alone"
+        "{folder}: a different record is already kept for this folder, so it was left alone; {BY_HAND}"
     )
+}
+
+pub fn record_shared(folder: impl Display) -> String {
+    format!(
+        "{folder}: this folder's record would share its place in app data with a different one, so it was left alone; {BY_HAND}"
+    )
+}
+
+pub fn read_only_folder(folder: impl Display) -> String {
+    format!("{folder}: the folder is read-only, so it was left alone")
 }
 
 pub fn record_not_read_back(folder: impl Display) -> String {
@@ -83,7 +116,31 @@ mod tests {
         );
         assert_eq!(
             record_conflict("f"),
-            "f: another take's record is kept for the same take folder, and this one would replace it, so it was left alone"
+            "f: a different record is already kept for this folder, so it was left alone; delete the folder by hand if you don't need its history"
+        );
+        assert_eq!(
+            record_shared("f"),
+            "f: this folder's record would share its place in app data with a different one, so it was left alone; delete the folder by hand if you don't need its history"
+        );
+        assert_eq!(
+            shares_its_block("f"),
+            "f: the folder above it holds other things too, and its record would answer for them, so it was left alone; delete the folder by hand if you don't need its history"
+        );
+        assert_eq!(
+            in_a_system_folder("f"),
+            "f is in the Recycle Bin or System Volume Information; pick a folder outside them"
+        );
+        assert_eq!(
+            link_left_alone("f"),
+            "f is a link or junction, so it was left alone"
+        );
+        assert_eq!(
+            destinations("f"),
+            "f is a Destinations folder, so it was left alone"
+        );
+        assert_eq!(
+            read_only_folder("f"),
+            "f: the folder is read-only, so it was left alone"
         );
         assert_eq!(
             record_not_read_back("f"),

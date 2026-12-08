@@ -11,10 +11,12 @@
 //! What may go is narrow on purpose: a real folder strictly inside the folder
 //! the user picked, holding exactly one entry, a `dodstudio_take.json` this
 //! build can read. A folder holding anything else is never touched; one whose
-//! file or folder is read-only, whose file can't be read, or whose record
-//! would replace another take's is left alone and listed, so the user sees
-//! why. Never a Destinations folder (under any spelling), never the picked
-//! folder itself, never the Recycle Bin or System Volume Information.
+//! file or folder is read-only, whose file can't be read, whose record would
+//! replace another, or a `take*` folder whose block holds anything else is
+//! left alone and listed, so the user sees why. Never a Destinations folder
+//! (under any spelling), never the picked folder itself, never the Recycle
+//! Bin or System Volume Information. An empty folder whose record is kept
+//! already (a run stopped between its two deletes) is finished too.
 //!
 //! Two steps, so the confirm can show what will happen first:
 //! `find_json_only_folders` only reads; `tidy_folders` checks each folder
@@ -43,23 +45,38 @@ pub enum TidyError {
     /// The picked folder is a link or junction: the user picks the folder it
     /// points to instead.
     IsALink(PathBuf),
-    /// A folder to tidy isn't strictly inside the picked folder, is a link,
-    /// or is a Destinations folder.
+    /// The picked folder is the Recycle Bin, System Volume Information, or a
+    /// folder inside one.
+    InASystemFolder(PathBuf),
+    /// A folder to tidy isn't strictly inside the picked folder.
     OutsideRoot { folder: PathBuf, root: PathBuf },
+    /// A folder to tidy is a link or junction: what it points to is never
+    /// deleted through it.
+    LinkLeftAlone(PathBuf),
+    /// A folder to tidy is a Destinations folder.
+    Destinations(PathBuf),
     /// The folder holds something besides its `dodstudio_take.json` now.
     NoLongerJsonOnly(PathBuf),
-    /// Its `dodstudio_take.json`, or the folder, is read-only: someone marked
-    /// it so, and Studio never flips that.
+    /// A `take*` folder whose block folder holds something else too (another
+    /// take, the block's own file): its record is kept under the block, so it
+    /// would answer for the rest of the block's takes.
+    SharesItsBlock(PathBuf),
+    /// Its `dodstudio_take.json` is read-only: someone marked it so, and
+    /// Studio never flips that.
     ReadOnly(PathBuf),
+    /// The folder is read-only.
+    ReadOnlyFolder(PathBuf),
     /// Its `dodstudio_take.json` isn't one this build can read, so no record
     /// could hold what it says.
     Unreadable(PathBuf),
     /// The folder can't be listed.
     CantBeListed(PathBuf),
-    /// Its record would replace a different one kept for the same block (two
-    /// `take*` folders in one block, or a block's own file after its
-    /// `take0000`'s): one history would be deleted with no copy kept.
+    /// A different record is already kept for its block: keeping this one
+    /// would delete that history with no copy kept.
     RecordConflict(PathBuf),
+    /// Another folder found in the same look keeps its record in the same
+    /// place (two spellings of one block on a case-sensitive folder).
+    RecordShared(PathBuf),
     /// The record couldn't be written to app data; nothing was removed.
     KeepRecord {
         folder: PathBuf,
@@ -90,14 +107,20 @@ impl std::fmt::Display for TidyError {
             Self::NotAFullPath(folder) => msg::not_a_full_path(folder.display()),
             Self::NotAFolder(folder) => msg::not_a_folder(folder.display()),
             Self::IsALink(folder) => msg::is_a_link(folder.display()),
+            Self::InASystemFolder(folder) => msg::in_a_system_folder(folder.display()),
             Self::OutsideRoot { folder, root } => {
                 msg::outside_the_picked_folder(folder.display(), root.display())
             }
+            Self::LinkLeftAlone(folder) => msg::link_left_alone(folder.display()),
+            Self::Destinations(folder) => msg::destinations(folder.display()),
             Self::NoLongerJsonOnly(folder) => msg::no_longer_json_only(folder.display()),
+            Self::SharesItsBlock(folder) => msg::shares_its_block(folder.display()),
             Self::ReadOnly(folder) => msg::read_only(folder.display()),
+            Self::ReadOnlyFolder(folder) => msg::read_only_folder(folder.display()),
             Self::Unreadable(folder) => msg::unreadable(folder.display()),
             Self::CantBeListed(folder) => msg::cant_be_listed(folder.display()),
             Self::RecordConflict(folder) => msg::record_conflict(folder.display()),
+            Self::RecordShared(folder) => msg::record_shared(folder.display()),
             Self::KeepRecord { folder, source } => {
                 msg::could_not_keep_record(folder.display(), source)
             }
@@ -157,6 +180,7 @@ pub fn find_json_only_folders(
     check_root(root)?;
     let mut plan = TidyPlan::default();
     let mut found: Vec<(PathBuf, SessionMeta)> = Vec::new();
+    let mut leftovers: Vec<PathBuf> = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
@@ -172,28 +196,66 @@ pub fn find_json_only_folders(
                 continue;
             }
         };
-        if let Some(file) = &listing.only_take_file
-            && dir != root
-            && !is_protected(&dir, protected)
-        {
-            match check_may_go(&dir, root).and_then(|()| read_take_file(&dir, file)) {
-                Ok((meta, _)) => found.push((dir.clone(), meta)),
-                Err(why) => plan.left_alone.push(why),
+        if dir != root && !is_protected(&dir, protected) {
+            if let Some(file) = &listing.only_take_file {
+                match check_may_go(&dir, root)
+                    .and_then(|()| check_own_block(&dir))
+                    .and_then(|()| read_take_file(&dir, file))
+                {
+                    Ok((meta, _)) => found.push((dir.clone(), meta)),
+                    Err(why) => plan.left_alone.push(why),
+                }
+            } else if listing.is_empty && is_leftover(&dir, root) {
+                leftovers.push(dir.clone());
             }
         }
         stack.extend(listing.subfolders);
     }
     let (folders, conflicts) = split_off_record_conflicts(found);
     plan.folders = folders;
+    plan.folders.extend(leftovers);
     plan.left_alone.extend(conflicts);
     plan.folders.sort();
     Ok(plan)
 }
 
-/// The picked folder must be a full path to a real folder.
+/// An empty folder whose record is kept already: a run stopped (Studio
+/// closed, a crash) after deleting its file and before removing it. The
+/// next run finishes it; no record is written.
+fn is_leftover(folder: &Path, root: &Path) -> bool {
+    let block = take_record::block_folder_of(folder).unwrap_or(folder);
+    check_may_go(folder, root).is_ok()
+        && check_own_block(folder).is_ok()
+        && take_record::read(block).is_some()
+}
+
+/// A `take*` folder's record is kept under its block folder, so it may go
+/// only when the block holds nothing but it: otherwise the record would
+/// answer for the block's other takes, or hide behind the block's own file.
+fn check_own_block(folder: &Path) -> Result<(), TidyError> {
+    let Some(block) = take_record::block_folder_of(folder).filter(|b| *b != folder) else {
+        return Ok(());
+    };
+    let only_this = std::fs::read_dir(block).is_ok_and(|entries| entries.take(2).count() == 1);
+    if !only_this {
+        return Err(TidyError::SharesItsBlock(folder.to_path_buf()));
+    }
+    Ok(())
+}
+
+/// The picked folder must be a full path to a real folder, not in the
+/// Recycle Bin or System Volume Information.
 fn check_root(root: &Path) -> Result<(), TidyError> {
     if !root.is_absolute() {
         return Err(TidyError::NotAFullPath(root.to_path_buf()));
+    }
+    let in_a_system_folder = root.components().any(|part| {
+        SYSTEM_FOLDERS
+            .iter()
+            .any(|s| part.as_os_str().eq_ignore_ascii_case(s))
+    });
+    if in_a_system_folder {
+        return Err(TidyError::InASystemFolder(root.to_path_buf()));
     }
     if std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(TidyError::IsALink(root.to_path_buf()));
@@ -204,33 +266,30 @@ fn check_root(root: &Path) -> Result<(), TidyError> {
     Ok(())
 }
 
-/// The found folders whose record can be kept, and a `RecordConflict` for
-/// each one whose record would share a block with another found folder, or
-/// replace a different record already kept for its block.
+/// The found folders whose record can be kept, a `RecordShared` for each one
+/// whose record would land where another found folder's does, and a
+/// `RecordConflict` for each one that would replace a different record
+/// already kept for its block.
 fn split_off_record_conflicts(
     found: Vec<(PathBuf, SessionMeta)>,
 ) -> (Vec<PathBuf>, Vec<TidyError>) {
     let mut per_block: HashMap<String, usize> = HashMap::new();
     for (folder, _) in &found {
-        *per_block.entry(block_key(folder)).or_default() += 1;
+        *per_block.entry(take_record::block_key(folder)).or_default() += 1;
     }
     let mut folders = Vec::new();
     let mut conflicts = Vec::new();
     for (folder, meta) in found {
-        let shared = per_block.get(&block_key(&folder)).is_some_and(|&n| n > 1);
-        if shared || replaces_another_record(&folder, &meta) {
+        let key = take_record::block_key(&folder);
+        if per_block.get(&key).is_some_and(|&n| n > 1) {
+            conflicts.push(TidyError::RecordShared(folder));
+        } else if replaces_another_record(&folder, &meta) {
             conflicts.push(TidyError::RecordConflict(folder));
         } else {
             folders.push(folder);
         }
     }
     (folders, conflicts)
-}
-
-/// The block a folder's record is kept under, spelled as records key it.
-fn block_key(folder: &Path) -> String {
-    let block = take_record::block_folder_of(folder).unwrap_or(folder);
-    block.to_string_lossy().replace('\\', "/").to_lowercase()
 }
 
 /// Whether a record already kept for `folder`'s block says something other
@@ -256,10 +315,18 @@ pub fn tidy_folders(
     let mut run = TidyRun::default();
     let mut emptied: Vec<PathBuf> = Vec::new();
     for (i, folder) in folders.iter().enumerate() {
+        // Gone since the look (deleted by hand, or named twice): nothing
+        // left to do, and nothing failed.
+        let gone = std::fs::symlink_metadata(folder)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        if gone {
+            on_done(i + 1);
+            continue;
+        }
         match tidy_folder(folder, root, protected) {
-            Ok(()) => {
+            Ok(kept_now) => {
                 run.tidied.folders_removed += 1;
-                run.tidied.records_kept += 1;
+                run.tidied.records_kept += usize::from(kept_now);
                 for parent in parents_to_remove(folder, root, protected) {
                     if !emptied.iter().any(|p| take_record::same_folder(p, &parent)) {
                         emptied.push(parent);
@@ -293,19 +360,23 @@ pub fn tidy_folders(
 }
 
 /// Keeps the record of one folder holding only `dodstudio_take.json`, reads
-/// it back, then deletes the file and the folder. Checked again here, under
-/// the history lock so no render history write slips in between the read and
-/// the delete.
-fn tidy_folder(folder: &Path, root: &Path, protected: &[PathBuf]) -> Result<(), TidyError> {
+/// it back, then deletes the file and the folder; for an empty folder whose
+/// record is kept already (`is_leftover`), only removes the folder. Whether
+/// a record was written now. Checked again here, under the history lock so
+/// no render history write slips in between the read and the delete.
+fn tidy_folder(folder: &Path, root: &Path, protected: &[PathBuf]) -> Result<bool, TidyError> {
     if is_protected(folder, protected) {
-        return Err(TidyError::OutsideRoot {
-            folder: folder.to_path_buf(),
-            root: root.to_path_buf(),
-        });
+        return Err(TidyError::Destinations(folder.to_path_buf()));
     }
     check_may_go(folder, root)?;
-    take_meta::with_history_lock(|| {
+    let kept_now = take_meta::with_history_lock(|| {
         let listing = list(folder).map_err(|_| TidyError::CantBeListed(folder.to_path_buf()))?;
+        check_own_block(folder)?;
+        // Keyed as every reader asks: a `take0000`'s record is its block's.
+        let block = take_record::block_folder_of(folder).unwrap_or(folder);
+        if listing.is_empty && take_record::read(block).is_some() {
+            return Ok(false);
+        }
         let Some(file) = listing.only_take_file else {
             return Err(TidyError::NoLongerJsonOnly(folder.to_path_buf()));
         };
@@ -313,30 +384,37 @@ fn tidy_folder(folder: &Path, root: &Path, protected: &[PathBuf]) -> Result<(), 
         if replaces_another_record(folder, &meta) {
             return Err(TidyError::RecordConflict(folder.to_path_buf()));
         }
-        // Keyed as every reader asks: a `take0000`'s record is its block's.
-        let block = take_record::block_folder_of(folder).unwrap_or(folder);
-        take_record::keep_file(block, &meta, original).map_err(|source| TidyError::KeepRecord {
-            folder: folder.to_path_buf(),
-            source,
+        take_record::keep_file(block, &meta, original.clone()).map_err(|source| {
+            TidyError::KeepRecord {
+                folder: folder.to_path_buf(),
+                source,
+            }
         })?;
-        if take_record::read(block).as_ref() != Some(&meta) {
+        let read_back = take_record::read(block).as_ref() == Some(&meta)
+            && take_record::read_original(block).as_ref() == Some(&original);
+        if !read_back {
             return Err(TidyError::RecordNotReadBack(folder.to_path_buf()));
         }
         std::fs::remove_file(&file).map_err(|source| TidyError::RemoveFile {
             folder: folder.to_path_buf(),
             source,
-        })
+        })?;
+        Ok(true)
     })?;
     std::fs::remove_dir(folder).map_err(|source| TidyError::RemoveFolder {
         folder: folder.to_path_buf(),
         source,
-    })
+    })?;
+    Ok(kept_now)
 }
 
 /// The one rule the look and the tidy share for where a folder may go from:
 /// a real folder strictly inside the picked folder.
 fn check_may_go(folder: &Path, root: &Path) -> Result<(), TidyError> {
-    if is_link(folder) || !strictly_inside(folder, &[root.to_path_buf()]) {
+    if is_link(folder) {
+        return Err(TidyError::LinkLeftAlone(folder.to_path_buf()));
+    }
+    if !strictly_inside(folder, &[root.to_path_buf()]) {
         return Err(TidyError::OutsideRoot {
             folder: folder.to_path_buf(),
             root: root.to_path_buf(),
@@ -388,6 +466,8 @@ struct Listing {
     /// The folder's `dodstudio_take.json`, when that regular file is the
     /// only entry in it.
     only_take_file: Option<PathBuf>,
+    /// The folder holds nothing at all.
+    is_empty: bool,
 }
 
 fn list(dir: &Path) -> std::io::Result<Listing> {
@@ -411,6 +491,7 @@ fn list(dir: &Path) -> std::io::Result<Listing> {
     Ok(Listing {
         subfolders,
         only_take_file: take_file.filter(|_| entries == 1),
+        is_empty: entries == 0,
     })
 }
 
@@ -423,8 +504,11 @@ fn read_take_file(
 ) -> Result<(SessionMeta, serde_json::Value), TidyError> {
     let unreadable = || TidyError::Unreadable(folder.to_path_buf());
     let read_only = |path: &Path| std::fs::metadata(path).map(|m| m.permissions().readonly());
-    if read_only(file).map_err(|_| unreadable())? || read_only(folder).unwrap_or(true) {
+    if read_only(file).map_err(|_| unreadable())? {
         return Err(TidyError::ReadOnly(folder.to_path_buf()));
+    }
+    if read_only(folder).map_err(|_| TidyError::CantBeListed(folder.to_path_buf()))? {
+        return Err(TidyError::ReadOnlyFolder(folder.to_path_buf()));
     }
     let meta = match take_meta::read_exact(&[folder]) {
         Ok(Some(meta)) => meta,

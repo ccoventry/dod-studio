@@ -46,10 +46,10 @@ describe('Tidy Take Folders: what it shows (#1527)', () => {
   });
 
   it('the confirm lists every folder that goes, then every one left alone and why', () => {
-    const content = confirmContent({ folders: [A, B], left_alone: [BROKEN], records_folder: 'C:\AppData\dod-studio\take_records' }, ROOT);
+    const content = confirmContent({ folders: [A, B], left_alone: [BROKEN], records_folder: 'C:\\AppData\\dod-studio\\take_records' }, ROOT);
     expect(content.title).toBe('Tidy 2 Take Folders');
     expect(content.message).toContain(`These 2 folders in ${ROOT}`);
-    expect(content.message).toContain("record (render history, capture rate) is kept in Studio's app data (C:\AppData\dod-studio\take_records)");
+    expect(content.message).toContain("record (render history, capture rate) is kept in Studio's app data (C:\\AppData\\dod-studio\\take_records)");
     expect(content.details.map((d) => d.secondary)).toEqual([A, B, BROKEN]);
     expect(content.details[2].primary).toBe('Left alone');
     expect(content.footer).toContain('1 more folder is left alone');
