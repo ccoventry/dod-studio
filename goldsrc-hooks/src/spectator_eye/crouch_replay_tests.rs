@@ -11,6 +11,9 @@
 //!
 //!     cargo test --release -p goldsrc-hooks --lib crouch_replay -- --ignored --nocapture
 //!
+//! A second ignored test, [`crouch_motion_split_over_real_hltv_demos`],
+//! re-measures the survey behind [`CROUCH_MOTION_LIMIT`].
+//!
 //! Demos come from `DOD_ANALYSIS_DEMOS` (one or more folders, `;`-separated),
 //! else the PRE and POST installs' `dod` folders. Each of [`DEMOS`] found in
 //! one of them is read; the test fails when none is.
@@ -527,4 +530,199 @@ fn crouch_replay_over_real_hltv_demos() {
             on.off_povs_curve
         );
     }
+}
+
+/// The demos behind [`CROUCH_MOTION_LIMIT`] (#1900): [`DEMOS`] and these 4,
+/// 17 HLTV demos of 106 players.
+const MOTION_SURVEY_EXTRA: [&str; 4] = [
+    "wsod25_ply2_m1_h1_hltv.dem",
+    "wsod25_ply2_m1_h2_hltv.dem",
+    "wsod25_ply2_m2_h1_hltv.dem",
+    "philan_day3_hltv-semis-dice_vs_icyhot_armory_half1.dem",
+];
+
+/// The origin's motion in the snapshot before snapshot `k - 1`, as
+/// [`is_ground_flip`] takes it out of the step: 0 across a gap.
+fn motion_before_flip(s: &[Snap], k: usize) -> f32 {
+    match k.checked_sub(2) {
+        Some(o) if s[k - 1].t - s[o].t <= SNAPSHOT_GAP_SECONDS => s[k - 1].z - s[o].z,
+        _ => 0.0,
+    }
+}
+
+/// [`is_ground_flip`]'s step test without the motion limit: what the ease
+/// read before #1900.
+fn step_test_alone(s: &[Snap], k: usize) -> bool {
+    if s[k].t - s[k - 1].t > SNAPSHOT_GAP_SECONDS {
+        return false;
+    }
+    let expected = if s[k].small { -HULL_STEP } else { HULL_STEP };
+    ((s[k].z - s[k - 1].z - motion_before_flip(s, k)) - expected).abs() <= STEP_TOLERANCE
+}
+
+/// The median gap between a demo's snapshots of one player, gaps over
+/// [`SNAPSHOT_GAP_SECONDS`] left out.
+fn median_snapshot_interval(streams: &[(String, Vec<Snap>)]) -> f32 {
+    let mut gaps: Vec<f32> = streams
+        .iter()
+        .flat_map(|(_, s)| s.windows(2).map(|w| w[1].t - w[0].t))
+        .filter(|&dt| dt > 0.0 && dt <= SNAPSHOT_GAP_SECONDS)
+        .collect();
+    if gaps.is_empty() {
+        return 0.0;
+    }
+    gaps.sort_by(f32::total_cmp);
+    gaps[gaps.len() / 2]
+}
+
+/// Whether the origin falls more than 15 below snapshot `k` within 0.3 s.
+fn falls_after(s: &[Snap], k: usize) -> bool {
+    s[k..]
+        .iter()
+        .take_while(|n| n.t - s[k].t <= 0.3)
+        .any(|n| n.z < s[k].z - 15.0)
+}
+
+/// What the motion limit does to one demo's flips that the step test alone
+/// reads as on the ground.
+#[derive(Default)]
+struct MotionSplit {
+    /// Flips into the small hull: kept (with the most motion before one) and
+    /// dropped by the limit (with the least and the most).
+    downs: u32,
+    kept: u32,
+    kept_most: f32,
+    dropped: u32,
+    dropped_least: f32,
+    dropped_most: f32,
+    /// Dropped after a pop from standing, and how many of those then fall
+    /// more than 15 within 0.3 s.
+    after_a_pop: u32,
+    then_fall: u32,
+    /// Dropped one snapshot after a stand-up, the hull small two back.
+    after_a_stand_up: u32,
+    /// Kept crouches that then fall more than 15 within 0.3 s.
+    kept_then_fall: u32,
+    /// Stand-ups after more motion than the limit, which keep the step test.
+    stand_ups_past_the_limit: u32,
+}
+
+impl MotionSplit {
+    fn of(streams: &[(String, Vec<Snap>)]) -> Self {
+        let mut m = MotionSplit {
+            dropped_least: f32::MAX,
+            ..Default::default()
+        };
+        for (_, s) in streams {
+            for k in 1..s.len() {
+                if s[k].small == s[k - 1].small || !step_test_alone(s, k) {
+                    continue;
+                }
+                let motion = motion_before_flip(s, k).abs();
+                if !s[k].small {
+                    m.stand_ups_past_the_limit += u32::from(motion > CROUCH_MOTION_LIMIT);
+                    continue;
+                }
+                m.downs += 1;
+                if ground_flip_at(s, k) {
+                    m.kept += 1;
+                    m.kept_most = m.kept_most.max(motion);
+                    m.kept_then_fall += u32::from(falls_after(s, k));
+                    continue;
+                }
+                m.dropped += 1;
+                m.dropped_least = m.dropped_least.min(motion);
+                m.dropped_most = m.dropped_most.max(motion);
+                if k >= 2 && s[k - 2].small {
+                    m.after_a_stand_up += 1;
+                } else {
+                    m.after_a_pop += 1;
+                    m.then_fall += u32::from(falls_after(s, k));
+                }
+            }
+        }
+        m
+    }
+
+    fn add(&mut self, o: &MotionSplit) {
+        self.downs += o.downs;
+        self.kept += o.kept;
+        self.kept_most = self.kept_most.max(o.kept_most);
+        self.dropped += o.dropped;
+        self.dropped_least = self.dropped_least.min(o.dropped_least);
+        self.dropped_most = self.dropped_most.max(o.dropped_most);
+        self.after_a_pop += o.after_a_pop;
+        self.then_fall += o.then_fall;
+        self.after_a_stand_up += o.after_a_stand_up;
+        self.kept_then_fall += o.kept_then_fall;
+        self.stand_ups_past_the_limit += o.stand_ups_past_the_limit;
+    }
+
+    fn print(&self, label: &str, interval: Option<f32>) {
+        let interval = interval.map_or(String::new(), |i| format!("{i:.4} s"));
+        println!(
+            "{label}\t{interval}\t{}\t{}\t{:.2}\t{}\t{:.2}-{:.2}\t{}\t{}\t{}\t{}\t{}",
+            self.downs,
+            self.kept,
+            self.kept_most,
+            self.dropped,
+            if self.dropped == 0 {
+                0.0
+            } else {
+                self.dropped_least
+            },
+            self.dropped_most,
+            self.after_a_pop,
+            self.then_fall,
+            self.after_a_stand_up,
+            self.kept_then_fall,
+            self.stand_ups_past_the_limit
+        );
+    }
+}
+
+/// The survey behind [`CROUCH_MOTION_LIMIT`], re-measured: for each demo its
+/// median snapshot interval (the limit is per snapshot) and how the flips
+/// the step test alone reads as on the ground split by the motion before
+/// them. The limit holds while the most motion kept stays well under it and
+/// the least dropped well over it.
+///
+///     cargo test --release -p goldsrc-hooks --lib crouch_motion_split -- --ignored --nocapture
+#[test]
+#[ignore]
+fn crouch_motion_split_over_real_hltv_demos() {
+    let folders = demo_folders();
+    let mut total = MotionSplit {
+        dropped_least: f32::MAX,
+        ..Default::default()
+    };
+    let (mut demos, mut players) = (0, vec![]);
+    println!(
+        "demo\tsnapshot interval\tflips the step test reads as crouches\tkept\tmost motion kept\
+         \tdropped\tmotion dropped\tafter a pop\tthen fall\tafter a stand-up\tkept, then fall\
+         \tstand-ups past the limit"
+    );
+    for name in DEMOS.iter().chain(&MOTION_SURVEY_EXTRA) {
+        let Some(path) = folders.iter().map(|f| f.join(name)).find(|p| p.is_file()) else {
+            println!("not found: {name}");
+            continue;
+        };
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let streams = player_streams(&bytes);
+        demos += 1;
+        players.extend(streams.iter().map(|(p, _)| p.clone()));
+        let split = MotionSplit::of(&streams);
+        split.print(name, Some(median_snapshot_interval(&streams)));
+        total.add(&split);
+    }
+    assert!(
+        demos > 0,
+        "none of the survey's demos in {folders:?} (set DOD_ANALYSIS_DEMOS)"
+    );
+    players.sort_unstable();
+    players.dedup();
+    total.print(
+        &format!("{demos} demos, {} players with a hull flip", players.len()),
+        None,
+    );
 }

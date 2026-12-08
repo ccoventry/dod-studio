@@ -544,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reader_lists_a_ground_crouch_and_not_one_in_the_air() {
+    fn the_reader_lists_a_ground_crouch() {
         let ground = [
             (1.0, 100.0, false),
             (1.033, 100.0, false),
@@ -552,6 +552,10 @@ mod tests {
             (1.1, 82.0, true),
         ];
         assert_eq!(downs_of(&ground), vec![1.066]);
+    }
+
+    #[test]
+    fn the_reader_lists_no_crouch_in_the_air() {
         // Rising in a jump, the hull flips with no step.
         let air = [
             (1.0, 100.0, false),
@@ -565,7 +569,9 @@ mod tests {
     fn the_reader_lists_no_crouch_for_a_duck_tap() {
         // `wsod25_ply2_m1_h1_hltv`, icyHOT seanality at 26:42:68 (#1900):
         // the tap's pop, then the duck in the air one snapshot later. Listed,
-        // it eased the in-eye camera down while he still stood.
+        // it eased the in-eye camera down while he still stood. The times are
+        // the demo file's; the bar's clock (`svc_time`) is 30.01 s later, and
+        // only the differences matter here.
         let duck_tap = [
             (1572.6096, -411.97, false),
             (1572.6411, -411.97, false),

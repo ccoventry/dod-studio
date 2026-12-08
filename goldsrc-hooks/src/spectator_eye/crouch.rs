@@ -67,12 +67,27 @@ const STEP_TOLERANCE: f32 = 3.5;
 /// A flip into the small hull after the origin moved further than this in
 /// the snapshot before it is not a crouch on the ground, whatever its step
 /// says. Over 17 HLTV demos and 106 players (#1900) the flips the step test
-/// reads as on the ground split cleanly: 14,163 came after at most 5 units
-/// of motion (slopes and flat ground), 1,507 after 12-21 (a duck-tap's pop,
-/// then the duck in the air), none in between. Stand-ups keep the step test
-/// alone: the 216 it reads as on the ground after more than this come at
-/// the end of a crouched fall (most of them landing as he stands), a
-/// different shape from the duck-tap's.
+/// reads as on the ground split cleanly: 14,163 came after at most 5.12
+/// units of motion (slopes and flat ground), 1,507 after 14.38-20.25, none
+/// in between. Of those 1,507, 1,479 are a duck-tap's pop then the duck in
+/// the air, and 28 come one snapshot after a crouched player stood up on the
+/// ground, small again with no step (going prone fits): not crouches either.
+/// Stand-ups keep the step test alone: the 216 it reads as on the ground
+/// after more than this come at the end of a crouched fall (most of them
+/// landing as he stands), a different shape from the duck-tap's.
+///
+/// The limit is per snapshot, so it depends on the demo's snapshot rate: a
+/// pop is 18 units at any rate, but a slope's motion grows with the
+/// interval. The survey's snapshots were 0.009-0.054 s apart (109 down to
+/// 18.5 a second). The steepest ground crouch in a wider survey of 40 HLTV
+/// halves rose 5.59 units in 0.035 s (about 160 a second), 8.6 at 0.054 s,
+/// and a pop tapped part-way down that slope loses up to the same 8.6, so 9
+/// sits between the two at the slowest rate surveyed (the smallest pop seen
+/// was 14.38). Below about 18 snapshots a second a steep slope's crouch
+/// passes the limit and is dropped: the camera then does what the game's
+/// does (the 0.1 s drop, not POV's ease), which is safe.
+/// `crouch_motion_split_over_real_hltv_demos` (ignored) prints this split
+/// and each demo's snapshot interval.
 const CROUCH_MOTION_LIMIT: f32 = 9.0;
 /// The drawn origin this close to the last snapshot before a flip has
 /// reached the step.
@@ -136,7 +151,9 @@ pub(crate) struct Frame {
 /// What one snapshot says about the player.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Snapshot {
-    /// `entity_state_t::msg_time`.
+    /// `entity_state_t::msg_time` in game; the look-ahead's timeline reader
+    /// (`crate::lookahead::timeline`) fills it with the packet's `svc_time`
+    /// instead. Only differences between snapshots are used.
     pub msg_time: f32,
     /// `entity_state_t::origin[2]`.
     pub z: f32,
@@ -211,7 +228,10 @@ impl Default for CrouchEase {
 /// Whether the hull flip from `before` to `flip` came on the ground (the
 /// origin steps the hull's 18 units, against the motion before it) rather
 /// than in the air (no step). `older` is the snapshot before `before`, for
-/// that motion; `None` when there is none. The crouch ease and the
+/// that motion; `None` when there is none. A flip into the small hull after
+/// more than [`CROUCH_MOTION_LIMIT`] of motion either way is never on the
+/// ground (a duck-tap's pop, #1900), and flips across a snapshot gap
+/// ([`SNAPSHOT_GAP_SECONDS`]) never are. The crouch ease and the
 /// look-ahead's list of ground crouches (`crate::lookahead::timeline`) both
 /// read flips this way, so the two agree on which crouches ease.
 pub(crate) fn is_ground_flip(older: Option<Snapshot>, before: Snapshot, flip: Snapshot) -> bool {
