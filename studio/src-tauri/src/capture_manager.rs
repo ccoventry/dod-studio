@@ -1307,15 +1307,11 @@ pub async fn start_capture_batch_impl(
         .collect();
 
     if raw_streaks.is_empty() {
-        let mut running = lock_or_recover(&manager.is_running);
-        *running = false;
-        let _ = app_handle.emit(
-            "capture_status",
-            serde_json::json!({
-                "running": false,
-                "error": true,
-                "status": crate::messages::NO_STREAKS_IN_PAYLOAD
-            }),
+        end_before_game(
+            &app_handle,
+            &manager.is_running,
+            None,
+            PreGameEnd::Failed(crate::messages::NO_STREAKS_IN_PAYLOAD.to_string()),
         );
         return Err(crate::messages::NO_STREAKS_IN_PAYLOAD.to_string());
     }
@@ -1777,7 +1773,9 @@ pub async fn start_capture_batch_impl(
                 &app_handle_clone,
                 &is_running_arc,
                 Some(&manifest_arc),
-                PreGameEnd::Cancelled(crate::messages::capture::STATUS_CANCELLED.to_string()),
+                PreGameEnd::Cancelled(
+                    crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME.to_string(),
+                ),
             );
         }
 
@@ -2008,16 +2006,15 @@ pub async fn start_capture_batch_impl(
                             );
                             break;
                         }
+                        // Before the game: no takes to check, and its manifest
+                        // is closed as "error" so the next start's catch-up
+                        // (#545) doesn't check it (#1899).
                         EngineEvent::Error(msg) => {
-                            let mut running = lock_or_recover(&is_running_clone);
-                            *running = false;
-                            let _ = app_emitter.emit(
-                                "capture_status",
-                                serde_json::json!({
-                                    "running": false,
-                                    "error": true,
-                                    "status": msg
-                                }),
+                            end_before_game(
+                                &app_emitter,
+                                &is_running_clone,
+                                Some(&manifest_for_listener),
+                                PreGameEnd::Failed(msg),
                             );
                             break;
                         }
@@ -2079,6 +2076,9 @@ pub async fn start_capture_batch_impl(
                     serde_json::json!({
                         "running": false,
                         "error": true,
+                        // It may have happened after the game ran, but no take
+                        // check follows either way (#1899).
+                        "no_take_check": true,
                         "status": crate::messages::capture::listener_panicked_status(&msg)
                     }),
                 );

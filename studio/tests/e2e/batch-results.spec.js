@@ -68,17 +68,33 @@ test('the takes can arrive before the outcome, an error says why, and the next b
 test('a batch that ended before the game shows its line and never says it is checking takes (#1899)', async ({ page }) => {
   await loadHarness(page);
   const line = 'Capture cancelled before the game started. Nothing was captured.';
-  await page.evaluate((l) => window.__ended('cancelled', l, true), line);
+  await page.evaluate((l) => window.__ended('cancelled', l, { noTakeCheck: true }), line);
   const summary = page.locator('.batch-results-summary');
   await expect(summary).toHaveText(`Cancelled. ${line}`);
   await expect(page.locator('#batch-results')).not.toContainText('Checking');
-  await page.evaluate(() => window.__ended('error', 'No room on D:', true));
+  await page.evaluate(() => window.__ended('error', 'No room on D:', { noTakeCheck: true }));
   await expect(summary).toHaveText('Stopped: No room on D:.');
   // A batch that reached the game still waits for its take check.
-  await page.evaluate(() => window.__ended('cancelled', 'Cancelled', false));
+  await page.evaluate(() => window.__ended('cancelled', 'Cancelled'));
   await expect(summary).toHaveText('Cancelled. Checking the takes on disk…');
   await page.evaluate(() => window.__started());
   await expect(page.locator('#batch-results')).toBeHidden();
+});
+
+test('an engine abort before the game, and a line ending in a full stop, show no checking and no double stop (#1899)', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => window.__ended('error', 'Capture Engine Aborted: HLAE would not start.', { noTakeCheck: true }));
+  const summary = page.locator('.batch-results-summary');
+  await expect(summary).toHaveText('Stopped: Capture Engine Aborted: HLAE would not start.');
+});
+
+test('a pre-game end does not show the previous rows or totals (#1899)', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(([p, d]) => { window.__ended('completed', ''); window.__verified(p, d); }, [PAYLOAD, DISPATCH]);
+  await expect(page.locator('#batch-results tbody tr')).toHaveCount(3);
+  await page.evaluate(() => window.__ended('error', 'No highlights in the batch', { noTakeCheck: true }));
+  await expect(page.locator('#batch-results tbody tr')).toHaveCount(0);
+  await expect(page.locator('.batch-results-summary')).toHaveText('Stopped: No highlights in the batch.');
 });
 
 test('an OBS batch shows what OBS dropped per take and names the fix (#172)', async ({ page }) => {

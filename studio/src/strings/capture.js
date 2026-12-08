@@ -173,13 +173,9 @@ export const CAPTURE_STRINGS = {
       completed: 'Completed.',
       cancelled: 'Cancelled.',
       room_stop: 'Stopped: no room for the next clip.',
-      error: `Stopped: ${text || 'see the activity log'}.`,
+      error: /[.!?]$/.test(text) ? `Stopped: ${text}` : `Stopped: ${text || 'see the activity log'}.`,
     })[kind] || '',
     totals: (captured, takes, size, notRenderable) => `${captured} of ${takes} take${takes === 1 ? '' : 's'} on disk, ${size}${notRenderable > 0 ? `; ${notRenderable} Render Studio can't use yet` : ''}.`,
-    // A batch that ended before the game started has no takes to check
-    // (#1899). A cancel's footer line says which step it came in; an error's
-    // line is already in the outcome, and a bare "Cancelled" adds nothing.
-    preGameLine: (kind, text) => (kind === 'cancelled' && text && !/^cancelled\.?$/i.test(text) ? text : ''),
     CHECKING: 'Checking the takes on disk…',
     kills: (n) => `${n} kill${n === 1 ? '' : 's'}`,
     merged: (n) => `(+${n} more, recorded as one take)`,

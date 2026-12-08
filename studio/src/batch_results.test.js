@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resultsOf, takeLabel } from './batch_results.js';
+import { resultsOf, takeLabel, preGameLine } from './batch_results.js';
 import { STRINGS } from './strings.js';
 
 const dispatch = (over = {}) => ({
@@ -54,14 +54,21 @@ describe('resultsOf', () => {
 });
 
 describe('preGameLine (#1899)', () => {
-  const S = STRINGS.BATCH_RESULTS;
   it('adds the footer line of a cancel that came before the game', () => {
     const line = 'Capture cancelled before the game started. Nothing was captured.';
-    expect(S.preGameLine('cancelled', line)).toBe(line);
+    expect(preGameLine('cancelled', line)).toBe(line);
   });
-  it('adds nothing for a bare Cancelled, an error or no line', () => {
-    expect(S.preGameLine('cancelled', 'Cancelled')).toBe('');
-    expect(S.preGameLine('error', 'no room on D:')).toBe('');
-    expect(S.preGameLine('cancelled', '')).toBe('');
+  it('adds nothing for an error or no line', () => {
+    expect(preGameLine('error', 'no room on D:')).toBe('');
+    expect(preGameLine('cancelled', '')).toBe('');
+  });
+});
+
+describe('outcome full stops (#1899)', () => {
+  const S = STRINGS.BATCH_RESULTS;
+  it('adds a full stop only when the line lacks one', () => {
+    expect(S.outcome('error', 'Close the game.')).toBe('Stopped: Close the game.');
+    expect(S.outcome('error', 'no room on D:')).toBe('Stopped: no room on D:.');
+    expect(S.outcome('error', '')).toBe('Stopped: see the activity log.');
   });
 });

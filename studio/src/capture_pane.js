@@ -973,7 +973,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         if (testBatch) return;
         if (currentOnBatchFinished) currentOnBatchFinished();
         const kind = endKind(payload);
-        batchEnded(kind, uiStatusText(payload.status), payload.no_take_check === true);
+        batchEnded(kind, uiStatusText(payload.status), { noTakeCheck: payload.no_take_check === true });
 
         if (kind === 'error') {
           // Without the engine's pointers at the log (#534); the log has them.

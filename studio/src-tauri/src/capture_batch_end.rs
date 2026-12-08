@@ -86,6 +86,11 @@ impl<'a> BatchEnd<'a> {
         if self.error {
             status["error"] = Value::Bool(true);
         }
+        // No manifest or no blocks to check: no `capture_takes_verified`
+        // follows (#1899).
+        if captured.is_none() {
+            status["no_take_check"] = Value::Bool(true);
+        }
         if self.outcome == "cancelled" {
             status["cancelled"] = Value::Bool(true);
         }

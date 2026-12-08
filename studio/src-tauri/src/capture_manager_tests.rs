@@ -1047,12 +1047,13 @@ fn a_batch_that_reached_the_game_does_not_skip_the_take_check() {
         BatchEnd::complete(),
         BatchEnd::cancelled(Records::default()),
         BatchEnd::failed("crashed", Records::default(), true),
+        BatchEnd::stopped_for_room(Records::default(), 2, "no room".into()),
     ] {
-        assert!(
-            end.status_event(None, None, None)
-                .get("no_take_check")
-                .is_none()
-        );
+        let event = end.status_event(Some(1), Some(2), Some(0));
+        assert!(event.get("no_take_check").is_none());
+        // A take check that found nothing to check sends no takes either.
+        let unchecked = end.status_event(None, None, None);
+        assert_eq!(unchecked["no_take_check"], true);
     }
 }
 
@@ -1065,7 +1066,6 @@ fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     for line in [
         crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME,
         crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING,
-        crate::messages::capture::STATUS_CANCELLED,
     ] {
         let end = PreGameEnd::Cancelled(line.to_string());
         let event = end.status_event();
