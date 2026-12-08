@@ -4,6 +4,7 @@
 // (#237).
 
 use crate::render_log_stats::{BatchTotals, RenderStats};
+use lock_recover::lock_or_recover;
 use std::fmt::{Debug, Display};
 
 /// A lookup of rendered videos that had to search the export folders.
@@ -136,6 +137,24 @@ pub fn codec_label(codec_id: &str, custom_args: &str) -> String {
     } else {
         codec_id.to_string()
     }
+}
+
+/// `codec_label`, and for Custom also logs the hash-to-arguments line the
+/// first time that hash is seen in this run (#1886), so the log maps hash to
+/// arguments without the arguments on every line.
+pub fn codec_label_logged(codec_id: &str, custom_args: &str) -> String {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    static LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    if codec_id == "custom" {
+        let first = lock_or_recover(&LOGGED)
+            .get_or_insert_with(HashSet::new)
+            .insert(custom_args_hash(custom_args));
+        if first {
+            native::log_markdown(&custom_args_defined(custom_args));
+        }
+    }
+    codec_label(codec_id, custom_args)
 }
 
 /// Maps a custom-arguments hash to the arguments, logged once the first time

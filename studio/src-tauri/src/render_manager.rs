@@ -160,20 +160,6 @@ pub(crate) fn history_for(take_folder: &str) -> Vec<HistoryEntry> {
 /// there (#438): `(output_path, size)`. A scan stages such a job as Finished
 /// rather than Queued (#70), so Start Render Batch renders only what has no
 /// render yet; Retry queues it again.
-/// Logs the custom-codec arguments behind a take line's `args=<hash>` the
-/// first time that hash ends a render in this run (#1886), so the log maps
-/// hash to arguments without the arguments on every line.
-fn log_custom_args_once(args: &str) {
-    static LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-    let hash = crate::messages::render::custom_args_hash(args);
-    let first = lock_or_recover(&LOGGED)
-        .get_or_insert_with(HashSet::new)
-        .insert(hash);
-    if first {
-        log_markdown(&crate::messages::render::custom_args_defined(args));
-    }
-}
-
 fn last_finished_output(history: &[HistoryEntry], stream: &str) -> Option<(String, Option<u64>)> {
     history
         .iter()
@@ -876,7 +862,6 @@ fn apply_render_update(
             let mut stats = RenderStats::default();
             let mut outcome_seen: Option<RenderOutcome> = None;
             let mut codec_id = String::new();
-            let mut custom_args: Option<String> = None;
             {
                 let mut guard = lock_or_recover(jobs);
                 if let Some(job) = guard.iter_mut().find(|j| j.id == id) {
@@ -888,12 +873,10 @@ fn apply_render_update(
                         .take()
                         .map(|clock| clock.elapsed().as_millis() as u64);
                     stats = ended_render_stats(job, success, took_ms, resumable);
-                    codec_id = crate::messages::render::codec_label(
+                    codec_id = crate::messages::render::codec_label_logged(
                         job.codec.to_str_id(),
                         &job.custom_codec_args,
                     );
-                    custom_args =
-                        (job.codec.to_str_id() == "custom").then(|| job.custom_codec_args.clone());
                     if let Some(started) = job.current_attempt.take() {
                         let outcome = if success {
                             RenderOutcome::Finished
@@ -978,9 +961,6 @@ fn apply_render_update(
                     &take_folder,
                     &e,
                 ));
-            }
-            if let Some(args) = &custom_args {
-                log_custom_args_once(args);
             }
             if let Some((take_folder, base_name, clip_type, _)) = &just_finished {
                 let key = take_key(std::path::Path::new(take_folder));
