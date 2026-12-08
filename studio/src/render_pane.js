@@ -49,6 +49,7 @@ import { startProjectVegasExport } from './project_vegas_export.js';
 import { startClipRelink } from './clip_relink.js';
 import { startVegasRelinkExport } from './vegas_relink_export.js';
 import { startVegasScriptInstall } from './vegas_script_install.js';
+import { startTakeTidy } from './take_tidy.js';
 import { save } from '@tauri-apps/plugin-dialog';
 import { whileDialogOpens } from './dialog_wait.js';
 import { notify } from './os_notifications.js';
@@ -732,6 +733,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   document.querySelector('#export-marker-list-btn')
     ?.addEventListener('click', () => exportMarkerList(getTakeIndex, getAllDemos));
   startVegasScriptInstall();
+  startTakeTidy({ getCaptureLocations });
   startProjectVegasExport({
     getTakeIndex: () => (getTakeIndex ? getTakeIndex() : {}),
     getAllDemos: () => (getAllDemos ? getAllDemos() : []),

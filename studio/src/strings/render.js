@@ -228,6 +228,25 @@ export const RENDER_STRINGS = {
     takesDeleteFailed: (deleted, failed, firstError) =>
       `${failed} take${failed === 1 ? '' : 's'} not deleted${deleted > 0 ? ` (${deleted} moved to the Recycle Bin)` : ''}: ${firstError}. Scan for Takes to list ${failed === 1 ? 'it' : 'them'} again.`,
     deleteTakeRefused: (err) => `Couldn't delete the take: ${err}`,
+    // #1527: Tidy Take Folders, the one-off clean-up of folders older
+    // versions left holding only dodstudio_take.json.
+    TIDY_TAKES_BUTTON: 'Tidy Take Folders…',
+    TIDY_TAKES_TITLE: "Older versions of Studio left a take's folder behind holding only dodstudio_take.json once its frames were deleted. Pick a folder: Studio lists every such folder in it first, then keeps each one's record (render history, capture rate) in its app data and removes the folder. Folders holding anything else are never touched.",
+    TIDY_TAKES_PICK_TITLE: 'Folder to tidy take folders in',
+    tidyTakesLooking: (checked) => `Looking for take folders holding only dodstudio_take.json: ${checked} folders looked in`,
+    tidyTakesTidying: (done, total) => `Tidying take folders: ${done} of ${total}`,
+    tidyTakesNoneFound: (checked, leftAlone, firstReason) => (leftAlone === 0
+      ? `No take folder holds only dodstudio_take.json (${checked} folders looked in).`
+      : `No take folder can be tidied (${checked} folders looked in). ${leftAlone} left alone: ${firstReason}`),
+    tidyTakesConfirmTitle: (n) => (n === 1 ? 'Tidy 1 Take Folder' : `Tidy ${n} Take Folders`),
+    tidyTakesConfirmMessage: (n, root) => `${n === 1 ? 'This folder' : `These ${n} folders`} in ${root} hold only dodstudio_take.json. Each one's record (render history, capture rate) is kept in Studio's app data, then the file and the folder are deleted for good, and a session folder left empty goes too.`,
+    TIDY_TAKES_CONFIRM_FOOTER: 'Folders holding anything else are never touched.',
+    tidyTakesLeftAloneFooter: (n) => `${n} more ${n === 1 ? 'folder is' : 'folders are'} left alone; the list says why.`,
+    TIDY_TAKES_LEFT_ALONE: 'Left alone',
+    TIDY_TAKES_CONFIRM_BUTTON: 'Tidy',
+    tidyTakesDone: (n, sessions) => `Tidied ${n} take folder${n === 1 ? '' : 's'}${sessions > 0 ? ` and ${sessions} emptied folder${sessions === 1 ? '' : 's'} above them` : ''}; their records are kept in Studio's app data.`,
+    tidyTakesFailed: (done, failed, firstError) => `${failed} take folder${failed === 1 ? '' : 's'} not tidied${done > 0 ? ` (${done} tidied)` : ''}: ${firstError}`,
+    tidyTakesRefused: (err) => `Couldn't tidy take folders: ${err}`,
     // #1069: a picture of each take, and its contact sheet.
     TABLE_HEADER_PICTURE: 'Picture',
     TABLE_HEADER_PICTURE_TITLE: 'The middle of each take. Hover for a bigger picture, click for nine frames across the take.',

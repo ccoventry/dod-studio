@@ -18,9 +18,7 @@ pub fn outside_the_picked_folder(folder: impl Display, root: impl Display) -> St
 }
 
 pub fn no_longer_json_only(folder: impl Display) -> String {
-    format!(
-        "{folder} no longer holds only dodstudio_take.json, so it was left alone"
-    )
+    format!("{folder} no longer holds only dodstudio_take.json, so it was left alone")
 }
 
 pub fn read_only(folder: impl Display) -> String {
@@ -79,7 +77,10 @@ mod tests {
             unreadable("f"),
             "f: its dodstudio_take.json can't be read by this version of Studio, so it was left alone"
         );
-        assert_eq!(cant_be_listed("f"), "f can't be listed, so it was left alone");
+        assert_eq!(
+            cant_be_listed("f"),
+            "f can't be listed, so it was left alone"
+        );
         assert_eq!(
             could_not_keep_record("f", "e"),
             "Couldn't keep the record of f in Studio's app data, so it was left alone: e"

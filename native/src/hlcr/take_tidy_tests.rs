@@ -70,14 +70,14 @@ fn one_json_only_folder_goes_with_its_record_kept_and_its_session() {
     assert_eq!(run.tidied.records_kept, 1);
     assert_eq!(run.tidied.sessions_removed, 1);
     assert!(!block.exists());
-    assert!(!block.parent().unwrap().exists(), "the emptied session went");
+    assert!(
+        !block.parent().unwrap().exists(),
+        "the emptied session went"
+    );
     assert!(setup.root().exists(), "never the picked folder");
     assert_eq!(take_record::read(&block).unwrap().capture_fps, 120);
     // Readers asking about the take inside it find the record.
-    assert_eq!(
-        take_meta::recorded_fps(&block.join("take0000")),
-        Some(120)
-    );
+    assert_eq!(take_meta::recorded_fps(&block.join("take0000")), Some(120));
 }
 
 #[test]
@@ -131,13 +131,16 @@ fn the_obs_state_file_beside_the_json_keeps_the_folder() {
 #[test]
 fn a_broken_json_is_left_alone_and_listed() {
     let setup = Setup::new("broken");
-    let block = setup.capture.join("session_1").join("dodstudio_chain_01_b0");
+    let block = setup
+        .capture
+        .join("session_1")
+        .join("dodstudio_chain_01_b0");
     std::fs::create_dir_all(&block).unwrap();
     std::fs::write(block.join(TAKE_FILE), b"{not json").unwrap();
     let plan = find(&setup.root());
     assert!(plan.folders.is_empty());
     assert!(matches!(&plan.left_alone[..], [TidyError::Unreadable(f)] if *f == block));
-    let run = tidy(&[block.clone()], &setup.root());
+    let run = tidy(std::slice::from_ref(&block), &setup.root());
     assert!(matches!(run.failed[0], TidyError::Unreadable(_)));
     assert!(block.join(TAKE_FILE).exists());
 }
@@ -145,7 +148,10 @@ fn a_broken_json_is_left_alone_and_listed() {
 #[test]
 fn a_json_from_a_newer_format_is_left_alone() {
     let setup = Setup::new("newer");
-    let block = setup.capture.join("session_1").join("dodstudio_chain_01_b0");
+    let block = setup
+        .capture
+        .join("session_1")
+        .join("dodstudio_chain_01_b0");
     std::fs::create_dir_all(&block).unwrap();
     let mut meta = SessionMeta::new("s", 120);
     meta.format = take_meta::FORMAT + 1;
@@ -165,9 +171,12 @@ fn a_read_only_json_is_left_alone_and_listed() {
     std::fs::set_permissions(&file, perms.clone()).unwrap();
 
     let plan = find(&setup.root());
-    let run = tidy(&[block.clone()], &setup.root());
+    let run = tidy(std::slice::from_ref(&block), &setup.root());
     let still_there = file.exists();
-    #[allow(clippy::permissions_set_readonly_false, reason = "undoes the test's own read-only flag so the scratch folder can go")]
+    #[allow(
+        clippy::permissions_set_readonly_false,
+        reason = "undoes the test's own read-only flag so the scratch folder can go"
+    )]
     perms.set_readonly(false);
     std::fs::set_permissions(&file, perms).unwrap();
 
@@ -192,14 +201,14 @@ fn a_json_open_in_another_program_stays_and_a_later_run_finishes() {
         .share_mode(FILE_SHARE_READ)
         .open(block.join(TAKE_FILE))
         .unwrap();
-    let run = tidy(&[block.clone()], &setup.root());
+    let run = tidy(std::slice::from_ref(&block), &setup.root());
     assert!(matches!(run.failed[0], TidyError::RemoveFile { .. }));
     assert_eq!(run.tidied.folders_removed, 0);
     assert_eq!(run.tidied.records_kept, 1);
     assert!(block.join(TAKE_FILE).exists());
     drop(held);
 
-    let again = tidy(&[block.clone()], &setup.root());
+    let again = tidy(std::slice::from_ref(&block), &setup.root());
     assert!(again.failed.is_empty(), "{:?}", again.failed);
     assert!(!block.exists());
     assert_eq!(take_record::read(&block).unwrap().capture_fps, 120);
@@ -220,7 +229,7 @@ fn a_folder_outside_the_picked_folder_is_refused() {
     let setup = Setup::new("outside");
     let elsewhere = Setup::new("outside_other");
     let block = elsewhere.json_only("session_1", "dodstudio_chain_01_b0", 120);
-    let run = tidy(&[block.clone()], &setup.root());
+    let run = tidy(std::slice::from_ref(&block), &setup.root());
     assert!(matches!(run.failed[0], TidyError::OutsideRoot { .. }));
     assert!(block.join(TAKE_FILE).exists());
 }
@@ -243,7 +252,10 @@ fn a_destinations_folder_never_goes_nor_counts_as_a_session() {
     let run = tidy_folders(&plan.folders, &setup.root(), &protected, |_| false, |_| {});
     assert_eq!(run.tidied.folders_removed, 1);
     assert_eq!(run.tidied.sessions_removed, 0);
-    assert!(destination.exists(), "the emptied Destinations folder stays");
+    assert!(
+        destination.exists(),
+        "the emptied Destinations folder stays"
+    );
     assert!(lone.join(TAKE_FILE).exists());
 }
 
@@ -273,7 +285,10 @@ fn a_session_a_batch_may_still_use_stays() {
 fn a_session_holding_other_blocks_stays() {
     let setup = Setup::new("session_other");
     let block = setup.json_only("session_1", "dodstudio_chain_01_b0", 120);
-    let kept = setup.capture.join("session_1").join("dodstudio_chain_01_b1");
+    let kept = setup
+        .capture
+        .join("session_1")
+        .join("dodstudio_chain_01_b1");
     std::fs::create_dir_all(kept.join("take0000")).unwrap();
     let run = tidy(&find(&setup.root()).folders, &setup.root());
     assert_eq!(run.tidied.folders_removed, 1);
@@ -287,7 +302,10 @@ fn a_session_holding_other_blocks_stays() {
 #[test]
 fn a_take0000_holding_only_the_json_keeps_its_record_under_its_block() {
     let setup = Setup::new("take0000");
-    let block = setup.capture.join("session_1").join("dodstudio_chain_01_b0");
+    let block = setup
+        .capture
+        .join("session_1")
+        .join("dodstudio_chain_01_b0");
     let take = block.join("take0000");
     std::fs::create_dir_all(&take).unwrap();
     write_meta(&take, 90);
@@ -295,7 +313,10 @@ fn a_take0000_holding_only_the_json_keeps_its_record_under_its_block() {
     assert_eq!(plan.folders, vec![take.clone()]);
     let run = tidy(&plan.folders, &setup.root());
     assert!(run.failed.is_empty(), "{:?}", run.failed);
-    assert_eq!(run.tidied.sessions_removed, 2, "the block, then the session");
+    assert_eq!(
+        run.tidied.sessions_removed, 2,
+        "the block, then the session"
+    );
     assert!(!setup.capture.join("session_1").exists());
     assert_eq!(take_meta::recorded_fps(&take), Some(90));
 }
@@ -322,6 +343,12 @@ fn progress_counts_every_folder_looked_in() {
     assert_eq!(seen, vec![1, 2, 3]);
     let mut done = Vec::new();
     let plan = find(&setup.root());
-    tidy_folders(&plan.folders, &setup.root(), &[], |_| false, |n| done.push(n));
+    tidy_folders(
+        &plan.folders,
+        &setup.root(),
+        &[],
+        |_| false,
+        |n| done.push(n),
+    );
     assert_eq!(done, vec![1]);
 }

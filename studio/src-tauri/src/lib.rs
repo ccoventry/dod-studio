@@ -85,6 +85,7 @@ mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
 mod take_preview_manager;
+mod take_tidy_manager;
 mod trimmed_demos;
 mod unreached_clips;
 mod update_leftovers;
@@ -351,6 +352,8 @@ pub fn run() {
             clip_relink_manager::cancel_relink_rendered_clips,
             take_delete_manager::measure_take_folders,
             take_delete_manager::delete_take_folders,
+            take_tidy_manager::find_json_only_take_folders,
+            take_tidy_manager::tidy_json_only_take_folders,
             take_preview_manager::take_preview_thumb,
             take_preview_manager::take_preview_sheet,
             take_preview_manager::cancel_take_previews,

@@ -20,7 +20,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::take_delete::{Tidied, is_a_capture_dir, is_link, remove_emptied_folder, strictly_inside};
+use super::take_delete::{
+    Tidied, is_a_capture_dir, is_link, remove_emptied_folder, strictly_inside,
+};
 use super::take_meta::{self, SessionMeta, TAKE_FILE};
 use super::take_record;
 use crate::messages::take_tidy as msg;
@@ -267,7 +269,9 @@ fn parents_to_remove(folder: &Path, root: &Path, protected: &[PathBuf]) -> Vec<P
 }
 
 fn is_protected(folder: &Path, protected: &[PathBuf]) -> bool {
-    protected.iter().any(|p| take_record::same_folder(p, folder))
+    protected
+        .iter()
+        .any(|p| take_record::same_folder(p, folder))
 }
 
 /// One folder's entries, as far as tidying cares.
