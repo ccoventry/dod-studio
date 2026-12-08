@@ -58,6 +58,9 @@ native = { path = "../../native", features = ["test-log-redirect"] }
 # Small zips for the Duplicates audit's zip tests (#929); the same build
 # hl-demo-auditor reads them with.
 zip = { version = "9.6.1", default-features = false, features = ["deflate-flate2"] }
+# tokio's paused clock, so a test of the render hand-off's 30 s wait limit
+# runs in no time (#1881).
+tokio = { workspace = true, features = ["test-util"] }
 
 # No [profile.release] here on purpose. Cargo ignores profiles on non-root
 # workspace packages and prints a warning for every command in the workspace

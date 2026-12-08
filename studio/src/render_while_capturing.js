@@ -21,6 +21,7 @@ import { renderPayloadFor } from './finish_clips.js';
 import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
+import { toastRenderFailure } from './render_clear_refusals.js';
 import { renderSizeText } from './byte_size.js';
 
 /** The line under the setting, from it and "After a clip is finished". */
@@ -40,20 +41,25 @@ export function holdsForRoom({ enabled, captureMode, hookRunsBatch, takeChoice }
   return !!enabled && captureMode !== 'agr' && !!hookRunsBatch && takeChoice === 'delete';
 }
 
-/** Whether an error from `start_queued_render` only means it already runs. */
-export function alreadyRendering(err) {
-  return /already in progress/i.test(String(err?.message || err || ''));
-}
-
 /** Whether an error from `queue_render_batch` means another scan holds it. */
 export function scanBusy(err) {
   return /scan for takes is already running/i.test(String(err?.message || err || ''));
 }
 
 /**
+ * The toast for a clip whose render didn't start: a Clear Queue refusal is a
+ * warning in its own words, as on the Render tab, since nothing is wrong
+ * (#1881); any other error is an error. `show` is `showToast`.
+ */
+export function showClipRenderFailure(err, show = showToast) {
+  toastRenderFailure((text, level) => show(text, level, 8000), err, STRINGS.RENDER_WHILE_CAPTURING.renderNotStarted);
+}
+
+/**
  * Queues each ready take's render, one at a time, and starts the Render tab
  * when it isn't running. A scan the user started holds the queue for a
- * moment: the take is tried again.
+ * moment: the take is tried again. Every other refusal is reported, Clear
+ * Queue stopping the batch included (#1881): the take is then not rendered.
  *
  * deps:
  *   queue(payload) -> Promise       queue_render_batch
@@ -87,9 +93,11 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
     try {
       await start();
     } catch (err) {
-      // A hand-off to a running batch is a success, so this error is the
-      // batch being cleared (Clear Queue), which drops the row anyway.
-      if (!alreadyRendering(err)) onError?.(err);
+      // A hand-off to a running batch is a success (#1868), and one made
+      // while another Start is still checking FFmpeg waits for its outcome
+      // (#1881), so any error here means the clip won't render: Clear Queue
+      // stopping the batch, or this Start's own refusal.
+      onError?.(err);
     }
   }
 
@@ -215,7 +223,7 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
       'warning',
       8000,
     ),
-    onError: (err) => showToast(STRINGS.RENDER_WHILE_CAPTURING.queueFailed(err), 'error', 8000),
+    onError: showClipRenderFailure,
   });
 
   // The backend only sends this with the setting on, for the batch it was
