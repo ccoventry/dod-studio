@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,10 @@ PATHS_RS = """use std::path::PathBuf;
 fn appdata_base() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
 }
+
+fn local_appdata_base() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_else(appdata_base)
+}
 """
 
 
@@ -17,6 +22,18 @@ class PatchTests(unittest.TestCase):
         patched = sl.patched_paths_source(PATHS_RS)
         body = patched.split("fn appdata_base() -> PathBuf {")[1]
         self.assertLess(body.index("DS_LIVE_APPDATA"), body.index("dirs::config_dir"))
+
+    def test_local_app_data_moves_to_a_subfolder_of_the_live_folder(self):
+        patched = sl.patched_paths_source(PATHS_RS)
+        body = patched.split("fn local_appdata_base() -> PathBuf {")[1]
+        self.assertLess(body.index("DS_LIVE_APPDATA"), body.index("dirs::data_local_dir"))
+        self.assertIn('PathBuf::from(dir).join("local")', body)
+
+    def test_a_worktree_patched_before_gets_the_local_patch_too(self):
+        old = PATHS_RS.split("fn local_appdata_base")[0]
+        old = sl.patched_paths_source(old + "fn local_appdata_base() -> PathBuf {\n    x\n}\n")
+        self.assertEqual(old.count("DS_LIVE_APPDATA"), 2)
+        self.assertEqual(sl.patched_paths_source(old), old)
 
     def test_patching_twice_changes_nothing(self):
         once = sl.patched_paths_source(PATHS_RS)
@@ -45,6 +62,54 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(s["render_export_dirs"], [str(Path("G:/tests/live") / "renders")])
         self.assertFalse(s["render_while_capturing"])
         self.assertEqual(sl.seeded_settings(user)["render_export_dirs"], [])
+
+    def test_captures_go_to_the_live_folder_never_the_users_capture_folders(self):
+        user = {"target_drives": ["E:/Project/02_HLAE_Raw"]}
+        s = sl.seeded_settings(user, live_dir="G:/tests/live")
+        self.assertEqual(s["target_drives"], [str(Path("G:/tests/live") / "captures")])
+        self.assertEqual(sl.seeded_settings(user)["target_drives"], [])
+
+    def test_nothing_deletes_scans_or_renders_the_users_files(self):
+        user = {"take_after_finish": "delete", "take_delete_only_when_space_needed": True,
+                "finish_clips_after_batch": True, "pinned_folders": ["D:/demos"],
+                "demo_folder_history": ["D:/demos"], "scan_folders_for_demos": True,
+                "pick_folders": {"project.open": "E:/Project"}}
+        s = sl.seeded_settings(user, live_dir="G:/l")
+        self.assertEqual((s["take_after_finish"], s["take_delete_only_when_space_needed"]), ("keep", False))
+        self.assertFalse(s["finish_clips_after_batch"])
+        self.assertEqual((s["pinned_folders"], s["demo_folder_history"], s["pick_folders"]), ([], [], {}))
+        self.assertFalse(s["scan_folders_for_demos"])
+
+    def test_the_users_hook_dll_override_is_dropped_unless_one_is_given(self):
+        user = {"goldsrc_hooks_dll_path": "C:/repo/local/test-1892/x.dll"}
+        self.assertIsNone(sl.seeded_settings(user)["goldsrc_hooks_dll_path"])
+        self.assertEqual(sl.seeded_settings(user, hooks_dll="G:/t/mine.dll")["goldsrc_hooks_dll_path"],
+                         "G:/t/mine.dll")
+
+    def test_the_stock_install_is_refused(self):
+        stock = "C:/Program Files (x86)/Steam/steamapps/common/Half-Life/hl.exe"
+        with self.assertRaises(sl.Refused):
+            sl.seeded_settings({"hl_path": stock})
+        pre = "C:/Program Files (x86)/Steam/steamapps/common/Half-Life - PRE-Anniversary for Movies/hl.exe"
+        self.assertEqual(sl.seeded_settings({"hl_path": stock}, hl_exe=pre)["hl_path"], pre)
+
+    def test_seed_writes_the_live_folders_and_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            user_dir = Path(tmp) / "Roaming" / "dod-studio"
+            user_dir.mkdir(parents=True)
+            (user_dir / "settings.json").write_text(
+                '{"render_export_dirs": ["E:/P"], "target_drives": ["E:/R"]}', encoding="utf-8")
+            live = Path(tmp) / "live"
+            real = sl.kit_paths.studio_appdata
+            sl.kit_paths.studio_appdata = lambda: user_dir
+            try:
+                sl.main(["seed", str(live)])
+            finally:
+                sl.kit_paths.studio_appdata = real
+            written = json.loads((live / "dod-studio" / "settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(written["render_export_dirs"], [str(live.resolve() / "renders")])
+            self.assertEqual(written["target_drives"], [str(live.resolve() / "captures")])
+            self.assertTrue((live / "renders").is_dir() and (live / "captures").is_dir())
 
     def test_a_test_can_turn_render_while_capturing_back_on(self):
         s = sl.seeded_settings({}, extra={"render_while_capturing": True}, live_dir="G:/l")
