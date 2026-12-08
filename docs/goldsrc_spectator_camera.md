@@ -539,7 +539,11 @@ updates a second on POST). A frame with no zeroed snapshot around it keeps
 exactly the engine's value. A draw time older than anything kept (after a
 seek or a switch of player only the newest is) is left alone, unless that
 snapshot is filled in and the engine already draws what it sent: then it
-gets the filled-in pitch at once.
+gets the filled-in pitch at once. Just after a switch the engine's clock can
+also run ahead of the draw time, drawing from the first two kept already: a
+drawn pitch between them is read from them as anywhere else
+(`wsod25_ply2_m1_h1_hltv`, player 10 getting down at 6:04, where the camera
+otherwise went level for 0.06 s, 0.28 degrees).
 
 The pitch as sent is read from the position history, not from
 `curstate.angles`: right after the push `CL_ProcessEntityUpdate` divides a

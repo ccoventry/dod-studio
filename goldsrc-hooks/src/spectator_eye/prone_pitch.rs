@@ -484,18 +484,17 @@ impl PronePitch {
     /// The body pitch to show at the draw time `at`, or `None` to leave the
     /// engine's `drawn` pitch alone wherever neither snapshot around it was
     /// filled in. Before the oldest kept (a seek or a switch of player keeps
-    /// only the newest) the engine is drawing from snapshots this never saw:
-    /// left alone, unless that one is filled in and the engine already draws
-    /// what it sent. Held at the newest after it. See the module doc for how
-    /// far between two snapshots it goes.
+    /// only the newest) the engine is drawing from snapshots this never saw,
+    /// unless its drawn pitch is held by the first two kept (its clock runs
+    /// ahead of the draw time just after a seek or a switch): left alone
+    /// then, unless the first is filled in and the engine already draws what
+    /// it sent. Held at the newest after it. See the module doc for how far
+    /// between two snapshots it goes.
     fn shown_at(&self, at: f64, drawn: f32) -> Option<f32> {
         let kept = &self.kept[..self.count];
         let drawn = wrap(drawn);
         let first = kept.first()?;
-        if at < first.time {
-            return (first.filled_in() && (drawn - first.sent).abs() <= SENT_STEP)
-                .then_some(first.shown);
-        }
+        let before_first = at < first.time;
         let last = kept.len() - 1;
         // Pair `i` is the snapshots `i` and `i + 1`; the last is the newest
         // alone.
@@ -524,7 +523,11 @@ impl PronePitch {
             .flatten()
             .filter(|&i| i <= last)
             .find(|&i| holds_drawn(pair(i)));
-        let (older, newer) = pair(engine.unwrap_or(clock));
+        let Some(index) = engine.or((!before_first).then_some(clock)) else {
+            return (first.filled_in() && (drawn - first.sent).abs() <= SENT_STEP)
+                .then_some(first.shown);
+        };
+        let (older, newer) = pair(index);
         if !older.filled_in() && !newer.filled_in() {
             return None;
         }
@@ -1229,6 +1232,28 @@ mod tests {
         early.resume = Some(resume_at(10, 1.0));
         early.time = f64::from(early.newest.msg_time);
         assert_eq!(hold.body_pitch(&early), None);
+    }
+
+    #[test]
+    fn just_after_a_switch_a_get_down_drawn_ahead_of_the_draw_time_is_filled_in() {
+        // `wsod25_ply2_m1_h1_hltv`, player 10 at 6:04: switched onto him as
+        // he gets down from a standstill. The engine's clock runs ahead of
+        // the draw time just after the switch, so it already draws the
+        // zeroed snapshots while the draw time is still before the first
+        // one kept: they hold the pitch he had, not a level camera for
+        // `ex_interp`.
+        let mut hold = PronePitch::new();
+        let mut real = frame_at(lying_still(0, LOOKING_DOWN, false), LOOKING_DOWN);
+        real.target = TARGET + 1;
+        hold.body_pitch(&real);
+        let mut ahead = |index: u32| {
+            let mut frame = frame_at(lying_still(index, 0.0, true), 0.0);
+            frame.target = TARGET + 1;
+            frame.time = f64::from(real.newest.time);
+            hold.body_pitch(&frame)
+        };
+        assert_eq!(ahead(1), Some(wrap(LOOKING_DOWN)));
+        assert_eq!(ahead(2), Some(wrap(LOOKING_DOWN)));
     }
 
     #[test]
