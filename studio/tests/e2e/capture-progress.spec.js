@@ -95,11 +95,11 @@ test('a cancelled batch says so and empties the bar', async ({ page }) => {
   await expect(slide(page)).toHaveCount(0);
 });
 
-// #1888: a cancel while Studio makes room ends on that step's line, not "Done".
-test('a batch cancelled while making room says so', async ({ page }) => {
+// #1888: a cancel before the game started ends on its line, not "Done".
+test('a batch cancelled before the game says so', async ({ page }) => {
   await loadHarness(page);
-  await emit(page, { running: true, stage: 'preparing', status: 'Making room: 1 of 3' });
-  const line = 'Capture cancelled while making room. Nothing was captured.';
+  await emit(page, { running: true, status: 'Making room: 1 of 3', index: 0, total: 3 });
+  const line = 'Capture cancelled before the game started. Nothing was captured.';
   await emit(page, { running: false, cancelled: true, status: line });
   await expect(page.locator('#batch-status')).toHaveText(line);
   expect(await fillPct(page)).toBe(0);

@@ -35,7 +35,7 @@ use native::patch::{
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
-use crate::capture_batch_end::BatchEnd;
+use crate::capture_batch_end::{BatchEnd, PreGameEnd};
 use crate::clip_verdicts::ClipEvidence;
 use crate::game_process_manager::saved_settings;
 
@@ -825,24 +825,24 @@ fn obs_drop_rate_payload(report: &native::obs::ObsDropReport) -> serde_json::Val
     })
 }
 
-/// Ends a batch that stopped before its game started: clears the running
-/// flag and shows `status` on the Capture footer as an error.
-fn end_unstarted_batch(app: &tauri::AppHandle, is_running: &Mutex<bool>, status: String) {
+/// Ends a batch that stopped before its game started (#1888): closes the
+/// manifest file `written` holds with `end`'s outcome, so the next start
+/// doesn't check it on disk (#545), clears the running flag and shows the
+/// end on the Capture footer. `written` is `None` until this batch has
+/// written its manifest: the slot still holds the last batch's before then.
+fn end_before_game(
+    app: &tauri::AppHandle,
+    is_running: &Mutex<bool>,
+    written: Option<&Mutex<Option<CaptureManifest>>>,
+    end: PreGameEnd,
+) {
+    if let Some(slot) = written
+        && let Some(manifest) = lock_or_recover(slot).as_ref()
+    {
+        crate::manifest_file::write(manifest, end.outcome(), None);
+    }
     *lock_or_recover(is_running) = false;
-    let _ = app.emit(
-        "capture_status",
-        serde_json::json!({ "running": false, "error": true, "status": status }),
-    );
-}
-
-/// Ends a batch cancelled before its game started: clears the running flag
-/// and shows `status`, the step it was on, as a cancel (#1888).
-fn end_cancelled_batch(app: &tauri::AppHandle, is_running: &Mutex<bool>, status: &str) {
-    *lock_or_recover(is_running) = false;
-    let _ = app.emit(
-        "capture_status",
-        crate::capture_batch_end::cancelled_before_game(status),
-    );
+    let _ = app.emit("capture_status", end.status_event());
 }
 
 /// Everything under `path`, in bytes. 0 for a folder that isn't there.
@@ -1398,10 +1398,13 @@ pub async fn start_capture_batch_impl(
                 },
             );
             if cancel_token_arc.load(std::sync::atomic::Ordering::Relaxed) {
-                return end_cancelled_batch(
+                return end_before_game(
                     &app_handle_clone,
                     &is_running_arc,
-                    crate::messages::CAPTURE_CANCELLED_WHILE_MAKING_ROOM,
+                    None,
+                    PreGameEnd::Cancelled(
+                        crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME.to_string(),
+                    ),
                 );
             }
         }
@@ -1438,6 +1441,18 @@ pub async fn start_capture_batch_impl(
                 return;
             }
         };
+
+        // Nothing to capture: an error, and no manifest for the next start
+        // to check (#1888).
+        if patch_jobs.is_empty() {
+            log_markdown(crate::messages::capture::BUILD_BATCH_QUEUE_NO_JOBS);
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                None,
+                PreGameEnd::Failed(crate::messages::capture::STATUS_NO_JOBS.to_string()),
+            );
+        }
 
         // Built from the same flattened walk as the manifest, deliberately
         // adjacent to it. In OBS mode the engine consumes these positionally as
@@ -1477,20 +1492,6 @@ pub async fn start_capture_batch_impl(
             *slot = Some(manifest);
         }
 
-        if patch_jobs.is_empty() {
-            log_markdown(crate::messages::capture::BUILD_BATCH_QUEUE_NO_JOBS);
-            let mut running = lock_or_recover(&is_running_arc);
-            *running = false;
-            let _ = app_handle_clone.emit(
-                "capture_status",
-                serde_json::json!({
-                    "running": false,
-                    "status": crate::messages::capture::STATUS_NO_JOBS
-                }),
-            );
-            return;
-        }
-
         // ── Copies played in place of a demo: trimmed (#207), protocol 48 (#1549) ──
         let copies = match crate::batch_copies::prepare(
             &app_handle_clone,
@@ -1499,11 +1500,14 @@ pub async fn start_capture_batch_impl(
             &cancel_token_arc,
         ) {
             Ok(copies) => copies,
-            // A cancel ends the copy step with its own line, as a cancel (#1888).
-            Err(status) if cancel_token_arc.load(std::sync::atomic::Ordering::Relaxed) => {
-                return end_cancelled_batch(&app_handle_clone, &is_running_arc, &status);
+            Err(end) => {
+                return end_before_game(
+                    &app_handle_clone,
+                    &is_running_arc,
+                    Some(&manifest_arc),
+                    end,
+                );
             }
-            Err(status) => return end_unstarted_batch(&app_handle_clone, &is_running_arc, status),
         };
         // ── Or hand the plan to the hook DLL instead of patching (#434) ─────────
         let runtime_batch = if patcher_config.hook_runs_batch {
@@ -1522,7 +1526,12 @@ pub async fn start_capture_batch_impl(
                 Err(why) if reuse_game_pid.is_some() => {
                     let status = crate::messages::batch_needs_fresh_game(&why);
                     log_markdown(&crate::messages::capture::batch_not_started_line(&status));
-                    return end_unstarted_batch(&app_handle_clone, &is_running_arc, status);
+                    return end_before_game(
+                        &app_handle_clone,
+                        &is_running_arc,
+                        Some(&manifest_arc),
+                        PreGameEnd::Failed(status),
+                    );
                 }
                 Err(why) => {
                     log_markdown(&crate::messages::capture::batch_patched_instead_of_seeking(
@@ -1767,20 +1776,23 @@ pub async fn start_capture_batch_impl(
                 &source_demo,
                 &e,
             ));
-            let mut running = lock_or_recover(&is_running_arc);
-            *running = false;
-            let _ = app_handle_clone.emit(
-                "capture_status",
-                serde_json::json!({
-                    "running": false,
-                    "error": true,
-                    "status": crate::messages::capture::patch_failed_status(&source_demo, &e)
-                }),
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                Some(&manifest_arc),
+                PreGameEnd::Failed(crate::messages::capture::patch_failed_status(
+                    &source_demo,
+                    &e,
+                )),
             );
-            return;
         }
         if was_cancelled {
-            return end_cancelled_batch(&app_handle_clone, &is_running_arc, "Cancelled");
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                Some(&manifest_arc),
+                PreGameEnd::Cancelled(crate::messages::capture::STATUS_CANCELLED.to_string()),
+            );
         }
 
         if total_patch_jobs > 0 {

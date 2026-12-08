@@ -17,6 +17,7 @@ use native::patch::trimmed_copies::{
 };
 use tauri::Emitter;
 
+use crate::capture_batch_end::PreGameEnd;
 use crate::messages::TrimmedFor;
 
 /// The event a Launch Preview's trim reports on: `{ status, done }`.
@@ -77,14 +78,15 @@ pub struct BatchCopies {
 /// The trimmed copies `jobs`' demos play from ([`BatchCopies`]). Reports each
 /// step on the Capture footer (`capture_status`). Prunes the copies past
 /// [`KEEP_COPIES`] however it ends, a failed or cancelled batch too, so they
-/// can't pile up. `Err` is the batch's error line: a demo that isn't there,
-/// can't be read or can't be trimmed safely, a copy with no room, or Cancel.
+/// can't pile up. `Err` is how the batch ends: a demo that isn't there,
+/// can't be read or can't be trimmed safely, or a copy with no room
+/// (`Failed`), or Cancel (`Cancelled`).
 pub fn for_batch(
     app: &tauri::AppHandle,
     jobs: &[PatchJob],
     game_path: &str,
     cancel: &AtomicBool,
-) -> Result<BatchCopies, String> {
+) -> Result<BatchCopies, PreGameEnd> {
     let engine = Engine::of(Path::new(game_path));
     let mut batch = BatchCopies {
         copies: HashMap::new(),
@@ -103,7 +105,7 @@ fn make_batch_copies(
     engine: &Engine,
     cancel: &AtomicBool,
     batch: &mut BatchCopies,
-) -> Result<(), String> {
+) -> Result<(), PreGameEnd> {
     let mut demos: Vec<&str> = Vec::new();
     for job in jobs.iter().filter(|j| !j.blocks.is_empty()) {
         if !demos.contains(&job.source_demo.as_str()) {
@@ -134,12 +136,14 @@ fn make_batch_copies(
                 batch.copies.insert(demo.to_string(), copy);
             }
             Err(TrimError::Cancelled) => {
-                return Err(crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING.to_string());
+                return Err(PreGameEnd::Cancelled(
+                    crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING.to_string(),
+                ));
             }
             Err(e) => {
                 let line = cannot_play_line(path, engine, &e, TrimmedFor::Capture);
                 native::log_markdown(&crate::messages::batch::batch_not_started(&line));
-                return Err(line);
+                return Err(PreGameEnd::Failed(line));
             }
         }
     }

@@ -528,8 +528,10 @@ pub fn take_is_queued_or_rendering(take_folder: &str) -> String {
     format!("{take_folder} is queued or rendering, so it was not deleted")
 }
 
-pub const CAPTURE_CANCELLED_WHILE_MAKING_ROOM: &str =
-    "Capture cancelled while making room. Nothing was captured.";
+/// A Cancel seen between the steps before the game starts (after making
+/// room, between protocol-48 copies), which can't tell which step it came in.
+pub const CAPTURE_CANCELLED_BEFORE_THE_GAME: &str =
+    "Capture cancelled before the game started. Nothing was captured.";
 
 // ── trimmed_demos.rs (#207) ──────────────────────────────────────────────
 
@@ -628,9 +630,6 @@ pub fn preview_plays_trimmed_copy(engine: &native::patch::trimmed_copies::Engine
 }
 
 // ── protocol48_demos.rs (#1549) ──────────────────────────────────────────
-
-pub const CAPTURE_CANCELLED_WHILE_CONVERTING: &str =
-    "Capture cancelled while making a protocol-48 copy. Nothing was captured.";
 
 /// The status line while Studio makes a protocol-47 demo's converted copy.
 pub fn converting_demo(demo: &str, step: native::patch::protocol48_copies::Step) -> String {

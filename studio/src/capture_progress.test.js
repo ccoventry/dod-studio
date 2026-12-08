@@ -118,13 +118,13 @@ describe('the end of a batch', () => {
   // still a cancel, not "completed successfully" or an error.
   it('reads every early cancel as a cancel and keeps its step line', () => {
     for (const status of [
-      'Capture cancelled while making room. Nothing was captured.',
+      'Capture cancelled before the game started. Nothing was captured.',
       'Capture cancelled while making a trimmed copy. Nothing was captured.',
-      'Capture cancelled while making a protocol-48 copy. Nothing was captured.',
     ]) {
       const p = { running: false, cancelled: true, status };
       expect(endKind(p)).toBe('cancelled');
       expect(endLine(p, 1000)).toBe(status);
+      expect(stopToast(endKind(p), p)).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
     }
   });
 

@@ -222,6 +222,25 @@ mod tests {
         );
     }
 
+    /// #1888: a batch that ended before its game started rewrites its
+    /// planned manifest with the end's outcome, and the next start's
+    /// catch-up no longer reads it back.
+    #[test]
+    fn a_manifest_closed_before_the_game_is_not_read_back() {
+        use crate::capture_batch_end::PreGameEnd;
+        for end in [
+            PreGameEnd::Cancelled("Cancelled".into()),
+            PreGameEnd::Failed("no room".into()),
+        ] {
+            let dir = Scratch::new("manifest_file_closed_before_game");
+            let m = manifest("session_early_end");
+            write_in(&dir, &m, "planned", None).expect("written");
+            assert_eq!(read_planned_in(&dir).len(), 1);
+            write_in(&dir, &m, end.outcome(), None).expect("rewritten");
+            assert!(read_planned_in(&dir).is_empty(), "{end:?}");
+        }
+    }
+
     #[test]
     fn a_planned_manifest_reads_back_the_settings_it_captured_with() {
         let dir = Scratch::new("manifest_file_settings");

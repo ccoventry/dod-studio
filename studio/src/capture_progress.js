@@ -91,10 +91,10 @@ export function heldView(view, shown) {
 /// The line a batch ends on, from its last `capture_status` (`running:
 /// false`) and how long it ran: "Done in …" with the clips that landed, the
 /// error, or "Cancelled", as the toasts say. A cancel before the game started
-/// keeps the step's own line ("Capture cancelled while making room. ...").
+/// keeps the step's own line ("Capture cancelled before the game started. ...").
 export function endLine(p, ms) {
   if (p?.error) return STRINGS.CAPTURE.captureErrorStatusText(p.status || STRINGS.CAPTURE.CAPTURE_ERROR_TEXT_DEFAULT);
-  if (isCancel(p)) return p.status && p.status !== 'Cancelled' ? p.status : STRINGS.CAPTURE.CANCELLED;
+  if (isCancel(p)) return p.status || STRINGS.CAPTURE.CANCELLED;
   if (p?.stopped_for === 'room') return STRINGS.CAPTURE.STOPPED_FOR_ROOM;
   return STRINGS.CAPTURE_PROGRESS.done(durationTextMs(ms), p?.clips_captured ?? null, p?.clips_total ?? null, p?.clips_short ?? 0);
 }
