@@ -201,6 +201,18 @@ impl RenderManager {
             .map_err(|e| crate::messages::render::autosave_parse_failed(path.display(), e))?;
         Ok(self.install_recovered(session, settings))
     }
+
+    /// What a start's recovery check offers from the file at `path`: nothing
+    /// while this process still holds a batch (an F5 reload, #771), when
+    /// there is no readable file, or when it has nothing left to render.
+    pub(super) fn recovery_offer_in(&self, path: &Path) -> Option<RenderAutosaveSummary> {
+        if self.holds_batch() {
+            return None;
+        }
+        let json = std::fs::read_to_string(path).ok()?;
+        let session: RenderSessionData = serde_json::from_str(&json).ok()?;
+        recovery_summary(session)
+    }
 }
 
 #[derive(Serialize)]
@@ -214,7 +226,7 @@ pub struct RenderAutosaveSummary {
 /// a scan writes the autosave too, so a scan after a batch ended (or one
 /// whose takes were all rendered before) leaves a file with nothing left to
 /// render, and the prompt said "didn't finish cleanly" over "Pending: 0".
-pub(super) fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary> {
+fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary> {
     let pending_count = session
         .jobs
         .iter()

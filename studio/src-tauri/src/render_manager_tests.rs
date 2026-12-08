@@ -919,7 +919,7 @@ fn a_clear_queue_after_the_batch_ended_clears_the_list_at_once() {
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Finished");
     end_batch(&manager, &path);
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Cleared(2));
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Cleared(2));
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
 }
@@ -929,7 +929,7 @@ fn a_clear_queue_just_before_the_end_check_is_emptied_by_that_end() {
     let (manager, _dir, path) = recovered_manager("rm_1885_before_end");
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Finished");
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     end_batch(&manager, &path);
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.clearing.load(Ordering::SeqCst));
@@ -959,8 +959,8 @@ fn a_stale_clear_mark_does_not_refuse_the_next_batchs_handoff() {
 fn a_second_clear_queue_while_the_batch_stops_empties_the_list_once() {
     let (manager, _dir, path) = recovered_manager("rm_1885_twice");
     start(&manager, &path).expect("starts");
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     manager.handles().cancel_rows_if_clearing();
     end_batch(&manager, &path);
     assert_eq!(row_count(&manager), 0);
@@ -969,9 +969,9 @@ fn a_second_clear_queue_while_the_batch_stops_empties_the_list_once() {
 
 #[test]
 fn a_clear_queue_while_a_start_checks_ffmpeg_empties_the_list_when_that_start_is_refused() {
-    let (manager, _dir, _path) = recovered_manager("rm_1885_refused_start");
+    let (manager, _dir, path) = recovered_manager("rm_1885_refused_start");
     manager.claim_start(false).expect("claims");
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     assert_eq!(manager.release_start(), Some(2));
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.is_rendering.load(Ordering::SeqCst));
@@ -989,9 +989,9 @@ fn a_start_refused_with_no_clear_pending_keeps_the_list() {
 
 #[test]
 fn a_clear_queue_while_a_start_checks_ffmpeg_is_honoured_at_the_commit_with_no_batch_started() {
-    let (manager, _dir, _path) = recovered_manager("rm_1885_committed_start");
+    let (manager, _dir, path) = recovered_manager("rm_1885_committed_start");
     manager.claim_start(false).expect("claims");
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     assert_eq!(manager.commit_start(), Some(2));
     assert_eq!(row_count(&manager), 0);
     assert!(
@@ -1020,7 +1020,7 @@ async fn a_committed_claim_with_a_clear_pending_says_the_list_was_emptied_and_cl
         .await
         .expect("claims")
         .expect("a run");
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     assert_eq!(
         claim.commit().err().expect("refused"),
         crate::messages::RENDER_START_EMPTIED_BY_CLEAR
@@ -1081,7 +1081,7 @@ async fn a_claim_dropped_with_a_clear_pending_removes_its_recovery_file_and_conf
         .claim_start_settled(false, &path, &send_list)
         .await
         .expect("claims");
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     drop(claimed);
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.clearing.load(Ordering::SeqCst));
@@ -1112,7 +1112,7 @@ fn the_cancel_pass_stops_a_rendering_row_and_the_batch_waits_for_it() {
     let (manager, _dir, path) = recovered_manager("rm_1885_rendering_pass");
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Rendering");
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     manager.handles().cancel_rows_if_clearing();
     let flag = lock_or_recover(&manager.jobs)
         .iter()
@@ -1130,7 +1130,7 @@ fn the_cancel_pass_stops_a_rendering_row_and_the_batch_waits_for_it() {
 fn a_reset_while_clear_queue_stops_the_batch_is_refused() {
     let (manager, _dir, path) = recovered_manager("rm_1885_reset_during");
     start(&manager, &path).expect("starts");
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     manager.handles().cancel_rows_if_clearing();
     assert_eq!(
         manager
@@ -1152,7 +1152,7 @@ fn clear_queue_decides_under_the_jobs_lock() {
     let guard = lock_or_recover(&manager.jobs);
     let clearer = std::thread::spawn({
         let manager = manager.clone();
-        move || manager.clear_or_defer()
+        move || manager.clear_or_defer(&path)
     });
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(
@@ -1196,7 +1196,7 @@ fn a_pass_starts_nothing_while_clear_queue_stops_the_batch() {
     start(&manager, &path).expect("starts");
     let handles = manager.handles();
     assert!(handles.may_start_rows(0, 2, false));
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     assert!(!handles.may_start_rows(0, 2, false));
 }
 
@@ -1210,13 +1210,13 @@ fn a_pass_starts_nothing_when_full_or_closing() {
 
 #[test]
 fn the_make_room_cleanup_is_skipped_for_a_batch_clear_queue_stops() {
-    let (manager, _dir, _path) = recovered_manager("rm_1905_room_skip");
+    let (manager, _dir, path) = recovered_manager("rm_1905_room_skip");
     let exports = [PathBuf::from("E:/exports")];
     manager.claim_start(false).expect("claims");
     assert!(manager.makes_room_for_start(true, &exports));
     assert!(!manager.makes_room_for_start(false, &exports));
     assert!(!manager.makes_room_for_start(true, &[]));
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     assert!(!manager.makes_room_for_start(true, &exports));
 }
 
@@ -1226,7 +1226,7 @@ fn a_clear_queue_while_the_make_room_cleanup_runs_stops_it() {
     start(&manager, &path).expect("starts");
     let stop = manager.make_room_stop();
     assert!(!stop.load(Ordering::SeqCst));
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     assert!(stop.load(Ordering::SeqCst), "the cleanup sees the click");
 }
 
@@ -1274,7 +1274,7 @@ fn merge_new_take(manager: &RenderManager, path: &Path) -> Result<ScanMergeSumma
 fn a_handoff_while_clear_queue_stops_the_batch_is_refused_with_a_message() {
     let (manager, _dir, path) = recovered_manager("rm_1881_handoff_clearing");
     start(&manager, &path).expect("starts");
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     assert_eq!(
         manager.claim_start(true).unwrap_err(),
         crate::messages::RENDER_QUEUE_CLEARING
@@ -1285,7 +1285,7 @@ fn a_handoff_while_clear_queue_stops_the_batch_is_refused_with_a_message() {
 fn a_plain_start_while_clear_queue_stops_the_batch_is_refused_as_already_running() {
     let (manager, _dir, path) = recovered_manager("rm_1881_plain_clearing");
     start(&manager, &path).expect("starts");
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     assert_eq!(
         manager.claim_start(false).unwrap_err(),
         crate::messages::RENDER_BATCH_ALREADY_IN_PROGRESS
@@ -1294,9 +1294,9 @@ fn a_plain_start_while_clear_queue_stops_the_batch_is_refused_as_already_running
 
 #[test]
 fn a_handoff_with_a_clear_and_a_start_check_pending_is_refused() {
-    let (manager, _dir, _path) = recovered_manager("rm_1881_clear_and_check");
+    let (manager, _dir, path) = recovered_manager("rm_1881_clear_and_check");
     manager.claim_start(false).expect("claims");
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     assert_eq!(
         manager.claim_start(true).unwrap_err(),
         crate::messages::RENDER_QUEUE_CLEARING
@@ -1307,7 +1307,7 @@ fn a_handoff_with_a_clear_and_a_start_check_pending_is_refused() {
 fn a_scan_while_clear_queue_stops_the_batch_adds_nothing() {
     let (manager, _dir, path) = recovered_manager("rm_1881_scan_clearing");
     start(&manager, &path).expect("starts");
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     assert_eq!(
         merge_new_take(&manager, &path).unwrap_err(),
         crate::messages::RENDER_QUEUE_CLEARING
@@ -1319,7 +1319,7 @@ fn a_scan_while_clear_queue_stops_the_batch_adds_nothing() {
 fn a_scan_after_the_cleared_batch_ended_is_merged() {
     let (manager, _dir, path) = recovered_manager("rm_1881_scan_after");
     start(&manager, &path).expect("starts");
-    manager.clear_or_defer();
+    manager.clear_or_defer(&path);
     manager.handles().cancel_rows_if_clearing();
     end_batch(&manager, &path);
     let summary = merge_new_take(&manager, &path).expect("merged");
@@ -1443,7 +1443,7 @@ async fn a_waiting_handoff_gets_the_clear_queue_refusal_when_the_list_is_cleared
     });
     tokio::task::yield_now().await;
     assert!(!waiter.is_finished(), "it waits for the other Start");
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     // The other Start is refused, which honours the clear.
     assert_eq!(manager.release_start(), Some(2));
     let refused = waiter.await.expect("joins").unwrap_err();
@@ -1466,7 +1466,7 @@ async fn a_waiting_handoff_whose_row_was_cleared_is_refused_though_a_scan_added_
     });
     tokio::task::yield_now().await;
     assert!(!waiter.is_finished(), "it waits for the other Start");
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     assert_eq!(manager.release_start(), Some(2));
     // A scan that was already running merges its take before the hand-off
     // looks again.
@@ -1500,7 +1500,7 @@ async fn a_waiting_handoff_whose_row_was_cleared_is_refused_and_a_new_batch_keep
         }
     });
     tokio::task::yield_now().await;
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     assert_eq!(manager.release_start(), Some(2));
     merge_new_take(&manager, &path).expect("merged");
     start(&manager, &path).expect("the new Start runs");
@@ -1519,7 +1519,7 @@ fn a_cleared_handoffs_run_is_given_back_through_the_guard_closing_a_second_clear
     let claim = manager.claim_start(true);
     assert!(matches!(claim, Ok(StartClaim::Run(..))));
     // A second Clear Queue lands between the claim and the give-back.
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     let (sends, send_list) = counting_sender();
     assert_eq!(
         manager.refuse_cleared_handoff(claim, &path, &send_list),
@@ -1535,8 +1535,8 @@ fn a_cleared_handoffs_run_is_given_back_through_the_guard_closing_a_second_clear
 
 #[test]
 fn every_clear_queue_that_empties_the_list_is_counted() {
-    let (manager, _dir, _path) = recovered_manager("rm_1905_count_at_once");
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Cleared(2));
+    let (manager, _dir, path) = recovered_manager("rm_1905_count_at_once");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Cleared(2));
     assert_eq!(
         manager.clears.load(Ordering::SeqCst),
         1,
@@ -1545,7 +1545,7 @@ fn every_clear_queue_that_empties_the_list_is_counted() {
 
     let (manager, _dir, path) = recovered_manager("rm_1905_count_at_end");
     start(&manager, &path).expect("starts");
-    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     assert_eq!(
         manager.clears.load(Ordering::SeqCst),
         0,
@@ -1558,4 +1558,115 @@ fn every_clear_queue_that_empties_the_list_is_counted() {
         1,
         "a clear the batch's end honoured"
     );
+}
+
+// ── Closing Studio while Clear Queue stops a batch (#1904) ───────────────────
+//
+// Studio's way out leaves the recovery file as it is (#1439): the scheduler
+// returns at once and nothing else touches it. So each test below stops at
+// the in-between state Studio could close in and asks what the next start
+// would offer from the file.
+
+/// What the next start's recovery check offers: a fresh process, as after
+/// Studio closed, reading the file the closed one left at `path`.
+fn next_start_offer(path: &Path) -> Option<RenderAutosaveSummary> {
+    RenderManager::new().recovery_offer_in(path)
+}
+
+/// A batch of three: `a` rendered before, `b` and `c` still to render.
+fn three_row_manager(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    recovered_manager_of(
+        tag,
+        vec![
+            autosave_job("a", AutosaveJobStatus::Completed, true),
+            autosave_job("b", AutosaveJobStatus::Pending, true),
+            autosave_job("c", AutosaveJobStatus::Pending, true),
+        ],
+    )
+}
+
+#[test]
+fn closing_studio_mid_batch_without_a_clear_queue_still_offers_recovery() {
+    let (manager, _dir, path) = three_row_manager("rm_1904_baseline");
+    start(&manager, &path).expect("starts");
+    let offer = next_start_offer(&path).expect("the batch is offered");
+    assert_eq!(offer.pending_count, 2);
+}
+
+#[test]
+fn closing_studio_while_clear_queue_stops_the_batch_offers_nothing_at_the_next_start() {
+    let (manager, _dir, path) = three_row_manager("rm_1904_close_mid_clear");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    manager.handles().cancel_rows_if_clearing();
+    assert!(
+        !path.exists(),
+        "the recovery file went with the Clear Queue"
+    );
+    assert!(
+        lock_or_recover(&manager.render_session).is_none(),
+        "no session is left for a finished render or a codec change to write back"
+    );
+    assert!(next_start_offer(&path).is_none());
+}
+
+#[test]
+fn a_render_finishing_while_clear_queue_stops_the_batch_does_not_write_the_file_back() {
+    let (manager, _dir, path) = three_row_manager("rm_1904_finish_mid_clear");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    // `b`'s FFmpeg finished before the cancel reached it; `c` is still to go.
+    set_status(&manager, 'b', "Finished");
+    mark_finished_in_autosave_to(
+        &path,
+        &manager.jobs,
+        &manager.render_session,
+        &id_of(&manager, 'b'),
+    );
+    assert!(!path.exists(), "the finished render wrote the file back");
+    assert!(next_start_offer(&path).is_none());
+}
+
+#[test]
+fn a_clear_queue_after_the_start_committed_leaves_no_file_for_that_start_to_write() {
+    let (manager, _dir, path) = three_row_manager("rm_1904_after_commit");
+    std::fs::remove_file(&path).unwrap();
+    let StartClaim::Run(config, _) = manager.claim_start(false).expect("claims") else {
+        unreachable!("a plain Start never hands off");
+    };
+    assert_eq!(
+        manager.commit_start(),
+        None,
+        "nothing pending at the commit"
+    );
+    // Confirmed during the make-room cleanup, before the Start's own write.
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    manager.write_start_autosave_to(&path, &config);
+    assert!(!path.exists(), "the Start wrote the cleared batch's file");
+    assert!(next_start_offer(&path).is_none());
+}
+
+#[test]
+fn closing_studio_while_a_cleared_start_still_checks_ffmpeg_offers_nothing() {
+    let (manager, _dir, path) = three_row_manager("rm_1904_close_mid_check");
+    assert!(path.exists(), "the recovered batch's file");
+    manager.claim_start(false).expect("claims");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    // Studio closes here, before that Start's commit or refusal.
+    assert!(next_start_offer(&path).is_none());
+}
+
+#[test]
+fn a_cleared_batch_still_ends_with_its_list_emptied() {
+    let (manager, _dir, path) = three_row_manager("rm_1904_ends");
+    start(&manager, &path).expect("starts");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    manager.handles().cancel_rows_if_clearing();
+    end_batch(&manager, &path);
+    assert_eq!(row_count(&manager), 0);
+    assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
+    assert!(!manager.is_rendering.load(Ordering::SeqCst));
+    assert!(next_start_offer(&path).is_none());
 }

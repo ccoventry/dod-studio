@@ -14,7 +14,7 @@
 
 use super::{RenderJobRuntime, RenderManager, SchedulerHandles};
 use lock_recover::lock_or_recover;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -31,12 +31,15 @@ pub(super) enum ClearOutcome {
 
 impl RenderManager {
     /// Clear Queue's decision and its first step, in one jobs lock: with no
-    /// batch, empties the list; with one, marks it to be cleared. Writes no
-    /// file and sends no event; the command does both for `Cleared`.
-    pub(super) fn clear_or_defer(&self) -> ClearOutcome {
+    /// batch, empties the list; with one, marks it to be cleared and drops
+    /// its recovery file at `autosave` (see [`Self::drop_recovery_for_clear`]).
+    /// Sends no event; for `Cleared` the command settles the file and sends
+    /// the list.
+    pub(super) fn clear_or_defer(&self, autosave: &Path) -> ClearOutcome {
         let mut jobs = lock_or_recover(&self.jobs);
         if self.is_rendering.load(Ordering::SeqCst) {
             self.clearing.store(true, Ordering::SeqCst);
+            self.drop_recovery_for_clear(autosave);
             return ClearOutcome::Deferred;
         }
         let count = jobs.len();
@@ -55,6 +58,21 @@ impl RenderManager {
         let count = jobs.len();
         jobs.clear();
         count
+    }
+
+    /// A Clear Queue confirmed while a batch holds the run: the recovery file
+    /// and its session go now, not at the batch's end, so closing Studio (or a
+    /// crash) before the renders have stopped never offers back the batch the
+    /// user cleared (#1904). Every row of it is cleared, a Rendering one too,
+    /// so nothing in it is worth offering. With the session gone, a render
+    /// finishing meanwhile has no entry to mark (`mark_finished_in_autosave_to`)
+    /// nor a codec change one to rewrite; the Start's own write skips while
+    /// clearing (`write_start_autosave_to`), and a scan, a hand-off, Retry and
+    /// Reset are refused then, so nothing writes the file back. The caller
+    /// holds the jobs lock, which every writer of the file takes.
+    fn drop_recovery_for_clear(&self, autosave: &Path) {
+        let _ = std::fs::remove_file(autosave);
+        *lock_or_recover(&self.render_session) = None;
     }
 
     /// Whether a Start's make-room cleanup (#644) runs: the setting makes

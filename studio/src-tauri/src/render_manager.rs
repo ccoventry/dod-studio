@@ -51,7 +51,7 @@ mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
     RecoverySettings, autosave_entry, autosave_path, mark_finished_in_autosave_to,
-    recovered_config, recovered_jobs, recovery_summary, save_autosave,
+    recovered_config, recovered_jobs, save_autosave,
 };
 use clear::ClearOutcome;
 
@@ -348,7 +348,8 @@ pub struct RenderManager {
     starting: AtomicBool,
     /// Clear Queue (#70) while a batch holds the run: the scheduler cancels
     /// every row and the list is emptied once the renders have stopped, as a
-    /// Rendering row can't be removed under a live FFmpeg. Set and cleared
+    /// Rendering row can't be removed under a live FFmpeg; the recovery file
+    /// goes at once and nothing writes it while set (#1904). Set and cleared
     /// only under `jobs` (`render_clear.rs`, #1885).
     clearing: Arc<AtomicBool>,
     /// Every Clear Queue that emptied the list (at once, at a batch's end, or
@@ -1993,7 +1994,7 @@ pub async fn clear_render_queue(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
 ) -> Result<(), String> {
-    let ClearOutcome::Cleared(count) = state.clear_or_defer() else {
+    let ClearOutcome::Cleared(count) = state.clear_or_defer(&autosave_path()) else {
         log_markdown(crate::messages::render::CLEAR_QUEUE_CANCELLING);
         return Ok(());
     };
@@ -2055,12 +2056,7 @@ pub fn check_render_autosave(
     // Only treat it as a real interruption when nothing is actively running,
     // and nothing is queued either (#771): a reload over a staged batch
     // leaves the file there too, and Recover would replace the live queue.
-    if state.holds_batch() {
-        return None;
-    }
-    let json = std::fs::read_to_string(autosave_path()).ok()?;
-    let session: RenderSessionData = serde_json::from_str(&json).ok()?;
-    recovery_summary(session)
+    state.recovery_offer_in(&autosave_path())
 }
 
 #[tauri::command(async)]
