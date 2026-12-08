@@ -39,6 +39,17 @@ class SeedTests(unittest.TestCase):
         self.assertTrue(s["keep_game_behind"])
         self.assertEqual((s["hl_path"], s["x"], s["capture_mode"]), ("C:/hl.exe", 1, "obs"))
 
+    def test_renders_go_to_the_live_folder_never_the_users_export_folders(self):
+        user = {"render_export_dirs": ["E:/Project/Clips"], "render_while_capturing": True}
+        s = sl.seeded_settings(user, live_dir="G:/tests/live")
+        self.assertEqual(s["render_export_dirs"], [str(Path("G:/tests/live") / "renders")])
+        self.assertFalse(s["render_while_capturing"])
+        self.assertEqual(sl.seeded_settings(user)["render_export_dirs"], [])
+
+    def test_a_test_can_turn_render_while_capturing_back_on(self):
+        s = sl.seeded_settings({}, extra={"render_while_capturing": True}, live_dir="G:/l")
+        self.assertTrue(s["render_while_capturing"])
+
     def test_the_users_settings_object_is_not_changed(self):
         user = {"recent_projects": ["a"]}
         sl.seeded_settings(user)

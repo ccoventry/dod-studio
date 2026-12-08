@@ -11,7 +11,9 @@ stopped by PID, never the user's Studio or the user's settings.
     studio_live.py seed <live-dir> [--install pre|post] [--set key=<json>]...
         <live-dir>\dod-studio\settings.json from the user's settings (only read),
         with recent projects cleared, update checks and the setup prompt off,
-        the game kept behind, and the chosen install's hl.exe.
+        the game kept behind, Render While Capturing off, renders written to
+        <live-dir>\renders (never the user's export folders), and the chosen
+        install's hl.exe. `--set` can turn any of them back on for a test.
     studio_live.py start <worktree> <live-dir> --vite-port 5222 --cdp-port 9322 [--exe EXE] [--fresh]
         Starts Vite and the Studio exe with CDP on that port; PIDs and the
         user's settings.json hash go in <live-dir>\state.json. `--fresh` starts
@@ -60,7 +62,13 @@ SEED_OVERRIDES = {
     "auto_check_updates": False,
     "setup_dismissed": True,
     "keep_game_behind": True,
+    # Renders run inside a capture only when a test turns them on: the user's own
+    # setting started an automatic render during a live batch.
+    "render_while_capturing": False,
 }
+# The render output folder under <live-dir>, never the user's: a seeded Studio kept the
+# user's export folders and rendered a test clip into their editing project's folder.
+SEED_EXPORT_SUBDIR = "renders"
 
 
 class Refused(Exception):
@@ -85,10 +93,12 @@ def patched_paths_source(text):
     return text[:match.end()] + insert + text[match.end():]
 
 
-def seeded_settings(user_settings, hl_exe=None, extra=None):
-    """The throwaway Studio's settings: the user's, with SEED_OVERRIDES, the chosen hl.exe and `extra` on top."""
+def seeded_settings(user_settings, hl_exe=None, extra=None, live_dir=None):
+    """The throwaway Studio's settings: the user's, with SEED_OVERRIDES, the render
+    output in `live_dir` (none at all without one), the chosen hl.exe and `extra` on top."""
     settings = dict(user_settings)
     settings.update(SEED_OVERRIDES)
+    settings["render_export_dirs"] = [str(Path(live_dir) / SEED_EXPORT_SUBDIR)] if live_dir else []
     if hl_exe:
         settings["hl_path"] = str(hl_exe)
     settings.update(extra or {})
@@ -214,7 +224,9 @@ def cmd_seed(args):
     hl_exe = kit_paths.install_dir(args.install) / "hl.exe" if args.install else None
     target = live / "dod-studio" / "settings.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(seeded_settings(user, hl_exe, parse_set(args.set)), indent=2), encoding="utf-8")
+    (live / SEED_EXPORT_SUBDIR).mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(seeded_settings(user, hl_exe, parse_set(args.set), live), indent=2),
+                      encoding="utf-8")
     print(f"seeded {target} (user settings sha256 {file_hash(user_file)[:16]}, only read)")
 
 
