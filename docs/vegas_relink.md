@@ -14,7 +14,7 @@ This swaps every moved or renamed clip on the existing project for its new file 
    Clips moved before this Studio version kept old places: use **From a Project Backup…** instead and pick a copy of the project file saved before the move (Studio only reads it). Studio matches each render in the copy to the same render now and lists its old path. The list also gets the moves Studio remembered.
 5. In VEGAS, **open the `.veg`**. When it says files are missing, choose to leave them offline (don't search).
 6. Tools > Scripting > **DoD Studio Relink Clips** (after **Add Scripts to VEGAS** on the Render tab and Tools > Scripting > Rescan Script Menu Folder; or Run Script… and pick `vegas/DoD Studio Relink Clips.cs`). VEGAS runs the copy in `Documents\Vegas Script Menu`, which a Studio update doesn't replace: click **Add Scripts to VEGAS** again after updating DoD Studio. The end box names the script's revision.
-7. Read the box at the end, check the clips, then **File > Save As** a new `.veg`. The script never saves; Ctrl+Z undoes every swap in one step. The box names up to 12 files per line; every name is written to `<project>.relink-report.txt` beside the `.veg` (overwritten by the next run).
+7. Read the box at the end, check the clips, then **File > Save As** a new `.veg`. The script never saves; Ctrl+Z undoes every swap in one step. The box names up to 5 files per line; every name is written to `<project>.relink-report.txt` beside the `.veg` (overwritten by the next run).
 
 ### Renaming in more than one pass
 
@@ -31,7 +31,7 @@ Finish all the renaming before the first Find Moved Videos when you can. When a 
 - each file VEGAS couldn't swap, with its error;
 - old entries left unused in Project Media: remove them by hand (Project Media > Remove All Unused Media also removes any other unused media you kept there);
 - each media file not on the list that is offline (music, images), by name;
-- subclips, which are left alone: check them after the swap;
+- subclips, which the script leaves alone: a subclip follows its parent file's swap (seen in VEGAS 21), so check them after it;
 - the relink lists it read and any it found but didn't read, with their dates, and a list made by an older DoD Studio (no `reused` field), which can't mark every name used by more than one video: export it again before trusting it for clips renamed more than once;
 - the clip lists it updated, the script's revision and the VEGAS version.
 

@@ -431,10 +431,10 @@ public static class RelinkMatchTest
 
         EntryPoint.Summed many = new EntryPoint.Summed();
         for (int i = 1; i <= 30; i++) many.Unsure.Add("clip" + i.ToString("00") + ".mov");
-        string box = EntryPoint.Summary(many, new EntryPoint.RelinkList(), 12);
+        string box = EntryPoint.Summary(many, new EntryPoint.RelinkList(), 5);
         string report = EntryPoint.Summary(many, new EntryPoint.RelinkList(), int.MaxValue);
-        Check("the box shows 12 and counts the rest", true, box.Contains("clip12.mov and 18 more") && !box.Contains("clip13.mov"));
-        Check("the report names all 30", true, report.Contains("clip13.mov") && report.Contains("clip30.mov") && !report.Contains("18 more"));
+        Check("the box shows 5 and counts the rest", true, box.Contains("clip05.mov and 25 more") && !box.Contains("clip06.mov"));
+        Check("the report names all 30", true, report.Contains("clip13.mov") && report.Contains("clip30.mov") && !report.Contains("25 more"));
 
         Check("the report goes beside the project", @"P:\proj\edit.relink-report.txt", EntryPoint.ReportPath(@"P:\proj\edit.veg", L()));
         Check("or beside the list read for a project never saved", @"H:\m\project.relink-report.txt", EntryPoint.ReportPath("", L(@"H:\m\x.relink.json")));

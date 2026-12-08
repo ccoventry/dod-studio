@@ -52,8 +52,10 @@ public class EntryPoint
     const double LENGTH_TOLERANCE_SECONDS = 0.05;
 
     // How many file names a line of the end box lists before "and N more";
-    // the report file beside the project names every one.
-    const int NAMES_SHOWN = 12;
+    // the report file beside the project names every one. At 12, 30 unsure
+    // clips with long paths and 30 missing made a 426x1310 box on a
+    // 1440-high screen (VEGAS 21, review of #1926).
+    const int NAMES_SHOWN = 5;
 
     const string MAP_SUFFIX = ".relink.json";
     const string MAP_FORMAT = "dodstudio-relink-map";
@@ -293,8 +295,8 @@ public class EntryPoint
 
     /// The project's media files: every pool entry that is a file, not a
     /// generated media (titles, solid colours) or a subclip (counted in
-    /// `subclips`: it is a piece of its parent file, which is swapped
-    /// itself). Collected first, so swapping never changes the pool while it
+    /// `subclips`: it follows its parent file's swap, seen in VEGAS 21 in
+    /// the review of #1926). Collected first, so swapping never changes the pool while it
     /// is being walked.
     static List<Media> ProjectMedia(Project project, out int subclips)
     {
@@ -873,7 +875,7 @@ public class EntryPoint
         if (s.LeftUnused > 0) text.AppendLine(Count(s.LeftUnused, "old entry") + " stay in Project Media unused. Remove them by hand; Project Media > Remove All Unused Media also removes any other unused media you kept there.");
         if (s.NotListed > 0) text.AppendLine(Count(s.NotListed, "other media file") + " in the project " + (s.NotListed == 1 ? "isn't" : "aren't") + " on the relink list and " + (s.NotListed == 1 ? "was" : "were") + " left alone.");
         if (s.OfflineNotListed.Count > 0) text.AppendLine("Of those, " + Count(s.OfflineNotListed.Count, "file") + (s.OfflineNotListed.Count == 1 ? " isn't" : " aren't") + " where the project expects: " + Names(s.OfflineNotListed, shown) + ".");
-        if (s.Subclips > 0) text.AppendLine(Count(s.Subclips, "subclip") + " left alone: a subclip is part of its parent file, so check " + (s.Subclips == 1 ? "it" : "them") + " after the swap.");
+        if (s.Subclips > 0) text.AppendLine(Count(s.Subclips, "subclip") + " left alone: a subclip follows its parent file's swap, so check " + (s.Subclips == 1 ? "it" : "them") + " after it.");
         text.AppendLine();
         if (list.Read.Count > 0) text.AppendLine("Read " + Count(list.Read.Count, "relink list") + ": " + FilesWithDates(list.Read) + ".");
         if (list.Older.Count > 0) text.AppendLine("Made by an older DoD Studio, which can't mark every file name used by more than one video: " + FilesWithDates(list.Older) + ". For clips renamed more than once, export the list again before trusting it.");
