@@ -62,6 +62,9 @@ describe('preGameLine (#1899)', () => {
     expect(preGameLine('error', 'no room on D:')).toBe('');
     expect(preGameLine('cancelled', '')).toBe('');
   });
+  it('adds nothing when the line only repeats the outcome', () => {
+    expect(preGameLine('cancelled', 'Cancelled')).toBe('');
+  });
 });
 
 describe('outcome full stops (#1899)', () => {

@@ -92,10 +92,12 @@ export function resultsOf(payload, dispatch) {
   };
 }
 
-/** What a batch that ended before the game adds to its outcome: a cancel's
- *  line says which step it came in; an error's line is in the outcome already. */
+/** What a batch with no take check adds to its outcome: a cancel's line says
+ *  which step it came in; an error's line is in the outcome already, and a
+ *  line that only repeats the outcome ("Cancelled") adds nothing. */
 export function preGameLine(kind, text) {
-  return kind === 'cancelled' && text ? text : '';
+  if (kind !== 'cancelled' || !text) return '';
+  return `${text}.` === STRINGS.BATCH_RESULTS.outcome(kind) ? '' : text;
 }
 
 function render() {
@@ -201,10 +203,12 @@ export function batchStarted() {
 }
 
 /** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'.
- *  `noTakeCheck`: it ended before the game started, so no take check follows
- *  (#1899) and the panel shows the footer's line instead of waiting for one. */
+ *  `noTakeCheck`: no take check follows (it ended before the game started, or
+ *  nothing was left to check, #1899), so the panel shows the footer's line
+ *  instead of waiting for one. */
 export function batchEnded(kind, text, { noTakeCheck = false } = {}) {
-  // No take check: nothing of an earlier batch's rows or totals belongs here.
+  // No take check: nothing of an earlier batch's rows or totals belongs here,
+  // a start refused before any batch began included (deliberate, #1899).
   state = { ...(noTakeCheck ? {} : state || {}), endedAt: new Date(), kind, text: text || '', noTakeCheck };
   render();
 }

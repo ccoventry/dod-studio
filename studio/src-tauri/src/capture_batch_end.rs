@@ -135,7 +135,7 @@ impl<'a> BatchEnd<'a> {
 /// happens: a copy that failed while Cancel was pressed is still the failure.
 #[derive(Debug, PartialEq)]
 pub(crate) enum PreGameEnd {
-    /// Cancel was pressed: the step's line, or "Cancelled".
+    /// Cancel was pressed: the step's line.
     Cancelled(String),
     /// The batch couldn't start: its error line.
     Failed(String),
