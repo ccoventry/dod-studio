@@ -52,7 +52,7 @@ import { startVegasScriptInstall } from './vegas_script_install.js';
 import { save } from '@tauri-apps/plugin-dialog';
 import { whileDialogOpens } from './dialog_wait.js';
 import { notify } from './os_notifications.js';
-import { finishClipsOwnsJobs } from './finish_clips.js';
+import { finishClipsOwnsJobs, finishCodecsInUse } from './finish_clips.js';
 import { escapeHtml as esc } from './html.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER } from './take_delete.js';
@@ -60,7 +60,7 @@ import { themedConfirm, isAnyDialogOpen } from './themed_confirm.js';
 import { createRenderSelection } from './render_selection.js';
 import { createRenderJobsRestore } from './render_jobs_restore.js';
 import { startCodecHint, startFinishCodecHints } from './codec_hint.js';
-import { checkNvencSessions, startNvencSessionWarning } from './nvenc_sessions.js';
+import { warnNvencSessions, startNvencSessionWarning } from './nvenc_sessions.js';
 import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { renderSizeText } from './byte_size.js';
@@ -978,7 +978,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       }
       const fpsVal = parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300;
       const maxConcurrentVal = Math.min(8, Math.max(1, parseInt(document.querySelector('#render-max-concurrent-input')?.value, 10) || 2));
-      checkNvencSessions();
+      warnNvencSessions([codecVal], maxConcurrentVal);
       const exportDirs = (getExportDirs ? getExportDirs() : []).filter(Boolean);
       // #441: a bad template is caught here, before anything is queued, not
       // halfway through a batch.
@@ -1168,7 +1168,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     if (fpsEl) fpsEl.addEventListener('input', () => onSettingsChange());
     if (maxConcurrentEl) maxConcurrentEl.addEventListener('input', () => onSettingsChange());
   }
-  startNvencSessionWarning();
+  startNvencSessionWarning({ finishCodecs: () => finishCodecsInUse() });
   // Reflects whatever the select already shows at setup time too — it may
   // have just been restored from settings.render_codec to "custom" before
   // this runs, and the args input needs to be visible from the first paint.

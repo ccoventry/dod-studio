@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { NVENC_CODECS, isNvencCodec, nvencSessionWarning, codecsInUse } from './nvenc_sessions.js';
+import { describe, it, expect, vi } from 'vitest';
+import { NVENC_CODECS, isNvencCodec, nvencSessionWarning, createChangeWarner } from './nvenc_sessions.js';
 import { STRINGS } from './strings.js';
 
 describe('nvencSessionWarning', () => {
@@ -16,26 +16,32 @@ describe('nvencSessionWarning', () => {
     expect(nvencSessionWarning(['hevc_nvenc'], 0)).toBe('');
     expect(isNvencCodec('prores')).toBe(false);
   });
+
+  it('a_render_tab_batch_is_not_warned_for_a_finish_codec', () => {
+    // Start Render Batch passes its own codec only; a finish codec on NVENC
+    // does not make a ProRes batch warn (#1853).
+    expect(nvencSessionWarning(['prores_422'], 6)).toBe('');
+  });
 });
 
-describe('codecsInUse', () => {
-  const finish = { obs: 'source_copy', video: 'hevc_nvenc', frames: 'render_tab' };
-
-  it('counts a Finish Clips codec only while finishing is on (#1853)', () => {
-    const on = codecsInUse({ renderCodec: 'prores_422', finishEnabled: true, finish });
-    expect(on).toContain('hevc_nvenc');
-    expect(nvencSessionWarning(on, 6)).toBe(STRINGS.RENDER.nvencWarning(6));
-    const off = codecsInUse({ renderCodec: 'prores_422', finishEnabled: false, finish });
-    expect(off).toEqual(['prores_422']);
-    expect(nvencSessionWarning(off, 6)).toBe('');
+describe('createChangeWarner', () => {
+  it('shows the warning once while it holds, and again after it cleared', () => {
+    const show = vi.fn();
+    const check = createChangeWarner(show);
+    check(['prores_422', 'hevc_nvenc'], 6);
+    check(['prores_422', 'hevc_nvenc'], 6); // an unrelated picker changed
+    check(['prores_lt', 'hevc_nvenc'], 7);
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledWith(STRINGS.RENDER.nvencWarning(6));
+    check(['prores_422'], 6);
+    check(['hevc_nvenc'], 6);
+    expect(show).toHaveBeenCalledTimes(2);
   });
 
-  it('follows "Same as the Codec setting above" to the Render tab codec', () => {
-    const used = codecsInUse({
-      renderCodec: 'h264_nvenc',
-      finishEnabled: true,
-      finish: { obs: 'source_copy', video: 'render_tab', frames: 'render_tab' },
-    });
-    expect(used.filter(isNvencCodec)).toHaveLength(3);
+  it('stays silent for a ProRes-only setup', () => {
+    const show = vi.fn();
+    const check = createChangeWarner(show);
+    check(['prores_422', 'prores_lt'], 8);
+    expect(show).not.toHaveBeenCalled();
   });
 });

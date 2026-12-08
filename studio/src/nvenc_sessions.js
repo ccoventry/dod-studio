@@ -2,12 +2,12 @@
 // The warning that more NVENC renders at once than a consumer GeForce card
 // allows will fail. Its session limit is unlocked on Quadro and RTX 40-series
 // cards but commonly 3-5 on consumer GeForce cards, and going over it doesn't
-// fail up front: it surfaces as an opaque FFmpeg error in a job's log. So
-// the warning comes early, for the Render tab's codec and for each Finish
-// Clips codec (#1853), and the choice stays the user's.
+// fail up front: it surfaces as a failed row (#1853). So the warning comes
+// early: once when a setting change first calls for it, and each time a
+// batch that would use NVENC is queued (Start Render Batch, Finish Clips),
+// each for its own codecs only. The choice stays the user's.
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
-import { finishCodecFor } from './finish_clips.js';
 
 /** The `RenderCodec` ids that encode on an NVIDIA card's NVENC. */
 export const NVENC_CODECS = Object.freeze(['h264_nvenc', 'hevc_nvenc']);
@@ -29,47 +29,40 @@ export function nvencSessionWarning(codecs, maxConcurrent) {
   return codecs.some(isNvencCodec) ? STRINGS.RENDER.nvencWarning(maxConcurrent) : '';
 }
 
-/**
- * The codecs a render can use from the page: the Render tab's, and, when
- * "When a batch finishes" is set to finish clips, each capture mode's
- * finish codec as `finishCodecFor` resolves it.
- */
-export function codecsInUse({ renderCodec, finishEnabled, finish }) {
-  const used = [renderCodec];
-  if (finishEnabled) {
-    for (const mode of ['obs', 'direct_to_video', 'frames']) {
-      used.push(finishCodecFor(mode, { ...finish, renderCodec }).codec);
-    }
-  }
-  return used;
-}
-
-/** Reads the codec pickers and "Max Concurrent Renders" from the page. */
-function readPage() {
-  const value = (sel) => document.querySelector(sel)?.value || '';
-  return {
-    codecs: codecsInUse({
-      renderCodec: value('#render-codec-select'),
-      finishEnabled: value('#config-finish-clips') === 'finish',
-      finish: {
-        obs: value('#config-finish-codec-obs'),
-        video: value('#config-finish-codec-video'),
-        frames: value('#config-finish-codec-frames'),
-      },
-    }),
-    maxConcurrent: parseInt(value('#render-max-concurrent-input'), 10) || 0,
-  };
-}
-
-/** Shows the warning as a toast when the page's settings call for one. */
-export function checkNvencSessions() {
-  const { codecs, maxConcurrent } = readPage();
+/** Shows the warning for a batch about to be queued with `codecs`. */
+export function warnNvencSessions(codecs, maxConcurrent) {
   const warning = nvencSessionWarning(codecs, maxConcurrent);
   if (warning) showToast(warning, 'warning', 6000);
 }
 
-/** Checks whenever a codec picker, the finish switch or the count changes. */
-export function startNvencSessionWarning() {
+/**
+ * A checker for setting changes: `check(codecs, maxConcurrent)` calls
+ * `show(warning)` only when the warning goes from none to some, so changing
+ * an unrelated picker while it holds does not show it again.
+ */
+export function createChangeWarner(show) {
+  let shown = '';
+  return (codecs, maxConcurrent) => {
+    const warning = nvencSessionWarning(codecs, maxConcurrent);
+    if (warning && !shown) show(warning);
+    shown = warning;
+  };
+}
+
+/**
+ * Checks whenever a codec picker, the finish switch or the count changes.
+ * `finishCodecs()` gives the Finish Clips codecs in use ([] while finishing
+ * is off).
+ */
+export function startNvencSessionWarning({ finishCodecs = () => [] } = {}) {
+  const check = createChangeWarner((warning) => showToast(warning, 'warning', 6000));
+  const onChange = () => {
+    const value = (sel) => document.querySelector(sel)?.value || '';
+    check(
+      [value('#render-codec-select'), ...finishCodecs()],
+      parseInt(value('#render-max-concurrent-input'), 10) || 0,
+    );
+  };
   for (const sel of [
     '#render-codec-select',
     '#render-max-concurrent-input',
@@ -78,6 +71,6 @@ export function startNvencSessionWarning() {
     '#config-finish-codec-video',
     '#config-finish-codec-frames',
   ]) {
-    document.querySelector(sel)?.addEventListener('change', checkNvencSessions);
+    document.querySelector(sel)?.addEventListener('change', onChange);
   }
 }
