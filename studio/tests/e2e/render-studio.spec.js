@@ -379,7 +379,12 @@ test.describe('Custom codec', () => {
     await expect(hint).not.toContainText('default');
 
     await page.selectOption('#render-codec-select', 'prores_lt');
-    await expect(hint).toContainText('About half the size of HQ');
+    await expect(hint).toContainText('About 2/5 the size of HQ');
+
+    // #1853: the NVENC choices say they need an NVIDIA card.
+    await page.selectOption('#render-codec-select', 'hevc_nvenc');
+    await expect(hint).toContainText('Needs an NVIDIA graphics card');
+    await expect(hint).toContainText('15% smaller');
 
     await page.selectOption('#render-codec-select', 'dnxhr');
     await expect(hint).toBeHidden();
