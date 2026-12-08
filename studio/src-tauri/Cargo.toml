@@ -53,6 +53,8 @@ winreg = "0.55"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+# Its tests log through native; this sends the activity log to a temp folder (#1883).
+native = { path = "../../native", features = ["test-log-redirect"] }
 # Small zips for the Duplicates audit's zip tests (#929); the same build
 # hl-demo-auditor reads them with.
 zip = { version = "9.6.1", default-features = false, features = ["deflate-flate2"] }

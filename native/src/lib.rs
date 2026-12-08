@@ -351,48 +351,42 @@ pub fn activity_log_dir() -> std::path::PathBuf {
 ///
 /// Three ways in. `DOD_STUDIO_LOG_DIR` redirects it for anyone who needs it —
 /// a packaging check, someone reproducing a bug without stamping on their
-/// real record — a `cfg(test)` build redirects itself, and so does a debug
-/// binary cargo built as a test (see [`running_as_cargo_test_binary`]), which
-/// covers integration tests and other crates' tests that link this one
-/// without `cfg(test)` (#1867). The env var is checked first so any of them
-/// can be pointed somewhere more specific. Examples, doctests, any
-/// un-hashed exe a test starts, and a `--release` test run of anything but
-/// this crate's unit tests are not covered and need the env var.
+/// real record — a `cfg(test)` build redirects itself, and so does a build with
+/// the `test-log-redirect` feature, which `native`'s own and
+/// `studio/src-tauri`'s `[dev-dependencies]` switch on. That covers
+/// integration tests, doctests, examples, `--release` test runs and other
+/// crates' tests that link this one without `cfg(test)` (#1867, #1883). A
+/// normal build, `cargo run`, `npm run tauri dev` and `tauri build` never get
+/// the feature. The env var is checked first so any of them can be pointed
+/// somewhere more specific. Only a crate that links `native` without the
+/// dev-dependency is not covered. An exe that a test or `--all-targets` build
+/// left in `target/debug` carries the feature until a plain build replaces it;
+/// it says so in the first line of its log ([`redirect_notice`]).
 fn redirected_log_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("DOD_STUDIO_LOG_DIR") {
         return Some(std::path::PathBuf::from(dir));
     }
-    if cfg!(test) || running_as_cargo_test_binary() {
+    if redirects_by_build() {
         return Some(std::env::temp_dir().join("dod_studio_test_logs"));
     }
     None
 }
 
-/// Cargo names a test executable `<name>-<hash>`, the hash this many hex digits.
-const CARGO_TEST_HASH_HEX_DIGITS: usize = 16;
-
-/// Whether this process is a debug binary cargo built as a test, so a test
-/// that logs without setting the env var cannot reach the user's log. Only a
-/// debug build can match: a shipped (release) exe never redirects its log,
-/// whatever it is called. The file name is the signal because `cfg(test)` is
-/// off in this crate for `native/tests/*.rs` and for other crates' tests, and
-/// a `deps/` folder is not reliable (CI's cargo keeps test binaries elsewhere).
-fn running_as_cargo_test_binary() -> bool {
-    cfg!(debug_assertions)
-        && std::env::current_exe()
-            .ok()
-            .is_some_and(|exe| is_cargo_test_exe(&exe))
+/// The line a redirected log starts with, when the build (not the env var)
+/// did the redirecting, so a redirected exe says where its log went.
+fn redirect_notice() -> Option<String> {
+    if std::env::var_os("DOD_STUDIO_LOG_DIR").is_some() || !redirects_by_build() {
+        return None;
+    }
+    Some(messages::activity_log_redirected_by_build(
+        activity_log_dir().display(),
+    ))
 }
 
-fn is_cargo_test_exe(exe: &std::path::Path) -> bool {
-    exe.file_stem()
-        .and_then(|s| s.to_str())
-        .and_then(|s| s.rsplit_once('-'))
-        .is_some_and(|(name, hash)| {
-            !name.is_empty()
-                && hash.len() == CARGO_TEST_HASH_HEX_DIGITS
-                && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        })
+/// Whether this build redirects the log by itself: a unit-test build, or one
+/// with the `test-log-redirect` feature.
+const fn redirects_by_build() -> bool {
+    cfg!(any(test, feature = "test-log-redirect"))
 }
 
 /// Path `log_markdown` is currently writing to — one file per calendar day
@@ -502,6 +496,9 @@ pub fn log_markdown(msg: &str) {
                     "\n\n========== New Session: {} ====================\n",
                     time_str
                 );
+                if let Some(notice) = redirect_notice() {
+                    let _ = writeln!(f, "* {}", notice);
+                }
             }
             let time_str = Local::now().format("%H:%M:%S").to_string();
             let _ = writeln!(f, "* [{}] {}", time_str, msg);
@@ -545,28 +542,34 @@ mod activity_log_tests {
     }
 
     #[test]
-    fn cargos_hashed_test_executables_are_test_binaries_and_the_app_is_not() {
-        use std::path::Path;
-        assert!(is_cargo_test_exe(Path::new(
-            "target/debug/deps/render_exit-0123456789abcdef.exe"
-        )));
-        assert!(!is_cargo_test_exe(Path::new(
-            "target/debug/desktop-studio.exe"
-        )));
-        assert!(!is_cargo_test_exe(Path::new(
-            "target/debug/dod-studio-cli.exe"
-        )));
-        assert!(!is_cargo_test_exe(Path::new(
-            "target/debug/preview_cli.exe"
-        )));
-        // Stamped or oddly cased names are not cargo's: lower-case hex only, a name before it.
-        assert!(!is_cargo_test_exe(Path::new(
-            "dod-studio-0123456789ABCDEF.exe"
-        )));
-        assert!(!is_cargo_test_exe(Path::new("-0123456789abcdef.exe")));
-        assert!(!is_cargo_test_exe(Path::new(
-            "dod-studio-0123456789abcde.exe"
-        )));
+    fn a_cfg_test_build_redirects_without_the_env_var() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        assert!(redirects_by_build());
+        let previous = std::env::var_os("DOD_STUDIO_LOG_DIR");
+        unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") };
+        let got = redirected_log_dir();
+        if let Some(p) = previous {
+            unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", p) };
+        }
+        let got = got.expect("a test build redirects the activity log");
+        assert!(got.ends_with("dod_studio_test_logs"));
+    }
+
+    #[test]
+    fn a_redirected_build_says_where_its_log_went() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let previous = std::env::var_os("DOD_STUDIO_LOG_DIR");
+        unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") };
+        let notice = redirect_notice();
+        unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", "somewhere") };
+        let with_env = redirect_notice();
+        match previous {
+            Some(p) => unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", p) },
+            None => unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") },
+        }
+        let notice = notice.expect("a test build says its log was redirected");
+        assert!(notice.contains("dod_studio_test_logs"));
+        assert_eq!(with_env, None, "the env var is the user's own choice");
     }
 
     #[test]

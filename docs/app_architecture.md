@@ -51,13 +51,18 @@
   under their own session headers, indistinguishable from a genuine capture that failed. That
   matters here because the activity log is this project's primary record of what a capture did, and
   the whole decal-flush investigation was reconstructed from it. `activity_log_dir()` redirects
-  through `DOD_STUDIO_LOG_DIR`, then falls back to a temp scratch under `cfg(test)` and in any debug
-  binary cargo built as a test, recognised by its `<name>-<16 hex digits>` file name (#1867).
-  `cfg(test)` alone covers only this crate's own unit tests: an integration test, a bin target, or
-  another crate's tests linking this one as an ordinary dependency compile it without `cfg(test)`.
-  Examples, doctests, any un-hashed exe a test starts, and a `--release` test run of anything but
-  this crate's own unit tests (`--lib`) are not covered and still need `DOD_STUDIO_LOG_DIR`. Verify by running the suite and checking that the real log's size and mtime
-  are unchanged.
+  through `DOD_STUDIO_LOG_DIR`, then falls back to a temp scratch (`dod_studio_test_logs`) under
+  `cfg(test)` and in any build with the `native` cargo feature `test-log-redirect` (#1883, which
+  replaced #1867's check of the exe's `<name>-<16 hex digits>` file name). The feature is switched
+  on only by `[dev-dependencies]`: `native`'s own (a self dev-dependency) and `studio/src-tauri`'s.
+  So integration tests, doctests, examples, `--release` test runs and `studio`'s tests are all
+  covered, and a normal build, `cargo run`, `npm run tauri dev` and `tauri build` never get it
+  (`source-checks/tests/test_log_feature.rs` checks that with `cargo tree`). Not covered: a new
+  crate that links `native` without that dev-dependency, which needs the env var. One side effect:
+  an exe a test or `--all-targets` build leaves in `target\debug` (`preview_cli.exe`,
+  `check_maps.exe`, even `desktop-studio.exe`) carries the feature and logs to the temp folder
+  until a plain build replaces it; the first line of its log says where it went. Verify by running
+  the suite and checking that the real log's size and mtime are unchanged.
 - **A Test That Writes Into a Game Folder Needs Its Own.** `build_batch_queue` writes `dodstudio_helper.cfg` and `dodstudio_chain_*.cfg` into the game folder, and deletes the previous run's on the way in. Tests sharing one folder therefore delete each other's files mid-write — a sharing violation on Windows, surfacing as an `Err` from a call every test unwraps, on a random subset of tests, only under parallelism. Name the folder from `std::thread::current().name()`: unique per test, stable across runs, so temp usage stays bounded instead of growing by one folder per run.
 
 ## Architectural Non-Goals

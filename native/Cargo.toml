@@ -51,6 +51,24 @@ trash = "5.2"
 zip = { version = "9.6.1", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1.1"
 
+[features]
+# Sends the activity log to a temp folder (`redirected_log_dir`, #1883) without
+# `cfg(test)`, which is off in this crate for `native/tests/*.rs` and for other
+# crates' tests. Only dev-dependencies turn it on (this crate's own below,
+# studio/src-tauri's), so a build, `cargo run` and `tauri build` never get it.
+# `cargo test`, `--all-targets` builds, doctests, examples and `--release` test
+# runs do get it, so an exe such as preview_cli.exe, dod-studio-cli.exe or
+# check_maps.exe (even desktop-studio.exe) left in target/debug by one of those
+# logs to the temp folder until a plain build replaces it; its log's first line
+# says so. source-checks/tests/test_log_feature.rs checks that no normal or
+# build dependency edge turns the feature on.
+test-log-redirect = []
+
+[dev-dependencies]
+# Self dev-dependency: `native/tests/*.rs` and examples link this crate without
+# `cfg(test)`, so they get the redirect through the feature instead.
+native = { path = ".", features = ["test-log-redirect"] }
+
 # ── Binaries ────────────────────────────────────────────────────────────────
 # Real tools, not probes. Anything exploratory belongs in native/examples/,
 # which builds only on `cargo run --example` / `cargo build --examples`.

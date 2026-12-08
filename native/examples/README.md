@@ -159,7 +159,6 @@ pressure rather than CPU.
 | --- | --- |
 | `analysis_server_probe` | Can the game's Highlights tab be tested against Studio's analysis pipe (#565) without the app? |
 
-Set `DOD_STUDIO_LOG_DIR` to a scratch folder first, then
 `cargo run -p native --release --example analysis_server_probe -- [seconds]`
 (default 300 s).
 
