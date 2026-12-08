@@ -62,6 +62,7 @@ mod project_convert;
 mod project_session_cmd;
 mod protocol47_convert_manager;
 mod protocol48_demos;
+mod render_custom_args_log;
 mod render_export_dirs;
 mod render_live_ffmpeg;
 mod render_live_resumable;

@@ -4,7 +4,6 @@
 // (#237).
 
 use crate::render_log_stats::{BatchTotals, RenderStats};
-use lock_recover::lock_or_recover;
 use std::fmt::{Debug, Display};
 
 /// A lookup of rendered videos that had to search the export folders.
@@ -139,32 +138,20 @@ pub fn codec_label(codec_id: &str, custom_args: &str) -> String {
     }
 }
 
-/// `codec_label`, and for Custom also logs the hash-to-arguments line the
-/// first time that hash is seen in this run (#1886), so the log maps hash to
-/// arguments without the arguments on every line.
-pub fn codec_label_logged(codec_id: &str, custom_args: &str) -> String {
-    use std::collections::HashSet;
-    use std::sync::Mutex;
-    static LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-    if codec_id == "custom" {
-        let first = lock_or_recover(&LOGGED)
-            .get_or_insert_with(HashSet::new)
-            .insert(custom_args_hash(custom_args));
-        if first {
-            native::log_markdown(&custom_args_defined(custom_args));
-        }
-    }
-    codec_label(codec_id, custom_args)
-}
-
-/// Maps a custom-arguments hash to the arguments, logged once the first time
-/// a render with them ends (#1886). Cut to a safe length, with its full
-/// length said.
+/// The line that maps a custom-arguments hash to the arguments (#1886), cut
+/// to a safe length (in characters) with the full length said. Empty
+/// arguments print `(empty)`.
 pub fn custom_args_defined(args: &str) -> String {
     let normalized = normalized_custom_args(args);
+    let total = normalized.chars().count();
     let shown: String = normalized.chars().take(CUSTOM_ARGS_LOG_MAX).collect();
-    let cut = if shown.len() < normalized.len() {
-        format!(" (cut, {} bytes in all)", normalized.len())
+    let shown = if shown.is_empty() {
+        "(empty)".to_string()
+    } else {
+        shown
+    };
+    let cut = if total > CUSTOM_ARGS_LOG_MAX {
+        format!(" (cut, {total} characters in all)")
     } else {
         String::new()
     };
@@ -173,7 +160,6 @@ pub fn custom_args_defined(args: &str) -> String {
         custom_args_hash(args)
     )
 }
-
 /// A finished render's line: the old start, then which codec rendered it
 /// and its numbers (#1864).
 pub fn take_finished(
@@ -545,7 +531,7 @@ mod tests {
         );
         assert!(!line.contains('\n'));
         let long = custom_args_defined(&"x ".repeat(500));
-        assert!(long.contains("(cut, 999 bytes in all)"), "{long}");
+        assert!(long.contains("(cut, 999 characters in all)"), "{long}");
         assert!(long.len() < 500);
     }
 
