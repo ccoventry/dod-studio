@@ -464,6 +464,25 @@ pub struct ClEntityS {
     pub model: *mut ModelSPartial,
 }
 
+impl ClEntityS {
+    /// The newest entry of the engine's position history (`ph`, 64 deep):
+    /// its time, origin and angles, which the engine interpolates `origin`
+    /// and `angles` from. `CL_UpdatePositions` (PRE `hw.dll+0x14f60`, POST
+    /// `+0x1a0ce0`) pushes it with the snapshot's `curstate.animtime`, not
+    /// `msg_time`, and pushes nothing when `CL_CompareTimestamps` says the
+    /// animtime did not change (to 1 ms), so it can be the snapshot before
+    /// the newest message. The angles are as the server sent them: right
+    /// after the push `CL_ProcessEntityUpdate` divides a player's
+    /// `curstate.angles[PITCH]` by -3 (PRE `hw.dll+0x1207c`..`+0x1208b`,
+    /// POST `+0x19feb0`..`+0x19fec9`), so in `wsod25_ply2_m1_h1_hltv` a sent
+    /// 359.10 reads back from `curstate` as 0.30 and from here as 359.10
+    /// (#1892).
+    pub fn newest_position(&self) -> (f32, Vec3, Vec3) {
+        let entry = &self.ph[(self.current_position & 63) as usize];
+        (entry.animtime, entry.origin, entry.angles)
+    }
+}
+
 /// Partial mirror of `ref_params_s` (`common/ref_params.h`) up through the
 /// fields used here: the view's vectors, the frame's time, `simorg` and
 /// `nextView`. Its layout is the same as a demo frame's `refparams` block,

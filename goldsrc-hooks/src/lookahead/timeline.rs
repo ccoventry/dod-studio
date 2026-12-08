@@ -50,6 +50,16 @@ pub struct Timeline {
     /// (`svc_time`, new sequence index), in order. Indices, not labels: the
     /// hook names them from the model it draws him with.
     pub body_changes: Vec<Vec<(f32, u16)>>,
+    /// For each player slot, every snapshot that ends a run of small-hull
+    /// snapshots sent at pitch 0 while his origin moves across the ground,
+    /// which is how the server sends a prone player who is moving (#1892):
+    /// (`svc_time`, the body pitch that snapshot sends, 0..360 as decoded),
+    /// in order. The end is a snapshot with a real pitch, or one at 0 with
+    /// him standing still (lying still at 0 is a level look). The file has
+    /// no labels to tell prone from crouched: a crouched player moving with
+    /// his pitch exactly level ends a run the same way, so many of these are
+    /// a crouched player's, and only the run the hook asks about matters.
+    pub pitch_resumes: Vec<Vec<(f32, f32)>>,
     /// The recorder's stair smoothing on every network frame from his first
     /// living one, as his client drew it: a POV demo's; empty for an HLTV
     /// demo.
@@ -113,6 +123,16 @@ impl Timeline {
         &changes[from..to.max(from)]
     }
 
+    /// The first snapshot after `after` and no later than `until`, both
+    /// `svc_time`, that ends one of entity `entity`'s runs of zeroed body
+    /// pitch: when, and the pitch it sends.
+    pub fn next_pitch_resume(&self, entity: i32, after: f32, until: f32) -> Option<(f32, f32)> {
+        let slot = usize::try_from(entity).ok()?.checked_sub(1)?;
+        let resumes = self.pitch_resumes.get(slot)?;
+        let i = resumes.partition_point(|r| r.0 <= after);
+        resumes.get(i).copied().filter(|r| r.0 <= until)
+    }
+
     /// The bytes the timeline holds.
     pub fn bytes(&self) -> usize {
         let downs: usize = self
@@ -125,15 +145,21 @@ impl Timeline {
             .iter()
             .map(|v| v.capacity() * std::mem::size_of::<(f32, u16)>())
             .sum();
-        downs + bodies + self.recorder.bytes()
+        let resumes: usize = self
+            .pitch_resumes
+            .iter()
+            .map(|v| v.capacity() * std::mem::size_of::<(f32, f32)>())
+            .sum();
+        downs + bodies + resumes + self.recorder.bytes()
     }
 
     /// One line on what it holds, for the hook log and `ds_debug_status`.
     pub fn summary(&self) -> String {
         format!(
-            "{} ground crouches, {} body changes and {} recorded views over {:.0} s of demo ({} network frames), {} KB",
+            "{} ground crouches, {} body changes, {} small-hull pitch-0 run ends and {} recorded views over {:.0} s of demo ({} network frames), {} KB",
             self.crouch_downs.iter().map(Vec::len).sum::<usize>(),
             self.body_changes.iter().map(Vec::len).sum::<usize>(),
+            self.pitch_resumes.iter().map(Vec::len).sum::<usize>(),
             self.recorder.len(),
             self.span.1 - self.span.0,
             self.frames,
@@ -209,6 +235,15 @@ struct Slot {
     z: f32,
     small_hull: bool,
     sequence: u16,
+    /// `angles[0]`, the body's pitch.
+    pitch: f32,
+    /// `origin[0]`, `origin[1]`: where he is across the ground.
+    across: [f32; 2],
+    /// Where he was across the ground at his last snapshot.
+    noted_across: Option<[f32; 2]>,
+    /// Whether his last snapshot was in the small hull with a pitch of
+    /// exactly 0.
+    pitch_zeroed: bool,
     /// The sequence last recorded in the timeline.
     recorded_sequence: Option<u16>,
     /// The two snapshots before the current one, newest last.
@@ -221,6 +256,7 @@ struct Reader {
     slots: [Slot; PLAYERS],
     downs: Vec<Vec<f32>>,
     bodies: Vec<Vec<(f32, u16)>>,
+    resumes: Vec<Vec<(f32, f32)>>,
     recorder: RecordedFrames,
     /// The first `svc_serverinfo`'s (player slot, maxclients).
     server_slot: Option<(u8, u8)>,
@@ -238,6 +274,7 @@ impl Reader {
             slots: [Slot::default(); PLAYERS],
             downs: vec![Vec::new(); PLAYERS],
             bodies: vec![Vec::new(); PLAYERS],
+            resumes: vec![Vec::new(); PLAYERS],
             recorder: RecordedFrames::default(),
             server_slot: None,
             spectator_message: false,
@@ -343,11 +380,19 @@ impl Reader {
         if let Some(z) = field(delta, "origin[2]") {
             slot.z = f32::from_bits(z);
         }
+        for (axis, name) in ["origin[0]", "origin[1]"].into_iter().enumerate() {
+            if let Some(v) = field(delta, name) {
+                slot.across[axis] = f32::from_bits(v);
+            }
+        }
         if let Some(h) = field(delta, "usehull") {
             slot.small_hull = h == 1;
         }
         if let Some(s) = field(delta, "sequence") {
             slot.sequence = u16::try_from(s).unwrap_or(u16::MAX);
+        }
+        if let Some(p) = field(delta, "angles[0]") {
+            slot.pitch = f32::from_bits(p);
         }
     }
 
@@ -359,6 +404,8 @@ impl Reader {
             if !slot.present {
                 slot.older = None;
                 slot.newest = None;
+                slot.pitch_zeroed = false;
+                slot.noted_across = None;
                 continue;
             }
             if slot.recorded_sequence != Some(slot.sequence) {
@@ -378,6 +425,9 @@ impl Reader {
                     self.downs[k].push(time);
                 }
             }
+            if let Some(resume) = slot.note_pitch(time) {
+                self.resumes[k].push(resume);
+            }
             slot.older = slot.newest;
             slot.newest = Some(snap);
         }
@@ -392,11 +442,16 @@ impl Reader {
         for v in &mut bodies {
             v.shrink_to_fit();
         }
+        let mut resumes = self.resumes;
+        for v in &mut resumes {
+            v.shrink_to_fit();
+        }
         let mut recorder = self.recorder;
         recorder.finish();
         Timeline {
             crouch_downs: downs,
             body_changes: bodies,
+            pitch_resumes: resumes,
             recorder,
             recording: recording(self.server_slot, self.spectator_message),
             frames: self.frames,
@@ -435,6 +490,24 @@ fn recorded_view(view: &dem::types::RefParams) -> Sample {
         onground: view.on_ground != 0,
         own_eye: view.health > 0 && view.spectator == 0 && view.intermission == 0,
         smoothing: view.smoothing != 0,
+    }
+}
+
+impl Slot {
+    /// Notes this snapshot's pitch: the end of a run sent at pitch 0 in the
+    /// small hull while he moves (`spectator_eye::prone_pitch::sent_as_zero`,
+    /// the hook's own rule with the small hull for prone and his origin for
+    /// moving, #1892), when it is one: when, and the pitch it sends.
+    fn note_pitch(&mut self, time: f32) -> Option<(f32, f32)> {
+        let moved = self
+            .noted_across
+            .is_some_and(|was| crate::spectator_eye::prone_pitch::moved_across(was, self.across));
+        self.noted_across = Some(self.across);
+        let zeroed =
+            crate::spectator_eye::prone_pitch::sent_as_zero(self.small_hull, moved, self.pitch);
+        let ended = (self.pitch_zeroed && !zeroed).then_some((time, self.pitch));
+        self.pitch_zeroed = zeroed;
+        ended
     }
 }
 
@@ -547,6 +620,75 @@ mod tests {
         assert_eq!(t.next_crouch_down(4, 9.0, 10.5), None);
         assert_eq!(t.next_crouch_down(0, 9.0, 10.5), None);
         assert_eq!(t.next_crouch_down(99, 9.0, 10.5), None);
+    }
+
+    #[test]
+    fn the_next_pitch_resume_is_looked_up_inside_the_window() {
+        let mut t = Timeline {
+            pitch_resumes: vec![Vec::new(); PLAYERS],
+            ..Default::default()
+        };
+        t.pitch_resumes[2] = vec![(10.0, 357.0), (20.0, 2.5)];
+        assert_eq!(t.next_pitch_resume(3, 9.0, 12.0), Some((10.0, 357.0)));
+        assert_eq!(t.next_pitch_resume(3, 10.0, 12.0), None);
+        assert_eq!(t.next_pitch_resume(3, 11.0, 25.0), Some((20.0, 2.5)));
+        assert_eq!(t.next_pitch_resume(4, 9.0, 12.0), None);
+        assert_eq!(t.next_pitch_resume(0, 9.0, 12.0), None);
+    }
+
+    /// One snapshot of a slot: in the small hull or not, at what pitch,
+    /// a unit further across the ground than the last.
+    fn note(slot: &mut Slot, time: f32, small_hull: bool, pitch: f32) -> Option<(f32, f32)> {
+        slot.across[0] += 1.0;
+        slot.small_hull = small_hull;
+        slot.pitch = pitch;
+        slot.note_pitch(time)
+    }
+
+    #[test]
+    fn a_run_sent_at_pitch_0_ends_when_he_stops_moving() {
+        let mut slot = Slot::default();
+        assert_eq!(note(&mut slot, 1.0, true, 357.0), None);
+        assert_eq!(note(&mut slot, 1.1, true, 0.0), None);
+        // Lying still at 0 is a level look: the run ends there, at 0.
+        slot.small_hull = true;
+        slot.pitch = 0.0;
+        assert_eq!(slot.note_pitch(1.2), Some((1.2, 0.0)));
+        // Still at 0 is no run of its own.
+        assert_eq!(slot.note_pitch(1.3), None);
+        assert_eq!(note(&mut slot, 1.4, true, 2.0), None);
+    }
+
+    #[test]
+    fn a_run_sent_at_pitch_0_in_the_small_hull_ends_with_his_pitch() {
+        let mut slot = Slot::default();
+        assert_eq!(note(&mut slot, 1.0, true, 357.0), None);
+        assert_eq!(note(&mut slot, 1.1, true, 0.0), None);
+        assert_eq!(note(&mut slot, 1.2, true, 0.0), None);
+        assert_eq!(note(&mut slot, 1.3, true, 2.5), Some((1.3, 2.5)));
+        // Standing at a level pitch is no run: nothing to end.
+        assert_eq!(note(&mut slot, 1.4, false, 0.0), None);
+        assert_eq!(note(&mut slot, 1.5, false, 1.0), None);
+        // Leaving the small hull ends one, at the pitch he stands up with.
+        assert_eq!(note(&mut slot, 1.6, true, 0.0), None);
+        assert_eq!(note(&mut slot, 1.7, false, 0.0), Some((1.7, 0.0)));
+    }
+
+    #[test]
+    fn the_summary_counts_crouched_and_prone_ends_alike() {
+        let mut t = Timeline {
+            pitch_resumes: vec![Vec::new(); PLAYERS],
+            ..Default::default()
+        };
+        // One crouched player whose pitch crossed exactly level, one prone
+        // player's crawl: the file can't tell them apart.
+        t.pitch_resumes[0] = vec![(10.0, 1.5)];
+        t.pitch_resumes[1] = vec![(12.0, 357.0)];
+        let summary = t.summary();
+        assert!(
+            summary.contains("2 small-hull pitch-0 run ends"),
+            "{summary}"
+        );
     }
 
     #[test]
@@ -904,6 +1046,13 @@ mod tests {
         let t = read(file, &|| false).unwrap();
         eprintln!("{} in {:?}", t.summary(), start.elapsed());
         assert!(t.crouch_downs.iter().map(Vec::len).sum::<usize>() > 100);
+        // dicE element's crawl ending at `svc_time` 500.42 ends in a snapshot
+        // sending his real body pitch, 2.57: looking 7.7 degrees up (#1892).
+        let resume = t
+            .next_pitch_resume(3, 500.0, 502.0)
+            .unwrap_or_else(|| panic!("no resume: {}", t.summary()));
+        assert!((resume.0 - 500.42).abs() < 0.01, "{resume:?}");
+        assert!((resume.1 - 2.57).abs() < 0.01, "{resume:?}");
         assert_eq!(t.recorder.len(), 0, "{}", t.summary());
         assert_eq!(t.recording, Some(Recording::Spectator));
     }
