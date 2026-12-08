@@ -891,6 +891,9 @@ public class EntryPoint
             File.Copy(file, backup, false);
             copied = true;
         }
+        // `fresh` is not deleted here but in the caller's finally: a delete
+        // that failed inside this try would report an updated list as not
+        // updated.
         try
         {
             File.Copy(fresh, file, true);
