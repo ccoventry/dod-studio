@@ -11,6 +11,8 @@ use std::sync::atomic::AtomicBool;
 use native::patch::copy_cache::Pins;
 use native::patch::{PatchJob, PatcherConfig};
 
+use crate::capture_batch_end::PreGameEnd;
+
 /// What a batch plays from. Hold `pins` until the batch's game is done with
 /// the copies: they keep them from being pruned.
 pub struct PlayedCopies {
@@ -24,14 +26,14 @@ pub struct PlayedCopies {
 }
 
 /// Makes (or reuses) the copies `jobs` play from, reporting each step on the
-/// Capture footer. `Err` is the batch's error line: a demo that can't be
-/// trimmed or converted, a copy with no room, or Cancel.
+/// Capture footer. `Err` is how the batch ends: a demo that can't be trimmed
+/// or converted or a copy with no room (`Failed`), or Cancel (`Cancelled`).
 pub fn prepare(
     app: &tauri::AppHandle,
     jobs: &[PatchJob],
     config: &PatcherConfig,
     cancel: &AtomicBool,
-) -> Result<PlayedCopies, String> {
+) -> Result<PlayedCopies, PreGameEnd> {
     let trimmed = crate::trimmed_demos::for_batch(app, jobs, &config.game_path, cancel)?;
     let converted = crate::protocol48_demos::for_batch(app, jobs, &trimmed.copies, config, cancel)?;
     Ok(PlayedCopies {

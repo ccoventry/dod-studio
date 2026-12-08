@@ -137,6 +137,10 @@ pub const BUILD_BATCH_QUEUE_NO_JOBS: &str = "[capture] build_batch_queue produce
 /// The status the footer shows when the queue came out empty.
 pub const STATUS_NO_JOBS: &str = "No jobs produced";
 
+/// The footer's last line for a batch cancelled in the game or while its
+/// demos were patched.
+pub const STATUS_CANCELLED: &str = "Cancelled";
+
 /// The batch was refused before it started.
 pub fn batch_not_started_line(status: impl Display) -> String {
     format!("⚠️ **Batch not started** — {status}")

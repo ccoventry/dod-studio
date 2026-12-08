@@ -1022,3 +1022,47 @@ fn the_last_status_names_a_stop_for_room_and_a_cancel_does_not() {
         "room"
     );
 }
+
+/// #1888: only a cancel's last status carries `cancelled`, the key the
+/// frontend reads a cancel from.
+#[test]
+fn only_a_cancelled_batch_ends_marked_cancelled() {
+    let cancelled = BatchEnd::cancelled(Records::default()).status_event(None, None, None);
+    assert_eq!(cancelled["cancelled"], true);
+    for other in [
+        BatchEnd::complete(),
+        BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into()),
+        BatchEnd::failed("hl.exe ended", Records::default(), true),
+    ] {
+        let status = other.status_event(Some(3), Some(3), Some(0));
+        assert!(status.get("cancelled").is_none(), "{status}");
+    }
+}
+
+/// #1888: a batch that ended before its game started (making room, a
+/// trimmed or protocol-48 copy, patching) shows its line as a cancel or an
+/// error, and names the outcome its manifest file is closed with
+/// (`manifest_file`'s tests close one).
+#[test]
+fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
+    for line in [
+        crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME,
+        crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING,
+        crate::messages::capture::STATUS_CANCELLED,
+    ] {
+        let end = PreGameEnd::Cancelled(line.to_string());
+        let event = end.status_event();
+        assert_eq!(event["running"], false);
+        assert_eq!(event["cancelled"], true);
+        assert_eq!(event["status"], line);
+        assert!(event.get("error").is_none());
+        assert_eq!(end.outcome(), "cancelled");
+    }
+    let failed = PreGameEnd::Failed("no room on D:".into());
+    let event = failed.status_event();
+    assert_eq!(event["error"], true);
+    assert_eq!(event["status"], "no room on D:");
+    assert!(event.get("cancelled").is_none());
+    assert_eq!(failed.outcome(), "error");
+    assert_ne!(failed.outcome(), "planned");
+}

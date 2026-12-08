@@ -1,5 +1,6 @@
-//! How a batch that reached the game ended (#19, #1685): the footer's last
-//! line, the manifest's outcome and what cut the last clip short.
+//! How a batch ended (#19, #1685): the footer's last line, the manifest's
+//! outcome and what cut the last clip short, for one that reached the game
+//! ([`BatchEnd`]) and one that stopped before it ([`PreGameEnd`], #1888).
 
 use serde_json::{Value, json};
 
@@ -41,7 +42,7 @@ impl<'a> BatchEnd<'a> {
 
     pub(crate) fn cancelled(records: Records) -> Self {
         BatchEnd {
-            status: "Cancelled",
+            status: crate::messages::capture::STATUS_CANCELLED,
             outcome: "cancelled",
             error: false,
             records,
@@ -85,6 +86,9 @@ impl<'a> BatchEnd<'a> {
         if self.error {
             status["error"] = Value::Bool(true);
         }
+        if self.outcome == "cancelled" {
+            status["cancelled"] = Value::Bool(true);
+        }
         if let Some((clip, why)) = &self.stopped_for {
             status["stopped_for"] = "room".into();
             status["stopped_clip"] = (*clip).into();
@@ -118,6 +122,39 @@ impl<'a> BatchEnd<'a> {
             },
             clips: ClipEvidence::default(),
             stopped_for: None,
+        }
+    }
+}
+
+/// How a batch ended before its game started (#1888), told apart where it
+/// happens: a copy that failed while Cancel was pressed is still the failure.
+#[derive(Debug, PartialEq)]
+pub(crate) enum PreGameEnd {
+    /// Cancel was pressed: the step's line, or "Cancelled".
+    Cancelled(String),
+    /// The batch couldn't start: its error line.
+    Failed(String),
+}
+
+impl PreGameEnd {
+    /// The footer's last `capture_status` event. `cancelled` is what tells
+    /// the frontend it was a cancel, whatever the line says.
+    pub(crate) fn status_event(&self) -> Value {
+        match self {
+            PreGameEnd::Cancelled(line) => {
+                json!({ "running": false, "cancelled": true, "status": line })
+            }
+            PreGameEnd::Failed(line) => json!({ "running": false, "error": true, "status": line }),
+        }
+    }
+
+    /// The outcome the batch's manifest file is closed with, when it wrote
+    /// one: anything but "planned" keeps the next start's catch-up (#545)
+    /// from taking it for a batch that ran while Studio was closed.
+    pub(crate) fn outcome(&self) -> &'static str {
+        match self {
+            PreGameEnd::Cancelled(_) => "cancelled",
+            PreGameEnd::Failed(_) => "error",
         }
     }
 }

@@ -17,6 +17,8 @@ use native::patch::protocol48_copies::{KEEP_COPIES, Playable, Step, prepare_play
 use native::patch::{PatchJob, PatcherConfig};
 use tauri::Emitter;
 
+use crate::capture_batch_end::PreGameEnd;
+
 /// The least time between two progress reports (CLAUDE.md's ~33 ms).
 const REPORT_EVERY: Duration = Duration::from_millis(33);
 
@@ -137,15 +139,15 @@ pub struct BatchCopies {
 /// batch (`config` says patch, or names no hook DLL): a patched batch
 /// converts as it copies, and starts with `playdemo`, so a copy that can't be
 /// made must not stop it. Reports each step on the Capture footer (`capture_status`).
-/// Prunes the copies past [`KEEP_COPIES`] however it ends. `Err` is the
-/// batch's error line: a copy that couldn't be made, or Cancel.
+/// Prunes the copies past [`KEEP_COPIES`] however it ends. `Err` is how the
+/// batch ends: a copy that couldn't be made (`Failed`), or Cancel (`Cancelled`).
 pub fn for_batch(
     app: &tauri::AppHandle,
     jobs: &[PatchJob],
     trimmed: &HashMap<String, PathBuf>,
     config: &PatcherConfig,
     cancel: &AtomicBool,
-) -> Result<BatchCopies, String> {
+) -> Result<BatchCopies, PreGameEnd> {
     if !config.hook_runs_batch || config.goldsrc_hooks_dll().is_none() {
         return Ok(BatchCopies::default());
     }
@@ -203,11 +205,14 @@ fn batch_copies(
     folders: &Folders,
     cancelled: &dyn Fn() -> bool,
     report: &mut dyn FnMut(usize, String),
-) -> Result<BatchCopies, String> {
+) -> Result<BatchCopies, PreGameEnd> {
     let mut batch = BatchCopies::default();
     for (i, (demo, file)) in played.iter().enumerate() {
+        // Between demos, so it can't say which step the Cancel came in (#1888).
         if cancelled() {
-            return Err(crate::messages::CAPTURE_CANCELLED_WHILE_CONVERTING.to_string());
+            return Err(PreGameEnd::Cancelled(
+                crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME.to_string(),
+            ));
         }
         match playable_file(file, folders, |status| report(i, status)) {
             Ok((_, Playable::Original)) => {}
@@ -217,7 +222,7 @@ fn batch_copies(
             }
             Err(line) => {
                 native::log_markdown(&crate::messages::batch::batch_not_started(&line));
-                return Err(line);
+                return Err(PreGameEnd::Failed(line));
             }
         }
     }
@@ -356,8 +361,37 @@ mod tests {
         let e = batch_copies(&played, &s.folders(), &|| true, &mut |_, _| {})
             .err()
             .unwrap();
-        assert_eq!(e, crate::messages::CAPTURE_CANCELLED_WHILE_CONVERTING);
+        assert_eq!(
+            e,
+            PreGameEnd::Cancelled(crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME.to_string())
+        );
         assert!(!s.dir.join("copies").exists());
+    }
+
+    /// #1888: a copy that fails while Cancel is pressed (a conversion can't
+    /// be interrupted) still ends the batch as that failure, not a cancel.
+    #[test]
+    fn a_copy_that_fails_during_a_cancel_is_a_failure() {
+        let s = Scratch::new("batch_fail_cancel");
+        // A protocol-47 header with nothing after it: the conversion fails.
+        let broken = s.dir.join("cut short.dem");
+        let bytes = std::fs::read(&s.old).unwrap();
+        std::fs::write(&broken, &bytes[..bytes.len().min(600)]).unwrap();
+        let played = vec![(broken.to_string_lossy().into_owned(), broken.clone())];
+        let asked = std::cell::Cell::new(0);
+        let cancel_after_first_check = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 1
+        };
+        let e = batch_copies(
+            &played,
+            &s.folders(),
+            &cancel_after_first_check,
+            &mut |_, _| {},
+        )
+        .err()
+        .unwrap();
+        assert!(matches!(e, PreGameEnd::Failed(_)), "{e:?}");
     }
 
     #[test]

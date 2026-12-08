@@ -107,11 +107,25 @@ describe('the end of a batch', () => {
   });
 
   it('says a cancelled or failed batch as today', () => {
-    expect(endLine({ status: 'Cancelled', clips_captured: 2, clips_total: 5 }, 1000)).toBe('Cancelled');
+    expect(endLine({ status: 'Cancelled', cancelled: true, clips_captured: 2, clips_total: 5 }, 1000)).toBe('Cancelled');
     expect(endLine({ error: true, status: 'Failed to launch HLAE: x' }, 1000)).toBe('Error: Failed to launch HLAE: x');
     expect(endKind({ error: true })).toBe('error');
-    expect(endKind({ status: 'Cancelled' })).toBe('cancelled');
+    expect(endKind({ status: 'Cancelled', cancelled: true })).toBe('cancelled');
     expect(endKind({ status: 'Complete' })).toBe('completed');
+  });
+
+  // #1888: a cancel before the game started ends on its step's line, and is
+  // still a cancel, not "completed successfully" or an error.
+  it('reads every early cancel as a cancel and keeps its step line', () => {
+    for (const status of [
+      'Capture cancelled before the game started. Nothing was captured.',
+      'Capture cancelled while making a trimmed copy. Nothing was captured.',
+    ]) {
+      const p = { running: false, cancelled: true, status };
+      expect(endKind(p)).toBe('cancelled');
+      expect(endLine(p, 1000)).toBe(status);
+      expect(stopToast(endKind(p), p)).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
+    }
   });
 
   // #1685: Render While Capturing ending the batch is not a Cancel.
@@ -124,7 +138,7 @@ describe('the end of a batch', () => {
     expect(toast.text).toContain('before clip 13');
     expect(toast.text).toContain('clip 13 needs 1.0 GB more on G:');
     expect(toast.text).not.toMatch(/cancel/i);
-    expect(stopToast('cancelled', { status: 'Cancelled' })).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
+    expect(stopToast('cancelled', { status: 'Cancelled', cancelled: true })).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
   });
 });
 
