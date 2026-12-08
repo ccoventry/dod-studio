@@ -135,19 +135,23 @@ fn make_batch_copies(
                 batch.pins.add(&copy);
                 batch.copies.insert(demo.to_string(), copy);
             }
-            Err(TrimError::Cancelled) => {
-                return Err(PreGameEnd::Cancelled(
-                    crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING.to_string(),
-                ));
-            }
-            Err(e) => {
-                let line = cannot_play_line(path, engine, &e, TrimmedFor::Capture);
-                native::log_markdown(&crate::messages::batch::batch_not_started(&line));
-                return Err(PreGameEnd::Failed(line));
-            }
+            Err(e) => return Err(batch_end(path, engine, &e)),
         }
     }
     Ok(())
+}
+
+/// How a batch ends when `demo`'s trimmed copy couldn't be made (#1888):
+/// Cancel is a cancel, anything else the line saying why it can't play.
+fn batch_end(demo: &Path, engine: &Engine, e: &TrimError) -> PreGameEnd {
+    if matches!(e, TrimError::Cancelled) {
+        return PreGameEnd::Cancelled(
+            crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING.to_string(),
+        );
+    }
+    let line = cannot_play_line(demo, engine, e, TrimmedFor::Capture);
+    native::log_markdown(&crate::messages::batch::batch_not_started(&line));
+    PreGameEnd::Failed(line)
 }
 
 /// The trimmed copy `demo` plays from on `engine`, or `None` when the
@@ -238,6 +242,30 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, b"HLDEMO").unwrap();
             Self { path, _dir: dir }
+        }
+    }
+
+    /// #1888: only Cancel ends the batch as a cancel; a trim that failed
+    /// ends it as that failure, with the line saying why.
+    #[test]
+    fn a_failed_trim_ends_the_batch_as_a_failure_and_cancel_as_a_cancel() {
+        let demo = TempDemo::new("cut.dem");
+        let engine = engine(PRE_ANNIVERSARY_PACKET_ENTITIES);
+        assert_eq!(
+            batch_end(&demo.path, &engine, &TrimError::Cancelled),
+            PreGameEnd::Cancelled(crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING.to_string())
+        );
+        for e in [not_enough(), TrimError::Unreadable("bad".into())] {
+            let end = batch_end(&demo.path, &engine, &e);
+            assert_eq!(
+                end,
+                PreGameEnd::Failed(cannot_play_line(
+                    &demo.path,
+                    &engine,
+                    &e,
+                    TrimmedFor::Capture
+                ))
+            );
         }
     }
 

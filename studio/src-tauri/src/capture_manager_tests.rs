@@ -1040,8 +1040,9 @@ fn only_a_cancelled_batch_ends_marked_cancelled() {
 }
 
 /// #1888: a batch that ended before its game started (making room, a
-/// trimmed or protocol-48 copy, patching) shows its line, as a cancel or an
-/// error, and closes its manifest so the next start doesn't check it on disk.
+/// trimmed or protocol-48 copy, patching) shows its line as a cancel or an
+/// error, and names the outcome its manifest file is closed with
+/// (`manifest_file`'s tests close one).
 #[test]
 fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     for line in [

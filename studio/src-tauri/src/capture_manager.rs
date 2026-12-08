@@ -836,11 +836,7 @@ fn end_before_game(
     written: Option<&Mutex<Option<CaptureManifest>>>,
     end: PreGameEnd,
 ) {
-    if let Some(slot) = written
-        && let Some(manifest) = lock_or_recover(slot).as_ref()
-    {
-        crate::manifest_file::write(manifest, end.outcome(), None);
-    }
+    crate::manifest_file::close_before_game(written, &end);
     *lock_or_recover(is_running) = false;
     let _ = app.emit("capture_status", end.status_event());
 }
@@ -1356,17 +1352,12 @@ pub async fn start_capture_batch_impl(
             .map_err(crate::messages::failed_to_check_demo_sources)
         {
             log_markdown(&crate::messages::capture::capture_error_line(&e));
-            let mut running = lock_or_recover(&is_running_arc);
-            *running = false;
-            let _ = app_handle_clone.emit(
-                "capture_status",
-                serde_json::json!({
-                    "running": false,
-                    "error": true,
-                    "status": e
-                }),
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                None,
+                PreGameEnd::Failed(e),
             );
-            return;
         }
 
         // #644: with "Only when space is needed", finished takes make room on
@@ -1427,18 +1418,13 @@ pub async fn start_capture_batch_impl(
             Ok(v) => v,
             Err(e) => {
                 log_markdown(&crate::messages::capture::build_batch_queue_failed(&e));
-                let mut running = lock_or_recover(&is_running_arc);
-                *running = false;
-                let _ = app_handle_clone.emit(
-                    "capture_status",
-                    serde_json::json!({
-                        "running": false,
-                        "error": true,
-                        // The error toast's text; the log line above names the step.
-                        "status": e.to_string()
-                    }),
+                // The error toast's text; the log line above names the step.
+                return end_before_game(
+                    &app_handle_clone,
+                    &is_running_arc,
+                    None,
+                    PreGameEnd::Failed(e.to_string()),
                 );
-                return;
             }
         };
 
