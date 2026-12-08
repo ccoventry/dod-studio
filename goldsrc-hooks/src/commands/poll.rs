@@ -416,6 +416,8 @@ pub fn poll() {
     crate::hint_panel::poll();
     // ds_hud_hide_mg_hint: one call, byte-checked each frame.
     crate::mg_reload_hint::poll();
+    // ds_hud_chat_move_up: one call, acted on when the cvar changes.
+    crate::chat_position::poll();
     // Keeps the weapon list off screen in demo playback with
     // ds_hud_hide_weapon_list and hud_fastswitch 1: one code byte, checked
     // each frame.
