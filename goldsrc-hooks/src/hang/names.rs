@@ -84,17 +84,21 @@ pub(super) fn suffix(address: usize, kind: Kind) -> String {
 /// The tables are 32-bit `hl.exe`'s modules; in a host build (the tests) no
 /// module matches one, so nothing is named.
 fn label(address: usize, kind: Kind) -> Option<(&'static str, usize)> {
+    let tables = super::names_table::TABLES;
     let (module, base) = crate::crash::module_at(address)?;
+    // Only a module a table covers has its headers read: `hw.dll` and
+    // `client.dll`, which stay loaded for the whole session, so the engine
+    // thread (running again by now) can't unload one under this read.
+    if !tables
+        .iter()
+        .any(|t| t.module.eq_ignore_ascii_case(&module))
+    {
+        return None;
+    }
     // Safety: `base` is the allocation base of a loaded image (`module_at`
     // found its file name), so its PE headers are mapped.
     let identity = unsafe { crate::pe::image_identity(base as *mut u8) }?;
-    find(
-        super::names_table::TABLES,
-        &module,
-        identity,
-        address - base,
-        kind,
-    )
+    find(tables, &module, identity, address - base, kind)
 }
 
 #[cfg(test)]
