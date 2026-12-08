@@ -156,14 +156,16 @@ impl RenderCodec {
     /// (`renderer::job_reservation_estimate`). `prores_aw` renders about 3x
     /// faster than `prores_ks` and scores higher, at about 1.5x the size per
     /// profile (#1854, `docs/intermediate_codec_comparison.md`). Ratios
-    /// measured with `prores_aw` on 300 fps 2560x1440 game captures: 422
-    /// 0.65x (#1816's comparison); LT and 4444 in #1854's PR.
+    /// measured with `prores_aw` on game captures: 422 0.63-0.72x, LT
+    /// 0.38-0.42x, 4444 1.31-1.35x (a 1440p 300 fps and a 720p 60 fps
+    /// clip; 422 0.65x on #1816's three 1440p clips). The larger figure is
+    /// kept, so a borrowed reservation errs big.
     pub fn prores_profile(self) -> Option<(&'static str, &'static str, f64)> {
         match self {
             Self::ProRes => Some(("3", "yuv422p10le", 1.0)),
-            Self::ProRes422 => Some(("2", "yuv422p10le", 0.67)),
-            Self::ProResLt => Some(("1", "yuv422p10le", 0.47)),
-            Self::ProRes4444 => Some(("4", "yuv444p10le", 1.5)),
+            Self::ProRes422 => Some(("2", "yuv422p10le", 0.72)),
+            Self::ProResLt => Some(("1", "yuv422p10le", 0.42)),
+            Self::ProRes4444 => Some(("4", "yuv444p10le", 1.35)),
             _ => None,
         }
     }

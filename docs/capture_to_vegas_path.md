@@ -7,7 +7,7 @@ How a captured highlight becomes a clip on a VEGAS Pro 21 timeline today, what e
 | Step | Who | Where it is built |
 |---|---|---|
 | 1. Capture: HLAE pipes frames to FFmpeg, Ut Video lossless, usually 300 fps at 2560x1440; a take is `video.avi` + `sound.wav` | Studio | `direct_to_video_capture.md`, `native/src/capture_engine/` |
-| 2. Render: each take re-encoded for editing (default ProRes 422 through `prores_ks`), when a batch finishes (#440) or while capturing | Studio | `native/src/hlcr/renderer.rs`, `config.rs`, `studio/src/finish_clips.js` |
+| 2. Render: each take re-encoded for editing (default ProRes 422, through `prores_aw` since #1854; `prores_ks` before), when a batch finishes (#440) or while capturing | Studio | `native/src/hlcr/renderer.rs`, `config.rs`, `studio/src/finish_clips.js` |
 | 3. Name: the finished file is named from the Clip Name Template (#441) | Studio | `studio/src/clip_name.js`, `placeholder_catalogue.js` |
 | 4. Export: Export VEGAS EDL… writes the EDL and the clip list; Add Scripts to VEGAS copies the scripts | one click each | `vegas_nameplates.md` |
 | 5. Import: File > Import > EDL Text File, Edit > Select None, run DoD Studio Nameplates; group video with audio by hand (#1298) | by hand in VEGAS | `vegas_nameplates.md` |
@@ -29,8 +29,8 @@ The render figures come from #1816's bench: three clips on one map on one PC (se
 
 | Option | Verdict | Why |
 |---|---|---|
-| Render to NVENC at constant QP 15 (or `-cq 15` with the level and ceiling raised) instead of ProRes | Switch proposed: #1853 | Measured by #1816: a quarter to a third of the render time, a seventh to an eighth of the size, closer to lossless on luma VMAF and PSNR (ProRes keeps slightly more chroma) |
-| ProRes through `prores_aw` | Switch proposed: #1854 (for PCs without an NVIDIA GPU) | Measured by #1816: about a third of the time, higher than `prores_ks` HQ on every measure, 1.5x the size |
+| Render to NVENC at constant QP 15 (or `-cq 15` with the level and ceiling raised) instead of ProRes | Switched (#1853): both NVENC choices render at constant QP 15, and HEVC NVENC is a choice; ProRes 422 stays the default | Measured by #1816: a quarter to a third of the render time, a seventh to an eighth of the size, closer to lossless on luma VMAF and PSNR (ProRes keeps slightly more chroma) |
+| ProRes through `prores_aw` | Switched (#1854): every ProRes choice renders through `prores_aw`; the HUD stream's 4444 with alpha stays on `prores_ks` | Measured by #1816: about a third of the time, higher than `prores_ks` HQ on every measure, 1.5x the size |
 | Capture straight to NVENC through HLAE's pipe, no render | Spike run (#1863, [nvenc_direct_capture.md](nvenc_direct_capture.md)), on one PC, three demos on one map, 1440p, takes on a SATA SSD: at `-preset p6` the capture keeps Ut Video's pace on the pooled clips but was slower on one PRE clip; at `-preset p4` it was no slower than Ut Video on the pooled clips (one run, a separate launch; how much faster is not established) | Removes the render and the 85 GB per minute takes. Measured by #1863: every frame in the file, within 0.07 VMAF of the render on the same frames, and a stream-copy finish of under 0.5 s per 6 s clip (6.6-78 s per 60 s clip). Not yet measured: picture against sound in a take, VEGAS import of p4 files, takes on NVMe. It gives up the lossless master, and HUD alpha passes stay on Ut Video |
 | Ut Video straight into VEGAS | Turned down | Would need a codec installed in Windows (untested); at 85 GB per minute the WSOD25 takes did not fit one drive |
 | A pre-blended 60 fps render beside the 300 fps one (#1039) | Not now | The owner mixes slow motion and normal speed within one clip; the Frame Blend Media FX with a subclip per event (`blend_by_speed`, #1117) handles that, a separate file does not |
