@@ -396,8 +396,7 @@ const fn redirects_by_build() -> bool {
 /// Exposed so the frontend can offer a "View Logs" affordance without
 /// duplicating the path logic.
 pub fn activity_log_path() -> std::path::PathBuf {
-    use chrono::Local;
-    activity_log_dir().join(format!("activity_{}.md", Local::now().format("%Y%m%d")))
+    activity_log_dir().join(format!("activity_{}.md", activity_log_day()))
 }
 
 /// Deletes `activity_*.md` files beyond `MAX_RETAINED_ACTIVITY_LOG_DAYS` —
@@ -425,6 +424,12 @@ fn prune_old_activity_logs(dir: &std::path::Path) {
     }
 }
 
+/// The local date (`yyyymmdd`) of the activity log file a line written now
+/// goes to, for state that must restart with each day's file (#1886).
+pub fn activity_log_day() -> String {
+    chrono::Local::now().format("%Y%m%d").to_string()
+}
+
 pub fn log_markdown(msg: &str) {
     {
         use chrono::Local;
@@ -435,7 +440,7 @@ pub fn log_markdown(msg: &str) {
 
         let dir = activity_log_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let today = Local::now().format("%Y%m%d").to_string();
+        let today = activity_log_day();
         let log_path_md = dir.join(format!("activity_{}.md", today));
         let is_first_write =
             !SESSION_HEADER_WRITTEN.swap(true, std::sync::atomic::Ordering::SeqCst);

@@ -19,7 +19,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // The Tauri managers: each wraps `native` for the UI; decisions belong in
     // `native` (docs/coding_standards.md, section 1).
     ("studio/src-tauri/src/capture_manager.rs", 2250),
-    ("studio/src-tauri/src/render_manager.rs", 2100),
+    // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
+    // codec's argument hash line (the logic is in render_custom_args_log).
+    ("studio/src-tauri/src/render_manager.rs", 2102),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
