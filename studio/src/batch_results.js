@@ -6,7 +6,7 @@
 // (and whether Render Studio can use it), its size, and its folder.
 //
 // Fed by capture_pane.js: `batchStarted()` when a batch starts,
-// `batchEnded(kind, text)` from capture_status, and `batchVerified(payload,
+// `batchEnded(kind, text, { noTakeCheck })` from capture_status, and `batchVerified(payload,
 // dispatch)` from capture_takes_verified, in whichever order they arrive.
 // In OBS mode, `batchObsClip(report)` from obs_drop_rate.js adds what each
 // take lost to OBS's frame drops.
@@ -17,7 +17,7 @@ import { clockFloor } from './time_format.js';
 import { STRINGS } from './strings.js';
 import { gbOrMbText } from './byte_size.js';
 
-let state = null; // { endedAt, kind, text, rows, totals } once a batch ends
+let state = null; // { endedAt, kind, text, noTakeCheck, rows, totals } once a batch ends
 let obsClips = []; // OBS mode: each clip's closing drop-rate report, in order
 
 /** A take folder as either spelling of it compares. */
@@ -92,6 +92,14 @@ export function resultsOf(payload, dispatch) {
   };
 }
 
+/** What a batch with no take check adds to its outcome: a cancel's line says
+ *  which step it came in; an error's line is in the outcome already, and a
+ *  line that only repeats the outcome ("Cancelled") adds nothing. */
+export function preGameLine(kind, text) {
+  if (kind !== 'cancelled' || !text) return '';
+  return `${text}.` === STRINGS.BATCH_RESULTS.outcome(kind) ? '' : text;
+}
+
 function render() {
   const el = panel();
   if (!el) return;
@@ -122,7 +130,7 @@ function render() {
   const outcome = state.kind ? S.outcome(state.kind, state.text) : '';
   const totals = state.totals
     ? S.totals(state.totals.captured, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
-    : S.CHECKING;
+    : state.noTakeCheck ? preGameLine(state.kind, state.text) : S.CHECKING;
   const obs = obsForRows(state.rows || [], obsClips);
   const obsMeasured = obs.filter(Boolean);
   const obsLagging = obsMeasured.filter((o) => o.lagging);
@@ -194,9 +202,14 @@ export function batchStarted() {
   render();
 }
 
-/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'. */
-export function batchEnded(kind, text) {
-  state = { ...(state || {}), endedAt: new Date(), kind, text: text || '' };
+/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'.
+ *  `noTakeCheck`: no take check follows (it ended before the game started, or
+ *  nothing was left to check, #1899), so the panel shows the footer's line
+ *  instead of waiting for one. */
+export function batchEnded(kind, text, { noTakeCheck = false } = {}) {
+  // No take check: nothing of an earlier batch's rows or totals belongs here,
+  // a start refused before any batch began included (deliberate, #1899).
+  state = { ...(noTakeCheck ? {} : state || {}), endedAt: new Date(), kind, text: text || '', noTakeCheck };
   render();
 }
 
