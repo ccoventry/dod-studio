@@ -25,19 +25,11 @@ use dem::types::{Aux, Delta, EngineMessage, FrameData, MessageData, NetMessage};
 
 use super::frames::Frames;
 use crate::demo_file::TURNED_BACK_SECONDS;
+use crate::spectator_eye::crouch::{Snapshot, is_ground_flip};
 use crate::stair_smoothing::{RecordedFrames, Sample};
 
 /// The players' entity slots.
 const PLAYERS: usize = 32;
-/// The hull's origin step: the small hull's origin is this much lower.
-const HULL_STEP: f32 = 18.0;
-/// An origin step within this of 18 units at a flip, against the motion
-/// before it, is the hull changing on the ground (`spectator_eye::crouch`
-/// uses the same test on the snapshots it sees).
-const STEP_TOLERANCE: f32 = 3.5;
-/// Two snapshots further apart than this don't say what the motion between
-/// them was.
-const SNAPSHOT_GAP_SECONDS: f32 = 0.1;
 
 /// What the look-ahead knows about the whole demo.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -220,14 +212,6 @@ enum Segment {
     Superseded,
 }
 
-/// One player's state as of a snapshot.
-#[derive(Clone, Copy, Debug, Default)]
-struct Snap {
-    time: f32,
-    z: f32,
-    small_hull: bool,
-}
-
 /// One player slot as the frames go by.
 #[derive(Clone, Copy, Debug, Default)]
 struct Slot {
@@ -246,9 +230,10 @@ struct Slot {
     pitch_zeroed: bool,
     /// The sequence last recorded in the timeline.
     recorded_sequence: Option<u16>,
-    /// The two snapshots before the current one, newest last.
-    older: Option<Snap>,
-    newest: Option<Snap>,
+    /// The two snapshots before the current one, newest last, timed by
+    /// `svc_time`.
+    older: Option<Snapshot>,
+    newest: Option<Snapshot>,
 }
 
 struct Reader {
@@ -412,16 +397,17 @@ impl Reader {
                 slot.recorded_sequence = Some(slot.sequence);
                 self.bodies[k].push((time, slot.sequence));
             }
-            let snap = Snap {
-                time,
+            let snap = Snapshot {
+                msg_time: time,
                 z: slot.z,
                 small_hull: slot.small_hull,
             };
             if let Some(newest) = slot.newest {
-                if snap.time <= newest.time {
+                if snap.msg_time <= newest.msg_time {
                     continue;
                 }
-                if snap.small_hull && !newest.small_hull && on_ground(slot.older, newest, snap) {
+                if snap.small_hull && !newest.small_hull && is_ground_flip(slot.older, newest, snap)
+                {
                     self.downs[k].push(time);
                 }
             }
@@ -511,23 +497,6 @@ impl Slot {
     }
 }
 
-/// Whether a flip from `newest` to `snap` came with the hull's 18-unit
-/// origin step (on the ground) rather than none (in the air).
-fn on_ground(older: Option<Snap>, newest: Snap, snap: Snap) -> bool {
-    if snap.time - newest.time > SNAPSHOT_GAP_SECONDS {
-        return false;
-    }
-    let motion = older
-        .filter(|o| newest.time - o.time <= SNAPSHOT_GAP_SECONDS)
-        .map_or(0.0, |o| newest.z - o.z);
-    let expected = if snap.small_hull {
-        -HULL_STEP
-    } else {
-        HULL_STEP
-    };
-    ((snap.z - newest.z - motion) - expected).abs() <= STEP_TOLERANCE
-}
-
 fn slot_of(slots: &mut [Slot; PLAYERS], entity: u16) -> Option<&mut Slot> {
     slots.get_mut(usize::from(entity).checked_sub(1)?)
 }
@@ -551,14 +520,6 @@ fn field(delta: &Delta, name: &str) -> Option<u32> {
 mod tests {
     use super::*;
 
-    fn snap(time: f32, z: f32, small_hull: bool) -> Snap {
-        Snap {
-            time,
-            z,
-            small_hull,
-        }
-    }
-
     fn fixture() -> std::fs::File {
         std::fs::File::open(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -567,44 +528,58 @@ mod tests {
         .unwrap()
     }
 
-    #[test]
-    fn a_flip_with_the_hull_step_is_on_the_ground() {
-        let older = Some(snap(1.0, 100.0, false));
-        assert!(on_ground(
-            older,
-            snap(1.033, 100.0, false),
-            snap(1.066, 82.0, true)
-        ));
+    /// The ground crouches the reader lists for entity 1 over these
+    /// snapshots: (`svc_time`, origin z, small hull), one packet each.
+    fn downs_of(snapshots: &[(f32, f32, bool)]) -> Vec<f32> {
+        let mut reader = Reader::new();
+        for &(time, z, small_hull) in snapshots {
+            reader.svc = Some(time);
+            let slot = &mut reader.slots[0];
+            slot.present = true;
+            slot.z = z;
+            slot.small_hull = small_hull;
+            reader.snapshot();
+        }
+        reader.downs.swap_remove(0)
     }
 
     #[test]
-    fn a_flip_without_the_step_is_in_the_air() {
-        let older = Some(snap(1.0, 100.0, false));
-        assert!(!on_ground(
-            older,
-            snap(1.033, 110.0, false),
-            snap(1.066, 119.0, true)
-        ));
+    fn the_reader_lists_a_ground_crouch() {
+        let ground = [
+            (1.0, 100.0, false),
+            (1.033, 100.0, false),
+            (1.066, 82.0, true),
+            (1.1, 82.0, true),
+        ];
+        assert_eq!(downs_of(&ground), vec![1.066]);
     }
 
     #[test]
-    fn a_slope_is_taken_out_of_the_step() {
-        // Walking down a slope 3 units a snapshot, then crouching.
-        let older = Some(snap(1.0, 106.0, false));
-        assert!(on_ground(
-            older,
-            snap(1.033, 103.0, false),
-            snap(1.066, 82.0, true)
-        ));
+    fn the_reader_lists_no_crouch_in_the_air() {
+        // Rising in a jump, the hull flips with no step.
+        let air = [
+            (1.0, 100.0, false),
+            (1.033, 110.0, false),
+            (1.066, 119.0, true),
+        ];
+        assert!(downs_of(&air).is_empty());
     }
 
     #[test]
-    fn a_gap_says_nothing() {
-        assert!(!on_ground(
-            None,
-            snap(1.0, 100.0, false),
-            snap(1.3, 82.0, true)
-        ));
+    fn the_reader_lists_no_crouch_for_a_duck_tap() {
+        // `wsod25_ply2_m1_h1_hltv`, icyHOT seanality at 26:42:68 (#1900):
+        // the tap's pop, then the duck in the air one snapshot later. Listed,
+        // it eased the in-eye camera down while he still stood. The times are
+        // the demo file's; the bar's clock (`svc_time`) is 30.01 s later, and
+        // only the differences matter here.
+        let duck_tap = [
+            (1572.6096, -411.97, false),
+            (1572.6411, -411.97, false),
+            (1572.6721, -394.31, false),
+            (1572.7045, -395.44, true),
+            (1572.7382, -398.03, true),
+        ];
+        assert!(downs_of(&duck_tap).is_empty());
     }
 
     #[test]

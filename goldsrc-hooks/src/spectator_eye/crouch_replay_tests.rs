@@ -1,11 +1,18 @@
 //! The crouch ease replayed over real HLTV demos (#1791): every player's
 //! snapshots, drawn the way the game interpolates them, through
 //! [`CrouchEase`] frame by frame, against a reference that knows exactly
-//! which part of each hull step the drawn origin shows. How the replay works
-//! and what it found are in `docs/goldsrc_spectator_camera.md` ("Measuring
-//! the reach rule").
+//! which part of each hull step the drawn origin shows. Each setting runs
+//! twice, without the look-ahead and with it (#1900): with it, the frames
+//! where the player stands are also checked for a camera sunk with no
+//! ground crouch coming, or off POV's curve with one coming, going by a read
+//! of each flip that knows what comes after it ([`settles_into_a_crouch`]).
+//! How the replay works and what it found are in
+//! `docs/goldsrc_spectator_camera.md` ("Measuring the reach rule").
 //!
 //!     cargo test --release -p goldsrc-hooks --lib crouch_replay -- --ignored --nocapture
+//!
+//! A second ignored test, [`crouch_motion_split_over_real_hltv_demos`],
+//! re-measures the survey behind [`CROUCH_MOTION_LIMIT`].
 //!
 //! Demos come from `DOD_ANALYSIS_DEMOS` (one or more folders, `;`-separated),
 //! else the PRE and POST installs' `dod` folders. Each of [`DEMOS`] found in
@@ -205,17 +212,21 @@ fn player_streams(bytes: &[u8]) -> Vec<(String, Vec<Snap>)> {
     out
 }
 
-/// `note_snapshot`'s ground test, on snapshot `k` against the two before it.
-fn is_ground_flip(s: &[Snap], k: usize) -> bool {
-    let (new, old) = (s[k], s[k - 1]);
-    let motion = if k >= 2 && old.t - s[k - 2].t <= SNAPSHOT_GAP_SECONDS {
-        old.z - s[k - 2].z
-    } else {
-        0.0
-    };
-    let expected = if new.small { -HULL_STEP } else { HULL_STEP };
-    new.t - old.t <= SNAPSHOT_GAP_SECONDS
-        && ((new.z - old.z - motion) - expected).abs() <= STEP_TOLERANCE
+impl Snap {
+    fn snapshot(self) -> Snapshot {
+        Snapshot {
+            msg_time: self.t,
+            z: self.z,
+            small_hull: self.small,
+        }
+    }
+}
+
+/// The ease's ground test ([`is_ground_flip`]), on snapshot `k` against the
+/// two before it.
+fn ground_flip_at(s: &[Snap], k: usize) -> bool {
+    let older = k.checked_sub(2).map(|o| s[o].snapshot());
+    is_ground_flip(older, s[k - 1].snapshot(), s[k].snapshot())
 }
 
 /// What `shown` is with the render time known: a ground step from snapshot
@@ -249,7 +260,7 @@ impl Reference {
             if k == 0 || s[k].small == s[k - 1].small {
                 continue;
             }
-            if is_ground_flip(s, k) {
+            if ground_flip_at(s, k) {
                 self.pending.push_back((s[k - 1].t, s[k].t, s[k].small));
             } else {
                 self.pending.clear();
@@ -290,19 +301,119 @@ impl Rng {
     }
 }
 
-/// Frames and bad frames of one stream under one setting.
-fn replay(s: &[Snap], setting: &Setting, seed: u64) -> (u64, u64) {
+/// Whether the replay gives the ease the demo file's ground crouches, as the
+/// hook does when it has read the demo (`crate::lookahead`).
+#[derive(Clone, Copy, PartialEq)]
+enum LookAhead {
+    Off,
+    On,
+}
+
+/// What one replay counted.
+#[derive(Clone, Copy, Default)]
+struct Counts {
+    frames: u64,
+    /// Frames whose `shown` is more than [`BAD_UNITS`] off the reference.
+    bad: u64,
+    /// Frames with the snapshots saying standing and the camera more than
+    /// [`BAD_UNITS`] under standing height with no ground crouch coming, by
+    /// [`settles_into_a_crouch`]: the sink before a duck-tap (#1900).
+    sunk_for_nothing: u64,
+    /// Frames with the snapshots saying standing, a ground crouch coming by
+    /// [`settles_into_a_crouch`] within the look-ahead's lead, and the
+    /// camera more than [`BAD_UNITS`] off POV's curve ending at its flip.
+    off_povs_curve: u64,
+}
+
+impl std::ops::AddAssign for Counts {
+    fn add_assign(&mut self, other: Self) {
+        self.frames += other.frames;
+        self.bad += other.bad;
+        self.sunk_for_nothing += other.sunk_for_nothing;
+        self.off_povs_curve += other.off_povs_curve;
+    }
+}
+
+/// The reference's own read of a flip into the small hull at snapshot `k`,
+/// which knows what comes after it and doesn't use the ease's ground test: a
+/// crouch on the ground drops the origin most of the hull's 18 units at the
+/// flip and stays there, where a duck in the air (after a duck-tap's pop, or
+/// in a jump) barely moves it at the flip and then falls.
+fn settles_into_a_crouch(s: &[Snap], k: usize) -> bool {
+    let drop = s[k - 1].z - s[k].z;
+    let lowest = s[k..]
+        .iter()
+        .take_while(|n| n.t - s[k].t <= 0.3)
+        .map(|n| n.z)
+        .fold(s[k].z, f32::min);
+    drop >= 12.0 && lowest >= s[k].z - 15.0
+}
+
+/// The snapshots that first show the player in the small hull.
+fn flips_down(s: &[Snap]) -> Vec<usize> {
+    (1..s.len())
+        .filter(|&k| s[k].small && !s[k - 1].small)
+        .collect()
+}
+
+/// What the eased depth should be at `t` going by the reference: POV's
+/// curve ending as the flip arrives when a ground crouch's flip arrives
+/// within the look-ahead's lead, else 0 (standing). `flips` is
+/// [`flips_down`], `late` how long after its `msg_time` a snapshot is seen.
+fn reference_depth(s: &[Snap], flips: &[usize], t: f64, late: f32) -> f32 {
+    let arrival = |k: usize| f64::from(s[k].t + late);
+    let i = flips.partition_point(|&k| arrival(k) <= t);
+    match flips.get(i) {
+        Some(&k) if arrival(k) <= t + LEAD_SECONDS && settles_into_a_crouch(s, k) => {
+            let into = (t - (arrival(k) - LEAD_SECONDS)) / DUCK_SECONDS;
+            (smoothstep(into) * f64::from(FULL_DEPTH)) as f32
+        }
+        _ => 0.0,
+    }
+}
+
+/// When the flip the frame at `t` would look ahead to arrives: the first
+/// of `downs` (the timeline's ground crouches, by `msg_time`) after the
+/// newest snapshot and within [`LOOK_AHEAD_SECONDS`] of it, as
+/// `crate::lookahead` answers it.
+fn upcoming_down(downs: &[f32], newest: f32, late: f32) -> Option<f64> {
+    let i = downs.partition_point(|&d| d <= newest);
+    downs
+        .get(i)
+        .filter(|&&d| d <= newest + LOOK_AHEAD_SECONDS)
+        .map(|&d| f64::from(d + late))
+}
+
+/// The counts of one stream under one setting.
+fn replay(s: &[Snap], setting: &Setting, seed: u64, look_ahead: LookAhead) -> Counts {
     let mut rng = Rng(seed | 1);
     let mut ease = CrouchEase::new();
     let mut reference = Reference::new();
-    let (mut frames, mut bad) = (0u64, 0u64);
+    let flips = flips_down(s);
+    // The timeline's ground crouches, read with the ease's own test, as
+    // `lookahead::timeline` lists them.
+    let downs: Vec<f32> = match look_ahead {
+        LookAhead::Off => vec![],
+        LookAhead::On => flips
+            .iter()
+            .filter(|&&k| ground_flip_at(s, k))
+            .map(|&k| s[k].t)
+            .collect(),
+    };
+    let mut counts = Counts::default();
     let mut arrived = 0usize;
+    // When the newest hull flip seen arrived: the ease is still moving for a
+    // moment after one, which the depth counts leave out.
+    let mut last_flip = f64::NEG_INFINITY;
     let mut lo = 0usize;
     let end = f64::from(s[s.len() - 1].t);
     let mut t = f64::from(s[0].t + setting.late);
     while t <= end {
         while arrived + 1 < s.len() && f64::from(s[arrived + 1].t + setting.late) <= t {
             arrived += 1;
+            if s[arrived].small != s[arrived - 1].small {
+                last_flip = f64::from(s[arrived].t + setting.late);
+            }
         }
         // The drawn origin: a lerp at the render time over the snapshots
         // seen so far; past the newest it carries on along the last two for
@@ -333,22 +444,30 @@ fn replay(s: &[Snap], setting: &Setting, seed: u64) -> (u64, u64) {
             drawn_z,
             snapshot: snapshot(arrived),
             previous: snapshot(arrived.saturating_sub(1)),
-            upcoming_down: None,
+            upcoming_down: upcoming_down(&downs, s[arrived].t, setting.late),
         };
         if ease.starts_over(&frame) {
             reference.reset(s[arrived].small, arrived);
         }
         let shown = ease.eye_height(&frame) - STAND_EYE + ease.depth;
         let truth = reference.shown(s, arrived, r);
-        frames += 1;
-        bad += u64::from((shown - truth).abs() > BAD_UNITS);
+        counts.frames += 1;
+        counts.bad += u64::from((shown - truth).abs() > BAD_UNITS);
+        if look_ahead == LookAhead::On && !s[arrived].small && t - last_flip > 0.2 {
+            let want = reference_depth(s, &flips, t, setting.late);
+            if want == 0.0 {
+                counts.sunk_for_nothing += u64::from(ease.depth > BAD_UNITS);
+            } else {
+                counts.off_povs_curve += u64::from((ease.depth - want).abs() > BAD_UNITS);
+            }
+        }
         let mut dt = 1.0 / setting.fps;
         if setting.hitch_chance > 0.0 && rng.unit() < setting.hitch_chance {
             dt += setting.hitch.0 + (setting.hitch.1 - setting.hitch.0) * rng.unit();
         }
         t += f64::from(dt);
     }
-    (frames, bad)
+    counts
 }
 
 #[test]
@@ -387,17 +506,247 @@ fn crouch_replay_over_real_hltv_demos() {
         players.len(),
         seconds / 3600.0
     );
-    println!("fps\thitch chance\tlate (s)\tex_interp\tframes\tbad frames");
+    println!(
+        "fps\thitch chance\tlate (s)\tex_interp\tframes\tbad frames\
+         \twith look-ahead: bad frames\tsunk for nothing\toff POV's curve"
+    );
     for setting in &SETTINGS {
-        let (mut frames, mut bad) = (0, 0);
+        let (mut off, mut on) = (Counts::default(), Counts::default());
         for (i, (_, _, s)) in streams.iter().enumerate() {
-            let (f, b) = replay(s, setting, i as u64 * 31 + 7);
-            frames += f;
-            bad += b;
+            let seed = i as u64 * 31 + 7;
+            off += replay(s, setting, seed, LookAhead::Off);
+            on += replay(s, setting, seed, LookAhead::On);
         }
         println!(
-            "{}\t{}\t{}\t{}\t{frames}\t{bad}",
-            setting.fps, setting.hitch_chance, setting.late, setting.interp
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            setting.fps,
+            setting.hitch_chance,
+            setting.late,
+            setting.interp,
+            off.frames,
+            off.bad,
+            on.bad,
+            on.sunk_for_nothing,
+            on.off_povs_curve
         );
     }
+}
+
+/// The demos behind [`CROUCH_MOTION_LIMIT`] (#1900): [`DEMOS`] and these 4,
+/// 17 HLTV demos of 106 players.
+const MOTION_SURVEY_EXTRA: [&str; 4] = [
+    "wsod25_ply2_m1_h1_hltv.dem",
+    "wsod25_ply2_m1_h2_hltv.dem",
+    "wsod25_ply2_m2_h1_hltv.dem",
+    "philan_day3_hltv-semis-dice_vs_icyhot_armory_half1.dem",
+];
+
+/// The origin's motion in the snapshot before snapshot `k - 1`, as
+/// [`is_ground_flip`] takes it out of the step: 0 across a gap.
+fn motion_before_flip(s: &[Snap], k: usize) -> f32 {
+    match k.checked_sub(2) {
+        Some(o) if s[k - 1].t - s[o].t <= SNAPSHOT_GAP_SECONDS => s[k - 1].z - s[o].z,
+        _ => 0.0,
+    }
+}
+
+/// [`is_ground_flip`]'s step test without the motion limit: what the ease
+/// read before #1900.
+fn step_test_alone(s: &[Snap], k: usize) -> bool {
+    if s[k].t - s[k - 1].t > SNAPSHOT_GAP_SECONDS {
+        return false;
+    }
+    let expected = if s[k].small { -HULL_STEP } else { HULL_STEP };
+    ((s[k].z - s[k - 1].z - motion_before_flip(s, k)) - expected).abs() <= STEP_TOLERANCE
+}
+
+/// The median gap between a demo's snapshots of one player, gaps over
+/// [`SNAPSHOT_GAP_SECONDS`] left out.
+fn median_snapshot_interval(streams: &[(String, Vec<Snap>)]) -> f32 {
+    let mut gaps: Vec<f32> = streams
+        .iter()
+        .flat_map(|(_, s)| s.windows(2).map(|w| w[1].t - w[0].t))
+        .filter(|&dt| dt > 0.0 && dt <= SNAPSHOT_GAP_SECONDS)
+        .collect();
+    if gaps.is_empty() {
+        return 0.0;
+    }
+    gaps.sort_by(f32::total_cmp);
+    gaps[gaps.len() / 2]
+}
+
+/// Whether the origin falls more than 15 below snapshot `k` within 0.3 s.
+fn falls_after(s: &[Snap], k: usize) -> bool {
+    s[k..]
+        .iter()
+        .take_while(|n| n.t - s[k].t <= 0.3)
+        .any(|n| n.z < s[k].z - 15.0)
+}
+
+/// What the motion limit does to one demo's flips that the step test alone
+/// reads as on the ground.
+#[derive(Default)]
+struct MotionSplit {
+    /// Flips into the small hull: kept (with the most motion before one) and
+    /// dropped by the limit (with the least and the most).
+    downs: u32,
+    kept: u32,
+    kept_most: f32,
+    dropped: u32,
+    dropped_least: f32,
+    dropped_most: f32,
+    /// Dropped after a pop from standing (with the least and the most motion
+    /// before one), and how many of those then fall more than 15 within 0.3 s.
+    after_a_pop: u32,
+    pop_least: f32,
+    pop_most: f32,
+    then_fall: u32,
+    /// Dropped one snapshot after a stand-up, the hull small two back.
+    after_a_stand_up: u32,
+    /// Kept crouches that then fall more than 15 within 0.3 s.
+    kept_then_fall: u32,
+    /// Stand-ups after more motion than the limit, which keep the step test.
+    stand_ups_past_the_limit: u32,
+}
+
+impl MotionSplit {
+    fn empty() -> Self {
+        MotionSplit {
+            dropped_least: f32::MAX,
+            pop_least: f32::MAX,
+            ..Default::default()
+        }
+    }
+
+    fn of(streams: &[(String, Vec<Snap>)]) -> Self {
+        let mut m = MotionSplit::empty();
+        for (_, s) in streams {
+            for k in 1..s.len() {
+                if s[k].small == s[k - 1].small {
+                    continue;
+                }
+                // The copy must accept every flip the real test does, or the
+                // survey stops counting what the ease reads.
+                assert!(
+                    !ground_flip_at(s, k) || step_test_alone(s, k),
+                    "step_test_alone no longer matches is_ground_flip at {:.2}",
+                    s[k].t
+                );
+                if !step_test_alone(s, k) {
+                    continue;
+                }
+                let motion = motion_before_flip(s, k).abs();
+                if !s[k].small {
+                    m.stand_ups_past_the_limit += u32::from(motion > CROUCH_MOTION_LIMIT);
+                    continue;
+                }
+                m.downs += 1;
+                if ground_flip_at(s, k) {
+                    m.kept += 1;
+                    m.kept_most = m.kept_most.max(motion);
+                    m.kept_then_fall += u32::from(falls_after(s, k));
+                    continue;
+                }
+                m.dropped += 1;
+                m.dropped_least = m.dropped_least.min(motion);
+                m.dropped_most = m.dropped_most.max(motion);
+                if k >= 2 && s[k - 2].small {
+                    m.after_a_stand_up += 1;
+                } else {
+                    m.after_a_pop += 1;
+                    m.pop_least = m.pop_least.min(motion);
+                    m.pop_most = m.pop_most.max(motion);
+                    m.then_fall += u32::from(falls_after(s, k));
+                }
+            }
+        }
+        m
+    }
+
+    fn add(&mut self, o: &MotionSplit) {
+        self.downs += o.downs;
+        self.kept += o.kept;
+        self.kept_most = self.kept_most.max(o.kept_most);
+        self.dropped += o.dropped;
+        self.dropped_least = self.dropped_least.min(o.dropped_least);
+        self.dropped_most = self.dropped_most.max(o.dropped_most);
+        self.after_a_pop += o.after_a_pop;
+        self.pop_least = self.pop_least.min(o.pop_least);
+        self.pop_most = self.pop_most.max(o.pop_most);
+        self.then_fall += o.then_fall;
+        self.after_a_stand_up += o.after_a_stand_up;
+        self.kept_then_fall += o.kept_then_fall;
+        self.stand_ups_past_the_limit += o.stand_ups_past_the_limit;
+    }
+
+    fn print(&self, label: &str, interval: Option<f32>) {
+        let interval = interval.map_or(String::new(), |i| format!("{i:.4} s"));
+        println!(
+            "{label}\t{interval}\t{}\t{}\t{:.2}\t{}\t{:.2}-{:.2}\t{}\t{:.2}-{:.2}\t{}\t{}\t{}\t{}",
+            self.downs,
+            self.kept,
+            self.kept_most,
+            self.dropped,
+            if self.dropped == 0 {
+                0.0
+            } else {
+                self.dropped_least
+            },
+            self.dropped_most,
+            self.after_a_pop,
+            if self.after_a_pop == 0 {
+                0.0
+            } else {
+                self.pop_least
+            },
+            self.pop_most,
+            self.then_fall,
+            self.after_a_stand_up,
+            self.kept_then_fall,
+            self.stand_ups_past_the_limit
+        );
+    }
+}
+
+/// The survey behind [`CROUCH_MOTION_LIMIT`], re-measured: for each demo its
+/// median snapshot interval (the limit is per snapshot) and how the flips
+/// the step test alone reads as on the ground split by the motion before
+/// them. The limit holds while the most motion kept stays well under it and
+/// the least dropped well over it.
+///
+///     cargo test --release -p goldsrc-hooks --lib crouch_motion_split -- --ignored --nocapture
+#[test]
+#[ignore]
+fn crouch_motion_split_over_real_hltv_demos() {
+    let folders = demo_folders();
+    let mut total = MotionSplit::empty();
+    let (mut demos, mut players) = (0, vec![]);
+    println!(
+        "demo\tsnapshot interval\tflips the step test reads as crouches\tkept\tmost motion kept\
+         \tdropped\tmotion dropped\tafter a pop\tmotion before a pop\tthen fall\tafter a stand-up\tkept, then fall\
+         \tstand-ups past the limit"
+    );
+    for name in DEMOS.iter().chain(&MOTION_SURVEY_EXTRA) {
+        let Some(path) = folders.iter().map(|f| f.join(name)).find(|p| p.is_file()) else {
+            println!("not found: {name}");
+            continue;
+        };
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let streams = player_streams(&bytes);
+        demos += 1;
+        players.extend(streams.iter().map(|(p, _)| p.clone()));
+        let split = MotionSplit::of(&streams);
+        split.print(name, Some(median_snapshot_interval(&streams)));
+        total.add(&split);
+    }
+    assert!(
+        demos > 0,
+        "none of the survey's demos in {folders:?} (set DOD_ANALYSIS_DEMOS)"
+    );
+    players.sort_unstable();
+    players.dedup();
+    total.print(
+        &format!("{demos} demos, {} players with a hull flip", players.len()),
+        None,
+    );
 }
