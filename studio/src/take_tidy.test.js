@@ -32,6 +32,7 @@ function setUp({ picked = ROOT, found = { folders: [A, B], left_alone: [], folde
 describe('Tidy Take Folders: what it shows (#1527)', () => {
   it('says which step it is on, the bar sliding while it looks', () => {
     expect(progressLine(TIDY_STEP.LOOKING, 40, 0)).toContain('40 folders looked in');
+    expect(noneFoundToast({ folders: [], left_alone: [], folders_checked: 1 }).message).toContain('(1 folder looked in)');
     expect(progressLine(TIDY_STEP.TIDYING, 3, 10)).toBe('Tidying take folders: 3 of 10');
     expect(progressBar(TIDY_STEP.LOOKING, 40, 0)).toEqual({ pct: 0, indeterminate: true });
     expect(progressBar(TIDY_STEP.TIDYING, 3, 10)).toEqual({ pct: 30, indeterminate: false });
