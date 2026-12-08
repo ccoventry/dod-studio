@@ -3010,3 +3010,26 @@ fn an_after_command_past_the_demo_end_is_left_out_and_explained() {
     let t = schedule::custom_command_tick(&near, &window, &last.frame_times, last.demo_fps);
     assert!(schedule::past_demo_end_note(&near, t, &window, last).is_none());
 }
+
+/// A game path and a capture folder both typed with forward slashes still
+/// get their `_route_N` link: the link side was never made absolute, so
+/// `mklink` read its `/` pieces as switches (#1846).
+#[cfg(windows)]
+#[test]
+fn route_links_are_made_when_the_game_path_is_typed_with_forward_slashes() {
+    let root = Scratch::new("route_forward_slashes");
+    let slashed = |rest: &str| format!("{}/{rest}", root.display()).replace('\\', "/");
+    std::fs::create_dir_all(root.join("game")).unwrap();
+    let config = PatcherConfig {
+        game_path: slashed("game/hl.exe"),
+        capture_directories: vec![std::path::PathBuf::from(slashed("caps/"))],
+        session_id: "session_1".into(),
+        ..PatcherConfig::default()
+    };
+    make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap();
+    let take = root.join("caps").join("session_1").join("take.avi");
+    std::fs::write(&take, b"x").unwrap();
+    let route = root.join("game").join("_route_0");
+    assert!(route.join("take.avi").is_file());
+    std::fs::remove_dir(&route).unwrap();
+}

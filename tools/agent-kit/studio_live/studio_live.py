@@ -2,16 +2,28 @@ r"""A throwaway Studio for live tests: its own ports, its own settings folder, s
 stopped by PID, never the user's Studio or the user's settings.
 
     studio_live.py patch <worktree>
-        Makes the worktree's Studio read its settings folder from DS_LIVE_APPDATA
-        (native/src/shared/paths.rs) and marks that file skip-worktree so the
-        change is never committed. Setting APPDATA does not move Studio's
-        settings: `dirs::config_dir()` asks Windows directly.
+        Makes the worktree's Studio read its settings folder from DS_LIVE_APPDATA,
+        and its local app data from DS_LIVE_APPDATA\local (native/src/shared/paths.rs),
+        and marks that file skip-worktree so the change is never committed. Setting
+        APPDATA does not move Studio's settings: `dirs::config_dir()` asks Windows directly.
     studio_live.py build <worktree> --vite-port 5222 [--target-dir DIR]
         A debug build whose page loads from that Vite port.
-    studio_live.py seed <live-dir> [--install pre|post] [--set key=<json>]...
+    studio_live.py seed <live-dir> [--install pre|post] [--hooks-dll DLL] [--set key=<json>]...
         <live-dir>\dod-studio\settings.json from the user's settings (only read),
-        with recent projects cleared, update checks and the setup prompt off,
-        the game kept behind, and the chosen install's hl.exe.
+        with nothing that touches the user's folders: captures go to
+        <live-dir>\captures and renders to <live-dir>\renders, Render While
+        Capturing, Finish Clips and take deletion off, no demo folders, file
+        dialog folders or recent projects, the hook DLL override cleared (or
+        `--hooks-dll`), update checks and the setup prompt off, the game kept
+        behind, and the chosen install's hl.exe; refused when that would be the
+        stock install. Prints the game, DLL and folders it chose. `--set` can
+        turn any of them back on for a test.
+        Open only a copy of a project, in the live folder: a rescan or save
+        writes to the project file.
+        Not covered: a game started from the throwaway Studio still reads and
+        writes the user's real %APPDATA%\dod-studio from the hook (window
+        layout, Demos tab state, analyzer cache, players table), since the hook
+        reads the APPDATA variable, not DS_LIVE_APPDATA.
     studio_live.py start <worktree> <live-dir> --vite-port 5222 --cdp-port 9322 [--exe EXE] [--fresh]
         Starts Vite and the Studio exe with CDP on that port; PIDs and the
         user's settings.json hash go in <live-dir>\state.json. `--fresh` starts
@@ -49,18 +61,48 @@ import kit_paths  # noqa: E402
 
 PATHS_RS = Path("native/src/shared/paths.rs")
 LIVE_ENV = "DS_LIVE_APPDATA"
-APPDATA_FN = re.compile(r"fn appdata_base\(\) -> PathBuf \{(\r?\n)")
+# Each patched function, and the folder under DS_LIVE_APPDATA it returns ("" = the folder
+# itself). Both bases move: `%LOCALAPPDATA%\dod-studio` holds hook DLL and demo copies that
+# Studio prunes, so sharing it would let a throwaway Studio remove the user's Studio's copies.
+PATCHED_FNS = (
+    ("appdata_base", ""),
+    ("local_appdata_base", "local"),
+)
 CREATE_NO_WINDOW = 0x08000000
 WM_CLOSE = 0x0010
 EXIT_SETTINGS_CHANGED = 3
-# Seeded into every throwaway Studio: nothing that reaches out, nothing that
-# pops up over the page the test drives, and the game stays behind the user's windows.
+# Seeded into every throwaway Studio: nothing that reaches out, nothing that pops up over
+# the page the test drives, the game stays behind the user's windows, and nothing writes
+# to, deletes from or scans the user's own folders (output folders are set per live dir
+# in `seeded_settings`). A test that needs one of these on uses `--set`.
 SEED_OVERRIDES = {
     "recent_projects": [],
     "auto_check_updates": False,
     "setup_dismissed": True,
     "keep_game_behind": True,
+    # A copied setting would start a render inside every test capture.
+    "render_while_capturing": False,
+    # A copied setting would queue a render of every take after every test batch.
+    "finish_clips_after_batch": False,
+    # Copied "delete, only when space is needed" permanently deletes the oldest finished
+    # takes in the capture folders when a job is short of room.
+    "take_after_finish": "keep",
+    "take_delete_only_when_space_needed": False,
+    # The user's last test DLL is not the build under test; `--hooks-dll` sets one.
+    "goldsrc_hooks_dll_path": None,
+    # The user's demo libraries (cloud folders among them) are not the test's.
+    "pinned_folders": [],
+    "pinned_folders_reviewed": True,
+    "demo_folder_history": [],
+    "scan_folders_for_demos": False,
+    # File dialogs would open in the user's project folders.
+    "pick_folders": {},
 }
+# Under <live-dir>: the user's capture and export folders are their editing project's.
+SEED_CAPTURE_SUBDIR = "captures"
+SEED_EXPORT_SUBDIR = "renders"
+# The stock install the user plays on VAC servers with: never a test's game.
+STOCK_INSTALL_FOLDER = "half-life"
 
 
 class Refused(Exception):
@@ -70,28 +112,44 @@ class Refused(Exception):
 # ── Pure parts ───────────────────────────────────────────────────────────────
 
 def patched_paths_source(text):
-    """paths.rs with `appdata_base` reading DS_LIVE_APPDATA first; unchanged when
-    already patched. Raises Refused when the function is not where it was."""
-    if LIVE_ENV in text:
-        return text
-    match = APPDATA_FN.search(text)
-    if not match:
-        raise Refused(f"{PATHS_RS}: `fn appdata_base() -> PathBuf {{` not found; patch it by hand")
-    nl = match.group(1)
-    insert = (f"    // tools/agent-kit/studio_live: a throwaway Studio's settings folder. Never committed.{nl}"
-              f"    if let Some(dir) = std::env::var_os(\"{LIVE_ENV}\") {{{nl}"
-              f"        return PathBuf::from(dir);{nl}"
-              f"    }}{nl}")
-    return text[:match.end()] + insert + text[match.end():]
+    """paths.rs with each of PATCHED_FNS reading DS_LIVE_APPDATA first; a function
+    already patched is left alone. Raises Refused when a function is not where it was."""
+    for name, sub in PATCHED_FNS:
+        match = re.search(rf"fn {name}\(\) -> PathBuf \{{(\r?\n)", text)
+        if not match:
+            raise Refused(f"{PATHS_RS}: `fn {name}() -> PathBuf {{` not found; patch it by hand")
+        nl = match.group(1)
+        if text[match.end():].lstrip().startswith("// tools/agent-kit/studio_live"):
+            continue
+        ret = "PathBuf::from(dir)" + (f".join(\"{sub}\")" if sub else "")
+        insert = (f"    // tools/agent-kit/studio_live: a throwaway Studio's own folder. Never committed.{nl}"
+                  f"    if let Some(dir) = std::env::var_os(\"{LIVE_ENV}\") {{{nl}"
+                  f"        return {ret};{nl}"
+                  f"    }}{nl}")
+        text = text[:match.end()] + insert + text[match.end():]
+    return text
 
 
-def seeded_settings(user_settings, hl_exe=None, extra=None):
-    """The throwaway Studio's settings: the user's, with SEED_OVERRIDES, the chosen hl.exe and `extra` on top."""
+def is_stock_install(hl_path):
+    """Whether `hl_path` is hl.exe in the stock `Half-Life` folder."""
+    return bool(hl_path) and Path(str(hl_path)).parent.name.lower() == STOCK_INSTALL_FOLDER
+
+
+def seeded_settings(user_settings, hl_exe=None, extra=None, live_dir=None, hooks_dll=None):
+    """The throwaway Studio's settings: the user's, with SEED_OVERRIDES, capture and render
+    output in `live_dir` (none at all without one), the chosen hl.exe and hook DLL, and
+    `extra` on top. Refused when the game would be the stock install."""
     settings = dict(user_settings)
     settings.update(SEED_OVERRIDES)
+    settings["target_drives"] = [str(Path(live_dir) / SEED_CAPTURE_SUBDIR)] if live_dir else []
+    settings["render_export_dirs"] = [str(Path(live_dir) / SEED_EXPORT_SUBDIR)] if live_dir else []
     if hl_exe:
         settings["hl_path"] = str(hl_exe)
+    if hooks_dll:
+        settings["goldsrc_hooks_dll_path"] = str(hooks_dll)
     settings.update(extra or {})
+    if is_stock_install(settings.get("hl_path")):
+        raise Refused(f"the seeded game would be the stock install ({settings['hl_path']}); pass --install pre|post")
     return settings
 
 
@@ -213,9 +271,14 @@ def cmd_seed(args):
     user = json.loads(user_file.read_text(encoding="utf-8"))
     hl_exe = kit_paths.install_dir(args.install) / "hl.exe" if args.install else None
     target = live / "dod-studio" / "settings.json"
+    settings = seeded_settings(user, hl_exe, parse_set(args.set), live, args.hooks_dll)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(seeded_settings(user, hl_exe, parse_set(args.set)), indent=2), encoding="utf-8")
+    for sub in (SEED_CAPTURE_SUBDIR, SEED_EXPORT_SUBDIR):
+        (live / sub).mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(settings, indent=2), encoding="utf-8")
     print(f"seeded {target} (user settings sha256 {file_hash(user_file)[:16]}, only read)")
+    print(f"  game {settings.get('hl_path')}; hook DLL {settings.get('goldsrc_hooks_dll_path') or 'the build default'}")
+    print(f"  captures {settings['target_drives']}; renders {settings['render_export_dirs']}")
 
 
 def default_exe(worktree):
@@ -310,6 +373,7 @@ def main(argv=None):
     s.add_argument("live_dir")
     s.add_argument("--install", choices=sorted(kit_paths.INSTALL_FOLDERS))
     s.add_argument("--set", action="append", default=[], metavar="KEY=JSON")
+    s.add_argument("--hooks-dll", help="the hook DLL under test (absolute path)")
     s = sub.add_parser("start")
     s.add_argument("worktree")
     s.add_argument("live_dir")
