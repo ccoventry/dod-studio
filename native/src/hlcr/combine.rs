@@ -306,6 +306,17 @@ pub fn combine_args(plan: &CombinePlan, list: &Path, output: &Path) -> Vec<Strin
     args
 }
 
+/// The concat list file of one combine, removed when the combine returns by
+/// any path (a failed FFmpeg start included): it holds the user's clip paths,
+/// and each combine's name is its own, so a leftover is never overwritten.
+struct ListFile(PathBuf);
+
+impl Drop for ListFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Joins `plan`'s clips into `output`. `progress` gets the fraction done
 /// (0..1), at most every 33 ms; `cancel` stops FFmpeg and removes the
 /// half-written file. A file already at `output` is replaced only once the
@@ -333,11 +344,14 @@ pub async fn combine(
     // One list file per combine, not per process: two combines at once
     // (the tests run them in parallel) would otherwise read each other's.
     static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
-    let list = std::env::temp_dir().join(format!(
+    let list_file = ListFile(std::env::temp_dir().join(format!(
         "dodstudio_combine_{}_{}.txt",
         std::process::id(),
         NEXT_LIST.fetch_add(1, Ordering::Relaxed)
-    ));
+    )));
+    #[cfg(test)]
+    tests::LAST_LIST.with(|last| *last.borrow_mut() = Some(list_file.0.clone()));
+    let list = list_file.0.as_path();
     if plan.stream_copy {
         std::fs::write(&list, concat_list(&plan.clips))
             .map_err(|e| crate::messages::labeled(list.display(), e))?;
@@ -384,7 +398,6 @@ pub async fn combine(
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill().await;
             let _ = std::fs::remove_file(&held.partial);
-            let _ = std::fs::remove_file(&list);
             return Err(cancelled_error());
         }
         match child.try_wait() {
@@ -401,7 +414,6 @@ pub async fn combine(
         }
         tokio::time::sleep(std::time::Duration::from_millis(16)).await;
     };
-    let _ = std::fs::remove_file(&list);
     if status.success() {
         in_flight
             .finish_replacing(&held)
@@ -418,6 +430,39 @@ pub async fn combine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The list file the last `combine` on this thread named.
+        pub(super) static LAST_LIST: std::cell::RefCell<Option<PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    #[tokio::test]
+    async fn a_combine_that_cannot_start_ffmpeg_leaves_no_list_file() {
+        let a = parse_report("a.mp4", H264).unwrap();
+        let plan = CombinePlan {
+            stream_copy: true,
+            total_secs: 10.06,
+            clips: vec![a.clone(), a],
+        };
+        let output = std::env::temp_dir().join(format!(
+            "dodstudio_combine_test_{}_no_ffmpeg.mp4",
+            std::process::id()
+        ));
+        let result = combine(
+            Path::new("Z:/no/such/ffmpeg.exe"),
+            &plan,
+            &output,
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .await;
+        assert!(result.is_err());
+        let list = LAST_LIST
+            .with(|last| last.borrow().clone())
+            .expect("a list was named");
+        assert!(!list.exists(), "{} was left behind", list.display());
+    }
 
     const H264: &str = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'a.mp4':
   Duration: 00:00:05.03, start: 0.000000, bitrate: 12000 kb/s
