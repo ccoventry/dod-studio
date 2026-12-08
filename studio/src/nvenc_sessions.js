@@ -13,7 +13,7 @@ import { finishCodecFor } from './finish_clips.js';
 export const NVENC_CODECS = Object.freeze(['h264_nvenc', 'hevc_nvenc']);
 
 /** Renders at once that every NVENC card allows. */
-export const NVENC_SAFE_SESSIONS = 3;
+const NVENC_SAFE_SESSIONS = 3;
 
 /** Whether `codec` (a `RenderCodec` id) encodes on NVENC. */
 export function isNvencCodec(codec) {
