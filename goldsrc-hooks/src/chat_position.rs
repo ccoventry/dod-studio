@@ -488,8 +488,8 @@ fn status_text(want: i32, moved: i32, failure: &str, y_now: Option<i32>) -> Stri
 }
 
 /// One line for `ds_debug_status`, once the cvar has been set, with the y the
-/// chat's first line starts at now (the game's own is that plus the move):
-/// HLAE's frames leave out the chat, so the number is what a test can read.
+/// chat's first line starts at now (the game's own is that plus the move),
+/// for a test to read.
 pub fn status_line() -> Option<String> {
     if !TOUCHED.load(Ordering::Relaxed) {
         return None;
