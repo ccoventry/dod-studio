@@ -165,12 +165,9 @@ pub(super) fn autosave_entry<'a>(
     })
 }
 
-/// Writes `session` to `.render_autosave.json`.
-pub(super) fn save_autosave(session: &RenderSessionData) {
-    save_autosave_to(&autosave_path(), session);
-}
-
-fn save_autosave_to(path: &Path, session: &RenderSessionData) {
+/// Writes `session` to the recovery file at `path` (`autosave_path()` in the
+/// app, a scratch file in a test).
+pub(super) fn save_autosave_to(path: &Path, session: &RenderSessionData) {
     let Ok(json) = serde_json::to_string_pretty(session) else {
         return;
     };

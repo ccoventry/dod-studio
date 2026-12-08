@@ -1670,3 +1670,82 @@ fn a_cleared_batch_still_ends_with_its_list_emptied() {
     assert!(!manager.is_rendering.load(Ordering::SeqCst));
     assert!(next_start_offer(&path).is_none());
 }
+
+#[test]
+fn a_clear_queue_with_no_batch_removes_the_recovery_file_before_it_returns() {
+    let (manager, _dir, path) = three_row_manager("rm_1904_no_batch");
+    assert!(path.exists(), "the recovered batch's file");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Cleared(3));
+    // Studio ends here, before the command resets the batch state.
+    assert!(!path.exists(), "the file outlived the list it describes");
+    assert!(next_start_offer(&path).is_none());
+}
+
+#[test]
+fn a_codec_change_writes_the_recovery_file_while_a_batch_runs() {
+    let (manager, _dir, path) = three_row_manager("rm_1904_codec_baseline");
+    start(&manager, &path).expect("starts");
+    std::fs::remove_file(&path).unwrap();
+    manager
+        .set_job_codec(
+            &path,
+            &id_of(&manager, 'c'),
+            RenderCodec::H264Software,
+            String::new(),
+        )
+        .expect("a Queued row takes a codec");
+    assert!(
+        path.exists(),
+        "the codec change is saved for a recovery (#85)"
+    );
+}
+
+#[test]
+fn a_codec_change_while_clear_queue_stops_the_batch_does_not_write_the_file_back() {
+    let (manager, _dir, path) = three_row_manager("rm_1904_codec_mid_clear");
+    start(&manager, &path).expect("starts");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    // Before the scheduler's next pass cancels it, `c` still reads Queued.
+    manager
+        .set_job_codec(
+            &path,
+            &id_of(&manager, 'c'),
+            RenderCodec::H264Software,
+            String::new(),
+        )
+        .expect("a Queued row takes a codec");
+    assert!(
+        !path.exists(),
+        "the codec change wrote the cleared batch back"
+    );
+    assert!(next_start_offer(&path).is_none());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_recovery_file_held_open_by_another_program_is_reported_not_swallowed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let (manager, _dir, path) = three_row_manager("rm_1904_held_open");
+    // Another program (a sync client, a virus scan) holding it without
+    // delete sharing.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&path)
+        .unwrap();
+    assert!(
+        manager.drop_recovery_file(&path).is_err(),
+        "the failed removal must reach the caller to be logged"
+    );
+    assert!(lock_or_recover(&manager.render_session).is_none());
+    drop(held);
+    assert!(
+        manager.drop_recovery_file(&path).is_ok(),
+        "removed once let go"
+    );
+    assert!(
+        manager.drop_recovery_file(&path).is_ok(),
+        "a file already gone is not an error"
+    );
+}

@@ -14,6 +14,7 @@
 
 use super::{RenderJobRuntime, RenderManager, SchedulerHandles};
 use lock_recover::lock_or_recover;
+use native::log_markdown;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,21 +32,30 @@ pub(super) enum ClearOutcome {
 
 impl RenderManager {
     /// Clear Queue's decision and its first step, in one jobs lock: with no
-    /// batch, empties the list; with one, marks it to be cleared and drops
-    /// its recovery file at `autosave` (see [`Self::drop_recovery_for_clear`]).
-    /// Sends no event; for `Cleared` the command settles the file and sends
-    /// the list.
+    /// batch, empties the list; with one, marks it to be cleared. Either way
+    /// the recovery file at `autosave` goes in that lock (see
+    /// [`Self::drop_recovery_file`]); a removal that fails is logged once the
+    /// lock is released. Sends no event; for `Cleared` the command resets the
+    /// batch state and sends the list.
     pub(super) fn clear_or_defer(&self, autosave: &Path) -> ClearOutcome {
         let mut jobs = lock_or_recover(&self.jobs);
-        if self.is_rendering.load(Ordering::SeqCst) {
+        let outcome = if self.is_rendering.load(Ordering::SeqCst) {
             self.clearing.store(true, Ordering::SeqCst);
-            self.drop_recovery_for_clear(autosave);
-            return ClearOutcome::Deferred;
+            ClearOutcome::Deferred
+        } else {
+            let count = jobs.len();
+            jobs.clear();
+            self.clears.fetch_add(1, Ordering::SeqCst);
+            ClearOutcome::Cleared(count)
+        };
+        let removed = self.drop_recovery_file(autosave);
+        drop(jobs);
+        if let Err(e) = removed {
+            log_markdown(&crate::messages::render::clear_queue_recovery_file_kept(
+                autosave, &e,
+            ));
         }
-        let count = jobs.len();
-        jobs.clear();
-        self.clears.fetch_add(1, Ordering::SeqCst);
-        ClearOutcome::Cleared(count)
+        outcome
     }
 
     /// Honours a pending Clear Queue at a claimed Start's commit or refusal:
@@ -60,19 +70,25 @@ impl RenderManager {
         count
     }
 
-    /// A Clear Queue confirmed while a batch holds the run: the recovery file
-    /// and its session go now, not at the batch's end, so closing Studio (or a
-    /// crash) before the renders have stopped never offers back the batch the
-    /// user cleared (#1904). Every row of it is cleared, a Rendering one too,
-    /// so nothing in it is worth offering. With the session gone, a render
-    /// finishing meanwhile has no entry to mark (`mark_finished_in_autosave_to`)
-    /// nor a codec change one to rewrite; the Start's own write skips while
+    /// Clear Queue's recovery file and its session go at once, in the
+    /// caller's jobs lock, not after it or at a batch's end, so closing
+    /// Studio (or a crash) before the renders have stopped, or before the
+    /// command finishes, never offers back the rows the user cleared (#1904).
+    /// Every row is cleared, a Rendering one too, so nothing is worth
+    /// offering. With the session gone, a render finishing meanwhile has no
+    /// entry to mark (`mark_finished_in_autosave_to`) nor a codec change one
+    /// to rewrite (`set_job_codec`); the Start's own write skips while
     /// clearing (`write_start_autosave_to`), and a scan, a hand-off, Retry and
-    /// Reset are refused then, so nothing writes the file back. The caller
-    /// holds the jobs lock, which every writer of the file takes.
-    fn drop_recovery_for_clear(&self, autosave: &Path) {
-        let _ = std::fs::remove_file(autosave);
+    /// Reset are refused then, so nothing writes the file back. Every writer
+    /// of the file takes the jobs lock. A file that was already gone is not
+    /// an error; any other failure (the file held open by another program)
+    /// is returned for the caller to log.
+    pub(super) fn drop_recovery_file(&self, autosave: &Path) -> std::io::Result<()> {
         *lock_or_recover(&self.render_session) = None;
+        match std::fs::remove_file(autosave) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Whether a Start's make-room cleanup (#644) runs: the setting makes

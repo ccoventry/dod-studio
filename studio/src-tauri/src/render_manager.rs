@@ -46,12 +46,13 @@ use scan_merge::{NewJobSettings, ScannedTake};
 mod autosave;
 #[path = "render_clear.rs"]
 mod clear;
+#[path = "render_job_codec.rs"]
+mod job_codec;
 #[path = "render_start.rs"]
 mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
-    RecoverySettings, autosave_entry, autosave_path, mark_finished_in_autosave_to,
-    recovered_config, recovered_jobs, save_autosave,
+    RecoverySettings, autosave_path, mark_finished_in_autosave_to, recovered_config, recovered_jobs,
 };
 use clear::ClearOutcome;
 
@@ -1709,36 +1710,12 @@ pub async fn set_render_job_codec(
     codec: String,
     custom_codec_args: Option<String>,
 ) -> Result<(), String> {
-    let requested = RenderCodec::from_str_id(&codec);
-    let mut jobs = lock_or_recover(&state.jobs);
-    let Some(job) = jobs.iter_mut().find(|j| j.id == job_id) else {
-        return Err(crate::messages::no_such_job(&job_id));
-    };
-    if job.status != "Queued" {
-        return Err(crate::messages::job_not_queued(&job_id, &job.status));
-    }
-    if requested == RenderCodec::SourceCopy && !clip_is_skip_eligible(&job.clip) {
-        return Err(crate::messages::SKIP_ONLY_FOR_OBS_TAKE.to_string());
-    }
-    job.codec = requested;
-    // Only meaningful when `requested == Custom`, but set unconditionally --
-    // the frontend always sends the value that belongs with `codec` (empty
-    // for every built-in codec), so there is nothing to special-case here.
-    job.custom_codec_args = custom_codec_args.unwrap_or_default();
-    log_markdown(&crate::messages::render::job_codec_set(
+    state.set_job_codec(
+        &autosave_path(),
         &job_id,
-        requested.to_str_id(),
-    ));
-    // Into the autosave too, so a crash before this job renders recovers it
-    // with the codec it was given, not the batch's (#85).
-    if let Some(session) = lock_or_recover(&state.render_session).as_mut()
-        && let Some(rj) = autosave_entry(session, &job.clip)
-    {
-        rj.codec = Some(job.codec.to_str_id().to_string());
-        rj.custom_codec_args = Some(job.custom_codec_args.clone());
-        save_autosave(session);
-    }
-    drop(jobs);
+        RenderCodec::from_str_id(&codec),
+        custom_codec_args.unwrap_or_default(),
+    )?;
     emit_jobs_snapshot(&app, &state.jobs);
     Ok(())
 }
