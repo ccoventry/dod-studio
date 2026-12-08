@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { resultsOf, takeLabel } from './batch_results.js';
+import { STRINGS } from './strings.js';
 
 const dispatch = (over = {}) => ({
   streaks: [{ target_player: 'm00cat', kill_count: 4, kills: [[100, 61, 'k98']], start_index: 0, end_index: 0 }],
@@ -49,5 +50,18 @@ describe('resultsOf', () => {
     }, dispatch());
     expect(rows.map((r) => r.status)).toEqual(['ok', 'missing', 'not_reached']);
     expect(rows[2].endedBy).toBe('cancel');
+  });
+});
+
+describe('preGameLine (#1899)', () => {
+  const S = STRINGS.BATCH_RESULTS;
+  it('adds the footer line of a cancel that came before the game', () => {
+    const line = 'Capture cancelled before the game started. Nothing was captured.';
+    expect(S.preGameLine('cancelled', line)).toBe(line);
+  });
+  it('adds nothing for a bare Cancelled, an error or no line', () => {
+    expect(S.preGameLine('cancelled', 'Cancelled')).toBe('');
+    expect(S.preGameLine('error', 'no room on D:')).toBe('');
+    expect(S.preGameLine('cancelled', '')).toBe('');
   });
 });

@@ -122,7 +122,7 @@ function render() {
   const outcome = state.kind ? S.outcome(state.kind, state.text) : '';
   const totals = state.totals
     ? S.totals(state.totals.captured, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
-    : S.CHECKING;
+    : state.noTakeCheck ? S.preGameLine(state.kind, state.text) : S.CHECKING;
   const obs = obsForRows(state.rows || [], obsClips);
   const obsMeasured = obs.filter(Boolean);
   const obsLagging = obsMeasured.filter((o) => o.lagging);
@@ -194,9 +194,11 @@ export function batchStarted() {
   render();
 }
 
-/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'. */
-export function batchEnded(kind, text) {
-  state = { ...(state || {}), endedAt: new Date(), kind, text: text || '' };
+/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'.
+ *  `noTakeCheck`: it ended before the game started, so no take check follows
+ *  (#1899) and the panel shows the footer's line instead of waiting for one. */
+export function batchEnded(kind, text, noTakeCheck = false) {
+  state = { ...(state || {}), endedAt: new Date(), kind, text: text || '', noTakeCheck };
   render();
 }
 

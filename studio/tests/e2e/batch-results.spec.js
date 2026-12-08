@@ -65,6 +65,22 @@ test('the takes can arrive before the outcome, an error says why, and the next b
   await expect(page.locator('#batch-results')).toBeHidden();
 });
 
+test('a batch that ended before the game shows its line and never says it is checking takes (#1899)', async ({ page }) => {
+  await loadHarness(page);
+  const line = 'Capture cancelled before the game started. Nothing was captured.';
+  await page.evaluate((l) => window.__ended('cancelled', l, true), line);
+  const summary = page.locator('.batch-results-summary');
+  await expect(summary).toHaveText(`Cancelled. ${line}`);
+  await expect(page.locator('#batch-results')).not.toContainText('Checking');
+  await page.evaluate(() => window.__ended('error', 'No room on D:', true));
+  await expect(summary).toHaveText('Stopped: No room on D:.');
+  // A batch that reached the game still waits for its take check.
+  await page.evaluate(() => window.__ended('cancelled', 'Cancelled', false));
+  await expect(summary).toHaveText('Cancelled. Checking the takes on disk…');
+  await page.evaluate(() => window.__started());
+  await expect(page.locator('#batch-results')).toBeHidden();
+});
+
 test('an OBS batch shows what OBS dropped per take and names the fix (#172)', async ({ page }) => {
   await loadHarness(page);
   const clip = (n, folder, skipped, lagging) => ({

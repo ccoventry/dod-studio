@@ -138,13 +138,17 @@ pub(crate) enum PreGameEnd {
 
 impl PreGameEnd {
     /// The footer's last `capture_status` event. `cancelled` is what tells
-    /// the frontend it was a cancel, whatever the line says.
+    /// the frontend it was a cancel, whatever the line says. `no_take_check`
+    /// tells it no `capture_takes_verified` follows (the game never ran), so
+    /// Last Batch shows the line instead of waiting for the takes (#1899).
     pub(crate) fn status_event(&self) -> Value {
         match self {
             PreGameEnd::Cancelled(line) => {
-                json!({ "running": false, "cancelled": true, "status": line })
+                json!({ "running": false, "cancelled": true, "no_take_check": true, "status": line })
             }
-            PreGameEnd::Failed(line) => json!({ "running": false, "error": true, "status": line }),
+            PreGameEnd::Failed(line) => {
+                json!({ "running": false, "error": true, "no_take_check": true, "status": line })
+            }
         }
     }
 
