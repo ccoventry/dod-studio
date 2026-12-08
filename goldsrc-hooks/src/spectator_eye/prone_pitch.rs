@@ -64,7 +64,12 @@
 //! flickered in at 100 updates a second (POST, `wsod25_ply2_m1_h1_m00cat`
 //! with `dem_forcehltv 1`, player 11 at 12:05). Between two sent alike it
 //! goes by the draw time on the `msg_time` clock the run's line is on, which
-//! keeps it on the line. Where no zeroed snapshot is involved the drawn pitch
+//! keeps it on the line. A zeroed snapshot's own filled-in pitch is its
+//! line at its history entry's time, the draw time the engine draws it at,
+//! so the pair on either side of a run picks up where the line is: read at
+//! its message time (up to 0.041 s later) the camera stepped by the line's
+//! slope over that gap on the frame a crawl resumed after a pause or ended
+//! (#1895). Where no zeroed snapshot is involved the drawn pitch
 //! is left exactly as the engine made it, so a misjudged draw time can only
 //! shift when a fill-in starts and ends, never move the camera otherwise.
 
@@ -187,8 +192,8 @@ struct Kept {
     msg_time: f64,
     /// The pitch the server sent, -180..180.
     sent: f32,
-    /// The pitch the camera should take from it: `sent`, or the filled-in
-    /// pitch for a snapshot sent as 0.
+    /// The pitch the camera should take from it: `sent`, or for a snapshot
+    /// sent as 0 its line at `time`, where the engine draws it.
     shown: f32,
     /// The line it was filled in along, for a snapshot sent as 0.
     line: Option<Run>,
@@ -445,7 +450,12 @@ impl PronePitch {
             };
             self.run = Some(run);
             line = Some(run);
-            run.at(msg_time).unwrap_or(sent)
+            // Read at the history entry's time, where the engine draws this
+            // snapshot, as two zeroed ones read the line at the draw time:
+            // read at its message time, the camera stepped by the line's
+            // slope times the gap between the two (0.23 degrees in one frame
+            // where a crawl resumes after a pause, #1895).
+            run.at(time).unwrap_or(sent)
         } else {
             self.held = Some((msg_time, sent));
             self.run = None;
@@ -1323,5 +1333,95 @@ mod tests {
         // after it arrived ("from -2.32 at 19.621 to -2.32 at 19.656").
         let shown = after_a_pause(0.01, 0.035, 3, 101);
         assert!(shown > 1.5, "{shown}");
+    }
+
+    /// A crawl from a real snapshot at 0 to a one-snapshot pause at
+    /// `pause`, then crawling on, drawn every 6 ms as the engine draws
+    /// (between the history entries either side of the draw time, by the
+    /// pitches sent), with each history entry `history_early` s before its
+    /// message. Gives each frame's time and the pitch the camera shows, and
+    /// the line's slope (body degrees a second).
+    fn drawn_through_a_pause(history_early: f64) -> (Vec<(f64, f32)>, f64) {
+        const MESSAGES: f64 = 0.033;
+        let pause = 10;
+        let message = |i: u32| 100.0 + f64::from(i) * MESSAGES;
+        let pitch_at = |i: u32| match i {
+            0 => LOOKING_DOWN,
+            i if i == pause => 1.0,
+            _ => 0.0,
+        };
+        let snapshots: Vec<Snapshot> = (0..pause + 4)
+            .map(|i| Snapshot {
+                time: (message(i) - history_early) as f32,
+                msg_time: message(i) as f32,
+                ..snapshot(i, pitch_at(i), true)
+            })
+            .collect();
+        let end = Resume {
+            time: message(pause),
+            pitch: 1.0,
+        };
+        let slope = f64::from(wrap(end.pitch) - wrap(LOOKING_DOWN)) / (end.time - message(0));
+        let mut hold = PronePitch::new();
+        let mut shown = Vec::new();
+        let mut time = message(0);
+        while time < message(pause + 2) + INTERP {
+            // The newest message in, and the engine's pitch at the draw time.
+            let newest = snapshots
+                .iter()
+                .rposition(|s| f64::from(s.msg_time) <= time)
+                .unwrap();
+            let at = time - INTERP;
+            let history = &snapshots[..=newest];
+            let after = history
+                .iter()
+                .position(|s| f64::from(s.time) > at)
+                .unwrap_or(newest);
+            let before = after.saturating_sub(1);
+            let (older, newer) = (history[before], history[after]);
+            let span = f64::from(newer.time - older.time);
+            let fraction = if span > 0.0 {
+                ((at - f64::from(older.time)) / span).clamp(0.0, 1.0) as f32
+            } else {
+                1.0
+            };
+            let drawn = wrap(older.pitch) + (wrap(newer.pitch) - wrap(older.pitch)) * fraction;
+            let frame = Frame {
+                time,
+                // The run after the pause has no end in view: held.
+                resume: (newest < pause as usize).then_some(end),
+                drawn,
+                ..frame_at(snapshots[newest], drawn)
+            };
+            shown.push((time, hold.body_pitch(&frame).unwrap_or(drawn)));
+            time += 0.006;
+        }
+        (shown, slope)
+    }
+
+    #[test]
+    fn a_crawl_resuming_after_a_pause_turns_no_faster_than_the_line_then_holds() {
+        // POST, `wsod25_grp2_h1_hltv`, player 3 at 8:18.5: history entries
+        // up to 0.017 s before their messages, a one-snapshot pause after a
+        // line, then a crawl with no end in view yet.
+        for history_early in [0.0, 0.007, 0.017] {
+            let (shown, slope) = drawn_through_a_pause(history_early);
+            for pair in shown.windows(2) {
+                let [(t0, p0), (t1, p1)] = pair else { continue };
+                // What is left over the slope is spread over the one
+                // snapshot before the pause: the line reaches the pause at
+                // its message, the engine draws it at its history entry.
+                let allowed = (slope * (t1 - t0) * (1.0 + history_early / 0.033)) as f32 + 1e-4;
+                assert!(
+                    (p1 - p0).abs() <= allowed,
+                    "{history_early}: {t0:.4}: {p0} -> {p1}, allowed {allowed}"
+                );
+                // Never back against the line, which turns upward here.
+                assert!(*p1 >= *p0 - 1e-4, "{history_early}: {t0:.4}: {p0} -> {p1}");
+            }
+            // After the pause it holds the pitch the pause sent.
+            let last = shown.last().unwrap().1;
+            assert!((last - 1.0).abs() < 1e-4, "{history_early}: {last}");
+        }
     }
 }
