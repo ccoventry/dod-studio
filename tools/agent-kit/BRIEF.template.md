@@ -50,6 +50,10 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 - Commit WIP to your branch and push as you go (an editor restart kills agents).
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.
+- Last step, every time: `git -C <main checkout> status --short` must list nothing you wrote. A relative path in a
+  PowerShell `[IO.File]` call or a file tool lands in the main checkout (stray and empty files have landed
+  there this way); if a file of yours shows, remove it and say so in your report. Anything else listed is
+  the owner's work in progress: leave it alone.
 
 ## Tools
 - The Bash tool eats backslashes in heredocs, `python -c`, sed, perl. Anything with `\` goes through
