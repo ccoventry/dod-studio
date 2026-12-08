@@ -372,14 +372,16 @@ public static class RelinkMatchTest
 
         Dictionary<string, object> passes = EntryPoint.Json.Parse(@"{ ""format"": ""dodstudio-clip-manifest"", ""clips"": [
             { ""path"": ""H:\\m\\R02.mov"", ""player"": ""x-player"" }, { ""path"": ""H:\\m\\R03.mov"", ""player"": ""y-player"" } ] }") as Dictionary<string, object>;
-        // Round 2, finding 2: y's clip at the reused R03 is left off for the
-        // nameplate script, so after the project is settled x at R03 can't
-        // get y's nameplate; x moves to R03, its own new file.
+        // Round 2, finding 2: the project's clip at the reused R03 may be x
+        // or y (before and after the user settles it), so no entry may claim
+        // R03: y's clip at it and x's clip moving to it are both left off,
+        // and the nameplate script gives neither a nameplate rather than
+        // the other's. The end box says to export the EDL again.
         EntryPoint.ClipListChange change = EntryPoint.RelinkClipList(passes, ListOf(TWO_PASSES), AllThere, NoSizes);
-        Check("a clip at a reused name is left off, the other moves", "1|1", change.Moved + "|" + change.LeftOff);
+        Check("a clip at a reused name and one moving onto it are left off", "0|2", change.Moved + "|" + change.LeftOff);
         Dictionary<string, object> xClip = (passes["clips"] as List<object>)[0] as Dictionary<string, object>;
         Dictionary<string, object> yClip = (passes["clips"] as List<object>)[1] as Dictionary<string, object>;
-        Check("x is at R03", @"H:\m\R03.mov", xClip["path"]);
+        Check("x has no path the nameplate script reads, and keeps the old one aside", "False|" + @"H:\m\R02.mov", xClip.ContainsKey("path") + "|" + xClip["path_unsure"]);
         Check("y has no path the nameplate script reads, and keeps the old one aside", "False|" + @"H:\m\R03.mov", yClip.ContainsKey("path") + "|" + yClip["path_unsure"]);
         Check("a second run changes nothing more", "0|0", EntryPoint.RelinkClipList(passes, ListOf(TWO_PASSES), AllThere, NoSizes).Moved + "|" + EntryPoint.RelinkClipList(passes, ListOf(TWO_PASSES), AllThere, NoSizes).LeftOff);
     }
