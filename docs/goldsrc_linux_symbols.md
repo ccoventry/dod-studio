@@ -110,7 +110,7 @@ Areas `hw.so` adds over `sw.so` and `engine_i486.so` (pre-Anniversary: 679 funct
 
 **How right are they?** Three checks, all on the shipped DLLs:
 
-- **Known functions.** `KNOWN` in `name_hw_dll.py` holds the functions this project located by hand (survey §2, §3.1, §7, §8, §14.9 and the `goldsrc-hooks` modules' tables: `Cbuf_Init`, `CL_ParseServerMessage`, `CL_ParsePacketEntities`, `playdemo`/`viewdemo`/`timedemo`, `CL_HudMessage`, `SCR_CenterPrint`, `Con_ToggleConsole_f`, `Mod_LoadEntities`, `SV_RecursiveHullCheck`, ...). No map names any of them wrongly.
+- **Known functions.** `KNOWN` in `hw_dll_known.py` (read by `name_hw_dll.py`) holds the functions this project located by hand (survey §2, §3.1, §7, §8, §14.9 and the `goldsrc-hooks` modules' tables: `Cbuf_Init`, `CL_ParseServerMessage`, `CL_ParsePacketEntities`, `playdemo`/`viewdemo`/`timedemo`, `CL_HudMessage`, `SCR_CenterPrint`, `Con_ToggleConsole_f`, `Mod_LoadEntities`, `SV_RecursiveHullCheck`, ...). No map names any of them wrongly.
 - **Two `.so` files, one `hw.dll`.** `sw.so` and `engine_i486.so` are different builds by different compilers, so where both name a function they agree only if both are right. Pre-Anniversary: 474 of 482 shared names agree; Anniversary: 476 of 483. Every disagreement involves a call-graph pair (`Host_Frame`, `Cbuf_Execute`, `Q_atoi`, `NET_Config`, ...).
 - **Self-naming messages.** GoldSrc's errors start with the function's name. Of the named functions whose own message names a function, about 3 in 4 agree outright; the rest are nearly all messages that name a function inlined into this one or an old name (`Mod_LoadFaces` printing `MOD_LoadBmodel`, `Cmd_AddCommandWithFlags` printing `Cmd_AddCommand`), not wrong names.
 
@@ -137,6 +137,19 @@ Functions the project had not named, checked against disassembly:
 | `CL_StopPlayback` | `+0xfd5d` | `"cd stop\n"`, as `sw.so`'s; a call-graph pair, so the weakest here and still to check |
 
 One correction came out of it: survey §13.3 called the demo reader's `ConsoleCommand` call `Cbuf_AddText`. It goes to `+0x27350`, `Cbuf_AddFilteredText`, which matches what `filtered_commands.rs` found from the other side.
+
+The 25th Anniversary counterparts the hang reporter names (#1406), found from the pre-Anniversary ones above:
+
+| Function | Anniversary `hw.dll` | Evidence |
+|---|---|---|
+| `Cbuf_Init` | `+0x1b4e70` | the only user of `"cmd_text"` and `"filteredcmd_text"`, as pre's `+0x272b0` |
+| `Cbuf_Execute` | `+0x1b4cf0` | 0x20 bytes that run the buffer body `+0x1b4d10` twice (once per buffer), as pre's `+0x27570` |
+| `Cmd_ExecuteString` | `+0x1b5e30` | calls `+0x1b5e50` (the only user of `"Could not execute privileged command %s"`, as pre's `+0x284c0` is) with an extra argument of 1 |
+| `Host_Error` | `+0x1d27c0` | `"Host_Error: recursively entered"` |
+| `Host_EndGame` | `+0x1d26e0` | `"Host_EndGame: %s\n"` |
+| `CL_Record_f` | `+0x19a740` | `"Already recording."`, `"Can't record during demo playback."` |
+
+These, the pre-Anniversary cross-checks above and the rest of the hand-located functions live in `goldsrc-hooks/tools/hw_dll_known.py`'s `KNOWN` (with the ones added for #1406, `name_hw_dll.py --check` against `hw.so`, `sw.so` and `engine_i486.so` on 2026-12-08: pre-Anniversary 33 hit, 0 wrong, 5 unnamed of 38; Anniversary 19 hit, 0 wrong, 3 unnamed of 22. The unnamed ones are `ClientDLL_Key_Event`, `R_DecalUnlink` on both builds, `Cbuf_AddFilteredText`, `Cmd_AddCommand`, `V_CheckGamma` pre-Anniversary and `Mod_LoadBrushModel` on Anniversary: the Linux map names nothing there, so they rest on the evidence `KNOWN` cites). `goldsrc-hooks/tools/hang_names.py` turns `KNOWN` into `goldsrc-hooks/src/hang/names_table.rs`, each start checked against the DLL's own function starts and each end the last instruction reachable from it; add a newly checked name to `KNOWN` and run it with `--write` (`test_hang_names.py` fails until the two agree).
 
 ### Recipe: find a named Linux function in `hw.dll`
 

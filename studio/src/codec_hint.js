@@ -1,7 +1,7 @@
 // codec_hint.js
 // The line under Render Settings' Codec picker that says what the selected
-// ProRes or Uncompressed choice is for, so picking between sizes of the
-// same codec isn't a guess. Other codecs have no line.
+// ProRes, Uncompressed or NVENC choice is for, so picking between sizes of
+// the same codec isn't a guess. Other codecs have no line.
 import { STRINGS } from './strings.js';
 
 const HINT_KEYS = {
@@ -11,6 +11,8 @@ const HINT_KEYS = {
   prores_4444: 'CODEC_HINT_PRORES_4444',
   uncompressed: 'CODEC_HINT_UNCOMPRESSED',
   uncompressed_rgb: 'CODEC_HINT_UNCOMPRESSED_RGB',
+  h264_nvenc: 'CODEC_HINT_H264_NVENC',
+  hevc_nvenc: 'CODEC_HINT_HEVC_NVENC',
 };
 
 /** The hint for a `RenderCodec` string id, or '' when it has none. */
@@ -29,4 +31,14 @@ export function startCodecHint(select, hint) {
   };
   select.addEventListener('change', sync);
   sync();
+}
+
+/** The same hint under each Finish Clips codec picker (#1853). */
+export function startFinishCodecHints() {
+  for (const mode of ['obs', 'video', 'frames']) {
+    startCodecHint(
+      document.querySelector(`#config-finish-codec-${mode}`),
+      document.querySelector(`#config-finish-codec-${mode}-hint`),
+    );
+  }
 }

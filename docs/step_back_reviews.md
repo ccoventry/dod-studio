@@ -45,5 +45,5 @@ The row goes in a docs PR (`Release note: none`), with the date since it dates t
 
 | Date | Area | Recommendation | Owner's decision |
 |---|---|---|---|
-| 2026-12-06 | Capture | Timed R&D spike: DNxHR HQ render and direct NVENC capture against today's Ut Video + ProRes 422, to cut the render step | Spike #1816: measured; switches proposed as #1853 and #1854, waiting |
+| 2026-12-06 | Capture | Timed R&D spike: DNxHR HQ render and direct NVENC capture against today's Ut Video + ProRes 422, to cut the render step | Spike #1816: measured; switches #1853 and #1854 accepted and built (PR #1914) |
 | 2026-12-07 | Capture → render → VEGAS | Timed R&D spike (3 h, both installs): capture straight to HEVC NVENC through HLAE's pipe with a stream-copy finish, no render step, passing if it matches a HEVC render of a Ut Video capture within the noise between two Ut Video captures, keeps every frame and keeps up (`capture_to_vegas_path.md`) | waiting |

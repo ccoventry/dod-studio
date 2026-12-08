@@ -96,6 +96,16 @@ pub fn engfuncs() -> Option<&'static ClEngineFuncsPartial> {
     }
 }
 
+/// Whether a demo is playing (`playdemo` or `viewdemo`): the demo API's
+/// `IsPlayingback`. `false` before the engine table is captured.
+pub fn playing_demo() -> bool {
+    engfuncs().is_some_and(|engfuncs| {
+        let api = engfuncs.p_demo_api;
+        // Safety: the engine's own demo API table, for the session.
+        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
+    })
+}
+
 /// The local player's `cl_entity_t` (`gEngfuncs.GetLocalPlayer`), or `None`
 /// before the first level of a session. Every caller goes through this: it
 /// is the one place that knows the engine's quirk (#1783).

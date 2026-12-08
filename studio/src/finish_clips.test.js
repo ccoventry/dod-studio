@@ -6,7 +6,27 @@ import {
   finishProgress,
   finishSkipReason,
   createFinishController,
+  finishCodecsInUse,
+  finishQueueWarning,
 } from './finish_clips.js';
+import { STRINGS } from './strings.js';
+
+describe('finishCodecsInUse', () => {
+  it('lists each mode\'s finish codec only while finishing is on (#1853)', () => {
+    const c = codecs({ video: 'hevc_nvenc', renderCodec: 'h264_nvenc' });
+    expect(finishCodecsInUse({ enabled: true, codecs: c })).toEqual(['source_copy', 'hevc_nvenc', 'h264_nvenc']);
+    expect(finishCodecsInUse({ enabled: false, codecs: c })).toEqual([]);
+  });
+});
+
+describe('finishQueueWarning', () => {
+  it('warns when a finish batch queues on NVENC above three renders at once', () => {
+    expect(finishQueueWarning({ codec: 'hevc_nvenc', max_concurrent_renders: 6 }))
+      .toBe(STRINGS.RENDER.nvencWarning(6));
+    expect(finishQueueWarning({ codec: 'prores_422', max_concurrent_renders: 6 })).toBe('');
+    expect(finishQueueWarning({ codec: 'h264_nvenc', max_concurrent_renders: 3 })).toBe('');
+  });
+});
 
 const codecs = (overrides = {}) => ({
   obs: 'source_copy',

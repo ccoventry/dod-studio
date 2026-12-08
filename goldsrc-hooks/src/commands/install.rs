@@ -279,6 +279,10 @@ pub fn install() {
         crate::hang::CVAR.set(hang);
     }
     crate::hang::start();
+    add_command(
+        crate::hang::test_command::NAME,
+        crate::hang::test_command::command,
+    );
     if let Some(cloak) = register(crate::hlae_window::CLOAK_NAME, "0") {
         crate::hlae_window::CLOAK_CVAR.set(cloak);
     }

@@ -38,9 +38,10 @@ use super::ffmpeg_args::{Encode, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
 use crate::hlcr::config::RenderCodec;
 use crate::hlcr::scanner::{ClipData, ClipType};
 
-/// Seconds of take per segment. At the measured ~15x real time for a
-/// 2560x1440 300 fps take to ProRes 422 (a 10 s clip in about 2.5 min), a
-/// segment is about 2.5 min of work: the most a stop can lose. Each segment
+/// Seconds of take per segment. A 10 s segment of a 2560x1440 300 fps take
+/// to ProRes 422 through `prores_aw` is about 39 s of work with three renders
+/// at once (3.9x the footage, #1816's bench; `prores_ks` took 10.7x, about
+/// 1.8 min), less for a render alone: the most a stop can lose. Each segment
 /// costs one more FFmpeg start and one read of the wav, well under a second,
 /// and the join is a stream copy.
 pub(super) const SEGMENT_SECONDS: u32 = 10;
@@ -528,12 +529,13 @@ mod tests {
         }
     }
 
-    /// H.264 renders carry AAC sound, which drifts at every join; Custom
-    /// can be anything.
+    /// H.264 and HEVC renders carry AAC sound, which drifts at every join;
+    /// Custom can be anything.
     #[test]
-    fn h264_custom_and_skip_render_in_one_piece() {
+    fn h264_hevc_custom_and_skip_render_in_one_piece() {
         for codec in [
             RenderCodec::NvencH264,
+            RenderCodec::NvencHevc,
             RenderCodec::H264Software,
             RenderCodec::Custom,
             RenderCodec::SourceCopy,
@@ -696,7 +698,7 @@ mod tests {
                 "-y -hide_banner -probesize 32 -analyzeduration 0 -start_number 300 -framerate 300 -i all/%05d.bmp \
                  -i sound.wav \
                  -filter_complex [0:v]null,trim=end_frame=300[v];[1:a]atrim=start=1.000000:end=2.000000,asetpts=PTS-STARTPTS[a] -map [v] -map [a] \
-                 -c:v prores_ks -profile:v standard -pix_fmt yuv422p10le -threads 4 -c:a pcm_s16le -progress pipe:1 -loglevel error -f mov {}",
+                 -c:v prores_aw -profile:v 2 -pix_fmt yuv422p10le -threads 4 -c:a pcm_s16le -progress pipe:1 -loglevel error -f mov {}",
                 out.display()
             )
         );
