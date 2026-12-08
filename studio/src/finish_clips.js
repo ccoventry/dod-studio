@@ -20,6 +20,7 @@ import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
+import { nvencSessionWarning } from './nvenc_sessions.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -45,6 +46,16 @@ export function finishCodecFor(mode, codecs) {
   if (!pick || pick === FINISH_CODEC_RENDER_TAB) return renderTab;
   if (pick === 'source_copy' && mode !== 'obs') return renderTab;
   return { codec: pick, customArgs: '' };
+}
+
+/**
+ * The codecs Finish Clips would render with, one per capture mode, as
+ * `finishCodecFor` resolves them; [] while finishing is off. `settings` is
+ * `readSettings()`'s shape (`{ enabled, codecs }`).
+ */
+export function finishCodecsInUse(settings = readSettings()) {
+  if (!settings.enabled) return [];
+  return ['obs', 'direct_to_video', 'frames'].map((mode) => finishCodecFor(mode, settings.codecs).codec);
 }
 
 /** The take folders a verified batch left that Render Studio can render, once each. */
@@ -359,7 +370,17 @@ export function requestFinishClips(verified, captureMode) {
     showToast(STRINGS.FINISH.SKIPPED_CUSTOM_ARGS, 'warning', 8000);
     return;
   }
+  const warning = finishQueueWarning(built.payload);
+  if (warning) showToast(warning, 'warning', 6000);
   controller.request({ payload: built.payload });
+}
+
+/**
+ * The NVENC session warning for a finish batch about to be queued with
+ * `payload` (`renderPayloadFor`'s), or '': its own codec only (#1853).
+ */
+export function finishQueueWarning(payload) {
+  return nvencSessionWarning([payload.codec], payload.max_concurrent_renders);
 }
 
 /**

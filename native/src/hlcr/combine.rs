@@ -306,6 +306,17 @@ pub fn combine_args(plan: &CombinePlan, list: &Path, output: &Path) -> Vec<Strin
     args
 }
 
+/// The concat list file of one combine, removed when the combine returns by
+/// any path (a failed FFmpeg start included): it holds the user's clip paths,
+/// and each combine's name is its own, so a leftover is never overwritten.
+struct ListFile(PathBuf);
+
+impl Drop for ListFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Joins `plan`'s clips into `output`. `progress` gets the fraction done
 /// (0..1), at most every 33 ms; `cancel` stops FFmpeg and removes the
 /// half-written file. A file already at `output` is replaced only once the
@@ -330,16 +341,26 @@ pub async fn combine(
     let held = in_flight
         .hold_combine(output.to_path_buf())
         .ok_or_else(|| crate::messages::COMBINE_NAME_BEING_WRITTEN.to_string())?;
-    let list = std::env::temp_dir().join(format!("dodstudio_combine_{}.txt", std::process::id()));
+    // One list file per combine, not per process: two combines at once
+    // (the tests run them in parallel) would otherwise read each other's.
+    static NEXT_LIST: AtomicU64 = AtomicU64::new(0);
+    let list_file = ListFile(std::env::temp_dir().join(format!(
+        "dodstudio_combine_{}_{}.txt",
+        std::process::id(),
+        NEXT_LIST.fetch_add(1, Ordering::Relaxed)
+    )));
+    #[cfg(test)]
+    tests::LAST_LIST.with(|last| *last.borrow_mut() = Some(list_file.0.clone()));
+    let list = list_file.0.as_path();
     if plan.stream_copy {
-        std::fs::write(&list, concat_list(&plan.clips))
+        std::fs::write(list, concat_list(&plan.clips))
             .map_err(|e| crate::messages::labeled(list.display(), e))?;
     }
     let mut cmd = Command::new(ffmpeg);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000);
     cmd.kill_on_drop(true)
-        .args(combine_args(plan, &list, &held.partial))
+        .args(combine_args(plan, list, &held.partial))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child =
@@ -377,7 +398,6 @@ pub async fn combine(
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill().await;
             let _ = std::fs::remove_file(&held.partial);
-            let _ = std::fs::remove_file(&list);
             return Err(cancelled_error());
         }
         match child.try_wait() {
@@ -394,7 +414,6 @@ pub async fn combine(
         }
         tokio::time::sleep(std::time::Duration::from_millis(16)).await;
     };
-    let _ = std::fs::remove_file(&list);
     if status.success() {
         in_flight
             .finish_replacing(&held)
@@ -411,6 +430,37 @@ pub async fn combine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The list file the last `combine` on this thread named.
+        pub(super) static LAST_LIST: std::cell::RefCell<Option<PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    #[tokio::test]
+    async fn a_combine_that_cannot_start_ffmpeg_leaves_no_list_file() {
+        let a = parse_report("a.mp4", H264).unwrap();
+        let plan = CombinePlan {
+            stream_copy: true,
+            total_secs: 10.06,
+            clips: vec![a.clone(), a],
+        };
+        let dir = crate::test_support::Scratch::new("combine_no_ffmpeg");
+        let output = dir.join("out.mp4");
+        let result = combine(
+            Path::new("Z:/no/such/ffmpeg.exe"),
+            &plan,
+            &output,
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .await;
+        assert!(result.is_err());
+        let list = LAST_LIST
+            .with(|last| last.borrow().clone())
+            .expect("a list was named");
+        assert!(!list.exists(), "{} was left behind", list.display());
+    }
 
     const H264: &str = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'a.mp4':
   Duration: 00:00:05.03, start: 0.000000, bitrate: 12000 kb/s
@@ -622,6 +672,53 @@ mod tests {
         assert_eq!((joined.width, joined.height), (320, 240));
         assert!(
             (joined.duration_secs - 2.0).abs() < 0.2,
+            "{}",
+            joined.duration_secs
+        );
+    }
+
+    /// A ProRes 422 render from before #1854 (`prores_ks`) and one after it
+    /// (`prores_aw`) carry the same `apcn` tag, so they join without a
+    /// re-encode and the joined file holds both. Needs an FFmpeg:
+    /// `DODSTUDIO_TEST_FFMPEG=<path to ffmpeg.exe>`.
+    #[tokio::test]
+    #[ignore]
+    async fn joins_a_prores_ks_and_a_prores_aw_render_without_re_encoding() {
+        let ffmpeg =
+            PathBuf::from(std::env::var("DODSTUDIO_TEST_FFMPEG").expect("DODSTUDIO_TEST_FFMPEG"));
+        let dir = crate::test_support::Scratch::new("combine_prores_ks_aw");
+        let make = |name: &str, encoder: [&str; 4]| {
+            let out = dir.join(name);
+            let status = std::process::Command::new(&ffmpeg)
+                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg("testsrc2=duration=1:size=320x240:rate=300")
+                .args(["-f", "lavfi", "-i", "sine=duration=1", "-shortest"])
+                .args(encoder)
+                .args(["-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"])
+                .arg(&out)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            out
+        };
+        let old = make("ks.mov", ["-c:v", "prores_ks", "-profile:v", "standard"]);
+        let new = make("aw.mov", ["-c:v", "prores_aw", "-profile:v", "2"]);
+        let joined_plan = plan(&ffmpeg, &[old, new]).await.unwrap();
+        assert!(joined_plan.stream_copy);
+        let out = dir.join("joined.mov");
+        combine(
+            &ffmpeg,
+            &joined_plan,
+            &out,
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let joined = probe(&ffmpeg, &out).await.unwrap();
+        assert_eq!(joined.video_tag.as_deref(), Some("apcn"));
+        assert!(
+            (joined.duration_secs - 2.0).abs() < 0.1,
             "{}",
             joined.duration_secs
         );
