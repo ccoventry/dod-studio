@@ -154,6 +154,7 @@ pub async fn tidy_json_only_take_folders(
     let protected = capture_dirs(&settings);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         if a_capture_may_be_running(&app) {
+            log_markdown(&msg::failed(msg::CAPTURE_RUNNING));
             return Err(msg::CAPTURE_RUNNING.to_string());
         }
         let started = Instant::now();
