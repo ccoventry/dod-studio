@@ -1039,6 +1039,24 @@ fn only_a_cancelled_batch_ends_marked_cancelled() {
     }
 }
 
+/// #1899: a batch that reached the game has its takes checked, so its end
+/// event never says otherwise.
+#[test]
+fn a_batch_that_reached_the_game_does_not_skip_the_take_check() {
+    for end in [
+        BatchEnd::complete(),
+        BatchEnd::cancelled(Records::default()),
+        BatchEnd::failed("crashed", Records::default(), true),
+        BatchEnd::stopped_for_room(Records::default(), 2, "no room".into()),
+    ] {
+        let event = end.status_event(Some(1), Some(2), Some(0));
+        assert!(event.get("no_take_check").is_none());
+        // A take check that found nothing to check sends no takes either.
+        let unchecked = end.status_event(None, None, None);
+        assert_eq!(unchecked["no_take_check"], true);
+    }
+}
+
 /// #1888: a batch that ended before its game started (making room, a
 /// trimmed or protocol-48 copy, patching) shows its line as a cancel or an
 /// error, and names the outcome its manifest file is closed with
@@ -1048,13 +1066,13 @@ fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     for line in [
         crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME,
         crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING,
-        crate::messages::capture::STATUS_CANCELLED,
     ] {
         let end = PreGameEnd::Cancelled(line.to_string());
         let event = end.status_event();
         assert_eq!(event["running"], false);
         assert_eq!(event["cancelled"], true);
         assert_eq!(event["status"], line);
+        assert_eq!(event["no_take_check"], true);
         assert!(event.get("error").is_none());
         assert_eq!(end.outcome(), "cancelled");
     }
@@ -1062,6 +1080,7 @@ fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     let event = failed.status_event();
     assert_eq!(event["error"], true);
     assert_eq!(event["status"], "no room on D:");
+    assert_eq!(event["no_take_check"], true);
     assert!(event.get("cancelled").is_none());
     assert_eq!(failed.outcome(), "error");
     assert_ne!(failed.outcome(), "planned");

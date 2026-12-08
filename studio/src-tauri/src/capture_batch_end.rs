@@ -86,6 +86,11 @@ impl<'a> BatchEnd<'a> {
         if self.error {
             status["error"] = Value::Bool(true);
         }
+        // No manifest or no blocks to check: no `capture_takes_verified`
+        // follows (#1899).
+        if captured.is_none() {
+            status["no_take_check"] = Value::Bool(true);
+        }
         if self.outcome == "cancelled" {
             status["cancelled"] = Value::Bool(true);
         }
@@ -130,7 +135,7 @@ impl<'a> BatchEnd<'a> {
 /// happens: a copy that failed while Cancel was pressed is still the failure.
 #[derive(Debug, PartialEq)]
 pub(crate) enum PreGameEnd {
-    /// Cancel was pressed: the step's line, or "Cancelled".
+    /// Cancel was pressed: the step's line.
     Cancelled(String),
     /// The batch couldn't start: its error line.
     Failed(String),
@@ -138,13 +143,17 @@ pub(crate) enum PreGameEnd {
 
 impl PreGameEnd {
     /// The footer's last `capture_status` event. `cancelled` is what tells
-    /// the frontend it was a cancel, whatever the line says.
+    /// the frontend it was a cancel, whatever the line says. `no_take_check`
+    /// tells it no `capture_takes_verified` follows (the game never ran), so
+    /// Last Batch shows the line instead of waiting for the takes (#1899).
     pub(crate) fn status_event(&self) -> Value {
         match self {
             PreGameEnd::Cancelled(line) => {
-                json!({ "running": false, "cancelled": true, "status": line })
+                json!({ "running": false, "cancelled": true, "no_take_check": true, "status": line })
             }
-            PreGameEnd::Failed(line) => json!({ "running": false, "error": true, "status": line }),
+            PreGameEnd::Failed(line) => {
+                json!({ "running": false, "error": true, "no_take_check": true, "status": line })
+            }
         }
     }
 

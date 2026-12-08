@@ -104,3 +104,19 @@ test('a batch cancelled before the game says so', async ({ page }) => {
   await expect(page.locator('#batch-status')).toHaveText(line);
   expect(await fillPct(page)).toBe(0);
 });
+
+// #1899: the key reaches Last Batch through capture_pane's own wiring, so a
+// batch that never reached the game doesn't wait for a take check.
+test('Last Batch shows a pre-game end through the real wiring and never says it is checking', async ({ page }) => {
+  await loadHarness(page);
+  await emit(page, { running: true, stage: 'preparing', status: 'Making room: 1 of 3', index: 0, total: 3 });
+  const line = 'Capture cancelled before the game started. Nothing was captured.';
+  await emit(page, { running: false, cancelled: true, no_take_check: true, status: line });
+  const panel = page.locator('#batch-results');
+  await expect(panel).toContainText(line);
+  await expect(panel).not.toContainText('Checking');
+  // A batch that reached the game waits for its take check.
+  await emit(page, { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing clip 1 of 1' });
+  await emit(page, { running: false, cancelled: true, status: 'Cancelled' });
+  await expect(panel).toContainText('Checking the takes on disk');
+});

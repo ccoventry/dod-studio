@@ -137,8 +137,7 @@ pub const BUILD_BATCH_QUEUE_NO_JOBS: &str = "[capture] build_batch_queue produce
 /// The status the footer shows when the queue came out empty.
 pub const STATUS_NO_JOBS: &str = "No jobs produced";
 
-/// The footer's last line for a batch cancelled in the game or while its
-/// demos were patched.
+/// The footer's last line for a batch cancelled once its game had started.
 pub const STATUS_CANCELLED: &str = "Cancelled";
 
 /// The batch was refused before it started.
