@@ -1,9 +1,29 @@
 use super::*;
 
+/// The words `queueIsClearing` in studio/src/render_scan_summary.js matches,
+/// read from the file: the one line holding `CLEAR_QUEUE_WORDS = /^...`.
+fn frontend_clear_queue_words() -> String {
+    let js = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/render_scan_summary.js"),
+    )
+    .unwrap();
+    let line = js
+        .lines()
+        .find(|l| l.contains("CLEAR_QUEUE_WORDS = /^"))
+        .expect("render_scan_summary.js defines CLEAR_QUEUE_WORDS");
+    let start = line.find("/^").unwrap() + 2;
+    let end = line.rfind("/i").unwrap();
+    line[start..end].to_string()
+}
+
 #[test]
-fn the_clear_queue_refusal_keeps_the_words_the_frontend_matches() {
-    // `scanFailureMessage` in studio/src/render_scan_summary.js matches these.
-    assert!(RENDER_QUEUE_CLEARING.starts_with("Clear Queue is stopping the render batch"));
+fn the_clear_queue_refusal_starts_with_the_words_the_frontend_matches() {
+    let words = frontend_clear_queue_words();
+    assert!(!words.is_empty());
+    assert!(
+        RENDER_QUEUE_CLEARING.to_lowercase().starts_with(&words),
+        "RENDER_QUEUE_CLEARING must start with `{words}` (studio/src/render_scan_summary.js)"
+    );
     assert!(!RENDER_QUEUE_CLEARING.contains("already in progress"));
 }
 

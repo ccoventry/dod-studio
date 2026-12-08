@@ -7,31 +7,23 @@
 // `render_autosave.rs`.
 
 use super::autosave::{autosave_path, sync_idle_autosave_to, write_autosave_to};
-use super::{RenderJobRuntime, RenderManager, emit_jobs_snapshot, requeue, settle_batch_state};
+use super::{RenderJobRuntime, RenderManager, requeue, settle_batch_state};
 use lock_recover::lock_or_recover;
 use native::hlcr::config::RenderConfig;
 use native::log_markdown;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tauri::AppHandle;
 
 /// How often a hand-off looks again while another Start checks FFmpeg: that
 /// check reads a few files, so a hand-off waits a few passes at most.
 const START_SETTLE_POLL: Duration = Duration::from_millis(16);
 
-/// A Start refused after its claim (its FFmpeg check) gives the run back
-/// ([`RenderManager::release_start`]); when that honours a Clear Queue
-/// confirmed meanwhile, logs it, settles the recovery file and sends the
-/// emptied list.
-pub(super) fn refuse_claimed_start(app: &AppHandle, state: &RenderManager) {
-    let Some(count) = state.release_start() else {
-        return;
-    };
-    log_markdown(&crate::messages::render::cleared_after_refused_start(count));
-    settle_batch_state(state);
-    emit_jobs_snapshot(app, &state.jobs);
-}
+/// The longest a hand-off waits for another Start's FFmpeg check before it
+/// gives up with a message: Render While Capturing queues its clips one after
+/// another, so a wait holds up every clip behind it. The check stats a file
+/// and walks PATH, which a drive that has to spin up can stretch to seconds.
+pub(super) const HANDOFF_WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// What a Start's claim came to.
 #[derive(Debug)]
@@ -40,10 +32,59 @@ pub(super) enum StartClaim {
     Run(RenderConfig, usize),
     /// A batch already runs and takes the clip; nothing to start.
     HandedOff,
-    /// Another Start holds the run but may still be refused (its FFmpeg
-    /// check): a hand-off asks again once that Start is committed or refused
-    /// (#1881).
+    /// Another Start holds the run but may still be refused: a hand-off asks
+    /// again once that Start is committed or refused (#1881). Today only a
+    /// FFmpeg check whose blocking task panicked or was cancelled (a
+    /// `JoinError`) refuses a claimed Start; a missing FFmpeg does not (it
+    /// falls back, or the render fails on its own). The wait guards any
+    /// refusal step a later change puts between the claim and the commit.
     WaitForStart,
+}
+
+/// A claimed run, from `claim_start_settled` (#1881 review). [`Self::commit`]
+/// it once the Start can no longer be refused; dropped without a commit (an
+/// error, an early return) it gives the run back, so no path can leave a
+/// claimed Start behind and every later hand-off waiting on it.
+pub(super) struct StartGuard<'a> {
+    manager: &'a RenderManager,
+    /// Sends the emptied list to the page when the guard honours a Clear
+    /// Queue. A callback, not the app handle, so the tests build no app
+    /// runtime (which needs the app's manifest to load).
+    send_list: &'a (dyn Fn() + Send + Sync),
+    armed: bool,
+}
+
+impl StartGuard<'_> {
+    /// The Start goes ahead and starts its scheduler. Refused with the Clear
+    /// Queue message when one was confirmed while it checked: the list is
+    /// emptied now and no batch starts (no recovery file, wake lock or
+    /// scheduler), as at a refusal.
+    pub(super) fn commit(mut self) -> Result<(), String> {
+        self.armed = false;
+        let Some(count) = self.manager.commit_start() else {
+            return Ok(());
+        };
+        log_markdown(&crate::messages::render::cleared_at_start_commit(count));
+        self.send_emptied_list();
+        Err(crate::messages::RENDER_QUEUE_CLEARING.to_string())
+    }
+
+    fn send_emptied_list(&self) {
+        settle_batch_state(self.manager);
+        (self.send_list)();
+    }
+}
+
+impl Drop for StartGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Some(count) = self.manager.release_start() {
+            log_markdown(&crate::messages::render::cleared_after_refused_start(count));
+            self.send_emptied_list();
+        }
+    }
 }
 
 impl RenderManager {
@@ -55,57 +96,104 @@ impl RenderManager {
     /// can reach the batch it starts (#1885). Writes nothing, so a Start that
     /// a later step refuses leaves no file (`write_start_autosave` is the
     /// step after); that Start gives the run back with [`Self::release_start`].
+    /// The log line is written once the lock is released.
     pub(super) fn claim_start(&self, handoff: bool) -> Result<StartClaim, String> {
+        let (claim, line) = self.decide_claim(handoff);
+        if let Some(line) = line {
+            log_markdown(line);
+        }
+        claim
+    }
+
+    /// [`Self::claim_start`]'s decision under the jobs lock, with the line to
+    /// log for it.
+    fn decide_claim(&self, handoff: bool) -> (Result<StartClaim, String>, Option<&'static str>) {
         let jobs = lock_or_recover(&self.jobs);
         if self.is_rendering.load(Ordering::SeqCst) {
             if handoff {
                 return self.answer_handoff();
             }
-            log_markdown(crate::messages::render::START_REJECTED);
-            return Err(crate::messages::RENDER_BATCH_ALREADY_IN_PROGRESS.to_string());
+            return (
+                Err(crate::messages::RENDER_BATCH_ALREADY_IN_PROGRESS.to_string()),
+                Some(crate::messages::render::START_REJECTED),
+            );
         }
-        let (config, starting) = self.start_config(&jobs)?;
+        let (config, starting) = match self.start_config(&jobs) {
+            Ok(run) => run,
+            Err(e) => return (Err(e), None),
+        };
         self.is_rendering.store(true, Ordering::SeqCst);
         self.starting.store(true, Ordering::SeqCst);
         self.clearing.store(false, Ordering::SeqCst);
-        Ok(StartClaim::Run(config, starting))
+        (Ok(StartClaim::Run(config, starting)), None)
     }
 
     /// A hand-off while the run is held. With Clear Queue stopping the batch
     /// it is refused with a message the user sees, since the clip's row goes
     /// with the rest (#1881). While the Start that holds the run may still be
-    /// refused it waits (#1881: a hand-off then left its row Queued with no
-    /// batch to render it). Otherwise the batch's scheduler picks every
-    /// Queued row up on its own, so that is a success (#1868). Logs the
-    /// refusal or the hand-off; the caller holds the jobs lock.
-    fn answer_handoff(&self) -> Result<StartClaim, String> {
+    /// refused it waits (`StartClaim::WaitForStart`). Otherwise the batch's
+    /// scheduler picks every Queued row up on its own, so that is a success
+    /// (#1868). The caller holds the jobs lock and logs the line returned.
+    fn answer_handoff(&self) -> (Result<StartClaim, String>, Option<&'static str>) {
         if self.clearing.load(Ordering::SeqCst) {
-            log_markdown(crate::messages::render::HANDOFF_REFUSED_WHILE_CLEARING);
-            return Err(crate::messages::RENDER_QUEUE_CLEARING.to_string());
+            return (
+                Err(crate::messages::RENDER_QUEUE_CLEARING.to_string()),
+                Some(crate::messages::render::HANDOFF_REFUSED_WHILE_CLEARING),
+            );
         }
         if self.starting.load(Ordering::SeqCst) {
-            return Ok(StartClaim::WaitForStart);
+            return (Ok(StartClaim::WaitForStart), None);
         }
-        log_markdown(crate::messages::render::HANDED_TO_RUNNING_BATCH);
-        Ok(StartClaim::HandedOff)
+        (
+            Ok(StartClaim::HandedOff),
+            Some(crate::messages::render::HANDED_TO_RUNNING_BATCH),
+        )
     }
 
     /// [`Self::claim_start`], looking again every [`START_SETTLE_POLL`] while
-    /// it says to wait, and logging that once. `Some` is a claimed run;
-    /// `None` a running batch that took the clip.
-    pub(super) async fn claim_start_settled(
-        &self,
+    /// it says to wait, for at most [`HANDOFF_WAIT_LIMIT`] (then refused with
+    /// a message). Logs when a wait starts and how long it took. `Some` is a
+    /// claimed run, with the guard that gives it back unless committed;
+    /// `None` a running batch that took the clip. `send_list` sends a list the
+    /// guard empties to the page.
+    pub(super) async fn claim_start_settled<'a>(
+        &'a self,
         handoff: bool,
-    ) -> Result<Option<(RenderConfig, usize)>, String> {
-        let mut said_waiting = false;
+        send_list: &'a (dyn Fn() + Send + Sync),
+    ) -> Result<Option<(StartGuard<'a>, RenderConfig, usize)>, String> {
+        let mut waiting: Option<(tokio::time::Instant, usize)> = None;
         loop {
-            match self.claim_start(handoff)? {
-                StartClaim::Run(config, starting) => return Ok(Some((config, starting))),
+            let mut claim = self.claim_start(handoff);
+            if let Some((since, clears)) = waiting
+                && !matches!(claim, Ok(StartClaim::WaitForStart))
+            {
+                claim = self.after_wait(claim, since, clears);
+            }
+            match claim? {
+                StartClaim::Run(config, starting) => {
+                    let guard = StartGuard {
+                        manager: self,
+                        send_list,
+                        armed: true,
+                    };
+                    return Ok(Some((guard, config, starting)));
+                }
                 StartClaim::HandedOff => return Ok(None),
                 StartClaim::WaitForStart => {
-                    if !said_waiting {
+                    let (since, _) = *waiting.get_or_insert_with(|| {
                         log_markdown(crate::messages::render::HANDOFF_WAITS_FOR_START);
-                        said_waiting = true;
+                        (
+                            tokio::time::Instant::now(),
+                            self.clears.load(Ordering::SeqCst),
+                        )
+                    });
+                    if since.elapsed() >= HANDOFF_WAIT_LIMIT {
+                        log_markdown(&crate::messages::render::handoff_wait_gave_up(
+                            since.elapsed().as_millis(),
+                        ));
+                        return Err(crate::messages::handoff_wait_timed_out(
+                            HANDOFF_WAIT_LIMIT.as_secs(),
+                        ));
                     }
                     tokio::time::sleep(START_SETTLE_POLL).await;
                 }
@@ -113,10 +201,46 @@ impl RenderManager {
         }
     }
 
-    /// The claimed Start passed its last refusal (the FFmpeg check) and will
-    /// start its scheduler: a hand-off from now on is taken by that batch.
-    pub(super) fn commit_start(&self) {
+    /// The claim a hand-off got once its wait (begun at `since`, with
+    /// `clears` Clear Queues honoured by then) ended: logs how long it
+    /// waited. A list emptied meanwhile by a Clear Queue that the other
+    /// Start's commit or refusal honoured is that refusal, not "nothing
+    /// queued" (#1881 review).
+    fn after_wait(
+        &self,
+        claim: Result<StartClaim, String>,
+        since: tokio::time::Instant,
+        clears: usize,
+    ) -> Result<StartClaim, String> {
+        log_markdown(&crate::messages::render::handoff_waited(
+            since.elapsed().as_millis(),
+        ));
+        match claim {
+            Err(e)
+                if e == crate::messages::NOTHING_QUEUED_TO_RENDER
+                    && self.clears.load(Ordering::SeqCst) != clears =>
+            {
+                log_markdown(crate::messages::render::HANDOFF_REFUSED_WHILE_CLEARING);
+                Err(crate::messages::RENDER_QUEUE_CLEARING.to_string())
+            }
+            claim => claim,
+        }
+    }
+
+    /// The claimed Start passed its last refusal (the FFmpeg check). With no
+    /// Clear Queue pending it keeps the run, and a hand-off from now on is
+    /// taken by its batch: returns `None`. With one pending (confirmed while
+    /// it checked) the list is emptied and the run given back in the same
+    /// jobs lock, so no batch starts only to be cancelled: returns how many
+    /// rows went.
+    pub(super) fn commit_start(&self) -> Option<usize> {
+        let mut jobs = lock_or_recover(&self.jobs);
         self.starting.store(false, Ordering::SeqCst);
+        if !self.clearing.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.is_rendering.store(false, Ordering::SeqCst);
+        Some(self.empty_for_clear(&mut jobs))
     }
 
     /// A Start refused after its claim gives the run back, in one jobs lock.
@@ -127,12 +251,10 @@ impl RenderManager {
         let mut jobs = lock_or_recover(&self.jobs);
         self.starting.store(false, Ordering::SeqCst);
         self.is_rendering.store(false, Ordering::SeqCst);
-        if !self.clearing.swap(false, Ordering::SeqCst) {
+        if !self.clearing.load(Ordering::SeqCst) {
             return None;
         }
-        let count = jobs.len();
-        jobs.clear();
-        Some(count)
+        Some(self.empty_for_clear(&mut jobs))
     }
 
     /// Writes the recovery file from the rows as they are, as the last step
@@ -157,19 +279,28 @@ impl RenderManager {
     /// same jobs lock: a row it holds as Completed would otherwise come back
     /// finished after a crash, and the scheduler's end-of-batch check cannot
     /// slip in between, as it takes the same lock.
+    ///
+    /// Refused, with nothing changed, while Clear Queue stops the batch: the
+    /// row would only be cancelled again and cleared with the rest, as a scan
+    /// and a hand-off are refused then too (#1881 review).
     pub(super) fn requeue_rows(
         &self,
         autosave: &Path,
         wanted: impl Fn(&RenderJobRuntime) -> bool,
-    ) -> Vec<String> {
+    ) -> Result<Vec<String>, String> {
         let mut jobs = lock_or_recover(&self.jobs);
+        if self.clearing.load(Ordering::SeqCst) {
+            drop(jobs);
+            log_markdown(crate::messages::render::REQUEUE_REFUSED_WHILE_CLEARING);
+            return Err(crate::messages::RENDER_QUEUE_CLEARING.to_string());
+        }
         let mut previous = Vec::new();
         for job in jobs.iter_mut().filter(|j| wanted(j)) {
             previous.push(job.status.clone());
             requeue(job);
         }
         if previous.is_empty() {
-            return previous;
+            return Ok(previous);
         }
         let config = lock_or_recover(&self.last_config).clone();
         if self.is_rendering.load(Ordering::SeqCst)
@@ -177,7 +308,7 @@ impl RenderManager {
         {
             write_autosave_to(autosave, &self.render_session, &jobs, config);
         }
-        previous
+        Ok(previous)
     }
 
     /// After rows were cancelled or removed with no batch running: the file

@@ -4,13 +4,25 @@ import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
 describe('scanFailureMessage', () => {
   const clearing = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped.';
 
-  it('a folder problem is an error shown at the folder field too', () => {
+  it('a folder problem is an error shown at the folder field too, with "Scan failed" in the error colour', () => {
     const m = scanFailureMessage('Z:/takes not found');
-    expect(m).toEqual({ toast: 'Error scanning render directories: Z:/takes not found', level: 'error', atFolders: true });
+    expect(m).toEqual({
+      toast: 'Error scanning render directories: Z:/takes not found',
+      level: 'error',
+      atFolders: true,
+      status: 'Status: Scan failed',
+      statusState: 'Error',
+    });
   });
 
   it('Clear Queue refusing the scan is a warning in its own words, not at the folder field (#1881)', () => {
-    expect(scanFailureMessage(clearing)).toEqual({ toast: clearing, level: 'warning', atFolders: false });
+    expect(scanFailureMessage(clearing)).toEqual({
+      toast: clearing,
+      level: 'warning',
+      atFolders: false,
+      status: 'Status: Scan not added — Clear Queue is stopping the render batch',
+      statusState: null,
+    });
     expect(scanFailureMessage(new Error(clearing)).toast).toBe(clearing);
   });
 

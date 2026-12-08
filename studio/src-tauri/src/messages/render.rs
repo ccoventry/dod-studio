@@ -308,6 +308,31 @@ pub fn cleared_after_refused_start(rows: usize) -> String {
     )
 }
 
+/// Clear Queue confirmed while a Start checked FFmpeg, and that Start then
+/// passed its check: the list went at once and no batch started (#1885).
+pub fn cleared_at_start_commit(rows: usize) -> String {
+    format!(
+        "[render] clear_render_queue: {rows} row(s) removed as the Start it waited for was about to begin; no batch started"
+    )
+}
+
+/// Retry or Reset refused while Clear Queue stopped the batch (#1881).
+pub const REQUEUE_REFUSED_WHILE_CLEARING: &str =
+    "[render] reset refused: Clear Queue is stopping the batch, so the rows stay as they are";
+
+/// How long Render While Capturing's Start waited for another Start's FFmpeg
+/// check before it got its answer (#1881).
+pub fn handoff_waited(ms: u128) -> String {
+    format!("[render] start_queued_render: waited {ms} ms for the other Start")
+}
+
+/// Render While Capturing's Start gave up waiting for another Start (#1881).
+pub fn handoff_wait_gave_up(ms: u128) -> String {
+    format!(
+        "[render] start_queued_render refused: the other Start was still checking FFmpeg after {ms} ms"
+    )
+}
+
 /// A scan merged nothing while Clear Queue stopped the batch (#1881).
 pub fn scan_refused_while_clearing(found: usize) -> String {
     format!(

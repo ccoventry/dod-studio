@@ -1039,7 +1039,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
           if (failed.atFolders) setFieldError(document.querySelector('#drive-path-input'), failed.toast,
             { list: document.querySelector('#target-drive-list') });
           showToast(failed.toast, failed.level);
-          setRenderStatus(renderStatusEl, STRINGS.RENDER.STATUS_SCAN_FAILED, JOB_STATUS.ERROR);
+          setRenderStatus(renderStatusEl, failed.status, failed.statusState);
         });
     });
   }

@@ -227,12 +227,17 @@ test.describe('issue #1881 — a scan Clear Queue refuses', () => {
     await expect(page.locator('#toast-container')).toContainText(CLEARING);
     await expect(page.locator('#toast-container')).not.toContainText('Error scanning render directories');
     await expect(page.locator('#drive-path-input')).not.toHaveAttribute('aria-invalid', 'true');
+    // The status line says so in the plain colour, not "Scan failed" in red.
+    await expect(page.locator('#render-status')).toHaveText('Status: Scan not added — Clear Queue is stopping the render batch');
+    expect(await page.locator('#render-status').evaluate((el) => el.style.color)).toBe('');
   });
 
   test('a folder problem still shows at the folder field', async ({ page }) => {
     await scanRejectedWith(page, 'C:\\captures is not there');
     await expect(page.locator('#toast-container')).toContainText('Error scanning render directories: C:\\captures is not there');
     await expect(page.locator('#drive-path-input')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#render-status')).toHaveText('Status: Scan failed');
+    expect(await page.locator('#render-status').evaluate((el) => el.style.color)).not.toBe('');
   });
 });
 

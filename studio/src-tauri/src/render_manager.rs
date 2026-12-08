@@ -350,6 +350,9 @@ pub struct RenderManager {
     /// Rendering row can't be removed under a live FFmpeg. Set and cleared
     /// only under `jobs` (`render_clear.rs`, #1885).
     clearing: Arc<AtomicBool>,
+    /// Clear Queues a Start's commit or refusal honoured, so a hand-off that
+    /// waited on that Start says why its row is gone (`render_start.rs`).
+    clears: AtomicUsize,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     /// Persisted so Start can run the existing job list again (after a
@@ -465,6 +468,7 @@ impl RenderManager {
             is_rendering: Arc::new(AtomicBool::new(false)),
             starting: AtomicBool::new(false),
             clearing: Arc::new(AtomicBool::new(false)),
+            clears: AtomicUsize::new(0),
             wake_lock: Arc::new(Mutex::new(None)),
             render_session: Arc::new(Mutex::new(None)),
             last_config: Arc::new(Mutex::new(None)),
@@ -1113,13 +1117,13 @@ fn spawn_scheduler(
                 runner_book.forget_ended(&guard);
                 let active_count = runner_book.occupied(&guard);
                 let mut started = 0usize;
-                // Checked again under the lock: the way out may have begun
-                // since the top of this pass, and a Clear Queue (whose rows
-                // a Reset may have put back since) starts nothing.
-                if active_count < max_concurrent
-                    && !native::hlcr::renderer::is_exiting()
-                    && !handles.clearing.load(Ordering::SeqCst)
-                {
+                // Checked again under the lock: the way out or a Clear Queue
+                // may have begun since the top of this pass.
+                if handles.may_start_rows(
+                    active_count,
+                    max_concurrent,
+                    native::hlcr::renderer::is_exiting(),
+                ) {
                     let limit = max_concurrent - active_count;
                     let queued_count = guard.iter().filter(|j| j.status == "Queued").count();
                     let jobs_starting = queued_count.min(limit);
@@ -1612,14 +1616,19 @@ pub async fn start_queued_render(
     state: tauri::State<'_, RenderManager>,
     handoff: Option<bool>,
 ) -> Result<(), String> {
-    let Some((config, starting)) = state.claim_start_settled(handoff == Some(true)).await? else {
+    let send_list = || emit_jobs_snapshot(&app, &state.jobs);
+    let Some((claim, config, starting)) = state
+        .claim_start_settled(handoff == Some(true), &send_list)
+        .await?
+    else {
         return Ok(());
     };
-    // A missing FFmpeg refuses Start here, before the recovery file is
-    // written below (#1731).
-    let started = state.ffmpeg().start_for(&app, config).await;
-    let (config, ffmpeg) = started.inspect_err(|_| start::refuse_claimed_start(&app, &state))?;
-    state.commit_start();
+    // The FFmpeg Settings has now (#1658). A missing pick is never refused
+    // here: it falls back or is announced, and a render with none fails on
+    // its own. This fails only when its blocking task panicked or was
+    // cancelled (a JoinError); `claim` then gives the run back as it drops.
+    let (config, ffmpeg) = state.ffmpeg().start_for(&app, config).await?;
+    claim.commit()?;
     // "Resumable renders" (#1451) as Settings has it now. Each render reads
     // it again as it starts (`job_config`), so a change reaches a running
     // batch's next renders; this is the value for the room made up front and
@@ -1628,11 +1637,10 @@ pub async fn start_queued_render(
 
     // #644: with "Only when space is needed", finished takes make room on the
     // export drives before the first jobs reserve theirs there; not for a
-    // batch Clear Queue already stops, whose renders never start.
-    if crate::take_cleanup_manager::makes_room(&app)
-        && !config.export_directories.is_empty()
-        && !state.clearing.load(Ordering::SeqCst)
-    {
+    // batch Clear Queue stops, which also stops a cleanup already running.
+    let makes_room = crate::take_cleanup_manager::makes_room(&app);
+    if state.makes_room_for_start(makes_room, &config.export_directories) {
+        let stop = state.make_room_stop();
         let queued = state.queued_takes();
         let targets = config.export_directories.clone();
         let max_concurrent = config.max_concurrent_renders;
@@ -1650,7 +1658,7 @@ pub async fn start_queued_render(
                 &cleanup_app,
                 crate::take_cleanup_manager::RoomFor::Finish,
                 need,
-                None,
+                Some(&stop),
                 crate::take_cleanup_manager::ShortReport::Report,
                 |_, _, _| {},
             );
@@ -1764,15 +1772,24 @@ pub async fn cancel_render_job(
 /// (the old whole-batch cancel wiped it unconditionally), so a stale `last_config`/autosave file
 /// doesn't linger describing a batch that no longer has any rows.
 fn settle_batch_state(state: &RenderManager) {
-    if lock_or_recover(&state.jobs).is_empty() {
-        *lock_or_recover(&state.last_config) = None;
-        *lock_or_recover(&state.recovery_gap) = None;
-        let _ = std::fs::remove_file(autosave_path());
-        *lock_or_recover(&state.render_session) = None;
-    } else {
+    settle_batch_state_to(state, &autosave_path());
+}
+
+/// [`settle_batch_state`] with the recovery file at `autosave`. The empty
+/// check and the resets share one jobs lock, so a scan merging rows in can't
+/// land between them and lose its config and file (#1905 review).
+fn settle_batch_state_to(state: &RenderManager, autosave: &Path) {
+    let jobs = lock_or_recover(&state.jobs);
+    if !jobs.is_empty() {
+        drop(jobs);
         // Rows left: the recovery file offers only the ones still to render.
-        state.sync_idle_autosave();
+        state.sync_idle_autosave_to(autosave);
+        return;
     }
+    *lock_or_recover(&state.last_config) = None;
+    *lock_or_recover(&state.recovery_gap) = None;
+    let _ = std::fs::remove_file(autosave);
+    *lock_or_recover(&state.render_session) = None;
 }
 
 /// Deletes one row outright — unlike Cancel, there's no Reset back from this.
@@ -1827,7 +1844,7 @@ pub async fn reset_render_job(
     job_id: String,
 ) -> Result<(), String> {
     let previous_status = state
-        .requeue_rows(&autosave_path(), |j| j.id == job_id)
+        .requeue_rows(&autosave_path(), |j| j.id == job_id)?
         .into_iter()
         .next();
     log_markdown(&crate::messages::render::job_reset(
@@ -1919,7 +1936,7 @@ pub async fn reset_render_jobs(
     let reset_count = state
         .requeue_rows(&autosave_path(), |j| {
             job_ids.contains(&j.id) && is_terminal(j)
-        })
+        })?
         .len();
     if reset_count == 0 {
         return Ok(());

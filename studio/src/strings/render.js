@@ -323,6 +323,8 @@ export const RENDER_STRINGS = {
     NO_RENDER_TAKES_DETECTED: 'No render takes detected.',
     scanDirError: (err) => `Error scanning render directories: ${err}`,
     STATUS_SCAN_FAILED: 'Status: Scan failed',
+    // A scan Clear Queue refused while it stops the batch (#1881).
+    STATUS_SCAN_REFUSED_CLEARING: 'Status: Scan not added — Clear Queue is stopping the render batch',
     INITIALIZING_RENDER_BATCH: 'Initializing render batch...',
     RENDER_BATCH_QUEUED: 'Render batch queued successfully!',
     renderBatchError: (err) => `Error executing render batch: ${err}`,

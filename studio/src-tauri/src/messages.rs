@@ -456,10 +456,19 @@ pub fn preparing_status(done: u32, total: usize, running: &[(&str, Option<u8>)])
 pub const RENDER_SCAN_ALREADY_RUNNING: &str =
     "A scan for takes is already running — wait for it to finish.";
 pub const RENDER_BATCH_ALREADY_IN_PROGRESS: &str = "Render batch already in progress";
-/// A scan's takes or a Render While Capturing clip refused while Clear Queue
-/// stops the batch, rather than added and cleared with the rest (#1881). The
-/// frontend tells this refusal apart by its first words, so they stay.
+/// A scan's takes, a Render While Capturing clip, or a Retry refused while
+/// Clear Queue stops the batch, rather than added and cleared with the rest
+/// (#1881). The frontend tells this refusal apart by its first words
+/// (`render_scan_summary.js`; `messages_tests.rs` reads both sides).
 pub const RENDER_QUEUE_CLEARING: &str = "Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped. Scan for Takes once the list is empty to render what was left out.";
+
+/// Render While Capturing's clip waited `secs` for another Start Render
+/// Batch to get going and gave up (#1881): its row stays Queued.
+pub fn handoff_wait_timed_out(secs: u64) -> String {
+    format!(
+        "Another Start Render Batch was still getting ready after {secs} seconds, so this clip's render was not started. It stays queued: click Start Render Batch to render it."
+    )
+}
 pub const NOTHING_QUEUED_TO_RENDER: &str = "Nothing queued to render — scan for takes first.";
 pub const SKIP_ONLY_FOR_OBS_TAKE: &str = "Skip (keep original) is only available for a captured OBS take (its own audio, not a HUD/alpha clip).";
 

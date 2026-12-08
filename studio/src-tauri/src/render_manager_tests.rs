@@ -360,7 +360,9 @@ fn start_after_a_retry_of_a_finished_batch_writes_the_recovery_file() {
         .filter(|j| j.clip.take_folder.ends_with('b'))
         .map(|j| j.id.clone())
         .collect();
-    let previous = manager.requeue_rows(&path, |j| ids.contains(&j.id) && is_terminal(j));
+    let previous = manager
+        .requeue_rows(&path, |j| ids.contains(&j.id) && is_terminal(j))
+        .expect("requeued");
     assert_eq!(previous, ["Finished"]);
     assert!(!path.exists(), "no batch runs yet, so nothing is written");
     start(&manager, &path).expect("starts");
@@ -376,7 +378,7 @@ fn start_after_a_reset_of_a_cancelled_batch_writes_the_recovery_file() {
         job.status = "Cancelled".to_string();
     }
     end_batch(&manager, &path);
-    let reset = manager.requeue_rows(&path, is_terminal);
+    let reset = manager.requeue_rows(&path, is_terminal).expect("requeued");
     assert_eq!(reset.len(), 2);
     start(&manager, &path).expect("starts");
     let on_disk = saved(&path);
@@ -389,7 +391,9 @@ fn a_row_reset_into_a_running_batch_is_pending_in_the_file_again() {
     let (manager, _dir, path) = recovered_manager("rm_1690_running");
     start(&manager, &path).expect("starts");
     assert_eq!(status_of(&saved(&path), "a"), AutosaveJobStatus::Completed);
-    manager.requeue_rows(&path, |j| j.clip.take_folder.ends_with('a'));
+    manager
+        .requeue_rows(&path, |j| j.clip.take_folder.ends_with('a'))
+        .expect("requeued");
     assert_eq!(status_of(&saved(&path), "a"), AutosaveJobStatus::Pending);
 }
 
@@ -453,7 +457,9 @@ fn a_finish_arriving_after_a_reset_leaves_the_row_pending_in_the_file() {
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Finished");
     let b = id_of(&manager, 'b');
-    manager.requeue_rows(&path, |j| j.id == b);
+    manager
+        .requeue_rows(&path, |j| j.id == b)
+        .expect("requeued");
     mark_finished_in_autosave_to(&path, &manager.jobs, &manager.render_session, &b);
     assert_eq!(status_of(&saved(&path), "b"), AutosaveJobStatus::Pending);
 }
@@ -476,7 +482,7 @@ fn a_reset_after_the_batch_ended_writes_no_file() {
     end_batch(&manager, &path);
     assert!(!path.exists());
     assert!(!manager.is_rendering.load(Ordering::SeqCst));
-    manager.requeue_rows(&path, is_terminal);
+    manager.requeue_rows(&path, is_terminal).expect("requeued");
     assert!(!path.exists(), "no batch runs, so Reset writes nothing");
 }
 
@@ -485,7 +491,9 @@ fn a_reset_before_the_end_check_keeps_the_batch_and_its_file() {
     let (manager, _dir, path) = recovered_manager("rm_1690_before_end");
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Finished");
-    manager.requeue_rows(&path, |j| j.clip.take_folder.ends_with('b'));
+    manager
+        .requeue_rows(&path, |j| j.clip.take_folder.ends_with('b'))
+        .expect("requeued");
     assert!(
         !manager.handles().end_batch_if_idle(&path),
         "a Queued row keeps the loop"
@@ -550,7 +558,9 @@ fn start_after_a_retry_of_one_row_writes_the_cancelled_and_error_rows_as_pending
     set_status(&manager, 'b', "Cancelled");
     set_status(&manager, 'c', "Error");
     let a = id_of(&manager, 'a');
-    manager.requeue_rows(&path, |j| j.id == a);
+    manager
+        .requeue_rows(&path, |j| j.id == a)
+        .expect("requeued");
     start(&manager, &path).expect("starts");
     let on_disk = saved(&path);
     for name in ["a", "b", "c"] {
@@ -978,15 +988,81 @@ fn a_start_refused_with_no_clear_pending_keeps_the_list() {
 }
 
 #[test]
-fn a_clear_queue_while_a_start_checks_ffmpeg_carries_into_the_batch_it_starts() {
-    let (manager, _dir, path) = recovered_manager("rm_1885_committed_start");
+fn a_clear_queue_while_a_start_checks_ffmpeg_is_honoured_at_the_commit_with_no_batch_started() {
+    let (manager, _dir, _path) = recovered_manager("rm_1885_committed_start");
     manager.claim_start(false).expect("claims");
     assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
-    manager.commit_start();
-    manager.handles().cancel_rows_if_clearing();
-    assert_eq!(status_of_row(&manager, 'b'), "Cancelled");
-    end_batch(&manager, &path);
+    assert_eq!(manager.commit_start(), Some(2));
     assert_eq!(row_count(&manager), 0);
+    assert!(
+        !manager.is_rendering.load(Ordering::SeqCst),
+        "the run is given back"
+    );
+    assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
+}
+
+#[tokio::test]
+async fn a_committed_claim_with_a_clear_pending_is_refused_with_the_clear_queue_message() {
+    let (manager, _dir, _path) = recovered_manager("rm_1885_guard_commit_clear");
+    let (claim, _, _) = manager
+        .claim_start_settled(false, &|| {})
+        .await
+        .expect("claims")
+        .expect("a run");
+    manager.clear_or_defer();
+    assert_eq!(
+        claim.commit().unwrap_err(),
+        crate::messages::RENDER_QUEUE_CLEARING
+    );
+    assert_eq!(row_count(&manager), 0);
+    assert!(!manager.is_rendering.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn a_committed_claim_keeps_the_run() {
+    let (manager, _dir, _path) = recovered_manager("rm_1881_guard_commit");
+    let (claim, _, _) = manager
+        .claim_start_settled(false, &|| {})
+        .await
+        .expect("claims")
+        .expect("a run");
+    claim.commit().expect("commits");
+    assert!(manager.is_rendering.load(Ordering::SeqCst));
+    let handoff = manager.claim_start(true).expect("handed off");
+    assert!(matches!(handoff, StartClaim::HandedOff));
+}
+
+#[tokio::test]
+async fn a_claim_dropped_without_a_commit_gives_the_run_back() {
+    let (manager, _dir, _path) = recovered_manager("rm_1881_guard_drop");
+    let claimed = manager
+        .claim_start_settled(false, &|| {})
+        .await
+        .expect("claims");
+    assert!(manager.is_rendering.load(Ordering::SeqCst));
+    // What an error or early return between the claim and the commit does.
+    drop(claimed);
+    assert!(!manager.is_rendering.load(Ordering::SeqCst));
+    assert!(!manager.starting.load(Ordering::SeqCst));
+    assert_eq!(row_count(&manager), 2, "no clear was pending");
+    let claim = manager.claim_start(true).expect("claims");
+    assert!(
+        matches!(claim, StartClaim::Run(..)),
+        "a hand-off is not left waiting"
+    );
+}
+
+#[tokio::test]
+async fn a_claim_dropped_with_a_clear_pending_empties_the_list() {
+    let (manager, _dir, _path) = recovered_manager("rm_1885_guard_drop_clear");
+    let claimed = manager
+        .claim_start_settled(false, &|| {})
+        .await
+        .expect("claims");
+    manager.clear_or_defer();
+    drop(claimed);
+    assert_eq!(row_count(&manager), 0);
+    assert!(!manager.clearing.load(Ordering::SeqCst));
 }
 
 #[test]
@@ -1017,20 +1093,107 @@ fn the_cancel_pass_stops_a_rendering_row_and_the_batch_waits_for_it() {
 }
 
 #[test]
-fn a_row_reset_while_the_batch_stops_is_cancelled_again_and_cleared() {
+fn a_reset_while_clear_queue_stops_the_batch_is_refused() {
     let (manager, _dir, path) = recovered_manager("rm_1885_reset_during");
     start(&manager, &path).expect("starts");
     manager.clear_or_defer();
     manager.handles().cancel_rows_if_clearing();
-    manager.requeue_rows(&path, |j| j.clip.take_folder.ends_with('b'));
-    assert!(
-        !manager.handles().end_batch_if_idle(&path),
-        "a Queued row keeps the loop"
+    assert_eq!(
+        manager
+            .requeue_rows(&path, |j| j.clip.take_folder.ends_with('b'))
+            .unwrap_err(),
+        crate::messages::RENDER_QUEUE_CLEARING
     );
-    manager.handles().cancel_rows_if_clearing();
-    assert_eq!(status_of_row(&manager, 'b'), "Cancelled");
+    assert_eq!(status_of_row(&manager, 'b'), "Cancelled", "left as it was");
     end_batch(&manager, &path);
     assert_eq!(row_count(&manager), 0);
+}
+
+#[test]
+fn clear_queue_decides_under_the_jobs_lock() {
+    let (manager, _dir, path) = recovered_manager("rm_1885_lock");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Finished");
+    let manager = Arc::new(manager);
+    let guard = lock_or_recover(&manager.jobs);
+    let clearer = std::thread::spawn({
+        let manager = manager.clone();
+        move || manager.clear_or_defer()
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        !manager.clearing.load(Ordering::SeqCst),
+        "the mark was set without the jobs lock"
+    );
+    // What the batch's end does under this lock.
+    manager.is_rendering.store(false, Ordering::SeqCst);
+    drop(guard);
+    assert_eq!(clearer.join().expect("joins"), ClearOutcome::Cleared(2));
+    assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
+}
+
+#[test]
+fn settling_an_emptied_list_holds_the_list_while_it_resets_the_batch_state() {
+    let (manager, _dir, path) = recovered_manager("rm_1905_settle_lock");
+    lock_or_recover(&manager.jobs).clear();
+    let manager = Arc::new(manager);
+    let config = lock_or_recover(&manager.last_config);
+    let settler = std::thread::spawn({
+        let manager = manager.clone();
+        let path = path.clone();
+        move || settle_batch_state_to(&manager, &path)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    // A scan merging rows in waits for the list: it can't land between the
+    // empty check and the resets.
+    assert!(
+        manager.jobs.try_lock().is_err(),
+        "the list was let go before the batch state was reset"
+    );
+    drop(config);
+    settler.join().expect("joins");
+    assert!(lock_or_recover(&manager.last_config).is_none());
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_pass_starts_nothing_while_clear_queue_stops_the_batch() {
+    let (manager, _dir, path) = recovered_manager("rm_1905_may_start");
+    start(&manager, &path).expect("starts");
+    let handles = manager.handles();
+    assert!(handles.may_start_rows(0, 2, false));
+    manager.clear_or_defer();
+    assert!(!handles.may_start_rows(0, 2, false));
+}
+
+#[test]
+fn a_pass_starts_nothing_when_full_or_closing() {
+    let manager = RenderManager::new();
+    let handles = manager.handles();
+    assert!(!handles.may_start_rows(2, 2, false));
+    assert!(!handles.may_start_rows(0, 2, true));
+}
+
+#[test]
+fn the_make_room_cleanup_is_skipped_for_a_batch_clear_queue_stops() {
+    let (manager, _dir, _path) = recovered_manager("rm_1905_room_skip");
+    let exports = [PathBuf::from("E:/exports")];
+    manager.claim_start(false).expect("claims");
+    assert!(manager.makes_room_for_start(true, &exports));
+    assert!(!manager.makes_room_for_start(false, &exports));
+    assert!(!manager.makes_room_for_start(true, &[]));
+    manager.clear_or_defer();
+    assert!(!manager.makes_room_for_start(true, &exports));
+}
+
+#[test]
+fn a_clear_queue_while_the_make_room_cleanup_runs_stops_it() {
+    let (manager, _dir, path) = recovered_manager("rm_1905_room_stop");
+    start(&manager, &path).expect("starts");
+    let stop = manager.make_room_stop();
+    assert!(!stop.load(Ordering::SeqCst));
+    manager.clear_or_defer();
+    assert!(stop.load(Ordering::SeqCst), "the cleanup sees the click");
 }
 
 #[test]
@@ -1144,7 +1307,8 @@ fn a_handoff_after_a_start_refused_mid_check_claims_the_run_and_its_row_stays_qu
     manager.claim_start(false).expect("claims");
     let claim = manager.claim_start(true).expect("waits");
     assert!(matches!(claim, StartClaim::WaitForStart));
-    // The FFmpeg check refuses the first Start.
+    // The first Start is refused before its commit (today only a JoinError
+    // in its FFmpeg step does that).
     manager.release_start();
     assert_eq!(status_of_row(&manager, 'b'), "Queued");
     let claim = manager.claim_start(true).expect("claims");
@@ -1167,13 +1331,18 @@ async fn a_waiting_handoff_claims_the_run_itself_once_the_other_start_is_refused
     manager.claim_start(false).expect("claims");
     let waiter = tokio::spawn({
         let manager = manager.clone();
-        async move { manager.claim_start_settled(true).await }
+        async move {
+            manager
+                .claim_start_settled(true, &|| {})
+                .await
+                .map(|claimed| claimed.is_some())
+        }
     });
     tokio::task::yield_now().await;
     assert!(!waiter.is_finished(), "it waits for the other Start");
     manager.release_start();
     let claimed = waiter.await.expect("joins").expect("claims");
-    assert!(claimed.is_some(), "it runs its own Start");
+    assert!(claimed, "it runs its own Start");
 }
 
 #[tokio::test]
@@ -1183,10 +1352,62 @@ async fn a_waiting_handoff_is_handed_off_once_the_other_start_passes_its_check()
     manager.claim_start(false).expect("claims");
     let waiter = tokio::spawn({
         let manager = manager.clone();
-        async move { manager.claim_start_settled(true).await }
+        async move {
+            manager
+                .claim_start_settled(true, &|| {})
+                .await
+                .map(|claimed| claimed.is_some())
+        }
     });
     tokio::task::yield_now().await;
+    assert!(!waiter.is_finished(), "it waits for the other Start");
     manager.commit_start();
     let claimed = waiter.await.expect("joins").expect("handed off");
-    assert!(claimed.is_none(), "the batch takes the clip");
+    assert!(!claimed, "the batch takes the clip");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_stops_waiting_after_the_limit_and_says_so() {
+    let (manager, _dir, _path) = recovered_manager("rm_1905_wait_limit");
+    manager.claim_start(false).expect("claims");
+    // The paused clock jumps ahead whenever every task sleeps, so the 30 s
+    // pass in no time.
+    let began = tokio::time::Instant::now();
+    let refused = manager
+        .claim_start_settled(true, &|| {})
+        .await
+        .map(|claimed| claimed.is_some())
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        crate::messages::handoff_wait_timed_out(start::HANDOFF_WAIT_LIMIT.as_secs())
+    );
+    assert!(began.elapsed() >= start::HANDOFF_WAIT_LIMIT);
+    assert!(
+        manager.starting.load(Ordering::SeqCst),
+        "the other Start keeps its run"
+    );
+}
+
+#[tokio::test]
+async fn a_waiting_handoff_gets_the_clear_queue_refusal_when_the_list_is_cleared_meanwhile() {
+    let (manager, _dir, _path) = recovered_manager("rm_1905_three_way");
+    let manager = Arc::new(manager);
+    manager.claim_start(false).expect("claims");
+    let waiter = tokio::spawn({
+        let manager = manager.clone();
+        async move {
+            manager
+                .claim_start_settled(true, &|| {})
+                .await
+                .map(|claimed| claimed.is_some())
+        }
+    });
+    tokio::task::yield_now().await;
+    assert!(!waiter.is_finished(), "it waits for the other Start");
+    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    // The other Start is refused, which honours the clear.
+    assert_eq!(manager.release_start(), Some(2));
+    let refused = waiter.await.expect("joins").unwrap_err();
+    assert_eq!(refused, crate::messages::RENDER_QUEUE_CLEARING);
 }
