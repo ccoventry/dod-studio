@@ -179,20 +179,20 @@ impl RenderManager {
     ) -> Result<Option<(StartGuard<'a>, RenderConfig, usize)>, String> {
         let mut waiting: Option<(tokio::time::Instant, usize)> = None;
         loop {
-            let mut claim = self.claim_start(handoff);
+            let claim = self.claim_start(handoff);
             if let Some((since, clears)) = waiting
                 && !matches!(claim, Ok(StartClaim::WaitForStart { .. }))
             {
-                claim = self.after_wait(claim, since, clears);
+                log_markdown(&crate::messages::render::handoff_waited(
+                    since.elapsed().as_millis(),
+                ));
+                if self.clears.load(Ordering::SeqCst) != clears {
+                    return Err(self.refuse_cleared_handoff(claim, autosave, send_list));
+                }
             }
             match claim? {
                 StartClaim::Run(config, starting) => {
-                    let guard = StartGuard {
-                        manager: self,
-                        autosave,
-                        send_list,
-                        armed: true,
-                    };
+                    let guard = self.start_guard(autosave, send_list);
                     return Ok(Some((guard, config, starting)));
                 }
                 StartClaim::HandedOff => return Ok(None),
@@ -215,29 +215,40 @@ impl RenderManager {
         }
     }
 
-    /// The claim a hand-off got once its wait (begun at `since`, with
-    /// `clears` Clear Queues honoured by then) ended: logs how long it
-    /// waited. When the other Start's commit or refusal honoured a Clear
-    /// Queue meanwhile, the hand-off's own row went with the list, whatever
-    /// the claim says (a scan may have added rows since): that is the Clear
-    /// Queue refusal, and a run it claimed is given back (#1881 review).
-    fn after_wait(
-        &self,
-        claim: Result<StartClaim, String>,
-        since: tokio::time::Instant,
-        clears: usize,
-    ) -> Result<StartClaim, String> {
-        log_markdown(&crate::messages::render::handoff_waited(
-            since.elapsed().as_millis(),
-        ));
-        if self.clears.load(Ordering::SeqCst) == clears {
-            return claim;
+    /// The guard for a run this caller just claimed.
+    fn start_guard<'a>(
+        &'a self,
+        autosave: &'a Path,
+        send_list: &'a (dyn Fn() + Send + Sync),
+    ) -> StartGuard<'a> {
+        StartGuard {
+            manager: self,
+            autosave,
+            send_list,
+            armed: true,
         }
-        if let Ok(StartClaim::Run(..)) = claim {
-            self.release_start();
+    }
+
+    /// A hand-off whose wait saw a Clear Queue empty the list: its own row
+    /// went with it, whatever `claim` says (a scan may have added rows
+    /// since), so it is the Clear Queue refusal (#1881 review). A run it
+    /// claimed is given back through the guard, which also closes a list a
+    /// second Clear Queue emptied meanwhile. Logs the refusal once (a claim
+    /// refused for a pending clear has logged it already) and returns it.
+    pub(super) fn refuse_cleared_handoff<'a>(
+        &'a self,
+        claim: Result<StartClaim, String>,
+        autosave: &'a Path,
+        send_list: &'a (dyn Fn() + Send + Sync),
+    ) -> String {
+        let refusal = crate::messages::RENDER_QUEUE_CLEARING.to_string();
+        match claim {
+            Ok(StartClaim::Run(..)) => drop(self.start_guard(autosave, send_list)),
+            Err(e) if e == refusal => return refusal,
+            _ => {}
         }
         log_markdown(crate::messages::render::HANDOFF_REFUSED_WHILE_CLEARING);
-        Err(crate::messages::RENDER_QUEUE_CLEARING.to_string())
+        refusal
     }
 
     /// The claimed Start passed its last refusal (the FFmpeg check). With no

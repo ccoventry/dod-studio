@@ -41,6 +41,7 @@ impl RenderManager {
         }
         let count = jobs.len();
         jobs.clear();
+        self.clears.fetch_add(1, Ordering::SeqCst);
         ClearOutcome::Cleared(count)
     }
 

@@ -47,6 +47,15 @@ export function scanBusy(err) {
 }
 
 /**
+ * The toast for a clip whose render didn't start: a Clear Queue refusal is a
+ * warning in its own words, as on the Render tab, since nothing is wrong
+ * (#1881); any other error is an error. `show` is `showToast`.
+ */
+export function showClipRenderFailure(err, show = showToast) {
+  toastRenderFailure((text, level) => show(text, level, 8000), err, STRINGS.RENDER_WHILE_CAPTURING.renderNotStarted);
+}
+
+/**
  * Queues each ready take's render, one at a time, and starts the Render tab
  * when it isn't running. A scan the user started holds the queue for a
  * moment: the take is tried again. Every other refusal is reported, Clear
@@ -59,15 +68,6 @@ export function scanBusy(err) {
  *   wait(ms) -> Promise             a pause before trying again
  *   onSkip(reason), onError(err)
  */
-/**
- * The toast for a clip whose render didn't start: a Clear Queue refusal is a
- * warning in its own words, as on the Render tab, since nothing is wrong
- * (#1881); any other error is an error. `show` is `showToast`.
- */
-export function showClipRenderFailure(err, show = showToast) {
-  toastRenderFailure((text, level) => show(text, level, 8000), err, STRINGS.RENDER_WHILE_CAPTURING.renderNotStarted);
-}
-
 export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, onError, retries = 20 }) {
   let chain = Promise.resolve();
 
@@ -102,7 +102,8 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
   }
 
   return {
-    /** `clip` is a `capture_clip_ready` payload. Resolves once it is queued. */    clipReady(clip) {
+    /** `clip` is a `capture_clip_ready` payload. Resolves once it is queued. */
+    clipReady(clip) {
       chain = chain.then(() => render(clip));
       return chain;
     },

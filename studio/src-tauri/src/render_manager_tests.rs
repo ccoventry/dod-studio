@@ -1484,3 +1484,78 @@ async fn a_waiting_handoff_whose_row_was_cleared_is_refused_though_a_scan_added_
         "the scan's row waits"
     );
 }
+
+#[tokio::test]
+async fn a_waiting_handoff_whose_row_was_cleared_is_refused_and_a_new_batch_keeps_its_run() {
+    let (manager, _dir, path) = recovered_manager("rm_1905_three_way_new_start");
+    let manager = Arc::new(manager);
+    manager.claim_start(false).expect("claims");
+    let waiter = tokio::spawn({
+        let (manager, path) = (manager.clone(), path.clone());
+        async move {
+            manager
+                .claim_start_settled(true, &path, &|| {})
+                .await
+                .map(|claimed| claimed.is_some())
+        }
+    });
+    tokio::task::yield_now().await;
+    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(manager.release_start(), Some(2));
+    merge_new_take(&manager, &path).expect("merged");
+    start(&manager, &path).expect("the new Start runs");
+    let refused = waiter.await.expect("joins").unwrap_err();
+    assert_eq!(refused, crate::messages::RENDER_QUEUE_CLEARING);
+    assert!(
+        manager.is_rendering.load(Ordering::SeqCst),
+        "the new batch keeps its run"
+    );
+    assert_eq!(status_of_row(&manager, 'c'), "Queued");
+}
+
+#[test]
+fn a_cleared_handoffs_run_is_given_back_through_the_guard_closing_a_second_clear() {
+    let (manager, _dir, path) = recovered_manager("rm_1905_handoff_give_back");
+    let claim = manager.claim_start(true);
+    assert!(matches!(claim, Ok(StartClaim::Run(..))));
+    // A second Clear Queue lands between the claim and the give-back.
+    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    let (sends, send_list) = counting_sender();
+    assert_eq!(
+        manager.refuse_cleared_handoff(claim, &path, &send_list),
+        crate::messages::RENDER_QUEUE_CLEARING
+    );
+    assert_eq!(row_count(&manager), 0);
+    assert!(!manager.is_rendering.load(Ordering::SeqCst));
+    assert!(!manager.clearing.load(Ordering::SeqCst));
+    assert_eq!(sends.load(Ordering::SeqCst), 1, "the empty list is sent");
+    assert!(!path.exists(), "the recovery file goes with the list");
+    assert!(lock_or_recover(&manager.last_config).is_none());
+}
+
+#[test]
+fn every_clear_queue_that_empties_the_list_is_counted() {
+    let (manager, _dir, _path) = recovered_manager("rm_1905_count_at_once");
+    assert_eq!(manager.clear_or_defer(), ClearOutcome::Cleared(2));
+    assert_eq!(
+        manager.clears.load(Ordering::SeqCst),
+        1,
+        "a clear with no batch"
+    );
+
+    let (manager, _dir, path) = recovered_manager("rm_1905_count_at_end");
+    start(&manager, &path).expect("starts");
+    assert_eq!(manager.clear_or_defer(), ClearOutcome::Deferred);
+    assert_eq!(
+        manager.clears.load(Ordering::SeqCst),
+        0,
+        "not until the list goes"
+    );
+    manager.handles().cancel_rows_if_clearing();
+    end_batch(&manager, &path);
+    assert_eq!(
+        manager.clears.load(Ordering::SeqCst),
+        1,
+        "a clear the batch's end honoured"
+    );
+}

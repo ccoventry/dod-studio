@@ -351,9 +351,10 @@ pub struct RenderManager {
     /// Rendering row can't be removed under a live FFmpeg. Set and cleared
     /// only under `jobs` (`render_clear.rs`, #1885).
     clearing: Arc<AtomicBool>,
-    /// Clear Queues a Start's commit or refusal honoured, so a hand-off that
-    /// waited on that Start says why its row is gone (`render_start.rs`).
-    clears: AtomicUsize,
+    /// Every Clear Queue that emptied the list (at once, at a batch's end, or
+    /// at a Start's commit or refusal), counted under `jobs`, so a hand-off
+    /// that waited says why its row is gone (`render_start.rs`).
+    clears: Arc<AtomicUsize>,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     /// Persisted so Start can run the existing job list again (after a
@@ -407,6 +408,7 @@ struct SchedulerHandles {
     jobs: Arc<Mutex<Vec<RenderJobRuntime>>>,
     is_rendering: Arc<AtomicBool>,
     clearing: Arc<AtomicBool>,
+    clears: Arc<AtomicUsize>,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     export_reservations: Arc<Mutex<HashMap<PathBuf, u64>>>,
@@ -469,7 +471,7 @@ impl RenderManager {
             is_rendering: Arc::new(AtomicBool::new(false)),
             starting: AtomicBool::new(false),
             clearing: Arc::new(AtomicBool::new(false)),
-            clears: AtomicUsize::new(0),
+            clears: Arc::new(AtomicUsize::new(0)),
             wake_lock: Arc::new(Mutex::new(None)),
             render_session: Arc::new(Mutex::new(None)),
             last_config: Arc::new(Mutex::new(None)),
@@ -719,6 +721,7 @@ impl RenderManager {
             jobs: self.jobs.clone(),
             is_rendering: self.is_rendering.clone(),
             clearing: self.clearing.clone(),
+            clears: self.clears.clone(),
             wake_lock: self.wake_lock.clone(),
             render_session: self.render_session.clone(),
             export_reservations: self.export_reservations.clone(),
@@ -1311,6 +1314,7 @@ impl SchedulerHandles {
         // stopped by now, so the whole list can go.
         if self.clearing.swap(false, Ordering::SeqCst) {
             guard.clear();
+            self.clears.fetch_add(1, Ordering::SeqCst);
             log_markdown(crate::messages::render::CLEAR_QUEUE_EMPTIED);
         }
         self.is_rendering.store(false, Ordering::SeqCst);
