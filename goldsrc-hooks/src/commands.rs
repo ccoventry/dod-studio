@@ -312,6 +312,7 @@ mod tests {
             crate::plugin_text::NAME,
             crate::teammate_info::NAME,
             crate::mg_reload_hint::NAME,
+            crate::chat_position::NAME,
             crate::hint_panel::NAME,
             crate::strafe_twitch::NAME,
             missing_shots::NAME,
@@ -380,7 +381,11 @@ mod tests {
     /// The settings that change what a demo shows, so `install` registers
     /// them at `0` as the game plays a demo (#1770): each name with the
     /// default it must be registered with, as the source spells both.
-    const STOCK_LOOK: [(&str, &str); 4] = [
+    const STOCK_LOOK: [(&str, &str); 5] = [
+        (
+            "crate::chat_position::NAME",
+            "crate::chat_position::DEFAULT",
+        ),
         (
             "crate::mg_reload_hint::NAME",
             "crate::mg_reload_hint::DEFAULT",

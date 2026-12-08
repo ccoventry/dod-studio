@@ -323,6 +323,9 @@ fn status_text() -> String {
     if let Some(mg_hint) = crate::mg_reload_hint::status_line() {
         lines.push(mg_hint);
     }
+    if let Some(chat) = crate::chat_position::status_line() {
+        lines.push(chat);
+    }
     if let Some(plugin_text) = crate::plugin_text::status_line() {
         lines.push(plugin_text);
     }

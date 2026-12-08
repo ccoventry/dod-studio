@@ -202,7 +202,7 @@ number press still goes to the menu rather than to weapon selection:
 
 | element | what it draws | hidden now by |
 | --- | --- | --- |
-| `saytext` | chat | stock `hud_saytext_internal 0`: `CHudSayText::Draw` (`+0x459e0`) tests it first and draws nothing at 0, the same reach the stub had. Registered with flags 0, so not saved |
+| `saytext` | chat | stock `hud_saytext_internal 0`: `CHudSayText::Draw` (`+0x459e0`) tests it first and draws nothing at 0, the same reach the stub had. Registered with flags 0, so not saved. `ds_hud_chat_move_up` moves it (`chat_position.rs`, #266) |
 | `objectives` | objective icons and capture bars, the objective timer, the reinforcement clock, "Warmup Mode" | stock `cl_hud_objectives 0` (icons), `cl_hud_objtimer 0` (timer), `cl_hud_reinforcements 0` (clock, never drawn while spectating); "Warmup Mode" is `ds_hud_hide_clan_text`'s. All three are `FCVAR_ARCHIVE` |
 | `deathnotice` | the kill feed | stock `hud_deathnotice_time 0`: `MsgFunc_DeathMsg` stamps each new notice to expire that many seconds on, and `Draw` drops an expired one before drawing it. Notices already on screen keep their time. `FCVAR_ARCHIVE` |
 | `icons` | MG deploy, capture area, blood, bandage, TNT, marker arrow (`CHudDodIcons`, one 1507-byte `Draw`, which is why #288 and #289 were one switch) | `ds_map_hide_asset add icon_mg_deploy` / `icon_blood` / `icon_bandage` / `hud_mapmarker`, `sprites/tnt.spr`, and the capture area's sprite by path |
