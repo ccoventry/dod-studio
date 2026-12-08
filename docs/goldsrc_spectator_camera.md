@@ -232,10 +232,17 @@ players for the POV curve alone. On-ground crouches with the key held 0.7 s:
   interpolated origin falls into the small hull, over the interpolation
   time.
 - **Getting up** both rise in about 0.11 s.
-- **In the air** (57% of the flips in `wsod25_grp2_h1_hltv`: crouch-jumps)
+- **In the air** (57% of the flips in `wsod25_grp2_h1_hltv`: crouch-jumps,
+  and ducks held after a duck-tap)
   the origin doesn't move at the flip and both views drop 4 at once.
   On the ground the snapshot origin jumps 18 at the flip, against the motion
   before it, which tells the two apart.
+- **After a duck-tap** (`docs/goldsrc_dod_quirks.md`) the motion before the
+  flip is the tap's 18-unit pop, and the duck held in the air after it
+  barely moves the origin, so against that motion it reads as an 18-unit
+  step. A flip into the small hull after more than 9 units of motion in the
+  snapshot before it is never read as on the ground (#1900): over 17 HLTV
+  demos the ground crouches came after at most 5, the pops 12-21.
 
 ### What the fix does
 
@@ -262,7 +269,8 @@ a teleport, an in-air flip, while prone (#329's height wins), and when the
 switch is off or a POV demo plays.
 
 Not covered: a duck tapped for under 0.4 s never flips `usehull`, so an HLTV
-demo shows nothing of it; and POV's eye sometimes sinks from 18 to 0 for
+demo shows nothing of it (on flat ground it can show as a duck-tap's pop of
+the origin, which the game's camera follows); and POV's eye sometimes sinks from 18 to 0 for
 about 0.2 s on a duck-jump landing, which HLTV has no trace of.
 
 ### When the drawn origin has reached the step (#1791)
@@ -318,21 +326,23 @@ Still wrong, filed as #1792:
   first frame after a hitch is already inside the step, on the same side, so
   nothing marks it reached: 18 off for 0.35 s. A wider rule (also reached
   when the drawn origin is past the start and moved further in since the
-  last frame) fixes those but shows a jump take-off followed by a crouch,
-  read as a ground step, before the drawn origin gets there; it waits on the
-  ground test below.
+  last frame) fixes those but showed a duck-tap's duck, read as a ground
+  step, before the drawn origin got there. #1900's ground test no longer
+  reads that duck as a step; the wider rule hasn't been measured since.
 - **A crouch under 0.35 s whose crouched origin moves off the down step's
   end** (a tap, or a short crouch on a rising ramp): the down step is never
   seen fully crossed and waits for its give-up, the camera up to 18 over
   standing height.
-- **A jump take-off followed by a crouch** with a small drop, which the
-  ground test reads as an 18-unit step.
 - **An early reach:** the drawn origin can pass a step's start while still
   in an earlier interval (a crouched landing just before a stand-up, a
   crouch-jump onto a ledge), and the step is read as reached early. Over the
   survey's demos that put the camera at most 7.4 units off for 0.07-0.2 s;
   the test `a_stand_up_right_after_a_crouched_landing_is_off_by_a_few_units_at_most`
   pins it under 8 units and 0.2 s.
+
+#1792's other case, which it called a jump take-off followed by a crouch,
+was a duck-tap's duck read as a ground crouch: #1900's ground test leaves it
+to the game.
 
 ### Measuring the reach rule
 
@@ -344,36 +354,71 @@ can be measured the same way:
 
 It reads 13 HLTV demos named in the test (from `DOD_ANALYSIS_DEMOS`, else the
 PRE and POST installs' `dod` folders): 157 player-halves of 97 player names,
-70.9 hours, about 12 s in a release build. For every player who changes hull
+70.9 hours, about 22 s in a release build. For every player who changes hull
 it takes each snapshot's height and `usehull` on the `svc_time` clock. Then,
 per setting, it plays frames at a frame rate (with a chance per frame of a
 0.03-0.15 s hitch), sees each snapshot a set time after its `msg_time`,
 draws the origin the way the game interpolates it at the setting's
-`ex_interp` (overshoot included), and runs `CrouchEase` on every frame
-without the look-ahead. A reference that knows the render time says exactly
-how much of each ground step the drawn origin shows; a frame whose `shown`
-is more than 2 units off it is bad. Bad frames, of 5.1 million (20 fps) to
-70.8 million (300 fps):
+`ex_interp` (overshoot included), and runs `CrouchEase` on every frame,
+once without the look-ahead and once with it (#1900). A reference that
+knows the render time says exactly how much of each ground step the drawn
+origin shows; a frame whose `shown` is more than 2 units off it is bad. The
+reference reads ground steps with the ease's own test, so a change to that
+test moves it too. Bad frames without the look-ahead, of 5.1 million
+(20 fps) to 70.8 million (300 fps):
 
-| fps, hitch chance, seen late, `ex_interp` | dev before #1791 | #1793 as first opened | now |
-| --- | --- | --- | --- |
-| 20, none, 0, 0.1 | 20,784 | 17,110 | 16,786 |
-| 20, none, 0.02 s, 0.1 | 42,960 | 18,542 | 18,162 |
-| 30, none, 0.02 s, 0.1 | 32,858 | 21,037 | 20,420 |
-| 60, none, 0, 0.1 | 20,597 | 20,467 | 19,567 |
-| 60, none, 0.02 s, 0.1 | 24,318 | 22,594 | 21,518 |
-| 60, 2%, 0.02 s, 0.1 | 48,132 | 27,167 | 26,120 |
-| 144, none, 0.02 s, 0.1 | 11,576 | 10,284 | 7,441 |
-| 144, 1%, 0.02 s, 0.1 | 79,183 | 29,078 | 26,470 |
-| 300, 0.3%, 0.02 s, 0.1 | 117,437 | 45,044 | 39,268 |
-| 20, none, 0.02 s, 0.05 | 209,590 | 17,920 | 17,154 |
-| 60, 2%, 0.02 s, 0.05 | 483,998 | 21,966 | 20,495 |
-| 144, none, 0.02 s, 0.05 | 1,121,339 | 9,022 | 7,106 |
+| fps, hitch chance, seen late, `ex_interp` | dev before #1791 | #1793 as first opened | before #1900 | now |
+| --- | --- | --- | --- | --- |
+| 20, none, 0, 0.1 | 20,784 | 17,110 | 16,786 | 14,259 |
+| 20, none, 0.02 s, 0.1 | 42,960 | 18,542 | 18,162 | 15,305 |
+| 30, none, 0.02 s, 0.1 | 32,858 | 21,037 | 20,420 | 18,231 |
+| 60, none, 0, 0.1 | 20,597 | 20,467 | 19,567 | 19,144 |
+| 60, none, 0.02 s, 0.1 | 24,318 | 22,594 | 21,518 | 21,040 |
+| 60, 2%, 0.02 s, 0.1 | 48,132 | 27,167 | 26,120 | 24,307 |
+| 144, none, 0.02 s, 0.1 | 11,576 | 10,284 | 7,441 | 6,687 |
+| 144, 1%, 0.02 s, 0.1 | 79,183 | 29,078 | 26,470 | 22,244 |
+| 300, 0.3%, 0.02 s, 0.1 | 117,437 | 45,044 | 39,268 | 30,821 |
+| 20, none, 0.02 s, 0.05 | 209,590 | 17,920 | 17,154 | 14,756 |
+| 60, 2%, 0.02 s, 0.05 | 483,998 | 21,966 | 20,495 | 18,978 |
+| 144, none, 0.02 s, 0.05 | 1,121,339 | 9,022 | 7,106 | 6,857 |
 
 What is left is mostly #1792's cases. Against #1793 as first opened, the
 steps that keep the frame before their flip are better in every setting;
-the 0-27 worse stretches per setting are all a jump take-off read as a
-ground crouch (#1792), where the reference itself uses the same misreading.
+the 0-27 worse stretches per setting were all a duck-tap's duck read as a
+ground crouch, which #1900's test no longer does. With the look-ahead the
+`shown` counts are the same to within 4 frames.
+
+With the look-ahead the replay also checks the frames where the snapshots
+say the player stands (from 0.2 s after his last flip), against its own
+read of the next flip into the small hull, which knows what comes after it:
+a ground crouch drops the origin at least 12 units at the flip and doesn't
+fall more than 15 below that over the next 0.3 s. A frame is **sunk for
+nothing** when the camera is more than 2 units under standing height with
+no such crouch due within the look-ahead's 0.41 s lead, and **off POV's
+curve** when one is due and the camera is more than 2 units off POV's curve
+ending at its flip:
+
+| fps, hitch chance, seen late, `ex_interp` | sunk for nothing, before #1900 | now | off POV's curve, before #1900 | now |
+| --- | --- | --- | --- | --- |
+| 20, none, 0, 0.1 | 5,650 | 30 | 1,901 | 1,894 |
+| 20, none, 0.02 s, 0.1 | 5,675 | 30 | 1,903 | 1,896 |
+| 30, none, 0.02 s, 0.1 | 8,618 | 41 | 2,134 | 2,114 |
+| 60, none, 0, 0.1 | 17,346 | 82 | 3,467 | 3,448 |
+| 60, none, 0.02 s, 0.1 | 17,401 | 82 | 3,397 | 3,378 |
+| 60, 2%, 0.02 s, 0.1 | 15,386 | 135 | 6,539 | 6,519 |
+| 144, none, 0.02 s, 0.1 | 41,923 | 195 | 6,152 | 6,152 |
+| 144, 1%, 0.02 s, 0.1 | 36,127 | 329 | 13,219 | 13,183 |
+| 300, 0.3%, 0.02 s, 0.1 | 79,903 | 515 | 22,776 | 22,776 |
+| 20, none, 0.02 s, 0.05 | 5,706 | 30 | 1,816 | 1,809 |
+| 60, 2%, 0.02 s, 0.05 | 15,475 | 135 | 6,279 | 6,279 |
+| 144, none, 0.02 s, 0.05 | 41,923 | 195 | 5,828 | 5,828 |
+
+The sinks left, as far as checked (every one at 20 fps), are crouches with
+the full 18-unit step followed by a drop, walking off an edge crouched,
+which the replay's own read calls in the air; the ease is right there. Two
+were single frames of an ease left part-way. What is off POV's curve has
+not been looked into; #1900 moves it by at most 36 frames a setting, all
+fewer.
 
 ### Look-ahead: starting with POV (#1154)
 
@@ -405,6 +450,22 @@ engine thread.
 | the game | 51.7% |
 | ease from the flip | 42.5% |
 | ease from the look-ahead | 82.3% (81.2% with the live timing error added) |
+
+(Measured before #1900. In that half 17 of these five players' flips were
+a duck-tap's duck that the look-ahead eased toward while they stood, 13 of
+them stealthlol's; #1900 leaves those to the game, which should raise the
+look-ahead row. Not re-measured: the comparison was a local probe, not a
+test in the repo.)
+
+The look-ahead lists only the flips the crouch ease reads as on the ground,
+with the same test, so a duck-tap's duck (`docs/goldsrc_dod_quirks.md`) is
+not eased toward. Before #1900 it was: the camera sank the full 22 units
+over the 0.4 s before the duck while the player still stood, in 5.9% of the
+listed crouches over 16 HLTV demos. Rejecting a listed crouch whose origin
+then falls more than 15 units within 0.3 s, which the look-ahead could see,
+was considered and left out: after the motion limit no duck-tap is left for
+it, and the 10 crouches it would still drop over 17 demos are real ones
+walked off an edge.
 
 Guards: no ease starts that this view didn't see start on time (after a seek,
 a switch of player, or a timeline that lands mid-crouch, the flip is waited

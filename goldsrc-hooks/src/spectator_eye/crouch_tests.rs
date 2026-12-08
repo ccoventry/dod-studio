@@ -158,6 +158,58 @@ fn a_slope_is_taken_out_of_the_step() {
     ));
 }
 
+/// `wsod25_ply2_m1_h1_hltv`, icyHOT seanality, the second duck-tap at
+/// 26:42:68 on the viewdemo bar (`svc_time` 1572.64-1572.77): standing, the
+/// tap's pop (+17.66 in one snapshot, still the standing hull), then the duck
+/// in the air one snapshot later, the origin 1.13 lower. Against the pop the
+/// duck reads as an 18.79-unit step.
+#[test]
+fn a_duck_right_after_a_duck_taps_pop_is_in_the_air() {
+    assert!(!is_ground_flip(
+        Some(snapshot(1572.6411, -411.97, false)),
+        snapshot(1572.6721, -394.31, false),
+        snapshot(1572.7045, -395.44, true)
+    ));
+}
+
+/// The same player's first duck-tap, at 26:41:80: the duck comes two
+/// snapshots after the pop, so the motion before it is the start of the fall.
+#[test]
+fn a_duck_two_snapshots_after_a_duck_taps_pop_is_in_the_air() {
+    assert!(!is_ground_flip(
+        Some(snapshot(1571.7937, -394.00, false)),
+        snapshot(1571.8268, -395.00, false),
+        snapshot(1571.8597, -398.03, true)
+    ));
+}
+
+#[test]
+fn a_crouch_walking_up_or_down_a_slope_is_on_the_ground() {
+    // 5 units a snapshot either way: the most any ground crouch in #1900's
+    // survey moved before its flip.
+    for rise in [5.0, -5.0] {
+        assert!(
+            is_ground_flip(
+                Some(snapshot(1.0, 100.0, false)),
+                snapshot(1.033, 100.0 + rise, false),
+                snapshot(1.066, 82.0 + 2.0 * rise, true)
+            ),
+            "{rise}"
+        );
+    }
+}
+
+#[test]
+fn a_stand_up_at_the_end_of_a_crouched_fall_is_still_read_by_its_step() {
+    // Falling crouched 10 units a snapshot, landing as he stands: the stand-up
+    // keeps the step test alone.
+    assert!(is_ground_flip(
+        Some(snapshot(1.0, 100.0, true)),
+        snapshot(1.033, 90.0, true),
+        snapshot(1.066, 98.0, false)
+    ));
+}
+
 #[test]
 fn a_gap_says_nothing() {
     assert!(!is_ground_flip(
@@ -476,6 +528,173 @@ fn a_looked_ahead_ease_first_seen_late_waits_for_the_flip() {
     );
 }
 
+/// The demo file's ground crouches over the sim's snapshots, read the way
+/// `lookahead::timeline` reads them: every flip into the small hull that
+/// [`is_ground_flip`] calls on the ground.
+fn with_ground_crouches(mut sim: Sim) -> Sim {
+    let s = &sim.snapshots;
+    sim.timeline = (1..s.len())
+        .filter(|&k| {
+            let older = k.checked_sub(2).map(|o| s[o]);
+            s[k].small_hull && !s[k - 1].small_hull && is_ground_flip(older, s[k - 1], s[k])
+        })
+        .map(|k| s[k].msg_time)
+        .collect();
+    sim
+}
+
+/// The camera's height above the drawn origin, and the game's own at the
+/// same frame (22 standing, 18 in the small hull, by the newest snapshot).
+fn added_and_games(sim: &mut Sim, t: f32) -> (f32, f32) {
+    let added = sim.camera(t) - (sim.drawn(t) - 64.0);
+    let small = sim.snapshots[sim.newest_seen(t)].small_hull;
+    (added, if small { 18.0 } else { 22.0 })
+}
+
+/// `wsod25_ply2_m1_h1_hltv`, icyHOT seanality, 26:41:67-26:42:97 on the
+/// viewdemo bar (#1900), times from `svc_time` 1571.6: standing in a
+/// doorway, two duck-taps, each followed by a duck held in the air and a
+/// crouched landing; he stands up on the ground between them.
+const SEANALITY_DUCK_TAPS: [(f32, f32, bool); 40] = [
+    (0.0625, -411.97, false),
+    (0.0962, -411.97, false),
+    (0.1288, -411.97, false),
+    (0.1610, -411.97, false),
+    (0.1937, -394.00, false),
+    (0.2268, -395.00, false),
+    (0.2597, -398.03, true),
+    (0.2918, -399.81, true),
+    (0.3236, -403.06, true),
+    (0.3564, -408.53, true),
+    (0.3889, -413.66, true),
+    (0.4221, -419.34, true),
+    (0.4552, -429.97, true),
+    (0.4863, -429.97, true),
+    (0.5185, -429.97, true),
+    (0.5503, -411.97, false),
+    (0.5833, -411.97, false),
+    (0.6166, -411.97, false),
+    (0.6487, -411.97, false),
+    (0.6822, -411.97, false),
+    (0.7145, -411.97, false),
+    (0.7486, -411.97, false),
+    (0.7807, -411.97, false),
+    (0.8149, -411.97, false),
+    (0.8475, -411.97, false),
+    (0.8813, -411.97, false),
+    (0.9140, -411.97, false),
+    (0.9469, -411.97, false),
+    (0.9779, -411.97, false),
+    (1.0096, -411.97, false),
+    (1.0411, -411.97, false),
+    (1.0721, -394.31, false),
+    (1.1045, -395.44, true),
+    (1.1382, -398.03, true),
+    (1.1701, -400.81, true),
+    (1.2014, -405.66, true),
+    (1.2333, -410.12, true),
+    (1.2650, -415.31, true),
+    (1.2993, -423.53, true),
+    (1.3336, -429.97, true),
+];
+
+#[test]
+fn the_demo_file_lists_no_ground_crouch_for_a_duck_tap() {
+    let mut sim = Sim::new();
+    for (t, z, small) in SEANALITY_DUCK_TAPS {
+        sim.snap(t, z, small);
+    }
+    assert!(with_ground_crouches(sim).timeline.is_empty());
+}
+
+#[test]
+fn the_camera_stays_at_standing_height_before_a_duck_tap() {
+    // Before #1900 the look-ahead read the second tap's duck as a ground
+    // crouch and eased the camera 22 units down over the 0.4 s before it,
+    // while he still stood. Both taps are now left to the game, at any frame
+    // rate, with the look-ahead and without, seen on time or late. The ground
+    // stand-up between them eases as it should, so each tap is watched on
+    // its own: from before the first, and from after that stand-up.
+    for (from, to) in [(0.07, 0.54), (0.75, 1.45)] {
+        for fps in [20.0, 60.0, 144.0, 300.0] {
+            for arrives_after in [0.0, 0.02, 0.05] {
+                for look_ahead in [false, true] {
+                    let mut sim = Sim::new();
+                    sim.arrives_after = arrives_after;
+                    for (t, z, small) in SEANALITY_DUCK_TAPS {
+                        sim.snap(t, z, small);
+                    }
+                    if look_ahead {
+                        sim = with_ground_crouches(sim);
+                    }
+                    assert_game_heights(
+                        &mut sim,
+                        (from, to),
+                        fps,
+                        &format!("{fps} fps, {arrives_after} s late, look-ahead {look_ahead}"),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Every frame from `window.0` to `window.1` at `fps` adds exactly the
+/// game's own height to the drawn origin.
+fn assert_game_heights(sim: &mut Sim, window: (f32, f32), fps: f32, case: &str) {
+    let mut t = window.0;
+    while t <= window.1 {
+        let (added, games) = added_and_games(sim, t);
+        assert!(
+            (added - games).abs() < 1e-3,
+            "{case}, {t:.3}: {added:.2} added, the game's {games}"
+        );
+        t += 1.0 / fps;
+    }
+}
+
+#[test]
+fn a_crouch_walking_up_a_slope_still_eases_ahead_of_its_flip() {
+    // Rising 5 units a snapshot, then crouching without stopping: the
+    // look-ahead still lists it and the camera follows POV's curve.
+    let mut sim = Sim::new();
+    for i in 0..90 {
+        let t = i as f32 * SNAP;
+        let small = i >= 45;
+        let z = 100.0 + 5.0 * i as f32 - if small { 18.0 } else { 0.0 };
+        sim.snap(t, z, small);
+    }
+    let mut sim = with_ground_crouches(sim);
+    assert_eq!(sim.timeline, vec![45.0 * SNAP]);
+    let flip = sim.timeline[0];
+    let start = f64::from(flip) - LEAD_SECONDS;
+    for (t, _) in run(&mut sim, 0.6, flip - 0.01, 120.0) {
+        let (added, _) = added_and_games(&mut sim, t);
+        let want = 22.0 - 22.0 * smoothstep((f64::from(t) - start) / DUCK_SECONDS) as f32;
+        assert!(
+            (added - want).abs() < 22.0 * 1.5 / 0.4 / 120.0 + 0.6,
+            "{t:.3}: {added:.2} added, POV's curve {want:.2}"
+        );
+    }
+}
+
+#[test]
+fn a_crouch_while_the_climb_goes_on_up_stairs_is_left_to_the_game() {
+    // Climbing 16-unit stairs a step a snapshot and crouching on the way up:
+    // the motion before the flip is over the limit, so the look-ahead skips
+    // it and the camera does what the game's does, never worse.
+    let mut sim = Sim::new();
+    for i in 0..60 {
+        let t = i as f32 * SNAP;
+        let small = i >= 35;
+        let z = 100.0 + 16.0 * (i.clamp(30, 37) - 30) as f32 - if small { 18.0 } else { 0.0 };
+        sim.snap(t, z, small);
+    }
+    let mut sim = with_ground_crouches(sim);
+    assert!(sim.timeline.is_empty(), "{:?}", sim.timeline);
+    assert_game_heights(&mut sim, (0.5, 1.9), 120.0, "stairs");
+}
+
 /// The first snapshot at or after `t`: when a flip at `t` arrives.
 fn arrival(sim: &Sim, t: f32) -> f32 {
     sim.snapshots
@@ -703,14 +922,31 @@ fn two_flips_in_one_frame_start_the_second_from_the_last_drawn_origin() {
 }
 
 /// `wsod25_grp1_h1_hltv`, dicE Gorilla, about 2313.6 s on the server clock:
-/// walking down a slope, a jump's first snapshot (up 17.5), then the hull
-/// flips with a 1-unit drop, which the ground test reads as a crouch's
-/// 18-unit step. The drawn origin is far below the step's start, moving
-/// toward it: taking that as reached (a wider rule than the one in `shown`)
-/// shows the step before the drawn origin gets there, the camera up to 18
-/// too high.
+/// walking down a slope, a duck-tap's pop (up 17.5 in one snapshot), then the
+/// hull flips with a 1-unit drop as he ducks in the air. Before #1900 the
+/// ground test read that as a crouch's 18-unit step (#1792's case 2), and a
+/// wider reach rule than the one in `shown` showed the step before the drawn
+/// origin got there, the camera up to 18 too high. It is now left to the
+/// game, with the look-ahead and without.
 #[test]
-fn a_jump_then_crouch_does_not_show_the_step_before_the_drawn_origin_gets_there() {
+fn a_duck_after_a_duck_taps_pop_on_a_slope_is_left_to_the_game() {
+    for look_ahead in [false, true] {
+        let mut sim = duck_tap_on_a_slope();
+        if look_ahead {
+            sim = with_ground_crouches(sim);
+            assert!(sim.timeline.is_empty(), "{:?}", sim.timeline);
+        }
+        assert_game_heights(
+            &mut sim,
+            (0.15, 0.5),
+            60.0,
+            &format!("look-ahead {look_ahead}"),
+        );
+    }
+}
+
+/// The snapshots of [`a_duck_after_a_duck_taps_pop_on_a_slope_is_left_to_the_game`].
+fn duck_tap_on_a_slope() -> Sim {
     let mut sim = Sim::new();
     sim.arrives_after = 0.02;
     for (t, z, small) in [
@@ -733,13 +969,7 @@ fn a_jump_then_crouch_does_not_show_the_step_before_the_drawn_origin_gets_there(
     ] {
         sim.snap(t, z, small);
     }
-    for (t, cam) in run(&mut sim, 0.15, 0.37, 60.0) {
-        let added = cam - (sim.drawn(t) - 64.0);
-        assert!(
-            added <= 22.01,
-            "{t:.3}: {added:.2} added to the drawn origin"
-        );
-    }
+    sim
 }
 
 /// `wsod25_grp1_h1_hltv`, gskiLL motiv, 425.87-426.42 s on the server clock:

@@ -562,6 +562,21 @@ mod tests {
     }
 
     #[test]
+    fn the_reader_lists_no_crouch_for_a_duck_tap() {
+        // `wsod25_ply2_m1_h1_hltv`, icyHOT seanality at 26:42:68 (#1900):
+        // the tap's pop, then the duck in the air one snapshot later. Listed,
+        // it eased the in-eye camera down while he still stood.
+        let duck_tap = [
+            (1572.6096, -411.97, false),
+            (1572.6411, -411.97, false),
+            (1572.6721, -394.31, false),
+            (1572.7045, -395.44, true),
+            (1572.7382, -398.03, true),
+        ];
+        assert!(downs_of(&duck_tap).is_empty());
+    }
+
+    #[test]
     fn the_next_crouch_is_looked_up_inside_the_window() {
         let mut t = Timeline {
             crouch_downs: vec![Vec::new(); PLAYERS],

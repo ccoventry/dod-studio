@@ -16,8 +16,13 @@
 //!   small hull: about 0.1 s, four times faster than POV.
 //! - **Getting up**, POV rises in 0.11 s (5 units at once, then about
 //!   160 u/s), and the game's in-eye camera in about the same time.
-//! - **In the air** (most of the flips: crouch-jumps) the origin doesn't
-//!   move at the flip and both views drop 4 at once. Left as the game does it.
+//! - **In the air** (most of the flips: crouch-jumps, and ducks held after a
+//!   duck-tap) the origin doesn't move at the flip and both views drop 4 at
+//!   once. Left as the game does it. A duck-tap
+//!   (`docs/goldsrc_dod_quirks.md`) lifts the origin 18 in one snapshot
+//!   while he still stands, and the duck held in the air after it would read
+//!   as a crouch's step against that pop, so a flip after that much motion
+//!   never counts as on the ground ([`is_ground_flip`], #1900).
 //!
 //! An HLTV demo has nothing earlier than the flip to start from, so the ease
 //! starts there: the same speed as POV, finishing 0.4 s after POV does.
@@ -59,6 +64,16 @@ const STAND_UNITS_PER_SECOND: f32 = 160.0;
 /// before it, is the hull changing on the ground. In the survey the on-ground
 /// flips were 16-19 and the in-air ones within about 10 of 0.
 const STEP_TOLERANCE: f32 = 3.5;
+/// A flip into the small hull after the origin moved further than this in
+/// the snapshot before it is not a crouch on the ground, whatever its step
+/// says. Over 17 HLTV demos and 106 players (#1900) the flips the step test
+/// reads as on the ground split cleanly: 14,163 came after at most 5 units
+/// of motion (slopes and flat ground), 1,507 after 12-21 (a duck-tap's pop,
+/// then the duck in the air), none in between. Stand-ups keep the step test
+/// alone: the 216 it reads as on the ground after more than this come at
+/// the end of a crouched fall (most of them landing as he stands), a
+/// different shape from the duck-tap's.
+const CROUCH_MOTION_LIMIT: f32 = 9.0;
 /// The drawn origin this close to the last snapshot before a flip has
 /// reached the step.
 const REACHED_UNITS: f32 = 1.0;
@@ -208,6 +223,12 @@ pub(crate) fn is_ground_flip(older: Option<Snapshot>, before: Snapshot, flip: Sn
     let motion = older
         .filter(|o| before.msg_time - o.msg_time <= SNAPSHOT_GAP_SECONDS)
         .map_or(0.0, |o| before.z - o.z);
+    // A duck-tap's pop is an 18-unit rise in one snapshot, and the duck that
+    // follows it in the air barely moves the origin: taken out as motion,
+    // the pop makes that duck look like a crouch's 18-unit step (#1900).
+    if flip.small_hull && motion.abs() > CROUCH_MOTION_LIMIT {
+        return false;
+    }
     let expected = if flip.small_hull {
         -HULL_STEP
     } else {
