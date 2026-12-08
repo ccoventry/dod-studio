@@ -108,12 +108,17 @@ export const RENDER_STRINGS = {
     RELINK_WRITING: 'Writing the relink list…',
     RELINK_NONE: "No video of the loaded project has been moved since Studio started keeping track (Find Moved Videos keeps each one's old place). For videos moved before that, use From a Project Backup… with a copy of the project file from before the move.",
     RELINK_NONE_BACKUP: 'The backup and the loaded project have every video in the same place: nothing to relink.',
+    // #1526: a backup none of whose renders are in the loaded project.
+    RELINK_BACKUP_NO_MATCH: "None of the videos in that copy are in the loaded project: is it a copy of this project file? Nothing to relink.",
+    RELINK_NOT_A_PROJECT: 'not a project file',
     relinkBackupFailed: (path, err) => `Couldn't read ${path} as a project file: ${err}`,
     relinkWriteFailed: (err) => `Couldn't save the relink list: ${err}`,
-    relinkDone: ({ moved, missingTargets = 0 }) => {
+    relinkDone: ({ moved, reused = 0, missingTargets = 0, checkFailed = false }) => {
       const parts = [`${moved} moved video${moved === 1 ? '' : 's'}`];
       const notes = [];
-      if (missingTargets > 0) notes.push(` ${missingTargets} new file${missingTargets === 1 ? " isn't" : "s aren't"} there now: run Find Moved Videos first.`);
+      if (reused > 0) notes.push(` ${reused} file name${reused === 1 ? ' was' : 's were'} used by more than one video across your renames, so the script leaves clips there as they are and names them for you to check.`);
+      if (checkFailed) notes.push(" Couldn't check the new files are there: the script says which ones are missing.");
+      else if (missingTargets > 0) notes.push(` ${missingTargets} new file${missingTargets === 1 ? " isn't" : "s aren't"} there now: run Find Moved Videos first.`);
       return `Relink list saved (${parts.join(', ')}). In VEGAS, run DoD Studio Relink Clips on the project.${notes.join('')}`;
     },
     exportEdlProbing: (count) => `Reading the length of ${count} video${count === 1 ? '' : 's'} for the EDL…`,

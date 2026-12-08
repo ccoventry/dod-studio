@@ -2,6 +2,8 @@
 # rule and the relink script's matching (#1514). No VEGAS needed to run them;
 # its API DLL is needed to compile the scripts they test. Each script defines
 # its own EntryPoint, so each is built into its own test program.
+# Runs inside VEGAS: vegas_harness.py builds a copy of the relink script that
+# answers its questions in code and writes its boxes to a file (see its header).
 param([string]$Vegas = "C:\Program Files\VEGAS\VEGAS Pro 21.0")
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot

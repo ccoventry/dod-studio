@@ -97,6 +97,7 @@ export function createVegasRelinkExport({ getTakeIndex, io = defaultIo }) {
 
     let candidates = movesFromRecord(takeIndex);
     let backupCounts = null;
+    let goneBackupPaths = [];
     if (fromBackup) {
       io.progress?.show(stepView(R.RELINK_PICKING_BACKUP));
       const backupPath = await io.pickBackup();
@@ -110,15 +111,21 @@ export function createVegasRelinkExport({ getTakeIndex, io = defaultIo }) {
         const fromCopy = movesFromBackup(takeIndex, text);
         candidates = [...candidates, ...fromCopy.moves];
         backupCounts = { matched: fromCopy.matched, unmatched: fromCopy.unmatched };
+        goneBackupPaths = fromCopy.unmatchedPaths;
       } catch (err) {
         io.toast(R.relinkBackupFailed(backupPath, err?.message || err), 'error');
         end(`the backup ${backupPath} could not be read: ${err?.message || err}`);
         return false;
       }
       io.log(`[vegas-relink] backup read: ${backupCounts.matched} render(s) matched, ${backupCounts.unmatched} not in this project`);
+      if (backupCounts.matched === 0) {
+        io.toast(R.RELINK_BACKUP_NO_MATCH, 'info');
+        end("none of the backup's renders are in this project");
+        return false;
+      }
     }
-    const moves = mergeMoves(takeIndex, candidates);
-    if (moves.length === 0) {
+    const { moves, reused } = mergeMoves(takeIndex, candidates, goneBackupPaths);
+    if (moves.length === 0 && reused.length === 0) {
       io.toast(fromBackup ? R.RELINK_NONE_BACKUP : R.RELINK_NONE, 'info');
       end('no video has moved');
       return false;
@@ -127,7 +134,9 @@ export function createVegasRelinkExport({ getTakeIndex, io = defaultIo }) {
     io.progress?.show(stepView(R.relinkChecking(moves.length)));
     const targets = [...new Set(moves.map((m) => m.to))];
     const there = await io.exists(targets);
-    const missingTargets = Array.isArray(there) ? targets.filter((_, i) => there[i] === false).length : 0;
+    // A check that failed is said as such, never as nothing missing.
+    const checkFailed = !Array.isArray(there) || there.length !== targets.length;
+    const missingTargets = checkFailed ? 0 : targets.filter((_, i) => there[i] === false).length;
 
     io.progress?.show(stepView(R.RELINK_PICKING_SAVE));
     const path = await io.pickSave(relinkDefaultPath(takeIndex));
@@ -137,15 +146,17 @@ export function createVegasRelinkExport({ getTakeIndex, io = defaultIo }) {
     }
     io.progress?.show(stepView(R.RELINK_WRITING));
     try {
-      await io.write(path, `${JSON.stringify(relinkMap(moves), null, 2)}\n`);
+      await io.write(path, `${JSON.stringify(relinkMap(moves, reused), null, 2)}\n`);
     } catch (err) {
       io.toast(R.relinkWriteFailed(err), 'error');
       end(`could not write ${path}: ${err}`);
       return false;
     }
-    const counts = moveCounts(moves);
-    io.log(`[vegas-relink] saved ${path}: ${counts.moved} moved, ${missingTargets} new file(s) not there, in ${io.now() - started} ms`);
-    io.toast(R.relinkDone({ ...counts, missingTargets }), missingTargets > 0 ? 'info' : 'success');
+    const counts = moveCounts(moves, reused);
+    const missingNote = checkFailed ? 'the new files could not be checked' : `${missingTargets} new file(s) not there`;
+    io.log(`[vegas-relink] saved ${path}: ${counts.moved} moved, ${counts.reused} name(s) reused by more than one video, ${missingNote}, in ${io.now() - started} ms`);
+    const clean = !checkFailed && missingTargets === 0 && counts.reused === 0;
+    io.toast(R.relinkDone({ ...counts, missingTargets, checkFailed }), clean ? 'success' : 'info');
     return true;
   }
 
