@@ -1085,7 +1085,12 @@
               <button id="export-project-edl-btn" data-str="RENDER.EXPORT_PROJECT_EDL_BUTTON" data-str-title="RENDER.EXPORT_PROJECT_EDL_TITLE">Export Project to VEGAS…</button>
               <button id="find-moved-videos-btn" data-str="RENDER.FIND_MOVED_BUTTON" data-str-title="RENDER.FIND_MOVED_TITLE">Find Moved Videos</button>
               <button id="vegas-script-install-btn" data-str="RENDER.VEGAS_SCRIPT_BUTTON" data-str-title="RENDER.VEGAS_SCRIPT_TITLE">Add Scripts to VEGAS</button>
+              <!-- #1527: one-off clean-up of folders holding only dodstudio_take.json. -->
+              <button id="tidy-take-folders-btn" data-str="RENDER.TIDY_TAKES_BUTTON" data-str-title="RENDER.TIDY_TAKES_TITLE">Tidy Take Folders…</button>
             </div>
+            <div id="take-tidy-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+            <p id="take-tidy-status" class="combine-plan" aria-live="polite"></p>
+            <button id="take-tidy-cancel-btn" data-str="RENDER.TIDY_TAKES_CANCEL_BUTTON" hidden>Cancel</button>
             <!-- #1514: relink a VEGAS project made before the clips moved. -->
             <div class="action-row" style="margin-top: 4px; align-items: center; gap: 6px;">
               <button id="vegas-relink-export-btn" data-str="RENDER.RELINK_EXPORT_BUTTON" data-str-title="RENDER.RELINK_EXPORT_TITLE">Export VEGAS Relink List…</button>

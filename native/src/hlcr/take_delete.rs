@@ -169,7 +169,7 @@ fn holds_only_our_files_besides(block: &Path, take_folder: &Path) -> Result<bool
     Ok(true)
 }
 
-fn is_link(path: &Path) -> bool {
+pub(crate) fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(true)
@@ -178,7 +178,7 @@ fn is_link(path: &Path) -> bool {
 /// Whether `path` resolves to a folder strictly inside one of
 /// `capture_dirs`. Canonical on both sides, so `..`, a different case or a
 /// junction in the capture path can't place it somewhere it isn't.
-fn strictly_inside(path: &Path, capture_dirs: &[PathBuf]) -> bool {
+pub(crate) fn strictly_inside(path: &Path, capture_dirs: &[PathBuf]) -> bool {
     let Ok(canonical) = path.canonicalize() else {
         return false;
     };
@@ -190,7 +190,7 @@ fn strictly_inside(path: &Path, capture_dirs: &[PathBuf]) -> bool {
 
 /// Whether `path` is itself one of `capture_dirs`: a Destinations folder
 /// configured inside another is never removed as a session folder.
-fn is_a_capture_dir(path: &Path, capture_dirs: &[PathBuf]) -> bool {
+pub(crate) fn is_a_capture_dir(path: &Path, capture_dirs: &[PathBuf]) -> bool {
     let Ok(canonical) = path.canonicalize() else {
         return true;
     };
@@ -359,11 +359,20 @@ pub fn remove_emptied_session(deletion: &TakeDeletion, in_use: impl FnOnce(&Path
     let Some(session) = &deletion.session_folder else {
         return false;
     };
-    if is_link(session) {
+    remove_emptied_folder(session, in_use)
+}
+
+/// Removes `folder` when it is an empty real folder and `in_use` (asked only
+/// once it is found empty) says nothing may still write into it; `true` when
+/// it went. `remove_dir` refuses a folder holding anything, so nothing goes
+/// with it. The caller decides which folder may go at all: this only checks
+/// it is empty, real and unused.
+pub fn remove_emptied_folder(folder: &Path, in_use: impl FnOnce(&Path) -> bool) -> bool {
+    if is_link(folder) {
         return false;
     }
-    let empty = std::fs::read_dir(session).is_ok_and(|mut entries| entries.next().is_none());
-    empty && !in_use(session) && std::fs::remove_dir(session).is_ok()
+    let empty = std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none());
+    empty && !in_use(folder) && std::fs::remove_dir(folder).is_ok()
 }
 
 /// Deletes a take for good: the automatic mode's permanent choice (#644). The
