@@ -9,6 +9,24 @@ pub fn not_a_folder(folder: impl Display) -> String {
     format!("{folder} isn't a folder that can be looked in")
 }
 
+pub fn is_a_link(folder: impl Display) -> String {
+    format!("{folder} is a link or junction; pick the folder it points to")
+}
+
+pub fn record_conflict(folder: impl Display) -> String {
+    format!(
+        "{folder}: another take's record is kept for the same take folder, and this one would replace it, so it was left alone"
+    )
+}
+
+pub fn record_not_read_back(folder: impl Display) -> String {
+    format!(
+        "{folder}: its record in Studio's app data didn't read back the same, so it was left alone"
+    )
+}
+
+pub const CANCELLED: &str = "The look was cancelled.";
+
 pub fn not_a_full_path(folder: impl Display) -> String {
     format!("{folder} isn't a full path")
 }
@@ -59,6 +77,18 @@ mod tests {
 
     #[test]
     fn take_tidy_text_keeps_its_wording() {
+        assert_eq!(
+            is_a_link("f"),
+            "f is a link or junction; pick the folder it points to"
+        );
+        assert_eq!(
+            record_conflict("f"),
+            "f: another take's record is kept for the same take folder, and this one would replace it, so it was left alone"
+        );
+        assert_eq!(
+            record_not_read_back("f"),
+            "f: its record in Studio's app data didn't read back the same, so it was left alone"
+        );
         assert_eq!(not_a_folder("f"), "f isn't a folder that can be looked in");
         assert_eq!(not_a_full_path("f"), "f isn't a full path");
         assert_eq!(

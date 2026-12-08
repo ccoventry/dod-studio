@@ -1055,6 +1055,14 @@ export async function tidyJsonOnlyTakeFolders(root, folders) {
     });
 }
 
+/** Tidy Take Folders (#1527): stops a running look at its next folder. */
+export async function cancelTakeTidyLook() {
+  return invoke("cancel_take_tidy_look")
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_take_tidy_look):", err);
+    });
+}
+
 /** Take pictures (#1069): makes a take stream's frames when they aren't
  *  cached yet and resolves to `{ uri, cached }`, the middle frame as a data
  *  URI. Rejects with "cancelled" when `cancelTakePreviews` stopped it. */

@@ -239,7 +239,7 @@ export const RENDER_STRINGS = {
       ? `No take folder holds only dodstudio_take.json (${checked} folder${checked === 1 ? '' : 's'} looked in).`
       : `No take folder can be tidied (${checked} folder${checked === 1 ? '' : 's'} looked in). ${leftAlone} left alone: ${firstReason}`),
     tidyTakesConfirmTitle: (n) => (n === 1 ? 'Tidy 1 Take Folder' : `Tidy ${n} Take Folders`),
-    tidyTakesConfirmMessage: (n, root) => `${n === 1 ? 'This folder' : `These ${n} folders`} in ${root} hold only dodstudio_take.json. Each one's record (render history, capture rate) is kept in Studio's app data, then the file and the folder are deleted for good, and a session folder left empty goes too.`,
+    tidyTakesConfirmMessage: (n, root, recordsFolder) => `${n === 1 ? 'This folder' : `These ${n} folders`} in ${root} hold only dodstudio_take.json. Each one's record (render history, capture rate) is kept in Studio's app data${recordsFolder ? ` (${recordsFolder})` : ''}, then the file and the folder are deleted for good, and a session folder left empty goes too.`,
     TIDY_TAKES_CONFIRM_FOOTER: 'Folders holding anything else are never touched.',
     tidyTakesLeftAloneFooter: (n) => `${n} more ${n === 1 ? 'folder is' : 'folders are'} left alone; the list says why.`,
     TIDY_TAKES_LEFT_ALONE: 'Left alone',
@@ -247,6 +247,9 @@ export const RENDER_STRINGS = {
     tidyTakesDone: (n, sessions) => `Tidied ${n} take folder${n === 1 ? '' : 's'}${sessions > 0 ? ` and ${sessions} emptied folder${sessions === 1 ? '' : 's'} above them` : ''}; their records are kept in Studio's app data.`,
     tidyTakesFailed: (done, failed, firstError) => `${failed} take folder${failed === 1 ? '' : 's'} not tidied${done > 0 ? ` (${done} tidied)` : ''}: ${firstError}`,
     tidyTakesRefused: (err) => `Couldn't tidy take folders: ${err}`,
+    tidyTakesLeftAlone: (n, first) => `${n} left alone: ${first}`,
+    TIDY_TAKES_LOOK_CANCELLED: 'Stopped looking for take folders. Nothing was changed.',
+    TIDY_TAKES_CANCEL_BUTTON: 'Cancel',
     // #1069: a picture of each take, and its contact sheet.
     TABLE_HEADER_PICTURE: 'Picture',
     TABLE_HEADER_PICTURE_TITLE: 'The middle of each take. Hover for a bigger picture, click for nine frames across the take.',

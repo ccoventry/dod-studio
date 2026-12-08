@@ -26,6 +26,11 @@ struct KeptRecord {
     /// one (two paths could share a hash).
     block_folder: String,
     meta: SessionMeta,
+    /// The take file exactly as it was when Tidy Take Folders removed its
+    /// folder (`take_tidy`, #1527): fields a newer build wrote that this one
+    /// doesn't know survive in it. Carried forward by later `keep`s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original: Option<serde_json::Value>,
 }
 
 /// The block folder a take folder belongs to: HLAE's nested `take0000`'s
@@ -71,13 +76,49 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
 
 /// The record kept for `block_folder`, whether or not the folder exists.
 pub fn read(block_folder: &Path) -> Option<SessionMeta> {
-    let bytes = std::fs::read(record_path(block_folder)?).ok()?;
-    let kept: KeptRecord = serde_json::from_slice(&bytes).ok()?;
-    (path_key(Path::new(&kept.block_folder)) == path_key(block_folder)).then_some(kept.meta)
+    read_kept(block_folder).map(|kept| kept.meta)
 }
 
-/// Keeps `meta` as the record of `block_folder`, replacing any earlier one.
+/// The take file as it was when its folder was tidied, when the record holds
+/// one (`keep_file`).
+pub fn read_original(block_folder: &Path) -> Option<serde_json::Value> {
+    read_kept(block_folder).and_then(|kept| kept.original)
+}
+
+fn read_kept(block_folder: &Path) -> Option<KeptRecord> {
+    #[cfg(test)]
+    if BREAK_READ.with(std::cell::Cell::get) {
+        return None;
+    }
+    let bytes = std::fs::read(record_path(block_folder)?).ok()?;
+    let kept: KeptRecord = serde_json::from_slice(&bytes).ok()?;
+    (path_key(Path::new(&kept.block_folder)) == path_key(block_folder)).then_some(kept)
+}
+
+/// Keeps `meta` as the record of `block_folder`, replacing any earlier one
+/// (and carrying forward the original file an earlier one held).
 pub fn keep(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
+    let original = read_original(block_folder);
+    write_kept(block_folder, meta, original)
+}
+
+/// Keeps `meta` as the record of `block_folder` together with the take
+/// file's own JSON, `original`, so nothing a newer build wrote into the file
+/// is lost when the file goes (#1527).
+pub fn keep_file(
+    block_folder: &Path,
+    meta: &SessionMeta,
+    original: serde_json::Value,
+) -> std::io::Result<()> {
+    write_kept(block_folder, meta, Some(original))
+}
+
+fn write_kept(
+    block_folder: &Path,
+    meta: &SessionMeta,
+    original: Option<serde_json::Value>,
+) -> std::io::Result<()> {
+    use std::io::Write;
     let path = record_path(block_folder).ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -90,14 +131,25 @@ pub fn keep(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
     let kept = KeptRecord {
         block_folder: block_folder.to_string_lossy().into_owned(),
         meta: meta.clone(),
+        original,
     };
     let json = serde_json::to_vec_pretty(&kept)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     // Written beside and renamed over, so a crash mid-write never leaves half
-    // a record where a whole one was.
+    // a record where a whole one was. Flushed to the disk before the rename:
+    // a caller may delete the only other copy straight after (#1527), and a
+    // rename can reach the disk before the data does.
     let partial = path.with_extension("json.partial");
-    std::fs::write(&partial, json)?;
+    let mut file = std::fs::File::create(&partial)?;
+    file.write_all(&json)?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&partial, &path)
+}
+
+/// The folder the records are kept in, for telling the user where they went.
+pub fn store_folder() -> Option<PathBuf> {
+    store_dir()
 }
 
 /// `<store>/<session>/<block>-<hash>.json`, or `None` for a path without a
@@ -153,6 +205,14 @@ fn store_dir() -> Option<PathBuf> {
 #[cfg(test)]
 thread_local! {
     static TEST_STORE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    static BREAK_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Makes every read on this test thread find no record, so a test can show
+/// what a record that doesn't read back stops.
+#[cfg(test)]
+pub(crate) fn break_reads_for_test(broken: bool) {
+    BREAK_READ.with(|b| b.set(broken));
 }
 
 /// Points this test thread's store at `dir`.

@@ -4,9 +4,10 @@
 
 use std::fmt::Display;
 
-/// Refused while a capture batch may still write a block folder that holds
-/// only its `dodstudio_take.json` so far.
-pub const CAPTURE_RUNNING: &str = "A capture is running, and its newest take folder may hold only dodstudio_take.json so far. Tidy take folders once it ends.";
+/// Refused while a capture batch of this Studio runs or a game with HLAE in
+/// it is open: a batch writes into its session folders, and an open game may
+/// be a batch from before a restart.
+pub const CAPTURE_MAY_BE_RUNNING: &str = "A capture may be running (a batch in this Studio, or the game is open with HLAE). Tidy take folders once it ends or the game is closed.";
 
 pub const NOTHING_TO_TIDY: &str = "No folders were picked to tidy.";
 
@@ -38,9 +39,29 @@ pub fn skipped_planned(folder: impl Display) -> String {
     )
 }
 
-pub fn tidied(removed: usize, sessions: usize, records: usize, failed: usize, ms: u128) -> String {
+pub fn look_cancelled(checked: usize, ms: u128) -> String {
+    format!("[take-tidy] the look was cancelled after {checked} folder(s), {ms} ms")
+}
+
+/// What one tidy did, for its end line.
+pub struct TidiedCounts {
+    pub removed: usize,
+    pub sessions: usize,
+    pub records: usize,
+    pub failed: usize,
+    pub left_alone: usize,
+}
+
+pub fn tidied(counts: &TidiedCounts, records_folder: impl Display, ms: u128) -> String {
+    let TidiedCounts {
+        removed,
+        sessions,
+        records,
+        failed,
+        left_alone,
+    } = counts;
     format!(
-        "[take-tidy] removed {removed} take folder(s) and {sessions} emptied folder(s) above them; kept {records} take record(s) in app data; {failed} failed; {ms} ms"
+        "[take-tidy] removed {removed} take folder(s) and {sessions} emptied folder(s) above them; kept {records} take record(s) in {records_folder}; {left_alone} left alone; {failed} failed; {ms} ms"
     )
 }
 
@@ -69,8 +90,26 @@ mod tests {
             "f is in a session a planned capture batch may still write into, so it was left alone"
         );
         assert_eq!(
-            tidied(3, 1, 3, 0, 40),
-            "[take-tidy] removed 3 take folder(s) and 1 emptied folder(s) above them; kept 3 take record(s) in app data; 0 failed; 40 ms"
+            tidied(
+                &TidiedCounts {
+                    removed: 3,
+                    sessions: 1,
+                    records: 3,
+                    failed: 0,
+                    left_alone: 1,
+                },
+                "C:/a/take_records",
+                40
+            ),
+            "[take-tidy] removed 3 take folder(s) and 1 emptied folder(s) above them; kept 3 take record(s) in C:/a/take_records; 1 left alone; 0 failed; 40 ms"
+        );
+        assert_eq!(
+            look_cancelled(7, 3),
+            "[take-tidy] the look was cancelled after 7 folder(s), 3 ms"
+        );
+        assert_eq!(
+            CAPTURE_MAY_BE_RUNNING,
+            "A capture may be running (a batch in this Studio, or the game is open with HLAE). Tidy take folders once it ends or the game is closed."
         );
     }
 }

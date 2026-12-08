@@ -13,10 +13,11 @@ use crate::take_delete_manager::{
     a_capture_may_be_running, capture_dirs, captures_into, planned_take_folders, session_in_use,
 };
 use native::hlcr::take_record::block_folder_of;
-use native::hlcr::take_tidy::{TidyRun, find_json_only_folders, tidy_folders};
+use native::hlcr::take_tidy::{TidyError, TidyRun, find_json_only_folders, tidy_folders};
 use native::log_markdown;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
@@ -30,6 +31,23 @@ pub struct FoundTakeFolders {
     /// Why each folder left alone was, one line each.
     pub left_alone: Vec<String>,
     pub folders_checked: usize,
+    /// Where the records go (app data's `take_records`), so the confirm can
+    /// say where the only copy will be.
+    pub records_folder: String,
+    /// The look was cancelled: nothing to confirm.
+    pub cancelled: bool,
+}
+
+impl FoundTakeFolders {
+    fn cancelled(folders_checked: usize) -> Self {
+        Self {
+            folders: Vec::new(),
+            left_alone: Vec::new(),
+            folders_checked,
+            records_folder: String::new(),
+            cancelled: true,
+        }
+    }
 }
 
 /// What tidying did, for the toast.
@@ -40,6 +58,10 @@ pub struct TidyTakeFoldersResult {
     pub records_kept: usize,
     /// Why each folder that wasn't tidied wasn't, one line each.
     pub failed: Vec<String>,
+    /// Folders deliberately left alone at tidy time (a planned batch's
+    /// session), one line each: not failures.
+    pub left_alone: Vec<String>,
+    pub records_folder: String,
 }
 
 /// The steps a `take_tidy_progress` event names.
@@ -94,8 +116,16 @@ impl Progress {
     }
 }
 
+/// Set by `cancel_take_tidy_look`, checked by the look before each folder.
+/// One look runs at a time (the button is off while one does), so one flag.
+static LOOK_CANCEL: AtomicBool = AtomicBool::new(false);
+
 /// Looks under `root` for take folders holding only `dodstudio_take.json`.
-/// Reads only.
+/// Changes nothing on disk; sends `take_tidy_progress` events and writes
+/// `[take-tidy]` activity-log lines (start, end with counts and time, a
+/// failure). Refused while a capture may be running, so nobody waits for a
+/// look only to be refused at the end. Folders in a session a planned batch
+/// names come back as left alone.
 #[tauri::command]
 pub async fn find_json_only_take_folders(
     app: AppHandle,
@@ -103,44 +133,63 @@ pub async fn find_json_only_take_folders(
     root: String,
 ) -> Result<FoundTakeFolders, String> {
     let protected = capture_dirs(&settings);
+    LOOK_CANCEL.store(false, Ordering::Relaxed);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        refuse_while_capturing(&app)?;
         let started = Instant::now();
         log_markdown(&msg::looking(Path::new(&root).display()));
         let mut progress = Progress::new(app, Step::Looking, 0);
         let mut checked = 0;
-        let plan = find_json_only_folders(Path::new(&root), &protected, |n| {
+        let plan = find_json_only_folders(Path::new(&root), &protected, &LOOK_CANCEL, |n| {
             checked = n;
             progress.report(n, false);
-        })
-        .map_err(|e| {
-            log_markdown(&msg::look_failed(&e));
-            e.to_string()
-        })?;
+        });
         progress.report(checked, true);
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(TidyError::Cancelled) => {
+                log_markdown(&msg::look_cancelled(checked, started.elapsed().as_millis()));
+                return Ok(FoundTakeFolders::cancelled(checked));
+            }
+            Err(e) => {
+                log_markdown(&msg::look_failed(&e));
+                return Err(e.to_string());
+            }
+        };
+        let (folders, planned) = split_off_planned(plan.folders);
+        let left_alone: Vec<String> = plan
+            .left_alone
+            .iter()
+            .map(ToString::to_string)
+            .chain(planned.iter().map(|f| msg::skipped_planned(f.display())))
+            .collect();
         log_markdown(&msg::found(
-            plan.folders.len(),
-            plan.left_alone.len(),
+            folders.len(),
+            left_alone.len(),
             plan.folders_checked,
             started.elapsed().as_millis(),
         ));
         Ok(FoundTakeFolders {
-            folders: plan
-                .folders
-                .iter()
-                .map(|f| f.display().to_string())
-                .collect(),
-            left_alone: plan.left_alone.iter().map(ToString::to_string).collect(),
+            folders: folders.iter().map(|f| f.display().to_string()).collect(),
+            left_alone,
             folders_checked: plan.folders_checked,
+            records_folder: records_folder(),
+            cancelled: false,
         })
     }))
     .await
 }
 
+/// Stops a running look at its next folder; it then resolves as cancelled.
+#[tauri::command]
+pub fn cancel_take_tidy_look() {
+    LOOK_CANCEL.store(true, Ordering::Relaxed);
+}
+
 /// Tidies `folders` (from `find_json_only_take_folders` over the same
 /// `root`): each record kept in app data, the file and folder removed, and
-/// emptied session folders after. Refused while a capture may be running,
-/// since its newest block holds only the file at first; a folder in a session
-/// a planned batch names is left alone.
+/// emptied session folders after. Refused while a capture may be running; a
+/// folder in a session a planned batch names is left alone.
 #[tauri::command]
 pub async fn tidy_json_only_take_folders(
     app: AppHandle,
@@ -153,14 +202,12 @@ pub async fn tidy_json_only_take_folders(
     }
     let protected = capture_dirs(&settings);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        if a_capture_may_be_running(&app) {
-            log_markdown(&msg::failed(msg::CAPTURE_RUNNING));
-            return Err(msg::CAPTURE_RUNNING.to_string());
-        }
+        refuse_while_capturing(&app)?;
         let started = Instant::now();
         let root = PathBuf::from(root);
         log_markdown(&msg::tidying(folders.len(), root.display()));
-        let (folders, planned) = split_off_planned(folders);
+        let (folders, planned) =
+            split_off_planned(folders.into_iter().map(PathBuf::from).collect());
         for folder in &planned {
             log_markdown(&msg::failed(msg::skipped_planned(folder.display())));
         }
@@ -177,10 +224,14 @@ pub async fn tidy_json_only_take_folders(
         }
         let result = result_of(run, &planned);
         log_markdown(&msg::tidied(
-            result.removed,
-            result.sessions_removed,
-            result.records_kept,
-            result.failed.len(),
+            &msg::TidiedCounts {
+                removed: result.removed,
+                sessions: result.sessions_removed,
+                records: result.records_kept,
+                failed: result.failed.len(),
+                left_alone: result.left_alone.len(),
+            },
+            &result.records_folder,
             started.elapsed().as_millis(),
         ));
         Ok(result)
@@ -188,13 +239,30 @@ pub async fn tidy_json_only_take_folders(
     .await
 }
 
-/// The picked folders that may be tidied, and those in a session a planned
-/// capture batch names, which stay.
-fn split_off_planned(folders: Vec<String>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+/// Refuses (and logs) while a capture batch of this Studio runs or a game
+/// with HLAE in it is open: a batch writes into its session folders, and a
+/// game left open may be one Studio isn't watching after a restart (#545).
+fn refuse_while_capturing(app: &AppHandle) -> Result<(), String> {
+    if a_capture_may_be_running(app) {
+        log_markdown(&msg::failed(msg::CAPTURE_MAY_BE_RUNNING));
+        return Err(msg::CAPTURE_MAY_BE_RUNNING.to_string());
+    }
+    Ok(())
+}
+
+/// Where the records go, for the confirm and the log.
+fn records_folder() -> String {
+    native::hlcr::take_record::store_folder()
+        .map(|f| f.display().to_string())
+        .unwrap_or_default()
+}
+
+/// The folders that may be tidied, and those in a session a planned capture
+/// batch names, which stay.
+fn split_off_planned(folders: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let planned = planned_take_folders();
     folders
         .into_iter()
-        .map(PathBuf::from)
         .partition(|folder| !in_planned_session(folder, &planned))
 }
 
@@ -209,17 +277,27 @@ fn result_of(run: TidyRun, planned: &[PathBuf]) -> TidyTakeFoldersResult {
         removed: run.tidied.folders_removed,
         sessions_removed: run.tidied.sessions_removed,
         records_kept: run.tidied.records_kept,
-        failed: planned
+        failed: run.failed.iter().map(ToString::to_string).collect(),
+        left_alone: planned
             .iter()
             .map(|f| msg::skipped_planned(f.display()))
-            .chain(run.failed.iter().map(ToString::to_string))
             .collect(),
+        records_folder: records_folder(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_planned_batch_s_folder_is_left_alone_not_failed() {
+        let planned = vec![PathBuf::from("D:/cap/session_1/dodstudio_chain_01_b0")];
+        let result = result_of(TidyRun::default(), &planned);
+        assert!(result.failed.is_empty());
+        assert_eq!(result.left_alone.len(), 1);
+        assert!(result.left_alone[0].contains("planned capture batch"));
+    }
 
     #[test]
     fn a_folder_in_a_planned_batch_s_session_stays() {

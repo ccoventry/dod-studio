@@ -1,6 +1,8 @@
 use super::*;
 use crate::test_support::Scratch;
 
+static NOT_CANCELLED: AtomicBool = AtomicBool::new(false);
+
 /// A capture folder and the kept-record store, each a scratch folder of the
 /// test's own.
 struct Setup {
@@ -41,7 +43,7 @@ fn write_meta(folder: &Path, fps: i32) {
 }
 
 fn find(root: &Path) -> TidyPlan {
-    find_json_only_folders(root, &[], |_| {}).unwrap()
+    find_json_only_folders(root, &[], &NOT_CANCELLED, |_| {}).unwrap()
 }
 
 fn tidy(folders: &[PathBuf], root: &Path) -> TidyRun {
@@ -247,7 +249,7 @@ fn a_destinations_folder_never_goes_nor_counts_as_a_session() {
     std::fs::create_dir_all(&block).unwrap();
     write_meta(&block, 120);
     let protected = vec![destination.clone(), lone.clone()];
-    let plan = find_json_only_folders(&setup.root(), &protected, |_| {}).unwrap();
+    let plan = find_json_only_folders(&setup.root(), &protected, &NOT_CANCELLED, |_| {}).unwrap();
     assert_eq!(plan.folders, vec![block.clone()]);
     let run = tidy_folders(&plan.folders, &setup.root(), &protected, |_| false, |_| {});
     assert_eq!(run.tidied.folders_removed, 1);
@@ -324,12 +326,12 @@ fn a_take0000_holding_only_the_json_keeps_its_record_under_its_block() {
 #[test]
 fn a_picked_path_that_is_not_a_full_folder_path_fails() {
     assert!(matches!(
-        find_json_only_folders(Path::new("relative"), &[], |_| {}),
+        find_json_only_folders(Path::new("relative"), &[], &NOT_CANCELLED, |_| {}),
         Err(TidyError::NotAFullPath(_))
     ));
     let setup = Setup::new("missing_root");
     assert!(matches!(
-        find_json_only_folders(&setup.capture.join("gone"), &[], |_| {}),
+        find_json_only_folders(&setup.capture.join("gone"), &[], &NOT_CANCELLED, |_| {}),
         Err(TidyError::NotAFolder(_))
     ));
 }
@@ -339,7 +341,7 @@ fn progress_counts_every_folder_looked_in() {
     let setup = Setup::new("progress");
     setup.json_only("session_1", "dodstudio_chain_01_b0", 120);
     let mut seen = Vec::new();
-    find_json_only_folders(&setup.root(), &[], |n| seen.push(n)).unwrap();
+    find_json_only_folders(&setup.root(), &[], &NOT_CANCELLED, |n| seen.push(n)).unwrap();
     assert_eq!(seen, vec![1, 2, 3]);
     let mut done = Vec::new();
     let plan = find(&setup.root());
@@ -351,4 +353,361 @@ fn progress_counts_every_folder_looked_in() {
         |n| done.push(n),
     );
     assert_eq!(done, vec![1]);
+}
+
+/// Makes `link` a directory junction to `target` (no admin rights needed).
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "mklink /J failed");
+}
+
+/// Two `take*` folders in one block, each holding only the file: both
+/// records would be kept under the block, the second replacing the first.
+#[test]
+fn two_take_folders_in_one_block_never_share_one_record() {
+    let setup = Setup::new("two_takes_one_block");
+    let block = setup
+        .capture
+        .join("session_1")
+        .join("dodstudio_chain_01_b0");
+    for (take, fps) in [("take0000", 60), ("take0001", 120)] {
+        std::fs::create_dir_all(block.join(take)).unwrap();
+        write_meta(&block.join(take), fps);
+    }
+    let plan = find(&setup.root());
+    assert!(plan.folders.is_empty(), "{:?}", plan.folders);
+    assert_eq!(plan.left_alone.len(), 2);
+    assert!(
+        plan.left_alone
+            .iter()
+            .all(|e| matches!(e, TidyError::RecordConflict(_)))
+    );
+    // Handed both anyway: the second is refused, and its file stays.
+    let both = [block.join("take0000"), block.join("take0001")];
+    let run = tidy(&both, &setup.root());
+    assert_eq!(run.tidied.folders_removed, 1);
+    assert!(matches!(run.failed[..], [TidyError::RecordConflict(_)]));
+    assert!(block.join("take0001").join(TAKE_FILE).exists());
+    assert_eq!(take_record::read(&block).unwrap().capture_fps, 60);
+}
+
+/// A block holding its own file and a `take0000` holding only its file:
+/// once the `take0000` is tidied, the block holds only its file, and
+/// tidying it would replace the record readers use.
+#[test]
+fn a_block_s_own_file_never_replaces_its_take_s_record() {
+    let setup = Setup::new("block_after_take");
+    let block = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    std::fs::create_dir_all(block.join("take0000")).unwrap();
+    write_meta(&block.join("take0000"), 120);
+    let first = find(&setup.root());
+    assert_eq!(first.folders, vec![block.join("take0000")]);
+    tidy(&first.folders, &setup.root());
+
+    let second = find(&setup.root());
+    assert!(second.folders.is_empty());
+    assert!(matches!(
+        second.left_alone[..],
+        [TidyError::RecordConflict(_)]
+    ));
+    let run = tidy(std::slice::from_ref(&block), &setup.root());
+    assert!(matches!(run.failed[..], [TidyError::RecordConflict(_)]));
+    assert!(block.join(TAKE_FILE).exists());
+    assert_eq!(take_record::read(&block).unwrap().capture_fps, 120);
+}
+
+/// A rerun after a delete that failed finds its own record, the same as
+/// the file: that is no conflict.
+#[test]
+fn a_rerun_keeps_tidying_a_folder_whose_record_is_its_own() {
+    let setup = Setup::new("rerun_own_record");
+    let block = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let meta = take_meta::read_exact(&[block.as_path()]).unwrap().unwrap();
+    take_record::keep(&block, &meta).unwrap();
+    let plan = find(&setup.root());
+    assert_eq!(plan.folders, vec![block.clone()]);
+    assert!(tidy(&plan.folders, &setup.root()).failed.is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_junction_inside_the_picked_folder_is_never_walked_or_tidied() {
+    let setup = Setup::new("junction_inside");
+    let elsewhere = Setup::new("junction_inside_target");
+    let session = elsewhere.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let session = session.parent().unwrap().to_path_buf();
+    let to_session = setup.capture.join("linked_session");
+    let to_block = setup.capture.join("linked_block");
+    junction(&to_session, &session);
+    junction(&to_block, &session.join("dodstudio_chain_01_b0"));
+
+    let plan = find(&setup.root());
+    assert!(plan.folders.is_empty(), "{:?}", plan.folders);
+    assert_eq!(plan.folders_checked, 1, "neither junction was walked");
+    let run = tidy(
+        &[to_block.clone(), to_session.join("dodstudio_chain_01_b0")],
+        &setup.root(),
+    );
+    assert_eq!(run.tidied.folders_removed, 0);
+    assert!(
+        run.failed
+            .iter()
+            .all(|e| matches!(e, TidyError::OutsideRoot { .. }))
+    );
+    assert!(
+        session
+            .join("dodstudio_chain_01_b0")
+            .join(TAKE_FILE)
+            .exists()
+    );
+    std::fs::remove_dir(&to_block).unwrap();
+    std::fs::remove_dir(&to_session).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_junction_as_the_picked_folder_is_refused() {
+    let setup = Setup::new("junction_root");
+    setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let link_parent = Scratch::new("take_tidy_junction_root_link");
+    let link = link_parent.join("picked");
+    junction(&link, &setup.root());
+    let result = find_json_only_folders(&link, &[], &NOT_CANCELLED, |_| {});
+    assert!(matches!(result, Err(TidyError::IsALink(_))));
+    std::fs::remove_dir(&link).unwrap();
+}
+
+#[test]
+fn a_record_that_cannot_be_kept_removes_nothing() {
+    let setup = Setup::new("record_fails");
+    let block = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    // A store that is a file: no record can be written under it.
+    let not_a_folder = setup.capture.join("store_is_a_file");
+    std::fs::write(&not_a_folder, b"x").unwrap();
+    take_record::use_store_for_test(&not_a_folder);
+    let run = tidy(std::slice::from_ref(&block), &setup.root());
+    assert!(matches!(run.failed[..], [TidyError::KeepRecord { .. }]));
+    assert_eq!(run.tidied.records_kept, 0);
+    assert!(block.join(TAKE_FILE).exists());
+}
+
+#[test]
+fn a_record_that_does_not_read_back_stops_the_delete() {
+    let setup = Setup::new("record_not_back");
+    let block = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    take_record::break_reads_for_test(true);
+    let run = tidy(std::slice::from_ref(&block), &setup.root());
+    take_record::break_reads_for_test(false);
+    assert!(matches!(run.failed[..], [TidyError::RecordNotReadBack(_)]));
+    assert!(block.join(TAKE_FILE).exists());
+}
+
+#[test]
+fn a_destinations_folder_handed_to_tidy_is_refused() {
+    let setup = Setup::new("destination_handed");
+    let destination = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let run = tidy_folders(
+        std::slice::from_ref(&destination),
+        &setup.root(),
+        std::slice::from_ref(&destination),
+        |_| false,
+        |_| {},
+    );
+    assert!(matches!(run.failed[..], [TidyError::OutsideRoot { .. }]));
+    assert!(destination.join(TAKE_FILE).exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_destinations_folder_under_another_spelling_never_goes() {
+    let setup = Setup::new("destination_spelling");
+    let destination = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let link_parent = Scratch::new("take_tidy_destination_spelling_link");
+    let spelled = link_parent.join("dest");
+    junction(&spelled, &destination);
+    let protected = vec![spelled.clone()];
+    let plan = find_json_only_folders(&setup.root(), &protected, &NOT_CANCELLED, |_| {}).unwrap();
+    let run = tidy_folders(
+        std::slice::from_ref(&destination),
+        &setup.root(),
+        &protected,
+        |_| false,
+        |_| {},
+    );
+    std::fs::remove_dir(&spelled).unwrap();
+    assert!(plan.folders.is_empty(), "{:?}", plan.folders);
+    assert!(matches!(run.failed[..], [TidyError::OutsideRoot { .. }]));
+    assert!(destination.join(TAKE_FILE).exists());
+}
+
+#[test]
+fn the_picked_folder_stays_when_its_only_block_goes() {
+    let setup = Setup::new("root_stays");
+    let block = setup.capture.join("dodstudio_chain_01_b0");
+    std::fs::create_dir_all(&block).unwrap();
+    write_meta(&block, 60);
+    let run = tidy(&find(&setup.root()).folders, &setup.root());
+    assert_eq!(run.tidied.folders_removed, 1);
+    assert_eq!(run.tidied.sessions_removed, 0);
+    assert!(setup.root().exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_hidden_system_file_beside_the_json_keeps_the_folder() {
+    let setup = Setup::new("hidden_system");
+    let block = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let hidden = block.join("desktop.ini");
+    std::fs::write(&hidden, b"[x]").unwrap();
+    std::process::Command::new("attrib")
+        .args(["+h", "+s"])
+        .arg(&hidden)
+        .status()
+        .unwrap();
+    assert!(find(&setup.root()).folders.is_empty());
+    std::process::Command::new("attrib")
+        .args(["-h", "-s"])
+        .arg(&hidden)
+        .status()
+        .unwrap();
+}
+
+#[test]
+fn a_file_with_fields_this_build_does_not_know_keeps_them() {
+    let setup = Setup::new("unknown_fields");
+    let block = setup
+        .capture
+        .join("session_1")
+        .join("dodstudio_chain_01_b0");
+    std::fs::create_dir_all(&block).unwrap();
+    let mut json = serde_json::to_value(SessionMeta::new("s", 60)).unwrap();
+    json["from_a_newer_build"] = serde_json::json!({ "kept": true });
+    std::fs::write(block.join(TAKE_FILE), serde_json::to_vec(&json).unwrap()).unwrap();
+    let run = tidy(&find(&setup.root()).folders, &setup.root());
+    assert_eq!(run.tidied.folders_removed, 1);
+    let original = take_record::read_original(&block).unwrap();
+    assert_eq!(original["from_a_newer_build"]["kept"], true);
+    // A later update of the record carries the original forward.
+    take_record::keep(&block, &SessionMeta::new("s", 90)).unwrap();
+    assert_eq!(take_record::read_original(&block), Some(original));
+}
+
+#[test]
+fn the_recycle_bin_and_system_folders_are_never_walked() {
+    let setup = Setup::new("system_folders");
+    for system in ["$RECYCLE.BIN", "System Volume Information"] {
+        let inside = setup.capture.join(system).join("$R123456");
+        std::fs::create_dir_all(&inside).unwrap();
+        write_meta(&inside, 60);
+    }
+    let plan = find(&setup.root());
+    assert!(plan.folders.is_empty(), "{:?}", plan.folders);
+    assert_eq!(plan.folders_checked, 1);
+}
+
+#[test]
+fn a_read_only_folder_is_left_alone_with_its_file() {
+    let setup = Setup::new("read_only_folder");
+    let block = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let mut perms = std::fs::metadata(&block).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&block, perms.clone()).unwrap();
+    let plan = find(&setup.root());
+    let run = tidy(std::slice::from_ref(&block), &setup.root());
+    let file_stays = block.join(TAKE_FILE).exists();
+    #[allow(
+        clippy::permissions_set_readonly_false,
+        reason = "undoes the test's own read-only flag so the scratch folder can go"
+    )]
+    perms.set_readonly(false);
+    std::fs::set_permissions(&block, perms).unwrap();
+    assert!(matches!(plan.left_alone[..], [TidyError::ReadOnly(_)]));
+    assert!(matches!(run.failed[..], [TidyError::ReadOnly(_)]));
+    assert!(file_stays);
+}
+
+#[test]
+fn a_cancelled_look_stops_and_reports_cancelled() {
+    let setup = Setup::new("cancelled");
+    setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let cancel = AtomicBool::new(false);
+    let mut seen = 0;
+    let result = find_json_only_folders(&setup.root(), &[], &cancel, |n| {
+        seen = n;
+        cancel.store(true, Ordering::Relaxed);
+    });
+    assert!(matches!(result, Err(TidyError::Cancelled)));
+    assert_eq!(seen, 1, "stopped before the next folder");
+}
+
+/// What the look lists, the tidy takes; what it leaves alone, the tidy
+/// refuses, except that the tidy checks one folder at a time, so of a pair
+/// sharing a block the first may go and the second is refused: still never
+/// one record replacing another.
+#[test]
+fn the_look_and_the_tidy_agree() {
+    let setup = Setup::new("agree");
+    let goes = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let broken = setup
+        .capture
+        .join("session_1")
+        .join("dodstudio_chain_01_b1");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join(TAKE_FILE), b"{").unwrap();
+    let block = setup
+        .capture
+        .join("session_2")
+        .join("dodstudio_chain_01_b0");
+    for (take, fps) in [("take0000", 60), ("take0001", 120)] {
+        std::fs::create_dir_all(block.join(take)).unwrap();
+        write_meta(&block.join(take), fps);
+    }
+    let plan = find(&setup.root());
+    assert_eq!(plan.folders, vec![goes]);
+    let left: Vec<PathBuf> = plan
+        .left_alone
+        .iter()
+        .filter_map(|e| match e {
+            TidyError::Unreadable(f) | TidyError::RecordConflict(f) => Some(f.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(left.len(), 3);
+    let refused = tidy(&left, &setup.root());
+    assert_eq!(refused.tidied.folders_removed, 1, "the first of the pair");
+    assert_eq!(
+        refused.failed.len(),
+        2,
+        "the broken file and the second of the pair"
+    );
+    let taken = tidy(&plan.folders, &setup.root());
+    assert!(taken.failed.is_empty(), "{:?}", taken.failed);
+}
+
+/// A junction inside the picked folder to a block that is also inside it:
+/// it resolves inside, so only the link check stops the tidy from deleting
+/// the real file through it under the junction's name.
+#[cfg(windows)]
+#[test]
+fn a_junction_to_a_folder_inside_the_picked_folder_is_refused() {
+    let setup = Setup::new("junction_inside_to_inside");
+    let block = setup.json_only("session_1", "dodstudio_chain_01_b0", 60);
+    let link = setup
+        .capture
+        .join("session_1")
+        .join("dodstudio_chain_01_b9");
+    junction(&link, &block);
+    let run = tidy(std::slice::from_ref(&link), &setup.root());
+    let file_stays = block.join(TAKE_FILE).exists();
+    let _ = std::fs::remove_dir(&link);
+    assert!(matches!(run.failed[..], [TidyError::OutsideRoot { .. }]));
+    assert!(file_stays);
+    assert_eq!(take_record::read(&link), None);
 }

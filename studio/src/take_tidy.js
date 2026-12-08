@@ -6,7 +6,7 @@
 // each record in app data and the activity-log lines are the backend's
 // (`take_tidy_manager.rs`, `native::hlcr::take_tidy`).
 import { listen as tauriListen } from '@tauri-apps/api/event';
-import { findJsonOnlyTakeFolders, tidyJsonOnlyTakeFolders } from './ipc_bridge.js';
+import { findJsonOnlyTakeFolders, tidyJsonOnlyTakeFolders, cancelTakeTidyLook } from './ipc_bridge.js';
 import { pickPath } from './pick_path.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
@@ -47,7 +47,7 @@ export function confirmContent(found, root) {
     : STRINGS.RENDER.TIDY_TAKES_CONFIRM_FOOTER;
   return {
     title: STRINGS.RENDER.tidyTakesConfirmTitle(n),
-    message: STRINGS.RENDER.tidyTakesConfirmMessage(n, root),
+    message: STRINGS.RENDER.tidyTakesConfirmMessage(n, root, found?.records_folder || ''),
     details: [
       ...folders.map((f) => ({ primary: shortName(f), secondary: f, title: f })),
       ...leftAlone.map((why) => ({ primary: STRINGS.RENDER.TIDY_TAKES_LEFT_ALONE, secondary: why, title: why })),
@@ -67,12 +67,16 @@ export function noneFoundToast(found) {
   };
 }
 
-/** The toast for a finished tidy: `{ message, level }`. */
+/** The toast for a finished tidy: `{ message, level }`. Folders left alone
+ *  on purpose (a planned batch's session) are a warning, not a failure. */
 export function resultToast(result) {
   const removed = result?.removed || 0;
   const failed = result?.failed || [];
+  const leftAlone = result?.left_alone || [];
+  const done = STRINGS.RENDER.tidyTakesDone(removed, result?.sessions_removed || 0);
+  if (failed.length === 0 && leftAlone.length === 0) return { message: done, level: 'success' };
   if (failed.length === 0) {
-    return { message: STRINGS.RENDER.tidyTakesDone(removed, result?.sessions_removed || 0), level: 'success' };
+    return { message: `${done} ${STRINGS.RENDER.tidyTakesLeftAlone(leftAlone.length, leftAlone[0])}`, level: 'warning' };
   }
   return { message: STRINGS.RENDER.tidyTakesFailed(removed, failed.length, failed[0]), level: 'error' };
 }
@@ -84,13 +88,21 @@ export function resultToast(result) {
  * total } | null)` paints the bar, `onBusyChange(busy)` greys the button,
  * and `listen` subscribes to the backend's `take_tidy_progress` events.
  */
-export function createTakeTidy({ pickFolder, find, tidy, confirm, toast, showProgress, onBusyChange, listen }) {
+export function createTakeTidy({ pickFolder, find, tidy, cancel, confirm, toast, showProgress, onBusyChange, onLookingChange, listen }) {
   let running = false;
+  // The step whose events may paint the bar: a late "looking" event that
+  // lands after the look answered must not repaint it under the confirm.
+  let awaitedStep = null;
 
   listen?.('take_tidy_progress', (event) => {
     const { step, done, total } = event?.payload || {};
-    if (running && step) showProgress({ step, done, total });
+    if (running && step && step === awaitedStep) showProgress({ step, done, total });
   });
+
+  function expectStep(step) {
+    awaitedStep = step;
+    onLookingChange?.(step === TIDY_STEP.LOOKING);
+  }
 
   function setRunning(value) {
     running = value;
@@ -98,9 +110,15 @@ export function createTakeTidy({ pickFolder, find, tidy, confirm, toast, showPro
   }
 
   async function lookAndTidy(root) {
+    expectStep(TIDY_STEP.LOOKING);
     showProgress({ step: TIDY_STEP.LOOKING, done: 0, total: 0 });
     const found = await find(root);
+    expectStep(null);
     showProgress(null);
+    if (found?.cancelled) {
+      toast(STRINGS.RENDER.TIDY_TAKES_LOOK_CANCELLED, 'info');
+      return;
+    }
     if (!found?.folders?.length) {
       const none = noneFoundToast(found);
       toast(none.message, none.level, 8000);
@@ -108,6 +126,7 @@ export function createTakeTidy({ pickFolder, find, tidy, confirm, toast, showPro
     }
     const content = confirmContent(found, root);
     if (!(await confirm(content.message, content))) return;
+    expectStep(TIDY_STEP.TIDYING);
     showProgress({ step: TIDY_STEP.TIDYING, done: 0, total: found.folders.length });
     const result = await tidy(root, found.folders);
     const done = resultToast(result);
@@ -124,12 +143,18 @@ export function createTakeTidy({ pickFolder, find, tidy, confirm, toast, showPro
     } catch (err) {
       toast(STRINGS.RENDER.tidyTakesRefused(err), 'error', 8000);
     } finally {
+      expectStep(null);
       showProgress(null);
       setRunning(false);
     }
   }
 
-  return { run, isRunning: () => running };
+  /** Stops a running look; it then answers as cancelled. */
+  function cancelLook() {
+    if (awaitedStep === TIDY_STEP.LOOKING) cancel?.();
+  }
+
+  return { run, cancelLook, isRunning: () => running };
 }
 
 /** Wires the Render tab's button, bar and line. `getCaptureLocations()` gives
@@ -138,6 +163,7 @@ export function startTakeTidy({ getCaptureLocations } = {}) {
   const button = document.querySelector('#tidy-take-folders-btn');
   const bar = document.querySelector('#take-tidy-progress');
   const line = document.querySelector('#take-tidy-status');
+  const cancelButton = document.querySelector('#take-tidy-cancel-btn');
   const takeTidy = createTakeTidy({
     pickFolder: () => pickPath({
       field: 'render.tidy_take_folders',
@@ -148,6 +174,7 @@ export function startTakeTidy({ getCaptureLocations } = {}) {
     }),
     find: findJsonOnlyTakeFolders,
     tidy: tidyJsonOnlyTakeFolders,
+    cancel: cancelTakeTidyLook,
     confirm: themedConfirm,
     toast: showToast,
     showProgress: (progress) => {
@@ -160,8 +187,10 @@ export function startTakeTidy({ getCaptureLocations } = {}) {
       if (line) line.textContent = progressLine(progress.step, progress.done, progress.total);
     },
     onBusyChange: (busy) => { if (button) button.disabled = busy; },
+    onLookingChange: (looking) => { if (cancelButton) cancelButton.hidden = !looking; },
     listen: tauriListen,
   });
   button?.addEventListener('click', () => takeTidy.run());
+  cancelButton?.addEventListener('click', () => takeTidy.cancelLook());
   return takeTidy;
 }

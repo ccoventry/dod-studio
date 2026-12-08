@@ -354,6 +354,7 @@ pub fn run() {
             take_delete_manager::delete_take_folders,
             take_tidy_manager::find_json_only_take_folders,
             take_tidy_manager::tidy_json_only_take_folders,
+            take_tidy_manager::cancel_take_tidy_look,
             take_preview_manager::take_preview_thumb,
             take_preview_manager::take_preview_sheet,
             take_preview_manager::cancel_take_previews,
