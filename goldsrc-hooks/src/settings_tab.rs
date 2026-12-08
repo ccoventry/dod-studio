@@ -895,8 +895,9 @@ mod tests {
 
     /// Every change the hook makes to a demo's picture or sound, each with its
     /// own switch, registered at `0` (#1822, CLAUDE.md "Stock look by
-    /// default"): each with its `NAME` as `commands/install.rs` spells it and
-    /// the setting static it hands the cvar to.
+    /// default"), except the fault fix `lightmap_gamma` (#1933): each with
+    /// its `NAME` as `commands/install.rs` spells it and the setting static it
+    /// hands the cvar to.
     const OPT_IN_FIXES: [(&str, &str, &str); 11] = [
         (
             crate::anim_fix::RECORDED_RESETS_NAME,
@@ -997,6 +998,18 @@ mod tests {
             .map(|(_, d)| *d);
         assert_eq!(start, Some("1"));
         assert!(crate::lightmap_gamma::SETTING.on());
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(
+            source.contains(
+                "letlightmap_gamma=crate::studio_panel::start_value(crate::lightmap_gamma::NAME);\
+                 ifletSome(cvar)=register(crate::lightmap_gamma::NAME,&lightmap_gamma){\
+                 crate::lightmap_gamma::SETTING.set_cvar(cvar);"
+            ),
+            "install.rs registers the dark-first-demo fix at its saved value and hands the cvar to its setting"
+        );
     }
 
     /// How install.rs registers an opt-in fix, whitespace removed: at `"0"`,

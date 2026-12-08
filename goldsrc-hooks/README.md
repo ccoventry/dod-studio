@@ -613,9 +613,19 @@ the fix out of the session for a diagnosis, whatever the cvar says.
 | `src/pov_map_keys.rs` | `ds_hud_ignore_pov_map_keys` | `+map` and `+mapzoom` do nothing while a POV demo plays (#1441): the recorder's presses would cycle the viewer's `_cl_minimap`, and the map never draws in POV playback (#897), so all that shows is the full map's side effects, no crosshair and no flag row, for the rest of the session. Wrapped through the command list, no code patch. | `GOLDSRC_HOOKS_POV_MAP_KEYS=0` |
 | `src/sprite_blend.rs` | `ds_view_fix_dark_sprites` | No dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds; reaches sprites loaded after it is set. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
 | `src/weapon_list.rs` | `ds_hud_hide_weapon_list` | With `hud_fastswitch 1`, no weapon list while a demo plays (#1032). | none |
-| `src/lightmap_gamma.rs` | `ds_map_fix_dark_first_load` | PRE: the session's first demo is not far too dark (#365). Read as a map loads. | `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` |
 | `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
 | `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. | `GOLDSRC_HOOKS_ENV_MODELS=0` |
+
+### Lighting fault fix, on by default (#1933)
+
+The first map of a session is built from the player's own gamma, as every
+later map is, rather than from the engine's built-in table. That fixes a
+fault rather than changing a look, so its cvar is `1` by default
+(CLAUDE.md, "Stock look by default").
+
+| Module | cvar | What `1` does | Session off switch |
+| --- | --- | --- | --- |
+| `src/lightmap_gamma.rs` | `ds_map_fix_dark_first_load` | PRE: the session's first demo has the lighting every later demo has (#365). Read as a map loads. | `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` |
 
 ### Always-on crash guards
 
