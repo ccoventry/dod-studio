@@ -143,6 +143,24 @@ describe('names reused across rename passes (#1526)', () => {
     expect(fromRecord(index)).toEqual([]);
     expect(reusedFromRecord(index)).toEqual([{ path: 'E:/clip.mov', could_be: ['H:/a.mov', 'H:/b.mov'] }]);
   });
+
+  it('only knows the names Find Moved Videos saw: a pass it never scanned leaves no trace (why the docs say scan after each pass)', () => {
+    // Pass 1 renames x to R03 with no scan after it; pass 2 renames x to R04
+    // and y to R03, then Find Moved Videos runs. A .veg saved after pass 1
+    // has x at R03, but nothing Studio kept says R03 was ever x's: the list
+    // maps R03 as y's new file and marks nothing reused.
+    const index = { x: ['u1'], y: ['u2'] };
+    recordRender(index, 'x', render(1, 'E:/x.mov'));
+    recordRender(index, 'y', render(2, 'E:/y.mov'));
+    move(index, 'x', 1, 'H:/R04.mov');
+    move(index, 'y', 2, 'H:/R03.mov');
+    const { moves, reused } = mergeMoves(index, movesFromRecord(index));
+    expect(moves).toEqual([
+      { from: 'E:/x.mov', to: 'H:/R04.mov', why: 'moved' },
+      { from: 'E:/y.mov', to: 'H:/R03.mov', why: 'moved' },
+    ]);
+    expect(reused).toEqual([]);
+  });
 });
 
 describe('the relink list from a project backup', () => {
