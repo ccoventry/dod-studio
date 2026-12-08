@@ -249,4 +249,4 @@ DEBUG
   ds_debug_hang_report_seconds <seconds>
       When the game draws no frame for this long (20 by default), log where it is stuck and save a dump to %APPDATA%\dod-studio\logs\dumps; 0 turns it off. A load that is still loading textures logs a SLOW-LOAD line instead, not a hang.
   ds_debug_hang_test <seconds: 1-120>
-      At the main menu only: stop the game that many seconds on purpose, to check the hang report. Set ds_debug_hang_report_seconds at least 1 s below it first.
+      Only with the launch option -ds_hang_test, at the main menu: stop the game that many seconds on purpose, to check the hang report. Set ds_debug_hang_report_seconds at least 2 s below it first.

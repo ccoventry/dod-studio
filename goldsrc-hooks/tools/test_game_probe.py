@@ -83,6 +83,24 @@ class PlayCommandTests(unittest.TestCase):
                          'playdemo "../Half-Life - X/dod/a"')
 
 
+class HookLogPathTests(unittest.TestCase):
+    """A test run that read the user's own log would report "no crash" for a run
+    that crashed, so the probe reads the folder the game was told to log to."""
+
+    def test_the_log_dir_variable_moves_the_log(self):
+        with mock.patch.dict(game_probe.os.environ, {"DOD_STUDIO_LOG_DIR": "/tests/run1"}):
+            path = game_probe.hook_log_path()
+        self.assertEqual(path.parent, game_probe.Path("/tests/run1"))
+        self.assertTrue(path.name.startswith("dodstudio_goldsrc_hooks_"))
+
+    def test_unset_or_empty_keeps_the_default_folder(self):
+        with mock.patch.dict(game_probe.os.environ):
+            game_probe.os.environ.pop("DOD_STUDIO_LOG_DIR", None)
+            self.assertEqual(game_probe.hook_log_path().parent, game_probe.APPDATA / "logs")
+        with mock.patch.dict(game_probe.os.environ, {"DOD_STUDIO_LOG_DIR": ""}):
+            self.assertEqual(game_probe.hook_log_path().parent, game_probe.APPDATA / "logs")
+
+
 class PreflightTests(unittest.TestCase):
     def test_off_windows_it_refuses_before_any_win32_call(self):
         with mock.patch.object(game_probe, "WINDOWS", False), \

@@ -439,8 +439,10 @@ fn report_hang(
     stack: &mut [u8],
     dumper: Option<&Dumper>,
 ) {
-    let snapshot = handle.and_then(|h| capture(h, stack));
+    // Read before the capture, which takes time, while a test stall that
+    // only just passed the threshold is still on.
     let on_purpose = TEST_STALL.load(Ordering::Relaxed);
+    let snapshot = handle.and_then(|h| capture(h, stack));
     let dumps = if on_purpose { &TEST_DUMPS } else { &REAL_DUMPS };
     let head = format!(
         "HANG: no frame for {:.1} s (engine thread {id}{})",

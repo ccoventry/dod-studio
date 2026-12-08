@@ -13,7 +13,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from hang_names import CALL, JCC, JMP, OTHER, PAD, RET, TABLE_PATH, extent, readable, render  # noqa: E402
+from hang_names import CALL, JCC, JMP, NOP, OTHER, PAD, RET, TABLE_PATH, extent, readable, render  # noqa: E402
 from hw_dll_known import KNOWN  # noqa: E402
 
 
@@ -69,6 +69,17 @@ class ExtentTests(unittest.TestCase):
         # Falling through to the next start stops there.
         self.assertEqual(extent(0x10, 0x12, program({0x10: (1, OTHER, []), 0x11: (1, OTHER, [])})),
                          (0x12, False))
+
+    def test_alignment_nops_inside_a_function_do_not_end_it(self):
+        # 0x10: other; 0x11..0x13: nops aligning the loop head; 0x14: loop body;
+        # 0x16: jcc back to it; 0x18: ret. Anniversary R_DecalInit's shape.
+        code = {0x10: (1, OTHER, []), 0x11: (2, NOP, []), 0x13: (1, NOP, []),
+                0x14: (2, OTHER, []), 0x16: (2, JCC, [0x14]), 0x18: (1, RET, []), 0x19: (1, PAD, [])}
+        self.assertEqual(extent(0x10, 0x30, program(code)), (0x19, False))
+
+    def test_nops_after_a_closing_call_that_run_to_the_limit_still_end_at_the_call(self):
+        code = {0x10: (5, CALL, []), 0x15: (1, NOP, []), 0x16: (2, NOP, [])}
+        self.assertEqual(extent(0x10, 0x18, program(code)), (0x15, True))
 
     def test_code_that_does_not_decode_is_an_error_not_a_guess(self):
         with self.assertRaises(ValueError):

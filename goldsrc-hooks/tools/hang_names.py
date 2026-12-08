@@ -9,7 +9,8 @@ hand-checked `hw.dll` functions (`hw_dll_known.py`'s `KNOWN`, evidence in
 is checked to be a function start the way `name_client_dll.py` finds them.
 Its end is the end of the last instruction reachable from the start, followed
 through branches and switch tables and stopping at `ret`, a `jmp` out, and
-padding (`int3`, `nop`), never past the next start: so a name covers its own
+padding (`int3`), never past the next start, and walking on past `nop`s,
+which can align a loop head inside a function: so a name covers its own
 code, not the padding or a stub after it. Whether that last instruction is a
 `call` (a call that never returns) is written too: only then does a return
 address just past the end belong to the function.
@@ -84,7 +85,7 @@ def readable(export):
 
 
 # What an instruction does to the walk in `extent`.
-RET, JMP, JCC, CALL, PAD, OTHER = "ret", "jmp", "jcc", "call", "pad", "other"
+RET, JMP, JCC, CALL, PAD, NOP, OTHER = "ret", "jmp", "jcc", "call", "pad", "nop", "other"
 
 
 def extent(start, limit, decode):
@@ -94,7 +95,11 @@ def extent(start, limit, decode):
     `decode(address)` gives `(size, kind, targets)` for the instruction there,
     or None when it can't be decoded (a ValueError then). Branch targets inside
     `[start, limit)` are followed; a `ret`, a `jmp` (its targets followed) and
-    padding end a path, and padding is not counted as code.
+    padding (`int3` and the like) end a path, and padding is not counted as
+    code. A `nop` is not counted either, but the walk goes on past it: the
+    compiler aligns loop heads with `nop`s that the code falls through
+    (Anniversary `R_DecalInit`, `PM_RecursiveHullCheck`), so stopping there
+    would leave out the loop and all it reaches.
     """
     seen = {}
     todo = [start]
@@ -107,6 +112,9 @@ def extent(start, limit, decode):
             size, kind, targets = decoded
             if kind == PAD:
                 break
+            if kind == NOP:
+                address += size
+                continue
             seen[address] = (size, kind)
             todo.extend(t for t in targets if start <= t < limit)
             if kind in (RET, JMP):
@@ -130,8 +138,10 @@ def decoder(dll):
         if ins is None:
             return None
         m, ops = ins.mnemonic, ins.op_str
-        if m in ("int3", "nop", "hlt", "ud2"):
+        if m in ("int3", "hlt", "ud2"):
             return ins.size, PAD, []
+        if m == "nop":
+            return ins.size, NOP, []
         if m.startswith("ret"):
             return ins.size, RET, []
         if m == "call":
