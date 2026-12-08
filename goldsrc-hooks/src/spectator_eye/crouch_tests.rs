@@ -159,7 +159,7 @@ fn a_slope_is_taken_out_of_the_step() {
 }
 
 /// `wsod25_ply2_m1_h1_hltv`, icyHOT seanality, the second duck-tap at
-/// 26:42:68 on the viewdemo bar (demo file time 1572.64-1572.71; the bar's
+/// 26:42:68 on the viewdemo bar (demo file time 1572.64-1572.70; the bar's
 /// clock, `svc_time`, is 30.01 s later): standing, the tap's pop (+17.66 in
 /// one snapshot, still the standing hull), then the duck in the air one
 /// snapshot later, the origin 1.13 lower. Against the pop the duck reads as
@@ -173,21 +173,23 @@ fn a_duck_right_after_a_duck_taps_pop_is_in_the_air() {
     ));
 }
 
-/// The smallest pop in #1900's survey, 14.38 units (`wsod25_ply2_m2_h1_hltv`),
+/// The smallest pop from standing in #1900's survey, 14.47 units in a
+/// 0.065 s snapshot (`hltv-ktps5-wk5-gold-saints-over-vs-bandits-half1`),
 /// with a duck after it that reads as a 17.5-unit step: the step test calls
 /// it on the ground, the limit doesn't.
 #[test]
 fn a_duck_after_the_smallest_pop_surveyed_is_in_the_air() {
     assert!(!is_ground_flip(
         Some(snapshot(1.0, 100.0, false)),
-        snapshot(1.035, 114.38, false),
-        snapshot(1.07, 111.26, true)
+        snapshot(1.065, 114.47, false),
+        snapshot(1.13, 111.44, true)
     ));
 }
 
 /// A pop tapped part-way down a steep slope is smaller than 18: here the
 /// slope took 5.6 off it in the same snapshot (the steepest ground crouch
-/// in 40 HLTV halves rose 5.59 in one), and the duck after it, 2.5 lower,
+/// in 40 HLTV halves rose 5.59 in one: `philan_day3_hltv-playoffs-soul_vs_under_harrington_half1`,
+/// soul! stamp at 15:02.24 on the bar), and the duck after it, 2.5 lower,
 /// reads as a 14.9-unit step, inside the step test's tolerance. None was in
 /// the survey; it pins the limit's upper side well under the smallest pop
 /// seen.
@@ -228,8 +230,8 @@ fn a_duck_two_snapshots_after_a_duck_taps_pop_is_in_the_air() {
 
 #[test]
 fn a_crouch_walking_up_or_down_a_slope_is_on_the_ground() {
-    // 5 units a snapshot either way: the most any ground crouch in #1900's
-    // survey moved before its flip.
+    // 5 units a snapshot either way: about the most any ground crouch in
+    // #1900's survey moved before its flip (5.12).
     for rise in [5.0, -5.0] {
         assert!(
             is_ground_flip(
@@ -244,10 +246,9 @@ fn a_crouch_walking_up_or_down_a_slope_is_on_the_ground() {
 
 /// The slowest snapshots in #1900's survey were 0.054 s apart (18.5 a
 /// second): there the steepest slope surveyed (about 160 units a second)
-/// moves the origin 8.6 a snapshot, still a ground crouch, while a pop is as
-/// big as ever and the duck after it is still in the air.
+/// moves the origin 8.6 a snapshot, still a ground crouch.
 #[test]
-fn at_the_slowest_snapshot_rate_surveyed_a_slope_crouch_counts_and_a_pop_does_not() {
+fn at_the_slowest_snapshot_rate_surveyed_a_slope_crouch_is_on_the_ground() {
     for rise in [8.6, -8.6] {
         assert!(
             is_ground_flip(
@@ -258,10 +259,16 @@ fn at_the_slowest_snapshot_rate_surveyed_a_slope_crouch_counts_and_a_pop_does_no
             "{rise}"
         );
     }
+}
+
+/// At the same 0.054 s a pop is as big as ever, so the duck after it is
+/// still in the air.
+#[test]
+fn at_the_slowest_snapshot_rate_surveyed_a_duck_after_a_pop_is_in_the_air() {
     assert!(!is_ground_flip(
         Some(snapshot(1.0, 100.0, false)),
-        snapshot(1.054, 114.4, false),
-        snapshot(1.108, 111.3, true)
+        snapshot(1.054, 114.5, false),
+        snapshot(1.108, 111.5, true)
     ));
 }
 
@@ -619,8 +626,9 @@ fn added_and_games(sim: &mut Sim, t: f32) -> (f32, f32) {
 
 /// `wsod25_ply2_m1_h1_hltv`, icyHOT seanality, 26:41:67-26:42:97 on the
 /// viewdemo bar (#1900), times from demo file time 1571.6 (the bar's clock,
-/// `svc_time`, is 30.01 s later): standing in a doorway, two duck-taps, each followed by a duck held in the air and a
-/// crouched landing; he stands up on the ground between them.
+/// `svc_time`, is 30.01 s later): standing in a doorway, two duck-taps,
+/// each followed by a duck held in the air and a crouched landing; he
+/// stands up on the ground between them.
 const SEANALITY_DUCK_TAPS: [(f32, f32, bool); 40] = [
     (0.0625, -411.97, false),
     (0.0962, -411.97, false),

@@ -69,8 +69,8 @@ const STEP_TOLERANCE: f32 = 3.5;
 /// says. Over 17 HLTV demos and 106 players (#1900) the flips the step test
 /// reads as on the ground split cleanly: 14,163 came after at most 5.12
 /// units of motion (slopes and flat ground), 1,507 after 14.38-20.25, none
-/// in between. Of those 1,507, 1,479 are a duck-tap's pop then the duck in
-/// the air, and 28 come one snapshot after a crouched player stood up on the
+/// in between. Of those 1,507, 1,479 are a duck-tap's pop (14.47-20.25)
+/// then the duck in the air, and 28 come one snapshot after a crouched player stood up on the
 /// ground, small again with no step (going prone fits): not crouches either.
 /// Stand-ups keep the step test alone: the 216 it reads as on the ground
 /// after more than this come at the end of a crouched fall (most of them
@@ -80,10 +80,12 @@ const STEP_TOLERANCE: f32 = 3.5;
 /// pop is 18 units at any rate, but a slope's motion grows with the
 /// interval. The survey's snapshots were 0.009-0.054 s apart (109 down to
 /// 18.5 a second). The steepest ground crouch in a wider survey of 40 HLTV
-/// halves rose 5.59 units in 0.035 s (about 160 a second), 8.6 at 0.054 s,
-/// and a pop tapped part-way down that slope loses up to the same 8.6, so 9
-/// sits between the two at the slowest rate surveyed (the smallest pop seen
-/// was 14.38). Below about 18 snapshots a second a steep slope's crouch
+/// halves rose 5.59 units in 0.035 s (about 160 a second; in
+/// `philan_day3_hltv-playoffs-soul_vs_under_harrington_half1`, soul!
+/// stamp at 15:02.24 on the bar), 8.6 at 0.054 s, and a pop tapped part-way
+/// down that slope loses up to the same 8.6, so 9 sits between the two at
+/// the slowest rate surveyed (the smallest pop from standing seen was
+/// 14.47). Below about 18 snapshots a second a steep slope's crouch
 /// passes the limit and is dropped: the camera then does what the game's
 /// does (the 0.1 s drop, not POV's ease), which is safe.
 /// `crouch_motion_split_over_real_hltv_demos` (ignored) prints this split

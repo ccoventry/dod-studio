@@ -595,9 +595,11 @@ struct MotionSplit {
     dropped: u32,
     dropped_least: f32,
     dropped_most: f32,
-    /// Dropped after a pop from standing, and how many of those then fall
-    /// more than 15 within 0.3 s.
+    /// Dropped after a pop from standing (with the least and the most motion
+    /// before one), and how many of those then fall more than 15 within 0.3 s.
     after_a_pop: u32,
+    pop_least: f32,
+    pop_most: f32,
     then_fall: u32,
     /// Dropped one snapshot after a stand-up, the hull small two back.
     after_a_stand_up: u32,
@@ -608,14 +610,29 @@ struct MotionSplit {
 }
 
 impl MotionSplit {
-    fn of(streams: &[(String, Vec<Snap>)]) -> Self {
-        let mut m = MotionSplit {
+    fn empty() -> Self {
+        MotionSplit {
             dropped_least: f32::MAX,
+            pop_least: f32::MAX,
             ..Default::default()
-        };
+        }
+    }
+
+    fn of(streams: &[(String, Vec<Snap>)]) -> Self {
+        let mut m = MotionSplit::empty();
         for (_, s) in streams {
             for k in 1..s.len() {
-                if s[k].small == s[k - 1].small || !step_test_alone(s, k) {
+                if s[k].small == s[k - 1].small {
+                    continue;
+                }
+                // The copy must accept every flip the real test does, or the
+                // survey stops counting what the ease reads.
+                assert!(
+                    !ground_flip_at(s, k) || step_test_alone(s, k),
+                    "step_test_alone no longer matches is_ground_flip at {:.2}",
+                    s[k].t
+                );
+                if !step_test_alone(s, k) {
                     continue;
                 }
                 let motion = motion_before_flip(s, k).abs();
@@ -637,6 +654,8 @@ impl MotionSplit {
                     m.after_a_stand_up += 1;
                 } else {
                     m.after_a_pop += 1;
+                    m.pop_least = m.pop_least.min(motion);
+                    m.pop_most = m.pop_most.max(motion);
                     m.then_fall += u32::from(falls_after(s, k));
                 }
             }
@@ -652,6 +671,8 @@ impl MotionSplit {
         self.dropped_least = self.dropped_least.min(o.dropped_least);
         self.dropped_most = self.dropped_most.max(o.dropped_most);
         self.after_a_pop += o.after_a_pop;
+        self.pop_least = self.pop_least.min(o.pop_least);
+        self.pop_most = self.pop_most.max(o.pop_most);
         self.then_fall += o.then_fall;
         self.after_a_stand_up += o.after_a_stand_up;
         self.kept_then_fall += o.kept_then_fall;
@@ -661,7 +682,7 @@ impl MotionSplit {
     fn print(&self, label: &str, interval: Option<f32>) {
         let interval = interval.map_or(String::new(), |i| format!("{i:.4} s"));
         println!(
-            "{label}\t{interval}\t{}\t{}\t{:.2}\t{}\t{:.2}-{:.2}\t{}\t{}\t{}\t{}\t{}",
+            "{label}\t{interval}\t{}\t{}\t{:.2}\t{}\t{:.2}-{:.2}\t{}\t{:.2}-{:.2}\t{}\t{}\t{}\t{}",
             self.downs,
             self.kept,
             self.kept_most,
@@ -673,6 +694,12 @@ impl MotionSplit {
             },
             self.dropped_most,
             self.after_a_pop,
+            if self.after_a_pop == 0 {
+                0.0
+            } else {
+                self.pop_least
+            },
+            self.pop_most,
             self.then_fall,
             self.after_a_stand_up,
             self.kept_then_fall,
@@ -692,14 +719,11 @@ impl MotionSplit {
 #[ignore]
 fn crouch_motion_split_over_real_hltv_demos() {
     let folders = demo_folders();
-    let mut total = MotionSplit {
-        dropped_least: f32::MAX,
-        ..Default::default()
-    };
+    let mut total = MotionSplit::empty();
     let (mut demos, mut players) = (0, vec![]);
     println!(
         "demo\tsnapshot interval\tflips the step test reads as crouches\tkept\tmost motion kept\
-         \tdropped\tmotion dropped\tafter a pop\tthen fall\tafter a stand-up\tkept, then fall\
+         \tdropped\tmotion dropped\tafter a pop\tmotion before a pop\tthen fall\tafter a stand-up\tkept, then fall\
          \tstand-ups past the limit"
     );
     for name in DEMOS.iter().chain(&MOTION_SURVEY_EXTRA) {

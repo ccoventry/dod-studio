@@ -242,10 +242,11 @@ players for the POV curve alone. On-ground crouches with the key held 0.7 s:
   barely moves the origin, so against that motion it reads as an 18-unit
   step. A flip into the small hull after more than 9 units of motion in the
   snapshot before it is never read as on the ground (#1900): over 17 HLTV
-  demos the ground crouches came after at most 5.12, the pops 14.38-20.25.
+  demos the ground crouches came after at most 5.12, the pops from standing 14.47-20.25.
   The limit is per snapshot, so it depends on the demo's snapshot rate: the
   survey's snapshots were 0.009-0.054 s apart, and the steepest slope
-  crouch in 40 HLTV halves (5.59 units in 0.035 s) moves 8.6 at 0.054 s.
+  crouch in 40 HLTV halves (5.59 units in 0.035 s, `philan_day3_hltv-playoffs-soul_vs_under_harrington_half1`, soul! stamp at 15:02.24 on the bar)
+  moves 8.6 at 0.054 s.
   Below about 18 snapshots a second such a crouch passes 9 and gets the
   game's own camera instead of the ease, which is safe.
   `crouch_motion_split_over_real_hltv_demos` (ignored, in
@@ -467,9 +468,10 @@ test in the repo.)
 
 The look-ahead lists only the flips the crouch ease reads as on the ground,
 with the same test, so a duck-tap's duck (`docs/goldsrc_dod_quirks.md`) is
-not eased toward. Before #1900 it was: the camera sank the full 22 units
-over the 0.4 s before the duck while the player still stood, for 1,479 of
-the 15,670 listed crouches over 17 HLTV demos (9.4%; 28 more were a
+not eased toward. Before #1900 it was: of the 15,670 crouches the file
+listed over 17 HLTV demos, 1,479 (9.4%) were such ducks, and the camera
+eased toward each one he had stood still before, sinking the full 22 units
+over the 0.4 s before the duck while he still stood (28 more were a
 crouched player going small again one snapshot after standing up, with no
 step, which is not a crouch either). Rejecting a listed crouch whose origin
 then falls more than 15 units within 0.3 s, which the look-ahead could see,
