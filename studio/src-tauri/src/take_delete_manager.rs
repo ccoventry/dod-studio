@@ -91,21 +91,29 @@ pub(crate) fn capture_dirs(settings: &SettingsManager) -> Vec<PathBuf> {
 /// Studio restart, #545, and the reopened Studio isn't watching it: the same
 /// check the catch-up waits on), or a manifest still "planned" names it.
 pub(crate) fn session_in_use(app: &AppHandle, session: &Path) -> bool {
+    a_capture_may_be_running(app) || planned_capture_into(session)
+}
+
+/// Whether a capture batch may be writing anywhere: this Studio's, or a game
+/// with HLAE in it (a batch outlives a Studio restart, #545).
+pub(crate) fn a_capture_may_be_running(app: &AppHandle) -> bool {
     use tauri::Manager;
     app.state::<crate::capture_manager::CaptureManager>()
         .is_running()
         || !crate::batch_catch_up::games_that_may_be_capturing().is_empty()
-        || {
-            let planned =
-                crate::manifest_file::read_planned_in(&crate::manifest_file::manifests_dir());
-            captures_into(
-                planned
-                    .iter()
-                    .flat_map(|m| &m.blocks)
-                    .map(|b| b.take_folder.as_path()),
-                session,
-            )
-        }
+}
+
+/// Whether a manifest still "planned" (its batch never reached an outcome)
+/// captures into `session`.
+pub(crate) fn planned_capture_into(session: &Path) -> bool {
+    let planned = crate::manifest_file::read_planned_in(&crate::manifest_file::manifests_dir());
+    captures_into(
+        planned
+            .iter()
+            .flat_map(|m| &m.blocks)
+            .map(|b| b.take_folder.as_path()),
+        session,
+    )
 }
 
 /// Whether any of `take_folders` (the blocks of manifests whose batch never
