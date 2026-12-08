@@ -367,6 +367,7 @@ mod hint_panel;
 mod hlae_window;
 mod hltv_fov;
 mod hltv_messages;
+mod hltv_print_fix;
 mod hud_sprite_edges;
 mod hud_sprite_lod;
 mod hud_sprites;
@@ -549,6 +550,11 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         env_flag("GOLDSRC_HOOKS_HULL_TRACE_GUARD", true),
         Ordering::Relaxed,
     );
+    // A crash fix rather than a capture setting, so on unless asked not to.
+    hltv_print_fix::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_HLTV_PRINT_FIX", true),
+        Ordering::Relaxed,
+    );
     // Only reads, when a demo has already stopped on a damaged frame, so on
     // unless asked not to.
     demo_damage::ENABLED.store(
@@ -712,6 +718,8 @@ fn install_fixes() {
     particle_hide::reinstall_if_used();
     // hw.dll is loaded for the whole session, so once is enough.
     hull_trace_guard::install();
+    // hw.dll, once; before the first demo, whose text it prints (#1851).
+    hltv_print_fix::install();
     // hw.dll, once; before the first demo, which is the one it may catch.
     demo_damage::install();
     // Before any map loads, so before the first demo's InitHUD.
