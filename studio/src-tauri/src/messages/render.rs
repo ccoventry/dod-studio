@@ -104,6 +104,57 @@ fn size_token(bytes: u64) -> String {
     }
 }
 
+/// The longest custom argument text one log line prints in full.
+const CUSTOM_ARGS_LOG_MAX: usize = 400;
+
+/// The user's custom FFmpeg arguments as the render reads them: split on
+/// whitespace and joined by single spaces, so the same arguments typed with
+/// other spacing or a line break hash the same and cannot break a log line.
+fn normalized_custom_args(args: &str) -> String {
+    args.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A short stable id (8 hex characters, FNV-1a) for custom arguments, so two
+/// custom encodes can be told apart in the log (#1886). Hashes the user's
+/// argument text, never a per-take expanded command, so every take of one
+/// custom setup shares it.
+pub fn custom_args_hash(args: &str) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in normalized_custom_args(args).bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    format!("{hash:08x}")
+}
+
+/// What follows `codec=` on a take line: the codec id, and for Custom also
+/// `args=<hash>` (#1886). Other codecs are unchanged, and a parser that reads
+/// the first word after `codec=` still gets `custom`.
+pub fn codec_label(codec_id: &str, custom_args: &str) -> String {
+    if codec_id == "custom" {
+        format!("custom args={}", custom_args_hash(custom_args))
+    } else {
+        codec_id.to_string()
+    }
+}
+
+/// Maps a custom-arguments hash to the arguments, logged once the first time
+/// a render with them ends (#1886). Cut to a safe length, with its full
+/// length said.
+pub fn custom_args_defined(args: &str) -> String {
+    let normalized = normalized_custom_args(args);
+    let shown: String = normalized.chars().take(CUSTOM_ARGS_LOG_MAX).collect();
+    let cut = if shown.len() < normalized.len() {
+        format!(" (cut, {} bytes in all)", normalized.len())
+    } else {
+        String::new()
+    };
+    format!(
+        "[render] custom codec args={}: {shown}{cut}",
+        custom_args_hash(args)
+    )
+}
+
 /// A finished render's line: the old start, then which codec rendered it
 /// and its numbers (#1864).
 pub fn take_finished(
@@ -408,6 +459,75 @@ mod tests {
             unknown,
             "[render-take-failed] job j base_name=b codec=h264 error=e"
         );
+    }
+
+    #[test]
+    fn custom_args_hash_is_stable_and_tells_arguments_apart() {
+        let a = custom_args_hash("-c:v libx264 -crf 18");
+        assert_eq!(a.len(), 8);
+        assert_eq!(a, custom_args_hash("-c:v libx264 -crf 18"));
+        assert_eq!(a, custom_args_hash("  -c:v   libx264\n-crf 18 "));
+        assert_ne!(a, custom_args_hash("-c:v libx264 -crf 20"));
+        assert_ne!(a, custom_args_hash("-crf 18 -c:v libx264"));
+        assert_eq!(custom_args_hash(""), custom_args_hash("   "));
+        assert_ne!(
+            custom_args_hash("-metadata t=\"é\""),
+            custom_args_hash("-metadata t=e")
+        );
+        // Pinned so a change to the hash is a deliberate one.
+        assert_eq!(custom_args_hash(""), "811c9dc5");
+    }
+
+    #[test]
+    fn codec_label_adds_the_hash_only_for_custom() {
+        assert_eq!(codec_label("prores", "-crf 1"), "prores");
+        let label = codec_label("custom", "-crf 1");
+        assert_eq!(label, format!("custom args={}", custom_args_hash("-crf 1")));
+    }
+
+    #[test]
+    fn take_lines_for_custom_keep_codec_first_and_the_error_last() {
+        let label = codec_label("custom", "-crf 1");
+        let failed = take_failed("j", "b", "boom", &label, &RenderStats::default());
+        assert_eq!(
+            failed,
+            format!(
+                "[render-take-failed] job j base_name=b codec=custom args={} error=boom",
+                custom_args_hash("-crf 1")
+            )
+        );
+        let done = take_finished(
+            "j",
+            Some(1),
+            "D:/t",
+            "b",
+            "c",
+            &label,
+            &stats(1_000, None, 1_000),
+        );
+        assert!(
+            done.contains(&format!(
+                " codec=custom args={} took=",
+                custom_args_hash("-crf 1")
+            )),
+            "{done}"
+        );
+    }
+
+    #[test]
+    fn the_definition_line_maps_hash_to_arguments_on_one_line() {
+        let line = custom_args_defined("-c:v libx264\n-crf 18");
+        assert_eq!(
+            line,
+            format!(
+                "[render] custom codec args={}: -c:v libx264 -crf 18",
+                custom_args_hash("-c:v libx264 -crf 18")
+            )
+        );
+        assert!(!line.contains('\n'));
+        let long = custom_args_defined(&"x ".repeat(500));
+        assert!(long.contains("(cut, 999 bytes in all)"), "{long}");
+        assert!(long.len() < 500);
     }
 
     #[test]
