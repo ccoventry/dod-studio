@@ -1,9 +1,39 @@
 // render_scan_summary.js
 // What Scan for Takes says once it has merged into the queue (#772): how
-// many takes are new, how many rows were refreshed, how many are gone.
-// `summary` is the backend's ScanMergeSummary. Pure.
+// many takes are new, how many rows were refreshed, how many are gone, and
+// which refusal is not about the folders. `summary` is the backend's
+// ScanMergeSummary. Pure.
 
 import { STRINGS } from './strings.js';
+import { JOB_STATUS } from './render_jobs.js';
+import { queueIsClearing } from './render_clear_refusals.js';
+
+/**
+ * `{ toast, level, atFolders, status, statusState }` for a scan that failed.
+ * A folder problem is an error, also shown at the folder field (`atFolders`),
+ * with the status line in the error colour (`statusState`). Clear Queue's
+ * refusal is a warning in its own words, with its own status line in the
+ * plain colour, as nothing is wrong with the folders.
+ */
+export function scanFailureMessage(err) {
+  // Clear Queue stopping the batch (#1881): nothing is wrong with the folders.
+  if (queueIsClearing(err)) {
+    return {
+      toast: String(err?.message || err),
+      level: 'warning',
+      atFolders: false,
+      status: STRINGS.RENDER.STATUS_SCAN_REFUSED_CLEARING,
+      statusState: null,
+    };
+  }
+  return {
+    toast: STRINGS.RENDER.scanDirError(err),
+    level: 'error',
+    atFolders: true,
+    status: STRINGS.RENDER.STATUS_SCAN_FAILED,
+    statusState: JOB_STATUS.ERROR,
+  };
+}
 
 /**
  * `{ toast, level, status }` for a finished scan. Nothing found and nothing

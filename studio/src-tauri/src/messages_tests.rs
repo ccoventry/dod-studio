@@ -1,5 +1,47 @@
 use super::*;
 
+/// The words studio/src/render_clear_refusals.js matches for the constant
+/// `name`, read from the file: the one line holding `name = /^...`.
+fn frontend_refusal_words(name: &str) -> String {
+    let js = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/render_clear_refusals.js"),
+    )
+    .unwrap();
+    let line = js
+        .lines()
+        .find(|l| l.contains(&format!("{name} = /^")))
+        .unwrap_or_else(|| panic!("render_clear_refusals.js defines {name}"));
+    let start = line.find("/^").unwrap() + 2;
+    let end = line.rfind("/i").unwrap();
+    line[start..end].to_string()
+}
+
+#[test]
+fn the_clear_queue_refusal_starts_with_the_words_the_frontend_matches() {
+    let words = frontend_refusal_words("CLEAR_QUEUE_WORDS");
+    assert!(!words.is_empty());
+    assert!(
+        RENDER_QUEUE_CLEARING.to_lowercase().starts_with(&words),
+        "RENDER_QUEUE_CLEARING must start with `{words}` (studio/src/render_clear_refusals.js)"
+    );
+    assert!(!RENDER_QUEUE_CLEARING.contains("already in progress"));
+}
+
+#[test]
+fn the_start_emptied_refusal_starts_with_the_words_the_frontend_matches() {
+    let words = frontend_refusal_words("START_EMPTIED_WORDS");
+    assert!(!words.is_empty());
+    assert!(
+        RENDER_START_EMPTIED_BY_CLEAR
+            .to_lowercase()
+            .starts_with(&words),
+        "RENDER_START_EMPTIED_BY_CLEAR must start with `{words}` (studio/src/render_clear_refusals.js)"
+    );
+    // A Render While Capturing clip emptied this way is rendered only by a
+    // new scan, so the message says how.
+    assert!(RENDER_START_EMPTIED_BY_CLEAR.contains("Scan for Takes"));
+}
+
 #[test]
 fn dropped_when_patched_lists_each_command_or_says_nothing() {
     assert_eq!(dropped_when_patched(&[]), None);

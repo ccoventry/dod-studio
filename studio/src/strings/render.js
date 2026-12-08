@@ -5,6 +5,7 @@ export const RENDER_STRINGS = {
   // ── Render Studio panel + render_pane.js ─────────────────────────────────
   RENDER: {
     resetJobFailed: (err) => `Could not reset the render job: ${err}`,
+    resetJobsFailed: (err) => `Could not retry the render jobs: ${err}`,
     removeJobFailed: (err) => `Could not remove the render job: ${err}`,
     PANEL_TITLE: 'Render Studio',
     CODEC_LABEL: 'Codec:',
@@ -323,6 +324,8 @@ export const RENDER_STRINGS = {
     NO_RENDER_TAKES_DETECTED: 'No render takes detected.',
     scanDirError: (err) => `Error scanning render directories: ${err}`,
     STATUS_SCAN_FAILED: 'Status: Scan failed',
+    // A scan Clear Queue refused while it stops the batch (#1881).
+    STATUS_SCAN_REFUSED_CLEARING: 'Status: Scan not added — Clear Queue is stopping the render batch',
     INITIALIZING_RENDER_BATCH: 'Initializing render batch...',
     RENDER_BATCH_QUEUED: 'Render batch queued successfully!',
     renderBatchError: (err) => `Error executing render batch: ${err}`,
@@ -449,7 +452,7 @@ export const RENDER_STRINGS = {
       `Waiting for renders to free ${short || 'room'} for the next clip${minutes ? ` (about ${minutes} min)` : ''}`,
     stoppedToast: (clip, reason) =>
       `The batch stopped before clip ${clip}: ${reason}. The clips recorded so far are kept.`,
-    queueFailed: (err) => `Couldn't queue a recorded clip for rendering: ${err}`,
+    renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {

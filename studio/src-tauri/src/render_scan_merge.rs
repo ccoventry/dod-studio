@@ -3,17 +3,22 @@
 // Scan for Takes merges into the queue (#772) instead of replacing it, so it
 // works while a batch is queued or rendering. A child module of
 // render_manager (declared there with `#[path]`): it works on the job rows
-// that module keeps private. Pure: everything that touches the disk (the
-// folder walk, each take's history, whether a folder is gone) is done before
-// the merge, off the jobs lock, and handed in.
+// that module keeps private. The merge is pure: everything that touches the
+// disk (the folder walk, each take's history, whether a folder is gone) is
+// done before it, off the jobs lock, and handed in; `merge_into_list` applies
+// it to the list.
 
-use super::{HistoryEntry, RenderJobRuntime, attempt_stream};
-use native::hlcr::config::RenderCodec;
+use super::autosave::write_autosave_to;
+use super::{HistoryEntry, RenderJobRuntime, RenderManager, attempt_stream};
+use lock_recover::lock_or_recover;
+use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
+use native::log_markdown;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One take stream the scan found, with what the disk says about it.
 pub(super) struct ScannedTake {
@@ -190,6 +195,49 @@ pub(super) fn merge_scan(
     }
 
     (merged, summary)
+}
+
+impl RenderManager {
+    /// Applies a scan to the list with [`merge_scan`] and rewrites the
+    /// recovery file at `autosave`, returning the summary and whether the
+    /// list is now empty. The merge and the rewrite share one jobs lock, so
+    /// the scheduler can neither start a row mid-merge nor tear the file down
+    /// between the two (see its end check). The merge works on a copy and the
+    /// list is swapped only once it returns: taking the list out instead
+    /// would leave it empty under a poisoned lock if the merge panicked, and
+    /// the next lock_or_recover would read "nothing queued" while a render
+    /// still runs. A copy of a few hundred rows per scan is cheap.
+    ///
+    /// Refused, with nothing changed, while Clear Queue stops the batch: a
+    /// row added then would be cancelled and cleared with the rest, which is
+    /// how a Render While Capturing clip was lost with no message (#1881).
+    /// Checked in the same lock that Clear Queue's mark is set under.
+    pub(super) fn merge_into_list(
+        &self,
+        autosave: &Path,
+        scanned: Vec<ScannedTake>,
+        gone_folders: &HashSet<String>,
+        settings: &NewJobSettings,
+        config: &RenderConfig,
+    ) -> Result<(ScanMergeSummary, bool), String> {
+        let mut guard = lock_or_recover(&self.jobs);
+        if self.clearing.load(Ordering::SeqCst) {
+            drop(guard);
+            log_markdown(&crate::messages::render::scan_refused_while_clearing(
+                scanned.len(),
+            ));
+            return Err(crate::messages::RENDER_QUEUE_CLEARING.to_string());
+        }
+        let mut next_id = self.next_job_id.load(Ordering::SeqCst);
+        let (merged, summary) =
+            merge_scan(guard.clone(), scanned, gone_folders, settings, &mut next_id);
+        self.next_job_id.store(next_id, Ordering::SeqCst);
+        *guard = merged;
+        if !guard.is_empty() {
+            write_autosave_to(autosave, &self.render_session, &guard, config);
+        }
+        Ok((summary, guard.is_empty()))
+    }
 }
 
 #[cfg(test)]
