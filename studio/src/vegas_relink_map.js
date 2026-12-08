@@ -31,9 +31,12 @@ function allRenders(takeIndex) {
 
 const renderId = (takeKey, render) => `${takeKey}\u0000${render.started_unix_ms}\u0000${render.stream}`;
 
-/** A candidate move. `mover` is the render whose file `to` is (see `mergeMoves`). */
+/** A candidate move. `mover` is the render whose file `to` is (see
+ *  `mergeMoves`); its size, when Studio knows it, lets the script check the
+ *  file there is that video (#1526). */
 function candidate(from, to, why, takeKey, mover) {
-  return { from, to, why, moverId: renderId(takeKey, mover) };
+  const size = Number.isFinite(mover.output_size_bytes) && mover.output_size_bytes > 0 ? mover.output_size_bytes : null;
+  return { from, to, why, moverId: renderId(takeKey, mover), size };
 }
 
 /** One move per path the project's renders were moved from (`moved_from`). */
@@ -94,7 +97,8 @@ export function movesFromBackup(takeIndex, backupText) {
  * the project had (a backup's unmatched renders): a clip at a path one of
  * them had may be that render, so that path is reused too.
  *
- * Returns `{ moves: [{ from, to, why }], reused: [{ path, could_be: [...] }] }`.
+ * Returns `{ moves: [{ from, to, why, size_bytes? }], reused: [{ path, could_be: [...] }] }`:
+ * `size_bytes` is the size Studio recorded for the video at `to`.
  */
 export function mergeMoves(takeIndex, candidates, alsoHad = []) {
   // Every video each path has held: renders by their id, gone ones by a tag.
@@ -125,7 +129,11 @@ export function mergeMoves(takeIndex, candidates, alsoHad = []) {
     const key = pathKey(move.from);
     const who = [...hadBy.get(key)];
     if (who.length === 1) {
-      if (!moves.has(key)) moves.set(key, { from: move.from, to: move.to, why: move.why });
+      if (!moves.has(key)) {
+        const written = { from: move.from, to: move.to, why: move.why };
+        if (move.size !== null && move.size !== undefined) written.size_bytes = move.size;
+        moves.set(key, written);
+      }
       return;
     }
     if (reused.has(key)) return;

@@ -1,13 +1,17 @@
 /**
- * Tests for the relink script's matching (EntryPoint.PlanFor and the list
- * and clip-list handling around it, #1514, #1526), which need no VEGAS to run.
- * Built and run by vegas\tests\run.ps1 with the script, against VEGAS's own
- * ScriptPortal.Vegas.dll (the script's other code needs it to compile); exits
- * non-zero when a case fails.
+ * Tests for the relink script's matching (EntryPoint.PlanFor, PlansFor and
+ * the list, list-choice, clip-list and end-box handling around them, #1514,
+ * #1526), which need no VEGAS to run. Built and run by vegas\tests\run.ps1
+ * with the script, against VEGAS's own ScriptPortal.Vegas.dll (the script's
+ * other code needs it to compile); exits non-zero when a case fails. The
+ * clip-list file cases write only under a fresh folder in %TEMP%.
  */
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
 
 public static class RelinkMatchTest
 {
@@ -29,6 +33,7 @@ public static class RelinkMatchTest
 
     static readonly Predicate<string> AllThere = delegate(string p) { return true; };
     static readonly Predicate<string> NoneThere = delegate(string p) { return false; };
+    static readonly Converter<string, long> NoSizes = delegate(string p) { return -1L; };
 
     /// Only these files are on disk.
     static Predicate<string> Only(params string[] paths)
@@ -45,6 +50,18 @@ public static class RelinkMatchTest
         return items == null ? "null" : string.Join("|", items.ToArray());
     }
 
+    static List<string> L(params string[] items)
+    {
+        return new List<string>(items);
+    }
+
+    static string Outcomes(List<EntryPoint.Plan> plans)
+    {
+        List<string> names = new List<string>();
+        foreach (EntryPoint.Plan p in plans) names.Add(p.Outcome.ToString());
+        return string.Join("|", names.ToArray());
+    }
+
     const string MAP = @"{
   ""format"": ""dodstudio-relink-map"",
   ""version"": 1,
@@ -52,7 +69,6 @@ public static class RelinkMatchTest
     { ""from"": ""E:\\Unsorted\\dyelife_row11.mov"", ""to"": ""H:\\Armory\\dyelife.mov"", ""why"": ""moved"" },
     { ""from"": ""D:/clips/old_take.mov"", ""to"": ""D:\\clips\\old_take_2.mov"", ""why"": ""some-future-reason"" },
     { ""from"": ""C:\\a.mov"", ""to"": ""C:\\b.mov"", ""why"": ""moved"" },
-    { ""from"": ""C:\\b.mov"", ""to"": ""C:\\c.mov"", ""why"": ""moved"" },
     { ""from"": ""C:\\loop1.mov"", ""to"": ""C:\\loop2.mov"" },
     { ""from"": ""C:\\loop2.mov"", ""to"": ""C:\\loop1.mov"" },
     { ""from"": """", ""to"": ""C:\\nothing.mov"" },
@@ -60,6 +76,9 @@ public static class RelinkMatchTest
   ],
   ""added_later"": true
 }";
+
+    // A later export after b.mov moved on to c.mov.
+    const string LATER = @"{ ""format"": ""dodstudio-relink-map"", ""moves"": [ { ""from"": ""C:\\b.mov"", ""to"": ""C:\\c.mov"" } ] }";
 
     // Studio's list after two rename passes (#1526): pass 1 named x, y, z
     // R02, R03, R01; pass 2 gave x the R03 y had and y R04. R03 is reused.
@@ -95,9 +114,13 @@ public static class RelinkMatchTest
     {
         BasicMatching();
         RenamePasses();
+        MergesHeld();
+        Sizes();
         ListsThatDisagree();
+        ChoosingLists();
         StaleLists();
         ClipLists();
+        ClipListFiles();
         EndBox();
         Console.WriteLine(failures == 0 ? "all passed" : failures + " failed");
         return failures == 0 ? 0 : 1;
@@ -106,7 +129,7 @@ public static class RelinkMatchTest
     static void BasicMatching()
     {
         EntryPoint.RelinkList list = ListOf(MAP);
-        Check("lines without a from and a to are skipped", 6, list.ByFrom.Count);
+        Check("lines without a from and a to are skipped, and a loop inside one list is no move", 3, list.ByFrom.Count);
 
         EntryPoint.Plan plan = EntryPoint.PlanFor(@"E:\Unsorted\dyelife_row11.mov", list, AllThere);
         Check("a listed file is swapped", EntryPoint.Outcome.Swap, plan.Outcome);
@@ -128,19 +151,18 @@ public static class RelinkMatchTest
         plan = EntryPoint.PlanFor(@"F:\music\song.wav", list, AllThere);
         Check("a file not on the list is left alone", EntryPoint.Outcome.NotListed, plan.Outcome);
 
-        plan = EntryPoint.PlanFor(@"C:\a.mov", list, Only(@"C:\c.mov"));
-        Check("a file moved twice, the middle file gone, ends at the last place", @"C:\c.mov", plan.To);
+        EntryPoint.RelinkList two = ListOf(MAP, LATER);
+        plan = EntryPoint.PlanFor(@"C:\a.mov", two, Only(@"C:\c.mov"));
+        Check("a file moved on in a later list, the middle file gone, ends at the last place", @"C:\c.mov", plan.To);
         Check("and is swapped", EntryPoint.Outcome.Swap, plan.Outcome);
-
-        plan = EntryPoint.PlanFor(@"C:\a.mov", list, AllThere);
+        plan = EntryPoint.PlanFor(@"C:\a.mov", two, AllThere);
         Check("a chain never goes through a file that is there (#1526)", @"C:\b.mov", plan.To);
-        Check("a file that is one video's old place and another's file now is unsure", EntryPoint.Outcome.Unsure, EntryPoint.PlanFor(@"C:\b.mov", list, AllThere).Outcome);
-        Check("which names both files", @"C:\b.mov|C:\c.mov", Joined(EntryPoint.PlanFor(@"C:\b.mov", list, AllThere).CouldBe));
+        plan = EntryPoint.PlanFor(@"C:\b.mov", two, AllThere);
+        Check("a file that is one list's old place and another's new file is unsure", EntryPoint.Outcome.Unsure, plan.Outcome);
+        Check("which names both files", @"C:\b.mov|C:\c.mov", Joined(plan.CouldBe));
 
-        plan = EntryPoint.PlanFor(@"C:\loop1.mov", list, NoneThere);
-        Check("a loop of moves stops instead of spinning", EntryPoint.Outcome.TargetMissing, plan.Outcome);
-        plan = EntryPoint.PlanFor(@"C:\loop1.mov", list, AllThere);
-        Check("two files that are each other's move are unsure", EntryPoint.Outcome.Unsure, plan.Outcome);
+        Check("two files that are each other's move in one list are unsure, on disk or not", "Unsure|Unsure",
+            EntryPoint.PlanFor(@"C:\loop1.mov", list, NoneThere).Outcome + "|" + EntryPoint.PlanFor(@"C:\loop2.mov", list, AllThere).Outcome);
 
         Check("equal lengths don't differ", false, EntryPoint.LengthDiffers(4.2, 4.22));
         Check("an unknown length doesn't differ", false, EntryPoint.LengthDiffers(double.NaN, 5.0));
@@ -153,7 +175,7 @@ public static class RelinkMatchTest
         Check("a list with a byte-order mark still reads", 1, ListOf("\uFEFF" + @"{ ""format"": ""dodstudio-relink-map"", ""moves"": [ { ""from"": ""C:\\x.mov"", ""to"": ""C:\\y.mov"" } ] }").ByFrom.Count);
     }
 
-    /// Three clips renamed twice, with every file of the second pass there.
+    /// Three clips renamed twice.
     static void RenamePasses()
     {
         Predicate<string> pass2 = Only(@"H:\m\R01.mov", @"H:\m\R03.mov", @"H:\m\R04.mov");
@@ -172,6 +194,14 @@ public static class RelinkMatchTest
             Check(which + "R03, which both x and y had, is left for a check by hand", EntryPoint.Outcome.Unsure, r03.Outcome);
             Check(which + "naming both clips' files", @"H:\m\R03.mov|H:\m\R04.mov", Joined(r03.CouldBe));
             Check(which + "R01 is already right", EntryPoint.Outcome.AlreadyRight, EntryPoint.PlanFor(@"H:\m\R01.mov", list, pass2).Outcome);
+
+            // R03 gone from the disk (a third rename, no new export): nothing
+            // is sent on to y's R04 (review of #1926, finding 3).
+            Predicate<string> r03Gone = Only(@"H:\m\R01.mov", @"H:\m\R04.mov");
+            EntryPoint.Plan x = EntryPoint.PlanFor(@"E:\cap\x.mov", list, r03Gone);
+            Check(which + "R03 gone: x's new file is missing, not y's R04", EntryPoint.Outcome.TargetMissing + " " + @"H:\m\R03.mov", x.Outcome + " " + x.To);
+            Check(which + "R03 gone: R02 is missing too", EntryPoint.Outcome.TargetMissing, EntryPoint.PlanFor(@"H:\m\R02.mov", list, r03Gone).Outcome);
+            Check(which + "R03 gone: R03 is still unsure", EntryPoint.Outcome.Unsure, EntryPoint.PlanFor(@"H:\m\R03.mov", list, r03Gone).Outcome);
         }
 
         // Two clips that swapped names, as a list from before #1526 wrote it.
@@ -179,6 +209,47 @@ public static class RelinkMatchTest
             { ""from"": ""H:\\A.mov"", ""to"": ""H:\\B.mov"" }, { ""from"": ""H:\\B.mov"", ""to"": ""H:\\A.mov"" } ] }");
         Check("two clips that swapped names: A is unsure", EntryPoint.Outcome.Unsure, EntryPoint.PlanFor(@"H:\A.mov", swapped, AllThere).Outcome);
         Check("two clips that swapped names: B is unsure", EntryPoint.Outcome.Unsure, EntryPoint.PlanFor(@"H:\B.mov", swapped, AllThere).Outcome);
+    }
+
+    /// A swap onto another unsettled entry's path would merge two clips into
+    /// one media entry in VEGAS (review of #1926, finding 1).
+    static void MergesHeld()
+    {
+        Predicate<string> pass2 = Only(@"H:\m\R01.mov", @"H:\m\R03.mov", @"H:\m\R04.mov");
+        EntryPoint.RelinkList list = ListOf(TWO_PASSES);
+        List<EntryPoint.Plan> plans = EntryPoint.PlansFor(L(@"H:\m\R02.mov", @"H:\m\R03.mov"), list, pass2, NoSizes);
+        Check("a project saved between the passes: R02 is held, R03 unsure", "Held|Unsure", Outcomes(plans));
+        Check("the held one names where it belongs", @"H:\m\R03.mov", plans[0].To);
+        plans = EntryPoint.PlansFor(L(@"H:\m\R02.mov", @"H:\m\R01.mov"), list, pass2, NoSizes);
+        Check("with no clip at R03 in the project, R02 is swapped", "Swap|AlreadyRight", Outcomes(plans));
+        plans = EntryPoint.PlansFor(L(@"E:\cap\x.mov", @"E:\cap\y.mov", @"E:\cap\z.mov"), list, pass2, NoSizes);
+        Check("a project saved before the renames swaps all three", "Swap|Swap|Swap", Outcomes(plans));
+        plans = EntryPoint.PlansFor(L(@"E:\cap\x.mov", @"H:\m\R03.mov"), ListOf(TWO_PASSES_OLD_STUDIO), pass2, NoSizes);
+        Check("an old list: a swap onto the unsure R03 entry is held", "Held|Unsure", Outcomes(plans));
+        // Two entries, one already at the new file: swapping onto it is the
+        // same video, so it goes ahead.
+        plans = EntryPoint.PlansFor(L(@"E:\Unsorted\dyelife_row11.mov", @"H:\Armory\dyelife.mov"), ListOf(MAP), AllThere, NoSizes);
+        Check("a swap onto an entry already right goes ahead", "Swap|AlreadyRight", Outcomes(plans));
+        // A held swap stays, and may hold another.
+        EntryPoint.RelinkList chain = ListOf(@"{ ""format"": ""dodstudio-relink-map"", ""moves"": [ { ""from"": ""C:\\p.mov"", ""to"": ""C:\\q.mov"" } ], ""reused"": [] }",
+            @"{ ""format"": ""dodstudio-relink-map"", ""moves"": [ { ""from"": ""C:\\o.mov"", ""to"": ""C:\\p.mov"" } ], ""reused"": [ { ""path"": ""C:\\q.mov"" } ] }");
+        plans = EntryPoint.PlansFor(L(@"C:\o.mov", @"C:\p.mov", @"C:\q.mov"), chain, AllThere, NoSizes);
+        Check("a swap onto an entry unsure across two lists is held", "Held|Unsure|Unsure", Outcomes(plans));
+    }
+
+    /// The file at the new place must be the size the list recorded (review
+    /// of #1926, finding 5).
+    static void Sizes()
+    {
+        EntryPoint.RelinkList list = ListOf(@"{ ""format"": ""dodstudio-relink-map"", ""moves"": [
+            { ""from"": ""C:\\a.mov"", ""to"": ""C:\\b.mov"", ""size_bytes"": 1000 },
+            { ""from"": ""C:\\c.mov"", ""to"": ""C:\\d.mov"" } ], ""reused"": [] }");
+        Converter<string, long> sizes = delegate(string p) { return EntryPoint.PathKey(p) == EntryPoint.PathKey(@"C:\b.mov") ? 1000L : 7L; };
+        Converter<string, long> other = delegate(string p) { return 999L; };
+        Check("same size: swapped", EntryPoint.Outcome.Swap, EntryPoint.PlanFor(@"C:\a.mov", list, AllThere, sizes).Outcome);
+        Check("another size: another video, left", EntryPoint.Outcome.WrongFile, EntryPoint.PlanFor(@"C:\a.mov", list, AllThere, other).Outcome);
+        Check("a size the disk can't give: swapped as before", EntryPoint.Outcome.Swap, EntryPoint.PlanFor(@"C:\a.mov", list, AllThere, NoSizes).Outcome);
+        Check("a move without a size: swapped as before", EntryPoint.Outcome.Swap, EntryPoint.PlanFor(@"C:\c.mov", list, AllThere, other).Outcome);
     }
 
     static void ListsThatDisagree()
@@ -195,13 +266,34 @@ public static class RelinkMatchTest
         Check("a path one list maps and another calls reused is reused", EntryPoint.Outcome.Unsure, EntryPoint.PlanFor(@"H:\m\R03.mov", list, AllThere).Outcome);
         list = ListOf(TWO_PASSES, TWO_PASSES_OLD_STUDIO);
         Check("in either order", EntryPoint.Outcome.Unsure, EntryPoint.PlanFor(@"H:\m\R03.mov", list, AllThere).Outcome);
+    }
 
-        List<string> files = new List<string>(new string[] { "old", "newest", "middle" });
+    /// Which found lists are read (review of #1926, findings 2, 7 and 12).
+    static void ChoosingLists()
+    {
         Dictionary<string, DateTime> at = new Dictionary<string, DateTime>();
-        at["old"] = new DateTime(2026, 11, 1);
-        at["newest"] = new DateTime(2026, 12, 8);
-        at["middle"] = new DateTime(2026, 11, 20);
-        Check("of several lists found, the newest is offered", "newest", EntryPoint.Newest(files, delegate(string f) { return at[f]; }));
+        at[@"P:\proj\old.relink.json"] = new DateTime(2026, 11, 17);
+        at[@"H:\clips\new.relink.json"] = new DateTime(2026, 12, 8);
+        Converter<string, DateTime> time = delegate(string f) { return at[f]; };
+        List<string> both = L(@"P:\proj\old.relink.json", @"H:\clips\new.relink.json");
+
+        Check("of several lists found, the newest is offered", @"H:\clips\new.relink.json", EntryPoint.Newest(both, time));
+        Check("the question names every list with its date", true,
+            EntryPoint.WhichListText(both, time).Contains(@"P:\proj\old.relink.json (2026-11-17") && EntryPoint.WhichListText(both, time).Contains("new.relink.json in H:\\clips"));
+
+        EntryPoint.ListChoice choice = EntryPoint.ChooseLists(both, time, DialogResult.Yes);
+        Check("old beside the project, new beside the clips, Yes: only the newer is read", @"H:\clips\new.relink.json", Joined(choice.Read));
+        Check("and the one beside the project is named as not read", @"P:\proj\old.relink.json", Joined(choice.Skipped));
+        choice = EntryPoint.ChooseLists(both, time, DialogResult.No);
+        Check("No: none read, the picker opens", 0, choice.Read.Count);
+        Check("both named as not read", 2, choice.Skipped.Count);
+        Check("Cancel stops", null, EntryPoint.ChooseLists(both, time, DialogResult.Cancel));
+        Check("the X (no answer) stops", null, EntryPoint.ChooseLists(both, time, DialogResult.None));
+        choice = EntryPoint.ChooseLists(L(@"P:\proj\old.relink.json"), time, DialogResult.Cancel);
+        Check("one list found is read without a question", @"P:\proj\old.relink.json", Joined(choice.Read));
+        Check("none found reads none", 0, EntryPoint.ChooseLists(L(), time, DialogResult.Yes).Read.Count);
+
+        Check("a list naming none of the project's media counts 0", 0, EntryPoint.CountListed(L(@"F:\other.mov"), ListOf(TWO_PASSES)));
     }
 
     static void StaleLists()
@@ -227,7 +319,7 @@ public static class RelinkMatchTest
   ]
 }";
         Dictionary<string, object> root = EntryPoint.Json.Parse(clipList) as Dictionary<string, object>;
-        Check("only the clip whose new file is there changes", 1, EntryPoint.RelinkClipList(root, ListOf(MAP), Only(@"H:\Armory\dyelife.mov")));
+        Check("only the clip whose new file is there changes", 1, EntryPoint.RelinkClipList(root, ListOf(MAP), Only(@"H:\Armory\dyelife.mov"), NoSizes));
         string written = EntryPoint.Json.Write(root);
         Dictionary<string, object> back = EntryPoint.Json.Parse(written) as Dictionary<string, object>;
         List<object> clips = back["clips"] as List<object>;
@@ -240,9 +332,84 @@ public static class RelinkMatchTest
         Check("keys keep their order", "format", new List<string>(back.Keys)[0]);
 
         Dictionary<string, object> passes = EntryPoint.Json.Parse(@"{ ""format"": ""dodstudio-clip-manifest"", ""clips"": [
-            { ""path"": ""H:\\m\\R02.mov"" }, { ""path"": ""H:\\m\\R03.mov"" } ] }") as Dictionary<string, object>;
-        Check("a clip at a reused name keeps its path in the clip list", 1, EntryPoint.RelinkClipList(passes, ListOf(TWO_PASSES), AllThere));
-        Check("the reused one is R03 still", @"H:\m\R03.mov", ((passes["clips"] as List<object>)[1] as Dictionary<string, object>)["path"]);
+            { ""path"": ""H:\\m\\R02.mov"", ""player"": ""x-player"" }, { ""path"": ""H:\\m\\R03.mov"", ""player"": ""y-player"" } ] }") as Dictionary<string, object>;
+        Check("no clip moves onto the path of a clip at a reused name (finding 1)", 0, EntryPoint.RelinkClipList(passes, ListOf(TWO_PASSES), AllThere, NoSizes));
+        Check("both keep their paths", @"H:\m\R02.mov|H:\m\R03.mov",
+            ((passes["clips"] as List<object>)[0] as Dictionary<string, object>)["path"] + "|" + ((passes["clips"] as List<object>)[1] as Dictionary<string, object>)["path"]);
+    }
+
+    /// UpdateClipLists on real files (review of #1926, findings 9 and 11).
+    static void ClipListFiles()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "dodstudio-relink-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string original = "\uFEFF{\r\n  \"format\": \"dodstudio-clip-manifest\",\r\n  \"clips\": [ { \"path\": \"E:\\\\Unsorted\\\\dyelife_row11.mov\" } ]\r\n}\r\n";
+            byte[] originalBytes = new UTF8Encoding(true).GetBytes(original.Substring(1));
+            byte[] withBom = new byte[originalBytes.Length + 3];
+            withBom[0] = 0xEF; withBom[1] = 0xBB; withBom[2] = 0xBF;
+            Array.Copy(originalBytes, 0, withBom, 3, originalBytes.Length);
+            EntryPoint.RelinkList list = ListOf(MAP);
+            Predicate<string> there = Only(@"H:\Armory\dyelife.mov");
+
+            // A plain run.
+            string file = Path.Combine(dir, "a.dodstudio.json");
+            File.WriteAllBytes(file, withBom);
+            List<string> updated = new List<string>();
+            List<string> failed = new List<string>();
+            EntryPoint.UpdateClipLists(L(file), list, there, NoSizes, updated, failed);
+            Check("a plain run updates the list", "1|0", updated.Count + "|" + failed.Count);
+            Check("the new list has the new path", true, File.ReadAllText(file).Contains("H:\\\\Armory\\\\dyelife.mov"));
+            Check("the copy is the old list byte for byte", Convert.ToBase64String(withBom), Convert.ToBase64String(File.ReadAllBytes(file + ".before-relink")));
+            Check("no temp file is left", false, File.Exists(file + ".relinking"));
+
+            // An earlier copy is kept and -2 used.
+            File.WriteAllBytes(file, withBom);
+            EntryPoint.UpdateClipLists(L(file), list, there, NoSizes, updated, failed);
+            Check("an earlier copy is kept, the new one is -2", true, File.Exists(file + ".before-relink") && File.Exists(file + ".before-relink-2"));
+
+            // A read-only list: left as it was, no copy left behind.
+            string readOnly = Path.Combine(dir, "ro.dodstudio.json");
+            File.WriteAllBytes(readOnly, withBom);
+            File.SetAttributes(readOnly, FileAttributes.ReadOnly);
+            failed.Clear();
+            EntryPoint.UpdateClipLists(L(readOnly), list, there, NoSizes, updated, failed);
+            Check("a read-only list is reported", 1, failed.Count);
+            Check("and left as it was", Convert.ToBase64String(withBom), Convert.ToBase64String(File.ReadAllBytes(readOnly)));
+            Check("with no copy left behind", false, File.Exists(readOnly + ".before-relink"));
+            Check("and no temp file", false, File.Exists(readOnly + ".relinking"));
+            File.SetAttributes(readOnly, FileAttributes.Normal);
+
+            // A list held open by another program (no sharing).
+            string held = Path.Combine(dir, "held.dodstudio.json");
+            File.WriteAllBytes(held, withBom);
+            failed.Clear();
+            using (FileStream hold = new FileStream(held, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                EntryPoint.UpdateClipLists(L(held), list, there, NoSizes, updated, failed);
+            }
+            Check("a list held open is reported", 1, failed.Count);
+            Check("and left as it was", Convert.ToBase64String(withBom), Convert.ToBase64String(File.ReadAllBytes(held)));
+            Check("with no copy left behind", false, File.Exists(held + ".before-relink"));
+
+            // Held open for reading only (an editor): the copy is taken, the
+            // write fails, and the unneeded copy is removed.
+            string reading = Path.Combine(dir, "reading.dodstudio.json");
+            File.WriteAllBytes(reading, withBom);
+            failed.Clear();
+            using (FileStream hold = new FileStream(reading, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                EntryPoint.UpdateClipLists(L(reading), list, there, NoSizes, updated, failed);
+            }
+            Check("a list open for reading elsewhere is reported", 1, failed.Count);
+            Check("with no copy left behind", false, File.Exists(reading + ".before-relink"));
+        }
+        finally
+        {
+            foreach (string f in Directory.GetFiles(dir)) File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(dir, true);
+        }
     }
 
     static void EndBox()
@@ -251,10 +418,51 @@ public static class RelinkMatchTest
         sum.NotListed = 2;
         sum.OfflineNotListed.Add("song.wav");
         sum.Unsure.Add(@"R03.mov (H:\m\R03.mov or H:\m\R04.mov)");
+        sum.Held.Add(@"R02.mov (belongs at H:\m\R03.mov)");
+        sum.WrongFile.Add(@"R05.mov (H:\m\R06.mov)");
         sum.LeftUnused = 1;
-        string text = EntryPoint.Summary(sum, new EntryPoint.RelinkList());
+        string text = EntryPoint.Summary(sum, new EntryPoint.RelinkList(), 12);
         Check("the end box names offline media not on the list", true, text.Contains("song.wav"));
         Check("the end box names an unsure clip with both files", true, text.Contains(@"R03.mov (H:\m\R03.mov or H:\m\R04.mov)"));
+        Check("the end box names a held clip and where it belongs", true, text.Contains(@"R02.mov (belongs at H:\m\R03.mov)"));
+        Check("the end box names a wrong-size file", true, text.Contains(@"R05.mov (H:\m\R06.mov)"));
         Check("the unused hint warns Remove All Unused Media takes more", true, text.Contains("also removes any other unused media"));
+        Check("the end box names the script's revision", true, text.Contains("Script 2026-12-08 (#1526)"));
+
+        EntryPoint.Summed many = new EntryPoint.Summed();
+        for (int i = 1; i <= 30; i++) many.Unsure.Add("clip" + i.ToString("00") + ".mov");
+        string box = EntryPoint.Summary(many, new EntryPoint.RelinkList(), 12);
+        string report = EntryPoint.Summary(many, new EntryPoint.RelinkList(), int.MaxValue);
+        Check("the box shows 12 and counts the rest", true, box.Contains("clip12.mov and 18 more") && !box.Contains("clip13.mov"));
+        Check("the report names all 30", true, report.Contains("clip13.mov") && report.Contains("clip30.mov") && !report.Contains("18 more"));
+
+        Check("the report goes beside the project", @"P:\proj\edit.relink-report.txt", EntryPoint.ReportPath(@"P:\proj\edit.veg", L()));
+        Check("or beside the list read for a project never saved", @"H:\m\project.relink-report.txt", EntryPoint.ReportPath("", L(@"H:\m\x.relink.json")));
+        Check("or nowhere", null, EntryPoint.ReportPath(null, L()));
+
+        Check("each place not on disk is marked", @"P:\a.mov (not there) or Q:\b.mov", EntryPoint.OrNames(L(@"P:\a.mov", @"Q:\b.mov"), Only(@"Q:\b.mov")));
+        Check("and when none is there it says so", @"P:\a.mov (not there); none of them is there now", EntryPoint.OrNames(L(@"P:\a.mov"), NoneThere));
+        Check("no places is not known", "not known", EntryPoint.OrNames(L(), AllThere));
+
+        // A list from before #1526 is named as such (finding 4).
+        string dir = Path.Combine(Path.GetTempPath(), "dodstudio-relink-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string oldList = Path.Combine(dir, "old.relink.json");
+            string newList = Path.Combine(dir, "new.relink.json");
+            File.WriteAllText(oldList, TWO_PASSES_OLD_STUDIO);
+            File.WriteAllText(newList, TWO_PASSES);
+            EntryPoint.RelinkList read = new EntryPoint.RelinkList();
+            EntryPoint.ReadList(oldList, read);
+            Check("a list from before #1526 is named in the end box", true, EntryPoint.Summary(new EntryPoint.Summed(), read, 12).Contains("Made by an older DoD Studio"));
+            read = new EntryPoint.RelinkList();
+            EntryPoint.ReadList(newList, read);
+            Check("a new list isn't", false, EntryPoint.Summary(new EntryPoint.Summed(), read, 12).Contains("Made by an older DoD Studio"));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
     }
 }

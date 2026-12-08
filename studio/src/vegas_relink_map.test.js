@@ -31,6 +31,18 @@ describe('the relink list from the moves Studio kept', () => {
     ]);
   });
 
+  it('writes the size Studio recorded for each video, so the script can check the file there is it (#1526)', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'E:/a.mov', { output_size_bytes: 1234 }));
+    recordRender(index, 'b', render(2, 'E:/b.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    move(index, 'b', 2, 'H:/b.mov');
+    expect(fromRecord(index)).toEqual([
+      { from: 'E:/a.mov', to: 'H:/a.mov', why: 'moved', size_bytes: 1234 },
+      { from: 'E:/b.mov', to: 'H:/b.mov', why: 'moved' },
+    ]);
+  });
+
   it('is empty for a project whose videos never moved, or never rendered', () => {
     const index = { a: ['u1'] };
     expect(fromRecord(index)).toEqual([]);

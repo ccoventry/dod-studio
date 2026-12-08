@@ -13,11 +13,13 @@
  *
  * Where each file went comes from the relink list DoD Studio saves (Render tab
  * > Export VEGAS Relink List..., or From a Project Backup...): a file ending in
- * .relink.json. The script looks for one beside the project, else beside the
- * clips' old files; it asks which when it finds several, and asks for one
- * when it finds none. A clip whose file name more than one video had across
- * the renames is left as it is and named in the end box. How to use it:
- * docs/vegas_relink.md.
+ * .relink.json. The script looks for them beside the project and beside the
+ * clips' old files; it asks which when it finds several (only one is read),
+ * and asks for one when it finds none. A clip whose file name more than one
+ * video had across the renames, whose new file is another video, or whose
+ * swap would merge it with another clip, is left as it is and named in the
+ * end box; every name is also written to <project>.relink-report.txt beside
+ * the project. How to use it: docs/vegas_relink.md.
  *
  * It also updates the paths in DoD Studio's clip lists (.dodstudio.json, for
  * the nameplate script) it finds beside the relink list, the project and the
@@ -39,12 +41,18 @@ using ScriptPortal.Vegas;
 
 public class EntryPoint
 {
+    // Which build of this script ran, shown in the end box: VEGAS runs the
+    // copy Add Scripts to VEGAS put in Documents\Vegas Script Menu, which a
+    // Studio update doesn't replace by itself.
+    const string SCRIPT_REVISION = "2026-12-08 (#1526)";
+
     // Two lengths further apart than this, in seconds (about 3 frames at 60
     // fps), are named in the end box: a new file that starts or ends
     // somewhere else no longer fits the edit's trims.
     const double LENGTH_TOLERANCE_SECONDS = 0.05;
 
-    // How many file names a line of the end box lists before "and N more".
+    // How many file names a line of the end box lists before "and N more";
+    // the report file beside the project names every one.
     const int NAMES_SHOWN = 12;
 
     const string MAP_SUFFIX = ".relink.json";
@@ -52,6 +60,7 @@ public class EntryPoint
     const string MANIFEST_SUFFIX = ".dodstudio.json";
     const string MANIFEST_FORMAT = "dodstudio-clip-manifest";
     const string BACKUP_SUFFIX = ".before-relink";
+    const string REPORT_SUFFIX = ".relink-report.txt";
     const string UNDO_NAME = "DoD Studio relink clips";
     const string TITLE = "DoD Studio Relink Clips";
 
@@ -61,19 +70,27 @@ public class EntryPoint
         public string From;
         public string To;
         public string Why;
+        // The size Studio recorded for the video at `To`, or -1 when the list
+        // doesn't say (lists from before #1526).
+        public long Size = -1;
     }
 
-    /// What to do with one media file of the project. Unsure: its path was
-    /// more than one video's across the renames (or two lists disagree on
-    /// it), so no swap can be right for every project; it is left as it is
-    /// and named for a check by hand (#1526).
-    internal enum Outcome { Swap, AlreadyRight, TargetMissing, NotListed, Unsure }
+    /// What to do with one media file of the project.
+    /// Unsure: its path was more than one video's across the renames (or two
+    /// lists disagree on it), so no swap can be right for every project.
+    /// Held: its new file is where another media entry of the project is
+    /// that isn't settled, and swapping would merge the two clips into one
+    /// entry. WrongFile: the file at the new place isn't the size the list
+    /// recorded, so it is another video (#1526). Each is left as it is and
+    /// named in the end box.
+    internal enum Outcome { Swap, AlreadyRight, TargetMissing, NotListed, Unsure, Held, WrongFile }
 
     internal class Plan
     {
+        public string Path;
         public Outcome Outcome;
-        // The move it follows (Swap, TargetMissing), its `To` the file at the
-        // end of any chain of moves.
+        // The move it follows (Swap, TargetMissing, WrongFile), its `To` the
+        // file at the end of any chain of moves.
         public Move Move;
         public string To;
         // Unsure: where each video that had the path is now.
@@ -86,6 +103,9 @@ public class EntryPoint
         public List<Move> Moves = new List<Move>();
         // Each reused path by its key: where each video that had it is now.
         public Dictionary<string, List<string>> Reused = new Dictionary<string, List<string>>();
+        // False for a list from before #1526, which can't show every reused
+        // name.
+        public bool HasReused;
     }
 
     /// The relink lists read: each move by its `from`, every `to`, and the
@@ -99,108 +119,176 @@ public class EntryPoint
         public Dictionary<string, List<string>> Reused = new Dictionary<string, List<string>>();
         public List<string> Read = new List<string>();
         public List<string> Unreadable = new List<string>();
+        // Lists read that were made before #1526.
+        public List<string> Older = new List<string>();
         // Lists found but not read, because another one was picked.
         public List<string> Skipped = new List<string>();
     }
 
+    /// Which found lists to read: `Read`, and `Skipped` the ones found but
+    /// not read. Null: stop.
+    internal class ListChoice
+    {
+        public List<string> Read = new List<string>();
+        public List<string> Skipped = new List<string>();
+    }
+
+    /// The questions the script asks and the box it ends with. Run takes
+    /// them as delegates so a test run in VEGAS can answer them without a
+    /// window (vegas/tests).
+    internal class Prompts
+    {
+        // Several lists found: Yes = the newest, No = pick, Cancel = stop.
+        public Converter<List<string>, DialogResult> WhichList;
+        // The file picker, with why it opened; null on Cancel.
+        public Converter<string, string[]> PickLists;
+        // The end box (and the "no media" box).
+        public Action<string> Show;
+    }
+
     public void FromVegas(Vegas vegas)
+    {
+        Prompts prompts = new Prompts();
+        prompts.WhichList = AskWhichList;
+        string projectFolder = SafeFolder(vegas.Project.FilePath);
+        prompts.PickLists = delegate(string why) { return AskForLists(projectFolder, why); };
+        prompts.Show = delegate(string text) { Say(text, vegas); };
+        Run(vegas, prompts);
+    }
+
+    internal static void Run(Vegas vegas, Prompts prompts)
     {
         Project project = vegas.Project;
         int subclips;
         List<Media> media = ProjectMedia(project, out subclips);
         if (media.Count == 0)
         {
-            Say("This project has no media files.", vegas);
+            prompts.Show("This project has no media files.");
             return;
         }
+        List<string> mediaPaths = new List<string>();
+        foreach (Media m in media) mediaPaths.Add(m.FilePath);
 
-        RelinkList list = new RelinkList();
         List<string> found = ListsNear(project, media);
-        if (found.Count > 1)
+        DialogResult answer = DialogResult.Yes;
+        // Never several found lists at once: an old one would mix in moves
+        // from before a later rename (#1526).
+        if (found.Count > 1) answer = prompts.WhichList(found);
+        ListChoice choice = ChooseLists(found, SafeWriteTime, answer);
+        if (choice == null) return;
+        RelinkList list = new RelinkList();
+        list.Skipped.AddRange(choice.Skipped);
+        foreach (string file in choice.Read) ReadList(file, list);
+        if (list.Read.Count == 0 || CountListed(mediaPaths, list) == 0)
         {
-            // Never several found lists at once: an old one left beside the
-            // old clips would mix in stale moves (#1526).
-            DialogResult answer = AskWhichList(found);
-            if (answer == DialogResult.Cancel) return;
-            string newest = Newest(found, delegate(string f) { return SafeWriteTime(f); });
-            foreach (string file in found) if (file != newest) list.Skipped.Add(file);
-            if (answer == DialogResult.Yes) found = new List<string>(new string[] { newest });
-            else found = new List<string>();
-        }
-        foreach (string file in found) ReadList(file, list);
-        if (list.Read.Count == 0 || CountListed(media, list) == 0)
-        {
-            string[] picked = AskForLists(project);
+            string why = found.Count == 0
+                ? "No relink list beside the project or the clips: pick DoD Studio's relink list (Render > Export VEGAS Relink List...)"
+                : (list.Read.Count == 0 ? "Pick the relink list to use" : "The relink list found names none of this project's clips: pick the right one");
+            string[] picked = prompts.PickLists(why);
             if (picked == null) return;
-            list.Skipped.Clear();
-            foreach (string file in picked) ReadList(file, list);
+            RelinkList fresh = new RelinkList();
+            foreach (string file in found) if (!Contains(picked, file)) fresh.Skipped.Add(file);
+            foreach (string file in picked) ReadList(file, fresh);
+            list = fresh;
         }
 
-        List<string> missing = new List<string>();
-        List<string> otherLength = new List<string>();
-        List<string> failed = new List<string>();
-        List<string> unsure = new List<string>();
-        List<string> offlineNotListed = new List<string>();
-        int swapped = 0;
-        int alreadyRight = 0;
-        int notListed = 0;
-        int leftUnused = 0;
         Predicate<string> exists = delegate(string path) { return File.Exists(path); };
+        Converter<string, long> sizeOf = SafeSize;
+        List<Plan> plans = PlansFor(mediaPaths, list, exists, sizeOf);
+        Summed sum = new Summed();
+        sum.Subclips = subclips;
 
         using (UndoBlock undo = new UndoBlock(project, UNDO_NAME))
         {
-            foreach (Media old in media)
+            for (int i = 0; i < media.Count; i++)
             {
+                Media old = media[i];
+                Plan plan = plans[i];
                 try
                 {
-                    Plan plan = PlanFor(old.FilePath, list, exists);
-                    if (plan.Outcome == Outcome.NotListed)
+                    if (plan.Outcome != Outcome.Swap)
                     {
-                        notListed++;
-                        if (!exists(old.FilePath)) offlineNotListed.Add(Path.GetFileName(old.FilePath));
+                        Note(plan, sum, list, exists);
                         continue;
                     }
-                    if (plan.Outcome == Outcome.AlreadyRight) { alreadyRight++; continue; }
-                    if (plan.Outcome == Outcome.Unsure) { unsure.Add(Path.GetFileName(old.FilePath) + " (" + OrNames(plan.CouldBe) + ")"); continue; }
-                    if (plan.Outcome == Outcome.TargetMissing) { missing.Add(Path.GetFileName(plan.To)); continue; }
                     Media fresh = project.MediaPool.Find(plan.To);
                     if (fresh == null) fresh = Media.CreateInstance(project, plan.To);
                     if (fresh == null) throw new InvalidOperationException("VEGAS couldn't open it");
                     double before = SecondsOf(old);
                     old.ReplaceWith(fresh);
-                    swapped++;
-                    if (StaysUnused(old)) leftUnused++;
+                    sum.Swapped++;
+                    if (StaysUnused(old)) sum.LeftUnused++;
                     double after = SecondsOf(fresh);
                     if (LengthDiffers(before, after))
                     {
-                        otherLength.Add(Path.GetFileName(plan.To) + LengthNote(before, after));
+                        sum.OtherLength.Add(Path.GetFileName(plan.To) + LengthNote(before, after));
                     }
                 }
                 catch (Exception e)
                 {
-                    failed.Add(Path.GetFileName(old.FilePath) + " (" + e.Message + ")");
+                    sum.Failed.Add(Path.GetFileName(old.FilePath) + " (" + e.Message + ")");
                 }
             }
         }
 
-        List<string> clipLists = new List<string>();
-        List<string> clipListsFailed = new List<string>();
-        if (list.ByFrom.Count > 0) UpdateClipLists(ClipListsNear(project, list), list, exists, clipLists, clipListsFailed);
+        if (list.ByFrom.Count > 0) UpdateClipLists(ClipListsNear(project, list), list, exists, sizeOf, sum.ClipLists, sum.ClipListsFailed);
 
-        Summed sum = new Summed();
-        sum.Swapped = swapped;
-        sum.AlreadyRight = alreadyRight;
-        sum.NotListed = notListed;
-        sum.LeftUnused = leftUnused;
-        sum.Subclips = subclips;
-        sum.Missing = missing;
-        sum.OtherLength = otherLength;
-        sum.Failed = failed;
-        sum.Unsure = unsure;
-        sum.OfflineNotListed = offlineNotListed;
-        sum.ClipLists = clipLists;
-        sum.ClipListsFailed = clipListsFailed;
-        Say(Summary(sum, list), vegas);
+        string report = ReportPath(project.FilePath, list.Read);
+        string box = Summary(sum, list, NAMES_SHOWN);
+        if (report != null)
+        {
+            try
+            {
+                File.WriteAllText(report, Summary(sum, list, int.MaxValue) + "\r\n", new UTF8Encoding(false));
+                box += "\n\nEvery name is in " + report + ".";
+            }
+            catch (Exception e)
+            {
+                box += "\n\nCouldn't write the full report to " + report + " (" + e.Message + ").";
+            }
+        }
+        prompts.Show(box);
+    }
+
+    static bool Contains(string[] files, string file)
+    {
+        foreach (string f in files) if (PathKey(f) == PathKey(file)) return true;
+        return false;
+    }
+
+    /// Adds a plan that isn't a swap to the end box's counts and names.
+    internal static void Note(Plan plan, Summed sum, RelinkList list, Predicate<string> exists)
+    {
+        string name = Path.GetFileName(plan.Path);
+        switch (plan.Outcome)
+        {
+            case Outcome.NotListed:
+                sum.NotListed++;
+                if (!exists(plan.Path)) sum.OfflineNotListed.Add(name);
+                break;
+            case Outcome.AlreadyRight: sum.AlreadyRight++; break;
+            case Outcome.Unsure: sum.Unsure.Add(name + " (" + OrNames(plan.CouldBe, exists) + ")"); break;
+            case Outcome.Held: sum.Held.Add(name + " (belongs at " + plan.To + ")"); break;
+            case Outcome.WrongFile: sum.WrongFile.Add(name + " (" + plan.To + ")"); break;
+            case Outcome.TargetMissing: sum.Missing.Add(Path.GetFileName(plan.To)); break;
+        }
+    }
+
+    /// Where the full report goes: beside the project as
+    /// <project>.relink-report.txt, or beside the first list read when the
+    /// project was never saved. Null when there is neither.
+    internal static string ReportPath(string projectPath, List<string> listsRead)
+    {
+        try
+        {
+            if (!string.IsNullOrEmpty(projectPath)) return Path.Combine(Path.GetDirectoryName(projectPath), Path.GetFileNameWithoutExtension(projectPath) + REPORT_SUFFIX);
+            if (listsRead.Count > 0) return Path.Combine(Path.GetDirectoryName(listsRead[0]), "project" + REPORT_SUFFIX);
+        }
+        catch (Exception)
+        {
+            // A path that can't be built gets no report; the box still shows.
+        }
+        return null;
     }
 
     /// The project's media files: every pool entry that is a file, not a
@@ -228,14 +316,48 @@ public class EntryPoint
         try { return m.IsSubclip(); } catch (Exception) { return false; }
     }
 
-    /// What to do with the media at `mediaPath`: swap it (the list maps it
-    /// and its new file is there), leave it (it already is a listed new
-    /// file), say its new file is missing, leave it because the list doesn't
-    /// name it, or leave it and name it because its path was more than one
-    /// video's (#1526).
+    /// The plans for every media file of the project, by `paths` (one per
+    /// entry, in order). A swap onto the path of another entry that isn't
+    /// settled (unsure, held, swapped away itself, a wrong file) is held:
+    /// VEGAS's pool would hand back that entry and ReplaceWith would merge
+    /// the two clips into one, which no Replace by hand can split (#1526).
+    internal static List<Plan> PlansFor(List<string> paths, RelinkList list, Predicate<string> exists, Converter<string, long> sizeOf)
+    {
+        List<Plan> plans = new List<Plan>();
+        foreach (string path in paths) plans.Add(PlanFor(path, list, exists, sizeOf));
+        HoldMerges(plans);
+        return plans;
+    }
+
+    /// Holds every swap whose new file is the path of another plan that
+    /// isn't AlreadyRight. One pass is enough: a swap's own path already
+    /// counts as unsettled, so holding it changes nothing for the others.
+    static void HoldMerges(List<Plan> plans)
+    {
+        Dictionary<string, bool> unsettled = new Dictionary<string, bool>();
+        foreach (Plan p in plans) if (p.Outcome != Outcome.AlreadyRight) unsettled[PathKey(p.Path)] = true;
+        foreach (Plan p in plans)
+        {
+            if (p.Outcome == Outcome.Swap && unsettled.ContainsKey(PathKey(p.To))) p.Outcome = Outcome.Held;
+        }
+    }
+
+    /// What to do with the media at `mediaPath`, with no sizes known.
     internal static Plan PlanFor(string mediaPath, RelinkList list, Predicate<string> exists)
     {
+        return PlanFor(mediaPath, list, exists, delegate(string p) { return -1L; });
+    }
+
+    /// What to do with the media at `mediaPath`: swap it (the list maps it
+    /// and its new file is there, the size the list recorded when it says),
+    /// leave it (it already is a listed new file), say its new file is
+    /// missing or another video, leave it because the list doesn't name it,
+    /// or leave it and name it because its path was more than one video's
+    /// (#1526). `sizeOf` is a file's size, -1 when unknown.
+    internal static Plan PlanFor(string mediaPath, RelinkList list, Predicate<string> exists, Converter<string, long> sizeOf)
+    {
         Plan plan = new Plan();
+        plan.Path = mediaPath;
         string key = PathKey(mediaPath);
         List<string> couldBe;
         if (list.Reused.TryGetValue(key, out couldBe))
@@ -256,18 +378,19 @@ public class EntryPoint
         }
         if (list.Targets.ContainsKey(key) && exists(mediaPath))
         {
-            // A path that is one video's old place and another's file now: a
-            // list from before the `reused` field (two rename passes, two
-            // clips that swapped names). Which one this clip is can't be told.
+            // A path that is one list's old place and another's new file, and
+            // is there: which video this clip is can't be told.
             plan.Outcome = Outcome.Unsure;
             plan.CouldBe = new List<string>(new string[] { mediaPath, move.To });
             return plan;
         }
-        // A file moved twice across two lists (B to C after A to B) ends at
+        // A file moved again in a later list (B to C after A to B) ends at
         // C, but only through a B that is gone: a B that is there is a file
-        // some clip has now, never a step on the way (#1526). A loop stops
-        // before it would come back round.
+        // some clip has now, never a step on the way. Inside one list a `to`
+        // is never a `from` (AddList), so a chain always crosses lists. A
+        // loop stops before it would come back round.
         string to = move.To;
+        Move last = move;
         Dictionary<string, bool> seen = new Dictionary<string, bool>();
         seen[key] = true;
         Move next;
@@ -275,13 +398,37 @@ public class EntryPoint
         {
             seen[PathKey(to)] = true;
             to = next.To;
+            last = next;
         }
         plan.Move = move;
         plan.To = to;
         if (!exists(to)) plan.Outcome = Outcome.TargetMissing;
         else if (PathKey(to) == key) plan.Outcome = Outcome.AlreadyRight;
+        else if (last.Size >= 0 && sizeOf(to) >= 0 && sizeOf(to) != last.Size) plan.Outcome = Outcome.WrongFile;
         else plan.Outcome = Outcome.Swap;
         return plan;
+    }
+
+    /// Which of the `found` lists to read. One or none: that one. Several:
+    /// `answer` to the question (Yes = only the newest by `writeTime`, No =
+    /// none, the picker opens; Cancel = null, stop), the rest named as
+    /// found but not read.
+    internal static ListChoice ChooseLists(List<string> found, Converter<string, DateTime> writeTime, DialogResult answer)
+    {
+        ListChoice choice = new ListChoice();
+        if (found.Count <= 1)
+        {
+            choice.Read.AddRange(found);
+            return choice;
+        }
+        if (answer == DialogResult.Cancel || answer == DialogResult.None) return null;
+        string newest = Newest(found, writeTime);
+        foreach (string file in found)
+        {
+            if (answer == DialogResult.Yes && file == newest) choice.Read.Add(file);
+            else choice.Skipped.Add(file);
+        }
+        return choice;
     }
 
     /// The newest of `files` by `writeTime`.
@@ -302,20 +449,34 @@ public class EntryPoint
         try { return File.GetLastWriteTime(file); } catch (Exception) { return DateTime.MinValue; }
     }
 
-    /// Several relink lists were found: asks whether to use the newest
-    /// (Yes), pick one (No), or stop (Cancel).
-    static DialogResult AskWhichList(List<string> found)
+    static long SafeSize(string file)
     {
-        string newest = Newest(found, delegate(string f) { return SafeWriteTime(f); });
+        try { return new FileInfo(file).Length; } catch (Exception) { return -1; }
+    }
+
+    static string Dated(string file)
+    {
+        return file + " (" + SafeWriteTime(file).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + ")";
+    }
+
+    /// The which-list question's text.
+    internal static string WhichListText(List<string> found, Converter<string, DateTime> writeTime)
+    {
+        string newest = Newest(found, writeTime);
         StringBuilder text = new StringBuilder();
         text.AppendLine("Found " + found.Count + " relink lists:");
-        foreach (string file in found) text.AppendLine("  " + file + " (" + SafeWriteTime(file).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + ")");
+        foreach (string file in found) text.AppendLine("  " + file + " (" + writeTime(file).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + ")");
         text.AppendLine();
         text.AppendLine("An older list may be from before a later rename, so only one is read.");
         text.AppendLine("Yes: use the newest, " + Path.GetFileName(newest) + " in " + SafeFolder(newest) + ".");
         text.AppendLine("No: pick the list yourself.");
         text.Append("Cancel: stop, nothing changed.");
-        return MessageBox.Show(text.ToString(), TITLE, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+        return text.ToString();
+    }
+
+    static DialogResult AskWhichList(List<string> found)
+    {
+        return MessageBox.Show(WhichListText(found, SafeWriteTime), TITLE, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
     }
 
     /// True when both lengths are known and further apart than the tolerance.
@@ -342,17 +503,14 @@ public class EntryPoint
         return " (" + before.ToString("0.00", CultureInfo.InvariantCulture) + " s, now " + after.ToString("0.00", CultureInfo.InvariantCulture) + " s)";
     }
 
-    /// The relink lists beside the project; when there are none, those
-    /// beside each media file's (old) folder and the one above it. A list
-    /// beside the project wins, since the steps save it there: one left
-    /// beside the old clips may be from before a later move (#1526).
+    /// The relink lists beside the project and beside each media file's
+    /// (old) folder and the one above it, all of them: the steps save the
+    /// list beside the project, Studio's save dialog opens beside the clips,
+    /// and either may be the older one (#1526).
     static List<string> ListsNear(Project project, List<Media> media)
     {
-        List<string> besideProject = new List<string>();
-        AddFolder(besideProject, SafeFolder(project.FilePath));
-        List<string> lists = FilesIn(besideProject, "*" + MAP_SUFFIX);
-        if (lists.Count > 0) return lists;
         List<string> folders = new List<string>();
+        AddFolder(folders, SafeFolder(project.FilePath));
         foreach (Media m in media)
         {
             string folder = SafeFolder(m.FilePath);
@@ -407,39 +565,41 @@ public class EntryPoint
         catch (Exception) { return null; }
     }
 
-    /// Asks for the relink list, starting in the project's folder. Null on Cancel.
-    static string[] AskForLists(Project project)
+    /// Asks for the relink list, starting in the project's folder, saying
+    /// why it asks. Null on Cancel.
+    static string[] AskForLists(string projectFolder, string why)
     {
         using (OpenFileDialog dialog = new OpenFileDialog())
         {
-            dialog.Title = "Pick DoD Studio's relink list (Render > Export VEGAS Relink List...)";
+            dialog.Title = why;
             dialog.Filter = "DoD Studio relink list (*" + MAP_SUFFIX + ")|*" + MAP_SUFFIX + "|JSON (*.json)|*.json|All files (*.*)|*.*";
             dialog.Multiselect = true;
-            string folder = SafeFolder(project.FilePath);
-            if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder)) dialog.InitialDirectory = folder;
+            if (!string.IsNullOrEmpty(projectFolder) && Directory.Exists(projectFolder)) dialog.InitialDirectory = projectFolder;
             return dialog.ShowDialog() == DialogResult.OK ? dialog.FileNames : null;
         }
     }
 
-    static int CountListed(List<Media> media, RelinkList list)
+    internal static int CountListed(List<string> paths, RelinkList list)
     {
         int n = 0;
-        foreach (Media m in media)
+        foreach (string path in paths)
         {
-            string key = PathKey(m.FilePath);
+            string key = PathKey(path);
             if (list.ByFrom.ContainsKey(key) || list.Targets.ContainsKey(key) || list.Reused.ContainsKey(key)) n++;
         }
         return n;
     }
 
     /// Reads one relink list into `into`; a file that isn't one is noted, not fatal.
-    static void ReadList(string file, RelinkList into)
+    internal static void ReadList(string file, RelinkList into)
     {
         if (into.Read.Contains(file) || into.Unreadable.Contains(file)) return;
         try
         {
-            AddList(ParseList(File.ReadAllText(file, Encoding.UTF8)), into);
+            ListFile parsed = ParseList(File.ReadAllText(file, Encoding.UTF8));
+            AddList(parsed, into);
             into.Read.Add(file);
+            if (!parsed.HasReused) into.Older.Add(file);
         }
         catch (Exception e)
         {
@@ -448,7 +608,8 @@ public class EntryPoint
     }
 
     /// The moves and reused paths of a relink list's text. Throws on text
-    /// that isn't one. `reused` (#1526) is missing from lists made before it.
+    /// that isn't one. `reused` and `size_bytes` (#1526) are missing from
+    /// lists made before them.
     internal static ListFile ParseList(string text)
     {
         Dictionary<string, object> root = Json.Parse(text) as Dictionary<string, object>;
@@ -464,10 +625,13 @@ public class EntryPoint
             move.From = Str(obj, "from");
             move.To = Str(obj, "to");
             move.Why = Str(obj, "why") ?? "moved";
+            object size = Get(obj, "size_bytes");
+            if (size is double && (double)size > 0 && (double)size < long.MaxValue) move.Size = (long)(double)size;
             file.Moves.Add(move);
         }
         List<object> reused = Get(root, "reused") as List<object>;
         if (reused == null) return file;
+        file.HasReused = true;
         foreach (object item in reused)
         {
             Dictionary<string, object> obj = item as Dictionary<string, object>;
@@ -481,9 +645,11 @@ public class EntryPoint
         return file;
     }
 
-    /// Adds `file` to `into`. A path two lists send to different files, or
-    /// one list calls reused, is reused: the newer list is not assumed right
-    /// (#1526).
+    /// Adds `file` to `into`. Reused, never a move: a path this list both
+    /// starts a move from and sends a move to (in a list Studio wrote, a
+    /// `to` is a video's place now, so a `from` there was another video's:
+    /// lists from before the reused field wrote those as moves); a path two
+    /// lists send to different files; a path one list calls reused (#1526).
     internal static void AddList(ListFile file, RelinkList into)
     {
         foreach (KeyValuePair<string, List<string>> pair in file.Reused)
@@ -491,12 +657,19 @@ public class EntryPoint
             foreach (string place in pair.Value) MarkReused(into, pair.Key, place);
             if (pair.Value.Count == 0) MarkReused(into, pair.Key, null);
         }
+        Dictionary<string, bool> ownTargets = new Dictionary<string, bool>();
+        foreach (Move move in file.Moves) ownTargets[PathKey(move.To)] = true;
         foreach (Move move in file.Moves)
         {
             string key = PathKey(move.From);
             into.Targets[PathKey(move.To)] = true;
             Move known;
-            if (into.Reused.ContainsKey(key)) MarkReused(into, key, move.To);
+            if (ownTargets.ContainsKey(key))
+            {
+                MarkReused(into, key, move.From);
+                MarkReused(into, key, move.To);
+            }
+            else if (into.Reused.ContainsKey(key)) MarkReused(into, key, move.To);
             else if (into.ByFrom.TryGetValue(key, out known) && PathKey(known.To) != PathKey(move.To))
             {
                 into.ByFrom.Remove(key);
@@ -536,7 +709,7 @@ public class EntryPoint
     /// Rewrites each clip list in `files` whose clips name a moved file. The
     /// old file is kept byte for byte beside it, and the new one replaces it
     /// in one step, so a failure part way leaves the old list whole.
-    static void UpdateClipLists(List<string> files, RelinkList list, Predicate<string> exists, List<string> updated, List<string> failedFiles)
+    internal static void UpdateClipLists(List<string> files, RelinkList list, Predicate<string> exists, Converter<string, long> sizeOf, List<string> updated, List<string> failedFiles)
     {
         foreach (string file in files)
         {
@@ -546,7 +719,7 @@ public class EntryPoint
                 string text = File.ReadAllText(file, Encoding.UTF8);
                 Dictionary<string, object> root = Json.Parse(text) as Dictionary<string, object>;
                 if (root == null || Str(root, "format") != MANIFEST_FORMAT) continue;
-                int changed = RelinkClipList(root, list, exists);
+                int changed = RelinkClipList(root, list, exists, sizeOf);
                 if (changed == 0) continue;
                 temp = file + ".relinking";
                 File.WriteAllText(temp, Json.Write(root) + "\n", new UTF8Encoding(false));
@@ -566,40 +739,87 @@ public class EntryPoint
     }
 
     /// Puts `fresh` in place of `file`, keeping `file` as it was at
-    /// `backup` (a free name). File.Replace does it in one step; on a drive
-    /// that can't (some network shares) the old file is copied byte for byte
-    /// first, unless File.Replace already moved it there, then the new one.
+    /// `backup` (a free name). File.Replace does it in one step. When it
+    /// can't (a drive that doesn't support it, a list open elsewhere or
+    /// read-only) the old file is copied byte for byte first, unless
+    /// File.Replace already moved it there, then the new one. A copy that
+    /// turns out not to be needed (the list was left untouched) is removed
+    /// again; one that is needed is named in the error.
     static void ReplaceKeepingOld(string fresh, string file, string backup)
     {
         try
         {
             File.Replace(fresh, file, backup);
+            return;
         }
         catch (Exception)
         {
-            if (!File.Exists(backup)) File.Copy(file, backup, false);
+            // Fall through to the copies below.
+        }
+        bool copied = false;
+        if (!File.Exists(backup))
+        {
+            File.Copy(file, backup, false);
+            copied = true;
+        }
+        try
+        {
             File.Copy(fresh, file, true);
             File.Delete(fresh);
+        }
+        catch (Exception e)
+        {
+            if (copied && SameBytes(file, backup))
+            {
+                // File.Copy kept a read-only list's attribute on the copy.
+                try { File.SetAttributes(backup, FileAttributes.Normal); File.Delete(backup); } catch (Exception) { /* a spare copy harms nothing */ }
+                throw;
+            }
+            throw new IOException(e.Message + "; the list as it was is " + Path.GetFileName(backup), e);
+        }
+    }
+
+    static bool SameBytes(string a, string b)
+    {
+        try
+        {
+            byte[] x = File.ReadAllBytes(a);
+            byte[] y = File.ReadAllBytes(b);
+            if (x.Length != y.Length) return false;
+            for (int i = 0; i < x.Length; i++) if (x[i] != y[i]) return false;
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 
     /// Points each clip of a parsed clip list whose `path` is a moved file at
-    /// its new one, where the project's own media would be swapped (PlanFor):
-    /// a clip whose new file is missing, or whose path is reused, keeps its
-    /// path. Returns how many changed.
-    internal static int RelinkClipList(Dictionary<string, object> root, RelinkList list, Predicate<string> exists)
+    /// its new one, where the project's own media would be swapped
+    /// (PlansFor): a clip whose new file is missing or another video, whose
+    /// path is reused, or whose new file is the path another clip of the
+    /// list keeps unsettled, keeps its path. Returns how many changed.
+    internal static int RelinkClipList(Dictionary<string, object> root, RelinkList list, Predicate<string> exists, Converter<string, long> sizeOf)
     {
         List<object> clips = Get(root, "clips") as List<object>;
         if (clips == null) return 0;
-        int changed = 0;
+        List<Dictionary<string, object>> withPath = new List<Dictionary<string, object>>();
+        List<string> paths = new List<string>();
         foreach (object item in clips)
         {
             Dictionary<string, object> clip = item as Dictionary<string, object>;
             string path = clip == null ? null : Str(clip, "path");
             if (string.IsNullOrEmpty(path)) continue;
-            Plan plan = PlanFor(path, list, exists);
-            if (plan.Outcome != Outcome.Swap) continue;
-            clip["path"] = plan.To;
+            withPath.Add(clip);
+            paths.Add(path);
+        }
+        List<Plan> plans = PlansFor(paths, list, exists, sizeOf);
+        int changed = 0;
+        for (int i = 0; i < plans.Count; i++)
+        {
+            if (plans[i].Outcome != Outcome.Swap) continue;
+            withPath[i]["path"] = plans[i].To;
             changed++;
         }
         return changed;
@@ -607,7 +827,7 @@ public class EntryPoint
 
     /// `file` + BACKUP_SUFFIX, or with -2, -3... when that is taken: an
     /// earlier copy is never overwritten.
-    static string FreeBackupName(string file)
+    internal static string FreeBackupName(string file)
     {
         string name = file + BACKUP_SUFFIX;
         for (int n = 2; File.Exists(name); n++) name = file + BACKUP_SUFFIX + "-" + n;
@@ -629,42 +849,61 @@ public class EntryPoint
         public List<string> OtherLength = new List<string>();
         public List<string> Failed = new List<string>();
         public List<string> Unsure = new List<string>();
+        public List<string> Held = new List<string>();
+        public List<string> WrongFile = new List<string>();
         public List<string> OfflineNotListed = new List<string>();
         public List<string> ClipLists = new List<string>();
         public List<string> ClipListsFailed = new List<string>();
     }
 
-    internal static string Summary(Summed s, RelinkList list)
+    /// The end box's text, each list of names cut at `shown` ("and N more");
+    /// int.MaxValue names every one, for the report file.
+    internal static string Summary(Summed s, RelinkList list, int shown)
     {
         StringBuilder text = new StringBuilder();
         if (s.Swapped > 0) text.AppendLine("Swapped " + Count(s.Swapped, "media file") + " for " + (s.Swapped == 1 ? "its" : "their") + " new file. Every clip using " + (s.Swapped == 1 ? "it" : "them") + " keeps its place and edits. Ctrl+Z undoes it all.");
         else text.AppendLine("No media files were swapped.");
         if (s.AlreadyRight > 0) text.AppendLine(Count(s.AlreadyRight, "media file") + " already pointed at the new file.");
-        if (s.Unsure.Count > 0) text.AppendLine(Count(s.Unsure.Count, "media file") + " left as " + (s.Unsure.Count == 1 ? "it was" : "they were") + ": " + (s.Unsure.Count == 1 ? "its file name was" : "each file name was") + " used by more than one video across your renames, so which one this project means can't be told. Check " + (s.Unsure.Count == 1 ? "its clips" : "their clips") + " and, where one shows the wrong video, use Project Media > right-click > Replace with the right file (in brackets, where each of those videos is now): " + Names(s.Unsure) + ".");
-        if (s.Missing.Count > 0) text.AppendLine(Count(s.Missing.Count, "new file") + (s.Missing.Count == 1 ? " isn't" : " aren't") + " there, so " + (s.Missing.Count == 1 ? "its clip was" : "their clips were") + " left as they were: " + Names(s.Missing) + ". Run Find Moved Videos in DoD Studio and export the list again.");
-        if (s.OtherLength.Count > 0) text.AppendLine(Count(s.OtherLength.Count, "new file") + " " + (s.OtherLength.Count == 1 ? "has" : "have") + " a different length from the old one, so check " + (s.OtherLength.Count == 1 ? "its" : "their") + " trims: " + Names(s.OtherLength) + ".");
-        if (s.Failed.Count > 0) text.AppendLine(Count(s.Failed.Count, "media file") + " couldn't be swapped: " + Names(s.Failed) + ".");
+        if (s.Unsure.Count > 0) text.AppendLine(Count(s.Unsure.Count, "media file") + " left as " + (s.Unsure.Count == 1 ? "it was" : "they were") + ": " + (s.Unsure.Count == 1 ? "its file name was" : "each file name was") + " used by more than one video across your renames, so which one this project means can't be told. Check " + (s.Unsure.Count == 1 ? "its clips" : "their clips") + " and, where one shows the wrong video, use Project Media > right-click > Replace with the right file (in brackets, where each of those videos is now): " + Names(s.Unsure, shown) + ".");
+        if (s.Held.Count > 0) text.AppendLine(Count(s.Held.Count, "media file") + " left as " + (s.Held.Count == 1 ? "it was" : "they were") + ": " + (s.Held.Count == 1 ? "its new file is" : "each new file is") + " where another clip of this project is that was left as it was, and swapping would merge the two clips into one. Settle that other clip by hand first, then run the script again: " + Names(s.Held, shown) + ".");
+        if (s.WrongFile.Count > 0) text.AppendLine(Count(s.WrongFile.Count, "media file") + " left as " + (s.WrongFile.Count == 1 ? "it was" : "they were") + ": the file at " + (s.WrongFile.Count == 1 ? "its" : "each") + " new place isn't the size DoD Studio recorded, so it is another video. The list is older than your last rename: run Find Moved Videos and export the list again: " + Names(s.WrongFile, shown) + ".");
+        if (s.Missing.Count > 0) text.AppendLine(Count(s.Missing.Count, "new file") + (s.Missing.Count == 1 ? " isn't" : " aren't") + " there, so " + (s.Missing.Count == 1 ? "its clip was" : "their clips were") + " left as they were: " + Names(s.Missing, shown) + ". Run Find Moved Videos in DoD Studio and export the list again.");
+        if (s.OtherLength.Count > 0) text.AppendLine(Count(s.OtherLength.Count, "new file") + " " + (s.OtherLength.Count == 1 ? "has" : "have") + " a different length from the old one, so check " + (s.OtherLength.Count == 1 ? "its" : "their") + " trims: " + Names(s.OtherLength, shown) + ".");
+        if (s.Failed.Count > 0) text.AppendLine(Count(s.Failed.Count, "media file") + " couldn't be swapped: " + Names(s.Failed, shown) + ".");
         if (s.LeftUnused > 0) text.AppendLine(Count(s.LeftUnused, "old entry") + " stay in Project Media unused. Remove them by hand; Project Media > Remove All Unused Media also removes any other unused media you kept there.");
         if (s.NotListed > 0) text.AppendLine(Count(s.NotListed, "other media file") + " in the project " + (s.NotListed == 1 ? "isn't" : "aren't") + " on the relink list and " + (s.NotListed == 1 ? "was" : "were") + " left alone.");
-        if (s.OfflineNotListed.Count > 0) text.AppendLine("Of those, " + Count(s.OfflineNotListed.Count, "file") + (s.OfflineNotListed.Count == 1 ? " isn't" : " aren't") + " where the project expects: " + Names(s.OfflineNotListed) + ".");
+        if (s.OfflineNotListed.Count > 0) text.AppendLine("Of those, " + Count(s.OfflineNotListed.Count, "file") + (s.OfflineNotListed.Count == 1 ? " isn't" : " aren't") + " where the project expects: " + Names(s.OfflineNotListed, shown) + ".");
         if (s.Subclips > 0) text.AppendLine(Count(s.Subclips, "subclip") + " left alone: a subclip is part of its parent file, so check " + (s.Subclips == 1 ? "it" : "them") + " after the swap.");
         text.AppendLine();
         if (list.Read.Count > 0) text.AppendLine("Read " + Count(list.Read.Count, "relink list") + ": " + FilesWithDates(list.Read) + ".");
+        if (list.Older.Count > 0) text.AppendLine("Made by an older DoD Studio, which can't mark every file name used by more than one video: " + FilesWithDates(list.Older) + ". For clips renamed more than once, export the list again before trusting it.");
         if (list.Skipped.Count > 0) text.AppendLine("Also found, not read: " + FilesWithDates(list.Skipped) + ".");
         if (list.Unreadable.Count > 0) text.AppendLine("Couldn't read: " + string.Join(", ", list.Unreadable.ToArray()));
         if (s.ClipLists.Count > 0) text.AppendLine("Updated the paths in " + Count(s.ClipLists.Count, "clip list") + " for the nameplate script (the old one kept as " + BACKUP_SUFFIX + "): " + string.Join(", ", s.ClipLists.ToArray()) + ".");
         if (s.ClipListsFailed.Count > 0) text.AppendLine("Couldn't update: " + string.Join(", ", s.ClipListsFailed.ToArray()));
         text.AppendLine("The project isn't saved: check it, then File > Save As a new .veg.");
+        text.Append("Script " + SCRIPT_REVISION + ".");
         return text.ToString().TrimEnd();
     }
 
-    /// "<path> or <path>", where each video an unsure file may be is now.
-    static string OrNames(List<string> paths)
+    /// "<path> or <path>", where each video an unsure file may be is now,
+    /// each one not on disk marked.
+    internal static string OrNames(List<string> paths, Predicate<string> exists)
     {
         List<string> names = new List<string>();
-        if (paths != null) foreach (string p in paths) names.Add(p);
+        bool anyThere = false;
+        if (paths != null)
+        {
+            foreach (string p in paths)
+            {
+                bool there = exists(p);
+                anyThere |= there;
+                names.Add(there ? p : p + " (not there)");
+            }
+        }
         if (names.Count == 0) return "not known";
-        return string.Join(" or ", names.ToArray());
+        string joined = string.Join(" or ", names.ToArray());
+        return anyThere ? joined : joined + "; none of them is there now";
     }
 
     static string Count(int n, string what)
@@ -673,17 +912,17 @@ public class EntryPoint
         return n + " " + (what.EndsWith("y") ? what.Substring(0, what.Length - 1) + "ies" : what + "s");
     }
 
-    static string Names(List<string> names)
+    static string Names(List<string> names, int shown)
     {
-        if (names.Count <= NAMES_SHOWN) return string.Join(", ", names.ToArray());
-        return string.Join(", ", names.GetRange(0, NAMES_SHOWN).ToArray()) + " and " + (names.Count - NAMES_SHOWN) + " more";
+        if (names.Count <= shown) return string.Join(", ", names.ToArray());
+        return string.Join(", ", names.GetRange(0, shown).ToArray()) + " and " + (names.Count - shown) + " more";
     }
 
     /// Each file's name and folder with its date, so an old list stands out.
     static string FilesWithDates(List<string> files)
     {
         List<string> names = new List<string>();
-        foreach (string f in files) names.Add(f + " (" + SafeWriteTime(f).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + ")");
+        foreach (string f in files) names.Add(Dated(f));
         return string.Join(", ", names.ToArray());
     }
 
