@@ -350,8 +350,19 @@ pub fn ticked_jobs_removed(removed: usize, ticked: usize) -> String {
     format!("[render] remove_render_jobs: {removed} of {ticked} ticked job(s) removed")
 }
 
+/// Clear Queue over a running batch: its recovery file went at once, so a
+/// close before the renders stop offers nothing back (#1904).
 pub const CLEAR_QUEUE_CANCELLING: &str =
-    "[render] clear_render_queue: cancelling the running batch first";
+    "[render] clear_render_queue: cancelling the running batch first; its recovery file is removed";
+
+/// Clear Queue could not remove the recovery file (another program holds it
+/// open): a close before the next removal would offer the cleared rows back.
+pub fn clear_queue_recovery_file_kept(path: &std::path::Path, e: &std::io::Error) -> String {
+    format!(
+        "[render] clear_render_queue: couldn't remove the recovery file {} ({e}); if Studio closes now, the next start may offer the cleared rows",
+        path.display()
+    )
+}
 
 pub fn queue_cleared(rows: usize) -> String {
     format!("[render] clear_render_queue: {rows} row(s) removed")
