@@ -370,20 +370,40 @@ public static class RelinkMatchTest
             (clips[0] as Dictionary<string, object>)["seconds"] + "|" + (clips[1] as Dictionary<string, object>)["hud"] + "|" + ((clips[0] as Dictionary<string, object>)["nameplate"] ?? "null"));
         Check("keys keep their order", "format", new List<string>(back.Keys)[0]);
 
+        // Round 2, finding 2 and round 3, finding 41: the project's clip at
+        // the reused R03 may be x or y (before and after the user settles
+        // it), so no entry may give it a nameplate. x and y keep their paths
+        // (so R03.mov stays a taken file name for the nameplate script's
+        // fallback, and w in another folder can't be picked for it) and
+        // have their nameplates set aside. w and v, another folder with the
+        // same file names, are untouched.
         Dictionary<string, object> passes = EntryPoint.Json.Parse(@"{ ""format"": ""dodstudio-clip-manifest"", ""clips"": [
-            { ""path"": ""H:\\m\\R02.mov"", ""player"": ""x-player"" }, { ""path"": ""H:\\m\\R03.mov"", ""player"": ""y-player"" } ] }") as Dictionary<string, object>;
-        // Round 2, finding 2: the project's clip at the reused R03 may be x
-        // or y (before and after the user settles it), so no entry may claim
-        // R03: y's clip at it and x's clip moving to it are both left off,
-        // and the nameplate script gives neither a nameplate rather than
-        // the other's. The end box says to export the EDL again.
+            { ""path"": ""H:\\m\\R02.mov"", ""player"": { ""name"": ""x-player"" }, ""nameplate"": ""P:\\x.png"" },
+            { ""path"": ""H:\\m\\R03.mov"", ""player"": { ""name"": ""y-player"" }, ""nameplate"": ""P:\\y.png"" },
+            { ""path"": ""H:\\n\\R03.mov"", ""player"": { ""name"": ""w-player"" }, ""nameplate"": ""P:\\w.png"" },
+            { ""path"": ""H:\\n\\R04.mov"", ""player"": { ""name"": ""v-player"" }, ""nameplate"": ""P:\\v.png"" } ] }") as Dictionary<string, object>;
         EntryPoint.ClipListChange change = EntryPoint.RelinkClipList(passes, ListOf(TWO_PASSES), AllThere, NoSizes);
-        Check("a clip at a reused name and one moving onto it are left off", "0|2", change.Moved + "|" + change.LeftOff);
-        Dictionary<string, object> xClip = (passes["clips"] as List<object>)[0] as Dictionary<string, object>;
-        Dictionary<string, object> yClip = (passes["clips"] as List<object>)[1] as Dictionary<string, object>;
-        Check("x has no path the nameplate script reads, and keeps the old one aside", "False|" + @"H:\m\R02.mov", xClip.ContainsKey("path") + "|" + xClip["path_unsure"]);
-        Check("y has no path the nameplate script reads, and keeps the old one aside", "False|" + @"H:\m\R03.mov", yClip.ContainsKey("path") + "|" + yClip["path_unsure"]);
-        Check("a second run changes nothing more", "0|0", EntryPoint.RelinkClipList(passes, ListOf(TWO_PASSES), AllThere, NoSizes).Moved + "|" + EntryPoint.RelinkClipList(passes, ListOf(TWO_PASSES), AllThere, NoSizes).LeftOff);
+        Check("a clip at a reused name and one moving onto it are left off", "0|2|0", change.Moved + "|" + change.LeftOff + "|" + change.EarlierLeftOff);
+        List<object> four = passes["clips"] as List<object>;
+        Dictionary<string, object> xClip = four[0] as Dictionary<string, object>;
+        Dictionary<string, object> yClip = four[1] as Dictionary<string, object>;
+        Check("x keeps its path, its nameplate set aside", @"H:\m\R02.mov|False|P:\x.png", xClip["path"] + "|" + xClip.ContainsKey("nameplate") + "|" + xClip["nameplate_unsure"]);
+        Check("y keeps its path, its nameplate set aside", @"H:\m\R03.mov|False|P:\y.png", yClip["path"] + "|" + yClip.ContainsKey("nameplate") + "|" + yClip["nameplate_unsure"]);
+        Check("w and v in another folder keep path and nameplate", @"H:\n\R03.mov|P:\w.png|H:\n\R04.mov|P:\v.png",
+            (four[2] as Dictionary<string, object>)["path"] + "|" + (four[2] as Dictionary<string, object>)["nameplate"] + "|" + (four[3] as Dictionary<string, object>)["path"] + "|" + (four[3] as Dictionary<string, object>)["nameplate"]);
+        // Round 3, finding 44: a second run still counts them.
+        EntryPoint.ClipListChange again = EntryPoint.RelinkClipList(passes, ListOf(TWO_PASSES), AllThere, NoSizes);
+        Check("a second run changes nothing more and still counts the two left off", "0|0|2", again.Moved + "|" + again.LeftOff + "|" + again.EarlierLeftOff);
+        Check("and the box line says they are from an earlier run", "a.dodstudio.json (2, 2 from an earlier run)", EntryPoint.LeftOffNote("a.dodstudio.json", again));
+        Check("this run's are named plainly", "a.dodstudio.json (2)", EntryPoint.LeftOffNote("a.dodstudio.json", change));
+        Check("a list giving every clip its nameplate has no line", null, EntryPoint.LeftOffNote("a.dodstudio.json", new EntryPoint.ClipListChange()));
+
+        // Round 3, finding 42: every folder the nameplate script reads clip
+        // lists from is searched too, not only the new files' folders.
+        EntryPoint.RelinkList moved = ListOf(MAP);
+        List<string> folders = EntryPoint.ClipListFolders(@"P:\proj\edit.veg", moved, L(@"H:\n\R03.mov"));
+        Check("a project media folder that is no move's target, and the one above", true,
+            folders.Contains(@"H:\n") && folders.Contains(@"H:\") && folders.Contains(@"P:\proj") && folders.Contains(@"H:\Armory"));
     }
 
     /// UpdateClipLists on real files (review of #1926, findings 9 and 11).
@@ -441,6 +461,21 @@ public static class RelinkMatchTest
             Check("and left as it was", Convert.ToBase64String(withBom), Convert.ToBase64String(File.ReadAllBytes(held)));
             Check("with no copy left behind", false, File.Exists(held + ".before-relink"));
 
+            // Held open with read and write sharing: File.Replace can't take
+            // the list, the copy path updates it, and the temp file goes
+            // (round 3, finding 45).
+            string shared = Path.Combine(dir, "shared.dodstudio.json");
+            File.WriteAllBytes(shared, withBom);
+            failed.Clear();
+            sum.ClipLists.Clear();
+            using (FileStream hold = new FileStream(shared, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                EntryPoint.UpdateClipLists(L(shared), list, there, NoSizes, sum);
+            }
+            Check("a list open with sharing is updated", "1|0", sum.ClipLists.Count + "|" + failed.Count);
+            Check("its copy is the old list byte for byte", Convert.ToBase64String(withBom), Convert.ToBase64String(File.ReadAllBytes(shared + ".before-relink")));
+            Check("and no temp file is left on the copy path", false, File.Exists(shared + ".relinking"));
+
             // Held open for reading only (an editor): the copy is taken, the
             // write fails, and the unneeded copy is removed.
             string reading = Path.Combine(dir, "reading.dodstudio.json");
@@ -491,12 +526,13 @@ public static class RelinkMatchTest
         sum.ClipListsLeftOff.Add("dod_highlights.dodstudio.json (1)");
         sum.UnusedEntries = 2;
         text = EntryPoint.Summary(sum, new EntryPoint.RelinkList(), 12);
-        Check("the end box names a clip list with clips left off", true, text.Contains("get no nameplate until you export the EDL again") && text.Contains("dod_highlights.dodstudio.json (1)"));
+        Check("the end box names a clip list with clips left off", true, text.Contains("get no nameplate from these clip lists") && text.Contains("dod_highlights.dodstudio.json (1)"));
+        Check("and says to export the EDL again only after the last relink run (round 3, finding 43)", true, text.Contains("you have run this script for the last time, export the EDL again"));
         Check("unused entries are counted with the swapped-out ones", true, text.Contains("3 entries in Project Media are used by no clip"));
         Check("a clean run has no left-off line", false, EntryPoint.Summary(new EntryPoint.Summed(), new EntryPoint.RelinkList(), 12).Contains("no nameplate"));
         Check("the end box names a wrong-size file", true, text.Contains(@"R05.mov (H:\m\R06.mov)"));
         Check("the unused hint warns Remove All Unused Media takes more", true, text.Contains("also removes any other unused media"));
-        Check("the end box names the script's revision", true, text.Contains("Script 2026-12-08b (#1526)"));
+        Check("the end box names the script's revision", true, text.Contains("Script 2026-12-08c (#1526)"));
 
         EntryPoint.Summed many = new EntryPoint.Summed();
         for (int i = 1; i <= 30; i++) many.Unsure.Add("clip" + i.ToString("00") + ".mov");
@@ -528,6 +564,8 @@ public static class RelinkMatchTest
             read = new EntryPoint.RelinkList();
             EntryPoint.ReadList(newList, read);
             Check("a new list isn't", false, EntryPoint.Summary(new EntryPoint.Summed(), read, 12).Contains("Made by an older DoD Studio"));
+            Check("a box after a list was read says what Studio can't know (round 3, finding 47)", true, EntryPoint.Summary(new EntryPoint.Summed(), read, 12).Contains(EntryPoint.NAMES_NOT_SEEN));
+            Check("a box with no list read doesn't", false, EntryPoint.Summary(new EntryPoint.Summed(), new EntryPoint.RelinkList(), 12).Contains(EntryPoint.NAMES_NOT_SEEN));
             Check("a new list isn't in the older format, so no question", 0, read.Older.Count);
             read = new EntryPoint.RelinkList();
             EntryPoint.ReadList(oldList, read);

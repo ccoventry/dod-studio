@@ -44,7 +44,7 @@ public class EntryPoint
     // Which build of this script ran, shown in the end box: VEGAS runs the
     // copy Add Scripts to VEGAS put in Documents\Vegas Script Menu, which a
     // Studio update doesn't replace by itself (#1928).
-    const string SCRIPT_REVISION = "2026-12-08b (#1526)";
+    const string SCRIPT_REVISION = "2026-12-08c (#1526)";
 
     // Two lengths further apart than this, in seconds (about 3 frames at 60
     // fps), are named in the end box: a new file that starts or ends
@@ -64,7 +64,14 @@ public class EntryPoint
     // Where a clip list keeps the path of a clip at a name more than one
     // video had: the nameplate script reads only `path`, so that clip gets
     // no nameplate rather than another player's (#1526).
-    const string MANIFEST_UNSURE_PATH = "path_unsure";
+    // A clip's nameplate set aside by this script: the clip keeps its
+    // `path`, so the nameplate script still finds it by path and, with no
+    // `nameplate`, adds none, and its file name stays taken for the
+    // nameplate script's by-name fallback (#1526).
+    const string MANIFEST_NAMEPLATE = "nameplate";
+    // DoD Studio only knows the names Find Moved Videos saw (#1526).
+    internal const string NAMES_NOT_SEEN = "Renamed more than once between two Find Moved Videos runs while the VEGAS project was saved in between? Check each clip by eye: DoD Studio only knows the names it saw.";
+    const string MANIFEST_UNSURE_NAMEPLATE = "nameplate_unsure";
     const string BACKUP_SUFFIX = ".before-relink";
     const string REPORT_SUFFIX = ".relink-report.txt";
     const string UNDO_NAME = "DoD Studio relink clips";
@@ -236,7 +243,7 @@ public class EntryPoint
             }
         }
 
-        if (list.ByFrom.Count > 0 || list.Reused.Count > 0) UpdateClipLists(ClipListsNear(project, list), list, exists, sizeOf, sum);
+        if (list.ByFrom.Count > 0 || list.Reused.Count > 0) UpdateClipLists(FilesIn(ClipListFolders(project.FilePath, list, mediaPaths), "*" + MANIFEST_SUFFIX), list, exists, sizeOf, sum);
 
         string box = Summary(sum, list, NAMES_SHOWN);
         string report = ReportPath(project.FilePath, list.Read);
@@ -610,18 +617,25 @@ public class EntryPoint
 
     /// The clip lists beside the relink lists read, the project, and the new
     /// files (and the folder above each).
-    static List<string> ClipListsNear(Project project, RelinkList list)
+    /// The folders to look for clip lists in: beside the lists read and the
+    /// project, and every folder the nameplate script looks in (each
+    /// project media file's folder and the one above), plus each new file's
+    /// folder and the one above. A list the nameplate script reads but this
+    /// script left alone would give a clip another player's nameplate.
+    internal static List<string> ClipListFolders(string projectPath, RelinkList list, List<string> mediaPaths)
     {
         List<string> folders = new List<string>();
         foreach (string file in list.Read) AddFolder(folders, SafeFolder(file));
-        AddFolder(folders, SafeFolder(project.FilePath));
-        foreach (Move move in list.ByFrom.Values)
+        AddFolder(folders, SafeFolder(projectPath));
+        List<string> places = new List<string>(mediaPaths);
+        foreach (Move move in list.ByFrom.Values) places.Add(move.To);
+        foreach (string place in places)
         {
-            string folder = SafeFolder(move.To);
+            string folder = SafeFolder(place);
             AddFolder(folders, folder);
             AddFolder(folders, SafeFolder(folder));
         }
-        return FilesIn(folders, "*" + MANIFEST_SUFFIX);
+        return folders;
     }
 
     /// Adds `folder` once, whatever its case or slashes.
@@ -826,15 +840,26 @@ public class EntryPoint
     internal class ClipListChange
     {
         public int Moved;
-        // Clips at a name more than one video had: their path moved to
-        // MANIFEST_UNSURE_PATH, so the nameplate script leaves them off.
+        // Clips at, or moving to, a name more than one video had whose
+        // nameplate this run set aside (MANIFEST_UNSURE_NAMEPLATE).
         public int LeftOff;
+        // Clips whose nameplate an earlier run set aside: still none.
+        public int EarlierLeftOff;
     }
 
     /// Rewrites each clip list in `files` whose clips name a moved file or
     /// a reused name. The old file is kept byte for byte beside it, and the
     /// new one replaces it in one step, so a failure part way leaves the old
     /// list whole.
+    /// "name (N)", "name (N, M from an earlier run)" or null when the list
+    /// gives every clip its nameplate.
+    internal static string LeftOffNote(string name, ClipListChange change)
+    {
+        int all = change.LeftOff + change.EarlierLeftOff;
+        if (all == 0) return null;
+        return name + " (" + all + (change.EarlierLeftOff > 0 ? ", " + change.EarlierLeftOff + " from an earlier run" : "") + ")";
+    }
+
     internal static void UpdateClipLists(List<string> files, RelinkList list, Predicate<string> exists, Converter<string, long?> sizeOf, Summed sum)
     {
         foreach (string file in files)
@@ -846,13 +871,15 @@ public class EntryPoint
                 Dictionary<string, object> root = Json.Parse(text) as Dictionary<string, object>;
                 if (root == null || Str(root, "format") != MANIFEST_FORMAT) continue;
                 ClipListChange change = RelinkClipList(root, list, exists, sizeOf);
+                string leftOff = LeftOffNote(Path.GetFileName(file), change);
+                if (leftOff != null) sum.ClipListsLeftOff.Add(leftOff);
                 if (change.Moved == 0 && change.LeftOff == 0) continue;
                 temp = file + ".relinking";
                 File.WriteAllText(temp, Json.Write(root) + "\n", new UTF8Encoding(false));
+                // File.Replace takes the temp file away; the copy path
+                // leaves it for the finally below.
                 ReplaceKeepingOld(temp, file, FreeBackupName(file));
-                temp = null;
                 if (change.Moved > 0) sum.ClipLists.Add(Path.GetFileName(file) + " (" + change.Moved + ")");
-                if (change.LeftOff > 0) sum.ClipListsLeftOff.Add(Path.GetFileName(file) + " (" + change.LeftOff + ")");
             }
             catch (Exception e)
             {
@@ -929,12 +956,13 @@ public class EntryPoint
     /// Points each clip of a parsed clip list whose `path` is a moved file at
     /// its new one, where the project's own media would be swapped
     /// (PlansFor). A clip at a name more than one video had, or whose new
-    /// file is at one, keeps its path under MANIFEST_UNSURE_PATH instead of
-    /// `path`: the nameplate script finds clips by path, and the project's
-    /// clip at that name may be either video, so no entry of the list may
-    /// claim it, or a clip gets another player's nameplate (#1526). Left
-    /// out of the plans, it holds nothing. A clip whose new file is missing
-    /// or another video keeps its path.
+    /// file is at one, keeps its path and has its nameplate set aside under
+    /// MANIFEST_UNSURE_NAMEPLATE: the project's clip at that name may be
+    /// either video, so its entry must give no nameplate, and keeping the
+    /// path keeps the file name taken, so the nameplate script's by-name
+    /// fallback can't hand the clip to another listed clip of that name
+    /// (#1526). Left out of the plans, it holds nothing. A clip whose new
+    /// file is missing or another video keeps its path.
     internal static ClipListChange RelinkClipList(Dictionary<string, object> root, RelinkList list, Predicate<string> exists, Converter<string, long?> sizeOf)
     {
         ClipListChange change = new ClipListChange();
@@ -947,12 +975,18 @@ public class EntryPoint
             Dictionary<string, object> clip = item as Dictionary<string, object>;
             string path = clip == null ? null : Str(clip, "path");
             if (string.IsNullOrEmpty(path)) continue;
+            bool setAside = !string.IsNullOrEmpty(Str(clip, MANIFEST_UNSURE_NAMEPLATE)) && string.IsNullOrEmpty(Str(clip, MANIFEST_NAMEPLATE));
+            if (setAside) change.EarlierLeftOff++;
             Plan own = PlanFor(path, list, exists, sizeOf);
             if (own.Outcome == Outcome.Unsure || (own.Outcome == Outcome.Swap && list.Reused.ContainsKey(PathKey(own.To))))
             {
-                clip.Remove("path");
-                clip[MANIFEST_UNSURE_PATH] = path;
-                change.LeftOff++;
+                string nameplate = Str(clip, MANIFEST_NAMEPLATE);
+                if (!string.IsNullOrEmpty(nameplate))
+                {
+                    clip.Remove(MANIFEST_NAMEPLATE);
+                    clip[MANIFEST_UNSURE_NAMEPLATE] = nameplate;
+                    change.LeftOff++;
+                }
                 continue;
             }
             withPath.Add(clip);
@@ -1024,8 +1058,9 @@ public class EntryPoint
         if (list.Skipped.Count > 0) text.AppendLine("Also found, not read: " + FilesWithDates(list.Skipped) + ".");
         if (list.Unreadable.Count > 0) text.AppendLine("Couldn't read: " + string.Join(", ", list.Unreadable.ToArray()));
         if (s.ClipLists.Count > 0) text.AppendLine("Updated the paths in " + Count(s.ClipLists.Count, "clip list") + " for the nameplate script (the old one kept as " + BACKUP_SUFFIX + "): " + string.Join(", ", s.ClipLists.ToArray()) + ".");
-        if (s.ClipListsLeftOff.Count > 0) text.AppendLine("Clips at, or moving to, a file name more than one video had get no nameplate until you export the EDL again in DoD Studio for a fresh clip list (a nameplate left off, never another player's; the old list kept as " + BACKUP_SUFFIX + "): " + string.Join(", ", s.ClipListsLeftOff.ToArray()) + ".");
+        if (s.ClipListsLeftOff.Count > 0) text.AppendLine("Clips at, or moving to, a file name more than one video had get no nameplate from these clip lists (a nameplate left off, never another player's; the old list kept as " + BACKUP_SUFFIX + "). When every clip shows the right video and you have run this script for the last time, export the EDL again in DoD Studio, then run the nameplate script: " + string.Join(", ", s.ClipListsLeftOff.ToArray()) + ".");
         if (s.ClipListsFailed.Count > 0) text.AppendLine("Couldn't update: " + string.Join(", ", s.ClipListsFailed.ToArray()));
+        if (list.Read.Count > 0) text.AppendLine(NAMES_NOT_SEEN);
         text.AppendLine("The project isn't saved: check it, then File > Save As a new .veg.");
         text.Append("Script " + SCRIPT_REVISION + ".");
         return text.ToString().TrimEnd();

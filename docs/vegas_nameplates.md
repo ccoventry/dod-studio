@@ -87,4 +87,6 @@ For other scripts or editors. JSON, UTF-8:
 
 - `clips` are in the EDL's order. `seconds` is the length Studio placed the clip at.
 - `player` is `null` when Studio doesn't know one player for the clip; `nameplate` is `null` when there is none. `player.name` is the Use as name when one is set, else the in-game name.
+- `nameplate_unsure` (#1526): written by the relink script ([`vegas_relink.md`](vegas_relink.md)) in place of `nameplate` for a clip whose file name more than one video had across rename passes, so the project's clip there may be another player's. The clip keeps its `path`; a reader gives it no nameplate. Exporting the EDL again writes a fresh list without it.
+- A clip is found by its full path; else by its file name when exactly one listed clip has that name and no listed clip is in the clip's own folder (a folder moved since the list was saved). In a folder the lists know, a clip not listed by its path gets no nameplate, never another folder's clip of that name (#1526).
 - The format only grows: readers ignore fields they don't know, and `version` goes up only if a field changes meaning. The writer is `studio/src/clip_manifest.js`.

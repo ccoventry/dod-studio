@@ -80,7 +80,7 @@ public class EntryPoint
     // ---------------------------------------------------------------------
 
     /// One clip of a clip list: its file, its player's name and nameplate.
-    class ClipEntry
+    internal class ClipEntry
     {
         public string Path;
         public string Player;
@@ -94,10 +94,12 @@ public class EntryPoint
 
     /// The clip lists read so far: each clip by its full path, and by its
     /// file name alone (for clips moved since the list was saved).
-    class Manifests
+    internal class Manifests
     {
         public Dictionary<string, ClipEntry> ByPath = new Dictionary<string, ClipEntry>();
         public Dictionary<string, List<ClipEntry>> ByName = new Dictionary<string, List<ClipEntry>>();
+        // Every folder a listed clip is in.
+        public Dictionary<string, bool> Folders = new Dictionary<string, bool>();
         public List<string> Read = new List<string>();
         public List<string> Unreadable = new List<string>();
     }
@@ -753,7 +755,7 @@ public class EntryPoint
     }
 
     /// Reads one clip list into `into`; a file that isn't one is noted, not fatal.
-    static void ReadManifest(string file, Manifests into)
+    internal static void ReadManifest(string file, Manifests into)
     {
         if (into.Read.Contains(file) || into.Unreadable.Contains(file)) return;
         try
@@ -775,6 +777,7 @@ public class EntryPoint
                 entry.Hud = Get(clip, "hud") is bool && (bool)Get(clip, "hud");
                 // A later list wins: it is the newer export of the same clip.
                 into.ByPath[PathKey(entry.Path)] = entry;
+                into.Folders[FolderKey(entry.Path)] = true;
                 string name = NameKey(entry.Path);
                 if (!into.ByName.ContainsKey(name)) into.ByName[name] = new List<ClipEntry>();
                 into.ByName[name].Add(entry);
@@ -788,11 +791,16 @@ public class EntryPoint
     }
 
     /// The entry for a clip's file: by its full path, else by its file name
-    /// when exactly one listed clip has that name.
-    static ClipEntry Find(Manifests manifests, string mediaPath)
+    /// when exactly one listed clip has that name and no listed clip is in
+    /// the clip's own folder. The name is for a folder moved since the list
+    /// was saved; in a folder the lists know, a clip not listed by its path
+    /// is not another folder's clip of that name (a clip renamed onto a
+    /// name another folder also has would get that clip's nameplate, #1526).
+    internal static ClipEntry Find(Manifests manifests, string mediaPath)
     {
         ClipEntry entry;
         if (manifests.ByPath.TryGetValue(PathKey(mediaPath), out entry)) return entry;
+        if (manifests.Folders.ContainsKey(FolderKey(mediaPath))) return null;
         List<ClipEntry> sameName;
         if (manifests.ByName.TryGetValue(NameKey(mediaPath), out sameName))
         {
@@ -815,6 +823,13 @@ public class EntryPoint
         string p = (path ?? "").Replace('/', Path.DirectorySeparatorChar);
         try { p = Path.GetFullPath(p); } catch (Exception) { /* keep it as written */ }
         return p.ToLowerInvariant();
+    }
+
+    static string FolderKey(string path)
+    {
+        string folder;
+        try { folder = Path.GetDirectoryName(PathKey(path)); } catch (Exception) { folder = null; }
+        return folder ?? "";
     }
 
     internal static string NameKey(string path)
