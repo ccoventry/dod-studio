@@ -119,6 +119,54 @@ fn run(sim: &mut Sim, from: f32, to: f32, fps: f32) -> Vec<(f32, f32)> {
     out
 }
 
+fn snapshot(msg_time: f32, z: f32, small_hull: bool) -> Snapshot {
+    Snapshot {
+        msg_time,
+        z,
+        small_hull,
+    }
+}
+
+#[test]
+fn a_flip_with_the_hull_step_is_on_the_ground() {
+    let older = Some(snapshot(1.0, 100.0, false));
+    assert!(is_ground_flip(
+        older,
+        snapshot(1.033, 100.0, false),
+        snapshot(1.066, 82.0, true)
+    ));
+}
+
+#[test]
+fn a_flip_without_the_step_is_in_the_air() {
+    let older = Some(snapshot(1.0, 100.0, false));
+    assert!(!is_ground_flip(
+        older,
+        snapshot(1.033, 110.0, false),
+        snapshot(1.066, 119.0, true)
+    ));
+}
+
+#[test]
+fn a_slope_is_taken_out_of_the_step() {
+    // Walking down a slope 3 units a snapshot, then crouching.
+    let older = Some(snapshot(1.0, 106.0, false));
+    assert!(is_ground_flip(
+        older,
+        snapshot(1.033, 103.0, false),
+        snapshot(1.066, 82.0, true)
+    ));
+}
+
+#[test]
+fn a_gap_says_nothing() {
+    assert!(!is_ground_flip(
+        None,
+        snapshot(1.0, 100.0, false),
+        snapshot(1.3, 82.0, true)
+    ));
+}
+
 #[test]
 fn the_smoothstep_inverse_undoes_it() {
     for x in [0.0, 0.1, 0.25, 0.5, 0.8, 1.0] {

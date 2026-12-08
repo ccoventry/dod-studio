@@ -193,6 +193,29 @@ impl Default for CrouchEase {
     }
 }
 
+/// Whether the hull flip from `before` to `flip` came on the ground (the
+/// origin steps the hull's 18 units, against the motion before it) rather
+/// than in the air (no step). `older` is the snapshot before `before`, for
+/// that motion; `None` when there is none. The crouch ease and the
+/// look-ahead's list of ground crouches (`crate::lookahead::timeline`) both
+/// read flips this way, so the two agree on which crouches ease.
+pub(crate) fn is_ground_flip(older: Option<Snapshot>, before: Snapshot, flip: Snapshot) -> bool {
+    if flip.msg_time - before.msg_time > SNAPSHOT_GAP_SECONDS {
+        return false;
+    }
+    // The motion the player already had, so a slope or a fall isn't read as
+    // part of the step.
+    let motion = older
+        .filter(|o| before.msg_time - o.msg_time <= SNAPSHOT_GAP_SECONDS)
+        .map_or(0.0, |o| before.z - o.z);
+    let expected = if flip.small_hull {
+        -HULL_STEP
+    } else {
+        HULL_STEP
+    };
+    ((flip.z - before.z - motion) - expected).abs() <= STEP_TOLERANCE
+}
+
 /// `3x^2 - 2x^3`, POV's duck curve, for `x` in 0..=1.
 fn smoothstep(x: f64) -> f64 {
     let x = x.clamp(0.0, 1.0);
@@ -284,20 +307,7 @@ impl CrouchEase {
         if snapshot.small_hull == newest.small_hull {
             return;
         }
-        let step = snapshot.z - newest.z;
-        // The motion the player already had, so a slope or a fall isn't
-        // read as part of the step.
-        let motion = older
-            .filter(|o| newest.msg_time - o.msg_time <= SNAPSHOT_GAP_SECONDS)
-            .map_or(0.0, |o| newest.z - o.z);
-        let expected = if snapshot.small_hull {
-            -HULL_STEP
-        } else {
-            HULL_STEP
-        };
-        let on_ground = snapshot.msg_time - newest.msg_time <= SNAPSHOT_GAP_SECONDS
-            && ((step - motion) - expected).abs() <= STEP_TOLERANCE;
-        if !on_ground {
+        if !is_ground_flip(older, newest, snapshot) {
             // In the air (or after a gap): the game's own heights are right.
             self.settle(snapshot.small_hull);
             self.snapshots = [Some(newest), Some(snapshot)];

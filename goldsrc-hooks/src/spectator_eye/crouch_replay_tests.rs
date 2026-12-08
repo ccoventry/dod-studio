@@ -205,17 +205,21 @@ fn player_streams(bytes: &[u8]) -> Vec<(String, Vec<Snap>)> {
     out
 }
 
-/// `note_snapshot`'s ground test, on snapshot `k` against the two before it.
-fn is_ground_flip(s: &[Snap], k: usize) -> bool {
-    let (new, old) = (s[k], s[k - 1]);
-    let motion = if k >= 2 && old.t - s[k - 2].t <= SNAPSHOT_GAP_SECONDS {
-        old.z - s[k - 2].z
-    } else {
-        0.0
-    };
-    let expected = if new.small { -HULL_STEP } else { HULL_STEP };
-    new.t - old.t <= SNAPSHOT_GAP_SECONDS
-        && ((new.z - old.z - motion) - expected).abs() <= STEP_TOLERANCE
+impl Snap {
+    fn snapshot(self) -> Snapshot {
+        Snapshot {
+            msg_time: self.t,
+            z: self.z,
+            small_hull: self.small,
+        }
+    }
+}
+
+/// The ease's ground test ([`is_ground_flip`]), on snapshot `k` against the
+/// two before it.
+fn ground_flip_at(s: &[Snap], k: usize) -> bool {
+    let older = k.checked_sub(2).map(|o| s[o].snapshot());
+    is_ground_flip(older, s[k - 1].snapshot(), s[k].snapshot())
 }
 
 /// What `shown` is with the render time known: a ground step from snapshot
@@ -249,7 +253,7 @@ impl Reference {
             if k == 0 || s[k].small == s[k - 1].small {
                 continue;
             }
-            if is_ground_flip(s, k) {
+            if ground_flip_at(s, k) {
                 self.pending.push_back((s[k - 1].t, s[k].t, s[k].small));
             } else {
                 self.pending.clear();

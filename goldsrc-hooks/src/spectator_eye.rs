@@ -69,7 +69,7 @@
 //! `V_CalcRefdef` and the engine's own value put back just after it, before
 //! his body is drawn.
 
-mod crouch;
+pub(crate) mod crouch;
 pub(crate) mod prone_pitch;
 
 use std::cell::{Cell, RefCell};
