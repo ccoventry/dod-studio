@@ -204,10 +204,10 @@ struct Candidate {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct RecordingClip {
     volume: String,
+    /// Its take's folder there.
+    folder: PathBuf,
     /// What it still writes there.
     still_writes: u64,
-    /// What its whole take is expected to hold.
-    take_bytes: u64,
 }
 
 /// What changing a clip's drive does outside the batch's own state.
@@ -413,26 +413,23 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             )
         };
         let blocks = self.snapshot();
-        let recording = recording.and_then(|r| Some((r, self.recording_clip(r)?)));
+        let recording = recording.and_then(|r| self.recording_clip(r));
         // A walk of the take's folder, with the state unlocked (#1614);
         // while held nothing is written any more.
-        let still_writes = |(r, clip): (usize, RecordingClip)| {
-            let still_writes = if held {
+        let still_writes = |mut clip: RecordingClip| {
+            clip.still_writes = if held {
                 0
             } else {
-                let written = self.drive.take_bytes(&blocks[r].folder);
-                clip.take_bytes.saturating_sub(written)
+                let written = self.drive.take_bytes(&clip.folder);
+                clip.still_writes.saturating_sub(written)
             };
-            RecordingClip {
-                still_writes,
-                ..clip
-            }
+            clip
         };
         // Recording to another drive than the next clip's: nothing to write
         // there, so no folder to walk.
         let here = recording
             .clone()
-            .filter(|(_, clip)| blocks.get(next).is_some_and(|b| b.volume == clip.volume))
+            .filter(|clip| blocks.get(next).is_some_and(|b| b.volume == clip.volume))
             .map(still_writes);
         let own = self.own_check(next, here.as_ref());
         let when = When::Watching { held, never_fits };
@@ -462,8 +459,8 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         let estimate = clip_estimate(&lock_or_recover(self.state).sizes, block);
         Some(RecordingClip {
             volume: block.volume.clone(),
+            folder: block.folder.clone(),
             still_writes: estimate,
-            take_bytes: estimate,
         })
     }
 
@@ -539,10 +536,16 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         recording: Option<&RecordingClip>,
     ) -> Vec<Option<Candidate>> {
         let deletes = self.drive.policy().after_finish == AfterFinish::Delete;
+        // What its take holds once recorded. Walked after the drive's free
+        // space is read, so what it writes meanwhile never makes the drive
+        // look too small.
         let recording_frees = |volume: &str| {
             recording
                 .filter(|r| deletes && r.volume == volume)
-                .map_or(0, |r| r.take_bytes)
+                .map_or(0, |r| {
+                    let written = self.drive.take_bytes(&r.folder);
+                    r.still_writes.saturating_add(written)
+                })
         };
         let failed: Vec<bool> = {
             let state = lock_or_recover(self.state);

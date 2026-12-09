@@ -987,19 +987,19 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
 fn a_hold_for_an_unplugged_drive_counts_on_the_clip_recording_elsewhere() {
     let batch = Batch::new();
     *write_or_recover(&batch.blocks) = Arc::new(vec![block("e/s/b0", "e"), block("h/s/b1", "h")]);
-    // e holds 30 GB with nothing recorded: room for a clip, not for two.
+    // e has exactly one clip's room with nothing recorded there.
     let read = |written: u64| {
         let mut read = Drives::free(&[
             ("h/s", None),
             ("d/s", Some(12 * GB)),
-            ("e/s", Some(30 * GB - written)),
+            ("e/s", Some(25 * GB - written)),
         ]);
         read.takes.insert(PathBuf::from("e/s/b0"), written);
         read
     };
     let fx = Fx::default();
     let check = batch
-        .router(read(0), &fx)
+        .router(read(GB), &fx)
         .check(1)
         .expect("the batch holds");
     assert_eq!(check.waiting_on, e_drive());
