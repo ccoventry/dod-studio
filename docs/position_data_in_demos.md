@@ -169,3 +169,30 @@ Not measured: a demo whose recorder changes mid-file, other mods' servers
 (these are all DoD 1.3 servers: KTP and community), and the Anniversary client
 (the PRE install's demos only; the delta table comes from the demo, not the
 client).
+
+## Distance walked (#448, built)
+
+`Player::travel` (`position::Travel`: `distance` in world units, `seconds`
+followed) is a running sum kept while the entity snapshots are replayed, no
+track stored: at each packet every player entity in the snapshot (and the
+recorder, from `svc_clientdata`) is compared with its previous sighting. A
+step counts when it is at most 100 units and the sightings are at most 250 ms
+apart; a dead player does not walk (a body keeps its entity), a death or a
+spawn starts a new walk, and a pause replay's repeated stretch is skipped.
+Distance is the 3-D step length, so a fall, a ladder or a jump adds to it.
+
+Surveyed with `analysis/examples/travel_probe.rs` on 11 `solifotw-*` POV demos
+from 11 different recorders plus the CI fixture (12 POV demos, 138 players
+followed for 30 s or more): average speed over the time followed was 56 to 199
+units/s, median per demo 96 to 162 (running is about 250 units/s, and standing
+counts as followed time, so these are walk-and-stand averages, not run speeds).
+Every player of a 12-player POV demo was followed for 30 s or more, but on a POV
+demo an enemy is followed only while the recorder could see them, so compare
+the time followed before comparing distances. No HLTV demo was in the sample:
+there every player is in every snapshot, so the time followed should be near the
+demo's length.
+
+Cost: the full analysis took the same time with and without the tracking, within
+the machine's noise (best of seven runs per demo, 12 demos: for example
+`solifotw-dbo2.dem` 580 ms both, the fixture 50 vs 51 ms). The cache schema went
+to 21 with no migration step: movement cannot be worked out from an older entry.

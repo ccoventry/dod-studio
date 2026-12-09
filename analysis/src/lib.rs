@@ -105,7 +105,7 @@ pub use crate::{
     },
     pause_replay::PauseReplay,
     player::{Connection, Player, PlayerGlobalId, SteamId, steam_id_of},
-    position::{KillPosition, PlayerPose},
+    position::{KillPosition, PlayerPose, Travel},
     round::Round,
     team_tag::{TeamTag, detect_team_tag, team_tags},
 };

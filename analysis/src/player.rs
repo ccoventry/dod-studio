@@ -81,6 +81,11 @@ pub struct Player {
     /// themselves.
     #[serde(default)]
     pub suicides: u32,
+
+    /// How far the player moved while the demo could see them, alive
+    /// (`position.rs`, #448).
+    #[serde(default)]
+    pub travel: crate::position::Travel,
 }
 
 impl Hash for Player {
@@ -120,6 +125,7 @@ impl Player {
             cap_breaks: 0,
             teamkills: 0,
             suicides: 0,
+            travel: Default::default(),
         }
     }
 
@@ -204,6 +210,7 @@ impl Player {
             cap_breaks: 0,
             teamkills: 0,
             suicides: 0,
+            travel: Default::default(),
         }
     }
 }
@@ -257,6 +264,9 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     };
 
     if let Some(svc_update_user_info) = svc_update_user_info {
+        // The slot's occupant may be about to change: what was walked so far
+        // is theirs.
+        crate::position::settle_travel(state, svc_update_user_info.index);
         let fields = svc_update_user_info
             .user_info
             .to_str()
