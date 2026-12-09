@@ -90,24 +90,21 @@ struct Fx {
     meanwhile: RefCell<Option<Box<dyn FnOnce()>>>,
     /// The batch, to check `prepare` runs with its state unlocked.
     batch: Option<Arc<Batch>>,
-    prepared: RefCell<Vec<(PathBuf, Option<PathBuf>)>>,
+    prepared: RefCell<Vec<PathBuf>>,
     repointed: RefCell<Vec<PathBuf>>,
     written: RefCell<Vec<CaptureManifest>>,
-    removed: RefCell<Vec<PathBuf>>,
     lines: RefCell<Vec<String>>,
 }
 
 impl RouteEffects for &Fx {
-    fn prepare(&self, root: &Path, take: Option<&Path>) -> std::io::Result<LinkTarget> {
+    fn prepare(&self, root: &Path) -> std::io::Result<LinkTarget> {
         if let Some(batch) = &self.batch {
             assert!(
                 batch.state.try_lock().is_ok(),
                 "the drive is prepared with the state locked"
             );
         }
-        self.prepared
-            .borrow_mut()
-            .push((root.to_path_buf(), take.map(Path::to_path_buf)));
+        self.prepared.borrow_mut().push(root.to_path_buf());
         if let Some(meanwhile) = self.meanwhile.borrow_mut().take() {
             meanwhile();
         }
@@ -119,9 +116,6 @@ impl RouteEffects for &Fx {
     fn repoint(&self, link: &Path, _: &LinkTarget) -> std::io::Result<()> {
         self.repointed.borrow_mut().push(link.to_path_buf());
         Ok(())
-    }
-    fn remove_empty(&self, folder: &Path) {
-        self.removed.borrow_mut().push(folder.to_path_buf());
     }
     fn write_manifest(&self, manifest: &CaptureManifest) {
         self.written.borrow_mut().push(manifest.clone());
@@ -163,7 +157,7 @@ impl Batch {
         }
     }
 
-    fn router<'a>(&'a self, read: Drives, fx: &'a Fx, agr: bool) -> Router<'a, Drives, &'a Fx> {
+    fn router<'a>(&'a self, read: Drives, fx: &'a Fx) -> Router<'a, Drives, &'a Fx> {
         Router {
             state: &self.state,
             blocks: &self.blocks,
@@ -172,7 +166,6 @@ impl Batch {
             session_id: "s",
             drives: &self.drives,
             cancel: &self.cancel,
-            agr,
             drive: read,
             effects: fx,
         }
@@ -180,7 +173,7 @@ impl Batch {
 
     /// Block 1 can never fit on h, at the check.
     fn at_check(&self, read: Drives, fx: &Fx) -> Elsewhere {
-        self.router(read, fx, false)
+        self.router(read, fx)
             .elsewhere(1, None, When::AtCheck, true)
     }
 
@@ -244,8 +237,8 @@ fn a_clip_that_started_never_changes_drive() {
 }
 
 /// The new drive is made ready with the state unlocked, and the clip starts
-/// meanwhile (a drive that was asleep): the link is never touched, nothing
-/// follows, and the AGR folder made for it goes again.
+/// meanwhile (a drive that was asleep): the link is never touched and
+/// nothing follows.
 #[test]
 fn a_clip_that_starts_while_its_new_drive_is_made_ready_stays() {
     let batch = Arc::new(Batch::new());
@@ -260,14 +253,14 @@ fn a_clip_that_starts_while_its_new_drive_is_made_ready_stays() {
     };
     assert_eq!(
         batch
-            .router(roomy(), &fx, true)
+            .router(roomy(), &fx)
             .elsewhere(1, None, When::AtCheck, true),
         Elsewhere::Stays
     );
     assert!(fx.repointed.borrow().is_empty());
     assert!(fx.written.borrow().is_empty());
     assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
-    assert_eq!(*fx.removed.borrow(), vec![PathBuf::from("e/s/b1")]);
+    assert_eq!(*fx.prepared.borrow(), vec![PathBuf::from("e/s")]);
 }
 
 /// Once the batch's end is being handled no clip changes drive, so nothing
@@ -276,7 +269,7 @@ fn a_clip_that_starts_while_its_new_drive_is_made_ready_stays() {
 fn no_clip_changes_drive_after_the_routes_close() {
     let batch = Batch::new();
     let fx = Fx::default();
-    batch.router(roomy(), &fx, false).close_routes();
+    batch.router(roomy(), &fx).close_routes();
     assert_eq!(batch.at_check(roomy(), &fx), Elsewhere::Stays);
     assert!(fx.repointed.borrow().is_empty());
     assert!(fx.written.borrow().is_empty());
@@ -305,7 +298,7 @@ fn a_drive_that_fails_is_said_once_and_the_next_drive_takes_the_clip() {
     batch.at_check(roomy(), &fx);
     let prepared = fx.prepared.borrow();
     assert!(
-        prepared.iter().all(|(root, _)| root != Path::new("e/s")),
+        prepared.iter().all(|root| root != Path::new("e/s")),
         "{prepared:?}"
     );
     let failures = fx.lines.borrow();
@@ -336,9 +329,7 @@ fn no_drive_with_room_is_said_once_per_clip() {
     let held = When::Watching { held: true };
     for _ in 0..3 {
         assert_eq!(
-            batch
-                .router(full(), &fx, false)
-                .elsewhere(1, None, held, true),
+            batch.router(full(), &fx).elsewhere(1, None, held, true),
             Elsewhere::Stays
         );
     }
@@ -402,29 +393,13 @@ fn a_clip_whose_drive_cannot_be_read_records_to_one_that_can() {
     let fx = Fx::default();
     let check = boundary_check(None, When::AtCheck, |readable| {
         batch
-            .router(read, &fx, false)
+            .router(read, &fx)
             .elsewhere(1, None, When::AtCheck, readable)
     });
     assert!(check.is_some());
     assert_eq!(batch.folder(1), PathBuf::from("d/s/b1"));
     let lines = fx.lines.borrow();
     assert!(lines[0].contains("which can't be read now"), "{lines:?}");
-}
-
-/// AGR: the take's folder is made on the new drive with the link, and the
-/// empty one left behind goes.
-#[test]
-fn an_agr_clip_has_its_folder_made_there_and_the_old_one_removed() {
-    let batch = Batch::new();
-    let fx = Fx::default();
-    batch
-        .router(roomy(), &fx, true)
-        .elsewhere(1, None, When::AtCheck, true);
-    assert_eq!(
-        fx.prepared.borrow()[0],
-        (PathBuf::from("e/s"), Some(PathBuf::from("e/s/b1")))
-    );
-    assert_eq!(*fx.removed.borrow(), vec![PathBuf::from("h/s/b1")]);
 }
 
 /// A clip with no link of its own (its drive is fixed) never moves.
@@ -693,4 +668,21 @@ fn a_clip_that_suits_its_drive_never_looks_elsewhere() {
         panic!("looked elsewhere")
     });
     assert_eq!(check, Some(fits));
+}
+
+/// A session folder left empty goes; one holding a take stays.
+#[test]
+fn only_empty_session_folders_are_removed() {
+    let dir = crate::test_support::Scratch::new("route_unused_session_folders");
+    let (empty, used, gone) = (
+        dir.path().join("e"),
+        dir.path().join("g"),
+        dir.path().join("f"),
+    );
+    std::fs::create_dir_all(&empty).unwrap();
+    std::fs::create_dir_all(used.join("b0")).unwrap();
+    let removed = remove_empty_folders([&empty, &used, &gone].into_iter().map(|p| p.as_path()));
+    assert_eq!(removed, 1);
+    assert!(!empty.exists());
+    assert!(used.join("b0").exists());
 }

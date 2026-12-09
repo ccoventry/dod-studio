@@ -170,15 +170,13 @@ struct Candidate {
 /// What changing a clip's drive does outside the batch's own state.
 pub(super) trait RouteEffects {
     /// Makes `root`, the batch's session folder on the drive the clip goes
-    /// to (and `take`, an AGR take's folder there, which `mirv_agr start`
-    /// doesn't make, #403), and resolves the link's new target. Reads that
-    /// drive, so it can wait on one that is asleep: never called with a
-    /// lock held.
-    fn prepare(&self, root: &Path, take: Option<&Path>) -> std::io::Result<LinkTarget>;
+    /// to, and resolves the link's new target. Reads that drive, so it can
+    /// wait on one that is asleep: never called with a lock held. (An AGR
+    /// batch, whose take folders would have to be made ahead, #403, never
+    /// renders while capturing, so never gets here.)
+    fn prepare(&self, root: &Path) -> std::io::Result<LinkTarget>;
     /// Points the clip's link at `target`: the link alone changes.
     fn repoint(&self, link: &Path, target: &LinkTarget) -> std::io::Result<()>;
-    /// Removes `folder` if it is empty (an AGR take's, made ahead).
-    fn remove_empty(&self, folder: &Path);
     /// Writes the batch's manifest file, outcome still "planned".
     fn write_manifest(&self, manifest: &CaptureManifest);
     /// Adds a line to the activity log.
@@ -189,20 +187,13 @@ pub(super) trait RouteEffects {
 pub(super) struct AppEffects;
 
 impl RouteEffects for AppEffects {
-    fn prepare(&self, root: &Path, take: Option<&Path>) -> std::io::Result<LinkTarget> {
+    fn prepare(&self, root: &Path) -> std::io::Result<LinkTarget> {
         std::fs::create_dir_all(root)?;
-        if let Some(take) = take {
-            std::fs::create_dir_all(take)?;
-        }
         native::sys::junction::link_target(root)
     }
 
     fn repoint(&self, link: &Path, target: &LinkTarget) -> std::io::Result<()> {
         native::sys::junction::repoint(link, target)
-    }
-
-    fn remove_empty(&self, folder: &Path) {
-        let _ = std::fs::remove_dir(folder);
     }
 
     fn write_manifest(&self, manifest: &CaptureManifest) {
@@ -228,8 +219,6 @@ pub(super) struct Router<'a, D, E> {
     pub session_id: &'a str,
     pub drives: &'a [CaptureDrive],
     pub cancel: &'a AtomicBool,
-    /// An AGR batch: each take's folder is made ahead (#403).
-    pub agr: bool,
     pub drive: D,
     pub effects: E,
 }
@@ -505,29 +494,19 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         let link = from.link.clone().ok_or(NotMoved::Refused)?;
         let name = from.folder.file_name().ok_or(NotMoved::Refused)?;
         let folder = drive.root.join(name);
-        let take = self.agr.then_some(folder.as_path());
         let target = self
             .effects
-            .prepare(&drive.root, take)
+            .prepare(&drive.root)
             .map_err(NotMoved::Failed)?;
         let moving = lock_or_recover(self.moving);
         let manifest = {
             let state = lock_or_recover(self.state);
-            let pointed = if state.may_move(next, self.cancel) {
-                self.effects
-                    .repoint(&link, &target)
-                    .map_err(NotMoved::Failed)
-            } else {
-                Err(NotMoved::Refused)
-            };
-            if let Err(e) = pointed {
-                drop(state);
-                drop(moving);
-                if let Some(take) = take {
-                    self.effects.remove_empty(take);
-                }
-                return Err(e);
+            if !state.may_move(next, self.cancel) {
+                return Err(NotMoved::Refused);
             }
+            self.effects
+                .repoint(&link, &target)
+                .map_err(NotMoved::Failed)?;
             let mut blocks = write_or_recover(self.blocks);
             if let Some(moved) = moved_blocks(&blocks, next, drive) {
                 *blocks = Arc::new(moved);
@@ -544,10 +523,6 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             self.effects.write_manifest(&manifest);
         }
         drop(moving);
-        if self.agr {
-            // The empty folder it had on the drive it left; never a take.
-            self.effects.remove_empty(&from.folder);
-        }
         let (from_label, to_label) = (
             super::lines::drive_label(&from.folder),
             super::lines::drive_label(&folder),
@@ -601,7 +576,6 @@ impl super::CaptureRoom {
             session_id: &self.session_id,
             drives: &self.drives,
             cancel: &self.cancel,
-            agr: self.capture_mode == native::patch::CaptureMode::Agr.to_str_id(),
             drive: super::AppDrive(&self.app),
             effects: AppEffects,
         }
@@ -619,6 +593,27 @@ pub(crate) fn close_routes(room: Option<&super::CaptureRoom>) -> RoutesClosed {
         room.router().close_routes();
     }
     RoutesClosed(())
+}
+
+/// Removes the batch's session folder on each capture drive where it holds
+/// nothing as the batch ends: one made for clips that all recorded to other
+/// drives (#1489). A folder with anything in it stays, and with no session
+/// folder (the capture folders themselves) nothing is touched.
+pub(crate) fn remove_unused_session_folders(room: Option<&super::CaptureRoom>) {
+    let Some(room) = room.filter(|r| !r.session_id.is_empty()) else {
+        return;
+    };
+    let removed = remove_empty_folders(room.drives.iter().map(|d| d.root.as_path()));
+    if removed > 0 {
+        native::log_markdown(&crate::messages::capture::room_unused_session_folders(
+            removed,
+        ));
+    }
+}
+
+/// Removes each of `folders` that is empty; how many went.
+fn remove_empty_folders<'a>(folders: impl Iterator<Item = &'a Path>) -> usize {
+    folders.filter(|f| std::fs::remove_dir(f).is_ok()).count()
 }
 
 #[cfg(test)]

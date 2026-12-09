@@ -283,6 +283,14 @@ pub fn room_clip_no_drive(
     }
 }
 
+/// The batch's session folders left empty as it ended (a drive whose clips
+/// all recorded to other drives, #1489) were removed.
+pub fn room_unused_session_folders(count: usize) -> String {
+    format!(
+        "[render-while-capturing] Removed {count} empty session folder(s) the batch left on its capture drives."
+    )
+}
+
 /// A clip could not be pointed at another drive (#1489): that drive is not
 /// tried again for it; the next with room is.
 pub fn room_clip_move_failed(clip: usize, from: &str, to: &str, e: impl Display) -> String {

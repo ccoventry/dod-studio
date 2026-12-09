@@ -1156,6 +1156,7 @@ fn finish_batch(
     let routes = crate::capture_room_manager::route::close_routes(room);
     let rendered_while_capturing = room.is_some();
     let report = check_takes(app, manifest_slot, &end, rendered_while_capturing, routes);
+    crate::capture_room_manager::route::remove_unused_session_folders(room);
     *lock_or_recover(is_running) = false;
     let status = end.status_event(
         report.as_ref().map(|r| r.captured),
