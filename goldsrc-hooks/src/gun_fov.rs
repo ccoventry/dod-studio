@@ -35,6 +35,15 @@
 //! §12.3); calling the stock target still runs HLAE's detour, so its
 //! viewmodel features (`mirv_matte_viewmodel`, its streams) keep working.
 //!
+//! HLAE most likely finds `R_DrawViewModel` through this very call: its
+//! pattern for the function lands inside `R_RenderView` (pre-Anniversary
+//! `+0x464c9`, 19 bytes before the call), so it reads the call's `rel32`
+//! when `hw.dll` loads. That is safe because this module only rewrites the
+//! call from `commands::poll` (`HUD_Frame`), long after HLAE's installer
+//! has run, even with the value saved from an earlier session. Rewriting it
+//! any earlier would have HLAE detour the wrapper instead of the engine's
+//! function.
+//!
 //! ## The projection
 //!
 //! `R_SetupGL` loads the view's perspective into `GL_PROJECTION` before the
@@ -148,6 +157,29 @@ pub(crate) fn fov_for(raw: f32) -> (f32, bool) {
     }
 }
 
+/// What one new cvar value does.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Step {
+    /// The FOV in effect after it (0 for the view's own).
+    pub fov: f32,
+    /// Whether the value had to be clamped to get there (a console line,
+    /// and the cvar rewritten to `fov`).
+    pub clamped: bool,
+    /// Whether `fov` differs from what is in effect, so it is applied now.
+    pub apply: bool,
+}
+
+/// What the cvar value `raw` does while `current` is in effect. A clamped
+/// value is applied at once, not when the rewritten cvar comes round.
+pub(crate) fn step_for(raw: f32, current: f32) -> Step {
+    let (fov, clamped) = fov_for(raw);
+    Step {
+        fov,
+        clamped,
+        apply: fov.to_bits() != current.to_bits(),
+    }
+}
+
 /// The gun's projection scales `(m[0], m[5])` for a FOV of `fov` degrees,
 /// beside the view's own `(m[0], m[5])`, read as the engine reads `fov`:
 /// across the view's width, or, with `widens` (`gl_widescreen_yfov`) and a
@@ -242,17 +274,22 @@ pub fn poll() {
         return;
     }
     SEEN.store(raw.to_bits(), Ordering::Relaxed);
-    let (fov, clamped) = fov_for(raw);
-    if clamped {
+    let step = step_for(raw, f32::from_bits(GUN_FOV.load(Ordering::Relaxed)));
+    if step.clamped {
         crate::commands::console_print(&format!(
-            "{NAME} takes 0 (the view's own) or {MIN_FOV} to {MAX_FOV}; {raw} gives {fov}\n"
+            "{NAME} takes 0 (the view's own) or {MIN_FOV} to {MAX_FOV}; {raw} gives {}\n",
+            step.fov
         ));
-        // The cvar then reads the value in effect; the next frame applies it.
-        if let Ok(line) = std::ffi::CString::new(format!("{NAME} {fov}")) {
+        // The cvar then reads the value in effect, which is applied now:
+        // the rewrite only puts the right number in the cvar.
+        if let Ok(line) = std::ffi::CString::new(format!("{NAME} {}", step.fov)) {
             engine::client_cmd(&line);
         }
+    }
+    if !step.apply {
         return;
     }
+    let fov = step.fov;
     GUN_FOV.store(fov.to_bits(), Ordering::Relaxed);
     let wanted = fov > 0.0;
     unsafe {
@@ -342,88 +379,70 @@ mod gl {
     use std::sync::OnceLock;
     use std::sync::atomic::Ordering;
 
-    const GL_MATRIX_MODE: u32 = 0x0ba0;
-    const GL_PROJECTION_MATRIX: u32 = 0x0ba7;
-    const GL_PROJECTION: u32 = 0x1701;
+    use crate::opengl::{GL_PROJECTION, in_matrix_mode, kept};
 
-    type GetIntegervFn = unsafe extern "system" fn(u32, *mut i32);
+    const GL_PROJECTION_MATRIX: u32 = 0x0ba7;
+
     type GetFloatvFn = unsafe extern "system" fn(u32, *mut f32);
-    type MatrixModeFn = unsafe extern "system" fn(u32);
     type LoadMatrixfFn = unsafe extern "system" fn(*const f32);
 
     pub(super) struct Gl {
-        get_integerv: GetIntegervFn,
         get_floatv: GetFloatvFn,
-        matrix_mode: MatrixModeFn,
         load_matrixf: LoadMatrixfFn,
     }
 
     impl Gl {
-        /// Loads `matrix` into `GL_PROJECTION`, leaving the matrix mode as
-        /// it was.
-        unsafe fn load_projection(&self, matrix: &[f32; 16]) {
-            // Safety: the caller's (engine thread, context current).
-            unsafe {
-                let mut mode: i32 = GL_PROJECTION as i32;
-                (self.get_integerv)(GL_MATRIX_MODE, &mut mode);
-                (self.matrix_mode)(GL_PROJECTION);
-                (self.load_matrixf)(matrix.as_ptr());
-                if mode != GL_PROJECTION as i32 {
-                    (self.matrix_mode)(mode as u32);
-                }
-            }
-        }
-
         /// Runs `draw` with the projection's focal terms set for a gun FOV
         /// of `fov`, then puts the view's projection back. Draws on the
-        /// view's own when the projection is not a perspective.
+        /// view's own when the projection is not a perspective or the
+        /// matrix-mode calls cannot be had.
         pub(super) unsafe fn with_gun_projection(
             &self,
             fov: f32,
             widens: bool,
             draw: impl FnOnce(),
         ) {
-            let mut view = [0f32; 16];
-            // Safety: the caller's; 16 floats for the 4x4 matrix.
-            unsafe { (self.get_floatv)(GL_PROJECTION_MATRIX, view.as_mut_ptr()) };
-            let Some((sx, sy)) = super::gun_scale(fov, (view[0], view[5]), widens) else {
-                draw();
-                return;
+            // Safety: the caller's (engine thread, context current); 16
+            // floats for the 4x4 matrix.
+            let view = unsafe {
+                in_matrix_mode(GL_PROJECTION, || {
+                    let mut view = [0f32; 16];
+                    (self.get_floatv)(GL_PROJECTION_MATRIX, view.as_mut_ptr());
+                    let (sx, sy) = super::gun_scale(fov, (view[0], view[5]), widens)?;
+                    let mut gun = view;
+                    gun[0] = sx;
+                    gun[5] = sy;
+                    (self.load_matrixf)(gun.as_ptr());
+                    Some(view)
+                })
             };
-            super::LAST_VIEW_FOV.store(super::fov_of(view[0]).to_bits(), Ordering::Relaxed);
-            let mut gun = view;
-            gun[0] = sx;
-            gun[5] = sy;
-            // Safety: the caller's.
-            unsafe { self.load_projection(&gun) };
             draw();
-            // Safety: the caller's.
-            unsafe { self.load_projection(&view) };
+            if let Ok(Some(view)) = view {
+                super::LAST_VIEW_FOV.store(super::fov_of(view[0]).to_bits(), Ordering::Relaxed);
+                // Ignored: the read above loaded the matrix-mode calls, and
+                // they stay kept, so this cannot fail.
+                // Safety: the caller's; the matrix read above.
+                let _ =
+                    unsafe { in_matrix_mode(GL_PROJECTION, || (self.load_matrixf)(view.as_ptr())) };
+            }
         }
     }
 
     static GL: OnceLock<Gl> = OnceLock::new();
 
-    fn load() -> Result<Gl, String> {
-        let proc = crate::opengl::export;
-        // Safety: the exported functions' own signatures (stdcall).
-        unsafe {
-            Ok(Gl {
-                get_integerv: std::mem::transmute::<usize, GetIntegervFn>(proc(c"glGetIntegerv")?),
-                get_floatv: std::mem::transmute::<usize, GetFloatvFn>(proc(c"glGetFloatv")?),
-                matrix_mode: std::mem::transmute::<usize, MatrixModeFn>(proc(c"glMatrixMode")?),
-                load_matrixf: std::mem::transmute::<usize, LoadMatrixfFn>(proc(c"glLoadMatrixf")?),
-            })
-        }
-    }
-
     pub(super) fn get() -> Result<&'static Gl, String> {
-        if let Some(gl) = GL.get() {
-            return Ok(gl);
-        }
-        let loaded = load()?;
-        let _ = GL.set(loaded);
-        GL.get().ok_or_else(|| "GL functions not kept".to_string())
+        kept(&GL, || {
+            let proc = crate::opengl::export;
+            // Safety: the exported functions' own signatures (stdcall).
+            unsafe {
+                Ok(Gl {
+                    get_floatv: std::mem::transmute::<usize, GetFloatvFn>(proc(c"glGetFloatv")?),
+                    load_matrixf: std::mem::transmute::<usize, LoadMatrixfFn>(proc(
+                        c"glLoadMatrixf",
+                    )?),
+                })
+            }
+        })
     }
 }
 
@@ -510,6 +529,20 @@ mod tests {
         ] {
             assert_eq!(gun_scale(90.0, view, false), None, "{view:?}");
         }
+    }
+
+    #[test]
+    fn a_clamped_value_is_applied_at_once() {
+        // At 90, typing 200 or -1 changes the gun now, not a frame later.
+        let high = step_for(200.0, 90.0);
+        assert_eq!((high.fov, high.clamped, high.apply), (MAX_FOV, true, true));
+        let low = step_for(-1.0, 90.0);
+        assert_eq!((low.fov, low.clamped, low.apply), (0.0, true, true));
+        // The rewritten cvar then arrives and changes nothing.
+        assert!(!step_for(MAX_FOV, MAX_FOV).apply);
+        assert!(!step_for(0.0, 0.0).apply);
+        // A live change between two set values applies.
+        assert!(step_for(110.0, 70.0).apply);
     }
 
     #[test]

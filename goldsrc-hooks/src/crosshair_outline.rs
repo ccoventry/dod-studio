@@ -252,12 +252,7 @@ mod gl {
     }
 
     pub(super) fn get() -> Result<&'static Gl, String> {
-        if let Some(gl) = GL.get() {
-            return Ok(gl);
-        }
-        let loaded = load()?;
-        let _ = GL.set(loaded);
-        GL.get().ok_or_else(|| "GL functions not kept".to_string())
+        crate::opengl::kept(&GL, load)
     }
 }
 

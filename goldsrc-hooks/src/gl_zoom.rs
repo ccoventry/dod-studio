@@ -72,8 +72,7 @@ pub(crate) unsafe fn mapped_xy(
         };
         // Safety: see the function's own; balanced push/pop, the matrix mode
         // put back if it was changed.
-        unsafe { gl.zoomed(from, to, scale, draw) };
-        true
+        unsafe { gl.zoomed(from, to, scale, draw) }
     }
     #[cfg(not(target_arch = "x86"))]
     {
@@ -86,17 +85,12 @@ pub(crate) unsafe fn mapped_xy(
 mod gl {
     use std::sync::OnceLock;
 
-    const GL_MATRIX_MODE: u32 = 0x0ba0;
-    const GL_MODELVIEW: u32 = 0x1700;
+    use crate::opengl::{GL_MODELVIEW, in_matrix_mode, kept};
 
-    type GetIntegervFn = unsafe extern "system" fn(u32, *mut i32);
-    type MatrixModeFn = unsafe extern "system" fn(u32);
     type NoArgFn = unsafe extern "system" fn();
     type ThreeFloatsFn = unsafe extern "system" fn(f32, f32, f32);
 
     pub(super) struct Gl {
-        get_integerv: GetIntegervFn,
-        matrix_mode: MatrixModeFn,
         push_matrix: NoArgFn,
         pop_matrix: NoArgFn,
         translatef: ThreeFloatsFn,
@@ -104,56 +98,45 @@ mod gl {
     }
 
     impl Gl {
+        /// Returns `false`, without calling `draw`, when the matrix-mode
+        /// calls cannot be had.
         pub(super) unsafe fn zoomed(
             &self,
             from: (f32, f32),
             to: (f32, f32),
             (sx, sy): (f32, f32),
             draw: impl FnOnce(),
-        ) {
-            // Safety: the caller's (engine thread, context current).
+        ) -> bool {
+            // Safety: the caller's (engine thread, context current);
+            // balanced push/pop in the modelview matrix.
             unsafe {
-                let mut mode: i32 = GL_MODELVIEW as i32;
-                (self.get_integerv)(GL_MATRIX_MODE, &mut mode);
-                if mode != GL_MODELVIEW as i32 {
-                    (self.matrix_mode)(GL_MODELVIEW);
-                }
-                (self.push_matrix)();
-                (self.translatef)(to.0, to.1, 0.0);
-                (self.scalef)(sx, sy, 1.0);
-                (self.translatef)(-from.0, -from.1, 0.0);
-                draw();
-                (self.pop_matrix)();
-                if mode != GL_MODELVIEW as i32 {
-                    (self.matrix_mode)(mode as u32);
-                }
+                in_matrix_mode(GL_MODELVIEW, || {
+                    (self.push_matrix)();
+                    (self.translatef)(to.0, to.1, 0.0);
+                    (self.scalef)(sx, sy, 1.0);
+                    (self.translatef)(-from.0, -from.1, 0.0);
+                    draw();
+                    (self.pop_matrix)();
+                })
             }
+            .is_ok()
         }
     }
 
     static GL: OnceLock<Gl> = OnceLock::new();
 
-    fn load() -> Result<Gl, String> {
-        let proc = crate::opengl::export;
-        // Safety: the exported functions' own signatures (stdcall).
-        unsafe {
-            Ok(Gl {
-                get_integerv: std::mem::transmute::<usize, GetIntegervFn>(proc(c"glGetIntegerv")?),
-                matrix_mode: std::mem::transmute::<usize, MatrixModeFn>(proc(c"glMatrixMode")?),
-                push_matrix: std::mem::transmute::<usize, NoArgFn>(proc(c"glPushMatrix")?),
-                pop_matrix: std::mem::transmute::<usize, NoArgFn>(proc(c"glPopMatrix")?),
-                translatef: std::mem::transmute::<usize, ThreeFloatsFn>(proc(c"glTranslatef")?),
-                scalef: std::mem::transmute::<usize, ThreeFloatsFn>(proc(c"glScalef")?),
-            })
-        }
-    }
-
     pub(super) fn get() -> Result<&'static Gl, String> {
-        if let Some(gl) = GL.get() {
-            return Ok(gl);
-        }
-        let loaded = load()?;
-        let _ = GL.set(loaded);
-        GL.get().ok_or_else(|| "GL functions not kept".to_string())
+        kept(&GL, || {
+            let proc = crate::opengl::export;
+            // Safety: the exported functions' own signatures (stdcall).
+            unsafe {
+                Ok(Gl {
+                    push_matrix: std::mem::transmute::<usize, NoArgFn>(proc(c"glPushMatrix")?),
+                    pop_matrix: std::mem::transmute::<usize, NoArgFn>(proc(c"glPopMatrix")?),
+                    translatef: std::mem::transmute::<usize, ThreeFloatsFn>(proc(c"glTranslatef")?),
+                    scalef: std::mem::transmute::<usize, ThreeFloatsFn>(proc(c"glScalef")?),
+                })
+            }
+        })
     }
 }
