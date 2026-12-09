@@ -165,8 +165,10 @@ impl<S: EntityFields> EntityReplay<S> {
     }
 
     /// Applies one engine message. Everything but the baseline and the two
-    /// snapshot messages is ignored.
-    pub fn apply(&mut self, message: &EngineMessage) {
+    /// snapshot messages is ignored. Says whether a new snapshot was stored:
+    /// `false` for a message that is no snapshot and for one thrown away,
+    /// where `entities()` still shows the one before.
+    pub fn apply(&mut self, message: &EngineMessage) -> bool {
         match message {
             EngineMessage::SvcSpawnBaseline(sb) => {
                 for es in &sb.entities {
@@ -183,6 +185,7 @@ impl<S: EntityFields> EntityReplay<S> {
                         Err(at) => self.baselines.insert(at, (es.entity_index, state)),
                     }
                 }
+                false
             }
             EngineMessage::SvcPacketEntities(pe) => {
                 self.counters.full_snapshots += 1;
@@ -199,13 +202,14 @@ impl<S: EntityFields> EntityReplay<S> {
                 out.sort_by_key(|(i, _)| *i);
                 out.dedup_by_key(|(i, _)| *i);
                 self.store(slot, out);
+                true
             }
             EngineMessage::SvcDeltaPacketEntities(pe) => {
                 let delta_sequence = pe.delta_sequence.to_u32() as i32;
                 if (self.incoming_sequence - delta_sequence) & 0xff >= FLUSH_LIMIT {
                     self.counters.flushed += 1;
                     self.invalidate(self.slot(self.incoming_sequence));
-                    return;
+                    return false;
                 }
                 let slot = self.slot(self.incoming_sequence);
                 let reference = self.slot(delta_sequence);
@@ -216,7 +220,7 @@ impl<S: EntityFields> EntityReplay<S> {
                 if !has_reference {
                     self.counters.missing_reference += 1;
                     self.invalidate(slot);
-                    return;
+                    return false;
                 }
                 self.counters.delta_snapshots += 1;
 
@@ -261,8 +265,9 @@ impl<S: EntityFields> EntityReplay<S> {
                 }
                 out.extend(old[o..].iter().cloned());
                 self.store(slot, out);
+                true
             }
-            _ => {}
+            _ => false,
         }
     }
 
@@ -342,10 +347,12 @@ impl<S: EntityFields> ClientDataReplay<S> {
         self.current.as_ref()
     }
 
-    /// Applies one `svc_clientdata` message to the replay; any other message is ignored.
-    pub fn apply(&mut self, message: &EngineMessage) {
+    /// Applies one `svc_clientdata` message to the replay; any other message is
+    /// ignored. Says whether a new state was stored: `false` for another
+    /// message and for one whose reference is gone.
+    pub fn apply(&mut self, message: &EngineMessage) -> bool {
         let EngineMessage::SvcClientData(cd) = message else {
-            return;
+            return false;
         };
         let mut state = match &cd.delta_update_mask {
             Some(mask) if cd.has_delta_update_mask => {
@@ -354,7 +361,7 @@ impl<S: EntityFields> ClientDataReplay<S> {
                     Some((sequence, s)) if sequence & 0xff == delta_sequence => s.clone(),
                     // The reference is gone; the engine would have dropped
                     // this frame too.
-                    _ => return,
+                    _ => return false,
                 }
             }
             _ => S::default(),
@@ -363,6 +370,7 @@ impl<S: EntityFields> ClientDataReplay<S> {
         let slot = (self.incoming_sequence as usize) & (UPDATE_BACKUP - 1);
         self.frames[slot] = Some((self.incoming_sequence, state.clone()));
         self.current = Some(state);
+        true
     }
 }
 

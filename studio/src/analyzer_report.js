@@ -9,6 +9,7 @@
 
 import { worldToOverview, engagementByWeapon, engagementOverall, unitsToMetres } from './kill_map.js';
 import { killDistanceLookup, playerDistanceSummaries } from './kill_distance.js';
+import { travelSummary } from './player_travel.js';
 import { STRINGS } from './strings.js';
 import { clockFloor as formatMMSS, durationText } from './time_format.js';
 import { escapeHtml as esc } from './html.js';
@@ -404,6 +405,7 @@ function renderPlayerDetailsBody(tabContainer, p) {
 
   const weaponRows = Object.entries(p.weapon_breakdown || {}).sort((a, b) => b[1][0] - a[1][0] || a[0].localeCompare(b[0]));
   const distances = playerDistanceSummaries(report.state.kill_positions, p.id);
+  const travel = travelSummary(p.travel);
   const totalKills = weaponRows.reduce((s, [, v]) => s + v[0], 0) || 1;
 
   body.innerHTML = `
@@ -432,6 +434,7 @@ function renderPlayerDetailsBody(tabContainer, p) {
       <div class="analyzer-stat-card"><div class="stat-title">${STRINGS.ANALYZER.DEATHS_TITLE}</div><div class="stat-value">${p.stats[2]}</div><div class="stat-badge" style="color:${kd >= 1 ? '#22c55e' : '#ef4444'};">${kd.toFixed(2)} ${STRINGS.ANALYZER.KD_BADGE_LABEL}</div></div>
       <div class="analyzer-stat-card"><div class="stat-title">${STRINGS.ANALYZER.AVG_LIFESPAN_TITLE}</div><div class="stat-value">${durationText(avgLife)}</div><div class="stat-badge text-muted">${STRINGS.ANALYZER.minMaxBadge(durationText(minLife), durationText(maxLife))}</div></div>
       <div class="analyzer-stat-card" title="${esc(STRINGS.ANALYZER.DISTANCE_AVERAGE_NOTE)}"><div class="stat-title">${STRINGS.ANALYZER.AVG_DISTANCE_TITLE}</div><div class="stat-value">${distances.all.average === null ? STRINGS.ANALYZER.EMPTY_DASH : esc(STRINGS.ANALYZER.metres(unitsToMetres(distances.all.average)))}</div><div class="stat-badge text-muted">${esc(STRINGS.ANALYZER.distanceMeasured(distances.all.measured, distances.all.total))}</div></div>
+      <div class="analyzer-stat-card" title="${esc(STRINGS.ANALYZER.TRAVEL_NOTE)}"><div class="stat-title">${STRINGS.ANALYZER.TRAVEL_TITLE}</div><div class="stat-value">${travel ? esc(STRINGS.ANALYZER.travelValue(travel.metres)) : STRINGS.ANALYZER.EMPTY_DASH}</div><div class="stat-badge text-muted">${travel ? esc(STRINGS.ANALYZER.travelFollowed(durationText(travel.seconds))) : ''}</div></div>
     </div>
 
     <div class="analyzer-stacked-sections">

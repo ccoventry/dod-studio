@@ -44,6 +44,7 @@ documented in its own `//!` header.
 | `svc_sound_probe` | Which carrier does a given sound arrive on, and does it name an entity? |
 | `position_field_probe` | Which movement fields do entity/client deltas carry, and how often? (#448) |
 | `kill_position_probe` | Does the entity replay agree with a naive one, and what does it cost? (#448) |
+| `travel_probe` | Per player: distance walked, time followed and average speed over demos, and the analysis time with `RUNS` repeats (#448; `docs/position_data_in_demos.md`) |
 | `position_data_survey` | Over many demos: field tables, origin refresh rate and step size, kill coverage POV vs HLTV, parse cost (#448; `docs/position_data_in_demos.md`) |
 | `player_path` | Where is one player, frame by frame, over a highlight's frame range? CSV for a frag-movie editor to judge whether a jump cut stays in the same part of the map |
 

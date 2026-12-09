@@ -97,13 +97,32 @@ pub fn engfuncs() -> Option<&'static ClEngineFuncsPartial> {
 }
 
 /// Whether a demo is playing (`playdemo` or `viewdemo`): the demo API's
-/// `IsPlayingback`. `false` before the engine table is captured.
+/// `IsPlayingback`. `false` before the engine table is captured. The one
+/// place the hook asks this (#1932; a source check keeps copies out).
+///
+/// Call it on the engine's thread, as every caller does: the engine's flag
+/// is read without a lock. It takes no lock itself (one atomic load and one
+/// engine call), so it is fine per frame and per entity drawn. It says
+/// nothing about a `viewdemo` demo still being read: for "loaded and
+/// running", ask the demo player's clock (`demo_seek::clock()`).
 pub fn playing_demo() -> bool {
     engfuncs().is_some_and(|engfuncs| {
         let api = engfuncs.p_demo_api;
         // Safety: the engine's own demo API table, for the session.
         !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
     })
+}
+
+/// Whether a demo is playing as HLTV: a real HLTV demo, or a POV demo with
+/// `dem_forcehltv 1` (the client is spectator-only). `IsSpectateOnly` is
+/// asked first. Engine thread, like [`playing_demo`].
+pub fn spectating_a_demo() -> bool {
+    let Some(engfuncs) = engfuncs() else {
+        return false;
+    };
+    // Safety: the engine's own function, called on its thread.
+    let spectate_only = unsafe { (engfuncs.is_spectate_only)() } != 0;
+    spectate_only && playing_demo()
 }
 
 /// The local player's `cl_entity_t` (`gEngfuncs.GetLocalPlayer`), or `None`

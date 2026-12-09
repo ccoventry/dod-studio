@@ -195,14 +195,6 @@ unsafe fn swap_slot(
     }
 }
 
-/// Whether a demo is playing: x-ray never draws in a live game, where it
-/// would be a wallhack.
-fn playing_demo(e: &engine::ClEngineFuncsPartial) -> bool {
-    let api = e.p_demo_api;
-    // Safety: the engine's own demo API, called on its thread.
-    !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-}
-
 /// The entity the renderer is drawing, or null.
 fn current_entity(studio: &EngineStudioApiPartial) -> *mut ClEntityS {
     let slot = studio.get_current_entity();
@@ -234,12 +226,9 @@ unsafe fn silhouette_for(flags: i32) -> Option<Silhouette> {
     {
         return None;
     }
-    let (e, studio, base) = (
-        engine::engfuncs()?,
-        engine::engine_studio()?,
-        engine::client_module_base()?,
-    );
-    if !playing_demo(e) {
+    let (studio, base) = (engine::engine_studio()?, engine::client_module_base()?);
+    // Never in a live game, where x-ray would be a wallhack.
+    if !engine::playing_demo() {
         return None;
     }
     let ent = current_entity(studio);
@@ -407,8 +396,7 @@ pub unsafe fn after_add_entity(drawn: bool, ent: *const ClEntityS) {
     {
         return;
     }
-    // Safety: the engine's own accessor, called on its thread.
-    if !playing_demo(e) || unsafe { (e.is_spectate_only)() } == 0 {
+    if !engine::spectating_a_demo() {
         return;
     }
     let cvar = if cvar.is_null() {
