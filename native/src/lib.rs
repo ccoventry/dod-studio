@@ -207,13 +207,15 @@ where
 /// whose cache would otherwise be deleted under it every run. Leaves anything
 /// that isn't a `v<N>` folder alone, and a folder whose entries can still be
 /// upgraded to the current schema (`analysis::cache::migrations`): its
-/// demos would need a full parse again without it. Best-effort.
+/// demos would need a full parse again without it. Each folder's entity counts
+/// are kept before it goes (`patch::entity_counts`, #1962). Best-effort.
 fn sweep_stale_analyzer_caches(cache_root: &std::path::Path, current: u32) -> usize {
     sweep_stale_analyzer_caches_older_than(
         cache_root,
         current,
         STALE_CACHE_AGE,
         analysis::cache::migrations::upgrades_from,
+        |version| patch::entity_counts::EntityCounts::studio().keep_from_schema(version),
     )
 }
 
@@ -224,6 +226,7 @@ fn sweep_stale_analyzer_caches_older_than(
     current: u32,
     min_age: std::time::Duration,
     upgradable: impl Fn(u32) -> bool,
+    before_delete: impl Fn(u32),
 ) -> usize {
     let Ok(entries) = fs::read_dir(cache_root) else {
         return 0;
@@ -248,9 +251,9 @@ fn sweep_stale_analyzer_caches_older_than(
             && !upgradable(version)
             && idle_long_enough
             && entry.file_type().is_ok_and(|t| t.is_dir())
-            && fs::remove_dir_all(entry.path()).is_ok()
         {
-            removed += 1;
+            before_delete(version);
+            removed += usize::from(fs::remove_dir_all(entry.path()).is_ok());
         }
     }
     removed
@@ -677,9 +680,20 @@ mod analyzer_cache_tests {
         assert_eq!(sweep_stale_analyzer_caches(&root, 3), 0);
         assert!(root.join("v1").is_dir());
 
-        let swept =
-            sweep_stale_analyzer_caches_older_than(&root, 3, std::time::Duration::ZERO, |v| v == 0);
+        let kept_from = std::cell::RefCell::new(Vec::new());
+        let swept = sweep_stale_analyzer_caches_older_than(
+            &root,
+            3,
+            std::time::Duration::ZERO,
+            |v| v == 0,
+            |v| {
+                assert!(root.join(format!("v{v}")).is_dir(), "asked before it goes");
+                kept_from.borrow_mut().push(v);
+            },
+        );
         assert_eq!(swept, 2);
+        kept_from.borrow_mut().sort_unstable();
+        assert_eq!(*kept_from.borrow(), [1, 2]);
         // Its entries upgrade to the current schema instead of a parse.
         assert!(root.join("v0").is_dir());
         assert!(!root.join("v1").exists());

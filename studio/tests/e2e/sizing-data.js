@@ -21,7 +21,7 @@ export function makeStreak(i, source) {
     timeline_string: `0${i}:12 - 0${i}:40`, duration_string: '28.4 s', player_index: i % 6,
     kills: [[base + 100, 100 + i, 'k98'], [base + 300, 103 + i, 'garand'], [base + 500, 105 + i, 'spring']],
     start_index: i * 10, end_index: i * 10 + 9, total_demo_frames: 40000, demo_fps: 100,
-    viewdemo_times: [], match_start_tick: 100, frame_times: [],
+    viewdemo_times: [100 + i, 103 + i, 105 + i], match_start_tick: 100, frame_times: [],
     faction: i % 2 ? 'Axis' : 'Allies', victims: ['Victim With A Very Long Name Indeed', 'b', 'c'],
     victim_factions: ['Axis', 'Axis', 'Allies'], headshots: [], source_key: 'k', spectated: false,
     steam_id: '76561198000000001', recorded_this_demo: true,

@@ -272,6 +272,14 @@
                 <button id="view-telemetry-btn" disabled data-str="HIGHLIGHTS.VIEW_TELEMETRY_BUTTON">View Match Telemetry</button>
               </div>
             </div>
+            <!-- A Launch Preview getting its demo ready: preview_trim_status.js (#1962). -->
+            <div id="preview-progress" class="preview-progress" role="status" hidden>
+              <div class="scan-status-row">
+                <span id="preview-progress-spinner" class="spinner" style="display: none;"></span>
+                <p id="preview-progress-text" class="status-indicator"></p>
+              </div>
+              <div id="preview-progress-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+            </div>
             <div id="detail-streaks-container">
               <p class="placeholder-text" style="color: var(--text-muted);" data-str="HIGHLIGHTS.EMPTY_SELECT_DEMO">Select a demo in the Master List to view its killstreak details.</p>
             </div>

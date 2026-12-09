@@ -1618,6 +1618,10 @@ button.danger-btn {
   cursor: not-allowed;
 }
 
+.preview-progress {
+  margin-bottom: 8px;
+}
+
 .scan-status-row {
   display: flex;
   align-items: center;

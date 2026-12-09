@@ -18,10 +18,8 @@ use native::patch::trimmed_copies::{
 use tauri::Emitter;
 
 use crate::capture_batch_end::PreGameEnd;
+use crate::copy_progress::{CopiesFor, CopyStep, DemoPlace, emit_preview_plays_copy, emit_step};
 use crate::messages::TrimmedFor;
-
-/// The event a Launch Preview's trim reports on: `{ status, done }`.
-pub const PREVIEW_EVENT: &str = "preview_trim";
 
 /// The least time between two progress reports (CLAUDE.md's ~33 ms).
 const REPORT_EVERY: Duration = Duration::from_millis(33);
@@ -32,9 +30,22 @@ fn file_name(demo: &Path) -> String {
         .unwrap_or_else(|| demo.display().to_string())
 }
 
-/// Calls `report` with each step's line, at most every [`REPORT_EVERY`]
+/// How far through its demo `step` is. A copy is the read and then, about as
+/// long, its check; a count is most often all there is.
+fn fraction_of(step: Progress) -> f32 {
+    const COUNT_SHARE: f32 = 0.8;
+    const READ_SHARE: f32 = 0.5;
+    match step {
+        Progress::Counting(f) => f * COUNT_SHARE,
+        Progress::Reading(f) => f * READ_SHARE,
+        Progress::Writing => READ_SHARE,
+        Progress::Checking(f) => READ_SHARE + f * (1.0 - READ_SHARE),
+    }
+}
+
+/// Calls `report` with each step, at most every [`REPORT_EVERY`]
 /// (a step change always reports).
-fn throttled(name: String, mut report: impl FnMut(String)) -> impl FnMut(Progress) {
+fn throttled(name: String, mut report: impl FnMut(CopyStep)) -> impl FnMut(Progress) {
     let mut last: Option<(Instant, std::mem::Discriminant<Progress>)> = None;
     move |step: Progress| {
         let kind = std::mem::discriminant(&step);
@@ -42,7 +53,10 @@ fn throttled(name: String, mut report: impl FnMut(String)) -> impl FnMut(Progres
             return;
         }
         last = Some((Instant::now(), kind));
-        report(crate::messages::trimming_demo(&name, step));
+        report(CopyStep {
+            status: crate::messages::trimming_demo(&name, step),
+            fraction: fraction_of(step),
+        });
     }
 }
 
@@ -115,7 +129,7 @@ fn make_batch_copies(
     let total = demos.len() as u32;
     for (i, demo) in demos.iter().enumerate() {
         let path = Path::new(demo);
-        let mut progress = throttled(file_name(path), |status| {
+        let mut progress = throttled(file_name(path), |step| {
             let _ = app.emit(
                 "capture_status",
                 serde_json::json!({
@@ -124,7 +138,7 @@ fn make_batch_copies(
                     "index": i as u32,
                     "total": total,
                     "measured": false,
-                    "status": status,
+                    "status": step.status,
                 }),
             );
         });
@@ -155,15 +169,15 @@ fn batch_end(demo: &Path, engine: &Engine, e: &TrimError) -> PreGameEnd {
 }
 
 /// The trimmed copy `demo` plays from on `engine`, or `None` when the
-/// original plays. `report` gets each step's line while a copy is made,
-/// throttled. `Err` is the line saying why the demo can't play
+/// original plays. `report` gets each step while the demo is read or a copy
+/// made, throttled; nothing when neither is needed. `Err` is the line saying why the demo can't play
 /// ([`cannot_play_line`], with the way out for `trimmed_for`); the caller
 /// logs it in its own words.
 pub(crate) fn playable(
     demo: &Path,
     engine: &Engine,
     trimmed_for: TrimmedFor,
-    report: impl FnMut(String),
+    report: impl FnMut(CopyStep),
 ) -> Result<Option<PathBuf>, String> {
     let mut progress = throttled(file_name(demo), report);
     match prepare_playable(demo, engine, &|| false, &mut progress) {
@@ -174,7 +188,7 @@ pub(crate) fn playable(
 }
 
 /// The trimmed copy a Launch Preview of `demo` plays, or `None` when the
-/// original plays. Reports each step on [`PREVIEW_EVENT`], and a last line
+/// original plays. Reports each step to the page (`copy_progress`), and a last line
 /// saying the preview plays a copy. `Err` when the demo isn't there or can't
 /// be read, can't be trimmed safely or its copy has no room
 /// ([`cannot_play_line`]): the preview must not start then.
@@ -184,21 +198,15 @@ pub fn for_preview(
     game_path: &str,
 ) -> Result<Option<PathBuf>, String> {
     let engine = Engine::of(Path::new(game_path));
-    let emit = |status: String, done: bool| {
-        let _ = app.emit(
-            PREVIEW_EVENT,
-            serde_json::json!({ "status": status, "done": done }),
-        );
-    };
-    match playable(demo, &engine, TrimmedFor::Capture, |status| {
-        emit(status, false)
+    match playable(demo, &engine, TrimmedFor::Capture, |step| {
+        emit_step(app, CopiesFor::Preview, DemoPlace::ONLY, step)
     }) {
         Ok(None) => Ok(None),
         Ok(Some(path)) => {
             // The copy was just stamped used, so it is the newest and stays;
             // a running batch's copies are pinned.
             prune(&trimmed_copies::copies_root(), KEEP_COPIES);
-            emit(crate::messages::preview_plays_trimmed_copy(&engine), true);
+            emit_preview_plays_copy(app, crate::messages::preview_plays_trimmed_copy(&engine));
             Ok(Some(path))
         }
         Err(line) => {
@@ -243,6 +251,20 @@ mod tests {
             std::fs::write(&path, b"HLDEMO").unwrap();
             Self { path, _dir: dir }
         }
+    }
+
+    #[test]
+    fn a_copy_fills_its_demos_share_of_the_bar_from_start_to_end() {
+        let steps = [
+            Progress::Reading(0.0),
+            Progress::Reading(1.0),
+            Progress::Writing,
+            Progress::Checking(0.0),
+            Progress::Checking(1.0),
+        ];
+        let fractions: Vec<f32> = steps.into_iter().map(fraction_of).collect();
+        assert!(fractions.is_sorted(), "{fractions:?}");
+        assert_eq!((fractions[0], fractions[4]), (0.0, 1.0));
     }
 
     /// #1888: only Cancel ends the batch as a cancel; a trim that failed

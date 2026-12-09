@@ -19,6 +19,7 @@ mod clip_relink_manager;
 mod clip_verdicts;
 mod combine_manager;
 mod config_checks_cmd;
+mod copy_progress;
 mod crash_maps_manager;
 mod damaged_demo_notices;
 mod dem_open_with;

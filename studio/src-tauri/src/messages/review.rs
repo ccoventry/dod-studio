@@ -27,9 +27,23 @@ pub fn checking_demos(demos: usize, engine: &str, limit: u32) -> String {
     )
 }
 
-pub fn demos_checked(demos: usize, with_copy: usize, took: std::time::Duration) -> String {
+/// The page's line while the queue goes to a running game.
+pub const SENDING_TO_GAME: &str = "Sending the review to the game…";
+
+/// The page's line while the review waits for the game it started.
+pub const STARTING_GAME: &str = "Starting the game for the review…";
+
+/// `read`: the demos read through to count their entities or trim them.
+pub fn demos_checked(
+    demos: usize,
+    read: usize,
+    with_copy: usize,
+    took: std::time::Duration,
+) -> String {
     let took = native::utils::duration_text::duration_text(took.as_secs_f64());
-    format!("[review] {demos} demo(s) checked in {took}: {with_copy} play a copy")
+    format!(
+        "[review] {demos} demo(s) checked in {took}: {read} read through for their entities, {with_copy} play a copy"
+    )
 }
 
 /// A review that didn't start because a demo can't play: `line` says which
@@ -61,11 +75,14 @@ mod tests {
         );
         let took = std::time::Duration::from_millis(2500);
         assert!(
-            demos_checked(3, 1, took).starts_with("[review] 3 demo(s) checked in "),
+            demos_checked(3, 2, 1, took).starts_with("[review] 3 demo(s) checked in "),
             "{}",
-            demos_checked(3, 1, took)
+            demos_checked(3, 2, 1, took)
         );
-        assert!(demos_checked(3, 1, took).ends_with(": 1 play a copy"));
+        assert!(
+            demos_checked(3, 2, 1, took)
+                .ends_with(": 2 read through for their entities, 1 play a copy")
+        );
         assert!(not_started("a.dem can't play", took).ends_with(": a.dem can't play"));
     }
 }

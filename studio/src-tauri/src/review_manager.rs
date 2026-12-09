@@ -21,6 +21,8 @@ use native::sys::game_remote::{self, Sent};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use crate::copy_progress::{CopiesFor, emit_waiting};
+
 const QUEUE_FILE: &str = "review_queue.tsv";
 /// The event each review line becomes.
 const EVENT: &str = "review_event";
@@ -204,6 +206,11 @@ pub async fn start_highlight_review(
             crate::review_copies::prepare(&preparing, highlights, &game_path)
         }))
         .await?;
+    emit_waiting(
+        &app,
+        CopiesFor::Review,
+        crate::messages::review::SENDING_TO_GAME,
+    );
     let queue = native::shared::paths::get_appdata_dir().join(QUEUE_FILE);
     std::fs::write(
         &queue,
@@ -233,6 +240,11 @@ pub async fn start_highlight_review(
             if !native::sys::process::game_pids().is_empty() {
                 return Err(crate::messages::REVIEW_GAME_NOT_FROM_STUDIO.to_string());
             }
+            emit_waiting(
+                &app,
+                CopiesFor::Review,
+                crate::messages::review::STARTING_GAME,
+            );
             let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
             let pid =
                 crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {

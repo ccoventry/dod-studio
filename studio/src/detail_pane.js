@@ -8,7 +8,7 @@ import { isRangeModified as isKillRangeModified, setStatusByHand, restoreStatus,
 import { STRINGS } from './strings.js';
 import { automaticClipName } from './clip_name.js';
 import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
-import { watchPreviewTrim } from './preview_trim_status.js';
+import { previewIsStarting, watchPreviewCopies } from './preview_trim_status.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { confirmMissingWads } from './missing_wads.js';
@@ -158,15 +158,16 @@ function applyProcessModalCopy(forBatch) {
 }
 
 /** Reflects current demo-load state onto the Launch Preview button —
- *  disabled only when there is no demo to act on at all. It is not gated on
- *  highlight selection
+ *  disabled only when there is no demo to act on at all, or while a preview
+ *  starts (picking another demo comes here too, and must not let a second one
+ *  start). It is not gated on highlight selection
  *  (see #128): clicking with nothing checked now reaches the backend and
  *  surfaces its own "No highlights selected to preview." error as a toast,
  *  rather than silently no-op'ing with zero feedback. */
 function updatePreviewButtonStates() {
   const launchBtn = document.querySelector('#btn-launch-preview');
   if (launchBtn) {
-    launchBtn.disabled = !currentDemo;
+    launchBtn.disabled = !currentDemo || previewIsStarting();
   }
   if (currentOnSelectionChange) currentOnSelectionChange();
 }
@@ -220,13 +221,10 @@ window.addEventListener("DOMContentLoaded", () => {
   /** Actually invokes launch_demo_preview — shared by the direct click path
    *  (no conflicting process) and the modal's Force Relaunch path. */
   async function performLaunchPreview(hlaePath, hlPath, highlights) {
-    btnLaunchPreview.disabled = true;
-    const originalLabel = btnLaunchPreview.textContent;
-    btnLaunchPreview.textContent = STRINGS.HIGHLIGHTS.LAUNCHING;
     const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
     // A demo over the engine's entity limit plays a trimmed copy (#207),
-    // made first: the button shows its steps.
-    const stopTrimStatus = await watchPreviewTrim(btnLaunchPreview);
+    // made first: the line under the header shows its steps.
+    const endPreviewWork = await watchPreviewCopies(updatePreviewButtonStates);
     try {
       await launchDemoPreview(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       showToast(STRINGS.HIGHLIGHTS.PREVIEW_LAUNCHING_TOAST, 'info');
@@ -234,9 +232,7 @@ window.addEventListener("DOMContentLoaded", () => {
     } catch {
       // Already toasted by ipc_bridge.js.
     } finally {
-      stopTrimStatus();
-      btnLaunchPreview.textContent = originalLabel;
-      updatePreviewButtonStates();
+      endPreviewWork();
     }
   }
 
@@ -244,11 +240,8 @@ window.addEventListener("DOMContentLoaded", () => {
   // console commands, so the preview goes straight to it (#413). Resolves true
   // when it did; false leaves the caller to show the "already running" prompt.
   async function sendPreviewToOpenGame(hlaePath, hlPath, highlights) {
-    btnLaunchPreview.disabled = true;
-    const originalLabel = btnLaunchPreview.textContent;
-    btnLaunchPreview.textContent = STRINGS.HIGHLIGHTS.LAUNCHING;
     const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
-    const stopTrimStatus = await watchPreviewTrim(btnLaunchPreview);
+    const endPreviewWork = await watchPreviewCopies(updatePreviewButtonStates);
     try {
       const sent = await sendPreviewToRunningGame(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       if (sent) {
@@ -260,9 +253,7 @@ window.addEventListener("DOMContentLoaded", () => {
       // Already toasted by ipc_bridge.js; the prompt still offers a way on.
       return false;
     } finally {
-      stopTrimStatus();
-      btnLaunchPreview.textContent = originalLabel;
-      updatePreviewButtonStates();
+      endPreviewWork();
     }
   }
 
