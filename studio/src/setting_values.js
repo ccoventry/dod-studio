@@ -84,7 +84,6 @@ function nextText(row) {
 
 /** One table row's HTML. */
 export function rowHtml(row) {
-  const S = STRINGS.SETTING_VALUES;
   const setBy = row.applies
     ? escapeHtml(stated(row.applies, row))
     : noSource(row);
