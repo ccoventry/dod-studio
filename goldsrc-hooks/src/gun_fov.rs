@@ -58,9 +58,17 @@
 //! exactly as stock at `fov 90` ([`gun_scale`]): the FOV across the view's
 //! width, except on the 25th Anniversary build with `gl_widescreen_yfov 1`
 //! (its default) and a view wider than 4:3, where it is the FOV of a 4:3
-//! view of the same height, widened for the screen (`hw+0x244d90`). The
-//! gun's FOV is fixed: a zoom (binoculars, a scope) narrows the world but
-//! not the gun.
+//! view of the same height, widened for the screen (`hw+0x244d90`).
+//!
+//! ## A sniper scope
+//!
+//! The only zoom in DoD 1.3 is a sniper rifle's scope (there are no
+//! binoculars, and a deployed MG does not zoom). While the scope is zoomed
+//! in, the gun draws as stock, zooming with the world ([`follows_view`]).
+//! The test is the scope's own (`demo_scope::drawn_zoomed`): the HUD's FOV
+//! (`gHUD.m_iFOV`, which `SetFOV` sets to the zoom) below 90 and the frame
+//! actually drawn near it, so HLAE's `mirv_fov`, which keeps the world
+//! unzoomed, keeps the gun on its set FOV too.
 //!
 //! Only the gun's own draw gets its projection. What starts at the gun but is
 //! drawn with the world (the muzzle flash sprite at the gun's attachment,
@@ -141,6 +149,12 @@ static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static LAST_VIEW_FOV: AtomicU32 = AtomicU32::new(0);
 /// Whether the GL calls could not be had, said once.
 static GL_MISSING: AtomicBool = AtomicBool::new(false);
+/// `gHUD.m_iFOV`'s address in `client.dll`, 0 until found.
+static HUD_FOV_AT: AtomicUsize = AtomicUsize::new(0);
+/// Whether it was looked for, so a failed scan is not repeated every frame.
+static HUD_FOV_LOOKED: AtomicBool = AtomicBool::new(false);
+/// Whether the last gun was drawn as stock under a zoomed scope.
+static LAST_ZOOMED: AtomicBool = AtomicBool::new(false);
 
 type DrawFn = unsafe extern "C" fn();
 
@@ -211,6 +225,41 @@ fn fov_of(sx: f32) -> f32 {
     2.0 * (1.0 / sx).atan().to_degrees()
 }
 
+/// Whether the gun draws on the view's own projection this frame, as stock:
+/// while a sniper scope is zoomed in, read from the HUD's FOV (`hud_fov`)
+/// and the view's `m[0]` (`view_sx`). A HUD zoom the frame is not drawn
+/// with (HLAE's `mirv_fov`) leaves the gun on its set FOV.
+pub(crate) fn follows_view(hud_fov: i32, view_sx: f32) -> bool {
+    view_sx.is_finite() && view_sx > 0.0 && crate::demo_scope::drawn_zoomed(hud_fov, 1.0 / view_sx)
+}
+
+/// [`follows_view`] for this frame; never while the HUD's FOV is unknown.
+fn scope_zoomed(view_sx: f32) -> bool {
+    let at = HUD_FOV_AT.load(Ordering::Relaxed);
+    if at == 0 {
+        return false;
+    }
+    // Safety: `gHUD.m_iFOV`, client.dll's own int, read on the engine's
+    // thread; client.dll stays loaded for the session.
+    let hud_fov = unsafe { std::ptr::read_unaligned(at as *const i32) };
+    follows_view(hud_fov, view_sx)
+}
+
+/// Finds `gHUD.m_iFOV` once, the first time the cvar is on.
+fn find_hud_fov() {
+    if HUD_FOV_LOOKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    match crate::demo_scope::hud_fov_address() {
+        Ok(at) => HUD_FOV_AT.store(at, Ordering::Relaxed),
+        Err(why) => unsafe {
+            crate::debug::report(&format!(
+                "gun_fov: a zoomed scope keeps the set gun FOV -- {why}"
+            ))
+        },
+    }
+}
+
 /// The gun's FOV while one is set.
 fn wanted_fov() -> Option<f32> {
     let fov = f32::from_bits(GUN_FOV.load(Ordering::Relaxed));
@@ -274,6 +323,7 @@ pub fn poll() {
     };
     if raw != 0.0 {
         WIDENS.store(widens(), Ordering::Relaxed);
+        find_hud_fov();
     }
     if SEEN.load(Ordering::Relaxed) == raw.to_bits() {
         return;
@@ -369,9 +419,14 @@ pub fn status_line() -> Option<String> {
     }
     let view = f32::from_bits(LAST_VIEW_FOV.load(Ordering::Relaxed));
     Some(format!(
-        "{NAME} = {fov} -- gun drawn at {fov}{}, view last {view:.1} across ({} hw.dll)",
+        "{NAME} = {fov} -- gun drawn at {fov}{}, view last {view:.1} across{} ({} hw.dll)",
         if WIDENS.load(Ordering::Relaxed) {
             " (widened as gl_widescreen_yfov does)"
+        } else {
+            ""
+        },
+        if LAST_ZOOMED.load(Ordering::Relaxed) {
+            ", scope zoomed in: gun drawn as stock"
         } else {
             ""
         },
@@ -413,6 +468,12 @@ mod gl {
                 in_matrix_mode(GL_PROJECTION, || {
                     let mut view = [0f32; 16];
                     (self.get_floatv)(GL_PROJECTION_MATRIX, view.as_mut_ptr());
+                    super::LAST_VIEW_FOV.store(super::fov_of(view[0]).to_bits(), Ordering::Relaxed);
+                    let zoomed = super::scope_zoomed(view[0]);
+                    super::LAST_ZOOMED.store(zoomed, Ordering::Relaxed);
+                    if zoomed {
+                        return None;
+                    }
                     let (sx, sy) = super::gun_scale(fov, (view[0], view[5]), widens)?;
                     let mut gun = view;
                     gun[0] = sx;
@@ -423,7 +484,6 @@ mod gl {
             };
             draw();
             if let Ok(Some(view)) = view {
-                super::LAST_VIEW_FOV.store(super::fov_of(view[0]).to_bits(), Ordering::Relaxed);
                 // Ignored: the read above loaded the matrix-mode calls, and
                 // they stay kept, so this cannot fail.
                 // Safety: the caller's; the matrix read above.
@@ -548,6 +608,41 @@ mod tests {
         assert!(!step_for(0.0, 0.0).apply);
         // A live change between two set values applies.
         assert!(step_for(110.0, 70.0).apply);
+    }
+
+    /// `m[0]` for a horizontal FOV of `fov`.
+    fn sx_of(fov: f32) -> f32 {
+        1.0 / (fov.to_radians() / 2.0).tan()
+    }
+
+    #[test]
+    fn a_zoomed_scope_draws_the_gun_as_stock() {
+        // The scope's 20, drawn at 20, or widened a little for 16:9.
+        assert!(follows_view(20, sx_of(20.0)));
+        assert!(follows_view(20, sx_of(26.4)));
+        // A scope of another rifle's zoom.
+        assert!(follows_view(45, sx_of(45.0)));
+    }
+
+    #[test]
+    fn unzoomed_the_gun_keeps_its_set_fov() {
+        // The HUD at 90: no zoom, whatever the view.
+        for view in [90.0, 106.26, 110.0, 20.0] {
+            assert!(!follows_view(90, sx_of(view)), "{view}");
+        }
+        // HLAE's mirv_fov holds the world at 90 while the HUD zooms: the
+        // world does not zoom, so neither does the gun.
+        assert!(!follows_view(20, sx_of(90.0)));
+        assert!(!follows_view(20, sx_of(110.0)));
+        // The HUD a frame ahead of the drawn zoom.
+        assert!(!follows_view(20, sx_of(88.0)));
+    }
+
+    #[test]
+    fn a_projection_that_is_not_a_perspective_is_not_a_zoom() {
+        for sx in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert!(!follows_view(20, sx), "{sx}");
+        }
     }
 
     #[test]

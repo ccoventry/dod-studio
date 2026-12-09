@@ -122,6 +122,7 @@
 mod drawn_fov;
 mod fill;
 
+pub(crate) use drawn_fov::{drawn_zoomed, hud_fov_address};
 pub use fill::with_black_fill;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
