@@ -1,5 +1,5 @@
 // patch/le_bytes.rs
-// Little-endian numbers read from a demo's bytes. A demo that ends early, or
+// Little-endian numbers read from a demo's bytes, as io errors over `dod::le`. A demo that ends early, or
 // whose offsets point past the data, is an error the caller returns: release
 // builds abort on a panic, so none of these slice or unwrap on its own.
 
@@ -12,26 +12,28 @@ fn short_read(at: usize, wanted: usize) -> io::Error {
     )
 }
 
-fn array_at<const N: usize>(bytes: &[u8], at: usize) -> io::Result<[u8; N]> {
-    at.checked_add(N)
-        .and_then(|end| bytes.get(at..end))
-        .and_then(|slice| <[u8; N]>::try_from(slice).ok())
-        .ok_or_else(|| short_read(at, N))
+fn read<T>(
+    bytes: &[u8],
+    at: usize,
+    wanted: usize,
+    f: fn(&[u8], usize) -> Option<T>,
+) -> io::Result<T> {
+    f(bytes, at).ok_or_else(|| short_read(at, wanted))
 }
 
 /// The `i32` at byte `at`.
 pub fn le_i32(bytes: &[u8], at: usize) -> io::Result<i32> {
-    array_at(bytes, at).map(i32::from_le_bytes)
+    read(bytes, at, 4, dod::le::i32_at)
 }
 
 /// The `u32` at byte `at`.
 pub fn le_u32(bytes: &[u8], at: usize) -> io::Result<u32> {
-    array_at(bytes, at).map(u32::from_le_bytes)
+    read(bytes, at, 4, dod::le::u32_at)
 }
 
 /// The `f32` at byte `at`.
 pub fn le_f32(bytes: &[u8], at: usize) -> io::Result<f32> {
-    array_at(bytes, at).map(f32::from_le_bytes)
+    read(bytes, at, 4, dod::le::f32_at)
 }
 
 #[cfg(test)]

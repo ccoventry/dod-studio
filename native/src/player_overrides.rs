@@ -431,9 +431,7 @@ const SPR_ALPHTEST: i32 = 3;
 const MAX_SIDE: u32 = 1024;
 
 fn read_i32(bytes: &[u8], at: usize) -> Result<i32, String> {
-    bytes
-        .get(at..at.saturating_add(4))
-        .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    dod::le::i32_at(bytes, at)
         .ok_or_else(|| crate::messages::player_overrides::SPRITE_ENDS_EARLY.to_string())
 }
 
