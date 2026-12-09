@@ -90,7 +90,7 @@ export async function waitForBoot(page, { timeoutMs = BOOT_TIMEOUT_MS, retryAfte
         // what the page's own watchdog does at 20 s, and a boot that is
         // really broken fails again below, so the retry hides nothing.
         reloaded = true;
-        await page.reload().catch(() => {});
+        await page.reload().catch(() => {}); // a reload cut short by a navigation: the poll below says what the page did
       }
     }
     await pollBoot(reloaded ? timeoutMs - retryAfterMs : timeoutMs);
