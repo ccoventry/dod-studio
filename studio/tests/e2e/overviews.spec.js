@@ -287,11 +287,15 @@ test('a map clicked while another is building is highlighted at once and wins', 
   await loadHarness(page);
   await page.evaluate(() => {
     const build = window.__mockInvokeHandlers.overview_scene;
-    // Builds finish only when the test says so: a timer would let a slow
-    // runner finish the build before the progress event, and the bar is gone.
-    window.__finishBuilds = null;
-    const gate = new Promise((open) => { window.__finishBuilds = open; });
-    window.__mockInvokeHandlers.overview_scene = (a) => gate.then(() => build(a));
+    // A map's build finishes only when the test says so: a timer would let a
+    // slow runner finish it before the progress event, and the bar is gone.
+    // One gate per map, so the test can finish them in the order it needs.
+    window.__finishBuild = {};
+    const gates = {};
+    window.__mockInvokeHandlers.overview_scene = (a) => {
+      gates[a.map] = new Promise((open) => { window.__finishBuild[a.map] = open; });
+      return gates[a.map].then(() => build(a));
+    };
   });
   await page.locator('.ov-map-row', { hasText: 'dod_anzio' }).click();
   await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
@@ -306,10 +310,15 @@ test('a map clicked while another is building is highlighted at once and wins', 
   // Progress for a map no longer asked for is ignored.
   await page.evaluate(() => window.__mockEmit('overview_progress', { map: 'dod_anzio', fraction: 0.9 }));
   await expect(page.locator('#ov-building-text')).toContainText('50%');
-  await page.evaluate(() => window.__finishBuilds());
+  // The wanted map finishes first, then the one dropped: its late answer
+  // must not take the page over.
+  await page.evaluate(() => window.__finishBuild.dod_test());
   await expect(page.locator('#ov-canvas')).toBeVisible();
   await expect(page.locator('#ov-building')).toBeHidden();
+  await page.evaluate(() => window.__finishBuild.dod_anzio());
+  await expect(page.locator('#ov-map-title')).toHaveText('dod_test');
   await expect(page.locator('.ov-map-row.active')).toHaveText(/dod_test/);
+  await expect(page.locator('#ov-canvas')).toBeVisible();
 });
 
 test('a slope you slide on is outlined, not filled, and can be turned off', async ({ page }) => {

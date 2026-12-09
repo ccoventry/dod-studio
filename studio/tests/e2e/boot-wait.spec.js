@@ -20,25 +20,72 @@ test('a page with no boot object at all says so', async ({ page }) => {
   expect(failure).toContain("boot state 'undefined'");
 });
 
-test('a boot that stalls on its first load is reloaded once, then waited for (#1801)', async ({ page }) => {
-  let loads = 0;
+// A stand-in page for the stalls below: `bootState(load)` is the boot state
+// each load reports, `extra` goes in its head. Counts its loads.
+async function routePage(page, { bootState, extra = '' }) {
+  const seen = { loads: 0 };
   await page.route('**/stalled-boot.html', (route) => {
-    loads += 1;
-    const state = loads === 1 ? '"waiting"' : '"started"';
-    return route.fulfill({ contentType: 'text/html', body: `<script>window.dodStudioBoot = { state: () => ${state} };</script>` });
+    seen.loads += 1;
+    const state = bootState(seen.loads);
+    return route.fulfill({
+      contentType: 'text/html',
+      body: `<script>window.dodStudioBoot = { state: () => "${state}" };</script>${extra}`,
+    });
   });
+  return seen;
+}
+
+test('a boot that stalls on its first load is reloaded once, then waited for, and says so (#1801)', async ({ page }, testInfo) => {
+  const seen = await routePage(page, { bootState: (load) => (load === 1 ? 'waiting' : 'started') });
   await page.goto('/stalled-boot.html');
   await waitForBoot(page, { timeoutMs: 3000, retryAfterMs: 500 });
-  expect(loads).toBe(2);
+  expect(seen.loads).toBe(2);
+  const note = testInfo.annotations.find((a) => a.type === 'boot-reloaded');
+  expect(note?.description).toContain("boot stalled for 500 ms and was reloaded: state 'waiting'");
 });
 
 test('a boot that stalls on the reload too still fails, naming the reload (#1801)', async ({ page }) => {
-  await page.route('**/stalled-boot.html', (route) => route.fulfill({
-    contentType: 'text/html',
-    body: '<script>window.dodStudioBoot = { state: () => "waiting" };</script>',
-  }));
+  const seen = await routePage(page, { bootState: () => 'waiting' });
   await page.goto('/stalled-boot.html');
   const failure = await waitForBoot(page, { timeoutMs: 1500, retryAfterMs: 500 }).then(() => null, (e) => e.message);
+  expect(seen.loads).toBe(2);
   expect(failure).toContain("boot state 'waiting'");
   expect(failure).toContain('reloaded once after 500 ms');
+  expect(failure).toContain("before the reload: boot state 'waiting'");
+});
+
+test('a module that never answers fails inside the wait and is named, reload included (#1801)', async ({ page }) => {
+  const seen = await routePage(page, { bootState: () => 'waiting', extra: '<script type="module" src="/never-answers.js"></script>' });
+  await page.route('**/never-answers.js', () => {}); // never fulfilled: the page's load event never comes
+  await page.goto('/stalled-boot.html', { waitUntil: 'commit' });
+  const started = Date.now();
+  const failure = await waitForBoot(page, { timeoutMs: 3000, retryAfterMs: 1000 }).then(() => null, (e) => e.message);
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(seen.loads).toBe(2);
+  expect(failure).toContain('reloaded once after 1000 ms');
+  expect(failure).toMatch(/requests with no answer: .*never-answers\.js/);
+});
+
+test('a script that fails to load is listed in the failure (#1801)', async ({ page }) => {
+  await routePage(page, { bootState: () => 'waiting', extra: '<script src="/refused.js"></script>' });
+  await page.route('**/refused.js', (route) => route.abort('connectionrefused'));
+  await page.goto('/stalled-boot.html');
+  const failure = await waitForBoot(page, { timeoutMs: 400 }).then(() => null, (e) => e.message);
+  expect(failure).toMatch(/failed requests: .*refused\.js \(net::ERR_CONNECTION_REFUSED\)/);
+});
+
+test('a request started before waitForBoot was called is listed (#1801)', async ({ page }) => {
+  await routePage(page, { bootState: () => 'waiting', extra: '<script>fetch("/hangs-forever");</script>' });
+  await page.route('**/hangs-forever', () => {});
+  await page.goto('/stalled-boot.html');
+  const failure = await waitForBoot(page, { timeoutMs: 400 }).then(() => null, (e) => e.message);
+  expect(failure).toMatch(/requests with no answer: .*hangs-forever/);
+});
+
+test("the failure counts the scripts that arrived, not the page's capped timing buffer (#1801)", async ({ page }) => {
+  await routePage(page, { bootState: () => 'waiting', extra: '<script src="/one.js"></script><script src="/two.js"></script>' });
+  await page.route('**/*.js', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+  await page.goto('/stalled-boot.html');
+  const failure = await waitForBoot(page, { timeoutMs: 400 }).then(() => null, (e) => e.message);
+  expect(failure).toContain(bootFailureMessage('waiting', 2));
 });

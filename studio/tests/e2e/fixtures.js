@@ -5,6 +5,7 @@
 //
 // Import `test` and `expect` from here, never from '@playwright/test'.
 import { test as base, expect } from '@playwright/test';
+import { trackRequests } from './boot_requests.js';
 
 // Errors a test may leave behind. Each entry says why; keep this list short and
 // fix the cause instead of adding to it. `pattern` is matched against the
@@ -16,6 +17,14 @@ export function isAllowedPageError(message, allowed = ALLOWED_PAGE_ERRORS) {
 }
 
 export const test = base.extend({
+  // Watches the page's requests from before `goto`, for waitForBoot's failure message.
+  requestTracker: [
+    async ({ page }, use) => {
+      trackRequests(page);
+      await use(null);
+    },
+    { auto: true },
+  ],
   pageErrors: [
     async ({ page }, use) => {
       const errors = [];
@@ -30,22 +39,30 @@ export const test = base.extend({
   ],
 });
 
-// How long `waitForBoot` waits: the page's own boot watchdog deadline
+// How long `waitForBoot` waits in all: the page's own boot watchdog deadline
 // (`public/boot_watchdog.js`, 20 s; `src/e2e_tooling_pins.test.js` keeps the two
-// equal). At that deadline the page reloads itself once and only a second 20 s
-// later says 'stuck', so this timeout ends the wait while the page is
-// reloading: a boot that never finishes still fails here, and the failure says
-// the state and how many scripts had loaded. It was 15 s, under the page's own
-// limit, and the grouped-half test missed it once on CI (dev push of #1655);
-// the cause was never seen: local boots take about 0.5 s, so that failure was
-// either a very slow runner or a stuck boot, and the message now says which.
+// equal). It was 15 s, under the page's own limit, and the grouped-half test
+// missed it once on CI (dev push of #1655).
 const BOOT_TIMEOUT_MS = 20000;
 // A boot still waiting after this long is reloaded once (see waitForBoot).
+// Local boots take 0.3 to 3 s.
 const BOOT_RETRY_MS = 8000;
+// How many unanswered or failed requests a failure message names.
+const MAX_LISTED_REQUESTS = 5;
 
 /** The failure text of a boot that did not finish: the page's state and the scripts it had loaded. */
 export function bootFailureMessage(state, scripts) {
   return `main.js's boot did not finish within the wait: boot state '${state}', ${scripts} of the page's scripts loaded`;
+}
+
+/** The lines naming the requests a stalled boot was waiting on, or that failed. */
+function requestLines(tracker) {
+  const lines = [];
+  const unanswered = tracker.unanswered().slice(0, MAX_LISTED_REQUESTS);
+  const failed = tracker.failed().slice(0, MAX_LISTED_REQUESTS);
+  if (unanswered.length) lines.push(`requests with no answer: ${unanswered.join(', ')}`);
+  if (failed.length) lines.push(`failed requests: ${failed.join(', ')}`);
+  return lines;
 }
 
 // Waits for main.js's async boot (settings load, nav handlers, listeners) to
@@ -58,58 +75,65 @@ export function bootFailureMessage(state, scripts) {
 // intervals matter: `expect.poll`'s defaults (100, 250, 500, then 1000 ms) saw a
 // boot that ended 0.9 s after load only at 1.85 s, which across every spec and
 // shard is real CI time (#1625).
+//
+// Side effect: a boot still waiting after `retryAfterMs` makes the page reload
+// once, and the rest of `timeoutMs` is for the reloaded page (`retryAfterMs`
+// at or above `timeoutMs` turns the reload off). The cause of the CI boots that
+// never finished is not known (#1801): either the page's modules stalled, or
+// every module arrived and the boot hung in its own code. The reload therefore
+// can hide a real boot bug, so a rescued boot is never silent: it logs one
+// `waitForBoot: boot stalled` line and adds a `boot-reloaded` annotation to the
+// test, naming the state, the scripts that had arrived and what got no answer.
+// A boot that fails again after the reload fails with the same facts.
 export async function waitForBoot(page, { timeoutMs = BOOT_TIMEOUT_MS, retryAfterMs = BOOT_RETRY_MS } = {}) {
-  // What the page asked for and never got: on a stalled boot this is the cause.
-  const waiting = new Set();
-  const failedRequests = [];
-  const forget = (request) => waiting.delete(request.url());
-  const onRequest = (request) => waiting.add(request.url());
-  const onFailed = (request) => {
-    forget(request);
-    failedRequests.push(`${request.url()} (${request.failure()?.errorText})`);
-  };
-  page.on('request', onRequest);
-  page.on('requestfinished', forget);
-  page.on('requestfailed', onFailed);
+  const tracker = trackRequests(page);
+  const startedAt = Date.now();
   const pollBoot = (ms) => expect
     .poll(
       () => page.evaluate(() => window.dodStudioBoot?.state()).catch(() => 'navigating'),
       { message: "main.js's boot finished", timeout: ms, intervals: [50, 100, 250] },
     )
     .toBe('started');
-  let reloaded = false;
-  try {
-    if (retryAfterMs < timeoutMs) {
-      try {
-        await pollBoot(retryAfterMs);
-        return;
-      } catch {
-        // A local boot takes 0.3 to 3 s. One that stalls this long is the dev
-        // server not answering a module request (#1801): CI saw 90 to 246 of
-        // the page's scripts loaded and then nothing for 20 s. A reload is
-        // what the page's own watchdog does at 20 s, and a boot that is
-        // really broken fails again below, so the retry hides nothing.
-        reloaded = true;
-        await page.reload().catch(() => {}); // a reload cut short by a navigation: the poll below says what the page did
-      }
+  const readState = () => page.evaluate(() => window.dodStudioBoot?.state()).catch(() => 'unreadable');
+  let stalled = null;
+  if (retryAfterMs < timeoutMs) {
+    try {
+      await pollBoot(retryAfterMs);
+      return;
+    } catch {
+      stalled = {
+        state: await readState(),
+        scripts: tracker.scripts(),
+        lines: requestLines(tracker),
+      };
+      tracker.reset();
+      // 'commit' returns when the page's answer starts: the default waits for
+      // `load`, which never comes while a module request is unanswered.
+      const left = Math.max(timeoutMs - (Date.now() - startedAt), 1000);
+      await page.reload({ waitUntil: 'commit', timeout: left }).catch(() => {}); // a reload that fails shows as the poll below failing, with the requests
     }
-    await pollBoot(reloaded ? timeoutMs - retryAfterMs : timeoutMs);
+  }
+  const left = Math.max(timeoutMs - (Date.now() - startedAt), 1000);
+  try {
+    await pollBoot(stalled ? left : timeoutMs);
   } catch (poll) {
-    const seen = await page
-      .evaluate(() => ({
-        state: window.dodStudioBoot?.state(),
-        scripts: performance.getEntriesByType('resource').filter((e) => /\.js(\?|$)/.test(e.name)).length,
-      }))
-      .catch(() => ({ state: 'unreadable', scripts: 0 }));
-    const stalled = [...waiting].slice(0, 5);
-    throw new Error(`${bootFailureMessage(seen.state, seen.scripts)}${reloaded ? ` (reloaded once after ${retryAfterMs} ms)` : ''}
-${stalled.length ? `requests with no answer: ${stalled.join(', ')}
-` : ''}${failedRequests.length ? `failed requests: ${failedRequests.slice(0, 5).join(', ')}
-` : ''}${poll.message}`);
-  } finally {
-    page.off('request', onRequest);
-    page.off('requestfinished', forget);
-    page.off('requestfailed', onFailed);
+    const state = await readState();
+    const lines = [
+      `${bootFailureMessage(state, tracker.scripts())}${stalled ? ` (reloaded once after ${retryAfterMs} ms)` : ''}`,
+      ...requestLines(tracker),
+      poll.message,
+    ];
+    if (stalled) lines.splice(1, 0, `before the reload: boot state '${stalled.state}', ${stalled.scripts} scripts arrived`, ...stalled.lines);
+    throw new Error(lines.join('\n'));
+  }
+  if (stalled) {
+    const description = [`boot stalled for ${retryAfterMs} ms and was reloaded: state '${stalled.state}', ${stalled.scripts} scripts arrived`, ...stalled.lines].join('; ');
+    console.warn(`waitForBoot: ${description}`);
+    try {
+      test.info().annotations.push({ type: 'boot-reloaded', description });
+    } catch {
+      // Called outside a running test: the console line above is the record.
+    }
   }
 }
 
