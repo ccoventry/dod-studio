@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-const { handTickTitle, undoUseOnBoth, demoLabels, rowDim } = await import('./same_highlight_rows.js');
+const { handTickTitle, undoUseOnBoth, demoLabels, rowDim, UNDO_REFUSED_TOAST_MS } = await import('./same_highlight_rows.js');
 const { applyAnswerToOtherCopy, snapshotAnswers } = await import('./same_highlight_answer.js');
 const { showToast } = await import('./toast.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
@@ -37,7 +37,7 @@ describe('Undo of Use on both (#1590)', () => {
     expect(logFrontendEvent).not.toHaveBeenCalled();
     expect(to.curation).toBe('Skip');
     expect(onChanged).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.undoGone('a.dem', 'b.dem'), 'info');
+    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.undoGone('a.dem', 'b.dem'), 'info', UNDO_REFUSED_TOAST_MS);
   });
 
   it('never overwrites a change made after the click', () => {
@@ -46,7 +46,7 @@ describe('Undo of Use on both (#1590)', () => {
     to.curation = 'Maybe';
     expect(undo()).toBe(false);
     expect(to.curation).toBe('Maybe');
-    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.undoChanged('a.dem', 'b.dem'), 'info');
+    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.undoChanged('a.dem', 'b.dem'), 'info', UNDO_REFUSED_TOAST_MS);
   });
 });
 

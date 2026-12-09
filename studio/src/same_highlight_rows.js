@@ -14,6 +14,10 @@ import { STRINGS } from './strings.js';
 /** How long the button's toast (and its Undo) stays up. */
 const UNDO_TOAST_MS = 8000;
 
+/** How long Undo's refusal stays up: two sentences naming two demos, too
+ *  long to read in the default 3 s. */
+export const UNDO_REFUSED_TOAST_MS = 12000;
+
 /**
  * True when Select All leaves `streak` for a tick by hand, as Review leaves
  * it out: a repeat another copy is used for, or a row with no mark of its
@@ -116,11 +120,11 @@ export function wireUseOnBoth(tr, { streak, demo, conflict, onChanged, stillInQu
 export function undoUseOnBoth({ before, after, here, there, onChanged, stillInQueue }) {
   const S = STRINGS.SAME_HIGHLIGHT;
   if (!after.every(({ streak }) => stillInQueue(streak))) {
-    showToast(S.undoGone(here, there), 'info');
+    showToast(S.undoGone(here, there), 'info', UNDO_REFUSED_TOAST_MS);
     return false;
   }
   if (!unchangedSince(after)) {
-    showToast(S.undoChanged(here, there), 'info');
+    showToast(S.undoChanged(here, there), 'info', UNDO_REFUSED_TOAST_MS);
     return false;
   }
   restoreAnswers(before);
