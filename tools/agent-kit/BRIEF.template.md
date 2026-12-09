@@ -52,8 +52,10 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   it; never file a step because the lock is busy); app steps in your worktree's build. Its row's outcome
   says what you saw: `No effect: ran on PRE and POST, <what showed>`, or `Fixed in <commit>: ...` when it
   found a bug. **Owner** steps, steps that need the game in front, and a game step while Brain isn't
-  signed in are not filed: list each in your results file with exactly what to do and what to look
-  for. The main session puts them on #1909's in-front test list, and the PR waits unmerged until they run.
+  signed in are never filed as issues or left for after the merge: list each in your results file with
+  exactly what to do and what to look for. The main session puts them on #1909's in-front test list, and
+  the PR waits unmerged until they run. A finding about the PR's own change is `Fixed in` or `No effect`;
+  `Filed #n` is only for an unrelated bug the PR did not cause.
 - Commit WIP to your branch and push as you go (an editor restart kills agents).
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.
