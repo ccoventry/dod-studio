@@ -7,7 +7,8 @@ import { applyAnswerToOtherCopy, restoreAnswers, snapshotAnswers, unchangedSince
 import { CURATION } from './take_index.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { showToast } from './toast.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, folderOf } from './path_display.js';
+import { sameHighlightNote } from './same_highlight_notes.js';
 import { STRINGS } from './strings.js';
 
 /** How long the button's toast (and its Undo) stays up. */
@@ -31,17 +32,51 @@ export function handTickTitle(same, streak) {
   return leftForHandTick(same, streak) ? STRINGS.SAME_HIGHLIGHT.OTHER_COPY_SKIP_CHECKBOX_TITLE : '';
 }
 
-/**
- * Puts `html` (sameHighlightNote's) in the row's same-highlight slot when it
- * differs from what is there, without redrawing the row, so a note being
- * typed keeps its focus. Returns true when it changed the slot (the caller
- * wires the new "Use on both" button).
- */
-export function redrawSameNote(tr, html) {
+/** The same-highlight note last written in each row's slot. Compared with
+ *  instead of the slot's `innerHTML`, which the browser writes back differently
+ *  (a non-breaking space in a tooltip becomes `&nbsp;`): a slot that always
+ *  looked changed was rebuilt on every refresh, and a click on its button,
+ *  whose mouse-down blurs the note and so refreshes, never landed (#1590). */
+const slotNotes = new WeakMap();
+
+/** Remembers the note the row was drawn with (the slot's first content). */
+export function rememberSameNote(tr, html) {
   const slot = tr.querySelector('.same-highlight-slot');
-  if (!slot || slot.innerHTML === html) return false;
+  if (slot) slotNotes.set(slot, html);
+}
+
+/**
+ * Redraws everything a row draws from the same-highlight lookups, after a
+ * typed note changed which copy is kept or flagged: the note in its slot,
+ * the dim of a repeat, and the checkbox's tooltip. Only these pieces, not
+ * the row, so the note being typed keeps its focus, caret and size. Returns
+ * true when the note changed (its "Use on both" button is a new one for the
+ * caller to wire; the header's Select All box is the caller's too).
+ */
+export function redrawSameRow(tr, { streak, same, isShown, skipped }) {
+  const slot = tr.querySelector('.same-highlight-slot');
+  if (!slot) return false;
+  tr.style.opacity = same.repeatOf(streak) && !skipped ? '0.6' : '';
+  const box = tr.querySelector('.streak-select-cb');
+  if (box && !box.disabled) {
+    const title = handTickTitle(same, streak);
+    if (title) box.title = title;
+    else box.removeAttribute('title');
+  }
+  const html = sameHighlightNote(streak, same, isShown);
+  if (slotNotes.get(slot) === html) return false;
   slot.innerHTML = html;
+  slotNotes.set(slot, html);
   return true;
+}
+
+/** The two copies' names for a message: file names, with their folders added
+ *  when the names are the same (copies of one recording in two folders usually
+ *  are), so "for a.dem and a.dem" never has to be guessed (#1590). */
+export function demoLabels(path, otherPath) {
+  const [a, b] = [fileNameOf(path), fileNameOf(otherPath)];
+  if (a !== b) return [a, b];
+  return [`${a} (${folderOf(path)})`, `${b} (${folderOf(otherPath)})`];
 }
 
 /**
@@ -57,8 +92,7 @@ export function wireUseOnBoth(tr, { streak, demo, conflict, onChanged, stillInQu
   button.addEventListener('click', () => {
     const before = applyAnswerToOtherCopy(streak, conflict.other);
     const after = snapshotAnswers([streak, conflict.other]);
-    const here = fileNameOf(demo.path);
-    const there = fileNameOf(conflict.otherDemo.path);
+    const [here, there] = demoLabels(demo.path, conflict.otherDemo.path);
     logFrontendEvent(STRINGS.SAME_HIGHLIGHT.usedOnBothLog(here, there));
     onChanged();
     showToast(STRINGS.SAME_HIGHLIGHT.usedOnBothToast(there), 'info', UNDO_TOAST_MS, {

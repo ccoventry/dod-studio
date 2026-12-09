@@ -60,13 +60,7 @@ describe('isSplitPieceOf', () => {
     expect(isSplitPieceOf(piece('3v3-round2-tensions-allies_split1_tensions.dem'), original())).toBe(true);
   });
 
-  it('builds the names native::demo_split writes (split_name_at, old_split_name_at)', () => {
-    // The Rust side's own format strings: a change there must change splitPieceStems too.
-    const rust = fs.readFileSync(path.join(repo, 'native', 'src', 'demo_split.rs'), 'utf8');
-    expect(rust).toContain('map.strip_prefix("dod_")');
-    expect(rust).toContain('format!("{demo_stem}_split{}_{short}", index + 1)');
-    expect(rust).toContain('format!("{demo_stem}_{map}_{}", index + 1)');
-    expect(rust).toContain('format!("{demo_stem}_{map}")');
+  it('builds the names native::demo_split writes (split_name_at, old_split_name_at), lower case', () => {
     expect(splitPieceStems('d', ['dod_anzio', 'dod_avalanche', 'dod_anzio'], 2)).toEqual(['d_split3_anzio', 'd_dod_anzio_3']);
     expect(splitPieceStems('d', ['dod_anzio', 'dod_avalanche'], 1)).toEqual(['d_split2_avalanche', 'd_dod_avalanche']);
   });
@@ -351,7 +345,7 @@ describe('tied to the Rust split names (#1590)', () => {
   it('splitPieceStems gives the names the Rust side writes', () => {
     expect(cases.length).toBeGreaterThan(0);
     cases.forEach(({ stem, maps, index, name, old_name: oldName }) => {
-      expect(splitPieceStems(stem, maps, index)).toEqual([name, oldName]);
+      expect(splitPieceStems(stem, maps, index)).toEqual([name, oldName].map((n) => n.toLowerCase()));
     });
   });
 });
@@ -390,5 +384,19 @@ describe('three copies of nearly one length (#1590)', () => {
       kept.add(keptDemo.path);
     });
     expect([...kept].map((p) => p.split(/[\\/]/).pop())).toEqual(['b.dem']);
+  });
+});
+
+describe('a short demo with a quick double (#1590)', () => {
+  it('keeps its clock when 5 or more kill ticks hold one pair within the tolerance', () => {
+    const d = piece('quick.dem', [highlight([[100, 'K98', 'a'], [100.015, 'K98', 'b'], [130, 'K98', 'c'], [160, 'K98', 'd'], [190, 'K98', 'e']])]);
+    d.streaks[0].kills.forEach((k, i) => { k[0] = 100 + i; });
+    expect(hasKillClock(d)).toBe(true);
+  });
+
+  it('counts a demo of three kill ticks with such a pair as stuck, on purpose', () => {
+    const d = piece('quick3.dem', [highlight([[100, 'K98', 'a'], [100.015, 'K98', 'b'], [100.5, 'K98', 'c']])]);
+    d.streaks[0].kills.forEach((k, i) => { k[0] = 100 + i; });
+    expect(hasKillClock(d)).toBe(false);
   });
 });

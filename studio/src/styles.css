@@ -3778,6 +3778,13 @@ input[type="checkbox"].hd-box-pattern {
   cursor: help;
 }
 
+/* The slot a row's note goes in (detail_pane.js redraws it while a note is
+   typed): nothing at all when empty, so it never moves the part chip that
+   follows it onto a line of its own. */
+.same-highlight-slot:empty {
+  display: none;
+}
+
 /* Two copies answered differently: the owner has to settle it. The flag
    and its button share one line in the narrow Kills column. */
 .same-highlight-conflict-line {

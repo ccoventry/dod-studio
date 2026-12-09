@@ -3,5 +3,7 @@
   { "stem": "m", "maps": ["dod_anzio", "dod_flash"], "index": 1, "name": "m_split2_flash", "old_name": "m_dod_flash" },
   { "stem": "m", "maps": ["dod_anzio", "dod_anzio"], "index": 1, "name": "m_split2_anzio", "old_name": "m_dod_anzio_2" },
   { "stem": "m", "maps": ["ktp_lobby", "dod_flash"], "index": 0, "name": "m_split1_ktp_lobby", "old_name": "m_ktp_lobby" },
-  { "stem": "3v3-round2", "maps": ["dod_tensions", "dod_anzio", "dod_tensions"], "index": 2, "name": "3v3-round2_split3_tensions", "old_name": "3v3-round2_dod_tensions_3" }
+  { "stem": "3v3-round2", "maps": ["dod_tensions", "dod_anzio", "dod_tensions"], "index": 2, "name": "3v3-round2_split3_tensions", "old_name": "3v3-round2_dod_tensions_3" },
+  { "stem": "m", "maps": ["DOD_Anzio", "dod_flash"], "index": 0, "name": "m_split1_DOD_Anzio", "old_name": "m_DOD_Anzio" },
+  { "stem": "m", "maps": ["dod_anzio", "DOD_ANZIO"], "index": 1, "name": "m_split2_DOD_ANZIO", "old_name": "m_DOD_ANZIO" }
 ]

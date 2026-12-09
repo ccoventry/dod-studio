@@ -172,20 +172,79 @@ test.describe('Same highlight in a Split Maps piece', () => {
 });
 
 test.describe('Same highlight: a typed note (#1590)', () => {
-  test('flags the row answered differently while typing, without losing focus, and clears it when the notes agree', async ({ page }) => {
+  const table = (page) => page.locator('#detail-streaks-table');
+  const flag = (page) => table(page).locator('.same-highlight-conflict');
+  const noteBox = (page, i) => table(page).locator('.streak-notes-input').nth(i);
+
+  test('flags the row while typing key by key, keeps focus, and shows the answer again once the note is gone', async ({ page }) => {
     await gotoHarness(page);
     // The original says Keep, "three K98"; the piece has no answer yet.
     await page.evaluate(() => window.__show(1));
-    const flag = page.locator('#detail-streaks-table .same-highlight-conflict');
-    await expect(flag).toHaveCount(0);
-    const note = page.locator('#detail-streaks-table .streak-notes-input').nth(1);
+    await expect(flag(page)).toHaveCount(0);
+    await expect(badges(page).first()).toHaveText(`Answered Keep on ${ORIGINAL}`);
+    const note = noteBox(page, 1);
+    await note.click();
+    await note.pressSequentially('x', { delay: 30 });
+    await expect(flag(page)).toHaveCount(1);
+    await expect(note).toBeFocused();
+    await note.press('Backspace');
+    await expect(flag(page)).toHaveCount(0);
+    await expect(badges(page).first()).toHaveText(`Answered Keep on ${ORIGINAL}`);
+    await expect(note).toBeFocused();
+  });
+
+  test('"Use on both" from the flag puts the answer on both copies', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__show(1));
+    const note = noteBox(page, 1);
     await note.click();
     await note.fill('two K98');
-    await expect(flag).toHaveCount(1);
-    await expect(note).toBeFocused();
-    // The button drawn by the redraw works: it puts the piece's answer on both.
-    await page.locator('#detail-streaks-table .same-highlight-use-btn').click();
+    await expect(flag(page)).toHaveCount(1);
+    await table(page).locator('.same-highlight-use-btn').click();
     expect(await page.evaluate(() => window.__demos[0].streaks[1].notes)).toContain('two K98');
-    await expect(flag).toHaveCount(0);
+    await expect(flag(page)).toHaveCount(0);
+  });
+
+  test('the first click on "Use on both" lands even when the other copy holds a non-breaking space in its note', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__demos[0].streaks[1].notes = 'three K98'; window.__show(1); });
+    const note = noteBox(page, 1);
+    await note.click();
+    await note.pressSequentially('two', { delay: 30 });
+    await expect(flag(page)).toHaveCount(1);
+    // A real click: its mouse-down blurs the note, which refreshes the row.
+    await table(page).locator('.same-highlight-use-btn').click();
+    expect(await page.evaluate(() => window.__demos[1].streaks[1].curation)).toBe('Keep');
+  });
+
+  test('the row dims, its checkbox tooltip and the header box follow a typed note', async ({ page }) => {
+    await gotoHarness(page);
+    // Two plain copies (no Split Maps piece): the piece's rows are repeats.
+    await page.evaluate(() => {
+      window.__demos[0].signon_maps = ['dod_tensions'];
+      window.__demos[1].streaks[0].selected = true;
+      window.__demos[1].streaks[2].selected = true;
+      window.__show(1);
+    });
+    const row = table(page).locator('tbody tr').nth(1);
+    await expect(row).toHaveCSS('opacity', '0.6');
+    await expect(row.locator('.streak-select-cb')).toHaveAttribute('title', /Select All/);
+    const header = page.locator('#detail-select-all-cb');
+    await expect(header).toBeChecked();
+    // A note of its own makes this copy answered differently from the other: neither is a repeat.
+    await noteBox(page, 1).fill('mine');
+    await expect(flag(page)).toHaveCount(1);
+    await expect(row).toHaveCSS('opacity', '1');
+    await expect(row.locator('.streak-select-cb')).not.toHaveAttribute('title', /.+/);
+    expect(await header.evaluate((el) => el.indeterminate)).toBe(true);
+  });
+
+  test('an empty slot takes no room, so the part chip stays on the line of the kill count', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__show(0));
+    const slots = table(page).locator('.same-highlight-slot');
+    await expect(slots.first()).toHaveCSS('display', 'block');
+    await page.evaluate(() => { document.querySelector('.same-highlight-slot').innerHTML = ''; });
+    await expect(slots.first()).toHaveCSS('display', 'none');
   });
 });

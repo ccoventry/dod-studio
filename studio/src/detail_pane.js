@@ -22,7 +22,7 @@ import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
 import { fileNameOf } from './path_display.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
-import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameNote } from './same_highlight_rows.js';
+import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberSameNote } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -496,6 +496,20 @@ export function renderDetailView(demo, selectedDemoIdx) {
   // `filtered_indices` + `row_idx + 1` behavior), not the raw array index.
   let renderedRowNum = 0;
 
+  // The header box's tri-state, over the rows shown. Skip rows can't be
+  // ticked, so they don't count toward "all ticked"; nor do rows Select All
+  // leaves for a tick by hand (#1584), unless ticked. Run again when a typed
+  // note changes which rows those are (#1590).
+  const syncSelectAllHeader = () => {
+    const box = table.querySelector('#detail-select-all-cb');
+    if (!box) return;
+    const visibleStreaks = rows.filter(({ part, streak: s }) => isVisibleStreak(part, s) && !isSkipped(s)
+      && (!leftForHandTick(currentSame, s) || s.selected)).map((r) => r.streak);
+    const selectedVisible = visibleStreaks.filter(s => s.selected).length;
+    box.checked = visibleStreaks.length > 0 && selectedVisible === visibleStreaks.length;
+    box.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;
+  };
+
   rows.forEach(({ part, partIdx, streak, streakIdx }) => {
     // The filter lives in isVisibleStreak so Select All applies exactly the
     // same rule. They disagreed once, and the result was five chained demos
@@ -648,13 +662,16 @@ export function renderDetailView(demo, selectedDemoIdx) {
       });
     }
 
-    // "Use on both" (#1584), with the other copy as drawn (not as of the click's turn):
+    // "Use on both" (#1584), with the other copy as drawn: asking in the
+    // click's own turn would get the lookups from before the change.
+    rememberSameNote(tr, repeatBadge);
     const wireSame = () => wireUseOnBoth(tr, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
       renderDetailView(currentDemo, currentDemoIdx);
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
     } });
     wireSame();
+
     tr.querySelector('.streak-curation-select').addEventListener('change', (e) => {
       setCuration(streak, e.target.value);
       renderDetailView(currentDemo, currentDemoIdx);
@@ -713,7 +730,12 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // every character -- and not only on 'change', which an undo (Ctrl+Z)
     // never fires until blur, leaving the badge stale (#535).
     refreshAfterTyping(notesInput, () => {
-      if (redrawSameNote(tr, sameHighlightNote(streak, currentSame, isVisibleStreak))) wireSame();
+      // A typed note is work, so it can make this copy the kept one, or flag
+      // it against its other copy: redraw what the lookups drew (the note, the
+      // dim, the checkbox tooltip, the header box), not the row, which would
+      // take the caret and the textarea's size (#1590).
+      if (redrawSameRow(tr, { streak, same: currentSame, isShown: isVisibleStreak, skipped: isSkipped(streak) })) wireSame();
+      syncSelectAllHeader();
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
     });
@@ -727,13 +749,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
   // for the Master Queue's own header checkbox.
   const selectAllHeaderCb = table.querySelector('#detail-select-all-cb');
   if (selectAllHeaderCb) {
-    // Skip rows can't be ticked, so they don't count toward "all ticked";
-    // nor do rows Select All leaves for a tick by hand (#1584), unless ticked.
-    const visibleStreaks = rows.filter(({ part, streak: s }) => isVisibleStreak(part, s) && !isSkipped(s)
-      && (!leftForHandTick(currentSame, s) || s.selected)).map((r) => r.streak);
-    const selectedVisible = visibleStreaks.filter(s => s.selected).length;
-    selectAllHeaderCb.checked = visibleStreaks.length > 0 && selectedVisible === visibleStreaks.length;
-    selectAllHeaderCb.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;
+    syncSelectAllHeader();
     selectAllHeaderCb.addEventListener('change', (e) => {
       const changed = e.target.checked ? selectAllVisibleStreaks() : deselectAllStreaks();
       // Ticks are saved in the project, so they mark it unsaved as a row's
