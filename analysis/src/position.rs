@@ -54,6 +54,11 @@ pub(crate) struct PositionTracker {
     recorder: ClientDataReplay<PlayerPose>,
     /// How far each player walked (`travel.rs`).
     pub(crate) walks: Walks,
+    /// The recorder was announced on Spectators (a `PTeam`), so a later
+    /// team is a join, and they stay an observer until the spawn. A team
+    /// the demo never showed them leave is not a join: a recording that
+    /// starts mid-life is real walking.
+    recorder_spectated: bool,
 }
 
 impl PositionTracker {
@@ -63,6 +68,7 @@ impl PositionTracker {
             players: EntityReplay::new(1..=u16::from(max_players)),
             recorder: ClientDataReplay::default(),
             walks: Walks::new(max_players),
+            recorder_spectated: false,
         }
     }
 
@@ -189,6 +195,20 @@ pub fn use_position_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
             }
         }
         AnalyzerEvent::Finalization => crate::travel::settle_all(state),
+        AnalyzerEvent::UserMessage(UserMessage::PTeam(p))
+            if state.pov_player_index.map(|slot| u16::from(slot) + 1)
+                == Some(u16::from(p.client_index)) =>
+        {
+            if p.team == Team::Spectators {
+                state.positions.recorder_spectated = true;
+            } else if std::mem::take(&mut state.positions.recorder_spectated) {
+                // The camera flies until the reinforcement wave spawns them.
+                state
+                    .positions
+                    .walks
+                    .restart(u16::from(p.client_index), true);
+            }
+        }
         AnalyzerEvent::UserMessage(UserMessage::PStatus(p)) if p.status == 0 => {
             // A spawn: the step from the old body to the spawn is no walk.
             state

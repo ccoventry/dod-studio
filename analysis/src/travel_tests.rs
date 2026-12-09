@@ -236,6 +236,96 @@ fn a_recorder_who_spectates_then_joins_a_team_walks_only_after() {
     assert!((state.players[0].travel.seconds - 0.49).abs() < 1e-4);
 }
 
+fn p_team(state: &mut AnalyzerState, entity: u8, team: u8) {
+    let Ok(msg) = UserMessage::new(b"PTeam", &[entity, team]) else {
+        panic!("PTeam did not parse");
+    };
+    use_position_updates(state, &AnalyzerEvent::UserMessage(msg));
+}
+
+/// `count` free-roam messages 10 ms apart, 8 units each, from message `from`.
+fn fly(state: &mut AnalyzerState, from: u64, count: u64) {
+    for i in from..from + count {
+        state.current_time.viewdemo_offset = Duration::from_millis(1000 + 10 * i);
+        let sequence = i as i32 + 1;
+        let fields = at(8.0 * i as f32, 0.0, 0.0);
+        let message = if i == 0 {
+            client_data(None, fields)
+        } else {
+            client_data(Some(sequence - 1), fields)
+        };
+        snapshot(state, sequence, message);
+    }
+}
+
+#[test]
+fn a_recorder_who_joins_from_spectators_walks_from_the_spawn() {
+    let mut state = tracked_state(&[(0, "me", Team::Allies)]);
+    state.pov_player_index = Some(0);
+    state.players[0].team = Some(Team::Spectators);
+    p_team(&mut state, 1, 3);
+    fly(&mut state, 0, 20);
+    // Picks a team, then the camera flies on until the reinforcement wave.
+    state.players[0].team = Some(Team::Allies);
+    p_team(&mut state, 1, 1);
+    fly(&mut state, 20, 30);
+    p_status(&mut state, 1, 0);
+    fly(&mut state, 50, 50);
+    finish(&mut state);
+    // The spawn sighting starts the walk: 49 steps of 8 follow it.
+    assert_eq!(state.players[0].travel.distance, 8.0 * 49.0);
+}
+
+#[test]
+fn a_recorder_whose_team_arrives_with_no_spectating_walks_at_once() {
+    let mut state = tracked_state(&[(0, "me", Team::Allies)]);
+    state.pov_player_index = Some(0);
+    // A recording that starts mid-life: the first PTeam is a team, not a join.
+    p_team(&mut state, 1, 1);
+    fly(&mut state, 0, 50);
+    finish(&mut state);
+    assert_eq!(state.players[0].travel.distance, 8.0 * 49.0);
+}
+
+#[test]
+fn a_spawn_without_a_death_starts_a_new_walk() {
+    let mut state = tracked_state(&[(0, "a", Team::Allies)]);
+    at_ms(&mut state, 1000, 1, &[(1, [0.0; 3])]);
+    at_ms(&mut state, 1010, 2, &[(1, [50.0, 0.0, 0.0])]);
+    // A round restart: spawned 50 units from where the last life stood.
+    p_status(&mut state, 1, 0);
+    at_ms(&mut state, 1020, 3, &[(1, [100.0, 0.0, 0.0])]);
+    finish(&mut state);
+    assert_eq!(state.players[0].travel.distance, 50.0);
+}
+
+#[test]
+fn a_delta_against_a_snapshot_never_stored_is_no_sighting() {
+    let mut state = tracked_state(&[(0, "a", Team::Allies), (1, "me", Team::Axis)]);
+    state.pov_player_index = Some(1);
+    at_ms(&mut state, 1000, 1, &[(1, [0.0; 3])]);
+    snapshot(&mut state, 1, client_data(None, at(0.0, 0.0, 0.0)));
+    // Sequence 10 against 8: near enough not to be a flush, but 8 was never
+    // sent, so the engine throws the packet away.
+    for i in 0..3u64 {
+        state.current_time.viewdemo_offset = Duration::from_millis(1010 + 10 * i);
+        snapshot(
+            &mut state,
+            10 + i as i32,
+            changes(8 + i as i32, &[(1, Some(at(5.0 + i as f32, 0.0, 0.0)))]),
+        );
+        snapshot(
+            &mut state,
+            10 + i as i32,
+            client_data(Some(8 + i as i32), delta(&[("origin[0]", 5.0 + i as f32)])),
+        );
+    }
+    finish(&mut state);
+    for player in &state.players {
+        assert_eq!(player.travel, Travel::default(), "{}", player.name);
+    }
+}
+
 #[test]
 fn the_recorders_entity_and_client_data_at_one_moment_count_once() {
     let mut state = tracked_state(&[(0, "a", Team::Allies), (1, "me", Team::Axis)]);

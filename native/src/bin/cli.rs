@@ -183,7 +183,7 @@ fn players_json(state: &AnalyzerState) -> Vec<Value> {
                 // for how long (#448); on a POV demo an enemy is followed
                 // only while the recorder could see them.
                 "walked_m": (f64::from(player.travel.metres()) * 10.0).round() / 10.0,
-                "followed_secs": player.travel.seconds,
+                "followed_secs": (f64::from(player.travel.seconds) * 10.0).round() / 10.0,
             })
         })
         .collect::<Vec<_>>()
@@ -929,5 +929,9 @@ mod tests {
         assert!((walked - 969.0).abs() < 1.0, "{walked}");
         let followed = recorder["followed_secs"].as_f64().unwrap_or(0.0);
         assert!((followed - 282.0).abs() < 0.5, "{followed}");
+        assert!(
+            ((followed * 10.0).round() - followed * 10.0).abs() < 1e-6,
+            "{followed}"
+        );
     }
 }

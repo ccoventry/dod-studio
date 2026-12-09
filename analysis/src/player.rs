@@ -83,7 +83,7 @@ pub struct Player {
     pub suicides: u32,
 
     /// How far the player moved while the demo could see them, alive
-    /// (`position.rs`, #448).
+    /// (`travel.rs`, #448).
     #[serde(default)]
     pub travel: crate::travel::Travel,
 }

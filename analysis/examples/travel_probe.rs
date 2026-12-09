@@ -1,6 +1,6 @@
 //! Distance walked per player, over one or more demos (#448): the survey
-//! behind `docs/position_data_in_demos.md`'s "Distance travelled" section, and
-//! the load-time check for `position::Travel`.
+//! behind `docs/position_data_in_demos.md`'s "Distance walked" section, and
+//! the load-time check for `travel::Travel`.
 //!
 //! For each demo: the analysis time (best of seven runs), the demo type, and
 //! per player the distance walked, the time followed and the average speed.

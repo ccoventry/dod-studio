@@ -182,7 +182,7 @@ does not walk (a body keeps its entity), a death or a spawn starts a new walk, a
 pause replay's repeated stretch is skipped, and a recorder on the Spectators
 team or with no team yet is not followed (a spectator's camera flies; on five
 WSOD25 demos recorded from the spectator team the card was "0 m, followed 20
-min"). The sum restarts when the match goes live, like kills and lifespans, so
+min"). A recorder the demo showed on Spectators and then joining a team waits for the spawn too (`PStatus 0`), since the camera flies until the reinforcement wave; a first team with no spectating before it is a recording that starts mid-life, so it walks at once (`ci_fixture.dem`: 137 s). On `draft-rd1-anzio-allies_split2_orange` that took the recorder from 27.9 s / 93 m to 25.5 s / 92.7 m; the other join demo, `wsod25-grp_r1-dyelife_gskill_armory_h2`, joins from no team and did not move. The sum restarts when the match goes live, like kills and lifespans, so
 a clan match's warm-up is not in it. Distance is the 3-D step length, so a fall,
 a ladder or a jump adds to it.
 
