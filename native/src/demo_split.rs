@@ -141,7 +141,7 @@ pub fn header_protocol(bytes: &[u8]) -> Option<i32> {
     if bytes.get(..8)? != b"HLDEMO\0\0" {
         return None;
     }
-    Some(i32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?))
+    dod::le::i32_at(bytes, 12)
 }
 
 fn server_info(frame: &Frame) -> Option<&dem::types::SvcServerInfo> {
@@ -463,9 +463,7 @@ struct QuickFrame {
 /// for a `SvcServerInfo` as [`quick_maps`] recognises one. `None` when a
 /// frame can't be walked.
 pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
-    let i32_at = |at: usize| -> Option<i32> {
-        Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-    };
+    let i32_at = |at: usize| dod::le::i32_at(bytes, at);
     let protocol = header_protocol(bytes)?;
     // As `segments` reads the parsed header's map_name.
     let header_map = header_map(bytes.get(16..276)?);
@@ -486,7 +484,7 @@ pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
         let mut frames = Vec::new();
         loop {
             let kind = *bytes.get(at)?;
-            let time = f32::from_le_bytes(bytes.get(at + 1..at + 5)?.try_into().ok()?);
+            let time = dod::le::f32_at(bytes, at + 1)?;
             let body = at + 9;
             let (next, signon) = match kind {
                 0 | 1 => {
@@ -541,7 +539,7 @@ fn signon_in(msg: &[u8], needle: &[u8]) -> Option<(String, u32)> {
         };
         let map_file = String::from_utf8_lossy(map_file);
         if map_file.starts_with("maps/") && map_file.ends_with(".bsp") {
-            let crc = u32::from_le_bytes(msg.get(start + 9..start + 13)?.try_into().ok()?);
+            let crc = dod::le::u32_at(msg, start + 9)?;
             return Some((map_stem(&map_file), crc));
         }
     }

@@ -218,10 +218,7 @@ pub fn serialize_entities(entities: &[MapEntity]) -> String {
 pub fn lump_span(bytes: &[u8], index: usize) -> Result<(usize, usize), String> {
     let at = 4 + index * 8;
     let read = |at: usize| -> Result<i32, String> {
-        bytes
-            .get(at..at + 4)
-            .map(|s| i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-            .ok_or_else(|| format!("BSP header truncated at byte {at}"))
+        crate::le::i32_at(bytes, at).ok_or_else(|| format!("BSP header truncated at byte {at}"))
     };
     let offset = read(at)?;
     let length = read(at + 4)?;
