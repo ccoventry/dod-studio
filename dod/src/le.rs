@@ -12,6 +12,11 @@ pub fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
     array_at(bytes, at).map(u16::from_le_bytes)
 }
 
+/// The `i16` at byte `at`.
+pub fn i16_at(bytes: &[u8], at: usize) -> Option<i16> {
+    array_at(bytes, at).map(i16::from_le_bytes)
+}
+
 /// The `u32` at byte `at`.
 pub fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     array_at(bytes, at).map(u32::from_le_bytes)
@@ -35,6 +40,7 @@ mod tests {
     fn reads_each_type_at_an_offset() {
         let bytes = [9, 0xFE, 0xFF, 0xFF, 0xFF, 0, 0, 0x80, 0x3F];
         assert_eq!(u16_at(&bytes, 1), Some(0xFFFE));
+        assert_eq!(i16_at(&bytes, 1), Some(-2));
         assert_eq!(i32_at(&bytes, 1), Some(-2));
         assert_eq!(u32_at(&bytes, 1), Some(0xFFFF_FFFE));
         assert_eq!(f32_at(&bytes, 5), Some(1.0));
@@ -52,6 +58,7 @@ mod tests {
         let bytes = [1, 2, 3, 4];
         assert_eq!(u32_at(&bytes, 1), None);
         assert_eq!(u16_at(&bytes, 3), None);
+        assert_eq!(i16_at(&bytes, 3), None);
         assert_eq!(i32_at(&bytes, 4), None);
         assert_eq!(f32_at(&bytes, 100), None);
         assert_eq!(u32_at(&bytes, usize::MAX), None);
