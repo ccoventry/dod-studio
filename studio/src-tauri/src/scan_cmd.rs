@@ -54,7 +54,7 @@ pub async fn scan_directory(
     scan_state: tauri::State<'_, ScanManager>,
     scan_id: u64,
     paths: Vec<String>,
-    known: Option<Vec<scan_manager::KnownDemo>>,
+    known: Option<Vec<native::moved_demos::KnownDemo>>,
     workers: Option<usize>,
     include_subfolders: Option<bool>,
 ) -> Result<scan_manager::ScanOutcome, String> {

@@ -34,6 +34,7 @@ import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
+import { closeMovedDemosDialog } from './moved_demos_dialog.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
  *  save means, stay up: long enough to read a whole path. */
@@ -297,6 +298,7 @@ export function createProjectSession({
   // 'discard' loads over it either way.
   async function confirmReplaceProject() {
     if (refuseDuringBatch()) return false;
+    closeMovedDemosDialog();
     if (!needsSavePrompt()) return true;
     return !!(await requestUnsavedChangesConfirmation());
   }
@@ -395,12 +397,27 @@ export function createProjectSession({
     return { result, saved: !!saved };
   }
 
+  // How many opens are under way, every question an open asks included.
+  let opensRunning = 0;
+
+  // openProjectFile, counted for isOpening(). The list of moved demos is about
+  // the project being replaced, so it closes first (#1964).
+  async function loadProjectFile(...args) {
+    opensRunning += 1;
+    closeMovedDemosDialog();
+    try {
+      return await openProjectFile(...args);
+    } finally {
+      opensRunning -= 1;
+    }
+  }
+
   // Reads and applies a project file: the half of Load Session after the
   // picker. Resolves whether it loaded. `quiet`, for Rescan Recent Sessions
   // working through each one (#938): no toasts, no move to the top of Open
   // Recent, no missing-demo search and no rescan offer (it rescans them
   // itself). `rescanOffer: false` leaves out only the offer.
-  async function loadProjectFile(selected, { quiet = false, rescanOffer = !quiet } = {}) {
+  async function openProjectFile(selected, { quiet = false, rescanOffer = !quiet } = {}) {
     openProgress.opening();
     try {
       const opened = openProjectText(await readProjectFile(selected));
@@ -510,6 +527,7 @@ export function createProjectSession({
   // now is a session it chose not to save.
   async function newSession({ quiet = false } = {}) {
     if (!quiet && refuseDuringBatch()) return;
+    closeMovedDemosDialog();
     if (!quiet && needsSavePrompt()) {
       const outcome = await requestUnsavedChangesConfirmation();
       if (!outcome) return; // Cancel — abort, keep current state
@@ -592,6 +610,8 @@ export function createProjectSession({
     newSession,
     /** The open session's file, or null when none is. */
     currentPath: () => currentSessionPath,
+    /** Whether a project is being opened, up to its last question's answer. */
+    isOpening: () => opensRunning > 0,
     saveIfOnlyChange,
   };
 }

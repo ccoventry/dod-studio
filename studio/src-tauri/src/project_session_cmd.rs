@@ -7,6 +7,8 @@
 use crate::file_replace;
 use crate::messages;
 use crate::scan_manager;
+use native::moved_demos::{self, FileMatch, KnownDemo, LocateRequest, MissingDemo, MovedFile};
+use native::sys::file_presence::FilePresence;
 
 #[tauri::command]
 pub async fn save_project_session(path: String, contents: String) -> Result<(), String> {
@@ -33,23 +35,30 @@ pub async fn default_projects_dir() -> Result<String, String> {
     .await
 }
 
-/// Which of a loaded project's demos are missing, and where each one moved,
-/// if a file with the same key turns up in `search_dirs` (#21). Emits
+/// Which of `demos` are missing, and where each one moved, if a file with the
+/// same key turns up in `search_dirs` (#21). `taken` are the files the queue's
+/// rows use, never offered; `moved` is a demo just located by hand, whose
+/// folder's others are looked for at the same place first (#1964). Emits
 /// `missing_demos_search` once, `{ missing }`, when the search for them
 /// starts (#958).
 #[tauri::command]
 pub async fn locate_missing_demos(
     app_handle: tauri::AppHandle,
-    demos: Vec<scan_manager::KnownDemo>,
-    search_dirs: Vec<String>,
-) -> Result<Vec<scan_manager::MissingDemo>, String> {
+    demos: Vec<KnownDemo>,
+    search_dirs: Vec<std::path::PathBuf>,
+    taken: Vec<String>,
+    moved: Option<MovedFile>,
+) -> Result<Vec<MissingDemo>, String> {
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         use tauri::Emitter;
-        let dirs: Vec<std::path::PathBuf> =
-            search_dirs.iter().map(std::path::PathBuf::from).collect();
-        Ok(scan_manager::locate_missing_demos(
-            &demos,
-            &dirs,
+        let request = LocateRequest {
+            demos,
+            search_dirs,
+            taken,
+            moved,
+        };
+        Ok(moved_demos::locate_missing_demos(
+            &request,
             &mut |missing| {
                 let _ = app_handle.emit(
                     "missing_demos_search",
@@ -61,13 +70,23 @@ pub async fn locate_missing_demos(
     .await
 }
 
+/// Whether each file is the demo with the key beside it: one `same`,
+/// `different` or `unreadable` per file. Reads the first 64 KB of each.
+#[tauri::command]
+pub async fn match_demo_files(files: Vec<KnownDemo>) -> Result<Vec<FileMatch>, String> {
+    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        Ok(moved_demos::match_files(&files))
+    }))
+    .await
+}
+
 /// Which demos are no longer the file they were scanned from (#21). Emits
 /// `changed_demos_progress` ({ done, total }, at most every ~33 ms and on
 /// the last demo) for Start Capture's line (#953).
 #[tauri::command]
 pub async fn changed_demos(
     app_handle: tauri::AppHandle,
-    demos: Vec<scan_manager::KnownDemo>,
+    demos: Vec<KnownDemo>,
 ) -> Result<Vec<String>, String> {
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         use tauri::Emitter;
@@ -99,13 +118,15 @@ pub async fn load_project_session(path: String) -> Result<String, String> {
 
 /// One `true` per path that is a file that's there: File → Open Recent dims
 /// the rest (#935). Off the main thread, since a path on a sleeping network
-/// or cloud drive can take seconds to answer (#789).
+/// or cloud drive can take seconds to answer (#789); a drive that is gone is
+/// asked once, not once per file.
 #[tauri::command]
 pub async fn files_exist(paths: Vec<String>) -> Result<Vec<bool>, String> {
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        let mut presence = FilePresence::new();
         Ok(paths
             .iter()
-            .map(|p| std::path::Path::new(p).is_file())
+            .map(|p| presence.is_file(std::path::Path::new(p)))
             .collect())
     }))
     .await

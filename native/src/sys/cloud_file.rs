@@ -29,6 +29,13 @@ pub fn attributes_say_online_only(attributes: u32) -> bool {
         != 0
 }
 
+/// Whether `path` is a cloud file whose data is not on this PC, so opening it
+/// to read any of it downloads all of it. Unlike [`CloudCheck`], false on
+/// Google Drive's streaming drive, which fetches only what is read.
+pub fn is_placeholder(path: &Path) -> bool {
+    win::attributes(path).is_some_and(attributes_say_online_only)
+}
+
 /// Whether a volume with this label is Google Drive for desktop's streaming
 /// drive.
 pub fn label_is_streaming_drive(label: &str) -> bool {
@@ -51,7 +58,7 @@ impl CloudCheck {
     /// Whether reading `path` would download it first. False when that can't
     /// be told (the file is then read as before).
     pub fn is_online_only(&mut self, path: &Path) -> bool {
-        if win::attributes(path).is_some_and(attributes_say_online_only) {
+        if is_placeholder(path) {
             return true;
         }
         // A folder's demos share a volume: one volume lookup per folder, not

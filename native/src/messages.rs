@@ -34,6 +34,7 @@ pub mod map_builds;
 pub mod map_check;
 pub mod map_wads;
 pub mod menu_scale;
+pub mod moved_demos;
 pub mod movie_copy;
 pub mod obs_bench;
 pub mod overview;

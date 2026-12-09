@@ -1116,6 +1116,26 @@ button.danger-btn {
   gap: 4px 6px;
 }
 
+#master-demo-table .queue-missing-actions .look-again-row-btn {
+  font-size: 0.8em;
+  padding: 1px 6px;
+}
+
+/* How many demos are missing, and Look again, above the table (#1964). */
+.missing-demos-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--danger-light);
+}
+
+.missing-demos-line[hidden],
+.missing-demos-line .spinner[hidden] {
+  display: none;
+}
+
 /* The name cell clips and has no intrinsic width (above), so nothing else
    holds the column open for the buttons: a floor of one button's width keeps
    them whole when the pane is dragged to its narrowest, the wrapper scrolling
@@ -1663,6 +1683,58 @@ button.danger-btn {
    one (Clear Previews) covered the confirm it opened. */
 #themed-confirm-modal {
   z-index: 1100;
+}
+
+/* The list of moved demos (moved_demos_dialog.js): under every other dialog,
+   so one that opens without waiting, like closing Studio's, is never behind it. */
+#moved-demos-modal {
+  z-index: 999;
+}
+
+.moved-demos-content {
+  max-width: 560px;
+  padding: 20px;
+}
+
+.moved-demos-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.moved-demos-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  word-break: break-word;
+}
+
+.moved-demos-row[hidden] {
+  display: none;
+}
+
+.moved-demos-lines {
+  display: flex;
+  flex-direction: column;
+}
+
+.moved-demos-name {
+  font-weight: 600;
+}
+
+.moved-demos-folder {
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+.moved-demos-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  justify-content: flex-end;
 }
 
 .modal-content {

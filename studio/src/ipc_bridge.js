@@ -184,11 +184,26 @@ export async function changedDemos(demos, onProgress = null) {
   }
 }
 
-export async function locateMissingDemos(demos, searchDirs) {
-  return invoke("locate_missing_demos", { demos, searchDirs })
+/** Which of `demos` (`{ path, file_key }`) are missing, each with the file in
+ *  `searchDirs` that is the same demo, if one is. `taken` are the files the
+ *  queue's rows use, never offered; `moved` (`{ from, to }`) is a demo just
+ *  located, whose neighbours are looked for at the same place first (#1964).
+ *  `null` when the check itself failed, which is not "none are missing". */
+export async function locateMissingDemos(demos, searchDirs, { taken = [], moved = null } = {}) {
+  return invoke("locate_missing_demos", { demos, searchDirs, taken, moved })
     .catch((err) => {
       console.error("IPC Execution Error (locate_missing_demos):", err);
-      return [];
+      return null;
+    });
+}
+
+/** One `'same'`, `'different'` or `'unreadable'` per `{ path, file_key }`:
+ *  whether the file is the demo with that key. `null` when the check failed. */
+export async function matchDemoFiles(files) {
+  return invoke("match_demo_files", { files })
+    .catch((err) => {
+      console.error("IPC Execution Error (match_demo_files):", err);
+      return null;
     });
 }
 

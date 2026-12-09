@@ -5,22 +5,42 @@
 // there, so it's reached through getDemos() rather than held.
 
 import { pickPath } from './pick_path.js';
-import { locateMissingDemos, changedDemos, logFrontendEvent } from './ipc_bridge.js';
+import { locateMissingDemos, matchDemoFiles, changedDemos, logFrontendEvent } from './ipc_bridge.js';
 import { missingDemosLine, changedDemosLine } from './project_log.js';
 import { renameDemoInTakeIndex } from './take_index.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
+import { queueProgress } from './queue_progress.js';
+import { movedDemoEntry } from './moved_demos_dialog.js';
 
 /**
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue, getTakeIndex(), getScanPaths() the pinned folders,
  *   refreshQueue(changed) re-render (and mark the project unsaved when
- *   `changed`), scan(paths, opts) main.js's triggerAutoScan, and
- *   removeDemo(demo) take one row out of the queue.
+ *   `changed`), scan(paths, opts) main.js's triggerAutoScan,
+ *   removeDemo(demo) take one row out of the queue,
+ *   renameDemoPath(oldPath, newPath) master_pane.js's, so a row keeps its tick,
+ *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate matched,
+ *   and onReturned() run once missing demos have a file again.
+ *
+ * Every check waits for the disk, and the queue can change meanwhile (a
+ * project opened, a row removed or pointed elsewhere). So what a check found
+ * is only ever put on the row object it was asked for, while that row is in
+ * the queue and still at the path it was asked about.
  */
-export function createProjectDemos({ getDemos, getTakeIndex, getScanPaths, refreshQueue, scan, removeDemo }) {
+export function createProjectDemos({
+  getDemos, getTakeIndex, getScanPaths, refreshQueue, scan, removeDemo,
+  renameDemoPath = () => {}, offerOthers = async () => {}, onReturned = () => {},
+  progress = queueProgress(),
+}) {
+  const M = STRINGS.MISSING_DEMOS;
+  const isQueued = (demo) => getDemos().includes(demo);
+  // The other row whose own file `path` is: two rows on one file would share
+  // its take records and capture one demo's highlights from the other's footage.
+  const rowUsing = (path, demo) => getDemos().find((d) => d !== demo && samePath(d.path, path));
+
   // Where to look for `demos` that moved, nearest first: where each demo was,
   // then the project's folder, then the scan folders. The search is
   // breadth-first in this order, so a demo moved next door is found before a
@@ -37,35 +57,46 @@ export function createProjectDemos({ getDemos, getTakeIndex, getScanPaths, refre
     ].filter(Boolean))];
   }
 
-  // Which of `demos` aren't at their path, each with the file in `dirs` that
-  // has its key, if one does. A match that is already another row's file (an
-  // identical copy) isn't offered: two rows on one file would share its take
-  // records.
-  async function findMissingDemos(demos, dirs) {
-    const missing = await locateMissingDemos(demos.map((d) => ({ path: d.path, file_key: d.file_key || '' })), dirs);
-    missing.forEach((m) => {
-      if (m.candidate && getDemos().some((d) => d.path !== m.path && samePath(d.path, m.candidate))) {
-        m.candidate = null;
-      }
-    });
-    return missing;
+  // Which of `demos` aren't at their path, each with the file that is the
+  // same demo, if one is: `{ missing: [{ demo, path, candidate, ... }], back }`,
+  // `back` those that are where their row says. Null when the check failed.
+  async function findMissingDemos(demos, dirs, moved = null) {
+    const asked = demos.map((demo) => ({ demo, path: demo.path }));
+    const answer = await locateMissingDemos(
+      asked.map(({ demo, path }) => ({ path, file_key: demo.file_key || '' })),
+      dirs,
+      { taken: getDemos().map((d) => d.path), moved },
+    );
+    if (!Array.isArray(answer)) {
+      logFrontendEvent(M.SEARCH_FAILED_LOG);
+      return null;
+    }
+    const queued = new Set(getDemos());
+    const byPath = new Map(answer.map((m) => [m.path, m]));
+    const current = asked.filter(({ demo, path }) => queued.has(demo) && demo.path === path);
+    return {
+      missing: current.filter(({ path }) => byPath.has(path)).map(({ demo, path }) => ({ ...byPath.get(path), demo, path })),
+      back: current.filter(({ path }) => !byPath.has(path)).map(({ demo }) => demo),
+    };
   }
 
-  // Gives each row in `demos` that `missing` names the missing state the
+  // Gives each row of `missing` (findMissingDemos') the missing state the
   // queue shows (red name, Locate, Use found copy when `candidate` is set).
-  // Runtime only: non-enumerable, so neither field reaches the project file.
+  // Runtime only: non-enumerable, so no field reaches the project file.
   // Returns the rows marked.
-  function markMissing(missing, demos) {
+  function markMissing(missing) {
+    const queued = new Set(getDemos());
     const runtime = { writable: true, configurable: true, enumerable: false };
-    return missing.map((m) => {
-      const demo = demos.find((d) => d.path === m.path);
-      if (!demo) return null;
-      Object.defineProperty(demo, 'missing', { ...runtime, value: true });
-      Object.defineProperty(demo, 'foundAt', { ...runtime, value: m.candidate || null });
+    return missing.filter(({ demo, path }) => queued.has(demo) && demo.path === path).map((m) => {
+      const set = (name, value) => Object.defineProperty(m.demo, name, { ...runtime, value });
+      set('missing', true);
+      set('foundAt', m.candidate || null);
       // The search ended on its limit before looking everywhere (#1376).
-      Object.defineProperty(demo, 'searchStopped', { ...runtime, value: !m.candidate && m.search_stopped_early === true });
-      return demo;
-    }).filter(Boolean);
+      set('searchStopped', !m.candidate && m.search_stopped_early === true);
+      // A file of its size was left unread: reading it would download it.
+      set('onlineOnly', !m.candidate && m.online_only === true);
+      return m.demo;
+    });
   }
 
   /** Clears the missing state from those of `demos` that had it: their files
@@ -96,9 +127,32 @@ export function createProjectDemos({ getDemos, getTakeIndex, getScanPaths, refre
    */
   async function markDemosGone(demos) {
     if (demos.length === 0 || checksRunning > 0) return [];
-    const missing = await findMissingDemos(demos, searchDirs(demos));
-    if (checksRunning > 0) return [];
-    return markMissing(missing, demos);
+    const found = await findMissingDemos(demos, searchDirs(demos));
+    if (!found || checksRunning > 0) return [];
+    return markMissing(found.missing);
+  }
+
+  /**
+   * Looks for missing `demos` again, with no dialog, and puts what it found
+   * on their rows: a file back in its place clears the missing state, one
+   * found elsewhere gets the row's Use found copy button. Looks where opening
+   * the project does: `projectPath` is the open project's file, and
+   * `folders` the folders its demos are in. With `near` (`{ from, to }`, a
+   * demo just located) it looks there only, and a row it finds nothing for
+   * keeps what an earlier search found.
+   * Resolves `{ found, unfound, back }`, all rows, or null when it failed.
+   * The caller redraws the queue.
+   */
+  async function lookForMoved(demos, { projectPath = null, folders = [], near = null } = {}) {
+    const dirs = near ? [folderOf(near.to)] : searchDirs(demos, projectPath, folders);
+    const answer = await findMissingDemos(demos, dirs, near);
+    if (!answer) return null;
+    const { missing } = answer;
+    const back = markDemosBack(answer.back);
+    const found = markMissing(missing.filter((m) => m.candidate));
+    const nothing = missing.filter((m) => !m.candidate);
+    if (!near) markMissing(nothing);
+    return { found, unfound: nothing, back };
   }
 
   // A loaded project's demos may have moved or been deleted since it was
@@ -118,12 +172,13 @@ export function createProjectDemos({ getDemos, getTakeIndex, getScanPaths, refre
   }
 
   async function checkMissingDemosNow(projectPath, savedScanPaths, demos = getDemos(), { onSearched } = {}) {
-    const missing = await findMissingDemos(demos, searchDirs(demos, projectPath, savedScanPaths));
+    const answer = await findMissingDemos(demos, searchDirs(demos, projectPath, savedScanPaths));
     onSearched?.();
+    if (!answer) return 0;
+    const { missing } = answer;
     logFrontendEvent(missingDemosLine(demos.length, missing.length, missing.filter((m) => m.candidate).length));
     // A demo marked missing earlier that is back where the queue says.
-    const missingPaths = new Set(missing.map((m) => m.path));
-    const back = markDemosBack(demos.filter((d) => !missingPaths.has(d.path)));
+    const back = markDemosBack(answer.back);
     if (missing.length === 0) {
       if (back.length > 0) refreshQueue(false);
       return 0;
@@ -132,18 +187,7 @@ export function createProjectDemos({ getDemos, getTakeIndex, getScanPaths, refre
     const found = missing.filter((m) => m.candidate);
     const relocated = new Set();
     if (found.length > 0) {
-      // One entry per demo: its name (or old -> new when it was renamed),
-      // then the folder it's in now, shortened to the drive and the last
-      // folders; the full path is the entry's hover text.
-      const details = found.map((m) => {
-        const oldName = fileNameOf(m.path);
-        const newName = fileNameOf(m.candidate);
-        return {
-          primary: oldName === newName ? oldName : STRINGS.MAIN.relocateRenamed(oldName, newName),
-          secondary: STRINGS.MAIN.relocateFolder(shortFolder(folderOf(m.candidate))),
-          title: m.candidate,
-        };
-      });
+      const details = found.map((m) => movedDemoEntry(m.path, m.candidate));
       const ok = await themedConfirm(STRINGS.MAIN.RELOCATE_DEMOS_MESSAGE, {
         title: STRINGS.MAIN.RELOCATE_DEMOS_TITLE,
         confirmLabel: STRINGS.MAIN.RELOCATE_CONFIRM,
@@ -152,22 +196,22 @@ export function createProjectDemos({ getDemos, getTakeIndex, getScanPaths, refre
         footer: STRINGS.MAIN.RELOCATE_DEMOS_QUESTION,
       });
       if (ok) {
-        found.forEach((m) => {
-          const demo = getDemos().find((d) => d.path === m.path);
-          if (!demo) return;
-          relocateDemo(demo, m.candidate);
-          relocated.add(m.path);
+        found.forEach(({ demo, path, candidate }) => {
+          if (!isQueued(demo) || demo.path !== path || rowUsing(candidate, demo)) return;
+          relocateDemo(demo, candidate);
+          relocated.add(demo);
         });
-        showToast(STRINGS.MAIN.relocatedDemosToast(relocated.size), 'success');
+        if (relocated.size > 0) showToast(STRINGS.MAIN.relocatedDemosToast(relocated.size), 'success');
       }
     }
 
-    const stillMissing = missing.filter((m) => !relocated.has(m.path));
-    const leftFound = markMissing(stillMissing, getDemos()).filter((d) => d.foundAt);
+    const stillMissing = missing.filter((m) => isQueued(m.demo) && !relocated.has(m.demo));
+    const leftFound = markMissing(stillMissing).filter((d) => d.foundAt);
     refreshQueue(relocated.size > 0);
     const notFound = stillMissing.filter((m) => !m.candidate);
     if (notFound.length > 0) {
-      showToast(STRINGS.MAIN.missingDemosToast(notFound.map((m) => fileNameOf(m.path)), notFound.some((m) => m.search_stopped_early)), 'warning', 10000);
+      showToast(STRINGS.MAIN.missingDemosToast(notFound.map((m) => fileNameOf(m.path)), notFound.some((m) => m.search_stopped_early))
+        + (notFound.some((m) => m.online_only) ? ` ${M.ONLINE_ONLY_NOTE}` : ''), 'warning', 10000);
     }
     if (leftFound.length > 0) {
       showToast(STRINGS.MAIN.leftMissingToast(leftFound.map((d) => fileNameOf(d.path))), 'warning', 15000, {
@@ -204,35 +248,55 @@ export function createProjectDemos({ getDemos, getTakeIndex, getScanPaths, refre
     return false;
   }
 
-  // Uses the matches the load-time search found for demos left as missing:
-  // one row's Use found copy button, or the toast's button for all of them.
-  // Each is checked again first, since the file may have moved since.
-  async function useFoundCopies(demos) {
-    const pending = demos.filter((d) => d.missing && d.foundAt);
-    if (pending.length === 0) return;
+  /**
+   * Points each of `demos` at the file found for it (`foundAt`). Each file is
+   * read again first (its size and first 64 KB), since it may have moved or
+   * changed since; one that isn't the demo any more, or is another row's by
+   * now, loses its Use found copy button. Redraws the queue. Resolves
+   * `{ used, gone }`, the rows moved and the file names that no longer do, or
+   * null when the files couldn't be checked.
+   */
+  async function relocateFound(demos) {
+    const pending = demos.filter((d) => d.missing && d.foundAt && isQueued(d))
+      .map((demo) => ({ demo, path: demo.path, file: demo.foundAt }));
+    if (pending.length === 0) return { used: [], gone: [] };
+    const job = progress.begin({ text: M.checkingFound(pending.length) });
+    const startedAt = Date.now();
+    let answer;
     try {
-      const matches = await locateMissingDemos(
-        pending.map((d) => ({ path: d.path, file_key: d.file_key || '' })),
-        [...new Set(pending.map((d) => folderOf(d.foundAt)))]
-      );
-      const gone = [];
-      let used = 0;
-      pending.forEach((demo) => {
-        const match = matches.find((m) => m.path === demo.path);
-        if (match && match.candidate) {
-          relocateDemo(demo, match.candidate);
-          used += 1;
-        } else {
-          gone.push(fileNameOf(demo.foundAt));
-          demo.foundAt = null;
-        }
-      });
-      refreshQueue(used > 0);
-      if (used > 0) showToast(STRINGS.MAIN.relocatedDemosToast(used), 'success');
-      if (gone.length > 0) showToast(STRINGS.MAIN.foundCopiesGoneToast(gone), 'warning', 8000);
-    } catch (err) {
-      console.error('Use found copy error:', err);
+      answer = await matchDemoFiles(pending.map(({ demo, file }) => ({ path: file, file_key: demo.file_key || '' })));
+    } finally {
+      progress.end(job);
     }
+    if (!Array.isArray(answer)) return null;
+    const used = [];
+    const gone = [];
+    pending.forEach(({ demo, path, file }, i) => {
+      if (!isQueued(demo) || !demo.missing || demo.path !== path) return;
+      if (answer[i] === 'same' && !rowUsing(file, demo)) {
+        relocateDemo(demo, file);
+        used.push(demo);
+      } else {
+        gone.push(fileNameOf(file));
+        demo.foundAt = null;
+      }
+    });
+    logFrontendEvent(M.relocatedLog(used.length, gone.length, Date.now() - startedAt));
+    if (used.length + gone.length > 0) refreshQueue(used.length > 0);
+    if (used.length > 0) onReturned();
+    return { used, gone };
+  }
+
+  // Uses the matches a search found for demos left as missing: one row's Use
+  // found copy button, or a toast's button for all of them.
+  async function useFoundCopies(demos) {
+    const done = await relocateFound(demos);
+    if (!done) {
+      showToast(M.FOUND_CHECK_FAILED, 'error', 8000);
+      return;
+    }
+    if (done.used.length > 0) showToast(STRINGS.MAIN.relocatedDemosToast(done.used.length), 'success');
+    if (done.gone.length > 0) showToast(STRINGS.MAIN.foundCopiesGoneToast(done.gone), 'warning', 8000);
   }
 
   // Identical copies a scan skipped (#21), in two kinds:
@@ -333,47 +397,74 @@ export function createProjectDemos({ getDemos, getTakeIndex, getScanPaths, refre
       if ('uid' in s) s.uid = undefined;
     });
     renameDemoInTakeIndex(getTakeIndex(), oldPath, newPath);
+    renameDemoPath(oldPath, newPath);
+  }
+
+  // Whether the file picked for `demo` is the one that was scanned: only that
+  // file is read. 'same', 'different' or 'unreadable'.
+  async function matchPicked(demo, file) {
+    const job = progress.begin({ text: M.CHECKING_PICKED });
+    try {
+      const answer = await matchDemoFiles([{ path: file, file_key: demo.file_key }]);
+      return answer?.[0] ?? 'unreadable';
+    } finally {
+      progress.end(job);
+    }
+  }
+
+  // Asks about a pick that isn't the demo that was scanned: the row's
+  // highlights are frame numbers in the old file and won't line up, so the
+  // only useful thing is to scan it fresh in this row's place.
+  async function offerReplacement(demo, newPath) {
+    const ok = await themedConfirm(STRINGS.MAIN.locateMismatchMessage(demo.name || fileNameOf(demo.path), fileNameOf(newPath)), {
+      title: STRINGS.MAIN.LOCATE_MISMATCH_TITLE,
+      confirmLabel: STRINGS.MAIN.LOCATE_MISMATCH_CONFIRM,
+    });
+    if (ok && isQueued(demo)) await replaceDemoWithScan(demo, newPath);
   }
 
   // A missing demo's Locate button (#21): pick the file by hand. When the
-  // demo has a saved file key and the pick doesn't match it, ask first.
+  // demo has a saved file key and the pick doesn't match it, ask first; when
+  // it does match, the other missing demos are looked for near it (#1964).
   async function locateDemoByHand(demo) {
+    const from = demo.path;
+    const name = demo.name || fileNameOf(from);
     try {
       const picked = await pickPath({
         field: 'project.locate_demo',
         // Missing, so the dialog starts in its nearest folder that's left.
-        current: demo.path,
+        current: from,
         multiple: false,
         title: STRINGS.MAIN.LOCATE_DEMO_DIALOG_TITLE,
         filters: [{ name: 'Demo', extensions: ['dem'] }],
       });
       const newPath = Array.isArray(picked) ? picked[0] : picked;
-      if (!newPath) return;
-      // Another row's own file: two rows on one file would share its take
-      // records and capture one demo's highlights from the other's footage.
-      const taken = getDemos().find((d) => d !== demo && samePath(d.path, newPath));
+      if (!newPath || !isQueued(demo)) return;
+      const taken = rowUsing(newPath, demo);
       if (taken) {
         showToast(STRINGS.MAIN.locateAlreadyQueued(taken.name || fileNameOf(newPath)), 'error', 10000);
         return;
       }
       if (demo.file_key) {
-        const parent = newPath.replace(/[\\/][^\\/]*$/, '');
-        const [match] = await locateMissingDemos([{ path: demo.path, file_key: demo.file_key }], [parent]);
-        if (match && !samePath(match.candidate, newPath)) {
-          // A different file: this row's highlights are frame numbers in the
-          // old one and won't line up, so the only useful thing is to scan it
-          // fresh in this row's place.
-          const ok = await themedConfirm(STRINGS.MAIN.locateMismatchMessage(demo.name || fileNameOf(demo.path), fileNameOf(newPath)), {
-            title: STRINGS.MAIN.LOCATE_MISMATCH_TITLE,
-            confirmLabel: STRINGS.MAIN.LOCATE_MISMATCH_CONFIRM,
-          });
-          if (ok) await replaceDemoWithScan(demo, newPath);
+        const match = await matchPicked(demo, newPath);
+        logFrontendEvent(M.locateLog(name, match));
+        if (!isQueued(demo) || demo.path !== from) return;
+        if (match === 'unreadable') {
+          showToast(M.pickUnreadable(fileNameOf(newPath)), 'error', 8000);
+          return;
+        }
+        if (match === 'different') {
+          await offerReplacement(demo, newPath);
           return;
         }
       }
       relocateDemo(demo, newPath);
       refreshQueue(true);
+      onReturned();
       showToast(STRINGS.MAIN.relocatedDemosToast(1), 'success');
+      // A demo from before keys were saved was taken on the user's word, so
+      // it says nothing about where the others are.
+      if (demo.file_key) await offerOthers({ from, to: newPath });
     } catch (err) {
       console.error('Locate demo error:', err);
     }
@@ -384,6 +475,8 @@ export function createProjectDemos({ getDemos, getTakeIndex, getScanPaths, refre
     pickedDemosPresent,
     markDemosGone,
     markDemosBack,
+    lookForMoved,
+    relocateFound,
     useFoundCopies,
     offerIdenticalCopies,
     locateDemoByHand,

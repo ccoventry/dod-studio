@@ -1,0 +1,118 @@
+// moved_demos_dialog.js
+// The list of missing demos that were found somewhere else, a tick on each
+// (#1964): use them all, some of them, or none. A dialog of its own rather
+// than themed_confirm.js's, whose lists have no ticks.
+//
+// It is about rows of the open project, so project_session.js closes it
+// before another project takes its place: the next project's own questions
+// must not open on top of it.
+
+import { STRINGS } from './strings.js';
+import { fileNameOf, folderOf, shortFolder } from './path_display.js';
+
+let closeOpen = null;
+
+/** Closes the list, if it is open, as its cancel button does. */
+export function closeMovedDemosDialog() {
+  closeOpen?.([]);
+}
+
+/** One demo's lines in a list of moved demos: its name (old → new when it
+ *  was renamed), the folder it's in now, shortened to the drive and the last
+ *  folders, and the full path for the hover text. */
+export function movedDemoEntry(path, foundAt) {
+  const oldName = fileNameOf(path);
+  const newName = fileNameOf(foundAt);
+  return {
+    primary: oldName === newName ? oldName : STRINGS.MAIN.relocateRenamed(oldName, newName),
+    secondary: STRINGS.MAIN.relocateFolder(shortFolder(folderOf(foundAt))),
+    title: foundAt,
+  };
+}
+
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function tickRow(entry) {
+  const label = element('label', 'moved-demos-row');
+  if (entry.title) label.title = entry.title;
+  const box = element('input');
+  box.type = 'checkbox';
+  box.checked = true;
+  const lines = element('span', 'moved-demos-lines');
+  lines.append(element('span', 'moved-demos-name', entry.primary));
+  if (entry.secondary) lines.append(element('span', 'moved-demos-folder', entry.secondary));
+  label.append(box, lines);
+  return { label, box };
+}
+
+/**
+ * Shows `entries` (movedDemoEntry's), all ticked. Resolves to the indexes of
+ * the ones to use: none when it was cancelled, closed with Esc, or closed by
+ * closeMovedDemosDialog.
+ */
+export function askMovedDemos(entries, { title, message, cancelLabel }) {
+  closeMovedDemosDialog();
+  const S = STRINGS.MISSING_DEMOS;
+  const modal = element('div', 'modal');
+  modal.id = 'moved-demos-modal';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-labelledby', 'moved-demos-title');
+  const content = element('div', 'modal-content moved-demos-content');
+  const heading = element('h2', '', title);
+  heading.id = 'moved-demos-title';
+  const list = element('div', 'moved-demos-list');
+  const rows = entries.map(tickRow);
+  list.append(...rows.map((r) => r.label));
+  const all = tickRow({ primary: S.ALL });
+  all.label.classList.add('moved-demos-all');
+  all.label.hidden = entries.length < 2;
+  const use = element('button', 'primary-btn');
+  use.id = 'moved-demos-use-btn';
+  use.type = 'button';
+  const cancel = element('button', '', cancelLabel);
+  cancel.id = 'moved-demos-cancel-btn';
+  cancel.type = 'button';
+  const buttons = element('div', 'moved-demos-buttons');
+  buttons.append(use, cancel);
+  content.append(heading, element('p', '', message), all.label, list, buttons);
+  modal.append(content);
+
+  const ticked = () => rows.flatMap((r, i) => (r.box.checked ? [i] : []));
+  const sync = () => {
+    const n = ticked().length;
+    use.textContent = S.useLabel(n, rows.length);
+    use.disabled = n === 0;
+    all.box.checked = n === rows.length;
+    all.box.indeterminate = n > 0 && n < rows.length;
+  };
+  list.addEventListener('change', sync);
+  all.box.addEventListener('change', () => {
+    rows.forEach((r) => { r.box.checked = all.box.checked; });
+    sync();
+  });
+  sync();
+  document.body.append(modal);
+  use.focus();
+
+  return new Promise((resolve) => {
+    const close = (answer) => {
+      closeOpen = null;
+      window.removeEventListener('keydown', onKey);
+      modal.remove();
+      resolve(answer);
+    };
+    function onKey(e) {
+      if (e.key === 'Escape') close([]);
+    }
+    closeOpen = close;
+    window.addEventListener('keydown', onKey);
+    use.addEventListener('click', () => close(ticked()));
+    cancel.addEventListener('click', () => close([]));
+  });
+}

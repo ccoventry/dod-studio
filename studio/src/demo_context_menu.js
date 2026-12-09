@@ -66,6 +66,7 @@ export function startDemoContextMenu({
       splitBlocked: splitBlockedReason(row),
       useFound: rowButton(row, '.use-found-copy-btn'),
       locate: rowButton(row, '.locate-demo-btn'),
+      lookAgain: rowButton(row, '.look-again-row-btn'),
       groupHalf: groups.group,
       ungroupHalf: groups.ungroup,
       copyName: () => copyText(demo.name || '', STRINGS.CONTEXT_MENU.WHAT_NAME, demo),

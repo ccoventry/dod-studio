@@ -379,6 +379,7 @@ pub fn run() {
             player_index_cmd::lookup_demo_players,
             project_session_cmd::default_projects_dir,
             project_session_cmd::locate_missing_demos,
+            project_session_cmd::match_demo_files,
             project_session_cmd::changed_demos,
             scan_cmd::system_memory_bytes,
             audit_cmd::run_demo_audit,
