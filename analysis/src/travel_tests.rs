@@ -221,9 +221,11 @@ fn the_recorders_entity_and_client_data_at_one_moment_count_once() {
     snapshot(
         &mut state,
         2,
-        client_data(Some(1), delta(&[("origin[0]", 5.0)])),
+        client_data(Some(1), delta(&[("origin[0]", 5.5)])),
     );
     finish(&mut state);
+    // The entity said 5, clientdata 5.5 at the same moment: the second is not
+    // another step.
     assert_eq!(state.players[1].travel.distance, 5.0);
 }
 
