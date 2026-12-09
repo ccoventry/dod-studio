@@ -188,9 +188,14 @@ units/s, median per demo 96 to 162 (running is about 250 units/s, and standing
 counts as followed time, so these are walk-and-stand averages, not run speeds).
 Every player of a 12-player POV demo was followed for 30 s or more, but on a POV
 demo an enemy is followed only while the recorder could see them, so compare
-the time followed before comparing distances. No HLTV demo was in the sample:
-there every player is in every snapshot, so the time followed should be near the
-demo's length.
+the time followed before comparing distances. On 8 HLTV demos (KTP and WSOD25 matches, different teams and maps, 104 players
+in all) every player of the match is followed: 12 players per demo at 4,000 to
+6,000 m over 960-1,460 s, 50-85% of the demo's length (the rest is dead time,
+warm-up and half-time), median speed per demo 150-166 units/s and no player of the
+match above 191. Substitutes and idle players who were in the snapshot briefly
+show small numbers (0-1,700 m over 33-470 s) with their short followed time
+beside them. Respawn teleports and spectator jumps add nothing: totals would
+sit thousands of metres higher otherwise.
 
 Cost: the full analysis took the same time with and without the tracking, within
 the machine's noise (best of seven runs per demo, 12 demos: for example

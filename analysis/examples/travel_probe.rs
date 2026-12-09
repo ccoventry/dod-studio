@@ -23,21 +23,22 @@ fn main() {
         let bytes = std::fs::read(&path).expect("read");
         let mut best = f64::MAX;
         let mut analysis = None;
-        for _ in 0..7 {
+        let runs = std::env::var("RUNS")
+            .ok()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(7);
+        for _ in 0..runs {
             let start = Instant::now();
             let a = Analysis::try_from_bytes(&bytes).expect("analyse");
             best = best.min(start.elapsed().as_secs_f64() * 1000.0);
             analysis = Some(a);
         }
-        let state = analysis.unwrap().state;
-        let kind = if state.pov_player_index.is_some() {
-            "POV "
-        } else {
-            "HLTV"
-        };
+        let analysis = analysis.unwrap();
+        let kind = analysis.demo_info.demo_type.clone();
+        let state = analysis.state;
         let demo_secs = state.current_time.viewdemo_offset.as_secs_f32();
         println!(
-            "analysis {} ms {kind} {demo_secs:.0} s  {path}",
+            "analysis {} ms {kind:<4} {demo_secs:.0} s  {path}",
             best as u64
         );
         let mut speeds = Vec::new();
