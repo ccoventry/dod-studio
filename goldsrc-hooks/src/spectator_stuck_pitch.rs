@@ -21,14 +21,23 @@
 //! away from the camera. `docs/goldsrc_spectator_camera.md` lists every
 //! reader.
 //!
+//! A leftover 3 can do worse. When the player's value goes to or from 3,
+//! `HUD_ProcessPlayerState` notes the client clock (`gHUD+0x6e278`), and for a
+//! second after it the pitch is eased: multiplied by `3t^2 - 2t^3`, `t` the
+//! seconds since. In a POV demo under `dem_forcehltv 1` the player in the
+//! viewer's slot can overwrite the leftover while the demo loads; the clock
+//! then starts again, `t` is far below 0, and the pitch came out in the
+//! millions until the clock had caught up.
+//!
 //! ## What this does
 //!
 //! While a demo plays as HLTV, [`before_calc_refdef`] sets the value to 0, as
 //! it is in a game that has played no POV demo, unless the auto-director put
 //! it there and a chase camera, its one rightful reader, is up. The
 //! director's target is told from a leftover by `CHudSpectator`'s own copy
-//! of it, and is put back when the view goes to a chase camera. No code is
-//! patched. A POV demo played as POV and live play are never touched: the
+//! of it, and is put back when the view goes to a chase camera. A noted clock
+//! that would ease the pitch is moved back past the easing ([`past_easing`]):
+//! nobody deploys a mortar in an HLTV view. No code is patched. A POV demo played as POV and live play are never touched: the
 //! value is the player's own there. A POV demo under `dem_forcehltv 1` plays
 //! as HLTV, so it is covered: its client data is empty, and the value there
 //! is a leftover too.
@@ -72,11 +81,34 @@ const SECOND_OFFSET_AT: usize = 2;
 /// Where `g_iUser3`'s address sits in [`DIRECTOR_PATTERN`].
 const DIRECTOR_VALUE_AT: usize = 8;
 
+/// `V_CalcNormalRefdef` asking the mortar check, then when the mortar was last
+/// deployed or put away (`+0x4ffbc`): `mov ecx, gHUD; call <mortar check>;
+/// test al, al; je; call [GetClientTime]; fstp [esp+0x7c]; mov ecx, gHUD;
+/// call <the noted clock>`.
+const EASING_PATTERN: &str = "B9 ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 45 FF 15 ?? ?? ?? ?? \
+                              D9 5C 24 7C B9 ?? ?? ?? ?? E8 ?? ?? ?? ??";
+/// Where the HUD's address sits in [`EASING_PATTERN`].
+const EASING_HUD_AT: usize = 1;
+/// Where the two calls' `rel32`s sit in [`EASING_PATTERN`].
+const EASING_MORTAR_REL_AT: usize = 6;
+const EASING_NOTED_REL_AT: usize = 30;
+/// The function that reads the noted clock: `fld dword [ecx+disp32]; ret`.
+const NOTED_START: [u8; 2] = [0xd9, 0x81];
+/// Where its offset in the HUD sits.
+const NOTED_OFFSET_AT: usize = 2;
+/// How long the game eases the pitch for, and how far back a noted clock is
+/// moved: twice that, clear of any rounding.
+const EASING_SECONDS: f32 = 1.0;
+const PAST_EASING: f32 = 2.0 * EASING_SECONDS;
+
 /// `g_iUser3`'s address, resolved against [`SCANNED_BASE`]; 0 when not found.
 static VALUE: AtomicUsize = AtomicUsize::new(0);
 /// The address of the spectator HUD's copy of the director's second target.
 static SECOND: AtomicUsize = AtomicUsize::new(0);
-/// The `client.dll` base the two were looked for in (found or not).
+/// The address of the clock noted when the mortar was last deployed or put
+/// away.
+static NOTED: AtomicUsize = AtomicUsize::new(0);
+/// The `client.dll` base the three were looked for in (found or not).
 static SCANNED_BASE: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether the director's second target is being kept out of the view.
@@ -113,6 +145,12 @@ fn settle(on: bool, seen: Seen) -> (i32, bool) {
     (0, seen.holding || from_director)
 }
 
+/// What to set the noted clock to so the pitch isn't eased at client time
+/// `now`, or `None` when it wouldn't be, as in any demo no leftover reached.
+fn past_easing(noted: f32, now: f32) -> Option<f32> {
+    (now - noted < EASING_SECONDS).then_some(now - PAST_EASING)
+}
+
 /// What was cleared. A leftover is logged once per value and demo. The
 /// director's target is logged once per demo: each of its events writes the
 /// value again, so a directed demo would fill the log.
@@ -121,10 +159,14 @@ struct Tally {
     last_leftover: AtomicI32,
     /// Whether the director's target was logged in this demo.
     director_logged: AtomicBool,
+    /// Whether a noted clock moved back was logged in this demo.
+    easing_logged: AtomicBool,
     /// How many leftovers were logged this session.
     leftovers: AtomicU32,
     /// How many times the director's target was taken out this session.
     director: AtomicU32,
+    /// How many times the noted clock was moved back this session.
+    easings: AtomicU32,
 }
 
 impl Tally {
@@ -132,8 +174,10 @@ impl Tally {
         Self {
             last_leftover: AtomicI32::new(0),
             director_logged: AtomicBool::new(false),
+            easing_logged: AtomicBool::new(false),
             leftovers: AtomicU32::new(0),
             director: AtomicU32::new(0),
+            easings: AtomicU32::new(0),
         }
     }
 
@@ -141,6 +185,18 @@ impl Tally {
     fn new_demo(&self) {
         self.last_leftover.store(0, Ordering::Relaxed);
         self.director_logged.store(false, Ordering::Relaxed);
+        self.easing_logged.store(false, Ordering::Relaxed);
+    }
+
+    /// Counts a noted clock moved back; the line to log, if it is due: once
+    /// per demo.
+    fn easing_stopped(&self, noted: f32, now: f32) -> Option<String> {
+        self.easings.fetch_add(1, Ordering::Relaxed);
+        (!self.easing_logged.swap(true, Ordering::Relaxed)).then(|| {
+            format!(
+                "spectator_stuck_pitch: the game took an HLTV view for one leaving a mortar at {noted:.2} s, with the clock at {now:.2} s; its pitch is left as recorded (#1958)"
+            )
+        })
     }
 
     /// Counts a `value` taken out of the view; the line to log, if it is due.
@@ -160,9 +216,10 @@ impl Tally {
     fn status_line(&self, on: bool) -> Option<String> {
         let leftovers = self.leftovers.load(Ordering::Relaxed);
         let director = self.director.load(Ordering::Relaxed);
-        (leftovers > 0 || director > 0).then(|| {
+        let easings = self.easings.load(Ordering::Relaxed);
+        (leftovers > 0 || director > 0 || easings > 0).then(|| {
             format!(
-                "HLTV stuck pitch fix: {}, this session cleared {leftovers} leftover value(s) and kept the auto-director's target out of the view {director} time(s)",
+                "HLTV stuck pitch fix: {}, this session cleared {leftovers} leftover value(s), kept the auto-director's target out of the view {director} time(s) and stopped {easings} mortar easing(s)",
                 if on { "on" } else { "off" }
             )
         })
@@ -181,18 +238,42 @@ struct Found {
     hud: usize,
     /// The director's second target's offset in it.
     offset: usize,
+    /// The mortar check, from its pattern and from the view code's call.
+    mortar: usize,
+    mortar_called: usize,
+    /// The clock noted when the mortar was last deployed or put away.
+    noted: usize,
 }
 
-/// The two addresses to use, or why `found` can't be trusted: the three
+/// The addresses to use.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Addresses {
+    /// `g_iUser3`.
+    value: usize,
+    /// The spectator HUD's copy of the director's second target.
+    second: usize,
+    /// The clock noted when the mortar was last deployed or put away.
+    noted: usize,
+}
+
+/// Whether `len` bytes at `rva` lie in a module of `image_size` bytes.
+fn fits(rva: usize, len: usize, image_size: usize) -> bool {
+    rva.checked_add(len).is_some_and(|end| end <= image_size)
+}
+
+/// The addresses to use, or why `found` can't be trusted: the three
 /// observer values sit side by side, and everything lies in the client's own
 /// `image_size` bytes from `base`.
-fn agree(base: usize, image_size: usize, found: &Found) -> Result<(usize, usize), String> {
+fn agree(base: usize, image_size: usize, found: &Found) -> Result<Addresses, String> {
     let Found {
         value,
         written,
         target,
         hud,
         offset,
+        mortar,
+        mortar_called,
+        noted,
     } = *found;
     if value != written || value != target + 4 {
         return Err(format!(
@@ -202,42 +283,95 @@ fn agree(base: usize, image_size: usize, found: &Found) -> Result<(usize, usize)
             target.wrapping_sub(base)
         ));
     }
+    if mortar != mortar_called {
+        return Err(format!(
+            "the view code calls +{:#x}, not the mortar check at +{:#x}",
+            mortar_called.wrapping_sub(base),
+            mortar.wrapping_sub(base)
+        ));
+    }
     let second = hud.wrapping_add(offset);
     for (what, at) in [
         ("g_iUser3", value),
         ("the director's second target", second),
+        ("the mortar's clock", noted),
     ] {
         let rva = at.wrapping_sub(base);
-        if rva > image_size.saturating_sub(size_of::<i32>()) {
+        if !fits(rva, size_of::<i32>(), image_size) {
             return Err(format!("{what} at +{rva:#x} is outside client.dll"));
         }
     }
-    Ok((value, second))
+    Ok(Addresses {
+        value,
+        second,
+        noted,
+    })
 }
 
-/// The addresses of `g_iUser3` and of the director's second target, or why
-/// they can't be trusted.
-fn find(base: usize) -> Result<(usize, usize), String> {
+/// The addresses to use in the client loaded at `base`, or why they can't be
+/// trusted.
+fn find(base: usize) -> Result<Addresses, String> {
     let hud = crate::spectator_target::spectator_hud(base)?;
     let (_, target) = crate::spectator_target::camera_addresses(base);
     // Safety: `base` is client.dll's, mapped for the session, and every read
-    // lies inside a pattern that matched in its code.
+    // lies inside a pattern that matched in its code, or in a function that
+    // code calls, checked to lie in the module.
     let (found, image_size) = unsafe {
         let mortar = scan::find_unique(base, MORTAR_PATTERN)
             .map_err(|why| format!("the mortar check -- {why}"))?;
         let director = scan::find_unique(base, DIRECTOR_PATTERN)
             .map_err(|why| format!("the director's second target -- {why}"))?;
+        let size = crate::pe::image_size(base as *mut u8).ok_or("client.dll's size is unknown")?;
+        let easing = scan::find_unique(base, EASING_PATTERN)
+            .map_err(|why| format!("the view's mortar easing -- {why}"))?;
         let found = Found {
             value: read_u32(mortar + MORTAR_VALUE_AT),
             written: read_u32(director + DIRECTOR_VALUE_AT),
             target,
             hud,
             offset: read_u32(director + SECOND_OFFSET_AT),
+            mortar,
+            mortar_called: call_target(easing + EASING_MORTAR_REL_AT),
+            noted: read_u32(easing + EASING_HUD_AT).wrapping_add(noted_offset(
+                base,
+                size,
+                call_target(easing + EASING_NOTED_REL_AT),
+            )?),
         };
-        let size = crate::pe::image_size(base as *mut u8).ok_or("client.dll's size is unknown")?;
         (found, size)
     };
     agree(base, image_size, &found)
+}
+
+/// The noted clock's offset in the HUD, out of the `function` that reads it.
+///
+/// # Safety
+///
+/// `base` must be a mapped module's, `image_size` bytes long.
+unsafe fn noted_offset(base: usize, image_size: usize, function: usize) -> Result<usize, String> {
+    let rva = function.wrapping_sub(base);
+    if !fits(rva, NOTED_OFFSET_AT + size_of::<u32>(), image_size) {
+        return Err(format!(
+            "the mortar's clock is read outside client.dll, at +{rva:#x}"
+        ));
+    }
+    // Safety: inside the module (above).
+    let start = unsafe { std::ptr::read_unaligned(function as *const [u8; 2]) };
+    if start != NOTED_START {
+        return Err(format!("+{rva:#x} does not read the mortar's clock"));
+    }
+    // Safety: as above.
+    Ok(unsafe { read_u32(function + NOTED_OFFSET_AT) })
+}
+
+/// Where the call whose `rel32` is at `at` goes.
+///
+/// # Safety
+///
+/// `at` must be readable for four bytes.
+unsafe fn call_target(at: usize) -> usize {
+    let rel = unsafe { std::ptr::read_unaligned(at as *const i32) };
+    (at + size_of::<i32>()).wrapping_add_signed(rel as isize)
 }
 
 /// # Safety
@@ -247,9 +381,9 @@ unsafe fn read_u32(at: usize) -> usize {
     (unsafe { std::ptr::read_unaligned(at as *const u32) }) as usize
 }
 
-/// The two addresses, looked for once per loaded `client.dll`; `None` when
-/// this client isn't the one checked (said once in the log).
-fn addresses() -> Option<(usize, usize)> {
+/// The addresses, looked for once per loaded `client.dll`; `None` when this
+/// client isn't the one checked (said once in the log).
+fn addresses() -> Option<Addresses> {
     let base = engine::client_module_base()?;
     if SCANNED_BASE.swap(base, Ordering::AcqRel) != base {
         let found = find(base);
@@ -260,12 +394,21 @@ fn addresses() -> Option<(usize, usize)> {
                 ))
             };
         }
-        let (value, second) = found.unwrap_or((0, 0));
-        VALUE.store(value, Ordering::Release);
-        SECOND.store(second, Ordering::Release);
+        match found {
+            Ok(found) => {
+                VALUE.store(found.value, Ordering::Release);
+                SECOND.store(found.second, Ordering::Release);
+                NOTED.store(found.noted, Ordering::Release);
+            }
+            Err(_) => VALUE.store(0, Ordering::Release),
+        }
     }
     let value = VALUE.load(Ordering::Acquire);
-    (value != 0).then(|| (value, SECOND.load(Ordering::Acquire)))
+    (value != 0).then(|| Addresses {
+        value,
+        second: SECOND.load(Ordering::Acquire),
+        noted: NOTED.load(Ordering::Acquire),
+    })
 }
 
 /// Runs before `client.dll`'s own `V_CalcRefdef` for the main view, on the
@@ -276,15 +419,19 @@ pub fn before_calc_refdef() {
         HOLDING.store(false, Ordering::Relaxed);
         return;
     }
-    let Some((value_at, second_at)) = addresses() else {
+    let Some(at) = addresses() else {
         return;
     };
+    let on = SETTING.on();
+    if on && let Some(now) = engine::engine_client_time() {
+        stop_easing(at.noted as *mut f32, now);
+    }
     // Safety: two ints of client.dll's static data (`find`), which live as
     // long as the module and which only the engine's thread, this one, uses.
     let (value, second) = unsafe {
         (
-            std::ptr::read_volatile(value_at as *const i32),
-            std::ptr::read_volatile(second_at as *const i32),
+            std::ptr::read_volatile(at.value as *const i32),
+            std::ptr::read_volatile(at.second as *const i32),
         )
     };
     let seen = Seen {
@@ -293,16 +440,32 @@ pub fn before_calc_refdef() {
         chasing: crate::spectator_target::is_chase(crate::spectator_target::mode()),
         holding: HOLDING.load(Ordering::Relaxed),
     };
-    let (wanted, holding) = settle(SETTING.on(), seen);
+    let (wanted, holding) = settle(on, seen);
     HOLDING.store(holding, Ordering::Relaxed);
     if wanted == value {
         return;
     }
     // Safety: as the read above.
-    unsafe { std::ptr::write_volatile(value_at as *mut i32, wanted) };
+    unsafe { std::ptr::write_volatile(at.value as *mut i32, wanted) };
     if wanted == 0
         && let Some(line) = TALLY.cleared(value, value == second)
     {
+        unsafe { crate::debug::report(&line) };
+    }
+}
+
+/// Moves the clock at `noted_at` back when the game would ease the pitch by it
+/// at client time `now`.
+fn stop_easing(noted_at: *mut f32, now: f32) {
+    // Safety: a float of client.dll's static data, as the ints in
+    // `before_calc_refdef`.
+    let noted = unsafe { std::ptr::read_volatile(noted_at) };
+    let Some(moved) = past_easing(noted, now) else {
+        return;
+    };
+    // Safety: as the read above.
+    unsafe { std::ptr::write_volatile(noted_at, moved) };
+    if let Some(line) = TALLY.easing_stopped(noted, now) {
         unsafe { crate::debug::report(&line) };
     }
 }
@@ -442,11 +605,14 @@ mod tests {
             (MORTAR_PATTERN, MORTAR_VALUE_AT),
             (DIRECTOR_PATTERN, SECOND_OFFSET_AT),
             (DIRECTOR_PATTERN, DIRECTOR_VALUE_AT),
+            (EASING_PATTERN, EASING_HUD_AT),
+            (EASING_PATTERN, EASING_MORTAR_REL_AT),
+            (EASING_PATTERN, EASING_NOTED_REL_AT),
         ] {
             let tokens: Vec<&str> = pattern.split_whitespace().collect();
             assert!(tokens[at..at + 4].iter().all(|t| *t == "??"), "{pattern}");
             assert_ne!(tokens[at - 1], "??", "{pattern}");
-            assert_ne!(tokens[at + 4], "??", "{pattern}");
+            assert_ne!(tokens.get(at + 4), Some(&"??"), "{pattern}");
         }
     }
 
@@ -458,13 +624,20 @@ mod tests {
         target: BASE + 0xe_88d8,
         hud: BASE + 0x11_5da8,
         offset: 0x1b28,
+        mortar: BASE + 0x2_2bf0,
+        mortar_called: BASE + 0x2_2bf0,
+        noted: BASE + 0x17_6328,
     };
 
     #[test]
     fn addresses_that_agree_are_used() {
         assert_eq!(
             agree(BASE, IMAGE, &FOUND),
-            Ok((BASE + 0xe_88dc, BASE + 0x11_78d0))
+            Ok(Addresses {
+                value: BASE + 0xe_88dc,
+                second: BASE + 0x11_78d0,
+                noted: BASE + 0x17_6328,
+            })
         );
     }
 
@@ -491,6 +664,68 @@ mod tests {
             let why = agree(BASE, IMAGE, &found).expect_err("refused");
             assert!(why.contains("+0xe88e0"), "{why}");
         }
+    }
+
+    #[test]
+    fn view_code_that_calls_another_check_is_refused() {
+        let found = Found {
+            mortar_called: BASE + 0x2_2bc0,
+            ..FOUND
+        };
+        let why = agree(BASE, IMAGE, &found).expect_err("refused");
+        assert!(why.contains("+0x22bc0"), "{why}");
+    }
+
+    #[test]
+    fn a_mortar_clock_outside_the_client_is_refused() {
+        for noted in [BASE - 4, BASE + IMAGE - 3, BASE + IMAGE] {
+            let found = Found { noted, ..FOUND };
+            assert!(agree(BASE, IMAGE, &found).is_err(), "{noted:#x}");
+        }
+    }
+
+    #[test]
+    fn the_mortar_clocks_offset_is_read_only_from_the_code_checked() {
+        let offset_in = |code: &[u8]| {
+            let base = code.as_ptr() as usize;
+            // Safety: `code` stands in for the module, whole.
+            unsafe { noted_offset(base, code.len(), base) }
+        };
+        assert_eq!(
+            offset_in(&[0xd9, 0x81, 0x78, 0xe2, 0x06, 0x00, 0xc3]),
+            Ok(0x6_e278)
+        );
+        assert!(offset_in(&[0xd9, 0x86, 0x78, 0xe2, 0x06, 0x00, 0xc3]).is_err());
+        assert!(offset_in(&[0xd9, 0x81, 0x78]).is_err());
+    }
+
+    /// 52.93 s noted during a load, then the clock at 12.09 s: what the game
+    /// showed. Below 0: a jump past a demo's end.
+    #[test]
+    fn a_noted_clock_never_eases_an_hltv_view() {
+        for (noted, now) in [(52.93, 12.09), (52.93, 53.5), (0.0, -7930.4), (0.0, 0.5)] {
+            let moved = past_easing(noted, now).expect("it would be eased");
+            assert!(now - moved >= EASING_SECONDS, "{noted} at {now}");
+            assert_eq!(past_easing(moved, now), None);
+        }
+    }
+
+    #[test]
+    fn a_clock_the_game_would_not_ease_by_is_left_alone() {
+        for (noted, now) in [(0.0, 1.0), (0.0, 33.0), (52.93, 54.0)] {
+            assert_eq!(past_easing(noted, now), None, "{noted} at {now}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_easing_is_logged_once_per_demo_and_counted() {
+        let tally = Tally::new();
+        assert!(tally.easing_stopped(52.93, 12.09).is_some());
+        assert_eq!(tally.easing_stopped(52.93, 12.09), None);
+        tally.new_demo();
+        assert!(tally.easing_stopped(52.93, 12.09).is_some());
+        let line = tally.status_line(true).expect("something was stopped");
+        assert!(line.contains("stopped 3 mortar easing(s)"), "{line}");
     }
 
     #[test]
@@ -550,6 +785,13 @@ mod tests {
         PLAYING.load(Ordering::Relaxed)
     }
 
+    /// The client clock the fake engine gives.
+    const NOW: f32 = 12.0;
+
+    unsafe extern "C" fn client_time() -> f32 {
+        NOW
+    }
+
     /// Runs the real [`before_calc_refdef`] over a made-up client, whose
     /// addresses count as found, and a fake engine.
     fn only_a_demo_played_as_hltv_is_written() {
@@ -563,7 +805,10 @@ mod tests {
         let slots = Box::leak(Box::new([spectate_only as *const () as usize; SLOTS]));
         let table = slots.as_mut_ptr().cast::<engine::ClEngineFuncsPartial>();
         // Safety: a table of the right size, all its slots filled.
-        unsafe { (*table).p_demo_api = demo };
+        unsafe {
+            (*table).p_demo_api = demo;
+            (*table).pfn_get_client_time = client_time;
+        }
         engine::set_engfuncs_for_test(table);
 
         let client = Box::leak(vec![0i32; IMAGE / size_of::<i32>()].into_boxed_slice());
@@ -574,23 +819,31 @@ mod tests {
         SCANNED_BASE.store(base, Ordering::Release);
         VALUE.store(value_at, Ordering::Release);
         SECOND.store(base + 0x11_78d0, Ordering::Release);
+        let noted_at = base + 0x17_6328;
+        NOTED.store(noted_at, Ordering::Release);
 
-        for (spectating, in_demo, left) in [
-            (0, 1, 3), // a POV demo
-            (0, 0, 3), // live play
-            (1, 0, 3), // a live HLTV
-            (1, 1, 0), // an HLTV demo
+        const AHEAD: f32 = 52.93;
+        for (spectating, in_demo, left, noted) in [
+            (0, 1, 3, AHEAD),             // a POV demo
+            (0, 0, 3, AHEAD),             // live play
+            (1, 0, 3, AHEAD),             // a live HLTV
+            (1, 1, 0, NOW - PAST_EASING), // an HLTV demo
         ] {
             SPECTATE_ONLY.store(spectating, Ordering::Relaxed);
             PLAYING.store(in_demo, Ordering::Relaxed);
-            // Safety: ints inside `client`, used by this thread only.
-            let value = unsafe {
+            // Safety: inside `client`, used by this thread only.
+            let after = unsafe {
                 *(mode_at as *mut i32) = 4;
                 *(value_at as *mut i32) = 3;
+                *(noted_at as *mut f32) = AHEAD;
                 before_calc_refdef();
-                *(value_at as *const i32)
+                (*(value_at as *const i32), *(noted_at as *const f32))
             };
-            assert_eq!(value, left, "spectate-only {spectating}, demo {in_demo}");
+            assert_eq!(
+                after,
+                (left, noted),
+                "spectate-only {spectating}, demo {in_demo}"
+            );
         }
     }
 

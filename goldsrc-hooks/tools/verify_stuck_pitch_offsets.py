@@ -15,6 +15,9 @@ read out of the Rust.
   5. Nothing else writes `g_iUser3`: every relocation that names it is decoded,
      and each is a plain read or one of three stores, the one in (3) and the
      director's two (`DirectorMessage`, `SetModes`). Its address is never taken.
+  6. `EASING_PATTERN` matches once, in `V_CalcNormalRefdef`; its first call is
+     the mortar check, its second the function that reads the noted clock; and
+     `HUD_ProcessPlayerState` calls the two functions that write that clock.
 
 Usage:
     python goldsrc-hooks/tools/verify_stuck_pitch_offsets.py [path-to-client.dll]
@@ -179,13 +182,35 @@ def main():
     if len(stores) != len(homes):
         failures.append(f"{len(stores)} stores of g_iUser3, expected {len(homes)}: {[hex(s) for s in stores]}")
 
+    noted = None
+    easing = find_all(code, rust_string(src, "EASING_PATTERN"))
+    if len(easing) != 1 or not CALC_NORMAL_REFDEF[0] <= rva0 + easing[0] < CALC_NORMAL_REFDEF[1]:
+        failures.append(f"EASING_PATTERN matches at {[hex(rva0 + e) for e in easing]}")
+    else:
+        def target(name):
+            at = easing[0] + rust_int(src, name)
+            return at + 4 + struct.unpack_from("<i", code, at)[0]
+        if target("EASING_MORTAR_REL_AT") != mortar:
+            failures.append("EASING_PATTERN's first call is not the mortar check")
+        reader = target("EASING_NOTED_REL_AT")
+        if code[reader:reader + 2] != b"\xd9\x81" or code[reader + 6] != 0xC3:
+            failures.append(f"+{rva0 + reader:#x} does not read the noted clock")
+        offset = u32(reader + rust_int(src, "NOTED_OFFSET_AT"))
+        noted = u32(easing[0] + rust_int(src, "EASING_HUD_AT")) + offset - base
+        stamps = [i for i in body(PROCESS_PLAYER_STATE) if i.mnemonic == "call" and i.op_str.startswith("0x")
+                  and any(s.mnemonic == "fstp" and s.op_str == f"dword ptr [esi + {offset:#x}]"
+                          for s in list(md.disasm(code[int(i.op_str, 16) - rva0:][:24], 0))[:4])]
+        if len(stamps) != 2:
+            failures.append(f"HUD_ProcessPlayerState notes the clock {len(stamps)} times, expected twice")
+
     if failures:
         print("FAIL\n" + "\n".join(failures))
         return 1
     print(f"OK: {dll}\n  g_iUser3 +{value - base:#x}, mortar check +{rva0 + mortar:#x} "
           f"(called from V_CalcNormalRefdef at {', '.join(f'+{i.address:#x}' for i in calls)}), "
           f"director's store +{rva0 + director:#x}, second target at this+{second:#x}, "
-          f"stores {', '.join(f'+{s:#x}' for s in stores)}, {len(reads)} reads")
+          f"stores {', '.join(f'+{s:#x}' for s in stores)}, {len(reads)} reads, "
+          f"noted clock +{noted:#x}")
     return 0
 
 
