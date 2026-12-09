@@ -481,12 +481,27 @@ mod pipe_tests {
         ) -> *mut std::ffi::c_void;
     }
 
+    /// A one-way byte pipe, as the hook serves.
     fn make_pipe(name: &str) -> OwnedHandle {
+        const PIPE_ACCESS_OUTBOUND: u32 = 2;
+        make_pipe_as(name, PIPE_ACCESS_OUTBOUND, 0)
+    }
+
+    fn make_pipe_as(name: &str, open_mode: u32, pipe_mode: u32) -> OwnedHandle {
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // PIPE_ACCESS_OUTBOUND, byte mode, one instance.
+        let no_security = std::ptr::null_mut();
         // SAFETY: `wide` is a NUL-ended name; no security attributes.
         let handle = unsafe {
-            CreateNamedPipeW(wide.as_ptr(), 2, 0, 1, 4096, 4096, 0, std::ptr::null_mut())
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                open_mode,
+                pipe_mode,
+                1,
+                4096,
+                4096,
+                0,
+                no_security,
+            )
         };
         assert!(!handle.is_null() && handle as isize != -1, "pipe not made");
         // SAFETY: a fresh, valid handle this test owns.
@@ -533,7 +548,8 @@ mod pipe_tests {
     }
 
     /// Who serves the name is only known once it is open, so a process that
-    /// took it first must get nothing from the open itself.
+    /// took it first must get nothing from the open itself. Its pipe is
+    /// two-way, in message mode: the kind that could read a client.
     #[test]
     fn a_pipes_server_cannot_act_as_studios_user() {
         use std::os::windows::io::AsRawHandle;
@@ -543,8 +559,10 @@ mod pipe_tests {
             fn RevertToSelf() -> i32;
         }
         const ERROR_CANNOT_IMPERSONATE: i32 = 1368;
+        const PIPE_ACCESS_DUPLEX: u32 = 3;
+        const PIPE_TYPE_AND_READMODE_MESSAGE: u32 = 4 | 2;
         let name = cvars_pipe_name(std::process::id().wrapping_add(20));
-        let server = make_pipe(&name);
+        let server = make_pipe_as(&name, PIPE_ACCESS_DUPLEX, PIPE_TYPE_AND_READMODE_MESSAGE);
         let client = open_pipe(&name, Duration::from_millis(150));
         assert!(matches!(client, Ok(Ok(_))));
         // SAFETY: a pipe this test owns; the impersonation, if any, ends here.

@@ -297,7 +297,7 @@ fn describe_spectator_crosshair(on: bool) -> &'static str {
 pub fn poll() {
     // The hang reporter's heartbeat: only frames the engine thread draws,
     // not the fallback timer thread's ticks.
-    if engine::hud_frame_driving() {
+    if engine::on_engine_thread() {
         crate::hang::beat();
     }
     // Cvar-backed polling: each reads a `CVAR_*` pointer that stays null

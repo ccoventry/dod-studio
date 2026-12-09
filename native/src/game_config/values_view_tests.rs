@@ -325,10 +325,6 @@ fn attributed(
     after: Option<&str>,
     live: &str,
 ) -> SettingValueRow {
-    let stated = |value: &str, source| StatedValue {
-        value: value.to_string(),
-        source,
-    };
     let mut pool: Vec<StatedValue> = config
         .iter()
         .enumerate()
@@ -338,20 +334,60 @@ fn attributed(
         })
         .collect();
     pool.extend(init.map(|v| stated(v, ValueSource::Initial)));
+    let offset_seconds = 1.0;
+    let after = after.map(|v| stated(v, ValueSource::ScheduledAfter { offset_seconds }));
+    attributed_to(pool, after, live)
+}
+
+fn stated(value: &str, source: ValueSource) -> StatedValue {
+    StatedValue {
+        value: value.to_string(),
+        source,
+    }
+}
+
+/// The row of a setting stated by `pool` (in run order) and `after`, with the
+/// game at `live`.
+fn attributed_to(
+    pool: Vec<StatedValue>,
+    after: Option<StatedValue>,
+    live: &str,
+) -> SettingValueRow {
+    let name = "cl_x".to_string();
     let view = StatedForView {
-        pool: vec![("cl_x".to_string(), pool)],
-        afters: after
-            .map(|v| {
-                let offset_seconds = 1.0;
-                let source = ValueSource::ScheduledAfter { offset_seconds };
-                ("cl_x".to_string(), stated(v, source))
-            })
-            .into_iter()
-            .collect(),
+        afters: after.map(|v| (name.clone(), v)).into_iter().collect(),
+        pool: vec![(name, pool)],
     };
     rows_from_game(&[cvar("cl_x", live)], Some(&view))
         .0
         .remove(0)
+}
+
+/// The in-game window's saved settings are start-up's too.
+#[test]
+fn live_an_in_game_setting_counts_as_set_at_start_up() {
+    let pool = || {
+        vec![
+            stated("1", ValueSource::StudioSettings { line: 1 }),
+            stated("1", ValueSource::Initial),
+        ]
+    };
+    let row = attributed_to(pool(), None, "1");
+    assert_eq!(kind(row.applies.as_ref()), Some("studioSettings"));
+    assert_eq!(kind(row.batch_sets.as_ref()), Some("initial"));
+    let row = attributed_to(pool(), None, "0");
+    assert!(row.changed_in_game && row.applies.is_none());
+}
+
+/// A file an Initial Command execs runs in a batch, not at start-up.
+#[test]
+fn live_a_setting_only_an_initial_execs_file_states_is_a_batchs() {
+    let file = "movie.cfg".into();
+    let pool = vec![stated("5", ValueSource::Exec { file, line: 1 })];
+    let row = attributed_to(pool, None, "4");
+    assert!(!row.changed_in_game && row.applies.is_none());
+    assert_eq!(kind(row.batch_sets.as_ref()), Some("exec"));
+    assert!(row.start_sets.is_none());
 }
 
 #[test]
@@ -381,14 +417,14 @@ fn live_a_setting_only_a_batch_states_is_not_changed_before_the_batch() {
 }
 
 #[test]
-fn live_a_config_value_another_line_replaced_is_named_after_a_batch_command() {
+fn live_a_config_value_another_line_replaced_is_not_what_set_it() {
     // Start-up ended on 10, so a 6 now is the Initial Command's.
     let row = attributed(&["6", "10"], Some("6"), None, "6");
     assert_eq!(kind(row.applies.as_ref()), Some("initial"));
     assert!(row.batch_sets.is_none() && row.start_sets.is_none());
-    // With nothing else at that value, the replaced line is.
+    // With nothing else at that value, something put it back.
     let row = attributed(&["6", "10"], None, None, "6");
-    assert_eq!(row.applies.and_then(|s| s.line), Some(1));
+    assert!(row.changed_in_game && row.applies.is_none());
     assert_eq!(row.start_sets.and_then(|s| s.line), Some(2));
 }
 

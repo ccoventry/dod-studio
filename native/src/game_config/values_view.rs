@@ -47,9 +47,10 @@ pub struct SettingValueRow {
     /// configs again, so it is not what a batch sets.
     pub start_sets: Option<ValueSourceRow>,
     /// Live only: the configs or the in-game settings state this setting, and
-    /// no stated value is the game's, so something else changed it: a bind,
-    /// the console, or a file DoD Studio doesn't read. Never for a setting
-    /// only a batch's commands state: before a batch it keeps its default.
+    /// the game has neither the value they ended on nor one of a batch's
+    /// commands, so something else changed it: a bind, the console, or a file
+    /// DoD Studio doesn't read. Never for a setting only a batch's commands
+    /// state: before a batch it keeps its default.
     pub changed_in_game: bool,
 }
 
@@ -195,7 +196,7 @@ struct Attribution<'a> {
     /// The last value stated before a highlight, when that is not `now`: a
     /// batch's, or a newly started game's (`ValueSource::runs_at_start`).
     next: Option<&'a StatedValue>,
-    /// Start-up sets it and no stated value is the game's.
+    /// Start-up sets it, and nothing that can have set the game's value does.
     changed: bool,
 }
 
@@ -203,8 +204,8 @@ struct Attribution<'a> {
 /// that state the setting: `pool` (run order up to a highlight) then
 /// `afters`. With several at the game's value, the one start-up ended on
 /// comes first (this game has certainly run it, and a batch may not have
-/// run), then the last batch command, then an earlier start-up line that a
-/// later one replaced.
+/// run), then the last batch command. Never a start-up line a later one
+/// replaced: this game ran the later one too, so something else set it back.
 fn attribute<'a>(
     live: Option<&str>,
     pool: &'a [StatedValue],
@@ -219,11 +220,12 @@ fn attribute<'a>(
     };
     let at_live = |v: &&StatedValue| same_value(&v.value, live);
     let start_ended_on = pool.iter().rfind(|v| v.source.runs_at_start());
-    // The batch's commands run after every start-up line, so the last match
-    // of all is a batch's when there is one.
-    let now = start_ended_on
-        .filter(at_live)
-        .or_else(|| pool.iter().chain(afters.iter().copied()).rfind(at_live));
+    let now = start_ended_on.filter(at_live).or_else(|| {
+        pool.iter()
+            .chain(afters.iter().copied())
+            .filter(|v| !v.source.runs_at_start())
+            .rfind(at_live)
+    });
     Attribution {
         now,
         next: pool

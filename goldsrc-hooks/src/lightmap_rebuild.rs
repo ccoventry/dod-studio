@@ -284,7 +284,7 @@ pub fn poll() {
         installed: INSTALLED.load(Ordering::Acquire),
         gave_up: GAVE_UP.load(Ordering::Relaxed),
         on: SETTING.on(),
-        engine_thread: crate::engine::hud_frame_driving(),
+        engine_thread: crate::engine::on_engine_thread(),
     };
     if state.time_to_write() {
         match write_both() {

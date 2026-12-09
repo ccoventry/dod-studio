@@ -184,17 +184,17 @@ fn read_all() -> Option<Vec<String>> {
 /// The request to answer now, taken from `wanted`, if one waits and this runs
 /// on the engine's thread. Off it, the request stays for the pipe thread to
 /// time out and answer [`BUSY`].
-fn take_request(wanted: &AtomicU32, on_engine_thread: bool) -> Option<u32> {
-    if !on_engine_thread || wanted.load(Ordering::Relaxed) == 0 {
+fn take_request(wanted: &AtomicU32, on_engine_thread: impl FnOnce() -> bool) -> Option<u32> {
+    if wanted.load(Ordering::Relaxed) == 0 || !on_engine_thread() {
         return None;
     }
     Some(wanted.swap(0, Ordering::AcqRel)).filter(|&id| id != 0)
 }
 
 /// Answers Studio's request, if one waits. From `commands::poll`; one atomic
-/// load when nothing is asked, and nothing read unless `HUD_Frame` drives it.
+/// load when nothing is asked, and nothing read off the engine's thread.
 pub fn poll() {
-    let Some(id) = take_request(&WANTED, engine::hud_frame_driving()) else {
+    let Some(id) = take_request(&WANTED, engine::on_engine_thread) else {
         return;
     };
     let Some(answers) = ANSWERS.get() else {
@@ -609,11 +609,12 @@ mod tests {
     fn the_list_is_read_only_on_the_engines_thread() {
         let wanted = AtomicU32::new(7);
         // The fallback timer thread: nothing taken, the request stays.
-        assert_eq!(take_request(&wanted, false), None);
+        assert_eq!(take_request(&wanted, || false), None);
         assert_eq!(wanted.load(Ordering::Relaxed), 7);
         // HUD_Frame: taken once.
-        assert_eq!(take_request(&wanted, true), Some(7));
-        assert_eq!(take_request(&wanted, true), None);
+        assert_eq!(take_request(&wanted, || true), Some(7));
+        // Nothing asked: the thread isn't even looked at.
+        assert_eq!(take_request(&wanted, || unreachable!()), None);
     }
 
     #[test]
@@ -673,7 +674,8 @@ mod tests {
 
     /// A client that comes over the network is refused. This PC is one to
     /// itself when the pipe is named by its address, where Windows' file
-    /// sharing runs; the control says whether it does.
+    /// sharing runs; the control says whether it does. CI must run it: a
+    /// skip there would leave the rule untested with nobody told.
     #[cfg(target_arch = "x86")]
     #[test]
     fn a_client_over_the_network_is_refused() {
@@ -703,6 +705,10 @@ mod tests {
             let reachable = testing::open_error(&remote("control"));
             CloseHandle(control);
             if reachable != 0 {
+                assert!(
+                    std::env::var_os("GITHUB_ACTIONS").is_none(),
+                    "CI can't reach its own pipes by address (error {reachable})"
+                );
                 eprintln!("skipped: no pipes by address on this PC (error {reachable})");
                 return;
             }
@@ -728,7 +734,7 @@ mod tests {
         start();
         std::thread::spawn(|| {
             loop {
-                if let Some(id) = take_request(&WANTED, true)
+                if let Some(id) = take_request(&WANTED, || true)
                     && let Some(answers) = ANSWERS.get()
                 {
                     let _ = answers.send((id, Vec::new()));

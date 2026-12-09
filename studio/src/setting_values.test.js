@@ -131,7 +131,10 @@ describe("a row", () => {
   it("flags a value none of the sources set as changed in the game", () => {
     const html = rowHtml(rows[3]);
     expect(html).toContain(S.CHANGED_IN_GAME);
-    expect(html).not.toContain(S.NOT_STATED);
+    // Set by gives no other reason beside it.
+    for (const why of [S.NOT_STATED, S.ONLY_A_BATCH, S.HIDDEN_SOURCE]) {
+      expect(html).not.toContain(why);
+    }
   });
 
   it("says a config's value is a newly started game's, not a batch's", () => {
