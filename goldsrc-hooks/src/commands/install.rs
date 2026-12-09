@@ -202,6 +202,10 @@ pub fn install() {
     if let Some(teammate_info) = register(crate::teammate_info::NAME, "0") {
         crate::teammate_info::CVAR.set(teammate_info);
     }
+    // The chat where the game puts it unless asked (#1740, part of #266).
+    if let Some(chat) = register(crate::chat_position::NAME, crate::chat_position::DEFAULT) {
+        crate::chat_position::CVAR.set(chat);
+    }
     // Off by default (#1770); `1` hides the recorder's own MG reload prompt
     // (#342).
     if let Some(mg_hint) = register(crate::mg_reload_hint::NAME, crate::mg_reload_hint::DEFAULT) {
@@ -275,6 +279,10 @@ pub fn install() {
         crate::hang::CVAR.set(hang);
     }
     crate::hang::start();
+    add_command(
+        crate::hang::test_command::NAME,
+        crate::hang::test_command::command,
+    );
     if let Some(cloak) = register(crate::hlae_window::CLOAK_NAME, "0") {
         crate::hlae_window::CLOAK_CVAR.set(cloak);
     }

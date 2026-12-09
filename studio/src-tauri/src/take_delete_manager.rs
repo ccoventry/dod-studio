@@ -91,26 +91,39 @@ pub(crate) fn capture_dirs(settings: &SettingsManager) -> Vec<PathBuf> {
 /// Studio restart, #545, and the reopened Studio isn't watching it: the same
 /// check the catch-up waits on), or a manifest still "planned" names it.
 pub(crate) fn session_in_use(app: &AppHandle, session: &Path) -> bool {
+    a_capture_may_be_running(app) || planned_capture_into(session)
+}
+
+/// Whether a capture batch may be writing anywhere: this Studio's, or a game
+/// with HLAE in it (a batch outlives a Studio restart, #545).
+pub(crate) fn a_capture_may_be_running(app: &AppHandle) -> bool {
     use tauri::Manager;
     app.state::<crate::capture_manager::CaptureManager>()
         .is_running()
         || !crate::batch_catch_up::games_that_may_be_capturing().is_empty()
-        || {
-            let planned =
-                crate::manifest_file::read_planned_in(&crate::manifest_file::manifests_dir());
-            captures_into(
-                planned
-                    .iter()
-                    .flat_map(|m| &m.blocks)
-                    .map(|b| b.take_folder.as_path()),
-                session,
-            )
-        }
+}
+
+/// Whether a manifest still "planned" (its batch never reached an outcome)
+/// captures into `session`.
+pub(crate) fn planned_capture_into(session: &Path) -> bool {
+    captures_into(planned_take_folders().iter().map(PathBuf::as_path), session)
+}
+
+/// The take folders of every manifest still "planned".
+pub(crate) fn planned_take_folders() -> Vec<PathBuf> {
+    crate::manifest_file::read_planned_in(&crate::manifest_file::manifests_dir())
+        .into_iter()
+        .flat_map(|m| m.blocks)
+        .map(|b| b.take_folder)
+        .collect()
 }
 
 /// Whether any of `take_folders` (the blocks of manifests whose batch never
 /// reached an outcome) lies in `session`.
-fn captures_into<'a>(take_folders: impl IntoIterator<Item = &'a Path>, session: &Path) -> bool {
+pub(crate) fn captures_into<'a>(
+    take_folders: impl IntoIterator<Item = &'a Path>,
+    session: &Path,
+) -> bool {
     take_folders.into_iter().any(|take| {
         native::hlcr::take_record::block_folder_of(take)
             .and_then(Path::parent)

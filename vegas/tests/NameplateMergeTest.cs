@@ -75,6 +75,47 @@ public static class NameplateMergeTest
         Console.WriteLine("FAIL  " + name + ": expected " + expected + ", got " + got);
     }
 
+    static string Who(EntryPoint.Manifests m, string mediaPath)
+    {
+        EntryPoint.ClipEntry e = EntryPoint.Find(m, mediaPath);
+        return e == null ? "none" : e.Player + ":" + (string.IsNullOrEmpty(e.Nameplate) ? "no plate" : e.Nameplate);
+    }
+
+    static void CheckText(string name, string expected, string got)
+    {
+        if (got == expected) { Console.WriteLine("ok    " + name); return; }
+        failures++;
+        Console.WriteLine("FAIL  " + name + ": expected " + expected + ", got " + got);
+    }
+
+    /// A clip list as the relink script leaves it after a rename pass that
+    /// reused names (#1526): x and y keep their paths, their nameplates set
+    /// aside; w and v in another folder have the same file names.
+    static void ClipListLookup()
+    {
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dodstudio-nameplate-test-" + Guid.NewGuid().ToString("N") + ".dodstudio.json");
+        System.IO.File.WriteAllText(file, @"{ ""format"": ""dodstudio-clip-manifest"", ""version"": 1, ""clips"": [
+  { ""path"": ""H:\\m\\R02.mov"", ""player"": { ""name"": ""x"" }, ""nameplate_unsure"": ""P:\\x.png"" },
+  { ""path"": ""H:\\m\\R03.mov"", ""player"": { ""name"": ""y"" }, ""nameplate_unsure"": ""P:\\y.png"" },
+  { ""path"": ""H:\\n\\R03.mov"", ""player"": { ""name"": ""w"" }, ""nameplate"": ""P:\\w.png"" },
+  { ""path"": ""H:\\n\\R04.mov"", ""player"": { ""name"": ""v"" }, ""nameplate"": ""P:\\v.png"" },
+  { ""path"": ""H:\\o\\R09.mov"", ""player"": { ""name"": ""u"" }, ""nameplate"": ""P:\\u.png"" } ] }");
+        try
+        {
+            EntryPoint.Manifests m = new EntryPoint.Manifests();
+            EntryPoint.ReadManifest(file, m);
+            CheckText("the project's clip at the reused R03 finds y's entry, with no nameplate, never w's", "y:no plate", Who(m, @"H:\m\R03.mov"));
+            CheckText("after the settle, y's clip at R04 in a folder the list knows gets none, never v's", "none", Who(m, @"H:\m\R04.mov"));
+            CheckText("x's clip at R02 finds x's entry, with no nameplate", "x:no plate", Who(m, @"H:\m\R02.mov"));
+            CheckText("w and v keep their own", "w:" + @"P:\w.png" + "|v:" + @"P:\v.png", Who(m, @"H:\n\R03.mov") + "|" + Who(m, @"H:\n\R04.mov"));
+            CheckText("a folder moved since the list was saved is still found by file name", "u:" + @"P:\u.png", Who(m, @"G:\moved\R09.mov"));
+        }
+        finally
+        {
+            System.IO.File.Delete(file);
+        }
+    }
+
     public static int Main()
     {
         Check("one clip stays one", "[0]", P(1, "a", 0, 3000));
@@ -270,6 +311,8 @@ public static class NameplateMergeTest
         CheckBool("another clip's own nameplate stays", false, EntryPoint.Replaces(2000, 3000, 1000, 4000, 66.7, true, false));
 
         CheckBool("another player's nameplate inside the span stays", false, EntryPoint.Replaces(2000, 3000, 1000, 4000, 66.7, false, true));
+
+        ClipListLookup();
 
         Console.WriteLine(failures == 0 ? "all passed" : failures + " failed");
         return failures == 0 ? 0 : 1;

@@ -533,6 +533,10 @@ pub const FAST_FORWARD_CVARS: &[&str] = &["fps_override", "fps_max", "gl_vsync"]
 ///   (#428). A demo draws the sprays it recorded (or Configuration > Players'),
 ///   never that file, so from a batch it would change the user's spray on
 ///   disk and nothing on screen.
+/// - `ds_debug_hang_test` — stops the game on purpose to check the hang
+///   reporter (#1406). A batch can want no value of it: at demo load it
+///   freezes every demo, scheduled it records a frozen picture. The hook
+///   refuses it during playback too, so this only says so up front.
 pub const BANNED_COMMANDS: &[&str] = &[
     "mirv_recordmovie_start",
     "mirv_recordmovie_stop",
@@ -542,6 +546,7 @@ pub const BANNED_COMMANDS: &[&str] = &[
     "ds_capture_batch",
     "ds_capture_schedule",
     "ds_player_spray",
+    "ds_debug_hang_test",
     "r_drawentities",
     "cl_lw",
 ];

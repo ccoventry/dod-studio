@@ -53,6 +53,8 @@ HUD
       Hide the machine gun's 'Deploy... to Reload!' prompt.
   ds_hud_hints_follow_ah 0/1
       Let your own _ah decide whether a demo shows its auto-help hint box in the top-left corner: with this on, _ah 0 hides it. Off, a demo shows its hints as recorded.
+  ds_hud_chat_move_up <px>
+      Draw the in-game chat this many pixels higher (negative: lower), at most 4096 either way. Default 0: where the game puts it.
   ds_hud_hide_teammate_info 0/1
       Hide the teammate's name and health under the crosshair in POV demos.
   ds_hud_hide_map_text 0/1
@@ -248,3 +250,5 @@ DEBUG
       Time every frame while 1; at 0, print the average fps, 1% and 0.1% lows and the longest frame, and save the times to %APPDATA%\dod-studio\frame_times.txt (the OBS capture test reads it).
   ds_debug_hang_report_seconds <seconds>
       When the game draws no frame for this long (20 by default), log where it is stuck and save a dump to %APPDATA%\dod-studio\logs\dumps; 0 turns it off. A load that is still loading textures logs a SLOW-LOAD line instead, not a hang.
+  ds_debug_hang_test <seconds: 1-120>
+      Only with the launch option -ds_hang_test, at the main menu: stop the game that many seconds on purpose, to check the hang report. Set ds_debug_hang_report_seconds at least 2 s below it first.

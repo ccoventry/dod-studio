@@ -108,12 +108,17 @@ export const RENDER_STRINGS = {
     RELINK_WRITING: 'Writing the relink list…',
     RELINK_NONE: "No video of the loaded project has been moved since Studio started keeping track (Find Moved Videos keeps each one's old place). For videos moved before that, use From a Project Backup… with a copy of the project file from before the move.",
     RELINK_NONE_BACKUP: 'The backup and the loaded project have every video in the same place: nothing to relink.',
+    // #1526: a backup none of whose renders are in the loaded project.
+    RELINK_BACKUP_NO_MATCH: "None of the videos in that copy are in the loaded project: is it a copy of this project file? Nothing to relink.",
+    RELINK_NOT_A_PROJECT: 'not a project file',
     relinkBackupFailed: (path, err) => `Couldn't read ${path} as a project file: ${err}`,
     relinkWriteFailed: (err) => `Couldn't save the relink list: ${err}`,
-    relinkDone: ({ moved, missingTargets = 0 }) => {
+    relinkDone: ({ moved, reused = 0, missingTargets = 0, checkFailed = false }) => {
       const parts = [`${moved} moved video${moved === 1 ? '' : 's'}`];
       const notes = [];
-      if (missingTargets > 0) notes.push(` ${missingTargets} new file${missingTargets === 1 ? " isn't" : "s aren't"} there now: run Find Moved Videos first.`);
+      if (reused > 0) notes.push(` ${reused} file name${reused === 1 ? ' was' : 's were'} used by more than one video across your renames, so the script leaves clips there as they are and names them for you to check.`);
+      if (checkFailed) notes.push(" Couldn't check the new files are there: the script says which ones are missing.");
+      else if (missingTargets > 0) notes.push(` ${missingTargets} new file${missingTargets === 1 ? " isn't" : "s aren't"} there now: run Find Moved Videos first.`);
       return `Relink list saved (${parts.join(', ')}). In VEGAS, run DoD Studio Relink Clips on the project.${notes.join('')}`;
     },
     exportEdlProbing: (count) => `Reading the length of ${count} video${count === 1 ? '' : 's'} for the EDL…`,
@@ -231,6 +236,28 @@ export const RENDER_STRINGS = {
     takesDeleteFailed: (deleted, failed, firstError) =>
       `${failed} take${failed === 1 ? '' : 's'} not deleted${deleted > 0 ? ` (${deleted} moved to the Recycle Bin)` : ''}: ${firstError}. Scan for Takes to list ${failed === 1 ? 'it' : 'them'} again.`,
     deleteTakeRefused: (err) => `Couldn't delete the take: ${err}`,
+    // #1527: Tidy Take Folders, the one-off clean-up of folders older
+    // versions left holding only dodstudio_take.json.
+    TIDY_TAKES_BUTTON: 'Tidy Take Folders…',
+    TIDY_TAKES_TITLE: "Older versions of Studio left a take's folder behind holding only dodstudio_take.json once its frames were deleted. Pick a folder: Studio lists every such folder in it first, then keeps each one's record (render history, capture rate) in its app data and removes the folder. Folders holding anything else are never touched.",
+    TIDY_TAKES_PICK_TITLE: 'Folder to tidy take folders in',
+    tidyTakesLooking: (checked) => `Looking for take folders holding only dodstudio_take.json: ${checked} folder${checked === 1 ? '' : 's'} looked in`,
+    tidyTakesTidying: (done, total) => `Tidying take folders: ${done} of ${total}`,
+    tidyTakesNoneFound: (checked, leftAlone, firstReason) => (leftAlone === 0
+      ? `No take folder holds only dodstudio_take.json (${checked} folder${checked === 1 ? '' : 's'} looked in).`
+      : `No take folder can be tidied (${checked} folder${checked === 1 ? '' : 's'} looked in). ${leftAlone} left alone: ${firstReason}`),
+    tidyTakesConfirmTitle: (n) => (n === 1 ? 'Tidy 1 Take Folder' : `Tidy ${n} Take Folders`),
+    tidyTakesConfirmMessage: (n, root, recordsFolder) => `${n === 1 ? 'This folder' : `These ${n} folders`} in ${root} hold only dodstudio_take.json. Each one's record (render history, capture rate) is kept in Studio's app data${recordsFolder ? ` (${recordsFolder})` : ''}, then the file and the folder are deleted for good, and a session folder left empty goes too.`,
+    TIDY_TAKES_CONFIRM_FOOTER: 'Folders holding anything else are never touched.',
+    tidyTakesLeftAloneFooter: (n) => `${n} more ${n === 1 ? 'folder is' : 'folders are'} left alone; the list says why.`,
+    TIDY_TAKES_LEFT_ALONE: 'Left alone',
+    TIDY_TAKES_CONFIRM_BUTTON: 'Tidy',
+    tidyTakesDone: (n, sessions) => `Tidied ${n} take folder${n === 1 ? '' : 's'}${sessions > 0 ? ` and ${sessions} emptied folder${sessions === 1 ? '' : 's'} above them` : ''}; their records are kept in Studio's app data.`,
+    tidyTakesFailed: (done, failed, firstError) => `${failed} take folder${failed === 1 ? '' : 's'} not tidied${done > 0 ? ` (${done} tidied)` : ''}: ${firstError}`,
+    tidyTakesRefused: (err) => `Couldn't tidy take folders: ${err}`,
+    tidyTakesLeftAlone: (n, first) => `${n} left alone: ${first}`,
+    TIDY_TAKES_LOOK_CANCELLED: 'Stopped looking for take folders. Nothing was changed.',
+    TIDY_TAKES_CANCEL_BUTTON: 'Cancel',
     // #1069: a picture of each take, and its contact sheet.
     TABLE_HEADER_PICTURE: 'Picture',
     TABLE_HEADER_PICTURE_TITLE: 'The middle of each take. Hover for a bigger picture, click for nine frames across the take.',

@@ -97,6 +97,8 @@
 //!   `ds_hud_hints_follow_ah 1`, in demo playback the viewer's own `_ah` decides whether DoD's auto-help
 //!   hint panel opens, which the game leaves to the recording (#286, #1819).
 //!   Live play is untouched.
+//! - `chat_position`: the `ds_hud_chat_move_up` cvar (0 by default) -- draw
+//!   the in-game chat that many pixels higher or lower (part of #266).
 //! - `mg_reload_hint`: the `ds_hud_hide_mg_hint` cvar (off by default) --
 //!   hide the machine gun's "Deploy your machine gun to Reload!" prompt
 //!   (#342).
@@ -311,6 +313,7 @@ mod batch_end;
 mod behind_imports;
 mod build_id;
 mod center_text;
+mod chat_position;
 mod clan_text;
 mod clip_log;
 mod cmd_list;

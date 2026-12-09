@@ -234,7 +234,12 @@ class Tail:
 
 
 def hook_log_path():
-    return APPDATA / "logs" / f"dodstudio_goldsrc_hooks_{datetime.now():%Y%m%d}.log"
+    """The hook's log for today. `DOD_STUDIO_LOG_DIR`, which the launched game inherits,
+    moves it (and the hang reporter's dumps) out of the user's own logs folder, as
+    `goldsrc-hooks/src/debug.rs` does, so a test run's output stays in its test folder."""
+    redirected = os.environ.get("DOD_STUDIO_LOG_DIR")
+    folder = Path(redirected) if redirected else APPDATA / "logs"
+    return folder / f"dodstudio_goldsrc_hooks_{datetime.now():%Y%m%d}.log"
 
 
 # ── The game ─────────────────────────────────────────────────────────────────
