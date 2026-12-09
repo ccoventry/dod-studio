@@ -17,6 +17,7 @@ fn block(folder: &str, volume: &str) -> RoomBlock {
         stop_tick: 0,
         take_key: String::new(),
         source_streak_indices: vec![],
+        link: None,
     }
 }
 

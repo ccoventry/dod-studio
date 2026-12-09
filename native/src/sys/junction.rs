@@ -370,7 +370,10 @@ mod tests {
         drop(open);
         std::fs::write(link.join("after.bin"), b"new").unwrap();
 
-        assert_eq!(super::target(&link).unwrap(), plain_canonical(&second).unwrap());
+        assert_eq!(
+            super::target(&link).unwrap(),
+            plain_canonical(&second).unwrap()
+        );
         assert_eq!(std::fs::read(first.join("before.bin")).unwrap(), b"old");
         assert_eq!(std::fs::read(second.join("after.bin")).unwrap(), b"new");
         assert!(!first.join("after.bin").exists());
@@ -389,7 +392,10 @@ mod tests {
         let link = root.join("link");
         create(&link, &target).unwrap();
         assert!(repoint(&link, &root.join("missing")).is_err());
-        assert_eq!(super::target(&link).unwrap(), plain_canonical(&target).unwrap());
+        assert_eq!(
+            super::target(&link).unwrap(),
+            plain_canonical(&target).unwrap()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

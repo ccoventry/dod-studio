@@ -86,7 +86,12 @@ mod tests {
     #[test]
     fn a_clip_that_does_not_fit_goes_to_the_drive_with_the_most_room_left() {
         // #1489's shape: H: (0) short, the others with room.
-        let drives = [room(120, 150), room(400, 150), room(900, 150), room(300, 150)];
+        let drives = [
+            room(120, 150),
+            room(400, 150),
+            room(900, 150),
+            room(300, 150),
+        ];
         assert_eq!(pick_drive(0, &drives), Some(2));
     }
 

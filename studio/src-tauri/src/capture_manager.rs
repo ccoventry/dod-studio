@@ -1148,8 +1148,14 @@ fn finish_batch(
     is_running: &Arc<Mutex<bool>>,
     manifest_slot: &Arc<Mutex<Option<CaptureManifest>>>,
     end: BatchEnd,
-    rendered_while_capturing: bool,
+    room: Option<&crate::capture_room_manager::CaptureRoom>,
 ) {
+    // No clip moves to another drive from here on (#1489): the end's outcome
+    // goes into the manifest file, and a move would write it back as planned.
+    if let Some(room) = room {
+        room.close_routes();
+    }
+    let rendered_while_capturing = room.is_some();
     let report = check_takes(app, manifest_slot, &end, rendered_while_capturing);
     *lock_or_recover(is_running) = false;
     let status = end.status_event(
@@ -1593,6 +1599,11 @@ pub async fn start_capture_batch_impl(
             crate::capture_room_manager::CaptureRoom::new(
                 app_handle_clone.clone(),
                 &blocks,
+                crate::capture_room_manager::route::capture_drives(
+                    &patcher_config.capture_directories,
+                    &patcher_config.session_id,
+                ),
+                Arc::clone(&manifest_arc),
                 patcher_config.session_id.clone(),
                 patcher_config.capture_fps,
                 patcher_config.capture_mode.to_str_id().to_string(),
@@ -1804,7 +1815,6 @@ pub async fn start_capture_batch_impl(
         let is_running_for_panic = Arc::clone(&is_running_arc);
         let app_emitter_for_panic = app_handle_clone.clone();
         let room = capture_room;
-        let rendered_while_capturing = room.is_some();
         // The listener ends the room from here on.
         room_guard.0 = None;
         std::thread::spawn(move || {
@@ -2002,7 +2012,7 @@ pub async fn start_capture_batch_impl(
                                 &manifest_for_listener,
                                 BatchEnd::failed(&msg, records, game_closed)
                                     .with_clips(std::mem::take(&mut clip_evidence)),
-                                rendered_while_capturing,
+                                room.as_deref(),
                             );
                             break;
                         }
@@ -2024,7 +2034,7 @@ pub async fn start_capture_batch_impl(
                                 &is_running_clone,
                                 &manifest_for_listener,
                                 BatchEnd::complete().with_clips(std::mem::take(&mut clip_evidence)),
-                                rendered_while_capturing,
+                                room.as_deref(),
                             );
                             break;
                         }
@@ -2040,7 +2050,7 @@ pub async fn start_capture_batch_impl(
                                 &manifest_for_listener,
                                 BatchEnd::stopped_for_room(records, clip, why)
                                     .with_clips(std::mem::take(&mut clip_evidence)),
-                                rendered_while_capturing,
+                                room.as_deref(),
                             );
                             break;
                         }
@@ -2054,7 +2064,7 @@ pub async fn start_capture_batch_impl(
                                 &manifest_for_listener,
                                 BatchEnd::cancelled(records)
                                     .with_clips(std::mem::take(&mut clip_evidence)),
-                                rendered_while_capturing,
+                                room.as_deref(),
                             );
                             break;
                         }

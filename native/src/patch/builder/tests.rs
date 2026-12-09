@@ -786,7 +786,12 @@ fn the_movie_modes_record_aliases_are_unchanged_by_agr_mode() {
         crate::patch::CaptureMode::Obs,
     ] {
         assert_eq!(
-            route_alias_line(&config_in_mode(mode), "dodstudio_chain_01", 4, &drive_route(1)),
+            route_alias_line(
+                &config_in_mode(mode),
+                "dodstudio_chain_01",
+                4,
+                &drive_route(1)
+            ),
             "alias dodstudio_chain_01_route_4 \"mirv_movie_filename _route_1/dodstudio_chain_01_b4\"\n",
             "{mode:?}"
         );

@@ -191,6 +191,28 @@ pub fn room_on(clips: usize, renders: usize, can_hold: bool) -> String {
 
 /// The next clip would not fit beside the one recording. `why` is
 /// [`room_hold_short_reclaimable`] or [`room_hold_short_past_takes`].
+/// A clip with no room on its drive moved to another capture drive before
+/// it started (#1489).
+pub fn room_clip_moved(
+    clip: usize,
+    from: &str,
+    to: &str,
+    needed: impl Display,
+    free: impl Display,
+) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} has no room on {from} now, so it records to {to} instead: it needs {needed} there with the one recording now, and {to} has {free} free."
+    )
+}
+
+/// A clip with no room on its drive could not be moved to another (#1489):
+/// the batch holds for its own drive as before.
+pub fn room_clip_move_failed(clip: usize, from: &str, to: &str, e: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} has no room on {from} now, and could not be moved to {to} ({e}): it stays on {from}."
+    )
+}
+
 pub fn room_holding_after_clip(
     clip: usize,
     needed: impl Display,
