@@ -60,12 +60,13 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- * Returns `{ startReview }`, which review_from_game.js starts the game's own
- * requests with (#1142).
+ * Returns `{ startReview, isReviewing }`: review_from_game.js starts the
+ * game's own requests with the first (#1142); the second says whether the
+ * game may still send answers for highlights in the queue.
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false };
   let answers = 0;
   let running = false;
 
@@ -236,5 +237,5 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     });
   });
 
-  return { startReview };
+  return { startReview, isReviewing: () => running };
 }

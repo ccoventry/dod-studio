@@ -56,7 +56,9 @@ const UPDATE_TOAST_MS = 12000;
  *   can't be replaced now and returns true. onStatusChange() redraws the
  *   tables after highlights' status changed without a click (#1345).
  *   getDemoGroups()/setDemoGroups(raw): the demo groups' decisions
- *   (demo_groups.js, #1646).
+ *   (demo_groups.js, #1646). offerCopies() from queue_covered_demos.js asks
+ *   about demos that are copies of others, and getKeptCopies()/
+ *   setKeptCopies(raw) are the ones the user kept (#1963).
  */
 export function createProjectSession({
   getDemos,
@@ -77,6 +79,9 @@ export function createProjectSession({
   onStatusChange = () => {},
   getDemoGroups = () => undefined,
   setDemoGroups = () => {},
+  offerCopies = async () => {},
+  getKeptCopies = () => undefined,
+  setKeptCopies = () => {},
 }) {
   // The project session file last loaded or saved in this window, if any —
   // once set, "Save Session" writes straight back to it instead of asking
@@ -256,6 +261,8 @@ export function createProjectSession({
         review: getReviewSettings(),
         // Which split halves to keep as one (#1646); left out when none.
         demoGroups: getDemoGroups(),
+        // Copies of other demos the user chose to keep (#1963); left out when none.
+        keptCopies: getKeptCopies(),
         // Kept for older-file/older-version compatibility — nothing on the
         // reading side branches on it any more (Quick-Clip mode is gone).
         mode: 'workspace'
@@ -442,6 +449,7 @@ export function createProjectSession({
       setReviewSettings(data.review);
       // A project saved before #1646 has no `demoGroups`: nothing decided.
       setDemoGroups(data.demoGroups);
+      setKeptCopies(data.keptCopies);
       if (data.demos) {
         // timeline_string is a derived field, saved as a convenience
         // snapshot rather than the source of truth — recompute it from
@@ -466,6 +474,9 @@ export function createProjectSession({
         // After the missing check: a demo it relocates can be rescanned,
         // one still missing can't.
         if (rescanOffer) await offerRescan();
+        // After both: copies are told by a current scan, and one whose file
+        // is missing stands in for nothing.
+        if (!quiet) await offerCopies();
       }
       refreshTeamsPane();
       // In the background: the project is usable while the take folders answer.
@@ -522,6 +533,7 @@ export function createProjectSession({
     setProjectTeams(emptyProjectTeams());
     setReviewSettings(null);
     setDemoGroups(null);
+    setKeptCopies(null);
     refreshTeamsPane();
     hasUnsavedChanges = false;
     updateSessionFileIndicator();

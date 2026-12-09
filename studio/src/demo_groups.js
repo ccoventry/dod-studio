@@ -26,7 +26,7 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import {
   DECISION, decisionsToSave, foundSetOf, groupOf, groupView, isSetWhole, normalizeDemoGroups, reconcile,
-  setId, setsToOffer, splitSets, withDecision,
+  setId, setsToOffer, splitSets, withDecision, withPartReplaced,
 } from './demo_groups_logic.js';
 
 /** The parts' names, for the log and the badge's tooltip. */
@@ -45,7 +45,8 @@ function offerText(W, { half, demos }) {
  * `renderQueue()` redraws the queue and the selected demo's Highlight
  * Details (a group's list changes with it). Returns:
  * `getState()` / `setState(raw)` for the project file, `offer(grouping)` for
- * each match grouping's answer, and `menuActions(demo)` for a queue row's
+ * each match grouping's answer, `replacePart(gone, replacement)` for a part
+ * another copy stands in for, and `menuActions(demo)` for a queue row's
  * right-click menu (`{ group, ungroup }`, each a function or null).
  * `isQuiet()` holds the question back while Rescan Recent Sessions opens
  * projects in the background (#1663): it would flash up and vanish with each
@@ -195,6 +196,12 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
       closePrompt();
     },
     offer,
+    /** `gone` is leaving the queue and `replacement`, a copy of the same
+     *  recording, stays (#1963): it takes `gone`'s place in its group. The
+     *  caller redraws the queue and marks the project unsaved. */
+    replacePart(gone, replacement) {
+      decisions = withPartReplaced(decisions, gone, replacement);
+    },
     menuActions(demo) {
       if (groupOf(decisions, demo, getDemos())) return { ungroup: () => ungroup(demo), group: null };
       const set = foundSetOf(found, demo);

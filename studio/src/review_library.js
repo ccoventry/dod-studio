@@ -133,6 +133,9 @@ export function createReviewLibrary({
   // The writes under way, one after another: a batch that started later must
   // not land before, and then under, an older one.
   let writing = Promise.resolve();
+  // The lookups under way: `read` settles once the library was read and any
+  // question about it is on screen, `done` once that is answered too.
+  const lookups = new Set();
   // Each queued demo's contents keys by path, as of the last sync or load:
   // tells a rescanned demo (same path, same contents) from one just added.
   let queuedKeys = new Map();
@@ -215,10 +218,33 @@ export function createReviewLibrary({
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, saveDelayMs);
     }
-    return arrived.length > 0 ? bringIn(arrived) : Promise.resolve(null);
+    return arrived.length > 0 ? lookUp(arrived) : Promise.resolve(null);
   }
 
-  async function bringIn(demos) {
+  function lookUp(demos) {
+    const lookup = {};
+    lookup.read = new Promise((resolve) => {
+      lookup.done = bringIn(demos, resolve).finally(() => {
+        lookups.delete(lookup);
+        resolve();
+      });
+    });
+    lookups.add(lookup);
+    return lookup.done;
+  }
+
+  /**
+   * Waits for the demos just added to have their saved marks, so nothing is
+   * decided about them before (#1963). Resolves null once they do, or, when
+   * the user is being asked first, `{ answered }`: a promise of the answer.
+   */
+  async function lookedUp() {
+    await Promise.all([...lookups].map((l) => l.read));
+    const asking = [...lookups].map((l) => l.done);
+    return asking.length > 0 ? { answered: Promise.all(asking) } : null;
+  }
+
+  async function bringIn(demos, onAsking) {
     const keyed = demos.filter(demoKey);
     if (keyed.length === 0) return null;
     let saved;
@@ -235,7 +261,11 @@ export function createReviewLibrary({
       .filter((p) => p.carried.length > 0);
     if (plans.length === 0) return null;
     const highlights = plans.reduce((n, p) => n + p.carried.length, 0);
-    if (hasProjectFile() && !(await ask(plans, highlights))) return { brought: 0, plans };
+    if (hasProjectFile()) {
+      const answer = ask(plans, highlights);
+      onAsking();
+      if (!(await answer)) return { brought: 0, plans };
+    }
     // Demos that left the queue while the question was open (another session
     // opened) are left out: their marks would go nowhere.
     const stillQueued = new Set(getDemos());
@@ -257,7 +287,7 @@ export function createReviewLibrary({
     return { brought: changed.length, plans };
   }
 
-  return { sync, noteLoaded, flush };
+  return { sync, noteLoaded, flush, lookedUp };
 }
 
 /** Asks before bringing saved marks into an open project. */

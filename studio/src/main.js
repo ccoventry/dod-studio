@@ -10,7 +10,7 @@ import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
-import { createBatchCatchUp } from './batch_catch_up.js';
+import { createBatchCatchUp, isCatchUpPending } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
@@ -32,7 +32,7 @@ import { initOverviewsPane } from './overviews_pane.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { emptyProjectTeams } from './project_teams.js';
 import { initTeamsPane } from './teams_pane.js';
-import { getCheckedDemoPaths, clearCheckedPaths, listedStreaks, getVisibleDemos, getQueueRecorders, queueRecorderOf } from './master_pane.js';
+import { getCheckedDemoPaths, setCheckedDemoPaths, clearCheckedPaths, listedStreaks, getVisibleDemos, getQueueRecorders, queueRecorderOf } from './master_pane.js';
 import { initErrorReporter } from './error_reporter.js';
 import { applyStaticStrings } from './apply_strings.js';
 import { initInfoTooltips } from './info_tooltip.js';
@@ -79,6 +79,7 @@ import { startUnreadSettingsNotice } from './settings_unread_notice.js';
 import { startHintsNotice } from './hints_notice.js';
 import { createReviewLibrary } from './review_library.js';
 import { createQueueSameHighlights } from './queue_same_highlights.js';
+import { createQueueCoveredDemos } from './queue_covered_demos.js';
 import { createHltvPicker } from './review_hltv_picker.js';
 import { createSetup } from './setup_wiring.js';
 import { offerPinnedReview } from './pinned_review.js';
@@ -171,12 +172,21 @@ window.addEventListener("DOMContentLoaded", async () => {
     refuseDuringBatch: batchGuard.refuseDuringBatch,
     onStatusChange: () => { queue.renderQueue(); queue.redrawSelected(); },
     getDemoGroups: demoGroups.getState, setDemoGroups: demoGroups.setState,
+    offerCopies: () => coveredDemos.offerOnOpen(), getKeptCopies: () => coveredDemos.getKept(), setKeptCopies: (raw) => coveredDemos.setKept(raw),
   });
   const { markProjectDirty: markSessionDirty, saveProjectSession, needsSavePrompt, requestUnsavedChangesConfirmation, openProject } = projectSession;
   // The same highlight in two copies of one recording (#1584): queue_same_highlights.js.
   const sameHighlights = createQueueSameHighlights({ getDemos: queue.getDemos });
   setSameHighlights(sameHighlights); // the Review column's counts
   const markProjectDirty = () => { markSessionDirty(); reviewLibrary.sync(); sameHighlights.logChanges(); }; // both see every change
+  // Demos whose highlights are all in another copy in the project (#1963): queue_covered_demos.js.
+  const coveredDemos = createQueueCoveredDemos({
+    getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp,
+    isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart,
+    checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
+    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), regroupMatches: () => regroupMatches(),
+    markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange,
+  });
   // File → Open Recent (#935), saved in the settings file.
   const recentProjects = createRecentProjects({ openProject, persistAppSettings: () => persistAppSettings(), heldReason: batchGuard.heldReason });
 
@@ -370,6 +380,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     persistAppSettings: () => persistAppSettings(),
     regroupMatches: (opts) => regroupMatches(opts),
     getTakeIndex: () => takeIndex,
+    settleCopies: coveredDemos.settleAdded,
   });
 
   // Demos and folders dropped from Windows (#530): demo_drop.js.
@@ -570,7 +581,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     .finally(() => rescanRecent.offerAfterUpdate().catch((err) => console.error("Rescan recent sessions:", err)));
 
   startOpenFromExplorer({ openProject, isScanning, persist: () => persistAppSettings(),
-    addDemosToQueue: (paths) => triggerAutoScan(paths, { pickedFiles: true }) });
+    addDemosToQueue: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }) });
 
   // Ctrl+N/O/S, swallowed reload keys, no browser context menu: app_shortcuts.js.
   startAppShortcuts();
