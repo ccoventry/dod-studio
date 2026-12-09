@@ -23,7 +23,7 @@ pub struct CfgWarningRow {
 #[serde(rename_all = "camelCase")]
 pub struct ValueSourceRow {
     pub value: String,
-    /// `config` | `exec` | `initial` | `app` | `before` | `after`
+    /// `config` | `exec` | `studioSettings` | `initial` | `app` | `before` | `after`
     pub kind: String,
     pub file: Option<String>,
     pub line: Option<usize>,
@@ -54,6 +54,7 @@ impl From<&crate::game_config::cfg_scan::StatedValue> for ValueSourceRow {
                 Some(*line),
                 None,
             ),
+            ValueSource::StudioSettings { line } => ("studioSettings", None, Some(*line), None),
             ValueSource::Initial => ("initial", None, None, None),
             ValueSource::App => ("app", None, None, None),
             ValueSource::ScheduledBefore { offset_seconds } => {
@@ -719,6 +720,7 @@ pub(crate) fn stated_for_view(request: &CfgReportRequest) -> Option<StatedForVie
     let applied = applied(&input);
     let pool = stated_values(
         &scan,
+        &crate::game_config::values_view::studio_settings(&dir),
         &applied.applied_init,
         applied.user_count,
         &applied.scheduled,

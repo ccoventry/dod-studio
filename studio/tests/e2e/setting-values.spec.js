@@ -11,16 +11,18 @@ const LIVE = {
   error: null,
   gameDirFound: true,
   rows: [
-    { name: 'fps_max', value: '250', protected: false, changedSinceConfigs: true,
+    { name: 'fps_max', value: '250', protected: false, changedInGame: true,
       stated: [{ value: '100', kind: 'config', file: 'config.cfg', line: 2 }],
-      applies: { value: '100', kind: 'config', file: 'config.cfg', line: 2 } },
-    { name: 'hud_deathnotice_time', value: '6', protected: false, changedSinceConfigs: false,
+      applies: null,
+      batchSets: { value: '100', kind: 'config', file: 'config.cfg', line: 2 } },
+    { name: 'hud_deathnotice_time', value: '6', protected: false, changedInGame: false,
       stated: [
         { value: '6', kind: 'config', file: 'config.cfg', line: 3 },
         { value: '555', kind: 'initial' },
       ],
-      applies: { value: '555', kind: 'initial' } },
-    { name: 'volume', value: '0.8', protected: false, changedSinceConfigs: false, stated: [], applies: null },
+      applies: { value: '6', kind: 'config', file: 'config.cfg', line: 3 },
+      batchSets: { value: '555', kind: 'initial' } },
+    { name: 'volume', value: '0.8', protected: false, changedInGame: false, stated: [], applies: null, batchSets: null },
   ],
   notSettings: ['mirv_movie_fps'],
 };
@@ -75,16 +77,16 @@ test('live from the game: every setting, with what the configs and lists say', a
 
   // Stated settings only, by default.
   await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText('changed since your configs ran');
-  await expect(rows.nth(1)).toContainText('555 (Initial Commands)');
+  await expect(rows.nth(0)).toContainText('changed in the game');
   await expect(rows.nth(1)).toContainText('6 (config.cfg, line 3)');
+  await expect(rows.nth(1)).toContainText('A capture batch sets 555 (Initial Commands)');
   await expect(modal.locator('.setting-values-count')).toHaveText('2 of 3 setting(s) shown.');
   await expect(modal.locator('.setting-values-not-settings')).toContainText('mirv_movie_fps');
 
   // Every setting, defaults included, then narrowed by name.
   await setOnlyStated(page, false);
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(2)).toContainText("Not in your configs or lists");
+  await expect(rows.nth(2)).toContainText("Not in your configs, DoD Studio's in-game settings or its lists");
   await search(page, 'VOL');
   await expect(rows).toHaveCount(1);
   await expect(rows.nth(0)).toContainText('volume');
@@ -103,7 +105,7 @@ test('from the config files when the game is closed, labelled so', async ({ page
   await open(page);
   const modal = page.locator('#setting-values-modal');
   await expect(modal.locator('.setting-values-source')).toHaveText('From your config files (game not running)');
-  await expect(modal.locator('.setting-values-notes')).toContainText('Only what your config files');
+  await expect(modal.locator('.setting-values-notes')).toContainText('commands such as echo, say or connect are left out');
   await expect(modal.locator('.setting-values-body tr')).toHaveCount(1);
   await expect(modal.locator('.setting-values-not-settings')).toBeHidden();
 });

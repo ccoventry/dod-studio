@@ -41,6 +41,8 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// something pathological, not a working limit.
 const MAX_SETTINGS: usize = 4096;
 
+use super::console_line::{assignment, console_words};
+
 /// Commands whose arguments are stored, not run.
 const NOT_EXECUTED: &[&str] = &["bind", "unbind", "alias", "bindtoggle", "+bind"];
 
@@ -137,6 +139,10 @@ pub enum ValueSource {
     /// A line in a file an Initial Command `exec`s (Seek Between Clips only:
     /// the demo filter drops the `exec` in a patched batch).
     Exec { file: PathBuf, line: usize },
+    /// A line of the in-game DoD Studio window's saved settings
+    /// (`dodstudio_ui/settings.cfg`), which the hook applies after the
+    /// configs, at the first frame (#478's values view only).
+    StudioSettings { line: usize },
     /// A Scheduled Command, `offset_seconds` before each highlight.
     ScheduledBefore { offset_seconds: f32 },
     /// A Scheduled Command, `offset_seconds` after each highlight.
@@ -270,7 +276,7 @@ pub fn value_warnings_with_execs(
     scheduled: &[ScheduledCommand],
     execs: &[InitialExec],
 ) -> ValueWarnings {
-    let pool = stated_values(scan, init_commands, user_count, scheduled, execs);
+    let pool = stated_values(scan, &[], init_commands, user_count, scheduled, execs);
     let mut out = ValueWarnings::default();
     for (cvar, values) in &pool {
         #[expect(
@@ -340,11 +346,14 @@ pub fn value_warnings_with_execs(
 /// the executed configs' lines, then Initial Commands (the user's first
 /// `user_count`, then the pipeline's own), with the settings of each file an
 /// Initial `exec` reaches (`execs`) where it stands, then the Scheduled
-/// `Before` commands in `scheduled`. Cvars in first-seen order and spelling;
-/// a renamed `ds_` name pools under the name it sets. What both value rules
-/// (#216) and the setting values view (#478) read.
+/// `Before` commands in `scheduled`. `studio_settings` (`name, value, line`
+/// of the in-game window's saved settings) go between the configs and
+/// Initial Commands, where the hook applies them. Cvars in first-seen order
+/// and spelling; a renamed `ds_` name pools under the name it sets. What both
+/// value rules (#216) and the setting values view (#478) read.
 pub fn stated_values(
     scan: &CfgScan,
+    studio_settings: &[(String, String, usize)],
     init_commands: &[String],
     user_count: usize,
     scheduled: &[ScheduledCommand],
@@ -369,6 +378,13 @@ pub fn stated_values(
                 file: setting.file.clone(),
                 line: setting.line,
             },
+        );
+    }
+    for (cvar, value, line) in studio_settings {
+        add(
+            cvar,
+            value.clone(),
+            ValueSource::StudioSettings { line: *line },
         );
     }
     for (index, command) in init_commands.iter().enumerate() {
@@ -967,27 +983,20 @@ pub fn scheduled_banned_commands(commands: &[String]) -> Vec<(String, String)> {
 /// What a list of commands leaves a cvar set to, last one winning.
 pub fn effective_in(commands: &[String], cvar: &str) -> Option<String> {
     commands.iter().rev().find_map(|raw| {
-        let trimmed = raw.trim();
-        let mut parts = trimmed.split_whitespace();
-        let head = parts.next()?;
-        let value = parts.next()?;
-        if parts.next().is_some() || !head.eq_ignore_ascii_case(cvar) {
+        let words = console_words(raw);
+        let [head, value] = words.as_slice() else {
             return None;
-        }
-        Some(unquote(value))
+        };
+        head.eq_ignore_ascii_case(cvar)
+            .then(|| value.trim().to_string())
     })
 }
 
-/// The cvar a command assigns to, if it assigns to one at all.
+/// The cvar a command assigns to, if it assigns to one at all: a quoted
+/// value with spaces is one value, and a known command (`echo`, `connect`)
+/// assigns nothing.
 pub fn assigned_cvar(command: &str) -> Option<(String, String)> {
-    let trimmed = command.trim();
-    let mut parts = trimmed.split_whitespace();
-    let head = parts.next()?;
-    let value = parts.next()?;
-    if parts.next().is_some() || !is_cvar_name(head) {
-        return None;
-    }
-    Some((head.to_string(), unquote(value)))
+    assignment(command)
 }
 
 /// Scan a mod folder's configs. Never writes anything.
@@ -1223,23 +1232,21 @@ fn read_config(
             // user actually has — most people's configs do not mention
             // `r_decals` at all, and the ones that surprise you are the ones
             // nobody thought to watch for.
-            if out.settings.len() >= MAX_SETTINGS || !is_cvar_name(head) {
+            if out.settings.len() >= MAX_SETTINGS {
                 continue;
             }
-            let Some(value) = parts.next() else {
-                // No argument is a command, not an assignment: `+mlook`,
-                // `stopsound`, `clear`.
+            // Exactly a name and one argument, split as the console splits
+            // (a quoted `con_color "255 155 50"` is one value). No argument
+            // is a command (`+mlook`, `stopsound`), and more than one is a
+            // sub-command: `mirv_fov handleZoom enabled 1` appears in real
+            // movie configs and sets no FOV. Known commands (`echo`) set
+            // nothing either.
+            let Some((cvar, value)) = assignment(&command) else {
                 continue;
             };
-            if parts.next().is_some() {
-                // More than one argument is a sub-command, not an assignment —
-                // `mirv_fov handleZoom enabled 1` appears in real movie configs
-                // and sets no FOV.
-                continue;
-            }
             out.settings.push(CvarSetting {
-                cvar: head.to_string(),
-                value: unquote(value),
+                cvar,
+                value,
                 file: path.to_path_buf(),
                 line: index + 1,
                 auto_executed,
@@ -1275,17 +1282,6 @@ fn commands_in(line: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
-}
-
-/// Whether a token reads as a cvar name rather than a console verb.
-///
-/// `+mlook` and `-attack` are commands with a sign prefix, never assignments.
-fn is_cvar_name(token: &str) -> bool {
-    let mut chars = token.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 pub(crate) fn unquote(token: &str) -> String {

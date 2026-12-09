@@ -1,14 +1,16 @@
 //! Every cvar's value, asked from a game DoD Studio launched (#478).
 //!
 //! The hook DLL (`goldsrc-hooks/src/cvar_list.rs`) serves
-//! `\\.\pipe\dodstudio-hl-<pid>-cvars` in every game Studio starts. Opening
-//! it is one request: the game reads its cvar list on its own thread at the
-//! next frame and writes a hello line, one `name<TAB>flags<TAB>value` line per
-//! cvar and an `end <count>` line, then closes. Reading changes nothing in
-//! the game. A game without the pipe (not started by Studio, or a hook from
+//! `\\.\pipe\dodstudio-hl-<pid>-cvars` in every game Studio starts, open only
+//! to the user the game runs as. Opening it is one request: the game reads its
+//! cvar list on its own thread at the next frame and writes a hello line, one
+//! `name<TAB>flags<TAB>value` line per cvar and an `end <count>` line, then
+//! closes. A password-like cvar comes with no value. Reading changes nothing
+//! in the game. A game without the pipe (not started by Studio, or a hook from
 //! before #478) is [`CvarAnswer::NotListening`].
 
-use std::io::Read;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// The game's cvars pipe. Must match `goldsrc-hooks`'
@@ -21,7 +23,8 @@ pub fn cvars_pipe_name(pid: u32) -> String {
 const HELLO: &str = "dodstudio-hooks cvars 1";
 /// The hook's answer when no frame ran in time; must match `cvar_list::BUSY`.
 const BUSY: &str = "busy";
-/// `cvardef.h`'s `FCVAR_PROTECTED`: the hook sends no value for one.
+/// `cvardef.h`'s `FCVAR_PROTECTED`: the hook sets it on every cvar it sends
+/// without a value (a password, or one the game protects).
 const FCVAR_PROTECTED: i32 = 1 << 5;
 
 /// One cvar as the game has it.
@@ -33,7 +36,7 @@ pub struct LiveCvar {
 }
 
 impl LiveCvar {
-    /// A password: the game sent no value.
+    /// A password or protected setting: the game sent no value.
     pub fn is_protected(&self) -> bool {
         self.flags & FCVAR_PROTECTED != 0
     }
@@ -50,98 +53,256 @@ pub enum CvarAnswer {
     Busy,
 }
 
-/// The pipe serves one client at a time and is made again after each, so a
-/// second client gets "busy", or for a moment "not found". Either is tried
-/// again this many times, this far apart.
+/// Why the game's cvars could not be read. Each names the pipe.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CvarAskError {
+    /// The pipe exists but would not open.
+    Open(String, String),
+    /// The read failed before any byte came.
+    Read(String, String),
+    /// Nothing whole came within [`ANSWER_TIMEOUT`].
+    TimedOut(String),
+    /// The answer did not start with the hook's hello line.
+    NotACvarList(String, String),
+    /// The answer stopped before its `end` line.
+    CutShort(String, usize),
+    /// The `end` line's count is not the number of cvars sent.
+    WrongCount(String, String, usize),
+    /// A line is not `name<TAB>flags<TAB>value` (1-based line number).
+    BadLine(String, usize),
+    /// The answer ran past [`MAX_ANSWER_BYTES`].
+    TooLong(String),
+    /// Another process serves the game's pipe name (its pid).
+    WrongServer(String, u32, u32),
+}
+
+impl std::fmt::Display for CvarAskError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::messages::game_remote as m;
+        let text = match self {
+            Self::Open(name, e) => m::could_not_open_pipe(name, e),
+            Self::Read(name, e) => m::could_not_read_pipe(name, e),
+            Self::TimedOut(name) => m::cvar_answer_timed_out(name, ANSWER_TIMEOUT.as_secs()),
+            Self::NotACvarList(name, first) => m::unexpected_cvar_answer(name, first),
+            Self::CutShort(name, got) => m::cvar_answer_cut_short(name, *got),
+            Self::WrongCount(name, said, got) => m::cvar_answer_wrong_count(name, said, *got),
+            Self::BadLine(name, line) => m::cvar_answer_bad_line(name, *line),
+            Self::TooLong(name) => m::cvar_answer_too_long(name, MAX_ANSWER_BYTES),
+            Self::WrongServer(name, pid, server) => m::cvar_pipe_wrong_server(name, *pid, *server),
+        };
+        f.write_str(&text)
+    }
+}
+
+/// A pipe not found is tried again this many times, this far apart (a game
+/// still starting its hook).
 const RETRIES: u32 = 8;
 const RETRY_WAIT: Duration = Duration::from_millis(25);
+/// The pipe serves one client at a time, so a second client gets "busy" while
+/// another is answered; it keeps trying this long (the game's own wait for a
+/// frame, and a second).
+const BUSY_WAIT: Duration = Duration::from_secs(4);
 /// `ERROR_PIPE_BUSY`.
 const ERROR_PIPE_BUSY: i32 = 231;
 /// The game waits up to 3 s for a frame; this covers that and the read.
-const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
+pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most read from the pipe. A game's ~600 cvars come to about 25 KB; the
+/// engine caps a cvar's value at 255 bytes and the hook its list at 8192
+/// cvars, which stays under this.
+pub const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
+/// How long a read left running after the timeout is given to stop.
+const CANCEL_WAIT: Duration = Duration::from_millis(500);
+/// Reader threads running, so a test can see none is left behind.
+static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Asks the game running as `pid` for every cvar. Waits at most
 /// [`ANSWER_TIMEOUT`]; call it off the UI thread.
-pub fn read_cvars(pid: u32) -> Result<CvarAnswer, String> {
+pub fn read_cvars(pid: u32) -> Result<CvarAnswer, CvarAskError> {
     let name = cvars_pipe_name(pid);
     let mut attempt = 0;
+    let started = std::time::Instant::now();
     let pipe = loop {
         match std::fs::OpenOptions::new().read(true).open(&name) {
             Ok(pipe) => break pipe,
             Err(e)
-                if (e.kind() == std::io::ErrorKind::NotFound
-                    || e.raw_os_error() == Some(ERROR_PIPE_BUSY))
-                    && attempt < RETRIES =>
+                if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && started.elapsed() < BUSY_WAIT =>
             {
+                std::thread::sleep(RETRY_WAIT);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < RETRIES => {
                 attempt += 1;
                 std::thread::sleep(RETRY_WAIT);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(CvarAnswer::NotListening);
             }
-            Err(e) => return Err(crate::messages::game_remote::could_not_open_pipe(name, e)),
+            Err(e) => return Err(CvarAskError::Open(name, e.to_string())),
         }
     };
-    // A read on a pipe can't time out by itself: it runs on a thread of its
-    // own, which ends when the game closes its end.
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut pipe = pipe;
-        let mut bytes = Vec::new();
-        let read = pipe.read_to_end(&mut bytes);
-        // A pipe the game disconnected ends in an error rather than at its
-        // end; what came before it is the answer, and the parse below says
-        // whether it is whole.
-        let _ = sender.send(match read {
-            Err(e) if bytes.is_empty() => Err(e),
-            _ => Ok(bytes),
-        });
-    });
-    let bytes = match receiver.recv_timeout(ANSWER_TIMEOUT) {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(e)) => return Err(crate::messages::game_remote::could_not_read_pipe(name, e)),
-        Err(_) => {
-            return Err(crate::messages::game_remote::cvar_answer_timed_out(
-                name,
-                ANSWER_TIMEOUT.as_secs(),
-            ));
-        }
-    };
+    // Any process can make a pipe of that name first; only the game's own
+    // answer is read.
+    if let Some(server) = server_pid(&pipe)
+        && server != pid
+    {
+        return Err(CvarAskError::WrongServer(name, pid, server));
+    }
+    let bytes = read_bounded(pipe, &name, ANSWER_TIMEOUT)?;
     parse_answer(&name, &String::from_utf8_lossy(&bytes))
 }
 
-/// Reads the hook's answer (see the module doc).
-pub fn parse_answer(name: &str, text: &str) -> Result<CvarAnswer, String> {
+/// Reads the whole answer on a thread of its own (a pipe read can't time out
+/// by itself), at most [`MAX_ANSWER_BYTES`] and [`ANSWER_TIMEOUT`]. On a
+/// timeout the read is cancelled and the thread joined, so none is left
+/// behind waiting on a game that never answers.
+fn read_bounded(
+    pipe: std::fs::File,
+    name: &str,
+    timeout: Duration,
+) -> Result<Vec<u8>, CvarAskError> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let reader = {
+        let stop = Arc::clone(&stop);
+        READERS.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let _ = sender.send(read_up_to(pipe, MAX_ANSWER_BYTES, &stop));
+            READERS.fetch_sub(1, Ordering::SeqCst);
+        })
+    };
+    let answer = match receiver.recv_timeout(timeout) {
+        Ok(answer) => answer,
+        Err(_) => {
+            stop.store(true, Ordering::SeqCst);
+            // The cancel can land between two reads; it is sent until the
+            // thread has noticed `stop`.
+            let started = std::time::Instant::now();
+            while !reader.is_finished() && started.elapsed() < CANCEL_WAIT {
+                cancel_read(&reader);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if reader.is_finished() {
+                let _ = reader.join();
+            }
+            return Err(CvarAskError::TimedOut(name.to_string()));
+        }
+    };
+    let _ = reader.join();
+    match answer {
+        ReadOutcome::Whole(bytes) => Ok(bytes),
+        ReadOutcome::TooLong => Err(CvarAskError::TooLong(name.to_string())),
+        ReadOutcome::Failed(e) => Err(CvarAskError::Read(name.to_string(), e)),
+    }
+}
+
+/// What [`read_up_to`] got.
+#[derive(Debug, PartialEq, Eq)]
+enum ReadOutcome {
+    Whole(Vec<u8>),
+    TooLong,
+    Failed(String),
+}
+
+/// Reads `source` to its end, or to `most` bytes and one more (too long), or
+/// until `stop` is set.
+fn read_up_to(mut source: impl std::io::Read, most: usize, stop: &AtomicBool) -> ReadOutcome {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return ReadOutcome::Failed("cancelled".into());
+        }
+        match source.read(&mut chunk) {
+            Ok(0) => return ReadOutcome::Whole(bytes),
+            Ok(n) => {
+                if bytes.len() + n > most {
+                    return ReadOutcome::TooLong;
+                }
+                bytes.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            // A pipe the game closed ends in an error (broken pipe) rather
+            // than at its end; what came before it is the answer, and the
+            // parse says whether it is whole.
+            Err(_) if !bytes.is_empty() => return ReadOutcome::Whole(bytes),
+            Err(e) => return ReadOutcome::Failed(e.to_string()),
+        }
+    }
+}
+
+/// The pid of the process serving the pipe, when Windows can say.
+#[cfg(windows)]
+fn server_pid(pipe: &std::fs::File) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetNamedPipeServerProcessId(pipe: *mut std::ffi::c_void, pid: *mut u32) -> i32;
+    }
+    let mut pid = 0u32;
+    // SAFETY: `pipe` owns the handle; only `pid` is written.
+    let ok = unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) };
+    (ok != 0).then_some(pid)
+}
+
+#[cfg(not(windows))]
+fn server_pid(_pipe: &std::fs::File) -> Option<u32> {
+    None
+}
+
+/// Cancels the blocking read `reader` is in, if any.
+#[cfg(windows)]
+fn cancel_read(reader: &std::thread::JoinHandle<()>) {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;
+    }
+    // SAFETY: the JoinHandle keeps the thread handle open; a thread with no
+    // read pending only makes the call fail.
+    unsafe { CancelSynchronousIo(reader.as_raw_handle()) };
+}
+
+#[cfg(not(windows))]
+fn cancel_read(_reader: &std::thread::JoinHandle<()>) {}
+
+/// Reads the hook's answer (see the module doc). Every line before `end` must
+/// be a cvar line, and `end`'s count must be the number sent.
+pub fn parse_answer(name: &str, text: &str) -> Result<CvarAnswer, CvarAskError> {
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default();
     if first != HELLO {
-        return Err(crate::messages::game_remote::unexpected_cvar_answer(
-            name, first,
-        ));
+        return Err(CvarAskError::NotACvarList(name.into(), first.into()));
     }
     let mut cvars = Vec::new();
-    for line in lines {
+    for (index, line) in lines.enumerate() {
         if line == BUSY && cvars.is_empty() {
             return Ok(CvarAnswer::Busy);
         }
-        if line.starts_with("end ") {
+        if let Some(count) = line.strip_prefix("end ") {
+            if count.parse::<usize>() != Ok(cvars.len()) {
+                return Err(CvarAskError::WrongCount(
+                    name.into(),
+                    line.into(),
+                    cvars.len(),
+                ));
+            }
             return Ok(CvarAnswer::Values(cvars));
         }
         let mut fields = line.splitn(3, '\t');
-        let (Some(cvar), Some(flags), Some(value)) = (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
+        let (Some(cvar), Some(Ok(flags)), Some(value)) = (
+            fields.next().filter(|cvar| !cvar.is_empty()),
+            fields.next().map(str::parse::<i32>),
+            fields.next(),
+        ) else {
+            // +2: line 1 is the hello.
+            return Err(CvarAskError::BadLine(name.into(), index + 2));
         };
         cvars.push(LiveCvar {
             name: cvar.to_string(),
-            flags: flags.parse().unwrap_or(0),
+            flags,
             value: value.to_string(),
         });
     }
-    Err(crate::messages::game_remote::cvar_answer_cut_short(
-        name,
-        cvars.len(),
-    ))
+    Err(CvarAskError::CutShort(name.into(), cvars.len()))
 }
 
 #[cfg(test)]
@@ -184,13 +345,142 @@ mod tests {
 
     #[test]
     fn a_cut_short_or_foreign_answer_is_an_error() {
-        assert!(parse_answer("p", "dodstudio-hooks cvars 1\nr_decals\t1\t4096\n").is_err());
-        assert!(parse_answer("p", "hello\nend 0\n").is_err());
+        assert_eq!(
+            parse_answer("p", "dodstudio-hooks cvars 1\nr_decals\t1\t4096\n"),
+            Err(CvarAskError::CutShort("p".into(), 1))
+        );
+        assert!(matches!(
+            parse_answer("p", "hello\nend 0\n"),
+            Err(CvarAskError::NotACvarList(..))
+        ));
         assert!(parse_answer("p", "").is_err());
+    }
+
+    #[test]
+    fn an_end_line_that_miscounts_is_an_error() {
+        // A dropped line in the middle would otherwise pass as a whole list.
+        assert_eq!(
+            parse_answer("p", "dodstudio-hooks cvars 1\na\t0\t1\nend 2\n"),
+            Err(CvarAskError::WrongCount("p".into(), "end 2".into(), 1))
+        );
+        assert!(parse_answer("p", "dodstudio-hooks cvars 1\nend x\n").is_err());
+    }
+
+    #[test]
+    fn a_line_that_is_not_a_cvar_is_an_error() {
+        for bad in ["no tabs", "a\tnot a number\tv", "\t0\tv", "a\t0"] {
+            let text = format!("dodstudio-hooks cvars 1\nok\t0\t1\n{bad}\nend 2\n");
+            assert_eq!(
+                parse_answer("p", &text),
+                Err(CvarAskError::BadLine("p".into(), 3)),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_read_stops_past_the_ceiling() {
+        let stop = AtomicBool::new(false);
+        let big = vec![b'a'; 100];
+        assert_eq!(read_up_to(&big[..], 99, &stop), ReadOutcome::TooLong);
+        assert_eq!(
+            read_up_to(&big[..], 100, &stop),
+            ReadOutcome::Whole(big.clone())
+        );
+    }
+
+    #[test]
+    fn a_stopped_read_ends() {
+        let stop = AtomicBool::new(true);
+        assert!(matches!(
+            read_up_to(&b"abc"[..], 10, &stop),
+            ReadOutcome::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn every_error_names_the_pipe() {
+        for e in [
+            CvarAskError::TimedOut("PIPE".into()),
+            CvarAskError::TooLong("PIPE".into()),
+            CvarAskError::WrongServer("PIPE".into(), 1, 2),
+            CvarAskError::BadLine("PIPE".into(), 3),
+        ] {
+            assert!(e.to_string().contains("PIPE"), "{e}");
+        }
+        assert!(
+            CvarAskError::TimedOut("p".into())
+                .to_string()
+                .contains(&ANSWER_TIMEOUT.as_secs().to_string())
+        );
     }
 
     #[test]
     fn a_game_with_no_pipe_is_reported_as_not_listening() {
         assert_eq!(read_cvars(u32::MAX - 7), Ok(CvarAnswer::NotListening));
+    }
+}
+
+/// Real pipes: a server that never writes, and one made by the wrong process.
+#[cfg(all(test, windows))]
+mod pipe_tests {
+    use super::*;
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateNamedPipeW(
+            name: *const u16,
+            open_mode: u32,
+            pipe_mode: u32,
+            max_instances: u32,
+            out_size: u32,
+            in_size: u32,
+            timeout: u32,
+            security: *mut std::ffi::c_void,
+        ) -> *mut std::ffi::c_void;
+    }
+
+    fn make_pipe(name: &str) -> OwnedHandle {
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // PIPE_ACCESS_OUTBOUND, byte mode, one instance.
+        // SAFETY: `wide` is a NUL-ended name; no security attributes.
+        let handle = unsafe {
+            CreateNamedPipeW(wide.as_ptr(), 2, 0, 1, 4096, 4096, 0, std::ptr::null_mut())
+        };
+        assert!(!handle.is_null() && handle as isize != -1, "pipe not made");
+        // SAFETY: a fresh, valid handle this test owns.
+        unsafe { OwnedHandle::from_raw_handle(handle) }
+    }
+
+    #[test]
+    fn a_pipe_another_process_serves_is_not_read() {
+        // This test process makes the pipe for a pid that isn't its own.
+        let pid = std::process::id().wrapping_add(4);
+        let _server = make_pipe(&cvars_pipe_name(pid));
+        assert_eq!(
+            read_cvars(pid),
+            Err(CvarAskError::WrongServer(
+                cvars_pipe_name(pid),
+                pid,
+                std::process::id()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_game_that_never_answers_times_out_and_leaves_no_read_running() {
+        let name = cvars_pipe_name(std::process::id().wrapping_add(8));
+        let _server = make_pipe(&name);
+        let pipe = std::fs::OpenOptions::new().read(true).open(&name).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            read_bounded(pipe, &name, Duration::from_millis(200)),
+            Err(CvarAskError::TimedOut(name.clone()))
+        );
+        assert!(started.elapsed() < Duration::from_millis(200) + CANCEL_WAIT);
+        // The blocked read was cancelled and its thread joined. Only this
+        // test reaches read_bounded with a pipe that stays open.
+        assert_eq!(READERS.load(Ordering::SeqCst), 0);
     }
 }

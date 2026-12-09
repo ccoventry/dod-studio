@@ -42,6 +42,26 @@ pub fn cvar_answer_timed_out(name: impl Display, seconds: u64) -> String {
     format!("{name} sent no cvar list within {seconds} s")
 }
 
+/// The game's cvar answer ran past the most Studio reads.
+pub fn cvar_answer_too_long(name: impl Display, most: usize) -> String {
+    format!("{name} sent more than {most} bytes, more than a cvar list holds")
+}
+
+/// The game's cvar answer counted a different number of cvars than it sent.
+pub fn cvar_answer_wrong_count(name: impl Display, said: &str, got: usize) -> String {
+    format!("{name} sent {got} cvar(s) but its end line says {said:?}")
+}
+
+/// A line of the game's cvar answer is not `name<TAB>flags<TAB>value`.
+pub fn cvar_answer_bad_line(name: impl Display, line: usize) -> String {
+    format!("{name} sent a line Studio can't read (line {line})")
+}
+
+/// The pipe is served by a process other than the game asked.
+pub fn cvar_pipe_wrong_server(name: impl Display, pid: u32, server: u32) -> String {
+    format!("{name} is served by process {server}, not the game ({pid}); not read")
+}
+
 /// The command could not be written to the game's pipe.
 pub fn could_not_write_to_pipe(name: impl Display, err: impl Display) -> String {
     format!("could not write to {name}: {err}")

@@ -105,6 +105,8 @@ export function describeSource(v, cvar) {
       return STRINGS.CFG.sourceExec(v.file, v.line);
     case 'initial':
       return STRINGS.CFG.SOURCE_INITIAL;
+    case 'studioSettings':
+      return STRINGS.CFG.sourceStudioSettings(v.line);
     case 'app':
       return STRINGS.CFG.sourceApp(STRINGS.CFG.SETTING_FOR_CVAR[cvar.toLowerCase()] || STRINGS.CFG.UNKNOWN_SETTING);
     case 'before':

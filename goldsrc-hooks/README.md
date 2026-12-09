@@ -321,11 +321,15 @@ is the complete list):
   `native/src/obs/pipe_tail.rs`.
 - **Setting values to Studio** (on with the command pipe): a third pipe,
   `\\.\pipe\dodstudio-hl-<pid>-cvars`, answers each connection with every
-  cvar and its value, read on the engine's thread at the next frame from
-  `cl_enginefunc_t` slot 101 (no per-build address; checked by
-  `tools/verify_cmd_list_slots.py`). Capture > Commands' Show Setting Values
-  lists them (issue #478). Reading changes nothing in the game; a password
-  cvar is sent without its value. `GOLDSRC_HOOKS_REMOTE=0` turns it off too.
+  cvar and its value, read on the engine's thread at the next `HUD_Frame`
+  from `cl_enginefunc_t` slot 101 (no per-build address; checked on both
+  `hw.dll`s and build 7561's by `tools/verify_cmd_list_slots.py`). Under the
+  fallback timer nothing is read and Studio is told the game is busy.
+  Capture > Commands' Show Setting Values lists them (issue #478). Reading
+  changes nothing in the game. A cvar whose name holds `password` or `rcon`,
+  or that the game flags protected or privileged, is sent without its value.
+  Only the game's own user and SYSTEM may open the pipe (`src/pipe_security.rs`).
+  `GOLDSRC_HOOKS_REMOTE=0` turns it off too.
   See `src/cvar_list.rs` and `native/src/sys/game_cvars.rs`.
 - **Batch end without Studio** (with the events pipe): if a batch's
   `BATCH_COMPLETE` goes by and no Studio is reading the events pipe five
@@ -431,7 +435,8 @@ before it takes a lock, then holds it for one store:
   second writer would break that). The engine thread's blocking takes are on events (a command, a demo picked, a folder listed, a table
   change), where the wait is at most the worker's one store.
 - **Threads that share no lock with the frame path:** the pipe servers
-  (`remote`, `events`: channels), the hang watchdog, the frame-times writer,
+  (`remote`, `events`, `cvar_list`: channels and atomics; `cvar_list`'s
+  watcher only cancels its server's blocked write), the hang watchdog, the frame-times writer,
   the rosters fill, the damaged-demo walk and tell, the DllMain worker
   (`lib.rs`), the protocol-47 answer reader (`old_protocol`), and
   `debug::report`, which any thread may call (one append, no lock).

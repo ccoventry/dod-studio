@@ -5334,6 +5334,12 @@ input.field-invalid { border-color: var(--danger-light); }
   font-size: 11px;
 }
 
+/* What a capture batch sets, under the source of the current value (#478). */
+.setting-values-batch {
+  opacity: 0.75;
+  font-size: 11px;
+}
+
 .setting-values-count,
 .setting-values-not-settings {
   font-size: 12px;

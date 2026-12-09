@@ -10,11 +10,12 @@
 //! lists state a value for it.
 //!
 //! Read-only: nothing here writes a config file or sets anything in the game.
+//! A password's value is never listed ([`is_secret_name`]).
 
 use serde::{Deserialize, Serialize};
 
 use crate::game_config::cfg_report::{CfgReportRequest, StatedForView, ValueSourceRow};
-use crate::game_config::cfg_scan::{StatedValue, ValueSource, same_value};
+use crate::game_config::cfg_scan::{StatedValue, same_value};
 use crate::sys::game_cvars::{CvarAnswer, LiveCvar};
 
 /// One setting.
@@ -23,19 +24,34 @@ use crate::sys::game_cvars::{CvarAnswer, LiveCvar};
 pub struct SettingValueRow {
     pub name: String,
     /// The game's value (live), or the value in effect when a highlight
-    /// records (from files). `None` for a password the game didn't send.
+    /// records (from files). `None` for a password or protected setting.
     pub value: Option<String>,
-    /// A password (`FCVAR_PROTECTED`): its value is never shown.
+    /// A password or protected setting ([`is_secret_name`], or flagged so
+    /// by the game): no value of it is listed anywhere in the row.
     pub protected: bool,
     /// Every value the configs and Studio's lists state, in the order the
     /// engine runs them; Scheduled `After`s last. Empty when nothing does.
     pub stated: Vec<ValueSourceRow>,
-    /// The stated value in effect when a highlight records: the last one
-    /// before it.
+    /// Where the value shown came from. Live: the last stated source whose
+    /// value is the game's; `None` when none is. From files: the last value
+    /// stated before a highlight, the one it records at.
     pub applies: Option<ValueSourceRow>,
-    /// Live only: the game's value is not what the last config line that
-    /// sets it says, so a bind, the console or a later `exec` changed it.
-    pub changed_since_configs: bool,
+    /// Live only: what a capture batch sets this to (the last value stated
+    /// before a highlight), when that is not [`Self::applies`].
+    pub batch_sets: Option<ValueSourceRow>,
+    /// Live only: configs or lists state this setting, and none of their
+    /// values is the game's, so something else changed it: a bind, the
+    /// console, or a file DoD Studio doesn't read.
+    pub changed_in_game: bool,
+}
+
+/// Whether a setting is a password by its name: `password`, `rcon_password`,
+/// `sv_password` and anything else naming a password or rcon. The game
+/// flags only some of them (`FCVAR_PROTECTED`), so the name decides too.
+/// Must match `goldsrc-hooks`' `cvar_list::is_secret_name`.
+pub fn is_secret_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("password") || name.contains("rcon")
 }
 
 /// Why the values came from the files although a game is running.
@@ -44,6 +60,11 @@ pub struct SettingValueRow {
 pub enum NotLive {
     /// The running game is another install's.
     OtherInstall,
+    /// No `hl.exe` is set in Configuration, so no game is asked.
+    NoPath,
+    /// Windows didn't say which install the running game is (it runs
+    /// elevated?), so it isn't asked.
+    UnknownInstall,
     /// The game wasn't started by Studio, or its hook is older than #478.
     NotListening,
     /// The game ran no frame in time (a map loading).
@@ -75,19 +96,20 @@ pub struct SettingValues {
     pub not_settings: Vec<String>,
 }
 
-/// The last value a config file states (not an Initial `exec`'s file: that
-/// runs only in a batch).
-fn last_config_value(values: &[StatedValue]) -> Option<&str> {
-    values
-        .iter()
-        .rfind(|v| matches!(v.source, ValueSource::Config { .. }))
-        .map(|v| v.value.as_str())
+/// A stated value as the row lists it: without its value when the setting
+/// is a secret.
+fn source_row(v: &StatedValue, secret: bool) -> ValueSourceRow {
+    let mut row = ValueSourceRow::from(v);
+    if secret {
+        row.value.clear();
+    }
+    row
 }
 
-fn stated_rows(pool: &[StatedValue], afters: &[&StatedValue]) -> Vec<ValueSourceRow> {
+fn stated_rows(pool: &[StatedValue], afters: &[&StatedValue], secret: bool) -> Vec<ValueSourceRow> {
     pool.iter()
         .chain(afters.iter().copied())
-        .map(ValueSourceRow::from)
+        .map(|v| source_row(v, secret))
         .collect()
 }
 
@@ -133,18 +155,58 @@ pub(crate) fn rows_from_files(view: &StatedForView) -> Vec<SettingValueRow> {
         .map(|name| {
             let (pool, afters) = stated_for(view, name);
             let applies = pool.last().or(afters.last().copied());
+            let secret = is_secret_name(name);
             SettingValueRow {
                 name: name.to_string(),
-                value: applies.map(|v| v.value.clone()),
-                protected: false,
-                stated: stated_rows(pool, &afters),
-                applies: applies.map(ValueSourceRow::from),
-                changed_since_configs: false,
+                value: applies.filter(|_| !secret).map(|v| v.value.clone()),
+                protected: secret,
+                stated: stated_rows(pool, &afters, secret),
+                applies: applies.map(|v| source_row(v, secret)),
+                batch_sets: None,
+                changed_in_game: false,
             }
         })
         .collect();
     sort_rows(&mut rows);
     rows
+}
+
+/// Where a live value came from ([`attribute`]).
+struct Attribution<'a> {
+    /// The last stated source, in run order, whose value is the game's.
+    now: Option<&'a StatedValue>,
+    /// What a batch sets, when that is not `now`.
+    batch: Option<&'a StatedValue>,
+    /// Something states it and none of those values is the game's.
+    changed: bool,
+}
+
+/// Attributes the game's `live` value (`None` for a secret) to the sources
+/// that state the setting: `pool` (run order up to a highlight) then
+/// `afters`.
+fn attribute<'a>(
+    live: Option<&str>,
+    pool: &'a [StatedValue],
+    afters: &[&'a StatedValue],
+) -> Attribution<'a> {
+    let batch_value = pool.last();
+    let Some(live) = live else {
+        return Attribution {
+            now: None,
+            batch: batch_value,
+            changed: false,
+        };
+    };
+    let now = pool
+        .iter()
+        .chain(afters.iter().copied())
+        .rfind(|v| same_value(&v.value, live));
+    let stated = !pool.is_empty() || !afters.is_empty();
+    Attribution {
+        now,
+        batch: batch_value.filter(|b| now.is_none_or(|n| !std::ptr::eq(*b, n))),
+        changed: stated && now.is_none(),
+    }
 }
 
 /// The view from the game: one row per cvar it has, with what the files say
@@ -162,22 +224,17 @@ pub(crate) fn rows_from_game(
         .iter()
         .map(|cvar| {
             let (pool, afters) = stated_for(view, &cvar.name);
-            let protected = cvar.is_protected();
+            let protected = cvar.is_protected() || is_secret_name(&cvar.name);
             let value = (!protected).then(|| cvar.value.clone());
-            let changed_since_configs = match (&value, last_config_value(pool)) {
-                (Some(live), Some(config)) => !same_value(live, config),
-                _ => false,
-            };
+            let attribution = attribute(value.as_deref(), pool, &afters);
             SettingValueRow {
                 name: cvar.name.clone(),
                 value,
                 protected,
-                stated: stated_rows(pool, &afters),
-                applies: pool
-                    .last()
-                    .or(afters.last().copied())
-                    .map(ValueSourceRow::from),
-                changed_since_configs,
+                stated: stated_rows(pool, &afters, protected),
+                applies: attribution.now.map(|v| source_row(v, protected)),
+                batch_sets: attribution.batch.map(|v| source_row(v, protected)),
+                changed_in_game: attribution.changed,
             }
         })
         .collect();
@@ -200,15 +257,40 @@ enum Asked {
     NotLive(NotLive, Option<String>),
 }
 
-/// Whether a running game's image is the configured `hl.exe`. A game whose
-/// image Windows didn't give is asked anyway: its answer is still the game's.
-fn same_install(exe: Option<&str>, hl_path: &str) -> bool {
-    let Some(exe) = exe else {
-        return true;
-    };
+/// Whether a running game's image is the configured `hl.exe`.
+fn same_install(exe: &str, hl_path: &str) -> bool {
+    let wanted = hl_path.trim().trim_matches('"');
     let canonical = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
-    canonical(exe) == canonical(hl_path.trim().trim_matches('"'))
-        || exe.eq_ignore_ascii_case(hl_path.trim().trim_matches('"'))
+    canonical(exe) == canonical(wanted) || exe.eq_ignore_ascii_case(wanted)
+}
+
+/// Which running games to ask: those whose image is the configured `hl.exe`.
+/// `Err` says why none is asked although games run: no path set, a game
+/// whose image Windows withholds (it may be another install's), or only
+/// other installs' games.
+fn games_to_ask(
+    games: &[crate::patch::launch_settings::RunningGame],
+    hl_path: &str,
+) -> Result<Vec<u32>, NotLive> {
+    if hl_path.trim().trim_matches('"').is_empty() {
+        return Err(NotLive::NoPath);
+    }
+    let ours: Vec<u32> = games
+        .iter()
+        .filter(|g| {
+            g.exe
+                .as_deref()
+                .is_some_and(|exe| same_install(exe, hl_path))
+        })
+        .map(|g| g.pid)
+        .collect();
+    if !ours.is_empty() {
+        Ok(ours)
+    } else if games.iter().any(|g| g.exe.is_none()) {
+        Err(NotLive::UnknownInstall)
+    } else {
+        Err(NotLive::OtherInstall)
+    }
 }
 
 /// Asks each running game of the configured install, first answer wins.
@@ -217,24 +299,52 @@ fn ask_games(hl_path: &str) -> Asked {
     if games.is_empty() {
         return Asked::NoGame;
     }
-    let ours: Vec<u32> = games
-        .iter()
-        .filter(|g| same_install(g.exe.as_deref(), hl_path))
-        .map(|g| g.pid)
-        .collect();
-    if ours.is_empty() {
-        return Asked::NotLive(NotLive::OtherInstall, None);
-    }
+    let ours = match games_to_ask(&games, hl_path) {
+        Ok(ours) => ours,
+        Err(why) => return Asked::NotLive(why, None),
+    };
     let mut why = (NotLive::NotListening, None);
     for pid in ours {
         match crate::sys::game_cvars::read_cvars(pid) {
             Ok(CvarAnswer::Values(cvars)) => return Asked::Live(pid, cvars),
             Ok(CvarAnswer::NotListening) => {}
             Ok(CvarAnswer::Busy) => why = (NotLive::Busy, None),
-            Err(e) => why = (NotLive::Failed, Some(e)),
+            Err(e) => why = (NotLive::Failed, Some(e.to_string())),
         }
     }
     Asked::NotLive(why.0, why.1)
+}
+
+/// The most of the in-game window's saved settings file read.
+const MAX_STUDIO_SETTINGS_BYTES: u64 = 64 * 1024;
+
+/// The in-game DoD Studio window's saved settings (`name value` per line,
+/// with its line number), from `<mod>_addon/dodstudio_ui/settings.cfg`, or
+/// `<mod>/dodstudio_ui/settings.cfg` without one, as the hook picks
+/// (`studio_panel::res_dir`). Read-only; empty when there is none.
+pub(crate) fn studio_settings(mod_dir: &std::path::Path) -> Vec<(String, String, usize)> {
+    const FILE: [&str; 2] = ["dodstudio_ui", "settings.cfg"];
+    let addon = mod_dir.file_name().and_then(|name| {
+        let parent = mod_dir.parent()?;
+        Some(parent.join(format!("{}_addon", name.to_string_lossy())))
+    });
+    let path = addon
+        .map(|a| a.join(FILE[0]).join(FILE[1]))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| mod_dir.join(FILE[0]).join(FILE[1]));
+    if std::fs::metadata(&path).map_or(true, |m| m.len() > MAX_STUDIO_SETTINGS_BYTES) {
+        return Vec::new();
+    }
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let (name, value) = crate::game_config::cfg_scan::assigned_cvar(line)?;
+            Some((name, value, index + 1))
+        })
+        .collect()
 }
 
 /// The view for `request`: live when a game of the configured install answers,

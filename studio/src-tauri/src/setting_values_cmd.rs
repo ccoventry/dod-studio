@@ -45,20 +45,20 @@ pub async fn setting_values(
 
 /// The activity-log line for a finished view.
 fn outcome_line(view: &SettingValues, ms: u128) -> String {
-    use crate::messages::setting_values::{listed_from_files, listed_live, not_live};
+    use crate::messages::setting_values as m;
     if let (true, Some(pid)) = (view.live, view.pid) {
-        return listed_live(view.rows.len(), pid, ms);
+        return m::listed_live(view.rows.len(), pid, ms);
     }
     let why = match view.not_live {
         None => String::new(),
-        Some(NotLive::OtherInstall) => not_live("it is another install's game"),
-        Some(NotLive::NotListening) => {
-            not_live("it was not started by Studio, or its hook DLL is older")
-        }
-        Some(NotLive::Busy) => not_live("it ran no frame within 3 s"),
-        Some(NotLive::Failed) => not_live(view.error.as_deref().unwrap_or("unknown error")),
+        Some(NotLive::OtherInstall) => m::not_asked(m::OTHER_INSTALL),
+        Some(NotLive::NoPath) => m::not_asked(m::NO_PATH),
+        Some(NotLive::UnknownInstall) => m::not_asked(m::UNKNOWN_INSTALL),
+        Some(NotLive::NotListening) => m::no_answer(m::NOT_LISTENING),
+        Some(NotLive::Busy) => m::no_answer(m::BUSY),
+        Some(NotLive::Failed) => m::no_answer(view.error.as_deref().unwrap_or(m::UNKNOWN_ERROR)),
     };
-    listed_from_files(view.rows.len(), why, ms)
+    m::listed_from_files(view.rows.len(), why, ms)
 }
 
 #[cfg(test)]
@@ -79,6 +79,12 @@ mod tests {
         };
         let line = outcome_line(&busy, 3);
         assert!(line.contains("from the config files") && line.contains("no frame"));
+        assert!(line.contains("asked, no values"), "{line}");
+        let no_path = SettingValues {
+            not_live: Some(NotLive::NoPath),
+            ..SettingValues::default()
+        };
+        assert!(outcome_line(&no_path, 3).contains("not asked: no hl.exe"));
         let closed = outcome_line(&SettingValues::default(), 3);
         assert!(!closed.contains("game running"));
     }

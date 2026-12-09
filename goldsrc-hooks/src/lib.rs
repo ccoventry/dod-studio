@@ -420,6 +420,7 @@ mod panic_log;
 mod particle_hide;
 mod patch;
 mod pe;
+mod pipe_security;
 mod player_crosshair;
 mod player_info;
 mod player_names;

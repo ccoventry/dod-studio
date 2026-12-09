@@ -10,26 +10,33 @@
 //! ## How
 //!
 //! A background thread serves an outbound named pipe,
-//! `\\.\pipe\dodstudio-hl-<pid>-cvars` ([`cvars_pipe_name`]). Each client that
-//! connects is one request: the thread raises [`WANTED`] and waits for the
-//! engine's thread to answer. [`poll`], from `commands::poll` on that thread,
-//! walks the engine's cvar list and hands the lines back over a channel, so the
-//! list is only ever read on the thread that changes it (a cvar's value string
-//! is freed and replaced whenever it is set). The pipe thread then writes
+//! `\\.\pipe\dodstudio-hl-<pid>-cvars` ([`cvars_pipe_name`]), one instance
+//! made once and reconnected after each client. Each client that connects is
+//! one request: the thread raises [`WANTED`] and waits for the engine's
+//! thread to answer. [`poll`], from `commands::poll`, walks the engine's cvar
+//! list and hands the lines back over a channel, and only when it runs from
+//! `HUD_Frame` on the engine's own thread: a cvar's value string is freed and
+//! replaced whenever it is set, on that thread, so no other thread reads it.
+//! Under the fallback timer thread (`HUD_Frame` never hooked) nothing is
+//! read and Studio is told the game is busy. The pipe thread then writes
 //! [`HELLO`], one line per cvar ([`wire_line`]) and an `end <count>` line, and
-//! closes the connection. A frame that never comes (a map loading) times the
-//! request out after [`ANSWER_WAIT`]; the client then gets [`BUSY`] instead.
+//! disconnects once the client has read it all. A frame that never comes (a
+//! map loading) times the request out after [`ANSWER_WAIT`]; the client then
+//! gets [`BUSY`] instead. A client that stops reading is cut off after
+//! [`CLIENT_WAIT`].
 //!
 //! The list head is `cl_enginefunc_t` slot 101 (`pfnGetFirstCvarPtr`), and each
 //! node is the SDK's `cvar_t`: no per-build offset.
-//! `tools/verify_cmd_list_slots.py` checks the slot and the layout against both
-//! `hw.dll`s.
+//! `tools/verify_cmd_list_slots.py` checks the slot and the layout against
+//! both `hw.dll`s and build 7561's.
 //!
 //! Reading changes nothing in the game: nothing is drawn, played or set.
-//! A cvar flagged `FCVAR_PROTECTED` (a password) is listed without its value.
-//! Same access rules as the other pipes (`remote.rs`): no remote clients, the
-//! default security descriptor. Off with `GOLDSRC_HOOKS_REMOTE=0`, like the
-//! command pipe: both are Studio talking to the game.
+//! A password-like cvar ([`is_secret_name`]) and one the game flags
+//! `FCVAR_PROTECTED` or `FCVAR_PRIVILEGED` (`rcon_password`) goes on the wire
+//! without its value, flagged `FCVAR_PROTECTED`. The pipe refuses remote
+//! clients, and its DACL lets only the game's own user and SYSTEM open it
+//! (`pipe_security`). Off with `GOLDSRC_HOOKS_REMOTE=0`, like the command
+//! pipe: both are Studio talking to the game.
 
 // The pipe itself is 32-bit only; a host build compiles the rest for the tests.
 #![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
@@ -46,11 +53,14 @@ use crate::engine::{self, ClEngineFuncsPartial};
 /// `cmd_list`'s `pfnGetFirstCmdFunctionHandle`.
 const SLOT_GET_FIRST_CVAR_PTR: usize = 101;
 
-/// The list is several hundred cvars; this only stops a corrupted one looping.
+/// The list is several hundred cvars; this many nodes stops a corrupted or
+/// looping one.
 const MAX_CVARS: usize = 8192;
 
-/// `cvardef.h`'s `FCVAR_PROTECTED`: a password, whose value is not sent.
+/// `cvardef.h`'s `FCVAR_PROTECTED`: sent on every cvar whose value is held back.
 const FCVAR_PROTECTED: i32 = 1 << 5;
+/// `cvardef.h`'s `FCVAR_PRIVILEGED`, which `rcon_password` carries.
+const FCVAR_PRIVILEGED: i32 = 1 << 10;
 
 /// The first line of every answer.
 pub const HELLO: &str = "dodstudio-hooks cvars 1";
@@ -58,6 +68,10 @@ pub const HELLO: &str = "dodstudio-hooks cvars 1";
 pub const BUSY: &str = "busy";
 /// How long the pipe thread waits for a frame to read the list.
 const ANSWER_WAIT: Duration = Duration::from_secs(3);
+/// How long a client has to read a whole answer before it is cut off.
+const CLIENT_WAIT: Duration = Duration::from_secs(5);
+/// The least time between two "sent" lines in the hook log.
+const LOG_EVERY: Duration = Duration::from_secs(30);
 
 /// The request the engine's thread should answer next; 0 for none.
 static WANTED: AtomicU32 = AtomicU32::new(0);
@@ -83,23 +97,61 @@ pub fn cvars_pipe_name(pid: u32) -> String {
     format!(r"\\.\pipe\dodstudio-hl-{pid}-cvars")
 }
 
+/// Whether a cvar is a password by its name: `password`, `rcon_password`,
+/// `sv_password` and anything else naming a password or rcon. The game flags
+/// only some of them, so the name decides too. Must match `native`'s
+/// `values_view::is_secret_name`.
+pub fn is_secret_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("password") || name.contains("rcon")
+}
+
 /// One cvar on the wire: `name<TAB>flags<TAB>value`. A name holding
 /// whitespace or a control character is not a cvar anyone could type, and is
 /// left out; a value's control characters become spaces, so one cvar is
-/// always one line. A protected cvar's value is left empty.
+/// always one line. A secret's value is left empty and its flags carry
+/// `FCVAR_PROTECTED`.
 pub fn wire_line(name: &str, flags: i32, value: &str) -> Option<String> {
     if name.is_empty() || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
-    let value: String = if flags & FCVAR_PROTECTED != 0 {
-        String::new()
-    } else {
-        value
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect()
-    };
+    if flags & (FCVAR_PROTECTED | FCVAR_PRIVILEGED) != 0 || is_secret_name(name) {
+        return Some(format!("{name}\t{}\t", flags | FCVAR_PROTECTED));
+    }
+    let value: String = value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     Some(format!("{name}\t{flags}\t{value}"))
+}
+
+/// The wire lines of the list starting at `first`, at most [`MAX_CVARS`]
+/// nodes (named or not) followed.
+///
+/// # Safety
+/// `first` is null or the head of a list of live `cvar_t`s whose strings are
+/// null or NUL-terminated, read on the thread that changes them.
+unsafe fn lines_from(first: *const Cvar) -> Vec<String> {
+    let text = |p: *const c_char| {
+        // Safety: the caller's promise.
+        (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy())
+    };
+    let mut lines = Vec::new();
+    let mut node = first;
+    let mut visited = 0;
+    while !node.is_null() && visited < MAX_CVARS {
+        visited += 1;
+        // Safety: the caller's promise.
+        let cvar = unsafe { &*node };
+        if let Some(name) = text(cvar.name) {
+            let value = text(cvar.string).unwrap_or_default();
+            if let Some(line) = wire_line(&name, cvar.flags, &value) {
+                lines.push(line);
+            }
+        }
+        node = cvar.next;
+    }
+    lines
 }
 
 /// Every cvar the engine has, as wire lines, in the list's order. `None`
@@ -117,37 +169,26 @@ fn read_all() -> Option<Vec<String>> {
         let get_first: GetFirstCvarFn = std::mem::transmute(slot);
         get_first()
     };
-    let text = |p: *const c_char| {
-        // Safety: a NUL-terminated string the engine owns; read on its thread.
-        (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy())
-    };
-    let mut lines = Vec::new();
-    let mut node = first;
-    while !node.is_null() && lines.len() < MAX_CVARS {
-        // Safety: a live node of the engine's list, read on the engine's
-        // thread, which is the only one that changes it.
-        let cvar = unsafe { &*node };
-        if let Some(name) = text(cvar.name) {
-            let value = text(cvar.string).unwrap_or_default();
-            if let Some(line) = wire_line(&name, cvar.flags, &value) {
-                lines.push(line);
-            }
-        }
-        node = cvar.next;
-    }
-    Some(lines)
+    // Safety: the engine's own list, read from `poll` on its thread only.
+    Some(unsafe { lines_from(first) })
 }
 
-/// Answers Studio's request, if one waits. From `commands::poll`, on the
-/// engine's thread; one atomic load when nothing is asked.
+/// The request to answer now, taken from `wanted`, if one waits and this runs
+/// on the engine's thread. Off it, the request stays for the pipe thread to
+/// time out and answer [`BUSY`].
+fn take_request(wanted: &AtomicU32, on_engine_thread: bool) -> Option<u32> {
+    if !on_engine_thread || wanted.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    Some(wanted.swap(0, Ordering::AcqRel)).filter(|&id| id != 0)
+}
+
+/// Answers Studio's request, if one waits. From `commands::poll`; one atomic
+/// load when nothing is asked, and nothing read unless `HUD_Frame` drives it.
 pub fn poll() {
-    if WANTED.load(Ordering::Relaxed) == 0 {
+    let Some(id) = take_request(&WANTED, engine::hud_frame_driving()) else {
         return;
-    }
-    let id = WANTED.swap(0, Ordering::AcqRel);
-    if id == 0 {
-        return;
-    }
+    };
     let Some(answers) = ANSWERS.get() else {
         return;
     };
@@ -162,6 +203,12 @@ pub fn start() {
         return;
     }
     if !crate::remote::ENABLED.load(Ordering::Relaxed) {
+        // Safety: plain logging.
+        unsafe {
+            crate::debug::report(
+                "cvars: off (GOLDSRC_HOOKS_REMOTE=0); Studio lists values from the config files",
+            )
+        };
         return;
     }
     let (sender, receiver) = channel();
@@ -169,7 +216,10 @@ pub fn start() {
         return;
     }
     #[cfg(target_arch = "x86")]
-    std::thread::spawn(move || server::serve(receiver));
+    {
+        let serving = std::thread::spawn(move || server::serve(receiver));
+        std::thread::spawn(move || server::watch(serving));
+    }
     #[cfg(not(target_arch = "x86"))]
     drop(receiver);
 }
@@ -193,24 +243,88 @@ fn answer_for(
     }
 }
 
+/// When to write the "sent" line: the first answer, then at most one per
+/// [`LOG_EVERY`], saying how many went unlogged in between.
+#[derive(Default)]
+struct SentLog {
+    last: Option<std::time::Instant>,
+    quiet: u32,
+}
+
+impl SentLog {
+    /// The line to log for an answer of `count` cvars sent `now`, if any.
+    fn line(&mut self, count: usize, now: std::time::Instant) -> Option<String> {
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < LOG_EVERY)
+        {
+            self.quiet += 1;
+            return None;
+        }
+        let line = match self.quiet {
+            0 => format!("cvars: sent Studio {count} cvar value(s)"),
+            quiet => format!(
+                "cvars: sent Studio {count} cvar value(s) ({quiet} more answer(s) since the last line)"
+            ),
+        };
+        self.last = Some(now);
+        self.quiet = 0;
+        Some(line)
+    }
+}
+
+/// The whole answer to one request.
+fn reply_text(lines: Option<&[String]>) -> String {
+    let Some(lines) = lines else {
+        return format!("{HELLO}\n{BUSY}\n");
+    };
+    let mut text = String::with_capacity(32 * (lines.len() + 2));
+    text.push_str(HELLO);
+    text.push('\n');
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    text.push_str(&format!("end {}\n", lines.len()));
+    text
+}
+
 #[cfg(target_arch = "x86")]
 mod server {
-    use std::sync::atomic::Ordering;
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc::Receiver;
+    use std::time::Instant;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FlushFileBuffers, PIPE_ACCESS_OUTBOUND, WriteFile,
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_OUTBOUND, WriteFile,
     };
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
-    use super::{ANSWER_WAIT, BUSY, HELLO, WANTED, answer_for, cvars_pipe_name};
+    use super::{
+        ANSWER_WAIT, CLIENT_WAIT, SentLog, WANTED, answer_for, cvars_pipe_name, reply_text,
+    };
+
+    /// When the client being answered must have read it all, in ms after
+    /// [`epoch`]; 0 while no answer is being sent.
+    static CUT_OFF_AT: AtomicU64 = AtomicU64::new(0);
+
+    fn epoch() -> Instant {
+        static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        *EPOCH.get_or_init(Instant::now)
+    }
+
+    fn now_ms() -> u64 {
+        epoch().elapsed().as_millis() as u64
+    }
 
     fn write_all(pipe: HANDLE, text: &str) -> bool {
         let mut rest = text.as_bytes();
@@ -234,36 +348,61 @@ mod server {
         true
     }
 
-    /// One client at a time, one request per connection.
+    /// Cuts off a client that stops reading: cancels the pipe thread's
+    /// blocked write or flush once [`CUT_OFF_AT`] passes. Ends with it.
+    pub fn watch(serving: std::thread::JoinHandle<()>) {
+        while !serving.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let cut_off = CUT_OFF_AT.load(Ordering::Acquire);
+            if cut_off != 0 && now_ms() > cut_off {
+                // Safety: the JoinHandle keeps the thread's handle open.
+                unsafe { CancelSynchronousIo(serving.as_raw_handle() as HANDLE) };
+            }
+        }
+    }
+
+    /// One client at a time, one request per connection, on one pipe
+    /// instance that stays for the game's life.
     pub fn serve(answers: Receiver<(u32, Vec<String>)>) {
         let name = cvars_pipe_name(unsafe { GetCurrentProcessId() });
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        unsafe { crate::debug::report(&format!("cvars: serving {name} (#478)")) };
-        let mut next_id: u32 = 0;
-        loop {
-            // Safety: a NUL-terminated name and plain flags; the default
-            // security descriptor.
-            let pipe = unsafe {
-                CreateNamedPipeW(
-                    wide.as_ptr(),
-                    PIPE_ACCESS_OUTBOUND,
-                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                    1,
-                    64 * 1024,
-                    0,
-                    0,
-                    std::ptr::null(),
-                )
+        let Some(security) = crate::pipe_security::OwnerOnly::new() else {
+            unsafe {
+                crate::debug::report(&format!(
+                    "cvars: could not limit {name} to this user (error {}); not served, Studio lists values from the config files",
+                    GetLastError()
+                ))
             };
-            if pipe == INVALID_HANDLE_VALUE {
-                unsafe {
-                    crate::debug::report(&format!(
-                        "cvars: could not create {name} (error {}); Studio lists values from the config files",
-                        GetLastError()
-                    ))
-                };
-                return;
-            }
+            return;
+        };
+        // Safety: a NUL-terminated name, plain flags and a descriptor that
+        // outlives the call. FIRST_PIPE_INSTANCE: if anything else made the
+        // name first, serve nothing rather than share it.
+        let pipe = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                64 * 1024,
+                0,
+                0,
+                security.attributes(),
+            )
+        };
+        if pipe == INVALID_HANDLE_VALUE {
+            unsafe {
+                crate::debug::report(&format!(
+                    "cvars: could not create {name} (error {}); Studio lists values from the config files",
+                    GetLastError()
+                ))
+            };
+            return;
+        }
+        unsafe { crate::debug::report(&format!("cvars: serving {name}, this user only (#478)")) };
+        let mut next_id: u32 = 0;
+        let mut sent_log = SentLog::default();
+        loop {
             // Safety: our own handle; blocks until a reader opens the pipe.
             let connected = unsafe {
                 ConnectNamedPipe(pipe, std::ptr::null_mut()) != 0
@@ -272,52 +411,39 @@ mod server {
             if connected {
                 next_id = next_id.wrapping_add(1).max(1);
                 WANTED.store(next_id, Ordering::Release);
-                let reply = match answer_for(&answers, next_id, ANSWER_WAIT) {
+                let lines = answer_for(&answers, next_id, ANSWER_WAIT);
+                match &lines {
                     Some(lines) => {
-                        let count = lines.len();
-                        let mut text = String::with_capacity(32 * (count + 2));
-                        text.push_str(HELLO);
-                        text.push('\n');
-                        for line in &lines {
-                            text.push_str(line);
-                            text.push('\n');
+                        if let Some(line) = sent_log.line(lines.len(), Instant::now()) {
+                            unsafe { crate::debug::report(&line) };
                         }
-                        text.push_str(&format!("end {count}\n"));
-                        unsafe {
-                            crate::debug::report(&format!(
-                                "cvars: sent Studio {count} cvar value(s)"
-                            ))
-                        };
-                        text
                     }
                     None => {
                         // A late answer must not wait for the next request.
                         WANTED.store(0, Ordering::Release);
                         unsafe {
                             crate::debug::report(
-                                "cvars: no frame ran within 3 s; told Studio the game is busy",
+                                "cvars: no frame ran on the game's thread within 3 s; told Studio the game is busy",
                             )
                         };
-                        format!("{HELLO}\n{BUSY}\n")
                     }
-                };
-                // Safety: our own handle. The flush waits until the reader
-                // has read everything; then closing (not disconnecting,
-                // which drops unread bytes and makes the reader's next read
-                // an error) gives the reader the end of the answer.
+                }
+                let reply = reply_text(lines.as_deref());
+                CUT_OFF_AT.store(now_ms() + CLIENT_WAIT.as_millis() as u64, Ordering::Release);
+                // Safety: our own handle. The flush waits until the client
+                // has read everything, so the disconnect below drops nothing.
                 unsafe {
                     if write_all(pipe, &reply) {
                         FlushFileBuffers(pipe);
-                        CloseHandle(pipe);
-                        continue;
                     }
                 }
+                CUT_OFF_AT.store(0, Ordering::Release);
+            } else {
+                // A client that left before it was seen; don't spin.
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            // Safety: our own handle, done with.
-            unsafe {
-                DisconnectNamedPipe(pipe);
-                CloseHandle(pipe);
-            }
+            // Safety: our own handle; frees the instance for the next client.
+            unsafe { DisconnectNamedPipe(pipe) };
         }
     }
 }
@@ -325,8 +451,9 @@ mod server {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::CString;
 
-    /// Studio builds the same name (`native::sys::game_remote::cvars_pipe_name`).
+    /// Studio builds the same name (`native::sys::game_cvars::cvars_pipe_name`).
     #[test]
     fn the_cvars_pipe_is_named_after_the_process() {
         assert_eq!(cvars_pipe_name(4242), r"\\.\pipe\dodstudio-hl-4242-cvars");
@@ -346,17 +473,137 @@ mod tests {
     }
 
     #[test]
-    fn a_protected_value_is_never_sent() {
+    fn a_secret_value_is_never_sent() {
         assert_eq!(
-            wire_line("password", FCVAR_PROTECTED, "hunter2").as_deref(),
-            Some("password\t32\t")
+            wire_line("sv_flagged", FCVAR_PROTECTED, "hunter2").as_deref(),
+            Some("sv_flagged\t32\t")
         );
+        // The game's own `password` is flagged only FCVAR_USERINFO (2), and
+        // `rcon_password` FCVAR_PRIVILEGED: both by name too.
+        assert_eq!(
+            wire_line("password", 2, "hunter2").as_deref(),
+            Some("password\t34\t")
+        );
+        assert_eq!(
+            wire_line("rcon_password", FCVAR_PRIVILEGED, "s3cret").as_deref(),
+            Some("rcon_password\t1056\t")
+        );
+        assert_eq!(
+            wire_line("cl_privileged", FCVAR_PRIVILEGED, "x").as_deref(),
+            Some("cl_privileged\t1056\t")
+        );
+        assert!(is_secret_name("SV_PASSWORD") && is_secret_name("rcon_address"));
+        assert!(!is_secret_name("fps_max"));
+    }
+
+    #[test]
+    fn a_name_nobody_could_type_is_left_out() {
+        assert_eq!(wire_line("", 0, "1"), None);
+        assert_eq!(wire_line("a b", 0, "1"), None);
+        assert_eq!(wire_line("a\tb", 0, "1"), None);
+    }
+
+    /// Hand-built `cvar_t` nodes, linked in order. The Vec is never grown
+    /// after, so the links stay valid.
+    fn nodes(cvars: &[(Option<&CString>, Option<&CString>, i32)]) -> Vec<Cvar> {
+        let mut nodes: Vec<Cvar> = cvars
+            .iter()
+            .map(|(name, value, flags)| Cvar {
+                name: name.map_or(std::ptr::null(), |n| n.as_ptr()),
+                string: value.map_or(std::ptr::null(), |v| v.as_ptr()),
+                flags: *flags,
+                value: 0.0,
+                next: std::ptr::null_mut(),
+            })
+            .collect();
+        let base = nodes.as_mut_ptr();
+        for i in 1..nodes.len() {
+            // Safety: both indexes are in the Vec.
+            unsafe { (*base.add(i - 1)).next = base.add(i) };
+        }
+        nodes
+    }
+
+    #[test]
+    fn the_walk_lists_each_readable_node_and_skips_the_rest() {
+        let (fps, v100, pw, secret, spaced, none) = (
+            CString::new("fps_max").unwrap(),
+            CString::new("100").unwrap(),
+            CString::new("password").unwrap(),
+            CString::new("hunter2").unwrap(),
+            CString::new("a b").unwrap(),
+            CString::new("cl_none").unwrap(),
+        );
+        let list = nodes(&[
+            (Some(&fps), Some(&v100), 0),
+            (None, Some(&v100), 0),
+            (Some(&none), None, 0),
+            (Some(&pw), Some(&secret), 0),
+            (Some(&spaced), Some(&v100), 0),
+            (Some(&fps), Some(&v100), FCVAR_PROTECTED),
+        ]);
+        // Safety: a whole list of live nodes and strings.
+        let lines = unsafe { lines_from(&list[0]) };
+        assert_eq!(
+            lines,
+            [
+                "fps_max\t0\t100",
+                "cl_none\t0\t",
+                "password\t32\t",
+                "fps_max\t32\t"
+            ]
+        );
+        // Safety: an empty list.
+        assert!(unsafe { lines_from(std::ptr::null()) }.is_empty());
+    }
+
+    #[test]
+    fn a_list_that_loops_stops_at_the_node_limit() {
+        let name = CString::new("loop").unwrap();
+        let mut list = nodes(&[(Some(&name), Some(&name), 0)]);
+        let itself: *mut Cvar = &mut list[0];
+        list[0].next = itself;
+        // Safety: one live node that points at itself.
+        let lines = unsafe { lines_from(itself) };
+        assert_eq!(lines.len(), MAX_CVARS);
+    }
+
+    #[test]
+    fn the_list_is_read_only_on_the_engines_thread() {
+        let wanted = AtomicU32::new(7);
+        // The fallback timer thread: nothing taken, the request stays.
+        assert_eq!(take_request(&wanted, false), None);
+        assert_eq!(wanted.load(Ordering::Relaxed), 7);
+        // HUD_Frame: taken once.
+        assert_eq!(take_request(&wanted, true), Some(7));
+        assert_eq!(take_request(&wanted, true), None);
+    }
+
+    #[test]
+    fn a_reply_is_hello_lines_and_a_count_or_busy() {
+        let lines = vec!["a\t0\t1".to_string(), "b\t0\t2".to_string()];
+        assert_eq!(
+            reply_text(Some(&lines)),
+            format!("{HELLO}\na\t0\t1\nb\t0\t2\nend 2\n")
+        );
+        assert_eq!(reply_text(None), format!("{HELLO}\n{BUSY}\n"));
+    }
+
+    #[test]
+    fn the_sent_line_is_logged_at_most_once_per_interval() {
+        let mut log = SentLog::default();
+        let start = std::time::Instant::now();
+        assert!(log.line(600, start).is_some());
+        assert!(log.line(600, start + Duration::from_secs(1)).is_none());
+        assert!(log.line(600, start + Duration::from_secs(2)).is_none());
+        let later = log.line(600, start + LOG_EVERY + Duration::from_secs(1));
+        assert!(later.is_some_and(|l| l.contains("2 more")));
     }
 
     /// The real pipe, end to end: two requests in a row each get a whole
-    /// answer, read by the "engine" thread's poll (no engine here, so no
-    /// cvars). One test, as the pipe is named after the process. 32-bit only,
-    /// like the server.
+    /// answer, read by the "engine" thread (no engine here, so no cvars). One
+    /// test, as the pipe is named after the process. 32-bit only, like the
+    /// server.
     #[cfg(target_arch = "x86")]
     #[test]
     fn each_request_gets_a_whole_answer() {
@@ -365,7 +612,11 @@ mod tests {
         start();
         std::thread::spawn(|| {
             loop {
-                poll();
+                if let Some(id) = take_request(&WANTED, true)
+                    && let Some(answers) = ANSWERS.get()
+                {
+                    let _ = answers.send((id, Vec::new()));
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
         });
@@ -381,17 +632,12 @@ mod tests {
                     Err(e) => panic!("could not open {name}: {e}"),
                 }
             };
-            let mut text = String::new();
-            pipe.read_to_string(&mut text).unwrap();
-            assert_eq!(text, format!("{HELLO}\nend 0\n"));
+            // The server disconnects once the answer is read: the read
+            // after it ends in an error, as Studio's reader expects.
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            assert_eq!(String::from_utf8_lossy(&bytes), format!("{HELLO}\nend 0\n"));
         }
-    }
-
-    #[test]
-    fn a_name_nobody_could_type_is_left_out() {
-        assert_eq!(wire_line("", 0, "1"), None);
-        assert_eq!(wire_line("a b", 0, "1"), None);
-        assert_eq!(wire_line("a\tb", 0, "1"), None);
     }
 
     #[test]

@@ -543,6 +543,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     sourceConfig: (file, line) => `${file}, line ${line}`,
     sourceExec: (file, line) => `${file}, line ${line}, run by Initial Commands`,
     SOURCE_INITIAL: 'Initial Commands',
+    // The in-game DoD Studio window's saved settings (dodstudio_ui/settings.cfg, #478).
+    sourceStudioSettings: (line) => `DoD Studio's in-game settings, line ${line}`,
     sourceApp: (setting) => `DoD Studio, from ${setting}`,
     sourceBefore: (secs) => `Scheduled, ${secs} s before`,
     sourceAfter: (secs) => `Scheduled, ${secs} s after`,
@@ -882,15 +884,18 @@ export const CAPTURE_CONFIG_STRINGS = {
     // Why a running game didn't give the values (values_view.rs's NotLive).
     NOT_LIVE: {
       otherInstall: 'The game that is open is another install, so these are this install\'s config files.',
+      noPath: 'A game is open, but no hl.exe is set in Configuration, so it isn\'t asked.',
+      unknownInstall:
+        'A game is open, but Windows didn\'t say which install it is (is it running as administrator?), so it isn\'t asked.',
       notListening:
         'The game that is open was not started by DoD Studio (or by an older version), so it can\'t be asked. Launch it from DoD Studio to see its live values.',
       busy: 'The game is busy (loading a map?) and didn\'t answer. Refresh to ask again.',
       failed: (err) => `Asking the game failed: ${err}`,
     },
     LIVE_NOTE:
-      'Every setting the game has, defaults included. "Set by" is what your configs and DoD Studio\'s lists state: Initial and Scheduled Commands only apply during a capture batch.',
+      'Every setting the game has, defaults included. "Set by" is what set the value the game has now; a second line says what a capture batch\'s Initial or Scheduled Commands set it to.',
     FILES_NOTE:
-      'Only what your config files and DoD Studio\'s lists state: a setting nobody states keeps its default, and binds or the console can change any of them in the game.',
+      'Only settings your config files and DoD Studio\'s lists set (commands such as echo, say or connect are left out): a setting nobody sets keeps its default, and binds or the console can change any of them in the game.',
     NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
     ONLY_STATED_LABEL: 'Only settings my configs or DoD Studio\'s lists set',
     SEARCH_PLACEHOLDER: 'Filter by name',
@@ -901,9 +906,12 @@ export const CAPTURE_CONFIG_STRINGS = {
     COLUMN_VALUE: 'Value',
     COLUMN_SET_BY: 'Set by',
     COLUMN_ALSO: 'Also stated',
-    NOT_STATED: 'Not in your configs or lists (the game\'s default, or changed in the game)',
-    PROTECTED_VALUE: '(hidden: a password)',
-    CHANGED_SINCE_CONFIGS: 'changed since your configs ran (a bind, the console or another exec)',
+    NOT_STATED:
+      'Not in your configs, DoD Studio\'s in-game settings or its lists (the game\'s default, or changed in the game)',
+    PROTECTED_VALUE: '(hidden: a password or protected setting)',
+    CHANGED_IN_GAME:
+      'none of the values your configs or lists set: changed in the game (a bind, the console, or a file DoD Studio doesn\'t read)',
+    batchSets: (stated) => `A capture batch sets ${stated}`,
     shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
     notSettings: (names) =>
       `Your configs or lists also name ${names.length} command(s) the game has no setting for (HLAE's mirv_ commands, echo, or a typo): ${names.join(', ')}`,

@@ -49,25 +49,38 @@ function valueCell(row) {
   const S = STRINGS.SETTING_VALUES;
   if (row.protected) return `<em>${escapeHtml(S.PROTECTED_VALUE)}</em>`;
   const value = `<code>${escapeHtml(row.value ?? "")}</code>`;
-  return row.changedSinceConfigs
-    ? `${value}<div class="setting-values-changed">${escapeHtml(S.CHANGED_SINCE_CONFIGS)}</div>`
+  return row.changedInGame
+    ? `${value}<div class="setting-values-changed">${escapeHtml(S.CHANGED_IN_GAME)}</div>`
     : value;
 }
 
-function stated(v, name) {
-  return STRINGS.CFG.stated(v.value, describeSource(v, name));
+/** A stated value and where: only where, for a password or protected
+ *  setting, whose value is never shown. */
+function stated(v, row) {
+  const where = describeSource(v, row.name);
+  return row.protected ? where : STRINGS.CFG.stated(v.value, where);
 }
 
 /** One table row's HTML. */
 export function rowHtml(row) {
   const S = STRINGS.SETTING_VALUES;
+  // Live, a row stated but at none of its values has no source: the value
+  // cell already says it changed in the game.
   const setBy = row.applies
-    ? escapeHtml(stated(row.applies, row.name))
-    : `<span class="setting-values-dim">${escapeHtml(S.NOT_STATED)}</span>`;
-  // Every stated value but the one that applies, in the order they run.
-  const others = (row.stated || []).filter((v) => !sameStated(v, row.applies));
-  const also = others.map((v) => escapeHtml(stated(v, row.name))).join("<br>");
-  return `<tr><td><code>${escapeHtml(row.name)}</code></td><td>${valueCell(row)}</td><td>${setBy}</td><td>${also}</td></tr>`;
+    ? escapeHtml(stated(row.applies, row))
+    : row.changedInGame
+      ? ""
+      : `<span class="setting-values-dim">${escapeHtml(S.NOT_STATED)}</span>`;
+  // What a batch sets, when not the source of the current value (live only).
+  const batch = row.batchSets
+    ? `<div class="setting-values-batch">${escapeHtml(S.batchSets(stated(row.batchSets, row)))}</div>`
+    : "";
+  // Every stated value but those shown in Set by, in the order they run.
+  const others = (row.stated || []).filter(
+    (v) => !sameStated(v, row.applies) && !sameStated(v, row.batchSets),
+  );
+  const also = others.map((v) => escapeHtml(stated(v, row))).join("<br>");
+  return `<tr><td><code>${escapeHtml(row.name)}</code></td><td>${valueCell(row)}</td><td>${setBy}${batch}</td><td>${also}</td></tr>`;
 }
 
 function sameStated(a, b) {
