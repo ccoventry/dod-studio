@@ -295,6 +295,9 @@ pub fn install() {
     if let Some(blood) = register(crate::own_blood::NAME, "0") {
         crate::own_blood::CVAR.set(blood);
     }
+    if let Some(gun_fov) = register(crate::gun_fov::NAME, "0") {
+        crate::gun_fov::CVAR.set(gun_fov);
+    }
     if let Some(info) = register(crate::nameplates::NAME, "0") {
         crate::nameplates::CVAR.set(info);
     }

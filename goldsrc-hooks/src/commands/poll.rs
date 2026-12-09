@@ -509,6 +509,8 @@ pub fn poll() {
     crate::pov_live_bob::poll();
     // A float compare unless ds_view_show_own_blood changed (#1035).
     crate::own_blood::poll();
+    // A float compare unless ds_view_gun_fov changed (#1407).
+    crate::gun_fov::poll();
     // A float compare unless ds_map_weather changed (#1129).
     crate::map_weather::poll();
     // Two float loads and a level-name hash unless ds_map_wind changed.

@@ -108,6 +108,14 @@ const OWN_BLOOD: &[(&str, &str)] = &[
     ("3", "Nearly all"),
     ("4", "All"),
 ];
+const GUN_FOV: &[(&str, &str)] = &[
+    ("0", "The view's own"),
+    ("70", "70 (bigger)"),
+    ("80", "80"),
+    ("90", "90"),
+    ("100", "100"),
+    ("110", "110 (smaller)"),
+];
 const FAST_LOAD: &[(&str, &str)] = &[
     ("0", "Off (slowest)"),
     ("1", "8 ms (default)"),
@@ -327,6 +335,12 @@ pub const AREAS: &[Area] = &[
                 "Own blood",
                 "show the player's own blood when they're hit (All is blocky up close).",
                 OWN_BLOOD,
+            ),
+            choice(
+                console_name!("view_gun_fov"),
+                "Gun field of view",
+                "draw the gun at its own field of view; the world keeps the view's.",
+                GUN_FOV,
             ),
             check(
                 console_name!("view_fix_dark_sprites"),

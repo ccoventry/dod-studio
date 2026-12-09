@@ -317,6 +317,7 @@ mod tests {
             crate::strafe_twitch::NAME,
             missing_shots::NAME,
             crate::own_blood::NAME,
+            crate::gun_fov::NAME,
             crate::map_weather::NAME,
             crate::map_wind::NAME,
             crate::nameplates::NAME,

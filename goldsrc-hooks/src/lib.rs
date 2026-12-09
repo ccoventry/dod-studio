@@ -278,7 +278,13 @@
 //!   their menus under the same cvar (#342).
 //! - `hw_call_site`: one `call rel32` in `hw.dll` found per engine build and
 //!   rewritten while a setting is on (`engine_center_print`,
-//!   `plugin_text`).
+//!   `plugin_text`, `gun_fov`).
+//! - `gun_fov`: the `ds_view_gun_fov` cvar -- the gun drawn at its own
+//!   field of view while the world keeps the view's, by pointing
+//!   `R_RenderView`'s call to `R_DrawViewModel` at a wrapper that swaps the
+//!   projection, per engine build (#1407).
+//! - `opengl`: the one `opengl32.dll` export lookup the modules that call
+//!   GL themselves share.
 //! - `hltv_messages`: the `ds_spec_hide_hltv_messages` cvar -- drop the
 //!   HLTV proxy's on-screen text ("You're watching HLTV...") as it arrives,
 //!   instead of patching it out of the demo (issue #30).
