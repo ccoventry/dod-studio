@@ -25,7 +25,8 @@ test.describe('Highlight Details notes', () => {
     const th = page.locator('#detail-streaks-table th.col-notes');
     await expect(th).toHaveText('Notes');
     const width = await th.evaluate((el) => el.getBoundingClientRect().width);
-    expect(width).toBeGreaterThan(300);
+    // The Kills column keeps room for a flag's longest word (styles.css), a few px of this.
+    expect(width).toBeGreaterThan(280);
   });
 
   test('typing updates the highlight, and a newline stays in the note', async ({ page }) => {

@@ -3785,14 +3785,23 @@ input[type="checkbox"].hd-box-pattern {
   display: none;
 }
 
+/* The Kills column is as wide as a flag's longest word even while no row
+   shows a flag, so the first flag typed into a note doesn't widen the
+   column and shift the ones after it. */
+.streak-kills {
+  min-width: 5rem;
+}
+
 /* Two copies answered differently: the owner has to settle it. The flag
-   and its button share one line in the narrow Kills column. */
+   and its button share one line when the Kills column has room, and wrap
+   when it has not: a nowrap line made the first flag typed into a note
+   widen the column and shift every column after it under the caret. */
 .same-highlight-conflict-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   margin-top: 2px;
-  white-space: nowrap;
 }
 
 .same-highlight-badge.same-highlight-conflict {

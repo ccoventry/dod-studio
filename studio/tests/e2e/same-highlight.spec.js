@@ -247,4 +247,16 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     await page.evaluate(() => { document.querySelector('.same-highlight-slot').innerHTML = ''; });
     await expect(slots.first()).toHaveCSS('display', 'none');
   });
+
+  test('the first flag typed into a note does not move the columns', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__demos[0].streaks[1].notes = 'three K98'; window.__show(1); });
+    const lefts = () => page.evaluate(() => [...document.querySelectorAll('#detail-streaks-table tbody tr:nth-child(2) td')]
+      .map((td) => Math.round(td.getBoundingClientRect().left) + '/' + Math.round(td.getBoundingClientRect().width)));
+    const before = await lefts();
+    await noteBox(page, 1).click();
+    await noteBox(page, 1).pressSequentially('two', { delay: 30 });
+    await expect(flag(page)).toHaveCount(1);
+    expect(await lefts()).toEqual(before);
+  });
 });
