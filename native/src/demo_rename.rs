@@ -344,7 +344,7 @@ fn retry_of(e: &std::io::Error) -> Retry {
 /// `convert_records` is the protocol-47 convert record folder.
 fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> {
     use crate::messages::protocol47 as m;
-    use crate::patch::protocol47_files::{kept, lock, record};
+    use crate::patch::protocol47_files::{follow, kept, lock, record};
     if let Some(why) = refusal(pair) {
         return Err(NotDone {
             why,
@@ -368,36 +368,69 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
             why: e.to_string(),
         })?),
     };
-    move_with_cache(&from, &to).map_err(|e| NotDone {
-        retry: retry_of(&e),
-        why: e.to_string(),
-    })?;
-    // Every file moved, demo first, so a failure puts them all back: a pair
-    // is renamed whole, with its record, or not at all.
-    let mut moved: Vec<(PathBuf, PathBuf)> = vec![(from.clone(), to.clone())];
+    // Where each file goes, worked out first: the record is written for
+    // those names before the first file moves, so a Studio cut off anywhere
+    // in between leaves what recovery needs to finish or drop it (#1561).
+    let mut planned: Vec<(PathBuf, PathBuf)> = vec![(from.clone(), to.clone())];
     for k in &kept {
-        match move_kept(k, &to) {
-            Ok(new_kept) => moved.push((k.clone(), new_kept)),
+        match plan_kept(k, &to, &planned) {
+            Ok(name) => planned.push((k.clone(), name)),
             Err(e) => {
-                let retry = retry_of(&e);
-                let why = put_back(&moved, m::kept_not_renamed(e));
-                return Err(NotDone { why, retry });
+                return Err(NotDone {
+                    retry: retry_of(&e),
+                    why: m::kept_not_renamed(e),
+                });
             }
         }
     }
     // The volume the renamed files are on: another stick's entries for the
     // same path stay where they are (#1561).
     let volume = to.parent().and_then(crate::sys::volume::serial_of);
-    if on_record && let Err(e) = record::follow_rename(convert_records, &moved, volume) {
-        // A record naming the old name is cleared only by that demo's own
-        // Undo or Forget, and it may have no row to do that from (its files
-        // deleted by hand), so a rename it blocks is never tried again.
-        let retry = match e {
-            record::FollowError::Taken(_) => Retry::Never,
-            record::FollowError::Io(_) => Retry::Unknown,
-        };
+    let prepared = match on_record {
+        true => Some(
+            follow::prepare_follow(convert_records, &planned, volume).map_err(|e| NotDone {
+                // A record naming the old name is cleared only by that demo's
+                // own Undo or Forget, and it may have no row to do that from
+                // (its files deleted by hand), so a rename it blocks is never
+                // tried again.
+                retry: follow_retry(&e),
+                why: m::record_not_followed(e),
+            })?,
+        ),
+        false => None,
+    };
+    let cancel = || {
+        if let Some(p) = &prepared {
+            p.cancel();
+        }
+    };
+    if let Err(e) = move_with_cache(&from, &to) {
+        cancel();
+        return Err(NotDone {
+            retry: retry_of(&e),
+            why: e.to_string(),
+        });
+    }
+    // Every file moved, demo first, so a failure puts them all back: a pair
+    // is renamed whole, with its record, or not at all.
+    let mut moved: Vec<(PathBuf, PathBuf)> = vec![(from.clone(), to.clone())];
+    for (k, name) in &planned[1..] {
+        match move_kept(k, name) {
+            Ok(()) => moved.push((k.clone(), name.clone())),
+            Err(e) => {
+                cancel();
+                let retry = retry_of(&e);
+                let why = put_back(&moved, m::kept_not_renamed(e));
+                return Err(NotDone { retry, why });
+            }
+        }
+    }
+    if let Some(p) = prepared
+        && let Err(e) = p.commit()
+    {
+        let retry = follow_retry(&e);
         let why = put_back(&moved, m::record_not_followed(e));
-        return Err(NotDone { why, retry });
+        return Err(NotDone { retry, why });
     }
     for (old, new) in &moved[1..] {
         crate::log_markdown(&m::kept_renamed_with(old.display(), new.display()));
@@ -437,30 +470,48 @@ fn move_with_cache(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Moves the kept original `kept` to the first free `_p47` name of the
-/// renamed demo `demo` (its own name again when only the case changed), and
-/// returns that name. Never replaces a file.
-fn move_kept(kept: &Path, demo: &Path) -> std::io::Result<PathBuf> {
-    use crate::patch::protocol47_files::swap::kept_name;
+/// The first free `_p47` name of the renamed demo `demo` for the kept
+/// original `kept` (its own name again when only the case changed), none
+/// already planned for another file in `planned`. Replaces nothing.
+fn plan_kept(kept: &Path, demo: &Path, planned: &[(PathBuf, PathBuf)]) -> std::io::Result<PathBuf> {
+    use crate::patch::protocol47_files::{record::same_path, swap::kept_name};
     for n in 1..=1000 {
         let Some(name) = kept_name(demo, n) else {
             break;
         };
-        if name.exists() && !same_file(kept, &name) {
+        if planned.iter().any(|(_, to)| same_path(to, &name)) {
             continue;
         }
-        if same_file(kept, &name) {
-            // A change of case alone: the same file under a new spelling.
-            move_with_cache(kept, &name)?;
-        } else {
-            crate::sys::file_move::move_no_replace(kept, &name)?;
-            if let Some(old_cache) = crate::analyzer_cache_path(kept) {
-                crate::move_analyzer_cache_entry(&old_cache, &name);
-            }
+        if name.exists() && !same_file(kept, &name) {
+            continue;
         }
         return Ok(name);
     }
     Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+/// Moves the kept original `kept` to `name` ([`plan_kept`]). Never
+/// replaces a file.
+fn move_kept(kept: &Path, name: &Path) -> std::io::Result<()> {
+    if same_file(kept, name) {
+        // A change of case alone: the same file under a new spelling.
+        return move_with_cache(kept, name);
+    }
+    crate::sys::file_move::move_no_replace(kept, name)?;
+    if let Some(old_cache) = crate::analyzer_cache_path(kept) {
+        crate::move_analyzer_cache_entry(&old_cache, name);
+    }
+    Ok(())
+}
+
+/// How long a refused record follow lasts.
+fn follow_retry(e: &crate::patch::protocol47_files::follow::FollowError) -> Retry {
+    use crate::patch::protocol47_files::follow::FollowError;
+    match e {
+        FollowError::Taken(_) => Retry::Never,
+        FollowError::Unreadable(_) => Retry::WhenItEnds,
+        FollowError::Io(_) => Retry::Unknown,
+    }
 }
 
 /// Renames each pair in order. Never replaces a file, never moves one to
@@ -617,7 +668,7 @@ pub fn undo_last_reporting(
         match rename_one(&back, convert_records) {
             Ok(()) => outcome.renamed.push(back),
             Err(not_done) => {
-                let retry = waits_for_later_rename(&again, pair, &back, not_done.retry);
+                let retry = retry_with_later_rename(&again, pair, &back, not_done.retry);
                 if retry != Retry::Never {
                     again.push((pair.clone(), retry));
                 }
@@ -638,23 +689,31 @@ pub fn undo_last_reporting(
     outcome
 }
 
-/// The retry for an undo of `pair` (`back` is its reverse) that was refused:
-/// when its file is not there because an undo of a later rename of the same
-/// file (a chain A to B, then B to C, in one batch) is waiting in `again`,
-/// that rename's wait, so the two come back together; else `retry` (#1561).
-fn waits_for_later_rename(
+/// The retry for an undo of `pair` (`back` is its reverse) that was refused
+/// for good: when the refusal is only because an undo that waits in `again`
+/// has not happened yet, that undo's retry, so the two come back together.
+/// Two shapes in one batch: a chain (A to B, then B to C), where the file
+/// is not at B until C goes back; and its mirror (B to C, then A to B),
+/// where B is still taken by the file that goes back to A. Else `retry`
+/// (#1561).
+fn retry_with_later_rename(
     again: &[(RenamePair, Retry)],
     pair: &RenamePair,
     back: &RenamePair,
     retry: Retry,
 ) -> Retry {
     use crate::patch::protocol47_files::record::same_path;
-    if retry != Retry::Never || Path::new(&back.from).exists() {
+    if retry != Retry::Never {
         return retry;
     }
+    let source_missing = !Path::new(&back.from).exists();
+    let target_taken = Path::new(&back.to).exists();
     again
         .iter()
-        .find(|(later, _)| same_path(Path::new(&later.from), Path::new(&pair.to)))
+        .find(|(later, _)| {
+            (source_missing && same_path(Path::new(&later.from), Path::new(&pair.to)))
+                || (target_taken && same_path(Path::new(&later.to), Path::new(&pair.from)))
+        })
         .map_or(retry, |(_, later_retry)| *later_retry)
 }
 

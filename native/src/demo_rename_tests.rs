@@ -686,3 +686,80 @@ fn a_chain_in_one_batch_waits_together_for_a_file_another_program_has_open() {
     assert!(!dir.join("b.dem").exists() && !dir.join("c.dem").exists());
     assert_eq!(undoable(&logs), None);
 }
+
+/// The mirror of a chain (B to C, then A to B): Undo while the file now at
+/// B is open elsewhere. The first pair's file can't go back onto B until
+/// that one has, so it waits with it instead of being dropped (#1561).
+#[cfg(windows)]
+#[test]
+fn a_mirrored_chain_in_one_batch_waits_together_for_a_file_another_program_has_open() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_undo_mirror");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    let outcome = apply(
+        &[pair(&dir, "b.dem", "c.dem"), pair(&dir, "a.dem", "b.dem")],
+        &logs,
+        &records,
+    );
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(dir.join("b.dem"))
+        .unwrap();
+    for _ in 0..3 {
+        let undone = undo_last(&logs, &records);
+        assert!(undone.given_up.is_empty(), "{undone:?}");
+        assert_eq!(undoable(&logs).map(|b| b.count), Some(2), "{undone:?}");
+    }
+    drop(held);
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed.len(), 2, "{undone:?}");
+    assert_eq!(std::fs::read(dir.join("a.dem")).unwrap(), b"a");
+    assert_eq!(std::fs::read(dir.join("b.dem")).unwrap(), b"b");
+    assert!(!dir.join("c.dem").exists());
+    assert_eq!(undoable(&logs), None);
+}
+
+/// Rename Demos' Undo puts a converted demo back onto the name another
+/// stick's entry also carries (its files are not here): that entry is
+/// another stick's, not another converted demo on this one, so it neither
+/// follows the rename nor holds the old name against its Undo (#1561).
+#[cfg(windows)]
+#[test]
+fn a_rename_of_a_converted_demo_goes_back_while_another_stick_holds_its_name() {
+    use crate::patch::protocol47_files::record::{self, EntryState};
+    let dir = Scratch::new("demo_rename_undo_other_stick");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let (p48, p47) = p48_and_p47();
+    std::fs::write(dir.join("match.dem"), &p48).unwrap();
+    std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+    let here = crate::sys::volume::serial_of(dir.path()).unwrap();
+    for volume in [None, Some(here.wrapping_add(1))] {
+        let batch = on_record(
+            &records,
+            &dir.join("match.dem"),
+            &dir.join("match_p47.dem"),
+            EntryState::Converted,
+        );
+        let mut file = record::read(&batch).unwrap();
+        file.batch.entries[0].volume = volume;
+        record::save(&file).unwrap();
+    }
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    let undone = undo_last(&logs, &records);
+    assert!(undone.failed.is_empty(), "{undone:?}");
+    assert_eq!(std::fs::read(dir.join("match.dem")).unwrap(), p48);
+    assert!(dir.join("match_p47.dem").exists());
+    let paths: Vec<(Option<u32>, PathBuf)> = record::batches(&records)
+        .iter()
+        .map(|b| (b.batch.entries[0].volume, b.batch.entries[0].path.clone()))
+        .collect();
+    assert!(
+        paths.iter().all(|(_, p)| *p == dir.join("match.dem")),
+        "{paths:?}"
+    );
+}

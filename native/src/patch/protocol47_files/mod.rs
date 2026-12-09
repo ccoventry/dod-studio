@@ -26,6 +26,7 @@
 
 pub mod cache;
 pub mod find;
+pub mod follow;
 pub mod kept;
 pub mod lock;
 pub mod record;
@@ -534,8 +535,21 @@ pub fn put_right(record_dir: &Path, _lock: &lock::RecordLock) -> recover::Recove
             .process(sysinfo::Pid::from_u32(pid))
             .is_some()
     };
-    for path in record::complete_follow_tmps(record_dir, &alive) {
-        crate::log_markdown(&m::rename_record_completed(path.display()));
+    for outcome in follow::recover_follow_tmps(record_dir, &alive) {
+        let tmp = outcome.tmp.display();
+        match outcome.kind {
+            follow::FollowKind::Finished(moves) => {
+                for (old, new) in moves {
+                    crate::log_markdown(&m::rename_follow_finished(old.display(), new.display()));
+                }
+            }
+            follow::FollowKind::Dropped(why) => {
+                crate::log_markdown(&m::rename_follow_dropped(tmp, why));
+            }
+            follow::FollowKind::Waiting(why) => {
+                crate::log_markdown(&m::rename_follow_waits(tmp, why));
+            }
+        }
     }
     for path in record::remove_stale_tmps(record_dir, &alive) {
         crate::log_markdown(&m::stale_tmp_removed(path.display()));
