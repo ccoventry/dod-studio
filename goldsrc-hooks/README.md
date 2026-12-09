@@ -319,6 +319,14 @@ is the complete list):
   connects are sent when it does. `GOLDSRC_HOOKS_EVENTS=0` turns it off, and
   Studio then reads the log as before. See `src/events.rs` and
   `native/src/obs/pipe_tail.rs`.
+- **Setting values to Studio** (on with the command pipe): a third pipe,
+  `\\.\pipe\dodstudio-hl-<pid>-cvars`, answers each connection with every
+  cvar and its value, read on the engine's thread at the next frame from
+  `cl_enginefunc_t` slot 101 (no per-build address; checked by
+  `tools/verify_cmd_list_slots.py`). Capture > Commands' Show Setting Values
+  lists them (issue #478). Reading changes nothing in the game; a password
+  cvar is sent without its value. `GOLDSRC_HOOKS_REMOTE=0` turns it off too.
+  See `src/cvar_list.rs` and `native/src/sys/game_cvars.rs`.
 - **Batch end without Studio** (with the events pipe): if a batch's
   `BATCH_COMPLETE` goes by and no Studio is reading the events pipe five
   seconds later -- Studio was closed mid-batch -- the game runs `quit` itself
