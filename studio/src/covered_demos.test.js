@@ -47,6 +47,24 @@ describe('findCoveredDemos', () => {
     expect(plans.every((p) => p.keepers.length === 1 && p.keepers[0] === a)).toBe(true);
   });
 
+  it('keeps the middle of a chain when the top can\'t be told to hold the last link', () => {
+    // A one-kill cut is told only by exact times (same_highlight.js): the
+    // middle has them, the top is a hundredth off.
+    const oneKill = (demo) => {
+      const [s] = demo.streaks;
+      return { ...demo, streaks: [{ ...s, kills: s.kills.slice(0, 1), victims: s.victims.slice(0, 1), viewdemo_times: [1], kill_count: 1, end_index: 0 }] };
+    };
+    const top = demoOf('top', [1, 2, 3], { playback_frames: 300000 });
+    top.streaks.forEach((s) => s.kills.forEach((k) => { k[1] += 0.01; }));
+    const middle = demoOf('middle', [1, 2], { playback_frames: 200000 });
+    const last = oneKill(demoOf('last', [1], { playback_frames: 900 }));
+    expect(leaving([middle, top])).toEqual(['middle.dem']);
+    expect(leaving([last, top])).toEqual([]);
+    const [plan, ...others] = findCoveredDemos([top, middle, last]);
+    expect(others).toEqual([]);
+    expect(plan).toMatchObject({ demo: last, keepers: [middle] });
+  });
+
   it('every highlight of every demo that leaves is in one that stays (all small sets)', () => {
     const subsets = [[1], [2], [3], [1, 2], [1, 3], [2, 3], [1, 2, 3]];
     const lengths = [100000, 150000];
