@@ -911,6 +911,10 @@ export const CAPTURE_CONFIG_STRINGS = {
     PROTECTED_VALUE: '(hidden: a password or protected setting)',
     CHANGED_IN_GAME:
       'none of the values your configs or lists set: changed in the game (a bind, the console, DoD Studio itself during a batch, or a file this list doesn\'t read)',
+    // Set by, live, for a setting only Initial or Scheduled Commands state
+    // and haven't set.
+    ONLY_A_BATCH:
+      'Not set by your configs (the game\'s default, or changed in the game)',
     // Set by, live, for a hidden value your configs or lists do set.
     HIDDEN_SOURCE: 'The value is hidden, so it can\'t be matched to what sets it',
     batchSets: (stated) => `A capture batch sets ${stated}`,

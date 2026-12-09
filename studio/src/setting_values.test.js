@@ -143,6 +143,15 @@ describe("a row", () => {
     expect(html.split(stated)).toHaveLength(2);
   });
 
+  it("says a setting only a batch states is at its default until then", () => {
+    const initial = { value: "5", kind: "initial" };
+    const html = rowHtml({ ...rows[0], stated: [initial], batchSets: initial });
+    expect(html).toContain(S.ONLY_A_BATCH);
+    expect(html).toContain(S.batchSets("5 (Initial Commands)"));
+    expect(html).not.toContain(S.NOT_STATED);
+    expect(html).not.toContain(S.CHANGED_IN_GAME);
+  });
+
   it("never says a password your configs set is not in your configs", () => {
     const at = { value: "", kind: "config", file: "config.cfg", line: 6 };
     const live = { ...rows[2], stated: [at], applies: null, startSets: at };

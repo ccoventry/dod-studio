@@ -64,11 +64,14 @@ function stated(v, row) {
 /** Set by, for a row with no source for its value. */
 function noSource(row) {
   const S = STRINGS.SETTING_VALUES;
-  // Stated, but at none of its values: the value cell says it changed.
+  // Set at start-up, and at no stated value: the value cell says it changed.
   if (row.changedInGame) return "";
-  // A hidden value can't be matched to the sources that state it.
-  const why =
-    row.protected && row.stated?.length ? S.HIDDEN_SOURCE : S.NOT_STATED;
+  let why = S.NOT_STATED;
+  // A hidden value can't be matched to the sources that state it; any other
+  // is stated only by a batch's commands, which haven't set it.
+  if (row.stated?.length) {
+    why = row.protected ? S.HIDDEN_SOURCE : S.ONLY_A_BATCH;
+  }
   return `<span class="setting-values-dim">${escapeHtml(why)}</span>`;
 }
 

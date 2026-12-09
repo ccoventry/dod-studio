@@ -369,6 +369,18 @@ fn live_the_start_up_value_is_named_before_a_batch_command_at_the_same_value() {
 }
 
 #[test]
+fn live_a_setting_only_a_batch_states_is_not_changed_before_the_batch() {
+    // The game's default: nothing has set it yet.
+    let row = attributed(&[], Some("5"), None, "4");
+    assert!(!row.changed_in_game && row.applies.is_none());
+    assert_eq!(kind(row.batch_sets.as_ref()), Some("initial"));
+    let row = attributed(&[], None, Some("5"), "4");
+    assert!(!row.changed_in_game && row.applies.is_none());
+    // A config sets it at start-up, so here something did change it.
+    assert!(attributed(&["6"], Some("5"), None, "4").changed_in_game);
+}
+
+#[test]
 fn live_a_config_value_another_line_replaced_is_named_after_a_batch_command() {
     // Start-up ended on 10, so a 6 now is the Initial Command's.
     let row = attributed(&["6", "10"], Some("6"), None, "6");

@@ -46,9 +46,10 @@ pub struct SettingValueRow {
     /// [`Self::applies`]. A batch in a game already open doesn't run the
     /// configs again, so it is not what a batch sets.
     pub start_sets: Option<ValueSourceRow>,
-    /// Live only: configs or lists state this setting, and none of their
-    /// values is the game's, so something else changed it: a bind, the
-    /// console, or a file DoD Studio doesn't read.
+    /// Live only: the configs or the in-game settings state this setting, and
+    /// no stated value is the game's, so something else changed it: a bind,
+    /// the console, or a file DoD Studio doesn't read. Never for a setting
+    /// only a batch's commands state: before a batch it keeps its default.
     pub changed_in_game: bool,
 }
 
@@ -194,7 +195,7 @@ struct Attribution<'a> {
     /// The last value stated before a highlight, when that is not `now`: a
     /// batch's, or a newly started game's (`ValueSource::runs_at_start`).
     next: Option<&'a StatedValue>,
-    /// Something states it and none of those values is the game's.
+    /// Start-up sets it and no stated value is the game's.
     changed: bool,
 }
 
@@ -223,13 +224,12 @@ fn attribute<'a>(
     let now = start_ended_on
         .filter(at_live)
         .or_else(|| pool.iter().chain(afters.iter().copied()).rfind(at_live));
-    let stated = !pool.is_empty() || !afters.is_empty();
     Attribution {
         now,
         next: pool
             .last()
             .filter(|next| now.is_none_or(|n| !std::ptr::eq(*next, n))),
-        changed: stated && now.is_none(),
+        changed: start_ended_on.is_some() && now.is_none(),
     }
 }
 
