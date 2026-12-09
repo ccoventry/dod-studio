@@ -56,7 +56,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-use crate::engine;
+use crate::{engine, scan};
 
 /// `g_iUser1` -- the spectator interface mode (1..4). See #269's survey,
 /// `docs/goldsrc_client_dll_survey.md` §10.
@@ -65,6 +65,13 @@ const MODE_RVA: usize = 0xe8_8d4;
 /// Exhaustively confirmed as the only global the seven writers in
 /// `client.dll` ever touch for this purpose.
 const TARGET_RVA: usize = 0xe8_8d8;
+
+/// `IN_AttackDown`'s call: `mov ecx, imm32; push 1 (IN_ATTACK); call rel32`.
+const OBJECT_PATTERN: &str = "B9 ?? ?? ?? ?? 6A 01 E8";
+/// Where the spectator HUD's address sits in [`OBJECT_PATTERN`].
+const OBJECT_AT: usize = 1;
+/// Where the call's `rel32` sits in [`OBJECT_PATTERN`].
+const CALL_REL_AT: usize = 8;
 
 pub static LOG: AtomicBool = AtomicBool::new(false);
 
@@ -78,8 +85,15 @@ fn read_i32(base: usize, rva: usize) -> Option<i32> {
     Some(unsafe { *((base + rva) as *const i32) })
 }
 
-/// `g_iUser1`'s value for the in-eye camera (`OBS_IN_EYE`).
+/// `g_iUser1`'s values for the two chase cameras and the in-eye one.
+const OBS_CHASE_LOCKED: i32 = 1;
+const OBS_CHASE_FREE: i32 = 2;
 const OBS_IN_EYE: i32 = 4;
+
+/// Whether `mode` ([`mode`]) is one of the two chase cameras.
+pub fn is_chase(mode: Option<i32>) -> bool {
+    matches!(mode, Some(OBS_CHASE_LOCKED | OBS_CHASE_FREE))
+}
 
 /// The player the in-eye camera is on, or `None` when the spectator camera is
 /// in any other mode (or not up at all).
@@ -98,9 +112,34 @@ pub fn mode() -> Option<i32> {
 }
 
 /// Where `g_iUser1` and `g_iUser2` are in the client loaded at `base`, for
-/// `forcehltv_camera` to check the code that writes them against.
+/// `forcehltv_camera` and `spectator_stuck_pitch` to check the code that uses
+/// them against.
 pub fn camera_addresses(base: usize) -> (usize, usize) {
     (base + MODE_RVA, base + TARGET_RVA)
+}
+
+/// The address of `client.dll`'s spectator HUD (`CHudSpectator`, a static),
+/// or why it can't be trusted: what `+attack` hands the spectator buttons.
+pub(crate) fn spectator_hud(base: usize) -> Result<usize, String> {
+    let function = crate::spectator_buttons::address()?;
+    // Safety: `base` is client.dll's, mapped for the session; the match lies
+    // in its code, and the reads stay inside it (the call's rel32 is the four
+    // bytes after the pattern's E8).
+    unsafe {
+        let call = scan::find_unique(base, OBJECT_PATTERN)
+            .map_err(|why| format!("+attack's call -- {why}"))?;
+        let object = std::ptr::read_unaligned((call + OBJECT_AT) as *const u32) as usize;
+        let rel = std::ptr::read_unaligned((call + CALL_REL_AT) as *const i32);
+        let target = (call + CALL_REL_AT + 4).wrapping_add_signed(rel as isize);
+        if target != function {
+            return Err(format!(
+                "+attack calls +{:#x}, not the spectator buttons at +{:#x}",
+                target.wrapping_sub(base),
+                function - base
+            ));
+        }
+        Ok(object)
+    }
 }
 
 /// `g_iUser1` and `g_iUser2` together, for `forcehltv_camera` to keep.
@@ -172,5 +211,27 @@ mod tests {
         // across CHudSpectator::Reset, ::SetModes and the DRC_CMD_EVENT
         // handler, not just asserted once.
         assert_eq!(TARGET_RVA - MODE_RVA, 4);
+    }
+
+    #[test]
+    fn both_chase_cameras_count_and_no_other_mode() {
+        for mode in [1, 2] {
+            assert!(is_chase(Some(mode)), "{mode}");
+        }
+        for mode in [None, Some(0), Some(3), Some(4)] {
+            assert!(!is_chase(mode), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_hud_offsets_sit_on_the_pattern() {
+        let tokens: Vec<&str> = OBJECT_PATTERN.split_whitespace().collect();
+        assert!(
+            tokens[OBJECT_AT..OBJECT_AT + 4]
+                .iter()
+                .all(|token| *token == "??")
+        );
+        // The call's rel32 follows the pattern's E8.
+        assert_eq!(tokens.len(), CALL_REL_AT);
     }
 }

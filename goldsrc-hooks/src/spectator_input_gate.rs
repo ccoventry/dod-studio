@@ -40,11 +40,9 @@
 //! clock went back keeps its 0.2 s. A plain store into `client.dll`'s data,
 //! not code: no page protection changes.
 //!
-//! The spectator HUD's address comes from `+attack`'s down handler
-//! (`mov ecx, <gHUD.m_Spectator>; push 1; call HandleButtonsDown`, the only
-//! match of [`OBJECT_PATTERN`]), checked to call the function
-//! `spectator_buttons` found, and the gate's offset from the `fld` in that
-//! function. `client.dll` is the same file in both engine builds;
+//! The spectator HUD's address comes from `spectator_target::spectator_hud`,
+//! and the gate's offset from the `fld` in `HandleButtonsDown`. `client.dll`
+//! is the same file in both engine builds;
 //! `tools/verify_spectator_input_gate_offsets.py` checks both patterns.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -52,12 +50,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use crate::engine;
 use crate::scan;
 
-/// `IN_AttackDown`'s call: `mov ecx, imm32; push 1 (IN_ATTACK); call rel32`.
-const OBJECT_PATTERN: &str = "B9 ?? ?? ?? ?? 6A 01 E8";
-/// Where the spectator HUD's address sits in [`OBJECT_PATTERN`].
-const OBJECT_AT: usize = 1;
-/// Where the call's `rel32` sits in [`OBJECT_PATTERN`].
-const CALL_REL_AT: usize = 8;
 /// The gate's test in `HandleButtonsDown`: `fld dword [esi+disp32]`, `fcomp
 /// qword [esp+0xc]`, `fnstsw ax`, `and eax, 0x4100`, `je`.
 const GATE_PATTERN: &str = "D9 86 ?? ?? ?? ?? DC 5C 24 0C DF E0 25 00 41 00 00 0F 84";
@@ -76,35 +68,12 @@ static SCANNED_BASE: AtomicUsize = AtomicUsize::new(0);
 /// Whether a failure to find it has been reported, so it is said once.
 static COMPLAINED: AtomicBool = AtomicBool::new(false);
 
-/// The address of `client.dll`'s spectator HUD (`CHudSpectator`, a static),
-/// or why it can't be trusted: what `+attack` hands the spectator buttons.
-pub(crate) fn spectator_hud(base: usize) -> Result<usize, String> {
-    let function = crate::spectator_buttons::address()?;
-    // Safety: `base` is client.dll's, mapped for the session; the match lies
-    // in its code, and the reads stay inside it (the call's rel32 is the four
-    // bytes after the pattern's E8).
-    unsafe {
-        let call = scan::find_unique(base, OBJECT_PATTERN)
-            .map_err(|why| format!("+attack's call -- {why}"))?;
-        let object = std::ptr::read_unaligned((call + OBJECT_AT) as *const u32) as usize;
-        let rel = std::ptr::read_unaligned((call + CALL_REL_AT) as *const i32);
-        let target = (call + CALL_REL_AT + 4).wrapping_add_signed(rel as isize);
-        if target != function {
-            return Err(format!(
-                "+attack calls +{:#x}, not the spectator buttons at +{:#x}",
-                target.wrapping_sub(base),
-                function - base
-            ));
-        }
-        Ok(object)
-    }
-}
-
 /// The gate's address, or why there is none.
 fn find_gate(base: usize) -> Result<usize, String> {
-    let object = spectator_hud(base)?;
+    let object = crate::spectator_target::spectator_hud(base)?;
     let function = crate::spectator_buttons::address()?;
-    // Safety: as in `spectator_hud`.
+    // Safety: `base` is client.dll's, mapped for the session, and the read lies
+    // inside a pattern that matched in its code.
     unsafe {
         let test = scan::find_unique(base, GATE_PATTERN)
             .map_err(|why| format!("the click gate's test -- {why}"))?;
@@ -237,15 +206,8 @@ mod tests {
 
     #[test]
     fn the_offsets_sit_on_the_wildcards() {
-        for (pattern, at, len) in [
-            (OBJECT_PATTERN, OBJECT_AT, 4),
-            (OBJECT_PATTERN, CALL_REL_AT, 0),
-            (GATE_PATTERN, GATE_OFFSET_AT, 4),
-        ] {
-            let tokens: Vec<&str> = pattern.split_whitespace().collect();
-            assert!(tokens[at..at + len].iter().all(|t| *t == "??"), "{pattern}");
-        }
-        // The call's rel32 follows the pattern's E8.
-        assert_eq!(OBJECT_PATTERN.split_whitespace().count(), CALL_REL_AT);
+        let tokens: Vec<&str> = GATE_PATTERN.split_whitespace().collect();
+        let at = GATE_OFFSET_AT;
+        assert!(tokens[at..at + 4].iter().all(|t| *t == "??"));
     }
 }

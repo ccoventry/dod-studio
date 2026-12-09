@@ -12,8 +12,9 @@ read out of the Rust.
   4. `CHudSpectator::InitHUDData` zeroes the spectator HUD's copy of the
      director's second target, and not `g_iUser3`: what a load clears and what
      it leaves.
-  5. Nothing else writes `g_iUser3`: three stores in all, the one in (3)
-     and the director's two (`DirectorMessage`, `SetModes`).
+  5. Nothing else writes `g_iUser3`: every relocation that names it is decoded,
+     and each is a plain read or one of three stores, the one in (3) and the
+     director's two (`DirectorMessage`, `SetModes`). Its address is never taken.
 
 Usage:
     python goldsrc-hooks/tools/verify_stuck_pitch_offsets.py [path-to-client.dll]
@@ -68,19 +69,54 @@ def find_all(code, pattern):
             if code[i] == want[0] and all(w is None or code[i + k] == w for k, w in enumerate(want))]
 
 
-def stores_to(code, address):
-    """Offsets of every `mov [address], reg` or `mov [address], imm32`."""
-    wanted = struct.pack("<I", address)
+def uses_of(pe, md, code, rva0, address):
+    """Every instruction that names `address`, as (rva, "read" | "store" | what
+    else it is), from the base relocations. Each relocation is decoded from the
+    start of its instruction, which is up to 7 bytes before it."""
     out = []
-    at = code.find(wanted)
-    while at >= 0:
-        modrm = code[at - 1]
-        if modrm == 0xA3:
-            out.append(at - 1)
-        elif code[at - 2] in (0x89, 0xC7) and modrm & 0xC7 == 0x05:
-            out.append(at - 2)
-        at = code.find(wanted, at + 1)
+    for block in pe.DIRECTORY_ENTRY_BASERELOC:
+        for entry in block.entries:
+            if entry.type != 3 or struct.unpack("<I", pe.get_data(entry.rva, 4))[0] != address:
+                continue
+            at = entry.rva - rva0
+            if not 0 <= at < len(code):
+                out.append((entry.rva, "a pointer outside .text"))
+                continue
+            out.append(use_at(md, code, rva0, at, address))
     return out
+
+
+def use_at(md, code, rva0, at, address):
+    """What the instruction whose 4 address bytes sit at `at` does with them."""
+    start = instruction_start(md, code, rva0, at)
+    if start is None:
+        return rva0 + at, "an instruction that could not be decoded"
+    insn = next(md.disasm(code[start:start + 16], rva0 + start))
+    memory = [(n, o) for n, o in enumerate(insn.operands)
+              if o.type == capstone.x86.X86_OP_MEM and o.mem.disp & 0xFFFFFFFF == address]
+    if len(memory) != 1 or memory[0][1].mem.base or memory[0][1].mem.index or insn.mnemonic == "lea":
+        return insn.address, f"`{insn.mnemonic} {insn.op_str}` (the address itself)"
+    if insn.mnemonic == "mov":
+        return insn.address, "store" if memory[0][0] == 0 else "read"
+    if insn.mnemonic in ("cmp", "test", "push", "fild"):
+        return insn.address, "read"
+    # Two-operand arithmetic with the value as its source only reads it.
+    if memory[0][0] == 1 and insn.mnemonic in ("add", "sub", "and", "or", "xor", "imul", "movsx", "movzx"):
+        return insn.address, "read"
+    return insn.address, f"`{insn.mnemonic} {insn.op_str}`"
+
+
+def instruction_start(md, code, rva0, at):
+    """Where the instruction holding `at` starts: a linear decode from each of
+    the bytes before it runs back in step within a few instructions, so the
+    start most of them agree on is the real one."""
+    votes = {}
+    for back in range(8, 72):
+        for insn in md.disasm(code[max(at - back, 0):at + 12], max(at - back, 0)):
+            if insn.address <= at < insn.address + insn.size:
+                votes[insn.address] = votes.get(insn.address, 0) + 1
+                break
+    return max(votes, key=votes.get) if votes else None
 
 
 def main():
@@ -92,6 +128,7 @@ def main():
     text = next(s for s in pe.sections if s.Name.rstrip(b"\0") == b".text")
     code, rva0 = text.get_data(), text.VirtualAddress
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    md.detail = True
     failures = []
 
     def body(span):
@@ -124,8 +161,15 @@ def main():
     init = body(INIT_HUD_DATA)
     if not any(i.mnemonic == "mov" and i.op_str == f"dword ptr [esi + {second:#x}], ebx" for i in init):
         failures.append(f"InitHUDData does not zero the second target at +{second:#x}")
+    ebx = [f"{i.mnemonic} {i.op_str}" for i in init
+           if i.op_str.split(",")[0] == "ebx" and i.mnemonic not in ("push", "pop", "cmp", "test")]
+    if ebx != ["xor ebx, ebx"]:
+        failures.append(f"InitHUDData's ebx is not 0 throughout: {ebx}")
 
-    stores = [rva0 + s for s in stores_to(code, value)]
+    uses = uses_of(pe, md, code, rva0, value)
+    stores = [at for at, kind in uses if kind == "store"]
+    reads = [at for at, kind in uses if kind == "read"]
+    failures += [f"g_iUser3 at +{at:#x}: {kind}" for at, kind in uses if kind not in ("read", "store")]
     homes = {"HUD_ProcessPlayerState": PROCESS_PLAYER_STATE, "DirectorMessage": DIRECTOR_MESSAGE,
              "SetModes": SET_MODES}
     for name, (start, end) in homes.items():
@@ -141,7 +185,7 @@ def main():
     print(f"OK: {dll}\n  g_iUser3 +{value - base:#x}, mortar check +{rva0 + mortar:#x} "
           f"(called from V_CalcNormalRefdef at {', '.join(f'+{i.address:#x}' for i in calls)}), "
           f"director's store +{rva0 + director:#x}, second target at this+{second:#x}, "
-          f"stores {', '.join(f'+{s:#x}' for s in stores)}")
+          f"stores {', '.join(f'+{s:#x}' for s in stores)}, {len(reads)} reads")
     return 0
 
 
