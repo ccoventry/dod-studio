@@ -786,7 +786,7 @@ fn the_movie_modes_record_aliases_are_unchanged_by_agr_mode() {
         crate::patch::CaptureMode::Obs,
     ] {
         assert_eq!(
-            route_alias_line(&config_in_mode(mode), "dodstudio_chain_01", 4, 1),
+            route_alias_line(&config_in_mode(mode), "dodstudio_chain_01", 4, &drive_route(1)),
             "alias dodstudio_chain_01_route_4 \"mirv_movie_filename _route_1/dodstudio_chain_01_b4\"\n",
             "{mode:?}"
         );
@@ -800,12 +800,12 @@ fn agr_mode_starts_the_agr_and_its_sound_on_one_frame_at_the_agr_fps() {
     config.agr_fps = 30;
     // The timestep first, then both recordings on the same command line.
     assert_eq!(
-        route_alias_line(&config, "dodstudio_chain_01", 4, 1),
+        route_alias_line(&config, "dodstudio_chain_01", 4, &drive_route(1)),
         format!(
             "alias dodstudio_chain_01_route_4 \"host_framerate {}; mirv_movie_filename \
              _route_1/dodstudio_chain_01_b4; mirv_agr start {}; mirv_recordmovie_start\"\n",
             1.0f32 / 30.0,
-            agr_route_path(1, "dodstudio_chain_01", 4)
+            agr_route_path(&drive_route(1), "dodstudio_chain_01", 4)
         )
     );
     assert_eq!(
@@ -895,8 +895,8 @@ fn the_agr_path_survives_goldsrcs_tokenizer_as_one_argument() {
     // and no `//` (a comment to the tokenizer).
     let config = config_in_mode(crate::patch::CaptureMode::Agr);
     for (drive, block) in [(0, 0), (3, 17), (12, 250)] {
-        let line = route_alias_line(&config, "dodstudio_chain_12", block, drive);
-        let path = agr_route_path(drive, "dodstudio_chain_12", block);
+        let line = route_alias_line(&config, "dodstudio_chain_12", block, &drive_route(drive));
+        let path = agr_route_path(&drive_route(drive), "dodstudio_chain_12", block);
         assert!(
             line.contains(&format!("; mirv_agr start {path}; ")),
             "{line}"
@@ -1005,7 +1005,11 @@ fn an_agr_batch_routes_each_block_into_its_own_take_folder_and_makes_it() {
         // The alias's relative path, resolved through the junction, is
         // exactly the planned take folder: `_route_0` links to
         // `<drive>/<session_id>`.
-        let rel = agr_route_path(block.drive_index, &block.demo_name, block.block_index);
+        let rel = agr_route_path(
+            &drive_route(block.drive_index),
+            &block.demo_name,
+            block.block_index,
+        );
         let via_junction = rel.strip_prefix("_route_0/").expect("drive 0");
         assert_eq!(
             drive.join("session_agr").join(via_junction),

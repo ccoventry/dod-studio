@@ -210,7 +210,9 @@ pub(super) fn record_alias_lines(config: &PatcherConfig) -> String {
 }
 
 /// The helper cfg line defining a block's `<demo>_route_<N>` alias, scheduled
-/// at the block's record start just ahead of `sys_record_start`.
+/// at the block's record start just ahead of `sys_record_start`, writing
+/// through the link `route` beside `hl.exe` (`drive_route` or
+/// `take_link_name`).
 ///
 /// For the movie modes it points `mirv_movie_filename` at the block's take
 /// folder; HLAE makes the folder itself. In AGR mode it also starts both of
@@ -224,20 +226,19 @@ pub(super) fn route_alias_line(
     config: &PatcherConfig,
     demo_name: &str,
     block_index: usize,
-    drive_idx: usize,
+    route: &str,
 ) -> String {
     if config.capture_mode == crate::patch::CaptureMode::Agr {
         format!(
             "alias {demo_name}_route_{block_index} \"host_framerate {}; mirv_movie_filename \
-             _route_{drive_idx}/{demo_name}_b{block_index}; mirv_agr start {}; \
+             {route}/{demo_name}_b{block_index}; mirv_agr start {}; \
              mirv_recordmovie_start\"\n",
             agr_host_framerate(config),
-            agr_route_path(drive_idx, demo_name, block_index)
+            agr_route_path(route, demo_name, block_index)
         )
     } else {
         format!(
-            "alias {}_route_{} \"mirv_movie_filename _route_{}/{}_b{}\"\n",
-            demo_name, block_index, drive_idx, demo_name, block_index
+            "alias {demo_name}_route_{block_index} \"mirv_movie_filename {route}/{demo_name}_b{block_index}\"\n",
         )
     }
 }

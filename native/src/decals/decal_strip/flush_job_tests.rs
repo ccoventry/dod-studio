@@ -32,6 +32,7 @@ fn block(block_index: usize, record_start_tick: i32, record_stop_tick: i32) -> C
         end_tick: record_stop_tick,
         plan: None,
         planned_bytes: None,
+        route_link: None,
         record_start_tick,
         record_stop_tick,
         ramped_gaps: 0,

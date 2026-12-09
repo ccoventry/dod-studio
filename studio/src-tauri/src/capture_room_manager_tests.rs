@@ -17,6 +17,7 @@ fn block(start: i32, stop: i32) -> CaptureBlock {
         ramped_gaps: 0,
         plan: None,
         planned_bytes: None,
+        route_link: None,
     }
 }
 

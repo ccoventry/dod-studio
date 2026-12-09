@@ -58,6 +58,7 @@ impl Drop for WorkspaceGuard {
             ));
         }
         if let Some(game_root) = self.exit_trigger.parent() {
+            remove_take_links(game_root);
             crate::shared::paths::clear_capture_scratch(game_root, self.scratch);
         }
     }
@@ -96,6 +97,85 @@ pub(super) fn make_route_junctions(
         }
     }
     Ok(())
+}
+
+/// Whether this batch routes each clip live (#1489): each block is written
+/// through a link of its own ([`take_link_name`]) that Studio points at the
+/// capture drive it picks for the clip when the clip before it starts,
+/// rather than through its planned drive's `_route_<N>`.
+///
+/// Only with Render While Capturing, whose renders free room on the drives
+/// as the batch runs, and not in OBS mode, which records outside HLAE's
+/// movie path. It needs a capture folder, and every capture folder that
+/// exists must take a link from beside `hl.exe` (a network share can't): a
+/// test link is made and removed for each. When one can't, the batch keeps
+/// the per-drive links and says so.
+pub(super) fn live_routes(config: &PatcherConfig, game_root: &std::path::Path) -> bool {
+    if !config.render_while_capturing
+        || config.capture_mode == crate::patch::CaptureMode::Obs
+        || config.capture_directories.is_empty()
+    {
+        return false;
+    }
+    let probe = game_root.join(format!("{TAKE_LINK_PREFIX}probe"));
+    for dir in config.capture_directories.iter().filter(|d| d.is_dir()) {
+        let _ = crate::sys::junction::remove(&probe);
+        let made = crate::sys::junction::create(&probe, dir)
+            .and_then(|()| crate::sys::junction::remove(&probe));
+        if let Err(e) = made {
+            crate::log_markdown(&crate::messages::live_routes_off(dir.display(), e));
+            return false;
+        }
+    }
+    true
+}
+
+/// Makes each block's own link beside `hl.exe` (`route_link`), pointing at
+/// its planned drive's session folder (its take folder's parent, made if
+/// missing): where its take goes unless Studio picks another drive before
+/// it starts (#1489). Errors, naming the link, when one can't be made: the
+/// game would then write that take into a plain folder of that name beside
+/// `hl.exe`.
+pub(super) fn make_take_links(jobs: &[PatchJob]) -> std::io::Result<()> {
+    for block in jobs.iter().flat_map(|j| j.blocks.iter()) {
+        let (Some(link), Some(session)) = (&block.route_link, block.take_folder.parent()) else {
+            continue;
+        };
+        std::fs::create_dir_all(session)?;
+        crate::sys::junction::create(link, session).map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                crate::messages::take_link_failed(link.display(), session.display(), &e),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Unlinks every per-block link ([`TAKE_LINK_PREFIX`]) beside `hl.exe` in
+/// `game_root`: a batch's own when it ends, and any a batch that never ended
+/// left behind when the next one starts. Only links go: a real folder of
+/// that name is left alone.
+pub fn remove_take_links(game_root: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(game_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let ours = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(TAKE_LINK_PREFIX);
+        if ours
+            && crate::sys::junction::is_junction(&path)
+            && let Err(e) = crate::sys::junction::remove(&path)
+        {
+            crate::log_markdown(&crate::messages::cleanup_pool_junction_failed(
+                path.display(),
+                e,
+            ));
+        }
+    }
 }
 
 // ── Channel-based worker spawner ──────────────────────────────────────────────

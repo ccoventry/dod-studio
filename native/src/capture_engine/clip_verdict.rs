@@ -337,6 +337,7 @@ mod tests {
             ramped_gaps: 0,
             plan,
             planned_bytes: None,
+            route_link: None,
         }
     }
 

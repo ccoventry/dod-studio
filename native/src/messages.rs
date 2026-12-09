@@ -2112,6 +2112,27 @@ pub fn room_plan(one_at_a_time: usize, waits: usize, takes_counted: usize) -> St
     )
 }
 
+/// A Render While Capturing batch picks each clip's capture drive as the
+/// clip before it starts (#1489): logged once when it is built.
+pub fn live_routes_on(clips: usize) -> String {
+    format!(
+        "[render-while-capturing] Each of the {clips} clip(s) is written through a folder link of its own beside the game, so Studio can pick its capture drive from the free space when the clip before it starts; it starts out on the drive the plan gave it"
+    )
+}
+
+/// Live routing (#1489) is off for this batch: a capture folder can't take a
+/// folder link from the game's folder.
+pub fn live_routes_off(dir: impl Display, e: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Each clip keeps the capture drive the plan gave it: no folder link could be made from the game's folder to {dir} ({e}), so Studio can't move a clip to another drive mid-batch"
+    )
+}
+
+/// A clip's own folder link (#1489) could not be made at batch start.
+pub fn take_link_failed(link: impl Display, target: impl Display, e: impl Display) -> String {
+    format!("Could not link {link} to the capture folder {target}: {e}")
+}
+
 pub fn agr_capture(fps: impl Display) -> String {
     format!(
         "🦴 **AGR capture** — HLAE records no video. Each clip is saved as one `.agr` file \
