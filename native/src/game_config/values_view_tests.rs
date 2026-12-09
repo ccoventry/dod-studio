@@ -272,6 +272,8 @@ fn secret_names_cover_every_password_and_rcon_cvar() {
     for name in ["password", "rcon_password", "sv_password", "RCON_ADDRESS"] {
         assert!(is_secret_name(name), "{name}");
     }
+    // Privileged in the game; a config file carries no flags, so by name.
+    assert!(is_secret_name("sv_logsecret"));
     assert!(!is_secret_name("fps_max"));
 }
 

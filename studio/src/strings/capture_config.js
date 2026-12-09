@@ -895,7 +895,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     LIVE_NOTE:
       'Every setting the game has, defaults included. "Set by" is what set the value the game has now; a second line says what a capture batch\'s Initial or Scheduled Commands set it to.',
     FILES_NOTE:
-      'Only settings your config files and DoD Studio\'s lists set (commands such as echo, say or connect are left out): a setting nobody sets keeps its default, and binds or the console can change any of them in the game.',
+      'Only settings your config files and DoD Studio\'s lists set (commands such as echo, say or connect are left out, but only the game can tell every command from a setting): a setting nobody sets keeps its default, and binds or the console can change any of them in the game.',
     NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
     ONLY_STATED_LABEL: 'Only settings my configs or DoD Studio\'s lists set',
     SEARCH_PLACEHOLDER: 'Filter by name',
@@ -910,7 +910,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       'Not in your configs, DoD Studio\'s in-game settings or its lists (the game\'s default, or changed in the game)',
     PROTECTED_VALUE: '(hidden: a password or protected setting)',
     CHANGED_IN_GAME:
-      'none of the values your configs or lists set: changed in the game (a bind, the console, or a file DoD Studio doesn\'t read)',
+      'none of the values your configs or lists set: changed in the game (a bind, the console, DoD Studio itself during a batch, or a file this list doesn\'t read)',
     batchSets: (stated) => `A capture batch sets ${stated}`,
     shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
     notSettings: (names) =>

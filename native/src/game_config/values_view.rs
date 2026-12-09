@@ -51,7 +51,7 @@ pub struct SettingValueRow {
 /// Must match `goldsrc-hooks`' `cvar_list::is_secret_name`.
 pub fn is_secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.contains("password") || name.contains("rcon")
+    name.contains("password") || name.contains("rcon") || name == "sv_logsecret"
 }
 
 /// Why the values came from the files although a game is running.

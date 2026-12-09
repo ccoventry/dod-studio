@@ -175,4 +175,67 @@ mod tests {
             }
         }
     }
+
+    /// Opens a pipe made with `security` as the anonymous logon, an identity
+    /// other than the user's: the Windows error, or 0 when it opened.
+    fn open_as_anonymous(tag: &str, security: *const SECURITY_ATTRIBUTES) -> u32 {
+        use windows_sys::Win32::Foundation::{GENERIC_READ, GetLastError, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Security::{ImpersonateAnonymousToken, RevertToSelf};
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, OPEN_EXISTING, PIPE_ACCESS_OUTBOUND,
+        };
+        use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
+        use windows_sys::Win32::System::Threading::GetCurrentThread;
+
+        let name = format!(r"\\.\pipe\dodstudio-security-{}-{tag}", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // Safety: a NUL-terminated name, handles this function owns, and an
+        // impersonation ended before anything else runs on this thread.
+        unsafe {
+            let pipe = CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_OUTBOUND,
+                0,
+                1,
+                64,
+                0,
+                0,
+                security,
+            );
+            assert_ne!(pipe, INVALID_HANDLE_VALUE);
+            assert_ne!(ImpersonateAnonymousToken(GetCurrentThread()), 0);
+            let client = CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
+            let error = if client == INVALID_HANDLE_VALUE {
+                GetLastError()
+            } else {
+                0
+            };
+            assert_ne!(RevertToSelf(), 0);
+            if error == 0 {
+                CloseHandle(client);
+            }
+            CloseHandle(pipe);
+            error
+        }
+    }
+
+    #[test]
+    fn another_identity_is_refused_where_the_default_lets_it_in() {
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        let owner_only = OwnerOnly::new().expect("a descriptor");
+        assert_eq!(
+            open_as_anonymous("owner", owner_only.attributes()),
+            ERROR_ACCESS_DENIED
+        );
+        // The control: the same open succeeds on a default pipe.
+        assert_eq!(open_as_anonymous("default", std::ptr::null()), 0);
+    }
 }

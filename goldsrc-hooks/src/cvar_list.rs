@@ -103,7 +103,7 @@ pub fn cvars_pipe_name(pid: u32) -> String {
 /// `values_view::is_secret_name`.
 pub fn is_secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.contains("password") || name.contains("rcon")
+    name.contains("password") || name.contains("rcon") || name == "sv_logsecret"
 }
 
 /// One cvar on the wire: `name<TAB>flags<TAB>value`. A name holding
@@ -422,9 +422,10 @@ mod server {
                         // A late answer must not wait for the next request.
                         WANTED.store(0, Ordering::Release);
                         unsafe {
-                            crate::debug::report(
-                                "cvars: no frame ran on the game's thread within 3 s; told Studio the game is busy",
-                            )
+                            crate::debug::report(&format!(
+                                "cvars: no frame ran on the game's thread within {} s; told Studio the game is busy",
+                                ANSWER_WAIT.as_secs()
+                            ))
                         };
                     }
                 }
@@ -493,6 +494,7 @@ mod tests {
             Some("cl_privileged\t1056\t")
         );
         assert!(is_secret_name("SV_PASSWORD") && is_secret_name("rcon_address"));
+        assert!(is_secret_name("sv_logsecret"));
         assert!(!is_secret_name("fps_max"));
     }
 
