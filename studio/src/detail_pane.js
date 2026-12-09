@@ -655,7 +655,6 @@ export function renderDetailView(demo, selectedDemoIdx) {
       if (currentOnDirty) currentOnDirty();
     } });
     wireSame();
-
     tr.querySelector('.streak-curation-select').addEventListener('change', (e) => {
       setCuration(streak, e.target.value);
       renderDetailView(currentDemo, currentDemoIdx);
