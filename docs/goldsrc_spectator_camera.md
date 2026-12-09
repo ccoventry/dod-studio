@@ -858,11 +858,12 @@ So a leftover 1 shows only through the particles, a 2 also through the machine
 guns, and a 3 through the level view. All three are the one fault. These come
 from reading the code; only the level view was measured.
 
-**A director EVENT can level the view by itself**, with the auto-director on
-and slot 3 as its second target. No demo surveyed holds one: 78 HLTV demos in
-two installs have only START, STATUS and MESSAGE, and DoD turns
-`spec_autodirector` off at each load. It was confirmed with an edited copy of
-an HLTV demo (below).
+**A director EVENT can level the view by itself**, with slot 3 as its second
+target: at once with the auto-director on, and with it off at the first camera
+change made while no player is watched yet, which takes the last EVENT's pair
+(`SetModes`). No demo surveyed holds an EVENT: 78 HLTV demos in two installs
+have only START, STATUS and MESSAGE. It was confirmed with an edited copy of an
+HLTV demo (below).
 
 ### What the fix does
 
@@ -877,3 +878,26 @@ so it looks the same at `0` and `1`.
 `goldsrc-hooks/tools/verify_stuck_pitch_offsets.py` checks the two patterns the
 addresses come from and that the three writers are still the only ones.
 
+### Checked in the game (2026-12-09)
+
+Pre-Anniversary and 25th Anniversary installs, with `client.dll`'s own values
+read about every 20 ms: the pitch `V_CalcRefdef` is given and the one it
+returns. The POV demo ends with its recorder dead, killed by slot 3; the HLTV
+demo is then watched in-eye on two players.
+
+| case | pitch given | pitch returned |
+| --- | --- | --- |
+| HLTV demo first in a fresh game | -5 to 28 | the same |
+| after the POV demo, setting never touched (`1`) | -7 to 16 | the same |
+| after the POV demo, `0` | -7 to 16 | **0 in every in-eye sample** |
+| `0` changed to `1` while it is level | 0 to 23 | the same at once |
+
+The chase cameras and switching players worked at both settings. A POV demo
+played after the HLTV demo kept its death cam (`g_iUser3` the killer's slot) and
+its prone view (`g_iUser3` 1) at both settings.
+
+The edited copy has its later STATUS messages turned into EVENT (13, 3). At `0`
+the in-eye view is level, already before `spec_autodirector 1` is typed. At `1`
+it is not, and the locked chase camera still gets 3 as its second target. An
+EVENT must be exactly 9 bytes long: one padded to the STATUS message's 11 stops
+the demo with `svc_bad`.

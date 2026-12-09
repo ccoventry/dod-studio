@@ -232,7 +232,8 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 
 /// Puts back the HUD's FOV a POV demo played as HLTV left behind
 /// (`hltv_fov`), clears the stance or killer an earlier demo left in an HLTV
-/// view (`spectator_stuck_pitch`), sets the in-eye camera's crouch height and a crawling
+/// view (`spectator_stuck_pitch`), sets the in-eye camera's crouch height and a
+/// crawling
 /// player's held pitch for the frame (`spectator_eye`), runs `client.dll`'s
 /// own `V_CalcRefdef`, then puts a chase camera's
 /// position where the engine culls an HLTV demo's entities from

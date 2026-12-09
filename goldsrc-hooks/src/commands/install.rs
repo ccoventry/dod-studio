@@ -355,7 +355,8 @@ pub fn install() {
     }
     // Every change to a demo's picture is opt-in, each with its own switch
     // (#1822), except the two fault fixes on by default: the dark first demo
-    // (#1933, `READ_AT_START`) and the stuck pitch (#1958). Each is read where its fix acts: the lightmap detour and
+    // (#1933, `READ_AT_START`) and the stuck pitch (#1958).
+    // Each is read where its fix acts: the lightmap detour and
     // flush at a map load or gamma change, the sprite upload patch by
     // `sprite_blend::poll`, the rest every frame. The two a map load reads
     // start at their saved value (`studio_panel::READ_AT_START`): the saved
