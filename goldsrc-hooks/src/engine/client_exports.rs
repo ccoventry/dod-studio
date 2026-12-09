@@ -231,7 +231,8 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 }
 
 /// Puts back the HUD's FOV a POV demo played as HLTV left behind
-/// (`hltv_fov`), sets the in-eye camera's crouch height and a crawling
+/// (`hltv_fov`), clears the stance or killer an earlier demo left in an HLTV
+/// view (`spectator_stuck_pitch`), sets the in-eye camera's crouch height and a crawling
 /// player's held pitch for the frame (`spectator_eye`), runs `client.dll`'s
 /// own `V_CalcRefdef`, then puts a chase camera's
 /// position where the engine culls an HLTV demo's entities from
@@ -252,6 +253,8 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     if main_view {
         // Before the viewmodel is drawn, which reads the HUD's FOV.
         crate::hltv_fov::settle_hud_fov();
+        // Before the view is worked out, which reads it.
+        crate::spectator_stuck_pitch::before_calc_refdef();
     }
     // Before: `V_GetInEyePos` reads the height and the pitch inside
     // `V_CalcRefdef`; the pitch is put back right after, before the body

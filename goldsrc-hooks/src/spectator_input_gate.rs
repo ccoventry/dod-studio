@@ -76,10 +76,11 @@ static SCANNED_BASE: AtomicUsize = AtomicUsize::new(0);
 /// Whether a failure to find it has been reported, so it is said once.
 static COMPLAINED: AtomicBool = AtomicBool::new(false);
 
-/// The gate's address, or why there is none.
-fn find_gate(base: usize) -> Result<usize, String> {
+/// The address of `client.dll`'s spectator HUD (`CHudSpectator`, a static),
+/// or why it can't be trusted: what `+attack` hands the spectator buttons.
+pub(crate) fn spectator_hud(base: usize) -> Result<usize, String> {
     let function = crate::spectator_buttons::address()?;
-    // Safety: `base` is client.dll's, mapped for the session; each match lies
+    // Safety: `base` is client.dll's, mapped for the session; the match lies
     // in its code, and the reads stay inside it (the call's rel32 is the four
     // bytes after the pattern's E8).
     unsafe {
@@ -95,6 +96,16 @@ fn find_gate(base: usize) -> Result<usize, String> {
                 function - base
             ));
         }
+        Ok(object)
+    }
+}
+
+/// The gate's address, or why there is none.
+fn find_gate(base: usize) -> Result<usize, String> {
+    let object = spectator_hud(base)?;
+    let function = crate::spectator_buttons::address()?;
+    // Safety: as in `spectator_hud`.
+    unsafe {
         let test = scan::find_unique(base, GATE_PATTERN)
             .map_err(|why| format!("the click gate's test -- {why}"))?;
         if !(function..function + GATE_WITHIN).contains(&test) {

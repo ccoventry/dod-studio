@@ -163,6 +163,9 @@
 //!   models around them, which the engine culled from the map's origin
 //!   (issue #918), with `ds_spec_fix_chase_culling 1`;
 //!   `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for the session.
+//! - `spectator_stuck_pitch`: an HLTV demo's first-person view no longer stays
+//!   level after a POV demo that ended with its recorder dead (issue #1958),
+//!   with `ds_spec_fix_stuck_pitch` (on by default, a fault fix).
 //! - `demo_list_folders`: the `ds_ui_demo_list_folders` cvar -- the Load
 //!   Demo window lists folders (and `../`) as well as demos, and opens them,
 //!   so `viewdemo` can reach demos outside `dod/` (issue #408).
@@ -458,6 +461,7 @@ mod spectator_follow;
 mod spectator_gun;
 mod spectator_hud;
 mod spectator_input_gate;
+mod spectator_stuck_pitch;
 mod spectator_target;
 mod spectator_text;
 mod spray;
@@ -537,8 +541,8 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     }
     anim_fix::LEVEL.store(spec_match_pov_start(), Ordering::Relaxed);
     // The environment switches below that sit beside a `ds_` cvar only take
-    // the fix out of the session for a diagnosis: the cvar, off by default,
-    // is the player's switch (#1822).
+    // the fix out of the session for a diagnosis: the cvar is the
+    // player's switch (#1822).
     lightmap_gamma::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_LIGHTMAP_GAMMA", true),
         Ordering::Relaxed,

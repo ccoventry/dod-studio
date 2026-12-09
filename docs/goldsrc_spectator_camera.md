@@ -9,7 +9,9 @@ as he crouches (#1144, third), which way it looks while he crawls prone
 were `goldsrc_spectator_follow.md` and `goldsrc_spectator_eye_height.md`.
 Another,
 `ds_spec_fix_chase_culling` (off by default, #1822), makes the chase cameras
-draw the players around them (#918, last section).
+draw the players around them (#918), and `ds_spec_fix_stuck_pitch` (on by
+default, #1958, last section) keeps the in-eye view from staying level after a
+POV demo.
 
 ---
 
@@ -805,3 +807,73 @@ and free chase, and `ktps9qf-dice_clinic_m1_armory_h1_hltv` (PRE) and
 modes: the watched player and the players near him draw in every chase shot
 but one, a target switch on `dod_solitude` after which the spectator bar named
 no player either.
+
+---
+
+## The in-eye view stuck level after a POV demo (#1958)
+
+Watching a player in first person from an HLTV demo, the camera turned left
+and right but never up or down, while his gun still tilted. It came and went
+with no pattern anyone saw, because the cause is the demo played before it.
+`ds_spec_fix_stuck_pitch` (on by default) keeps it out. The code is
+`goldsrc-hooks/src/spectator_stuck_pitch.rs`.
+
+### The cause
+
+`g_iUser3` (`client+0xe88dc`) has three meanings: a living player's stance (1
+prone, 2 prone with the bipod down, 3 a deployed mortar), a dead player's
+killer for about 2 s (the death cam turns to him), and the auto-director's
+second target in an HLTV view. Three places write it:
+
+| writer | when |
+| --- | --- |
+| `HUD_ProcessPlayerState` `+0x311bc` | every packet that carries the local player: POV demos and live play. An HLTV demo's local player is the proxy, which is never sent (a POV demo under `dem_forcehltv 1` can have a player in that slot) |
+| `CHudSpectator::DirectorMessage` `+0x3810c` | a director EVENT, with `spec_autodirector` on |
+| `CHudSpectator::SetModes` `+0x38947` | a mode change with no target yet, from the last EVENT's pair |
+
+`CHudSpectator::InitHUDData` (`+0x3a120`) runs at each load and zeroes
+`g_iUser1`, `g_iUser2` and the director's pair, but not `g_iUser3`, and
+`client.dll` doesn't reload between demos. So an HLTV demo starts with what the
+last POV demo ended on. Near its end `V_CalcNormalRefdef` asks `+0x22bf0`,
+`CHud::IsInMortarDeploy`: is `g_iUser3` 3 and the player not dead? If so it
+writes the view's pitch as 0 (`+0x5000a`), every frame. A POV demo left while
+its recorder is dead, killed by the player in slot 3, therefore levels every
+HLTV demo after it until another POV demo plays or the game restarts.
+
+### Every reader, in an HLTV view
+
+| reader | a leftover value there |
+| --- | --- |
+| `IsInMortarDeploy` `+0x22bf9`, from `V_CalcNormalRefdef` `+0x4ffc1` | **3: the in-eye view is level** |
+| the same from `V_CalcNormalRefdef` `+0x4f8b6` and `StudioDrawModel` `+0x49f50` | 3: the viewmodel's `curstate` angles; the second only with the mortar in hand |
+| `IsInMGDeploy` `+0x22ba0`, from the fire events of the MG42, MG34, .30 cal, FG42, Bren and BAR | **2: the watched player's gun plays its deployed firing animations**, whatever he is doing |
+| `IsProne` `+0x22bc0`, and `IsInMGDeploy` again, from `GetWeaponRecoilAmount` | nothing: only `CL_AdjustAngles` uses the recoil, and not while spectating |
+| `GetViewAngles` `+0x4ce97`, which turns DoD's own particles to the camera | **any value above 0: they face where a death cam from the watched player to that entity would look**, and the death cam's remembered angles and distance move with each particle |
+| `V_GetChasePos` `+0x50b96` | any value, with `spec_autodirector` on: a chase camera frames that entity beside the watched player. This is the director's own use |
+| `V_GetChasePos` `+0x50b2b`, the status bar `+0x47526`..`+0x475a4`, the spectator panel `+0x1df36`, `+0x1e12c` | nothing: only when the target is the local player |
+| `HUD_TxferPredictionData` `+0x313d2` | copied into the proxy's own prediction data, which draws nothing |
+| the crosshair's spread, the sprint meter, the movement, mouse and key code, `ClientProne`, weapon prediction | nothing: each is skipped while spectating |
+
+So a leftover 1 shows only through the particles, a 2 also through the machine
+guns, and a 3 through the level view. All three are the one fault. These come
+from reading the code; only the level view was measured.
+
+**A director EVENT can level the view by itself**, with the auto-director on
+and slot 3 as its second target. No demo surveyed holds one: 78 HLTV demos in
+two installs have only START, STATUS and MESSAGE, and DoD turns
+`spec_autodirector` off at each load. It was confirmed with an edited copy of
+an HLTV demo (below).
+
+### What the fix does
+
+Before each main view's `V_CalcRefdef`, while a demo plays as HLTV, `g_iUser3`
+is set to 0, what it is in a game that has played no POV demo. The exception is
+the director's second target while a chase camera is up: it is told from a
+leftover by `CHudSpectator`'s own copy (`this+0x1b28`), taken out in the other
+cameras and put back on the way into chase. No code is patched, and a POV demo
+or live play is never touched. A view with nothing left over is not written to,
+so it looks the same at `0` and `1`.
+
+`goldsrc-hooks/tools/verify_stuck_pitch_offsets.py` checks the two patterns the
+addresses come from and that the three writers are still the only ones.
+
