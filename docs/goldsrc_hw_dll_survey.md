@@ -758,6 +758,13 @@ the first use of a console command, and never otherwise.
 | `CL_EmitEntities` | both | lazy: `dem_forcehltv` |
 | the function `cl_enginefuncs` slot 66 points at (`pfnWeaponAnim`) | both | its installer is named for `cstrike`; the gate was not traced |
 
+HLAE's `R_DrawViewModel` key resolves inside `R_RenderView` (pre-Anniversary
+`+0x464c9`, 19 bytes before `R_RenderView`'s only call to `R_DrawViewModel` at
+`+0x464dc`), so HLAE most likely takes the function's address from that call's
+`rel32` at load. `ds_view_gun_fov` (`goldsrc-hooks/src/gun_fov.rs`, #1407)
+rewrites that call, and does so only from `HUD_Frame`, after HLAE's installer:
+rewriting it earlier would have HLAE detour the hook's wrapper instead.
+
 That is 20 of the 40 call sites. The other 20 are 19 in `client.dll`
 (`cstrike_*`, `tfc_*`, `valve_*`, all game-gated) and one on the game window's
 procedure in `SDL2.dll`. The three studio-interface targets are named by HLAE's

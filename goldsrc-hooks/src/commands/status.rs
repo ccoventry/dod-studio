@@ -221,6 +221,9 @@ fn status_text() -> String {
     if let Some(blood) = crate::own_blood::status_line() {
         lines.push(blood);
     }
+    if let Some(gun_fov) = crate::gun_fov::status_line() {
+        lines.push(gun_fov);
+    }
     if let Some(weather) = crate::map_weather::status_line() {
         lines.push(weather);
     }
