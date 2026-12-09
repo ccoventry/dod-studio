@@ -64,6 +64,8 @@ pub enum CvarAskError {
     TimedOut(String),
     /// The answer did not start with the hook's hello line.
     NotACvarList(String, String),
+    /// The game closed the pipe before writing anything (it is closing).
+    Closed(String),
     /// The answer stopped before its `end` line.
     CutShort(String, usize),
     /// The `end` line's count is not the number of cvars sent.
@@ -84,6 +86,7 @@ impl std::fmt::Display for CvarAskError {
             Self::Read(name, e) => m::could_not_read_pipe(name, e),
             Self::TimedOut(name) => m::cvar_answer_timed_out(name, ANSWER_TIMEOUT.as_secs()),
             Self::NotACvarList(name, first) => m::unexpected_cvar_answer(name, first),
+            Self::Closed(name) => m::cvar_pipe_closed(name),
             Self::CutShort(name, got) => m::cvar_answer_cut_short(name, *got),
             Self::WrongCount(name, said, got) => m::cvar_answer_wrong_count(name, said, *got),
             Self::BadLine(name, line) => m::cvar_answer_bad_line(name, *line),
@@ -99,9 +102,9 @@ impl std::fmt::Display for CvarAskError {
 const RETRIES: u32 = 8;
 const RETRY_WAIT: Duration = Duration::from_millis(25);
 /// The pipe serves one client at a time, so a second client gets "busy" while
-/// another is answered; it keeps trying this long (the game's own wait for a
-/// frame, and a second).
-const BUSY_WAIT: Duration = Duration::from_secs(4);
+/// another is answered; it keeps trying this long (two of the game's 3 s
+/// waits for a frame, and a second), then reports the game busy.
+const BUSY_WAIT: Duration = Duration::from_secs(7);
 /// `ERROR_PIPE_BUSY`.
 const ERROR_PIPE_BUSY: i32 = 231;
 /// The game waits up to 3 s for a frame; this covers that and the read.
@@ -119,25 +122,9 @@ static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 /// [`ANSWER_TIMEOUT`]; call it off the UI thread.
 pub fn read_cvars(pid: u32) -> Result<CvarAnswer, CvarAskError> {
     let name = cvars_pipe_name(pid);
-    let mut attempt = 0;
-    let started = std::time::Instant::now();
-    let pipe = loop {
-        match std::fs::OpenOptions::new().read(true).open(&name) {
-            Ok(pipe) => break pipe,
-            Err(e)
-                if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && started.elapsed() < BUSY_WAIT =>
-            {
-                std::thread::sleep(RETRY_WAIT);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < RETRIES => {
-                attempt += 1;
-                std::thread::sleep(RETRY_WAIT);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(CvarAnswer::NotListening);
-            }
-            Err(e) => return Err(CvarAskError::Open(name, e.to_string())),
-        }
+    let pipe = match open_pipe(&name, BUSY_WAIT)? {
+        Ok(pipe) => pipe,
+        Err(answer) => return Ok(answer),
     };
     // Any process can make a pipe of that name first; only the game's own
     // answer is read.
@@ -148,6 +135,40 @@ pub fn read_cvars(pid: u32) -> Result<CvarAnswer, CvarAskError> {
     }
     let bytes = read_bounded(pipe, &name, ANSWER_TIMEOUT)?;
     parse_answer(&name, &String::from_utf8_lossy(&bytes))
+}
+
+/// Opens the game's pipe, waiting out a moment's "not found" and, up to
+/// `busy_wait`, another client being answered. `Ok(Err(answer))` when there is
+/// nothing to read: no pipe, or still busy.
+fn open_pipe(
+    name: &str,
+    busy_wait: Duration,
+) -> Result<Result<std::fs::File, CvarAnswer>, CvarAskError> {
+    let mut attempt = 0;
+    let started = std::time::Instant::now();
+    loop {
+        match std::fs::OpenOptions::new().read(true).open(name) {
+            Ok(pipe) => return Ok(Ok(pipe)),
+            Err(e)
+                if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && started.elapsed() < busy_wait =>
+            {
+                std::thread::sleep(RETRY_WAIT);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < RETRIES => {
+                attempt += 1;
+                std::thread::sleep(RETRY_WAIT);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Err(CvarAnswer::NotListening));
+            }
+            // Still answering others after `busy_wait`: a stalled game with
+            // another client ahead (seen live, #478).
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                return Ok(Err(CvarAnswer::Busy));
+            }
+            Err(e) => return Err(CvarAskError::Open(name.to_string(), e.to_string())),
+        }
+    }
 }
 
 /// Reads the whole answer on a thread of its own (a pipe read can't time out
@@ -267,6 +288,9 @@ fn cancel_read(_reader: &std::thread::JoinHandle<()>) {}
 /// Reads the hook's answer (see the module doc). Every line before `end` must
 /// be a cvar line, and `end`'s count must be the number sent.
 pub fn parse_answer(name: &str, text: &str) -> Result<CvarAnswer, CvarAskError> {
+    if text.is_empty() {
+        return Err(CvarAskError::Closed(name.into()));
+    }
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default();
     if first != HELLO {
@@ -353,7 +377,8 @@ mod tests {
             parse_answer("p", "hello\nend 0\n"),
             Err(CvarAskError::NotACvarList(..))
         ));
-        assert!(parse_answer("p", "").is_err());
+        // A game closing as it is asked sends nothing (seen live, #478).
+        assert_eq!(parse_answer("p", ""), Err(CvarAskError::Closed("p".into())));
     }
 
     #[test]
@@ -451,6 +476,20 @@ mod pipe_tests {
         assert!(!handle.is_null() && handle as isize != -1, "pipe not made");
         // SAFETY: a fresh, valid handle this test owns.
         unsafe { OwnedHandle::from_raw_handle(handle) }
+    }
+
+    #[test]
+    fn a_pipe_still_answering_another_client_is_busy() {
+        let name = cvars_pipe_name(std::process::id().wrapping_add(12));
+        let _server = make_pipe(&name);
+        // The one instance is taken by a client ahead of us.
+        let _ahead = std::fs::OpenOptions::new().read(true).open(&name).unwrap();
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            open_pipe(&name, Duration::from_millis(150)),
+            Ok(Err(CvarAnswer::Busy))
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(150));
     }
 
     #[test]

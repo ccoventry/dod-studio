@@ -42,6 +42,11 @@ pub fn cvar_answer_timed_out(name: impl Display, seconds: u64) -> String {
     format!("{name} sent no cvar list within {seconds} s")
 }
 
+/// The game closed its cvars pipe before answering: it is closing.
+pub fn cvar_pipe_closed(name: impl Display) -> String {
+    format!("{name} closed before it answered (is the game closing?)")
+}
+
 /// The game's cvar answer ran past the most Studio reads.
 pub fn cvar_answer_too_long(name: impl Display, most: usize) -> String {
     format!("{name} sent more than {most} bytes, more than a cvar list holds")
