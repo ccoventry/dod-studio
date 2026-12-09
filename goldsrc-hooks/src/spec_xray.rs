@@ -396,8 +396,7 @@ pub unsafe fn after_add_entity(drawn: bool, ent: *const ClEntityS) {
     {
         return;
     }
-    // Safety: the engine's own accessor, called on its thread.
-    if !engine::playing_demo() || unsafe { (e.is_spectate_only)() } == 0 {
+    if !engine::spectating_a_demo() {
         return;
     }
     let cvar = if cvar.is_null() {
