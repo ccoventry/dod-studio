@@ -104,8 +104,9 @@ pub(super) fn make_route_junctions(
 /// another capture drive before the clip starts, rather than through its
 /// planned drive's `_route_<N>`.
 ///
-/// Only with Render While Capturing, whose renders free room on the drives
-/// as the batch runs, when the hook runs the batch (only it can hold for
+/// Only with Render While Capturing and takes deleted once their clip is
+/// finished (`PatcherConfig::render_while_capturing` is both), so renders
+/// free room on the drives as the batch runs, when the hook runs the batch (only it can hold for
 /// room; a patched batch never moves a clip), and not in OBS mode, which
 /// records outside HLAE's movie path. Decided before any clip is routed, so
 /// a batch that can't have the links builds exactly as without them, never
