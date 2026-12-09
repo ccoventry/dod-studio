@@ -666,7 +666,10 @@ fn style_label() -> String {
 /// The styles built on disk: every folder name under each kind's folder in
 /// `dodstudio_hd` (`world/ultrasharp`, `detail/remacri`, ...) that a style
 /// name may be, `overrides` included; the Settings tab's style list (#899).
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit Settings tab calls it")
+)]
 pub(crate) fn built_styles() -> Vec<String> {
     let root = hd_base().join("dodstudio_hd");
     let kinds = std::fs::read_dir(&root).into_iter().flatten().flatten();
@@ -679,7 +682,10 @@ pub(crate) fn built_styles() -> Vec<String> {
 }
 
 /// The style in use now, as the cvar asks for it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit Settings tab calls it")
+)]
 pub(crate) fn current_style() -> String {
     chosen_style()
 }

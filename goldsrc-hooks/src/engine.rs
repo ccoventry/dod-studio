@@ -73,8 +73,10 @@ pub(crate) use client_cmd::{client_cmd, client_gengfuncs, patch_gengfuncs_slot};
 pub use client_exports::{client_shut_down, set_on_engine_ready};
 pub(crate) use frame::hud_frame_driving;
 pub use frame::{client_time, engine_client_time, set_per_frame_callback, set_per_frame_prologue};
-// Only 32-bit code calls it, as its own `allow(dead_code)` says.
-#[cfg_attr(not(target_arch = "x86"), allow(unused_imports))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(unused_imports, reason = "only the 32-bit kill feed calls it")
+)]
 pub use loader::create_interface;
 pub use loader::{client_module_base, engine_module_base, install};
 pub use sdk::*;

@@ -9,8 +9,10 @@
 //! filter is used, on a thread of its own ([`ensure_filled`]); the list is
 //! filtered again when that finishes ([`generation`]).
 
-// Only the 32-bit build has the window; a host check still compiles this.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the window is 32-bit only")
+)]
 
 use lock_recover::lock_or_recover;
 use std::path::Path;
