@@ -85,7 +85,7 @@ pub struct Player {
     /// How far the player moved while the demo could see them, alive
     /// (`position.rs`, #448).
     #[serde(default)]
-    pub travel: crate::position::Travel,
+    pub travel: crate::travel::Travel,
 }
 
 impl Hash for Player {
@@ -266,7 +266,7 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     if let Some(svc_update_user_info) = svc_update_user_info {
         // The slot's occupant may be about to change: what was walked so far
         // is theirs.
-        crate::position::settle_travel(state, svc_update_user_info.index);
+        crate::travel::settle(state, svc_update_user_info.index);
         let fields = svc_update_user_info
             .user_info
             .to_str()

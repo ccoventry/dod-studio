@@ -10,8 +10,8 @@ import { unitsToMetres } from './kill_distance.js';
 
 /**
  * `{ metres, seconds }` for a player's `travel`, or null when they were not
- * followed for a second (a demo with no positions, or a cache entry written
- * before the stat existed).
+ * followed for a second (a demo with no positions, or a report without the
+ * field).
  */
 export function travelSummary(travel) {
   const seconds = Number(travel?.seconds);

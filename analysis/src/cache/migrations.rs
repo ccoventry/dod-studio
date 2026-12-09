@@ -100,7 +100,8 @@ pub const MIGRATIONS: &[Migration] = &[
         upgrade: v19_to_v20,
     },
     // No step to 21 (#448): how far each player walked comes from the demo's
-    // entity snapshots, which no entry keeps.
+    // entity snapshots, which no entry keeps. The steps above stay for the day
+    // a later step chains from 21; until then a shipped build upgrades nothing.
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
@@ -116,41 +117,37 @@ fn steps() -> &'static [Migration] {
 }
 
 /// What the cache's tests run on unless they ask otherwise: [`MIGRATIONS`]
-/// plus a step to the current schema that changes nothing, standing in for
-/// the real table's lack of one right after a bump with no step (v21, #448),
-/// so tests of the upgrade plumbing keep a schema that upgrades.
+/// itself, plus one step to the current schema that changes nothing when the
+/// real table has none (right after a bump with no step: v21, #448), so tests
+/// of the upgrade plumbing keep a schema that upgrades. Built from the real
+/// table, never a copy of it, so a real step added later is the one tested.
 #[cfg(test)]
-const TEST_DEFAULT: &[Migration] = &[
-    Migration {
-        from: 16,
-        to: 17,
-        upgrade: v16_to_v17,
-    },
-    Migration {
-        from: 17,
-        to: 18,
-        upgrade: v17_to_v18,
-    },
-    Migration {
-        from: 18,
-        to: 19,
-        upgrade: v18_to_v19,
-    },
-    Migration {
-        from: 19,
-        to: 20,
-        upgrade: v19_to_v20,
-    },
-    Migration {
-        from: 20,
-        to: super::SCHEMA_VERSION,
-        upgrade: |_| Upgrade::Done,
-    },
-];
+fn test_default() -> &'static [Migration] {
+    static TABLE: std::sync::OnceLock<Vec<Migration>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table: Vec<Migration> = MIGRATIONS
+            .iter()
+            .map(|m| Migration {
+                from: m.from,
+                to: m.to,
+                upgrade: m.upgrade,
+            })
+            .collect();
+        let last = table.last().map_or(0, |m| m.to);
+        if last < super::SCHEMA_VERSION {
+            table.push(Migration {
+                from: last,
+                to: super::SCHEMA_VERSION,
+                upgrade: |_| Upgrade::Done,
+            });
+        }
+        table
+    })
+}
 
 #[cfg(test)]
 thread_local! {
-    static TEST_STEPS: std::cell::Cell<&'static [Migration]> = const { std::cell::Cell::new(TEST_DEFAULT) };
+    static TEST_STEPS: std::cell::Cell<&'static [Migration]> = std::cell::Cell::new(test_default());
 }
 
 #[cfg(test)]
@@ -630,6 +627,20 @@ mod tests {
     /// v19 (#1555) one from v18, and v20 (#1591) one from v19. Nor v21
     /// (#448): a v20 entry has no player movement to total up, so every
     /// older entry is a miss.
+    #[test]
+    fn the_test_default_is_the_real_table_plus_one_step_to_the_current_schema() {
+        let table = test_default();
+        let real = MIGRATIONS.len();
+        assert!(table.len() <= real + 1);
+        for (copy, real) in table.iter().zip(MIGRATIONS) {
+            assert_eq!((copy.from, copy.to), (real.from, real.to));
+        }
+        assert_eq!(
+            table.last().map(|m| m.to),
+            Some(super::super::SCHEMA_VERSION)
+        );
+    }
+
     #[test]
     fn no_entry_upgrades_to_21() {
         let current = super::super::SCHEMA_VERSION;

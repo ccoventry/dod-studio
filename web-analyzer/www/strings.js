@@ -116,7 +116,8 @@ export const STRINGS = {
     // #448: how far a player walked.
     TRAVEL_TITLE: 'Distance Walked',
     TRAVEL_NOTE: 'Steps between the places the demo shows the player, while alive. A player the demo does not show (on a POV demo, one the recorder could not see) is not counted for that time, so the badge says how long they were followed.',
-    travelValue: (m) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`),
+    // Rounded first, so 999.6 m reads 1.00 km and not 1000 m.
+    travelValue: (m) => (Math.round(m) >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`),
     travelFollowed: (duration) => `followed ${duration}`,
     WEAPON_CATEGORY_GRENADES: 'Grenades',
     WEAPON_CATEGORY_MELEE: 'Melee',

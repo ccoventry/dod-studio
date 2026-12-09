@@ -1,6 +1,6 @@
 // Distance walked in the Player Details tab (#448): the card shows metres and
 // how long the player was followed, and a dash for a player never followed
-// (or an entry cached before the stat existed), never 0 m.
+// (or a report without the field), never 0 m.
 import { test, expect } from './fixtures.js';
 
 const DEMO = 'C:/demos/match.dem';
@@ -23,7 +23,7 @@ const report = () => ({
       player('STEAM_1', 'walker', 'Allies', { travel: { distance: 39370.1, seconds: 600 } }),
       player('STEAM_2', 'short', 'Axis', { travel: { distance: 4000, seconds: 90 } }),
       player('STEAM_3', 'unseen', 'Axis', { travel: { distance: 0, seconds: 0 } }),
-      player('STEAM_4', 'old entry', 'Axis'),
+      player('STEAM_4', 'no field', 'Axis'),
     ],
     rounds: [], chat_messages: [], team_scores: { timeline: [] }, current_time: time(600),
     allies_are_british: false, clan_match_detected: false, kill_positions: [],
@@ -59,10 +59,10 @@ test('a shorter walk is in whole metres', async ({ page }) => {
   await expect(card(page)).toContainText('followed 1 min 30 s');
 });
 
-test('a player never followed, or with no stat, shows a dash and not 0 m', async ({ page }) => {
+test('a player never followed, or with no stat, shows a dash and no badge', async ({ page }) => {
   for (const id of ['STEAM_3', 'STEAM_4']) {
     await openPlayer(page, id);
-    await expect(card(page)).not.toContainText(' m');
-    await expect(card(page)).not.toContainText('followed');
+    await expect(card(page).locator('.stat-value')).toHaveText('—');
+    await expect(card(page).locator('.stat-badge')).toHaveText('');
   }
 });
