@@ -303,7 +303,7 @@ unsafe fn guard(command: Command, real: &AtomicUsize) {
         argument.as_deref(),
         approved,
         Session::current(),
-        playing_demo(),
+        engine::playing_demo(),
     ) {
         Action::Refuse => {
             refuse(
@@ -466,13 +466,6 @@ fn command_argument() -> Option<String> {
 fn join_tokens<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
     let joined: String = tokens.iter().map(AsRef::as_ref).collect();
     (!joined.is_empty()).then_some(joined)
-}
-
-fn playing_demo() -> bool {
-    engine::engfuncs().is_some_and(|engfuncs| {
-        let api = engfuncs.p_demo_api;
-        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-    })
 }
 
 unsafe extern "C" fn wrapped_connect() {
