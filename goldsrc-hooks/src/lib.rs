@@ -130,7 +130,7 @@
 //! - `lightmap_gamma`: the first demo of a session no longer renders with its
 //!   lighting far too dark (issue #365): the gamma tables are refreshed from the
 //!   current cvars before a map's lightmaps are built, with
-//!   `ds_map_fix_dark_first_load 1`; `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` installs
+//!   `ds_map_fix_dark_first_load` (on by default, #1933); `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` installs
 //!   nothing. Pre-Anniversary only: the
 //!   Anniversary engine rebuilds its lightmaps on a gamma change itself (#370).
 //! - `lightmap_rebuild`: a `brightness`, `gamma` or `lightgamma` change
