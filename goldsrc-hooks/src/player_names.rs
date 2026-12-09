@@ -581,10 +581,7 @@ fn is_hltv() -> bool {
 
 /// The demo playing, as [`demo_key`] has it; `None` while none plays.
 fn playing_demo() -> Option<String> {
-    let engfuncs = engine::engfuncs()?;
-    let api = engfuncs.p_demo_api;
-    // Safety: the engine's demo API, valid for the session.
-    if api.is_null() || unsafe { ((*api).is_playingback)() } == 0 {
+    if !engine::playing_demo() {
         return None;
     }
     crate::demo_reload::current_demo().map(|name| demo_key(&name))

@@ -334,7 +334,7 @@ fn refresh(table: &crate::player_table::Table, slot: usize) -> String {
 pub fn poll() {
     let table = crate::spray_hltv::current_table().filter(|t| t.crosshair_active());
     let table = match table {
-        Some(t) if crate::player_overrides::on() && crate::spray_hltv::playing_demo() => t,
+        Some(t) if crate::player_overrides::on() && crate::engine::playing_demo() => t,
         _ => {
             ACTIVE.store(false, Ordering::Relaxed);
             HANDLE.store(0, Ordering::Relaxed);

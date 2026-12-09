@@ -253,12 +253,6 @@ mod live {
     use crate::engine::{self, ClEntityS, HudPlayerInfo, ScreenInfo};
     use crate::player_info;
 
-    fn is_playing_demo(e: &engine::ClEngineFuncsPartial) -> bool {
-        let api = e.p_demo_api;
-        // Safety: the engine's demo API, valid for the session.
-        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-    }
-
     /// An HLTV demo: the client is a spectator-only view (the test `anim_fix`
     /// and `deathmsg` use).
     fn is_hltv(e: &engine::ClEngineFuncsPartial) -> bool {
@@ -292,7 +286,7 @@ mod live {
         let (Some(e), Some(base)) = (engine::engfuncs(), engine::client_module_base()) else {
             return;
         };
-        if !is_playing_demo(e) || !is_hltv(e) || e.p_tri_api.is_null() {
+        if !engine::playing_demo() || !is_hltv(e) || e.p_tri_api.is_null() {
             return;
         }
         // Safety: the engine's TriAPI table, valid for the session.

@@ -200,11 +200,9 @@ fn spectating_a_demo() -> bool {
     let Some(engfuncs) = engine::engfuncs() else {
         return false;
     };
-    let api = engfuncs.p_demo_api;
-    // Safety: the engine's own functions, called on its thread.
-    unsafe {
-        (engfuncs.is_spectate_only)() != 0 && !api.is_null() && ((*api).is_playingback)() != 0
-    }
+    // Safety: the engine's own function, called on its thread.
+    let spectate_only = unsafe { (engfuncs.is_spectate_only)() } != 0;
+    spectate_only && engine::playing_demo()
 }
 
 #[cfg(test)]
