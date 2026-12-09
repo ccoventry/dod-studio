@@ -16,6 +16,8 @@ const headerCb = (page) => page.locator('#detail-select-all-cb');
 const selected = (page, i) => page.evaluate((d) => window.__demos[d].streaks.map((s) => s.selected), i);
 const PIECE = '3v3-round2-tensions-allies_dod_tensions.dem';
 const ORIGINAL = '3v3-round2-tensions-allies.dem';
+/** A demo's name as the labels have it. */
+const shown = (name) => name.replace(/\.dem$/, '');
 
 async function review(page) {
   await page.locator('#review-highlights-btn').click();
@@ -28,14 +30,14 @@ test.describe('Same highlight in a Split Maps piece', () => {
   test('each of the original\'s highlights names the piece\'s', async ({ page }) => {
     await gotoHarness(page);
     await expect(rows(page)).toHaveCount(3);
-    await expect(badges(page)).toHaveText([1, 2, 3].map((n) => `Same as highlight ${n} in ${PIECE}`));
+    await expect(badges(page)).toHaveText([1, 2, 3].map((n) => `Same as highlight ${n} in ${shown(PIECE)}`));
     await expect(badges(page).first()).toHaveAttribute('title', /Split Maps piece/);
   });
 
   test('the piece shows the original\'s answer without taking it; an HLTV demo carries no note', async ({ page }) => {
     await gotoHarness(page);
     await page.evaluate(() => window.__show(1));
-    await expect(badges(page)).toHaveText([`Marked Keep in ${ORIGINAL}`]);
+    await expect(badges(page)).toHaveText([`Marked Keep in ${shown(ORIGINAL)}`]);
     await expect(badges(page).first()).toHaveAttribute('title', /three K98/);
     const piece = await page.evaluate(() => window.__demos[1].streaks[1]);
     expect(piece.curation).toBeUndefined();
@@ -98,9 +100,9 @@ test.describe('Same highlight in a Split Maps piece', () => {
     await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; });
     await page.evaluate(() => window.__show(0));
     await expect(badges(page)).toHaveText([
-      `Same as highlight 1 in ${PIECE}`,
-      `⚠ Marked Skip in the other copy ${PIECE}`,
-      `Same as highlight 3 in ${PIECE}`,
+      `Same as highlight 1 in ${shown(PIECE)}`,
+      `⚠ Marked Skip in the other copy ${shown(PIECE)}`,
+      `Same as highlight 3 in ${shown(PIECE)}`,
     ]);
     await expect(badges(page).nth(1)).toHaveAttribute('title', new RegExp(PIECE.replace(/\./g, '\\.')));
     const sent = await review(page);
@@ -149,7 +151,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
     expect(piece.curation).toBe('Keep');
     expect(piece.notes).toBe('three K98');
     await expect(flag).toHaveCount(0);
-    await expect(badges(page).nth(1)).toHaveText(`Same as highlight 2 in ${PIECE}`);
+    await expect(badges(page).nth(1)).toHaveText(`Same as highlight 2 in ${shown(PIECE)}`);
     expect(await page.evaluate(() => window.__dirty)).toBe(1);
   });
 
@@ -208,7 +210,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     // The original says Keep, "three K98"; the piece has no answer yet.
     await page.evaluate(() => window.__show(1));
     await expect(flag(page)).toHaveCount(0);
-    await expect(badges(page).first()).toHaveText(`Marked Keep in ${ORIGINAL}`);
+    await expect(badges(page).first()).toHaveText(`Marked Keep in ${shown(ORIGINAL)}`);
     const note = noteBox(page, 1);
     await note.click();
     await note.pressSequentially('x', { delay: 30 });
@@ -216,7 +218,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     await expect(note).toBeFocused();
     await note.press('Backspace');
     await expect(flag(page)).toHaveCount(0);
-    await expect(badges(page).first()).toHaveText(`Marked Keep in ${ORIGINAL}`);
+    await expect(badges(page).first()).toHaveText(`Marked Keep in ${shown(ORIGINAL)}`);
     await expect(note).toBeFocused();
   });
 

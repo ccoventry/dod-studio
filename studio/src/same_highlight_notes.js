@@ -13,12 +13,15 @@ import { fileNameOf, folderOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
 /** The end of a demo's name that always shows: copies of one recording
- *  usually start alike and differ there (`_split1_tensions.dem`). */
-const NAME_END_CHARS = 10;
+ *  usually start alike and differ there (`_split1_tensions`). Short, so the
+ *  start still has room in the narrowest Kills column. */
+const NAME_END_CHARS = 6;
 
 /** A demo's name on one line, cut in its middle when the column is too
- *  narrow for it (styles.css). */
-function nameLine(name) {
+ *  narrow for it (styles.css). Without `.dem`, to leave more of the name;
+ *  the tooltip has all of it. */
+function nameLine(fileName) {
+  const name = fileName.replace(/\.dem$/i, '');
   const at = Math.max(name.length - NAME_END_CHARS, 0);
   return `<span class="same-highlight-name"><span class="same-highlight-name-start">${escapeHtml(name.slice(0, at))}</span><span>${escapeHtml(name.slice(at))}</span></span>`;
 }

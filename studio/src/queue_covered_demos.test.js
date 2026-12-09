@@ -72,7 +72,7 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(t.replaceInGroup).toHaveBeenCalledWith(short, full);
     expect([...t.checked].sort()).toEqual([full.path, other.path]);
     expect(t.onMoved).toHaveBeenCalledWith([full.streaks[0]]);
-    expect(t.toasts[0]).toMatch(/full\.dem replaced short\.dem.*Your work on them moved over/);
+    expect(t.toasts[0]).toMatch(/full\.dem replaced short\.dem.*Your work moved over/);
   });
 
   it('names the folders when both files have the same name', async () => {

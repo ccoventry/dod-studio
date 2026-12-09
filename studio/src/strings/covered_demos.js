@@ -31,9 +31,9 @@ export const COVERED_DEMOS_STRINGS = {
       ? `${entries[0].name} wasn't added: all its highlights are in ${nameList(entries[0].keepers)}.`
       : `${entries.length} demos weren't added, because all their highlights are in another copy: ${firstFew(entries, ({ name, keepers }) => `${name} (in ${nameList(keepers)})`)}.`),
     replacedToast: (entries, hadWork) => (entries.length === 1
-      ? `${nameList(entries[0].keepers)} replaced ${entries[0].name} in the project: it's the same recording, with all the same highlights.`
+      ? `${nameList(entries[0].keepers)} replaced ${entries[0].name} in the project: it's the same recording and has all its highlights.`
       : `${entries.length} demos in the project were replaced by the copies you added: ${firstFew(entries, ({ name, keepers }) => `${name} (now ${nameList(keepers)})`)}.`)
-      + (hadWork ? ' Your work on them moved over.' : ''),
+      + (hadWork ? ' Your work moved over.' : ''),
     OFFER_TITLE: 'Copies of the same recording',
     offerMessage: (n) => (n === 1
       ? '1 demo is a copy of another: all its highlights are in a demo that stays. Remove it from the project?'
