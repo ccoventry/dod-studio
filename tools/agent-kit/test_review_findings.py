@@ -54,12 +54,15 @@ class OutcomeTests(unittest.TestCase):
         self.assertIn("not an outcome", row("| 1 | a | low | filed #1909: step 3 |"))
         self.assertIsNone(row("| 1 | a | low | Filed #19090 |"))
         for cell in ("No effect: waits on the in-front list", "No effect: still waiting for the owner",
-                     "No effect: step is on #1909 for later"):
+                     "No effect: step is still open", "No effect: not yet run on POST"):
             with self.subTest(cell=cell):
                 self.assertIn("cannot be a step", row(f"| 1 | a | low | {cell} |"))
         for cell in ("Waiting: #1909 in-front list, step 3", "Waiting: #1936 \"Should the key repeat\""):
             with self.subTest(cell=cell):
                 self.assertIn("Outcome is not", row(f"| 1 | a | low | {cell} |"))
+
+    def test_a_step_that_ran_may_mention_the_in_front_list(self):
+        self.assertIsNone(row("| 1 | a | low | No effect: ran on PRE from #1909's in-front list, kill feed showed |"))
 
     def test_placeholder_reasons_and_issue_zero_are_refused(self):
         for cell in ("No effect: nit", "No effect: low", "No effect: TBD", "No effect: owner's call",

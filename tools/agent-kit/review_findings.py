@@ -13,7 +13,7 @@ you like and only plain notes after it (no second table, stray row, list or code
 
 Every cell is filled, and every Outcome is one of `Fixed in <commit>: <what>` (several
 commits as `Fixed in <a>, <b>: <what>`; each must be one of the PR's commits when the caller
-passes them), `Filed #<n>` or `No effect: <reason of three words or more>`. `Filed #1909` and a `No effect:` that says it is waiting are refused: a step still to run
+passes them), `Filed #<n>` or `No effect: <reason of three words or more>`. `Filed #1909` and a `No effect:` that says the step has not run yet are refused: a step still to run
 is `Waiting: ...`, which is no outcome. A severity or
 placeholder word ("low", "nit", "owner's call", "TBD") is not an outcome, nor a reason.
 Only issue comments count (review bodies never: GitHub does not say whether a review is
@@ -40,7 +40,7 @@ PLACEHOLDER_REASONS = frozenset({"nit", "low", "medium", "high", "tbd", "todo", 
 MIN_REASON_WORDS = 3
 # A test step put on #1909 or still waiting is not run, so it is no outcome (CLAUDE.md, "Test steps run before merge").
 FILED_CHECKLIST = re.compile(r"filed #1909(?!\d)", re.IGNORECASE)
-WAITING_REASON = re.compile(r"\b(waiting|waits?|in-front|in front|1909)\b", re.IGNORECASE)
+WAITING_REASON = re.compile(r"\b(waiting|waits?|not yet run|still open|to be run)\b", re.IGNORECASE)
 OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason>`"
 # A heading someone meant as this one: any level, any case, any spacing, on any line.
 LOOSE_HEADING = re.compile(r"^\s*#{1,6}\s*review findings\b", re.IGNORECASE | re.MULTILINE)
@@ -158,7 +158,7 @@ def outcome_problem(cell, commits=None):
         if reason.lower() in PLACEHOLDER_REASONS or len(reason.split()) < MIN_REASON_WORDS:
             return f"`No effect:` needs a reason of {MIN_REASON_WORDS} words or more, not a severity or placeholder"
         if WAITING_REASON.search(reason):
-            return "`No effect:` cannot be a step that is waiting or on #1909's list: run it first"
+            return "`No effect:` cannot be a step that has not run yet (waiting, still open): run it first"
         return None
     return f"Outcome is not {OUTCOME_HELP}"
 
