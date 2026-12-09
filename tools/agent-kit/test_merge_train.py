@@ -325,6 +325,14 @@ class TrainTests(unittest.TestCase):
         self.assertEqual(gh.calls, [])
         self.assertEqual(result.untouched, [2])
 
+    def test_a_waiting_row_stops_the_train(self):
+        waiting = FINDINGS_OK + "| 2 | step | low | Waiting: #1909 in-front list, step 3 |\n"
+        prs = {1: pr([(GREEN, "")], comments=[waiting])}
+        gh, result, _lines = run_train(prs, [1])
+        self.assertEqual(result.stopped_at, 1)
+        self.assertIn("Outcome is not", result.reason)
+        self.assertEqual(gh.calls, [])
+
     def test_dry_run_reports_missing_findings_and_carries_on(self):
         prs = {1: pr([(GREEN, "")], comments=[]), 2: pr([(GREEN, "")])}
         gh, result, _lines = run_train(prs, [1, 2], dry_run=True)

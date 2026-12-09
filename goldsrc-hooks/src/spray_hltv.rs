@@ -804,15 +804,6 @@ fn texture_for(lump: &Arc<Lump>) -> Option<usize> {
 
 // ── The callback ────────────────────────────────────────────────────────────
 
-pub fn playing_demo() -> bool {
-    let Some(engfuncs) = engine::engfuncs() else {
-        return false;
-    };
-    let api = engfuncs.p_demo_api;
-    // Safety: the engine's own demo API table, for the session.
-    !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-}
-
 /// A slot's name and SteamID (`slot` 0-based, as `cl.players` and the
 /// spray texture names count), the way `ds_hud_deathmsg players` reads
 /// them.
@@ -872,7 +863,7 @@ pub fn choice_for_slot(slot: usize) -> Option<Choice> {
     if !ACTIVE.load(Ordering::Relaxed)
         || !crate::player_overrides::on()
         || slot >= MAX_PLAYERS
-        || !playing_demo()
+        || !engine::playing_demo()
     {
         return None;
     }
@@ -913,7 +904,7 @@ fn choice_texture(choice: &Choice, what: &str) -> Option<usize> {
 /// The Players table, while it applies: `Table::active`, `ds_player_overrides`
 /// 1 and a demo playing.
 pub fn table_in_use() -> Option<Arc<Table>> {
-    (ACTIVE.load(Ordering::Relaxed) && crate::player_overrides::on() && playing_demo())
+    (ACTIVE.load(Ordering::Relaxed) && crate::player_overrides::on() && engine::playing_demo())
         .then(current_table)
         .flatten()
 }

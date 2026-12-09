@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use dod::le::{i32_at, u32_at};
 use serde::Serialize;
 
 /// World textures the build never makes (`hdcommon.SKIP`, the hook's
@@ -99,15 +100,6 @@ fn name_at(buf: &[u8], at: usize) -> Option<String> {
     let raw = buf.get(at..at + 16)?;
     let end = raw.iter().position(|&b| b == 0).unwrap_or(16);
     Some(raw[..end].iter().map(|&b| char::from(b)).collect())
-}
-
-fn u32_at(buf: &[u8], at: usize) -> Option<u32> {
-    buf.get(at..at + 4)
-        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
-fn i32_at(buf: &[u8], at: usize) -> Option<i32> {
-    u32_at(buf, at).map(|v| v as i32)
 }
 
 /// `goldsrc.read_miptex`: the texture at `at`, with mip 0 at +40 and the

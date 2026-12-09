@@ -648,8 +648,7 @@ pub(crate) fn playing_now() -> Playing {
 }
 
 fn playing(engfuncs: &ClEngineFuncsPartial) -> Playing {
-    let api = engfuncs.p_demo_api;
-    if api.is_null() || unsafe { ((*api).is_playingback)() } == 0 {
+    if !engine::playing_demo() {
         return Playing::Nothing;
     }
     if unsafe { (engfuncs.is_spectate_only)() } != 0 {

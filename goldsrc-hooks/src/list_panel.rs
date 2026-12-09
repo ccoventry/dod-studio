@@ -13,7 +13,10 @@
 //!
 //! The slots are `ListPanel`'s on both engine builds (`client.dll`-side
 //! GameUI is the same), checked by `tools/verify_studio_panel.py`.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the panel calls are 32-bit only")
+)]
 
 /// `Panel::InvalidateLayout(bool layoutNow, bool reloadScheme)`, what
 /// `Menu::SetFixedWidth` calls. The list is laid out now, before the wheel

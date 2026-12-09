@@ -73,10 +73,6 @@
 //!
 //! Commands and [`poll`] both run on the game's main thread.
 
-// The demo player and the window are 32-bit only; a host build compiles the
-// rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -517,6 +513,10 @@ static GENERATION: AtomicU32 = AtomicU32::new(0);
 
 /// Which highlight the Review tab's boxes belong to. An atomic, not the
 /// review itself: the tab is asked for its boxes while an answer holds that.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit Review tab calls it")
+)]
 pub(crate) fn generation() -> u32 {
     GENERATION.load(Ordering::Relaxed)
 }
@@ -592,6 +592,10 @@ pub(crate) fn tab_view() -> Option<TabView> {
 
 /// What the kill range and note form shows for the highlight the review is
 /// on (#1139), or `None` with no review running.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit Review tab calls it")
+)]
 pub(crate) fn form_view() -> Option<crate::review_form::FormView> {
     let guard = lock();
     let review = guard.as_ref()?;

@@ -21,7 +21,10 @@
 //! The default layout draws from Valve's sheet, whose one rect holds the
 //! Garand on an Axis head; only the even layout tells them apart.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the drawing is 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 

@@ -6,6 +6,8 @@
 //! fixed by the type or read from it. The walk stops at the first header that
 //! cannot be a frame, or whose body runs past the end.
 
+use dod::le::u32_at;
+
 /// The demo header in front of the first frame.
 pub(crate) const DEMO_HEADER_SIZE: usize = 544;
 /// Where the header keeps the directory's offset.
@@ -72,14 +74,9 @@ impl Run {
     }
 }
 
-fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
-    let b = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-}
-
 /// A frame's time from its header at `at`, when it is a plausible one.
 pub(crate) fn frame_time(bytes: &[u8], at: usize) -> Option<f32> {
-    let time = f32::from_bits(read_u32(bytes, at + 1)?);
+    let time = f32::from_bits(u32_at(bytes, at + 1)?);
     (time.is_finite() && (0.0..=100_000.0).contains(&time)).then_some(time)
 }
 
@@ -101,7 +98,7 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
     let next = match t {
         2 | NEXT_SECTION | LAST_IN_SEGMENT => body,
         0 | 1 => {
-            let length = read_u32(bytes, body + NETMSG_INFO_SIZE)? as i32;
+            let length = u32_at(bytes, body + NETMSG_INFO_SIZE)? as i32;
             if body + NETWORK_HEADER_ALIGNMENT > end || length < 0 || length as usize > MAX_PAYLOAD
             {
                 return None;
@@ -114,8 +111,8 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
         7 => body + 8,
         // Checked: a damaged length near `u32::MAX` overflows a 32-bit
         // `usize` (the wasm build).
-        8 => (body + 24).checked_add(read_u32(bytes, body + 4)? as usize)?,
-        9 => (body + 4).checked_add(read_u32(bytes, body)? as usize)?,
+        8 => (body + 24).checked_add(u32_at(bytes, body + 4)? as usize)?,
+        9 => (body + 4).checked_add(u32_at(bytes, body)? as usize)?,
         _ => return None,
     };
     (next <= end).then_some(next)
@@ -176,7 +173,7 @@ pub(crate) fn frame_starts(bytes: &[u8], start: usize, end: usize) -> (Vec<usize
 /// the file, else at the end of the file (an unfinalised demo, or a directory
 /// lost with the end of the file).
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
-    match read_u32(bytes, DIRECTORY_OFFSET_POS) {
+    match u32_at(bytes, DIRECTORY_OFFSET_POS) {
         Some(dir) if dir as usize > DEMO_HEADER_SIZE && dir as usize <= bytes.len() => dir as usize,
         _ => bytes.len(),
     }

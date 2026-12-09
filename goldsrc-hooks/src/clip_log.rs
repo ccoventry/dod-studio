@@ -36,9 +36,6 @@
 //! know, and an older Studio ignores the whole line as a marker it does not
 //! know. The label holds no `Tick `, so no reader takes a tick from it.
 
-// The demo clock is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

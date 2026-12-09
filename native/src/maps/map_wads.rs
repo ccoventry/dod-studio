@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use dod::le::i32_at;
 use dod::map_entities::{HEADER_SIZE, LUMP_ENTITIES, parse_entity_text};
 
 use super::build_library::{find_build, library_dir};
@@ -91,9 +92,9 @@ fn has_outside_texture(
     lump_start: &[u8],
     mut header_at: impl FnMut(usize) -> Option<[u8; MIPTEX_HEADER_LEN]>,
 ) -> bool {
-    let count = read_i32(lump_start, 0).unwrap_or(0).max(0) as usize;
+    let count = i32_at(lump_start, 0).unwrap_or(0).max(0) as usize;
     (0..count.min(MAX_TEXTURES)).any(|i| {
-        let Some(offset) = read_i32(lump_start, 4 + i * 4) else {
+        let Some(offset) = i32_at(lump_start, 4 + i * 4) else {
             return false;
         };
         // -1 marks an unused slot.
@@ -101,13 +102,8 @@ fn has_outside_texture(
             return false;
         };
         header_at(offset)
-            .is_some_and(|h| read_i32(&h, MIPTEX_FIRST_OFFSET_AT).is_some_and(|first| first == 0))
+            .is_some_and(|h| i32_at(&h, MIPTEX_FIRST_OFFSET_AT).is_some_and(|first| first == 0))
     })
-}
-
-fn read_i32(bytes: &[u8], at: usize) -> Option<i32> {
-    let b = bytes.get(at..at + 4)?;
-    Some(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 /// A map file's WADs, reading only its header, its entity lump and its
@@ -118,8 +114,8 @@ pub fn read_map_wads(map: &Path) -> Result<MapWads, String> {
     let mut header = vec![0u8; HEADER_SIZE];
     file.read_exact(&mut header).map_err(label)?;
     let span = |index: usize| -> (u64, usize) {
-        let offset = read_i32(&header, 4 + index * 8).unwrap_or(0).max(0) as u64;
-        let length = read_i32(&header, 8 + index * 8).unwrap_or(0).max(0) as usize;
+        let offset = i32_at(&header, 4 + index * 8).unwrap_or(0).max(0) as u64;
+        let length = i32_at(&header, 8 + index * 8).unwrap_or(0).max(0) as usize;
         (offset, length)
     };
 
