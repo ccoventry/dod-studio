@@ -465,8 +465,6 @@ pub(crate) unsafe fn fill(rect: [i32; 4], rgb: Rgb, alpha: i32) {
 mod gl {
     use std::sync::OnceLock;
 
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-
     use super::Rgb;
 
     const GL_TEXTURE_2D: u32 = 0x0de1;
@@ -550,13 +548,7 @@ mod gl {
     static GL: OnceLock<Option<Gl>> = OnceLock::new();
 
     fn load() -> Option<Gl> {
-        let module = unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr() as *const u8) };
-        if module.is_null() {
-            return None;
-        }
-        let proc = |name: &std::ffi::CStr| unsafe {
-            GetProcAddress(module, name.as_ptr() as *const u8).map(|p| p as usize)
-        };
+        let proc = |name: &std::ffi::CStr| crate::opengl::export(name).ok();
         // Safety: opengl32.dll's exports, with these (stdcall) signatures.
         unsafe {
             Some(Gl {

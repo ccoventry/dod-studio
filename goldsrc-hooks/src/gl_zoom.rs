@@ -86,8 +86,6 @@ pub(crate) unsafe fn mapped_xy(
 mod gl {
     use std::sync::OnceLock;
 
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-
     const GL_MATRIX_MODE: u32 = 0x0ba0;
     const GL_MODELVIEW: u32 = 0x1700;
 
@@ -136,15 +134,7 @@ mod gl {
     static GL: OnceLock<Gl> = OnceLock::new();
 
     fn load() -> Result<Gl, String> {
-        let module = unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr() as *const u8) };
-        if module.is_null() {
-            return Err("opengl32.dll is not loaded".to_string());
-        }
-        let proc = |name: &std::ffi::CStr| -> Result<usize, String> {
-            unsafe { GetProcAddress(module, name.as_ptr() as *const u8) }
-                .map(|p| p as usize)
-                .ok_or_else(|| format!("opengl32.dll has no {}", name.to_string_lossy()))
-        };
+        let proc = crate::opengl::export;
         // Safety: the exported functions' own signatures (stdcall).
         unsafe {
             Ok(Gl {
