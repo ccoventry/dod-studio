@@ -240,6 +240,9 @@
 //!   a local named pipe, `\\.\pipe\dodstudio-hl-<pid>` (issue #413) -- e.g.
 //!   Launch Preview while the game is open. `GOLDSRC_HOOKS_REMOTE=0` turns it
 //!   off.
+//! - `cvar_list`: every cvar's value, for Studio's setting values view, over
+//!   `dodstudio-hl-<pid>-cvars` (issue #478); read on the engine's thread,
+//!   changes nothing. Off with `GOLDSRC_HOOKS_REMOTE=0` too.
 //! - `connect_guard`: refuse `connect`, `retry`, `reconnect` and `listen`
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
@@ -331,6 +334,7 @@ mod crosshair;
 mod crosshair_gap;
 mod crosshair_outline;
 mod crosshair_scale;
+mod cvar_list;
 mod deathmsg;
 mod debug;
 mod debug_texture;
@@ -720,6 +724,8 @@ fn install_fixes() {
     // Studio's console commands can only run once the engine's function
     // table is live, which is now.
     remote::start();
+    // Studio's setting values view (#478) asks over a pipe of its own.
+    cvar_list::start();
 
     // Also re-runs if client.dll is ever loaded again: install() compares the
     // module base and patches the new copy.

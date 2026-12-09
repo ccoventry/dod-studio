@@ -13,6 +13,7 @@ pub mod cfg_warn;
 pub mod console_prefix;
 pub mod decal_ring;
 pub mod init_commands;
+pub mod values_view;
 
 use crate::patch::types::PatcherConfig;
 

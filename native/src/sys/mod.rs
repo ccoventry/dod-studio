@@ -26,6 +26,8 @@ pub mod foreground_lock;
 /// The game asks Studio, over the same pipe, for a protocol-48 copy of a
 /// protocol-47 demo (#1549).
 pub mod game_convert_requests;
+/// Every cvar's value, asked from a running game over its cvars pipe (#478).
+pub mod game_cvars;
 /// The game tells Studio, over the same pipe, a demo it plays is damaged
 /// (#1373).
 pub mod game_damage_notices;

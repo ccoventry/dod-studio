@@ -455,6 +455,9 @@ pub fn poll() {
     crate::forcehltv_now::poll();
     // Runs any console commands Studio has sent over the pipe.
     crate::remote::poll();
+    // Answers Studio's setting values view (#478); one atomic load unless
+    // it asked.
+    crate::cvar_list::poll();
     // One step of a long forward seek, or a landed seek's follow-up command.
     crate::demo_seek::poll();
     // Patches Core.dll's packet loop once viewdemo loads it, and logs each

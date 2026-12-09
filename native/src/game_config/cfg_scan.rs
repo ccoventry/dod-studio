@@ -211,7 +211,7 @@ pub struct ScheduledCommand<'a> {
 
 /// Whether two stated values are the same setting. Case-insensitive, and
 /// numeric where both sides are numbers, so `1` and `1.0` agree.
-fn same_value(a: &str, b: &str) -> bool {
+pub(crate) fn same_value(a: &str, b: &str) -> bool {
     match (a.parse::<f64>(), b.parse::<f64>()) {
         (Ok(x), Ok(y)) => x == y,
         _ => a.eq_ignore_ascii_case(b),
@@ -270,64 +270,7 @@ pub fn value_warnings_with_execs(
     scheduled: &[ScheduledCommand],
     execs: &[InitialExec],
 ) -> ValueWarnings {
-    // Pool per cvar, in firing order, cvars in first-seen order and spelling.
-    // A Vec rather than a map: a config is a couple of hundred lines.
-    let mut pool: Vec<(String, Vec<StatedValue>)> = Vec::new();
-    let mut add = |cvar: &str, value: String, source: ValueSource| {
-        let cvar = name_set(cvar);
-        let stated = StatedValue { value, source };
-        match pool.iter_mut().find(|(c, _)| c.eq_ignore_ascii_case(cvar)) {
-            Some((_, values)) => values.push(stated),
-            None => pool.push((cvar.to_string(), vec![stated])),
-        }
-    };
-
-    for setting in scan.settings.iter().filter(|s| s.auto_executed) {
-        add(
-            &setting.cvar,
-            setting.value.clone(),
-            ValueSource::Config {
-                file: setting.file.clone(),
-                line: setting.line,
-            },
-        );
-    }
-    for (index, command) in init_commands.iter().enumerate() {
-        // `exec x.cfg` reads as an assignment too; it is a file to follow.
-        if exec_target(command).is_none()
-            && let Some((cvar, value)) = assigned_cvar(command)
-        {
-            let source = if index < user_count {
-                ValueSource::Initial
-            } else {
-                ValueSource::App
-            };
-            add(&cvar, value, source);
-        } else if let Some(followed) = execs.iter().find(|e| e.command == command.trim()) {
-            for s in &followed.settings {
-                add(
-                    &s.cvar,
-                    s.value.clone(),
-                    ValueSource::Exec {
-                        file: s.file.clone(),
-                        line: s.line,
-                    },
-                );
-            }
-        }
-    }
-    for s in scheduled.iter().filter(|s| !s.after) {
-        if let Some((cvar, value)) = assigned_cvar(s.command) {
-            add(
-                &cvar,
-                value,
-                ValueSource::ScheduledBefore {
-                    offset_seconds: s.offset_seconds,
-                },
-            );
-        }
-    }
-
+    let pool = stated_values(scan, init_commands, user_count, scheduled, execs);
     let mut out = ValueWarnings::default();
     for (cvar, values) in &pool {
         #[expect(
@@ -391,6 +334,79 @@ pub fn value_warnings_with_execs(
         }
     }
     out
+}
+
+/// Every value stated for each cvar, pooled per cvar in firing order:
+/// the executed configs' lines, then Initial Commands (the user's first
+/// `user_count`, then the pipeline's own), with the settings of each file an
+/// Initial `exec` reaches (`execs`) where it stands, then the Scheduled
+/// `Before` commands in `scheduled`. Cvars in first-seen order and spelling;
+/// a renamed `ds_` name pools under the name it sets. What both value rules
+/// (#216) and the setting values view (#478) read.
+pub fn stated_values(
+    scan: &CfgScan,
+    init_commands: &[String],
+    user_count: usize,
+    scheduled: &[ScheduledCommand],
+    execs: &[InitialExec],
+) -> Vec<(String, Vec<StatedValue>)> {
+    // A Vec rather than a map: a config is a couple of hundred lines.
+    let mut pool: Vec<(String, Vec<StatedValue>)> = Vec::new();
+    let mut add = |cvar: &str, value: String, source: ValueSource| {
+        let cvar = name_set(cvar);
+        let stated = StatedValue { value, source };
+        match pool.iter_mut().find(|(c, _)| c.eq_ignore_ascii_case(cvar)) {
+            Some((_, values)) => values.push(stated),
+            None => pool.push((cvar.to_string(), vec![stated])),
+        }
+    };
+
+    for setting in scan.settings.iter().filter(|s| s.auto_executed) {
+        add(
+            &setting.cvar,
+            setting.value.clone(),
+            ValueSource::Config {
+                file: setting.file.clone(),
+                line: setting.line,
+            },
+        );
+    }
+    for (index, command) in init_commands.iter().enumerate() {
+        // `exec x.cfg` reads as an assignment too; it is a file to follow.
+        if exec_target(command).is_none()
+            && let Some((cvar, value)) = assigned_cvar(command)
+        {
+            let source = if index < user_count {
+                ValueSource::Initial
+            } else {
+                ValueSource::App
+            };
+            add(&cvar, value, source);
+        } else if let Some(followed) = execs.iter().find(|e| e.command == command.trim()) {
+            for s in &followed.settings {
+                add(
+                    &s.cvar,
+                    s.value.clone(),
+                    ValueSource::Exec {
+                        file: s.file.clone(),
+                        line: s.line,
+                    },
+                );
+            }
+        }
+    }
+    for s in scheduled.iter().filter(|s| !s.after) {
+        if let Some((cvar, value)) = assigned_cvar(s.command) {
+            add(
+                &cvar,
+                value,
+                ValueSource::ScheduledBefore {
+                    offset_seconds: s.offset_seconds,
+                },
+            );
+        }
+    }
+    pool
 }
 
 /// Cvars that must not change once a demo is playing.
