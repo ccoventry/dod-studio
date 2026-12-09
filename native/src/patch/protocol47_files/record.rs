@@ -233,6 +233,19 @@ fn same_volume(a: Option<u32>, b: Option<u32>) -> bool {
     a.is_none() || b.is_none() || a == b
 }
 
+/// Whether an entry recorded on `entry` is on another volume than the one
+/// the files are on now (`now`, None when its serial can't be read): an
+/// entry with a volume recorded is another's when the serial can't say
+/// otherwise, so only its own files (holds_its_files) make it this one
+/// (#1561). An entry with none recorded may be any.
+fn other_volume(entry: Option<u32>, now: Option<u32>) -> bool {
+    match (entry, now) {
+        (Some(recorded), Some(now)) => recorded != now,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
 /// Whether retiring a demo on `volume` retires an entry recorded on
 /// `entry`: the same volume, or an entry whose volume is not known (it may
 /// be this one). A demo whose volume is not known (its serial unreadable)
@@ -244,72 +257,25 @@ fn retires(volume: Option<u32>, entry: Option<u32>) -> bool {
 
 /// The entry a demo is named by (#1561). Two sticks used at one drive
 /// letter can hold entries for the same path, so a row of the page says
-/// which: the page only ever sends [`EntryRef::Listed`], with every field,
-/// and a row missing one is refused when it is read, never matched by its
-/// path instead.
+/// which: its path and the record and index it was listed from. The page
+/// sends all three, and a row missing one is refused when it is read, never
+/// matched by its path instead.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(from = "ListedRow")]
-pub enum EntryRef {
-    /// A row of the page: its path and the record and index it was listed
-    /// from.
-    Listed {
-        path: PathBuf,
-        record: PathBuf,
-        index: usize,
-    },
-    /// A demo named by its path alone, by a caller with no listing.
-    ByPath(PathBuf),
+pub struct EntryRef {
+    pub path: PathBuf,
+    pub record: PathBuf,
+    pub index: usize,
 }
 
-/// What the page sends for a row: all three fields, none optional.
-#[derive(Deserialize)]
-struct ListedRow {
-    path: PathBuf,
-    record: PathBuf,
-    index: usize,
-}
-
-impl From<ListedRow> for EntryRef {
-    fn from(row: ListedRow) -> Self {
-        Self::Listed {
-            path: row.path,
-            record: row.record,
-            index: row.index,
-        }
-    }
-}
-
-impl EntryRef {
-    /// A demo known by its path alone.
-    pub fn path(path: impl Into<PathBuf>) -> Self {
-        Self::ByPath(path.into())
-    }
-
-    /// The demo's path.
-    pub fn demo(&self) -> &Path {
-        match self {
-            Self::Listed { path, .. } | Self::ByPath(path) => path,
-        }
-    }
-}
-
-/// The entry of `entries` that `row` names. A listed row: only the entry it
-/// was listed from, while it still names the row's path (a list made before
-/// a change says nothing about another entry). By path alone: the first
-/// entry for it whose files are not away, else the first.
+/// The entry of `entries` that `row` names: only the entry it was listed
+/// from, while it still names the row's path (a list made before a change
+/// says nothing about another entry).
 pub fn find_entry<'a>(entries: &'a [Live], row: &EntryRef) -> Option<&'a Live> {
-    let mut at_path = entries
-        .iter()
-        .filter(|l| same_path(&l.entry.path, row.demo()));
-    if let EntryRef::Listed { record, index, .. } = row {
-        return at_path.find(|l| l.index == *index && same_path(&l.record, record));
-    }
-    let at_path: Vec<&Live> = at_path.collect();
-    at_path
-        .iter()
-        .find(|l| !is_away(&l.entry))
-        .or_else(|| at_path.first())
-        .copied()
+    entries.iter().find(|l| {
+        l.index == row.index
+            && same_path(&l.entry.path, &row.path)
+            && same_path(&l.record, &row.record)
+    })
 }
 
 /// Every entry that still speaks for its demo (converted, or a step cut
@@ -616,7 +582,7 @@ pub fn follow_rename(
                 }
             }
             let another_sticks =
-                this && !same_volume(e.volume, volume) && !holds_its_files(&renamed);
+                this && other_volume(e.volume, volume) && !holds_its_files(&renamed);
             if !this || another_sticks {
                 continue;
             }
@@ -698,6 +664,73 @@ fn save_all(files: &[BatchFile]) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Finishes the Rename Demos a Studio that is no longer running was in the
+/// middle of ([`save_all`]'s temporary files, written after the files moved
+/// and before the records were renamed in): a temporary file whose record
+/// differs from it only in the paths of entries whose files are now at the
+/// new names, and still the ones Studio placed, replaces that record, so
+/// Undo finds the demos under their new names. Any other temporary file is
+/// left for [`remove_stale_tmps`]. Returns the records finished. The caller
+/// holds the record lock.
+pub fn complete_follow_tmps(dir: &Path, alive: &dyn Fn(u32) -> bool) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut completed = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let lower = name.to_ascii_lowercase();
+        let Some(pid) = tmp_pid(&lower).filter(|_| lower.ends_with(".follow.tmp")) else {
+            continue;
+        };
+        let Some(end) = lower.find(".json.").map(|at| at + ".json".len()) else {
+            continue;
+        };
+        let record = dir.join(&name[..end]);
+        if pid != std::process::id()
+            && !alive(pid)
+            && follow_was_finished(&record, &entry.path())
+            // Our own record file: replacing it is the point.
+            && std::fs::rename(entry.path(), &record).is_ok()
+        {
+            completed.push(record);
+        }
+    }
+    completed
+}
+
+/// Whether `tmp` is `record` with the renames that moved the files written
+/// in, and the files are where it says ([`complete_follow_tmps`]).
+fn follow_was_finished(record: &Path, tmp: &Path) -> bool {
+    let (Some(now), Some(then)) = (read(record), read(tmp)) else {
+        return false;
+    };
+    if now.batch.created_unix_secs != then.batch.created_unix_secs
+        || now.batch.entries.len() != then.batch.entries.len()
+    {
+        return false;
+    }
+    let mut moved = false;
+    for (old, new) in now.batch.entries.iter().zip(&then.batch.entries) {
+        if old == new {
+            continue;
+        }
+        let mut same_but_paths = old.clone();
+        same_but_paths.path.clone_from(&new.path);
+        same_but_paths.kept.clone_from(&new.kept);
+        let went = |from: &Path, to: &Path| same_path(from, to) || (to.exists() && !from.exists());
+        if same_but_paths != *new
+            || !went(&old.path, &new.path)
+            || !went(&old.kept, &new.kept)
+            || !holds_its_files(new)
+        {
+            return false;
+        }
+        moved = true;
+    }
+    moved
 }
 
 /// Removes the temporary record files ([`tmp_path`], and [`save_all`]'s)

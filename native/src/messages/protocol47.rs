@@ -356,6 +356,14 @@ pub fn stale_tmp_removed(path: impl Display) -> String {
     format!("[protocol 47] removed a temporary record file a closed Studio left: `{path}`")
 }
 
+/// Recovery finished the record update of a Rename Demos a closed Studio
+/// left half done: the files had moved, the record now follows them.
+pub fn rename_record_completed(path: impl Display) -> String {
+    format!(
+        "[protocol 47] finished the rename a closed Studio left half done in the record: `{path}`"
+    )
+}
+
 /// Entries whose files were found on a new volume (a library copied to a new
 /// drive at the same letter) took its serial.
 pub fn volumes_adopted(count: usize) -> String {

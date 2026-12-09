@@ -488,7 +488,7 @@ fn a_half_filled_row_is_refused_not_matched_by_path() {
         serde_json::from_str(r#"{"path":"a.dem","record":"r.json","index":0}"#).unwrap();
     assert_eq!(
         full,
-        EntryRef::Listed {
+        EntryRef {
             path: "a.dem".into(),
             record: "r.json".into(),
             index: 0
@@ -509,4 +509,90 @@ fn no_record_folder_means_nothing_to_undo() {
     let dir = Scratch::new("p47_record_none");
     assert!(batches(&dir.path().join("missing")).is_empty());
     assert!(newest_undoable(&dir.path().join("missing")).is_none());
+}
+
+/// A rename in a folder whose volume serial can't be read follows an entry
+/// with no volume, and one whose files these are, but not another stick's
+/// entry for the same path: no serial means no proof it is this stick
+/// (#1561).
+#[test]
+fn a_rename_without_a_readable_serial_leaves_entries_of_a_known_volume_alone() {
+    let dir = Scratch::new("p47_record_follow_no_serial");
+    let (a, b) = (dir.join("a.dem"), dir.join("b.dem"));
+    let mut file = start_batch(dir.path(), 1).unwrap();
+    for volume in [Some(1), None] {
+        let mut e = entry(&a, EntryState::Converted);
+        e.volume = volume;
+        file.batch.entries.push(e);
+    }
+    save(&file).unwrap();
+    std::fs::write(&b, b"a stick's converted demo").unwrap();
+    assert_eq!(
+        follow_rename(dir.path(), &[(a.clone(), b.clone())], None).unwrap(),
+        1
+    );
+    let paths: Vec<PathBuf> = read(&file.path)
+        .unwrap()
+        .batch
+        .entries
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    assert_eq!(paths, vec![a.clone(), b.clone()]);
+    // Its own files (the renamed file holds what Studio placed): it follows.
+    let bytes = b"volume 1's converted demo";
+    file = read(&file.path).unwrap();
+    file.batch.entries[0].size_bytes = bytes.len() as u64;
+    file.batch.entries[0].hash = super::super::swap::hash_text(bytes);
+    save(&file).unwrap();
+    let c = dir.join("c.dem");
+    std::fs::write(&c, bytes).unwrap();
+    assert_eq!(
+        follow_rename(dir.path(), &[(a.clone(), c.clone())], None).unwrap(),
+        1
+    );
+    assert_eq!(read(&file.path).unwrap().batch.entries[0].path, c);
+}
+
+/// A Studio that closed after Rename Demos moved the files but before the
+/// record was renamed in left a temporary record: recovery finishes it when
+/// the files are at their new names and still Studio's, never when they are
+/// not (#1561).
+#[test]
+fn a_rename_a_closed_studio_left_half_done_is_finished() {
+    let dir = Scratch::new("p47_record_follow_crash");
+    let bytes = b"a converted demo";
+    let (a, b) = (dir.join("a.dem"), dir.join("b.dem"));
+    let mut file = start_batch(dir.path(), 1).unwrap();
+    let mut e = entry(&a, EntryState::Converted);
+    e.size_bytes = bytes.len() as u64;
+    e.hash = super::super::swap::hash_text(bytes);
+    file.batch.entries.push(e);
+    save(&file).unwrap();
+    let mut renamed = file.clone();
+    renamed.batch.entries[0].path = b.clone();
+    let tmp = dir.join("convert_1_000.json.4242.follow.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&renamed.batch).unwrap()).unwrap();
+    let path_in_record = || read(&file.path).unwrap().batch.entries[0].path.clone();
+
+    // The files did not move: nothing to finish, the temporary file stays
+    // for the sweep to remove.
+    std::fs::write(&a, bytes).unwrap();
+    assert!(complete_follow_tmps(dir.path(), &|_| false).is_empty());
+    assert_eq!(path_in_record(), a);
+    // Moved, but the Studio that wrote it still runs.
+    std::fs::rename(&a, &b).unwrap();
+    assert!(complete_follow_tmps(dir.path(), &|pid| pid == 4242).is_empty());
+    // Moved, and the file at the new name is not the one Studio placed.
+    std::fs::write(&b, b"another file entirely").unwrap();
+    assert!(complete_follow_tmps(dir.path(), &|_| false).is_empty());
+    assert_eq!(path_in_record(), a);
+    // Moved, nobody running it, the file is Studio's: finished.
+    std::fs::write(&b, bytes).unwrap();
+    assert_eq!(
+        complete_follow_tmps(dir.path(), &|_| false),
+        vec![file.path.clone()]
+    );
+    assert_eq!(path_in_record(), b);
+    assert!(!tmp.exists());
 }

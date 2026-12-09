@@ -617,8 +617,9 @@ pub fn undo_last_reporting(
         match rename_one(&back, convert_records) {
             Ok(()) => outcome.renamed.push(back),
             Err(not_done) => {
-                if not_done.retry != Retry::Never {
-                    again.push((pair.clone(), not_done.retry));
+                let retry = waits_for_later_rename(&again, pair, &back, not_done.retry);
+                if retry != Retry::Never {
+                    again.push((pair.clone(), retry));
                 }
                 outcome.failed.push(RenameFailure {
                     from: back.from,
@@ -635,6 +636,26 @@ pub fn undo_last_reporting(
     }
     outcome.log = Some(path.to_string_lossy().to_string());
     outcome
+}
+
+/// The retry for an undo of `pair` (`back` is its reverse) that was refused:
+/// when its file is not there because an undo of a later rename of the same
+/// file (a chain A to B, then B to C, in one batch) is waiting in `again`,
+/// that rename's wait, so the two come back together; else `retry` (#1561).
+fn waits_for_later_rename(
+    again: &[(RenamePair, Retry)],
+    pair: &RenamePair,
+    back: &RenamePair,
+    retry: Retry,
+) -> Retry {
+    use crate::patch::protocol47_files::record::same_path;
+    if retry != Retry::Never || Path::new(&back.from).exists() {
+        return retry;
+    }
+    again
+        .iter()
+        .find(|(later, _)| same_path(Path::new(&later.from), Path::new(&pair.to)))
+        .map_or(retry, |(_, later_retry)| *later_retry)
 }
 
 /// What an Undo pass leaves in `log` (at `path`): every rename refused for

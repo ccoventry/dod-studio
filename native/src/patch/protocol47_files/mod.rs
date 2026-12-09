@@ -329,8 +329,7 @@ pub enum UndoWhich {
 /// The record entries `which` names, one per demo, and the demos named
 /// that no record offers any more. A demo named whose files are away is
 /// among the entries, so its Undo says why it waits (`undo_one`). Each row
-/// is matched by its record entry, or, named by path alone, by the entry
-/// for that path whose files are here ([`record::find_entry`]): two sticks
+/// is matched by its record entry ([`record::find_entry`]): two sticks
 /// used at one letter can hold the same path (#1561).
 fn undo_targets(which: &UndoWhich, record_dir: &Path) -> (Vec<Live>, Vec<PathBuf>) {
     match which {
@@ -354,7 +353,7 @@ fn undo_targets(which: &UndoWhich, record_dir: &Path) -> (Vec<Live>, Vec<PathBuf
                             out.push(l.clone());
                         }
                     }
-                    None => not_on_record.push(row.demo().to_path_buf()),
+                    None => not_on_record.push(row.path.clone()),
                 }
             }
             (out, not_on_record)
@@ -535,6 +534,9 @@ pub fn put_right(record_dir: &Path, _lock: &lock::RecordLock) -> recover::Recove
             .process(sysinfo::Pid::from_u32(pid))
             .is_some()
     };
+    for path in record::complete_follow_tmps(record_dir, &alive) {
+        crate::log_markdown(&m::rename_record_completed(path.display()));
+    }
     for path in record::remove_stale_tmps(record_dir, &alive) {
         crate::log_markdown(&m::stale_tmp_removed(path.display()));
     }

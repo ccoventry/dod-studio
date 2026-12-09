@@ -652,3 +652,37 @@ fn a_rename_log_leaves_no_temporary_file() {
     assert!(names.iter().all(|n| n.ends_with(".json")), "{names:?}");
     assert_eq!(undoable(&logs), None);
 }
+
+/// A chain inside one batch (A to B, then B to C) whose last rename can't be
+/// undone yet (another program has C open): the earlier pair waits with it,
+/// however often Undo is pressed, and both go back once C is free (#1561).
+#[cfg(windows)]
+#[test]
+fn a_chain_in_one_batch_waits_together_for_a_file_another_program_has_open() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_undo_chain");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    let outcome = apply(
+        &[pair(&dir, "a.dem", "b.dem"), pair(&dir, "b.dem", "c.dem")],
+        &logs,
+        &records,
+    );
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(dir.join("c.dem"))
+        .unwrap();
+    for _ in 0..3 {
+        let undone = undo_last(&logs, &records);
+        assert!(undone.given_up.is_empty(), "{undone:?}");
+        assert_eq!(undoable(&logs).map(|b| b.count), Some(2), "{undone:?}");
+    }
+    drop(held);
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed.len(), 2, "{undone:?}");
+    assert!(dir.join("a.dem").exists());
+    assert!(!dir.join("b.dem").exists() && !dir.join("c.dem").exists());
+    assert_eq!(undoable(&logs), None);
+}

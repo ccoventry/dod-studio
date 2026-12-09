@@ -145,16 +145,6 @@ fn progress_events<'a>(
     }
 }
 
-/// One step cut short that still waits, for the page's Forget, which names
-/// its record entry (#1561).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct WaitingRow {
-    pub path: PathBuf,
-    pub why: String,
-    pub record: PathBuf,
-    pub index: usize,
-}
-
 /// What a recovery did, for the page: a toast when it finished or put
 /// back anything, and the steps that still wait.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -162,7 +152,9 @@ pub struct RecoverySummary {
     pub converted: usize,
     pub put_back: usize,
     pub changed: usize,
-    pub waiting: Vec<WaitingRow>,
+    /// The steps cut short that still wait, each with its record entry for
+    /// the page's Forget (#1561).
+    pub waiting: Vec<recover::Waiting>,
 }
 
 impl From<&recover::Recovered> for RecoverySummary {
@@ -171,16 +163,7 @@ impl From<&recover::Recovered> for RecoverySummary {
             converted: r.converted.len(),
             put_back: r.put_back.len(),
             changed: r.changed.len(),
-            waiting: r
-                .waiting
-                .iter()
-                .map(|w| WaitingRow {
-                    path: w.path.clone(),
-                    why: w.why.clone(),
-                    record: w.record.clone(),
-                    index: w.index,
-                })
-                .collect(),
+            waiting: r.waiting.clone(),
         }
     }
 }
@@ -593,7 +576,12 @@ mod tests {
         one_entry(&records, &demo, record::EntryState::Converted, None);
         let (flag, recovering) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
         let other_studio = lock::try_hold(&records).unwrap();
-        let paths = [EntryRef::path(demo.clone())];
+        let listed = record::live_entries(&records).remove(0);
+        let paths = [EntryRef {
+            path: demo.clone(),
+            record: listed.record,
+            index: listed.index,
+        }];
         assert_eq!(
             forget_job(&flag, &recovering, &records, &paths)
                 .err()
