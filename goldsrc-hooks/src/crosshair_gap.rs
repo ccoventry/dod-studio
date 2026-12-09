@@ -38,11 +38,6 @@
 //! Anything else -- live play above all -- gets the game's own function,
 //! and while neither wants it the call is the game's bytes.
 
-#![cfg_attr(
-    not(target_arch = "x86"),
-    allow(dead_code, reason = "the hook is a 32-bit thiscall")
-)]
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::engine;
@@ -166,6 +161,10 @@ pub fn table_address() -> Result<usize, String> {
 /// The three floats the spread function takes the speed from, which
 /// `HUD_WeaponsPostThink` fills while the client predicts; `None` before
 /// the scans. An atomic load: the gap hook asks every frame.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit gap hook calls it")
+)]
 pub fn velocity_slot() -> Option<usize> {
     let slot = VELOCITY.load(Ordering::Acquire);
     (slot != 0).then_some(slot)

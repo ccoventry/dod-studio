@@ -34,11 +34,6 @@
 //! `cl_dynamic_xhair` still decides, read by the game's function as before:
 //! `0` holds the gap fixed.
 
-#![cfg_attr(
-    not(target_arch = "x86"),
-    allow(dead_code, reason = "the hook's half is 32-bit only")
-)]
-
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use crate::engine::RefParamsPartial;
@@ -165,6 +160,10 @@ pub unsafe fn gap(this: *mut u8) -> i32 {
 /// # Safety
 ///
 /// `slot` is valid for reads and writes for the whole call.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit gap hook calls it")
+)]
 unsafe fn with_velocity<R>(slot: *mut [f32; 3], velocity: [f32; 3], call: impl FnOnce() -> R) -> R {
     // Volatile: the game reads the slot through its own code, which the
     // compiler cannot see.

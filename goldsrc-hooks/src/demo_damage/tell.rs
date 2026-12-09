@@ -13,11 +13,6 @@
 //!   a capture batch runs or `host_framerate` is set (HLAE sets it every
 //!   frame while it records; a fast-forward sets it too).
 
-#![cfg_attr(
-    not(target_arch = "x86"),
-    allow(dead_code, reason = "only the 32-bit window reads it")
-)]
-
 use std::sync::Mutex;
 
 /// The window's line, the demo it is about (as played), and the line.
@@ -49,6 +44,10 @@ pub(super) fn remember_for_window(demo: &str, at_text: &str) {
 
 /// The window's line, while the demo it is about is still the current one.
 /// `try_lock`: the window asks every frame.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window reads it")
+)]
 pub fn strip_line() -> Option<String> {
     let current = crate::demo_reload::current_demo()?;
     let strip = STRIP.try_lock().ok()?;
