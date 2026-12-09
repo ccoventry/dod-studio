@@ -3690,6 +3690,12 @@ input[type="checkbox"].hd-box-pattern {
   padding: 8px;
 }
 
+/* A row that grows (a flag wraps in a narrow Kills column) must not move
+   the box being typed in. */
+#detail-streaks-table td:has(> .streak-notes-input) {
+  vertical-align: top;
+}
+
 #detail-streaks-table .streak-clip-name-input {
   min-width: 14em;
 }
@@ -3781,13 +3787,20 @@ input[type="checkbox"].hd-box-pattern {
 /* The slot a row's note goes in (detail_pane.js redraws it while a note is
    typed): nothing at all when empty, so it never moves the part chip that
    follows it onto a line of its own. */
+.same-highlight-slot {
+  /* Sized by the cell, never the cell by it: a flag typed into a note must
+     not widen the Kills column and move the box being typed in. */
+  width: 0;
+  min-width: 100%;
+}
+
 .same-highlight-slot:empty {
   display: none;
 }
 
-/* The Kills column is as wide as a flag's longest word even while no row
-   shows a flag, so the first flag typed into a note doesn't widen the
-   column and shift the ones after it. */
+/* The Kills column keeps room for a flag's longest word even while no row
+   shows a flag, so a flag wraps over a few lines, not many; the slot
+   itself adds nothing to the column's width (above). */
 .streak-kills {
   min-width: 5rem;
 }

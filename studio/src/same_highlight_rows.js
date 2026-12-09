@@ -45,6 +45,13 @@ export function rememberSameNote(tr, html) {
   if (slot) slotNotes.set(slot, html);
 }
 
+/** A row's dim: a Skip row 0.5 (#44), a repeat that isn't Skip 0.6, else none.
+ *  One rule for the draw and the redraw while a note is typed. */
+export function rowDim(skipped, repeat) {
+  if (skipped) return '0.5';
+  return repeat ? '0.6' : '';
+}
+
 /**
  * Redraws everything a row draws from the same-highlight lookups, after a
  * typed note changed which copy is kept or flagged: the note in its slot,
@@ -56,7 +63,7 @@ export function rememberSameNote(tr, html) {
 export function redrawSameRow(tr, { streak, same, isShown, skipped }) {
   const slot = tr.querySelector('.same-highlight-slot');
   if (!slot) return false;
-  tr.style.opacity = same.repeatOf(streak) && !skipped ? '0.6' : '';
+  tr.style.opacity = rowDim(skipped, same.repeatOf(streak));
   const box = tr.querySelector('.streak-select-cb');
   if (box && !box.disabled) {
     const title = handTickTitle(same, streak);

@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-const { handTickTitle, undoUseOnBoth, demoLabels } = await import('./same_highlight_rows.js');
+const { handTickTitle, undoUseOnBoth, demoLabels, rowDim } = await import('./same_highlight_rows.js');
 const { applyAnswerToOtherCopy, snapshotAnswers } = await import('./same_highlight_answer.js');
 const { showToast } = await import('./toast.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
@@ -70,5 +70,14 @@ describe('demoLabels (#1590)', () => {
   it('uses file names, and adds the folders when the two names are the same', () => {
     expect(demoLabels('C:/a/x.dem', 'C:/b/y.dem')).toEqual(['x.dem', 'y.dem']);
     expect(demoLabels('C:/a/x.dem', 'C:/b/x.dem')).toEqual(['x.dem (C:/a)', 'x.dem (C:/b)']);
+  });
+});
+
+describe('rowDim (#1590)', () => {
+  it('dims a Skip row 0.5, a repeat that is not Skip 0.6, and nothing else', () => {
+    expect(rowDim(true, false)).toBe('0.5');
+    expect(rowDim(true, true)).toBe('0.5');
+    expect(rowDim(false, true)).toBe('0.6');
+    expect(rowDim(false, false)).toBe('');
   });
 });

@@ -25,7 +25,8 @@ test.describe('Highlight Details notes', () => {
     const th = page.locator('#detail-streaks-table th.col-notes');
     await expect(th).toHaveText('Notes');
     const width = await th.evaluate((el) => el.getBoundingClientRect().width);
-    // The Kills column keeps room for a flag's longest word (styles.css), a few px of this.
+    // The Kills column's 5rem reserve (styles.css) takes 22 px of the room here:
+    // 317 without it, 295 with it.
     expect(width).toBeGreaterThan(280);
   });
 

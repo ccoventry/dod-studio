@@ -248,15 +248,45 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     await expect(slots.first()).toHaveCSS('display', 'none');
   });
 
-  test('the first flag typed into a note does not move the columns', async ({ page }) => {
+  // Both copies Keep with one note, so the kept row's slot is empty; one
+  // more character on it brings a flag from nothing. The cells' lefts and
+  // widths and the box being typed in must stay put at any table width,
+  // tight or roomy. The row may grow (the flag wraps in a narrow column):
+  // the box is top-aligned so it does not move with it.
+  for (const width of [1200, 1500, 1900, 2400]) {
+    test(`the first flag typed into a note does not move the columns or the box at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width: width + 100, height: 900 });
+      await gotoHarness(page);
+      await page.evaluate((w) => {
+        document.querySelector('#detail-streaks-container').style.width = `${w}px`;
+        [0, 1].forEach((d) => Object.assign(window.__demos[d].streaks[1], { curation: 'Keep', notes: 'three K98' }));
+        window.__show(1);
+      }, width);
+      const measure = () => page.evaluate(() => {
+        const tr = document.querySelectorAll('#detail-streaks-table tbody tr')[1];
+        const box = tr.querySelector('.streak-notes-input').getBoundingClientRect();
+        return {
+          cells: [...tr.querySelectorAll('td')].map((td) => [Math.round(td.getBoundingClientRect().left), Math.round(td.getBoundingClientRect().width)]),
+          box: [Math.round(box.left), Math.round(box.top), Math.round(box.width)],
+        };
+      });
+      await expect(flag(page)).toHaveCount(0);
+      const before = await measure();
+      await noteBox(page, 1).click();
+      await noteBox(page, 1).pressSequentially(' too', { delay: 30 });
+      await expect(flag(page)).toHaveCount(1);
+      expect(await measure()).toEqual(before);
+    });
+  }
+
+  test('a Skip row stays dimmed while a note is typed on it', async ({ page }) => {
     await gotoHarness(page);
-    await page.evaluate(() => { window.__demos[0].streaks[1].notes = 'three K98'; window.__show(1); });
-    const lefts = () => page.evaluate(() => [...document.querySelectorAll('#detail-streaks-table tbody tr:nth-child(2) td')]
-      .map((td) => Math.round(td.getBoundingClientRect().left) + '/' + Math.round(td.getBoundingClientRect().width)));
-    const before = await lefts();
+    await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; window.__show(1); });
+    const row = table(page).locator('tbody tr').nth(1);
+    await expect(row).toHaveCSS('opacity', '0.5');
     await noteBox(page, 1).click();
-    await noteBox(page, 1).pressSequentially('two', { delay: 30 });
-    await expect(flag(page)).toHaveCount(1);
-    expect(await lefts()).toEqual(before);
+    await noteBox(page, 1).pressSequentially('why', { delay: 30 });
+    await page.waitForTimeout(400);
+    await expect(row).toHaveCSS('opacity', '0.5');
   });
 });

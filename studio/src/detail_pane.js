@@ -22,7 +22,7 @@ import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
 import { fileNameOf } from './path_display.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
-import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberSameNote } from './same_highlight_rows.js';
+import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberSameNote, rowDim } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -534,10 +534,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     tr.style.borderBottom = '1px solid var(--border-soft)';
     // #44: a Skip row is dimmed, unticked and locked.
     const skipped = isSkipped(streak);
-    if (skipped) {
-      tr.style.opacity = '0.5';
-      streak.selected = false;
-    }
+    if (skipped) streak.selected = false;
 
     // Time matches the demo player's clock; see highlight_time.js (#464).
     const durSecs = highlightDurationSeconds(streak, part.tickrate);
@@ -566,7 +563,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // The same highlight in another copy of the recording (#1584): dimmed and
     // named, but its checkbox stays free for a tick on purpose.
     const repeat = currentSame.repeatOf(streak);
-    if (repeat && !skipped) tr.style.opacity = '0.6';
+    tr.style.opacity = rowDim(skipped, repeat);
     const repeatBadge = sameHighlightNote(streak, currentSame, isVisibleStreak);
     const handTitle = handTickTitle(currentSame, streak);
 
