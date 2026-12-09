@@ -42,8 +42,6 @@
 //!
 //! The lines also go to the hook log, so a scripted test can read them back.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
 

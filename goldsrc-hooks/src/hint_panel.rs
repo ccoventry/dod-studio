@@ -95,17 +95,28 @@ const HIDDEN: [u8; 3] = [0xc2, 0x04, 0x00];
 
 /// `MsgFunc_HudText`'s flagged branch: `mov ecx, [gViewPortInterface]; test
 /// ecx, ecx; je; mov edx, [ecx]; push edi; call [edx+0x14]` (`ShowHintMessage`).
-// The four below are only read by the 32-bit build's `close_open_hint`.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit `close_open_hint` reads it")
+)]
 const VIEWPORT_CALL: &str = "8B 0D ?? ?? ?? ?? 85 C9 74 08 8B 11 57 FF 52 14";
 /// Where `gViewPortInterface`'s address sits in [`VIEWPORT_CALL`].
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit `close_open_hint` reads it")
+)]
 const VIEWPORT_AT: usize = 2;
 /// The hint panel's pointer in the object `ShowHintMessage` runs on.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit `close_open_hint` reads it")
+)]
 const HINT_PANEL_OFFSET: usize = 0x14;
 /// `Panel::SetVisible(bool)`, the slot `ShowHintMessage` tail-jumps through.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit `close_open_hint` reads it")
+)]
 const SET_VISIBLE_SLOT: usize = 0x74 / 4;
 
 /// `_ah`, found by name once `client.dll` has registered it.

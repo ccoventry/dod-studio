@@ -53,8 +53,6 @@
 //! the DLL loads keeps the window at the bottom of the stack and puts the
 //! pointer back, until the setting takes over.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 

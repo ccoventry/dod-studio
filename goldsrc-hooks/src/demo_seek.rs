@@ -149,9 +149,10 @@
 //! every slot and offset here against the two installs, and against the 2017
 //! build when given a tester's copy (`--build-7561 <folder>`).
 
-// The offsets are only read by the 32-bit build; a host build compiles them
-// for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit code reads the offsets")
+)]
 
 use lock_recover::lock_or_recover;
 use std::ffi::{CStr, c_char};

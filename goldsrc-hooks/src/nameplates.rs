@@ -40,7 +40,10 @@
 //! two boxes and one string per player drawn, and no allocation. Everything
 //! runs on the engine's thread; the only shared state is atomics.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the drawing is 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 

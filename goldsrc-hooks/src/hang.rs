@@ -609,7 +609,10 @@ fn dword_at(stack: &[u8], offset: usize) -> Option<usize> {
 
 /// A thread handle the watchdog owns.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit DLL reads it")
+)]
 struct Handle(windows_sys::Win32::Foundation::HANDLE);
 
 /// The engine thread's handle, opened the first time it is needed and kept.
@@ -714,7 +717,10 @@ fn capture(_thread: Handle, _stack: &mut [u8]) -> Option<Snapshot> {
 
 /// Copies the readable part of the stack from `esp` up into `out`; returns
 /// how many bytes. No allocation: runs while the engine thread is suspended.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit DLL calls it")
+)]
 fn copy_stack(esp: usize, out: &mut [u8]) -> usize {
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Memory::{
