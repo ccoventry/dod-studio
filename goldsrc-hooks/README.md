@@ -326,8 +326,10 @@ is the complete list):
   `hw.dll`s and build 7561's by `tools/verify_cmd_list_slots.py`). Under the
   fallback timer nothing is read and Studio is told the game is busy.
   Capture > Commands' Show Setting Values lists them (issue #478). Reading
-  changes nothing in the game. A cvar whose name holds `password` or `rcon`,
-  or that the game flags protected or privileged, is sent without its value.
+  changes nothing in the game. A cvar whose name holds `password`, `passwd`,
+  `rcon` or `secret` (`sv_logsecret`), or has `pw`, `pwd`, `pass`, `key` or
+  `token` as one of its `_`-separated words, or that the game flags protected
+  or privileged, is sent without its value.
   Only the game's own user and SYSTEM may open the pipe (`src/pipe_security.rs`).
   `GOLDSRC_HOOKS_REMOTE=0` turns it off too.
   See `src/cvar_list.rs` and `native/src/sys/game_cvars.rs`.

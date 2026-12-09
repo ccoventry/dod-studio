@@ -67,6 +67,11 @@ pub fn cvar_pipe_wrong_server(name: impl Display, pid: u32, server: u32) -> Stri
     format!("{name} is served by process {server}, not the game ({pid}); not read")
 }
 
+/// Windows didn't say which process serves the pipe, so it isn't read.
+pub fn cvar_pipe_unknown_server(name: impl Display) -> String {
+    format!("Windows didn't say which process serves {name}; not read")
+}
+
 /// The command could not be written to the game's pipe.
 pub fn could_not_write_to_pipe(name: impl Display, err: impl Display) -> String {
     format!("could not write to {name}: {err}")

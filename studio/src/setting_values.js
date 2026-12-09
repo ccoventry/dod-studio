@@ -61,23 +61,45 @@ function stated(v, row) {
   return row.protected ? where : STRINGS.CFG.stated(v.value, where);
 }
 
+/** Set by, for a row with no source for its value. */
+function noSource(row) {
+  const S = STRINGS.SETTING_VALUES;
+  // Stated, but at none of its values: the value cell says it changed.
+  if (row.changedInGame) return "";
+  // A hidden value can't be matched to the sources that state it.
+  const why =
+    row.protected && row.stated?.length ? S.HIDDEN_SOURCE : S.NOT_STATED;
+  return `<span class="setting-values-dim">${escapeHtml(why)}</span>`;
+}
+
+/** What sets the row next, if that isn't what set its value now. */
+function nextText(row) {
+  const S = STRINGS.SETTING_VALUES;
+  const [source, text, hiddenText] = row.batchSets
+    ? [row.batchSets, S.batchSets, S.batchSetsHidden]
+    : [row.startSets, S.startSets, S.startSetsHidden];
+  if (!source) return "";
+  return (row.protected ? hiddenText : text)(stated(source, row));
+}
+
 /** One table row's HTML. */
 export function rowHtml(row) {
   const S = STRINGS.SETTING_VALUES;
-  // Live, a row stated but at none of its values has no source: the value
-  // cell already says it changed in the game.
   const setBy = row.applies
     ? escapeHtml(stated(row.applies, row))
-    : row.changedInGame
-      ? ""
-      : `<span class="setting-values-dim">${escapeHtml(S.NOT_STATED)}</span>`;
-  // What a batch sets, when not the source of the current value (live only).
-  const batch = row.batchSets
-    ? `<div class="setting-values-batch">${escapeHtml(S.batchSets(stated(row.batchSets, row)))}</div>`
+    : noSource(row);
+  // What a batch, or a newly started game, sets, when not the source of the
+  // current value (live only).
+  const next = nextText(row);
+  const batch = next
+    ? `<div class="setting-values-batch">${escapeHtml(next)}</div>`
     : "";
   // Every stated value but those shown in Set by, in the order they run.
   const others = (row.stated || []).filter(
-    (v) => !sameStated(v, row.applies) && !sameStated(v, row.batchSets),
+    (v) =>
+      ![row.applies, row.batchSets, row.startSets].some((s) =>
+        sameStated(v, s),
+      ),
   );
   const also = others.map((v) => escapeHtml(stated(v, row))).join("<br>");
   return `<tr><td><code>${escapeHtml(row.name)}</code></td><td>${valueCell(row)}</td><td>${setBy}${batch}</td><td>${also}</td></tr>`;

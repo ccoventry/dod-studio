@@ -26,9 +26,8 @@ pub struct OwnerOnly {
     /// `TOKEN_USER` followed by the user's SID.
     _user: Vec<u64>,
     _system: Vec<u64>,
-    /// The DACL the descriptor points at; read back only by the tests.
-    #[cfg_attr(not(test), allow(dead_code))]
-    acl: Vec<u64>,
+    /// The DACL the descriptor points at.
+    _acl: Vec<u64>,
     descriptor: Box<SECURITY_DESCRIPTOR>,
     attributes: SECURITY_ATTRIBUTES,
 }
@@ -93,7 +92,7 @@ impl OwnerOnly {
             let mut this = Box::new(Self {
                 _user: user,
                 _system: system,
-                acl,
+                _acl: acl,
                 descriptor,
                 attributes: std::mem::zeroed(),
             });
@@ -110,37 +109,116 @@ impl OwnerOnly {
     pub fn attributes(&self) -> *const SECURITY_ATTRIBUTES {
         &self.attributes
     }
+}
 
-    /// The DACL, for the tests.
-    #[cfg(test)]
-    fn acl(&self) -> *const ACL {
-        self.acl.as_ptr().cast()
+/// What the tests here and `cvar_list`'s, on the pipe really served, share.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use windows_sys::Win32::Foundation::{GENERIC_READ, GetLastError, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GetAce, GetKernelObjectSecurity, GetSecurityDescriptorDacl,
+        ImpersonateAnonymousToken, PSECURITY_DESCRIPTOR, PSID, RevertToSelf,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
+    use windows_sys::Win32::System::Threading::GetCurrentThread;
+
+    pub const ERROR_ACCESS_DENIED: u32 = 5;
+
+    pub fn wide(name: &str) -> Vec<u16> {
+        name.encode_utf16().chain([0]).collect()
+    }
+
+    /// The SIDs `descriptor`'s DACL names, and each one's access mask; `None`
+    /// without a DACL, which lets everyone in.
+    ///
+    /// # Safety
+    /// `descriptor` is a whole security descriptor.
+    pub unsafe fn entries(descriptor: PSECURITY_DESCRIPTOR) -> Option<Vec<(Vec<u8>, u32)>> {
+        let (mut present, mut defaulted) = (0, 0);
+        let mut acl: *mut ACL = std::ptr::null_mut();
+        // Safety: the caller's promise; GetAce points into the DACL.
+        unsafe {
+            assert_ne!(
+                GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted),
+                0
+            );
+            if present == 0 || acl.is_null() {
+                return None;
+            }
+            let entries = (0..(*acl).AceCount as u32).map(|i| {
+                let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
+                assert_ne!(GetAce(acl, i, &mut ace), 0);
+                let ace = ace.cast::<ACCESS_ALLOWED_ACE>();
+                let sid: PSID = (&raw mut (*ace).SidStart).cast();
+                let len = GetLengthSid(sid) as usize;
+                let bytes = std::slice::from_raw_parts(sid.cast::<u8>(), len).to_vec();
+                (bytes, (*ace).Mask)
+            });
+            Some(entries.collect())
+        }
+    }
+
+    /// [`entries`] of the pipe an open handle is to, as Windows has them.
+    pub fn entries_of_handle(pipe: HANDLE) -> Option<Vec<(Vec<u8>, u32)>> {
+        let mut buffer = vec![0u64; 128];
+        let mut needed = 0;
+        // Safety: a buffer of the size given, filled before it is read.
+        unsafe {
+            let size = (buffer.len() * 8) as u32;
+            let descriptor = buffer.as_mut_ptr().cast();
+            let got = GetKernelObjectSecurity(
+                pipe,
+                DACL_SECURITY_INFORMATION,
+                descriptor,
+                size,
+                &mut needed,
+            );
+            assert_ne!(got, 0, "error {}", GetLastError());
+            entries(descriptor)
+        }
+    }
+
+    /// Opens the pipe `name` to read: the Windows error, or 0 when it opened.
+    pub fn open_error(name: &str) -> u32 {
+        // Safety: a NUL-terminated name; the handle is closed here.
+        unsafe {
+            let client = CreateFileW(
+                wide(name).as_ptr(),
+                GENERIC_READ,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
+            if client == INVALID_HANDLE_VALUE {
+                return GetLastError();
+            }
+            CloseHandle(client);
+            0
+        }
+    }
+
+    /// [`open_error`] as the anonymous logon, an identity other than the
+    /// user's.
+    pub fn open_error_as_anonymous(name: &str) -> u32 {
+        // Safety: the impersonation ends before anything else runs on this
+        // thread.
+        unsafe {
+            assert_ne!(ImpersonateAnonymousToken(GetCurrentThread()), 0);
+            let error = open_error(name);
+            assert_ne!(RevertToSelf(), 0);
+            error
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::testing::*;
     use super::*;
-    use windows_sys::Win32::Security::{EqualSid, GetAce, PSID};
-
-    /// The SIDs the DACL allows, and each one's access mask.
-    fn entries(owner_only: &OwnerOnly) -> Vec<(Vec<u8>, u32)> {
-        let acl = owner_only.acl();
-        // Safety: a DACL this module built; GetAce points into it.
-        unsafe {
-            (0..(*acl).AceCount as u32)
-                .map(|i| {
-                    let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
-                    assert_ne!(GetAce(acl, i, &mut ace), 0);
-                    let ace = ace.cast::<ACCESS_ALLOWED_ACE>();
-                    let sid: PSID = (&raw mut (*ace).SidStart).cast();
-                    let len = GetLengthSid(sid) as usize;
-                    let bytes = std::slice::from_raw_parts(sid.cast::<u8>(), len).to_vec();
-                    (bytes, (*ace).Mask)
-                })
-                .collect()
-        }
-    }
+    use windows_sys::Win32::Security::{EqualSid, PSID};
 
     fn well_known(kind: i32) -> Vec<u8> {
         let mut sid = vec![0u8; SECURITY_MAX_SID_SIZE as usize];
@@ -162,7 +240,10 @@ mod tests {
     #[test]
     fn only_the_games_user_and_system_may_read_the_pipe() {
         let owner_only = OwnerOnly::new().expect("a descriptor");
-        let entries = entries(&owner_only);
+        // Read through the attributes, as CreateNamedPipeW does.
+        // Safety: the descriptor `owner_only` keeps alive.
+        let entries = unsafe { entries((*owner_only.attributes()).lpSecurityDescriptor) }
+            .expect("a DACL: without one everyone is let in");
         assert_eq!(entries.len(), 2, "the user and SYSTEM, no one else");
         assert!(entries.iter().all(|(_, mask)| *mask == FILE_GENERIC_READ));
         assert_eq!(entries[1].0, well_known(WinLocalSystemSid));
@@ -176,24 +257,17 @@ mod tests {
         }
     }
 
-    /// Opens a pipe made with `security` as the anonymous logon, an identity
-    /// other than the user's: the Windows error, or 0 when it opened.
+    /// [`open_error_as_anonymous`] on a pipe made with `security`.
     fn open_as_anonymous(tag: &str, security: *const SECURITY_ATTRIBUTES) -> u32 {
-        use windows_sys::Win32::Foundation::{GENERIC_READ, GetLastError, INVALID_HANDLE_VALUE};
-        use windows_sys::Win32::Security::{ImpersonateAnonymousToken, RevertToSelf};
-        use windows_sys::Win32::Storage::FileSystem::{
-            CreateFileW, OPEN_EXISTING, PIPE_ACCESS_OUTBOUND,
-        };
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
         use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
-        use windows_sys::Win32::System::Threading::GetCurrentThread;
 
         let name = format!(r"\\.\pipe\dodstudio-security-{}-{tag}", std::process::id());
-        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // Safety: a NUL-terminated name, handles this function owns, and an
-        // impersonation ended before anything else runs on this thread.
+        // Safety: a NUL-terminated name and a handle this function owns.
         unsafe {
             let pipe = CreateNamedPipeW(
-                wide.as_ptr(),
+                wide(&name).as_ptr(),
                 PIPE_ACCESS_OUTBOUND,
                 0,
                 1,
@@ -203,25 +277,7 @@ mod tests {
                 security,
             );
             assert_ne!(pipe, INVALID_HANDLE_VALUE);
-            assert_ne!(ImpersonateAnonymousToken(GetCurrentThread()), 0);
-            let client = CreateFileW(
-                wide.as_ptr(),
-                GENERIC_READ,
-                0,
-                std::ptr::null(),
-                OPEN_EXISTING,
-                0,
-                std::ptr::null_mut(),
-            );
-            let error = if client == INVALID_HANDLE_VALUE {
-                GetLastError()
-            } else {
-                0
-            };
-            assert_ne!(RevertToSelf(), 0);
-            if error == 0 {
-                CloseHandle(client);
-            }
+            let error = open_error_as_anonymous(&name);
             CloseHandle(pipe);
             error
         }
@@ -229,7 +285,6 @@ mod tests {
 
     #[test]
     fn another_identity_is_refused_where_the_default_lets_it_in() {
-        const ERROR_ACCESS_DENIED: u32 = 5;
         let owner_only = OwnerOnly::new().expect("a descriptor");
         assert_eq!(
             open_as_anonymous("owner", owner_only.attributes()),

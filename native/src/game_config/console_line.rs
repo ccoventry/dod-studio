@@ -33,6 +33,10 @@ const NOT_SETTINGS: &[&str] = &[
     "cmd",
     "toggleconsole",
     "developer_echo",
+    "bind",
+    "unbind",
+    "bindtoggle",
+    "alias",
 ];
 
 /// Whether a command name is one of [`NOT_SETTINGS`].
@@ -40,48 +44,82 @@ fn is_command(name: &str) -> bool {
     NOT_SETTINGS.iter().any(|c| c.eq_ignore_ascii_case(name))
 }
 
-/// A command's words the way the console splits them: a quoted string is one
-/// word (its quotes dropped), everything else splits on whitespace. So
-/// `con_color "255 155 50"` is two words, as the engine reads it (#478).
-pub(crate) fn console_words(command: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut chars = command.trim().chars().peekable();
-    while let Some(&c) = chars.peek() {
-        if c.is_whitespace() {
-            chars.next();
-            continue;
-        }
-        let mut word = String::new();
-        if c == '"' {
-            chars.next();
-            for c in chars.by_ref() {
-                if c == '"' {
-                    break;
-                }
-                word.push(c);
-            }
-        } else {
-            while let Some(&c) = chars.peek() {
-                if c.is_whitespace() || c == '"' {
-                    break;
-                }
-                word.push(c);
-                chars.next();
-            }
-        }
-        words.push(word);
-    }
-    words
+/// The characters that are always a word of their own outside quotes, in both
+/// engine builds (`COM_Parse`; `docs/goldsrc_dod_quirks.md`, "Console words").
+const BREAKS: &[char] = &['{', '}', '(', ')', '\'', ':', ','];
+
+/// Whether the engine skips `c` between words: a space or a control
+/// character. Nothing outside ASCII separates words.
+fn separates(c: char) -> bool {
+    c <= ' '
 }
 
-/// The `(name, value)` a command assigns, by the console's words: exactly a
-/// cvar-shaped name and one argument, and not a known command.
+/// One word of a command.
+struct Word {
+    text: String,
+    /// Nothing separates it from the word before: `m00:cat` is three words.
+    joined: bool,
+}
+
+/// A command's words as the engine's `COM_Parse` splits them: a word that
+/// starts with a quote runs to the next quote (both dropped); `//` where a
+/// word would start ends the command; each of [`BREAKS`] is a word of its own;
+/// any other word runs to a space or one of [`BREAKS`], and a quote inside it
+/// is part of it.
+fn split(command: &str) -> Vec<Word> {
+    let mut words = Vec::new();
+    let mut rest = command;
+    loop {
+        let start = rest.trim_start_matches(separates);
+        let joined = !words.is_empty() && start.len() == rest.len();
+        let Some(first) = start.chars().next() else {
+            return words;
+        };
+        if start.starts_with("//") {
+            return words;
+        }
+        let (text, after) = if first == '"' {
+            let inside = &start[1..];
+            inside.split_once('"').unwrap_or((inside, ""))
+        } else if BREAKS.contains(&first) {
+            start.split_at(1)
+        } else {
+            let end = start
+                .find(|c| separates(c) || BREAKS.contains(&c))
+                .unwrap_or(start.len());
+            start.split_at(end)
+        };
+        words.push(Word {
+            text: text.to_string(),
+            joined,
+        });
+        rest = after;
+    }
+}
+
+/// A command's words the way the console splits them ([`split`]). So
+/// `con_color "255 155 50"` is two words, as the engine reads it (#478).
+pub(crate) fn console_words(command: &str) -> Vec<String> {
+    split(command).into_iter().map(|w| w.text).collect()
+}
+
+/// A command's name and the value it would set, when it is a name and one
+/// argument. `Cvar_Command` sets a cvar to the second word and ignores any
+/// after it, so `name m00:cat` sets `m00`. A further argument after a space
+/// is left alone: `mirv_fov handleZoom enabled 1` is a command's, and only
+/// the game can tell that from `fps_max 100 200`.
+pub(crate) fn name_and_value(command: &str) -> Option<(String, String)> {
+    let mut words = split(command).into_iter();
+    let (head, value) = (words.next()?, words.next()?);
+    words
+        .all(|w| w.joined)
+        .then(|| (head.text, value.text.trim().to_string()))
+}
+
+/// The `(name, value)` a command assigns, by the console's words: a
+/// cvar-shaped name that is not a known command, and its one argument.
 pub(crate) fn assignment(command: &str) -> Option<(String, String)> {
-    let words = console_words(command);
-    let [head, value] = words.as_slice() else {
-        return None;
-    };
-    (is_cvar_name(head) && !is_command(head)).then(|| (head.clone(), value.trim().to_string()))
+    name_and_value(command).filter(|(name, _)| is_cvar_name(name) && !is_command(name))
 }
 
 /// Whether a token reads as a cvar name rather than a console verb.
@@ -135,5 +173,64 @@ mod tests {
             assert_eq!(assignment(command), None, "{command}");
         }
         assert!(assignment("mirv_fov 90").is_some());
+    }
+
+    /// Each character the engine breaks a bare word at, and what
+    /// `Cvar_Command` then sets: the second word.
+    #[test]
+    fn a_bare_word_breaks_where_the_engine_breaks_it() {
+        for c in ['{', '}', '(', ')', '\'', ':', ','] {
+            let c = c.to_string();
+            assert_eq!(
+                console_words(&format!("name a{c}b")),
+                ["name", "a", &c, "b"],
+                "{c}"
+            );
+            let sets = |value: &str| Some(("name".to_string(), value.to_string()));
+            assert_eq!(assignment(&format!("name a{c}b")), sets("a"), "{c}");
+            assert_eq!(assignment(&format!("name {c}b")), sets(&c), "{c}");
+            // Quoted, it is part of the value.
+            assert_eq!(
+                assignment(&format!("name \"a{c}b\"")),
+                sets(&format!("a{c}b")),
+                "{c}"
+            );
+        }
+        // Not one of them: the value is whole.
+        assert!(assignment("name a;b-c[d]").is_some_and(|(_, v)| v == "a;b-c[d]"));
+        // An argument after a space is still another argument.
+        assert_eq!(assignment("name a:b c"), None);
+    }
+
+    /// Only a quote that starts a word opens a quoted one.
+    #[test]
+    fn a_quote_inside_a_word_is_part_of_it() {
+        assert_eq!(console_words(r#"fps_max"100""#), [r#"fps_max"100""#]);
+        assert_eq!(assignment(r#"fps_max"100""#), None);
+        assert_eq!(console_words(r#""fps_max""100""#), ["fps_max", "100"]);
+        assert_eq!(console_words(r#"name "open end"#), ["name", "open end"]);
+        assert_eq!(console_words(r#"name """#), ["name", ""]);
+    }
+
+    #[test]
+    fn a_comment_ends_the_words_only_where_a_word_would_start() {
+        assert_eq!(console_words("fps_max 100 // high"), ["fps_max", "100"]);
+        assert_eq!(console_words("name a//b"), ["name", "a//b"]);
+        assert_eq!(console_words(r#"name "//b""#), ["name", "//b"]);
+    }
+
+    /// Only ASCII spaces and control characters separate words.
+    #[test]
+    fn a_wide_space_is_part_of_a_word() {
+        assert_eq!(console_words("name a\u{a0}b\tc"), ["name", "a\u{a0}b", "c"]);
+    }
+
+    /// A quoted command name is the same command.
+    #[test]
+    fn a_quoted_alias_or_bind_assigns_nothing() {
+        for command in ["alias", "bind", "unbind", "bindtoggle"] {
+            let line = format!(r#""{command}" "password hunter2""#);
+            assert_eq!(assignment(&line), None, "{line}");
+        }
     }
 }

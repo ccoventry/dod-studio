@@ -893,7 +893,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       failed: (err) => `Asking the game failed: ${err}`,
     },
     LIVE_NOTE:
-      'Every setting the game has, defaults included. "Set by" is what set the value the game has now; a second line says what a capture batch\'s Initial or Scheduled Commands set it to.',
+      'Every setting the game has, defaults included. "Set by" is what set the value the game has now; a second line says what a capture batch\'s Initial or Scheduled Commands set it to, or what your configs set in a newly started game.',
     FILES_NOTE:
       'Only settings your config files and DoD Studio\'s lists set (commands such as echo, say or connect are left out, but only the game can tell every command from a setting): a setting nobody sets keeps its default, and binds or the console can change any of them in the game.',
     NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
@@ -911,7 +911,12 @@ export const CAPTURE_CONFIG_STRINGS = {
     PROTECTED_VALUE: '(hidden: a password or protected setting)',
     CHANGED_IN_GAME:
       'none of the values your configs or lists set: changed in the game (a bind, the console, DoD Studio itself during a batch, or a file this list doesn\'t read)',
+    // Set by, live, for a hidden value your configs or lists do set.
+    HIDDEN_SOURCE: 'The value is hidden, so it can\'t be matched to what sets it',
     batchSets: (stated) => `A capture batch sets ${stated}`,
+    batchSetsHidden: (where) => `A capture batch sets it: ${where}`,
+    startSets: (stated) => `A newly started game sets ${stated}`,
+    startSetsHidden: (where) => `A newly started game sets it: ${where}`,
     shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
     notSettings: (names) =>
       `Your configs or lists also name ${names.length} command(s) the game has no setting for (HLAE's mirv_ commands, echo, or a typo): ${names.join(', ')}`,

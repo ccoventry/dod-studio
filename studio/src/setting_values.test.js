@@ -53,7 +53,8 @@ const rows = [
     protected: false,
     stated: [{ value: "100", kind: "config", file: "config.cfg", line: 2 }],
     applies: null,
-    batchSets: { value: "100", kind: "config", file: "config.cfg", line: 2 },
+    batchSets: null,
+    startSets: { value: "100", kind: "config", file: "config.cfg", line: 2 },
     changedInGame: true,
   },
 ];
@@ -130,8 +131,42 @@ describe("a row", () => {
   it("flags a value none of the sources set as changed in the game", () => {
     const html = rowHtml(rows[3]);
     expect(html).toContain(S.CHANGED_IN_GAME);
-    expect(html).toContain(S.batchSets("100 (config.cfg, line 2)"));
     expect(html).not.toContain(S.NOT_STATED);
+  });
+
+  it("says a config's value is a newly started game's, not a batch's", () => {
+    const html = rowHtml(rows[3]);
+    const stated = "100 (config.cfg, line 2)";
+    expect(html).toContain(S.startSets(stated));
+    expect(html).not.toContain(S.batchSets(stated));
+    // Not repeated under Also stated.
+    expect(html.split(stated)).toHaveLength(2);
+  });
+
+  it("never says a password your configs set is not in your configs", () => {
+    const at = { value: "", kind: "config", file: "config.cfg", line: 6 };
+    const live = { ...rows[2], stated: [at], applies: null, startSets: at };
+    const html = rowHtml(live);
+    expect(html).toContain(S.HIDDEN_SOURCE);
+    expect(html).not.toContain(S.NOT_STATED);
+    expect(html).toContain(S.startSetsHidden("config.cfg, line 6"));
+    const initial = { value: "", kind: "initial" };
+    expect(
+      rowHtml({ ...live, stated: [initial], startSets: null, batchSets: initial }),
+    ).toContain(S.batchSetsHidden("Initial Commands"));
+    // Nobody states it: that is said.
+    const unstated = { ...live, stated: [], startSets: null };
+    expect(rowHtml(unstated)).not.toContain(
+      S.HIDDEN_SOURCE,
+    );
+  });
+
+  it("draws a value with a double quote and an ampersand in one row", () => {
+    const html = rowHtml({ ...rows[0], value: 'a"b&c' });
+    expect(html).toContain("<td><code>a&quot;b&amp;c</code></td>");
+    expect(html.split("<tr>")).toHaveLength(2);
+    expect(html.split("<td>")).toHaveLength(5);
+    expect(html).not.toContain('a"b&c');
   });
 
   it("names DoD Studio's in-game settings as a source", () => {
@@ -160,6 +195,7 @@ describe("a row", () => {
       stated: [{ value: "hunter2", kind: "initial" }],
       applies: { value: "hunter2", kind: "initial" },
       batchSets: { value: "hunter2", kind: "before", offsetSeconds: 1 },
+      startSets: { value: "hunter2", kind: "config", file: "a.cfg", line: 1 },
     });
     expect(leaked).not.toContain("hunter2");
   });

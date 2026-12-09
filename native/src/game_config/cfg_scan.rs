@@ -41,7 +41,7 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// something pathological, not a working limit.
 const MAX_SETTINGS: usize = 4096;
 
-use super::console_line::{assignment, console_words};
+use super::console_line::{assignment, console_words, name_and_value};
 
 /// Commands whose arguments are stored, not run.
 const NOT_EXECUTED: &[&str] = &["bind", "unbind", "alias", "bindtoggle", "+bind"];
@@ -158,6 +158,16 @@ impl ValueSource {
     /// Initial Command execs.
     pub fn is_users_file(&self) -> bool {
         matches!(self, ValueSource::Config { .. } | ValueSource::Exec { .. })
+    }
+
+    /// Run by every game as it starts, so an open game has certainly run it:
+    /// a config line, or one of the in-game window's saved settings. Every
+    /// other source is a capture batch's.
+    pub fn runs_at_start(&self) -> bool {
+        matches!(
+            self,
+            ValueSource::Config { .. } | ValueSource::StudioSettings { .. }
+        )
     }
 
     pub fn is_scheduled(&self) -> bool {
@@ -983,12 +993,8 @@ pub fn scheduled_banned_commands(commands: &[String]) -> Vec<(String, String)> {
 /// What a list of commands leaves a cvar set to, last one winning.
 pub fn effective_in(commands: &[String], cvar: &str) -> Option<String> {
     commands.iter().rev().find_map(|raw| {
-        let words = console_words(raw);
-        let [head, value] = words.as_slice() else {
-            return None;
-        };
-        head.eq_ignore_ascii_case(cvar)
-            .then(|| value.trim().to_string())
+        let (name, value) = name_and_value(raw)?;
+        name.eq_ignore_ascii_case(cvar).then_some(value)
     })
 }
 
@@ -1093,18 +1099,14 @@ pub fn exec_search_dirs(game_dir: &Path) -> Vec<PathBuf> {
 
 /// The file an `exec` command names, or `None` when `command` is not one.
 pub fn exec_target(command: &str) -> Option<String> {
-    let trimmed = command.trim();
-    let head = trimmed.split_whitespace().next()?;
-    if !head.eq_ignore_ascii_case("exec") {
+    let mut words = console_words(command).into_iter();
+    if !words.next()?.eq_ignore_ascii_case("exec") {
         return None;
     }
-    let rest = trimmed[head.len()..].trim_start();
-    // A quoted name may hold spaces, as the console's tokenizer allows.
-    let target = match rest.strip_prefix('"') {
-        Some(quoted) => quoted.split('"').next().unwrap_or(""),
-        None => rest.split_whitespace().next().unwrap_or(""),
-    };
-    Some(target.trim().to_string()).filter(|t| !t.is_empty())
+    words
+        .next()
+        .map(|target| target.trim().to_string())
+        .filter(|target| !target.is_empty())
 }
 
 /// An Initial Command `exec <file>`, followed into the file.
@@ -1199,8 +1201,8 @@ fn read_config(
 
     for (index, raw) in text.lines().enumerate() {
         for command in commands_in(raw) {
-            let mut parts = command.split_whitespace();
-            let Some(head) = parts.next() else { continue };
+            let words = console_words(&command);
+            let Some(head) = words.first() else { continue };
             let head_lower = head.to_lowercase();
 
             // Ahead of the bind/alias skip: an old name in a bind matters
@@ -1221,7 +1223,7 @@ fn read_config(
             }
 
             if head_lower == "exec" {
-                if let Some(next) = parts.next().and_then(|t| resolve_exec(dirs, t)) {
+                if let Some(next) = words.get(1).and_then(|t| resolve_exec(dirs, t)) {
                     read_config(&next, dirs, depth + 1, visited, out, auto_executed);
                 }
                 continue;

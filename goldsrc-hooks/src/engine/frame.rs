@@ -3,9 +3,9 @@
 //! never lands, and the playback clock summed from `HUD_Frame`'s deltas.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use windows_sys::Win32::System::Threading::{CreateThread, Sleep};
+use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentThreadId, Sleep};
 
 use super::client_exports::{HudFrameFn, REAL_HUD_FRAME};
 use super::engfuncs;
@@ -30,12 +30,24 @@ static TIMER_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
 /// renders a frame through us; retires the fallback timer thread.
 static HUD_FRAME_DRIVING: AtomicBool = AtomicBool::new(false);
 
-/// Whether the per-frame callbacks run on the engine's own thread (from
-/// `HUD_Frame`), so they may call into VGUI, rather than on the fallback timer
-/// thread.
+/// The thread `HUD_Frame` runs on; 0 before the first real frame.
+static HUD_FRAME_THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the caller, a per-frame callback, runs on the engine's own thread
+/// (from `HUD_Frame`), so it may call into VGUI, rather than on the fallback
+/// timer thread. Told by the thread, not by [`HUD_FRAME_DRIVING`]: that flag
+/// is already up while the timer thread finishes the run a late hook's first
+/// frame overtook (#478).
 pub(crate) fn hud_frame_driving() -> bool {
-    HUD_FRAME_DRIVING.load(Ordering::Acquire)
+    is_this_thread(&HUD_FRAME_THREAD)
 }
+
+/// Whether `thread` holds the calling thread's id.
+fn is_this_thread(thread: &AtomicU32) -> bool {
+    // Safety: no arguments, cannot fail; never 0.
+    thread.load(Ordering::Acquire) == unsafe { GetCurrentThreadId() }
+}
+
 /// Held while the per-frame callbacks run, so the timer thread and
 /// `HUD_Frame` can never run them at the same time, even in the moment a late
 /// hook takes over. A try-lock: whoever finds it taken skips that frame
@@ -208,6 +220,8 @@ pub(super) unsafe extern "C" fn tramp_hud_frame(time: f64) {
     }
 
     if !HUD_FRAME_DRIVING.swap(true, Ordering::AcqRel) {
+        // Safety: no arguments, cannot fail.
+        HUD_FRAME_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
         unsafe { crate::debug::report("HUD_Frame: first real per-frame callback received") };
     }
     // Taken only if the timer thread is mid-run, which can happen once, on the
@@ -229,6 +243,20 @@ mod per_frame_tests {
         assert_eq!(timer_step(false, true), TimerStep::StandBy);
         assert_eq!(timer_step(true, true), TimerStep::Retire);
         assert_eq!(timer_step(true, false), TimerStep::Retire);
+    }
+
+    /// Only the thread `HUD_Frame` ran on counts as the engine's: not the
+    /// timer thread still in its last run, nor any before the first frame.
+    #[test]
+    fn only_the_recorded_thread_is_the_engines() {
+        let recorded = AtomicU32::new(0);
+        assert!(!is_this_thread(&recorded));
+        // Safety: no arguments, cannot fail.
+        recorded.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
+        assert!(is_this_thread(&recorded));
+        std::thread::scope(|s| {
+            s.spawn(|| assert!(!is_this_thread(&recorded)));
+        });
     }
 
     /// One turn at a time, and the turn comes back when it drops.

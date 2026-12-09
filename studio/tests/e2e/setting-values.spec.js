@@ -13,8 +13,8 @@ const LIVE = {
   rows: [
     { name: 'fps_max', value: '250', protected: false, changedInGame: true,
       stated: [{ value: '100', kind: 'config', file: 'config.cfg', line: 2 }],
-      applies: null,
-      batchSets: { value: '100', kind: 'config', file: 'config.cfg', line: 2 } },
+      applies: null, batchSets: null,
+      startSets: { value: '100', kind: 'config', file: 'config.cfg', line: 2 } },
     { name: 'hud_deathnotice_time', value: '6', protected: false, changedInGame: false,
       stated: [
         { value: '6', kind: 'config', file: 'config.cfg', line: 3 },
@@ -78,6 +78,7 @@ test('live from the game: every setting, with what the configs and lists say', a
   // Stated settings only, by default.
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText('changed in the game');
+  await expect(rows.nth(0)).toContainText('A newly started game sets 100 (config.cfg, line 2)');
   await expect(rows.nth(1)).toContainText('6 (config.cfg, line 3)');
   await expect(rows.nth(1)).toContainText('A capture batch sets 555 (Initial Commands)');
   await expect(modal.locator('.setting-values-count')).toHaveText('2 of 3 setting(s) shown.');

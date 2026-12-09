@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::game_config::cfg_report::{CfgReportRequest, StatedForView, ValueSourceRow};
 use crate::game_config::cfg_scan::{StatedValue, same_value};
-use crate::sys::game_cvars::{CvarAnswer, LiveCvar};
+use crate::sys::game_cvars::{CvarAnswer, CvarAskError, LiveCvar};
 
 /// One setting.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,26 +32,41 @@ pub struct SettingValueRow {
     /// Every value the configs and Studio's lists state, in the order the
     /// engine runs them; Scheduled `After`s last. Empty when nothing does.
     pub stated: Vec<ValueSourceRow>,
-    /// Where the value shown came from. Live: the last stated source whose
-    /// value is the game's; `None` when none is. From files: the last value
+    /// Where the value shown came from. Live: the stated source whose value
+    /// is the game's ([`attribute`]); `None` when none is, and for a
+    /// protected setting, whose value isn't known. From files: the last value
     /// stated before a highlight, the one it records at.
     pub applies: Option<ValueSourceRow>,
     /// Live only: what a capture batch sets this to (the last value stated
-    /// before a highlight), when that is not [`Self::applies`].
+    /// before a highlight, when one of the batch's own commands states it),
+    /// when that is not [`Self::applies`].
     pub batch_sets: Option<ValueSourceRow>,
+    /// Live only, in place of [`Self::batch_sets`] when no batch command
+    /// states it: what a newly started game sets this to, when that is not
+    /// [`Self::applies`]. A batch in a game already open doesn't run the
+    /// configs again, so it is not what a batch sets.
+    pub start_sets: Option<ValueSourceRow>,
     /// Live only: configs or lists state this setting, and none of their
     /// values is the game's, so something else changed it: a bind, the
     /// console, or a file DoD Studio doesn't read.
     pub changed_in_game: bool,
 }
 
-/// Whether a setting is a password by its name: `password`, `rcon_password`,
-/// `sv_password` and anything else naming a password or rcon. The game
-/// flags only some of them (`FCVAR_PROTECTED`), so the name decides too.
-/// Must match `goldsrc-hooks`' `cvar_list::is_secret_name`.
+/// Whether a setting is a password by its name: one holding `password`,
+/// `passwd`, `rcon` or `secret`, or with `pw`, `pwd`, `pass`, `key` or `token`
+/// as one of its `_`-separated words (`_pw`, `cl_pass2`). The game flags only
+/// some of them (`FCVAR_PROTECTED`), so the name decides too, and it errs
+/// towards hiding. Must match `goldsrc-hooks`' `cvar_list::is_secret_name`;
+/// both are tested on `test-fixtures/secret_cvar_names.txt`.
 pub fn is_secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.contains("password") || name.contains("rcon") || name == "sv_logsecret"
+    ["password", "passwd", "rcon", "secret"]
+        .iter()
+        .any(|part| name.contains(part))
+        || name.split('_').any(|word| {
+            let word = word.trim_end_matches(|c: char| c.is_ascii_digit());
+            ["pw", "pwd", "pass", "key", "token"].contains(&word)
+        })
 }
 
 /// Why the values came from the files although a game is running.
@@ -163,6 +178,7 @@ pub(crate) fn rows_from_files(view: &StatedForView) -> Vec<SettingValueRow> {
                 stated: stated_rows(pool, &afters, secret),
                 applies: applies.map(|v| source_row(v, secret)),
                 batch_sets: None,
+                start_sets: None,
                 changed_in_game: false,
             }
         })
@@ -173,38 +189,46 @@ pub(crate) fn rows_from_files(view: &StatedForView) -> Vec<SettingValueRow> {
 
 /// Where a live value came from ([`attribute`]).
 struct Attribution<'a> {
-    /// The last stated source, in run order, whose value is the game's.
+    /// The likeliest stated source whose value is the game's.
     now: Option<&'a StatedValue>,
-    /// What a batch sets, when that is not `now`.
-    batch: Option<&'a StatedValue>,
+    /// The last value stated before a highlight, when that is not `now`: a
+    /// batch's, or a newly started game's (`ValueSource::runs_at_start`).
+    next: Option<&'a StatedValue>,
     /// Something states it and none of those values is the game's.
     changed: bool,
 }
 
 /// Attributes the game's `live` value (`None` for a secret) to the sources
 /// that state the setting: `pool` (run order up to a highlight) then
-/// `afters`.
+/// `afters`. With several at the game's value, the one start-up ended on
+/// comes first (this game has certainly run it, and a batch may not have
+/// run), then the last batch command, then an earlier start-up line that a
+/// later one replaced.
 fn attribute<'a>(
     live: Option<&str>,
     pool: &'a [StatedValue],
     afters: &[&'a StatedValue],
 ) -> Attribution<'a> {
-    let batch_value = pool.last();
     let Some(live) = live else {
         return Attribution {
             now: None,
-            batch: batch_value,
+            next: pool.last(),
             changed: false,
         };
     };
-    let now = pool
-        .iter()
-        .chain(afters.iter().copied())
-        .rfind(|v| same_value(&v.value, live));
+    let at_live = |v: &&StatedValue| same_value(&v.value, live);
+    let start_ended_on = pool.iter().rfind(|v| v.source.runs_at_start());
+    // The batch's commands run after every start-up line, so the last match
+    // of all is a batch's when there is one.
+    let now = start_ended_on
+        .filter(at_live)
+        .or_else(|| pool.iter().chain(afters.iter().copied()).rfind(at_live));
     let stated = !pool.is_empty() || !afters.is_empty();
     Attribution {
         now,
-        batch: batch_value.filter(|b| now.is_none_or(|n| !std::ptr::eq(*b, n))),
+        next: pool
+            .last()
+            .filter(|next| now.is_none_or(|n| !std::ptr::eq(*next, n))),
         changed: stated && now.is_none(),
     }
 }
@@ -227,13 +251,20 @@ pub(crate) fn rows_from_game(
             let protected = cvar.is_protected() || is_secret_name(&cvar.name);
             let value = (!protected).then(|| cvar.value.clone());
             let attribution = attribute(value.as_deref(), pool, &afters);
+            let next_if = |at_start: bool| {
+                attribution
+                    .next
+                    .filter(|v| v.source.runs_at_start() == at_start)
+                    .map(|v| source_row(v, protected))
+            };
             SettingValueRow {
                 name: cvar.name.clone(),
                 value,
                 protected,
                 stated: stated_rows(pool, &afters, protected),
                 applies: attribution.now.map(|v| source_row(v, protected)),
-                batch_sets: attribution.batch.map(|v| source_row(v, protected)),
+                batch_sets: next_if(false),
+                start_sets: next_if(true),
                 changed_in_game: attribution.changed,
             }
         })
@@ -293,19 +324,23 @@ fn games_to_ask(
     }
 }
 
-/// Asks each running game of the configured install, first answer wins.
-fn ask_games(hl_path: &str) -> Asked {
-    let games = crate::sys::process::running_games();
+/// Asks each of `games` that is the configured install's with `read`
+/// (`game_cvars::read_cvars`), first answer wins.
+fn ask_games(
+    games: &[crate::patch::launch_settings::RunningGame],
+    hl_path: &str,
+    mut read: impl FnMut(u32) -> Result<CvarAnswer, CvarAskError>,
+) -> Asked {
     if games.is_empty() {
         return Asked::NoGame;
     }
-    let ours = match games_to_ask(&games, hl_path) {
+    let ours = match games_to_ask(games, hl_path) {
         Ok(ours) => ours,
         Err(why) => return Asked::NotLive(why, None),
     };
     let mut why = (NotLive::NotListening, None);
     for pid in ours {
-        match crate::sys::game_cvars::read_cvars(pid) {
+        match read(pid) {
             Ok(CvarAnswer::Values(cvars)) => return Asked::Live(pid, cvars),
             Ok(CvarAnswer::NotListening) => {}
             Ok(CvarAnswer::Busy) => why = (NotLive::Busy, None),
@@ -319,19 +354,25 @@ fn ask_games(hl_path: &str) -> Asked {
 const MAX_STUDIO_SETTINGS_BYTES: u64 = 64 * 1024;
 
 /// The in-game DoD Studio window's saved settings (`name value` per line,
-/// with its line number), from `<mod>_addon/dodstudio_ui/settings.cfg`, or
-/// `<mod>/dodstudio_ui/settings.cfg` without one, as the hook picks
-/// (`studio_panel::res_dir`). Read-only; empty when there is none.
+/// with its line number), from `settings.cfg` in the folder the hook picks
+/// (`studio_panel::res_dir`, in a game started with `-addons` as Studio's
+/// are): `<mod>/dodstudio_ui` while only `<mod>` has one, else
+/// `<mod>_addon/dodstudio_ui`. Read-only; empty when there is none.
 pub(crate) fn studio_settings(mod_dir: &std::path::Path) -> Vec<(String, String, usize)> {
-    const FILE: [&str; 2] = ["dodstudio_ui", "settings.cfg"];
-    let addon = mod_dir.file_name().and_then(|name| {
-        let parent = mod_dir.parent()?;
-        Some(parent.join(format!("{}_addon", name.to_string_lossy())))
-    });
-    let path = addon
-        .map(|a| a.join(FILE[0]).join(FILE[1]))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| mod_dir.join(FILE[0]).join(FILE[1]));
+    const UI_DIR: &str = "dodstudio_ui";
+    let Some(name) = mod_dir.file_name() else {
+        return Vec::new();
+    };
+    let in_addon = mod_dir
+        .with_file_name(format!("{}_addon", name.to_string_lossy()))
+        .join(UI_DIR);
+    let in_mod = mod_dir.join(UI_DIR);
+    let ui_dir = if in_mod.is_dir() && !in_addon.is_dir() {
+        in_mod
+    } else {
+        in_addon
+    };
+    let path = ui_dir.join("settings.cfg");
     if std::fs::metadata(&path).map_or(true, |m| m.len() > MAX_STUDIO_SETTINGS_BYTES) {
         return Vec::new();
     }
@@ -351,7 +392,11 @@ pub(crate) fn studio_settings(mod_dir: &std::path::Path) -> Vec<(String, String,
 /// else from the files.
 pub fn setting_values(request: &CfgReportRequest) -> SettingValues {
     let view = crate::game_config::cfg_report::stated_for_view(request);
-    let asked = ask_games(&request.game_path);
+    let asked = ask_games(
+        &crate::sys::process::running_games(),
+        &request.game_path,
+        crate::sys::game_cvars::read_cvars,
+    );
     build(asked, view)
 }
 

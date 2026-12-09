@@ -76,6 +76,8 @@ pub enum CvarAskError {
     TooLong(String),
     /// Another process serves the game's pipe name (its pid).
     WrongServer(String, u32, u32),
+    /// Windows didn't say which process serves the pipe.
+    UnknownServer(String),
 }
 
 impl std::fmt::Display for CvarAskError {
@@ -92,6 +94,7 @@ impl std::fmt::Display for CvarAskError {
             Self::BadLine(name, line) => m::cvar_answer_bad_line(name, *line),
             Self::TooLong(name) => m::cvar_answer_too_long(name, MAX_ANSWER_BYTES),
             Self::WrongServer(name, pid, server) => m::cvar_pipe_wrong_server(name, *pid, *server),
+            Self::UnknownServer(name) => m::cvar_pipe_unknown_server(name),
         };
         f.write_str(&text)
     }
@@ -121,6 +124,14 @@ static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 /// Asks the game running as `pid` for every cvar. Waits at most
 /// [`ANSWER_TIMEOUT`]; call it off the UI thread.
 pub fn read_cvars(pid: u32) -> Result<CvarAnswer, CvarAskError> {
+    read_cvars_from(pid, server_pid)
+}
+
+/// [`read_cvars`], with `server_pid` saying which process serves a pipe.
+fn read_cvars_from(
+    pid: u32,
+    server_pid: impl Fn(&std::fs::File) -> Option<u32>,
+) -> Result<CvarAnswer, CvarAskError> {
     let name = cvars_pipe_name(pid);
     let pipe = match open_pipe(&name, BUSY_WAIT)? {
         Ok(pipe) => pipe,
@@ -128,10 +139,10 @@ pub fn read_cvars(pid: u32) -> Result<CvarAnswer, CvarAskError> {
     };
     // Any process can make a pipe of that name first; only the game's own
     // answer is read.
-    if let Some(server) = server_pid(&pipe)
-        && server != pid
-    {
-        return Err(CvarAskError::WrongServer(name, pid, server));
+    match server_pid(&pipe) {
+        Some(server) if server == pid => {}
+        Some(server) => return Err(CvarAskError::WrongServer(name, pid, server)),
+        None => return Err(CvarAskError::UnknownServer(name)),
     }
     let bytes = read_bounded(pipe, &name, ANSWER_TIMEOUT)?;
     parse_answer(&name, &String::from_utf8_lossy(&bytes))
@@ -147,6 +158,9 @@ fn open_pipe(
     let mut attempt = 0;
     let started = std::time::Instant::now();
     loop {
+        // Read-only, so whoever serves the name can't act as Studio's user:
+        // Windows lets a pipe's server impersonate a client only once it has
+        // read something the client wrote.
         match std::fs::OpenOptions::new().read(true).open(name) {
             Ok(pipe) => return Ok(Ok(pipe)),
             Err(e)
@@ -429,6 +443,7 @@ mod tests {
             CvarAskError::TimedOut("PIPE".into()),
             CvarAskError::TooLong("PIPE".into()),
             CvarAskError::WrongServer("PIPE".into(), 1, 2),
+            CvarAskError::UnknownServer("PIPE".into()),
             CvarAskError::BadLine("PIPE".into(), 3),
         ] {
             assert!(e.to_string().contains("PIPE"), "{e}");
@@ -505,6 +520,41 @@ mod pipe_tests {
                 std::process::id()
             ))
         );
+    }
+
+    #[test]
+    fn a_pipe_whose_server_is_unknown_is_not_read() {
+        let pid = std::process::id().wrapping_add(16);
+        let _server = make_pipe(&cvars_pipe_name(pid));
+        assert_eq!(
+            read_cvars_from(pid, |_| None),
+            Err(CvarAskError::UnknownServer(cvars_pipe_name(pid)))
+        );
+    }
+
+    /// Who serves the name is only known once it is open, so a process that
+    /// took it first must get nothing from the open itself.
+    #[test]
+    fn a_pipes_server_cannot_act_as_studios_user() {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn ImpersonateNamedPipeClient(pipe: *mut std::ffi::c_void) -> i32;
+            fn RevertToSelf() -> i32;
+        }
+        const ERROR_CANNOT_IMPERSONATE: i32 = 1368;
+        let name = cvars_pipe_name(std::process::id().wrapping_add(20));
+        let server = make_pipe(&name);
+        let client = open_pipe(&name, Duration::from_millis(150));
+        assert!(matches!(client, Ok(Ok(_))));
+        // SAFETY: a pipe this test owns; the impersonation, if any, ends here.
+        let (allowed, error) = unsafe {
+            let allowed = ImpersonateNamedPipeClient(server.as_raw_handle());
+            let error = std::io::Error::last_os_error().raw_os_error();
+            RevertToSelf();
+            (allowed, error)
+        };
+        assert_eq!((allowed, error), (0, Some(ERROR_CANNOT_IMPERSONATE)));
     }
 
     #[test]

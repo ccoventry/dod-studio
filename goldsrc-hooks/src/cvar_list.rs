@@ -97,13 +97,21 @@ pub fn cvars_pipe_name(pid: u32) -> String {
     format!(r"\\.\pipe\dodstudio-hl-{pid}-cvars")
 }
 
-/// Whether a cvar is a password by its name: `password`, `rcon_password`,
-/// `sv_password` and anything else naming a password or rcon. The game flags
-/// only some of them, so the name decides too. Must match `native`'s
-/// `values_view::is_secret_name`.
+/// Whether a cvar is a password by its name: one holding `password`,
+/// `passwd`, `rcon` or `secret`, or with `pw`, `pwd`, `pass`, `key` or `token`
+/// as one of its `_`-separated words (`_pw`, `cl_pass2`). The game flags only
+/// some of them, so the name decides too, and it errs towards hiding. Must
+/// match `native`'s `values_view::is_secret_name`; both are tested on
+/// `test-fixtures/secret_cvar_names.txt`.
 pub fn is_secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.contains("password") || name.contains("rcon") || name == "sv_logsecret"
+    ["password", "passwd", "rcon", "secret"]
+        .iter()
+        .any(|part| name.contains(part))
+        || name.split('_').any(|word| {
+            let word = word.trim_end_matches(|c: char| c.is_ascii_digit());
+            ["pw", "pwd", "pass", "key", "token"].contains(&word)
+        })
 }
 
 /// One cvar on the wire: `name<TAB>flags<TAB>value`. A name holding
@@ -361,24 +369,15 @@ mod server {
         }
     }
 
-    /// One client at a time, one request per connection, on one pipe
-    /// instance that stays for the game's life.
-    pub fn serve(answers: Receiver<(u32, Vec<String>)>) {
-        let name = cvars_pipe_name(unsafe { GetCurrentProcessId() });
+    /// Makes the pipe `name`, open to `security`'s accounts on this PC only.
+    /// `INVALID_HANDLE_VALUE` when it can't, or when anything else made the
+    /// name first (`FILE_FLAG_FIRST_PIPE_INSTANCE`): then nothing is served
+    /// rather than shared.
+    pub(super) fn make_pipe(name: &str, security: &crate::pipe_security::OwnerOnly) -> HANDLE {
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        let Some(security) = crate::pipe_security::OwnerOnly::new() else {
-            unsafe {
-                crate::debug::report(&format!(
-                    "cvars: could not limit {name} to this user (error {}); not served, Studio lists values from the config files",
-                    GetLastError()
-                ))
-            };
-            return;
-        };
         // Safety: a NUL-terminated name, plain flags and a descriptor that
-        // outlives the call. FIRST_PIPE_INSTANCE: if anything else made the
-        // name first, serve nothing rather than share it.
-        let pipe = unsafe {
+        // outlives the call.
+        unsafe {
             CreateNamedPipeW(
                 wide.as_ptr(),
                 PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
@@ -389,7 +388,23 @@ mod server {
                 0,
                 security.attributes(),
             )
+        }
+    }
+
+    /// One client at a time, one request per connection, on one pipe
+    /// instance that stays for the game's life.
+    pub fn serve(answers: Receiver<(u32, Vec<String>)>) {
+        let name = cvars_pipe_name(unsafe { GetCurrentProcessId() });
+        let Some(security) = crate::pipe_security::OwnerOnly::new() else {
+            unsafe {
+                crate::debug::report(&format!(
+                    "cvars: could not limit {name} to this user (error {}); not served, Studio lists values from the config files",
+                    GetLastError()
+                ))
+            };
+            return;
         };
+        let pipe = make_pipe(&name, &security);
         if pipe == INVALID_HANDLE_VALUE {
             unsafe {
                 crate::debug::report(&format!(
@@ -493,9 +508,29 @@ mod tests {
             wire_line("cl_privileged", FCVAR_PRIVILEGED, "x").as_deref(),
             Some("cl_privileged\t1056\t")
         );
-        assert!(is_secret_name("SV_PASSWORD") && is_secret_name("rcon_address"));
-        assert!(is_secret_name("sv_logsecret"));
-        assert!(!is_secret_name("fps_max"));
+    }
+
+    /// `native`'s copy of the rule is tested on the same list.
+    #[test]
+    fn secret_names_are_hidden_and_ordinary_ones_are_not() {
+        let list = include_str!("../../test-fixtures/secret_cvar_names.txt");
+        let mut seen = [0, 0];
+        for line in list.lines().filter(|l| !l.starts_with('#')) {
+            let (verdict, name) = line.split_once(' ').expect("a verdict and a name");
+            let hide = verdict == "hide";
+            assert_eq!(is_secret_name(name), hide, "{line}");
+            seen[usize::from(hide)] += 1;
+        }
+        assert!(seen[0] > 5 && seen[1] > 10, "{seen:?}");
+    }
+
+    /// The engine can hold a value no console line could quote.
+    #[test]
+    fn a_double_quote_in_a_value_stays_on_its_line() {
+        assert_eq!(
+            wire_line("name", 0, "a\"b").as_deref(),
+            Some("name\t0\ta\"b")
+        );
     }
 
     #[test]
@@ -602,14 +637,93 @@ mod tests {
         assert!(later.is_some_and(|l| l.contains("2 more")));
     }
 
+    /// A name something else made first is not shared.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_pipe_name_already_taken_is_not_served() {
+        use crate::pipe_security::{OwnerOnly, testing::wide};
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_UNLIMITED_INSTANCES};
+
+        let security = OwnerOnly::new().expect("a descriptor");
+        let name = format!(r"\\.\pipe\dodstudio-taken-{}", std::process::id());
+        // Safety: a NUL-terminated name and handles this test owns. The first
+        // maker leaves room for more instances, so only the flag refuses ours.
+        unsafe {
+            let squatter = CreateNamedPipeW(
+                wide(&name).as_ptr(),
+                PIPE_ACCESS_OUTBOUND,
+                0,
+                PIPE_UNLIMITED_INSTANCES,
+                64,
+                0,
+                0,
+                std::ptr::null(),
+            );
+            assert_ne!(squatter, INVALID_HANDLE_VALUE);
+            assert_eq!(server::make_pipe(&name, &security), INVALID_HANDLE_VALUE);
+            CloseHandle(squatter);
+            // The control: with the name free, ours is made.
+            let ours = server::make_pipe(&name, &security);
+            assert_ne!(ours, INVALID_HANDLE_VALUE);
+            CloseHandle(ours);
+        }
+    }
+
+    /// A client that comes over the network is refused. This PC is one to
+    /// itself when the pipe is named by its address, where Windows' file
+    /// sharing runs; the control says whether it does.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_client_over_the_network_is_refused() {
+        use crate::pipe_security::{OwnerOnly, testing};
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
+
+        let security = OwnerOnly::new().expect("a descriptor");
+        let pid = std::process::id();
+        let local = |tag: &str| format!(r"\\.\pipe\dodstudio-remote-{pid}-{tag}");
+        let remote = |tag: &str| format!(r"\\127.0.0.1\pipe\dodstudio-remote-{pid}-{tag}");
+        // Safety: NUL-terminated names and handles this test owns.
+        unsafe {
+            // The control: the same access list, without the flag.
+            let control = CreateNamedPipeW(
+                testing::wide(&local("control")).as_ptr(),
+                PIPE_ACCESS_OUTBOUND,
+                0,
+                1,
+                64,
+                0,
+                0,
+                security.attributes(),
+            );
+            assert_ne!(control, INVALID_HANDLE_VALUE);
+            let reachable = testing::open_error(&remote("control"));
+            CloseHandle(control);
+            if reachable != 0 {
+                eprintln!("skipped: no pipes by address on this PC (error {reachable})");
+                return;
+            }
+            let ours = server::make_pipe(&local("ours"), &security);
+            assert_ne!(ours, INVALID_HANDLE_VALUE);
+            let error = testing::open_error(&remote("ours"));
+            CloseHandle(ours);
+            assert_eq!(error, testing::ERROR_ACCESS_DENIED);
+        }
+    }
+
     /// The real pipe, end to end: two requests in a row each get a whole
-    /// answer, read by the "engine" thread (no engine here, so no cvars). One
-    /// test, as the pipe is named after the process. 32-bit only, like the
-    /// server.
+    /// answer, read by the "engine" thread (no engine here, so no cvars), and
+    /// only this user and SYSTEM are let in. One test, as the pipe is named
+    /// after the process. 32-bit only, like the server.
     #[cfg(target_arch = "x86")]
     #[test]
     fn each_request_gets_a_whole_answer() {
+        use crate::pipe_security::testing;
         use std::io::Read;
+        use std::os::windows::io::AsRawHandle;
         crate::remote::ENABLED.store(true, Ordering::Relaxed);
         start();
         std::thread::spawn(|| {
@@ -634,12 +748,26 @@ mod tests {
                     Err(e) => panic!("could not open {name}: {e}"),
                 }
             };
+            let entries = testing::entries_of_handle(pipe.as_raw_handle());
+            assert_eq!(entries.map(|e| e.len()), Some(2), "the user and SYSTEM");
             // The server disconnects once the answer is read: the read
             // after it ends in an error, as Studio's reader expects.
             let mut bytes = Vec::new();
             let _ = pipe.read_to_end(&mut bytes);
             assert_eq!(String::from_utf8_lossy(&bytes), format!("{HELLO}\nend 0\n"));
         }
+        // Another identity is refused, waiting out the moment between clients.
+        const ERROR_PIPE_BUSY: u32 = 231;
+        let started = std::time::Instant::now();
+        let refused = loop {
+            match testing::open_error_as_anonymous(&name) {
+                ERROR_PIPE_BUSY if started.elapsed() < Duration::from_secs(5) => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                error => break error,
+            }
+        };
+        assert_eq!(refused, testing::ERROR_ACCESS_DENIED);
     }
 
     #[test]

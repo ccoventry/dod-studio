@@ -1,5 +1,6 @@
 use super::*;
 use crate::game_config::cfg_report::stated_for_view;
+use crate::game_config::cfg_scan::ValueSource;
 use crate::patch::launch_settings::RunningGame;
 use crate::patch::{CommandRelation, CustomCommand};
 use crate::test_support::Scratch;
@@ -80,6 +81,7 @@ fn every_value(row: &SettingValueRow) -> Vec<String> {
         .iter()
         .chain(row.applies.iter())
         .chain(row.batch_sets.iter())
+        .chain(row.start_sets.iter())
     {
         values.push(source.value.clone());
     }
@@ -267,14 +269,131 @@ fn live_a_password_value_is_never_listed() {
     assert!(!json.contains("hunter2") && !json.contains("s3cret"));
 }
 
+/// The hook's copy of the rule is tested on the same list.
 #[test]
-fn secret_names_cover_every_password_and_rcon_cvar() {
-    for name in ["password", "rcon_password", "sv_password", "RCON_ADDRESS"] {
-        assert!(is_secret_name(name), "{name}");
+fn secret_names_are_hidden_and_ordinary_ones_are_not() {
+    let list = include_str!("../../../test-fixtures/secret_cvar_names.txt");
+    let mut seen = [0, 0];
+    for line in list.lines().filter(|l| !l.starts_with('#')) {
+        let (verdict, name) = line.split_once(' ').expect("a verdict and a name");
+        let hide = verdict == "hide";
+        assert_eq!(is_secret_name(name), hide, "{line}");
+        seen[usize::from(hide)] += 1;
     }
-    // Privileged in the game; a config file carries no flags, so by name.
-    assert!(is_secret_name("sv_logsecret"));
-    assert!(!is_secret_name("fps_max"));
+    assert!(seen[0] > 5 && seen[1] > 10, "{seen:?}");
+}
+
+#[test]
+fn live_a_stated_password_is_told_apart_from_one_nobody_states() {
+    let (_root, exe) = fake_game("secret_stated");
+    let view = stated_for_view(&request(&exe)).expect("game folder");
+    let cvars = [cvar("rcon_password", ""), cvar("sv_password", "")];
+    let (rows, _) = rows_from_game(&cvars, Some(&view));
+    let stated = row(&rows, "rcon_password");
+    assert_eq!(kind(stated.stated.first()), Some("config"));
+    // A config line is what a new game sets, never a batch.
+    assert_eq!(kind(stated.start_sets.as_ref()), Some("config"));
+    assert!(stated.applies.is_none() && stated.batch_sets.is_none());
+    let unstated = row(&rows, "sv_password");
+    assert!(unstated.stated.is_empty() && unstated.start_sets.is_none());
+}
+
+#[test]
+fn live_a_config_value_is_what_a_new_game_sets_not_a_batch() {
+    let (_root, exe) = fake_game("start_sets");
+    let view = stated_for_view(&request(&exe)).expect("game folder");
+    let cvars = [cvar("fps_max", "250"), cvar("hud_deathnotice_time", "7")];
+    let (rows, _) = rows_from_game(&cvars, Some(&view));
+    let fps = row(&rows, "fps_max");
+    assert!(fps.batch_sets.is_none());
+    let start = fps.start_sets.as_ref().expect("a new game's value");
+    assert_eq!(
+        (start.kind.as_str(), start.value.as_str()),
+        ("config", "100")
+    );
+    // An Initial Command states this one last: the batch's.
+    let notice = row(&rows, "hud_deathnotice_time");
+    assert_eq!(kind(notice.batch_sets.as_ref()), Some("initial"));
+    assert!(notice.start_sets.is_none());
+}
+
+/// `name`'s row with the game at `live`, its configs at `config` (in order),
+/// and `init` and an After in Studio's lists.
+fn attributed(
+    config: &[&str],
+    init: Option<&str>,
+    after: Option<&str>,
+    live: &str,
+) -> SettingValueRow {
+    let stated = |value: &str, source| StatedValue {
+        value: value.to_string(),
+        source,
+    };
+    let mut pool: Vec<StatedValue> = config
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let file = "config.cfg".into();
+            stated(v, ValueSource::Config { file, line: i + 1 })
+        })
+        .collect();
+    pool.extend(init.map(|v| stated(v, ValueSource::Initial)));
+    let view = StatedForView {
+        pool: vec![("cl_x".to_string(), pool)],
+        afters: after
+            .map(|v| {
+                let offset_seconds = 1.0;
+                let source = ValueSource::ScheduledAfter { offset_seconds };
+                ("cl_x".to_string(), stated(v, source))
+            })
+            .into_iter()
+            .collect(),
+    };
+    rows_from_game(&[cvar("cl_x", live)], Some(&view))
+        .0
+        .remove(0)
+}
+
+#[test]
+fn live_the_start_up_value_is_named_before_a_batch_command_at_the_same_value() {
+    // No batch need have run: the config has.
+    let both = attributed(&["100"], Some("100"), None, "100");
+    assert_eq!(kind(both.applies.as_ref()), Some("config"));
+    assert_eq!(kind(both.batch_sets.as_ref()), Some("initial"));
+    let after = attributed(&["0"], None, Some("0"), "0");
+    assert_eq!(kind(after.applies.as_ref()), Some("config"));
+    assert!(after.batch_sets.is_none() && after.start_sets.is_none());
+    // Of two config lines at that value, the later one.
+    let twice = attributed(&["5", "5"], None, None, "5");
+    assert_eq!(twice.applies.and_then(|s| s.line), Some(2));
+}
+
+#[test]
+fn live_a_config_value_another_line_replaced_is_named_after_a_batch_command() {
+    // Start-up ended on 10, so a 6 now is the Initial Command's.
+    let row = attributed(&["6", "10"], Some("6"), None, "6");
+    assert_eq!(kind(row.applies.as_ref()), Some("initial"));
+    assert!(row.batch_sets.is_none() && row.start_sets.is_none());
+    // With nothing else at that value, the replaced line is.
+    let row = attributed(&["6", "10"], None, None, "6");
+    assert_eq!(row.applies.and_then(|s| s.line), Some(1));
+    assert_eq!(row.start_sets.and_then(|s| s.line), Some(2));
+}
+
+#[test]
+fn a_quoted_alias_or_exec_in_a_config_is_read_as_the_command_it_is() {
+    let (root, exe) = fake_game("quoted_commands");
+    std::fs::write(
+        root.join("dod").join("config.cfg"),
+        "\"alias\" \"password hunter2\"\n\"bind\" \"password hunter2\"\n\"exec\" \"movie.cfg\"\n",
+    )
+    .unwrap();
+    let view = stated_for_view(&request(&exe)).expect("game folder");
+    let rows = rows_from_files(&view);
+    assert!(!serde_json::to_string(&rows).unwrap().contains("hunter2"));
+    assert!(rows.iter().all(|r| r.name != "alias" && r.name != "bind"));
+    // movie.cfg was followed.
+    assert_eq!(row(&rows, "hud_deathnotice_time").stated.len(), 2);
 }
 
 #[test]
@@ -307,6 +426,21 @@ fn the_in_game_windows_saved_settings_are_a_source() {
     // It runs after the configs: its fps_max is the value from files.
     let files = rows_from_files(&view);
     assert_eq!(row(&files, "fps_max").value.as_deref(), Some("144"));
+}
+
+/// The hook picks the folder, then reads the file there only.
+#[test]
+fn the_in_game_settings_come_from_the_folder_the_hook_reads() {
+    let (root, _exe) = fake_game("studio_settings_folder");
+    let dod = root.join("dod");
+    let old = dod.join("dodstudio_ui");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("settings.cfg"), "fps_max \"144\"\n").unwrap();
+    // Only `dod` has the folder: its file.
+    assert_eq!(studio_settings(&dod).len(), 1);
+    // The addon has one with nothing saved yet: no settings, not the old file.
+    std::fs::create_dir_all(root.join("dod_addon").join("dodstudio_ui")).unwrap();
+    assert!(studio_settings(&dod).is_empty());
 }
 
 #[test]
@@ -383,4 +517,52 @@ fn a_game_whose_install_windows_withholds_is_not_asked() {
         games_to_ask(&[game(1, None)], &exe),
         Err(NotLive::UnknownInstall)
     );
+}
+
+#[test]
+fn with_two_installs_open_only_the_configured_ones_game_is_read() {
+    let (root, exe) = fake_game("two_installs");
+    let other = root.join("other").join("hl.exe");
+    let other = other.to_string_lossy();
+    for games in [
+        [game(1, Some(&other)), game(2, Some(&exe))],
+        [game(2, Some(&exe)), game(1, Some(&other))],
+    ] {
+        let mut read = Vec::new();
+        let asked = ask_games(&games, &exe, |pid| {
+            read.push(pid);
+            Ok(CvarAnswer::Values(vec![cvar("from_pid", &pid.to_string())]))
+        });
+        assert_eq!(asked, Asked::Live(2, vec![cvar("from_pid", "2")]));
+        assert_eq!(read, [2], "the other install's pipe is never opened");
+    }
+    // Only the other install's game runs: nothing is read.
+    let asked = ask_games(&[game(1, Some(&other))], &exe, |pid| {
+        panic!("read {pid}");
+    });
+    assert_eq!(asked, Asked::NotLive(NotLive::OtherInstall, None));
+}
+
+#[test]
+fn with_two_games_of_one_install_the_first_to_answer_is_shown() {
+    let (_root, exe) = fake_game("two_games");
+    let games = [1, 2, 3].map(|pid| game(pid, Some(&exe)));
+    let mut read = Vec::new();
+    let asked = ask_games(&games, &exe, |pid| {
+        read.push(pid);
+        Ok(match pid {
+            1 => CvarAnswer::NotListening,
+            _ => CvarAnswer::Values(vec![cvar("from_pid", &pid.to_string())]),
+        })
+    });
+    assert_eq!(asked, Asked::Live(2, vec![cvar("from_pid", "2")]));
+    assert_eq!(read, [1, 2], "not asked past the first answer");
+    // None answers: the last reason given, a game without the pipe aside.
+    let asked = ask_games(&games[..2], &exe, |pid| {
+        Ok(match pid {
+            1 => CvarAnswer::Busy,
+            _ => CvarAnswer::NotListening,
+        })
+    });
+    assert_eq!(asked, Asked::NotLive(NotLive::Busy, None));
 }
