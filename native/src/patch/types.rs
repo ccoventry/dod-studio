@@ -281,7 +281,7 @@ pub struct CaptureBlock {
     /// (#1489, `builder::live_routes`): Studio points it at the drive it
     /// picks, and `take_folder` follows. `None` when the plan fixed the
     /// block's drive (the link is then its drive's `_route_<N>`).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_link: Option<std::path::PathBuf>,
 }
 
