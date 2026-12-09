@@ -221,9 +221,10 @@ pub fn room_clip_never_fits_elsewhere(
     )
 }
 
-/// The batch held for a clip's room on its drive; another drive has room
-/// for it now, so it records there (#1489).
-pub fn room_clip_held_elsewhere(
+/// A clip is short of room on its drive until renders free it (the batch
+/// holds for that, or would have to); another drive has room for it now, so
+/// it records there (#1489).
+pub fn room_clip_short_elsewhere(
     clip: usize,
     from: &str,
     to: &str,
@@ -232,7 +233,7 @@ pub fn room_clip_held_elsewhere(
 ) -> String {
     room_clip_elsewhere(
         clip,
-        &format!("is held for room on {from}, and another drive has it now"),
+        &format!("is short of room on {from}, and another drive has it now"),
         to,
         needed,
         free,

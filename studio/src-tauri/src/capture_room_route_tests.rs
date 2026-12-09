@@ -612,7 +612,7 @@ fn hold() -> RoomDecision {
 
 #[test]
 fn the_check_sends_a_clip_elsewhere_only_when_it_can_never_fit_or_its_drive_is_unreadable() {
-    let at_check = |own| Reason::to_look_elsewhere(When::AtCheck, own);
+    let at_check = |own| Reason::to_look_elsewhere(AT_CHECK, own);
     let never = look_check(RoomDecision::CannotFit { short_bytes: GB }, 19 * GB);
     assert_eq!(at_check(Some(&never)), Some(Reason::NeverFits));
     assert_eq!(at_check(None), Some(Reason::Unreadable));
@@ -623,6 +623,9 @@ fn the_check_sends_a_clip_elsewhere_only_when_it_can_never_fit_or_its_drive_is_u
     assert_eq!(at_check(Some(&fits)), None);
 }
 
+/// The check, with nothing recording on the clip's own drive.
+const AT_CHECK: When = When::AtCheck { recording_frees: 0 };
+
 fn watching(held: bool, never_fits: bool) -> When {
     When::Watching { held, never_fits }
 }
@@ -631,7 +634,7 @@ fn watching(held: bool, never_fits: bool) -> When {
 fn the_watcher_sends_a_short_clip_elsewhere_only_once_the_game_holds_for_it() {
     let reason = |held, never_fits, own| Reason::to_look_elsewhere(watching(held, never_fits), own);
     let short = look_check(hold(), 19 * GB);
-    assert_eq!(reason(true, false, Some(&short)), Some(Reason::Held));
+    assert_eq!(reason(true, false, Some(&short)), Some(Reason::Short));
     // The clip before still records: renders may free the room yet.
     assert_eq!(reason(false, false, Some(&short)), None);
     // Waiting doesn't bring an unplugged drive back.
@@ -643,7 +646,7 @@ fn the_watcher_sends_a_short_clip_elsewhere_only_once_the_game_holds_for_it() {
     assert_eq!(reason(true, true, Some(&never)), Some(Reason::NeverFits));
     // One look's "can't fit" may pass: an ordinary hold.
     assert_eq!(reason(false, false, Some(&never)), None);
-    assert_eq!(reason(true, false, Some(&never)), Some(Reason::Held));
+    assert_eq!(reason(true, false, Some(&never)), Some(Reason::Short));
     // Room enough to go on: the hold releases where it is.
     let roomy = look_check(RoomDecision::Continue, 50 * GB);
     assert_eq!(reason(true, true, Some(&roomy)), None);
@@ -667,7 +670,7 @@ fn a_clip_moved_while_held_goes_on_at_its_own_size() {
             RoomDecision::CannotFit { short_bytes: GB },
             5 * GB,
         )),
-        When::AtCheck,
+        AT_CHECK,
         |_| there(),
     )
     .unwrap();
@@ -691,16 +694,13 @@ fn a_clip_that_can_never_fit_holds_while_another_drive_will_have_room() {
     let mut there = look_check(RoomDecision::Continue, 30 * GB);
     there.resume_bytes = 20 * GB;
     there.waiting_on = e_drive();
-    let later = boundary_check(Some(never()), When::AtCheck, |_| {
-        Elsewhere::Later(there.clone())
-    })
-    .unwrap();
+    let later =
+        boundary_check(Some(never()), AT_CHECK, |_| Elsewhere::Later(there.clone())).unwrap();
     assert_eq!(later.waiting_on, there.waiting_on, "the check is e's");
     assert!(matches!(later.decision, RoomDecision::Hold { .. }));
     assert!(!later.resume(), "it holds until the clip is sent there");
     // Its drive unplugged: the same hold, not a batch going on toward it.
-    let unplugged =
-        boundary_check(None, When::AtCheck, |_| Elsewhere::Later(there.clone())).unwrap();
+    let unplugged = boundary_check(None, AT_CHECK, |_| Elsewhere::Later(there.clone())).unwrap();
     assert_eq!(unplugged.waiting_on, there.waiting_on);
     assert!(!unplugged.resume());
     // An ordinary hold keeps its own drive's check.
@@ -709,7 +709,7 @@ fn a_clip_that_can_never_fit_holds_while_another_drive_will_have_room() {
         Elsewhere::Later(there.clone())
     });
     assert_eq!(held, Some(own));
-    let stays = boundary_check(Some(never()), When::AtCheck, |_| Elsewhere::Stays).unwrap();
+    let stays = boundary_check(Some(never()), AT_CHECK, |_| Elsewhere::Stays).unwrap();
     assert_eq!(
         stays.decision,
         RoomDecision::CannotFit {
@@ -722,9 +722,7 @@ fn a_clip_that_can_never_fit_holds_while_another_drive_will_have_room() {
 #[test]
 fn a_clip_that_suits_its_drive_never_looks_elsewhere() {
     let fits = look_check(hold(), 5 * GB);
-    let check = boundary_check(Some(fits.clone()), When::AtCheck, |_| {
-        panic!("looked elsewhere")
-    });
+    let check = boundary_check(Some(fits.clone()), AT_CHECK, |_| panic!("looked elsewhere"));
     assert_eq!(check, Some(fits));
 }
 
@@ -773,6 +771,35 @@ fn an_ordinary_hold_logs_no_route_line() {
         }
         assert!(fx.lines.borrow().is_empty(), "{:?}", fx.lines.borrow());
     }
+}
+
+/// Short at the check only because the clip recording on h is counted whole
+/// (seen live in step 37 of #1946's review: it went on 4 s later): no line
+/// says it can't record there, and the watcher doesn't take it as a clip
+/// that can never fit. A drive with room now still takes it.
+#[test]
+fn a_clip_the_recording_take_makes_room_for_is_only_short() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let read = |e| {
+        let mut read = Drives::free(&[
+            ("h/s", Some(29 * GB)),
+            ("d/s", Some(12 * GB)),
+            ("e/s", Some(e)),
+        ]);
+        read.takes.insert(PathBuf::from("h/s/b0"), GB);
+        read
+    };
+    let check = batch.router(read(18 * GB), &fx).check(1).expect("h's");
+    assert!(matches!(check.decision, RoomDecision::CannotFit { .. }));
+    assert_eq!(check.waiting_on, None);
+    assert!(fx.lines.borrow().is_empty(), "{:?}", fx.lines.borrow());
+    assert!(lock_or_recover(&batch.state).route_notes.is_empty());
+
+    batch.router(read(400 * GB), &fx).check(1);
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+    let lines = fx.lines.borrow();
+    assert!(lines[0].contains("is short of room on h/s"), "{lines:?}");
 }
 
 /// One capture drive, and a clip that can never fit it: there is no other

@@ -3,10 +3,12 @@
 //! instead, before it starts. "Can't" is one of three things: it can never
 //! fit there (the check when the clip before starts says `CannotFit`, or a
 //! hold's looks do for long enough to stop the batch), the batch holds for
-//! its room there, or that drive can't be read. A clip short
-//! only until renders catch up stays at the check: they often free the room
-//! before the clip before ends, and sending it elsewhere then takes room a
-//! later clip was planned on (`live_route_sweep_tests.rs`).
+//! its room there, or that drive can't be read. `CannotFit` leaves out what
+//! the take recording now will free: a clip that take makes room for still
+//! records elsewhere when a drive has room, but is only called short. A clip
+//! short only until takes already recorded render stays at the check: they
+//! often free the room before the clip before ends, and sending it elsewhere
+//! then takes room a later clip was planned on (`live_route_sweep_tests.rs`).
 //!
 //! Each clip of such a batch is written through a folder link of its own
 //! beside the game (`native::patch::take_link_name`), so changing its drive
@@ -77,7 +79,12 @@ pub(crate) fn capture_drives(dirs: &[PathBuf], session_id: &str) -> Vec<CaptureD
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum When {
     /// The check when the clip before starts (`room_start::run_checks`).
-    AtCheck,
+    AtCheck {
+        /// What the take recording on the clip's own drive frees once it is
+        /// rendered and deleted ([`Router::recording_frees`]): `decide`
+        /// doesn't count on it.
+        recording_frees: u64,
+    },
     /// A look of the hold's watcher.
     Watching {
         /// The game holds before the clip.
@@ -95,8 +102,9 @@ pub(super) enum When {
 pub(super) enum Reason {
     /// It can never fit its own drive (`CannotFit`).
     NeverFits,
-    /// The batch holds for its room on its own drive.
-    Held,
+    /// It is short of room on its own drive until renders free it: the
+    /// batch holds for that, or is about to.
+    Short,
     /// Its own drive can't be read.
     Unreadable,
 }
@@ -115,12 +123,18 @@ impl Reason {
         };
         let cannot_fit = matches!(own.decision, RoomDecision::CannotFit { .. });
         match when {
-            When::AtCheck => cannot_fit.then_some(Reason::NeverFits),
+            When::AtCheck { recording_frees } => match own.decision {
+                RoomDecision::CannotFit { short_bytes } if short_bytes <= recording_frees => {
+                    Some(Reason::Short)
+                }
+                RoomDecision::CannotFit { .. } => Some(Reason::NeverFits),
+                _ => None,
+            },
             When::Watching { .. } if own.resume() => None,
             When::Watching {
                 never_fits: true, ..
             } if cannot_fit => Some(Reason::NeverFits),
-            When::Watching { held, .. } => held.then_some(Reason::Held),
+            When::Watching { held, .. } => held.then_some(Reason::Short),
         }
     }
 }
@@ -165,7 +179,7 @@ pub(super) fn boundary_check(
             Some(check)
         }
         Elsewhere::Moved(None) => None,
-        Elsewhere::Later(there) if reason != Reason::Held => Some(hold_for(there)),
+        Elsewhere::Later(there) if reason != Reason::Short => Some(hold_for(there)),
         Elsewhere::Later(_) | Elsewhere::Stays => own,
     }
 }
@@ -388,12 +402,16 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     pub(super) fn check(&self, next: usize) -> Option<Check> {
         let recording = next.checked_sub(1).and_then(|r| self.recording_clip(r));
         let own = self.own_check(next, recording.as_ref());
-        if let Some(RoomDecision::CannotFit { .. }) = own.as_ref().map(|c| &c.decision) {
+        let when = When::AtCheck {
+            recording_frees: self
+                .snapshot()
+                .get(next)
+                .map_or(0, |b| self.recording_frees(recording.as_ref(), &b.volume)),
+        };
+        if Reason::to_look_elsewhere(when, own.as_ref()) == Some(Reason::NeverFits) {
             lock_or_recover(self.state).first_note(next, RouteNote::NeverFits);
         }
-        boundary_check(own, When::AtCheck, |reason| {
-            self.elsewhere(next, recording, reason)
-        })
+        boundary_check(own, when, |reason| self.elsewhere(next, recording, reason))
     }
 
     /// One look of the hold's watcher at the boundary before block `next`:
@@ -450,6 +468,19 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         let blocks = self.snapshot();
         let writing = still_writing(recording, &blocks.get(next)?.volume);
         measure_room(self.state, &blocks, next, writing, &self.drive)
+    }
+
+    /// What `recording`'s take frees on `volume` once it is rendered and
+    /// deleted. Asked after the drive's free space is read, so what it writes
+    /// meanwhile never makes the drive look too small.
+    fn recording_frees(&self, recording: Option<&RecordingClip>, volume: &str) -> u64 {
+        let deletes = self.drive.policy().after_finish == AfterFinish::Delete;
+        recording
+            .filter(|r| deletes && r.volume == volume)
+            .map_or(0, |r| {
+                let written = self.drive.take_bytes(&r.folder);
+                r.still_writes.saturating_add(written)
+            })
     }
 
     /// Block `recording`'s clip as it starts: all of its estimate to write.
@@ -535,18 +566,6 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         current: Option<usize>,
         recording: Option<&RecordingClip>,
     ) -> Vec<Option<Candidate>> {
-        let deletes = self.drive.policy().after_finish == AfterFinish::Delete;
-        // What its take holds once recorded. Walked after the drive's free
-        // space is read, so what it writes meanwhile never makes the drive
-        // look too small.
-        let recording_frees = |volume: &str| {
-            recording
-                .filter(|r| deletes && r.volume == volume)
-                .map_or(0, |r| {
-                    let written = self.drive.take_bytes(&r.folder);
-                    r.still_writes.saturating_add(written)
-                })
-        };
         let failed: Vec<bool> = {
             let state = lock_or_recover(self.state);
             (0..self.drives.len())
@@ -574,7 +593,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                 });
                 let fits_later = match check.decision {
                     RoomDecision::CannotFit { short_bytes } => {
-                        short_bytes <= recording_frees(&drive.volume)
+                        short_bytes <= self.recording_frees(recording, &drive.volume)
                     }
                     _ => true,
                 };
@@ -609,7 +628,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     /// No drive has room for block `next` now: [`Elsewhere::Later`] when
     /// one will once renders free it, else [`Elsewhere::Stays`]. A line once
     /// per clip says which, only when the clip can't record to its own drive
-    /// (`reason` not [`Reason::Held`]: an ordinary hold's own lines say what
+    /// (`reason` not [`Reason::Short`]: an ordinary hold's own lines say what
     /// it waits for) and the batch has another capture drive.
     fn nowhere(
         &self,
@@ -619,7 +638,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         reason: Reason,
     ) -> Elsewhere {
         let from = super::lines::drive_label(&block.folder);
-        let says = reason != Reason::Held && self.drives.len() > 1;
+        let says = reason != Reason::Short && self.drives.len() > 1;
         let later = candidates.iter().enumerate().find_map(|(i, c)| {
             c.as_ref()
                 .filter(|c| c.fits_later)
@@ -730,7 +749,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                 needed,
                 free,
             ),
-            Reason::Held => crate::messages::capture::room_clip_held_elsewhere(
+            Reason::Short => crate::messages::capture::room_clip_short_elsewhere(
                 clip,
                 &from_label,
                 &to_label,
