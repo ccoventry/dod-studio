@@ -66,11 +66,13 @@ impl Prepared {
 
     /// Renames every temporary record in, after the files moved. A rename
     /// that fails puts back the records already renamed in, from what they
-    /// were, and removes the rest. Returns how many entries followed.
+    /// were, and leaves the rest: the caller puts the files back and then
+    /// [`Self::cancel`]s, or leaves them for recovery when a file is stuck.
+    /// Returns how many entries followed.
     ///
     /// # Errors
     /// [`FollowError::Io`]; no record was changed.
-    pub fn commit(self) -> Result<usize, FollowError> {
+    pub fn commit(&self) -> Result<usize, FollowError> {
         let before: Vec<Option<BatchFile>> = self.files.iter().map(|f| read(&f.path)).collect();
         for (i, f) in self.files.iter().enumerate() {
             // Our own record files: replacing them is the point.
@@ -83,7 +85,6 @@ impl Prepared {
                         ));
                     }
                 }
-                self.cancel();
                 return Err(FollowError::Io(e));
             }
         }
@@ -93,6 +94,8 @@ impl Prepared {
     /// Removes the temporary records: the files did not move.
     pub fn cancel(&self) {
         for f in &self.files {
+            // A temporary record that stays is judged by the next recovery,
+            // by where the files are, so a failed removal loses nothing.
             let _ = std::fs::remove_file(follow_tmp_path(&f.path));
         }
     }
@@ -218,6 +221,8 @@ fn write_tmps(files: &[BatchFile]) -> std::io::Result<()> {
             });
         if let Err(e) = written {
             for f in files {
+                // As in `cancel`: one that stays is judged by the next
+                // recovery, and nothing has moved yet.
                 let _ = std::fs::remove_file(follow_tmp_path(&f.path));
             }
             return Err(e);
@@ -272,9 +277,14 @@ pub fn recover_follow_tmps(dir: &Path, alive: &dyn Fn(u32) -> bool) -> Vec<Follo
         }
         let tmp = entry.path();
         let kind = judge(&dir.join(&name[..end]), &tmp);
-        if !matches!(kind, FollowKind::Waiting(_)) {
-            let _ = std::fs::remove_file(&tmp);
-        }
+        let kind = if matches!(kind, FollowKind::Waiting(_)) {
+            kind
+        } else if let Err(e) = std::fs::remove_file(&tmp) {
+            // Still there, so the next recovery judges it again.
+            FollowKind::Waiting(crate::messages::protocol47::follow_tmp_not_removed(e))
+        } else {
+            kind
+        };
         out.push(FollowOutcome { tmp, kind });
     }
     out
@@ -288,8 +298,10 @@ enum Field {
     Moved,
     /// The file is still at the old name, not the new.
     Stayed,
-    /// At both names (a copy) or at neither.
-    Unsound,
+    /// At both names (a copy).
+    Both,
+    /// At neither name.
+    Neither,
     /// Can't be told (the drive answers with an error).
     Unsure(String),
 }
@@ -301,18 +313,31 @@ fn stand(old: &Path, new: &Path) -> Field {
     match (old.try_exists(), new.try_exists()) {
         (Ok(false), Ok(true)) => Field::Moved,
         (Ok(true), Ok(false)) => Field::Stayed,
-        (Ok(_), Ok(_)) => Field::Unsound,
+        (Ok(true), Ok(true)) => Field::Both,
+        (Ok(false), Ok(false)) => Field::Neither,
         (Err(e), _) | (_, Err(e)) => Field::Unsure(e.to_string()),
     }
 }
 
-/// Whether the drive an entry's folder is on is away: the folder is not
-/// there, or the volume at its letter is another than the one recorded.
-fn drive_away(entry: &ConvertEntry) -> bool {
+/// Whether the drive an entry's folder is on can't be told to be the one
+/// its files were converted on: the folder is not there, no volume was
+/// recorded for the entry (converted before volumes were, or on a drive
+/// whose serial could not be read), or the serial at the letter is
+/// another's or unreadable. `serial_of` reads a folder's volume serial.
+fn drive_unsure(entry: &ConvertEntry, serial_of: &dyn Fn(&Path) -> Option<u32>) -> bool {
     let Some(folder) = entry.path.parent().filter(|f| f.is_dir()) else {
         return true;
     };
-    matches!((entry.volume, crate::sys::volume::serial_of(folder)), (Some(a), Some(b)) if a != b)
+    entry.volume.is_none() || serial_of(folder) != entry.volume
+}
+
+/// What [`decide`] makes of a temporary record and its record.
+enum Decision {
+    /// Nothing to write: the outcome as it is.
+    Settled(FollowKind),
+    /// The record with the renamed entries' paths written onto it, to save,
+    /// and the names that moved.
+    Follow(BatchFile, Vec<(PathBuf, PathBuf)>),
 }
 
 /// The temporary record `tmp` against `record`, as [`recover_follow_tmps`]
@@ -322,13 +347,31 @@ fn judge(record: &Path, tmp: &Path) -> FollowKind {
     let Some(then) = read(tmp) else {
         return FollowKind::Dropped(m::FOLLOW_WHY_UNREADABLE);
     };
-    let Some(mut now) = read(record) else {
+    let Some(now) = read(record) else {
         return FollowKind::Dropped(m::FOLLOW_WHY_NO_RECORD);
     };
+    match decide(&then, now, &crate::sys::volume::serial_of) {
+        Decision::Settled(kind) => kind,
+        Decision::Follow(now, moves) => match save(&now) {
+            Ok(()) => FollowKind::Finished(moves),
+            Err(e) => FollowKind::Waiting(m::follow_not_saved(e)),
+        },
+    }
+}
+
+/// Decides, entry by entry, what the half-done rename `then` did to the
+/// record `now`, from where the files are. Reads files (their names, and
+/// their content to know them for Studio's) but writes nothing.
+fn decide(
+    then: &BatchFile,
+    mut now: BatchFile,
+    serial_of: &dyn Fn(&Path) -> Option<u32>,
+) -> Decision {
+    use crate::messages::protocol47 as m;
     if now.batch.created_unix_secs != then.batch.created_unix_secs
         || now.batch.entries.len() != then.batch.entries.len()
     {
-        return FollowKind::Dropped(m::FOLLOW_WHY_CHANGED);
+        return Decision::Settled(FollowKind::Dropped(m::FOLLOW_WHY_CHANGED));
     }
     let mut moves = Vec::new();
     let mut why = m::FOLLOW_WHY_NOT_MOVED;
@@ -348,15 +391,22 @@ fn judge(record: &Path, tmp: &Path) -> FollowKind {
             stand(&cur.kept, &planned.kept),
         );
         if let Field::Unsure(e) = &path {
-            return FollowKind::Waiting(e.clone());
+            return Decision::Settled(FollowKind::Waiting(e.clone()));
         }
         if let Field::Unsure(e) = &kept {
-            return FollowKind::Waiting(e.clone());
+            return Decision::Settled(FollowKind::Waiting(e.clone()));
         }
-        if matches!(path, Field::Unsound) || matches!(kept, Field::Unsound) {
-            if drive_away(cur) {
-                return FollowKind::Waiting(m::FOLLOW_WHY_AWAY.to_string());
+        if matches!(path, Field::Neither) || matches!(kept, Field::Neither) {
+            // At neither name: another stick at the letter, or the right one
+            // not back yet, unless the volume at the letter is the recorded
+            // one, which really lost them.
+            if drive_unsure(cur, serial_of) {
+                return Decision::Settled(FollowKind::Waiting(m::FOLLOW_WHY_AWAY.to_string()));
             }
+            why = m::FOLLOW_WHY_NOT_MOVED;
+            continue;
+        }
+        if matches!(path, Field::Both) || matches!(kept, Field::Both) {
             why = m::FOLLOW_WHY_NOT_MOVED;
             continue;
         }
@@ -380,18 +430,17 @@ fn judge(record: &Path, tmp: &Path) -> FollowKind {
                 why = m::FOLLOW_WHY_CHANGED;
                 continue;
             }
-            Holds::Unreadable => return FollowKind::Waiting(m::FOLLOW_WHY_IN_USE.to_string()),
+            Holds::Unreadable => {
+                return Decision::Settled(FollowKind::Waiting(m::FOLLOW_WHY_IN_USE.to_string()));
+            }
         }
         *cur = moved;
         moves.extend(these);
     }
     if moves.is_empty() {
-        return FollowKind::Dropped(why);
+        return Decision::Settled(FollowKind::Dropped(why));
     }
-    match save(&now) {
-        Ok(()) => FollowKind::Finished(moves),
-        Err(e) => FollowKind::Waiting(m::follow_not_saved(e)),
-    }
+    Decision::Follow(now, moves)
 }
 
 #[cfg(test)]

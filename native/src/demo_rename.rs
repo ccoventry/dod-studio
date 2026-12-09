@@ -405,6 +405,7 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
         }
     };
     if let Err(e) = move_with_cache(&from, &to) {
+        // Nothing moved, so nothing is half done.
         cancel();
         return Err(NotDone {
             retry: retry_of(&e),
@@ -418,18 +419,17 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
         match move_kept(k, name) {
             Ok(()) => moved.push((k.clone(), name.clone())),
             Err(e) => {
-                cancel();
                 let retry = retry_of(&e);
-                let why = put_back(&moved, m::kept_not_renamed(e));
+                let why = give_up(prepared.as_ref(), &moved, m::kept_not_renamed(e));
                 return Err(NotDone { retry, why });
             }
         }
     }
-    if let Some(p) = prepared
+    if let Some(p) = &prepared
         && let Err(e) = p.commit()
     {
         let retry = follow_retry(&e);
-        let why = put_back(&moved, m::record_not_followed(e));
+        let why = give_up(prepared.as_ref(), &moved, m::record_not_followed(e));
         return Err(NotDone { retry, why });
     }
     for (old, new) in &moved[1..] {
@@ -438,10 +438,26 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
     Ok(())
 }
 
+/// Puts the moved files back (see [`put_back`]) and then removes the
+/// half-done rename's temporary records: a file that could not go back
+/// leaves them for the next recovery, which judges them by where the files
+/// are, so a cut-off or stuck put-back never loses the Undo.
+fn give_up(
+    prepared: Option<&crate::patch::protocol47_files::follow::Prepared>,
+    moved: &[(PathBuf, PathBuf)],
+    why: String,
+) -> String {
+    let (text, all_back) = put_back(moved, why);
+    if all_back && let Some(p) = prepared {
+        p.cancel();
+    }
+    text
+}
+
 /// Moves every file in `moved` (`(from, to)`, in the order they moved)
 /// back, last first, and says why the rename was not done (`why`) and,
 /// when a file could not go back, where it is now; that is logged too.
-fn put_back(moved: &[(PathBuf, PathBuf)], why: String) -> String {
+fn put_back(moved: &[(PathBuf, PathBuf)], why: String) -> (String, bool) {
     use crate::messages::protocol47 as m;
     let stuck: Vec<String> = moved
         .iter()
@@ -453,11 +469,11 @@ fn put_back(moved: &[(PathBuf, PathBuf)], why: String) -> String {
         })
         .collect();
     if stuck.is_empty() {
-        return m::rename_put_back(why);
+        return (m::rename_put_back(why), true);
     }
     let text = m::rename_not_put_back(why, &stuck);
     crate::log_markdown(&text);
-    text
+    (text, false)
 }
 
 /// Renames `from` to `to`, moving its analyzer cache entry with it.

@@ -383,6 +383,11 @@ pub const FOLLOW_WHY_NOT_MOVED: &str =
 pub const FOLLOW_WHY_AWAY: &str = "the drive the demos are on is away";
 pub const FOLLOW_WHY_IN_USE: &str = "a file at the new name can't be read now";
 
+/// A half-done rename's temporary record was judged but could not be removed.
+pub fn follow_tmp_not_removed(err: impl Display) -> String {
+    format!("its temporary record could not be removed ({err})")
+}
+
 /// The record could not be saved with the finished rename.
 pub fn follow_not_saved(err: impl Display) -> String {
     format!("the record could not be saved ({err})")

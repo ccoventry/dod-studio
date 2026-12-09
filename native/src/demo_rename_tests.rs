@@ -501,11 +501,13 @@ fn a_rename_undo_refused_for_now_can_be_tried_again() {
 fn a_put_back_that_fails_says_where_the_file_is() {
     let dir = Scratch::new("demo_rename_put_back_fails");
     let moved = [(dir.join("a.dem"), dir.join("gone.dem"))];
-    let text = put_back(&moved, "why".into());
+    let (text, all_back) = put_back(&moved, "why".into());
+    assert!(!all_back);
     assert!(text.contains("putting the rename back failed"), "{text}");
     assert!(text.contains("gone.dem") && !text.contains("nothing changed"));
     std::fs::write(dir.join("b2.dem"), b"b").unwrap();
-    let text = put_back(&[(dir.join("b.dem"), dir.join("b2.dem"))], "why".into());
+    let (text, all_back) = put_back(&[(dir.join("b.dem"), dir.join("b2.dem"))], "why".into());
+    assert!(all_back);
     assert!(text.contains("nothing changed") && dir.join("b.dem").exists());
 }
 
@@ -762,4 +764,101 @@ fn a_rename_of_a_converted_demo_goes_back_while_another_stick_holds_its_name() {
         paths.iter().all(|(_, p)| *p == dir.join("match.dem")),
         "{paths:?}"
     );
+}
+
+fn follow_tmps(records: &Path) -> usize {
+    std::fs::read_dir(records)
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".follow.tmp"))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// A converted demo whose own rename fails (another program has it open
+/// with no sharing) leaves no temporary record behind.
+#[cfg(windows)]
+#[test]
+fn a_converted_demo_that_cannot_move_leaves_no_temporary_record() {
+    use crate::patch::protocol47_files::record::EntryState;
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_demo_held_no_tmp");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let (p48, p47) = p48_and_p47();
+    std::fs::write(dir.join("match.dem"), &p48).unwrap();
+    std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+    on_record(
+        &records,
+        &dir.join("match.dem"),
+        &dir.join("match_p47.dem"),
+        EntryState::Converted,
+    );
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(dir.join("match.dem"))
+        .unwrap();
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    drop(held);
+    assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
+    assert_eq!(follow_tmps(&records), 0);
+}
+
+/// The kept original can't move: the demo goes back and no temporary
+/// record is left.
+#[cfg(windows)]
+#[test]
+fn a_converted_pair_put_back_leaves_no_temporary_record() {
+    use crate::patch::protocol47_files::record::EntryState;
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_kept_held_no_tmp");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let (p48, p47) = p48_and_p47();
+    std::fs::write(dir.join("match.dem"), &p48).unwrap();
+    std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+    on_record(
+        &records,
+        &dir.join("match.dem"),
+        &dir.join("match_p47.dem"),
+        EntryState::Converted,
+    );
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(dir.join("match_p47.dem"))
+        .unwrap();
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    drop(held);
+    assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
+    assert!(dir.join("match.dem").exists());
+    assert_eq!(follow_tmps(&records), 0);
+}
+
+/// A file that cannot go back keeps the half-done rename's temporary
+/// record for the next recovery; once every file is back it is removed.
+#[test]
+fn a_rename_whose_files_cannot_be_put_back_keeps_its_temporary_record() {
+    use crate::patch::protocol47_files::{follow, record::EntryState};
+    let dir = Scratch::new("demo_rename_stuck_keeps_tmp");
+    let records = dir.join("p47");
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    on_record(
+        &records,
+        &dir.join("a.dem"),
+        &dir.join("a_p47.dem"),
+        EntryState::Converted,
+    );
+    let planned = [(dir.join("a.dem"), dir.join("b.dem"))];
+    let prepared = follow::prepare_follow(&records, &planned, None).unwrap();
+    assert_eq!(follow_tmps(&records), 1);
+    // The moved file is not where the put-back looks: it cannot go back.
+    let stuck = [(dir.join("a.dem"), dir.join("gone.dem"))];
+    let text = give_up(Some(&prepared), &stuck, "why".into());
+    assert!(text.contains("putting the rename back failed"), "{text}");
+    assert_eq!(follow_tmps(&records), 1);
+    // Back where it was: nothing is half done any more.
+    let back = [(dir.join("a.dem"), dir.join("b.dem"))];
+    give_up(Some(&prepared), &back, "why".into());
+    assert_eq!(follow_tmps(&records), 0);
 }

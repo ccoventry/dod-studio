@@ -103,7 +103,9 @@ fn a_rename_is_followed_by_every_record_or_none() {
     assert!(matches!(result, Err(FollowError::Io(_))), "{result:?}");
     assert_eq!(read(&new.path).unwrap().batch.entries[0].path, a);
     assert_eq!(read(&old.path).unwrap().batch.entries[0].path, a);
-    assert!(!follow_tmp_path(&new.path).exists() && !follow_tmp_path(&old.path).exists());
+    // The one that could not be renamed in stays until the caller has put
+    // the files back (R1): it is judged by where they are if that is cut off.
+    assert!(!follow_tmp_path(&new.path).exists() && follow_tmp_path(&old.path).exists());
 }
 
 /// A rename onto a name a live entry not being moved holds (a converted
@@ -706,4 +708,75 @@ fn a_process_that_reuses_a_dead_studios_id_does_not_keep_its_record_waiting() {
     other.wait().unwrap();
     assert!(!stranger, "another program's process id counted as Studio");
     assert!(itself, "this program's own process id did not count");
+}
+
+/// What `decide` says about a rename whose files are at neither name, for
+/// an entry with `volume` recorded, the folder's serial reading `serial`.
+fn neither_name_there(volume: Option<u32>, serial: Option<u32>) -> FollowKind {
+    let h = Half::new(&format!("p47_half_neither_{volume:?}_{serial:?}"));
+    let mut now = h.record.clone();
+    now.batch.entries[0].volume = volume;
+    let mut then = now.clone();
+    then.batch.entries[0].path = h.b.clone();
+    match decide(&then, now, &|_| serial) {
+        Decision::Settled(kind) => kind,
+        Decision::Follow(..) => panic!("nothing is at the new name"),
+    }
+}
+
+/// With no volume recorded the files at neither name may be on another
+/// stick at this letter: wait, never drop.
+#[test]
+fn a_half_done_rename_waits_when_an_entry_without_a_volume_has_none_of_its_files() {
+    assert!(matches!(
+        neither_name_there(None, Some(7)),
+        FollowKind::Waiting(_)
+    ));
+    assert!(matches!(
+        neither_name_there(None, None),
+        FollowKind::Waiting(_)
+    ));
+}
+
+/// Another stick at the letter, or a serial that can't be read, waits too.
+#[test]
+fn a_half_done_rename_waits_when_another_stick_is_at_the_letter() {
+    assert!(matches!(
+        neither_name_there(Some(7), Some(8)),
+        FollowKind::Waiting(_)
+    ));
+    assert!(matches!(
+        neither_name_there(Some(7), None),
+        FollowKind::Waiting(_)
+    ));
+}
+
+/// Only the volume it was converted on, at the letter, has really lost them.
+#[test]
+fn a_half_done_rename_is_dropped_when_its_own_volume_has_none_of_its_files() {
+    assert!(matches!(
+        neither_name_there(Some(7), Some(7)),
+        FollowKind::Dropped(_)
+    ));
+}
+
+/// A leftover temporary record that cannot be removed is reported as
+/// waiting, not as removed.
+#[cfg(windows)]
+#[test]
+fn a_judged_temporary_record_that_cannot_be_removed_is_reported_as_waiting() {
+    let h = Half::new("p47_half_tmp_stuck");
+    // Files back at the old names: dropped, but another program holds the
+    // temporary record open without sharing its delete.
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::write(&h.a, h.bytes).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&h.tmp)
+        .unwrap();
+    let got = h.recover();
+    drop(held);
+    assert!(matches!(got[0].kind, FollowKind::Waiting(_)), "{got:?}");
+    assert!(h.tmp.exists());
 }
