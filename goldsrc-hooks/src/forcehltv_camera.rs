@@ -127,7 +127,7 @@ unsafe fn stores(at: *const u8, opcode: &[u8], to: usize) -> bool {
 /// Before the client's `HUD_ProcessPlayerState`: the camera to keep, when a
 /// demo plays as HLTV.
 pub fn before() -> Option<(i32, i32)> {
-    if !ENABLED.load(Ordering::Relaxed) || !spectating_a_demo() {
+    if !ENABLED.load(Ordering::Relaxed) || !engine::spectating_a_demo() {
         return None;
     }
     crate::spectator_target::camera()
@@ -192,17 +192,6 @@ pub fn status_line() -> String {
         KEPT.load(Ordering::Relaxed),
         REVIVED.load(Ordering::Relaxed)
     )
-}
-
-/// Whether a demo is playing as HLTV (a real HLTV demo or a POV demo with
-/// `dem_forcehltv 1`).
-fn spectating_a_demo() -> bool {
-    let Some(engfuncs) = engine::engfuncs() else {
-        return false;
-    };
-    // Safety: the engine's own function, called on its thread.
-    let spectate_only = unsafe { (engfuncs.is_spectate_only)() } != 0;
-    spectate_only && engine::playing_demo()
 }
 
 #[cfg(test)]

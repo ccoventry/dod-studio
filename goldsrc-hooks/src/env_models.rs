@@ -221,17 +221,6 @@ fn needs_carrier(count: i32, carrier: usize) -> bool {
     carrier == 0 && (1..=MAX_MODELS).contains(&count)
 }
 
-/// Whether a demo is playing as HLTV (a real HLTV demo or a POV demo with
-/// `dem_forcehltv 1`).
-fn spectating_a_demo() -> bool {
-    let Some(engfuncs) = engine::engfuncs() else {
-        return false;
-    };
-    // Safety: the engine's own function, called on its thread.
-    let spectate_only = unsafe { (engfuncs.is_spectate_only)() } != 0;
-    spectate_only && engine::playing_demo()
-}
-
 #[cfg(target_arch = "x86")]
 type ThinkFn = unsafe extern "thiscall" fn(*mut u8);
 
@@ -258,7 +247,7 @@ pub fn poll() {
     if !ENABLED.load(Ordering::Relaxed)
         || !SETTING.on()
         || !engine::hud_frame_driving()
-        || !spectating_a_demo()
+        || !engine::spectating_a_demo()
     {
         return;
     }
