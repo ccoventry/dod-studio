@@ -73,9 +73,10 @@
 //!
 //! Commands and [`poll`] both run on the game's main thread.
 
-// The demo player and the window are 32-bit only; a host build compiles the
-// rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the demo player and window are 32-bit")
+)]
 
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;

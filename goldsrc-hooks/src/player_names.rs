@@ -54,9 +54,6 @@
 //! Which rename wins for a player: one with `in` over one without, then the
 //! one added last.
 
-// Only the 32-bit build installs the detour; a host build still runs the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use std::sync::{Mutex, RwLock};

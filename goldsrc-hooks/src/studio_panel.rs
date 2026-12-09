@@ -67,8 +67,10 @@
 //! every one against how GameUI builds its own Load Demo and Options windows,
 //! on both movie installs.
 
-// The window is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, unused_imports, reason = "the window is 32-bit only")
+)]
 
 use lock_recover::lock_or_recover;
 use std::ffi::CStr;

@@ -38,9 +38,10 @@
 //! Anything else -- live play above all -- gets the game's own function,
 //! and while neither wants it the call is the game's bytes.
 
-// The hook is a thiscall, which only the 32-bit build has; the host build
-// (clippy, tests) compiles the rest.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the hook is a 32-bit thiscall")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 

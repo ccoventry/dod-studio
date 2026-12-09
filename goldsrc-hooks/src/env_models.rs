@@ -49,10 +49,6 @@
 //! drops it), so the models go only then. `GOLDSRC_HOOKS_ENV_MODELS=0` turns
 //! it off for the session, whatever the cvar says.
 
-// The call is a thiscall, which only the 32-bit build has; the host build
-// (clippy, tests) compiles the rest.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;

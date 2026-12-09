@@ -257,8 +257,10 @@ pub fn identity_text(identity: Option<(u32, u32)>) -> String {
 
 /// The reason code that only trusts the builds it was checked against gives
 /// for any other build of `dll`, with that build's identity.
-// Only the 32-bit modules that check a build call it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit build checks call it")
+)]
 pub fn unknown_build(dll: &str, identity: Option<(u32, u32)>) -> String {
     format!(
         "{dll} is a build this was not checked against ({})",
@@ -273,8 +275,10 @@ pub fn unknown_build(dll: &str, identity: Option<(u32, u32)>) -> String {
 ///
 /// `base` must be the base of a PE image the loader mapped, which stays
 /// mapped while the slice is used.
-// Only the 32-bit modules that check a table call it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit table checks call it")
+)]
 pub unsafe fn mapped_image<'a>(base: *mut u8) -> Option<&'a [u8]> {
     unsafe {
         let size = image_size(base)?;
@@ -291,8 +295,10 @@ fn u32_at(image: &[u8], offset: usize) -> Option<usize> {
 /// Whether the vftable at `vftable` (an offset in `image`, loaded at `base`)
 /// is `class`'s, by its MSVC RTTI: the complete-object locator just before it
 /// points at a type descriptor whose name (at +8) is `class`, NUL included.
-// Only the 32-bit modules that check a table call it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit table checks call it")
+)]
 pub fn vftable_is(image: &[u8], base: usize, vftable: usize, class: &[u8]) -> bool {
     let Some(locator) = vftable.checked_sub(4).and_then(|at| u32_at(image, at)) else {
         return false;
@@ -316,8 +322,6 @@ pub fn vftable_is(image: &[u8], base: usize, vftable: usize, class: &[u8]) -> bo
 
 /// Whether the pointer-sized slot at `slot` in `image` (loaded at `base`)
 /// holds an address inside the image.
-// Only the 32-bit modules that check a table call it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub fn slot_points_inside(image: &[u8], base: usize, slot: usize) -> bool {
     u32_at(image, slot)
         .is_some_and(|held| held.checked_sub(base).is_some_and(|at| at < image.len()))

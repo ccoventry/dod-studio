@@ -59,9 +59,10 @@
 //! movie installs. Both settings default to 1: they change only DoD Studio's
 //! own window, nothing about what a demo looks or sounds like (#1740).
 
-// The addresses are only used by the 32-bit build; a host build compiles them
-// for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit code uses the addresses")
+)]
 
 use std::collections::BTreeMap;
 

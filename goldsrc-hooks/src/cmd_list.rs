@@ -14,9 +14,6 @@
 //! read from a demo's own `ConsoleCommand` frames, so a wrapper sees them all.
 //! First used by `demo_reload` (#330); `events` wraps `echo` the same way.
 
-// Only the 32-bit build wraps anything; a host check still compiles it.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

@@ -13,8 +13,10 @@
 //!   a capture batch runs or `host_framerate` is set (HLAE sets it every
 //!   frame while it records; a fast-forward sets it too).
 
-// Only the 32-bit build has the window that reads the strip line.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window reads it")
+)]
 
 use std::sync::Mutex;
 

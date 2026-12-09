@@ -34,9 +34,10 @@
 //! `cl_dynamic_xhair` still decides, read by the game's function as before:
 //! `0` holds the gap fixed.
 
-// The hook's half is 32-bit only; the host build (clippy, tests) compiles
-// the rest.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the hook's half is 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 

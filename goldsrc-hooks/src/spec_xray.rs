@@ -41,8 +41,6 @@
 //! whole map's players show. A POV demo has only the players the recorder's
 //! server sent (his own PVS), so those are all it can show.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
-
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 

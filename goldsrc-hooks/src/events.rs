@@ -35,8 +35,10 @@
 //! the default security descriptor. On by default;
 //! `GOLDSRC_HOOKS_EVENTS=0` turns it off.
 
-// The pipe itself is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the pipe is 32-bit only")
+)]
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};

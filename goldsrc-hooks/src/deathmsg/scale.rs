@@ -75,9 +75,10 @@
 //! forwarded call and a four-instruction stub per line, and draws exactly
 //! what the game does.
 
-// The patching runs only in the 32-bit DLL; a host build (workspace clippy,
-// tests) keeps the tables and helpers for the unit tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the patching is 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 

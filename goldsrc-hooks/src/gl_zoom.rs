@@ -16,8 +16,10 @@
 //! anything draws: not the engine's `qgl*` slots (per-build addresses) and
 //! not TriAPI (no matrix calls).
 
-// The GL calls run only in the 32-bit DLL; a host build keeps the signatures.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the GL calls are 32-bit only")
+)]
 
 /// Whether the GL calls can be had, loading them on first use. A failure is
 /// not cached, so a later try can succeed.

@@ -32,8 +32,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
     ("studio/src-tauri/src/settings_manager.rs", 860),
-    // The hook DLL's biggest areas.
-    ("goldsrc-hooks/src/studio_panel.rs", 3500),
+    // The hook DLL's biggest areas. studio_panel.rs raised from 3500 to 3502 by
+    // #1834: its host-build allow took its reason comment in as `reason = "..."`,
+    // which rustfmt spreads over three lines.
+    ("goldsrc-hooks/src/studio_panel.rs", 3502),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
     ("goldsrc-hooks/src/deathmsg.rs", 1750),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
