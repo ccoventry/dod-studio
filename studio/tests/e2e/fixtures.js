@@ -40,6 +40,8 @@ export const test = base.extend({
 // the cause was never seen: local boots take about 0.5 s, so that failure was
 // either a very slow runner or a stuck boot, and the message now says which.
 const BOOT_TIMEOUT_MS = 20000;
+// A boot still waiting after this long is reloaded once (see waitForBoot).
+const BOOT_RETRY_MS = 8000;
 
 /** The failure text of a boot that did not finish: the page's state and the scripts it had loaded. */
 export function bootFailureMessage(state, scripts) {
@@ -56,14 +58,42 @@ export function bootFailureMessage(state, scripts) {
 // intervals matter: `expect.poll`'s defaults (100, 250, 500, then 1000 ms) saw a
 // boot that ended 0.9 s after load only at 1.85 s, which across every spec and
 // shard is real CI time (#1625).
-export async function waitForBoot(page, { timeoutMs = BOOT_TIMEOUT_MS } = {}) {
+export async function waitForBoot(page, { timeoutMs = BOOT_TIMEOUT_MS, retryAfterMs = BOOT_RETRY_MS } = {}) {
+  // What the page asked for and never got: on a stalled boot this is the cause.
+  const waiting = new Set();
+  const failedRequests = [];
+  const forget = (request) => waiting.delete(request.url());
+  const onRequest = (request) => waiting.add(request.url());
+  const onFailed = (request) => {
+    forget(request);
+    failedRequests.push(`${request.url()} (${request.failure()?.errorText})`);
+  };
+  page.on('request', onRequest);
+  page.on('requestfinished', forget);
+  page.on('requestfailed', onFailed);
+  const pollBoot = (ms) => expect
+    .poll(
+      () => page.evaluate(() => window.dodStudioBoot?.state()).catch(() => 'navigating'),
+      { message: "main.js's boot finished", timeout: ms, intervals: [50, 100, 250] },
+    )
+    .toBe('started');
+  let reloaded = false;
   try {
-    await expect
-      .poll(
-        () => page.evaluate(() => window.dodStudioBoot?.state()).catch(() => 'navigating'),
-        { message: "main.js's boot finished", timeout: timeoutMs, intervals: [50, 100, 250] },
-      )
-      .toBe('started');
+    if (retryAfterMs < timeoutMs) {
+      try {
+        await pollBoot(retryAfterMs);
+        return;
+      } catch {
+        // A local boot takes 0.3 to 3 s. One that stalls this long is the dev
+        // server not answering a module request (#1801): CI saw 90 to 246 of
+        // the page's scripts loaded and then nothing for 20 s. A reload is
+        // what the page's own watchdog does at 20 s, and a boot that is
+        // really broken fails again below, so the retry hides nothing.
+        reloaded = true;
+        await page.reload().catch(() => {});
+      }
+    }
+    await pollBoot(reloaded ? timeoutMs - retryAfterMs : timeoutMs);
   } catch (poll) {
     const seen = await page
       .evaluate(() => ({
@@ -71,8 +101,15 @@ export async function waitForBoot(page, { timeoutMs = BOOT_TIMEOUT_MS } = {}) {
         scripts: performance.getEntriesByType('resource').filter((e) => /\.js(\?|$)/.test(e.name)).length,
       }))
       .catch(() => ({ state: 'unreadable', scripts: 0 }));
-    throw new Error(`${bootFailureMessage(seen.state, seen.scripts)}
-${poll.message}`);
+    const stalled = [...waiting].slice(0, 5);
+    throw new Error(`${bootFailureMessage(seen.state, seen.scripts)}${reloaded ? ` (reloaded once after ${retryAfterMs} ms)` : ''}
+${stalled.length ? `requests with no answer: ${stalled.join(', ')}
+` : ''}${failedRequests.length ? `failed requests: ${failedRequests.slice(0, 5).join(', ')}
+` : ''}${poll.message}`);
+  } finally {
+    page.off('request', onRequest);
+    page.off('requestfinished', forget);
+    page.off('requestfailed', onFailed);
   }
 }
 

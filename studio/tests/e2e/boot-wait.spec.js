@@ -19,3 +19,26 @@ test('a page with no boot object at all says so', async ({ page }) => {
   const failure = await waitForBoot(page, { timeoutMs: 300 }).then(() => null, (e) => e.message);
   expect(failure).toContain("boot state 'undefined'");
 });
+
+test('a boot that stalls on its first load is reloaded once, then waited for (#1801)', async ({ page }) => {
+  let loads = 0;
+  await page.route('**/stalled-boot.html', (route) => {
+    loads += 1;
+    const state = loads === 1 ? '"waiting"' : '"started"';
+    return route.fulfill({ contentType: 'text/html', body: `<script>window.dodStudioBoot = { state: () => ${state} };</script>` });
+  });
+  await page.goto('/stalled-boot.html');
+  await waitForBoot(page, { timeoutMs: 3000, retryAfterMs: 500 });
+  expect(loads).toBe(2);
+});
+
+test('a boot that stalls on the reload too still fails, naming the reload (#1801)', async ({ page }) => {
+  await page.route('**/stalled-boot.html', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: '<script>window.dodStudioBoot = { state: () => "waiting" };</script>',
+  }));
+  await page.goto('/stalled-boot.html');
+  const failure = await waitForBoot(page, { timeoutMs: 1500, retryAfterMs: 500 }).then(() => null, (e) => e.message);
+  expect(failure).toContain("boot state 'waiting'");
+  expect(failure).toContain('reloaded once after 500 ms');
+});

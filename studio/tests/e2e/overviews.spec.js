@@ -287,7 +287,11 @@ test('a map clicked while another is building is highlighted at once and wins', 
   await loadHarness(page);
   await page.evaluate(() => {
     const build = window.__mockInvokeHandlers.overview_scene;
-    window.__mockInvokeHandlers.overview_scene = (a) => new Promise((done) => setTimeout(() => done(build(a)), 400));
+    // Builds finish only when the test says so: a timer would let a slow
+    // runner finish the build before the progress event, and the bar is gone.
+    window.__finishBuilds = null;
+    const gate = new Promise((open) => { window.__finishBuilds = open; });
+    window.__mockInvokeHandlers.overview_scene = (a) => gate.then(() => build(a));
   });
   await page.locator('.ov-map-row', { hasText: 'dod_anzio' }).click();
   await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
@@ -302,6 +306,7 @@ test('a map clicked while another is building is highlighted at once and wins', 
   // Progress for a map no longer asked for is ignored.
   await page.evaluate(() => window.__mockEmit('overview_progress', { map: 'dod_anzio', fraction: 0.9 }));
   await expect(page.locator('#ov-building-text')).toContainText('50%');
+  await page.evaluate(() => window.__finishBuilds());
   await expect(page.locator('#ov-canvas')).toBeVisible();
   await expect(page.locator('#ov-building')).toBeHidden();
   await expect(page.locator('.ov-map-row.active')).toHaveText(/dod_test/);
