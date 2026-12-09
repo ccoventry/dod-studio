@@ -97,7 +97,7 @@ function cvarOf(command) {
 }
 
 /** Where a stated value came from (native/src/game_config/cfg_report.rs's ValueSourceRow). */
-function describeSource(v, cvar) {
+export function describeSource(v, cvar) {
   switch (v.kind) {
     case 'config':
       return STRINGS.CFG.sourceConfig(v.file, v.line);

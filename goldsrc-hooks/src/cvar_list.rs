@@ -302,10 +302,14 @@ mod server {
                     }
                 };
                 // Safety: our own handle. The flush waits until the reader
-                // has read everything: a disconnect drops unread bytes.
+                // has read everything; then closing (not disconnecting,
+                // which drops unread bytes and makes the reader's next read
+                // an error) gives the reader the end of the answer.
                 unsafe {
                     if write_all(pipe, &reply) {
                         FlushFileBuffers(pipe);
+                        CloseHandle(pipe);
+                        continue;
                     }
                 }
             }
@@ -347,6 +351,40 @@ mod tests {
             wire_line("password", FCVAR_PROTECTED, "hunter2").as_deref(),
             Some("password\t32\t")
         );
+    }
+
+    /// The real pipe, end to end: two requests in a row each get a whole
+    /// answer, read by the "engine" thread's poll (no engine here, so no
+    /// cvars). One test, as the pipe is named after the process. 32-bit only,
+    /// like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn each_request_gets_a_whole_answer() {
+        use std::io::Read;
+        crate::remote::ENABLED.store(true, Ordering::Relaxed);
+        start();
+        std::thread::spawn(|| {
+            loop {
+                poll();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let name = cvars_pipe_name(std::process::id());
+        for _ in 0..2 {
+            let started = std::time::Instant::now();
+            let mut pipe = loop {
+                match std::fs::OpenOptions::new().read(true).open(&name) {
+                    Ok(pipe) => break pipe,
+                    Err(_) if started.elapsed() < Duration::from_secs(5) => {
+                        std::thread::sleep(Duration::from_millis(20))
+                    }
+                    Err(e) => panic!("could not open {name}: {e}"),
+                }
+            };
+            let mut text = String::new();
+            pipe.read_to_string(&mut text).unwrap();
+            assert_eq!(text, format!("{HELLO}\nend 0\n"));
+        }
     }
 
     #[test]

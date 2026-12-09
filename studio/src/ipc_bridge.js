@@ -338,6 +338,25 @@ export async function scanGameConfigs(
     });
 }
 
+/**
+ * Every setting, its value and where it came from (#478): live from the
+ * game when one Studio started is open, else from the config files. Takes
+ * the same request as `scanGameConfigs`. Rejects with the error text.
+ */
+export async function settingValues(gamePath, initCommands = [], customCommands = [], context = {}) {
+  return invoke('setting_values', {
+    gamePath,
+    initCommands,
+    customCommands,
+    captureFps: context.captureFps ?? null,
+    decalFlush: context.decalFlush ?? null,
+    hookRunsBatch: context.hookRunsBatch ?? null,
+  }).catch((err) => {
+    console.error('IPC Execution Error (setting_values):', err);
+    throw err;
+  });
+}
+
 export async function validatePaths(hlaePath, hlPath) {
   return await invoke('validate_paths', { hlaePath, hlPath })
     .catch((err) => {

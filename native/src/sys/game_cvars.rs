@@ -88,7 +88,14 @@ pub fn read_cvars(pid: u32) -> Result<CvarAnswer, String> {
     std::thread::spawn(move || {
         let mut pipe = pipe;
         let mut bytes = Vec::new();
-        let _ = sender.send(pipe.read_to_end(&mut bytes).map(|_| bytes));
+        let read = pipe.read_to_end(&mut bytes);
+        // A pipe the game disconnected ends in an error rather than at its
+        // end; what came before it is the answer, and the parse below says
+        // whether it is whole.
+        let _ = sender.send(match read {
+            Err(e) if bytes.is_empty() => Err(e),
+            _ => Ok(bytes),
+        });
     });
     let bytes = match receiver.recv_timeout(ANSWER_TIMEOUT) {
         Ok(Ok(bytes)) => bytes,

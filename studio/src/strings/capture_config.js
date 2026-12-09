@@ -383,6 +383,9 @@ export const CAPTURE_CONFIG_STRINGS = {
       "If you already exec a movie config from your config.cfg or autoexec, you don't need to add anything here. If you exec one manually instead, add exec and its name here (it runs with Seek Between Clips on), or use Import Config below to pull its lines in as Initial Commands. Only a capture batch runs these: Launch Preview and Launch Game don't.",
     ADD_INIT_COMMAND_BUTTON: '+ Add Initial Command',
     IMPORT_CFG_BUTTON: 'Import Config...',
+    SETTING_VALUES_BUTTON: 'Show Setting Values...',
+    SETTING_VALUES_BUTTON_TITLE:
+      'Lists every setting, its value and where the value comes from: live from the game while one DoD Studio started is open, or from your config files when it is closed.',
     importedCfgToast: (n) => `Imported ${n} command(s) from the config.`,
     IMPORTED_CFG_EMPTY_TOAST: 'That config had no commands to import.',
     // Both lists on this tab are custom commands; only one is scheduled, so
@@ -868,5 +871,42 @@ export const CAPTURE_CONFIG_STRINGS = {
     batchEnded: (status) => `The test clip's batch ended without a clip: ${status}`,
     failed: (err) => `The test stopped: ${err}`,
     STOPPED: 'Test stopped.',
+  },
+  // The setting values view (#478, setting_values.js). Read-only: it never
+  // changes a config file or a setting in the game.
+  SETTING_VALUES: {
+    TITLE: 'Setting Values',
+    LIVE: 'Live from the game',
+    FILES: 'From your config files (game not running)',
+    FILES_GAME_RUNNING: 'From your config files',
+    // Why a running game didn't give the values (values_view.rs's NotLive).
+    NOT_LIVE: {
+      otherInstall: 'The game that is open is another install, so these are this install\'s config files.',
+      notListening:
+        'The game that is open was not started by DoD Studio (or by an older version), so it can\'t be asked. Launch it from DoD Studio to see its live values.',
+      busy: 'The game is busy (loading a map?) and didn\'t answer. Refresh to ask again.',
+      failed: (err) => `Asking the game failed: ${err}`,
+    },
+    LIVE_NOTE:
+      'Every setting the game has, defaults included. "Set by" is what your configs and DoD Studio\'s lists state: Initial and Scheduled Commands only apply during a capture batch.',
+    FILES_NOTE:
+      'Only what your config files and DoD Studio\'s lists state: a setting nobody states keeps its default, and binds or the console can change any of them in the game.',
+    NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
+    ONLY_STATED_LABEL: 'Only settings my configs or DoD Studio\'s lists set',
+    SEARCH_PLACEHOLDER: 'Filter by name',
+    REFRESH_BUTTON: 'Refresh',
+    CLOSE_BUTTON: 'Close',
+    LOADING: 'Asking the game, or reading your config files...',
+    COLUMN_SETTING: 'Setting',
+    COLUMN_VALUE: 'Value',
+    COLUMN_SET_BY: 'Set by',
+    COLUMN_ALSO: 'Also stated',
+    NOT_STATED: 'Not in your configs or lists (the game\'s default, or changed in the game)',
+    PROTECTED_VALUE: '(hidden: a password)',
+    CHANGED_SINCE_CONFIGS: 'changed since your configs ran (a bind, the console or another exec)',
+    shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
+    notSettings: (names) =>
+      `Your configs or lists also name ${names.length} command(s) the game has no setting for (HLAE's mirv_ commands, echo, or a typo): ${names.join(', ')}`,
+    failed: (err) => `Couldn't list the setting values: ${err}`,
   },
 };
