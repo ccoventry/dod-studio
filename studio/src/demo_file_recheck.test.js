@@ -24,6 +24,8 @@ function setUp(demos, { onDisk = demos.map((d) => d.path), renamed = {} } = {}) 
     exists: vi.fn(async (paths) => paths.map((p) => disk.has(p))),
     now: () => clock,
     target,
+    onReturned: vi.fn(),
+    isLookRunning: vi.fn(() => false),
   };
   const recheck = createDemoFileRecheck(app);
   const focus = async () => {
@@ -62,14 +64,61 @@ describe('the look on focus', () => {
     expect(app.useFoundCopies).toHaveBeenCalledWith([a]);
   });
 
-  it('clears a missing demo whose file is back', async () => {
+  it('clears a missing demo whose file is back, and says so', async () => {
     const a = Object.assign(demo('a.dem'), { missing: true, foundAt: null });
     const { app, focus } = setUp([a]);
     await focus();
     expect(app.markDemosBack).toHaveBeenCalledWith([a]);
     expect(a.missing).toBe(false);
-    expect(showToast).not.toHaveBeenCalled();
+    expect(showToast.mock.calls.map((c) => c[0])).toEqual(['1 demo is back.']);
+    expect(app.onReturned).toHaveBeenCalledTimes(1);
     expect(logFrontendEvent.mock.calls[0][0]).toContain('1 back (a.dem)');
+  });
+
+  it('counts those still missing, and repeats nothing on the next focus', async () => {
+    const [a, b] = ['a.dem', 'b.dem'].map((n) => Object.assign(demo(n), { missing: true, foundAt: null }));
+    const { focus, advance } = setUp([a, b], { onDisk: [a.path] });
+    await focus();
+    expect(showToast.mock.calls.map((c) => c[0])).toEqual(['1 demo is back, 1 still missing.']);
+    advance(5000);
+    await focus();
+    expect(showToast).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves telling what came back to a Look again that started meanwhile', async () => {
+    const a = Object.assign(demo('a.dem'), { missing: true, foundAt: null });
+    const { app, recheck, focus } = setUp([a]);
+    let answer;
+    app.exists.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await focus();
+    app.isLookRunning.mockReturnValue(true);
+    answer([true]);
+    await recheck.focusLookDone();
+    expect(a.missing).toBe(false);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('does not look on focus while a Look again runs', async () => {
+    const { app, focus } = setUp([demo('a.dem')]);
+    app.isLookRunning.mockReturnValue(true);
+    await focus();
+    expect(app.exists).not.toHaveBeenCalled();
+  });
+
+  it('another project opened during the look: its answer marks and names nothing', async () => {
+    const demos = [Object.assign(demo('a.dem'), { missing: true }), demo('b.dem')];
+    const { app, recheck, focus } = setUp(demos);
+    let answer;
+    app.exists.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await focus();
+    const [a, b] = demos;
+    demos.splice(0, 2, demo('other.dem'));
+    answer([true, false]);
+    await recheck.focusLookDone();
+    expect(a.missing).toBe(true);
+    expect(b.missing).toBeUndefined();
+    expect(app.markDemosGone).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
   });
 
   it('logs nothing and redraws nothing when every file is where it was', async () => {

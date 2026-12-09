@@ -88,6 +88,24 @@ test.describe('Review with a missing demo', () => {
     await expect.poll(() => sent(page)).toEqual([['D:/tests/b.dem']]);
   });
 
+  test('Locate on the first offers the others near it, and asks about none of those used (#1964)', async ({ page }) => {
+    await gotoHarness(page);
+    await goneFromDisk(page, 'a.dem');
+    await goneFromDisk(page, 'c.dem');
+    await review(page);
+    await page.evaluate(() => {
+      window.__picked = 'E:/new/a.dem';
+      window.__renamed['D:/tests/c.dem'] = 'E:/new/c.dem';
+    });
+    await choice(page, 'Locate…').click();
+    const list = page.locator('#moved-demos-modal');
+    await expect(list.locator('.moved-demos-list .moved-demos-name')).toHaveText(['c.dem']);
+    await expect(modal(page)).toBeHidden();
+    await list.locator('#moved-demos-use-btn').click();
+    await expect.poll(() => sent(page)).toEqual([['E:/new/a.dem', 'D:/tests/b.dem', 'E:/new/c.dem']]);
+    await expect(modal(page)).toBeHidden();
+  });
+
   test('says the search stopped early when it did, and to use Locate', async ({ page }) => {
     await gotoHarness(page);
     await goneFromDisk(page, 'a.dem');

@@ -35,7 +35,7 @@ const nameOf = (demo) => demo.name || fileNameOf(demo.path);
  * the path it had when the look started; rows that left the queue count for
  * nothing. `queued` is how many are still in it.
  */
-export function lookOutcome(asked, demos) {
+function lookOutcome(asked, demos) {
   const inQueue = new Set(demos);
   const rows = asked.filter(({ demo }) => inQueue.has(demo));
   const missing = rows.filter(({ demo }) => demo.missing).map(({ demo }) => demo);

@@ -48,6 +48,7 @@
     window.__mockInvokeHandlers = {
       ...window.__mockInvokeHandlers,
       files_exist: ({ paths }) => paths.map((p) => window.__disk.has(p)),
+      match_demo_files: ({ files }) => files.map((f) => (window.__disk.has(f.path) ? 'same' : 'unreadable')),
       locate_missing_demos: ({ demos: asked }) => asked
         .filter((d) => !window.__disk.has(d.path))
         .map((d) => ({ path: d.path, candidate: window.__renamed[d.path] || null })),
