@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::capture_manager::SerializedStreak;
+use crate::copy_progress::{CopiesFor, emit_waiting};
 use crate::game_process_manager::{LaunchRequest, launch_config, saved_settings};
 use crate::launch_error_boxes::watch_for_error_dialogs;
 use native::log_markdown;
@@ -203,6 +204,11 @@ fn launch_preview_game(
         Some(demo) => crate::preview_in_place::plan_playable(&app, &patcher_config, dod_dir, demo)?,
         None => None,
     };
+    emit_waiting(
+        &app,
+        CopiesFor::Preview,
+        crate::messages::preview_start::STARTING_PREVIEW,
+    );
     if let Some(arg) = in_place {
         return crate::preview_in_place::launch(app, &patcher_config, &arg);
     }
@@ -301,6 +307,11 @@ pub async fn send_preview_to_running_game(
             }
             None => None,
         };
+        emit_waiting(
+            &app,
+            CopiesFor::Preview,
+            crate::messages::preview_start::STARTING_PREVIEW,
+        );
         if let Some(arg) = in_place {
             let sent = crate::preview_in_place::send_to_running(&pids, &arg);
             if let (Ok(Some(_)), Some(demo)) = (&sent, &first) {

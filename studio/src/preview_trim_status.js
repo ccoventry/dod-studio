@@ -45,11 +45,12 @@ export function previewTrimUpdate(payload, job, pctSoFar = 0) {
   };
 }
 
-/** Takes `line` for `job`, saying `text` until its first event, and shows its
+/** Takes `line` for `job` (`begin`: what queue_progress.js's begin takes, its
+ *  `text` shown until the first event), and shows its
  *  events there. Resolves to the function that stops and gives the line back
  *  as it was; never rejects. */
-async function watchCopies(job, line, text) {
-  const shown = line.begin({ text });
+async function watchCopies(job, line, begin) {
+  const shown = line.begin(begin);
   let pct = 0;
   const unlisten = await listen(PREVIEW_TRIM_EVENT, (event) => {
     const update = previewTrimUpdate(event.payload, job, pct);
@@ -71,7 +72,7 @@ async function watchCopies(job, line, text) {
 
 /** Shows a review getting its demos ready on the queue's status line. */
 export function watchReviewCopies() {
-  return watchCopies('review', queueProgress(), STRINGS.REVIEW.CHECKING_DEMOS);
+  return watchCopies('review', queueProgress(), { text: STRINGS.REVIEW.CHECKING_DEMOS, twoLines: true });
 }
 
 let previewLine = null;
@@ -87,7 +88,7 @@ export async function watchPreviewCopies(onChange = () => {}) {
   previewLine ??= createQueueProgress({ line: PREVIEW_LINE });
   previewsStarting += 1;
   onChange();
-  const stop = await watchCopies('preview', previewLine, STRINGS.HIGHLIGHTS.LAUNCHING);
+  const stop = await watchCopies('preview', previewLine, { text: STRINGS.HIGHLIGHTS.LAUNCHING });
   return () => {
     stop();
     previewsStarting -= 1;

@@ -1,5 +1,5 @@
 // messages/review.rs
-// Activity-log lines of a review from the game (`review_manager.rs`) (#237).
+// Activity-log and status lines of a review from the game (`review_manager.rs`) (#237).
 
 use std::fmt::Display;
 

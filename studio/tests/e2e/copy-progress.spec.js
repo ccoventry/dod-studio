@@ -9,7 +9,7 @@ const LONG_NAME = 'wsod25_group_stage_round_3_vs_the_extraordinarily_long_clan_n
 
 const step = (job, demo, demos, percent) => ({
   job, demo, demos, percent, done: false,
-  status: `Checking whether ${demo % 2 ? LONG_NAME : 'a.dem'} has more entities than the game takes (${percent}%)`,
+  status: `Checking ${demo % 2 ? LONG_NAME : 'a.dem'} for too many entities (${percent}%)`,
 });
 const emit = (page, payload) => page.evaluate((p) => window.__mockEmit('preview_trim', p), payload);
 /** Ends the job the mocked backend is holding: with an answer, or an error. */
@@ -54,13 +54,18 @@ test.describe('Review highlights', () => {
     test(`the button keeps its width while demos are checked, and the line goes back when it ${how}`, async ({ page }) => {
       const { button, line, before } = await startReview(page);
       await expect(button).toBeDisabled();
+      const heights = new Set();
       for (const demo of [1, 12, 123]) {
         await emit(page, step('review', demo, DEMOS, demo / 2));
-        await expect(line).toContainText(`Demo ${demo} of ${DEMOS}: Checking whether`);
+        await expect(line).toContainText(`Demo ${demo} of ${DEMOS}: Checking `);
         const now = await look(button);
         expect(now.label).toBe(before.label);
         expect(now.box.width).toBe(before.box.width);
+        // Nor does it move up and down with the length of the demo's name.
+        heights.add(now.box.y);
+        expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       }
+      expect(heights.size).toBe(1);
       await expect(page.locator('#scan-progress')).toBeVisible();
       await expect(page.locator('#scan-progress .progress-bar-fill')).toHaveAttribute('style', /width: 61.5%/);
       await finish(page, error);

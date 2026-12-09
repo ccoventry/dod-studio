@@ -563,10 +563,7 @@ pub fn trimming_demo(demo: &str, step: native::patch::trimmed_copies::Progress) 
     use native::patch::trimmed_copies::Progress;
     let percent = |f: f32| (f.clamp(0.0, 1.0) * 100.0).round() as u32;
     match step {
-        Progress::Counting(f) => format!(
-            "Checking whether {demo} has more entities than the game takes ({}%)",
-            percent(f)
-        ),
+        Progress::Counting(f) => format!("Checking {demo} for too many entities ({}%)", percent(f)),
         Progress::Reading(f) => format!(
             "Making a trimmed copy of {demo}: reading it ({}%)",
             percent(f)

@@ -1628,6 +1628,30 @@ button.danger-btn {
   gap: 8px;
 }
 
+/* A long file name breaks rather than run out of the panel. */
+.scan-status-row .status-indicator {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* queue_progress.js: exactly two lines high while a job asks for it; a name
+   too long even for that ends in an ellipsis. */
+.scan-status-row .two-lines {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  height: 2lh;
+}
+
+.scan-status-row:has(.two-lines) {
+  align-items: flex-start;
+}
+
+.scan-status-row .spinner {
+  flex-shrink: 0;
+}
+
 .demo-link-console {
   user-select: text;
 }
