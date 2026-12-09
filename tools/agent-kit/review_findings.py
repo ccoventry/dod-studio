@@ -40,7 +40,12 @@ PLACEHOLDER_REASONS = frozenset({"nit", "low", "medium", "high", "tbd", "todo", 
 MIN_REASON_WORDS = 3
 # A test step put on #1909 or still waiting is not run, so it is no outcome (CLAUDE.md, "Test steps run before merge").
 FILED_CHECKLIST = re.compile(r"filed #1909(?!\d)", re.IGNORECASE)
-WAITING_REASON = re.compile(r"\b(waiting|waits?|not yet run|still open|to be run)\b", re.IGNORECASE)
+# Only a reason that STARTS by saying the step has not run: a finished row may use these words
+# later ("the bar no longer waits at 0%"). Plain cases only; a passing row is no proof the step ran,
+# and the session merging still reads every row.
+WAITING_REASON = re.compile(
+    r"^(waiting|waits|awaiting|pending|not (yet )?run|not run yet|still open|to be run|deferred|owner will run|on #1909)\b",
+    re.IGNORECASE)
 OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason>`"
 # A heading someone meant as this one: any level, any case, any spacing, on any line.
 LOOSE_HEADING = re.compile(r"^\s*#{1,6}\s*review findings\b", re.IGNORECASE | re.MULTILINE)
@@ -157,8 +162,8 @@ def outcome_problem(cell, commits=None):
         reason = no_effect.group(1).strip().rstrip(".").strip()
         if reason.lower() in PLACEHOLDER_REASONS or len(reason.split()) < MIN_REASON_WORDS:
             return f"`No effect:` needs a reason of {MIN_REASON_WORDS} words or more, not a severity or placeholder"
-        if WAITING_REASON.search(reason):
-            return "`No effect:` cannot be a step that has not run yet (waiting, still open): run it first"
+        if WAITING_REASON.match(reason):
+            return "`No effect:` cannot start by saying the step has not run yet (waiting, pending, deferred): run it first"
         return None
     return f"Outcome is not {OUTCOME_HELP}"
 
