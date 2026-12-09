@@ -6,7 +6,7 @@
 //! drive. What it reads and does sits behind [`StartEnv`], so tests run it
 //! without the app.
 
-use super::watch::{Check, WatchStart};
+use super::watch::{Check, OtherDrive, WatchStart};
 use super::{HoldStart, State};
 use lock_recover::lock_or_recover;
 use native::hlcr::capture_room::RoomDecision;
@@ -25,12 +25,13 @@ pub(super) trait StartEnv {
     /// Takes the state lock only briefly (`room_check::measure_room`). A
     /// clip that can never fit its drive, or whose drive can't be read, may
     /// be sent to another capture drive on the way: this re-points its link
-    /// and rewrites the manifest file (#1489, `route::Router::boundary`).
+    /// and rewrites the manifest file (#1489, `route::Router::check`).
     fn measure(&self, next: usize) -> Option<Check>;
     /// Called with the state lock held, as the hold begins for block `at`:
     /// raises the hold and puts the renders on that drive first, or on
-    /// `waiting_on`'s, another drive the hold waits for (#1489).
-    fn raise_hold(&self, at: usize, waiting_on: Option<&std::path::Path>);
+    /// `waiting_on`, another drive the hold waits for (#1489). Reads no
+    /// drive (#1614).
+    fn raise_hold(&self, at: usize, waiting_on: Option<&OtherDrive>);
     /// The hold began where it was measured, before block `next`: what it
     /// needs.
     fn send_holding(&self, next: usize, check: &Check);
@@ -60,7 +61,8 @@ pub(super) fn run_checks(env: &impl StartEnv) {
             let mut state = lock_or_recover(env.state());
             let start = state.begin_hold(next, env.block_count(), env.cancel());
             if let HoldStart::Begun { at, .. } = start {
-                env.raise_hold(at, check.waiting_on.as_deref().filter(|_| at == next));
+                // A hold that landed further on waits for another clip.
+                env.raise_hold(at, check.waiting_on.as_ref().filter(|_| at == next));
             }
             start
         };
@@ -77,6 +79,7 @@ fn send_start(env: &impl StartEnv, next: usize, check: &Check, start: HoldStart)
             env.start_watch(WatchStart {
                 next: at,
                 announced: true,
+                waiting_on: check.waiting_on.clone(),
             });
         }
         HoldStart::Begun { at, slipped } => {
@@ -84,6 +87,7 @@ fn send_start(env: &impl StartEnv, next: usize, check: &Check, start: HoldStart)
             env.start_watch(WatchStart {
                 next: at,
                 announced: false,
+                waiting_on: None,
             });
         }
         HoldStart::NothingLeft { slipped } => {

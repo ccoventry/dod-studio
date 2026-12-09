@@ -275,7 +275,8 @@ pub fn room_clip_unreadable_waits_for_drive(clip: usize, from: &str, to: &str) -
 
 /// No capture drive has room for a clip now or once renders finish (#1489):
 /// `roomiest` is the drive with the most free, with what it has and what the
-/// clip needs there; `None` when no other drive can be read.
+/// clip needs there; `None` when every other drive is unreadable or failed for
+/// the clip.
 pub fn room_clip_no_drive(
     clip: usize,
     from: &str,
@@ -286,7 +287,7 @@ pub fn room_clip_no_drive(
             "[render-while-capturing] Clip {clip} can't record to {from}, and no other capture drive has room for it now or once its renders finish: the roomiest, {drive}, has {free} free and the clip needs {needed} there."
         ),
         None => format!(
-            "[render-while-capturing] Clip {clip} can't record to {from}, and no other capture drive can be read."
+            "[render-while-capturing] Clip {clip} can't record to {from}, and no other capture drive can take it."
         ),
     }
 }

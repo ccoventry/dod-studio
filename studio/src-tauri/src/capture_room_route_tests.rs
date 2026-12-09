@@ -1,10 +1,12 @@
 use super::super::ClipFigure;
+use super::super::watch::{Asked, HoldState, Stuck, WatchEnv, WatchStart, run_watch};
 use super::*;
 use crate::render_manager::TakeRender;
+use crate::take_cleanup_manager::Shortfall;
 use native::hlcr::take_cleanup::{AfterFinish, CleanupPolicy};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const GB: u64 = 1024 * 1024 * 1024;
 
@@ -176,6 +178,39 @@ impl Batch {
         self.router(read, fx).elsewhere(1, None, Reason::NeverFits)
     }
 
+    /// Block 2 recorded a 50 GB take on e that a render will free.
+    fn with_a_take_on_e() -> Self {
+        let batch = Self::new();
+        *write_or_recover(&batch.blocks) = Arc::new(vec![
+            block("h/s/b0", "h"),
+            block("h/s/b1", "h"),
+            block("e/s/b2", "e"),
+        ]);
+        batch.recorded(2);
+        batch
+    }
+
+    fn recorded(&self, index: usize) {
+        let mut state = lock_or_recover(&self.state);
+        state.recorded.push((index, 50 * GB));
+        state.handed_over.insert(index, Instant::now());
+    }
+
+    /// Block 0 stopped; the game hasn't said it holds.
+    fn clip_before_stops(&self) {
+        let mut state = lock_or_recover(&self.state);
+        state.next_stop = 1;
+        state.recording = None;
+    }
+
+    /// The game holds before block 1, with the watcher on it.
+    fn game_holds(&self) {
+        self.clip_before_stops();
+        let mut state = lock_or_recover(&self.state);
+        state.held = true;
+        state.watching = Some(1);
+    }
+
     fn folder(&self, index: usize) -> PathBuf {
         read_or_recover(&self.blocks)[index].folder.clone()
     }
@@ -183,6 +218,20 @@ impl Batch {
 
 fn two_blocks() -> Vec<RoomBlock> {
     vec![block("h/s/b0", "h"), block("h/s/b1", "h")]
+}
+
+fn e_drive() -> Option<OtherDrive> {
+    Some(OtherDrive {
+        folder: PathBuf::from("e/s/b1"),
+        volume: "e".into(),
+    })
+}
+
+/// h with `h` free, d full, e with `e` free and a 50 GB take.
+fn take_on_e(h: Option<u64>, e: u64) -> Drives {
+    let mut read = Drives::free(&[("h/s", h), ("d/s", Some(12 * GB)), ("e/s", Some(e))]);
+    read.takes.insert(PathBuf::from("e/s/b2"), 50 * GB);
+    read
 }
 
 /// h full, d some room, e the most.
@@ -343,31 +392,13 @@ fn no_drive_with_room_is_said_once_per_clip() {
 /// holds for it rather than stopping the batch, said once.
 #[test]
 fn a_drive_that_will_have_room_is_held_for() {
-    let batch = Batch::new();
-    *write_or_recover(&batch.blocks) = Arc::new(vec![
-        block("h/s/b0", "h"),
-        block("h/s/b1", "h"),
-        block("e/s/b2", "e"),
-    ]);
-    {
-        let mut state = lock_or_recover(&batch.state);
-        state.recorded = vec![(2, 50 * GB)];
-        state.handed_over.insert(2, Instant::now());
-    }
-    let read = || {
-        let mut read = Drives::free(&[
-            ("h/s", Some(10 * GB)),
-            ("d/s", Some(12 * GB)),
-            ("e/s", Some(10 * GB)),
-        ]);
-        read.takes.insert(PathBuf::from("e/s/b2"), 50 * GB);
-        read
-    };
+    let batch = Batch::with_a_take_on_e();
+    let read = || take_on_e(Some(10 * GB), 10 * GB);
     let fx = Fx::default();
     let Elsewhere::Later(there) = batch.at_check(read(), &fx) else {
         panic!("it waits for e");
     };
-    assert_eq!(there.waiting_on, Some(PathBuf::from("e/s/b1")));
+    assert_eq!(there.waiting_on, e_drive());
     assert!(matches!(batch.at_check(read(), &fx), Elsewhere::Later(_)));
     let lines = fx.lines.borrow();
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -395,10 +426,7 @@ fn a_clip_whose_drive_cannot_be_read_records_to_one_that_can() {
     let batch = Batch::new();
     let read = Drives::free(&[("h/s", None), ("d/s", Some(60 * GB)), ("e/s", None)]);
     let fx = Fx::default();
-    let check = batch
-        .router(read, &fx)
-        .boundary(1, None, When::AtCheck, None);
-    assert!(check.is_some());
+    assert!(batch.router(read, &fx).check(1).is_some());
     assert_eq!(batch.folder(1), PathBuf::from("d/s/b1"));
     let lines = fx.lines.borrow();
     assert!(lines[0].contains("which can't be read now"), "{lines:?}");
@@ -584,28 +612,41 @@ fn hold() -> RoomDecision {
 
 #[test]
 fn the_check_sends_a_clip_elsewhere_only_when_it_can_never_fit_or_its_drive_is_unreadable() {
+    let at_check = |own| Reason::to_look_elsewhere(When::AtCheck, own);
     let never = look_check(RoomDecision::CannotFit { short_bytes: GB }, 19 * GB);
-    assert!(When::AtCheck.wants_another_drive(Some(&never)));
-    assert!(When::AtCheck.wants_another_drive(None));
+    assert_eq!(at_check(Some(&never)), Some(Reason::NeverFits));
+    assert_eq!(at_check(None), Some(Reason::Unreadable));
     // Renders may free the room before the clip before ends: it stays.
-    assert!(!When::AtCheck.wants_another_drive(Some(&look_check(hold(), 19 * GB))));
+    let short = look_check(hold(), 19 * GB);
+    assert_eq!(at_check(Some(&short)), None);
     let fits = look_check(RoomDecision::Continue, 30 * GB);
-    assert!(!When::AtCheck.wants_another_drive(Some(&fits)));
+    assert_eq!(at_check(Some(&fits)), None);
+}
+
+fn watching(held: bool, never_fits: bool) -> When {
+    When::Watching { held, never_fits }
 }
 
 #[test]
-fn the_watcher_sends_a_clip_elsewhere_only_once_the_game_holds_for_it() {
-    let held = When::Watching { held: true };
-    let recording = When::Watching { held: false };
+fn the_watcher_sends_a_short_clip_elsewhere_only_once_the_game_holds_for_it() {
+    let reason = |held, never_fits, own| Reason::to_look_elsewhere(watching(held, never_fits), own);
     let short = look_check(hold(), 19 * GB);
-    assert!(held.wants_another_drive(Some(&short)));
-    assert!(held.wants_another_drive(None));
+    assert_eq!(reason(true, false, Some(&short)), Some(Reason::Held));
     // The clip before still records: renders may free the room yet.
-    assert!(!recording.wants_another_drive(Some(&short)));
-    assert!(!recording.wants_another_drive(None));
+    assert_eq!(reason(false, false, Some(&short)), None);
+    // Waiting doesn't bring an unplugged drive back.
+    assert_eq!(reason(true, false, None), Some(Reason::Unreadable));
+    assert_eq!(reason(false, false, None), Some(Reason::Unreadable));
+    // Known never to fit: as the check that said so.
+    let never = look_check(RoomDecision::CannotFit { short_bytes: GB }, 19 * GB);
+    assert_eq!(reason(false, true, Some(&never)), Some(Reason::NeverFits));
+    assert_eq!(reason(true, true, Some(&never)), Some(Reason::NeverFits));
+    // One look's "can't fit" may pass: an ordinary hold.
+    assert_eq!(reason(false, false, Some(&never)), None);
+    assert_eq!(reason(true, false, Some(&never)), Some(Reason::Held));
     // Room enough to go on: the hold releases where it is.
     let roomy = look_check(RoomDecision::Continue, 50 * GB);
-    assert!(!held.wants_another_drive(Some(&roomy)));
+    assert_eq!(reason(true, true, Some(&roomy)), None);
 }
 
 /// A held clip that moved goes on once it fits where it went, not after an
@@ -615,7 +656,7 @@ fn a_clip_moved_while_held_goes_on_at_its_own_size() {
     let there = || Elsewhere::Moved(Some(look_check(RoomDecision::Continue, 30 * GB)));
     let held = boundary_check(
         Some(look_check(hold(), 5 * GB)),
-        When::Watching { held: true },
+        watching(true, false),
         |_| there(),
     )
     .unwrap();
@@ -649,7 +690,7 @@ fn a_clip_that_can_never_fit_holds_while_another_drive_will_have_room() {
     // E's check: short now, its takes will free the room.
     let mut there = look_check(RoomDecision::Continue, 30 * GB);
     there.resume_bytes = 20 * GB;
-    there.waiting_on = Some(PathBuf::from("e/s/b1"));
+    there.waiting_on = e_drive();
     let later = boundary_check(Some(never()), When::AtCheck, |_| {
         Elsewhere::Later(there.clone())
     })
@@ -664,7 +705,7 @@ fn a_clip_that_can_never_fit_holds_while_another_drive_will_have_room() {
     assert!(!unplugged.resume());
     // An ordinary hold keeps its own drive's check.
     let own = look_check(hold(), 5 * GB);
-    let held = boundary_check(Some(own.clone()), When::Watching { held: true }, |_| {
+    let held = boundary_check(Some(own.clone()), watching(true, false), |_| {
         Elsewhere::Later(there.clone())
     });
     assert_eq!(held, Some(own));
@@ -709,42 +750,147 @@ fn only_empty_session_folders_are_removed() {
 /// record" or "can never fit" line (#1946's review).
 #[test]
 fn an_ordinary_hold_logs_no_route_line() {
-    let held = When::Watching { held: true };
-    let own = || Some(look_check(hold(), 12 * GB));
+    // Block 0's take on h will free the room.
     let full = || {
-        Drives::free(&[
+        let mut read = Drives::free(&[
             ("h/s", Some(10 * GB)),
             ("d/s", Some(12 * GB)),
             ("e/s", Some(18 * GB)),
-        ])
+        ]);
+        read.takes.insert(PathBuf::from("h/s/b0"), 50 * GB);
+        read
     };
     let mut one = Batch::new();
     one.drives.truncate(1);
-    let fx = Fx::default();
-    {
-        let mut state = lock_or_recover(&one.state);
-        state.held = true;
-        state.watching = Some(1);
+    for batch in [one, Batch::new()] {
+        batch.recorded(0);
+        batch.game_holds();
+        let fx = Fx::default();
+        for _ in 0..3 {
+            let check = batch.router(full(), &fx).look(1).check.expect("h's check");
+            assert!(matches!(check.decision, RoomDecision::Hold { .. }));
+            assert_eq!(check.waiting_on, None);
+        }
+        assert!(fx.lines.borrow().is_empty(), "{:?}", fx.lines.borrow());
     }
-    assert_eq!(
-        one.router(full(), &fx).boundary(1, own(), held, None),
-        own()
+}
+
+/// One capture drive, and a clip that can never fit it: there is no other
+/// drive to say anything about. The stop text says what is short.
+#[test]
+fn a_batch_with_one_capture_drive_logs_no_route_line() {
+    let mut batch = Batch::new();
+    batch.drives.truncate(1);
+    let fx = Fx::default();
+    let read = Drives::free(&[("h/s", Some(10 * GB))]);
+    let check = batch.router(read, &fx).check(1).expect("h's check");
+    assert!(matches!(check.decision, RoomDecision::CannotFit { .. }));
+    assert!(fx.lines.borrow().is_empty(), "{:?}", fx.lines.borrow());
+}
+
+/// Every other drive refused the clip: they can be read, so the line says
+/// none can take it.
+#[test]
+fn drives_that_all_failed_are_not_called_unreadable() {
+    let batch = Batch::new();
+    let fx = Fx {
+        failing: vec![PathBuf::from("d/s"), PathBuf::from("e/s")],
+        ..Fx::default()
+    };
+    assert_eq!(batch.at_check(roomy(), &fx), Elsewhere::Stays);
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines[2].contains("no other capture drive can take it"),
+        "{lines:?}"
     );
+}
+
+/// An ordinary hold whose own drive says "can't fit" for one look (a take
+/// between losing its rows and its files): no line says the clip can never
+/// fit, and the hold stays on its own drive. Once that has lasted
+/// (`try_other_drives`), the hold is for e.
+#[test]
+fn a_momentary_cannot_fit_does_not_turn_a_hold_to_another_drive() {
+    let batch = Batch::with_a_take_on_e();
+    batch.game_holds();
+    let fx = Fx::default();
+    let look = || {
+        batch
+            .router(take_on_e(Some(10 * GB), 10 * GB), &fx)
+            .look(1)
+            .check
+            .expect("a check")
+    };
+    let own = look();
+    assert!(matches!(own.decision, RoomDecision::CannotFit { .. }));
+    assert_eq!(own.waiting_on, None);
     assert!(fx.lines.borrow().is_empty(), "{:?}", fx.lines.borrow());
 
-    let three = Batch::new();
-    {
-        let mut state = lock_or_recover(&three.state);
-        state.held = true;
-        state.watching = Some(1);
-    }
-    for _ in 0..3 {
-        assert_eq!(
-            three.router(full(), &fx).boundary(1, own(), held, None),
-            own()
-        );
-    }
+    assert!(lock_or_recover(&batch.state).first_note(1, RouteNote::NeverFits));
+    assert_eq!(look().waiting_on, e_drive());
+    assert!(fx.lines.borrow()[0].contains("can never fit on"));
+}
+
+/// A clip the check found can never fit keeps waiting for the other drive
+/// through the watcher's looks, also before the game holds.
+#[test]
+fn a_hold_begun_for_another_drive_stays_on_it_before_the_game_holds() {
+    let batch = Batch::with_a_take_on_e();
+    let fx = Fx::default();
+    let read = || take_on_e(Some(10 * GB), 10 * GB);
+    let check = batch.router(read(), &fx).check(1).expect("a hold");
+    assert_eq!(check.waiting_on, e_drive());
+    let look = batch.router(read(), &fx).look(1);
+    assert!(!look.held);
+    assert_eq!(look.check.expect("a hold").waiting_on, e_drive());
+    assert_eq!(fx.lines.borrow().len(), 1, "{:?}", fx.lines.borrow());
+}
+
+/// A clip the check sent to e because it could never fit on h: e turning
+/// short for a look is an ordinary hold there, with no "can never fit" line.
+#[test]
+fn a_moved_clip_is_not_known_never_to_fit_its_new_drive() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    batch.router(roomy(), &fx).check(1);
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+    batch.recorded(0);
+    batch.game_holds();
+    fx.lines.borrow_mut().clear();
+    // h's take will free room there; e can't fit the clip at this look.
+    let mut read = Drives::free(&[
+        ("h/s", Some(10 * GB)),
+        ("d/s", Some(12 * GB)),
+        ("e/s", Some(10 * GB)),
+    ]);
+    read.takes.insert(PathBuf::from("h/s/b0"), 50 * GB);
+    let check = batch.router(read, &fx).look(1).check.expect("e's check");
+    assert_eq!(check.waiting_on, None);
     assert!(fx.lines.borrow().is_empty(), "{:?}", fx.lines.borrow());
+}
+
+/// What the clip recording still writes to another drive counts there: e
+/// has room for block 1 only without the rest of block 0's clip.
+#[test]
+fn a_look_counts_what_the_clip_recording_still_writes_elsewhere() {
+    let batch = Batch::new();
+    *write_or_recover(&batch.blocks) = Arc::new(vec![block("e/s/b0", "e"), block("h/s/b1", "h")]);
+    let read = |written| {
+        let mut read = Drives::free(&[
+            ("h/s", None),
+            ("d/s", Some(12 * GB)),
+            ("e/s", Some(30 * GB)),
+        ]);
+        read.takes.insert(PathBuf::from("e/s/b0"), written);
+        read
+    };
+    let fx = Fx::default();
+    batch.router(read(5 * GB), &fx).look(1);
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "15 GB to come");
+    let look = batch.router(read(18 * GB), &fx).look(1);
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"), "2 GB to come");
+    assert!(look.check.expect("e's check").resume());
 }
 
 /// A clip whose drive is unplugged while no other drive has room yet: the
@@ -752,36 +898,137 @@ fn an_ordinary_hold_logs_no_route_line() {
 /// there), rather than going on toward the missing drive.
 #[test]
 fn an_unplugged_drive_holds_for_one_that_will_have_room() {
-    let batch = Batch::new();
-    *write_or_recover(&batch.blocks) = Arc::new(vec![
-        block("h/s/b0", "h"),
-        block("h/s/b1", "h"),
-        block("e/s/b2", "e"),
-    ]);
-    {
-        let mut state = lock_or_recover(&batch.state);
-        state.recorded = vec![(2, 50 * GB)];
-        state.handed_over.insert(2, Instant::now());
-    }
-    let mut read = Drives::free(&[
-        ("h/s", None),
-        ("d/s", Some(12 * GB)),
-        ("e/s", Some(10 * GB)),
-    ]);
-    read.takes.insert(PathBuf::from("e/s/b2"), 50 * GB);
+    let batch = Batch::with_a_take_on_e();
     let fx = Fx::default();
     let check = batch
-        .router(read, &fx)
-        .boundary(1, None, When::AtCheck, None)
+        .router(take_on_e(None, 10 * GB), &fx)
+        .check(1)
         .expect("a hold, not a batch going on");
     assert!(matches!(check.decision, RoomDecision::Hold { .. }));
     assert!(!check.resume());
-    assert_eq!(check.waiting_on, Some(PathBuf::from("e/s/b1")));
+    assert_eq!(check.waiting_on, e_drive());
     assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "not moved yet");
     let lines = fx.lines.borrow();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("which can't be read now"), "{lines:?}");
     assert!(lines[0].contains("e/s will once"), "{lines:?}");
+}
+
+/// The hold's watcher on the real router: each look, `scene` (what happened
+/// since the last one) gives the drives it finds.
+struct Watched<'a, S> {
+    batch: &'a Batch,
+    fx: &'a Fx,
+    scene: S,
+    looks: Cell<usize>,
+    clock: Cell<Instant>,
+    /// The look each hold was released at, and where block 1 recorded then.
+    released: RefCell<Vec<(usize, PathBuf)>>,
+    unmeasured: Cell<bool>,
+    stopped: Cell<bool>,
+}
+
+impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
+    fn now(&self) -> Instant {
+        self.clock.get()
+    }
+    fn pause(&self) {
+        self.clock.set(self.clock.get() + Duration::from_secs(1));
+    }
+    fn is_over(&self) -> bool {
+        self.stopped.get() || self.looks.get() > 100
+    }
+    fn watching(&self) -> Option<usize> {
+        lock_or_recover(&self.batch.state).watching
+    }
+    fn take_slipped(&self) -> Vec<usize> {
+        vec![]
+    }
+    fn send_moved(&self, _: usize, _: &[usize], _: usize, _: Option<&Check>) {}
+    fn send_boundary(&self, _: usize, _: &Check) {}
+    fn look(&self, next: usize) -> Look {
+        let read = (self.scene)(self.looks.get(), self.batch);
+        self.looks.set(self.looks.get() + 1);
+        self.batch.router(read, self.fx).look(next)
+    }
+    fn send_drive_changed(&self, _: usize, _: &Check) {}
+    fn try_other_drives(&self, next: usize) -> bool {
+        lock_or_recover(&self.batch.state).first_note(next, RouteNote::NeverFits)
+    }
+    fn make_room(&self, _: usize, _: &Check, _: Option<Shortfall>) -> Asked {
+        Asked::Other
+    }
+    fn release(&self, next: usize) -> bool {
+        self.released
+            .borrow_mut()
+            .push((self.looks.get() - 1, self.batch.folder(next)));
+        lock_or_recover(&self.batch.state).end_watch(next)
+    }
+    fn has_pending_renders(&self) -> bool {
+        true
+    }
+    fn send_going_on(&self, _: usize, _: u64, _: Duration) {}
+    fn send_going_on_without_spare(&self, _: usize, _: u64, _: Duration) {}
+    fn send_released_unmeasured(&self, _: usize, _: Duration) {
+        self.unmeasured.set(true);
+    }
+    fn stop_batch(&self, _: usize, _: &Check, _: Stuck) {
+        self.stopped.set(true);
+    }
+    fn send_status(&self, _: HoldState, _: u64, _: Option<f64>) {}
+    fn end_unreleased(&self) {}
+    fn send_cleared(&self) {}
+}
+
+/// The whole hold for an unplugged drive (#1489): the check holds for e, the
+/// watcher looks while the clip before records and again after it stopped
+/// but before the game says it holds (e already has room by then, and the
+/// clip can't move yet), the game holds, and the clip records to e. The hold
+/// is never let go toward the missing drive.
+#[test]
+fn a_hold_for_an_unplugged_drive_lasts_until_its_clip_is_sent_elsewhere() {
+    let batch = Batch::with_a_take_on_e();
+    let fx = Fx::default();
+    let check = batch
+        .router(take_on_e(None, 10 * GB), &fx)
+        .check(1)
+        .expect("the batch holds");
+    lock_or_recover(&batch.state).start_watch(1);
+    let env = Watched {
+        batch: &batch,
+        fx: &fx,
+        scene: |look, batch: &Batch| {
+            match look {
+                3 => batch.clip_before_stops(),
+                6 => batch.game_holds(),
+                _ => {}
+            }
+            take_on_e(None, if look < 4 { 10 * GB } else { 60 * GB })
+        },
+        looks: Cell::new(0),
+        clock: Cell::new(Instant::now()),
+        released: RefCell::default(),
+        unmeasured: Cell::new(false),
+        stopped: Cell::new(false),
+    };
+    run_watch(
+        &env,
+        WatchStart {
+            next: 1,
+            announced: true,
+            waiting_on: check.waiting_on,
+        },
+    );
+    assert!(!env.unmeasured.get(), "let go toward the missing drive");
+    assert_eq!(
+        *env.released.borrow(),
+        vec![(6, PathBuf::from("e/s/b1"))],
+        "once, as the game held, with the clip on e"
+    );
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("so the batch holds"), "{lines:?}");
+    assert!(lines[1].contains("records to e/s"), "{lines:?}");
 }
 
 /// The session folder of every capture folder is tried at the end, two on

@@ -31,6 +31,7 @@ struct Walk {
     cancel: bool,
     finish: bool,
     fits: bool,
+    waiting_on: Option<OtherDrive>,
 }
 
 fn walk(fits: bool) -> Walk {
@@ -39,11 +40,27 @@ fn walk(fits: bool) -> Walk {
         cancel: false,
         finish: false,
         fits,
+        waiting_on: None,
     }
 }
 
 fn short() -> Walk {
     walk(false)
+}
+
+fn other_drive() -> OtherDrive {
+    OtherDrive {
+        folder: PathBuf::from("e/s/b1"),
+        volume: "e".into(),
+    }
+}
+
+/// The clip can't record to its own drive and waits for another.
+fn waits_for_other_drive() -> Walk {
+    Walk {
+        waiting_on: Some(other_drive()),
+        ..short()
+    }
 }
 
 fn room() -> Walk {
@@ -59,6 +76,8 @@ struct Fake {
     /// What `START_RECORD` answered for each clip started during a walk:
     /// `Some` would start a second worker.
     started_workers: RefCell<Vec<Option<usize>>>,
+    /// The other drive each raised hold was handed.
+    raised_for: RefCell<Vec<Option<OtherDrive>>>,
 }
 
 fn block(start: i32) -> CaptureBlock {
@@ -95,6 +114,7 @@ impl Fake {
             walks: RefCell::new(walks.into()),
             events: RefCell::new(vec![]),
             started_workers: RefCell::new(vec![]),
+            raised_for: RefCell::new(vec![]),
         }
     }
 
@@ -158,15 +178,16 @@ impl StartEnv for Fake {
             next_clip_bytes: GB,
             writing_bytes: 0,
             finished_takes: 0,
-            waiting_on: None,
+            waiting_on: walk.waiting_on,
         })
     }
 
-    fn raise_hold(&self, at: usize, _waiting_on: Option<&std::path::Path>) {
+    fn raise_hold(&self, at: usize, waiting_on: Option<&OtherDrive>) {
         assert!(
             self.state.try_lock().is_err(),
             "the hold is raised under the state lock"
         );
+        self.raised_for.borrow_mut().push(waiting_on.cloned());
         self.push(Event::Raised(at));
     }
 
@@ -188,7 +209,44 @@ impl StartEnv for Fake {
 }
 
 fn watch(next: usize, announced: bool) -> Event {
-    Event::Watch(WatchStart { next, announced })
+    Event::Watch(WatchStart {
+        next,
+        announced,
+        waiting_on: None,
+    })
+}
+
+/// A hold for another drive's room (#1489) puts that drive's renders first
+/// as it is raised, and its watcher starts knowing so.
+#[test]
+fn a_hold_for_another_drive_is_raised_for_that_drive() {
+    let fake = Fake::new(3, vec![waits_for_other_drive()]);
+    let events = fake.run();
+    assert_eq!(*fake.raised_for.borrow(), vec![Some(other_drive())]);
+    assert_eq!(
+        events.last(),
+        Some(&Event::Watch(WatchStart {
+            next: 1,
+            announced: true,
+            waiting_on: Some(other_drive()),
+        }))
+    );
+}
+
+/// The clip that waited for the other drive started meanwhile: the hold is
+/// for the clip after it, on that clip's own drive.
+#[test]
+fn a_hold_that_landed_further_on_is_not_for_the_other_drive() {
+    let fake = Fake::new(
+        4,
+        vec![Walk {
+            starts: vec![300],
+            ..waits_for_other_drive()
+        }],
+    );
+    let events = fake.run();
+    assert_eq!(*fake.raised_for.borrow(), vec![None]);
+    assert_eq!(events.last(), Some(&watch(2, false)));
 }
 
 #[test]
