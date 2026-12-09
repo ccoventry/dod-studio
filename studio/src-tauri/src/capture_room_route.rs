@@ -251,6 +251,10 @@ impl CaptureRoom {
             super::lines::drive_label(&folder),
         );
         if let Err(e) = pointed {
+            if agr {
+                // Made for it a moment ago, empty: the take stays planned.
+                let _ = std::fs::remove_dir(&folder);
+            }
             log_markdown(&crate::messages::capture::room_clip_move_failed(
                 next + 1,
                 &from_label,
