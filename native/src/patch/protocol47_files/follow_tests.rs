@@ -673,3 +673,19 @@ fn a_half_done_rename_waits_when_a_name_cannot_be_looked_up() {
     );
     assert!(h.tmp.exists());
 }
+
+/// The activity log names the demos a finished rename moved and the reason
+/// a half-done one was dropped or waits, not just the record file.
+#[test]
+fn the_log_lines_of_a_half_done_rename_name_the_demos_and_the_reason() {
+    use crate::messages::protocol47 as m;
+    let done = m::rename_follow_finished("old.dem", "new.dem");
+    assert!(
+        done.contains("old.dem") && done.contains("new.dem"),
+        "{done}"
+    );
+    let dropped = m::rename_follow_dropped("x.follow.tmp", m::FOLLOW_WHY_NOT_MOVED);
+    assert!(dropped.contains(m::FOLLOW_WHY_NOT_MOVED), "{dropped}");
+    let waits = m::rename_follow_waits("x.follow.tmp", m::FOLLOW_WHY_AWAY);
+    assert!(waits.contains(m::FOLLOW_WHY_AWAY), "{waits}");
+}
