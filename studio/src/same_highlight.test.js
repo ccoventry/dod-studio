@@ -60,13 +60,7 @@ describe('isSplitPieceOf', () => {
     expect(isSplitPieceOf(piece('3v3-round2-tensions-allies_split1_tensions.dem'), original())).toBe(true);
   });
 
-  it('builds the names native::demo_split writes (split_name_at, old_split_name_at)', () => {
-    // The Rust side's own format strings: a change there must change splitPieceStems too.
-    const rust = fs.readFileSync(path.join(repo, 'native', 'src', 'demo_split.rs'), 'utf8');
-    expect(rust).toContain('map.strip_prefix("dod_")');
-    expect(rust).toContain('format!("{demo_stem}_split{}_{short}", index + 1)');
-    expect(rust).toContain('format!("{demo_stem}_{map}_{}", index + 1)');
-    expect(rust).toContain('format!("{demo_stem}_{map}")');
+  it('builds the names native::demo_split writes (split_name_at, old_split_name_at), lower case', () => {
     expect(splitPieceStems('d', ['dod_anzio', 'dod_avalanche', 'dod_anzio'], 2)).toEqual(['d_split3_anzio', 'd_dod_anzio_3']);
     expect(splitPieceStems('d', ['dod_anzio', 'dod_avalanche'], 1)).toEqual(['d_split2_avalanche', 'd_dod_avalanche']);
   });
@@ -340,5 +334,69 @@ describe('which copy is kept, round two', () => {
     damaged.streaks[0].curation = 'Keep';
     const clean = copy('clean.dem');
     expect(findSameHighlights([damaged, clean]).repeats.get(damaged.streaks[0]).keptDemo).toBe(clean);
+  });
+});
+
+describe('tied to the Rust split names (#1590)', () => {
+  // The table native/src/demo_split_tests.rs also checks against split_name_at
+  // and old_split_name_at: a rename on either side fails a test.
+  const cases = JSON.parse(fs.readFileSync(path.join(repo, 'test-fixtures', 'split_piece_names.json'), 'utf8'));
+
+  it('splitPieceStems gives the names the Rust side writes', () => {
+    expect(cases.length).toBeGreaterThan(0);
+    cases.forEach(({ stem, maps, index, name, old_name: oldName }) => {
+      expect(splitPieceStems(stem, maps, index)).toEqual([name, oldName].map((n) => n.toLowerCase()));
+    });
+  });
+});
+
+describe('a kill clock that barely ticks, to a hair (#1590)', () => {
+  it('counts times within the matching tolerance as one time', () => {
+    const d = piece('jitter.dem', KILLS.map((k) => highlight(k)));
+    let n = 0;
+    d.streaks.forEach((s, i) => s.kills.forEach((kill, j) => { kill[0] = 1000 * i + j; kill[1] = 0.0009 + 0.00001 * n++; }));
+    expect(hasKillClock(d)).toBe(false);
+    expect(findSameHighlights([d, piece('good.dem')]).repeats.size).toBe(0);
+  });
+
+  it('keeps a real clock whose kills are a few seconds apart', () => {
+    expect(hasKillClock(piece('good.dem'))).toBe(true);
+  });
+});
+
+describe('three copies of nearly one length (#1590)', () => {
+  // 1000, 995 and 989: the first two and the last two are within 1%, the
+  // first and last are not. Compared pair by pair that made a circle (the
+  // older of 1000/995, the older of 995/989, the longer of 1000/989), so
+  // the kept copy depended on the order the demos came in.
+  const make = () => [
+    { ...piece('a.dem'), playback_frames: 1000, modified_unix_secs: 3 },
+    { ...piece('b.dem'), playback_frames: 995, modified_unix_secs: 2 },
+    { ...piece('c.dem'), playback_frames: 989, modified_unix_secs: 1 },
+  ];
+  const permutations = (xs) => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
+
+  it('keeps the same copy whatever order the demos come in', () => {
+    const kept = new Set();
+    permutations(make()).forEach((demos) => {
+      const { repeats } = findSameHighlights(demos);
+      const keptDemo = demos.find((d) => !repeats.has(d.streaks[0]));
+      kept.add(keptDemo.path);
+    });
+    expect([...kept].map((p) => p.split(/[\\/]/).pop())).toEqual(['b.dem']);
+  });
+});
+
+describe('a short demo with a quick double (#1590)', () => {
+  it('keeps its clock when 5 or more kill ticks hold one pair within the tolerance', () => {
+    const d = piece('quick.dem', [highlight([[100, 'K98', 'a'], [100.015, 'K98', 'b'], [130, 'K98', 'c'], [160, 'K98', 'd'], [190, 'K98', 'e']])]);
+    d.streaks[0].kills.forEach((k, i) => { k[0] = 100 + i; });
+    expect(hasKillClock(d)).toBe(true);
+  });
+
+  it('counts a demo of three kill ticks with such a pair as stuck, on purpose', () => {
+    const d = piece('quick3.dem', [highlight([[100, 'K98', 'a'], [100.015, 'K98', 'b'], [100.5, 'K98', 'c']])]);
+    d.streaks[0].kills.forEach((k, i) => { k[0] = 100 + i; });
+    expect(hasKillClock(d)).toBe(false);
   });
 });

@@ -286,3 +286,16 @@ describe('Review highlights fast-forward setting (#665)', () => {
     expect(fastForwardGap(true, 'abc')).toBe(8);
   });
 });
+
+describe('applyReviewEdit leaves a row without a note without one (#1590)', () => {
+  it('writes no empty note onto a highlight that never had one, and clears one that did', () => {
+    const s = streak();
+    const d = demo('a.dem', [s]);
+    const edit = { demo: d.path, key: streakUid(d.path, s), from: 1, to: 3 };
+    applyReviewEdit([d], { ...edit, note: '' });
+    expect('notes' in s).toBe(false);
+    s.notes = 'typed';
+    applyReviewEdit([d], { ...edit, note: undefined });
+    expect(s.notes).toBe('');
+  });
+});
