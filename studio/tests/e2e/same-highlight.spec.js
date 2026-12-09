@@ -35,7 +35,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
   test('the piece shows the original\'s answer without taking it; an HLTV demo carries no note', async ({ page }) => {
     await gotoHarness(page);
     await page.evaluate(() => window.__show(1));
-    await expect(badges(page)).toHaveText([`Answered Keep on ${ORIGINAL}`]);
+    await expect(badges(page)).toHaveText([`Marked Keep in ${ORIGINAL}`]);
     await expect(badges(page).first()).toHaveAttribute('title', /three K98/);
     const piece = await page.evaluate(() => window.__demos[1].streaks[1]);
     expect(piece.curation).toBeUndefined();
@@ -43,6 +43,33 @@ test.describe('Same highlight in a Split Maps piece', () => {
     expect(await page.evaluate(() => window.__dirty)).toBe(0);
     await page.evaluate(() => window.__show(2));
     await expect(badges(page)).toHaveCount(0);
+  });
+
+  test('a long demo name is cut in its middle to fit the Kills column, its end always in view (#1963)', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => {
+      const long = `C:\\stock\\dod\\${'a-very-long-tournament-name-'.repeat(6)}`;
+      window.__demos[0].path = `${long}.dem`;
+      window.__demos[1].path = `${long}_dod_tensions.dem`;
+      window.__demos[1].streaks[1].curation = 'Skip';
+      window.__show(0);
+    });
+    const names = page.locator('#detail-streaks-table .same-highlight-name');
+    await expect(names).toHaveCount(3);
+    for (const name of await names.all()) {
+      const { cell, end, cut, lines } = await name.evaluate((el) => {
+        const [start, last] = el.children;
+        return {
+          cell: el.closest('td').getBoundingClientRect().right,
+          end: last.getBoundingClientRect().right,
+          cut: start.scrollWidth > start.clientWidth,
+          lines: el.getBoundingClientRect().height / last.getBoundingClientRect().height,
+        };
+      });
+      expect(cut).toBe(true);
+      expect(end).toBeLessThanOrEqual(cell);
+      expect(lines).toBeLessThan(1.5);
+    }
   });
 
   test('Select All leaves the original\'s repeats unticked; a tick by hand still works', async ({ page }) => {
@@ -66,13 +93,13 @@ test.describe('Same highlight in a Split Maps piece', () => {
     expect(await selected(page, 0)).toEqual([false, false, false]);
   });
 
-  test('two copies answered differently both stay, each naming the other', async ({ page }) => {
+  test('two copies marked differently both stay, each saying what the other has', async ({ page }) => {
     await gotoHarness(page);
     await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; });
     await page.evaluate(() => window.__show(0));
     await expect(badges(page)).toHaveText([
       `Same as highlight 1 in ${PIECE}`,
-      '⚠ Answered differently',
+      `⚠ Marked Skip in the other copy ${PIECE}`,
       `Same as highlight 3 in ${PIECE}`,
     ]);
     await expect(badges(page).nth(1)).toHaveAttribute('title', new RegExp(PIECE.replace(/\./g, '\\.')));
@@ -181,7 +208,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     // The original says Keep, "three K98"; the piece has no answer yet.
     await page.evaluate(() => window.__show(1));
     await expect(flag(page)).toHaveCount(0);
-    await expect(badges(page).first()).toHaveText(`Answered Keep on ${ORIGINAL}`);
+    await expect(badges(page).first()).toHaveText(`Marked Keep in ${ORIGINAL}`);
     const note = noteBox(page, 1);
     await note.click();
     await note.pressSequentially('x', { delay: 30 });
@@ -189,7 +216,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     await expect(note).toBeFocused();
     await note.press('Backspace');
     await expect(flag(page)).toHaveCount(0);
-    await expect(badges(page).first()).toHaveText(`Answered Keep on ${ORIGINAL}`);
+    await expect(badges(page).first()).toHaveText(`Marked Keep in ${ORIGINAL}`);
     await expect(note).toBeFocused();
   });
 
@@ -231,7 +258,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     await expect(row.locator('.streak-select-cb')).toHaveAttribute('title', /Select All/);
     const header = page.locator('#detail-select-all-cb');
     await expect(header).toBeChecked();
-    // A note of its own makes this copy answered differently from the other: neither is a repeat.
+    // A note of its own makes this copy's answer differ from the other's: neither is a repeat.
     await noteBox(page, 1).fill('mine');
     await expect(flag(page)).toHaveCount(1);
     await expect(row).toHaveCSS('opacity', '1');

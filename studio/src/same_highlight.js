@@ -8,7 +8,8 @@
 // kills: each kill's victim and weapon, at the same time on the demo's clock
 // (within KILL_TIME_TOLERANCE_SECONDS). A highlight that holds only part of
 // another's kills, in a row (a copy cut short mid-highlight), is the same
-// highlight too, just less complete.
+// highlight too, just less complete. The two demos must also share enough of
+// them to be one recording (sameRecordingPairs).
 //
 // Same recording type: both POV demos of one recorder, or both HLTV. POV and
 // HLTV of one match are two recordings, never repeats of each other, so they
@@ -31,9 +32,9 @@
 // then the path, so the choice never flips between runs. The others
 // are repeats: Review and Select All skip them, and they stay tickable by hand.
 //
-// Nothing is ever written onto a highlight here. When the two copies were
-// answered differently (Review mark or note), neither is a repeat: both stay,
-// each flagged with the other. When only the repeat was answered, the kept
+// Nothing is ever written onto a highlight here. When both copies have
+// a Review mark or note and they differ, neither is a repeat: both stay, each
+// flagged with the other. When only the repeat was answered, the kept
 // highlight shows that answer, read-only, until the owner answers it.
 //
 // Pure: nothing here touches the page, the disk or the queue.
@@ -361,7 +362,7 @@ function answerOf(streak) {
   return curation || notes ? { curation, notes } : null;
 }
 
-/** True when both copies were answered and the answers differ. */
+/** True when both copies have a mark or note and they differ. */
 export function answeredDifferently(a, b) {
   const x = answerOf(a);
   const y = answerOf(b);
@@ -400,7 +401,7 @@ export function matchCopies(demos) {
  *   used instead, `number` its place in `keptDemo.streaks` (from 1), `at`
  *   where the repeat's first kill sits among the kept one's kills, `piece`
  *   whether the kept demo is a Split Maps piece of the repeat's;
- * - `conflicts` maps both highlights of a pair answered differently to
+ * - `conflicts` maps both highlights of a pair whose marks or notes differ to
  *   `{ otherDemo, other }`; neither is a repeat;
  * - `answeredElsewhere` maps a kept highlight with no answer of its own to
  *   `{ demo, streak, curation, notes }`, the repeat's answer;
