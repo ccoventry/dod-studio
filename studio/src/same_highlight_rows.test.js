@@ -6,6 +6,7 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 const { handTickTitle, undoUseOnBoth } = await import('./same_highlight_rows.js');
 const { applyAnswerToOtherCopy, snapshotAnswers } = await import('./same_highlight_answer.js');
 const { showToast } = await import('./toast.js');
+const { logFrontendEvent } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
 
 describe('Undo of Use on both (#1590)', () => {
@@ -29,11 +30,14 @@ describe('Undo of Use on both (#1590)', () => {
 
   it('changes nothing, and says so, once a rescan or load replaced the rows', () => {
     showToast.mockClear();
+    logFrontendEvent.mockClear();
     const { to, onChanged, undo } = used();
     expect(undo(() => false)).toBe(false);
+    // toast.js logs the toast: the code adds no second line.
+    expect(logFrontendEvent).not.toHaveBeenCalled();
     expect(to.curation).toBe('Skip');
     expect(onChanged).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.UNDO_GONE, 'info');
+    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.undoGone('a.dem', 'b.dem'), 'info');
   });
 
   it('never overwrites a change made after the click', () => {
@@ -42,7 +46,7 @@ describe('Undo of Use on both (#1590)', () => {
     to.curation = 'Maybe';
     expect(undo()).toBe(false);
     expect(to.curation).toBe('Maybe');
-    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.UNDO_CHANGED, 'info');
+    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.undoChanged('a.dem', 'b.dem'), 'info');
   });
 });
 

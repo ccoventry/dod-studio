@@ -170,3 +170,22 @@ test.describe('Same highlight in a Split Maps piece', () => {
     expect(await selected(page, 1)).toEqual([true, true, true]);
   });
 });
+
+test.describe('Same highlight: a typed note (#1590)', () => {
+  test('flags the row answered differently while typing, without losing focus, and clears it when the notes agree', async ({ page }) => {
+    await gotoHarness(page);
+    // The original says Keep, "three K98"; the piece has no answer yet.
+    await page.evaluate(() => window.__show(1));
+    const flag = page.locator('#detail-streaks-table .same-highlight-conflict');
+    await expect(flag).toHaveCount(0);
+    const note = page.locator('#detail-streaks-table .streak-notes-input').nth(1);
+    await note.click();
+    await note.fill('two K98');
+    await expect(flag).toHaveCount(1);
+    await expect(note).toBeFocused();
+    // The button drawn by the redraw works: it puts the piece's answer on both.
+    await page.locator('#detail-streaks-table .same-highlight-use-btn').click();
+    expect(await page.evaluate(() => window.__demos[0].streaks[1].notes)).toContain('two K98');
+    await expect(flag).toHaveCount(0);
+  });
+});

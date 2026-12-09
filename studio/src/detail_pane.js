@@ -22,7 +22,7 @@ import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
 import { fileNameOf } from './path_display.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
-import { leftForHandTick, handTickTitle, wireUseOnBoth } from './same_highlight_rows.js';
+import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameNote } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -575,7 +575,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
           ${isRangeModified ? `<button type="button" class="kr-reset-btn" title="${STRINGS.HIGHLIGHTS.KR_RESET_TITLE}" style="background:transparent;border:1px solid var(--border-accent);border-radius:2px;color:var(--text-subtle);cursor:pointer;">↺</button>` : ''}
         </div>
       </td>
-      <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}${repeatBadge}${partChip}</td>
+      <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}<div class="same-highlight-slot">${repeatBadge}</div>${partChip}</td>
       <td class="streak-headshots">${headshotsCell(streak)}</td>
       ${showPlayer ? `<td class="streak-player col-wide">${escapeHtml(streak.target_player || '')}</td>` : ''}
       <td class="col-wide">${timeStr}</td>
@@ -650,11 +650,12 @@ export function renderDetailView(demo, selectedDemoIdx) {
 
     // "Use on both" (#1584), with the other copy as drawn: asking
     // in the click's own turn would get the lookups from before the change.
-    wireUseOnBoth(tr, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
+    const wireSame = () => wireUseOnBoth(tr, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
       renderDetailView(currentDemo, currentDemoIdx);
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
     } });
+    wireSame();
 
     tr.querySelector('.streak-curation-select').addEventListener('change', (e) => {
       setCuration(streak, e.target.value);
@@ -714,6 +715,9 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // every character -- and not only on 'change', which an undo (Ctrl+Z)
     // never fires until blur, leaving the badge stale (#535).
     refreshAfterTyping(notesInput, () => {
+      // A typed note can make this row answered differently from its other
+      // copy, or the same: redraw just its flag, so the textarea keeps focus (#1590).
+      if (redrawSameNote(tr, sameHighlightNote(streak, currentSame, isVisibleStreak))) wireSame();
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
     });

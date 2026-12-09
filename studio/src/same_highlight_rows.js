@@ -32,6 +32,19 @@ export function handTickTitle(same, streak) {
 }
 
 /**
+ * Puts `html` (sameHighlightNote's) in the row's same-highlight slot when it
+ * differs from what is there, without redrawing the row, so a note being
+ * typed keeps its focus. Returns true when it changed the slot (the caller
+ * wires the new "Use on both" button).
+ */
+export function redrawSameNote(tr, html) {
+  const slot = tr.querySelector('.same-highlight-slot');
+  if (!slot || slot.innerHTML === html) return false;
+  slot.innerHTML = html;
+  return true;
+}
+
+/**
  * Wires a row's "Use on both" button, when it has one.
  * `conflict` is the other copy as the row was drawn; `onChanged()` redraws
  * and marks the project unsaved, after the click and after an Undo.
@@ -62,13 +75,11 @@ export function wireUseOnBoth(tr, { streak, demo, conflict, onChanged, stillInQu
 export function undoUseOnBoth({ before, after, here, there, onChanged, stillInQueue }) {
   const S = STRINGS.SAME_HIGHLIGHT;
   if (!after.every(({ streak }) => stillInQueue(streak))) {
-    logFrontendEvent(S.undoGoneLog(here, there));
-    showToast(S.UNDO_GONE, 'info');
+    showToast(S.undoGone(here, there), 'info');
     return false;
   }
   if (!unchangedSince(after)) {
-    logFrontendEvent(S.undoChangedLog(here, there));
-    showToast(S.UNDO_CHANGED, 'info');
+    showToast(S.undoChanged(here, there), 'info');
     return false;
   }
   restoreAnswers(before);
