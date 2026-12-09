@@ -28,7 +28,7 @@ use crate::capture_manager::CaptureManifest;
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_drive::{DriveRoom, pick_drive};
 use native::hlcr::capture_room::RoomDecision;
-use native::hlcr::take_cleanup::{format_gb, volume_of};
+use native::hlcr::take_cleanup::{AfterFinish, format_gb, volume_of};
 use native::sys::junction::LinkTarget;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -193,14 +193,21 @@ fn hold_for(mut there: Check) -> Check {
 struct Candidate {
     room: DriveRoom,
     check: Check,
+    /// The clip fits there once renders free it: `decide` holds rather than
+    /// `CannotFit`, or the clip recording there now, which `decide` doesn't
+    /// count on, frees the rest once its take is rendered and deleted.
+    fits_later: bool,
 }
 
-impl Candidate {
-    /// The clip fits there once renders free it: `decide` holds rather
-    /// than `CannotFit`.
-    fn fits_later(&self) -> bool {
-        !matches!(self.check.decision, RoomDecision::CannotFit { .. })
-    }
+/// The clip recording now, or just recorded with its take not settled yet:
+/// what it does to the drive it records to.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct RecordingClip {
+    volume: String,
+    /// What it still writes there.
+    still_writes: u64,
+    /// What its whole take is expected to hold.
+    take_bytes: u64,
 }
 
 /// What changing a clip's drive does outside the batch's own state.
@@ -337,12 +344,11 @@ pub(super) fn moved_blocks(
     Some(moved)
 }
 
-/// What `recording` (the volume the clip recording now writes to, and what
-/// it still writes there) still writes to `volume`.
-fn still_writing(recording: Option<&(String, u64)>, volume: &str) -> u64 {
+/// What `recording` still writes to `volume`.
+fn still_writing(recording: Option<&RecordingClip>, volume: &str) -> u64 {
     recording
-        .filter(|(on, _)| on == volume)
-        .map_or(0, |&(_, bytes)| bytes)
+        .filter(|r| r.volume == volume)
+        .map_or(0, |r| r.still_writes)
 }
 
 /// Each candidate's room, as [`pick_drive`] compares them.
@@ -380,7 +386,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     /// drive's when it can't record to its own ([`boundary_check`]). The
     /// clip recording only takes room from the drive it records to.
     pub(super) fn check(&self, next: usize) -> Option<Check> {
-        let recording = next.checked_sub(1).and_then(|r| self.clip_writes(r));
+        let recording = next.checked_sub(1).and_then(|r| self.recording_clip(r));
         let own = self.own_check(next, recording.as_ref());
         if let Some(RoomDecision::CannotFit { .. }) = own.as_ref().map(|c| &c.decision) {
             lock_or_recover(self.state).first_note(next, RouteNote::NeverFits);
@@ -402,22 +408,31 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             (
                 state.held,
                 state.settling > 0,
-                state.recording.filter(|_| !state.held),
+                state.recording,
                 state.route_notes.contains(&(next, RouteNote::NeverFits)),
             )
         };
-        let writes = recording.and_then(|r| Some((r, self.clip_writes(r)?)));
-        // A walk of the take's folder, with the state unlocked (#1614).
-        let still_writes = |(r, (volume, bytes)): (usize, (String, u64))| {
-            let written = self.drive.take_bytes(&self.snapshot()[r].folder);
-            (volume, bytes.saturating_sub(written))
+        let blocks = self.snapshot();
+        let recording = recording.and_then(|r| Some((r, self.recording_clip(r)?)));
+        // A walk of the take's folder, with the state unlocked (#1614);
+        // while held nothing is written any more.
+        let still_writes = |(r, clip): (usize, RecordingClip)| {
+            let still_writes = if held {
+                0
+            } else {
+                let written = self.drive.take_bytes(&blocks[r].folder);
+                clip.take_bytes.saturating_sub(written)
+            };
+            RecordingClip {
+                still_writes,
+                ..clip
+            }
         };
         // Recording to another drive than the next clip's: nothing to write
         // there, so no folder to walk.
-        let next_volume = self.snapshot().get(next).map(|b| b.volume.clone());
-        let here = writes
+        let here = recording
             .clone()
-            .filter(|(_, (volume, _))| Some(volume) == next_volume.as_ref())
+            .filter(|(_, clip)| blocks.get(next).is_some_and(|b| b.volume == clip.volume))
             .map(still_writes);
         let own = self.own_check(next, here.as_ref());
         let when = When::Watching { held, never_fits };
@@ -425,7 +440,8 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             held,
             settling,
             check: boundary_check(own, when, |reason| {
-                self.elsewhere(next, here.or_else(|| writes.map(still_writes)), reason)
+                let recording = here.or_else(|| recording.map(still_writes));
+                self.elsewhere(next, recording, reason)
             }),
         }
     }
@@ -433,29 +449,32 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     /// Block `next`'s room on its own drive as it stands, with `recording`
     /// as for [`Router::elsewhere`]; `None` when it can't be read, or after
     /// the last block.
-    fn own_check(&self, next: usize, recording: Option<&(String, u64)>) -> Option<Check> {
+    fn own_check(&self, next: usize, recording: Option<&RecordingClip>) -> Option<Check> {
         let blocks = self.snapshot();
         let writing = still_writing(recording, &blocks.get(next)?.volume);
         measure_room(self.state, &blocks, next, writing, &self.drive)
     }
 
-    /// The volume block `recording`'s clip records to and its whole estimate.
-    fn clip_writes(&self, recording: usize) -> Option<(String, u64)> {
+    /// Block `recording`'s clip as it starts: all of its estimate to write.
+    fn recording_clip(&self, recording: usize) -> Option<RecordingClip> {
         let blocks = self.snapshot();
         let block = blocks.get(recording)?;
         let estimate = clip_estimate(&lock_or_recover(self.state).sizes, block);
-        Some((block.volume.clone(), estimate))
+        Some(RecordingClip {
+            volume: block.volume.clone(),
+            still_writes: estimate,
+            take_bytes: estimate,
+        })
     }
 
     /// Block `next` can't record to its own drive: sends it to the capture
     /// drive with the most room for it now ([`pick_drive`]), trying the
-    /// next when one fails. `recording`: the volume the clip recording now
-    /// writes to and what it still writes there. `reason`: why it looks,
-    /// for the log lines.
+    /// next when one fails. `recording`: the clip recording now. `reason`:
+    /// why it looks, for the log lines.
     pub(super) fn elsewhere(
         &self,
         next: usize,
-        recording: Option<(String, u64)>,
+        recording: Option<RecordingClip>,
         reason: Reason,
     ) -> Elsewhere {
         let blocks = self.snapshot();
@@ -467,7 +486,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         }
         let writing_to = |volume: &str| still_writing(recording.as_ref(), volume);
         let current = self.drives.iter().position(|d| d.volume == block.volume);
-        let mut candidates = self.candidates(&blocks, next, current, &writing_to);
+        let mut candidates = self.candidates(&blocks, next, current, recording.as_ref());
         if !lock_or_recover(self.state).may_move(next, self.cancel) {
             return self.once_held(next, &candidates);
         }
@@ -517,8 +536,14 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         blocks: &[RoomBlock],
         next: usize,
         current: Option<usize>,
-        writing_to: &impl Fn(&str) -> u64,
+        recording: Option<&RecordingClip>,
     ) -> Vec<Option<Candidate>> {
+        let deletes = self.drive.policy().after_finish == AfterFinish::Delete;
+        let recording_frees = |volume: &str| {
+            recording
+                .filter(|r| deletes && r.volume == volume)
+                .map_or(0, |r| r.take_bytes)
+        };
         let failed: Vec<bool> = {
             let state = lock_or_recover(self.state);
             (0..self.drives.len())
@@ -537,14 +562,21 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                     self.state,
                     &there,
                     next,
-                    writing_to(&drive.volume),
+                    still_writing(recording, &drive.volume),
                     &self.drive,
                 )?;
                 check.waiting_on = Some(OtherDrive {
                     folder: there[next].folder.clone(),
                     volume: drive.volume.clone(),
                 });
+                let fits_later = match check.decision {
+                    RoomDecision::CannotFit { short_bytes } => {
+                        short_bytes <= recording_frees(&drive.volume)
+                    }
+                    _ => true,
+                };
                 Some(Candidate {
+                    fits_later,
                     room: DriveRoom {
                         free_bytes: check.free_bytes,
                         needed_bytes: check
@@ -567,7 +599,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         }
         pick_drive(None, &rooms(candidates))
             .and_then(|to| candidates[to].as_ref())
-            .or_else(|| candidates.iter().flatten().find(|c| c.fits_later()))
+            .or_else(|| candidates.iter().flatten().find(|c| c.fits_later))
             .map_or(Elsewhere::Stays, |c| Elsewhere::Later(c.check.clone()))
     }
 
@@ -587,7 +619,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         let says = reason != Reason::Held && self.drives.len() > 1;
         let later = candidates.iter().enumerate().find_map(|(i, c)| {
             c.as_ref()
-                .filter(|c| c.fits_later())
+                .filter(|c| c.fits_later)
                 .map(|c| (i, c.check.clone()))
         });
         if let Some((i, there)) = later {

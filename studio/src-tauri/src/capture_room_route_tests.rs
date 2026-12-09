@@ -980,6 +980,42 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
     fn send_cleared(&self) {}
 }
 
+/// The only take that will free e is the one recording there now, seen live
+/// in step 39 of #1946's review: the batch holds through its recording, its
+/// settling and its render rather than going on toward the missing drive.
+#[test]
+fn a_hold_for_an_unplugged_drive_counts_on_the_clip_recording_elsewhere() {
+    let batch = Batch::new();
+    *write_or_recover(&batch.blocks) = Arc::new(vec![block("e/s/b0", "e"), block("h/s/b1", "h")]);
+    // e holds 30 GB with nothing recorded: room for a clip, not for two.
+    let read = |written: u64| {
+        let mut read = Drives::free(&[
+            ("h/s", None),
+            ("d/s", Some(12 * GB)),
+            ("e/s", Some(30 * GB - written)),
+        ]);
+        read.takes.insert(PathBuf::from("e/s/b0"), written);
+        read
+    };
+    let fx = Fx::default();
+    let check = batch
+        .router(read(0), &fx)
+        .check(1)
+        .expect("the batch holds");
+    assert_eq!(check.waiting_on, e_drive());
+    let look = |written| batch.router(read(written), &fx).look(1).check;
+    assert_eq!(look(8 * GB).expect("recording").waiting_on, e_drive());
+    batch.game_holds();
+    lock_or_recover(&batch.state).recording = Some(0);
+    assert_eq!(look(18 * GB).expect("settling").waiting_on, e_drive());
+    batch.recorded(0);
+    lock_or_recover(&batch.state).recording = None;
+    assert_eq!(look(18 * GB).expect("rendering").waiting_on, e_drive());
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
+    assert!(look(0).expect("deleted").resume());
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+}
+
 /// The whole hold for an unplugged drive (#1489): the check holds for e, the
 /// watcher looks while the clip before records and again after it stopped
 /// but before the game says it holds (e already has room by then, and the
