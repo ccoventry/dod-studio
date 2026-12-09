@@ -144,8 +144,10 @@ fn adopted(stamps: &[f32], now: f32, lifetime: f64, clock: f64, scale: f64) -> V
 }
 
 /// The seek moves the clock on to `to`: notices from now came from that step.
-// Only the 32-bit demo player steps; a host build has none.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit demo player steps")
+)]
 pub(crate) fn step_to(to: f64) {
     if !recording() {
         return;

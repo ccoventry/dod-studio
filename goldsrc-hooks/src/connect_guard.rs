@@ -49,9 +49,6 @@
 //! `GOLDSRC_HOOKS_ALLOW_CONNECT=1` leaves all four commands as the engine has
 //! them, for someone who knowingly tests on their own server.
 
-// Only the 32-bit build installs anything; a host check still compiles it.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::{CStr, CString};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};

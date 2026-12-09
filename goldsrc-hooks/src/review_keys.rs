@@ -86,9 +86,10 @@
 //! are plain loads and stores, where a lost update only shifts one log
 //! line's count or one hold's end by a frame.
 
-// The draw and the key hook are 32-bit only; a host build compiles the rest
-// for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the draw and key hook are 32-bit only")
+)]
 
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};

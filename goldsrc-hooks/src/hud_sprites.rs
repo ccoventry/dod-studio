@@ -34,7 +34,10 @@
 //! first `add` would never see those loads and could not name a handle).
 //! The slot numbers are checked against the binary by
 //! `tools/verify_hud_sprite_slots.py`.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the hooks are 32-bit only")
+)]
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::RwLock;

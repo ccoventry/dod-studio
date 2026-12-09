@@ -43,9 +43,6 @@
 //! `Host_NextDemo` queues `playdemo %s` as console text (pre-Anniversary
 //! `hw.dll+0x5d035`, Anniversary `+0x1ce6a9`), which runs the wrapped command.
 
-// Only the 32-bit build installs anything; a host check still compiles it.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
