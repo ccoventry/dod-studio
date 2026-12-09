@@ -22,7 +22,7 @@ there, never pull or switch it, never stop desktop-studio/node by name. In gitig
 review stills (`local\review-images\<issue>\`) and your results file under `local\unattended\`; everything else goes in `{{TEST_OUT}}`.
 Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they apply. The user is away and
 can't test or answer. Decide the simple, safe option, write it in your results under "Decisions", and move on.
-Anything that truly needs the user goes in your results file. Decisions already made for your item are in
+Anything that truly needs the user goes in your results file; a question for the owner is written there as one line, the options, a recommendation and its source (the main session puts it on the standing list #1936, CLAUDE.md), and a review finding that needs the owner's call is `Filed #1936` once that line is on the list. Decisions already made for your item are in
 your prompt: don't re-open them.
 Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
 of theirs means wait, and never stop a process you didn't start.
