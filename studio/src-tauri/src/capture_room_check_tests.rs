@@ -97,6 +97,11 @@ impl RoomDrive for FakeDrive<'_> {
         false
     }
 
+    fn exports_reserved_on(&self, _: &str) -> u64 {
+        self.unlocked();
+        0
+    }
+
     fn take_bytes(&self, folder: &Path) -> u64 {
         self.unlocked();
         self.walked.borrow_mut().push(folder.to_path_buf());

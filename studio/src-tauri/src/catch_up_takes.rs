@@ -117,6 +117,54 @@ fn replay(run: &[Marker], manifest: &CaptureManifest, demos: &[u32]) -> Option<R
     (starts > 0).then_some(records)
 }
 
+/// Points each block whose take isn't where `manifest` says at the folder
+/// of the same name where it is: through the block's own link, when it is
+/// still beside the game, or under another session folder of the batch. A
+/// clip sent to another drive (#1489) has its manifest file rewritten a
+/// moment later; Studio closing in between leaves the file naming the drive
+/// it left. Returns how many it found.
+pub(crate) fn find_moved_takes(manifest: &mut CaptureManifest) -> usize {
+    let sessions: Vec<std::path::PathBuf> = manifest
+        .blocks
+        .iter()
+        .filter_map(|b| b.take_folder.parent().map(Path::to_path_buf))
+        .fold(Vec::new(), |mut seen, p| {
+            if !seen.contains(&p) {
+                seen.push(p);
+            }
+            seen
+        });
+    let mut found = 0;
+    for block in &mut manifest.blocks {
+        let Some(link) = &block.route_link else {
+            continue;
+        };
+        if block.take_folder.is_dir() {
+            continue;
+        }
+        let Some(name) = block.take_folder.file_name().map(ToOwned::to_owned) else {
+            continue;
+        };
+        let through_link = native::sys::junction::target(link);
+        let here = through_link
+            .iter()
+            .chain(&sessions)
+            .map(|session| session.join(&name))
+            .find(|folder| folder.is_dir());
+        if let Some(here) = here {
+            block.take_folder = here;
+            found += 1;
+        }
+    }
+    if found > 0 {
+        log_markdown(&crate::messages::catch_up::moved_takes_found(
+            &manifest.session_id,
+            found,
+        ));
+    }
+    found
+}
+
 /// Marks the clip the game was recording when it closed, as its console log
 /// tells (`records_in`). Returns how many takes it marked (0 or 1).
 pub(crate) fn apply_console_log(
@@ -449,5 +497,70 @@ mod tests {
         assert_eq!(blocks[1].cut_by, Some(CutBy::StudioClosed));
         // No state file: a whole take.
         assert!(blocks[2].captured);
+    }
+
+    /// A clip sent to another drive just before Studio closed: its manifest
+    /// file still names the drive it left, and catch-up finds it through
+    /// its link, or under the batch's other session folder.
+    #[test]
+    fn a_take_sent_to_another_drive_is_found_where_it_is() {
+        let root = Scratch::new("catch_up_moved");
+        let (a, b) = (
+            root.join("a").join("session_a"),
+            root.join("b").join("session_a"),
+        );
+        std::fs::create_dir_all(a.join("chain_01_b0")).unwrap();
+        std::fs::create_dir_all(b.join("chain_01_b1")).unwrap();
+        std::fs::create_dir_all(b.join("chain_01_b2")).unwrap();
+        let link = root.join("_take_chain_01_b2");
+        native::sys::junction::create(&link, &b).unwrap();
+        let mut blocks = vec![
+            block(&a.join("chain_01_b0"), "chain_01", 0, 900),
+            block(&a.join("chain_01_b1"), "chain_01", 1, 2000),
+            block(&a.join("chain_01_b2"), "chain_01", 2, 3000),
+            block(&b.join("chain_01_b9"), "chain_01", 9, 4000),
+        ];
+        for b in &mut blocks {
+            b.route_link = Some(root.join(format!("_take_x_{}", b.block_index)));
+        }
+        blocks[2].route_link = Some(link.clone());
+        let mut m = manifest(blocks);
+
+        assert_eq!(find_moved_takes(&mut m), 2);
+        assert_eq!(
+            m.blocks[0].take_folder,
+            a.join("chain_01_b0"),
+            "where it was"
+        );
+        assert_eq!(
+            m.blocks[1].take_folder,
+            b.join("chain_01_b1"),
+            "another session folder"
+        );
+        assert_eq!(
+            native::sys::junction::plain_canonical(&m.blocks[2].take_folder).unwrap(),
+            native::sys::junction::plain_canonical(&b.join("chain_01_b2")).unwrap(),
+            "through its link"
+        );
+        assert_eq!(
+            m.blocks[3].take_folder,
+            b.join("chain_01_b9"),
+            "nowhere: left as it was"
+        );
+        let _ = native::sys::junction::remove(&link);
+    }
+
+    /// A block written through its drive's link never moved: left alone.
+    #[test]
+    fn a_block_without_a_link_of_its_own_is_left_alone() {
+        let root = Scratch::new("catch_up_unmoved");
+        let (a, b) = (root.join("a").join("s"), root.join("b").join("s"));
+        std::fs::create_dir_all(b.join("chain_01_b1")).unwrap();
+        let mut m = manifest(vec![
+            block(&a.join("chain_01_b1"), "chain_01", 1, 900),
+            block(&b.join("chain_01_b2"), "chain_01", 2, 2000),
+        ]);
+        assert_eq!(find_moved_takes(&mut m), 0);
+        assert_eq!(m.blocks[0].take_folder, a.join("chain_01_b1"));
     }
 }

@@ -1019,12 +1019,15 @@ struct TakeReport {
 /// takes: N of M" on the status line while it runs (#952, throttled to
 /// ~33 ms like the patch line). `end.outcome` goes into the manifest file
 /// (#19); `end.records` and `end.cut_by` find the clip the end cut short
-/// ([`mark_cut_short`]). `None` when the batch planned no takes.
+/// ([`mark_cut_short`]). `None` when the batch planned no takes. Takes
+/// proof that no clip changes drive any more (#1489): a change after this
+/// would write its manifest file back as planned.
 fn check_takes(
     app: &tauri::AppHandle,
     manifest_slot: &Arc<Mutex<Option<CaptureManifest>>>,
     end: &BatchEnd,
     rendered_while_capturing: bool,
+    _routes: crate::capture_room_manager::route::RoutesClosed,
 ) -> Option<TakeReport> {
     let outcome = end.outcome;
     let manifest = {
@@ -1150,13 +1153,9 @@ fn finish_batch(
     end: BatchEnd,
     room: Option<&crate::capture_room_manager::CaptureRoom>,
 ) {
-    // No clip moves to another drive from here on (#1489): the end's outcome
-    // goes into the manifest file, and a move would write it back as planned.
-    if let Some(room) = room {
-        room.close_routes();
-    }
+    let routes = crate::capture_room_manager::route::close_routes(room);
     let rendered_while_capturing = room.is_some();
-    let report = check_takes(app, manifest_slot, &end, rendered_while_capturing);
+    let report = check_takes(app, manifest_slot, &end, rendered_while_capturing, routes);
     *lock_or_recover(is_running) = false;
     let status = end.status_event(
         report.as_ref().map(|r| r.captured),
@@ -1419,6 +1418,8 @@ pub async fn start_capture_batch_impl(
         ) {
             Ok(v) => v,
             Err(e) => {
+                // A build that failed part way may have made clip links (#1489).
+                drop(native::patch::TakeLinksGuard::new(&patcher_config));
                 log_markdown(&crate::messages::capture::build_batch_queue_failed(&e));
                 // The error toast's text; the log line above names the step.
                 return end_before_game(
@@ -1429,6 +1430,10 @@ pub async fn start_capture_batch_impl(
                 );
             }
         };
+
+        // The clips' own links (#1489) go however the batch ends, also when
+        // it ends before the game starts: the listener holds this from there.
+        let take_links = native::patch::TakeLinksGuard::new(&patcher_config);
 
         // Nothing to capture: an error, and no manifest for the next start
         // to check (#1888).
@@ -1823,6 +1828,7 @@ pub async fn start_capture_batch_impl(
             // The batch's trimmed and converted copies can't be pruned until
             // it ends (#207, #1549).
             let _copy_pins = copies.pins;
+            let _take_links = take_links;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // `through_current_demo` counts clips through and including the
                 // current demo -- updated once per DemoLoading (never per

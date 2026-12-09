@@ -2112,11 +2112,11 @@ pub fn room_plan(one_at_a_time: usize, waits: usize, takes_counted: usize) -> St
     )
 }
 
-/// A Render While Capturing batch picks each clip's capture drive as the
-/// clip before it starts (#1489): logged once when it is built.
+/// Live routing (#1489) is on for this batch: each clip records through a
+/// folder link of its own.
 pub fn live_routes_on(clips: usize) -> String {
     format!(
-        "[render-while-capturing] Each of the {clips} clip(s) is written through a folder link of its own beside the game, so Studio can pick its capture drive from the free space when the clip before it starts; it starts out on the drive the plan gave it"
+        "[render-while-capturing] Each of the {clips} clip(s) is written through a folder link of its own beside the game. A clip starts out on the drive the plan gave it; Studio sends it to another capture drive only when it can never fit there, or once the batch holds for its room"
     )
 }
 
@@ -2124,13 +2124,46 @@ pub fn live_routes_on(clips: usize) -> String {
 /// folder link from the game's folder.
 pub fn live_routes_off(dir: impl Display, e: impl Display) -> String {
     format!(
-        "[render-while-capturing] Each clip keeps the capture drive the plan gave it: no folder link could be made from the game's folder to {dir} ({e}), so Studio can't move a clip to another drive mid-batch"
+        "[render-while-capturing] Each clip keeps the capture drive the plan gave it: no folder link could be made from the game's folder to {dir} ({e}), so Studio can't send a clip to another drive mid-batch"
+    )
+}
+
+/// Live routing (#1489) is off for this batch: a capture folder isn't there
+/// and can't be made.
+pub fn live_routes_off_no_folder(dir: impl Display, e: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Each clip keeps the capture drive the plan gave it: the capture folder {dir} isn't there and can't be made ({e}), so Studio can't send a clip to another drive mid-batch"
+    )
+}
+
+/// Live routing (#1489) is off for this batch: something that isn't a folder
+/// link has a clip link's name beside the game. The game makes such a real
+/// folder when it writes through a link that is gone.
+pub fn live_routes_off_in_the_way(path: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Each clip keeps the capture drive the plan gave it: {path} is a real folder or file, not a folder link, and has the name a clip's link would take, so Studio can't send a clip to another drive mid-batch. Move it out of the game's folder (a take the game wrote there may be in it) to have Studio pick drives again"
     )
 }
 
 /// A clip's own folder link (#1489) could not be made at batch start.
 pub fn take_link_failed(link: impl Display, target: impl Display, e: impl Display) -> String {
     format!("Could not link {link} to the capture folder {target}: {e}")
+}
+
+/// The session folder a clip's link points at could not be made.
+pub fn take_link_folder_failed(folder: impl Display, e: impl Display) -> String {
+    format!("Could not make the capture session folder {folder} for the clips' folder links: {e}")
+}
+
+/// A clip's folder link (#1489) could not be removed when its batch ended.
+pub fn take_link_remove_failed(link: impl Display, e: impl Display) -> String {
+    format!("Could not remove the clip's folder link {link} beside the game: {e}")
+}
+
+/// A folder link call refused `path`: it is not a link, so nothing was
+/// changed through it.
+pub fn not_a_folder_link(path: impl Display) -> String {
+    format!("{path} is not a folder link (a real folder or file is there), so it was left alone")
 }
 
 pub fn agr_capture(fps: impl Display) -> String {

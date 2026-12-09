@@ -2,6 +2,9 @@ use super::super::ClipFigure;
 use super::*;
 use crate::render_manager::TakeRender;
 use native::hlcr::take_cleanup::{AfterFinish, CleanupPolicy};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::Instant;
 
 const GB: u64 = 1024 * 1024 * 1024;
 
@@ -9,8 +12,8 @@ fn block(folder: &str, volume: &str) -> RoomBlock {
     RoomBlock {
         folder: PathBuf::from(folder),
         volume: volume.into(),
-        planned_bytes: Some(5 * GB),
-        figure: ClipFigure::Planned(5 * GB),
+        planned_bytes: Some(20 * GB),
+        figure: ClipFigure::Planned(20 * GB),
         start_tick: 0,
         stop_tick: 0,
         take_key: String::new(),
@@ -27,14 +30,29 @@ fn drive(root: &str, volume: &str, drive_index: usize) -> CaptureDrive {
     }
 }
 
-/// Free space by folder; every drive keeps 5 GB.
-struct Drives(Vec<(&'static str, Option<u64>)>);
+/// Free space by drive root (`None`: unreadable), what each take folder
+/// holds and what exports have claimed by volume; every drive keeps 5 GB.
+#[derive(Default)]
+struct Drives {
+    free: Vec<(&'static str, Option<u64>)>,
+    takes: HashMap<PathBuf, u64>,
+    exports: HashMap<&'static str, u64>,
+}
+
+impl Drives {
+    fn free(free: &[(&'static str, Option<u64>)]) -> Self {
+        Self {
+            free: free.to_vec(),
+            ..Self::default()
+        }
+    }
+}
 
 impl RoomDrive for Drives {
     fn free_bytes(&self, folder: &Path) -> Option<u64> {
-        self.0
+        self.free
             .iter()
-            .find(|(root, _)| folder == Path::new(root))
+            .find(|(root, _)| folder.starts_with(root))
             .and_then(|&(_, free)| free)
     }
     fn headroom_bytes(&self, _: &Path) -> u64 {
@@ -49,8 +67,11 @@ impl RoomDrive for Drives {
     fn exports_on(&self, _: &str) -> bool {
         false
     }
-    fn take_bytes(&self, _: &Path) -> u64 {
-        0
+    fn exports_reserved_on(&self, volume: &str) -> u64 {
+        self.exports.get(volume).copied().unwrap_or(0)
+    }
+    fn take_bytes(&self, folder: &Path) -> u64 {
+        self.takes.get(folder).copied().unwrap_or(0)
     }
     fn renders_under(&self, _: &Path) -> Vec<TakeRender> {
         vec![]
@@ -60,57 +81,362 @@ impl RoomDrive for Drives {
     }
 }
 
-#[test]
-fn each_drive_needs_the_clip_its_headroom_and_what_the_recording_clip_writes_there() {
-    let drives = [
-        drive("h/s", "h", 0),
-        drive("e/s", "e", 1),
-        drive("g/s", "g", 2),
-    ];
-    let read = Drives(vec![
-        ("h/s", Some(100 * GB)),
+/// What changing a clip's drive did, and what it is told to do.
+#[derive(Default)]
+struct Fx {
+    /// Drive roots whose folder can't be made.
+    failing: Vec<PathBuf>,
+    /// Runs inside `prepare`, as the game might meanwhile.
+    meanwhile: RefCell<Option<Box<dyn FnOnce()>>>,
+    /// The batch, to check `prepare` runs with its state unlocked.
+    batch: Option<Arc<Batch>>,
+    prepared: RefCell<Vec<(PathBuf, Option<PathBuf>)>>,
+    repointed: RefCell<Vec<PathBuf>>,
+    written: RefCell<Vec<CaptureManifest>>,
+    removed: RefCell<Vec<PathBuf>>,
+    lines: RefCell<Vec<String>>,
+}
+
+impl RouteEffects for &Fx {
+    fn prepare(&self, root: &Path, take: Option<&Path>) -> std::io::Result<LinkTarget> {
+        if let Some(batch) = &self.batch {
+            assert!(
+                batch.state.try_lock().is_ok(),
+                "the drive is prepared with the state locked"
+            );
+        }
+        self.prepared
+            .borrow_mut()
+            .push((root.to_path_buf(), take.map(Path::to_path_buf)));
+        if let Some(meanwhile) = self.meanwhile.borrow_mut().take() {
+            meanwhile();
+        }
+        if self.failing.iter().any(|f| f == root) {
+            return Err(std::io::Error::other("access denied"));
+        }
+        native::sys::junction::link_target(Path::new(env!("CARGO_MANIFEST_DIR")))
+    }
+    fn repoint(&self, link: &Path, _: &LinkTarget) -> std::io::Result<()> {
+        self.repointed.borrow_mut().push(link.to_path_buf());
+        Ok(())
+    }
+    fn remove_empty(&self, folder: &Path) {
+        self.removed.borrow_mut().push(folder.to_path_buf());
+    }
+    fn write_manifest(&self, manifest: &CaptureManifest) {
+        self.written.borrow_mut().push(manifest.clone());
+    }
+    fn log(&self, line: &str) {
+        self.lines.borrow_mut().push(line.to_string());
+    }
+}
+
+/// A running batch: block 0 recording on h, block 1 next, planned on h
+/// too; capture drives h, d and e.
+struct Batch {
+    state: Mutex<State>,
+    blocks: RwLock<Arc<Vec<RoomBlock>>>,
+    manifest: Mutex<Option<CaptureManifest>>,
+    moving: Mutex<()>,
+    drives: Vec<CaptureDrive>,
+    cancel: AtomicBool,
+}
+
+impl Batch {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(State {
+                next_start: 1,
+                next_stop: 0,
+                recording: Some(0),
+                ..State::default()
+            }),
+            blocks: RwLock::new(Arc::new(two_blocks())),
+            manifest: Mutex::new(Some(manifest("s"))),
+            moving: Mutex::new(()),
+            drives: vec![
+                drive("h/s", "h", 0),
+                drive("d/s", "d", 1),
+                drive("e/s", "e", 2),
+            ],
+            cancel: AtomicBool::new(false),
+        }
+    }
+
+    fn router<'a>(&'a self, read: Drives, fx: &'a Fx, agr: bool) -> Router<'a, Drives, &'a Fx> {
+        Router {
+            state: &self.state,
+            blocks: &self.blocks,
+            manifest: &self.manifest,
+            moving: &self.moving,
+            session_id: "s",
+            drives: &self.drives,
+            cancel: &self.cancel,
+            agr,
+            drive: read,
+            effects: fx,
+        }
+    }
+
+    /// Block 1 can never fit on h, at the check.
+    fn at_check(&self, read: Drives, fx: &Fx) -> Elsewhere {
+        self.router(read, fx, false)
+            .elsewhere(1, None, When::AtCheck, true)
+    }
+
+    fn folder(&self, index: usize) -> PathBuf {
+        read_or_recover(&self.blocks)[index].folder.clone()
+    }
+}
+
+fn two_blocks() -> Vec<RoomBlock> {
+    vec![block("h/s/b0", "h"), block("h/s/b1", "h")]
+}
+
+/// h full, d some room, e the most.
+fn roomy() -> Drives {
+    Drives::free(&[
+        ("h/s", Some(10 * GB)),
+        ("d/s", Some(60 * GB)),
         ("e/s", Some(400 * GB)),
-        ("g/s", None),
-    ]);
-    // The clip recording now still writes 30 GB to E:.
-    let rooms = rooms(
-        &drives,
-        50 * GB,
-        |v| if v == "e" { 30 * GB } else { 0 },
-        &read,
-    );
+    ])
+}
+
+/// The clip goes to the drive with the most room, and everything that looks
+/// for its take follows it there: the room checks' blocks, the manifest
+/// and its file. One line says why.
+#[test]
+fn a_clip_sent_elsewhere_goes_to_the_roomiest_drive_and_its_take_is_looked_for_there() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let Elsewhere::Moved(Some(check)) = batch.at_check(roomy(), &fx) else {
+        panic!("it moves");
+    };
+    assert_eq!(check.free_bytes, 400 * GB, "the check is e's");
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+    assert_eq!(batch.folder(0), PathBuf::from("h/s/b0"), "only that block");
+    assert_eq!(*fx.repointed.borrow(), vec![PathBuf::from("game/_take_x")]);
+    let written = fx.written.borrow();
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].blocks[1].take_folder, PathBuf::from("e/s/b1"));
+    assert_eq!(written[0].blocks[1].drive_index, 2);
+    let kept = lock_or_recover(&batch.manifest);
     assert_eq!(
-        rooms,
-        vec![
-            Some(DriveRoom {
-                free_bytes: 100 * GB,
-                needed_bytes: 55 * GB
-            }),
-            Some(DriveRoom {
-                free_bytes: 400 * GB,
-                needed_bytes: 85 * GB
-            }),
-            None,
-        ]
+        kept.as_ref().unwrap().blocks[1].take_folder,
+        PathBuf::from("e/s/b1")
+    );
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("can never fit on h/s/b1"), "{lines:?}");
+    assert!(lines[0].contains("records to e/s"), "{lines:?}");
+}
+
+/// A clip that started never changes drive: its files are open where it is.
+#[test]
+fn a_clip_that_started_never_changes_drive() {
+    let batch = Batch::new();
+    lock_or_recover(&batch.state).next_start = 2;
+    let fx = Fx::default();
+    assert_eq!(batch.at_check(roomy(), &fx), Elsewhere::Stays);
+    assert!(fx.prepared.borrow().is_empty());
+    assert!(fx.repointed.borrow().is_empty());
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
+}
+
+/// The new drive is made ready with the state unlocked, and the clip starts
+/// meanwhile (a drive that was asleep): the link is never touched, nothing
+/// follows, and the AGR folder made for it goes again.
+#[test]
+fn a_clip_that_starts_while_its_new_drive_is_made_ready_stays() {
+    let batch = Arc::new(Batch::new());
+    let started = Arc::clone(&batch);
+    let fx = Fx {
+        batch: Some(Arc::clone(&batch)),
+        meanwhile: RefCell::new(Some(Box::new(move || {
+            // START_RECORD for block 1 arrives.
+            lock_or_recover(&started.state).next_start = 2;
+        }))),
+        ..Fx::default()
+    };
+    assert_eq!(
+        batch
+            .router(roomy(), &fx, true)
+            .elsewhere(1, None, When::AtCheck, true),
+        Elsewhere::Stays
+    );
+    assert!(fx.repointed.borrow().is_empty());
+    assert!(fx.written.borrow().is_empty());
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
+    assert_eq!(*fx.removed.borrow(), vec![PathBuf::from("e/s/b1")]);
+}
+
+/// Once the batch's end is being handled no clip changes drive, so nothing
+/// writes its manifest file back as planned.
+#[test]
+fn no_clip_changes_drive_after_the_routes_close() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    batch.router(roomy(), &fx, false).close_routes();
+    assert_eq!(batch.at_check(roomy(), &fx), Elsewhere::Stays);
+    assert!(fx.repointed.borrow().is_empty());
+    assert!(fx.written.borrow().is_empty());
+}
+
+/// The roomiest drive refuses (read-only, removed): one line says so, the
+/// next drive with room takes the clip, and the one that failed is never
+/// tried again for it.
+#[test]
+fn a_drive_that_fails_is_said_once_and_the_next_drive_takes_the_clip() {
+    let batch = Batch::new();
+    let fx = Fx {
+        failing: vec![PathBuf::from("e/s")],
+        ..Fx::default()
+    };
+    assert!(matches!(batch.at_check(roomy(), &fx), Elsewhere::Moved(_)));
+    assert_eq!(batch.folder(1), PathBuf::from("d/s/b1"));
+    let lines = fx.lines.borrow().clone();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("could not record to e/s"), "{lines:?}");
+    assert!(lines[1].contains("records to d/s"), "{lines:?}");
+
+    // Back on h for another look: e is not tried again.
+    *write_or_recover(&batch.blocks) = Arc::new(two_blocks());
+    fx.prepared.borrow_mut().clear();
+    batch.at_check(roomy(), &fx);
+    let prepared = fx.prepared.borrow();
+    assert!(
+        prepared.iter().all(|(root, _)| root != Path::new("e/s")),
+        "{prepared:?}"
+    );
+    let failures = fx.lines.borrow();
+    assert_eq!(
+        failures.iter().filter(|l| l.contains("could not")).count(),
+        1
     );
 }
 
-/// #1489's shape: H: full of takes waiting to render, E: nearly empty. The
-/// clip moves to E:, not one that is merely short of H:.
+/// No drive has room now or later: the clip stays, and one line (not one
+/// per look of the hold) names the roomiest drive.
 #[test]
-fn a_clip_short_on_its_drive_picks_the_drive_with_the_most_room() {
-    let drives = [
-        drive("h/s", "h", 0),
-        drive("d/s", "d", 1),
-        drive("e/s", "e", 2),
-    ];
-    let read = Drives(vec![
-        ("h/s", Some(40 * GB)),
-        ("d/s", Some(120 * GB)),
-        ("e/s", Some(1000 * GB)),
+fn no_drive_with_room_is_said_once_per_clip() {
+    let batch = Batch::new();
+    {
+        let mut state = lock_or_recover(&batch.state);
+        state.held = true;
+        state.watching = Some(1);
+    }
+    let fx = Fx::default();
+    let full = || {
+        Drives::free(&[
+            ("h/s", Some(10 * GB)),
+            ("d/s", Some(12 * GB)),
+            ("e/s", Some(18 * GB)),
+        ])
+    };
+    let held = When::Watching { held: true };
+    for _ in 0..3 {
+        assert_eq!(
+            batch
+                .router(full(), &fx, false)
+                .elsewhere(1, None, held, true),
+            Elsewhere::Stays
+        );
+    }
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("the roomiest, e/s"), "{lines:?}");
+}
+
+/// No drive has room now, but e will once its take renders: the clip
+/// holds for it rather than stopping the batch, said once.
+#[test]
+fn a_drive_that_will_have_room_is_held_for() {
+    let batch = Batch::new();
+    *write_or_recover(&batch.blocks) = Arc::new(vec![
+        block("h/s/b0", "h"),
+        block("h/s/b1", "h"),
+        block("e/s/b2", "e"),
     ]);
-    let rooms = rooms(&drives, 100 * GB, |_| 0, &read);
-    assert_eq!(pick_drive(0, &rooms), Some(2));
+    {
+        let mut state = lock_or_recover(&batch.state);
+        state.recorded = vec![(2, 50 * GB)];
+        state.handed_over.insert(2, Instant::now());
+    }
+    let read = || {
+        let mut read = Drives::free(&[
+            ("h/s", Some(10 * GB)),
+            ("d/s", Some(12 * GB)),
+            ("e/s", Some(10 * GB)),
+        ]);
+        read.takes.insert(PathBuf::from("e/s/b2"), 50 * GB);
+        read
+    };
+    let fx = Fx::default();
+    assert_eq!(batch.at_check(read(), &fx), Elsewhere::Later);
+    assert_eq!(batch.at_check(read(), &fx), Elsewhere::Later);
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("e/s will once the takes there render"),
+        "{lines:?}"
+    );
+}
+
+/// Exports running on e have claimed most of its room: the clip goes to
+/// d, which has room after them.
+#[test]
+fn room_exports_have_claimed_is_not_counted_on() {
+    let batch = Batch::new();
+    let mut read = roomy();
+    read.exports.insert("e", 390 * GB);
+    let fx = Fx::default();
+    assert!(matches!(batch.at_check(read, &fx), Elsewhere::Moved(_)));
+    assert_eq!(batch.folder(1), PathBuf::from("d/s/b1"));
+}
+
+/// A clip whose drive can't be read (unplugged) records to one that can.
+#[test]
+fn a_clip_whose_drive_cannot_be_read_records_to_one_that_can() {
+    let batch = Batch::new();
+    let read = Drives::free(&[("h/s", None), ("d/s", Some(60 * GB)), ("e/s", None)]);
+    let fx = Fx::default();
+    let check = boundary_check(None, When::AtCheck, |readable| {
+        batch
+            .router(read, &fx, false)
+            .elsewhere(1, None, When::AtCheck, readable)
+    });
+    assert!(check.is_some());
+    assert_eq!(batch.folder(1), PathBuf::from("d/s/b1"));
+    let lines = fx.lines.borrow();
+    assert!(lines[0].contains("which can't be read now"), "{lines:?}");
+}
+
+/// AGR: the take's folder is made on the new drive with the link, and the
+/// empty one left behind goes.
+#[test]
+fn an_agr_clip_has_its_folder_made_there_and_the_old_one_removed() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    batch
+        .router(roomy(), &fx, true)
+        .elsewhere(1, None, When::AtCheck, true);
+    assert_eq!(
+        fx.prepared.borrow()[0],
+        (PathBuf::from("e/s"), Some(PathBuf::from("e/s/b1")))
+    );
+    assert_eq!(*fx.removed.borrow(), vec![PathBuf::from("h/s/b1")]);
+}
+
+/// A clip with no link of its own (its drive is fixed) never moves.
+#[test]
+fn a_clip_without_a_link_of_its_own_stays() {
+    let batch = Batch::new();
+    let mut blocks = two_blocks();
+    blocks[1].link = None;
+    *write_or_recover(&batch.blocks) = Arc::new(blocks);
+    let fx = Fx::default();
+    assert_eq!(batch.at_check(roomy(), &fx), Elsewhere::Stays);
+    assert!(fx.prepared.borrow().is_empty());
 }
 
 #[test]
@@ -262,7 +588,7 @@ fn a_moved_block_keeps_its_folder_name_on_the_new_drive() {
 fn look_check(decision: RoomDecision, free_bytes: u64) -> Check {
     Check {
         decision,
-        resume_bytes: 20 * GB,
+        resume_bytes: 40 * GB,
         needed_bytes: 20 * GB,
         free_bytes,
         next_clip_bytes: GB,
@@ -271,30 +597,100 @@ fn look_check(decision: RoomDecision, free_bytes: u64) -> Check {
     }
 }
 
-#[test]
-fn the_check_moves_a_clip_only_when_it_can_never_fit_its_drive() {
-    assert!(moves_at_check(&RoomDecision::CannotFit { short_bytes: GB }));
-    // Renders may free the room before the clip before ends: it stays.
-    assert!(!moves_at_check(&RoomDecision::Hold {
+fn hold() -> RoomDecision {
+    RoomDecision::Hold {
         short_bytes: GB,
         reclaimable_bytes: 10 * GB,
-    }));
-    assert!(!moves_at_check(&RoomDecision::Continue));
+    }
 }
 
 #[test]
-fn the_watcher_moves_a_clip_only_once_the_game_holds_for_it() {
-    let short = look_check(
-        RoomDecision::Hold {
-            short_bytes: GB,
-            reclaimable_bytes: 10 * GB,
-        },
-        19 * GB,
-    );
-    assert!(moves_while_watching(true, &short));
+fn the_check_sends_a_clip_elsewhere_only_when_it_can_never_fit_or_its_drive_is_unreadable() {
+    let never = look_check(RoomDecision::CannotFit { short_bytes: GB }, 19 * GB);
+    assert!(When::AtCheck.wants_another_drive(Some(&never)));
+    assert!(When::AtCheck.wants_another_drive(None));
+    // Renders may free the room before the clip before ends: it stays.
+    assert!(!When::AtCheck.wants_another_drive(Some(&look_check(hold(), 19 * GB))));
+    let fits = look_check(RoomDecision::Continue, 30 * GB);
+    assert!(!When::AtCheck.wants_another_drive(Some(&fits)));
+}
+
+#[test]
+fn the_watcher_sends_a_clip_elsewhere_only_once_the_game_holds_for_it() {
+    let held = When::Watching { held: true };
+    let recording = When::Watching { held: false };
+    let short = look_check(hold(), 19 * GB);
+    assert!(held.wants_another_drive(Some(&short)));
+    assert!(held.wants_another_drive(None));
     // The clip before still records: renders may free the room yet.
-    assert!(!moves_while_watching(false, &short));
+    assert!(!recording.wants_another_drive(Some(&short)));
+    assert!(!recording.wants_another_drive(None));
     // Room enough to go on: the hold releases where it is.
-    let roomy = look_check(RoomDecision::Continue, 30 * GB);
-    assert!(!moves_while_watching(true, &roomy));
+    let roomy = look_check(RoomDecision::Continue, 50 * GB);
+    assert!(!held.wants_another_drive(Some(&roomy)));
+}
+
+/// A held clip that moved goes on once it fits where it went, not after an
+/// extra clip's room; one moved at the check keeps the figure.
+#[test]
+fn a_clip_moved_while_held_goes_on_at_its_own_size() {
+    let there = || Elsewhere::Moved(Some(look_check(RoomDecision::Continue, 30 * GB)));
+    let held = boundary_check(
+        Some(look_check(hold(), 5 * GB)),
+        When::Watching { held: true },
+        |_| there(),
+    )
+    .unwrap();
+    assert_eq!(held.resume_bytes, 20 * GB);
+    assert!(held.resume());
+    let at_check = boundary_check(
+        Some(look_check(
+            RoomDecision::CannotFit { short_bytes: GB },
+            5 * GB,
+        )),
+        When::AtCheck,
+        |_| there(),
+    )
+    .unwrap();
+    assert_eq!(at_check.resume_bytes, 40 * GB);
+}
+
+/// A clip that can never fit its own drive while another will have room
+/// holds for it: the watcher then sends it there, rather than the batch
+/// stopping.
+#[test]
+fn a_clip_that_can_never_fit_holds_while_another_drive_will_have_room() {
+    let never = || {
+        look_check(
+            RoomDecision::CannotFit {
+                short_bytes: 3 * GB,
+            },
+            5 * GB,
+        )
+    };
+    let later = boundary_check(Some(never()), When::AtCheck, |_| Elsewhere::Later).unwrap();
+    assert_eq!(
+        later.decision,
+        RoomDecision::Hold {
+            short_bytes: 3 * GB,
+            reclaimable_bytes: 3 * GB
+        }
+    );
+    let stays = boundary_check(Some(never()), When::AtCheck, |_| Elsewhere::Stays).unwrap();
+    assert_eq!(
+        stays.decision,
+        RoomDecision::CannotFit {
+            short_bytes: 3 * GB
+        }
+    );
+}
+
+/// Nothing is looked for elsewhere when the clip suits its own drive.
+#[test]
+fn a_clip_that_suits_its_drive_never_looks_elsewhere() {
+    let fits = look_check(hold(), 5 * GB);
+    let check = boundary_check(Some(fits.clone()), When::AtCheck, |_| {
+        panic!("looked elsewhere")
+    });
+    assert_eq!(check, Some(fits));
 }

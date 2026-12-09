@@ -189,30 +189,110 @@ pub fn room_on(clips: usize, renders: usize, can_hold: bool) -> String {
     )
 }
 
-/// The next clip would not fit beside the one recording. `why` is
-/// [`room_hold_short_reclaimable`] or [`room_hold_short_past_takes`].
-/// A clip with no room on its drive moved to another capture drive before
-/// it started (#1489).
-pub fn room_clip_moved(
+/// The line a clip that records to another drive instead of its own gets
+/// (#1489): `why` says which of the three reasons sent it.
+fn room_clip_elsewhere(
+    clip: usize,
+    why: &str,
+    to: &str,
+    needed: impl Display,
+    free: impl Display,
+) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} {why}, so it records to {to} instead: it needs {needed} there and {to} has {free} free."
+    )
+}
+
+/// A clip that can never fit its drive, even once the takes there render,
+/// records to another (#1489).
+pub fn room_clip_never_fits_elsewhere(
     clip: usize,
     from: &str,
     to: &str,
     needed: impl Display,
     free: impl Display,
 ) -> String {
-    format!(
-        "[render-while-capturing] Clip {clip} has no room on {from} now, so it records to {to} instead: it needs {needed} there with the one recording now, and {to} has {free} free."
+    room_clip_elsewhere(
+        clip,
+        &format!("can never fit on {from}, even once the takes there render"),
+        to,
+        needed,
+        free,
     )
 }
 
-/// A clip with no room on its drive could not be moved to another (#1489):
-/// the batch holds for its own drive as before.
+/// The batch held for a clip's room on its drive; another drive has room
+/// for it now, so it records there (#1489).
+pub fn room_clip_held_elsewhere(
+    clip: usize,
+    from: &str,
+    to: &str,
+    needed: impl Display,
+    free: impl Display,
+) -> String {
+    room_clip_elsewhere(
+        clip,
+        &format!("is held for room on {from}, and another drive has it now"),
+        to,
+        needed,
+        free,
+    )
+}
+
+/// A clip's drive can't be read (unplugged, gone to sleep for good), so it
+/// records to another (#1489).
+pub fn room_clip_unreadable_elsewhere(
+    clip: usize,
+    from: &str,
+    to: &str,
+    needed: impl Display,
+    free: impl Display,
+) -> String {
+    room_clip_elsewhere(
+        clip,
+        &format!("was to record to {from}, which can't be read now"),
+        to,
+        needed,
+        free,
+    )
+}
+
+/// A clip that can never fit its drive waits for another drive's renders
+/// to free room there (#1489): the batch holds rather than stopping.
+pub fn room_clip_waits_for_drive(clip: usize, from: &str, to: &str) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} can never fit on {from}, and no capture drive has room for it now; {to} will once the takes there render, so the batch holds and the clip records there then."
+    )
+}
+
+/// No capture drive has room for a clip now or once renders finish (#1489):
+/// `roomiest` is the drive with the most free, with what it has and what the
+/// clip needs there; `None` when no other drive can be read.
+pub fn room_clip_no_drive(
+    clip: usize,
+    from: &str,
+    roomiest: Option<(String, String, String)>,
+) -> String {
+    match roomiest {
+        Some((drive, free, needed)) => format!(
+            "[render-while-capturing] Clip {clip} can't record to {from}, and no other capture drive has room for it now or once its renders finish: the roomiest, {drive}, has {free} free and the clip needs {needed} there."
+        ),
+        None => format!(
+            "[render-while-capturing] Clip {clip} can't record to {from}, and no other capture drive can be read."
+        ),
+    }
+}
+
+/// A clip could not be pointed at another drive (#1489): that drive is not
+/// tried again for it; the next with room is.
 pub fn room_clip_move_failed(clip: usize, from: &str, to: &str, e: impl Display) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} has no room on {from} now, and could not be moved to {to} ({e}): it stays on {from}."
+        "[render-while-capturing] Clip {clip} could not record to {to} instead of {from} ({e}); {to} is not tried again for it."
     )
 }
 
+/// The next clip would not fit beside the one recording. `why` is
+/// [`room_hold_short_reclaimable`] or [`room_hold_short_past_takes`].
 pub fn room_holding_after_clip(
     clip: usize,
     needed: impl Display,
@@ -423,11 +503,16 @@ pub fn room_idle_reason(clip: usize, drive: &str, short: impl Display) -> String
     )
 }
 
-/// Added to a stopped batch's reason: each clip's drive is fixed when the
-/// batch is planned, so the clips left only move by starting it again
-/// (#1438).
+/// Added to a stopped batch's reason when its clips keep the drives the
+/// plan gave them: starting it again plans the clips left onto drives with
+/// room (#1438).
 pub const ROOM_REPLAN_HINT: &str =
     "; starting the batch again plans the clips left onto drives that have room";
+
+/// Added to a stopped batch's reason when each clip could record to any
+/// capture drive (#1489): none had room, so starting again finds none
+/// either until room is made.
+pub const ROOM_NO_DRIVE_HINT: &str = "; no capture drive had room for it, so free space on one (or add a capture folder on another drive) before starting the batch again";
 
 /// The batch stops before a clip because there is no room.
 pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {

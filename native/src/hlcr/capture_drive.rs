@@ -1,6 +1,6 @@
-//! Render While Capturing (#1489): which capture drive a clip records to,
-//! picked when the clip before it starts rather than fixed when the batch is
-//! planned.
+//! Render While Capturing (#1489): which capture drive a clip records to
+//! when it can't record to the one the plan gave it: it can never fit there,
+//! the batch holds for its room, or that drive can't be read.
 //!
 //! Renders delete takes as the batch runs, so the room on each capture drive
 //! changes clip by clip in ways the plan at batch start (#1480) can only
@@ -38,18 +38,19 @@ impl DriveRoom {
 /// The drive, an index into `drives`, the clip goes to.
 ///
 /// `current`, the drive the clip is on now (the plan's, or one picked for it
-/// before), while the clip fits there: a batch whose plan works records as
-/// planned. Else the drive with the most room left after the clip, the first
+/// before; `None` when it is none of `drives`), while the clip fits there: a
+/// batch whose plan works records as planned. Else the drive with the most room left after the clip, the first
 /// in `drives` order on a tie, so the next clips have the most room too and
 /// the same free space always picks the same drive. `None` when the clip fits
 /// on no drive: the batch then holds for `current` as it did before (#1444).
 /// A drive whose room can't be read (`None`) is never picked.
-pub fn pick_drive(current: usize, drives: &[Option<DriveRoom>]) -> Option<usize> {
-    if drives
-        .get(current)
-        .copied()
-        .flatten()
-        .is_some_and(|room| room.fits())
+pub fn pick_drive(current: Option<usize>, drives: &[Option<DriveRoom>]) -> Option<usize> {
+    if let Some(current) = current
+        && drives
+            .get(current)
+            .copied()
+            .flatten()
+            .is_some_and(|room| room.fits())
     {
         return Some(current);
     }
@@ -80,7 +81,7 @@ mod tests {
     fn a_clip_that_fits_its_planned_drive_stays_there() {
         // Even with far more room elsewhere: the plan holds while it works.
         let drives = [room(200, 150), room(2000, 150)];
-        assert_eq!(pick_drive(0, &drives), Some(0));
+        assert_eq!(pick_drive(Some(0), &drives), Some(0));
     }
 
     #[test]
@@ -92,13 +93,13 @@ mod tests {
             room(900, 150),
             room(300, 150),
         ];
-        assert_eq!(pick_drive(0, &drives), Some(2));
+        assert_eq!(pick_drive(Some(0), &drives), Some(2));
     }
 
     #[test]
     fn equal_room_picks_the_first_drive_in_folder_order() {
         let drives = [room(100, 150), room(500, 150), room(500, 150)];
-        assert_eq!(pick_drive(0, &drives), Some(1));
+        assert_eq!(pick_drive(Some(0), &drives), Some(1));
     }
 
     #[test]
@@ -106,31 +107,32 @@ mod tests {
         // The second drive has more free, but the clip recording now writes
         // there too, so it is left with less.
         let drives = [room(100, 150), room(600, 450), room(400, 150)];
-        assert_eq!(pick_drive(0, &drives), Some(2));
+        assert_eq!(pick_drive(Some(0), &drives), Some(2));
     }
 
     #[test]
     fn exactly_enough_fits() {
         let drives = [room(149, 150), room(150, 150)];
-        assert_eq!(pick_drive(0, &drives), Some(1));
+        assert_eq!(pick_drive(Some(0), &drives), Some(1));
     }
 
     #[test]
     fn no_drive_with_room_picks_none() {
         let drives = [room(100, 150), room(140, 150)];
-        assert_eq!(pick_drive(0, &drives), None);
+        assert_eq!(pick_drive(Some(0), &drives), None);
     }
 
     #[test]
     fn a_drive_that_cannot_be_read_is_never_picked() {
         let drives = [room(100, 150), None, room(200, 150)];
-        assert_eq!(pick_drive(0, &drives), Some(2));
-        assert_eq!(pick_drive(1, &drives), Some(2));
-        assert_eq!(pick_drive(0, &[room(100, 150), None]), None);
+        assert_eq!(pick_drive(Some(0), &drives), Some(2));
+        assert_eq!(pick_drive(Some(1), &drives), Some(2));
+        assert_eq!(pick_drive(Some(0), &[room(100, 150), None]), None);
     }
 
     #[test]
-    fn a_current_drive_past_the_list_still_picks_from_the_rest() {
-        assert_eq!(pick_drive(5, &[room(300, 150)]), Some(0));
+    fn a_clip_on_none_of_the_drives_picks_from_them_all() {
+        assert_eq!(pick_drive(None, &[room(100, 150), room(300, 150)]), Some(1));
+        assert_eq!(pick_drive(None, &[room(100, 150)]), None);
     }
 }

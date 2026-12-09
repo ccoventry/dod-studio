@@ -30,6 +30,9 @@ pub(super) trait RoomDrive {
     fn policy(&self) -> CleanupPolicy;
     /// An export folder is on `volume`.
     fn exports_on(&self, volume: &str) -> bool;
+    /// What the exports running now have claimed on `volume`: room a clip
+    /// sent there from another drive would compete for (#1489).
+    fn exports_reserved_on(&self, volume: &str) -> u64;
     /// What the take at `folder` holds on disk: a walk of every file in it.
     fn take_bytes(&self, folder: &Path) -> u64;
     /// The take's rows in the Render tab.

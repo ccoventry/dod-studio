@@ -17,6 +17,10 @@
 //!   would still leave it short, or nothing is rendering any more): the batch
 //!   is cancelled at the boundary, with what was recorded kept, rather than
 //!   filling the drive.
+//! - **The next clip can't record to its drive** (it can never fit there,
+//!   the batch holds for its room, or the drive can't be read) and each clip
+//!   has a folder link of its own: it records to the capture drive with the
+//!   most room instead, before it starts (#1489, `capture_room_route.rs`).
 //!
 //! Only a batch the hook DLL runs (Seek Between Clips) can hold: a patched
 //! batch still renders as it goes, but can't wait.
@@ -155,10 +159,13 @@ struct State {
     checking: bool,
     /// A clip started since the worker last took a boundary to check.
     check_wanted: bool,
-    /// The batch's end is being handled: no clip moves to another drive
-    /// after this (#1489), so nothing rewrites the manifest file once the
-    /// end's outcome is going into it.
+    /// The batch's end is being handled: no clip changes drive after this
+    /// (#1489), so nothing rewrites the manifest file once the end's outcome
+    /// is going into it.
     routes_closed: bool,
+    /// Route lines each clip has had (`route::RouteNote`), each said once,
+    /// and the drives that failed for it, never tried again.
+    route_notes: std::collections::HashSet<(usize, route::RouteNote)>,
 }
 
 /// Whether a room check that wants a hold may start one ([`State::begin_hold`]).
@@ -383,16 +390,19 @@ pub(crate) struct CaptureRoom {
     session_id: String,
     capture_fps: i32,
     capture_mode: String,
-    /// The batch's blocks as each clip's drive stands now: a clip moved to
+    /// The batch's blocks as each clip's drive stands now: a clip sent to
     /// another drive before it started (#1489) has its new folder here.
     /// Swapped whole under the state lock (`route`), read as a snapshot.
     blocks: RwLock<Arc<Vec<RoomBlock>>>,
-    /// The capture drives a clip can move to (#1489), one per volume.
+    /// The capture drives a clip can be sent to (#1489), one per volume.
     drives: Vec<route::CaptureDrive>,
-    /// The batch's manifest (`CaptureManager::last_manifest`): a moved clip's
-    /// new folder goes in, and into its file, so take verification and a
+    /// The batch's manifest (`CaptureManager::last_manifest`): a clip's new
+    /// folder goes in, and into its file, so take verification and a
     /// catch-up after a restart look for the take where it is (#1489).
     manifest: Arc<Mutex<Option<crate::capture_manager::CaptureManifest>>>,
+    /// Held while a clip's drive changes, until its manifest file is
+    /// written (`route::Router::moving`).
+    moving: Mutex<()>,
     /// True asks the hook batch to hold (`capture_engine` sends it).
     pub hold: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
@@ -527,6 +537,10 @@ impl room_check::RoomDrive for AppDrive<'_> {
         export_volumes(self.0).iter().any(|v| v == volume)
     }
 
+    fn exports_reserved_on(&self, volume: &str) -> u64 {
+        self.0.state::<RenderManager>().exports_reserved_on(volume)
+    }
+
     fn take_bytes(&self, folder: &Path) -> u64 {
         folder_bytes(folder)
     }
@@ -589,6 +603,7 @@ impl CaptureRoom {
             blocks: RwLock::new(Arc::new(blocks)),
             drives,
             manifest,
+            moving: Mutex::new(()),
             session_id,
             capture_fps,
             capture_mode,
@@ -841,21 +856,21 @@ impl room_start::StartEnv for AfterClip {
     }
 
     /// The clip recording now (block `next - 1`) only takes room from the
-    /// next one's drive when it records there too. When the next clip can
-    /// never fit its drive, it moves to the capture drive with the most
-    /// room, if one has it and it hasn't started (#1489): the check is
-    /// then that drive's (`route::moves_at_check`).
+    /// next one's drive when it records there too. A next clip that can
+    /// never fit its drive, or whose drive can't be read, records to the
+    /// capture drive with the most room instead, if one has it (#1489,
+    /// `route::boundary_check`): the check is then that drive's.
     fn measure(&self, next: usize) -> Option<Check> {
         let room = &self.0;
         let writing = next.checked_sub(1).map_or(0, |recording| {
             room.writes_to_drive_of(&room.lock(), recording, next)
         });
-        let check = room.measure(next, writing)?;
-        if !route::moves_at_check(&check.decision) {
-            return Some(check);
-        }
-        let recording = next.checked_sub(1).and_then(|r| room.recording_writes(r));
-        Some(room.move_if_short(next, recording, false).unwrap_or(check))
+        let own = room.measure(next, writing);
+        route::boundary_check(own, route::When::AtCheck, |own_readable| {
+            let recording = next.checked_sub(1).and_then(|r| room.recording_writes(r));
+            room.router()
+                .elsewhere(next, recording, route::When::AtCheck, own_readable)
+        })
     }
 
     /// Only renders of takes on that drive free its room: they go first.
@@ -968,14 +983,13 @@ impl WatchEnv for CaptureRoom {
         let writing = recording.map_or(0, |(i, estimate)| {
             estimate.saturating_sub(folder_bytes(&self.blocks()[i].folder))
         });
-        // Held and still short: another drive the clip fits on now takes
-        // it instead (#1489).
-        let check = match self.measure(next, writing) {
-            Some(check) if route::moves_while_watching(held, &check) => {
-                Some(self.move_if_short(next, None, true).unwrap_or(check))
-            }
-            other => other,
-        };
+        // Held and still short (or its drive unreadable): another drive the
+        // clip fits on now takes it instead (#1489). Nothing records while
+        // held, so nothing else writes there.
+        let when = route::When::Watching { held };
+        let check = route::boundary_check(self.measure(next, writing), when, |own_readable| {
+            self.router().elsewhere(next, None, when, own_readable)
+        });
         Look {
             held,
             settling,
@@ -1058,7 +1072,7 @@ impl WatchEnv for CaptureRoom {
         let folder = self.blocks()[next].folder.clone();
         let drive = drive_label(&folder);
         let why = stuck_reason(next + 1, &drive, why)
-            + crate::messages::capture::ROOM_REPLAN_HINT
+            + stop_hint(&self.blocks()[next])
             + &self.partial_on_drive(next)
             + &windows_drive_note(&folder);
         // Under the state lock, which `finish` takes to end the batch: a
@@ -1165,8 +1179,7 @@ fn block_headroom(folder: &Path) -> u64 {
 
 /// The note a stopped batch adds when the block at `folder` is on the Windows
 /// drive and the setting raised its headroom (#1430), so the player knows
-/// which setting held it; empty otherwise. The batch's blocks were routed when
-/// it was planned, so a clip can't move to another drive mid-batch.
+/// which setting held it; empty otherwise.
 fn windows_drive_note(folder: &Path) -> String {
     let headroom = native::sys::disk::MIN_DRIVE_HEADROOM_BYTES;
     if block_headroom(folder) > headroom {
@@ -1175,6 +1188,17 @@ fn windows_drive_note(folder: &Path) -> String {
         )
     } else {
         String::new()
+    }
+}
+
+/// What a batch stopped for room adds to its reason: how the clips left
+/// can still be captured. A clip with a link of its own (#1489) already
+/// looked at every capture drive, so starting again finds no other.
+fn stop_hint(block: &RoomBlock) -> &'static str {
+    if block.link.is_some() {
+        crate::messages::capture::ROOM_NO_DRIVE_HINT
+    } else {
+        crate::messages::capture::ROOM_REPLAN_HINT
     }
 }
 

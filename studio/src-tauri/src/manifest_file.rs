@@ -7,8 +7,9 @@
 // once the process is gone nothing of it was left behind, so an unmatched take
 // or an ordering bug could not be looked into after the fact.
 //
-// Written twice per batch: once when the batch is planned (`outcome:
-// "planned"`, no verdicts), and again when it ends (`"complete"`,
+// Written when the batch is planned (`outcome: "planned"`, no verdicts),
+// again as `"planned"` each time Render While Capturing sends a clip to
+// another capture drive (#1489), and once more when it ends (`"complete"`,
 // `"cancelled"`, `"stopped"` (the app stopped it for lack of room), or `"error"`,
 // with each block's verification verdict once the game ran). A batch that
 // ends before its game starts rewrites it as `"cancelled"` or `"error"` with

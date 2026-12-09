@@ -100,29 +100,48 @@ pub(super) fn make_route_junctions(
 }
 
 /// Whether this batch routes each clip live (#1489): each block is written
-/// through a link of its own ([`take_link_name`]) that Studio points at the
-/// capture drive it picks for the clip when the clip before it starts,
-/// rather than through its planned drive's `_route_<N>`.
+/// through a link of its own ([`take_link_name`]) that Studio may point at
+/// another capture drive before the clip starts, rather than through its
+/// planned drive's `_route_<N>`.
 ///
 /// Only with Render While Capturing, whose renders free room on the drives
-/// as the batch runs, and not in OBS mode, which records outside HLAE's
-/// movie path. It needs a capture folder, and every capture folder that
-/// exists must take a link from beside `hl.exe` (a network share can't): a
-/// test link is made and removed for each. When one can't, the batch keeps
-/// the per-drive links and says so.
+/// as the batch runs, when the hook runs the batch (only it can hold for
+/// room; a patched batch never moves a clip), and not in OBS mode, which
+/// records outside HLAE's movie path. Decided before any clip is routed, so
+/// a batch that can't have the links builds exactly as without them, never
+/// fails for them: every capture folder must be there or be made, and take
+/// a link from beside `hl.exe` (a network share can't; a test link is made
+/// and removed for each), and nothing but our own links may have a clip
+/// link's name there ([`TAKE_LINK_PREFIX`]; run after
+/// [`remove_take_links`], so what is left is not a link). When one of those
+/// fails, the batch keeps the per-drive links and the log says why.
 pub(super) fn live_routes(config: &PatcherConfig, game_root: &std::path::Path) -> bool {
     if !config.render_while_capturing
+        || !config.hook_runs_batch
         || config.capture_mode == crate::patch::CaptureMode::Obs
         || config.capture_directories.is_empty()
     {
         return false;
     }
+    if let Some(entry) = take_link_names_in(game_root).into_iter().next() {
+        crate::log_markdown(&crate::messages::live_routes_off_in_the_way(
+            entry.display(),
+        ));
+        return false;
+    }
     let probe = game_root.join(format!("{TAKE_LINK_PREFIX}probe"));
-    for dir in config.capture_directories.iter().filter(|d| d.is_dir()) {
-        let _ = crate::sys::junction::remove(&probe);
+    for dir in &config.capture_directories {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            crate::log_markdown(&crate::messages::live_routes_off_no_folder(
+                dir.display(),
+                e,
+            ));
+            return false;
+        }
         let made = crate::sys::junction::create(&probe, dir)
             .and_then(|()| crate::sys::junction::remove(&probe));
         if let Err(e) = made {
+            let _ = crate::sys::junction::remove(&probe);
             crate::log_markdown(&crate::messages::live_routes_off(dir.display(), e));
             return false;
         }
@@ -130,18 +149,40 @@ pub(super) fn live_routes(config: &PatcherConfig, game_root: &std::path::Path) -
     true
 }
 
+/// Every entry beside `hl.exe` in `game_root` with a clip link's name
+/// ([`TAKE_LINK_PREFIX`]), link or not.
+fn take_link_names_in(game_root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(game_root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(TAKE_LINK_PREFIX)
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
 /// Makes each block's own link beside `hl.exe` (`route_link`), pointing at
 /// its planned drive's session folder (its take folder's parent, made if
 /// missing): where its take goes unless Studio picks another drive before
-/// it starts (#1489). Errors, naming the link, when one can't be made: the
-/// game would then write that take into a plain folder of that name beside
-/// `hl.exe`.
+/// it starts (#1489). [`live_routes`] checked the folders and names first,
+/// so this fails only on a race (the game's folder changed meanwhile); the
+/// error then names the folder or link.
 pub(super) fn make_take_links(jobs: &[PatchJob]) -> std::io::Result<()> {
     for block in jobs.iter().flat_map(|j| j.blocks.iter()) {
         let (Some(link), Some(session)) = (&block.route_link, block.take_folder.parent()) else {
             continue;
         };
-        std::fs::create_dir_all(session)?;
+        std::fs::create_dir_all(session).map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                crate::messages::take_link_folder_failed(session.display(), &e),
+            )
+        })?;
         crate::sys::junction::create(link, session).map_err(|e| {
             std::io::Error::new(
                 e.kind(),
@@ -157,24 +198,32 @@ pub(super) fn make_take_links(jobs: &[PatchJob]) -> std::io::Result<()> {
 /// left behind when the next one starts. Only links go: a real folder of
 /// that name is left alone.
 pub fn remove_take_links(game_root: &std::path::Path) {
-    let Ok(entries) = std::fs::read_dir(game_root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let ours = entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(TAKE_LINK_PREFIX);
-        if ours
-            && crate::sys::junction::is_junction(&path)
+    for path in take_link_names_in(game_root) {
+        if crate::sys::junction::is_junction(&path)
             && let Err(e) = crate::sys::junction::remove(&path)
         {
-            crate::log_markdown(&crate::messages::cleanup_pool_junction_failed(
-                path.display(),
-                e,
-            ));
+            crate::log_markdown(&crate::messages::take_link_remove_failed(path.display(), e));
         }
+    }
+}
+
+/// Removes a batch's clip links ([`remove_take_links`]) when dropped: from
+/// the moment the batch is built, so a batch that ends before its game
+/// starts (a copy fails, the user cancels) leaves none beside `hl.exe`. The
+/// workspace's own guard removes them too once the game has run; the second
+/// removal finds nothing.
+pub struct TakeLinksGuard(std::path::PathBuf);
+
+impl TakeLinksGuard {
+    /// Guards the links of a batch built from `config`.
+    pub fn new(config: &PatcherConfig) -> Self {
+        Self(super::game_root(config))
+    }
+}
+
+impl Drop for TakeLinksGuard {
+    fn drop(&mut self) {
+        remove_take_links(&self.0);
     }
 }
 

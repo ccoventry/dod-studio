@@ -18,7 +18,8 @@ use crate::capture_manager::{
     CaptureManifest, VerifiedBlock, record_capture_settings, verify_capture_takes_settling,
 };
 use crate::catch_up_takes::{
-    apply_console_log, apply_obs_take_states, apply_unfinished_takes, read_console_log,
+    apply_console_log, apply_obs_take_states, apply_unfinished_takes, find_moved_takes,
+    read_console_log,
 };
 use native::log_markdown;
 use serde::Serialize;
@@ -83,10 +84,11 @@ fn catchable_in(dir: &Path) -> Vec<CaptureManifest> {
 /// game was recording when it closed (`catch_up_takes`).
 fn catch_up_one(
     dir: &Path,
-    manifest: CaptureManifest,
+    mut manifest: CaptureManifest,
     log: Option<&str>,
     log_path: &Path,
 ) -> CaughtUpBatch {
+    find_moved_takes(&mut manifest);
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
     apply_console_log(&manifest, &mut blocks, log, log_path);

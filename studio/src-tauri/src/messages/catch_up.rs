@@ -43,6 +43,15 @@ pub fn cut_short_because(
 
 // ── batch_catch_up.rs ────────────────────────────────────────────────────
 
+/// Takes a session that ran while Studio was closed recorded on another
+/// capture drive than its manifest file says: a clip sent there just before
+/// Studio closed (#1489).
+pub fn moved_takes_found(session: impl Display, count: usize) -> String {
+    format!(
+        "[batch-catch-up] session {session}: {count} take(s) were not where the manifest said; found them on another capture drive of the batch"
+    )
+}
+
 /// What a session that ran while Studio was closed left on disk.
 pub fn session_ran_while_closed(session: impl Display, captured: usize, total: usize) -> String {
     format!(
