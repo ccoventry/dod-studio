@@ -8,12 +8,13 @@ you like and only plain notes after it (no second table, stray row, list or code
     | # | Finding | Severity | Outcome |
     |---|---|---|---|
     | 1 | Newest comment picked wrong | high | Fixed in 1a2b3c4: sorts by time, test test_newest |
-    | 2 | Bot comments count | low | Filed #1700 |
+    | 2 | The release script's date is wrong (unrelated, since #1500) | low | Filed #1700 |
     | 3 | A typo in the review report | nit | No effect: the typo is in the report, not the repo |
 
 Every cell is filled, and every Outcome is one of `Fixed in <commit>: <what>` (several
 commits as `Fixed in <a>, <b>: <what>`; each must be one of the PR's commits when the caller
-passes them), `Filed #<n>` or `No effect: <reason of three words or more>`. A severity or
+passes them), `Filed #<n>` or `No effect: <reason of three words or more>`. `Filed #1909` and a `No effect:` that says it is waiting are refused: a step still to run
+is `Waiting: ...`, which is no outcome. A severity or
 placeholder word ("low", "nit", "owner's call", "TBD") is not an outcome, nor a reason.
 Only issue comments count (review bodies never: GitHub does not say whether a review is
 hidden), by the repo's owner, members and collaborators, and never hidden (minimized) ones.
@@ -37,6 +38,9 @@ HEX = re.compile(r"[0-9a-f]{7,40}", re.IGNORECASE)
 PLACEHOLDER_REASONS = frozenset({"nit", "low", "medium", "high", "tbd", "todo", "owner's call", "owners call",
                                  "n/a", "none", "-", "later", "see above", "wording"})
 MIN_REASON_WORDS = 3
+# A test step put on #1909 or still waiting is not run, so it is no outcome (CLAUDE.md, "Test steps run before merge").
+FILED_CHECKLIST = re.compile(r"filed #1909(?!\d)", re.IGNORECASE)
+WAITING_REASON = re.compile(r"\b(waiting|waits?|in-front|in front|1909)\b", re.IGNORECASE)
 OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason>`"
 # A heading someone meant as this one: any level, any case, any spacing, on any line.
 LOOSE_HEADING = re.compile(r"^\s*#{1,6}\s*review findings\b", re.IGNORECASE | re.MULTILINE)
@@ -144,6 +148,8 @@ def outcome_problem(cell, commits=None):
                 if not any(full.lower().startswith(short.lower()) for full in commits):
                     return f"Outcome names commit {short}, which is not one of this PR's commits"
         return None
+    if FILED_CHECKLIST.match(cell):
+        return "`Filed #1909` is not an outcome: a test step still to run is `Waiting: ...` and the PR waits"
     if FILED.match(cell):
         return None
     no_effect = NO_EFFECT.match(cell)
@@ -151,6 +157,8 @@ def outcome_problem(cell, commits=None):
         reason = no_effect.group(1).strip().rstrip(".").strip()
         if reason.lower() in PLACEHOLDER_REASONS or len(reason.split()) < MIN_REASON_WORDS:
             return f"`No effect:` needs a reason of {MIN_REASON_WORDS} words or more, not a severity or placeholder"
+        if WAITING_REASON.search(reason):
+            return "`No effect:` cannot be a step that is waiting or on #1909's list: run it first"
         return None
     return f"Outcome is not {OUTCOME_HELP}"
 

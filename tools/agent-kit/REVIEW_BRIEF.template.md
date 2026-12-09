@@ -17,7 +17,7 @@ READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUD
   write "left for the owner's call" or "fine to leave"; if it needs the owner's decision, give the question in one line, the options and your recommendation, ready to go on the standing list #1936.
 - **A finding about the PR's own change is fixed or tested in the PR**, never proposed as "file it" or
   "do it later": a PR does not merge with its own bug or test deferred. Mark clearly any finding that is
-  an unrelated, pre-existing bug the PR did not cause; only those may be filed as new issues.
+  an unrelated problem the PR did not cause (a bug, a stale doc or a missing test in code it did not touch); only those may be filed as new issues (CLAUDE.md, "A PR merges only once...").
 - **Each finding:** a number, where (file and line), the scenario that goes wrong, severity
   (high / medium / low / nit), confidence, how it was verified (read, probe, test, mutation), and
   the fix you propose, with the test that would catch it.
