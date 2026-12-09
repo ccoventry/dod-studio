@@ -740,7 +740,7 @@ fn every_test_runs_on_a_thread_of_its_own() {
     );
 }
 
-fn mock_config_in(tag: &str) -> PatcherConfig {
+pub(super) fn mock_config_in(tag: &str) -> PatcherConfig {
     let folder = Scratch::new(format_args!("test_{tag}"));
     let root = folder.to_path_buf();
     GAME_FOLDERS.with(|kept| kept.borrow_mut().push(folder));
