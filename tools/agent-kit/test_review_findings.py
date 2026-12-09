@@ -49,6 +49,31 @@ class OutcomeTests(unittest.TestCase):
             with self.subTest(cell=cell):
                 self.assertIn("Outcome is not", row(f"| 1 | a | low | {cell} |"))
 
+    def test_a_step_filed_on_1909_or_waiting_is_not_an_outcome(self):
+        self.assertIn("not an outcome", row("| 1 | a | low | Filed #1909 |"))
+        self.assertIn("not an outcome", row("| 1 | a | low | filed #1909: step 3 |"))
+        self.assertIsNone(row("| 1 | a | low | Filed #19090 |"))
+        for cell in ("No effect: waits on the in-front list", "No effect: waiting for the owner",
+                     "No effect: still open here", "No effect: not yet run on POST", "No effect: not run yet, owner step",
+                     "No effect: pending the owner's test", "No effect: awaiting the owner",
+                     "No effect: deferred to the owner", "No effect: owner will run it",
+                     "No effect: on #1909's in-front list"):
+            with self.subTest(cell=cell):
+                self.assertIn("cannot start by saying", row(f"| 1 | a | low | {cell} |"))
+        for cell in ("Waiting: #1909 in-front list, step 3", "Waiting: #1936 \"Should the key repeat\""):
+            with self.subTest(cell=cell):
+                self.assertIn("Outcome is not", row(f"| 1 | a | low | {cell} |"))
+
+    def test_a_finished_row_may_use_the_word_waits(self):
+        for cell in ("ran on POST, the loading bar no longer waits at 0%", "the worker waits on the same lock before and after",
+                     "ran on PRE, the game was not waiting for input", "ran it, the menu is still open after ESC as it should be",
+                     "the function is to be run only by tests", "ran on PRE after waiting for the game lock, seek landed"):
+            with self.subTest(cell=cell):
+                self.assertIsNone(row(f"| 1 | a | low | No effect: {cell} |"))
+
+    def test_a_step_that_ran_may_mention_the_in_front_list(self):
+        self.assertIsNone(row("| 1 | a | low | No effect: ran on PRE from #1909's in-front list, kill feed showed |"))
+
     def test_placeholder_reasons_and_issue_zero_are_refused(self):
         for cell in ("No effect: nit", "No effect: low", "No effect: TBD", "No effect: owner's call",
                      "No effect: -", "No effect: wording only"):
