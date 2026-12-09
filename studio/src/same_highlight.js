@@ -293,7 +293,7 @@ function modifiedSecs(demo) {
 
 /** True when the demo plays as it is: not damaged partway (#811), not
  *  missing from disk (#21), and with its camera data (#1134). */
-export function plays(demo) {
+function plays(demo) {
   return !demo.damage && !demo.missing && demo.no_camera_data !== true;
 }
 

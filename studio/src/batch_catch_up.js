@@ -214,6 +214,7 @@ export function createBatchCatchUp({
 
   /** Run once at startup, before any batch of this Studio's own. */
   async function start() {
+    applying += 1;
     // Listening before asking: the game can close between the backend's look
     // and its reply, so the event may come first, and then there is nothing
     // left to wait for.
@@ -228,7 +229,6 @@ export function createBatchCatchUp({
       console.error(`Failed to register ${CATCH_UP_EVENT} listener:`, err);
       return false;
     });
-    applying += 1;
     try {
       const found = await io.catchUp();
       if (found?.waiting_for_game && listening && !checkedAfterGame) {

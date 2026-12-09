@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame } from './batch_catch_up.js';
+import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from './batch_catch_up.js';
 import { streakUid } from './take_index.js';
 import { captureOf } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
@@ -294,6 +294,27 @@ describe('createBatchCatchUp', () => {
     const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
     await c.start();
     expect(isBatchStillRunningInGame()).toBe(false);
+  });
+
+  it('is pending from the first question to the backend until the clips are marked (#1963)', async () => {
+    const seen = [];
+    const resume = { ...fakeResume(), offer: vi.fn(async () => { seen.push(isCatchUpPending()); }) };
+    const d = demos();
+    const io = fakeIo({ catchUp: vi.fn(async () => { seen.push(isCatchUpPending()); return { batches: [batch(d)], waiting_for_game: false }; }) });
+    const c = createBatchCatchUp({ resume, getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    const done = c.start();
+    expect(isCatchUpPending()).toBe(true);
+    await done;
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(Boolean)).toBe(true);
+    expect(isCatchUpPending()).toBe(false);
+  });
+
+  it('is not pending after a check that failed', async () => {
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(),
+      io: fakeIo({ catchUp: vi.fn(async () => { throw new Error('no'); }) }) });
+    await c.start();
+    expect(isCatchUpPending()).toBe(false);
   });
 
   it('does not hold Start when it could not listen for the end of the wait', async () => {

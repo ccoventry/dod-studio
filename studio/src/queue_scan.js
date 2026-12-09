@@ -402,10 +402,10 @@ export function createQueueScan({
   // The identical copies whose demo still has a row. One whose demo was just
   // left out or replaced (#1963) isn't offered in that row's place; it is only logged.
   function copiesOfQueued(copies) {
-    const queued = new Set(getDemos());
-    const orphaned = copies.filter((c) => !queued.has(c.sameAs));
+    const queued = new Set(getDemos().map((d) => d.path));
+    const orphaned = copies.filter((c) => !queued.has(c.sameAs.path));
     if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));
-    return copies.filter((c) => queued.has(c.sameAs));
+    return copies.filter((c) => queued.has(c.sameAs.path));
   }
 
   // Native Demo Files Ingestion (+ Add Demo Files)

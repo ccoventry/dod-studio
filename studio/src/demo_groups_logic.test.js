@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   DECISION, arrangeQueueRows, decisionsToSave, foundSetOf, groupOf, groupView, isSetWhole,
-  normalizeDemoGroups, previewPartOf, reconcile, setId, setsToOffer, splitSets, withDecision,
+  normalizeDemoGroups, previewPartOf, reconcile, setId, setsToOffer, splitSets, withDecision, withPartReplaced,
 } from './demo_groups_logic.js';
 
 const demo = (n, extra = {}) => ({ path: `C:/demos/p${n}.dem`, name: `p${n}.dem`, file_key: `100${n}-abc${n}`, ...extra });
@@ -78,6 +78,21 @@ describe('withDecision', () => {
     let d = withDecision([], grouped(1, 2), DECISION.GROUPED);
     d = withDecision(d, grouped(3, 4), DECISION.NEVER);
     expect(d).toHaveLength(2);
+  });
+});
+
+describe('withPartReplaced', () => {
+  it('puts the staying copy in the place of the part that left (#1963)', () => {
+    const d = withDecision([], grouped(1, 2), DECISION.GROUPED);
+    const after = withPartReplaced(d, demo(2), demo(5));
+    expect(after[0]).toMatchObject({ keys: [key(1), key(5)], paths: [demo(1).path, demo(5).path] });
+    expect(d[0].keys).toEqual([key(1), key(2)]);
+  });
+
+  it('changes nothing when the copy is already a part, or the demo is in no group', () => {
+    const d = withDecision([], grouped(1, 2), DECISION.GROUPED);
+    expect(withPartReplaced(d, demo(2), demo(1))).toBe(d);
+    expect(withPartReplaced(d, demo(7), demo(8))).toEqual(d);
   });
 });
 
