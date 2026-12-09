@@ -211,6 +211,32 @@ fn a_spectating_recorder_does_not_walk() {
 }
 
 #[test]
+fn a_recorder_who_spectates_then_joins_a_team_walks_only_after() {
+    let mut state = tracked_state(&[(0, "me", Team::Allies)]);
+    state.players[0].team = Some(Team::Spectators);
+    state.pov_player_index = Some(0);
+    // 100 messages 10 ms apart, 8 units each; the player joins at message 50.
+    for i in 0..100u64 {
+        if i == 50 {
+            state.players[0].team = Some(Team::Allies);
+        }
+        state.current_time.viewdemo_offset = Duration::from_millis(1000 + 10 * i);
+        let sequence = i as i32 + 1;
+        let fields = at(8.0 * i as f32, 0.0, 0.0);
+        let message = if i == 0 {
+            client_data(None, fields)
+        } else {
+            client_data(Some(sequence - 1), fields)
+        };
+        snapshot(&mut state, sequence, message);
+    }
+    finish(&mut state);
+    // The first sighting as a player starts the walk; 49 steps of 8 follow.
+    assert_eq!(state.players[0].travel.distance, 8.0 * 49.0);
+    assert!((state.players[0].travel.seconds - 0.49).abs() < 1e-4);
+}
+
+#[test]
 fn the_recorders_entity_and_client_data_at_one_moment_count_once() {
     let mut state = tracked_state(&[(0, "a", Team::Allies), (1, "me", Team::Axis)]);
     state.pov_player_index = Some(1);
