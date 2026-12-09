@@ -31,7 +31,7 @@ One area per review. The next review takes the area that has gone longest withou
    - **Timed R&D spike:** an `[R&D]` issue with a measured test and a time box, for an alternative that looks better but isn't proven.
    - **Switch:** only when an earlier spike or measurement already proved it. Research alone never switches anything.
 
-The owner gets the recommendation as one question they can answer in a word. On a yes, the review files the spike's issue. Anything else it turns up (bugs, small fixes, ideas) is listed in the report with a proposed issue each and filed when the owner approves, the same report-first rule as housekeeping.
+The owner gets the recommendation as one question they can answer in a word, a line on the standing question list #1936; the log's Owner's decision cell stays `waiting` until it is answered there. On a yes, the review files the spike's issue. Anything else it turns up (bugs, small fixes, ideas) is listed in the report with a proposed issue each and filed when the owner approves, the same report-first rule as housekeeping.
 
 ## Where it goes
 

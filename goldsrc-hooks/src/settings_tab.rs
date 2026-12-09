@@ -909,9 +909,10 @@ mod tests {
 
     /// Every change the hook makes to a demo's picture or sound, each with its
     /// own switch, registered at `0` (#1822, CLAUDE.md "Stock look by
-    /// default"): each with its `NAME` as `commands/install.rs` spells it and
-    /// the setting static it hands the cvar to.
-    const OPT_IN_FIXES: [(&str, &str, &str); 12] = [
+    /// default"), except the fault fix `lightmap_gamma` (#1933): each with
+    /// its `NAME` as `commands/install.rs` spells it and the setting static it
+    /// hands the cvar to.
+    const OPT_IN_FIXES: [(&str, &str, &str); 11] = [
         (
             crate::anim_fix::RECORDED_RESETS_NAME,
             "crate::anim_fix::RECORDED_RESETS_NAME",
@@ -946,11 +947,6 @@ mod tests {
             crate::sprite_blend::NAME,
             "crate::sprite_blend::NAME",
             "crate::sprite_blend::SETTING",
-        ),
-        (
-            crate::lightmap_gamma::NAME,
-            "crate::lightmap_gamma::NAME",
-            "crate::lightmap_gamma::SETTING",
         ),
         (
             crate::lightmap_rebuild::NAME,
@@ -988,13 +984,46 @@ mod tests {
                 "install.rs does not register {name} at 0: every change to a demo's picture or sound is opt-in (#1822)"
             );
         }
-        // The two registered at their saved value fall back to 0 too.
+        // One registered at its saved value falls back to 0 too.
         for (name, default) in crate::studio_panel::READ_AT_START {
-            assert_eq!(
-                default, "0",
-                "{name} starts at {default} without a saved value"
-            );
+            if OPT_IN_FIXES.iter().any(|(n, _, _)| *n == name) {
+                assert_eq!(
+                    default, "0",
+                    "{name} starts at {default} without a saved value"
+                );
+            }
         }
+    }
+
+    /// The dark first demo is a fault, not a look: the fix builds the first
+    /// map's lightmaps from the gamma the player's own config sets, as every
+    /// later map is built, so it is on without a saved value (#1933). It
+    /// stays a setting, and a saved `0` still turns it off.
+    #[test]
+    fn the_dark_first_demo_fix_is_on_by_default() {
+        assert!(
+            !OPT_IN_FIXES
+                .iter()
+                .any(|(n, _, _)| *n == crate::lightmap_gamma::NAME)
+        );
+        let start = crate::studio_panel::READ_AT_START
+            .iter()
+            .find(|(n, _)| *n == crate::lightmap_gamma::NAME)
+            .map(|(_, d)| *d);
+        assert_eq!(start, Some("1"));
+        assert!(crate::lightmap_gamma::SETTING.on());
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(
+            source.contains(
+                "letlightmap_gamma=crate::studio_panel::start_value(crate::lightmap_gamma::NAME);\
+                 ifletSome(cvar)=register(crate::lightmap_gamma::NAME,&lightmap_gamma){\
+                 crate::lightmap_gamma::SETTING.set_cvar(cvar);"
+            ),
+            "install.rs registers the dark-first-demo fix at its saved value and hands the cvar to its setting"
+        );
     }
 
     /// How install.rs registers an opt-in fix, whitespace removed: at `"0"`,
