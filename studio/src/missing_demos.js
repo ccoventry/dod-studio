@@ -70,15 +70,21 @@ function lookAgainButton(look, demo) {
 /**
  * @param {object} app  getDemos() the queue, projectDemos project_demos.js's
  *   functions, refreshQueue(changed) queue_state.js's refreshAfterRelocation,
- *   onReturned() run once missing demos have a file again, and
+ *   regroup() groups the queue by match again from the analyzer cache, and
  *   missing_demos_look.js's getProjectPath, isHeld and isOpening. `recheck`
  *   holds demo_file_recheck.js's test stand-ins.
  * @returns ensurePresent and lookMissing (demo_file_recheck.js), and
  *   offerOthers (missing_demos_look.js).
  */
 export function createMissingDemos({
-  getDemos, projectDemos, refreshQueue, onReturned, getProjectPath, isHeld, isOpening, recheck = {},
+  getDemos, projectDemos, refreshQueue, regroup = () => {}, getProjectPath, isHeld, isOpening, recheck = {},
 }) {
+  // A demo that was missing when its project opened has no match or half yet.
+  // Only then: the cache is kept by path, so grouping again would take them
+  // from a demo that was located since.
+  const onReturned = (back) => {
+    if (back.some((d) => !d.match_info)) regroup();
+  };
   const { ensurePresent, lookMissing, focusLookDone } = createDemoFileRecheck({
     getDemos,
     markDemosGone: projectDemos.markDemosGone,

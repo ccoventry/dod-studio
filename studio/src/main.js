@@ -274,7 +274,6 @@ window.addEventListener("DOMContentLoaded", async () => {
   }
 
   // Missing, moved, changed and copied demos (#21): project_demos.js.
-  const onReturned = () => regroupMatches({ parseMissing: false }); // from the cache: a drive just back isn't read in full
   const projectDemos = createProjectDemos({
     getDemos: queue.getDemos,
     getTakeIndex: () => takeIndex,
@@ -282,12 +281,13 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    renameDemoPath, onReturned, offerOthers: (moved) => offerOthers(moved),
+    renameDemoPath, offerOthers: (moved) => offerOthers(moved),
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.
   const { ensurePresent: ensureDemoFiles, lookMissing, offerOthers } = createMissingDemos({
-    getDemos: queue.getDemos, projectDemos, refreshQueue: queue.refreshAfterRelocation, onReturned,
+    getDemos: queue.getDemos, projectDemos, refreshQueue: queue.refreshAfterRelocation,
+    regroup: () => regroupMatches({ parseMissing: false }), // a drive that is just back isn't read in full
     getProjectPath: projectSession.currentPath, isOpening: projectSession.isOpening,
     isHeld: () => batchGuard.isHeld() || isBatchStillRunningInGame(),
   });

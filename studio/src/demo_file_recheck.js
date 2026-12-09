@@ -28,7 +28,7 @@ const nameOf = (demo) => demo.name || fileNameOf(demo.path);
  *   project_demos.js's, which set and clear the missing state;
  *   refreshQueue(changed) queue_state.js's refreshAfterRelocation, which
  *   redraws the queue; useFoundCopies(demos) project_demos.js's,
- *   for the toast's button; onReturned() run once missing files are back;
+ *   for the toast's button; onReturned(demos) told which missing files are back;
  *   isLookRunning() whether the user's own look runs (missing_demos_look.js),
  *   which says what came back itself. `exists`, `now` and `target`
  *   (files_exist, Date.now, window) are for tests.
@@ -84,7 +84,7 @@ export function createDemoFileRecheck({
         const missing = getDemos().filter((d) => d.missing).length;
         showToast(STRINGS.MISSING_DEMOS.result({ back: back.length, missing }), 'success', 8000);
       }
-      onReturned();
+      onReturned(back);
     }
     return marked;
   }

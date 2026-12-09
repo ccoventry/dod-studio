@@ -22,8 +22,8 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
  *   `changed`), scan(paths, opts) main.js's triggerAutoScan,
  *   removeDemo(demo) take one row out of the queue,
  *   renameDemoPath(oldPath, newPath) master_pane.js's, so a row keeps its tick,
- *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate matched,
- *   and onReturned() run once missing demos have a file again.
+ *   and offerOthers({ from, to }) missing_demos_look.js's, run after Locate
+ *   matched.
  *
  * Every check waits for the disk, and the queue can change meanwhile (a
  * project opened, a row removed or pointed elsewhere). So what a check found
@@ -32,7 +32,7 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
  */
 export function createProjectDemos({
   getDemos, getTakeIndex, getScanPaths, refreshQueue, scan, removeDemo,
-  renameDemoPath = () => {}, offerOthers = async () => {}, onReturned = () => {},
+  renameDemoPath = () => {}, offerOthers = async () => {},
   progress = queueProgress(),
 }) {
   const M = STRINGS.MISSING_DEMOS;
@@ -283,7 +283,6 @@ export function createProjectDemos({
     });
     logFrontendEvent(M.relocatedLog(used.length, gone.length, Date.now() - startedAt));
     if (used.length + gone.length > 0) refreshQueue(used.length > 0);
-    if (used.length > 0) onReturned();
     return { used, gone };
   }
 
@@ -460,7 +459,6 @@ export function createProjectDemos({
       }
       relocateDemo(demo, newPath);
       refreshQueue(true);
-      onReturned();
       showToast(STRINGS.MAIN.relocatedDemosToast(1), 'success');
       // A demo from before keys were saved was taken on the user's word, so
       // it says nothing about where the others are.

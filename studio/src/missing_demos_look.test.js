@@ -63,7 +63,7 @@ describe('Look again', () => {
     await look.lookAgain();
     expect(toasts()).toEqual(['2 demos are back, 1 still missing.']);
     expect(projectDemos.lookForMoved.mock.calls[0][0]).toEqual([demos[2]]);
-    expect(app.onReturned).toHaveBeenCalledTimes(1);
+    expect(app.onReturned.mock.calls).toEqual([[[demos[0], demos[1]]]]);
     const log = logFrontendEvent.mock.calls.map((c) => c[0]);
     expect(log[0]).toContain('Look again: 3 missing demo(s)');
     expect(log.at(-1)).toContain('2 back, 0 at a new place, 1 still missing');
@@ -88,12 +88,13 @@ describe('Look again', () => {
 
   it('moves only the demos that were ticked', async () => {
     const demos = ['a', 'b'].map((n) => missing(`${n}.dem`));
-    const { projectDemos, look } = setUp(demos, {
+    const { app, projectDemos, look } = setUp(demos, {
       moved: { 'G:/cloud/a.dem': 'E:/a.dem', 'G:/cloud/b.dem': 'E:/b.dem' }, ask: vi.fn(async () => [1]),
     });
     await look.lookAgain();
     expect(projectDemos.relocateFound).toHaveBeenCalledWith([demos[1]]);
     expect(demos[0].missing).toBe(true);
+    expect(app.onReturned).not.toHaveBeenCalled();
     expect(toasts()[0]).toContain('1 demo found in a new place, 1 still missing.');
   });
 
@@ -113,7 +114,7 @@ describe('Look again', () => {
 
   it('waits for the look on focus the same click started, and counts what that found', async () => {
     const a = missing('a.dem');
-    const { look } = setUp([a], { onDisk: [a.path], focusLookDone: async () => { a.missing = false; } });
+    const { look } = setUp([a], { focusLookDone: async () => { a.missing = false; } });
     await look.lookAgain();
     expect(toasts()).toEqual(['1 demo is back.']);
   });

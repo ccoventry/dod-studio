@@ -157,17 +157,18 @@ describe('lookForMoved', () => {
   });
 
   it('another project opened meanwhile: the rows of neither are touched', async () => {
-    const a = missingRow('a.dem');
-    const demos = [a];
+    const [a, b, c] = ['a.dem', 'b.dem', 'c.dem'].map((n) => missingRow(n));
+    const demos = [a, b, c];
     const app = setUp(demos);
     let answer;
     locateMissingDemos.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
-    const look = app.lookForMoved([a]);
+    const look = app.lookForMoved([a, b, c]);
     const other = missingRow('a.dem'); // the same path, in the project opened now
-    demos.splice(0, 1, other);
-    answer([{ path: a.path, candidate: 'E:/a.dem' }]);
+    demos.splice(0, 3, other);
+    answer([{ path: a.path, candidate: 'E:/a.dem' }, { path: b.path, candidate: null }]); // c is back
     expect(await look).toEqual({ found: [], unfound: [], back: [] });
     expect(a.foundAt).toBeNull();
+    expect(c.missing).toBe(true);
     expect(other.foundAt).toBeNull();
   });
 

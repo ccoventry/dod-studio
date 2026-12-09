@@ -1691,9 +1691,13 @@ button.danger-btn {
   z-index: 999;
 }
 
-.moved-demos-content {
+#moved-demos-modal .moved-demos-content {
   max-width: 560px;
   padding: 20px;
+}
+
+.moved-demos-all {
+  margin-top: 12px;
 }
 
 .moved-demos-list {

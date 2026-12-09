@@ -40,8 +40,8 @@ function lookOutcome(asked, demos) {
   const rows = asked.filter(({ demo }) => inQueue.has(demo));
   const missing = rows.filter(({ demo }) => demo.missing).map(({ demo }) => demo);
   const here = rows.filter(({ demo }) => !demo.missing);
-  const back = here.filter(({ demo, path }) => demo.path === path).length;
-  return { queued: rows.length, missing, back, moved: here.length - back };
+  const back = here.filter(({ demo, path }) => demo.path === path).map(({ demo }) => demo);
+  return { queued: rows.length, missing, back, moved: here.length - back.length };
 }
 
 /**
@@ -51,8 +51,8 @@ function lookOutcome(asked, demos) {
  *   window's focus started is over; getProjectPath() the open project's file;
  *   refreshQueue(changed) redraws the queue; isHeld() whether a capture batch
  *   runs or is starting; isOpening() whether a project is being opened, its
- *   questions included; onReturned() run once missing demos have a file
- *   again. `exists`, `ask`, `progress`, `isDialogOpen`, `wait` and `now` are
+ *   questions included; onReturned(demos) told which are back in their
+ *   place. `exists`, `ask`, `progress`, `isDialogOpen`, `wait` and `now` are
  *   for tests.
  */
 export function createMissingDemosLook({
@@ -136,7 +136,8 @@ export function createMissingDemosLook({
       logFrontendEvent(S.LOOK_REPLACED_LOG);
       return;
     }
-    const { back, moved, missing } = outcome;
+    const { moved, missing } = outcome;
+    const back = outcome.back.length;
     logFrontendEvent(S.lookEndLog({ back, moved, missing: missing.length, ms: now() - startedAt }));
     const notes = [S.result({ back, moved, missing: missing.length, name: oneRow })];
     const found = missing.filter((d) => d.foundAt).length;
@@ -190,7 +191,8 @@ export function createMissingDemosLook({
       } else {
         sayResult(asked, { held, startedAt, oneRow });
       }
-      if (lookOutcome(asked, getDemos()).back > 0) onReturned();
+      const { back } = lookOutcome(asked, getDemos());
+      if (back.length > 0) onReturned(back);
     });
   }
 
@@ -227,7 +229,7 @@ export function createMissingDemosLook({
       step(null);
       if (back.length > 0) {
         showToast(S.result({ back: back.length, missing: getDemos().filter((d) => d.missing).length }), 'success', RESULT_TOAST_MS);
-        onReturned();
+        onReturned(back);
       }
       const { used, gone } = await offer(found, (n) => ({
         title: S.OTHERS_TITLE, message: S.othersMessage(n, fileNameOf(to)), cancelLabel: S.OTHERS_CANCEL,
