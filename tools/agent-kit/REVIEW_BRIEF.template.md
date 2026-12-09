@@ -14,8 +14,7 @@ READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUD
 - **Every finding is something to fix or test.** Severity says how much it matters, never whether it
   gets fixed: a low, a nit, a rare edge case, a missing test or a third-party version assumption is
   reported like a high one (CLAUDE.md, "Every review finding gets an outcome before merge"). Never
-  write "left for the owner's call" or "fine to leave"; if it needs the owner's decision, say what
-  the question is.
+  write "left for the owner's call" or "fine to leave"; if it needs the owner's decision, give the question in one line, the options and your recommendation, ready to go on the standing list #1936.
 - **Each finding:** a number, where (file and line), the scenario that goes wrong, severity
   (high / medium / low / nit), confidence, how it was verified (read, probe, test, mutation), and
   the fix you propose, with the test that would catch it.
