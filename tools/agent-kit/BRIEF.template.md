@@ -51,8 +51,9 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   install it names, Brain account checked right before each launch, holding the game lock (wait in line for
   it; never file a step because the lock is busy); app steps in your worktree's build. Its row's outcome
   says what you saw: `No effect: ran on PRE and POST, <what showed>`, or `Fixed in <commit>: ...` when it
-  found a bug. Only **owner** steps, and a game step while Brain isn't signed in, are filed, as a comment
-  on the standing test checklist #1909 (`Filed #1909`), never as a new issue.
+  found a bug. **Owner** steps, steps that need the game in front, and a game step while Brain isn't
+  signed in are not filed: list each in your results file with exactly what to do and what to look
+  for. The main session puts them on #1909's in-front test list, and the PR waits unmerged until they run.
 - Commit WIP to your branch and push as you go (an editor restart kills agents).
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.
