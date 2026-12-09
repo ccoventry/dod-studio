@@ -648,8 +648,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
       });
     }
 
-    // "Use on both" (#1584), with the other copy as drawn: asking
-    // in the click's own turn would get the lookups from before the change.
+    // "Use on both" (#1584), with the other copy as drawn (not as of the click's turn):
     const wireSame = () => wireUseOnBoth(tr, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
       renderDetailView(currentDemo, currentDemoIdx);
       if (currentOnSelectionChange) currentOnSelectionChange();
@@ -715,8 +714,6 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // every character -- and not only on 'change', which an undo (Ctrl+Z)
     // never fires until blur, leaving the badge stale (#535).
     refreshAfterTyping(notesInput, () => {
-      // A typed note can make this row answered differently from its other
-      // copy, or the same: redraw just its flag, so the textarea keeps focus (#1590).
       if (redrawSameNote(tr, sameHighlightNote(streak, currentSame, isVisibleStreak))) wireSame();
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();

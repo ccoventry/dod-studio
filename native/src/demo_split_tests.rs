@@ -366,10 +366,8 @@ fn a_cancelled_split_writes_nothing_and_says_so() {
 /// rename on either side fails a test (#1590).
 #[test]
 fn split_names_match_the_table_the_studio_matches_pieces_by() {
-    let table: serde_json::Value = serde_json::from_str(include_str!(
-        "../../test-fixtures/split_piece_names.json"
-    ))
-    .unwrap();
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../test-fixtures/split_piece_names.json")).unwrap();
     let cases = table.as_array().unwrap();
     assert!(!cases.is_empty());
     for case in cases {
