@@ -9,9 +9,10 @@
 //!   counted whole on its drive (`capture_room_manager`'s check); without
 //!   room the batch holds after that clip until the drive has it.
 //!
-//! With live picking a clip short on its planned drive goes to the drive
-//! with the most room (`capture_drive::pick_drive`), at the check or at any
-//! moment of a hold. The plan is #1480's own (`DriveBudget::allocate`).
+//! With live picking a clip the batch holds for goes to the drive with the
+//! most room (`capture_drive::pick_drive`) at any moment of the hold. The
+//! check itself never moves a clip here: the plan always fits once every
+//! take rendered, so the check's `CannotFit` move never comes up. The plan is #1480's own (`DriveBudget::allocate`).
 //!
 //! `cargo test -p native --release --lib live_route_sweep -- --ignored
 //! --nocapture` prints the table the PR quotes.
@@ -169,11 +170,15 @@ fn hold_time(capacity: &[u64], routed: &[(usize, u64)], r: f64, live: bool) -> (
     let units = |bytes: u64| bytes as f64 / GB as f64;
     let mut previous: Option<(usize, u64, f64)> = None;
     for &(planned, bytes) in routed {
+        let stay =
+            |rooms: &[Option<DriveRoom>]| rooms[planned].filter(|r| r.fits()).map(|_| planned);
+        // Live, a clip moves only once the batch holds for it: renders
+        // often free its room before the clip before ends.
         let pick = |rooms: &[Option<DriveRoom>]| {
             if live {
                 pick_drive(planned, rooms)
             } else {
-                rooms[planned].filter(|r| r.fits()).map(|_| planned)
+                stay(rooms)
             }
         };
         let drive = match previous {
@@ -187,7 +192,7 @@ fn hold_time(capacity: &[u64], routed: &[(usize, u64)], r: f64, live: bool) -> (
                     bytes,
                     prev_start,
                 );
-                match pick(&at_check) {
+                match stay(&at_check) {
                     Some(d) => d,
                     None => {
                         // Held after the clip before ends, until a render
@@ -240,6 +245,9 @@ struct Row {
     holding_live: usize,
     moved: usize,
     batches: usize,
+    /// The most a batch held longer live than on dev, as a share of its
+    /// dev hold.
+    worst_extra: f64,
 }
 
 fn sweep(shape: fn(u64) -> Batch, batches: u64, r: f64) -> Row {
@@ -251,6 +259,7 @@ fn sweep(shape: fn(u64) -> Batch, batches: u64, r: f64) -> Row {
         holding_live: 0,
         moved: 0,
         batches: 0,
+        worst_extra: 0.0,
     };
     for seed in 0..batches {
         let batch = shape(seed);
@@ -262,6 +271,9 @@ fn sweep(shape: fn(u64) -> Batch, batches: u64, r: f64) -> Row {
         row.dev += dev;
         row.live += live;
         row.longer += usize::from(live > dev + 1e-6);
+        if live > dev + 1e-6 {
+            row.worst_extra = row.worst_extra.max((live - dev) / dev.max(1.0));
+        }
         row.holding_dev += usize::from(dev > 0.0);
         row.holding_live += usize::from(live > 0.0);
         row.moved += moved;
@@ -314,9 +326,9 @@ fn live_picking_never_holds_longer_in_total() {
 #[ignore = "the full sweep: run in release with --ignored --nocapture"]
 fn print_the_hold_time_sweep() {
     println!(
-        "| shape | r | batches | hold dev (M units) | hold live (M units) | batches holding dev / live | longer live than dev | clips moved |"
+        "| shape | r | batches | hold dev (M units) | hold live (M units) | batches holding dev / live | longer live than dev | worst extra hold | clips moved |"
     );
-    println!("|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|");
     for (name, shape, batches) in [
         ("tight", tight as fn(u64) -> Batch, 2000),
         ("generic", generic, 2000),
@@ -325,13 +337,14 @@ fn print_the_hold_time_sweep() {
         for r in [0.5, 1.0, 2.0, 4.0] {
             let row = sweep(shape, batches, r);
             println!(
-                "| {name} | {r} | {} | {:.2} | {:.2} | {} / {} | {} | {} |",
+                "| {name} | {r} | {} | {:.2} | {:.2} | {} / {} | {} | {:.1}% | {} |",
                 row.batches,
                 row.dev / 1e6,
                 row.live / 1e6,
                 row.holding_dev,
                 row.holding_live,
                 row.longer,
+                row.worst_extra * 100.0,
                 row.moved
             );
         }

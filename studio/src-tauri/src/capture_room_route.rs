@@ -14,10 +14,11 @@
 
 use super::room_check::RoomDrive;
 use super::watch::Check;
-use super::{AppDrive, CaptureRoom, RoomBlock, State, clip_estimate, folder_bytes};
+use super::{AppDrive, CaptureRoom, RoomBlock, State, clip_estimate};
 use crate::capture_manager::CaptureManifest;
 use lock_recover::{lock_or_recover, write_or_recover};
 use native::hlcr::capture_drive::{DriveRoom, pick_drive};
+use native::hlcr::capture_room::RoomDecision;
 use native::hlcr::take_cleanup::{format_gb, volume_of};
 use native::log_markdown;
 use std::path::{Path, PathBuf};
@@ -61,6 +62,24 @@ pub(crate) fn capture_drives(dirs: &[PathBuf], session_id: &str) -> Vec<CaptureD
         });
     }
     drives
+}
+
+/// Whether the check at the clip before's start moves block `next` to
+/// another drive: only when it can never fit its own. A clip short only
+/// until renders catch up stays, since they often free the room before
+/// the clip before ends, and a move then takes room a later clip was
+/// planned on (the sweep in `live_route_sweep_tests.rs`); the hold's
+/// watcher moves it if the batch does hold ([`moves_while_watching`]).
+pub(super) fn moves_at_check(decision: &RoomDecision) -> bool {
+    matches!(decision, RoomDecision::CannotFit { .. })
+}
+
+/// Whether a look of the watcher moves the clip it watches: once the game
+/// holds before it and the drive is still short of what the hold waits
+/// for. Not while the clip before records: renders may still free the
+/// room.
+pub(super) fn moves_while_watching(held: bool, check: &Check) -> bool {
+    held && !check.resume()
 }
 
 /// Each of `drives`' room for a clip of `clip_bytes`, with `writing_to`
@@ -139,23 +158,13 @@ pub(super) fn moved_blocks(
 }
 
 impl CaptureRoom {
-    /// What block `recording`'s clip still writes, and to which volume: its
-    /// estimate, less what its folder holds when `measured` (a look while
-    /// it records; the check at its start counts it whole).
-    pub(super) fn recording_writes(
-        &self,
-        recording: usize,
-        measured: bool,
-    ) -> Option<(String, u64)> {
+    /// What block `recording`'s clip writes, and to which volume: the check
+    /// at its start counts it whole.
+    pub(super) fn recording_writes(&self, recording: usize) -> Option<(String, u64)> {
         let blocks = self.blocks();
         let block = blocks.get(recording)?;
         let estimate = clip_estimate(&self.lock().sizes, block);
-        let written = if measured {
-            folder_bytes(&block.folder)
-        } else {
-            0
-        };
-        Some((block.volume.clone(), estimate.saturating_sub(written)))
+        Some((block.volume.clone(), estimate))
     }
 
     /// The end of the batch is being handled: no clip moves after this, and

@@ -258,3 +258,43 @@ fn a_moved_block_keeps_its_folder_name_on_the_new_drive() {
     assert_eq!(moved[0].folder, blocks[0].folder, "only that block moves");
     assert!(moved_blocks(&blocks, 2, &drive("e", "e", 1)).is_none());
 }
+
+fn look_check(decision: RoomDecision, free_bytes: u64) -> Check {
+    Check {
+        decision,
+        resume_bytes: 20 * GB,
+        needed_bytes: 20 * GB,
+        free_bytes,
+        next_clip_bytes: GB,
+        writing_bytes: 0,
+        finished_takes: 0,
+    }
+}
+
+#[test]
+fn the_check_moves_a_clip_only_when_it_can_never_fit_its_drive() {
+    assert!(moves_at_check(&RoomDecision::CannotFit { short_bytes: GB }));
+    // Renders may free the room before the clip before ends: it stays.
+    assert!(!moves_at_check(&RoomDecision::Hold {
+        short_bytes: GB,
+        reclaimable_bytes: 10 * GB,
+    }));
+    assert!(!moves_at_check(&RoomDecision::Continue));
+}
+
+#[test]
+fn the_watcher_moves_a_clip_only_once_the_game_holds_for_it() {
+    let short = look_check(
+        RoomDecision::Hold {
+            short_bytes: GB,
+            reclaimable_bytes: 10 * GB,
+        },
+        19 * GB,
+    );
+    assert!(moves_while_watching(true, &short));
+    // The clip before still records: renders may free the room yet.
+    assert!(!moves_while_watching(false, &short));
+    // Room enough to go on: the hold releases where it is.
+    let roomy = look_check(RoomDecision::Continue, 30 * GB);
+    assert!(!moves_while_watching(true, &roomy));
+}

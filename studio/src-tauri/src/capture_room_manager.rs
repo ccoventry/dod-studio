@@ -30,7 +30,7 @@ use lines::{
 };
 use lock_recover::lock_or_recover;
 use native::hlcr::capture_room::{
-    ClipSizeModel, OutputRatio, PendingTake, RoomDecision, TakeRenderState, render_coming,
+    ClipSizeModel, OutputRatio, PendingTake, TakeRenderState, render_coming,
 };
 use native::hlcr::take_cleanup::{AfterFinish, CleanupPolicy, format_gb, volume_of};
 use native::log_markdown;
@@ -841,22 +841,20 @@ impl room_start::StartEnv for AfterClip {
     }
 
     /// The clip recording now (block `next - 1`) only takes room from the
-    /// next one's drive when it records there too. When the next clip
-    /// doesn't fit its drive, it moves to the capture drive with the most
+    /// next one's drive when it records there too. When the next clip can
+    /// never fit its drive, it moves to the capture drive with the most
     /// room, if one has it and it hasn't started (#1489): the check is
-    /// then that drive's.
+    /// then that drive's (`route::moves_at_check`).
     fn measure(&self, next: usize) -> Option<Check> {
         let room = &self.0;
         let writing = next.checked_sub(1).map_or(0, |recording| {
             room.writes_to_drive_of(&room.lock(), recording, next)
         });
         let check = room.measure(next, writing)?;
-        if check.decision == RoomDecision::Continue {
+        if !route::moves_at_check(&check.decision) {
             return Some(check);
         }
-        let recording = next
-            .checked_sub(1)
-            .and_then(|r| room.recording_writes(r, false));
+        let recording = next.checked_sub(1).and_then(|r| room.recording_writes(r));
         Some(room.move_if_short(next, recording, false).unwrap_or(check))
     }
 
@@ -970,13 +968,11 @@ impl WatchEnv for CaptureRoom {
         let writing = recording.map_or(0, |(i, estimate)| {
             estimate.saturating_sub(folder_bytes(&self.blocks()[i].folder))
         });
-        // Still short of what the hold waits for: another drive the clip
-        // fits on now takes it instead (#1489).
+        // Held and still short: another drive the clip fits on now takes
+        // it instead (#1489).
         let check = match self.measure(next, writing) {
-            Some(check) if !check.resume() => {
-                let recording = self.lock().recording.filter(|_| !held);
-                let recording = recording.and_then(|i| self.recording_writes(i, true));
-                Some(self.move_if_short(next, recording, true).unwrap_or(check))
+            Some(check) if route::moves_while_watching(held, &check) => {
+                Some(self.move_if_short(next, None, true).unwrap_or(check))
             }
             other => other,
         };
