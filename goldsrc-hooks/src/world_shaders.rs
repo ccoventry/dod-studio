@@ -107,11 +107,6 @@ fn target(engfuncs: &ClEngineFuncsPartial) -> Option<*mut CvarSPartial> {
     (!ptr.is_null()).then_some(ptr)
 }
 
-fn playing_back(engfuncs: &ClEngineFuncsPartial) -> bool {
-    let api = engfuncs.p_demo_api;
-    !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-}
-
 fn use_shaders(engfuncs: &ClEngineFuncsPartial) -> f32 {
     unsafe { (engfuncs.pfn_get_cvar_float)(USE_SHADERS_CVAR.as_ptr()) }
 }
@@ -188,7 +183,7 @@ pub fn poll() {
     }
 
     // Never override a live server's own answer.
-    if !playing_back(engfuncs) {
+    if !engine::playing_demo() {
         return;
     }
     let Some(t) = target(engfuncs) else {
@@ -225,7 +220,7 @@ pub fn status_line() -> Option<String> {
         "{NAME} = {} -- {engine_side}; gl_use_shaders {}; demo playing: {}",
         if wanted { "1" } else { "0" },
         use_shaders(engfuncs),
-        if playing_back(engfuncs) { "yes" } else { "no" }
+        if engine::playing_demo() { "yes" } else { "no" }
     ))
 }
 

@@ -74,8 +74,10 @@ pub(crate) fn current_name(name: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// A console line with [`current_name`] applied to its first word.
-// Only the in-game window's buttons use it, and the window is 32-bit only.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit window buttons use it")
+)]
 pub(crate) fn current_command(line: &str) -> std::borrow::Cow<'_, str> {
     let line = line.trim_start();
     let (word, rest) = line.split_at(line.find(char::is_whitespace).unwrap_or(line.len()));

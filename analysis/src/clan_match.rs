@@ -73,6 +73,7 @@ pub fn use_clan_match_detection_updates(
             // Warm-up kills go with the warm-up, like the weapon breakdown.
             state.kill_positions.clear();
             state.objectives.clear_match_totals();
+            crate::travel::clear_all(state);
 
             for player in state.players.iter_mut() {
                 player.kill_streaks.clear();

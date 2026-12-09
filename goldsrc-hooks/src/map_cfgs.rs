@@ -40,10 +40,6 @@
 //! its second map with the first map's values. Studio splits multi-map
 //! demos (#834), and a batch loads every demo with `viewdemo`.
 
-// Only the 32-bit build plays demos; a host build compiles the rules for
-// the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::io::Read;
 use std::path::{Path, PathBuf};
 

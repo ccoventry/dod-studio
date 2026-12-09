@@ -30,9 +30,10 @@
 //! The settings are atomics: the draws read them on the engine's thread every
 //! frame, and the console writes them on the same thread.
 
-// The GL calls run only in the 32-bit DLL; a host build keeps the parsing and
-// the geometry for the unit tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the GL calls are 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 

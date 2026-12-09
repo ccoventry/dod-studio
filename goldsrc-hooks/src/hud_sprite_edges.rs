@@ -52,7 +52,10 @@
 //! No switch: the engine keeps an uploaded sprite until the process exits
 //! (`GL_LoadTexture` returns it by name), so a cvar could only change the
 //! draw half, not bring the hard-cut upload back.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the hooks are 32-bit only")
+)]
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
