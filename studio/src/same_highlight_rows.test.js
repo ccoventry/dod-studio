@@ -3,9 +3,10 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-const { handTickTitle, undoUseOnBoth } = await import('./same_highlight_rows.js');
+const { handTickTitle, undoUseOnBoth, demoLabels, rowDim, UNDO_REFUSED_TOAST_MS } = await import('./same_highlight_rows.js');
 const { applyAnswerToOtherCopy, snapshotAnswers } = await import('./same_highlight_answer.js');
 const { showToast } = await import('./toast.js');
+const { logFrontendEvent } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
 
 describe('Undo of Use on both (#1590)', () => {
@@ -29,11 +30,14 @@ describe('Undo of Use on both (#1590)', () => {
 
   it('changes nothing, and says so, once a rescan or load replaced the rows', () => {
     showToast.mockClear();
+    logFrontendEvent.mockClear();
     const { to, onChanged, undo } = used();
     expect(undo(() => false)).toBe(false);
+    // toast.js logs the toast: the code adds no second line.
+    expect(logFrontendEvent).not.toHaveBeenCalled();
     expect(to.curation).toBe('Skip');
     expect(onChanged).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.UNDO_GONE, 'info');
+    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.undoGone('a.dem', 'b.dem'), 'info', UNDO_REFUSED_TOAST_MS);
   });
 
   it('never overwrites a change made after the click', () => {
@@ -42,7 +46,7 @@ describe('Undo of Use on both (#1590)', () => {
     to.curation = 'Maybe';
     expect(undo()).toBe(false);
     expect(to.curation).toBe('Maybe');
-    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.UNDO_CHANGED, 'info');
+    expect(showToast).toHaveBeenCalledWith(STRINGS.SAME_HIGHLIGHT.undoChanged('a.dem', 'b.dem'), 'info', UNDO_REFUSED_TOAST_MS);
   });
 });
 
@@ -59,5 +63,21 @@ describe('handTickTitle (#1590)', () => {
     expect(handTickTitle(same({ mark: 'Keep' }), {})).toBe('');
     // Its own mark wins over the other copy's Skip.
     expect(handTickTitle(same({ mark: 'Skip' }), { curation: 'Keep' })).toBe('');
+  });
+});
+
+describe('demoLabels (#1590)', () => {
+  it('uses file names, and adds the folders when the two names are the same', () => {
+    expect(demoLabels('C:/a/x.dem', 'C:/b/y.dem')).toEqual(['x.dem', 'y.dem']);
+    expect(demoLabels('C:/a/x.dem', 'C:/b/x.dem')).toEqual(['x.dem (C:/a)', 'x.dem (C:/b)']);
+  });
+});
+
+describe('rowDim (#1590)', () => {
+  it('dims a Skip row 0.5, a repeat that is not Skip 0.6, and nothing else', () => {
+    expect(rowDim(true, false)).toBe('0.5');
+    expect(rowDim(true, true)).toBe('0.5');
+    expect(rowDim(false, true)).toBe('0.6');
+    expect(rowDim(false, false)).toBe('');
   });
 });

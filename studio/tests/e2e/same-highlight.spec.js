@@ -170,3 +170,123 @@ test.describe('Same highlight in a Split Maps piece', () => {
     expect(await selected(page, 1)).toEqual([true, true, true]);
   });
 });
+
+test.describe('Same highlight: a typed note (#1590)', () => {
+  const table = (page) => page.locator('#detail-streaks-table');
+  const flag = (page) => table(page).locator('.same-highlight-conflict');
+  const noteBox = (page, i) => table(page).locator('.streak-notes-input').nth(i);
+
+  test('flags the row while typing key by key, keeps focus, and shows the answer again once the note is gone', async ({ page }) => {
+    await gotoHarness(page);
+    // The original says Keep, "three K98"; the piece has no answer yet.
+    await page.evaluate(() => window.__show(1));
+    await expect(flag(page)).toHaveCount(0);
+    await expect(badges(page).first()).toHaveText(`Answered Keep on ${ORIGINAL}`);
+    const note = noteBox(page, 1);
+    await note.click();
+    await note.pressSequentially('x', { delay: 30 });
+    await expect(flag(page)).toHaveCount(1);
+    await expect(note).toBeFocused();
+    await note.press('Backspace');
+    await expect(flag(page)).toHaveCount(0);
+    await expect(badges(page).first()).toHaveText(`Answered Keep on ${ORIGINAL}`);
+    await expect(note).toBeFocused();
+  });
+
+  test('"Use on both" from the flag puts the answer on both copies', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__show(1));
+    const note = noteBox(page, 1);
+    await note.click();
+    await note.fill('two K98');
+    await expect(flag(page)).toHaveCount(1);
+    await table(page).locator('.same-highlight-use-btn').click();
+    expect(await page.evaluate(() => window.__demos[0].streaks[1].notes)).toContain('two K98');
+    await expect(flag(page)).toHaveCount(0);
+  });
+
+  test('the first click on "Use on both" lands even when the other copy holds a non-breaking space in its note', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__demos[0].streaks[1].notes = 'three K98'; window.__show(1); });
+    const note = noteBox(page, 1);
+    await note.click();
+    await note.pressSequentially('two', { delay: 30 });
+    await expect(flag(page)).toHaveCount(1);
+    // A real click: its mouse-down blurs the note, which refreshes the row.
+    await table(page).locator('.same-highlight-use-btn').click();
+    expect(await page.evaluate(() => window.__demos[1].streaks[1].curation)).toBe('Keep');
+  });
+
+  test('the row dims, its checkbox tooltip and the header box follow a typed note', async ({ page }) => {
+    await gotoHarness(page);
+    // Two plain copies (no Split Maps piece): the piece's rows are repeats.
+    await page.evaluate(() => {
+      window.__demos[0].signon_maps = ['dod_tensions'];
+      window.__demos[1].streaks[0].selected = true;
+      window.__demos[1].streaks[2].selected = true;
+      window.__show(1);
+    });
+    const row = table(page).locator('tbody tr').nth(1);
+    await expect(row).toHaveCSS('opacity', '0.6');
+    await expect(row.locator('.streak-select-cb')).toHaveAttribute('title', /Select All/);
+    const header = page.locator('#detail-select-all-cb');
+    await expect(header).toBeChecked();
+    // A note of its own makes this copy answered differently from the other: neither is a repeat.
+    await noteBox(page, 1).fill('mine');
+    await expect(flag(page)).toHaveCount(1);
+    await expect(row).toHaveCSS('opacity', '1');
+    await expect(row.locator('.streak-select-cb')).not.toHaveAttribute('title', /.+/);
+    expect(await header.evaluate((el) => el.indeterminate)).toBe(true);
+  });
+
+  test('an empty slot takes no room, so the part chip stays on the line of the kill count', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__show(0));
+    const slots = table(page).locator('.same-highlight-slot');
+    await expect(slots.first()).toHaveCSS('display', 'block');
+    await page.evaluate(() => { document.querySelector('.same-highlight-slot').innerHTML = ''; });
+    await expect(slots.first()).toHaveCSS('display', 'none');
+  });
+
+  // Both copies Keep with one note, so the kept row's slot is empty; one
+  // more character on it brings a flag from nothing. The cells' lefts and
+  // widths and the box being typed in must stay put at any table width,
+  // tight or roomy. The row may grow (the flag wraps in a narrow column):
+  // the box is top-aligned so it does not move with it.
+  for (const width of [1200, 1500, 1900, 2400]) {
+    test(`the first flag typed into a note does not move the columns or the box at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width: width + 100, height: 900 });
+      await gotoHarness(page);
+      await page.evaluate((w) => {
+        document.querySelector('#detail-streaks-container').style.width = `${w}px`;
+        [0, 1].forEach((d) => Object.assign(window.__demos[d].streaks[1], { curation: 'Keep', notes: 'three K98' }));
+        window.__show(1);
+      }, width);
+      const measure = () => page.evaluate(() => {
+        const tr = document.querySelectorAll('#detail-streaks-table tbody tr')[1];
+        const box = tr.querySelector('.streak-notes-input').getBoundingClientRect();
+        return {
+          cells: [...tr.querySelectorAll('td')].map((td) => [Math.round(td.getBoundingClientRect().left), Math.round(td.getBoundingClientRect().width)]),
+          box: [Math.round(box.left), Math.round(box.top), Math.round(box.width)],
+        };
+      });
+      await expect(flag(page)).toHaveCount(0);
+      const before = await measure();
+      await noteBox(page, 1).click();
+      await noteBox(page, 1).pressSequentially(' too', { delay: 30 });
+      await expect(flag(page)).toHaveCount(1);
+      expect(await measure()).toEqual(before);
+    });
+  }
+
+  test('a Skip row stays dimmed while a note is typed on it', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; window.__show(1); });
+    const row = table(page).locator('tbody tr').nth(1);
+    await expect(row).toHaveCSS('opacity', '0.5');
+    await noteBox(page, 1).click();
+    await noteBox(page, 1).pressSequentially('why', { delay: 30 });
+    await page.waitForTimeout(400);
+    await expect(row).toHaveCSS('opacity', '0.5');
+  });
+});
