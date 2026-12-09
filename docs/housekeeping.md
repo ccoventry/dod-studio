@@ -121,7 +121,8 @@ The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept
 
 Report only. Upgrades are their own PRs.
 
-- **Security:** `gh api repos/{owner}/{repo}/dependabot/alerts`, and `npm audit` in `studio/`. Run `cargo audit` if it is installed.
+- **Security:** `gh api repos/{owner}/{repo}/dependabot/alerts`, and `npm audit` in `studio/`. Run `cargo audit` if it is installed. Every open alert gets an outcome in the report: fixed by a PR, filed as an issue, or a proposed dismissal with the reason (the owner dismisses).
+- **Dependabot itself:** check that it still runs and that `.github/dependabot.yml` validates. GitHub shows each update job's last run and any config error under Insights → Dependency graph → Dependabot; `gh api "repos/{owner}/{repo}/actions/runs?event=dynamic"` lists its runs. A config error, a failed job, or no run since its last scheduled date is a finding, and so is an open Dependabot PR nobody has looked at.
 - **Outdated:** `npm outdated` in `studio/`, and `cargo outdated` if it is installed. List crates and packages far behind their latest release, with what upgrading would take.
 - **Third-party tools** users install themselves (FFmpeg, HLAE, OBS, Blender): any feature known to depend on one version's behaviour, and whether the activity log records the version (#1492).
 - **Release drift:** what is on `dev` but not on `main`, merged PRs missing a `Release note:` line, and whether `main` has been merged back into `dev` (`git log origin/dev..origin/main` lists nothing; docs/versioning_and_releases.md). The light pass checks this last one too.
