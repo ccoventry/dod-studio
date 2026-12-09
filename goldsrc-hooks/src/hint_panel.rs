@@ -267,15 +267,6 @@ fn hide_hints(
     follow_ah && playing_demo() && ah() == Some(0.0)
 }
 
-fn playing_demo() -> bool {
-    let Some(engfuncs) = engine::engfuncs() else {
-        return false;
-    };
-    let api = engfuncs.p_demo_api;
-    // Safety: the engine's own demo API table, for the session.
-    !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-}
-
 /// `_ah`'s value, looking the cvar up until `client.dll` has registered it.
 fn ah() -> Option<f32> {
     if AH.ptr().is_null() {
@@ -296,7 +287,7 @@ fn ah() -> Option<f32> {
 pub fn poll() {
     // `_ah` is only looked up with the cvar on, while a demo plays: off, and
     // in live play, it has no say here.
-    let wanted = hide_hints(CVAR.on(), playing_demo, ah);
+    let wanted = hide_hints(CVAR.on(), engine::playing_demo, ah);
     if wanted {
         TOUCHED.store(true, Ordering::Relaxed);
     } else {

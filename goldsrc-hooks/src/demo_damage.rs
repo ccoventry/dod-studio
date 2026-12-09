@@ -424,15 +424,6 @@ unsafe fn c_text(ptr: *const u8, max: usize) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Whether the engine is playing a demo back (`playdemo` or `viewdemo`).
-fn playing_demo() -> bool {
-    crate::engine::engfuncs().is_some_and(|engfuncs| {
-        let api = engfuncs.p_demo_api;
-        // Safety: the engine's own accessor, on its thread.
-        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-    })
-}
-
 /// Where the demo is: the demo player's clock under `viewdemo`, the
 /// client's time otherwise.
 fn demo_time() -> (Option<f64>, &'static str) {
@@ -456,7 +447,7 @@ unsafe extern "C" fn on_host_end(which: u32, fmt: *const c_char, args: *const us
     let Some(fmt) = (unsafe { c_text(fmt.cast(), 256) }) else {
         return;
     };
-    let playing = playing_demo();
+    let playing = crate::engine::playing_demo();
     let classified = classify(which, &fmt);
     if !playing && classified.is_none() {
         return;
