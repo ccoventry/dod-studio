@@ -689,3 +689,21 @@ fn the_log_lines_of_a_half_done_rename_name_the_demos_and_the_reason() {
     let waits = m::rename_follow_waits("x.follow.tmp", m::FOLLOW_WHY_AWAY);
     assert!(waits.contains(m::FOLLOW_WHY_AWAY), "{waits}");
 }
+
+/// A process that reuses a dead Studio's id is not that Studio: only a
+/// process running this program keeps a temporary record waiting.
+#[test]
+fn a_process_that_reuses_a_dead_studios_id_does_not_keep_its_record_waiting() {
+    let mut other = std::process::Command::new("ping")
+        .args(["-n", "6", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let processes = crate::sys::process::snapshot();
+    let stranger = super::super::studio_runs_as(&processes, other.id());
+    let itself = super::super::studio_runs_as(&processes, std::process::id());
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(!stranger, "another program's process id counted as Studio");
+    assert!(itself, "this program's own process id did not count");
+}

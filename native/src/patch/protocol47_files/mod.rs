@@ -521,6 +521,21 @@ pub fn forget(rows: &[EntryRef], record_dir: &Path) -> std::io::Result<usize> {
     Ok(count)
 }
 
+/// Whether process `pid` is running and is this program: a temporary
+/// record names its writer by process id, and Windows hands a dead Studio's
+/// id to any new process, which must not keep its record waiting (#1943).
+fn studio_runs_as(processes: &sysinfo::System, pid: u32) -> bool {
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.file_name().map(|n| n.to_os_string()));
+    processes
+        .process(sysinfo::Pid::from_u32(pid))
+        .is_some_and(|p| {
+            own.as_deref()
+                .is_some_and(|n| p.name().eq_ignore_ascii_case(n))
+        })
+}
+
 /// Finishes or rolls back every step the records show cut short
 /// (`recover`), logging what it did and why any waits. Run at start-up and
 /// before each Find and Convert, with the record lock held.
@@ -529,12 +544,7 @@ pub fn put_right(record_dir: &Path, _lock: &lock::RecordLock) -> recover::Recove
     // The process list is read only when a temporary file is found: most
     // runs have none, and a snapshot of every process is not free (#1561).
     let running = std::cell::OnceCell::new();
-    let alive = |pid: u32| {
-        running
-            .get_or_init(crate::sys::process::snapshot)
-            .process(sysinfo::Pid::from_u32(pid))
-            .is_some()
-    };
+    let alive = |pid: u32| studio_runs_as(running.get_or_init(crate::sys::process::snapshot), pid);
     for outcome in follow::recover_follow_tmps(record_dir, &alive) {
         let tmp = outcome.tmp.display();
         match outcome.kind {
