@@ -173,8 +173,7 @@ impl Batch {
 
     /// Block 1 can never fit on h, at the check.
     fn at_check(&self, read: Drives, fx: &Fx) -> Elsewhere {
-        self.router(read, fx)
-            .elsewhere(1, None, When::AtCheck, true)
+        self.router(read, fx).elsewhere(1, None, Reason::NeverFits)
     }
 
     fn folder(&self, index: usize) -> PathBuf {
@@ -254,7 +253,7 @@ fn a_clip_that_starts_while_its_new_drive_is_made_ready_stays() {
     assert_eq!(
         batch
             .router(roomy(), &fx)
-            .elsewhere(1, None, When::AtCheck, true),
+            .elsewhere(1, None, Reason::NeverFits),
         Elsewhere::Stays
     );
     assert!(fx.repointed.borrow().is_empty());
@@ -308,8 +307,9 @@ fn a_drive_that_fails_is_said_once_and_the_next_drive_takes_the_clip() {
     );
 }
 
-/// No drive has room now or later: the clip stays, and one line (not one
-/// per look of the hold) names the roomiest drive.
+/// A clip that can never fit, held, with no drive that has room now or
+/// later: it stays, and one line (not one per look of the hold) names the
+/// roomiest drive.
 #[test]
 fn no_drive_with_room_is_said_once_per_clip() {
     let batch = Batch::new();
@@ -326,10 +326,11 @@ fn no_drive_with_room_is_said_once_per_clip() {
             ("e/s", Some(18 * GB)),
         ])
     };
-    let held = When::Watching { held: true };
     for _ in 0..3 {
         assert_eq!(
-            batch.router(full(), &fx).elsewhere(1, None, held, true),
+            batch
+                .router(full(), &fx)
+                .elsewhere(1, None, Reason::NeverFits),
             Elsewhere::Stays
         );
     }
@@ -363,8 +364,11 @@ fn a_drive_that_will_have_room_is_held_for() {
         read
     };
     let fx = Fx::default();
-    assert_eq!(batch.at_check(read(), &fx), Elsewhere::Later);
-    assert_eq!(batch.at_check(read(), &fx), Elsewhere::Later);
+    let Elsewhere::Later(there) = batch.at_check(read(), &fx) else {
+        panic!("it waits for e");
+    };
+    assert_eq!(there.waiting_on, Some(PathBuf::from("e/s/b1")));
+    assert!(matches!(batch.at_check(read(), &fx), Elsewhere::Later(_)));
     let lines = fx.lines.borrow();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
@@ -391,11 +395,9 @@ fn a_clip_whose_drive_cannot_be_read_records_to_one_that_can() {
     let batch = Batch::new();
     let read = Drives::free(&[("h/s", None), ("d/s", Some(60 * GB)), ("e/s", None)]);
     let fx = Fx::default();
-    let check = boundary_check(None, When::AtCheck, |readable| {
-        batch
-            .router(read, &fx)
-            .elsewhere(1, None, When::AtCheck, readable)
-    });
+    let check = batch
+        .router(read, &fx)
+        .boundary(1, None, When::AtCheck, None);
     assert!(check.is_some());
     assert_eq!(batch.folder(1), PathBuf::from("d/s/b1"));
     let lines = fx.lines.borrow();
@@ -569,6 +571,7 @@ fn look_check(decision: RoomDecision, free_bytes: u64) -> Check {
         next_clip_bytes: GB,
         writing_bytes: 0,
         finished_takes: 0,
+        waiting_on: None,
     }
 }
 
@@ -643,14 +646,28 @@ fn a_clip_that_can_never_fit_holds_while_another_drive_will_have_room() {
             5 * GB,
         )
     };
-    let later = boundary_check(Some(never()), When::AtCheck, |_| Elsewhere::Later).unwrap();
-    assert_eq!(
-        later.decision,
-        RoomDecision::Hold {
-            short_bytes: 3 * GB,
-            reclaimable_bytes: 3 * GB
-        }
-    );
+    // E's check: short now, its takes will free the room.
+    let mut there = look_check(RoomDecision::Continue, 30 * GB);
+    there.resume_bytes = 20 * GB;
+    there.waiting_on = Some(PathBuf::from("e/s/b1"));
+    let later = boundary_check(Some(never()), When::AtCheck, |_| {
+        Elsewhere::Later(there.clone())
+    })
+    .unwrap();
+    assert_eq!(later.waiting_on, there.waiting_on, "the check is e's");
+    assert!(matches!(later.decision, RoomDecision::Hold { .. }));
+    assert!(!later.resume(), "it holds until the clip is sent there");
+    // Its drive unplugged: the same hold, not a batch going on toward it.
+    let unplugged =
+        boundary_check(None, When::AtCheck, |_| Elsewhere::Later(there.clone())).unwrap();
+    assert_eq!(unplugged.waiting_on, there.waiting_on);
+    assert!(!unplugged.resume());
+    // An ordinary hold keeps its own drive's check.
+    let own = look_check(hold(), 5 * GB);
+    let held = boundary_check(Some(own.clone()), When::Watching { held: true }, |_| {
+        Elsewhere::Later(there.clone())
+    });
+    assert_eq!(held, Some(own));
     let stays = boundary_check(Some(never()), When::AtCheck, |_| Elsewhere::Stays).unwrap();
     assert_eq!(
         stays.decision,
@@ -685,4 +702,106 @@ fn only_empty_session_folders_are_removed() {
     assert_eq!(removed, 1);
     assert!(!empty.exists());
     assert!(used.join("b0").exists());
+}
+
+/// An ordinary hold (its own renders will free the room) logs no route line:
+/// with one capture drive nothing at all, with three full ones no "can't
+/// record" or "can never fit" line (#1946's review).
+#[test]
+fn an_ordinary_hold_logs_no_route_line() {
+    let held = When::Watching { held: true };
+    let own = || Some(look_check(hold(), 12 * GB));
+    let full = || {
+        Drives::free(&[
+            ("h/s", Some(10 * GB)),
+            ("d/s", Some(12 * GB)),
+            ("e/s", Some(18 * GB)),
+        ])
+    };
+    let mut one = Batch::new();
+    one.drives.truncate(1);
+    let fx = Fx::default();
+    {
+        let mut state = lock_or_recover(&one.state);
+        state.held = true;
+        state.watching = Some(1);
+    }
+    assert_eq!(
+        one.router(full(), &fx).boundary(1, own(), held, None),
+        own()
+    );
+    assert!(fx.lines.borrow().is_empty(), "{:?}", fx.lines.borrow());
+
+    let three = Batch::new();
+    {
+        let mut state = lock_or_recover(&three.state);
+        state.held = true;
+        state.watching = Some(1);
+    }
+    for _ in 0..3 {
+        assert_eq!(
+            three.router(full(), &fx).boundary(1, own(), held, None),
+            own()
+        );
+    }
+    assert!(fx.lines.borrow().is_empty(), "{:?}", fx.lines.borrow());
+}
+
+/// A clip whose drive is unplugged while no other drive has room yet: the
+/// batch holds for the drive that will (its check, renders and clean-up
+/// there), rather than going on toward the missing drive.
+#[test]
+fn an_unplugged_drive_holds_for_one_that_will_have_room() {
+    let batch = Batch::new();
+    *write_or_recover(&batch.blocks) = Arc::new(vec![
+        block("h/s/b0", "h"),
+        block("h/s/b1", "h"),
+        block("e/s/b2", "e"),
+    ]);
+    {
+        let mut state = lock_or_recover(&batch.state);
+        state.recorded = vec![(2, 50 * GB)];
+        state.handed_over.insert(2, Instant::now());
+    }
+    let mut read = Drives::free(&[
+        ("h/s", None),
+        ("d/s", Some(12 * GB)),
+        ("e/s", Some(10 * GB)),
+    ]);
+    read.takes.insert(PathBuf::from("e/s/b2"), 50 * GB);
+    let fx = Fx::default();
+    let check = batch
+        .router(read, &fx)
+        .boundary(1, None, When::AtCheck, None)
+        .expect("a hold, not a batch going on");
+    assert!(matches!(check.decision, RoomDecision::Hold { .. }));
+    assert!(!check.resume());
+    assert_eq!(check.waiting_on, Some(PathBuf::from("e/s/b1")));
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "not moved yet");
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("which can't be read now"), "{lines:?}");
+    assert!(lines[0].contains("e/s will once"), "{lines:?}");
+}
+
+/// The session folder of every capture folder is tried at the end, two on
+/// one volume included; none without a session id, so a capture folder
+/// itself is never removed.
+#[test]
+fn session_folders_are_every_capture_folders_and_none_without_a_session() {
+    let dirs = [
+        PathBuf::from(r"G:\caps one"),
+        PathBuf::from(r"G:\caps two"),
+        PathBuf::from(r"E:\caps"),
+        PathBuf::from(r"G:\caps one"),
+    ];
+    assert_eq!(
+        session_folders(&dirs, "s"),
+        vec![
+            PathBuf::from(r"G:\caps one\s"),
+            PathBuf::from(r"G:\caps two\s"),
+            PathBuf::from(r"E:\caps\s"),
+        ]
+    );
+    assert!(session_folders(&dirs, "").is_empty());
 }

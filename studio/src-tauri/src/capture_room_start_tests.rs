@@ -158,10 +158,11 @@ impl StartEnv for Fake {
             next_clip_bytes: GB,
             writing_bytes: 0,
             finished_takes: 0,
+            waiting_on: None,
         })
     }
 
-    fn raise_hold(&self, at: usize) {
+    fn raise_hold(&self, at: usize, _waiting_on: Option<&std::path::Path>) {
         assert!(
             self.state.try_lock().is_err(),
             "the hold is raised under the state lock"

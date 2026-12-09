@@ -309,6 +309,7 @@ fn check(decision: RoomDecision, needed_bytes: u64, free_bytes: u64) -> Check {
         next_clip_bytes: GB,
         writing_bytes: 0,
         finished_takes: 0,
+        waiting_on: None,
     }
 }
 

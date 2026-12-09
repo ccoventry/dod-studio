@@ -396,6 +396,9 @@ pub(crate) struct CaptureRoom {
     blocks: RwLock<Arc<Vec<RoomBlock>>>,
     /// The capture drives a clip can be sent to (#1489), one per volume.
     drives: Vec<route::CaptureDrive>,
+    /// The batch's session folder in each capture folder, removed as it
+    /// ends when empty (`route::remove_unused_session_folders`).
+    session_folders: Vec<PathBuf>,
     /// The batch's manifest (`CaptureManager::last_manifest`): a clip's new
     /// folder goes in, and into its file, so take verification and a
     /// catch-up after a restart look for the take where it is (#1489).
@@ -576,6 +579,7 @@ impl CaptureRoom {
         app: AppHandle,
         blocks: &[CaptureBlock],
         drives: Vec<route::CaptureDrive>,
+        session_folders: Vec<PathBuf>,
         manifest: Arc<Mutex<Option<crate::capture_manager::CaptureManifest>>>,
         session_id: String,
         capture_fps: i32,
@@ -602,6 +606,7 @@ impl CaptureRoom {
             app,
             blocks: RwLock::new(Arc::new(blocks)),
             drives,
+            session_folders,
             manifest,
             moving: Mutex::new(()),
             session_id,
@@ -866,21 +871,23 @@ impl room_start::StartEnv for AfterClip {
             room.writes_to_drive_of(&room.lock(), recording, next)
         });
         let own = room.measure(next, writing);
-        route::boundary_check(own, route::When::AtCheck, |own_readable| {
-            let recording = next.checked_sub(1).and_then(|r| room.recording_writes(r));
-            room.router()
-                .elsewhere(next, recording, route::When::AtCheck, own_readable)
-        })
+        let recording = next.checked_sub(1).and_then(|r| room.recording_writes(r));
+        room.router()
+            .boundary(next, own, route::When::AtCheck, recording)
     }
 
     /// Only renders of takes on that drive free its room: they go first.
-    fn raise_hold(&self, at: usize) {
+    fn raise_hold(&self, at: usize, waiting_on: Option<&Path>) {
         let room = &self.0;
         room.hold.store(true, Ordering::Relaxed);
-        if let Some(block) = room.blocks().get(at) {
+        let volume = match waiting_on {
+            Some(there) => Some(volume_of(there)),
+            None => room.blocks().get(at).map(|b| b.volume.clone()),
+        };
+        if let Some(volume) = volume {
             room.app
                 .state::<RenderManager>()
-                .set_room_volume(Some(block.volume.clone()));
+                .set_room_volume(Some(volume));
         }
     }
 
@@ -895,8 +902,9 @@ impl room_start::StartEnv for AfterClip {
             format_gb(check.free_bytes),
             hold_reason(&check.decision),
         ));
+        let renders_on = check.waiting_on.as_deref().unwrap_or(&block.folder);
         log_markdown(&crate::messages::capture::room_renders_first(&drive_label(
-            &block.folder,
+            renders_on,
         )));
     }
 
@@ -986,10 +994,12 @@ impl WatchEnv for CaptureRoom {
         // Held and still short (or its drive unreadable): another drive the
         // clip fits on now takes it instead (#1489). Nothing records while
         // held, so nothing else writes there.
-        let when = route::When::Watching { held };
-        let check = route::boundary_check(self.measure(next, writing), when, |own_readable| {
-            self.router().elsewhere(next, None, when, own_readable)
-        });
+        let check = self.router().boundary(
+            next,
+            self.measure(next, writing),
+            route::When::Watching { held },
+            None,
+        );
         Look {
             held,
             settling,
@@ -1006,7 +1016,17 @@ impl WatchEnv for CaptureRoom {
             &self.app,
             crate::take_cleanup_manager::RoomFor::Capture,
             native::hlcr::take_cleanup::SpaceNeed {
-                targets: vec![existing_ancestor(&self.blocks()[next].folder).to_path_buf()],
+                // The drive the hold waits for: the clip's own, or another
+                // it will record to once renders free room there (#1489).
+                targets: vec![
+                    existing_ancestor(
+                        check
+                            .waiting_on
+                            .as_deref()
+                            .unwrap_or(&self.blocks()[next].folder),
+                    )
+                    .to_path_buf(),
+                ],
                 pieces,
                 fallback_pieces,
                 headroom_bytes: native::sys::disk::MIN_DRIVE_HEADROOM_BYTES,

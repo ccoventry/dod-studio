@@ -265,6 +265,14 @@ pub fn room_clip_waits_for_drive(clip: usize, from: &str, to: &str) -> String {
     )
 }
 
+/// A clip's drive can't be read and no capture drive has room for it now;
+/// another will once its takes render (#1489): the batch holds for it.
+pub fn room_clip_unreadable_waits_for_drive(clip: usize, from: &str, to: &str) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} was to record to {from}, which can't be read now, and no other capture drive has room for it now; {to} will once the takes there render, so the batch holds and the clip records there then."
+    )
+}
+
 /// No capture drive has room for a clip now or once renders finish (#1489):
 /// `roomiest` is the drive with the most free, with what it has and what the
 /// clip needs there; `None` when no other drive can be read.

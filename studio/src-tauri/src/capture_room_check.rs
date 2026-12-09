@@ -183,6 +183,7 @@ pub(super) fn measure_room(
         next_clip_bytes: snapshot.next_clip_bytes,
         writing_bytes,
         finished_takes: finished.iter().filter(|&&(_, all)| all).count(),
+        waiting_on: None,
     })
 }
 

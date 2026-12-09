@@ -319,6 +319,7 @@ fn check(needed_bytes: u64, free_bytes: u64) -> Check {
         next_clip_bytes: 0,
         writing_bytes: 0,
         finished_takes: 0,
+        waiting_on: None,
     }
 }
 
@@ -736,4 +737,22 @@ fn the_room_watch_stops_only_a_running_batch_nobody_cancelled() {
     assert!(stop_allowed(false, &AtomicBool::new(false)));
     assert!(!stop_allowed(true, &AtomicBool::new(false)));
     assert!(!stop_allowed(false, &AtomicBool::new(true)));
+}
+
+/// A batch stopped for room: a clip with a link of its own already looked at
+/// every capture drive (#1489), so the stop text doesn't say a new plan
+/// will find one; a clip on its drive's link still does.
+#[test]
+fn the_stop_text_says_a_new_plan_helps_only_for_a_clip_without_a_link() {
+    let mut block = room_blocks(&[block(0, 100)]).remove(0);
+    block.link = None;
+    assert_eq!(
+        stop_hint(&block),
+        crate::messages::capture::ROOM_REPLAN_HINT
+    );
+    block.link = Some(PathBuf::from("game/_take_x"));
+    assert_eq!(
+        stop_hint(&block),
+        crate::messages::capture::ROOM_NO_DRIVE_HINT
+    );
 }

@@ -114,7 +114,9 @@ pub(super) fn make_route_junctions(
 /// and removed for each), and nothing but our own links may have a clip
 /// link's name there ([`TAKE_LINK_PREFIX`]; run after
 /// [`remove_take_links`], so what is left is not a link). When one of those
-/// fails, the batch keeps the per-drive links and the log says why.
+/// fails, the batch keeps the per-drive links and the log says why. A
+/// capture folder no clip is planned on is made too and left in place: it
+/// is a folder the user named in Settings, and any clip may be sent there.
 pub(super) fn live_routes(config: &PatcherConfig, game_root: &std::path::Path) -> bool {
     if !config.render_while_capturing
         || !config.hook_runs_batch

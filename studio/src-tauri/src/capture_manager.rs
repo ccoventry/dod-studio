@@ -1609,6 +1609,10 @@ pub async fn start_capture_batch_impl(
                     &patcher_config.capture_directories,
                     &patcher_config.session_id,
                 ),
+                crate::capture_room_manager::route::session_folders(
+                    &patcher_config.capture_directories,
+                    &patcher_config.session_id,
+                ),
                 Arc::clone(&manifest_arc),
                 patcher_config.session_id.clone(),
                 patcher_config.capture_fps,

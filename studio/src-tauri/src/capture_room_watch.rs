@@ -39,6 +39,11 @@ pub(super) struct Check {
     /// finished: the ones take clean-up can delete. One more is a reason to
     /// ask it again (#1684).
     pub finished_takes: usize,
+    /// The clip's folder on another capture drive this check is for: the
+    /// batch holds for that drive's room (#1489, `route::boundary_check`),
+    /// so its renders go first and take clean-up is asked there. `None`:
+    /// the clip's own drive.
+    pub waiting_on: Option<std::path::PathBuf>,
 }
 
 impl Check {
@@ -179,7 +184,10 @@ pub(super) trait WatchEnv {
     /// needs (#1613). Once per move; the first hold's is said when it starts.
     fn send_boundary(&self, next: usize, check: &Check);
     /// Measures the drive for block `next` (and learns from finished
-    /// renders on the way).
+    /// renders on the way). Once the game holds and the clip can't go on
+    /// where it is, this may also send the clip to another capture drive:
+    /// it re-points the clip's link and rewrites the manifest file (#1489,
+    /// `route::Router::boundary`).
     fn look(&self, next: usize) -> Look;
     /// The hold can't go on yet: asks take clean-up (when it waits for need
     /// to delete) for the room [`Check::cleanup_pieces`] names on block

@@ -103,8 +103,10 @@ pub(super) enum Elsewhere {
     /// The clip records there now: the check on that drive (`None` when it
     /// can't be read a moment later).
     Moved(Option<Check>),
-    /// No drive has room now, but one will once renders free it there.
-    Later,
+    /// No drive has room now, but one will once renders free it there:
+    /// the check on that drive ([`Check::waiting_on`] names the clip's
+    /// folder there).
+    Later(Check),
     /// It stays: no drive has room now or later, or it may not move.
     Stays,
 }
@@ -114,17 +116,21 @@ pub(super) enum Elsewhere {
 /// found. A clip that moved while held goes on once it fits where it went:
 /// the extra clip's room a hold otherwise waits for is so it doesn't hold
 /// again right after on the same drive, and the next boundary checks again
-/// anyway. A clip that can never fit its own drive while another will have
-/// room holds for it rather than stopping the batch.
+/// anyway. A clip that can never fit its own drive, or whose drive can't
+/// be read, while another drive will have room holds for that drive rather
+/// than stopping the batch or recording to a drive that isn't there: the
+/// check is that drive's, so the renders and take clean-up work there.
+/// `elsewhere` is told why the clip looks ([`Reason::of`]).
 pub(super) fn boundary_check(
     own: Option<Check>,
     when: When,
-    elsewhere: impl FnOnce(bool) -> Elsewhere,
+    elsewhere: impl FnOnce(Reason) -> Elsewhere,
 ) -> Option<Check> {
     if !when.wants_another_drive(own.as_ref()) {
         return own;
     }
-    match elsewhere(own.is_some()) {
+    let reason = Reason::of(own.as_ref());
+    match elsewhere(reason) {
         Elsewhere::Moved(Some(mut check)) => {
             if let When::Watching { .. } = when {
                 check.resume_bytes = check.resume_bytes.min(check.needed_bytes);
@@ -132,39 +138,65 @@ pub(super) fn boundary_check(
             Some(check)
         }
         Elsewhere::Moved(None) => None,
-        Elsewhere::Later => own.map(hold_for_another_drive),
-        Elsewhere::Stays => own,
+        Elsewhere::Later(there) if reason != Reason::Held => Some(hold_for(there)),
+        Elsewhere::Later(_) | Elsewhere::Stays => own,
     }
 }
 
-/// `own` can never fit its drive, but another drive will have room: the
-/// batch holds (and the watcher sends the clip there) rather than stopping.
-fn hold_for_another_drive(mut own: Check) -> Check {
-    if let RoomDecision::CannotFit { short_bytes } = own.decision {
-        own.decision = RoomDecision::Hold {
+/// `there`, the check on the drive a clip waits for, as a hold that ends
+/// only when the clip is sent there: never `Continue`, and never so roomy
+/// that the watcher lets the batch go on toward the clip's own drive (the
+/// exports claimed there can make a drive with free space unfit).
+fn hold_for(mut there: Check) -> Check {
+    if !matches!(there.decision, RoomDecision::Hold { .. }) {
+        let short_bytes = there.needed_bytes.saturating_sub(there.free_bytes).max(1);
+        there.decision = RoomDecision::Hold {
             short_bytes,
             reclaimable_bytes: short_bytes,
         };
     }
-    own
+    there.resume_bytes = there.resume_bytes.max(there.free_bytes.saturating_add(1));
+    there
 }
 
-/// Why a clip records to another drive, for its log line.
+/// Why a clip looks for another drive: its log lines say which, and an
+/// ordinary hold (its own renders will free the room) logs none.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Reason {
+pub(super) enum Reason {
+    /// It can never fit its own drive (`CannotFit`).
     NeverFits,
+    /// The batch holds for its room on its own drive.
     Held,
+    /// Its own drive can't be read.
     Unreadable,
+}
+
+impl Reason {
+    /// From the clip's own drive's check (`None`: it can't be read).
+    pub(super) fn of(own: Option<&Check>) -> Self {
+        match own {
+            None => Reason::Unreadable,
+            Some(c) if matches!(c.decision, RoomDecision::CannotFit { .. }) => Reason::NeverFits,
+            Some(_) => Reason::Held,
+        }
+    }
 }
 
 /// One drive's room for the clip, as its own room check would measure it
 /// there: `room` with what exports running there claim added to its needs,
-/// and whether the clip fits there once renders free it (`decide` holds
-/// rather than `CannotFit`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// and `check`, that measure (its `waiting_on` the clip's folder there).
+#[derive(Debug, Clone, PartialEq)]
 struct Candidate {
     room: DriveRoom,
-    fits_later: bool,
+    check: Check,
+}
+
+impl Candidate {
+    /// The clip fits there once renders free it: `decide` holds rather
+    /// than `CannotFit`.
+    fn fits_later(&self) -> bool {
+        !matches!(self.check.decision, RoomDecision::CannotFit { .. })
+    }
 }
 
 /// What changing a clip's drive does outside the batch's own state.
@@ -314,17 +346,29 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         lock_or_recover(self.state).routes_closed = true;
     }
 
+    /// The check the boundary before block `next` acts on, from `own`, its
+    /// own drive's ([`boundary_check`]): another drive's when `when` sends
+    /// the clip there. `recording` as for [`Router::elsewhere`].
+    pub(super) fn boundary(
+        &self,
+        next: usize,
+        own: Option<Check>,
+        when: When,
+        recording: Option<(String, u64)>,
+    ) -> Option<Check> {
+        boundary_check(own, when, |reason| self.elsewhere(next, recording, reason))
+    }
+
     /// Block `next` can't record to its own drive: sends it to the capture
     /// drive with the most room for it now ([`pick_drive`]), trying the
     /// next when one fails. `recording`: the volume the clip recording now
-    /// writes to and what it still writes there. `own_readable`: its own
-    /// drive's room could be read, for which reason the log line gives.
+    /// writes to and what it still writes there. `reason`: why it looks,
+    /// for the log lines.
     pub(super) fn elsewhere(
         &self,
         next: usize,
         recording: Option<(String, u64)>,
-        when: When,
-        own_readable: bool,
+        reason: Reason,
     ) -> Elsewhere {
         let blocks = self.snapshot();
         let Some(block) = blocks.get(next) else {
@@ -341,16 +385,13 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         };
         let current = self.drives.iter().position(|d| d.volume == block.volume);
         let mut candidates = self.candidates(&blocks, next, current, &writing_to);
-        let reason = match when {
-            _ if !own_readable => Reason::Unreadable,
-            When::AtCheck => Reason::NeverFits,
-            When::Watching { .. } => Reason::Held,
-        };
         loop {
-            let rooms: Vec<Option<DriveRoom>> =
-                candidates.iter().map(|c| c.map(|c| c.room)).collect();
+            let rooms: Vec<Option<DriveRoom>> = candidates
+                .iter()
+                .map(|c| c.as_ref().map(|c| c.room))
+                .collect();
             let Some(to) = pick_drive(None, &rooms) else {
-                return self.nowhere(next, block, &candidates);
+                return self.nowhere(next, block, &candidates, reason);
             };
             let Some(room) = rooms[to] else {
                 return Elsewhere::Stays;
@@ -409,13 +450,14 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                     return None;
                 }
                 let there = moved_blocks(blocks, next, drive)?;
-                let check = measure_room(
+                let mut check = measure_room(
                     self.state,
                     &there,
                     next,
                     writing_to(&drive.volume),
                     &self.drive,
                 )?;
+                check.waiting_on = Some(there[next].folder.clone());
                 Some(Candidate {
                     room: DriveRoom {
                         free_bytes: check.free_bytes,
@@ -423,41 +465,51 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                             .needed_bytes
                             .saturating_add(self.drive.exports_reserved_on(&drive.volume)),
                     },
-                    fits_later: !matches!(check.decision, RoomDecision::CannotFit { .. }),
+                    check,
                 })
             })
             .collect()
     }
 
     /// No drive has room for block `next` now: [`Elsewhere::Later`] when
-    /// one will once renders free it, with a line once per clip saying
-    /// which; else a line once per clip saying none has, with the roomiest.
+    /// one will once renders free it, else [`Elsewhere::Stays`]. A line once
+    /// per clip says which, only when the clip can't record to its own drive
+    /// (`reason` not [`Reason::Held`]: an ordinary hold's own lines say what
+    /// it waits for) and the batch has another capture drive.
     fn nowhere(
         &self,
         next: usize,
         block: &RoomBlock,
         candidates: &[Option<Candidate>],
+        reason: Reason,
     ) -> Elsewhere {
         let from = super::lines::drive_label(&block.folder);
-        let later = candidates
-            .iter()
-            .position(|c| c.is_some_and(|c| c.fits_later));
-        if let Some(i) = later {
-            if lock_or_recover(self.state).first_note(next, RouteNote::Later) {
-                self.effects
-                    .log(&crate::messages::capture::room_clip_waits_for_drive(
+        let says = reason != Reason::Held && self.drives.len() > 1;
+        let later = candidates.iter().enumerate().find_map(|(i, c)| {
+            c.as_ref()
+                .filter(|c| c.fits_later())
+                .map(|c| (i, c.check.clone()))
+        });
+        if let Some((i, there)) = later {
+            if says && lock_or_recover(self.state).first_note(next, RouteNote::Later) {
+                let to = super::lines::drive_label(&self.drives[i].root);
+                self.effects.log(&if reason == Reason::Unreadable {
+                    crate::messages::capture::room_clip_unreadable_waits_for_drive(
                         next + 1,
                         &from,
-                        &super::lines::drive_label(&self.drives[i].root),
-                    ));
+                        &to,
+                    )
+                } else {
+                    crate::messages::capture::room_clip_waits_for_drive(next + 1, &from, &to)
+                });
             }
-            return Elsewhere::Later;
+            return Elsewhere::Later(there);
         }
-        if lock_or_recover(self.state).first_note(next, RouteNote::NoDrive) {
+        if says && lock_or_recover(self.state).first_note(next, RouteNote::NoDrive) {
             let roomiest = candidates
                 .iter()
                 .enumerate()
-                .filter_map(|(i, c)| c.map(|c| (i, c.room)))
+                .filter_map(|(i, c)| c.as_ref().map(|c| (i, c.room)))
                 .max_by_key(|&(_, room)| room.free_bytes)
                 .map(|(i, room)| {
                     (
@@ -477,11 +529,12 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     }
 
     /// Points block `next`'s link at drive `to` and has everything that
-    /// looks for its take follow. The drive is prepared with no lock held;
-    /// under the state lock only the re-check that the clip hasn't started
+    /// looks for its take follow. The drive is prepared with the state
+    /// unlocked; under it only the re-check that the clip hasn't started
     /// ([`State::may_move`]) and the link's rewrite run, so the clip can't
-    /// start in between; the manifest file is written after, still before
-    /// the batch's end can write its own ([`Router::close_routes`]).
+    /// start in between. The whole change holds `moving`, so the batch's end
+    /// ([`Router::close_routes`]) waits for it, manifest file and all, and
+    /// no drive's folder is made after the end removed the empty ones.
     fn move_to(
         &self,
         next: usize,
@@ -494,11 +547,14 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         let link = from.link.clone().ok_or(NotMoved::Refused)?;
         let name = from.folder.file_name().ok_or(NotMoved::Refused)?;
         let folder = drive.root.join(name);
+        let moving = lock_or_recover(self.moving);
+        if !lock_or_recover(self.state).may_move(next, self.cancel) {
+            return Err(NotMoved::Refused);
+        }
         let target = self
             .effects
             .prepare(&drive.root)
             .map_err(NotMoved::Failed)?;
-        let moving = lock_or_recover(self.moving);
         let manifest = {
             let state = lock_or_recover(self.state);
             if !state.may_move(next, self.cancel) {
@@ -595,15 +651,36 @@ pub(crate) fn close_routes(room: Option<&super::CaptureRoom>) -> RoutesClosed {
     RoutesClosed(())
 }
 
-/// Removes the batch's session folder on each capture drive where it holds
+/// The batch's session folder in each of its capture folders, two on one
+/// volume included: what [`remove_unused_session_folders`] tries. None
+/// without a session id, so a capture folder itself is never tried.
+pub(crate) fn session_folders(dirs: &[PathBuf], session_id: &str) -> Vec<PathBuf> {
+    if session_id.is_empty() {
+        return Vec::new();
+    }
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        let Ok(dir) = std::path::absolute(dir) else {
+            continue;
+        };
+        let folder = dir.join(session_id);
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders
+}
+
+/// Removes the batch's session folders ([`session_folders`]) that hold
 /// nothing as the batch ends: one made for clips that all recorded to other
-/// drives (#1489). A folder with anything in it stays, and with no session
-/// folder (the capture folders themselves) nothing is touched.
+/// drives (#1489), or emptied by take clean-up. A folder with anything in
+/// it stays. Runs after [`close_routes`], so no change of drive makes one
+/// again after.
 pub(crate) fn remove_unused_session_folders(room: Option<&super::CaptureRoom>) {
-    let Some(room) = room.filter(|r| !r.session_id.is_empty()) else {
+    let Some(room) = room else {
         return;
     };
-    let removed = remove_empty_folders(room.drives.iter().map(|d| d.root.as_path()));
+    let removed = remove_empty_folders(room.session_folders.iter().map(PathBuf::as_path));
     if removed > 0 {
         native::log_markdown(&crate::messages::capture::room_unused_session_folders(
             removed,

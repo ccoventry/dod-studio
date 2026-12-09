@@ -117,13 +117,15 @@ fn replay(run: &[Marker], manifest: &CaptureManifest, demos: &[u32]) -> Option<R
     (starts > 0).then_some(records)
 }
 
-/// Points each block whose take isn't where `manifest` says at the folder
-/// of the same name where it is: through the block's own link, when it is
-/// still beside the game, or under another session folder of the batch. A
-/// clip sent to another drive (#1489) has its manifest file rewritten a
-/// moment later; Studio closing in between leaves the file naming the drive
-/// it left. Returns how many it found.
-pub(crate) fn find_moved_takes(manifest: &mut CaptureManifest) -> usize {
+/// Rewrites `manifest` so each block whose take isn't where it says points
+/// at the folder of the same name where it is: through the block's own
+/// link, when it is still beside the game and leads into this batch's
+/// session folder (link names repeat in every batch, so a later batch's
+/// link leads to its own takes), or under another session folder of the
+/// batch. A clip sent to another drive (#1489) has its manifest file
+/// rewritten a moment later; Studio closing in between leaves the file
+/// naming the drive it left. Logs how many it followed, and returns it.
+pub(crate) fn follow_moved_takes(manifest: &mut CaptureManifest) -> usize {
     let sessions: Vec<std::path::PathBuf> = manifest
         .blocks
         .iter()
@@ -145,7 +147,8 @@ pub(crate) fn find_moved_takes(manifest: &mut CaptureManifest) -> usize {
         let Some(name) = block.take_folder.file_name().map(ToOwned::to_owned) else {
             continue;
         };
-        let through_link = native::sys::junction::target(link);
+        let through_link = native::sys::junction::target(link)
+            .filter(|t| t.file_name() == Some(std::ffi::OsStr::new(&manifest.session_id)));
         let here = through_link
             .iter()
             .chain(&sessions)
@@ -526,7 +529,7 @@ mod tests {
         blocks[2].route_link = Some(link.clone());
         let mut m = manifest(blocks);
 
-        assert_eq!(find_moved_takes(&mut m), 2);
+        assert_eq!(follow_moved_takes(&mut m), 2);
         assert_eq!(
             m.blocks[0].take_folder,
             a.join("chain_01_b0"),
@@ -550,6 +553,24 @@ mod tests {
         let _ = native::sys::junction::remove(&link);
     }
 
+    /// A link of the same name that a later batch left beside the game
+    /// leads to that batch's takes: never followed.
+    #[test]
+    fn a_later_batchs_link_of_the_same_name_is_not_followed() {
+        let root = Scratch::new("catch_up_other_batch");
+        let mine = root.join("a").join("session_a");
+        let newer = root.join("a").join("session_new");
+        std::fs::create_dir_all(newer.join("chain_01_b2")).unwrap();
+        let link = root.join("_take_chain_01_b2");
+        native::sys::junction::create(&link, &newer).unwrap();
+        let mut blocks = vec![block(&mine.join("chain_01_b2"), "chain_01", 2, 900)];
+        blocks[0].route_link = Some(link.clone());
+        let mut m = manifest(blocks);
+        assert_eq!(follow_moved_takes(&mut m), 0);
+        assert_eq!(m.blocks[0].take_folder, mine.join("chain_01_b2"));
+        let _ = native::sys::junction::remove(&link);
+    }
+
     /// A block written through its drive's link never moved: left alone.
     #[test]
     fn a_block_without_a_link_of_its_own_is_left_alone() {
@@ -560,7 +581,7 @@ mod tests {
             block(&a.join("chain_01_b1"), "chain_01", 1, 900),
             block(&b.join("chain_01_b2"), "chain_01", 2, 2000),
         ]);
-        assert_eq!(find_moved_takes(&mut m), 0);
+        assert_eq!(follow_moved_takes(&mut m), 0);
         assert_eq!(m.blocks[0].take_folder, a.join("chain_01_b1"));
     }
 }
