@@ -5292,8 +5292,22 @@ input.field-invalid { border-color: var(--danger-light); }
 
 .setting-values-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 12px;
+}
+
+.setting-values-table th:nth-child(1) {
+  width: 22%;
+}
+
+.setting-values-table th:nth-child(2) {
+  width: 16%;
+}
+
+.setting-values-table th:nth-child(3),
+.setting-values-table th:nth-child(4) {
+  width: 31%;
 }
 
 .setting-values-table th {
@@ -5307,6 +5321,7 @@ input.field-invalid { border-color: var(--danger-light); }
 .setting-values-table td {
   padding: 3px 8px;
   vertical-align: top;
+  overflow-wrap: anywhere;
   border-bottom: 1px solid var(--border-color);
 }
 
