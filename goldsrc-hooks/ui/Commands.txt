@@ -92,7 +92,7 @@ VIEW (POV demos: the recording player's own view)
   ds_view_show_own_blood 0-4
       Show the player's own blood when they're hit, which the game skips this close to the camera: 0 the game's own, 2 most of it, 4 all (blocky up close).
   ds_view_gun_fov 0-170
-      Draw the gun at its own field of view (10 to 170) while the world keeps the view's, in POV demos and HLTV in-eye: 90 is the gun as at fov 90, lower is bigger (0: the view's own, as the game draws it).
+      Draw the gun at its own field of view (10 to 170) while the world keeps the view's, in POV demos and HLTV in-eye: 90 is the gun as at fov 90, lower is bigger (0: the view's own, as the game draws it). Far from the view's FOV the muzzle flash, shells and tracers sit off the gun.
   ds_view_fix_dark_sprites 0/1
       With gl_spriteblend 0 when the game first loads a sprite, sprites (the crosshair too) no longer draw dark and dotted until the game restarts. Reaches only sprites loaded after it is set: set it before the first demo (the Settings tab keeps it for the next start).
 

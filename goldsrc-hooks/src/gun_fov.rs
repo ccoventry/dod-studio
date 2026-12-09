@@ -62,6 +62,11 @@
 //! gun's FOV is fixed: a zoom (binoculars, a scope) narrows the world but
 //! not the gun.
 //!
+//! Only the gun's own draw gets its projection. What starts at the gun but is
+//! drawn with the world (the muzzle flash sprite at the gun's attachment,
+//! the shells, the tracers) stays where the view's FOV puts it, so far from
+//! the view's FOV the flash sits off the barrel (#1940).
+//!
 //! The models are fixed-function GL on both builds (the Anniversary's GLSL
 //! is the world's surfaces only), so the matrix is what the gun is drawn
 //! with.
