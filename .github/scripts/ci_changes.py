@@ -69,10 +69,13 @@ HOOKS = [
 FRONTEND = ["studio/"]
 FRONTEND_EXCLUDE = ["studio/src-tauri/"]
 
-# Web analyzer and Python: the wasm build's crates, the web analyzer's node
-# tests, and every Python file CI compiles or tests.
+# Web analyzer and Python: the wasm build's crates, the web analyzer's page and
+# tests, and every Python file CI compiles or tests. The page is bundled with
+# Studio's report modules and stylesheets (#238); all of studio/src/ rather than
+# today's list of them, so a new import needs no edit here.
 WEB_AND_PYTHON = [
     "*.py", "web-analyzer/", "analysis/", "dod/", "dem-patch/", "lock-recover/", "localizations/",
+    "studio/src/", "studio/tests/web/", "studio/vite.config.web.js", "studio/playwright.config.web.js",
 ]
 
 DOCS = ["docs/", "*.md"]

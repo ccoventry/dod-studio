@@ -1,12 +1,12 @@
 // analyzer_report_logic.js
 // Pure helpers of the Demo Analyzer's report tabs: team colours and labels,
-// durations, clock text, mortality spans. No DOM, no Tauri, so the web
-// analyzer can share them (#238) and Vitest can pin their output.
+// durations, clock text, mortality spans. No DOM, no Tauri: the web
+// analyzer shares them (#238) and Vitest pins their output.
 
-import { STRINGS } from './strings.js';
+import { ANALYZER_STRINGS as STRINGS } from './strings/analyzer.js';
 import { durationText } from './time_format.js';
 
-export const TEAM_COLORS = {
+const TEAM_COLORS = {
   Allies: '#4caf50',
   British: '#daa520',
   Axis: '#e05252',
@@ -33,7 +33,7 @@ export function formatDuration(totalSecs) {
 
 /** Playback shorter than this is a damaged copy's frames (all ~0 s), not a
  *  length: no real demo plays under a second. */
-export const MIN_PLAYBACK_SECS = 1;
+const MIN_PLAYBACK_SECS = 1;
 
 /** How long the demo plays in the game's demo player, in seconds, or null
  *  when its frames carry no time (a damaged copy whose frame times are all

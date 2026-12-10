@@ -391,7 +391,7 @@ A highlight is one life's kills by one player, at least one kill, for every conn
 
 ### 7.4 Web analyzer
 
-`web-analyzer/` compiles the same analysis to WebAssembly for a static page at `https://ccoventry.github.io/dod-studio/`. It deploys on every push to `main`. It shows the same report tabs from a hand-copied renderer (issue #238). It analyses several demos at once and exports JSON (#498).
+`web-analyzer/` compiles the same analysis to WebAssembly for a static page at `https://ccoventry.github.io/dod-studio/`. It deploys on every push to `main`. It draws its report tabs with Studio's own modules and stylesheets (#238), without the Kill Map. It analyses several demos at once and exports JSON (#498).
 
 ---
 

@@ -12,7 +12,7 @@ const CEILINGS = {
   'hd_pane.js': 1350,
   'render_pane.js': 1203, // +2: Tidy Take Folders' import and its one startTakeTidy wiring line, its logic in take_tidy.js (#1527); +1: the import of render_clear_refusals' toastRenderFailure for the Clear Queue refusal warnings (#1881)
   'overviews_pane.js': 1150,
-  'analyzer_report.js': 1150,
+  'analyzer_report.js': 1160, // +10: the tab buttons' wiring, which Studio and the web analyzer each had, and what the two hand the report (#238)
   'analyzer_browser.js': 900,
   'detail_pane.js': 794, // +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning_logic.js; +16: a typed note redraws its row's same-highlight parts and the header box (#1590), the redraw itself in same_highlight_rows.js
 };

@@ -1,16 +1,20 @@
 // analyzer_report.js
 // The Demo Analyzer's report viewer: Summary / Scoreboard / Player Details /
 // Team Details / Timeline / Kill Map / Rounds / Chat Log tabs (a JS port of the
-// egui report_ui views). It imports nothing from Tauri or ipc_bridge.js: the
-// two calls that need the backend come in through `startAnalyzerReport`, so
-// the web analyzer can share this module (#238). analyzer_pane.js is the Tauri
-// wiring around it. The payload is the full analysis::{DemoInfo,
-// AnalyzerState} report from `analyze_demo_full`.
+// egui report_ui views). Two apps draw with it: Studio (analyzer_pane.js is the
+// Tauri wiring around it) and the web analyzer (web-analyzer/www/main.js,
+// #238). So neither it nor anything it imports touches Tauri or ipc_bridge.js
+// (web_analyzer_shared.test.js): what differs between the two comes in through
+// `startAnalyzerReport`. A class it draws is styled in analyzer_report.css or
+// base.css, which both load. The payload is the full analysis::{DemoInfo,
+// AnalyzerState} report from `analyze_demo_full`; names, chat and every other
+// text in it come from a demo file, so they are escaped before they are drawn.
 
 import { worldToOverview, engagementByWeapon, engagementOverall, unitsToMetres } from './kill_map.js';
 import { killDistanceLookup, playerDistanceSummaries } from './kill_distance.js';
 import { travelSummary } from './player_travel.js';
-import { STRINGS } from './strings.js';
+// Its own area's text, not the whole catalog: the web analyzer downloads this.
+import { ANALYZER_STRINGS as STRINGS } from './strings/analyzer.js';
 import { clockFloor as formatMMSS, durationText } from './time_format.js';
 import { escapeHtml as esc } from './html.js';
 import { renderFlagsTab } from './analyzer_flags.js';
@@ -20,17 +24,21 @@ import {
   isConnected, playerClientId, mortalityLifespans, groupConsecutiveWeapons,
 } from './analyzer_report_logic.js';
 
-// The backend calls, injected by `startAnalyzerReport`.
-let getWeaponDisplayNames = async () => ({});
-let loadMapOverview = async () => null;
+// What the app around the report gives it; the defaults are for one with no
+// backend.
+const host = {
+  getWeaponDisplayNames: async () => ({}),
+  loadMapOverview: async () => null,
+  emptyText: STRINGS.ANALYZER.EMPTY_PICK_DEMO_JS_FALLBACK,
+};
 
-/** Hands the report its backend calls: `getWeaponDisplayNames()` (loc-file
- *  weapon names) and `loadMapOverview(gamePath, demoPath, mapName)` (the Kill
- *  Map's image). Call once, before the first demo is shown. */
+/** Hands the report what its app has: `getWeaponDisplayNames()` (loc-file
+ *  weapon names), `loadMapOverview(gamePath, demoPath, mapName)` (the Kill
+ *  Map's image) and `emptyText` (shown while no demo is open). Anything left
+ *  out keeps its default. Call once, before the first demo is shown. */
 export function startAnalyzerReport(deps) {
-  getWeaponDisplayNames = deps.getWeaponDisplayNames;
-  loadMapOverview = deps.loadMapOverview;
-  getWeaponDisplayNames().then((names) => { weaponDisplayNames = names; });
+  Object.assign(host, deps);
+  host.getWeaponDisplayNames().then((names) => { weaponDisplayNames = names; });
 }
 
 /** Shows a freshly analysed demo on the active tab, with no player selected. */
@@ -41,10 +49,17 @@ export function showReport(result) {
   renderActiveTab();
 }
 
-/** Switches the report to another tab. */
-export function setActiveSubTab(tab) {
-  activeSubTab = tab;
-  renderActiveTab();
+/** Makes the page's tab buttons (`.analyzer-subtab-btn`, the tab in
+ *  `data-subtab`) switch the report's tab. Call once. */
+export function initReportTabs() {
+  document.querySelectorAll('.analyzer-subtab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.analyzer-subtab-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeSubTab = btn.dataset.subtab;
+      renderActiveTab();
+    });
+  });
 }
 
 let report = null;
@@ -99,8 +114,8 @@ function steamIdRowsHtml(forms) {
     </div>`;
 }
 
-// Copy buttons say "Copied" for a moment instead of raising a toast, so the
-// web analyzer's copy of this pane needs nothing extra.
+// Copy buttons say "Copied" for a moment instead of raising a toast, which the
+// web analyzer doesn't have.
 function wireCopyButtons(root) {
   root.querySelectorAll('[data-copy]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -125,11 +140,12 @@ function getTeamScore(matchFn) {
   return 0;
 }
 
-function renderActiveTab() {
+/** Draws the active tab, or `emptyText` while no demo is open. */
+export function renderActiveTab() {
   const container = document.querySelector('#analyzer-tab-content');
   if (!container) return;
   if (!report) {
-    container.innerHTML = `<p class="analyzer-empty">${STRINGS.ANALYZER.EMPTY_PICK_DEMO_JS_FALLBACK}</p>`;
+    container.innerHTML = `<p class="analyzer-empty">${esc(host.emptyText)}</p>`;
     return;
   }
   switch (activeSubTab) {
@@ -197,7 +213,8 @@ function renderSummaryTab(container) {
     <div class="analyzer-summary-grid">
       ${section(STRINGS.ANALYZER.FILE_INFO_SECTION, [
         [STRINGS.ANALYZER.FILE_NAME_LABEL, esc(r.file_name)],
-        [STRINGS.ANALYZER.FILE_PATH_LABEL, esc(r.file_dir)],
+        // A file dropped on the web analyzer has no folder.
+        ...(r.file_dir === undefined ? [] : [[STRINGS.ANALYZER.FILE_PATH_LABEL, esc(r.file_dir)]]),
         [STRINGS.ANALYZER.FILE_SIZE_LABEL, STRINGS.ANALYZER.megabytesLabel(r.file_size_mb.toFixed(2))],
         [STRINGS.ANALYZER.FILE_CREATED_LABEL, esc(createdStr)],
       ])}
@@ -809,7 +826,7 @@ function overviewForReport(r) {
   const key = `${r.file_path}|${r.demo_info.map_name}`;
   if (overviewLookup.key !== key) {
     const gamePath = document.querySelector('#hl-path-input')?.value?.trim() || '';
-    overviewLookup = { key, promise: loadMapOverview(gamePath, r.file_path, r.demo_info.map_name) };
+    overviewLookup = { key, promise: host.loadMapOverview(gamePath, r.file_path, r.demo_info.map_name) };
   }
   return overviewLookup.promise;
 }

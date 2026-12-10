@@ -9,7 +9,7 @@
 // The summary is pure (flagSummary) so it can be tested on its own; the tab
 // takes analyzer_report.js's own helpers rather than importing them.
 
-import { STRINGS } from './strings.js';
+import { ANALYZER_STRINGS as STRINGS } from './strings/analyzer.js';
 
 const ALLIED = new Set(['Allies', 'British']);
 const side = (team) => (ALLIED.has(team) ? 'allied' : team === 'Axis' ? 'axis' : null);

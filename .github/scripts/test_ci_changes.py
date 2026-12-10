@@ -42,14 +42,19 @@ class AreaTests(unittest.TestCase):
     def test_a_readme_inside_a_crate_still_counts_for_the_crate(self):
         self.assertEqual(on(["goldsrc-hooks/README.md"]), {"rust", "hooks"})
 
-    def test_frontend_js_runs_only_e2e(self):
-        self.assertEqual(on(["studio/src/main.js", "studio/tests/e2e/a.spec.js", "studio/index.html"]),
-                         {"frontend"})
+    def test_frontend_files_outside_src_run_only_e2e(self):
+        self.assertEqual(on(["studio/tests/e2e/a.spec.js", "studio/index.html"]), {"frontend"})
+
+    def test_studio_modules_run_the_web_analyzer_too(self):
+        # Its page is bundled with them (#238).
+        for path in ("studio/src/analyzer_report.js", "studio/src/strings/analyzer.js", "studio/src/base.css",
+                     "studio/vite.config.web.js", "studio/playwright.config.web.js", "studio/tests/web/site.spec.js"):
+            self.assertEqual(on([path]), {"frontend", "web_python"}, path)
 
     def test_frontend_files_a_rust_test_reads_run_rust_too(self):
-        self.assertEqual(on(["studio/src/scan_version.js"]), {"frontend", "rust"})
-        self.assertEqual(on(["studio/src/covered_demos.js"]), {"frontend", "rust"})
-        self.assertEqual(on(["studio/src/agr_rate.js"]), {"frontend", "rust"})
+        self.assertEqual(on(["studio/src/scan_version.js"]), {"frontend", "rust", "web_python"})
+        self.assertEqual(on(["studio/src/covered_demos.js"]), {"frontend", "rust", "web_python"})
+        self.assertEqual(on(["studio/src/agr_rate.js"]), {"frontend", "rust", "web_python"})
 
     def test_tauri_backend_is_rust_not_frontend(self):
         self.assertEqual(on(["studio/src-tauri/src/lib.rs", "studio/src-tauri/tauri.conf.json"]), {"rust"})
@@ -78,7 +83,7 @@ class AreaTests(unittest.TestCase):
         self.assertIn("web_python", on(["goldsrc-hooks/tools/test_name_hw_dll.py"]))
 
     def test_windows_separators_are_normalised(self):
-        self.assertEqual(on(["studio\\src\\main.js"]), {"frontend"})
+        self.assertEqual(on(["studio\\src\\main.js"]), {"frontend", "web_python"})
 
 
 if __name__ == "__main__":
