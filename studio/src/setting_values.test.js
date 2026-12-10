@@ -115,7 +115,10 @@ describe("where the values came from", () => {
 
 /** A row's four cells' HTML. */
 const cells = (html) =>
-  [...html.matchAll(/<td>(.*?)<\/td>/gs)].map((m) => m[1]);
+  [...html.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((m) => m[1]);
+/** A row's name and value cells' colour classes. */
+const colours = (html) =>
+  [...html.matchAll(/<td class="([^"]*)">/g)].map((m) => m[1]);
 
 describe("a row", () => {
   it("keeps what set the current value apart from what a batch changes it to", () => {
@@ -123,7 +126,11 @@ describe("a row", () => {
     const setBy = "10 (movie.cfg, line 1)";
     const [, , setByCell, batchCell] = cells(html);
     expect(setByCell).toBe(setBy);
-    expect(batchCell.startsWith("555 (Initial Commands)<div")).toBe(true);
+    expect(
+      batchCell.startsWith(
+        '<span class="setting-values-set">555 (Initial Commands)</span><div',
+      ),
+    ).toBe(true);
     expect(batchCell).toContain(S.alsoStated("6 (config.cfg, line 3)"));
     // Neither is repeated as also stated, and nothing is flagged.
     expect(html.split("555 (Initial Commands)")).toHaveLength(2);
@@ -139,6 +146,16 @@ describe("a row", () => {
     expect(cells(rowHtml(row, false))[3]).toBe(
       "1 (config.cfg, line 1)<br>2 (config.cfg, line 2)",
     );
+  });
+
+  it("colours a live row by what set its value, and no row from files", () => {
+    const twice = (c) => [c, c];
+    expect(colours(rowHtml(rows[1], true))).toEqual(twice("setting-values-set"));
+    expect(colours(rowHtml(rows[3], true))).toEqual(
+      twice("setting-values-changed"),
+    );
+    expect(colours(rowHtml(rows[0], true))).toEqual(twice("setting-values-dim"));
+    for (const row of rows) expect(colours(rowHtml(row, false))).toEqual([]);
   });
 
   it("leaves the batch cell empty when a batch changes nothing", () => {
@@ -172,7 +189,11 @@ describe("a row", () => {
     const initial = { value: "5", kind: "initial" };
     const html = rowHtml({ ...rows[0], stated: [initial], batchSets: initial }, true);
     expect(cells(html)[2]).toContain(S.ONLY_A_BATCH);
-    expect(cells(html)[3]).toBe("5 (Initial Commands)");
+    expect(cells(html)[3]).toBe(
+      '<span class="setting-values-set">5 (Initial Commands)</span>',
+    );
+    // At its default now, so grey; only the batch's value is blue.
+    expect(colours(html)).toEqual(["setting-values-dim", "setting-values-dim"]);
     expect(html).not.toContain(S.NOT_STATED);
     expect(html).not.toContain(S.CHANGED_IN_GAME);
   });
@@ -186,7 +207,11 @@ describe("a row", () => {
     expect(html).toContain(S.startSetsHidden("config.cfg, line 6"));
     const initial = { value: "", kind: "initial" };
     const inBatch = { ...live, stated: [initial], startSets: null, batchSets: initial };
-    expect(cells(rowHtml(inBatch, true))[3]).toBe("Initial Commands");
+    expect(cells(rowHtml(inBatch, true))[3]).toBe(
+      '<span class="setting-values-set">Initial Commands</span>',
+    );
+    // Its source isn't known, so no colour claims one.
+    expect(colours(html)).toEqual([]);
     // Nobody states it: that is said.
     const unstated = { ...live, stated: [], startSets: null };
     expect(rowHtml(unstated, true)).not.toContain(

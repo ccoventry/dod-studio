@@ -96,7 +96,9 @@ function otherCell(row, live) {
     )
     .map((v) => stated(v, row));
   if (!live) return others.map(escapeHtml).join("<br>");
-  const batch = row.batchSets ? escapeHtml(stated(row.batchSets, row)) : "";
+  const batch = row.batchSets
+    ? `<span class="setting-values-set">${escapeHtml(stated(row.batchSets, row))}</span>`
+    : "";
   const startText = row.protected ? S.startSetsHidden : S.startSets;
   const start = row.startSets
     ? smallLine(startText(stated(row.startSets, row)))
@@ -104,12 +106,27 @@ function otherCell(row, live) {
   return batch + start + others.map((o) => smallLine(S.alsoStated(o))).join("");
 }
 
+/**
+ * The colour of a live row's name and value: set by a config or list, changed
+ * in the game, or neither. None for a hidden value stated somewhere, whose
+ * source isn't known, nor from files, where every row is set.
+ */
+function rowColour(row, live) {
+  if (!live) return "";
+  if (row.applies) return "setting-values-set";
+  if (row.changedInGame) return "setting-values-changed";
+  if (row.protected && row.stated?.length) return "";
+  return "setting-values-dim";
+}
+
 /** One table row's HTML. `live`: the values are the running game's. */
 export function rowHtml(row, live) {
+  const colour = rowColour(row, live);
+  const td = colour ? `<td class="${colour}">` : "<td>";
   const setBy = row.applies
     ? escapeHtml(stated(row.applies, row))
     : noSource(row);
-  return `<tr><td><code>${escapeHtml(row.name)}</code></td><td>${valueCell(row)}</td><td>${setBy}</td><td>${otherCell(row, live)}</td></tr>`;
+  return `<tr>${td}<code>${escapeHtml(row.name)}</code></td>${td}${valueCell(row)}</td><td>${setBy}</td><td>${otherCell(row, live)}</td></tr>`;
 }
 
 function sameStated(a, b) {
