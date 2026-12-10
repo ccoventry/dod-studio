@@ -1,4 +1,4 @@
-// preview_trim_status.js
+// copy_progress.js
 // What the page shows while the backend gets demos ready to play: reading one
 // to count its entities, making a trimmed copy of one over the engine's limit
 // (#207, studio/src-tauri/src/trimmed_demos.rs) or a converted copy of a
@@ -30,7 +30,7 @@ const PREVIEW_LINE = {
  *  the line and bar, `{ toast }` once a preview plays a copy, or null for an
  *  empty event or the other job's. `pctSoFar`: where the bar is; a later
  *  step of the same demo can measure less, and the bar never goes back. */
-export function previewTrimUpdate(payload, job, pctSoFar = 0) {
+export function copyProgressUpdate(payload, job, pctSoFar = 0) {
   const status = payload?.status;
   if (typeof status !== 'string' || !status || payload.job !== job) return null;
   if (payload.done) return { toast: status };
@@ -53,7 +53,7 @@ async function watchCopies(job, line, begin) {
   const shown = line.begin(begin);
   let pct = 0;
   const unlisten = await listen(PREVIEW_TRIM_EVENT, (event) => {
-    const update = previewTrimUpdate(event.payload, job, pct);
+    const update = copyProgressUpdate(event.payload, job, pct);
     if (update?.view) {
       pct = update.view.pct;
       line.show(shown, update.view);

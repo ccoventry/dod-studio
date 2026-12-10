@@ -2,7 +2,7 @@
 //!
 //! Before a capture batch, a Launch Preview or a review plays a demo, Studio checks the
 //! most entities any of its snapshots holds (`entity_counts`: counted once per
-//! demo, or taken from its analyzer cache entry) against the engine's
+//! demo, by the trim's read or an analysis) against the engine's
 //! `MAX_PACKET_ENTITIES` (`sys::packet_limit`: 256 pre-Anniversary, 1024 on
 //! the 25th Anniversary build). A demo over it would close the game the moment
 //! it got there, so the game plays a copy trimmed under the limit instead
@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::patch::copy_cache::{mark_used, save_copy, seed_analysis};
+use crate::patch::damaged_playable::check_playable_part;
 use crate::patch::entity_counts::{EntityCounts, FileId};
 use crate::patch::entity_trim::{
     MapProps, Outcome, Step, Tier, TrimError, TrimRequest, Trimmed, target_for, trim_demo,
@@ -103,11 +104,11 @@ pub enum Progress {
     Checking(f32),
 }
 
-/// The [`Progress`] of a trim's `step`, for a demo whose known peak is
-/// `peak` (`None` when there is none, so the read decides).
-fn progress_of(peak: Option<u32>, step: Step) -> Progress {
+/// The [`Progress`] of a trim's `step`, for a demo known to be over the limit
+/// or not (the read decides).
+fn progress_of(known_over: bool, step: Step) -> Progress {
     match step {
-        Step::Reading(f) if peak.is_none() => Progress::Counting(f),
+        Step::Reading(f) if !known_over => Progress::Counting(f),
         Step::Reading(f) => Progress::Reading(f),
         Step::Writing => Progress::Writing,
         Step::Checking(f) => Progress::Checking(f),
@@ -160,8 +161,12 @@ impl Folders {
 /// Writes the copy, its analyzer cache entry and its markers, keeps the count
 /// once it is made, and logs what it did to the activity log.
 ///
-/// `Err` when the demo is over the limit and can't be trimmed safely, or its
-/// copy has no room on the drive; the caller must not play it then.
+/// A demo damaged partway plays as it is when the part before the damage is
+/// within the limit (`damaged_playable`); it is read every time.
+///
+/// `Err` when the demo can't be read, is over the limit and can't be trimmed
+/// safely, or its copy has no room on the drive; the caller must not play it
+/// then.
 pub fn prepare_playable(
     demo: &Path,
     engine: &Engine,
@@ -182,12 +187,8 @@ pub fn prepare_playable_in(
     // Taken before anything is read, so a count of a file that changes
     // meanwhile isn't kept.
     let id = FileId::of(demo);
-    let peak = folders.counts.find(demo);
-    if let Some(count) = peak {
-        // One from the analyzer cache outlives its entry from here on.
-        folders.counts.keep(demo, id.as_ref(), count);
-    }
-    if peak.is_some_and(|p| p <= engine.limit) {
+    let known = id.as_ref().and_then(|id| folders.counts.find(id));
+    if known.is_some_and(|count| count <= engine.limit) {
         return Ok(Playable::Original);
     }
     let Some(path) = copy_path(&folders.copies, demo, engine.limit) else {
@@ -211,6 +212,7 @@ pub fn prepare_playable_in(
     let bytes = std::fs::read(demo)
         .map_err(|e| TrimError::Unreadable(format!("{}: {e}", demo.display())))?;
     let props = map.props(demo);
+    let known_over = known.is_some() || analysed_over(&folders.analyzer, demo, engine.limit);
     let outcome = trim_demo(
         &bytes,
         TrimRequest {
@@ -218,13 +220,22 @@ pub fn prepare_playable_in(
             target: target_for(engine.limit),
             map: props.as_ref(),
             cancel,
-            progress: &mut |step| progress(progress_of(peak, step)),
+            progress: &mut |step| progress(progress_of(known_over, step)),
         },
     );
     if let Some(count) = counted(&outcome) {
         folders.counts.keep(demo, id.as_ref(), count);
     }
     drop(bytes);
+    if let Err(strict @ TrimError::Unreadable(_)) = outcome {
+        if cancel() {
+            return Err(TrimError::Cancelled);
+        }
+        return check_playable_part(demo, id.as_ref(), engine.limit, strict, &mut |f| {
+            progress(Progress::Counting(f))
+        })
+        .map(|()| Playable::Original);
+    }
     let trimmed = match outcome? {
         Outcome::Unneeded { .. } => return Ok(Playable::Original),
         Outcome::Trimmed(t) => t,
@@ -241,6 +252,19 @@ pub fn prepare_playable_in(
         started.elapsed(),
     ));
     Ok(Playable::Copy { path, made: true })
+}
+
+/// The entity count in `demo`'s analyzer cache entry.
+fn analysed_peak(analyzer: &Path, demo: &Path) -> Option<u32> {
+    let (_, analysis) = analysis::cache::load(analyzer, demo)?;
+    analysis.demo_info.peak_packet_entities
+}
+
+/// Whether `demo`'s analyzer cache entry says it is over `limit`. Only ever
+/// asked for "over", which costs a read at worst: an entry can be of a file
+/// since replaced, and its "under" would close the game (`entity_counts`).
+fn analysed_over(analyzer: &Path, demo: &Path, limit: u32) -> bool {
+    analysed_peak(analyzer, demo).is_some_and(|peak| peak > limit)
 }
 
 /// The demo's entity count, when a trim got as far as making it: also when
@@ -261,9 +285,9 @@ fn reuse_copy(folders: &Folders, demo: &Path, engine: &Engine, path: &Path) {
     // A copy made while the original had no current cache entry gets one
     // now, if the original has one since; one made for a demo since moved,
     // or for an identical file elsewhere, is seeded for this one, keeping
-    // the trimmed peak known for it.
+    // the trimmed peak its entry has.
     if crate::patch::copy_cache::needs_seed(&folders.analyzer, demo, path) {
-        let peak = folders.counts.find(path);
+        let peak = analysed_peak(&folders.analyzer, path);
         seed_analysis(&folders.analyzer, demo, path, peak);
     }
     mark_used(path);
@@ -580,16 +604,16 @@ mod tests {
     #[test]
     fn reading_a_demo_with_no_known_peak_says_it_is_counting_not_copying() {
         assert_eq!(
-            progress_of(None, Step::Reading(0.5)),
+            progress_of(false, Step::Reading(0.5)),
             Progress::Counting(0.5)
         );
         assert_eq!(
-            progress_of(Some(300), Step::Reading(0.5)),
+            progress_of(true, Step::Reading(0.5)),
             Progress::Reading(0.5)
         );
-        assert_eq!(progress_of(None, Step::Writing), Progress::Writing);
+        assert_eq!(progress_of(false, Step::Writing), Progress::Writing);
         assert_eq!(
-            progress_of(None, Step::Checking(0.2)),
+            progress_of(false, Step::Checking(0.2)),
             Progress::Checking(0.2)
         );
     }
@@ -608,11 +632,10 @@ mod tests {
             let fixture =
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-fixtures/ci_fixture.dem");
             std::fs::copy(fixture, &demo).unwrap();
-            let analyzer = dir.join("cache");
             let folders = Folders {
                 copies: dir.join("copies"),
-                counts: EntityCounts::at(&dir.join("counts"), &analyzer),
-                analyzer,
+                counts: EntityCounts::at(&dir.join("counts")),
+                analyzer: dir.join("cache"),
             };
             Self { dir, demo, folders }
         }
@@ -642,23 +665,202 @@ mod tests {
         assert_eq!(p.prepare(1024), (Ok(Playable::Original), false));
     }
 
+    /// The real count of the CI fixture.
+    const FIXTURE_COUNT: u32 = 94;
+
+    impl Played {
+        fn kept(&self) -> Option<u32> {
+            self.folders.counts.find(&FileId::of(&self.demo)?)
+        }
+
+        /// Whether anything at all is under the counts' folder.
+        fn keeps_nothing(&self) -> bool {
+            !self.dir.join("counts").exists()
+        }
+
+        fn modified(&self) -> std::time::SystemTime {
+            std::fs::metadata(&self.demo).unwrap().modified().unwrap()
+        }
+
+        /// Writes the demo with the modified time `at`.
+        fn write(&self, bytes: &[u8], at: std::time::SystemTime) {
+            std::fs::write(&self.demo, bytes).unwrap();
+            let file = std::fs::File::options()
+                .write(true)
+                .open(&self.demo)
+                .unwrap();
+            file.set_modified(at).unwrap();
+        }
+
+        /// Its analyzer cache entry, saying `count`.
+        fn analysed(&self, count: u32) {
+            let mut analysis = analysis::Analysis::default();
+            analysis.demo_info.peak_packet_entities = Some(count);
+            let info = analysis::cache::FileInfo::of(&self.demo).unwrap();
+            analysis::cache::store(&self.folders.analyzer, &self.demo, &info, &analysis).unwrap();
+        }
+
+        /// Cuts the demo off halfway: damaged, its first half readable.
+        fn damage(&self) {
+            let bytes = std::fs::read(&self.demo).unwrap();
+            std::fs::write(&self.demo, &bytes[..bytes.len() / 2]).unwrap();
+        }
+    }
+
     #[test]
-    fn a_demo_another_schema_analysed_is_not_read() {
-        let p = Played::new("older_schema");
-        let mut analysis = analysis::Analysis::default();
-        analysis.demo_info.peak_packet_entities = Some(54);
-        let info = analysis::cache::FileInfo::of(&p.demo).unwrap();
-        analysis::cache::store(&p.folders.analyzer, &p.demo, &info, &analysis).unwrap();
-        let current = format!("v{}", analysis::cache::SCHEMA_VERSION);
-        std::fs::rename(
-            p.folders.analyzer.join(current),
-            p.folders.analyzer.join("v3"),
-        )
-        .unwrap();
-        assert_eq!(p.prepare(256), (Ok(Playable::Original), false));
-        // Kept from then on, so the entry can go.
-        std::fs::remove_dir_all(&p.folders.analyzer).unwrap();
-        assert_eq!(p.prepare(256), (Ok(Playable::Original), false));
+    fn a_count_at_the_limit_plays_and_one_over_it_does_not() {
+        let p = Played::new("boundary");
+        assert_eq!(p.prepare(FIXTURE_COUNT).0, Ok(Playable::Original));
+        assert_eq!(p.kept(), Some(FIXTURE_COUNT));
+        assert_eq!(p.prepare(FIXTURE_COUNT), (Ok(Playable::Original), false));
+        assert_ne!(p.prepare(FIXTURE_COUNT - 1).0, Ok(Playable::Original));
+    }
+
+    #[test]
+    fn a_demo_known_to_be_over_the_limit_is_never_played_as_it_is() {
+        let p = Played::new("known_over");
+        p.folders
+            .counts
+            .keep(&p.demo, FileId::of(&p.demo).as_ref(), FIXTURE_COUNT);
+        let (played, read) = p.prepare(11);
+        assert!(
+            matches!(played, Err(TrimError::NotEnough { .. })),
+            "{played:?}"
+        );
+        assert!(read);
+    }
+
+    /// The copy is under the limit; the demo it was made from isn't.
+    #[test]
+    fn a_trimmed_demo_keeps_its_own_count_not_its_copys() {
+        let trimmed = Trimmed {
+            bytes: Vec::new(),
+            peak_before: 300,
+            peak_after: 246,
+            dropped: Vec::new(),
+        };
+        assert_eq!(counted(&Ok(Outcome::Trimmed(trimmed))), Some(300));
+    }
+
+    /// An entry's stamp is whole seconds, taken after the parse: it can be of
+    /// a file since replaced.
+    #[test]
+    fn an_analysis_never_says_a_demo_is_under_the_limit() {
+        let p = Played::new("entry_under");
+        p.analysed(5);
+        assert_eq!(p.prepare(256), (Ok(Playable::Original), true));
+        assert_eq!(p.kept(), Some(FIXTURE_COUNT), "the file's, not the entry's");
+        let p = Played::new("entry_wrongly_under");
+        p.analysed(5);
+        assert_ne!(p.prepare(11).0, Ok(Playable::Original));
+    }
+
+    /// "Over" only words the progress line; the read still decides.
+    #[test]
+    fn an_analysis_over_the_limit_is_believed_only_until_the_demo_is_read() {
+        let p = Played::new("entry_over");
+        p.analysed(300);
+        let engine = Engine {
+            limit: 256,
+            maps_dir: None,
+        };
+        let mut steps = Vec::new();
+        let played = prepare_playable_in(&p.folders, &p.demo, &engine, &|| false, &mut |s| {
+            steps.push(s)
+        });
+        assert_eq!(played, Ok(Playable::Original));
+        assert!(steps.iter().all(|s| matches!(s, Progress::Reading(_))));
+        assert_eq!(p.kept(), Some(FIXTURE_COUNT));
+    }
+
+    #[test]
+    fn a_demo_that_changes_while_it_is_read_keeps_no_count() {
+        let p = Played::new("changed_while_read");
+        let engine = Engine {
+            limit: 256,
+            maps_dir: None,
+        };
+        let later = p.modified() + std::time::Duration::from_secs(5);
+        let bytes = std::fs::read(&p.demo).unwrap();
+        let _ = prepare_playable_in(&p.folders, &p.demo, &engine, &|| false, &mut |_| {
+            p.write(&bytes, later)
+        });
+        assert!(p.keeps_nothing(), "under neither file's name");
+    }
+
+    /// A download that set its size first, then filled in under the same
+    /// modified time: the same name before and after.
+    #[test]
+    fn a_demo_whose_tail_is_not_written_yet_keeps_no_count() {
+        let p = Played::new("tail_unwritten");
+        let (whole, at) = (std::fs::read(&p.demo).unwrap(), p.modified());
+        let mut half_written = whole.clone();
+        half_written[whole.len() / 2..].fill(0);
+        p.write(&half_written, at);
+        let (played, _) = p.prepare(256);
+        assert!(
+            matches!(played, Err(TrimError::Unreadable(_))),
+            "{played:?}"
+        );
+        assert!(p.keeps_nothing());
+        p.write(&whole, at);
+        assert_eq!(p.prepare(256), (Ok(Playable::Original), true));
+        assert_eq!(p.kept(), Some(FIXTURE_COUNT));
+    }
+
+    #[test]
+    fn a_damaged_demo_within_the_limit_plays_and_is_read_every_time() {
+        let p = Played::new("damaged_under");
+        p.damage();
+        assert_eq!(p.prepare(FIXTURE_COUNT), (Ok(Playable::Original), true));
+        assert!(p.keeps_nothing());
+        assert_eq!(p.prepare(FIXTURE_COUNT), (Ok(Playable::Original), true));
+    }
+
+    #[test]
+    fn a_damaged_demo_over_the_limit_before_its_damage_is_refused() {
+        let p = Played::new("damaged_over");
+        p.damage();
+        let (played, _) = p.prepare(FIXTURE_COUNT - 1);
+        assert!(
+            matches!(
+                played,
+                Err(TrimError::DamagedOver {
+                    peak: FIXTURE_COUNT,
+                    ..
+                })
+            ),
+            "{played:?}"
+        );
+        assert!(p.keeps_nothing());
+    }
+
+    /// Still being copied: it reads as damaged, but it isn't the same file
+    /// after the second read.
+    #[test]
+    fn a_damaged_demo_that_changes_between_its_two_reads_is_refused() {
+        let p = Played::new("damaged_changed");
+        p.damage();
+        let engine = Engine {
+            limit: 256,
+            maps_dir: None,
+        };
+        let (bytes, later) = (
+            std::fs::read(&p.demo).unwrap(),
+            p.modified() + std::time::Duration::from_secs(5),
+        );
+        // `cancel` is asked once between the two reads.
+        let between_reads = || {
+            p.write(&bytes, later);
+            false
+        };
+        let played = prepare_playable_in(&p.folders, &p.demo, &engine, &between_reads, &mut |_| {});
+        assert_eq!(
+            played,
+            Err(TrimError::Unreadable(
+                crate::messages::trimmed_copies::CHANGED_WHILE_READ.to_string()
+            ))
+        );
     }
 
     #[test]
@@ -676,7 +878,7 @@ mod tests {
         let p = Played::new("damaged_count");
         assert!(p.prepare(256).0.is_ok());
         let counts = std::fs::read_dir(p.dir.join("counts").join("v1")).unwrap();
-        for file in counts.flatten() {
+        for file in counts.flatten().filter(|f| f.path().is_file()) {
             std::fs::write(file.path(), b"5").unwrap();
         }
         assert_eq!(p.prepare(256), (Ok(Playable::Original), true));

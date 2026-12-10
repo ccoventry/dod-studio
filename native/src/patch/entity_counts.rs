@@ -2,26 +2,35 @@
 //! holds), kept once it is known, so no demo is read twice to learn whether
 //! the engine can play it (#1962, `trimmed_copies`).
 //!
-//! The analyzer cache holds the count too, but a schema bump with no upgrade
-//! step leaves every entry behind, and a demo counted without being analysed
-//! has none. So a count has a file of its own, outside the cache's schemas:
-//! `%LOCALAPPDATA%\dod-studio\entity_counts\v<COUNT_VERSION>\<size>-<header
-//! hash>-<modified>.txt`, holding `<count> entities`.
+//! **Only a count made by reading the whole of this exact file is kept.** A
+//! wrong count under the limit closes the game, so the demo's identity
+//! ([`FileId`]) is taken before the read and must be the same after it, and
+//! neither a damaged demo's count (of the part before the damage, #811) nor a
+//! count of 0 (a file whose end isn't written yet has no frames) is one. Two
+//! readers keep a count: the trim (`trimmed_copies`) and an analysis that
+//! parses the demo (`run_analyzer_cached`). An analyzer cache entry is not a
+//! source: its stamp is the path, the size and the modified time in whole
+//! seconds, taken after the parse.
 //!
-//! - **The name is the demo's identity** ([`FileId`]): its size-and-header
-//!   key and its modified time, not its path. A demo moved or renamed keeps
-//!   its count, and one replaced under the same name has none. The modified
-//!   time is there because a wrong count under the limit closes the game: a
-//!   download that set its size first and filled in later has the same key
-//!   before and after.
-//! - **One file per demo,** written beside its name and renamed over: two
-//!   Studios write without a lock, and a damaged file costs one demo another
-//!   count. Nothing here fails its caller.
+//! Each count has a file of its own, outside the analyzer cache, so a schema
+//! bump doesn't lose it: `%LOCALAPPDATA%\dod-studio\entity_counts\
+//! v<COUNT_VERSION>\<size>-<header hash>-<modified>.txt`, holding
+//! `<count> entities`.
+//!
+//! - **The name is the demo's identity:** its size-and-header key and its
+//!   modified time, not its path. A demo moved or renamed keeps its count,
+//!   and one replaced under the same name has none. The modified time is
+//!   there because a download that set its size first and filled in later
+//!   has the same key before and after.
+//! - **One file per demo,** written in [`PARTIAL_DIR`] and renamed into
+//!   place: two Studios write without a lock, and a damaged file costs one
+//!   demo another count. Nothing here fails its caller.
 //! - **Never pruned:** a file is about 15 bytes, beside the ~240 KB an
 //!   analyzer cache entry takes for the same demo.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 /// Under `%LOCALAPPDATA%\dod-studio`.
 const COUNTS_DIR: &str = "entity_counts";
@@ -30,6 +39,11 @@ const COUNT_VERSION: u32 = 1;
 /// Ends every count's file, so one cut short (`30` of `300`) doesn't read as
 /// a smaller count.
 const COUNT_SUFFIX: &str = " entities\n";
+/// Beside the counts: the files being written. A folder of their own, so
+/// looking for left ones doesn't list every count.
+const PARTIAL_DIR: &str = "partial";
+/// A partial file this old was left by a Studio that closed while writing it.
+const LEFT_PARTIAL_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Which file a count is for: changes when the demo's contents do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,87 +59,74 @@ impl FileId {
     }
 }
 
-/// The counts kept, and the analyzer cache they can also come from.
+/// The counts kept.
 #[derive(Debug, Clone)]
 pub struct EntityCounts {
     dir: PathBuf,
-    analyzer_root: PathBuf,
 }
 
 impl EntityCounts {
-    /// Studio's own counts and analyzer cache.
+    /// Studio's own.
     pub fn studio() -> Self {
-        Self::at(
-            &crate::shared::paths::get_local_appdata_dir().join(COUNTS_DIR),
-            &crate::analyzer_cache_root(),
-        )
+        Self::at(&crate::shared::paths::get_local_appdata_dir().join(COUNTS_DIR))
     }
 
-    /// Counts kept under `root`, beside the analyzer cache at `analyzer_root`.
-    pub fn at(root: &Path, analyzer_root: &Path) -> Self {
+    /// Counts kept under `root`.
+    pub fn at(root: &Path) -> Self {
         Self {
             dir: root.join(format!("v{COUNT_VERSION}")),
-            analyzer_root: analyzer_root.to_path_buf(),
         }
     }
 
-    /// `demo`'s count without reading the demo through: the one kept, else
-    /// its analyzer cache entry's, whichever schema wrote it. `None` when
-    /// neither has one for the file as it is now.
-    pub fn find(&self, demo: &Path) -> Option<u32> {
-        FileId::of(demo)
-            .and_then(|id| self.kept(&id))
-            .or_else(|| analysis::cache::peak_packet_entities(&self.analyzer_root, demo))
+    /// The count kept for the file `id` names; `None` when there is none, or
+    /// its file is damaged.
+    pub fn find(&self, id: &FileId) -> Option<u32> {
+        let text = std::fs::read_to_string(self.file(id)).ok()?;
+        let count = text.strip_suffix(COUNT_SUFFIX)?.parse().ok()?;
+        (count != 0).then_some(count)
     }
 
-    /// Keeps `count` for `demo`, which was `id` before it was counted. Not
-    /// kept when the file has changed since: the count may be of neither.
-    /// Best-effort: a count not kept is made again.
+    /// Keeps `count`, made by reading all of `demo`, which was `id` before
+    /// the read. Not kept when the file has changed since (the count may be
+    /// of neither), nor when it is 0. Best-effort: a count not kept is made
+    /// again.
     pub fn keep(&self, demo: &Path, id: Option<&FileId>, count: u32) {
         if let Some(id) = id
+            && count != 0
             && FileId::of(demo).as_ref() == Some(id)
-            && self.kept(id) != Some(count)
+            && self.find(id) != Some(count)
         {
             let _ = self.write(id, count);
         }
     }
 
-    /// Keeps the count of every demo the analyzer cache's schema `version`
-    /// has one for, before that schema's folder is deleted.
-    pub fn keep_from_schema(&self, version: u32) {
-        analysis::cache::each_peak_in_schema(&self.analyzer_root, version, |demo, count| {
-            let id = FileId::of(demo);
-            // One already kept was made from the file itself.
-            if id.as_ref().is_some_and(|id| self.kept(id).is_none()) {
-                self.keep(demo, id.as_ref(), count);
-            }
-        });
+    /// [`keep`](Self::keep) for an analysis just made from all of `demo`; a
+    /// damaged demo's covers only the part before the damage, so it has none.
+    pub fn keep_analysed(&self, demo: &Path, id: Option<&FileId>, info: &analysis::DemoInfo) {
+        if let (None, Some(count)) = (&info.damage, info.peak_packet_entities) {
+            self.keep(demo, id, count);
+        }
     }
 
     fn file(&self, id: &FileId) -> PathBuf {
         self.dir.join(format!("{}.txt", id.0))
     }
 
-    /// The count kept for `id`; `None` when there is none, or its file is
-    /// damaged.
-    fn kept(&self, id: &FileId) -> Option<u32> {
-        let text = std::fs::read_to_string(self.file(id)).ok()?;
-        text.strip_suffix(COUNT_SUFFIX)?.parse().ok()
-    }
-
-    /// Writes `id`'s file beside its name and renames it over, so no reader
-    /// meets half of it.
+    /// Writes `id`'s file in [`PARTIAL_DIR`] and renames it into place, so no
+    /// reader meets half of it. Clears what a closed Studio left there.
     fn write(&self, id: &FileId, count: u32) -> std::io::Result<()> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        std::fs::create_dir_all(&self.dir)?;
-        let path = self.file(id);
-        let partial = path.with_extension(format!(
-            "{}-{}.part",
+        let partials = self.dir.join(PARTIAL_DIR);
+        std::fs::create_dir_all(&partials)?;
+        remove_left_partials(&partials);
+        let partial = partials.join(format!(
+            "{}.{}-{}.part",
+            id.0,
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let written = std::fs::write(&partial, format!("{count}{COUNT_SUFFIX}"))
-            .and_then(|()| std::fs::rename(&partial, &path));
+            .and_then(|()| std::fs::rename(&partial, self.file(id)));
         if written.is_err() {
             let _ = std::fs::remove_file(&partial);
         }
@@ -133,11 +134,26 @@ impl EntityCounts {
     }
 }
 
+/// Removes the files in `partials` older than [`LEFT_PARTIAL_AGE`]; a newer
+/// one may be another Studio's, being written now.
+fn remove_left_partials(partials: &Path) {
+    let Ok(files) = std::fs::read_dir(partials) else {
+        return;
+    };
+    for file in files.flatten() {
+        let age = file.metadata().and_then(|m| m.modified()).ok();
+        let age = age.and_then(|at| at.elapsed().ok());
+        if age.is_some_and(|age| age >= LEFT_PARTIAL_AGE) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
-    use std::time::{Duration, SystemTime};
+    use std::time::SystemTime;
 
     /// A demo and its counts, in a folder of the test's own.
     struct Setup {
@@ -150,7 +166,7 @@ mod tests {
         let dir = Scratch::new(format_args!("entity_counts_{name}"));
         let demo = dir.join("a.dem");
         std::fs::write(&demo, b"HLDEMO\0\0 some bytes").unwrap();
-        let counts = EntityCounts::at(&dir.join("counts"), &dir.join("cache"));
+        let counts = EntityCounts::at(&dir.join("counts"));
         Setup { dir, demo, counts }
     }
 
@@ -164,31 +180,30 @@ mod tests {
             self.counts.file(&FileId::of(&self.demo).unwrap())
         }
 
-        /// Writes the demo's analyzer cache entry as schema `version` would.
-        fn analysed(&self, version: u32, count: u32) {
-            let mut analysis = analysis::Analysis::default();
-            analysis.demo_info.peak_packet_entities = Some(count);
-            let root = self.dir.join("cache");
-            let info = analysis::cache::FileInfo::of(&self.demo).unwrap();
-            let entry = analysis::cache::store(&root, &self.demo, &info, &analysis).unwrap();
-            let folder = root.join(format!("v{version}"));
-            if entry.parent() != Some(&folder) {
-                std::fs::create_dir_all(&folder).unwrap();
-                std::fs::rename(&entry, folder.join(entry.file_name().unwrap())).unwrap();
-            }
+        fn find(&self) -> Option<u32> {
+            self.counts.find(&FileId::of(&self.demo)?)
+        }
+
+        /// Every file under the counts' folder, the partial ones too.
+        fn files(&self) -> Vec<PathBuf> {
+            [self.counts.dir.clone(), self.counts.dir.join(PARTIAL_DIR)]
+                .iter()
+                .filter_map(|dir| std::fs::read_dir(dir).ok())
+                .flat_map(|files| files.flatten().map(|f| f.path()))
+                .filter(|path| path.is_file())
+                .collect()
         }
     }
 
     #[test]
     fn a_count_kept_is_found_again_and_leaves_no_partial_file() {
         let s = setup("found");
-        assert_eq!(s.counts.find(&s.demo), None);
+        assert_eq!(s.find(), None);
         s.keep(300);
-        assert_eq!(s.counts.find(&s.demo), Some(300));
+        assert_eq!(s.find(), Some(300));
         s.keep(301);
-        assert_eq!(s.counts.find(&s.demo), Some(301));
-        let files = std::fs::read_dir(s.file().parent().unwrap()).unwrap();
-        assert_eq!(files.count(), 1);
+        assert_eq!(s.find(), Some(301));
+        assert_eq!(s.files(), [s.file()]);
     }
 
     #[test]
@@ -197,7 +212,7 @@ mod tests {
         s.keep(300);
         let moved = s.dir.join("b.dem");
         std::fs::rename(&s.demo, &moved).unwrap();
-        assert_eq!(s.counts.find(&moved), Some(300));
+        assert_eq!(s.counts.find(&FileId::of(&moved).unwrap()), Some(300));
     }
 
     #[test]
@@ -205,7 +220,7 @@ mod tests {
         let s = setup("replaced");
         s.keep(54);
         std::fs::write(&s.demo, b"HLDEMO\0\0 a longer demo").unwrap();
-        assert_eq!(s.counts.find(&s.demo), None);
+        assert_eq!(s.find(), None);
     }
 
     /// A download that set the file's size first: the same size and start,
@@ -223,7 +238,7 @@ mod tests {
         file.set_modified(SystemTime::now() + Duration::from_secs(5))
             .unwrap();
         assert_eq!(crate::utils::demo_hasher::demo_key_text(&s.demo), key);
-        assert_eq!(s.counts.find(&s.demo), None);
+        assert_eq!(s.find(), None);
     }
 
     #[test]
@@ -232,7 +247,35 @@ mod tests {
         let before = FileId::of(&s.demo);
         std::fs::write(&s.demo, b"HLDEMO\0\0 a longer demo").unwrap();
         s.counts.keep(&s.demo, before.as_ref(), 54);
-        assert_eq!(s.counts.find(&s.demo), None);
+        assert!(s.files().is_empty(), "under neither file's name");
+    }
+
+    /// A file whose end isn't written yet has no frames, so it counts as 0.
+    #[test]
+    fn a_count_of_zero_is_never_kept_or_believed() {
+        let s = setup("zero");
+        s.keep(0);
+        assert!(s.files().is_empty());
+        s.keep(54);
+        std::fs::write(s.file(), format!("0{COUNT_SUFFIX}")).unwrap();
+        assert_eq!(s.find(), None);
+    }
+
+    #[test]
+    fn a_part_file_left_by_a_closed_studio_is_removed() {
+        let s = setup("left_partial");
+        s.keep(54);
+        let partials = s.counts.dir.join(PARTIAL_DIR);
+        let (left, in_use) = (partials.join("a.1-0.part"), partials.join("b.2-0.part"));
+        std::fs::write(&left, b"5").unwrap();
+        std::fs::write(&in_use, b"5").unwrap();
+        let file = std::fs::File::options().write(true).open(&left).unwrap();
+        file.set_modified(SystemTime::now() - LEFT_PARTIAL_AGE)
+            .unwrap();
+        drop(file);
+        s.keep(55);
+        assert!(!left.exists());
+        assert!(in_use.exists(), "another Studio may be writing it");
     }
 
     /// A file cut short must not read as a smaller count: `30` of `300` would
@@ -250,10 +293,10 @@ mod tests {
             b"-1 entities\n",
         ] {
             std::fs::write(s.file(), damaged).unwrap();
-            assert_eq!(s.counts.find(&s.demo), None, "{damaged:?}");
+            assert_eq!(s.find(), None, "{damaged:?}");
         }
         s.keep(300);
-        assert_eq!(s.counts.find(&s.demo), Some(300));
+        assert_eq!(s.find(), Some(300));
     }
 
     #[test]
@@ -261,28 +304,7 @@ mod tests {
         let s = setup("no_folder");
         std::fs::write(s.dir.join("counts"), b"a file in the folder's place").unwrap();
         s.keep(300);
-        assert_eq!(s.counts.find(&s.demo), None);
-    }
-
-    #[test]
-    fn an_analysis_any_schema_wrote_gives_the_count() {
-        let s = setup("analysed");
-        s.analysed(3, 200);
-        assert_eq!(s.counts.find(&s.demo), Some(200));
-        s.analysed(analysis::cache::SCHEMA_VERSION, 210);
-        assert_eq!(s.counts.find(&s.demo), Some(210));
-        // The one kept is for this exact file, and found without the entry.
-        s.keep(220);
-        assert_eq!(s.counts.find(&s.demo), Some(220));
-    }
-
-    #[test]
-    fn a_schemas_counts_outlive_its_folder() {
-        let s = setup("schema_deleted");
-        s.analysed(3, 200);
-        s.counts.keep_from_schema(3);
-        std::fs::remove_dir_all(s.dir.join("cache")).unwrap();
-        assert_eq!(s.counts.find(&s.demo), Some(200));
+        assert_eq!(s.find(), None);
     }
 
     /// Two Studios keeping the same demo's count at once: each reads a whole
@@ -299,13 +321,13 @@ mod tests {
                         let id = FileId::of(&s.demo).unwrap();
                         // A rename can be refused while the other reads.
                         let _ = s.counts.write(&id, count);
-                        if let Some(read) = s.counts.kept(&id) {
+                        if let Some(read) = s.counts.find(&id) {
                             assert!((1000..=1001).contains(&read), "{read}");
                         }
                     }
                 });
             }
         });
-        assert!(s.counts.find(&s.demo).is_some());
+        assert!(s.find().is_some());
     }
 }

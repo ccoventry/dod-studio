@@ -14,7 +14,7 @@ import { ensureSteamReady } from './steam_guard.js';
 import { buildReviewQueue, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
-import { watchReviewCopies } from './preview_trim_status.js';
+import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { leaveOutOfReview } from './missing_wads.js';

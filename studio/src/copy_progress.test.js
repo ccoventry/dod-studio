@@ -13,46 +13,46 @@ const step = (extra = {}) => ({
   job: 'review', status: 'Checking a.dem (40%)', done: false, percent: 9.5, demo: 12, demos: 124, ...extra,
 });
 
-describe('previewTrimUpdate', () => {
-  let previewTrimUpdate;
-  beforeEach(async () => { ({ previewTrimUpdate } = await import('./preview_trim_status.js')); });
+describe('copyProgressUpdate', () => {
+  let copyProgressUpdate;
+  beforeEach(async () => { ({ copyProgressUpdate } = await import('./copy_progress.js')); });
 
   it("says which of a review's demos a step is on, and how far the review is", () => {
-    expect(previewTrimUpdate(step(), 'review')).toEqual({
+    expect(copyProgressUpdate(step(), 'review')).toEqual({
       view: { text: 'Demo 12 of 124: Checking a.dem (40%)', pct: 9.5, indeterminate: false },
     });
   });
 
   it("doesn't number the only demo", () => {
     const only = step({ job: 'preview', demo: 1, demos: 1, percent: 40 });
-    expect(previewTrimUpdate(only, 'preview').view.text).toBe('Checking a.dem (40%)');
+    expect(copyProgressUpdate(only, 'preview').view.text).toBe('Checking a.dem (40%)');
   });
 
   it('never moves the bar back', () => {
-    expect(previewTrimUpdate(step({ percent: 50 }), 'review', 80).view.pct).toBe(80);
-    expect(previewTrimUpdate(step({ percent: 90 }), 'review', 80).view.pct).toBe(90);
+    expect(copyProgressUpdate(step({ percent: 50 }), 'review', 80).view.pct).toBe(80);
+    expect(copyProgressUpdate(step({ percent: 90 }), 'review', 80).view.pct).toBe(90);
   });
 
   it('slides the bar for a step that cannot be measured', () => {
     const waiting = { job: 'review', status: 'Starting the game…', done: false, percent: null, demo: null, demos: null };
-    expect(previewTrimUpdate(waiting, 'review', 80)).toEqual({
+    expect(copyProgressUpdate(waiting, 'review', 80)).toEqual({
       view: { text: 'Starting the game…', pct: 80, indeterminate: true },
     });
   });
 
   it("leaves the other job's events alone", () => {
-    expect(previewTrimUpdate(step(), 'preview')).toBeNull();
+    expect(copyProgressUpdate(step(), 'preview')).toBeNull();
   });
 
   it('toasts the last line, once the preview plays the copy', () => {
-    expect(previewTrimUpdate({ job: 'preview', status: 'plays a trimmed copy', done: true }, 'preview'))
+    expect(copyProgressUpdate({ job: 'preview', status: 'plays a trimmed copy', done: true }, 'preview'))
       .toEqual({ toast: 'plays a trimmed copy' });
   });
 
   it('ignores an event with no status', () => {
-    expect(previewTrimUpdate(null, 'review')).toBeNull();
-    expect(previewTrimUpdate({ job: 'review', done: true }, 'review')).toBeNull();
-    expect(previewTrimUpdate({ job: 'review', status: '' }, 'review')).toBeNull();
+    expect(copyProgressUpdate(null, 'review')).toBeNull();
+    expect(copyProgressUpdate({ job: 'review', done: true }, 'review')).toBeNull();
+    expect(copyProgressUpdate({ job: 'review', status: '' }, 'review')).toBeNull();
   });
 });
 
@@ -89,7 +89,7 @@ describe('the status lines (#1962)', () => {
       return unlisten;
     });
     showToast.mockClear();
-    mod = await import('./preview_trim_status.js');
+    mod = await import('./copy_progress.js');
     queue = (await import('./queue_progress.js')).queueProgress();
   });
   afterEach(() => {

@@ -2,7 +2,7 @@
 //! Preview or a review (`trimmed_demos`, `protocol48_demos`,
 //! `review_copies`): one event for both, each naming which of the two it is
 //! for, so a preview started during a review doesn't write on its line
-//! (`studio/src/preview_trim_status.js`).
+//! (`studio/src/copy_progress.js`).
 
 use tauri::Emitter;
 

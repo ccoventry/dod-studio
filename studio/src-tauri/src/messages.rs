@@ -589,8 +589,8 @@ pub enum TrimmedFor {
 /// Why a demo over the engine's entity limit can't be played: no trimmed copy
 /// could be made safely. Only a pre-Anniversary engine is told to switch
 /// installs: the 25th Anniversary engine takes the most entities of any, so
-/// there the demo can't play at all, unless the copy only lacked room (whose
-/// reason already says to free some).
+/// there the demo can't play at all, unless the copy only lacked room or the
+/// demo a repair (whose reason already says what to do).
 pub fn demo_cannot_be_trimmed(
     demo: &str,
     engine: &native::patch::trimmed_copies::Engine,
@@ -606,7 +606,10 @@ pub fn demo_cannot_be_trimmed(
         _ if engine.limit < native::sys::packet_limit::ANNIVERSARY_PACKET_ENTITIES => format!(
             " Play it with the 25th Anniversary install instead (Configuration → Paths), or {leave_out}."
         ),
-        TrimError::NoRoom { .. } => String::new(),
+        TrimError::NoRoom { .. }
+        | TrimError::DamagedOver {
+            repairable: true, ..
+        } => String::new(),
         _ => format!(
             " No install takes more entities than this one, so this demo can't be played: {leave_out}."
         ),

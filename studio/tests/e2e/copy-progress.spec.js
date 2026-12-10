@@ -44,7 +44,7 @@ test.describe('Review highlights', () => {
     await boot(page);
     const button = page.locator('#review-highlights-btn');
     const line = page.locator('#scan-status');
-    const before = { ...(await look(button)), line: await line.textContent() };
+    const before = { ...(await look(button)), line: await line.textContent(), lineBox: await line.boundingBox() };
     await button.click();
     await held(page, 'start_highlight_review');
     return { button, line, before };
@@ -71,6 +71,9 @@ test.describe('Review highlights', () => {
       await finish(page, error);
       await expect(button).toBeEnabled();
       await expect(line).toHaveText(before.line);
+      // Back to the height it had, not held at two lines.
+      await expect(line).not.toHaveClass(/two-lines/);
+      expect((await line.boundingBox()).height).toBe(before.lineBox.height);
       await expect(page.locator('#scan-progress')).toBeHidden();
     });
   }

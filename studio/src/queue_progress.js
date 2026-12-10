@@ -104,7 +104,7 @@ export function groupingStepView(p) {
 }
 
 /// The queue's line, by selector. Another place with a line of its own gives
-/// its own (preview_trim_status.js), and a `row` when the whole line is hidden
+/// its own (copy_progress.js), and a `row` when the whole line is hidden
 /// between jobs.
 const QUEUE_LINE = { text: '#scan-status', spinner: '#scan-spinner', bar: '#scan-progress' };
 

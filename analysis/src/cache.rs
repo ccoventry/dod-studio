@@ -688,7 +688,11 @@ pub fn cached_demo_paths(root: &Path) -> Vec<String> {
     let mut paths: Vec<String> = entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| is_entry_file(path))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".json") && n.matches('.').count() == 1)
+        })
         .filter_map(|path| head_file_info(&path).map(|info| info.path))
         .filter(|path| !path.is_empty())
         .collect();
@@ -707,86 +711,6 @@ pub fn fresh_file_info(root: &Path, demo_path: &Path) -> Option<FileInfo> {
     starts_with_stamp(&entry, stamp)
         .then(|| head_file_info(&entry))
         .flatten()
-}
-
-/// The part of an entry [`peak_packet_entities`] needs. Every schema has laid
-/// these fields out the same way, so it reads an entry no step upgrades too.
-#[derive(serde::Deserialize)]
-struct PeakEntry {
-    size_bytes: u64,
-    modified_unix_secs: u64,
-    file_info: FileInfo,
-    analysis: PeakAnalysis,
-}
-
-#[derive(serde::Deserialize)]
-struct PeakAnalysis {
-    demo_info: PeakDemoInfo,
-}
-
-#[derive(serde::Deserialize)]
-struct PeakDemoInfo {
-    #[serde(default)]
-    peak_packet_entities: Option<u32>,
-}
-
-impl PeakEntry {
-    /// The entry at `path`; `None` when it can't be read or isn't an entry.
-    fn read(path: &Path) -> Option<Self> {
-        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
-    }
-}
-
-/// The most entities one snapshot of `demo_path` holds
-/// (`DemoInfo::peak_packet_entities`), from the newest entry for the file as
-/// it is now that has the count. Looks in every schema's folder up to the
-/// current one, whether or not its entries upgrade: how the count is made
-/// has never changed, so a schema bump doesn't lose it (#1962). A bump that
-/// does change it must stop at that schema here. Writes nothing.
-pub fn peak_packet_entities(root: &Path, demo_path: &Path) -> Option<u32> {
-    let (stamp, name) = (stamp(demo_path)?, entry_name(demo_path)?);
-    (1..=SCHEMA_VERSION).rev().find_map(|version| {
-        let path = version_dir(root, version).join(&name);
-        if !starts_with_stamp(&path, stamp) {
-            return None;
-        }
-        PeakEntry::read(&path)?
-            .analysis
-            .demo_info
-            .peak_packet_entities
-    })
-}
-
-/// Calls `each` with the demo and the [`peak_packet_entities`] of every entry
-/// in schema `version`'s folder whose demo is still where the entry says,
-/// unchanged: what is worth keeping before the folder is deleted. A copy's
-/// entry names its original (`native::patch::copy_cache`), whose stamp isn't
-/// the copy's, so it is passed over.
-pub fn each_peak_in_schema(root: &Path, version: u32, mut each: impl FnMut(&Path, u32)) {
-    let Ok(entries) = std::fs::read_dir(version_dir(root, version)) else {
-        return;
-    };
-    for path in entries.flatten().map(|entry| entry.path()) {
-        if !is_entry_file(&path) {
-            continue;
-        }
-        let Some(entry) = PeakEntry::read(&path) else {
-            continue;
-        };
-        let demo = Path::new(&entry.file_info.path);
-        if let Some(peak) = entry.analysis.demo_info.peak_packet_entities
-            && stamp(demo) == Some((entry.size_bytes, entry.modified_unix_secs))
-        {
-            each(demo, peak);
-        }
-    }
-}
-
-/// Whether `path` is named as an entry, not as a players file or a partial one.
-fn is_entry_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.ends_with(".json") && n.matches('.').count() == 1)
 }
 
 /// How much of an entry [`head_file_info`] reads: the stamp and the file
@@ -937,61 +861,6 @@ mod tests {
             ),
         )
         .unwrap();
-    }
-
-    /// #1962: the count outlives a schema bump, with or without a step.
-    #[test]
-    fn the_entity_peak_is_read_from_any_schemas_entry_for_the_same_file() {
-        let dir = scratch("peak_any_schema");
-        let demo = dir.join("x.dem");
-        std::fs::write(&demo, b"not really a demo").unwrap();
-        let root = dir.join("cache");
-        let now = stamp(&demo).unwrap();
-        let with_peak = |n: u32| format!("{{\"demo_info\":{{\"peak_packet_entities\":{n}}}}}");
-        assert_eq!(peak_packet_entities(&root, &demo), None);
-
-        write_old(&root, 3, &demo, now, &with_peak(300));
-        assert_eq!(peak_packet_entities(&root, &demo), Some(300));
-        // A newer entry from before the count existed, or a damaged one,
-        // doesn't hide the older one's.
-        write_old(&root, 4, &demo, now, "{\"demo_info\":{}}");
-        write_old(&root, 5, &demo, now, "{\"demo_info\":{\"peak_pack");
-        assert_eq!(peak_packet_entities(&root, &demo), Some(300));
-        // A newer build's schema may count another way.
-        write_old(&root, SCHEMA_VERSION + 1, &demo, now, &with_peak(1));
-        assert_eq!(peak_packet_entities(&root, &demo), Some(300));
-        assert!(!version_dir(&root, SCHEMA_VERSION).exists(), "only read");
-
-        // Another file at the same path: the entry isn't about it.
-        std::fs::write(&demo, b"another demo, under the same name").unwrap();
-        assert_eq!(peak_packet_entities(&root, &demo), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_schemas_peaks_are_listed_for_the_demos_still_there_unchanged() {
-        let dir = scratch("peak_each");
-        let root = dir.join("cache");
-        let demo = |name: &str| {
-            let path = dir.join(name);
-            std::fs::write(&path, name).unwrap();
-            path
-        };
-        let (kept, changed, gone) = (demo("kept.dem"), demo("changed.dem"), demo("gone.dem"));
-        for (path, peak) in [(&kept, 10), (&changed, 20), (&gone, 30)] {
-            let analysis = format!("{{\"demo_info\":{{\"peak_packet_entities\":{peak}}}}}");
-            write_old(&root, 3, path, stamp(path).unwrap(), &analysis);
-        }
-        std::fs::write(version_dir(&root, 3).join("a.players.json"), b"{}").unwrap();
-        std::fs::write(&changed, b"another demo, longer").unwrap();
-        std::fs::remove_file(&gone).unwrap();
-        let mut listed = Vec::new();
-        each_peak_in_schema(&root, 3, |path, peak| {
-            listed.push((path.to_path_buf(), peak))
-        });
-        assert_eq!(listed, vec![(kept, 10)]);
-        each_peak_in_schema(&root, 2, |_, _| panic!("there is no such folder"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An empty analysis as v7 wrote it: without #743's objective totals.

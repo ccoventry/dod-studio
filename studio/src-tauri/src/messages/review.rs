@@ -33,7 +33,8 @@ pub const SENDING_TO_GAME: &str = "Sending the review to the game…";
 /// The page's line while the review waits for the game it started.
 pub const STARTING_GAME: &str = "Starting the game for the review…";
 
-/// `read`: the demos read through to count their entities or trim them.
+/// `read`: the demos read through to count their entities or trim them; the
+/// others' counts (or copies) were kept from an earlier read.
 pub fn demos_checked(
     demos: usize,
     read: usize,
@@ -42,7 +43,8 @@ pub fn demos_checked(
 ) -> String {
     let took = native::utils::duration_text::duration_text(took.as_secs_f64());
     format!(
-        "[review] {demos} demo(s) checked in {took}: {read} read through for their entities, {with_copy} play a copy"
+        "[review] {demos} demo(s) checked in {took}: {read} read through for their entities, {} known from an earlier read, {with_copy} play a copy",
+        demos.saturating_sub(read)
     )
 }
 
@@ -79,10 +81,9 @@ mod tests {
             "{}",
             demos_checked(3, 2, 1, took)
         );
-        assert!(
-            demos_checked(3, 2, 1, took)
-                .ends_with(": 2 read through for their entities, 1 play a copy")
-        );
+        assert!(demos_checked(3, 2, 1, took).ends_with(
+            ": 2 read through for their entities, 1 known from an earlier read, 1 play a copy"
+        ));
         assert!(not_started("a.dem can't play", took).ends_with(": a.dem can't play"));
     }
 }

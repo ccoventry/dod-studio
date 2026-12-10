@@ -380,6 +380,24 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_demo_over_the_limit_points_at_repair_only_when_it_can_help() {
+        let demo = TempDemo::new("damaged_over.dem");
+        let line = |limit, repairable| {
+            let e = TrimError::DamagedOver {
+                peak: 1100,
+                repairable,
+            };
+            cannot_play_line(&demo.path, &engine(limit), &e, TrimmedFor::Review)
+        };
+        for limit in [PRE_ANNIVERSARY_PACKET_ENTITIES, ANNIVERSARY_PACKET_ENTITIES] {
+            assert!(line(limit, true).contains("Damaged · Repair"));
+            assert!(line(limit, false).contains("Repair can't fix this damage"));
+        }
+        let repairable = line(ANNIVERSARY_PACKET_ENTITIES, true);
+        assert!(!repairable.contains("can't be played"), "{repairable}");
+    }
+
+    #[test]
     fn no_room_for_a_copy_on_anniversary_only_says_to_free_space() {
         let demo = TempDemo::new("no_room.dem");
         let e = TrimError::NoRoom {

@@ -190,12 +190,36 @@ pub fn run_analyzer_cached_decoding<F>(
 where
     F: FnMut(usize, usize),
 {
-    let root = analyzer_cache_root();
-    if let Some((file_info, analysis)) = analysis::cache::load(&root, demo_path) {
+    run_analyzer_cached_in(
+        &analyzer_cache_root(),
+        &patch::entity_counts::EntityCounts::studio(),
+        demo_path,
+        sounds,
+        progress_cb,
+    )
+}
+
+/// [`run_analyzer_cached_decoding`] with its cache at `root`. A miss reads the
+/// whole demo, so its entity count is kept in `counts` too, and a review of
+/// the demo needn't read it again (#1962). A hit keeps none: an entry's stamp
+/// is too loose to vouch for one (`patch::entity_counts`).
+fn run_analyzer_cached_in<F>(
+    root: &std::path::Path,
+    counts: &patch::entity_counts::EntityCounts,
+    demo_path: &PathBuf,
+    sounds: analysis::Sounds,
+    progress_cb: F,
+) -> Result<(FileInfo, Analysis, bool), String>
+where
+    F: FnMut(usize, usize),
+{
+    if let Some((file_info, analysis)) = analysis::cache::load(root, demo_path) {
         return Ok((file_info, analysis, true));
     }
+    let before_read = patch::entity_counts::FileId::of(demo_path);
     let (file_info, analysis) = run_analyzer_decoding(demo_path, sounds, progress_cb)?;
-    store_in_analyzer_cache(&root, demo_path, &file_info, &analysis);
+    counts.keep_analysed(demo_path, before_read.as_ref(), &analysis.demo_info);
+    store_in_analyzer_cache(root, demo_path, &file_info, &analysis);
     Ok((file_info, analysis, false))
 }
 
@@ -207,15 +231,13 @@ where
 /// whose cache would otherwise be deleted under it every run. Leaves anything
 /// that isn't a `v<N>` folder alone, and a folder whose entries can still be
 /// upgraded to the current schema (`analysis::cache::migrations`): its
-/// demos would need a full parse again without it. Each folder's entity counts
-/// are kept before it goes (`patch::entity_counts`, #1962). Best-effort.
+/// demos would need a full parse again without it. Best-effort.
 fn sweep_stale_analyzer_caches(cache_root: &std::path::Path, current: u32) -> usize {
     sweep_stale_analyzer_caches_older_than(
         cache_root,
         current,
         STALE_CACHE_AGE,
         analysis::cache::migrations::upgrades_from,
-        |version| patch::entity_counts::EntityCounts::studio().keep_from_schema(version),
     )
 }
 
@@ -226,7 +248,6 @@ fn sweep_stale_analyzer_caches_older_than(
     current: u32,
     min_age: std::time::Duration,
     upgradable: impl Fn(u32) -> bool,
-    before_delete: impl Fn(u32),
 ) -> usize {
     let Ok(entries) = fs::read_dir(cache_root) else {
         return 0;
@@ -251,9 +272,9 @@ fn sweep_stale_analyzer_caches_older_than(
             && !upgradable(version)
             && idle_long_enough
             && entry.file_type().is_ok_and(|t| t.is_dir())
+            && fs::remove_dir_all(entry.path()).is_ok()
         {
-            before_delete(version);
-            removed += usize::from(fs::remove_dir_all(entry.path()).is_ok());
+            removed += 1;
         }
     }
     removed
@@ -664,6 +685,68 @@ mod analyzer_cache_tests {
     use super::*;
     use crate::test_support::Scratch;
 
+    /// Analyses `demo` with its cache and counts under `dir`, running `during`
+    /// while it is parsed, and returns the count kept for it as it is then.
+    fn analysed_count(dir: &std::path::Path, demo: &PathBuf, during: impl Fn()) -> Option<u32> {
+        let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
+        let ran = std::cell::Cell::new(false);
+        run_analyzer_cached_in(
+            &dir.join("cache"),
+            &counts,
+            demo,
+            analysis::Sounds::Skip,
+            |_, _| {
+                if !ran.replace(true) {
+                    during();
+                }
+            },
+        )
+        .unwrap();
+        counts.find(&patch::entity_counts::FileId::of(demo)?)
+    }
+
+    /// #1962: so a demo just scanned isn't read again by its first review.
+    #[test]
+    fn an_analysis_that_reads_the_demo_keeps_its_entity_count_and_a_cached_one_does_not() {
+        let dir = Scratch::new("analysis_keeps_count");
+        let demo = dir.join("a.dem");
+        fs::write(&demo, test_support::ci_fixture()).unwrap();
+        assert_eq!(analysed_count(&dir, &demo, || ()), Some(94));
+        fs::remove_dir_all(dir.join("counts")).unwrap();
+        assert_eq!(analysed_count(&dir, &demo, || ()), None, "from the cache");
+    }
+
+    #[test]
+    fn a_damaged_or_half_written_demos_analysis_keeps_no_count() {
+        let dir = Scratch::new("analysis_damaged_count");
+        let whole = test_support::ci_fixture();
+        let half = whole.len() / 2;
+        let damaged = dir.join("damaged.dem");
+        fs::write(&damaged, &whole[..half]).unwrap();
+        assert_eq!(analysed_count(&dir, &damaged, || ()), None);
+        let half_written = dir.join("half_written.dem");
+        let mut bytes = whole.to_vec();
+        bytes[half..].fill(0);
+        fs::write(&half_written, bytes).unwrap();
+        assert_eq!(analysed_count(&dir, &half_written, || ()), None);
+        assert!(!dir.join("counts").exists());
+    }
+
+    #[test]
+    fn a_demo_that_changes_while_it_is_analysed_keeps_no_count() {
+        let dir = Scratch::new("analysis_changed_count");
+        let demo = dir.join("a.dem");
+        fs::write(&demo, test_support::ci_fixture()).unwrap();
+        let later =
+            fs::metadata(&demo).unwrap().modified().unwrap() + std::time::Duration::from_secs(5);
+        let change = || {
+            let file = fs::File::options().write(true).open(&demo).unwrap();
+            file.set_modified(later).unwrap();
+        };
+        assert_eq!(analysed_count(&dir, &demo, change), None);
+        assert!(!dir.join("counts").exists(), "under neither file's name");
+    }
+
     /// Old schema folders idle for the grace period go; the current one, a
     /// newer one, a recently used one, one that can be upgraded, and anything
     /// that isn't a `v<N>` folder stay.
@@ -680,20 +763,9 @@ mod analyzer_cache_tests {
         assert_eq!(sweep_stale_analyzer_caches(&root, 3), 0);
         assert!(root.join("v1").is_dir());
 
-        let kept_from = std::cell::RefCell::new(Vec::new());
-        let swept = sweep_stale_analyzer_caches_older_than(
-            &root,
-            3,
-            std::time::Duration::ZERO,
-            |v| v == 0,
-            |v| {
-                assert!(root.join(format!("v{v}")).is_dir(), "asked before it goes");
-                kept_from.borrow_mut().push(v);
-            },
-        );
+        let swept =
+            sweep_stale_analyzer_caches_older_than(&root, 3, std::time::Duration::ZERO, |v| v == 0);
         assert_eq!(swept, 2);
-        kept_from.borrow_mut().sort_unstable();
-        assert_eq!(*kept_from.borrow(), [1, 2]);
         // Its entries upgrade to the current schema instead of a parse.
         assert!(root.join("v0").is_dir());
         assert!(!root.join("v1").exists());
