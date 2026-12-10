@@ -4,6 +4,7 @@
 //! config/data dirs, so it could never reach a path a save/open dialog
 //! returns.
 
+use crate::changed_demos;
 use crate::file_replace;
 use crate::messages;
 use crate::scan_manager;
@@ -73,15 +74,15 @@ pub async fn changed_demos(
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         use tauri::Emitter;
         if unreadable_too == Some(true) {
-            return Ok(scan_manager::demos_not_as_scanned(&demos));
+            return Ok(changed_demos::demos_not_as_scanned(&demos));
         }
         let started = std::time::Instant::now();
         let last_emit = std::sync::atomic::AtomicU32::new(u32::MAX);
-        Ok(scan_manager::changed_demos_with_progress(
+        Ok(changed_demos::changed_demos_with_progress(
             &demos,
             |done, total| {
                 let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
-                if scan_manager::changed_progress_due(&last_emit, now_ms, done, total) {
+                if changed_demos::changed_progress_due(&last_emit, now_ms, done, total) {
                     let _ = app_handle.emit(
                         "changed_demos_progress",
                         serde_json::json!({ "done": done, "total": total }),

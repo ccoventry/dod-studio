@@ -550,63 +550,6 @@ fn demo_file_key(path: &Path) -> Option<String> {
     native::utils::demo_hasher::demo_key_text(path)
 }
 
-/// The demos whose file is still there but is no longer the one that was
-/// scanned: its key (size + first 64 KB) differs from the saved one. Their
-/// highlights are frame numbers in the old file, so they don't line up (#21).
-/// Missing files and demos with no saved key are left out.
-///
-/// `checked(done, total)` runs after each demo, so Start Capture's line can
-/// count them (#953). Every call; the caller throttles.
-pub fn changed_demos_with_progress(
-    demos: &[KnownDemo],
-    mut checked: impl FnMut(usize, usize),
-) -> Vec<String> {
-    let mut changed = Vec::new();
-    for (i, d) in demos.iter().enumerate() {
-        // The same recording in the other protocol (converted in place from
-        // protocol 47, #1553) is not a changed demo: its ticks line up.
-        if !d.file_key.is_empty()
-            && Path::new(&d.path).is_file()
-            && native::utils::demo_hasher::is_same_recording(Path::new(&d.path), &d.file_key)
-                == Some(false)
-        {
-            changed.push(d.path.clone());
-        }
-        checked(i + 1, demos.len());
-    }
-    changed
-}
-
-/// The paths of `demos` whose file can't be shown to be the one that was
-/// scanned: changed, unreadable, gone, or with no key to compare. For taking
-/// demos out of the queue (#1963), where a doubt keeps the demo;
-/// `changed_demos_with_progress` lists only files known to have changed.
-pub fn demos_not_as_scanned(demos: &[KnownDemo]) -> Vec<String> {
-    demos
-        .iter()
-        .filter(|d| {
-            native::utils::demo_hasher::is_same_recording(Path::new(&d.path), &d.file_key)
-                != Some(true)
-        })
-        .map(|d| d.path.clone())
-        .collect()
-}
-
-/// Whether a `changed_demos_progress` event goes out: the last demo always
-/// (so the count ends on "12 of 12"), the others at most one per ~33 ms.
-pub(crate) fn changed_progress_due(
-    last_ms: &std::sync::atomic::AtomicU32,
-    now_ms: u32,
-    done: usize,
-    total: usize,
-) -> bool {
-    if done == total {
-        last_ms.store(now_ms, std::sync::atomic::Ordering::Relaxed);
-        return true;
-    }
-    progress_emit_due(last_ms, now_ms)
-}
-
 /// A project demo that is no longer at its saved path, and the file that
 /// looks like it moved there, if one was found (#21).
 #[derive(Debug, Clone, Serialize, Deserialize)]
