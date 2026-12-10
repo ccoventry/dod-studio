@@ -354,8 +354,9 @@ pub fn install() {
         crate::map_old_build::SETTING.set_cvar(cvar);
     }
     // Every change to a demo's picture is opt-in, each with its own switch
-    // (#1822), except the dark-first-demo fix, a fault fix on by default
-    // (#1933, `READ_AT_START`). Each is read where its fix acts: the lightmap detour and
+    // (#1822), except the two fault fixes on by default: the dark first demo
+    // (#1933, `READ_AT_START`) and the stuck pitch (#1958).
+    // Each is read where its fix acts: the lightmap detour and
     // flush at a map load or gamma change, the sprite upload patch by
     // `sprite_blend::poll`, the rest every frame. The two a map load reads
     // start at their saved value (`studio_panel::READ_AT_START`): the saved
@@ -373,6 +374,10 @@ pub fn install() {
     }
     if let Some(cvar) = register(crate::spectator_hud::NAME, "0") {
         crate::spectator_hud::SETTING.set_cvar(cvar);
+    }
+    // The other fault fix on by default (#1958).
+    if let Some(cvar) = register(crate::spectator_stuck_pitch::NAME, "1") {
+        crate::spectator_stuck_pitch::SETTING.set_cvar(cvar);
     }
     if let Some(cvar) = register(crate::spectator_chase_pvs::NAME, "0") {
         crate::spectator_chase_pvs::SETTING.set_cvar(cvar);

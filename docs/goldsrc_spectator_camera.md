@@ -9,7 +9,9 @@ as he crouches (#1144, third), which way it looks while he crawls prone
 were `goldsrc_spectator_follow.md` and `goldsrc_spectator_eye_height.md`.
 Another,
 `ds_spec_fix_chase_culling` (off by default, #1822), makes the chase cameras
-draw the players around them (#918, last section).
+draw the players around them (#918), and `ds_spec_fix_stuck_pitch` (on by
+default, #1958, last section) keeps the in-eye view from staying level after a
+POV demo.
 
 ---
 
@@ -805,3 +807,128 @@ and free chase, and `ktps9qf-dice_clinic_m1_armory_h1_hltv` (PRE) and
 modes: the watched player and the players near him draw in every chase shot
 but one, a target switch on `dod_solitude` after which the spectator bar named
 no player either.
+
+---
+
+## The in-eye view stuck level after a POV demo (#1958)
+
+Watching a player in first person from an HLTV demo, the camera turned left
+and right but never up or down, while his gun still tilted. It came and went
+with no pattern anyone saw, because the cause is the demo played before it.
+`ds_spec_fix_stuck_pitch` (on by default) keeps it out. The code is
+`goldsrc-hooks/src/spectator_stuck_pitch.rs`.
+
+### The cause
+
+`g_iUser3` (`client+0xe88dc`) has three meanings: a living player's stance (1
+prone, 2 prone with the bipod down, 3 a deployed mortar), a dead player's
+killer for about 2 s (the death cam turns to him), and the auto-director's
+second target in an HLTV view. Three places write it:
+
+| writer | when |
+| --- | --- |
+| `HUD_ProcessPlayerState` `+0x311bc` | every packet that carries the local player: POV demos and live play. An HLTV demo's local player is the proxy, which is never sent. In a POV demo under `dem_forcehltv 1` a player can hold that slot; his packets write 0, since the client data is empty there |
+| `CHudSpectator::DirectorMessage` `+0x3810c` | a director EVENT, with `spec_autodirector` on |
+| `CHudSpectator::SetModes` `+0x38947` | a mode change with no target yet, from the last EVENT's pair |
+
+`CHudSpectator::InitHUDData` (`+0x3a120`) runs at each load and zeroes
+`g_iUser1`, `g_iUser2` and the director's pair, but not `g_iUser3`, and
+`client.dll` doesn't reload between demos. So an HLTV demo starts with what the
+last POV demo ended on. Near its end `V_CalcNormalRefdef` asks `+0x22bf0`,
+`CHud::IsInMortarDeploy`: is `g_iUser3` 3 and the player not dead? If so it
+writes the view's pitch as 0 (`+0x5000a`), every frame. A POV demo left while
+its recorder is dead, killed by the player in slot 3, therefore levels every
+HLTV demo after it until another POV demo plays or the game restarts.
+
+### The eased pitch
+
+`HUD_ProcessPlayerState` also notes the client clock (`gHUD+0x6e278`) when the
+value goes to or from 3 (`+0x3119d`, `+0x311ad`): the mortar deployed or put
+away. For a second after that `V_CalcNormalRefdef` (`+0x5000f`..`+0x50072`)
+multiplies the pitch by `3t^2 - 2t^3`, `t` the seconds since the noted clock. It
+checks only that `t` is below 1, so with the clock behind the noted one the
+factor is huge:
+
+- **A leftover 3 overwritten during a load.** A POV demo switched to HLTV in
+  place (`ds_demo_forcehltv_now 1`) while its recorder was dead, killed by slot
+  3: the load took the 3 to 0 and noted 52.93 s, the clock then started again at
+  12 s, and the in-eye pitch came out between -1.7 and 1.4 million until the
+  clock had caught up.
+- **A client clock below 0**, after a `dem_jump` past the demo's end
+  (`docs/goldsrc_viewdemo.md`): the noted clock is the 0 each load writes. At
+  about -7,900 s the pitch came out near 10^12 to 10^13, in POV demos too.
+
+### Every reader, in an HLTV view
+
+| reader | a leftover value there |
+| --- | --- |
+| `IsInMortarDeploy` `+0x22bf9`, from `V_CalcNormalRefdef` `+0x4ffc1` | **3: the in-eye view is level** |
+| the same from `V_CalcNormalRefdef` `+0x4f8b6` and `StudioDrawModel` `+0x49f50` | 3: the viewmodel's `curstate` angles; the second only with the mortar in hand |
+| `IsInMGDeploy` `+0x22ba0`, from the fire events of the MG42, MG34, .30 cal, FG42, Bren and BAR | **2: the watched player's gun plays its deployed firing animations**, whatever he is doing |
+| `IsProne` `+0x22bc0`, and `IsInMGDeploy` again, from `GetWeaponRecoilAmount` | nothing: only `CL_AdjustAngles` uses the recoil, and not while spectating |
+| `GetViewAngles` `+0x4ce97`, which turns DoD's own particles to the camera | **any value above 0: they face where a death cam from the watched player to that entity would look**, and the death cam's remembered angles and distance move with each particle |
+| `V_GetChasePos` `+0x50b96` | any value, with `spec_autodirector` on: a chase camera frames that entity beside the watched player. This is the director's own use |
+| `V_GetChasePos` `+0x50b2b`, the status bar `+0x47526`..`+0x475a4`, the spectator panel `+0x1df36`, `+0x1e12c` | nothing: only when the target is the local player |
+| `HUD_TxferPredictionData` `+0x313d2` | copied into the proxy's own prediction data, which draws nothing |
+| the crosshair's spread, the sprint meter, the movement, mouse and key code, `ClientProne`, weapon prediction | nothing: each is skipped while spectating |
+
+So a leftover 1 shows only through the particles, a 2 also through the machine
+guns, and a 3 through the level view. All three are the one fault. These come
+from reading the code; only the level view was measured.
+
+**A director EVENT can level the view by itself**, with slot 3 as its second
+target: at once with the auto-director on, and with it off at the first camera
+change made while no player is watched yet, which takes the last EVENT's pair
+(`SetModes`). No demo surveyed holds an EVENT: 78 HLTV demos in two installs
+have only START, STATUS and MESSAGE. It was confirmed with an edited copy of an
+HLTV demo (below).
+
+### What the fix does
+
+Before each main view's `V_CalcRefdef`, while a demo plays as HLTV, `g_iUser3`
+is set to 0, what it is in a game that has played no POV demo. The exception is
+the director's second target while a chase camera is up: it is told from a
+leftover by `CHudSpectator`'s own copy (`this+0x1b28`), taken out in the other
+cameras and put back on the way into chase. A noted clock that would ease the
+pitch is moved back to 2 s before the client's. No code is patched. A POV demo
+played as POV and live play are never touched (so a POV demo's pitch is still
+wrong past its end, #1970); a POV demo under `dem_forcehltv 1` counts as HLTV. A view
+with nothing left over is not written to, so it looks the same at `0` and `1`.
+
+`goldsrc-hooks/tools/verify_stuck_pitch_offsets.py` checks the patterns the
+addresses come from, decodes every reference to `g_iUser3` to show the three
+writers are still the only ones, and follows the view code to the noted clock.
+
+### Checked in the game (2026-12-09)
+
+Pre-Anniversary and 25th Anniversary installs, with `client.dll`'s own values
+read about every 20 ms: the pitch `V_CalcRefdef` is given and the one it
+returns. The POV demo ends with its recorder dead, killed by slot 3; the HLTV
+demo is then watched in-eye on two players.
+
+| case | pitch given | pitch returned |
+| --- | --- | --- |
+| HLTV demo first in a fresh game | -5 to 28 | the same |
+| after the POV demo, setting never touched (`1`) | -7 to 16 | the same |
+| after the POV demo, `0` | -7 to 16 | **0 in every in-eye sample** |
+| `0` changed to `1` while it is level | 0 to 23 | the same at once |
+
+The chase cameras and switching players worked at both settings. A POV demo
+played after the HLTV demo kept its death cam (`g_iUser3` the killer's slot) and
+its prone view (`g_iUser3` 1) at both settings.
+
+The edited copy has its later STATUS messages turned into EVENT (13, 3). At `0`
+the in-eye view is level, already before `spec_autodirector 1` is typed. At `1`
+it is not, and the locked chase camera still gets 3 as its second target. An
+EVENT must be exactly 9 bytes long: one padded to the STATUS message's 11 stops
+the demo with `svc_bad`.
+
+A second edited copy has events (13, 3), (13, 5) and (13, 0) in turn. At `1` the
+in-eye pitch is the recorded one through all three, and locked chase gets 3, 5
+and 0.
+
+POV demos played with `dem_forcehltv 1`, loaded while the last demo's recorder
+was dead, killed by slot 3: with nobody in the viewer's slot
+(`wsod25_grp2_h1_warchyld`), with a player in it (`solifotw-pb2`), and switched
+in place by `ds_demo_forcehltv_now`. At `1` the in-eye pitch is the recorded one
+in all three.

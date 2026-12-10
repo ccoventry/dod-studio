@@ -327,6 +327,7 @@ mod tests {
             crate::env_models::NAME,
             crate::spectator_hud::NAME,
             crate::spectator_chase_pvs::NAME,
+            crate::spectator_stuck_pitch::NAME,
             crate::pov_map_keys::NAME,
             crate::sprite_blend::NAME,
             crate::weapon_list::NAME,
