@@ -64,6 +64,8 @@ pub mod recycle_bin;
 /// The primary screen's size, for a new install's capture resolution.
 pub mod screen;
 pub mod steam;
+/// Whether a folder is on Google Drive's streaming drive (#1964).
+pub mod streaming_drive;
 /// Which Studio's pipe a game asks, so two Studios don't answer each other's
 /// game (#1235).
 #[cfg(windows)]

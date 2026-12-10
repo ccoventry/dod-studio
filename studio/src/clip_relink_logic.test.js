@@ -104,7 +104,7 @@ describe('the result toast', () => {
   it('says how many online-only files were left unread', () => {
     const summary = relinkResultSummary({ moved: 0, notFound: 1, superseded: 0 }, 2, { cloud_files_skipped: 3 });
     expect(STRINGS.RENDER.findMovedDone(summary)).toBe(
-      'No moved videos found. 1 of 2 still not found. 3 files are only in the cloud, so they were left unread (reading would download them).',
+      'No moved videos found. 1 of 2 still not found. 3 files are in the cloud, so they were left unread (reading could download them).',
     );
   });
 
