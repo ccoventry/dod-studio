@@ -3,7 +3,7 @@
 Copy this into the review agent's prompt and fill in every `{{...}}`. Placeholders:
 `{{PRS}}` (the PR numbers and titles), `{{WORKTREE}}` (a read-only checkout of each PR's head),
 `{{OUT}}` (the review file to write, e.g. `local\unattended\results-<date>\review-<pr>.md`),
-`{{SCOPE}}` ("the whole PR" for its first review, else the commits since the last reviewed head, `<old>..<new>`),
+`{{SCOPE}}` (for each PR: "the whole PR" for its first review, else the commits since the last reviewed head, `<old>..<new>`),
 `{{FOCUS}}` (what the owner most wants checked, or "none").
 
 READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUDE.md and
@@ -11,11 +11,14 @@ READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUD
 
 Scope: {{SCOPE}}. When the scope is a range of commits, the rest of the PR has been reviewed: check that
 the last review's findings are really fixed, look for what the fixes broke, and read other code only where
-the new commits reach it. A serious problem you come across outside the range is still reported.
+the new commits reach it. What a merge of `dev` brought in is outside the range; how its conflicts were
+resolved is inside. Don't go looking outside the range, but report whatever you come across there, whatever
+its severity.
 
 ## What to report
 
-- **A verdict first:** ready to merge or not, and the count of findings by severity.
+- **The scope and the head commit you reviewed, on the report's first lines:** the next review starts from there.
+- **Then a verdict:** ready to merge or not, and the count of findings by severity.
 - **Every finding is something to fix or test.** Severity says how much it matters, never whether it
   gets fixed: a low, a nit, a rare edge case, a missing test or a third-party version assumption is
   reported like a high one (CLAUDE.md, "Every review finding gets an outcome before merge"). Never
