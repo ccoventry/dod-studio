@@ -356,6 +356,49 @@ pub fn stale_tmp_removed(path: impl Display) -> String {
     format!("[protocol 47] removed a temporary record file a closed Studio left: `{path}`")
 }
 
+/// Recovery finished one rename of a Rename Demos a closed Studio cut off:
+/// the files had moved, the record now follows them.
+pub fn rename_follow_finished(old: impl Display, new: impl Display) -> String {
+    format!(
+        "[protocol 47] finished a rename a closed Studio cut off: the record now names `{new}` (was `{old}`)"
+    )
+}
+
+/// Recovery dropped a half-done rename's temporary record, and why.
+pub fn rename_follow_dropped(tmp: impl Display, why: &str) -> String {
+    format!("[protocol 47] removed a half-done rename's temporary record `{tmp}`: {why}")
+}
+
+/// Recovery leaves a half-done rename's temporary record for the next
+/// time, and why.
+pub fn rename_follow_waits(tmp: impl Display, why: impl Display) -> String {
+    format!("[protocol 47] a half-done rename's temporary record `{tmp}` waits: {why}")
+}
+
+pub const FOLLOW_WHY_UNREADABLE: &str = "it could not be read";
+pub const FOLLOW_WHY_NO_RECORD: &str = "the record it belonged to is gone";
+pub const FOLLOW_WHY_CHANGED: &str = "the record or the files changed since it was written";
+pub const FOLLOW_WHY_NOT_MOVED: &str =
+    "the files are not at the new names (the rename never moved them)";
+pub const FOLLOW_WHY_AWAY: &str = "the drive the demos are on is away";
+pub const FOLLOW_WHY_IN_USE: &str = "a file at the new name can't be read now";
+
+/// A half-done rename's temporary record was judged but could not be removed.
+pub fn follow_tmp_not_removed(err: impl Display) -> String {
+    format!("its temporary record could not be removed ({err})")
+}
+
+/// The record could not be saved with the finished rename.
+pub fn follow_not_saved(err: impl Display) -> String {
+    format!("the record could not be saved ({err})")
+}
+
+/// The record can't follow a rename now: another stick's entry can't be
+/// told from this one while its files can't be read.
+pub fn follow_unreadable(path: impl Display) -> String {
+    format!("`{path}` can't be read now, so the convert record can't tell whose it is")
+}
+
 /// Entries whose files were found on a new volume (a library copied to a new
 /// drive at the same letter) took its serial.
 pub fn volumes_adopted(count: usize) -> String {

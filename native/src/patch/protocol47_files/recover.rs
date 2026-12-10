@@ -49,7 +49,7 @@ use crate::sys::file_move::move_no_replace;
 
 /// A step cut short that could not be finished now, and why in words, with
 /// the record entry it is, for its Forget (#1561).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Waiting {
     pub path: PathBuf,
     pub why: String,
