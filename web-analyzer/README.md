@@ -48,7 +48,9 @@ last in V8, and ran 5-80x slower than the same demo analysed again.
 `www/` on a plain file server doesn't work: it imports from `studio/src`, outside
 its own folder. CI runs the build and `test:web` on every PR that touches the
 site, the parser crates or `studio/src`, and the deploy runs them again before it
-publishes.
+publishes. To try a change to the deploy, run `deploy_web.yml` on its branch (`gh
+workflow run deploy_web.yml --ref <branch>`): it builds, tests and uploads the
+site as an artifact, and only main publishes it.
 
 The export helpers in `www/export.js` have no DOM dependency and are unit
 tested under plain Node (CI's "Web analyzer and Python" job runs them):
@@ -58,4 +60,4 @@ tested under plain Node (CI's "Web analyzer and Python" job runs them):
 The `wasm-bindgen` crate dependency and CLI version **must match exactly** —
 a mismatch fails at the bindgen step. Bump both together (the pin and its
 comment are in the root `Cargo.toml`, and the CLI version is also set in
-`.github/workflows/deploy_web.yml` and `ci.yml`).
+`.github/actions/build-web-analyzer/action.yml`, the build CI and the deploy share).
