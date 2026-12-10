@@ -181,7 +181,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const markProjectDirty = () => { markSessionDirty(); reviewLibrary.sync(); sameHighlights.logChanges(); }; // both see every change
   // Demos whose highlights are all in another copy in the project (#1963): queue_covered_demos.js.
   const coveredDemos = createQueueCoveredDemos({
-    getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp,
+    getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp, isBroughtIn: reviewLibrary.isBroughtIn,
     isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart,
     checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
     onMoved: (streaks) => streaks.forEach(updateStreakVisuals), regroupMatches: () => regroupMatches(),

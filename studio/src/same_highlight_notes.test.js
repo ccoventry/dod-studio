@@ -13,6 +13,7 @@ describe('sameHighlightNote', () => {
     expect(conflict({ curation: 'Skip' }, { curation: 'Keep' })).toBe(`⚠ Marked Keep in the other copy ${NAME}`);
     expect(conflict({ curation: 'Skip', notes: 'a' }, { notes: 'b' })).toBe(`⚠ Not marked in the other copy ${NAME}`);
     expect(conflict({ curation: 'Keep', notes: 'a' }, { curation: 'Keep', notes: 'b' })).toBe(`⚠ Different note in the other copy ${NAME}`);
+    expect(conflict({ curation: 'Keep', notes: ' ' }, { curation: 'Keep', notes: 'b' })).toBe(`⚠ Has a note in the other copy ${NAME}`);
     expect(conflict({ curation: 'Keep', notes: 'a' }, { curation: 'Keep' })).toBe(`⚠ No note in the other copy ${NAME}`);
   });
 

@@ -494,7 +494,9 @@ export function createProjectSession({
     // Not for a quiet open (Rescan Recent Sessions, #1663): the question would
     // stop the batch, and a switch renames the session it is about to save.
     // The session reopened at the end still asks.
-    if (!quiet) await switchToDodstudio(selected);
+    // Nor once another project was opened while this one's questions were up:
+    // the switch would point that one's saves at this file.
+    if (!quiet && currentSessionPath === selected) await switchToDodstudio(selected);
     return true;
   }
 

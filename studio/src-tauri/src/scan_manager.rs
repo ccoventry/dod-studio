@@ -577,6 +577,21 @@ pub fn changed_demos_with_progress(
     changed
 }
 
+/// The paths of `demos` whose file can't be shown to be the one that was
+/// scanned: changed, unreadable, gone, or with no key to compare. For taking
+/// demos out of the queue (#1963), where a doubt keeps the demo;
+/// `changed_demos_with_progress` lists only files known to have changed.
+pub fn demos_not_as_scanned(demos: &[KnownDemo]) -> Vec<String> {
+    demos
+        .iter()
+        .filter(|d| {
+            native::utils::demo_hasher::is_same_recording(Path::new(&d.path), &d.file_key)
+                != Some(true)
+        })
+        .map(|d| d.path.clone())
+        .collect()
+}
+
 /// Whether a `changed_demos_progress` event goes out: the last demo always
 /// (so the count ends on "12 of 12"), the others at most one per ~33 ms.
 pub(crate) fn changed_progress_due(

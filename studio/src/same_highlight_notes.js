@@ -37,13 +37,14 @@ function shownRowNumber(demo, streak, isShown) {
 }
 
 /** What the other copy has that `streak` doesn't: its mark when the marks
- *  differ, else its note. */
+ *  differ, else its note, "different" only when this row has one too. */
 function differenceText(streak, other) {
   const S = STRINGS.SAME_HIGHLIGHT;
   if ((streak.curation || null) !== (other.curation || null)) {
     return other.curation ? S.otherCopyMarked(other.curation) : S.OTHER_COPY_NOT_MARKED;
   }
-  return (other.notes || '').trim() ? S.OTHER_COPY_OTHER_NOTE : S.OTHER_COPY_NO_NOTE;
+  if (!(other.notes || '').trim()) return S.OTHER_COPY_NO_NOTE;
+  return (streak.notes || '').trim() ? S.OTHER_COPY_OTHER_NOTE : S.OTHER_COPY_HAS_NOTE;
 }
 
 /**

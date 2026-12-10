@@ -136,6 +136,28 @@ describe('createReviewLibrary', () => {
     expect(await library.lookedUp()).toBeNull();
   });
 
+  it('tells the question whether its demos are still in the queue', async () => {
+    const bridge = memoryBridge();
+    bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Keep' })) } };
+    const demos = [demo('C:/a.dem', [hl(KILLS_A)])];
+    const seen = [];
+    const { library } = setup({ demos, bridge, project: true, ask: async (_plans, _n, stillWanted) => { seen.push(stillWanted()); demos.length = 0; seen.push(stillWanted()); return null; } });
+    await library.sync();
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('knows a highlight whose marks are as they were brought in, until they change', async () => {
+    const bridge = memoryBridge();
+    bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Keep' })) } };
+    const target = hl(KILLS_A);
+    const { library } = setup({ demos: [demo('C:/a.dem', [target])], bridge });
+    expect(library.isBroughtIn(target)).toBe(false);
+    await library.sync();
+    expect(library.isBroughtIn(target)).toBe(true);
+    target.curation = 'Skip';
+    expect(library.isBroughtIn(target)).toBe(false);
+  });
+
   it('lookedUp ends when the library cannot be read', async () => {
     const bridge = { ...memoryBridge(), get: async () => { throw new Error('locked'); } };
     const { library } = setup({ demos: [demo('C:/a.dem', [hl(KILLS_A)])], bridge });
@@ -180,7 +202,7 @@ describe('createReviewLibrary', () => {
     const ask = vi.fn(async () => false);
     const { library, onBroughtIn } = setup({ demos: [demo('C:/a.dem', [target])], bridge, project: true, ask });
     const outcome = await library.sync();
-    expect(ask).toHaveBeenCalledWith([expect.objectContaining({ carried: [expect.anything()] })], 1);
+    expect(ask).toHaveBeenCalledWith([expect.objectContaining({ carried: [expect.anything()] })], 1, expect.any(Function));
     expect(outcome.brought).toBe(0);
     expect(target.curation).toBeUndefined();
     expect(onBroughtIn).not.toHaveBeenCalled();

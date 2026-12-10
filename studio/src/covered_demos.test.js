@@ -1,16 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { demosWithCopies, findCoveredDemos, laterMapsWithoutPiece } from './covered_demos.js';
+import { copyHolders, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
 import { HIGHLIGHTS_VERSION } from './scan_version.js';
 import { demoOf, highlightOf } from './test_fixtures/recording_copies.js';
 
 const leaving = (demos, options) => findCoveredDemos(demos, options).map((p) => p.demo.name);
 const original = (ks = [1, 2], extra = {}) => demoOf('match', ks, { signon_maps: ['dod_anzio', 'dod_flash'], playback_frames: 200000, ...extra });
 const piece = (ks = [1, 2], extra = {}) => demoOf('match_split1_anzio', ks, extra);
+const piece2 = (extra = {}) => demoOf('match_split2_flash', [7, 8], { map_name: 'dod_flash', signon_maps: ['dod_flash'], ...extra });
 
 describe('findCoveredDemos', () => {
-  it('lets the original go when its Split Maps piece has every highlight', () => {
+  it('lets the original go when its Split Maps pieces have every map and highlight', () => {
     const [o, p] = [original(), piece()];
-    const [plan] = findCoveredDemos([o, p]);
+    const [plan] = findCoveredDemos([o, p, piece2()]);
     expect(plan.demo).toBe(o);
     expect(plan.keepers).toEqual([p]);
     expect(plan.moves).toEqual([0, 1].map((i) => ({ from: o.streaks[i], to: p.streaks[i], keeper: p, at: 0 })));
@@ -19,6 +20,64 @@ describe('findCoveredDemos', () => {
   it('keeps an original with a highlight no piece has, and the piece too when it has one of its own', () => {
     expect(leaving([original([1, 2, 3]), piece()])).toEqual(['match_split1_anzio.dem']);
     expect(leaving([original([1, 2, 3]), piece([1, 2, 4])])).toEqual([]);
+  });
+
+  describe('an original that recorded more than one map', () => {
+    it('stays while a later map has no piece here, and so does its first piece', () => {
+      const [o, p] = [original(), piece()];
+      expect(leaving([o, p])).toEqual([]);
+      expect(leaving([o, p], { added: new Set([p]) })).toEqual([]);
+      expect(leaving([o, p], { added: new Set([o]) })).toEqual([]);
+      const three = original([1, 2], { signon_maps: ['dod_anzio', 'dod_flash', 'dod_kalt'] });
+      expect(leaving([three, p, piece2()])).toEqual([]);
+    });
+
+    it('a piece that is gone, damaged, another recorder\'s or of another map number holds no later map', () => {
+      const gone = piece2();
+      expect(leaving([original(), piece(), gone], { gone: new Set([gone]) })).toEqual([]);
+      expect(leaving([original(), piece(), piece2({ damage: {} })])).toEqual([]);
+      expect(leaving([original(), piece(), piece2({ recorder_id: '76561197960265729' })])).toEqual([]);
+      const twice = original([1, 2], { signon_maps: ['dod_anzio', 'dod_flash', 'dod_flash'] });
+      expect(leaving([twice, piece(), piece2()])).toEqual([]);
+      const third = demoOf('match_split3_flash', [9], { map_name: 'dod_flash', signon_maps: ['dod_flash'] });
+      expect(leaving([twice, piece(), piece2(), third])).toEqual(['match.dem']);
+    });
+
+    it('a piece scanned by an older version, or with no highlights, still holds its map', () => {
+      expect(leaving([original(), piece(), piece2({ highlights_version: HIGHLIGHTS_VERSION - 1, streaks: [] })])).toEqual(['match.dem']);
+    });
+
+    it('a later map\'s piece that is itself leaving holds nothing', () => {
+      const better = demoOf('resaved', [7, 8, 9], { map_name: 'dod_flash', signon_maps: ['dod_flash'], playback_frames: 300000 });
+      expect(leaving([original(), piece(), piece2(), better])).toEqual(['match_split2_flash.dem']);
+    });
+
+    it('goes when a whole copy of the recording stays, not when that one is cut short in the last map', () => {
+      const resaved = (extra) => original([1, 2], { path: 'C:\\demos\\a-resaved.dem', name: 'a-resaved.dem', file_key: 'k2', ...extra });
+      const added = resaved({ playback_frames: 199999 });
+      expect(leaving([original(), added], { added: new Set([added]) })).toEqual(['a-resaved.dem']);
+      const cutShort = resaved({ playback_frames: 199000, no_camera_data: false });
+      expect(leaving([original(), cutShort], { mayLeave: (d) => d !== cutShort })).toEqual([]);
+      // In the same length tier the older file is the better one, though it is the cut one.
+      const older = resaved({ playback_frames: 199000, modified_unix_secs: 1600000000 });
+      expect(leaving([original(), older])).toEqual([]);
+      const oneMap = resaved({ signon_maps: ['dod_anzio'], playback_frames: 400000 });
+      expect(leaving([original(), oneMap])).toEqual([]);
+    });
+
+    it('of two whole copies beside the first piece only one is kept', () => {
+      const second = original([1, 2], { path: 'D:\\other\\match.dem', name: 'second', file_key: 'k2' });
+      expect(leaving([original(), second, piece()])).toEqual(['second']);
+    });
+  });
+
+  it('moves a highlight to the better of two staying demos that hold it', () => {
+    const [better, worse] = [demoOf('better', [1, 2, 5], { playback_frames: 300000 }), demoOf('worse', [1, 3, 6], { playback_frames: 200000 })];
+    const small = demoOf('small', [1], { playback_frames: 50000 });
+    for (const demos of [[better, worse, small], [worse, better, small]]) {
+      const [plan] = findCoveredDemos(demos);
+      expect(plan).toMatchObject({ demo: small, keepers: [better] });
+    }
   });
 
   it('lets a demo go whose highlights are spread over several that stay', () => {
@@ -93,7 +152,7 @@ describe('findCoveredDemos', () => {
     expect(leaving([a, b], { gone: new Set([a]) })).toEqual(['a.dem']);
     expect(leaving([a, b], { gone: new Set([a, b]) })).toEqual([]);
     const [o, p] = [original(), piece()];
-    expect(leaving([o, p], { gone: new Set([p]) })).toEqual(['match_split1_anzio.dem']);
+    expect(leaving([o, p, piece2()], { gone: new Set([p]) })).toEqual(['match_split1_anzio.dem']);
   });
 
   it('a damaged demo, or one with no camera data, never replaces one without the fault', () => {
@@ -161,11 +220,20 @@ describe('demosWithCopies', () => {
   });
 });
 
-describe('laterMapsWithoutPiece', () => {
-  const o = original([1], { signon_maps: ['dod_anzio', 'dod_flash', 'dod_kalt'] });
-  it('names the later maps no piece here has', () => {
-    expect(laterMapsWithoutPiece(o, [piece()])).toEqual(['dod_flash', 'dod_kalt']);
-    expect(laterMapsWithoutPiece(o, [piece(), demoOf('match_split2_flash', [], { map_name: 'dod_flash', signon_maps: ['dod_flash'] })])).toEqual(['dod_kalt']);
-    expect(laterMapsWithoutPiece(piece(), [o])).toEqual([]);
+describe('copyHolders', () => {
+  it('answers for fewer demos than it was worked out from', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((n) => demoOf(n, [1, 2]));
+    const holders = copyHolders([a, b, c]);
+    expect(demosWithCopies([a, b], holders)).toEqual([[a, b]]);
+    expect(findCoveredDemos([b, c], { holders }).map((p) => [p.demo, p.keepers])).toEqual([[c, [b]]]);
+    expect(findCoveredDemos([c], { holders })).toEqual([]);
+  });
+});
+
+describe('piecesOf', () => {
+  it('lists the Split Maps pieces of the multi-map demos, later maps\' too', () => {
+    const [o, p, p2, other] = [original(), piece(), piece2(), demoOf('other', [9])];
+    expect(piecesOf([o, p], [o, p, p2, other])).toEqual([p, p2]);
+    expect(piecesOf([p, other], [o, p, p2, other])).toEqual([]);
   });
 });

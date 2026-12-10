@@ -310,6 +310,22 @@ describe('createBatchCatchUp', () => {
     expect(isCatchUpPending()).toBe(false);
   });
 
+  it('is pending while the old batch\'s game still runs, until its clips are marked', async () => {
+    let onEvent;
+    const d = demos();
+    const io = fakeIo({
+      listen: vi.fn(async (_name, handler) => { onEvent = handler; }),
+      catchUp: vi.fn(async () => ({ batches: [], waiting_for_game: true })),
+    });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(isCatchUpPending()).toBe(true);
+    const marked = onEvent({ payload: [batch(d)] });
+    expect(isCatchUpPending()).toBe(true);
+    await marked;
+    expect(isCatchUpPending()).toBe(false);
+  });
+
   it('is not pending after a check that failed', async () => {
     const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(),
       io: fakeIo({ catchUp: vi.fn(async () => { throw new Error('no'); }) }) });

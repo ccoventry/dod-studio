@@ -3,22 +3,24 @@
 // stays (#1963, covered_demos.js): each highlight's Review mark, note, Kill
 // Range, tick, clip name and status, wherever the staying highlight has none
 // of its own. Where both have one the staying copy's wins, except the notes,
-// which are joined as Use on both joins them. What the staying copy's own
-// work kept out is returned, for the activity log.
+// which are joined as Use on both joins them. What moved and what the staying
+// copy's own work kept out are returned, for the messages and activity log.
 //
 // Two of them depend on each other, so "has none" is read with care:
 // - a ticked highlight with no mark was picked by hand, so a Skip from the
 //   other copy, which would untick it, stays behind;
 // - a highlight already captured has the Kill Range its clip was captured
-//   with, even when that is every kill.
+//   with, even when that is every kill, and one captured in a copy cut short
+//   mid-highlight brings that copy's kills as its range.
 
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { CURATION, isRangeModified, isSkipped, setCuration, streakUid } from './take_index.js';
 import { mergedNotes } from './same_highlight_answer.js';
 
-/** The parts of a highlight's work, named in what moveWork returns. */
+/** The parts of a highlight's work, named in what moveWork returns. SKIP is
+ *  a Skip mark kept out by a tick, TICK a tick kept out by a Skip mark. */
 export const WORK = Object.freeze({
-  MARK: 'mark', RANGE: 'range', CLIP_NAME: 'clipName', STATUS: 'status', TICK: 'tick',
+  MARK: 'mark', SKIP: 'skip', NOTE: 'note', RANGE: 'range', CLIP_NAME: 'clipName', STATUS: 'status', TICK: 'tick',
 });
 
 const CAPTURED = new Set([HIGHLIGHT_STATUS.CAPTURED, HIGHLIGHT_STATUS.RENDERED]);
@@ -27,75 +29,109 @@ function hasStatus(streak) {
   return (streak.status !== undefined && streak.status !== HIGHLIGHT_STATUS.NONE) || streak.statusByHand === true;
 }
 
+const lastKill = (streak) => Math.max((streak.kills || []).length - 1, 0);
+
 /** `from`'s Kill Range in `to`'s kill numbers, `at` being where `from`'s
  *  first kill sits in `to`. */
 function rangeIn(from, at) {
-  const last = Math.max((from.kills || []).length - 1, 0);
+  const last = lastKill(from);
   return { start: at + (from.start_index ?? 0), end: at + Math.min(from.end_index ?? last, last) };
 }
 
-// Each returns whether `from`'s value was kept out by a different one on `to`.
+// Each moves one part of `from`'s work and returns `{ moved }` or
+// `{ behind }` with the part's name, or null when there was nothing to move.
 
 function moveMark(from, to) {
-  if (!from.curation || from.curation === to.curation) return false;
-  if (to.curation || (from.curation === CURATION.SKIP && to.selected === true)) return true;
+  if (!from.curation || from.curation === to.curation) return null;
+  if (to.curation) return { behind: WORK.MARK };
+  if (from.curation === CURATION.SKIP && to.selected === true) return { behind: WORK.SKIP };
   setCuration(to, from.curation);
-  return false;
+  return { moved: WORK.MARK };
 }
 
 function moveRange(from, to, at) {
-  if (!isRangeModified(from)) return false;
+  // A clip captured from a highlight cut short has only that copy's kills,
+  // so its status, which moves below, brings them as the range.
+  const capturedPart = CAPTURED.has(from.status) && !hasStatus(to) && lastKill(from) < lastKill(to);
+  if (!isRangeModified(from) && !capturedPart) return null;
   const { start, end } = rangeIn(from, at);
-  if (isRangeModified(to) || CAPTURED.has(to.status)) {
-    const last = Math.max((to.kills || []).length - 1, 0);
-    return (to.start_index ?? 0) !== start || (to.end_index ?? last) !== end;
-  }
+  if ((to.start_index ?? 0) === start && (to.end_index ?? lastKill(to)) === end) return null;
+  if (isRangeModified(to) || CAPTURED.has(to.status)) return { behind: WORK.RANGE };
   to.start_index = start;
   to.end_index = end;
-  return false;
+  return { moved: WORK.RANGE };
 }
 
 function moveClipName(from, to) {
   const name = from.clipName?.trim();
   const own = to.clipName?.trim();
-  if (!name || name === own) return false;
-  if (own) return true;
+  if (!name || name === own) return null;
+  if (own) return { behind: WORK.CLIP_NAME };
   to.clipName = from.clipName;
-  return false;
+  return { moved: WORK.CLIP_NAME };
 }
 
 function moveStatus(from, to) {
-  if (!hasStatus(from)) return false;
-  if (hasStatus(to)) return to.status !== from.status;
+  if (!hasStatus(from)) return null;
+  if (hasStatus(to)) return to.status === from.status ? null : { behind: WORK.STATUS };
   to.status = from.status;
   if (from.statusByHand) to.statusByHand = true;
-  return false;
+  return { moved: WORK.STATUS };
 }
 
 function moveTick(from, to) {
-  if (from.selected !== true || to.selected === true) return false;
-  if (isSkipped(to)) return true;
+  if (from.selected !== true || to.selected === true) return null;
+  if (isSkipped(to)) return { behind: WORK.TICK };
   to.selected = true;
-  return false;
+  return { moved: WORK.TICK };
+}
+
+function moveNote(from, to) {
+  if (!from.notes?.trim()) return null;
+  const joined = mergedNotes(to.notes, from.notes);
+  if (joined === (to.notes || '').trim()) return null;
+  to.notes = joined;
+  return { moved: WORK.NOTE };
 }
 
 /**
  * Moves `from`'s work onto `to`, in place (the file's header has the rules).
- * `at` is where `from`'s first kill sits among `to`'s kills. Returns the
- * parts (WORK) that stayed behind because `to` has its own. The caller
- * redraws `to`, whose Kill Range may have changed.
+ * `at` is where `from`'s first kill sits among `to`'s kills. Returns
+ * `{ moved, behind }`: the parts (WORK) that moved, and those that stayed
+ * behind because `to` has its own. The caller redraws `to`, whose Kill Range
+ * may have changed.
  */
 export function moveWork(from, to, at) {
   // The range before the status: a status moved here came with its range.
-  const behind = [
-    [WORK.MARK, moveMark(from, to)],
-    [WORK.RANGE, moveRange(from, to, at)],
-    [WORK.CLIP_NAME, moveClipName(from, to)],
-    [WORK.STATUS, moveStatus(from, to)],
-    [WORK.TICK, moveTick(from, to)],
-  ].filter(([, stayed]) => stayed).map(([part]) => part);
-  if (from.notes?.trim()) to.notes = mergedNotes(to.notes, from.notes);
-  return behind;
+  const parts = [
+    moveMark(from, to), moveRange(from, to, at), moveClipName(from, to),
+    moveStatus(from, to), moveTick(from, to), moveNote(from, to),
+  ].filter(Boolean);
+  return {
+    moved: parts.filter((p) => p.moved).map((p) => p.moved),
+    behind: parts.filter((p) => p.behind).map((p) => p.behind),
+  };
+}
+
+/**
+ * moveWork onto a highlight whose mark, note and Kill Range only came from
+ * the saved Review marks as its demo was added: the project's own work wins
+ * over those, which can be older, and they fill in only what it leaves
+ * empty. Also returns `gaveWay`: null, or `{ parts, saved }`, the saved parts
+ * that were dropped and the highlight as it was saved.
+ */
+export function moveWorkOverSaved(from, to, at) {
+  const { kills, curation, notes, start_index, end_index } = to;
+  const saved = { kills, curation, notes, start_index, end_index };
+  setCuration(to, '');
+  delete to.notes;
+  to.start_index = 0;
+  to.end_index = lastKill(to);
+  const result = moveWork(from, to, at);
+  const ownNote = to.notes?.trim();
+  const parts = moveWork({ ...saved, notes: ownNote ? '' : notes }, to, 0).behind;
+  if (ownNote && notes?.trim() && notes.trim() !== ownNote) parts.push(WORK.NOTE);
+  return { ...result, gaveWay: parts.length > 0 ? { parts, saved } : null };
 }
 
 /**

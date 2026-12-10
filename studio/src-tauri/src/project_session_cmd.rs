@@ -68,9 +68,13 @@ pub async fn locate_missing_demos(
 pub async fn changed_demos(
     app_handle: tauri::AppHandle,
     demos: Vec<scan_manager::KnownDemo>,
+    unreadable_too: Option<bool>,
 ) -> Result<Vec<String>, String> {
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         use tauri::Emitter;
+        if unreadable_too == Some(true) {
+            return Ok(scan_manager::demos_not_as_scanned(&demos));
+        }
         let started = std::time::Instant::now();
         let last_emit = std::sync::atomic::AtomicU32::new(u32::MAX);
         Ok(scan_manager::changed_demos_with_progress(

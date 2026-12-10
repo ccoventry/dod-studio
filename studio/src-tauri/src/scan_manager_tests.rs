@@ -566,6 +566,44 @@ fn a_demo_replaced_in_place_is_changed_and_an_untouched_one_is_not() {
 }
 
 #[test]
+fn a_demo_that_cannot_be_read_is_not_as_scanned() {
+    let scratch = Scratch::new("not_as_scanned");
+    let same = scratch.path().join("same.dem");
+    let locked = scratch.path().join("locked.dem");
+    let no_key = scratch.path().join("no_key.dem");
+    for path in [&same, &locked, &no_key] {
+        std::fs::write(path, b"HLDEMO the scanned file").unwrap();
+    }
+    let known = |path: &Path, file_key: String| KnownDemo {
+        path: path.to_string_lossy().into_owned(),
+        file_key,
+    };
+    let key = demo_file_key(&same).unwrap();
+    let demos = vec![
+        known(&same, key.clone()),
+        known(&locked, key),
+        known(&no_key, String::new()),
+    ];
+    // Open in another program that shares nothing: there, but not readable.
+    #[cfg(windows)]
+    let _held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked)
+            .unwrap()
+    };
+    #[cfg(not(windows))]
+    std::fs::remove_file(&locked).unwrap();
+    assert!(changed_demos_with_progress(&demos, |_, _| {}).is_empty());
+    assert_eq!(
+        demos_not_as_scanned(&demos),
+        vec![demos[1].path.clone(), demos[2].path.clone()]
+    );
+}
+
+#[test]
 fn the_changed_demo_check_counts_every_demo_it_reads() {
     let scratch = Scratch::new("changed_count");
     let same = scratch.path().join("same.dem");

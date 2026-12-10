@@ -422,6 +422,7 @@ export const HIGHLIGHTS_STRINGS = {
     otherCopyMarked: (mark) => `⚠ Marked ${mark} in the other copy`,
     OTHER_COPY_NOT_MARKED: '⚠ Not marked in the other copy',
     OTHER_COPY_OTHER_NOTE: '⚠ Different note in the other copy',
+    OTHER_COPY_HAS_NOTE: '⚠ Has a note in the other copy',
     OTHER_COPY_NO_NOTE: '⚠ No note in the other copy',
     conflictTitle: (demoName, folder, mark, notes) =>
       `The other copy of this recording, ${demoName} (${folder}), has this highlight too, ${mark ? `marked ${mark}` : 'not marked'}${notes ? `, with the note "${notes}"` : ', with no note'}. Until the two agree, both stay in Review and Select All. Give them the same mark and note, or press Use on both.`,

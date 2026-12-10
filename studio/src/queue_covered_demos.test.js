@@ -1,12 +1,17 @@
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('./ipc_bridge.js', () => ({ filesExist: vi.fn(), changedDemos: vi.fn(), logFrontendEvent: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ filesExist: vi.fn(), demosNotAsScanned: vi.fn(), logFrontendEvent: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
-vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
+vi.mock('./themed_confirm_turn.js', () => ({ confirmInTurn: vi.fn() }));
 vi.mock('./queue_progress.js', () => ({ queueProgress: () => null }));
+vi.mock('./same_highlight.js', async (original) => {
+  const real = await original();
+  return { ...real, heldByCopies: vi.fn(real.heldByCopies) };
+});
 
 import { LEFT_OUT_LINES_MAX, createQueueCoveredDemos } from './queue_covered_demos.js';
-import { createReviewLibrary } from './review_library.js';
+import { createReviewLibrary, libraryEntry } from './review_library.js';
+import { heldByCopies } from './same_highlight.js';
 import { recordTake, resolveTake, streakUid } from './take_index.js';
 import { demoOf } from './test_fixtures/recording_copies.js';
 
@@ -34,7 +39,7 @@ function setup(demos, { missing = [], changed = [], answer = true, checked = [],
     saveIfOnlyChange: t.save,
     disk: {
       exist: vi.fn(async (paths) => paths.map((p) => !t.missing.has(p))),
-      changed: vi.fn(async (entries) => entries.map((e) => e.path).filter((p) => t.changed.has(p))),
+      notAsScanned: vi.fn(async (entries) => entries.map((e) => e.path).filter((p) => t.changed.has(p))),
     },
     ask: t.ask,
     toast: (text) => t.toasts.push(text),
@@ -101,21 +106,85 @@ describe('a scan adding demos (settleAdded)', () => {
   });
 
   it('does nothing when the disk cannot be asked, and logs it', async () => {
-    const [full, short] = [demoOf('full', [1, 2]), cut('short', [1])];
-    const t = setup([full, short], { disk: { exist: async () => null, changed: async () => [] } });
-    await t.copies.settleAdded([short]);
-    expect(t.names()).toEqual(['full.dem', 'short.dem']);
-    expect(t.logs).toHaveLength(1);
+    const there = async (paths) => paths.map(() => true);
+    for (const disk of [{ exist: async () => null, notAsScanned: async () => [] }, { exist: there, notAsScanned: async () => null }]) {
+      const [full, short] = [demoOf('full', [1, 2]), cut('short', [1])];
+      const t = setup([full, short], { disk });
+      await t.copies.settleAdded([short]);
+      expect(t.names()).toEqual(['full.dem', 'short.dem']);
+      expect(t.logs).toEqual([expect.stringContaining('could not check')]);
+    }
   });
 
   it('works out what leaves from the queue as it is after the look at the disk', async () => {
     const [full, short] = [demoOf('full', [1, 2]), cut('short', [1])];
     const t = setup([full, short], {
       // The full demo is removed by hand meanwhile.
-      disk: { exist: async (paths) => { t.demos = [short]; return paths.map(() => true); }, changed: async () => [] },
+      disk: { exist: async (paths) => { t.demos = [short]; return paths.map(() => true); }, notAsScanned: async () => [] },
     });
     await t.copies.settleAdded([short]);
     expect(t.names()).toEqual(['short.dem']);
+  });
+
+  it('leaves alone a demo pointed at another file during the look', async () => {
+    const [full, short] = [demoOf('full', [1, 2]), cut('short', [1])];
+    const t = setup([full, short], {
+      disk: { exist: async (paths) => { full.path = 'D:\\elsewhere\\full.dem'; return paths.map(() => true); }, notAsScanned: async () => [] },
+    });
+    await t.copies.settleAdded([short]);
+    expect(t.names()).toEqual(['full.dem', 'short.dem']);
+  });
+
+  it('a multi-map original stays while a later map has no piece in the project whose file is there', async () => {
+    const maps = { signon_maps: ['dod_anzio', 'dod_flash'], playback_frames: 200000 };
+    const make = () => [demoOf('m', [1, 2], maps), demoOf('m_split1_anzio', [1, 2]), demoOf('m_split2_flash', [7], { map_name: 'dod_flash', signon_maps: ['dod_flash'] })];
+    const settle = async (pick, over) => {
+      const demos = make();
+      const t = setup(pick(demos), over);
+      await t.copies.settleAdded([t.demos.at(-1)]);
+      return t.names();
+    };
+    // Its first piece added beside it, then it beside its first piece.
+    expect(await settle(([o, p1]) => [o, p1])).toEqual(['m.dem', 'm_split1_anzio.dem']);
+    expect(await settle(([o, p1]) => [p1, o])).toEqual(['m_split1_anzio.dem', 'm.dem']);
+    const all = ([o, p1, p2]) => [o, p2, p1];
+    expect(await settle(all)).toEqual(['m_split2_flash.dem', 'm_split1_anzio.dem']);
+    const p2Path = make()[2].path;
+    expect(await settle(all, { missing: [p2Path] })).toHaveLength(3);
+    expect(await settle(all, { changed: [p2Path] })).toHaveLength(3);
+    const open = setup(make().slice(0, 2));
+    await open.copies.offerOnOpen();
+    expect(open.ask).not.toHaveBeenCalled();
+  });
+
+  it('says your work moved only when some did, and says when the copy that stays has its own', async () => {
+    const replace = async (work, own) => {
+      const [short, full] = [cut('short', [1]), demoOf('full', [1, 2])];
+      Object.assign(short.streaks[0], work);
+      Object.assign(full.streaks[0], own);
+      const t = setup([short, full]);
+      await t.copies.settleAdded([full]);
+      return { toast: t.toasts[0], log: t.logs.join('\n') };
+    };
+    const none = await replace({}, {});
+    expect(none.toast).toMatch(/all its highlights\.$/);
+    expect(none.log).not.toContain('moved the work');
+    const skip = await replace({ curation: 'Skip' }, { selected: true });
+    expect(skip.toast).toMatch(/Your work on 1 highlight didn't move over/);
+    expect(skip.log).not.toContain('moved the work');
+    expect(skip.log).toContain('full.dem kept its own tick over the Skip mark. The copy that left had: Review: Skip');
+    const part = await replace({ curation: 'Keep', clipName: 'a' }, { curation: 'Maybe' });
+    expect(part.toast).toMatch(/Your work moved over, but on 1 highlight part of it didn't/);
+    expect(part.log).toContain('moved the work on 1 of them');
+    expect((await replace({ curation: 'Keep' }, {})).toast).toMatch(/Your work moved over\.$/);
+  });
+
+  it('leaves a group of halves alone when two demos take a part\'s place', async () => {
+    const [half, a, b] = [cut('half', [1, 2], { playback_frames: 900 }), demoOf('a', [1, 3]), demoOf('b', [2, 4])];
+    const t = setup([half, a, b]);
+    await t.copies.settleAdded([a, b]);
+    expect(t.names()).toEqual(['a.dem', 'b.dem']);
+    expect(t.replaceInGroup).not.toHaveBeenCalled();
   });
 
   it('waits for the answer about saved marks, then moves those too', async () => {
@@ -132,7 +201,31 @@ describe('a scan adding demos (settleAdded)', () => {
     await vi.waitFor(() => expect(t.regroup).toHaveBeenCalled());
   });
 
-  it('logs the first demos left out by name and the rest as a count, but never drops work kept out', async () => {
+  it('after that answer the new demo is a row like any other: it stays while a batch or review runs', async () => {
+    const [full, short] = [demoOf('full', [1, 2]), cut('short', [1])];
+    let checked;
+    const looked = new Promise((resolve) => { checked = resolve; });
+    const t = setup([full, short], {
+      lookedUp: async () => ({ answered: Promise.resolve() }),
+      disk: { exist: async (paths) => { setTimeout(checked, 5); return paths.map(() => true); }, notAsScanned: async () => [] },
+    });
+    t.held = true;
+    await t.copies.settleAdded([short]);
+    await looked;
+    expect(t.names()).toEqual(['full.dem', 'short.dem']);
+  });
+
+  it('logs a failure after that answer', async () => {
+    const [full, short] = [demoOf('full', [1, 2]), cut('short', [1])];
+    const t = setup([full, short], {
+      lookedUp: async () => ({ answered: Promise.resolve() }),
+      disk: { exist: async () => { throw new Error('no disk'); }, notAsScanned: async () => [] },
+    });
+    await t.copies.settleAdded([short]);
+    await vi.waitFor(() => expect(t.logs).toEqual([expect.stringMatching(/could not look for copies.*no disk/)]));
+  });
+
+  it('names every demo left out in the log, past the first ones on one line, and never drops work kept out', async () => {
     const n = LEFT_OUT_LINES_MAX + 5;
     const full = demoOf('full', [1, 2]);
     full.streaks[0].curation = 'Maybe';
@@ -141,7 +234,11 @@ describe('a scan adding demos (settleAdded)', () => {
     const t = setup([full, ...shorts]);
     await t.copies.settleAdded(shorts);
     expect(t.names()).toEqual(['full.dem']);
-    expect(t.logs.filter((l) => l.includes('not added:'))).toHaveLength(LEFT_OUT_LINES_MAX);
+    expect(t.logs.filter((l) => l.includes('[copies] not added:'))).toHaveLength(LEFT_OUT_LINES_MAX);
+    const [rest, ...more] = t.logs.filter((l) => l.includes('also not added:'));
+    expect(more).toEqual([]);
+    expect(rest.match(/\(in full\.dem\)/g)).toHaveLength(5);
+    shorts.forEach((d) => expect(t.logs.some((l) => l.includes(d.name))).toBe(true));
     expect(t.logs.filter((l) => l.includes('kept its own Review mark'))).toHaveLength(n);
     expect(t.toasts[0]).toMatch(new RegExp(`^${n} demos weren't added.* and ${n - 3} more`));
   });
@@ -162,6 +259,8 @@ describe('opening a project (offerOnOpen)', () => {
     expect(full.streaks[0].notes).toBe('nice');
     expect(t.copies.getKept()).toBeUndefined();
     expect(t.progress.end).toHaveBeenCalledWith('job');
+    expect(t.regroup).toHaveBeenCalledTimes(1);
+    expect(t.toasts).toEqual(['Removed 1 copy from the project; the file is still on disk. Your work moved over.']);
   });
 
   it('a no removes nothing, is saved on its own, and is not asked again after a reload', async () => {
@@ -214,6 +313,41 @@ describe('opening a project (offerOnOpen)', () => {
     }
   });
 
+  it('after the yes, a copy whose keeper is gone stays and the others still go', async () => {
+    const t = setup([...project(), demoOf('full2', [5, 6]), cut('short2', [5])]);
+    t.ask.mockImplementation(async () => { t.missing.add(t.demos[0].path); return true; });
+    await t.copies.offerOnOpen();
+    expect(t.ask.mock.calls[0][1].details).toHaveLength(2);
+    expect(t.names()).toEqual(['full.dem', 'short.dem', 'other.dem', 'full2.dem']);
+    expect(t.toasts).toEqual(['Removed 1 copy from the project; the file is still on disk.']);
+  });
+
+  it('an answer given after another project took the queue changes nothing there', async () => {
+    for (const answer of [false, true]) {
+      const t = setup(project());
+      // The other project has the same files.
+      t.ask.mockImplementation(async () => { t.demos = project(); t.copies.setKept(undefined); return answer; });
+      await t.copies.offerOnOpen();
+      expect(t.copies.getKept()).toBeUndefined();
+      expect(t.names()).toEqual(['full.dem', 'short.dem', 'other.dem']);
+      expect(t.save).not.toHaveBeenCalled();
+      expect(t.dirty).toBe(0);
+      expect(t.toasts).toEqual([]);
+    }
+  });
+
+  it('is asked only while a demo it lists is still there', async () => {
+    const t = setup(project());
+    await t.copies.offerOnOpen();
+    const { stillWanted } = t.ask.mock.calls[0][2];
+    t.demos = project();
+    expect(stillWanted()).toBe(false);
+    const again = setup(project());
+    again.ask.mockImplementation(async (_m, _o, turn) => { expect(turn.stillWanted()).toBe(true); return false; });
+    await again.copies.offerOnOpen();
+    expect(again.ask).toHaveBeenCalledTimes(1);
+  });
+
   it('removes only demos that were listed', async () => {
     const t = setup(project());
     t.ask.mockImplementation(async () => { t.demos = [...t.demos, cut('late', [2])]; return true; });
@@ -221,11 +355,20 @@ describe('opening a project (offerOnOpen)', () => {
     expect(t.names()).toEqual(['full.dem', 'other.dem', 'late.dem']);
   });
 
-  it('says when a copy\'s file is missing and which later maps nothing else has', async () => {
-    const original = demoOf('m', [1], { signon_maps: ['dod_anzio', 'dod_flash'] });
-    const t = setup([original, demoOf('m_split1_anzio', [1])], { missing: [original.path] });
+  it('says when a copy\'s file is missing', async () => {
+    const t = setup(project());
+    t.missing.add(t.demos[1].path);
     await t.copies.offerOnOpen();
-    expect(t.ask.mock.calls[0][1].details[0].secondary).toMatch(/its file is missing · it also recorded dod_flash/);
+    expect(t.ask.mock.calls[0][1].details[0].secondary).toMatch(/in full\.dem · its file is missing · /);
+  });
+
+  it('compares the highlights once for the question and once after the yes', async () => {
+    heldByCopies.mockClear();
+    await setup(project(), { answer: false }).copies.offerOnOpen();
+    expect(heldByCopies).toHaveBeenCalledTimes(1);
+    heldByCopies.mockClear();
+    await setup(project()).copies.offerOnOpen();
+    expect(heldByCopies).toHaveBeenCalledTimes(2);
   });
 
   it('a saved answer that is not a list reads as none', () => {
@@ -238,6 +381,58 @@ describe('opening a project (offerOnOpen)', () => {
 });
 
 describe('with the review library', () => {
+  it('the project\'s mark wins over an older one saved for the demo just added (#1963)', async () => {
+    const [cutDemo, full] = [cut('short', [1, 2]), demoOf('full', [1, 2, 3])];
+    [cutDemo, full].forEach((d) => d.streaks.forEach((s) => { s.source_key = d.file_key; }));
+    const older = demoOf('full', [1, 2]);
+    Object.assign(older.streaks[0], { curation: 'Keep', notes: 'old' });
+    older.streaks[1].curation = 'Maybe';
+    const saved = { 'key-full': { name: 'full.dem', highlights: Object.fromEntries(older.streaks.map((s, i) => [i, libraryEntry(s)])) } };
+    const bridge = {
+      get: async (keys) => Object.fromEntries(keys.filter((k) => saved[k]).map((k) => [k, saved[k]])),
+      update: vi.fn(async () => {}),
+    };
+    let t;
+    const library = createReviewLibrary({
+      getDemos: () => t.demos, hasProjectFile: () => true, onBroughtIn: () => {}, bridge, saveDelayMs: 0, log: () => {}, ask: async () => true,
+    });
+    t = setup([cutDemo], { lookedUp: library.lookedUp, isBroughtIn: library.isBroughtIn });
+    cutDemo.streaks[0].curation = 'Skip';
+    cutDemo.streaks[1].clipName = 'opener';
+    library.noteLoaded();
+    t.demos = [cutDemo, full];
+    library.sync();
+    await t.copies.settleAdded([full]);
+    await vi.waitFor(() => expect(t.names()).toEqual(['full.dem']));
+    expect(full.streaks[0]).toMatchObject({ curation: 'Skip', selected: false, notes: 'old' });
+    // Nothing in the project says otherwise: the saved mark stands.
+    expect(full.streaks[1]).toMatchObject({ curation: 'Maybe', clipName: 'opener' });
+    expect(t.logs.join('\n')).toMatch(/the project's work replaced the Review mark saved earlier for full\.dem\. Saved was: Review: Keep/);
+    library.sync();
+    await library.flush();
+    expect(Object.values(bridge.update.mock.calls.find(([key]) => key === 'key-full')[2])).toEqual([expect.objectContaining({ curation: 'Skip' })]);
+  });
+
+  it('a mark set on the added demo since then is its own, and stays', async () => {
+    const [short, full] = [cut('short', [1]), demoOf('full', [1, 2])];
+    short.streaks[0].curation = 'Skip';
+    full.streaks[0].curation = 'Maybe';
+    const t = setup([short, full], { isBroughtIn: () => false });
+    await t.copies.settleAdded([full]);
+    expect(full.streaks[0].curation).toBe('Maybe');
+  });
+
+  it('the better of two project copies wins over a saved mark, not the last one moved', async () => {
+    const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
+    a.streaks[0].curation = 'Keep';
+    b.streaks[0].curation = 'Skip';
+    full.streaks[0].curation = 'Maybe';
+    const t = setup([a, b, full], { isBroughtIn: () => true });
+    await t.copies.settleAdded([full]);
+    expect(t.names()).toEqual(['full.dem']);
+    expect(full.streaks[0].curation).toBe('Keep');
+  });
+
   it('a mark saved for the demo left out ends up on the staying copy, in the library too', async () => {
     const [full, short] = [demoOf('full', [1, 2]), cut('short', [1])];
     [full, short].forEach((d) => d.streaks.forEach((s) => { s.source_key = d.file_key; }));

@@ -30,7 +30,7 @@ import { matchRescanHighlights } from './rescan_carry.js';
 import { applyCarriedWork, hasWork } from './split_carry.js';
 import { isRangeModified } from './take_index.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
-import { themedConfirm } from './themed_confirm.js';
+import { confirmInTurn } from './themed_confirm_turn.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -136,6 +136,8 @@ export function createReviewLibrary({
   // The lookups under way: `read` settles once the library was read and any
   // question about it is on screen, `done` once that is answered too.
   const lookups = new Set();
+  // The highlights that got saved marks here, each with its work as it was then.
+  const broughtIn = new WeakMap();
   // Each queued demo's contents keys by path, as of the last sync or load:
   // tells a rescanned demo (same path, same contents) from one just added.
   let queuedKeys = new Map();
@@ -244,6 +246,12 @@ export function createReviewLibrary({
     return asking.length > 0 ? { answered: Promise.all(asking) } : null;
   }
 
+  /** Whether a highlight's mark, note and Kill Range are just as the library
+   *  brought them in: nobody has changed them since. */
+  function isBroughtIn(streak) {
+    return broughtIn.has(streak) && broughtIn.get(streak) === workSignature(streak);
+  }
+
   async function bringIn(demos, onAsking) {
     const keyed = demos.filter(demoKey);
     if (keyed.length === 0) return null;
@@ -262,7 +270,10 @@ export function createReviewLibrary({
     if (plans.length === 0) return null;
     const highlights = plans.reduce((n, p) => n + p.carried.length, 0);
     if (hasProjectFile()) {
-      const answer = ask(plans, highlights);
+      const answer = ask(plans, highlights, () => {
+        const inQueue = new Set(getDemos());
+        return plans.some((p) => inQueue.has(p.demo));
+      });
       onAsking();
       if (!(await answer)) return { brought: 0, plans };
     }
@@ -278,6 +289,7 @@ export function createReviewLibrary({
       applyCarriedWork(previous, still);
       still.forEach((c) => {
         signatures.set(c.to, workSignature(c.to));
+        broughtIn.set(c.to, workSignature(c.to));
         changed.push(c.to);
       });
     });
@@ -287,12 +299,14 @@ export function createReviewLibrary({
     return { brought: changed.length, plans };
   }
 
-  return { sync, noteLoaded, flush, lookedUp };
+  return { sync, noteLoaded, flush, lookedUp, isBroughtIn };
 }
 
-/** Asks before bringing saved marks into an open project. */
-function askToBringIn(plans, highlights) {
-  return themedConfirm(STRINGS.REVIEW.libraryAskMessage(plans.length, highlights), {
+/** Asks before bringing saved marks into an open project, in turn: the same
+ *  scan can ask about identical copies, and a question that was lost would
+ *  hold up every later look for copies (lookedUp). */
+function askToBringIn(plans, highlights, stillWanted) {
+  return confirmInTurn(STRINGS.REVIEW.libraryAskMessage(plans.length, highlights), {
     title: STRINGS.REVIEW.LIBRARY_TITLE,
     confirmLabel: STRINGS.REVIEW.LIBRARY_BRING_IN,
     cancelLabel: STRINGS.REVIEW.LIBRARY_NOT_NOW,
@@ -303,5 +317,5 @@ function askToBringIn(plans, highlights) {
     })),
     footer: STRINGS.REVIEW.LIBRARY_ASK_FOOTER,
     focusConfirm: true,
-  });
+  }, { stillWanted });
 }

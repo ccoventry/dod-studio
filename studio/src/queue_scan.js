@@ -365,7 +365,9 @@ export function createQueueScan({
           name: fileNameOf(c.path), partner: fileNameOf(c.same_as), queued: Boolean(c.queued),
         }))), 'info', 12000);
       }
-      return { ok: true, addedNothingCancelled, copies: copiesOfQueued(copies), pickedFiles };
+      const { offered, orphaned } = splitByQueuedOriginal(copies);
+      if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));
+      return { ok: true, addedNothingCancelled, copies: offered, pickedFiles };
     } catch (err) {
       console.error("Error scanning directories:", err);
       logFrontendEvent(scanFailedLogLine(Date.now() - startedAt, err));
@@ -399,13 +401,15 @@ export function createQueueScan({
     }
   }
 
-  // The identical copies whose demo still has a row. One whose demo was just
-  // left out or replaced (#1963) isn't offered in that row's place; it is only logged.
-  function copiesOfQueued(copies) {
+  // The identical copies whose demo still has a row (`offered`), and those
+  // whose demo was just left out or replaced (`orphaned`, #1963), which have
+  // no row to be offered in the place of.
+  function splitByQueuedOriginal(copies) {
     const queued = new Set(getDemos().map((d) => d.path));
-    const orphaned = copies.filter((c) => !queued.has(c.sameAs.path));
-    if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));
-    return copies.filter((c) => queued.has(c.sameAs.path));
+    return {
+      offered: copies.filter((c) => queued.has(c.sameAs.path)),
+      orphaned: copies.filter((c) => !queued.has(c.sameAs.path)),
+    };
   }
 
   // Native Demo Files Ingestion (+ Add Demo Files)

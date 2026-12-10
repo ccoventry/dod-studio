@@ -31,7 +31,7 @@ const { createProjectSession } = await import('./project_session.js');
 const { CURRENT_SCHEMA } = await import('./project_migrations.js');
 const { demoOf } = await import('./test_fixtures/recording_copies.js');
 
-function make() {
+function make(over = {}) {
   const t = { demos: [], kept: undefined, order: [] };
   t.session = createProjectSession({
     getDemos: () => t.demos,
@@ -42,20 +42,22 @@ function make() {
     getProjectTeams: () => null,
     setProjectTeams: () => {},
     checkMissingDemos: async () => { t.order.push('missing'); },
+    offerRescan: async () => { t.order.push('rescan'); },
     offerCopies: async () => { t.order.push(`copies, ${t.demos.length} demo, kept ${t.kept}`); },
     getKeptCopies: () => t.kept,
     setKeptCopies: (raw) => { t.kept = raw; },
+    ...over,
   });
   return t;
 }
 const project = (extra = {}) => JSON.stringify({ version: '0.12.0', schema: CURRENT_SCHEMA, saveNeeds: 1, demos: [demoOf('a', [1])], ...extra });
 
 describe('copies of one recording in a project', () => {
-  it('are asked about once the demos and the kept ones are loaded, after the missing check', async () => {
+  it('are asked about once the demos and the kept ones are loaded, after the missing check and the rescan', async () => {
     file.text = project({ keptCopies: ['key-b'] });
     const t = make();
     await t.session.loadProjectFile('D:/p/a.dodstudio');
-    expect(t.order).toEqual(['missing', 'copies, 1 demo, kept key-b']);
+    expect(t.order).toEqual(['missing', 'rescan', 'copies, 1 demo, kept key-b']);
   });
 
   it('are not asked about in a quiet open', async () => {
@@ -63,6 +65,26 @@ describe('copies of one recording in a project', () => {
     const t = make();
     await t.session.loadProjectFile('D:/p/a.dodstudio', { quiet: true });
     expect(t.order.some((o) => o.startsWith('copies'))).toBe(false);
+  });
+
+  it('a new session starts with none kept', async () => {
+    file.text = project({ keptCopies: ['key-a'] });
+    const t = make();
+    await t.session.loadProjectFile('D:/p/a.dodstudio');
+    expect(t.kept).toEqual(['key-a']);
+    await t.session.newSession({ quiet: true });
+    expect(t.kept ?? null).toBeNull();
+  });
+
+  it('the first project\'s switch to .dodstudio is dropped when another was opened over its question', async () => {
+    file.text = project();
+    const offerConvert = vi.fn(async () => null);
+    const t = make({
+      offerConvert,
+      offerCopies: async () => { if (t.opened) return; t.opened = true; await t.session.loadProjectFile('D:/p/b.dodstudio'); },
+    });
+    await t.session.loadProjectFile('D:/p/a.json');
+    expect(offerConvert.mock.calls).toEqual([['D:/p/b.dodstudio']]);
   });
 
   it('a no is saved without the user saving, and read back; nothing is written when there is none', async () => {

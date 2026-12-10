@@ -62,13 +62,16 @@ async function gameRunning() {
  *    whose map is missing a WAD file (#1592), said and logged there
  * Returns `{ startReview, isReviewing }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
- * game may still send answers for highlights in the queue.
+ * game may still send answers for highlights in the queue, or a review that
+ * was clicked is on its way to it (#1963).
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
   if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false };
   let answers = 0;
   let running = false;
+  // Reviews being started: their highlights are picked, but the game doesn't have them yet.
+  let starting = 0;
 
   // The HLTV box lists the queue's recorders, checked each time it opens so
   // it follows the queue, and rebuilt only when that list changed so the
@@ -142,7 +145,16 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
    * (that game is the one asking). Resolves to null once the review is sent,
    * or to why it wasn't, which has been shown too.
    */
-  async function startReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
+  async function startReview(paths, options) {
+    starting += 1;
+    try {
+      return await sendReview(paths, options);
+    } finally {
+      starting -= 1;
+    }
+  }
+
+  async function sendReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
     fillHltvSelect();
     const picked = hltvPick?.players() || [];
     const hltvPlayers = hltvPlayersFor(hltvSelect?.value, getRecorders?.() || [], { demos: getDemos(), recorderOf, picked });
@@ -237,5 +249,5 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     });
   });
 
-  return { startReview, isReviewing: () => running };
+  return { startReview, isReviewing: () => running || starting > 0 };
 }
