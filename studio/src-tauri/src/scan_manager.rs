@@ -1,7 +1,7 @@
 // scan_manager.rs
 // Scanning folders for demos: listing them, skipping the ones a project
 // already knows, parsing the rest for highlights, and finding demos that have
-// moved or changed since the project last saw them.
+// changed since the project last saw them (moved ones: native::moved_demos).
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::capture_manager::SerializedStreak;
 use native::log_markdown;
+use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
 use native::sys::folder_walk::{Kind, Step, Walker};
 use serde::{Deserialize, Serialize};
@@ -108,13 +109,6 @@ pub struct SerializedDemo {
     /// Opening a project offers to rescan demos below the current one.
     #[serde(default)]
     pub highlights_version: u32,
-}
-
-/// A demo already in the queue, as the frontend passes it to a scan.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KnownDemo {
-    pub path: String,
-    pub file_key: String,
 }
 
 /// What a scan returns: the demos it parsed, how many it skipped because
@@ -348,9 +342,9 @@ fn keying_status_line(done: u32, total: u32) -> String {
 /// How deep, and how many entries, a folder scan with "Include subfolders"
 /// walks (#531): so a folder with a deep or huge tree under it cannot turn a
 /// scan into a hang. Hitting either is reported, never silent. The moved-demo
-/// search (#21) has its own, shorter limits (LOCATE_*, #1376).
+/// search (#21) has its own limits (`native::moved_demos`, #1376).
 const SCAN_MAX_DEPTH: usize = 6;
-const SCAN_MAX_ENTRIES: usize = LOCATE_MAX_ENTRIES;
+const SCAN_MAX_ENTRIES: usize = native::moved_demos::LOCATE_MAX_ENTRIES;
 
 /// Which of the folder scan's bounds stopped it short (#531).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -541,6 +535,21 @@ pub(crate) fn progress_emit_due(last_ms: &std::sync::atomic::AtomicU32, now_ms: 
         .is_ok()
 }
 
+/// True when the line for item `done` of `total` may go out: the last always
+/// (so a count ends on "12 of 12"), the others as [`progress_emit_due`] says.
+pub(crate) fn count_progress_due(
+    last_ms: &std::sync::atomic::AtomicU32,
+    now_ms: u32,
+    done: usize,
+    total: usize,
+) -> bool {
+    if done == total {
+        last_ms.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+        return true;
+    }
+    progress_emit_due(last_ms, now_ms)
+}
+
 /// A demo file's identity for "has this changed since it was scanned": its
 /// size plus an FNV-1a hash of its first 64 KB -- the same key the Demo
 /// Auditor finds duplicates with (`native::utils::demo_hasher`), and the same
@@ -575,199 +584,6 @@ pub fn changed_demos_with_progress(
         checked(i + 1, demos.len());
     }
     changed
-}
-
-/// Whether a `changed_demos_progress` event goes out: the last demo always
-/// (so the count ends on "12 of 12"), the others at most one per ~33 ms.
-pub(crate) fn changed_progress_due(
-    last_ms: &std::sync::atomic::AtomicU32,
-    now_ms: u32,
-    done: usize,
-    total: usize,
-) -> bool {
-    if done == total {
-        last_ms.store(now_ms, std::sync::atomic::Ordering::Relaxed);
-        return true;
-    }
-    progress_emit_due(last_ms, now_ms)
-}
-
-/// A project demo that is no longer at its saved path, and the file that
-/// looks like it moved there, if one was found (#21).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MissingDemo {
-    pub path: String,
-    pub candidate: Option<String>,
-    /// The search ended on its time or entry limit before it had looked
-    /// everywhere, so a demo with no `candidate` may still be in a folder it
-    /// did not reach.
-    #[serde(default)]
-    pub search_stopped_early: bool,
-}
-
-/// How far the search for a moved demo goes, so pointing it at a drive root
-/// cannot turn a project load into a hang. Fixed, with no setting (#1376):
-/// folder levels below each search folder, the time it may take whatever the
-/// depth, and a cap on entries read.
-const LOCATE_MAX_DEPTH: usize = 3;
-const LOCATE_TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
-const LOCATE_MAX_ENTRIES: usize = 50_000;
-
-/// The three limits of one search.
-#[derive(Clone, Copy)]
-struct LocateLimits {
-    max_depth: usize,
-    max_entries: usize,
-    budget: std::time::Duration,
-}
-
-const LOCATE_LIMITS: LocateLimits = LocateLimits {
-    max_depth: LOCATE_MAX_DEPTH,
-    max_entries: LOCATE_MAX_ENTRIES,
-    budget: LOCATE_TIME_BUDGET,
-};
-
-/// For every demo in `demos` whose file is gone, looks through `search_dirs`
-/// (recursively, bounded) for a `.dem` with the same `demo_file_key`: the
-/// same size and the same first 64 KB. Only files whose size matches are
-/// read at all, so a folder of hundreds of demos costs one `stat` each.
-///
-/// Breadth-first across all of `search_dirs` together, in the order given:
-/// every folder's own files, then every first-level subfolder, and so on. A
-/// demo moved one folder down is found before the entry budget can be spent
-/// deep inside some large folder listed earlier (a whole `dod/`, say), which
-/// is what a depth-first walk did.
-///
-/// Suggests, never applies: the frontend asks before it moves anything. A
-/// demo with no saved key (a project from before #456) can only be reported
-/// missing.
-///
-/// `on_search(n)` is called once, before the walk, with the number of
-/// missing demos it looks for (those with a saved key), so the page can say
-/// so (#958); not at all when nothing needs looking for.
-pub fn locate_missing_demos(
-    demos: &[KnownDemo],
-    search_dirs: &[PathBuf],
-    on_search: &mut dyn FnMut(usize),
-) -> Vec<MissingDemo> {
-    let started = std::time::Instant::now();
-    locate_missing_demos_within(
-        demos,
-        search_dirs,
-        LOCATE_LIMITS,
-        &mut || started.elapsed(),
-        on_search,
-    )
-}
-
-/// `elapsed` is the time since the search began (a test passes its own).
-fn locate_missing_demos_within(
-    demos: &[KnownDemo],
-    search_dirs: &[PathBuf],
-    limits: LocateLimits,
-    elapsed: &mut dyn FnMut() -> std::time::Duration,
-    on_search: &mut dyn FnMut(usize),
-) -> Vec<MissingDemo> {
-    let mut missing: Vec<MissingDemo> = demos
-        .iter()
-        .filter(|d| !Path::new(&d.path).is_file())
-        .map(|d| MissingDemo {
-            path: d.path.clone(),
-            candidate: None,
-            search_stopped_early: false,
-        })
-        .collect();
-    let wanted: Vec<(usize, &str, u64)> = demos
-        .iter()
-        .filter(|d| !Path::new(&d.path).is_file())
-        .enumerate()
-        .filter_map(|(i, d)| {
-            let size = native::utils::demo_hasher::FileKey::from_text(&d.file_key)?.size;
-            Some((i, d.file_key.as_str(), size))
-        })
-        .collect();
-    if wanted.is_empty() {
-        return missing;
-    }
-    on_search(wanted.len());
-
-    // A search folder listed twice, or inside another, is read once.
-    let mut visited = std::collections::HashSet::new();
-    let roots: Vec<&PathBuf> = search_dirs
-        .iter()
-        .filter(|d| visited.insert(same_path_key(&d.to_string_lossy())))
-        .collect();
-    let mut deepest = 0;
-    let mut out_of_time = false;
-    let outcome = Walker::new()
-        .breadth_first()
-        // A deleted copy in the Recycle Bin has the same key (#843).
-        .skip_system_folders()
-        // Folders max_depth below a search folder are still read.
-        .max_depth(limits.max_depth + 1)
-        .max_entries(limits.max_entries)
-        .walk_roots(&roots, &mut |found| {
-            if elapsed() >= limits.budget {
-                out_of_time = true;
-                return Step::Stop;
-            }
-            deepest = deepest.max(found.depth - 1);
-            match found.kind {
-                Kind::Dir => {
-                    return visited
-                        .insert(same_path_key(&found.path.to_string_lossy()))
-                        .into();
-                }
-                Kind::Link => return Step::Skip,
-                Kind::File => {}
-            }
-            if !found.is_demo() {
-                return Step::Enter;
-            }
-            let Ok(meta) = std::fs::metadata(&found.path) else {
-                return Step::Enter;
-            };
-            if !wanted.iter().any(|(_, _, size)| *size == meta.len()) {
-                return Step::Enter;
-            }
-            let Some(key) = demo_file_key(&found.path) else {
-                return Step::Enter;
-            };
-            for (i, wanted_key, _) in &wanted {
-                if missing[*i].candidate.is_none() && key == *wanted_key {
-                    missing[*i].candidate = Some(found.path.to_string_lossy().to_string());
-                }
-            }
-            if missing.iter().all(|m| m.candidate.is_some()) {
-                Step::Stop
-            } else {
-                Step::Enter
-            }
-        });
-    let all_found = missing.iter().all(|m| m.candidate.is_some());
-    let stopped_early = !all_found && (out_of_time || !outcome.complete);
-    for m in &mut missing {
-        m.search_stopped_early = stopped_early;
-    }
-    let end = match (stopped_early, out_of_time) {
-        (false, _) => crate::messages::scan::LocateEnd::Finished,
-        (true, true) => crate::messages::scan::LocateEnd::TimeCap,
-        (true, false) => crate::messages::scan::LocateEnd::EntryCap,
-    };
-    log_markdown(&crate::messages::scan::locate_search_line(
-        roots.len(),
-        deepest,
-        elapsed().as_millis(),
-        end,
-        missing.iter().filter(|m| m.candidate.is_some()).count(),
-        wanted.len(),
-    ));
-    missing
-}
-
-/// Paths compare the way Windows does: case-insensitive, either slash.
-fn same_path_key(path: &str) -> String {
-    path.replace('/', "\\").to_lowercase()
 }
 
 /// Splits `list` into the files still to scan (with their keys, in order),

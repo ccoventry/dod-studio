@@ -12,6 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { relinkRenderedClips, cancelRelinkRenderedClips, logFrontendEvent } from './ipc_bridge.js';
 import { pickPath } from './pick_path.js';
 import { showToast } from './toast.js';
+import { toastReadMs } from './toast_time.js';
 import { STRINGS } from './strings.js';
 import { showBar, hideBar } from './progress_view.js';
 import { projectRenderedVideos } from './take_renders.js';
@@ -120,7 +121,7 @@ export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, i
       io.toast(text, summary.cancelled ? 'info' : 'success');
       return;
     }
-    io.toast(text, 'info', PICK_TOAST_MS, {
+    io.toast(text, 'info', Math.max(PICK_TOAST_MS, toastReadMs(text)), {
       action: { label: STRINGS.RENDER.FIND_MOVED_PICK_ACTION, onClick: () => { pickAndRun(); } },
     });
   }

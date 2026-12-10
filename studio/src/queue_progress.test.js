@@ -166,4 +166,15 @@ describe('queue_progress (#951)', () => {
     expect(doc.line()).toBe('Done in 2.0 s: 4 demos added');
     expect(doc.spinner()).toBe('none');
   });
+
+  it('a job that ends with a line while one under it runs leaves that newer line (#1964)', () => {
+    const doc = fakeDoc('Opened the project: 2 demos');
+    const progress = createQueueProgress({ doc });
+    const look = progress.begin({ text: 'Checking…' });
+    const opening = progress.begin({ text: 'Opening the project…' });
+    progress.end(opening, 'Opened the project: 6 demos');
+    expect(doc.line()).toBe('Checking… · 0:00');
+    progress.end(look);
+    expect(doc.line()).toBe('Opened the project: 6 demos');
+  });
 });

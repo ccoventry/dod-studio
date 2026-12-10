@@ -10,8 +10,8 @@
 //! render this project does not have (another project's clip) is left alone,
 //! and so is a fingerprint two recorded clips share.
 //!
-//! A file whose data is only in the cloud (OneDrive and the like) is never
-//! read: reading its tag would download it. It is counted instead.
+//! A file in the cloud ([`CloudCheck`]) is never read: reading its tag could
+//! download all of it. It is counted instead.
 
 use super::{ClipTag, METADATA_KEY, fingerprint, mov_tags, stream_tag};
 use crate::hlcr::renderer::PARTIAL_MARK;
@@ -87,7 +87,7 @@ pub struct RelinkReport {
     /// Clips whose stream tag could not be written (a FAT/exFAT drive, a
     /// read-only or locked file). Their other tags still find them.
     pub stream_tags_failed: usize,
-    /// Files left unread because their data is only in the cloud.
+    /// Files left unread because they are in the cloud.
     pub cloud_files_skipped: usize,
     /// The scan was cancelled; what it found before that still stands.
     pub cancelled: bool,
@@ -105,7 +105,7 @@ pub enum RelinkStep {
 }
 
 /// One scan's shared state: the clips, the cancel flag, the report it fills
-/// and the cloud check that keeps it from reading online-only files.
+/// and the cloud check that keeps it from reading files in the cloud.
 struct Scan<'a> {
     clips: &'a [RecordedClip],
     cancel: &'a AtomicBool,
@@ -116,7 +116,7 @@ struct Scan<'a> {
 /// Finds every clip of `clips` under its recorded path or under `roots`,
 /// tagging the ones it places. Writes only stream tags (never a video's
 /// bytes); reads every video file under `roots` up to [`SEARCH_DEPTH`],
-/// except online-only ones. Stops early, with `cancelled` set, once `cancel`
+/// except those in the cloud. Stops early, with `cancelled` set, once `cancel`
 /// is set.
 pub fn relink_clips(
     clips: &[RecordedClip],
@@ -141,23 +141,8 @@ pub fn relink_clips(
     for i in superseded(clips) {
         scan.report.clips[i].found_by = FoundBy::Superseded;
     }
-    scan.check_recorded_paths(progress);
-    let wanted: Vec<usize> = (0..clips.len())
-        .filter(|&i| scan.report.clips[i].found_by == FoundBy::Missing)
-        .collect();
-    if wanted.is_empty() || scan.stopped() {
-        return scan.report;
-    }
-    let in_place: HashSet<String> = scan
-        .report
-        .clips
-        .iter()
-        .filter_map(|c| c.path.as_deref().map(str::to_lowercase))
-        .collect();
-    let candidates = scan.list_videos(roots, &in_place, progress);
-    for (index, path, found_by) in scan.match_candidates(&wanted, &candidates, progress) {
-        scan.report.clips[index] = scan.place(&clips[index], &path, found_by);
-    }
+    scan.find_clips(roots, progress);
+    scan.cloud.log_drives_met();
     scan.report
 }
 
@@ -237,6 +222,28 @@ fn is_video(path: &Path) -> bool {
 }
 
 impl Scan<'_> {
+    /// Places every clip it can: at its recorded path, then under `roots`.
+    fn find_clips(&mut self, roots: &[PathBuf], progress: &mut dyn FnMut(RelinkStep)) {
+        self.check_recorded_paths(progress);
+        let clips = self.clips;
+        let wanted: Vec<usize> = (0..clips.len())
+            .filter(|&i| self.report.clips[i].found_by == FoundBy::Missing)
+            .collect();
+        if wanted.is_empty() || self.stopped() {
+            return;
+        }
+        let in_place: HashSet<String> = self
+            .report
+            .clips
+            .iter()
+            .filter_map(|c| c.path.as_deref().map(str::to_lowercase))
+            .collect();
+        let candidates = self.list_videos(roots, &in_place, progress);
+        for (index, path, found_by) in self.match_candidates(&wanted, &candidates, progress) {
+            self.report.clips[index] = self.place(&clips[index], &path, found_by);
+        }
+    }
+
     /// Whether the scan was cancelled; records it in the report.
     fn stopped(&mut self) -> bool {
         if self.cancel.load(Ordering::Relaxed) {
@@ -246,7 +253,7 @@ impl Scan<'_> {
     }
 
     /// Looks at each wanted clip's recorded path and places the ones still
-    /// there. An online-only file there is taken as the clip, unread.
+    /// there. A file in the cloud there is taken as the clip, unread.
     fn check_recorded_paths(&mut self, progress: &mut dyn FnMut(RelinkStep)) {
         let clips = self.clips;
         for (i, clip) in clips.iter().enumerate() {
@@ -304,7 +311,7 @@ impl Scan<'_> {
     }
 
     /// Every video file under `roots` that is not one of the `in_place`
-    /// clips' own files (lowercase paths) nor online-only (counted instead).
+    /// clips' own files (lowercase paths) nor in the cloud (counted instead).
     /// Notes in the report whether the listing finished.
     fn list_videos(
         &mut self,
@@ -652,7 +659,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn an_online_only_file_is_counted_and_never_read() {
+    fn a_file_in_the_cloud_is_counted_and_never_read() {
         let dir = Scratch::new("relink_cloud");
         let moved = dir.path().join("sorted").join("renamed.mov");
         write(&moved, b"video");

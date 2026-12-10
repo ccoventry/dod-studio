@@ -167,6 +167,9 @@ export function createQueueProgress({ doc = globalThis.document } = {}) {
         next = next.under;
       }
       if (next) {
+        // This job's last line is newer than the one those under it found, so
+        // it is what they leave behind (a project opened during a look, #1964).
+        if (lastText !== null) for (let j = next; j; j = j.under) j.before = lastText;
         current = next;
         draw();
         return;

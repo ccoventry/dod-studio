@@ -10,7 +10,7 @@ import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
-import { createBatchCatchUp } from './batch_catch_up.js';
+import { createBatchCatchUp, isBatchStillRunningInGame } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
@@ -32,7 +32,7 @@ import { initOverviewsPane } from './overviews_pane.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { emptyProjectTeams } from './project_teams.js';
 import { initTeamsPane } from './teams_pane.js';
-import { getCheckedDemoPaths, clearCheckedPaths, listedStreaks, getVisibleDemos, getQueueRecorders, queueRecorderOf } from './master_pane.js';
+import { getCheckedDemoPaths, clearCheckedPaths, renameDemoPath, listedStreaks, getVisibleDemos, getQueueRecorders, queueRecorderOf } from './master_pane.js';
 import { initErrorReporter } from './error_reporter.js';
 import { applyStaticStrings } from './apply_strings.js';
 import { initInfoTooltips } from './info_tooltip.js';
@@ -56,7 +56,7 @@ import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
 import { startAppShortcuts } from './app_shortcuts.js';
 import { createProjectDemos } from './project_demos.js';
-import { createDemoFileRecheck } from './demo_file_recheck.js';
+import { createMissingDemos } from './missing_demos.js';
 import { createReviewMissingDemos } from './review_missing_demos.js';
 import { createQueueState } from './queue_state.js';
 import { createQueueScan } from './queue_scan.js';
@@ -275,24 +275,23 @@ window.addEventListener("DOMContentLoaded", async () => {
   }
 
   // Missing, moved, changed and copied demos (#21): project_demos.js.
-  const {
-    checkMissingDemos,
-    pickedDemosPresent,
-    markDemosGone, markDemosBack,
-    useFoundCopies,
-    offerIdenticalCopies,
-    locateDemoByHand,
-  } = createProjectDemos({
+  const projectDemos = createProjectDemos({
     getDemos: queue.getDemos,
     getTakeIndex: () => takeIndex,
     getScanPaths: demoFolders.all,
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
+    renameDemoPath, offerOthers: (moved) => offerOthers(moved),
   });
-  // A demo renamed, moved or deleted while Studio is open: demo_file_recheck.js.
-  const { ensurePresent: ensureDemoFiles, lookMissing } = createDemoFileRecheck({ getDemos: queue.getDemos, markDemosGone, markDemosBack,
-    refreshQueue: queue.refreshAfterRelocation, useFoundCopies });
+  const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
+  // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.
+  const { ensurePresent: ensureDemoFiles, lookMissing, offerOthers } = createMissingDemos({
+    getDemos: queue.getDemos, projectDemos, refreshQueue: queue.refreshAfterRelocation,
+    regroup: () => regroupMatches({ parseMissing: false }), // a drive that is just back isn't read in full
+    getProjectPath: projectSession.currentPath, isOpening: projectSession.isOpening,
+    isHeld: () => batchGuard.isHeld() || isBatchStillRunningInGame(),
+  });
 
   // Demos that recorded more than one map (#217): queue_split.js.
   const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
