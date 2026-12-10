@@ -3,6 +3,9 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// What the open line is told the number of missing demos with.
+const lookingFor = vi.hoisted(() => () => {});
+
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
@@ -23,7 +26,7 @@ vi.mock('./nav.js', () => ({ switchNavTab: () => {} }));
 vi.mock('./teams_pane.js', () => ({ refreshTeamsPane: () => {} }));
 vi.mock('./queue_filters.js', () => ({ dropOtherPlayersSavedStreaks: () => false }));
 vi.mock('./project_open_progress.js', () => ({
-  createProjectOpenProgress: () => ({ opening() {}, opened() {}, searching() {}, searched() {} }),
+  createProjectOpenProgress: () => ({ opening() {}, opened() {}, searching: () => lookingFor, searched() {} }),
 }));
 
 globalThis.document = { querySelector: () => null };
@@ -33,6 +36,7 @@ const { closeMovedDemosDialog } = await import('./moved_demos_dialog.js');
 
 function make(demos = []) {
   const offerConvert = vi.fn(async () => null);
+  const checkMissingDemos = vi.fn(async () => {});
   const session = createProjectSession({
     getDemos: () => demos,
     replaceDemos: (d) => { demos = d; },
@@ -41,10 +45,10 @@ function make(demos = []) {
     setTakeIndex: () => {},
     getProjectTeams: () => null,
     setProjectTeams: () => {},
-    checkMissingDemos: async () => {},
+    checkMissingDemos,
     offerConvert,
   });
-  return { session, offerConvert };
+  return { session, offerConvert, checkMissingDemos };
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -61,6 +65,12 @@ describe('a project being opened', () => {
     answer(null);
     await open;
     expect(session.isOpening()).toBe(false);
+  });
+
+  it('tells its own line how many missing demos are looked for', async () => {
+    const { session, checkMissingDemos } = make();
+    await session.loadProjectFile('D:/p/a.dodstudio');
+    expect(checkMissingDemos.mock.calls[0][2].onSearch).toBe(lookingFor);
   });
 
   it('closes the list of moved demos of the project it replaces, as New Session does', async () => {

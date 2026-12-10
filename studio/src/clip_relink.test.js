@@ -79,6 +79,17 @@ describe('Find Moved Videos', () => {
     expect(io.relink).toHaveBeenLastCalledWith(expect.any(Array), 'E:/sorted');
   });
 
+  it('leaves the advice about files in the cloud up long enough to read', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const short = setUp({ report });
+    await short.relink.run();
+    const long = setUp({ report: { ...report, cloud_files_skipped: 3 } });
+    await long.relink.run();
+    expect(long.io.toast.mock.calls[0][0]).toContain('copy it to a disk on this PC or move it back');
+    expect(short.io.toast.mock.calls[0][2]).toBe(10000);
+    expect(long.io.toast.mock.calls[0][2]).toBeGreaterThan(14000);
+  });
+
   it('a cancelled folder dialog runs nothing', async () => {
     const { io, relink } = setUp({ report: ALL_FOUND, folder: null });
     expect(await relink.pickAndRun()).toBeNull();

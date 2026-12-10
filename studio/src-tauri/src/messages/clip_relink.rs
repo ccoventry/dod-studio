@@ -52,7 +52,7 @@ pub fn scan_finished(counts: &ScanCounts, ms: u128) -> String {
         "; the folder listing stopped at its limit"
     };
     format!(
-        "[clip-relink] {ended} {ms} ms: {} in place, found elsewhere by in-file tag {}, by stream tag {}, by size + hash {}; {} still missing, {} replaced by a later render; {} video file(s) checked, {} online-only file(s) left unread; {} stream tag(s) written, {} couldn't be{stopped}",
+        "[clip-relink] {ended} {ms} ms: {} in place, found elsewhere by in-file tag {}, by stream tag {}, by size + hash {}; {} still missing, {} replaced by a later render; {} video file(s) checked, {} file(s) in the cloud left unread; {} stream tag(s) written, {} couldn't be{stopped}",
         counts.in_place,
         counts.by_file_tag,
         counts.by_stream_tag,
@@ -93,7 +93,7 @@ mod tests {
         };
         assert_eq!(
             scan_finished(&counts, 120),
-            "[clip-relink] done in 120 ms: 3 in place, found elsewhere by in-file tag 2, by stream tag 1, by size + hash 1; 4 still missing, 1 replaced by a later render; 50 video file(s) checked, 2 online-only file(s) left unread; 6 stream tag(s) written, 0 couldn't be"
+            "[clip-relink] done in 120 ms: 3 in place, found elsewhere by in-file tag 2, by stream tag 1, by size + hash 1; 4 still missing, 1 replaced by a later render; 50 video file(s) checked, 2 file(s) in the cloud left unread; 6 stream tag(s) written, 0 couldn't be"
         );
         counts.search_complete = false;
         assert!(scan_finished(&counts, 1).ends_with("stopped at its limit"));

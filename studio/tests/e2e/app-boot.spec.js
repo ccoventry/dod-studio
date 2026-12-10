@@ -48,6 +48,31 @@ test('boots and wires settings into the folder pools', async ({ page }) => {
   expect(errors.filter((m) => /before initialization|is not defined|is not a function/.test(m))).toEqual([]);
 });
 
+test('the line shown while a project opens counts the missing demos it looks for (#1964)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ setup_dismissed: true, recent_projects: ['D:/p/one.dodstudio'] }),
+      load_project_session: () => JSON.stringify({
+        version: '0.12.0',
+        demos: ['a', 'b', 'c'].map((n) => ({ name: `${n}.dem`, path: `G:/gone/${n}.dem`, file_key: `k-${n}`, streaks: [] })),
+      }),
+      locate_missing_demos: async ({ demos, searchId }) => {
+        window.__mockEmit('missing_demos_search', { id: searchId, missing: demos.length });
+        await new Promise((resolve) => { window.__endSearch = resolve; });
+        return demos.map((d) => ({ path: d.path, candidate: null }));
+      },
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.locator('#file-menu-btn').click();
+  await page.locator('#recent-projects-menu').hover();
+  await page.locator('.recent-project-item').click();
+  await expect(page.locator('#scan-status')).toHaveText(/^Looking for 3 missing demos…/);
+  await page.evaluate(() => window.__endSearch());
+  await expect(page.locator('#missing-demos-line')).toContainText('3 demos are missing');
+});
+
 test('a fresh install shows no red fields before anything is picked to capture (#25)', async ({ page }) => {
   await page.goto('/index.html');
   await waitForBoot(page);
