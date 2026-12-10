@@ -155,6 +155,17 @@ describe('queue_progress (#951)', () => {
     expect(doc.bar().hidden).toBe(true);
   });
 
+  it('a scan run during a review leaves its result for when the review ends (#1962)', () => {
+    const doc = fakeDoc('Ready');
+    const progress = createQueueProgress({ doc });
+    const review = progress.begin({ text: 'Checking a.dem' });
+    const scan = progress.begin();
+    progress.end(scan, 'Done in 2.0 s: 4 demos added');
+    expect(doc.line()).toBe('Checking a.dem · 0:00');
+    progress.end(review);
+    expect(doc.line()).toBe('Done in 2.0 s: 4 demos added');
+  });
+
   it('a job under another that ends meanwhile leaves its last line for the end', () => {
     const doc = fakeDoc('Ready');
     const progress = createQueueProgress({ doc });
