@@ -96,9 +96,12 @@ function otherCell(row, live) {
     )
     .map((v) => stated(v, row));
   if (!live) return others.map(escapeHtml).join("<br>");
-  const batch = row.batchSets
-    ? `<span class="setting-values-set">${escapeHtml(stated(row.batchSets, row))}</span>`
-    : "";
+  let batch = "";
+  if (row.batchSets) {
+    const text = stated(row.batchSets, row);
+    const shown = row.protected ? S.batchSetsHidden(text) : text;
+    batch = `<span class="setting-values-set">${escapeHtml(shown)}</span>`;
+  }
   const startText = row.protected ? S.startSetsHidden : S.startSets;
   const start = row.startSets
     ? smallLine(startText(stated(row.startSets, row)))
@@ -184,6 +187,7 @@ export function createSettingValues({ getRequest }) {
     refresh.disabled = on;
     if (on) {
       status.textContent = S.LOADING;
+      status.classList.remove("setting-values-live");
       notes.innerHTML = "";
       body.innerHTML = "";
       count.textContent = "";

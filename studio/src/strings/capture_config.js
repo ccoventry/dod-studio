@@ -893,7 +893,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       failed: (err) => `Asking the game failed: ${err}`,
     },
     LIVE_NOTE:
-      'Every setting the game has, defaults included. "Set by" is what set the value the game has now. "In a capture batch" is what the batch\'s commands change it to, empty when they don\'t. Blue: set by your configs or DoD Studio\'s lists. Orange: set by them, then changed in the game. Grey: not set by them.',
+      'Every setting the game has, defaults included. "Set by" is what set the value the game has now. "In a capture batch" is what the batch\'s commands have changed it to when a highlight records, empty when they don\'t change it. Blue: set by your configs or DoD Studio\'s lists. Orange: set by them, then changed in the game. Grey: not set by them.',
     FILES_NOTE:
       'Only settings your config files and DoD Studio\'s lists set (commands such as echo, say or connect are left out, but only the game can tell every command from a setting): a setting nobody sets keeps its default, and binds or the console can change any of them in the game.',
     NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
@@ -908,6 +908,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     COLUMN_SET_BY: 'Set by',
     COLUMN_ALSO: 'Also stated',
     COLUMN_BATCH: 'In a capture batch',
+    // For a hidden value, whose cell can only say what sets it.
+    batchSetsHidden: (where) => `Set by ${where}`,
     alsoStated: (stated) => `Also stated: ${stated}`,
     NOT_STATED: 'The game\'s default, or changed in the game',
     PROTECTED_VALUE: '(hidden: a password or protected setting)',

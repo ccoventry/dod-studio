@@ -158,10 +158,20 @@ describe("a row", () => {
     for (const row of rows) expect(colours(rowHtml(row, false))).toEqual([]);
   });
 
-  it("leaves the batch cell empty when a batch changes nothing", () => {
+  it("gives the batch cell no value when a batch changes nothing", () => {
     const at = { value: "1", kind: "config", file: "config.cfg", line: 1 };
     const row = { ...rows[0], stated: [at], applies: at };
     expect(cells(rowHtml(row, true))[3]).toBe("");
+    // A batch command at the game's own value, or one that runs after the
+    // highlight, is only listed.
+    for (const also of [
+      { value: "1", kind: "initial" },
+      { value: "5", kind: "after", offsetSeconds: 1 },
+    ]) {
+      const cell = cells(rowHtml({ ...row, stated: [at, also] }, true))[3];
+      expect(cell.startsWith('<div class="setting-values-small">')).toBe(true);
+      expect(cell).toContain(`${also.value} (`);
+    }
   });
 
   it("flags a value none of the sources set as changed in the game", () => {
@@ -208,7 +218,7 @@ describe("a row", () => {
     const initial = { value: "", kind: "initial" };
     const inBatch = { ...live, stated: [initial], startSets: null, batchSets: initial };
     expect(cells(rowHtml(inBatch, true))[3]).toBe(
-      '<span class="setting-values-set">Initial Commands</span>',
+      '<span class="setting-values-set">Set by Initial Commands</span>',
     );
     // Its source isn't known, so no colour claims one.
     expect(colours(html)).toEqual([]);

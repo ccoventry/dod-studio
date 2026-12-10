@@ -94,11 +94,8 @@ test('live from the game: every setting, with what the configs and lists say', a
   await setOnlyStated(page, false);
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(2)).toContainText("The game's default, or changed in the game");
-  // The window keeps its size and place while a name is typed.
-  const before = await modal.locator('.setting-values-content').boundingBox();
   await search(page, 'VOL');
   await expect(rows).toHaveCount(1);
-  expect(await modal.locator('.setting-values-content').boundingBox()).toEqual(before);
   await expect(rows.nth(0)).toContainText('volume');
 
   // The request carries the command lists, and Close closes.
@@ -108,6 +105,43 @@ test('live from the game: every setting, with what the configs and lists say', a
   expect(asked[0]).toEqual(['captureFps', 'customCommands', 'decalFlush', 'gamePath', 'hookRunsBatch', 'initCommands']);
   await page.evaluate(() => document.querySelector('#setting-values-close').click());
   await expect(modal).toBeHidden();
+});
+
+test('the window keeps its size and place while a name is typed', async ({ page }) => {
+  const many = Array.from({ length: 60 }, (_, i) => ({ ...LIVE.rows[2], name: `cl_test${i}` }));
+  await boot(page, { ...LIVE, rows: [...LIVE.rows, ...many] });
+  await open(page);
+  const content = page.locator('.setting-values-content');
+  await expect(content.locator('.setting-values-body tr')).toHaveCount(63);
+  const before = await content.boundingBox();
+  await search(page, 'volume');
+  await expect(content.locator('.setting-values-body tr')).toHaveCount(1);
+  expect(await content.boundingBox()).toEqual(before);
+});
+
+test('Refresh follows the game: live, then an error, then the files', async ({ page }) => {
+  await page.addInitScript(([live, files]) => {
+    const answers = [() => live, () => { throw new Error('no answer'); }, () => files];
+    window.__mockInvokeHandlers = { setting_values: () => answers.shift()() };
+  }, [LIVE, FILES]);
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await open(page);
+  const modal = page.locator('#setting-values-modal');
+  const status = modal.locator('.setting-values-source');
+  const refresh = () => page.evaluate(() => document.querySelector('#setting-values-refresh').click());
+  await expect(status).toHaveClass(/setting-values-live/);
+
+  // An error isn't drawn in the live view's green.
+  await refresh();
+  await expect(status).toContainText('no answer');
+  await expect(status).not.toHaveClass(/setting-values-live/);
+  await expect(modal.locator('.setting-values-body tr')).toHaveCount(0);
+
+  await refresh();
+  await expect(status).toHaveText('From your config files (game not running)');
+  await expect(modal.locator('th')).toHaveText(['Setting', 'Value', 'Set by', 'Also stated']);
+  await expect(modal.locator('#setting-values-only-stated')).toBeHidden();
 });
 
 test('from the config files when the game is closed, labelled so', async ({ page }) => {

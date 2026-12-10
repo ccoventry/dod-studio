@@ -39,7 +39,7 @@ pub struct SettingValueRow {
     pub applies: Option<ValueSourceRow>,
     /// Live only: what a capture batch sets this to (the last value stated
     /// before a highlight, when one of the batch's own commands states it),
-    /// when that is not [`Self::applies`].
+    /// when that is not the value the game has.
     pub batch_sets: Option<ValueSourceRow>,
     /// Live only, in place of [`Self::batch_sets`] when no batch command
     /// states it: what a newly started game sets this to, when that is not
@@ -193,8 +193,8 @@ pub(crate) fn rows_from_files(view: &StatedForView) -> Vec<SettingValueRow> {
 struct Attribution<'a> {
     /// The likeliest stated source whose value is the game's.
     now: Option<&'a StatedValue>,
-    /// The last value stated before a highlight, when that is not `now`: a
-    /// batch's, or a newly started game's (`ValueSource::runs_at_start`).
+    /// The last value stated before a highlight, when that is not the game's
+    /// value: a batch's, or a newly started game's (`ValueSource::runs_at_start`).
     next: Option<&'a StatedValue>,
     /// Start-up sets it, and nothing that can have set the game's value does.
     changed: bool,
@@ -228,9 +228,7 @@ fn attribute<'a>(
     });
     Attribution {
         now,
-        next: pool
-            .last()
-            .filter(|next| now.is_none_or(|n| !std::ptr::eq(*next, n))),
+        next: pool.last().filter(|next| !at_live(next)),
         changed: start_ended_on.is_some() && now.is_none(),
     }
 }
