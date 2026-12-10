@@ -48,7 +48,9 @@ export function createAnalyzerClient(makeWorker) {
         p.resolve(data.analysis);
         return;
       }
-      p.reject(data.error);
+      // The browser's own words for a wasm file it couldn't fetch help nobody;
+      // the worker logs them.
+      p.reject(data.notLoaded ? STRINGS.ANALYZER_STOPPED : data.error);
       // A wasm trap (out of memory, a panic) or a failed load can leave the
       // instance broken, so the next demo gets a fresh one: failAll drops
       // this worker, and with it anything already queued behind this demo.

@@ -11,7 +11,26 @@ const src = path.dirname(fileURLToPath(import.meta.url));
 const www = path.resolve(src, '..', '..', 'web-analyzer', 'www');
 const read = (file) => fs.readFileSync(file, 'utf8');
 
-const IMPORT_RE = /\bfrom\s+'([^']+)'|\bimport\s*\(?\s*'([^']+)'/g;
+/** What a module imports, in either quote style. */
+function importsOf(source) {
+  return [...source.matchAll(/\b(?:from|import)\s*\(?\s*(['"])([^'"]+)\1/g)].map((m) => m[2]);
+}
+
+/** The classes a module puts on elements: in `class="..."`, a `${...}` inside
+ *  it included, through `className` or through `classList`. Words of a `${...}`
+ *  that are no class come along; nothing is styled by them. */
+function classesDrawnBy(source) {
+  const lists = [
+    ...source.matchAll(/class="([^"]*)"/g),
+    ...source.matchAll(/className\s*\+?=\s*([^;\n]*)/g),
+    ...source.matchAll(/classList\.(?:add|toggle|replace)\(([^)]*)\)/g),
+  ];
+  return lists.flatMap((m) => m[1].match(/[\w-]+/g) ?? []);
+}
+
+const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+const SHARED_CSS = ['base.css', 'analyzer_report.css'].map((f) => path.join(src, f));
+const SITE_CSS = [...SHARED_CSS, path.join(www, 'styles.css')];
 
 /** Every file the site's page loads, following relative imports, and the
  *  packages they name. www/pkg is the generated wasm bindings. */
@@ -23,8 +42,7 @@ function siteModules() {
     const file = queue.pop();
     if (files.has(file)) continue;
     files.add(file);
-    for (const [, from, bare] of read(file).matchAll(IMPORT_RE)) {
-      const target = from ?? bare;
+    for (const target of importsOf(read(file))) {
       if (!target.startsWith('.')) packages.add(target);
       else if (!target.startsWith('./pkg/')) queue.push(path.resolve(path.dirname(file), target));
     }
@@ -45,12 +63,31 @@ describe('the modules the web analyzer loads', () => {
   });
 
   it("draw no class whose style is only in Studio's own styles.css", () => {
-    const classesIn = (css) => new Set([...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/\.([a-z][\w-]*)/gi)].map((m) => m[1]));
-    const shared = classesIn(read(path.join(src, 'base.css')) + read(path.join(src, 'analyzer_report.css')) + read(path.join(www, 'styles.css')));
+    const classesIn = (css) => new Set([...noComments(css).matchAll(/\.([a-z][\w-]*)/gi)].map((m) => m[1]));
+    const shared = classesIn(SITE_CSS.map(read).join('\n'));
     const studioOnly = [...classesIn(read(path.join(src, 'styles.css')))].filter((c) => !shared.has(c));
-    const drawn = new Set(files.flatMap((f) => [...read(f).matchAll(/class="([^"]*)"/g)]).flatMap((m) => m[1].split(/\s+/)));
+    const drawn = new Set(files.flatMap((f) => classesDrawnBy(read(f))));
     expect(drawn).toContain('analyzer-summary-grid');
     expect(studioOnly.filter((c) => drawn.has(c)), 'move the rule to analyzer_report.css').toEqual([]);
+  });
+
+  it('use no theme colour that only styles.css defines', () => {
+    const defined = new Set([...noComments(SITE_CSS.map(read).join('\n')).matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+    const used = [...SITE_CSS, ...files].flatMap((f) => [...read(f).matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]));
+    expect(used).toContain('--text-muted');
+    expect(used.filter((token) => !defined.has(token)), 'define it in base.css').toEqual([]);
+  });
+});
+
+describe('what these checks read from a source file', () => {
+  it('finds an import in either quote style', () => {
+    const source = `import a from './a.js';\nimport { b } from "./b.js";\nimport "./c.js";\nexport { d } from './d.js';\nawait import("./e.js");`;
+    expect(importsOf(source)).toEqual(['./a.js', './b.js', './c.js', './d.js', './e.js']);
+  });
+
+  it('finds a class however it is set', () => {
+    const source = "x.innerHTML = `<p class=\"one two ${on ? 'three' : ''}\">`;\nx.className = 'four';\nx.classList.add('five', 'six');\nx.classList.toggle(\"seven\", on);";
+    expect(classesDrawnBy(source)).toEqual(expect.arrayContaining(['one', 'two', 'three', 'four', 'five', 'six', 'seven']));
   });
 });
 

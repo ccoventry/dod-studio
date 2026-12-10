@@ -96,6 +96,21 @@ test('names, chat and file names from a demo are shown as text, never run as HTM
   expect(await page.evaluate(() => window.scriptRan)).toBeUndefined();
 });
 
+test('an analyzer file that fails to download says to reload, and a later drop works', async ({ page, problems }) => {
+  await page.route('**/*.wasm', (route) => route.fulfill({ status: 404 }));
+  await page.goto('./');
+  const demo = demoFile('ci_fixture.dem', readFileSync(FIXTURE));
+  await page.setInputFiles('#file-input', demo);
+  await expect(report(page)).toHaveText(/could not load\. Reload the page and try again\.$/);
+  // The browser and the page both log the failed file; that is the point here.
+  problems.length = 0;
+
+  await page.unroute('**/*.wasm');
+  await page.setInputFiles('#file-input', demo);
+  await expect(page.locator('#current-file')).toHaveText('ci_fixture.dem');
+  await expect(report(page)).toContainText(TAB_TEXT.summary);
+});
+
 test('a batch lists every demo, and a file that is no demo says why', async ({ page, problems }) => {
   await page.goto('./');
   await page.setInputFiles('#file-input', [

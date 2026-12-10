@@ -121,6 +121,16 @@ describe('createAnalyzerClient', () => {
     made[0].onerror({});
     await expect(p).rejects.toContain('Reload the page');
   });
+
+  it('a wasm file that failed to load says to reload, and the next demo tries a new worker', async () => {
+    const { made, make } = fakeWorkers();
+    const client = createAnalyzerClient(make);
+    const p = client.analyze({ name: 'a.dem' });
+    made[0].reply({ id: made[0].posted[0].id, type: 'error', error: 'TypeError: compile', fatal: true, notLoaded: true });
+    await expect(p).rejects.toContain('Reload the page');
+    client.analyze({ name: 'b.dem' });
+    expect(made).toHaveLength(2);
+  });
 });
 
 describe('createProgressThrottle', () => {
