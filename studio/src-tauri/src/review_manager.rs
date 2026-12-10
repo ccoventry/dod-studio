@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use native::patch::launch_settings::{RunningGameCheck, check_running_game};
+use native::patch::settled_demo::CheckedDemos;
 use native::review_queue::{ReviewHighlight, format_queue, parse_event};
 use native::sys::game_remote::{self, Sent};
 use serde::Serialize;
@@ -112,6 +113,18 @@ fn wait_and_send(
     Err(crate::messages::REVIEW_GAME_DID_NOT_START.to_string())
 }
 
+/// `send`, only while every one of `originals` is still the file that was
+/// checked: `Err` (logged) otherwise, and nothing is sent (#1962).
+fn send_checked<T>(
+    originals: &CheckedDemos,
+    send: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    crate::trimmed_demos::check_originals(originals).inspect_err(|line| {
+        native::log_markdown(&crate::messages::review::not_sent(line));
+    })?;
+    send()
+}
+
 /// Starts reading `pid`'s answers, unless a thread already is.
 fn ensure_listener(app: AppHandle, pid: u32) {
     {
@@ -201,7 +214,7 @@ pub async fn start_highlight_review(
     // the latest review's once the game has the queue.
     let preparing = app.clone();
     let game_path = launch.game_path.clone();
-    let (highlights, copies) =
+    let (highlights, copies, originals) =
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
             crate::review_copies::prepare(&preparing, highlights, &game_path)
         }))
@@ -218,15 +231,19 @@ pub async fn start_highlight_review(
     )
     .map_err(crate::messages::could_not_write_review_queue)?;
     let line = review_lines(&queue, settings.players.use_in_game);
+    let originals = std::sync::Arc::new(originals);
     let sent = {
         let line = line.clone();
+        let originals = std::sync::Arc::clone(&originals);
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
             // Only a game started with the settings Launch Game would use now
             // (#666). The frontend asks about any other before calling this,
             // so a mismatch here means it changed in between.
             match check_running_game(&launch.launch_settings()) {
                 RunningGameCheck::None => Ok(None),
-                RunningGameCheck::Match { pid } => send_to_game(pid, &line),
+                RunningGameCheck::Match { pid } => {
+                    send_checked(&originals, || send_to_game(pid, &line))
+                }
                 RunningGameCheck::Mismatch { .. } => {
                     Err(crate::messages::REVIEW_GAME_LAUNCH_SETTINGS_DIFFER.to_string())
                 }
@@ -248,7 +265,12 @@ pub async fn start_highlight_review(
             let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
             let pid =
                 crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-                    wait_and_send(&line, LAUNCH_WAIT, || watch.failed(), send_to_any_game)
+                    wait_and_send(
+                        &line,
+                        LAUNCH_WAIT,
+                        || watch.failed(),
+                        |lines| send_checked(&originals, || send_to_any_game(lines)),
+                    )
                 }))
                 .await?;
             (pid, true)
@@ -359,6 +381,33 @@ mod tests {
             Err(crate::messages::REVIEW_GAME_CLOSED_AT_START.to_string())
         );
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// #1962: the game takes a while to start, and a demo replaced meanwhile
+    /// is another file than the one checked.
+    #[test]
+    fn a_demo_replaced_while_the_game_starts_stops_the_review() {
+        let dir = crate::test_support::Scratch::new("review_send_checked");
+        let demo = dir.join("a.dem");
+        std::fs::write(&demo, b"HLDEMO").unwrap();
+        let mut originals = CheckedDemos::default();
+        originals.add(&demo, native::patch::entity_counts::FileId::of(&demo));
+        let tries = std::cell::Cell::new(0);
+        let result = wait_and_send(
+            &[],
+            LAUNCH_WAIT,
+            || false,
+            |_| {
+                send_checked(&originals, || {
+                    tries.set(tries.get() + 1);
+                    std::fs::write(&demo, b"HLDEMO, another").unwrap();
+                    Ok(None)
+                })
+            },
+        );
+        let line = result.unwrap_err();
+        assert!(line.starts_with("a.dem could not be read"), "{line}");
+        assert_eq!(tries.get(), 1, "never sent once it had changed");
     }
 
     /// A game that took commands as its launch was marked failed still gets

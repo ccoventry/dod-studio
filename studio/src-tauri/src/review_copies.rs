@@ -26,6 +26,7 @@ use std::time::Instant;
 
 use native::patch::copy_cache::{Pins, prune};
 use native::patch::protocol48_copies::{self, Playable};
+use native::patch::settled_demo::CheckedDemos;
 use native::patch::trimmed_copies::{self, Engine};
 use native::review_queue::{ReviewEvent, ReviewHighlight};
 
@@ -80,12 +81,14 @@ fn latest() -> std::sync::MutexGuard<'static, Option<ReviewCopies>> {
 /// pinned. Reports each demo being read and each copy being made to the page
 /// (`copy_progress`), which shows them on the queue's status line. Prunes both kinds of copy past their
 /// `KEEP_COPIES` however it ends. Nothing changes for the running review
-/// until [`sent`]. `Err` is the line saying which demo can't play, and why.
+/// until [`sent`]. The [`CheckedDemos`] are the originals under the limit, for
+/// `trimmed_demos::check_originals` just before the queue is sent. `Err` is
+/// the line saying which demo can't play, and why.
 pub fn prepare(
     app: &tauri::AppHandle,
     highlights: Vec<ReviewHighlight>,
     game_path: &str,
-) -> Result<(Vec<ReviewHighlight>, ReviewCopies), String> {
+) -> Result<(Vec<ReviewHighlight>, ReviewCopies, CheckedDemos), String> {
     let started = Instant::now();
     let engine = Engine::of(Path::new(game_path));
     let demos = demo_count(&highlights);
@@ -96,16 +99,22 @@ pub fn prepare(
     ));
     let folders = Folders::studio();
     let mut read = 0;
+    let mut originals = CheckedDemos::default();
     let prepared = review_highlights(
         highlights,
         &folders,
         &mut |demo, report| {
             let mut was_read = false;
-            let trimmed =
-                crate::trimmed_demos::playable(demo, &engine, TrimmedFor::Review, |step| {
+            let trimmed = crate::trimmed_demos::playable(
+                demo,
+                &engine,
+                TrimmedFor::Review,
+                &mut originals,
+                |step| {
                     was_read = true;
                     report(step);
-                });
+                },
+            );
             read += usize::from(was_read);
             trimmed
         },
@@ -124,7 +133,7 @@ pub fn prepare(
         )),
         Err(line) => native::log_markdown(&crate::messages::review::not_started(line, took)),
     }
-    prepared
+    prepared.map(|(highlights, copies)| (highlights, copies, originals))
 }
 
 /// How many demos `highlights` come from.

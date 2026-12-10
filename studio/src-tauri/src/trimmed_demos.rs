@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use native::patch::PatchJob;
 use native::patch::copy_cache::{Pins, prune};
 use native::patch::entity_trim::TrimError;
+use native::patch::settled_demo::CheckedDemos;
 use native::patch::trimmed_copies::{
     self, Engine, KEEP_COPIES, Playable, Progress, prepare_playable,
 };
@@ -31,12 +32,14 @@ fn file_name(demo: &Path) -> String {
 }
 
 /// How far through its demo `step` is. A copy is the read and then, about as
-/// long, its check; a count is most often all there is.
+/// long, its check; a count is most often all there is, and a damaged demo's
+/// second read follows it.
 fn fraction_of(step: Progress) -> f32 {
     const COUNT_SHARE: f32 = 0.8;
     const READ_SHARE: f32 = 0.5;
     match step {
         Progress::Counting(f) => f * COUNT_SHARE,
+        Progress::CountingReadable(f) => COUNT_SHARE + f * (1.0 - COUNT_SHARE),
         Progress::Reading(f) => f * READ_SHARE,
         Progress::Writing => READ_SHARE,
         Progress::Checking(f) => READ_SHARE + f * (1.0 - READ_SHARE),
@@ -77,16 +80,38 @@ fn cannot_play_line(
         TrimError::Unreadable(why) => {
             crate::messages::demo_could_not_be_read(&file_name(demo), why)
         }
+        TrimError::NoFrames | TrimError::NotSettled(_) => {
+            crate::messages::demo_could_not_be_read(&file_name(demo), e)
+        }
+        TrimError::DamagedWithoutTime => {
+            crate::messages::damaged_demo_needs_another_drive(&file_name(demo), e)
+        }
         _ => crate::messages::demo_cannot_be_trimmed(&file_name(demo), engine, e, trimmed_for),
     }
+}
+
+/// `Err` when one of `originals` isn't the file that was checked any more, or
+/// is being written: the line saying which (logged by the caller in its own
+/// words). Asked just before the game is told to play them: the checks of a
+/// long review, a conversion or the game's start come in between (#1962).
+pub fn check_originals(originals: &CheckedDemos) -> Result<(), String> {
+    originals.check_settled().map_err(|(demo, why)| {
+        if demo.is_file() {
+            crate::messages::demo_could_not_be_read(&file_name(demo), why)
+        } else {
+            crate::messages::demo_file_missing(demo)
+        }
+    })
 }
 
 /// A batch's trimmed copies: the copy each demo plays from, keyed by the
 /// original's path (demos under the limit aren't in it), and the pins that
 /// keep them on disk. Hold `pins` until the batch's game is done with them.
+/// `originals`: the demos under the limit, for [`check_originals`].
 pub struct BatchCopies {
     pub copies: HashMap<String, PathBuf>,
     pub pins: Pins,
+    pub originals: CheckedDemos,
 }
 
 /// The trimmed copies `jobs`' demos play from ([`BatchCopies`]). Reports each
@@ -105,6 +130,7 @@ pub fn for_batch(
     let mut batch = BatchCopies {
         copies: HashMap::new(),
         pins: Pins::default(),
+        originals: CheckedDemos::default(),
     };
     let made = make_batch_copies(app, jobs, &engine, cancel, &mut batch);
     prune(&trimmed_copies::copies_root(), KEEP_COPIES);
@@ -143,7 +169,8 @@ fn make_batch_copies(
             );
         });
         let is_cancelled = || cancel.load(Ordering::Relaxed);
-        match prepare_playable(path, engine, &is_cancelled, &mut progress) {
+        let originals = &mut batch.originals;
+        match prepare_playable(path, engine, originals, &is_cancelled, &mut progress) {
             Ok(Playable::Original) => {}
             Ok(Playable::Copy { path: copy, .. }) => {
                 batch.pins.add(&copy);
@@ -170,25 +197,34 @@ fn batch_end(demo: &Path, engine: &Engine, e: &TrimError) -> PreGameEnd {
 
 /// The trimmed copy `demo` plays from on `engine`, or `None` when the
 /// original plays. `report` gets each step while the demo is read or a copy
-/// made, throttled; nothing when neither is needed. `Err` is the line saying why the demo can't play
+/// made, throttled; nothing when neither is needed. An original that plays is
+/// added to `originals`, for [`check_originals`]. `Err` is the line saying why the demo can't play
 /// ([`cannot_play_line`], with the way out for `trimmed_for`); the caller
 /// logs it in its own words.
 pub(crate) fn playable(
     demo: &Path,
     engine: &Engine,
     trimmed_for: TrimmedFor,
+    originals: &mut CheckedDemos,
     report: impl FnMut(CopyStep),
 ) -> Result<Option<PathBuf>, String> {
     let mut progress = throttled(file_name(demo), report);
-    match prepare_playable(demo, engine, &|| false, &mut progress) {
+    match prepare_playable(demo, engine, originals, &|| false, &mut progress) {
         Ok(Playable::Original) => Ok(None),
         Ok(Playable::Copy { path, .. }) => Ok(Some(path)),
         Err(e) => Err(cannot_play_line(demo, engine, &e, trimmed_for)),
     }
 }
 
-/// The trimmed copy a Launch Preview of `demo` plays, or `None` when the
-/// original plays. Reports each step to the page (`copy_progress`), and a last line
+/// What a Launch Preview plays: the trimmed copy, or `None` for the original,
+/// which is then in `originals`, for [`check_originals`].
+#[derive(Default)]
+pub struct PreviewSource {
+    pub trimmed: Option<PathBuf>,
+    pub originals: CheckedDemos,
+}
+
+/// What a Launch Preview of `demo` plays. Reports each step to the page (`copy_progress`), and a last line
 /// saying the preview plays a copy. `Err` when the demo isn't there or can't
 /// be read, can't be trimmed safely or its copy has no room
 /// ([`cannot_play_line`]): the preview must not start then.
@@ -196,18 +232,24 @@ pub fn for_preview(
     app: &tauri::AppHandle,
     demo: &Path,
     game_path: &str,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<PreviewSource, String> {
     let engine = Engine::of(Path::new(game_path));
-    match playable(demo, &engine, TrimmedFor::Capture, |step| {
-        emit_step(app, CopiesFor::Preview, DemoPlace::ONLY, step)
-    }) {
-        Ok(None) => Ok(None),
+    let mut originals = CheckedDemos::default();
+    let report = |step| emit_step(app, CopiesFor::Preview, DemoPlace::ONLY, step);
+    match playable(demo, &engine, TrimmedFor::Capture, &mut originals, report) {
+        Ok(None) => Ok(PreviewSource {
+            trimmed: None,
+            originals,
+        }),
         Ok(Some(path)) => {
             // The copy was just stamped used, so it is the newest and stays;
             // a running batch's copies are pinned.
             prune(&trimmed_copies::copies_root(), KEEP_COPIES);
             emit_preview_plays_copy(app, crate::messages::preview_plays_trimmed_copy(&engine));
-            Ok(Some(path))
+            Ok(PreviewSource {
+                trimmed: Some(path),
+                originals,
+            })
         }
         Err(line) => {
             native::log_markdown(&crate::messages::preview_start::preview_not_started(&line));
@@ -265,6 +307,75 @@ mod tests {
         let fractions: Vec<f32> = steps.into_iter().map(fraction_of).collect();
         assert!(fractions.is_sorted(), "{fractions:?}");
         assert_eq!((fractions[0], fractions[4]), (0.0, 1.0));
+    }
+
+    /// Its second read goes on from the first: neither the bar nor the line's
+    /// words start over.
+    #[test]
+    fn a_damaged_demos_second_read_goes_on_from_the_first() {
+        let first = Progress::Counting(1.0);
+        let second = [
+            Progress::CountingReadable(0.0),
+            Progress::CountingReadable(1.0),
+        ];
+        assert!(fraction_of(first) <= fraction_of(second[0]));
+        assert_eq!(fraction_of(second[1]), 1.0);
+        assert_eq!(
+            crate::messages::trimming_demo("a.dem", second[0]),
+            "a.dem is damaged: checking the part that can be read (0%)"
+        );
+    }
+
+    /// #1962: a demo replaced after its check, before the game is told.
+    #[test]
+    fn an_original_replaced_after_its_check_is_not_handed_to_the_game() {
+        let demo = TempDemo::new("replaced.dem");
+        let mut originals = CheckedDemos::default();
+        originals.add(
+            &demo.path,
+            native::patch::entity_counts::FileId::of(&demo.path),
+        );
+        assert_eq!(check_originals(&originals), Ok(()));
+        std::fs::write(&demo.path, b"HLDEMO, another").unwrap();
+        let line = check_originals(&originals).unwrap_err();
+        assert!(
+            line.starts_with("replaced.dem could not be read")
+                && line.contains("it changed while it was being checked"),
+            "{line}"
+        );
+        std::fs::remove_file(&demo.path).unwrap();
+        let line = check_originals(&originals).unwrap_err();
+        assert!(line.contains("isn't there any more"), "{line}");
+    }
+
+    /// Waiting helps for a file still being written, not for a drive without
+    /// times; neither is said to have too many entities.
+    #[test]
+    fn a_demo_refused_unread_says_whether_waiting_helps() {
+        use native::patch::settled_demo::NotSettled;
+        let demo = TempDemo::new("unsettled.dem");
+        let line = |e| {
+            cannot_play_line(
+                &demo.path,
+                &engine(PRE_ANNIVERSARY_PACKET_ENTITIES),
+                &e,
+                TrimmedFor::Review,
+            )
+        };
+        for e in [
+            TrimError::NoFrames,
+            TrimError::NotSettled(NotSettled::Changed),
+            TrimError::NotSettled(NotSettled::BeingWritten),
+        ] {
+            let line = line(e);
+            assert!(line.contains("wait and try again"), "{line}");
+            assert!(!line.contains("more entities in one snapshot"), "{line}");
+        }
+        let line = line(TrimError::DamagedWithoutTime);
+        assert!(line.contains("gives no modified time"), "{line}");
+        assert!(line.contains("Copy it to another drive"), "{line}");
+        assert!(!line.contains("try again"), "{line}");
+        assert!(!line.contains("more entities in one snapshot"), "{line}");
     }
 
     /// #1888: only Cancel ends the batch as a cancel; a trim that failed

@@ -4,8 +4,8 @@
 //!
 //! **Only a count made by reading the whole of this exact file is kept.** A
 //! wrong count under the limit closes the game, so the demo's identity
-//! ([`FileId`]) is taken before the read and must be the same after it, and
-//! neither a damaged demo's count (of the part before the damage, #811) nor a
+//! ([`FileId`]) is taken before the read and must be the same after it, with
+//! nobody writing the file (`settled_demo`), and neither a damaged demo's count (of the part before the damage, #811) nor a
 //! count of 0 (a file whose end isn't written yet has no frames) is one. Two
 //! readers keep a count: the trim (`trimmed_copies`) and an analysis that
 //! parses the demo (`run_analyzer_cached`). An analyzer cache entry is not a
@@ -21,7 +21,9 @@
 //!   modified time, not its path. A demo moved or renamed keeps its count,
 //!   and one replaced under the same name has none. The modified time is
 //!   there because a download that set its size first and filled in later
-//!   has the same key before and after.
+//!   has the same key before and after. Any time will do, one before 1970
+//!   too; a drive that gives every file the same one leaves the size and the
+//!   header to tell files apart.
 //! - **One file per demo,** written in [`PARTIAL_DIR`] and renamed into
 //!   place: two Studios write without a lock, and a damaged file costs one
 //!   demo another count. Nothing here fails its caller.
@@ -30,7 +32,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::patch::settled_demo::check_settled;
 
 /// Under `%LOCALAPPDATA%\dod-studio`.
 const COUNTS_DIR: &str = "entity_counts";
@@ -53,9 +57,18 @@ impl FileId {
     /// `demo`'s identity as it is now, from its first 64 KB; `None` when it
     /// can't be read or its drive gives no modified time.
     pub fn of(demo: &Path) -> Option<Self> {
-        let modified_ns = hl_demo_auditor::stamp(demo)?.modified_ns;
+        let modified_ns = since_1970_ns(std::fs::metadata(demo).ok()?.modified().ok()?);
         let key = crate::utils::demo_hasher::demo_key_text(demo)?;
-        (modified_ns != 0).then(|| Self(format!("{key}-{modified_ns}")))
+        Some(Self(format!("{key}-{modified_ns}")))
+    }
+}
+
+/// `at` in nanoseconds since 1970, negative before it: some archive tools
+/// leave a file dated 1601.
+fn since_1970_ns(at: SystemTime) -> i128 {
+    match at.duration_since(UNIX_EPOCH) {
+        Ok(after) => after.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
     }
 }
 
@@ -88,12 +101,12 @@ impl EntityCounts {
 
     /// Keeps `count`, made by reading all of `demo`, which was `id` before
     /// the read. Not kept when the file has changed since (the count may be
-    /// of neither), nor when it is 0. Best-effort: a count not kept is made
-    /// again.
+    /// of neither) or is still being written, nor when it is 0. Best-effort: a
+    /// count not kept is made again.
     pub fn keep(&self, demo: &Path, id: Option<&FileId>, count: u32) {
         if let Some(id) = id
             && count != 0
-            && FileId::of(demo).as_ref() == Some(id)
+            && check_settled(demo, Some(id)).is_ok()
             && self.find(id) != Some(count)
         {
             let _ = self.write(id, count);
@@ -153,7 +166,6 @@ fn remove_left_partials(partials: &Path) {
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
-    use std::time::SystemTime;
 
     /// A demo and its counts, in a folder of the test's own.
     struct Setup {
@@ -248,6 +260,36 @@ mod tests {
         std::fs::write(&s.demo, b"HLDEMO\0\0 a longer demo").unwrap();
         s.counts.keep(&s.demo, before.as_ref(), 54);
         assert!(s.files().is_empty(), "under neither file's name");
+    }
+
+    /// Its writer may have paused with the file looking whole.
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_still_open_for_writing_is_not_kept() {
+        let s = setup("open_for_writing");
+        let writer = std::fs::File::options().append(true).open(&s.demo).unwrap();
+        s.keep(54);
+        assert!(s.files().is_empty());
+        drop(writer);
+        s.keep(54);
+        assert_eq!(s.find(), Some(54));
+    }
+
+    #[test]
+    fn a_demo_dated_before_1970_keeps_its_count() {
+        let s = setup("before_1970");
+        let dated = |before_1970: Duration| {
+            let file = std::fs::File::options().write(true).open(&s.demo).unwrap();
+            file.set_modified(UNIX_EPOCH - before_1970).unwrap();
+        };
+        dated(Duration::from_secs(2 * 365 * 24 * 60 * 60));
+        s.keep(54);
+        assert_eq!(s.find(), Some(54));
+        dated(Duration::from_secs(60 * 60));
+        assert_eq!(s.find(), None, "another time, another file");
+        dated(Duration::ZERO);
+        s.keep(55);
+        assert_eq!(s.find(), Some(55), "1970 itself");
     }
 
     /// A file whose end isn't written yet has no frames, so it counts as 0.

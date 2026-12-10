@@ -1779,6 +1779,10 @@ pub async fn start_capture_batch_impl(
             );
         }
 
+        if let Err(end) = copies.check_originals() {
+            return end_before_game(&app_handle_clone, &is_running_arc, Some(&manifest_arc), end);
+        }
+
         if total_patch_jobs > 0 {
             let _ = app_handle_clone.emit(
                 "capture_patching_finished",

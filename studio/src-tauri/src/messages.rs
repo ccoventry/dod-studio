@@ -564,6 +564,10 @@ pub fn trimming_demo(demo: &str, step: native::patch::trimmed_copies::Progress) 
     let percent = |f: f32| (f.clamp(0.0, 1.0) * 100.0).round() as u32;
     match step {
         Progress::Counting(f) => format!("Checking {demo} for too many entities ({}%)", percent(f)),
+        Progress::CountingReadable(f) => format!(
+            "{demo} is damaged: checking the part that can be read ({}%)",
+            percent(f)
+        ),
         Progress::Reading(f) => format!(
             "Making a trimmed copy of {demo}: reading it ({}%)",
             percent(f)
@@ -633,10 +637,21 @@ pub fn demo_file_missing(demo: &std::path::Path) -> String {
 
 /// A demo that is there but could not be read to learn whether the engine
 /// can play it: nothing is said about its entities, which are unknown.
-pub fn demo_could_not_be_read(demo: &str, why: &str) -> String {
+pub fn demo_could_not_be_read(demo: &str, why: impl Display) -> String {
     format!(
         "{demo} could not be read, so it can't be checked against the game's entity limit before it plays: {why}. \
          If it's still being copied or synced, wait and try again."
+    )
+}
+
+/// A damaged demo that can't be checked where it is (`why`), however long
+/// the user waits.
+pub fn damaged_demo_needs_another_drive(
+    demo: &str,
+    why: &native::patch::entity_trim::TrimError,
+) -> String {
+    format!(
+        "{demo} can't be played from where it is: {why}. Copy it to another drive and play it from there."
     )
 }
 

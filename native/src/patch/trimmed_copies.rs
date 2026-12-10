@@ -35,6 +35,7 @@ use crate::patch::entity_counts::{EntityCounts, FileId};
 use crate::patch::entity_trim::{
     MapProps, Outcome, Step, Tier, TrimError, TrimRequest, Trimmed, target_for, trim_demo,
 };
+use crate::patch::settled_demo::{CheckedDemos, check_settled};
 
 /// Under `%LOCALAPPDATA%\dod-studio`.
 pub const COPIES_DIR: &str = "trimmed_demos";
@@ -96,6 +97,8 @@ pub enum Progress {
     /// Reading a demo whose entity count isn't known, to learn whether it
     /// needs a copy at all: most such demos don't.
     Counting(f32),
+    /// Reading a damaged demo again, up to its damage (`damaged_playable`).
+    CountingReadable(f32),
     /// Reading a demo known to need a copy.
     Reading(f32),
     /// Writing the copy.
@@ -164,19 +167,28 @@ impl Folders {
 /// A demo damaged partway plays as it is when the part before the damage is
 /// within the limit (`damaged_playable`); it is read every time.
 ///
-/// `Err` when the demo can't be read, is over the limit and can't be trimmed
-/// safely, or its copy has no room on the drive; the caller must not play it
-/// then.
+/// `Err` when the demo can't be read, changed meanwhile or is still being
+/// written (`settled_demo`), is over the limit and can't be trimmed safely, or
+/// its copy has no room on the drive; the caller must not play it then.
+///
+/// A demo that plays as it is is added to `originals`, which the caller checks
+/// again just before the game is told to play.
 pub fn prepare_playable(
     demo: &Path,
     engine: &Engine,
+    originals: &mut CheckedDemos,
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Playable, TrimError> {
-    prepare_playable_in(&Folders::studio(), demo, engine, cancel, progress)
+    let id = FileId::of(demo);
+    let playable = prepare_playable_in(&Folders::studio(), demo, engine, cancel, progress)?;
+    if playable == Playable::Original {
+        originals.add(demo, id);
+    }
+    Ok(playable)
 }
 
-/// [`prepare_playable`] with its files under `folders`.
+/// [`prepare_playable`] with its files under `folders`, and no list kept.
 pub fn prepare_playable_in(
     folders: &Folders,
     demo: &Path,
@@ -184,11 +196,13 @@ pub fn prepare_playable_in(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Playable, TrimError> {
-    // Taken before anything is read, so a count of a file that changes
-    // meanwhile isn't kept.
+    // Taken before anything is read, so what is read of a file that changes
+    // meanwhile is never believed.
     let id = FileId::of(demo);
     let known = id.as_ref().and_then(|id| folders.counts.find(id));
+    let check_still_settled = || check_settled(demo, id.as_ref()).map_err(TrimError::NotSettled);
     if known.is_some_and(|count| count <= engine.limit) {
+        check_still_settled()?;
         return Ok(Playable::Original);
     }
     let Some(path) = copy_path(&folders.copies, demo, engine.limit) else {
@@ -223,16 +237,19 @@ pub fn prepare_playable_in(
             progress: &mut |step| progress(progress_of(known_over, step)),
         },
     );
+    if !matches!(outcome, Err(TrimError::Cancelled)) {
+        check_still_settled()?;
+    }
     if let Some(count) = counted(&outcome) {
         folders.counts.keep(demo, id.as_ref(), count);
     }
     drop(bytes);
-    if let Err(strict @ TrimError::Unreadable(_)) = outcome {
+    if let Err(strict @ (TrimError::Unreadable(_) | TrimError::NoFrames)) = outcome {
         if cancel() {
             return Err(TrimError::Cancelled);
         }
         return check_playable_part(demo, id.as_ref(), engine.limit, strict, &mut |f| {
-            progress(Progress::Counting(f))
+            progress(Progress::CountingReadable(f))
         })
         .map(|()| Playable::Original);
     }
@@ -477,6 +494,7 @@ fn made_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::patch::settled_demo::NotSettled;
     use crate::test_support::Scratch;
 
     #[test]
@@ -667,8 +685,25 @@ mod tests {
 
     /// The real count of the CI fixture.
     const FIXTURE_COUNT: u32 = 94;
+    /// Where the CI fixture is cut to leave frames, but no snapshot.
+    const CUT_BEFORE_SNAPSHOTS: usize = 20_000;
 
     impl Played {
+        /// Every step reported while the demo is prepared for `limit`.
+        fn steps(&self, limit: u32) -> Vec<Progress> {
+            let engine = Engine {
+                limit,
+                maps_dir: None,
+            };
+            let mut steps = Vec::new();
+            let played =
+                prepare_playable_in(&self.folders, &self.demo, &engine, &|| false, &mut |s| {
+                    steps.push(s)
+                });
+            assert_eq!(played, Ok(Playable::Original));
+            steps
+        }
+
         fn kept(&self) -> Option<u32> {
             self.folders.counts.find(&FileId::of(&self.demo)?)
         }
@@ -774,18 +809,55 @@ mod tests {
     }
 
     #[test]
-    fn a_demo_that_changes_while_it_is_read_keeps_no_count() {
-        let p = Played::new("changed_while_read");
-        let engine = Engine {
-            limit: 256,
-            maps_dir: None,
-        };
-        let later = p.modified() + std::time::Duration::from_secs(5);
-        let bytes = std::fs::read(&p.demo).unwrap();
-        let _ = prepare_playable_in(&p.folders, &p.demo, &engine, &|| false, &mut |_| {
-            p.write(&bytes, later)
-        });
-        assert!(p.keeps_nothing(), "under neither file's name");
+    fn a_demo_analysed_as_under_the_limit_is_said_to_be_checked_not_copied() {
+        let p = Played::new("entry_under_words");
+        p.analysed(5);
+        let steps = p.steps(256);
+        assert!(!steps.is_empty());
+        assert!(
+            steps.iter().all(|s| matches!(s, Progress::Counting(_))),
+            "{steps:?}"
+        );
+    }
+
+    /// What was read is of neither file: the one the game would open may be
+    /// over the limit.
+    #[test]
+    fn a_demo_that_changes_while_it_is_read_is_refused_and_keeps_no_count() {
+        // Over the limit of the second engine, so "can't be trimmed" isn't
+        // said of a file that isn't there any more either.
+        for limit in [256, 11] {
+            let p = Played::new("changed_while_read");
+            let engine = Engine {
+                limit,
+                maps_dir: None,
+            };
+            let later = p.modified() + std::time::Duration::from_secs(5);
+            let mut longer = std::fs::read(&p.demo).unwrap();
+            longer.push(0);
+            let played = prepare_playable_in(&p.folders, &p.demo, &engine, &|| false, &mut |_| {
+                p.write(&longer, later)
+            });
+            assert_eq!(played, Err(TrimError::NotSettled(NotSettled::Changed)));
+            assert!(p.keeps_nothing(), "under neither file's name");
+        }
+    }
+
+    /// A writer that paused, with the file looking whole: read for the first
+    /// time, and with its count known.
+    #[cfg(windows)]
+    #[test]
+    fn a_whole_demo_still_open_for_writing_is_refused_until_it_is_closed() {
+        let p = Played::new("whole_being_written");
+        let open = || std::fs::File::options().append(true).open(&p.demo).unwrap();
+        let refused = Err(TrimError::NotSettled(NotSettled::BeingWritten));
+        let writer = open();
+        assert_eq!(p.prepare(256).0, refused);
+        assert!(p.keeps_nothing());
+        drop(writer);
+        assert_eq!(p.prepare(256), (Ok(Playable::Original), true));
+        let _writer = open();
+        assert_eq!(p.prepare(256), (refused, false));
     }
 
     /// A download that set its size first, then filled in under the same
@@ -797,11 +869,7 @@ mod tests {
         let mut half_written = whole.clone();
         half_written[whole.len() / 2..].fill(0);
         p.write(&half_written, at);
-        let (played, _) = p.prepare(256);
-        assert!(
-            matches!(played, Err(TrimError::Unreadable(_))),
-            "{played:?}"
-        );
+        assert_eq!(p.prepare(256).0, Err(TrimError::NoFrames));
         assert!(p.keeps_nothing());
         p.write(&whole, at);
         assert_eq!(p.prepare(256), (Ok(Playable::Original), true));
@@ -855,11 +923,81 @@ mod tests {
             false
         };
         let played = prepare_playable_in(&p.folders, &p.demo, &engine, &between_reads, &mut |_| {});
+        assert_eq!(played, Err(TrimError::NotSettled(NotSettled::Changed)));
+    }
+
+    /// A copy whose writer pauses is cut short at that moment, and the same
+    /// file before and after both reads.
+    #[cfg(windows)]
+    #[test]
+    fn a_cut_off_demo_still_open_for_writing_is_not_taken_as_damaged() {
+        let p = Played::new("damaged_being_written");
+        p.damage();
+        let writer = std::fs::File::options().append(true).open(&p.demo).unwrap();
         assert_eq!(
-            played,
-            Err(TrimError::Unreadable(
-                crate::messages::trimmed_copies::CHANGED_WHILE_READ.to_string()
-            ))
+            p.prepare(256).0,
+            Err(TrimError::NotSettled(NotSettled::BeingWritten))
+        );
+        drop(writer);
+        assert_eq!(p.prepare(256).0, Ok(Playable::Original));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_writer_that_opens_a_damaged_demo_between_its_two_reads_is_noticed() {
+        let p = Played::new("damaged_writer_between");
+        p.damage();
+        let engine = Engine {
+            limit: 256,
+            maps_dir: None,
+        };
+        let writer = std::cell::RefCell::new(None);
+        // `cancel` is asked once between the two reads.
+        let between_reads = || {
+            *writer.borrow_mut() = std::fs::File::options().append(true).open(&p.demo).ok();
+            false
+        };
+        let played = prepare_playable_in(&p.folders, &p.demo, &engine, &between_reads, &mut |_| {});
+        assert!(writer.borrow().is_some());
+        assert_eq!(played, Err(TrimError::NotSettled(NotSettled::BeingWritten)));
+    }
+
+    #[test]
+    fn a_demo_damaged_before_its_first_snapshot_is_refused() {
+        let p = Played::new("damaged_at_once");
+        let bytes = std::fs::read(&p.demo).unwrap();
+        std::fs::write(&p.demo, &bytes[..CUT_BEFORE_SNAPSHOTS]).unwrap();
+        let info = analysis::Analysis::try_from_bytes_decoding(
+            &bytes[..CUT_BEFORE_SNAPSHOTS],
+            analysis::Sounds::Skip,
+            |_, _| (),
+        )
+        .unwrap()
+        .demo_info;
+        assert!(info.damage.is_some(), "damaged, with nothing counted");
+        assert_eq!(info.peak_packet_entities, Some(0));
+        let (played, _) = p.prepare(256);
+        assert!(
+            matches!(played, Err(TrimError::Unreadable(_))),
+            "{played:?}"
+        );
+    }
+
+    /// The second read isn't the first one starting over.
+    #[test]
+    fn a_damaged_demos_second_read_has_a_step_of_its_own() {
+        let p = Played::new("damaged_steps");
+        p.damage();
+        let steps = p.steps(256);
+        let second = steps
+            .iter()
+            .position(|s| matches!(s, Progress::CountingReadable(_)))
+            .expect("read again");
+        assert!(
+            steps[second..]
+                .iter()
+                .all(|s| matches!(s, Progress::CountingReadable(_))),
+            "{steps:?}"
         );
     }
 

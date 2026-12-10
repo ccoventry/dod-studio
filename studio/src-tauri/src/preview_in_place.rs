@@ -14,10 +14,12 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use native::patch::PatcherConfig;
+use native::patch::settled_demo::CheckedDemos;
 use native::preview_in_place::{
     OPEN_HIGHLIGHTS, hook_plays_other_drives, preview_lines, viewdemo_arg_any_drive,
 };
 use native::sys::game_remote::{Sent, send_console_commands};
+use tauri::Emitter;
 
 /// How long a launched game has to open its command pipe.
 const PIPE_WAIT: Duration = Duration::from_secs(90);
@@ -75,7 +77,15 @@ pub fn plan_playable(
 /// every '-', and a relative path to a demo elsewhere almost always has one
 /// ("Half-Life", "dod-studio", most demo names). Over the pipe, the line is
 /// the console's own, where a quoted argument keeps its dashes.
-pub fn launch(app: tauri::AppHandle, config: &PatcherConfig, arg: &str) -> Result<(), String> {
+///
+/// `originals` is checked once more before the game is sent the demo: when it
+/// changed while the game started, nothing is sent and a toast says why.
+pub fn launch(
+    app: tauri::AppHandle,
+    config: &PatcherConfig,
+    arg: &str,
+    originals: CheckedDemos,
+) -> Result<(), String> {
     // One read of the games before the launch, for the watcher and the pipe.
     let before_launch = native::sys::process::games();
     let before: Vec<u32> = before_launch.iter().map(|g| g.pid).collect();
@@ -84,10 +94,17 @@ pub fn launch(app: tauri::AppHandle, config: &PatcherConfig, arg: &str) -> Resul
     let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
         .map_err(crate::messages::failed_to_launch_hlae_for_preview)?;
     native::log_markdown(&crate::messages::preview::preview_launched_in_place(arg));
-    crate::launch_error_boxes::watch_for_error_dialogs(app, launcher, before_launch);
+    crate::launch_error_boxes::watch_for_error_dialogs(app.clone(), launcher, before_launch);
     let lines = preview_lines(arg);
     std::thread::spawn(move || {
-        if let Some(pid) = send_when_ready(&before, &lines) {
+        let still_checked = || match crate::demo_preview::check_preview_originals(&originals) {
+            Ok(()) => true,
+            Err(line) => {
+                let _ = app.emit("external_error", line);
+                false
+            }
+        };
+        if let Some(pid) = send_when_ready(&before, &lines, still_checked) {
             open_highlights_later(pid);
         }
     });
@@ -129,9 +146,14 @@ pub fn send_to_running(pids: &[u32], arg: &str) -> Result<Option<String>, String
 }
 
 /// Waits for the game launched after `before` was listed to open its pipe,
-/// then sends it `lines`. Returns the game's pid once they were sent. Also
-/// used by the patched Launch Preview (#662).
-pub(crate) fn send_when_ready(before: &[u32], lines: &[String]) -> Option<u32> {
+/// then sends it `lines`, unless `may_send`, asked just before, says no.
+/// Returns the game's pid once they were sent. Also used by the patched
+/// Launch Preview (#662).
+pub(crate) fn send_when_ready(
+    before: &[u32],
+    lines: &[String],
+    may_send: impl FnOnce() -> bool,
+) -> Option<u32> {
     let started = Instant::now();
     while started.elapsed() < PIPE_WAIT {
         std::thread::sleep(Duration::from_millis(500));
@@ -145,6 +167,9 @@ pub(crate) fn send_when_ready(before: &[u32], lines: &[String]) -> Option<u32> {
                 // The pipe opens before the hook has wrapped `viewdemo`, which
                 // is what lets the Highlights tab know the demo.
                 std::thread::sleep(SETTLE);
+                if !may_send() {
+                    return None;
+                }
                 let sent = send_console_commands(pid, lines);
                 native::log_markdown(&crate::messages::preview::preview_sent_to_game(
                     lines.join("; "),

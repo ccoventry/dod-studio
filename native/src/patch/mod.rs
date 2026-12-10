@@ -65,6 +65,7 @@ pub mod protocol47_files;
 pub mod protocol48_copies;
 pub mod runtime_batch;
 pub mod scanner;
+pub mod settled_demo;
 pub mod sound_mute;
 pub mod source_copies;
 pub mod trimmed_copies;

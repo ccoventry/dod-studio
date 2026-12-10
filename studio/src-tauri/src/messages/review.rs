@@ -55,6 +55,12 @@ pub fn not_started(line: impl Display, took: std::time::Duration) -> String {
     format!("[review] not started after {took}: {line}")
 }
 
+/// A review whose demos were all checked, not sent to the game because one
+/// changed since: `line` says which.
+pub fn not_sent(line: &str) -> String {
+    format!("[review] not sent to the game: {line}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +90,7 @@ mod tests {
         assert!(demos_checked(3, 2, 1, took).ends_with(
             ": 2 read through for their entities, 1 known from an earlier read, 1 play a copy"
         ));
+        assert!(not_sent("a.dem changed").ends_with(": a.dem changed"));
         assert!(not_started("a.dem can't play", took).ends_with(": a.dem can't play"));
     }
 }

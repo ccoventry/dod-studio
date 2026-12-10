@@ -10,8 +10,14 @@ pub fn could_not_be_saved(path: impl Display, err: impl Display) -> String {
 /// Why a demo with nothing in it isn't taken as one under the limit.
 pub const NO_FRAMES: &str = "it has no frames in it";
 
-/// Why a demo that was another file after it was read isn't played.
-pub const CHANGED_WHILE_READ: &str = "it changed while it was being read";
+/// Why a demo that isn't the file that was checked any more isn't played.
+pub const CHANGED_WHILE_CHECKED: &str = "it changed while it was being checked";
+
+/// Why a demo another program has open for writing isn't played.
+pub const BEING_WRITTEN: &str = "another program is still writing it";
+
+/// Why a damaged demo without a modified time isn't played.
+pub const DAMAGED_WITHOUT_TIME: &str = "it is damaged partway, and its drive gives no modified time, so a damaged demo can't be told from one still being copied";
 
 /// A damaged demo the game plays up to its damage. `read_up_to`: "read up to
 /// 2:05".

@@ -28,6 +28,9 @@ use std::collections::HashSet;
 
 use dem::types::{Demo, FrameData};
 
+use crate::messages::trimmed_copies as messages;
+use crate::patch::settled_demo::NotSettled;
+
 pub use map_props::MapProps;
 pub use select::{Dropped, Tier};
 
@@ -74,6 +77,14 @@ pub enum Outcome {
 pub enum TrimError {
     /// The demo would not parse.
     Unreadable(String),
+    /// The demo parses, with nothing in it: its end isn't written yet.
+    NoFrames,
+    /// The demo isn't the file that was read any more, or isn't done being
+    /// written (`settled_demo`).
+    NotSettled(NotSettled),
+    /// The demo is damaged partway, and has no modified time to tell that
+    /// from one still being written (`damaged_playable`).
+    DamagedWithoutTime,
     /// The demo is damaged partway, and the part before the damage is over
     /// the limit already (`damaged_playable`).
     DamagedOver {
@@ -106,6 +117,9 @@ impl std::fmt::Display for TrimError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TrimError::Unreadable(why) => write!(f, "the demo could not be read: {why}"),
+            TrimError::NoFrames => f.write_str(messages::NO_FRAMES),
+            TrimError::NotSettled(why) => write!(f, "{why}"),
+            TrimError::DamagedWithoutTime => f.write_str(messages::DAMAGED_WITHOUT_TIME),
             TrimError::NotEnough {
                 peak,
                 target,
@@ -126,9 +140,9 @@ impl std::fmt::Display for TrimError {
                 }
                 Ok(())
             }
-            TrimError::DamagedOver { peak, repairable } => f.write_str(
-                &crate::messages::trimmed_copies::damaged_over(*peak, *repairable),
-            ),
+            TrimError::DamagedOver { peak, repairable } => {
+                f.write_str(&messages::damaged_over(*peak, *repairable))
+            }
             TrimError::CheckFailed(why) => {
                 write!(
                     f,
@@ -193,9 +207,7 @@ pub fn trim_demo(bytes: &[u8], request: TrimRequest<'_>) -> Result<Outcome, Trim
     // A file whose end isn't written yet (a download that set its size first)
     // reads as a demo with nothing in it, which says nothing of its entities.
     if demo.directory.entries.iter().all(|e| e.frames.is_empty()) {
-        return Err(TrimError::Unreadable(
-            crate::messages::trimmed_copies::NO_FRAMES.to_string(),
-        ));
+        return Err(TrimError::NoFrames);
     }
     let before = rewrite::measure(&mut demo, &HashSet::new());
     if before.peak_before <= limit {
@@ -426,7 +438,7 @@ mod tests {
         bytes[half..].fill(0);
         let outcome = trim(&bytes, 256, &|| false);
         assert!(
-            matches!(outcome, Err(TrimError::Unreadable(_))),
+            matches!(outcome, Err(TrimError::NoFrames)),
             "a count was made"
         );
     }

@@ -11,8 +11,10 @@ use crate::capture_manager::SerializedStreak;
 use crate::copy_progress::{CopiesFor, emit_waiting};
 use crate::game_process_manager::{LaunchRequest, launch_config, saved_settings};
 use crate::launch_error_boxes::watch_for_error_dialogs;
+use crate::trimmed_demos::PreviewSource;
 use native::log_markdown;
 use native::patch::launch_settings::RunningGameCheck;
+use native::patch::settled_demo::CheckedDemos;
 use native::patch::{
     CaptureStreak, PatchJob, PatcherConfig, StreamPatcher, build_preview_patch_jobs,
 };
@@ -171,24 +173,24 @@ pub async fn launch_demo_preview(
         ) = resolution;
         // Over the engine's entity limit: a trimmed copy plays (#207).
         let first = streaks.first().map(|s| PathBuf::from(&s.source_demo));
-        let trimmed = match &first {
+        let source = match &first {
             Some(demo) => crate::trimmed_demos::for_preview(&app, demo, &game_path)?,
-            None => None,
+            None => PreviewSource::default(),
         };
         // The build of the demo's map from Studio's library, for this fresh
         // game only (#1547); out again once it closes, or now on a failure.
         let placement = first
             .as_deref()
             .and_then(|demo| crate::map_builds_manager::place_for_preview(&app, &game_path, demo));
-        let launched = launch_preview_game(app, patcher_config, &dod_dir, streaks, first, trimmed);
+        let launched = launch_preview_game(app, patcher_config, &dod_dir, streaks, first, source);
         crate::map_builds_manager::after_preview_launch(placement, launched.is_ok());
         launched
     }))
     .await
 }
 
-/// Starts the game on the preview of `first` (or its `trimmed` copy): the
-/// original in place when the game can play it (#434), or a protocol-47
+/// Starts the game on the preview of `first` (or its trimmed copy, as
+/// `source` says): the original in place when the game can play it (#434), or a protocol-47
 /// demo's converted copy (#1549), else a patched bookmark preview.
 fn launch_preview_game(
     app: tauri::AppHandle,
@@ -196,8 +198,9 @@ fn launch_preview_game(
     dod_dir: &Path,
     streaks: Vec<SerializedStreak>,
     first: Option<PathBuf>,
-    trimmed: Option<PathBuf>,
+    source: PreviewSource,
 ) -> Result<(), String> {
+    let PreviewSource { trimmed, originals } = source;
     // A protocol-47 demo plays its converted copy (#1549); a conversion that
     // fails returns here, and the caller takes the placed map build out.
     let in_place = match trimmed.as_deref().or(first.as_deref()) {
@@ -210,10 +213,11 @@ fn launch_preview_game(
         crate::messages::preview_start::STARTING_PREVIEW,
     );
     if let Some(arg) = in_place {
-        return crate::preview_in_place::launch(app, &patcher_config, &arg);
+        return crate::preview_in_place::launch(app, &patcher_config, &arg, originals);
     }
     let (jobs, _generated) =
         patch_bookmark_previews(streaks, dod_dir, &patcher_config, trimmed.as_deref())?;
+    check_preview_originals(&originals)?;
     let job = jobs
         .first()
         .ok_or_else(|| crate::messages::FAILED_TO_BUILD_PREVIEW_PATCH_JOB.to_string())?;
@@ -246,11 +250,20 @@ fn launch_preview_game(
     watch_for_error_dialogs(app, launcher, before_launch);
     if over_pipe {
         std::thread::spawn(move || {
-            crate::preview_in_place::send_when_ready(&before, &[line]);
+            // It plays the patched file, which Studio wrote.
+            crate::preview_in_place::send_when_ready(&before, &[line], || true);
         });
     }
 
     Ok(())
+}
+
+/// `Err` (logged) when the original a preview plays, or was patched from, isn't
+/// the file that was checked any more: the preview must not start (#1962).
+pub(crate) fn check_preview_originals(originals: &CheckedDemos) -> Result<(), String> {
+    crate::trimmed_demos::check_originals(originals).inspect_err(|line| {
+        log_markdown(&crate::messages::preview_start::preview_not_started(line));
+    })
 }
 
 /// Launch Preview for a game that is already running (#413): patches the
@@ -297,10 +310,11 @@ pub async fn send_preview_to_running_game(
         let (patcher_config, dod_dir) =
             resolve_preview_env(&hlae_path, &game_path, goldsrc_hooks_dll_path)?;
         let first = streaks.first().map(|s| PathBuf::from(&s.source_demo));
-        let trimmed = match &first {
+        let source = match &first {
             Some(demo) => crate::trimmed_demos::for_preview(&app, demo, &game_path)?,
-            None => None,
+            None => PreviewSource::default(),
         };
+        let PreviewSource { trimmed, originals } = source;
         let in_place = match trimmed.as_deref().or(first.as_deref()) {
             Some(demo) => {
                 crate::preview_in_place::plan_playable(&app, &patcher_config, &dod_dir, demo)?
@@ -313,6 +327,7 @@ pub async fn send_preview_to_running_game(
             crate::messages::preview_start::STARTING_PREVIEW,
         );
         if let Some(arg) = in_place {
+            check_preview_originals(&originals)?;
             let sent = crate::preview_in_place::send_to_running(&pids, &arg);
             if let (Ok(Some(_)), Some(demo)) = (&sent, &first) {
                 crate::map_builds_manager::warn_for_open_game(&app, &game_path, demo);
@@ -321,6 +336,7 @@ pub async fn send_preview_to_running_game(
         }
         let (jobs, _generated) =
             patch_bookmark_previews(streaks, &dod_dir, &patcher_config, trimmed.as_deref())?;
+        check_preview_originals(&originals)?;
         let job = jobs
             .first()
             .ok_or_else(|| crate::messages::FAILED_TO_BUILD_PREVIEW_PATCH_JOB.to_string())?;
