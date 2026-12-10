@@ -337,6 +337,7 @@ mod crosshair;
 mod crosshair_gap;
 mod crosshair_outline;
 mod crosshair_scale;
+mod cvar_defaults;
 mod cvar_list;
 mod deathmsg;
 mod debug;

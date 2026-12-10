@@ -7,15 +7,19 @@
 //! the console set included. With it closed, they are what the config files
 //! and Studio's lists state (`cfg_report::stated_for_view`, the same commands
 //! the value warnings weigh). Either way, each row says which configs and
-//! lists state a value for it.
+//! lists state a value for it, and its default in the install's build when
+//! that is known (`cvar_defaults`, #1980).
 //!
 //! Read-only: nothing here writes a config file or sets anything in the game.
 //! A password's value is never listed ([`is_secret_name`]).
 
 use serde::{Deserialize, Serialize};
 
-use crate::game_config::cfg_report::{CfgReportRequest, StatedForView, ValueSourceRow};
+use crate::game_config::cfg_report::{
+    CfgReportRequest, StatedForView, ValueSourceRow, game_mod_dir, hl_exe,
+};
 use crate::game_config::cfg_scan::{StatedValue, same_value};
+use crate::game_config::cvar_defaults::{CvarDefaults, GameBuild, SettingDefault, is_set_by_game};
 use crate::sys::game_cvars::{CvarAnswer, CvarAskError, LiveCvar};
 
 /// One setting.
@@ -52,6 +56,18 @@ pub struct SettingValueRow {
     /// DoD Studio doesn't read. Never for a setting only a batch's commands
     /// state: before a batch it keeps its default.
     pub changed_in_game: bool,
+    /// The setting's default in the install's build. `None` when it isn't
+    /// known, and for a protected setting.
+    pub default: Option<SettingDefault>,
+    /// [`Self::value`] is not [`Self::default`]: as numbers when both are
+    /// whole numbers or decimals, else as text ([`same_value`]). Never when
+    /// the default isn't known, nor when [`Self::set_by_game`].
+    pub differs_from_default: bool,
+    /// Only the other build of the game has this setting.
+    pub only_in_other_build: bool,
+    /// From files only: the game replaces whatever a config sets this to
+    /// ([`is_set_by_game`]), so [`Self::value`] is not what it records at.
+    pub set_by_game: bool,
 }
 
 /// Whether a setting is a password by its name: one holding `password`,
@@ -105,6 +121,12 @@ pub struct SettingValues {
     pub error: Option<String>,
     /// The game folder beside the configured `hl.exe` was found.
     pub game_dir_found: bool,
+    /// The build whose defaults the rows carry; `None` when the install's
+    /// `hw.dll` is one whose defaults aren't known.
+    pub defaults_of: Option<GameBuild>,
+    /// The hook DLL in use is one whose `ds_` defaults are known: it holds
+    /// this Studio's table.
+    pub studio_defaults_known: bool,
     /// Sorted by name.
     pub rows: Vec<SettingValueRow>,
     /// Live only: names the configs or lists state that the game has no
@@ -182,6 +204,10 @@ pub(crate) fn rows_from_files(view: &StatedForView) -> Vec<SettingValueRow> {
                 batch_sets: None,
                 start_sets: None,
                 changed_in_game: false,
+                default: None,
+                differs_from_default: false,
+                only_in_other_build: false,
+                set_by_game: is_set_by_game(name),
             }
         })
         .collect();
@@ -266,6 +292,10 @@ pub(crate) fn rows_from_game(
                 batch_sets: next_if(false),
                 start_sets: next_if(true),
                 changed_in_game: attribution.changed,
+                default: None,
+                differs_from_default: false,
+                only_in_other_build: false,
+                set_by_game: false,
             }
         })
         .collect();
@@ -277,6 +307,18 @@ pub(crate) fn rows_from_game(
         .collect();
     not_settings.sort_by_key(|n| n.to_ascii_lowercase());
     (rows, not_settings)
+}
+
+/// Gives each row its default and whether its value differs from it.
+fn add_defaults(rows: &mut [SettingValueRow], defaults: &CvarDefaults) {
+    for row in rows.iter_mut().filter(|row| !row.protected) {
+        row.default = defaults.get(&row.name).cloned();
+        row.only_in_other_build = defaults.is_only_in_other_build(&row.name);
+        row.differs_from_default = match (&row.value, &row.default) {
+            (Some(value), Some(default)) => !row.set_by_game && !same_value(value, &default.value),
+            _ => false,
+        };
+    }
 }
 
 /// What asking the running games gave.
@@ -389,15 +431,54 @@ pub(crate) fn studio_settings(mod_dir: &std::path::Path) -> Vec<(String, String,
 }
 
 /// The view for `request`: live when a game of the configured install answers,
-/// else from the files.
-pub fn setting_values(request: &CfgReportRequest) -> SettingValues {
+/// else from the files. Either way the defaults are the configured install's:
+/// no other install's game is asked. `hook_dll` is the hook a launch would
+/// use: a closed game's `ds_` defaults are its, an open one's those of the hook
+/// it has loaded.
+pub fn setting_values(
+    request: &CfgReportRequest,
+    hook_dll: Option<&std::path::Path>,
+) -> SettingValues {
     let view = crate::game_config::cfg_report::stated_for_view(request);
     let asked = ask_games(
         &crate::sys::process::running_games(),
         &request.game_path,
         crate::sys::game_cvars::read_cvars,
     );
-    build(asked, view)
+    let mut values = build(asked, view);
+    let hook = hook_bytes(
+        values.pid,
+        hook_dll,
+        |pid| {
+            crate::sys::hook_build::loaded_hook_bytes(pid, crate::patch::batch_reuse::HOOK_DLL_NAME)
+        },
+        |dll| std::fs::read(dll).ok(),
+    );
+    let defaults = CvarDefaults::for_install(
+        hl_exe(&request.game_path),
+        game_mod_dir(&request.game_path).as_deref(),
+        hook.as_deref(),
+    );
+    add_defaults(&mut values.rows, &defaults);
+    values.defaults_of = defaults.build;
+    values.studio_defaults_known = defaults.studio_known;
+    values
+}
+
+/// The bytes of the hook DLL whose `ds_` defaults count: the one the game
+/// `pid` that answered has loaded, never the file, which can be another build
+/// by now; with no such game, the file a launch would use. `None` when it
+/// can't be read.
+fn hook_bytes(
+    pid: Option<u32>,
+    hook_dll: Option<&std::path::Path>,
+    read_loaded: impl FnOnce(u32) -> Option<Vec<u8>>,
+    read_file: impl FnOnce(&std::path::Path) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    match pid {
+        Some(pid) => read_loaded(pid),
+        None => hook_dll.and_then(read_file),
+    }
 }
 
 fn build(asked: Asked, view: Option<StatedForView>) -> SettingValues {
