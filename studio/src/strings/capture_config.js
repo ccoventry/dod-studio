@@ -385,7 +385,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     IMPORT_CFG_BUTTON: 'Import Config...',
     SETTING_VALUES_BUTTON: 'Show Setting Values...',
     SETTING_VALUES_BUTTON_TITLE:
-      'Lists every setting, its value and where the value comes from: live from the game while one DoD Studio started is open, or from your config files when it is closed.',
+      'Lists every setting, its value, its default and where the value comes from: live from the game while one DoD Studio started is open, or from your config files when it is closed.',
     importedCfgToast: (n) => `Imported ${n} command(s) from the config.`,
     IMPORTED_CFG_EMPTY_TOAST: 'That config had no commands to import.',
     // Both lists on this tab are custom commands; only one is scheduled, so
@@ -897,7 +897,30 @@ export const CAPTURE_CONFIG_STRINGS = {
     FILES_NOTE:
       'Only settings your config files and DoD Studio\'s lists set (commands such as echo, say or connect are left out, but only the game can tell every command from a setting): a setting nobody sets keeps its default, and binds or the console can change any of them in the game.',
     NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
-    ONLY_STATED_LABEL: 'Only settings my configs or DoD Studio\'s lists set',
+    ONLY_CHANGED_LABEL: 'Only settings changed from their default',
+    ONLY_CHANGED_TITLE:
+      'A setting whose default isn\'t known, or whose value is hidden, stays listed when your configs or DoD Studio\'s lists set it. What the game\'s own files change is listed too (see "Blue" below).',
+    // The game versions, by values_view.rs's `defaultsOf`.
+    BUILD: { preAnniversary: 'pre-Anniversary', anniversary: '25th Anniversary' },
+    defaultsOf: (build) => `The defaults are those of the version of the game this install has: ${build}.`,
+    DEFAULTS_UNKNOWN:
+      'DoD Studio doesn\'t know the defaults of the version of the game this install has, so most defaults aren\'t shown.',
+    STUDIO_DEFAULTS_UNKNOWN:
+      'The hook DLL in use isn\'t this DoD Studio\'s own, or can\'t be read, so the defaults of its ds_ settings aren\'t shown.',
+    LEGEND_NOT_DEFAULT: 'Blue: changed from the default.',
+    LEGEND_NOT_DEFAULT_TITLE:
+      'By you, or by the game\'s own files: hw\\geforce.cfg changes a few on an NVIDIA card, and the 25th Anniversary version\'s controller.cfg the joystick settings.',
+    LEGEND_CHANGED: 'Orange: changed while the game is open.',
+    LEGEND_OTHER_BUILD: '* The default is different in the other version of the game.',
+    DEFAULT_NOT_KNOWN: 'Not known',
+    // Set in a config, in a version of the game that doesn't have it.
+    DEFAULT_OTHER_VERSION: 'Not in this version of the game',
+    // Under Set by, from files: the reverb settings.
+    SET_BY_GAME: 'The game replaces it with its own value for each room',
+    // A password's or protected setting's, which isn't compared.
+    DEFAULT_HIDDEN: 'Not shown',
+    DEFAULT_EMPTY: '(empty)',
+    defaultInBuild: (build, value) => `${build}: ${value}`,
     SEARCH_PLACEHOLDER: 'Filter by name',
     REFRESH_BUTTON: 'Refresh',
     CLOSE_BUTTON: 'Close',
@@ -905,20 +928,26 @@ export const CAPTURE_CONFIG_STRINGS = {
     COLUMN_SETTING: 'Setting',
     COLUMN_VALUE: 'Value',
     COLUMN_VALUE_LIVE: 'Value now',
+    COLUMN_DEFAULT: 'Default',
     COLUMN_SET_BY: 'Set by',
     COLUMN_ALSO: 'Also stated',
     COLUMN_BATCH: 'In a capture batch',
     // For a hidden value, whose cell can only say what sets it.
     batchSetsHidden: (where) => `Set by ${where}`,
     alsoStated: (stated) => `Also stated: ${stated}`,
-    NOT_STATED: 'The game\'s default, or changed in the game',
+    // Set by, for a value no config or list set: at its default, not at it,
+    // and (NOT_STATED) when the default isn't known.
+    AT_DEFAULT: 'The default',
+    NOT_AT_DEFAULT:
+      'Not your configs: one of the game\'s own files (geforce.cfg, controller.cfg), the game itself, a launch option, a bind, the console, or a file this list doesn\'t read',
+    NOT_STATED: 'The default, or changed in the game',
     PROTECTED_VALUE: '(hidden: a password or protected setting)',
     CHANGED_IN_GAME:
       'Changed in the game: by a bind, the console, DoD Studio during a batch, or a file this list doesn\'t read',
     // Set by, live, for a setting only Initial or Scheduled Commands state
     // and haven't set.
     ONLY_A_BATCH:
-      'Not set by your configs (the game\'s default, or changed in the game)',
+      'Not set by your configs (the default, or changed in the game)',
     // Set by, live, for a hidden value your configs or lists do set.
     HIDDEN_SOURCE: 'The value is hidden, so it can\'t be matched to what sets it',
     startSets: (stated) => `A newly started game sets ${stated}`,

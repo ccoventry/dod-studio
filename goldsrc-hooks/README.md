@@ -471,7 +471,9 @@ loaded into a running game is too late to do anything (see below).
 git commit, plus `dirty` and the UTC build time when the crates it is built
 from have uncommitted changes. The hook logs it at start (`goldsrc-hooks
 build ...`), and Studio reads it from the file and from a running game's copy
-to tell two builds at one path apart before reusing the game (#1143).
+to tell two builds at one path apart before reusing the game (#1143). The DLL
+also carries `cvar_defaults.tsv` as text (`src/cvar_defaults.rs`), which Studio
+looks for the same two ways before it shows a `ds_` setting's default (#1980).
 
 ## Testing manually
 

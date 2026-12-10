@@ -404,9 +404,15 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     }
 }
 
+/// The `hl.exe` a configured game path names, without the spaces or quotes a
+/// pasted path can carry.
+pub(crate) fn hl_exe(game_path: &str) -> &Path {
+    Path::new(game_path.trim().trim_matches('"'))
+}
+
 /// The mod folder (`dod/`) beside the game's `hl.exe`, when it exists.
-fn game_mod_dir(game_path: &str) -> Option<PathBuf> {
-    let dir = crate::shared::paths::mod_dir_for_exe(&PathBuf::from(game_path))?;
+pub(crate) fn game_mod_dir(game_path: &str) -> Option<PathBuf> {
+    let dir = crate::shared::paths::mod_dir_for_exe(hl_exe(game_path))?;
     dir.is_dir().then_some(dir)
 }
 

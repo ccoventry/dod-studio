@@ -6,6 +6,7 @@
 // config file or sets anything in the game.
 
 use crate::capture_manager::CustomCommandPayload;
+use crate::game_process_manager::{LaunchRequest, launch_config, saved_settings};
 use native::game_config::cfg_report::CfgReportRequest;
 use native::game_config::values_view::{NotLive, SettingValues, setting_values as build_view};
 use native::log_markdown;
@@ -15,6 +16,7 @@ use native::patch::CustomCommand;
 /// runs on a blocking thread, never the window's.
 #[tauri::command]
 pub async fn setting_values(
+    app: tauri::AppHandle,
     game_path: String,
     init_commands: Vec<String>,
     custom_commands: Vec<CustomCommandPayload>,
@@ -30,15 +32,18 @@ pub async fn setting_values(
         decal_flush,
         hook_runs_batch,
     };
+    let launch = launch_config(&saved_settings(&app), &LaunchRequest::default());
     log_markdown(crate::messages::setting_values::STARTED);
     let started = std::time::Instant::now();
-    let view = tokio::task::spawn_blocking(move || build_view(&request))
-        .await
-        .map_err(|e| {
-            let message = crate::messages::setting_values::failed(e);
-            log_markdown(&message);
-            message
-        })?;
+    let view = tokio::task::spawn_blocking(move || {
+        build_view(&request, launch.goldsrc_hooks_dll().as_deref())
+    })
+    .await
+    .map_err(|e| {
+        let message = crate::messages::setting_values::failed(e);
+        log_markdown(&message);
+        message
+    })?;
     log_markdown(&outcome_line(&view, started.elapsed().as_millis()));
     Ok(view)
 }
