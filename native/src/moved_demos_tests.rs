@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::Scratch;
+use crate::utils::demo_hasher::demo_key_text;
 
 fn request(demos: &[KnownDemo], dirs: &[PathBuf]) -> LocateRequest {
     LocateRequest {
@@ -14,7 +15,11 @@ fn locate(
     dirs: &[PathBuf],
     on_search: &mut dyn FnMut(usize),
 ) -> Vec<MissingDemo> {
-    locate_missing_demos(&request(demos, dirs), on_search)
+    locate_missing_demos(&request(demos, dirs), &mut |p| {
+        if let LocateProgress::Searching { missing } = p {
+            on_search(missing);
+        }
+    })
 }
 
 fn locate_limited(
@@ -22,9 +27,22 @@ fn locate_limited(
     dirs: &[PathBuf],
     limits: LocateLimits,
     elapsed: &mut dyn FnMut() -> Duration,
-    on_search: &mut dyn FnMut(usize),
 ) -> Vec<MissingDemo> {
-    locate_within(&request(demos, dirs), limits, elapsed, on_search)
+    let mut around = Surroundings {
+        elapsed,
+        in_cloud: &mut |_| false,
+    };
+    locate_within(&request(demos, dirs), limits, &mut around, &mut |_| {}).missing
+}
+
+/// The whole answer, with a clock that never runs out and `in_cloud` as the
+/// cloud.
+fn locate_with_cloud(ask: &LocateRequest, in_cloud: &mut dyn FnMut(&Path) -> bool) -> Located {
+    let mut around = Surroundings {
+        elapsed: &mut || Duration::ZERO,
+        in_cloud,
+    };
+    locate_within(ask, LOCATE_LIMITS, &mut around, &mut |_| {})
 }
 
 /// Writes `content` at `path`, its folders made, and returns the row a
@@ -129,13 +147,9 @@ fn a_nearby_move_is_found_even_behind_a_big_folder() {
         max_entries: 30,
         ..LOCATE_LIMITS
     };
-    let found = locate_limited(
-        &demos,
-        &[project.clone(), big],
-        limits,
-        &mut || std::time::Duration::ZERO,
-        &mut |_| {},
-    );
+    let found = locate_limited(&demos, &[project.clone(), big], limits, &mut || {
+        std::time::Duration::ZERO
+    });
     assert_eq!(
         found[0].candidate.as_deref(),
         Some(
@@ -170,7 +184,6 @@ fn search_levels_down(name: &str, levels: usize) -> MissingDemo {
         &[scratch.path().to_path_buf()],
         LOCATE_LIMITS,
         &mut || std::time::Duration::ZERO,
-        &mut |_| {},
     );
     found.remove(0)
 }
@@ -206,7 +219,6 @@ fn the_time_budget_stops_the_search_and_says_so() {
         &[scratch.path().to_path_buf()],
         LOCATE_LIMITS,
         &mut || LOCATE_LIMITS.budget,
-        &mut |_| {},
     );
     assert!(found[0].candidate.is_none());
     assert!(found[0].search_stopped_early);
@@ -216,7 +228,6 @@ fn the_time_budget_stops_the_search_and_says_so() {
         &[scratch.path().to_path_buf()],
         LOCATE_LIMITS,
         &mut || LOCATE_LIMITS.budget / 2,
-        &mut |_| {},
     );
     assert!(found[0].candidate.is_some());
     assert!(!found[0].search_stopped_early);
@@ -491,5 +502,220 @@ fn a_file_is_the_same_different_or_unreadable() {
     assert_eq!(
         match_files(&[same, changed, gone]),
         vec![FileMatch::Same, FileMatch::Different, FileMatch::Unreadable]
+    );
+}
+
+#[test]
+fn only_files_of_a_missing_demos_size_are_read() {
+    let scratch = Scratch::new("locate_reads");
+    let new = scratch.path().join("new");
+    demo_at(&new.join("a.dem"), b"HLDEMO of another size");
+    demo_at(&new.join("b.dem"), b"HLDEMO of yet another size");
+    demo_at(&new.join("c.dem"), b"HLDEMO two");
+    demo_at(&new.join("d.dem"), b"HLDEMO one");
+    let row = gone_from(&scratch, &scratch.path().join("old/x.dem"), b"HLDEMO one");
+    let located = locate_with_cloud(&request(&[row], std::slice::from_ref(&new)), &mut |_| false);
+    assert_eq!(candidates(&located.missing), vec![text(&new.join("d.dem"))]);
+    assert_eq!(located.files_read, 2, "c.dem and d.dem");
+}
+
+#[test]
+fn a_file_another_row_uses_is_not_taken_at_the_same_place() {
+    let scratch = Scratch::new("locate_same_place_taken");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    demo_at(&new.join("b.dem"), b"HLDEMO b");
+    let others = [gone_from(&scratch, &old.join("b.dem"), b"HLDEMO b")];
+    let mut ask = after_locating(&old.join("a.dem"), &new.join("a.dem"), &others);
+    ask.taken = vec![new.join("b.dem").to_string_lossy().into_owned()];
+    let found = locate_missing_demos(&ask, &mut |_| {});
+    assert_eq!(candidates(&found), vec![None]);
+}
+
+#[test]
+fn a_file_settled_at_the_same_place_is_not_given_to_a_second_row() {
+    let scratch = Scratch::new("locate_same_place_once");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    demo_at(&new.join("b.dem"), b"HLDEMO b");
+    let others = [
+        gone_from(&scratch, &old.join("b.dem"), b"HLDEMO b"),
+        // The same demo under another name: nothing is at its place.
+        gone_from(&scratch, &old.join("b2.dem"), b"HLDEMO b"),
+    ];
+    let mut ask = after_locating(&old.join("a.dem"), &new.join("a.dem"), &others);
+    ask.search_dirs = vec![new.clone()];
+    let found = locate_missing_demos(&ask, &mut |_| {});
+    assert!(found[0].candidate.is_some());
+    assert_eq!(found[1].candidate, None);
+}
+
+#[test]
+fn a_file_in_the_cloud_is_not_read_whatever_marks_it_so() {
+    let scratch = Scratch::new("locate_cloud");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    demo_at(&new.join("b.dem"), b"HLDEMO b");
+    let others = [gone_from(&scratch, &old.join("b.dem"), b"HLDEMO b")];
+    let mut ask = after_locating(&old.join("a.dem"), &new.join("a.dem"), &others);
+    ask.search_dirs = vec![new.clone()];
+    let located = locate_with_cloud(&ask, &mut |_| true);
+    assert_eq!(candidates(&located.missing), vec![None]);
+    assert!(located.missing[0].online_only);
+    assert_eq!(located.files_read, 0);
+    // Both steps came across it: it is one file.
+    assert_eq!(located.files_left_unread, 1);
+}
+
+#[test]
+fn a_file_both_steps_come_across_is_read_once_and_still_found_for_another_row() {
+    let scratch = Scratch::new("locate_read_once");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    // Two demos of one size whose names were swapped on the way.
+    demo_at(&new.join("b.dem"), b"HLDEMO c");
+    demo_at(&new.join("c.dem"), b"HLDEMO b");
+    let others = [
+        gone_from(&scratch, &old.join("b.dem"), b"HLDEMO b"),
+        gone_from(&scratch, &old.join("c.dem"), b"HLDEMO c"),
+    ];
+    let mut ask = after_locating(&old.join("a.dem"), &new.join("a.dem"), &others);
+    ask.search_dirs = vec![new.clone()];
+    let located = locate_with_cloud(&ask, &mut |_| false);
+    assert_eq!(
+        candidates(&located.missing),
+        vec![text(&new.join("c.dem")), text(&new.join("b.dem"))]
+    );
+    assert_eq!(located.files_read, 2);
+}
+
+/// Look again after the cloud files were made available offline: they are in a
+/// folder beside the located demo's, which only the same place leads to.
+#[test]
+fn a_sibling_folder_is_found_again_only_through_the_located_demo() {
+    let scratch = Scratch::new("locate_sibling");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    demo_at(&new.join("2024/b.dem"), b"HLDEMO b");
+    let others = [gone_from(&scratch, &old.join("2024/b.dem"), b"HLDEMO b")];
+    std::fs::create_dir_all(new.join("2025")).unwrap();
+    let mut ask = after_locating(&old.join("2025/a.dem"), &new.join("2025/a.dem"), &others);
+    ask.search_dirs = vec![new.join("2025"), old.join("2024")];
+    assert!(
+        locate_missing_demos(&ask, &mut |_| {})[0]
+            .candidate
+            .is_some()
+    );
+    ask.moved = None;
+    assert_eq!(locate_missing_demos(&ask, &mut |_| {})[0].candidate, None);
+}
+
+#[test]
+fn the_same_place_step_says_how_far_it_is() {
+    let scratch = Scratch::new("locate_same_place_progress");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    let others = [
+        gone_from(&scratch, &old.join("b.dem"), b"HLDEMO b"),
+        gone_from(&scratch, &old.join("c.dem"), b"HLDEMO c"),
+    ];
+    let ask = after_locating(&old.join("a.dem"), &new.join("a.dem"), &others);
+    let mut said = Vec::new();
+    locate_missing_demos(&ask, &mut |p| said.push(p));
+    assert_eq!(
+        said,
+        vec![
+            LocateProgress::Searching { missing: 2 },
+            LocateProgress::SamePlace { done: 0, total: 2 },
+            LocateProgress::SamePlace { done: 1, total: 2 },
+            LocateProgress::SamePlace { done: 2, total: 2 },
+        ]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_bare_drive_is_searched_from_its_top_folder() {
+    assert_eq!(rooted(Path::new("H:")).as_os_str(), r"H:\");
+    for same in [r"H:\", r"H:\x", r"\\nas\share", r"\\nas\share\x", "x"] {
+        assert_eq!(rooted(Path::new(same)).as_os_str(), same);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_search_of_a_drives_top_folder_gets_the_whole_path() {
+    // What the page sends for a demo located at a drive's top folder.
+    let here = std::env::current_dir().unwrap();
+    let drive = here.to_string_lossy()[..2].to_owned();
+    let ask = request(&[], &[PathBuf::from(&drive)]);
+    assert_eq!(
+        search_folders(&ask, &mut FilePresence::new()),
+        vec![PathBuf::from(format!(r"{drive}\"))]
+    );
+}
+
+/// The fixture, and the same recording as protocol 47 (#1553).
+fn both_protocols() -> (Vec<u8>, Vec<u8>) {
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test-fixtures/ci_fixture.dem"
+    );
+    let p48 = std::fs::read(fixture).unwrap();
+    let p47 = crate::patch::protocol47::tests_support::as_protocol_47(&p48);
+    (p47, p48)
+}
+
+#[test]
+fn a_demo_converted_from_protocol_47_is_still_the_one_that_was_scanned() {
+    let scratch = Scratch::new("locate_protocol");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    let (p47, p48) = both_protocols();
+    let row = gone_from(&scratch, &old.join("a.dem"), &p47);
+    demo_at(&new.join("moved.dem"), &p48);
+    let picked = KnownDemo {
+        path: new.join("moved.dem").to_string_lossy().into_owned(),
+        ..row.clone()
+    };
+    assert_eq!(match_files(&[picked]), vec![FileMatch::Same]);
+    let found = locate(
+        std::slice::from_ref(&row),
+        std::slice::from_ref(&new),
+        &mut |_| {},
+    );
+    assert_eq!(candidates(&found), vec![text(&new.join("moved.dem"))]);
+    // At the same place too.
+    demo_at(&new.join("a.dem"), &p48);
+    let ask = after_locating(&old.join("z.dem"), &new.join("z.dem"), &[row]);
+    assert!(
+        locate_missing_demos(&ask, &mut |_| {})[0]
+            .candidate
+            .is_some()
+    );
+}
+
+#[test]
+fn one_file_is_offered_once_to_rows_scanned_in_either_protocol() {
+    let scratch = Scratch::new("locate_protocol_once");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    let (p47, p48) = both_protocols();
+    let rows = [
+        gone_from(&scratch, &old.join("a.dem"), &p47),
+        gone_from(&scratch, &old.join("b.dem"), &p48),
+    ];
+    demo_at(&new.join("b.dem"), &p47);
+    let found = locate(&rows, std::slice::from_ref(&new), &mut |_| {});
+    assert_eq!(candidates(&found), vec![None, text(&new.join("b.dem"))]);
+}
+
+#[test]
+fn a_copy_in_each_protocol_goes_to_a_row_each() {
+    let scratch = Scratch::new("locate_protocol_each");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    let (p47, p48) = both_protocols();
+    let rows = [
+        gone_from(&scratch, &old.join("a.dem"), &p47),
+        gone_from(&scratch, &old.join("b.dem"), &p47),
+    ];
+    demo_at(&new.join("a.dem"), &p47);
+    demo_at(&new.join("b.dem"), &p48);
+    let found = locate(&rows, std::slice::from_ref(&new), &mut |_| {});
+    assert_eq!(
+        candidates(&found),
+        vec![text(&new.join("a.dem")), text(&new.join("b.dem"))]
     );
 }

@@ -5,14 +5,13 @@
 //! Suggests, never applies: the page asks before it points a row at a file.
 //!
 //! What is read: folder listings, the size of each `.dem`, and the first
-//! 64 KB of only those whose size is a missing demo's. A file that is online
-//! only (OneDrive, Dropbox) is never opened, since reading any of it
-//! downloads all of it; the answer says one was left out instead. Google
-//! Drive's streaming drive marks no file that way and fetches what is read,
-//! so its files are told apart like local ones.
+//! 64 KB of only those whose size is a missing demo's. A file in the cloud
+//! ([`CloudCheck`]: online only on OneDrive or Dropbox, or on Google Drive's
+//! streaming drive) is never opened, since reading any of it may download all
+//! of it; the answer says one was left out instead.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -21,10 +20,10 @@ use crate::log_markdown;
 use crate::messages::moved_demos::{
     LocateEnd, locate_reads_line, locate_search_line, same_place_line,
 };
-use crate::sys::cloud_file::is_placeholder;
+use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_presence::FilePresence;
 use crate::sys::folder_walk::{Found, Kind, Step, Walker};
-use crate::utils::demo_hasher::{FileKey, demo_key_text};
+use crate::utils::demo_hasher::{FileKey, RecordingKeys, is_same_recording, recording_keys};
 
 /// A demo in the queue: where its row says it is, and the key (size and
 /// first 64 KB, as text) it was scanned with; empty from a project saved
@@ -46,8 +45,8 @@ pub struct MissingDemo {
     /// did not reach.
     #[serde(default)]
     pub search_stopped_early: bool,
-    /// No `candidate`, but an online-only file has this demo's size: it may
-    /// be the one, and was not downloaded to find out.
+    /// No `candidate`, but a file in the cloud has this demo's size: it may
+    /// be the one, and was not read to find out.
     #[serde(default)]
     pub online_only: bool,
 }
@@ -85,8 +84,9 @@ pub enum FileMatch {
     Unreadable,
 }
 
-/// Whether each file has the key beside it. Reads the first 64 KB of every
-/// one, online-only or not: the user picked these.
+/// Whether each file is the recording with the key beside it, in either
+/// protocol (#1553). Reads the first 64 KB of every one, in the cloud or not:
+/// the user picked these.
 pub fn match_files(files: &[KnownDemo]) -> Vec<FileMatch> {
     let mut presence = FilePresence::new();
     files
@@ -95,12 +95,12 @@ pub fn match_files(files: &[KnownDemo]) -> Vec<FileMatch> {
             let path = Path::new(&f.path);
             match presence
                 .is_file(path)
-                .then(|| demo_key_text(path))
+                .then(|| is_same_recording(path, &f.file_key))
                 .flatten()
             {
                 None => FileMatch::Unreadable,
-                Some(key) if key == f.file_key => FileMatch::Same,
-                Some(_) => FileMatch::Different,
+                Some(true) => FileMatch::Same,
+                Some(false) => FileMatch::Different,
             }
         })
         .collect()
@@ -127,8 +127,21 @@ struct LocateLimits {
     budget: Duration,
 }
 
-/// For every demo of the request whose file is gone, looks for a `.dem` with
-/// the same key: at the same place under the folder one was located in
+/// How far a search has got, for the page's progress line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocateProgress {
+    /// Some demos are missing: the search for the `missing` ones that have a
+    /// key starts. Sent once, and not at all when nothing needs looking for
+    /// (#958).
+    Searching { missing: usize },
+    /// `done` of the `total` missing demos have been looked for at the same
+    /// place under the folder one was located in. Sent for every demo; the
+    /// caller throttles.
+    SamePlace { done: usize, total: usize },
+}
+
+/// For every demo of the request whose file is gone, looks for a `.dem` that
+/// is the same recording: at the same place under the folder one was located in
 /// (`moved`), then through `search_dirs`, recursively and bounded.
 ///
 /// The search is breadth-first across all of `search_dirs` together, in the
@@ -142,30 +155,77 @@ struct LocateLimits {
 /// name, then the nearest. A demo with no saved key can only be reported
 /// missing.
 ///
-/// `on_search(n)` is called once, before anything is looked for, with the
-/// number of missing demos that have a key, so the page can say so (#958);
-/// not at all when nothing needs looking for. Writes the activity log.
+/// Tells `on_progress` how far it is. Writes the activity log.
 pub fn locate_missing_demos(
     request: &LocateRequest,
-    on_search: &mut dyn FnMut(usize),
+    on_progress: &mut dyn FnMut(LocateProgress),
 ) -> Vec<MissingDemo> {
     let mut started = None;
-    locate_within(
+    let mut cloud = CloudCheck::new();
+    let located = locate_within(
         request,
         LOCATE_LIMITS,
-        &mut || started.get_or_insert_with(Instant::now).elapsed(),
-        on_search,
-    )
+        &mut Surroundings {
+            elapsed: &mut || started.get_or_insert_with(Instant::now).elapsed(),
+            in_cloud: &mut |path| cloud.is_online_only(path),
+        },
+        on_progress,
+    );
+    if located.files_read + located.files_left_unread > 0 {
+        log_markdown(&locate_reads_line(
+            located.files_read,
+            located.files_left_unread,
+        ));
+    }
+    located.missing
 }
 
-/// `elapsed` is the time since its first call, which is when the folder
-/// search begins (a test passes its own).
+/// The clock and the cloud as a search sees them; a test passes its own.
+struct Surroundings<'s> {
+    /// The time since its first call, which is when the folder search begins.
+    elapsed: &'s mut dyn FnMut() -> Duration,
+    /// Whether reading a file may download it.
+    in_cloud: &'s mut dyn FnMut(&Path) -> bool,
+}
+
+/// What one search answers, and what it read to get there.
+struct Located {
+    missing: Vec<MissingDemo>,
+    /// Files whose first 64 KB were read.
+    files_read: usize,
+    /// Files in the cloud left unread.
+    files_left_unread: usize,
+}
+
+/// `dir` as a folder that means the same whatever the current folder is: a
+/// bare drive (`H:`, what is left of `H:\a.dem` without its name) is to
+/// Windows the current folder on that drive, and is made its top folder.
+fn rooted(dir: &Path) -> PathBuf {
+    let mut parts = dir.components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Prefix(_)), None) if !dir.has_root() => {
+            dir.join(std::path::MAIN_SEPARATOR_STR)
+        }
+        _ => dir.to_path_buf(),
+    }
+}
+
+/// The request's folders to search, without those on a drive that is gone.
+fn search_folders(request: &LocateRequest, presence: &mut FilePresence) -> Vec<PathBuf> {
+    request
+        .search_dirs
+        .iter()
+        .map(|d| rooted(d))
+        .filter(|d| presence.drive_answers(d))
+        .collect()
+}
+
 fn locate_within(
     request: &LocateRequest,
     limits: LocateLimits,
-    elapsed: &mut dyn FnMut() -> Duration,
-    on_search: &mut dyn FnMut(usize),
-) -> Vec<MissingDemo> {
+    around: &mut Surroundings,
+    on_progress: &mut dyn FnMut(LocateProgress),
+) -> Located {
     let mut presence = FilePresence::new();
     let gone: Vec<&KnownDemo> = request
         .demos
@@ -174,18 +234,20 @@ fn locate_within(
         .collect();
     let mut search = Search::new(&gone, &request.taken);
     if !search.wanted.is_empty() {
-        on_search(search.wanted.len());
+        on_progress(LocateProgress::Searching {
+            missing: search.wanted.len(),
+        });
         if let Some(moved) = &request.moved {
-            search.look_at_same_place(moved, &mut presence);
+            search.look_at_same_place(moved, &mut presence, around, on_progress);
         }
-        let dirs: Vec<&PathBuf> = request
-            .search_dirs
-            .iter()
-            .filter(|d| presence.drive_answers(d))
-            .collect();
-        search.look_through(&dirs, limits, elapsed);
+        let dirs = search_folders(request, &mut presence);
+        search.look_through(&dirs, limits, around);
     }
-    search.into_answer(&gone)
+    Located {
+        files_read: search.files_read,
+        files_left_unread: search.files_left_unread,
+        missing: search.into_answer(&gone),
+    }
 }
 
 /// A missing demo with a saved key: what the search looks for.
@@ -204,12 +266,19 @@ struct Search<'a> {
     /// Files that can't be a candidate: the rows' own, and those settled at
     /// the same place. As [`same_path_key`].
     used: HashSet<String>,
-    /// The files the folder search found, by key, nearest first.
+    /// The files the folder search found, nearest first, by recording: the
+    /// name [`Search::recording`] gives each key.
     found: HashMap<String, Vec<PathBuf>>,
-    /// Sizes of the online-only files left unread.
+    /// Both keys of each recording read, to the one name they share.
+    recordings: HashMap<String, String>,
+    /// What each file of a wanted size turned out to be, `None` for one left
+    /// unread or unreadable, so none is read or counted twice. By
+    /// [`same_path_key`].
+    read: HashMap<String, Option<RecordingKeys>>,
+    /// Sizes of the files in the cloud left unread.
     online_only: HashSet<u64>,
-    online_only_files: usize,
-    keys_read: usize,
+    files_left_unread: usize,
+    files_read: usize,
     stopped_early: bool,
 }
 
@@ -232,37 +301,68 @@ impl<'a> Search<'a> {
             wanted,
             used: taken.iter().map(|p| same_path_key(p)).collect(),
             found: HashMap::new(),
+            recordings: HashMap::new(),
+            read: HashMap::new(),
             online_only: HashSet::new(),
-            online_only_files: 0,
-            keys_read: 0,
+            files_left_unread: 0,
+            files_read: 0,
             stopped_early: false,
         }
     }
 
-    /// `path`'s key, when its size is `wanted_size(size)` and reading it
-    /// downloads nothing.
-    fn key_of(&mut self, path: &Path, wanted_size: impl Fn(u64) -> bool) -> Option<String> {
+    /// Reads which recording `path` is, when its size is `wanted_size(size)`
+    /// and it isn't in the cloud. Counts the file as read or left unread,
+    /// remembers a cloud file's size for the answer's `online_only`, and
+    /// remembers the result, so asking again costs no second read.
+    fn read_keys(
+        &mut self,
+        path: &Path,
+        in_cloud: &mut dyn FnMut(&Path) -> bool,
+        wanted_size: impl Fn(u64) -> bool,
+    ) -> Option<RecordingKeys> {
+        let id = same_path_key(&path.to_string_lossy());
+        if let Some(keys) = self.read.get(&id) {
+            return keys.clone();
+        }
         let size = std::fs::metadata(path).ok()?.len();
         if !wanted_size(size) {
             return None;
         }
-        if is_placeholder(path) {
+        let keys = if in_cloud(path) {
             self.online_only.insert(size);
-            self.online_only_files += 1;
-            return None;
-        }
-        self.keys_read += 1;
-        demo_key_text(path)
+            self.files_left_unread += 1;
+            None
+        } else {
+            self.files_read += 1;
+            recording_keys(path)
+        };
+        self.read.insert(id, keys.clone());
+        keys
+    }
+
+    /// The one name of the recording `key` is of: a demo's key in protocol 47
+    /// and in 48 are two texts for one recording (#1553), and which two
+    /// belong together is known once a file of it was read.
+    fn recording<'k>(&'k self, key: &'k str) -> &'k str {
+        self.recordings.get(key).map_or(key, String::as_str)
     }
 
     /// Looks for each demo where it would be had its whole folder moved with
     /// the one located by hand: exact paths, so no search.
-    fn look_at_same_place(&mut self, moved: &MovedFile, presence: &mut FilePresence) {
+    fn look_at_same_place(
+        &mut self,
+        moved: &MovedFile,
+        presence: &mut FilePresence,
+        around: &mut Surroundings,
+        on_progress: &mut dyn FnMut(LocateProgress),
+    ) {
         let started = Instant::now();
         let Some(roots) = MovedRoots::of(moved) else {
             return;
         };
-        for i in 0..self.wanted.len() {
+        let total = self.wanted.len();
+        for i in 0..total {
+            on_progress(LocateProgress::SamePlace { done: i, total });
             let (key, size) = (self.wanted[i].key, self.wanted[i].size);
             let Some(place) = roots.place_of(self.wanted[i].path) else {
                 continue;
@@ -271,11 +371,13 @@ impl<'a> Search<'a> {
             if self.used.contains(&id) || !presence.is_file(&place) {
                 continue;
             }
-            if self.key_of(&place, |s| s == size).as_deref() == Some(key) {
+            let keys = self.read_keys(&place, around.in_cloud, |s| s == size);
+            if keys.is_some_and(|k| k.are_of(key)) {
                 self.used.insert(id);
                 self.wanted[i].at_same_place = Some(place);
             }
         }
+        on_progress(LocateProgress::SamePlace { done: total, total });
         log_markdown(&same_place_line(
             self.wanted
                 .iter()
@@ -296,14 +398,14 @@ impl<'a> Search<'a> {
     fn has_all(&self) -> bool {
         let mut needed: HashMap<&str, usize> = HashMap::new();
         for w in self.open() {
-            *needed.entry(w.key).or_default() += 1;
+            *needed.entry(self.recording(w.key)).or_default() += 1;
         }
         needed
             .iter()
             .all(|(key, n)| self.found.get(*key).is_some_and(|files| files.len() >= *n))
     }
 
-    fn look_at_file(&mut self, found: &Found) {
+    fn look_at_file(&mut self, found: &Found, in_cloud: &mut dyn FnMut(&Path) -> bool) {
         if !found.is_demo()
             || self
                 .used
@@ -312,30 +414,31 @@ impl<'a> Search<'a> {
             return;
         }
         let sizes: HashSet<u64> = self.open().map(|w| w.size).collect();
-        if let Some(key) = self.key_of(&found.path, |s| sizes.contains(&s))
-            && self.open().any(|w| w.key == key)
+        if let Some(keys) = self.read_keys(&found.path, in_cloud, |s| sizes.contains(&s))
+            && self.open().any(|w| keys.are_of(w.key))
         {
-            self.found.entry(key).or_default().push(found.path.clone());
+            let recording = keys.shared_name().to_owned();
+            for key in keys.texts() {
+                self.recordings.insert(key.to_owned(), recording.clone());
+            }
+            self.found
+                .entry(recording)
+                .or_default()
+                .push(found.path.clone());
         }
     }
 
-    fn look_through(
-        &mut self,
-        dirs: &[&PathBuf],
-        limits: LocateLimits,
-        elapsed: &mut dyn FnMut() -> Duration,
-    ) {
+    fn look_through(&mut self, dirs: &[PathBuf], limits: LocateLimits, around: &mut Surroundings) {
         let looked_for = self.open().count();
         if looked_for == 0 {
             return;
         }
         // Starts the clock.
-        elapsed();
+        (around.elapsed)();
         // A search folder listed twice, or inside another, is read once.
         let mut visited = HashSet::new();
         let roots: Vec<&PathBuf> = dirs
             .iter()
-            .copied()
             .filter(|d| visited.insert(same_path_key(&d.to_string_lossy())))
             .collect();
         let mut deepest = 0;
@@ -358,7 +461,7 @@ impl<'a> Search<'a> {
                     }
                     folder = parent.to_path_buf();
                 }
-                if elapsed() >= limits.budget {
+                if (around.elapsed)() >= limits.budget {
                     out_of_time = true;
                     return Step::Stop;
                 }
@@ -369,7 +472,7 @@ impl<'a> Search<'a> {
                         .into(),
                     Kind::Link => Step::Skip,
                     Kind::File => {
-                        self.look_at_file(found);
+                        self.look_at_file(found, around.in_cloud);
                         Step::Enter
                     }
                 }
@@ -383,14 +486,11 @@ impl<'a> Search<'a> {
         log_markdown(&locate_search_line(
             roots.len(),
             deepest,
-            elapsed().as_millis(),
+            (around.elapsed)().as_millis(),
             end,
             self.assign().len(),
             looked_for,
         ));
-        if self.keys_read + self.online_only_files > 0 {
-            log_markdown(&locate_reads_line(self.keys_read, self.online_only_files));
-        }
     }
 
     /// Which found file goes to which demo, by its place in the list of
@@ -403,7 +503,7 @@ impl<'a> Search<'a> {
                 if given.contains_key(&w.index) {
                     continue;
                 }
-                let Some(files) = left.get_mut(w.key) else {
+                let Some(files) = left.get_mut(self.recording(w.key)) else {
                     continue;
                 };
                 let pick = files

@@ -36,15 +36,16 @@ impl FilePresence {
         if let Some(&answers) = self.drives.get(root) {
             return answers;
         }
-        let answers = match std::fs::metadata(root) {
-            Ok(_) => true,
-            // A share whose top folder is closed to this user still has its
-            // subfolders.
-            Err(e) => e.kind() == ErrorKind::PermissionDenied,
-        };
+        let answers = is_there(std::fs::metadata(root).map_err(|e| e.kind()));
         self.drives.insert(root.to_path_buf(), answers);
         answers
     }
+}
+
+/// Whether a drive is there, from what asking for its top folder answered. One
+/// whose top folder is closed to this user still has its subfolders.
+fn is_there<T>(top_folder: Result<T, ErrorKind>) -> bool {
+    matches!(top_folder, Ok(_) | Err(ErrorKind::PermissionDenied))
 }
 
 #[cfg(test)]
@@ -73,6 +74,18 @@ mod tests {
         let mut presence = FilePresence::new();
         presence.drives.insert(root, false);
         assert!(!presence.is_file(&here), "answered for the whole drive");
+    }
+
+    #[test]
+    fn a_drive_whose_top_folder_is_closed_is_there_and_one_that_fails_is_not() {
+        assert!(is_there(Ok(())));
+        assert!(is_there::<()>(Err(ErrorKind::PermissionDenied)));
+        assert!(!is_there::<()>(Err(ErrorKind::NotFound)));
+        // A card reader with no card in it.
+        const ERROR_NOT_READY: i32 = 21;
+        let not_ready = std::io::Error::from_raw_os_error(ERROR_NOT_READY).kind();
+        assert!(!is_there::<()>(Err(not_ready)));
+        assert!(!is_there::<()>(Err(ErrorKind::TimedOut)));
     }
 
     #[cfg(windows)]

@@ -30,10 +30,10 @@ pub fn locate_search_line(
 }
 
 /// What was read to tell the files apart, and what was left unread because
-/// reading it would have downloaded it.
-pub fn locate_reads_line(keys_read: usize, online_only: usize) -> String {
+/// reading it could have downloaded it.
+pub fn locate_reads_line(read: usize, left_unread: usize) -> String {
     format!(
-        "[project] read the first 64 KB of {keys_read} file(s) to tell them apart; {online_only} online-only file(s) left unread"
+        "[project] read the first 64 KB of {read} file(s) to tell them apart; {left_unread} file(s) in the cloud left unread"
     )
 }
 
@@ -56,7 +56,7 @@ mod tests {
         );
         assert_eq!(
             locate_reads_line(3, 1),
-            "[project] read the first 64 KB of 3 file(s) to tell them apart; 1 online-only file(s) left unread"
+            "[project] read the first 64 KB of 3 file(s) to tell them apart; 1 file(s) in the cloud left unread"
         );
         assert_eq!(
             same_place_line(36, 37, 12),

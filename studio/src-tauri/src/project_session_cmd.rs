@@ -7,7 +7,9 @@
 use crate::file_replace;
 use crate::messages;
 use crate::scan_manager;
-use native::moved_demos::{self, FileMatch, KnownDemo, LocateRequest, MissingDemo, MovedFile};
+use native::moved_demos::{
+    self, FileMatch, KnownDemo, LocateProgress, LocateRequest, MissingDemo, MovedFile,
+};
 use native::sys::file_presence::FilePresence;
 
 #[tauri::command]
@@ -39,8 +41,10 @@ pub async fn default_projects_dir() -> Result<String, String> {
 /// same key turns up in `search_dirs` (#21). `taken` are the files the queue's
 /// rows use, never offered; `moved` is a demo just located by hand, whose
 /// folder's others are looked for at the same place first (#1964). Emits
-/// `missing_demos_search` once, `{ missing }`, when the search for them
-/// starts (#958).
+/// `missing_demos_search` once, `{ id, missing }`, when the search for them
+/// starts (#958), and `missing_demos_same_place`, `{ id, done, total }`, at
+/// most every ~33 ms and on the last demo while it looks at the same place.
+/// `id` is the caller's `search_id`: two searches can run at once.
 #[tauri::command]
 pub async fn locate_missing_demos(
     app_handle: tauri::AppHandle,
@@ -48,6 +52,7 @@ pub async fn locate_missing_demos(
     search_dirs: Vec<std::path::PathBuf>,
     taken: Vec<String>,
     moved: Option<MovedFile>,
+    search_id: u32,
 ) -> Result<Vec<MissingDemo>, String> {
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         use tauri::Emitter;
@@ -57,13 +62,26 @@ pub async fn locate_missing_demos(
             taken,
             moved,
         };
+        let started = std::time::Instant::now();
+        let last_emit = std::sync::atomic::AtomicU32::new(u32::MAX);
         Ok(moved_demos::locate_missing_demos(
             &request,
-            &mut |missing| {
-                let _ = app_handle.emit(
-                    "missing_demos_search",
-                    serde_json::json!({ "missing": missing }),
-                );
+            &mut |progress| match progress {
+                LocateProgress::Searching { missing } => {
+                    let _ = app_handle.emit(
+                        "missing_demos_search",
+                        serde_json::json!({ "id": search_id, "missing": missing }),
+                    );
+                }
+                LocateProgress::SamePlace { done, total } => {
+                    let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
+                    if scan_manager::changed_progress_due(&last_emit, now_ms, done, total) {
+                        let _ = app_handle.emit(
+                            "missing_demos_same_place",
+                            serde_json::json!({ "id": search_id, "done": done, "total": total }),
+                        );
+                    }
+                }
             },
         ))
     }))
