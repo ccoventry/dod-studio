@@ -80,12 +80,8 @@ fn cannot_play_line(
         TrimError::Unreadable(why) => {
             crate::messages::demo_could_not_be_read(&file_name(demo), why)
         }
-        TrimError::NoFrames | TrimError::NotSettled(_) => {
-            crate::messages::demo_could_not_be_read(&file_name(demo), e)
-        }
-        TrimError::DamagedWithoutTime => {
-            crate::messages::damaged_demo_needs_another_drive(&file_name(demo), e)
-        }
+        TrimError::NoFrames => crate::messages::demo_could_not_be_read(&file_name(demo), e),
+        TrimError::NotSettled(why) => crate::messages::demo_not_settled(&file_name(demo), *why),
         _ => crate::messages::demo_cannot_be_trimmed(&file_name(demo), engine, e, trimmed_for),
     }
 }
@@ -97,7 +93,7 @@ fn cannot_play_line(
 pub fn check_originals(originals: &CheckedDemos) -> Result<(), String> {
     originals.check_settled().map_err(|(demo, why)| {
         if demo.is_file() {
-            crate::messages::demo_could_not_be_read(&file_name(demo), why)
+            crate::messages::demo_not_settled(&file_name(demo), why)
         } else {
             crate::messages::demo_file_missing(demo)
         }
@@ -329,27 +325,23 @@ mod tests {
     /// #1962: a demo replaced after its check, before the game is told.
     #[test]
     fn an_original_replaced_after_its_check_is_not_handed_to_the_game() {
-        let demo = TempDemo::new("replaced.dem");
-        let mut originals = CheckedDemos::default();
-        originals.add(
-            &demo.path,
-            native::patch::entity_counts::FileId::of(&demo.path),
-        );
-        assert_eq!(check_originals(&originals), Ok(()));
-        std::fs::write(&demo.path, b"HLDEMO, another").unwrap();
-        let line = check_originals(&originals).unwrap_err();
+        let demo = crate::test_support::CheckedDemo::new("replaced_after_check");
+        assert_eq!(check_originals(&demo.originals), Ok(()));
+        demo.replace();
+        let line = check_originals(&demo.originals).unwrap_err();
         assert!(
-            line.starts_with("replaced.dem could not be read")
+            line.starts_with("a.dem could not be read")
                 && line.contains("it changed while it was being checked"),
             "{line}"
         );
         std::fs::remove_file(&demo.path).unwrap();
-        let line = check_originals(&originals).unwrap_err();
+        let line = check_originals(&demo.originals).unwrap_err();
         assert!(line.contains("isn't there any more"), "{line}");
     }
 
-    /// Waiting helps for a file still being written, not for a drive without
-    /// times; neither is said to have too many entities.
+    /// None of them is said to have too many entities. A program that only
+    /// holds the demo open never lets go by itself, so that line has a second
+    /// way out.
     #[test]
     fn a_demo_refused_unread_says_whether_waiting_helps() {
         use native::patch::settled_demo::NotSettled;
@@ -371,11 +363,14 @@ mod tests {
             assert!(line.contains("wait and try again"), "{line}");
             assert!(!line.contains("more entities in one snapshot"), "{line}");
         }
-        let line = line(TrimError::DamagedWithoutTime);
-        assert!(line.contains("gives no modified time"), "{line}");
-        assert!(line.contains("Copy it to another drive"), "{line}");
-        assert!(!line.contains("try again"), "{line}");
-        assert!(!line.contains("more entities in one snapshot"), "{line}");
+        let way_out = "If not, close the program that has it open.";
+        let open_elsewhere = line(TrimError::NotSettled(NotSettled::BeingWritten));
+        assert!(
+            open_elsewhere.contains("another program has it open and may be writing to it")
+                && open_elsewhere.ends_with(way_out),
+            "{open_elsewhere}"
+        );
+        assert!(!line(TrimError::NotSettled(NotSettled::Changed)).contains(way_out));
     }
 
     /// #1888: only Cancel ends the batch as a cancel; a trim that failed

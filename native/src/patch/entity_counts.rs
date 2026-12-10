@@ -55,7 +55,7 @@ pub struct FileId(String);
 
 impl FileId {
     /// `demo`'s identity as it is now, from its first 64 KB; `None` when it
-    /// can't be read or its drive gives no modified time.
+    /// can't be read.
     pub fn of(demo: &Path) -> Option<Self> {
         let modified_ns = since_1970_ns(std::fs::metadata(demo).ok()?.modified().ok()?);
         let key = crate::utils::demo_hasher::demo_key_text(demo)?;
@@ -106,7 +106,7 @@ impl EntityCounts {
     pub fn keep(&self, demo: &Path, id: Option<&FileId>, count: u32) {
         if let Some(id) = id
             && count != 0
-            && check_settled(demo, Some(id)).is_ok()
+            && check_settled(demo, id).is_ok()
             && self.find(id) != Some(count)
         {
             let _ = self.write(id, count);

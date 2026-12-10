@@ -645,15 +645,16 @@ pub fn demo_could_not_be_read(demo: &str, why: impl Display) -> String {
     )
 }
 
-/// A damaged demo that can't be checked where it is (`why`), however long
-/// the user waits.
-pub fn damaged_demo_needs_another_drive(
-    demo: &str,
-    why: &native::patch::entity_trim::TrimError,
-) -> String {
-    format!(
-        "{demo} can't be played from where it is: {why}. Copy it to another drive and play it from there."
-    )
+/// A demo that isn't the file that was checked any more, or that another
+/// program has open. Waiting never helps when that program only holds it open,
+/// so closing it is named too.
+pub fn demo_not_settled(demo: &str, why: native::patch::settled_demo::NotSettled) -> String {
+    use native::patch::settled_demo::NotSettled;
+    let line = demo_could_not_be_read(demo, why);
+    match why {
+        NotSettled::Changed => line,
+        NotSettled::BeingWritten => format!("{line} If not, close the program that has it open."),
+    }
 }
 
 /// What a Launch Preview says when it plays a trimmed copy.

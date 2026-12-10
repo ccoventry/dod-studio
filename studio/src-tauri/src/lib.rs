@@ -37,6 +37,7 @@ mod export_space_cmd;
 mod file_replace;
 mod game_folder;
 mod game_process_manager;
+mod hand_over;
 mod hd_manager;
 mod hook_batch;
 mod hook_dll_list;

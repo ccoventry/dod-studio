@@ -180,36 +180,56 @@ pub fn prepare_playable(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Playable, TrimError> {
-    let id = FileId::of(demo);
-    let playable = prepare_playable_in(&Folders::studio(), demo, engine, cancel, progress)?;
+    prepare_playable_in(
+        &Folders::studio(),
+        demo,
+        engine,
+        originals,
+        cancel,
+        progress,
+    )
+}
+
+/// [`prepare_playable`] with its files under `folders`.
+pub fn prepare_playable_in(
+    folders: &Folders,
+    demo: &Path,
+    engine: &Engine,
+    originals: &mut CheckedDemos,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Playable, TrimError> {
+    // Taken before anything is read, so what is read of a file that changes
+    // meanwhile is never believed.
+    let id = FileId::of(demo).ok_or_else(|| could_not_be_opened(demo))?;
+    let playable = playable_file(folders, demo, &id, engine, cancel, progress)?;
     if playable == Playable::Original {
         originals.add(demo, id);
     }
     Ok(playable)
 }
 
-/// [`prepare_playable`] with its files under `folders`, and no list kept.
-pub fn prepare_playable_in(
+fn could_not_be_opened(demo: &Path) -> TrimError {
+    TrimError::Unreadable(format!("{} could not be opened", demo.display()))
+}
+
+/// [`prepare_playable_in`] for the demo that is `id` now.
+fn playable_file(
     folders: &Folders,
     demo: &Path,
+    id: &FileId,
     engine: &Engine,
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Playable, TrimError> {
-    // Taken before anything is read, so what is read of a file that changes
-    // meanwhile is never believed.
-    let id = FileId::of(demo);
-    let known = id.as_ref().and_then(|id| folders.counts.find(id));
-    let check_still_settled = || check_settled(demo, id.as_ref()).map_err(TrimError::NotSettled);
+    let known = folders.counts.find(id);
+    let check_still_settled = || check_settled(demo, id).map_err(TrimError::NotSettled);
     if known.is_some_and(|count| count <= engine.limit) {
         check_still_settled()?;
         return Ok(Playable::Original);
     }
     let Some(path) = copy_path(&folders.copies, demo, engine.limit) else {
-        return Err(TrimError::Unreadable(format!(
-            "{} could not be opened",
-            demo.display()
-        )));
+        return Err(could_not_be_opened(demo));
     };
     let map = read_map(demo, engine);
     match copy_state(&path, &map.tag) {
@@ -241,14 +261,14 @@ pub fn prepare_playable_in(
         check_still_settled()?;
     }
     if let Some(count) = counted(&outcome) {
-        folders.counts.keep(demo, id.as_ref(), count);
+        folders.counts.keep(demo, Some(id), count);
     }
     drop(bytes);
     if let Err(strict @ (TrimError::Unreadable(_) | TrimError::NoFrames)) = outcome {
         if cancel() {
             return Err(TrimError::Cancelled);
         }
-        return check_playable_part(demo, id.as_ref(), engine.limit, strict, &mut |f| {
+        return check_playable_part(demo, id, engine.limit, strict, &mut |f| {
             progress(Progress::CountingReadable(f))
         })
         .map(|()| Playable::Original);
@@ -661,16 +681,43 @@ mod tests {
         /// Prepares the demo for an engine with `limit`: what plays, and
         /// whether the demo was read for it.
         fn prepare(&self, limit: u32) -> (Result<Playable, TrimError>, bool) {
+            let (played, read, _) = self.prepare_listing(limit);
+            (played, read)
+        }
+
+        /// [`prepare`](Self::prepare), and the list a caller checks at
+        /// hand-over.
+        fn prepare_listing(&self, limit: u32) -> (Result<Playable, TrimError>, bool, CheckedDemos) {
             let engine = Engine {
                 limit,
                 maps_dir: None,
             };
             let mut read = false;
-            let played =
-                prepare_playable_in(&self.folders, &self.demo, &engine, &|| false, &mut |_| {
-                    read = true
-                });
-            (played, read)
+            let mut originals = CheckedDemos::default();
+            let played = prepare_playable_in(
+                &self.folders,
+                &self.demo,
+                &engine,
+                &mut originals,
+                &|| false,
+                &mut |_| read = true,
+            );
+            (played, read, originals)
+        }
+
+        /// The demo plays as it is, and a file put in its place afterwards is
+        /// noticed at hand-over. `read`: whether it is read for that.
+        fn plays_listed(&self, read: bool) {
+            let (played, was_read, originals) = self.prepare_listing(256);
+            assert_eq!((played, was_read), (Ok(Playable::Original), read));
+            assert_eq!(originals.check_settled(), Ok(()));
+            let mut other = std::fs::read(&self.demo).unwrap();
+            other.push(0);
+            std::fs::write(&self.demo, other).unwrap();
+            assert_eq!(
+                originals.check_settled(),
+                Err((self.demo.as_path(), NotSettled::Changed))
+            );
         }
     }
 
@@ -681,6 +728,42 @@ mod tests {
         assert_eq!(p.prepare(256), (Ok(Playable::Original), true));
         assert_eq!(p.prepare(256), (Ok(Playable::Original), false));
         assert_eq!(p.prepare(1024), (Ok(Playable::Original), false));
+    }
+
+    #[test]
+    fn a_demo_read_and_found_under_the_limit_is_checked_again_at_hand_over() {
+        Played::new("listed_read").plays_listed(true);
+    }
+
+    #[test]
+    fn a_demo_with_a_known_count_is_checked_again_at_hand_over() {
+        let p = Played::new("listed_known");
+        assert_eq!(p.prepare(256).0, Ok(Playable::Original));
+        p.plays_listed(false);
+    }
+
+    #[test]
+    fn a_damaged_demo_that_plays_is_checked_again_at_hand_over() {
+        let p = Played::new("listed_damaged");
+        p.damage();
+        p.plays_listed(true);
+    }
+
+    /// The game opens Studio's copy, so what happens to the demo is no reason
+    /// to stop it.
+    #[test]
+    fn a_demo_that_plays_a_copy_or_is_refused_is_not_checked_at_hand_over() {
+        let p = Played::new("not_listed");
+        let (refused, _, of_refused) = p.prepare_listing(11);
+        assert!(refused.is_err());
+        let limit = FIXTURE_COUNT - 1;
+        let path = copy_path(&p.folders.copies, &p.demo, limit).unwrap();
+        store_copy(&path, b"HLDEMO a copy", NO_MAP_TAG).unwrap();
+        let (played, _, of_copied) = p.prepare_listing(limit);
+        assert_eq!(played, Ok(Playable::Copy { path, made: false }));
+        std::fs::remove_file(&p.demo).unwrap();
+        assert_eq!(of_refused.check_settled(), Ok(()));
+        assert_eq!(of_copied.check_settled(), Ok(()));
     }
 
     /// The real count of the CI fixture.
@@ -696,10 +779,14 @@ mod tests {
                 maps_dir: None,
             };
             let mut steps = Vec::new();
-            let played =
-                prepare_playable_in(&self.folders, &self.demo, &engine, &|| false, &mut |s| {
-                    steps.push(s)
-                });
+            let played = prepare_playable_in(
+                &self.folders,
+                &self.demo,
+                &engine,
+                &mut CheckedDemos::default(),
+                &|| false,
+                &mut |s| steps.push(s),
+            );
             assert_eq!(played, Ok(Playable::Original));
             steps
         }
@@ -800,9 +887,14 @@ mod tests {
             maps_dir: None,
         };
         let mut steps = Vec::new();
-        let played = prepare_playable_in(&p.folders, &p.demo, &engine, &|| false, &mut |s| {
-            steps.push(s)
-        });
+        let played = prepare_playable_in(
+            &p.folders,
+            &p.demo,
+            &engine,
+            &mut CheckedDemos::default(),
+            &|| false,
+            &mut |s| steps.push(s),
+        );
         assert_eq!(played, Ok(Playable::Original));
         assert!(steps.iter().all(|s| matches!(s, Progress::Reading(_))));
         assert_eq!(p.kept(), Some(FIXTURE_COUNT));
@@ -835,9 +927,14 @@ mod tests {
             let later = p.modified() + std::time::Duration::from_secs(5);
             let mut longer = std::fs::read(&p.demo).unwrap();
             longer.push(0);
-            let played = prepare_playable_in(&p.folders, &p.demo, &engine, &|| false, &mut |_| {
-                p.write(&longer, later)
-            });
+            let played = prepare_playable_in(
+                &p.folders,
+                &p.demo,
+                &engine,
+                &mut CheckedDemos::default(),
+                &|| false,
+                &mut |_| p.write(&longer, later),
+            );
             assert_eq!(played, Err(TrimError::NotSettled(NotSettled::Changed)));
             assert!(p.keeps_nothing(), "under neither file's name");
         }
@@ -922,7 +1019,14 @@ mod tests {
             p.write(&bytes, later);
             false
         };
-        let played = prepare_playable_in(&p.folders, &p.demo, &engine, &between_reads, &mut |_| {});
+        let played = prepare_playable_in(
+            &p.folders,
+            &p.demo,
+            &engine,
+            &mut CheckedDemos::default(),
+            &between_reads,
+            &mut |_| {},
+        );
         assert_eq!(played, Err(TrimError::NotSettled(NotSettled::Changed)));
     }
 
@@ -957,7 +1061,14 @@ mod tests {
             *writer.borrow_mut() = std::fs::File::options().append(true).open(&p.demo).ok();
             false
         };
-        let played = prepare_playable_in(&p.folders, &p.demo, &engine, &between_reads, &mut |_| {});
+        let played = prepare_playable_in(
+            &p.folders,
+            &p.demo,
+            &engine,
+            &mut CheckedDemos::default(),
+            &between_reads,
+            &mut |_| {},
+        );
         assert!(writer.borrow().is_some());
         assert_eq!(played, Err(TrimError::NotSettled(NotSettled::BeingWritten)));
     }

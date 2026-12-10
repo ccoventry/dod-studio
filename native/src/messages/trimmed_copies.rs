@@ -13,11 +13,9 @@ pub const NO_FRAMES: &str = "it has no frames in it";
 /// Why a demo that isn't the file that was checked any more isn't played.
 pub const CHANGED_WHILE_CHECKED: &str = "it changed while it was being checked";
 
-/// Why a demo another program has open for writing isn't played.
-pub const BEING_WRITTEN: &str = "another program is still writing it";
-
-/// Why a damaged demo without a modified time isn't played.
-pub const DAMAGED_WITHOUT_TIME: &str = "it is damaged partway, and its drive gives no modified time, so a damaged demo can't be told from one still being copied";
+/// Why a demo another program may be writing isn't played. Not "is writing":
+/// one that only holds it open looks the same.
+pub const BEING_WRITTEN: &str = "another program has it open and may be writing to it";
 
 /// A damaged demo the game plays up to its damage. `read_up_to`: "read up to
 /// 2:05".

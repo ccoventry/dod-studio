@@ -82,9 +82,6 @@ pub enum TrimError {
     /// The demo isn't the file that was read any more, or isn't done being
     /// written (`settled_demo`).
     NotSettled(NotSettled),
-    /// The demo is damaged partway, and has no modified time to tell that
-    /// from one still being written (`damaged_playable`).
-    DamagedWithoutTime,
     /// The demo is damaged partway, and the part before the damage is over
     /// the limit already (`damaged_playable`).
     DamagedOver {
@@ -119,7 +116,6 @@ impl std::fmt::Display for TrimError {
             TrimError::Unreadable(why) => write!(f, "the demo could not be read: {why}"),
             TrimError::NoFrames => f.write_str(messages::NO_FRAMES),
             TrimError::NotSettled(why) => write!(f, "{why}"),
-            TrimError::DamagedWithoutTime => f.write_str(messages::DAMAGED_WITHOUT_TIME),
             TrimError::NotEnough {
                 peak,
                 target,

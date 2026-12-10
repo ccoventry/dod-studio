@@ -6,7 +6,8 @@
 //! dev-dependency on it — a build-config change, for thirty lines that have no
 //! reason to diverge. If they ever do, that is the moment to make the feature.
 //!
-//! Only [`Scratch`] so far, which exists because the old pattern leaked a
+//! [`CheckedDemo`] and [`FakeGame`] are this crate's own: what a hand-over to
+//! the game needs (#1962). [`Scratch`] exists because the old pattern leaked a
 //! directory into `%TEMP%` on every `cargo test` run:
 //!
 //! ```ignore
@@ -99,6 +100,105 @@ impl AsRef<Path> for Scratch {
     fn as_ref(&self) -> &Path {
         &self.path
     }
+}
+
+/// A demo `a.dem`, on the list of those checked as it is now.
+pub(crate) struct CheckedDemo {
+    pub(crate) path: PathBuf,
+    pub(crate) originals: native::patch::settled_demo::CheckedDemos,
+    _dir: Scratch,
+}
+
+impl CheckedDemo {
+    pub(crate) fn new(tag: &str) -> Self {
+        let dir = Scratch::new(format_args!("checked_demo_{tag}"));
+        let path = dir.join("a.dem");
+        std::fs::write(&path, b"HLDEMO").unwrap();
+        let mut originals = native::patch::settled_demo::CheckedDemos::default();
+        let id = native::patch::entity_counts::FileId::of(&path).unwrap();
+        originals.add(&path, id);
+        Self {
+            path,
+            originals,
+            _dir: dir,
+        }
+    }
+
+    /// Puts another file in its place.
+    pub(crate) fn replace(&self) {
+        std::fs::write(&self.path, b"HLDEMO, another").unwrap();
+    }
+}
+
+/// The command pipe of a game that takes one message, under a process id no
+/// game has.
+#[cfg(windows)]
+pub(crate) struct FakeGame {
+    pub(crate) pid: u32,
+    pipe: std::fs::File,
+}
+
+#[cfg(windows)]
+impl FakeGame {
+    /// An id no process has (Windows' are multiples of 4) and no other test
+    /// uses.
+    pub(crate) fn unused_pid() -> u32 {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let offset = NEXT.fetch_add(4, std::sync::atomic::Ordering::Relaxed);
+        std::process::id() * 1000 + offset + 1
+    }
+
+    pub(crate) fn start() -> Self {
+        Self::start_as(Self::unused_pid())
+    }
+
+    /// The game `pid`, taking commands from now on.
+    pub(crate) fn start_as(pid: u32) -> Self {
+        use std::os::windows::io::FromRawHandle;
+        const PIPE_ACCESS_INBOUND: u32 = 1;
+        let name = native::sys::game_remote::pipe_name(pid);
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: a NUL-ended name, one blocking byte-mode instance, no
+        // security attributes.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_INBOUND,
+                0,
+                1,
+                0,
+                4096,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(handle as isize != -1, "{name} not made");
+        // SAFETY: a fresh, valid handle only this owns.
+        let pipe = unsafe { std::fs::File::from_raw_handle(handle) };
+        Self { pid, pipe }
+    }
+
+    /// What its one client sent, once that client has let go.
+    pub(crate) fn received(mut self) -> String {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut self.pipe, &mut text).expect("a client connected");
+        text
+    }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateNamedPipeW(
+        name: *const u16,
+        open_mode: u32,
+        pipe_mode: u32,
+        max_instances: u32,
+        out_size: u32,
+        in_size: u32,
+        timeout: u32,
+        security: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
 }
 
 #[cfg(test)]

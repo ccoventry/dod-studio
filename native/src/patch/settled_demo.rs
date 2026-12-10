@@ -19,7 +19,8 @@ use crate::patch::entity_counts::FileId;
 pub enum NotSettled {
     /// It is another file than before the check, or gone.
     Changed,
-    /// Another program has it open for writing.
+    /// Another program has it open for writing, or lets nobody else open it.
+    /// An idle one can't be told from a writer that pauses.
     BeingWritten,
 }
 
@@ -35,16 +36,14 @@ impl std::fmt::Display for NotSettled {
 /// `Ok` when `demo` is still the file `id` names and no program has it open
 /// for writing. The identity alone can't say the second: a writer that pauses
 /// leaves it the same, and Windows may not move the modified time until the
-/// writer closes the file. A demo without an identity (`None`: its drive gives
-/// no modified time) has nothing to compare, so only its writers are looked
-/// for.
-pub fn check_settled(demo: &Path, id: Option<&FileId>) -> Result<(), NotSettled> {
+/// writer closes the file.
+pub fn check_settled(demo: &Path, id: &FileId) -> Result<(), NotSettled> {
     // Held over the comparison, so no writer can start in between.
     let no_writers = open_denying_writers(demo);
     if matches!(&no_writers, Err(e) if is_sharing_violation(e)) {
         return Err(NotSettled::BeingWritten);
     }
-    if FileId::of(demo).as_ref() == id {
+    if FileId::of(demo).as_ref() == Some(id) {
         Ok(())
     } else {
         Err(NotSettled::Changed)
@@ -77,11 +76,11 @@ fn is_sharing_violation(e: &std::io::Error) -> bool {
 /// The demos a review, preview or batch plays as they are, each with its
 /// identity from before its check.
 #[derive(Debug, Default)]
-pub struct CheckedDemos(Vec<(PathBuf, Option<FileId>)>);
+pub struct CheckedDemos(Vec<(PathBuf, FileId)>);
 
 impl CheckedDemos {
     /// Notes that `demo`, which was `id` before its check, plays as it is.
-    pub fn add(&mut self, demo: &Path, id: Option<FileId>) {
+    pub fn add(&mut self, demo: &Path, id: FileId) {
         self.0.push((demo.to_path_buf(), id));
     }
 
@@ -89,9 +88,9 @@ impl CheckedDemos {
     /// ([`check_settled`]); `Err` is the first that isn't. Reads 64 KB of
     /// each.
     pub fn check_settled(&self) -> Result<(), (&Path, NotSettled)> {
-        self.0.iter().try_for_each(|(demo, id)| {
-            check_settled(demo, id.as_ref()).map_err(|why| (demo.as_path(), why))
-        })
+        self.0
+            .iter()
+            .try_for_each(|(demo, id)| check_settled(demo, id).map_err(|why| (demo.as_path(), why)))
     }
 }
 
@@ -110,20 +109,16 @@ mod tests {
     fn a_demo_replaced_or_gone_is_not_the_one_checked() {
         let dir = Scratch::new("settled_changed");
         let demo = demo_in(&dir, "a.dem");
-        let id = FileId::of(&demo);
-        assert_eq!(check_settled(&demo, id.as_ref()), Ok(()));
+        let id = FileId::of(&demo).unwrap();
+        assert_eq!(check_settled(&demo, &id), Ok(()));
         std::fs::write(&demo, b"HLDEMO\0\0 a longer demo").unwrap();
         assert_eq!(
-            check_settled(&demo, id.as_ref()),
+            check_settled(&demo, &id),
             Err(NotSettled::Changed),
             "replaced"
         );
         std::fs::remove_file(&demo).unwrap();
-        assert_eq!(
-            check_settled(&demo, id.as_ref()),
-            Err(NotSettled::Changed),
-            "gone"
-        );
+        assert_eq!(check_settled(&demo, &id), Err(NotSettled::Changed), "gone");
     }
 
     #[cfg(windows)]
@@ -131,14 +126,11 @@ mod tests {
     fn a_demo_open_for_writing_is_not_settled_until_its_writer_closes_it() {
         let dir = Scratch::new("settled_writer");
         let demo = demo_in(&dir, "a.dem");
-        let id = FileId::of(&demo);
+        let id = FileId::of(&demo).unwrap();
         let writer = std::fs::File::options().append(true).open(&demo).unwrap();
-        assert_eq!(
-            check_settled(&demo, id.as_ref()),
-            Err(NotSettled::BeingWritten)
-        );
+        assert_eq!(check_settled(&demo, &id), Err(NotSettled::BeingWritten));
         drop(writer);
-        assert_eq!(check_settled(&demo, id.as_ref()), Ok(()));
+        assert_eq!(check_settled(&demo, &id), Ok(()));
     }
 
     /// A second review of the demo the game is playing: the game opens it
@@ -151,13 +143,13 @@ mod tests {
         const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
         let dir = Scratch::new("settled_playing");
         let demo = demo_in(&dir, "a.dem");
-        let id = FileId::of(&demo);
+        let id = FileId::of(&demo).unwrap();
         let _playing = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ_WRITE)
             .open(&demo)
             .unwrap();
-        assert_eq!(check_settled(&demo, id.as_ref()), Ok(()));
+        assert_eq!(check_settled(&demo, &id), Ok(()));
     }
 
     #[test]
@@ -166,7 +158,7 @@ mod tests {
         let mut checked = CheckedDemos::default();
         for name in ["a.dem", "b.dem", "c.dem"] {
             let demo = demo_in(&dir, name);
-            checked.add(&demo, FileId::of(&demo));
+            checked.add(&demo, FileId::of(&demo).unwrap());
         }
         assert_eq!(checked.check_settled(), Ok(()));
         let replaced = dir.join("b.dem");
