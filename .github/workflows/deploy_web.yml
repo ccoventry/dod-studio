@@ -2,67 +2,52 @@ name: Deploy Web App to GitHub Pages
 
 on:
   push:
+    # No `paths`: main only moves on a release, and the site is built from the
+    # parser crates, Studio's report modules (#238), both lockfiles and more. A
+    # list that misses one leaves the old site up with nothing failing.
     branches: [main]
-    paths:
-      - 'web-analyzer/**'
-      - 'analysis/**'
-      - 'dod/**'
-      - 'dem-patch/**'
-      - 'lock-recover/**'
-      - '.github/workflows/deploy_web.yml'
+  # On main this publishes again. On any other branch it only builds and tests,
+  # which is how a change to this workflow is tried before it reaches main.
   workflow_dispatch:
 
+# All the build gets: it runs npm's and cargo's third-party code. Only the
+# publish job can write to the live site.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
+# Per branch, so a trial run on a branch never cancels a release's publish.
 concurrency:
-  group: "pages"
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/build-web-analyzer
+
+      - name: Upload Artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: './web-analyzer/dist'
+
   deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-
-      # Version must match the workspace's pinned wasm-bindgen dependency exactly
-      # (`wasm-bindgen = "=0.2.126"` under [workspace.dependencies] in the root
-      # Cargo.toml; web-analyzer takes it from there). Prebuilt, as in ci.yml,
-      # rather than `cargo install` (minutes).
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-bindgen@0.2.126
-
-      - name: Build web-analyzer (wasm32, release)
-        run: cargo build -p web-analyzer --target wasm32-unknown-unknown --release --locked
-
-      - name: Generate JS bindings
-        run: |
-          wasm-bindgen --target web --out-dir web-analyzer/www/pkg \
-            target/wasm32-unknown-unknown/release/web_analyzer.wasm
-
       - name: Setup Pages
         uses: actions/configure-pages@v6
-
-      - name: Upload Artifact
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: './web-analyzer/www'
 
       - name: Deploy to GitHub Pages
         id: deployment

@@ -18,7 +18,7 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { analyzerLoadingView, analyzerLoadingHtml } from './analyzer_loading.js';
 import { escapeHtml as esc } from './html.js';
-import { startAnalyzerReport, showReport, setActiveSubTab } from './analyzer_report.js';
+import { startAnalyzerReport, showReport, initReportTabs } from './analyzer_report.js';
 import { fileNameOf } from './path_display.js';
 import { startAnalyzerBrowser, browserFolder, revealDemo, markDemoSelected, relistFolderOf } from './analyzer_browser.js';
 // demo_folders.js redraws the quick links through the pane's interface.
@@ -92,13 +92,7 @@ export function initAnalyzerPane(explorer = {}) {
     });
   }
 
-  document.querySelectorAll('.analyzer-subtab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.analyzer-subtab-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      setActiveSubTab(btn.dataset.subtab);
-    });
-  });
+  initReportTabs();
 
   startAnalyzerBrowser({ ...explorer, openDemo: loadAnalyzerDemo });
 }
