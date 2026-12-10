@@ -8,7 +8,7 @@ import { initRollFloors } from './roll_floors.js';
 
 import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_pane.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
-import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting } from './capture_pane.js';
+import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
 import { createBatchCatchUp } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
@@ -77,6 +77,7 @@ import { startReviewFromGame } from './review_from_game.js';
 import { startDamagedDemoToasts } from './damaged_demo_toast.js';
 import { startUnreadSettingsNotice } from './settings_unread_notice.js';
 import { startHintsNotice } from './hints_notice.js';
+import { createSettingValues } from './setting_values.js';
 import { createReviewLibrary } from './review_library.js';
 import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createHltvPicker } from './review_hltv_picker.js';
@@ -428,6 +429,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   startDamagedDemoToasts({ getDemos: queue.getDemos, repairQueuedDemo, isHeld: batchGuard.isHeld }); // the game's damaged-demo notice (#1373)
   startUnreadSettingsNotice(); // settings this version couldn't read show their default (#1623)
   startHintsNotice(); // once after ds_hud_hide_hints became ds_hud_hide_mg_hint (#1819)
+  createSettingValues({ getRequest: configCheckRequest }); // Capture > Commands' Show Setting Values (#478)
 
   initCaptureUI(() => ({
     scanPaths: demoFolders.pinned(),
