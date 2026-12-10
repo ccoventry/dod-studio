@@ -160,6 +160,14 @@ pub(super) fn hold_reason(check: &Check) -> String {
         return crate::messages::capture::ROOM_HOLD_NOT_SENT_YET.to_string();
     }
     match check.decision {
+        // Held with less to come than it is short only when a take there
+        // can't be priced yet (`capture_room::decide`).
+        RoomDecision::Hold {
+            short_bytes,
+            reclaimable_bytes,
+        } if reclaimable_bytes < short_bytes => {
+            crate::messages::capture::room_hold_short_unpriced(format_short(short_bytes))
+        }
         RoomDecision::Hold {
             short_bytes,
             reclaimable_bytes,

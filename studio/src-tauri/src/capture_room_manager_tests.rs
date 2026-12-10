@@ -571,6 +571,15 @@ fn the_holding_line_words_why_it_holds() {
         hold,
         crate::messages::capture::room_hold_short_reclaimable("1.0 GB", "3.0 GB")
     );
+    // No render has finished to price the takes by: no "should free 0.0 GB".
+    let unpriced = reason(RoomDecision::Hold {
+        short_bytes: GB,
+        reclaimable_bytes: 0,
+    });
+    assert_eq!(
+        unpriced,
+        crate::messages::capture::room_hold_short_unpriced("1.0 GB")
+    );
     let past = reason(RoomDecision::CannotFit {
         short_bytes: 2 * GB,
     });
@@ -591,7 +600,13 @@ fn the_holding_line_words_why_it_holds() {
         crate::messages::capture::room_hold_short_before_kept("2.0 GB")
     );
     assert!(before_kept.contains("finished takes kept there"));
-    for line in [hold, past, before_kept, reason(RoomDecision::Continue)] {
+    for line in [
+        hold,
+        unpriced,
+        past,
+        before_kept,
+        reason(RoomDecision::Continue),
+    ] {
         let full =
             crate::messages::capture::room_holding_after_clip(2, "17.1 GB", "16.3 GB", &line);
         assert!(

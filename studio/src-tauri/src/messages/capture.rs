@@ -310,8 +310,8 @@ pub fn room_clip_move_failed(clip: usize, from: &str, to: &str, e: impl Display)
 }
 
 /// The next clip would not fit beside the one recording. `why` is
-/// [`room_hold_short_reclaimable`], [`room_hold_short_past_takes`] or
-/// [`room_hold_short_before_kept`].
+/// [`room_hold_short_reclaimable`], [`room_hold_short_unpriced`],
+/// [`room_hold_short_past_takes`] or [`room_hold_short_before_kept`].
 pub fn room_holding_after_clip(
     clip: usize,
     needed: impl Display,
@@ -320,6 +320,14 @@ pub fn room_holding_after_clip(
 ) -> String {
     format!(
         "[render-while-capturing] Clip {clip} needs {needed} free with the one recording now (free {free}): {why}. Holding the batch after this clip."
+    )
+}
+
+/// Why a hold began: short, and no render of this batch has finished yet to
+/// say how much smaller than its take a finished clip is.
+pub fn room_hold_short_unpriced(short: impl Display) -> String {
+    format!(
+        "{short} short, and how much the takes there free is known once the first of them has rendered"
     )
 }
 
