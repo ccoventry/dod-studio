@@ -43,6 +43,8 @@ struct Drives {
     keeps_takes: bool,
     /// "Only when space is needed".
     only_when_needed: bool,
+    /// The hold isn't up yet: looking for kept takes now delays it.
+    before_the_hold: bool,
     /// Finished takes, with their volume: their rows in the Render tab, and
     /// what clean-up would delete.
     finished: Vec<(PathBuf, &'static str)>,
@@ -105,6 +107,7 @@ impl RoomDrive for Drives {
     }
     fn kept_takes(&self) -> Vec<KeptTake> {
         assert!(self.only_when_needed, "no take is kept to look for");
+        assert!(!self.before_the_hold, "looked for before the hold is up");
         self.finished
             .iter()
             .map(|(folder, volume)| KeptTake {
@@ -1331,7 +1334,10 @@ fn a_clip_no_kept_take_makes_room_for_goes_elsewhere_at_the_first_look() {
     let batch = Batch::new();
     let fx = Fx::default();
     let read = || keeping(10 * GB, 400 * GB, "e/older/b7", "e", GB);
-    let check = batch.router(read(), &fx).check(1).expect("the batch holds");
+    let mut at_check = read();
+    at_check.before_the_hold = true;
+    let check = batch.router(at_check, &fx).check(1);
+    let check = check.expect("the batch holds");
     assert!(matches!(check.decision, RoomDecision::CannotFit { .. }));
     assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "holds first");
     let renders = Cell::new(false);
@@ -1437,6 +1443,42 @@ fn a_take_that_settles_during_a_look_counts_once() {
     let check = look(16 * GB).expect("the hold for e");
     assert_eq!(check.reclaimable_bytes, 16 * GB);
     assert_eq!(look(10 * GB), None);
+}
+
+/// Neither the takes already recorded on a drive nor the one recording there
+/// free enough alone, but together they do: that drive will have room, the
+/// clip's own (it is only short, with no line) or another (the hold is for it).
+#[test]
+fn recorded_takes_and_the_one_recording_count_together() {
+    for (volume, own) in [("h", true), ("e", false)] {
+        let batch = Batch::new();
+        *write_or_recover(&batch.blocks) = Arc::new(vec![
+            block(&format!("{volume}/s/b0"), volume),
+            block("h/s/b1", "h"),
+            block(&format!("{volume}/s/b2"), volume),
+        ]);
+        batch.recorded(2);
+        // 45 GB needed there and 10 free: 35 short. One frees 21, the other 20.
+        let mut read = Drives::free(&[
+            ("h/s", own.then_some(10 * GB)),
+            ("d/s", Some(12 * GB)),
+            ("e/s", Some(10 * GB)),
+        ]);
+        read.takes
+            .insert(PathBuf::from(format!("{volume}/s/b0")), GB);
+        read.takes
+            .insert(PathBuf::from(format!("{volume}/s/b2")), 20 * GB);
+        let fx = Fx::default();
+        let check = batch.router(read, &fx).check(1).expect("the batch holds");
+        if own {
+            assert_eq!(check.waiting_on, None);
+            assert!(fx.lines.borrow().is_empty(), "{:?}", fx.lines);
+            assert!(lock_or_recover(&batch.state).route_notes.is_empty());
+        } else {
+            assert_eq!(check.waiting_on, e_drive());
+            assert_eq!(check.reclaimable_bytes, 41 * GB);
+        }
+    }
 }
 
 /// A hold for a drive only the clip recording there will free says what that

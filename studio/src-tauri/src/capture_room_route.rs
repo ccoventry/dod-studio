@@ -128,7 +128,9 @@ impl Reason {
         let cannot_fit = matches!(own.decision, RoomDecision::CannotFit { .. });
         match when {
             When::AtCheck { recording_frees } => match own.decision {
-                RoomDecision::CannotFit { short_bytes } if short_bytes <= recording_frees => {
+                RoomDecision::CannotFit { short_bytes }
+                    if short_bytes <= own.reclaimable_bytes.saturating_add(recording_frees) =>
+                {
                     Some(Reason::Short)
                 }
                 RoomDecision::CannotFit { .. } => Some(Reason::NeverFits),
@@ -616,12 +618,14 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                     volume: drive.volume.clone(),
                 });
                 if let RoomDecision::CannotFit { short_bytes } = check.decision {
-                    let frees = self.recording_frees(recording, &drive.volume);
-                    if short_bytes <= frees {
-                        check.reclaimable_bytes = check.reclaimable_bytes.saturating_add(frees);
+                    let reclaimable_bytes = check
+                        .reclaimable_bytes
+                        .saturating_add(self.recording_frees(recording, &drive.volume));
+                    if short_bytes <= reclaimable_bytes {
+                        check.reclaimable_bytes = reclaimable_bytes;
                         check.decision = RoomDecision::Hold {
                             short_bytes,
-                            reclaimable_bytes: check.reclaimable_bytes,
+                            reclaimable_bytes,
                         };
                     }
                 }
