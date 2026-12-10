@@ -75,6 +75,21 @@ describe('findCoveredDemos', () => {
       expect(leaving([original(), piece(), piece2({ playback_frames: 99998 })])).toEqual(['match.dem']);
       expect(leaving([original(), piece(), piece2({ playback_frames: 99997 })])).toEqual([]);
       expect(leaving([original(), piece(), piece2({ playback_frames: undefined })])).toEqual([]);
+      // Two short pieces of one map don't add up: they hold the same part of it.
+      const shorter = (extra) => piece2({ playback_frames: 60000, ...extra });
+      expect(leaving([original(), piece(), shorter(), shorter({ path: 'D:/other/match_split2_flash.dem', file_key: 'k3', streaks: [] })])).toEqual([]);
+    });
+
+    it('a first-map piece of another recording with the same name lends no length', () => {
+      const stranger = piece([21, 22], { path: 'D:/b/match_split1_anzio.dem', file_key: 'k4', playback_frames: 150000 });
+      const short = piece2({ playback_frames: 60000 });
+      expect(leaving([original(), piece(), short])).toEqual([]);
+      expect(leaving([original(), piece(), short, stranger])).toEqual([]);
+      expect(leaving([original(), piece(), piece2(), stranger])).toEqual(['match.dem']);
+    });
+
+    it('stays when its first map has no highlights: nothing shows the pieces are its own', () => {
+      expect(leaving([original([]), piece([]), piece2()])).toEqual([]);
     });
 
     it('stays when its first map is in another copy, not its piece: their lengths prove nothing', () => {

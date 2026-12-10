@@ -152,9 +152,9 @@ function isAsLong(frames, demo) {
 }
 
 /** Whether `piece` is the Split Maps piece of `demo`'s map `index`: its name
- *  and the map in it. A piece left over from another recording that had this
- *  name and the same map there can't be told apart: a later map shares no
- *  highlight with its original. */
+ *  and the map in it. A later map's piece left over from another recording
+ *  that had this name and the same map there can't be told apart: a later map
+ *  shares no highlight with its original. */
 function isPieceOfMap(piece, demo, index) {
   return recordingKind(piece) === recordingKind(demo) && isSplitPieceOf(piece, demo)
     && piece.signon_maps[0].toLowerCase() === demo.signon_maps[index].toLowerCase()
@@ -165,10 +165,12 @@ function isPieceOfMap(piece, demo, index) {
  *  one for every map, as long together as it is. The scan gives no length per
  *  map, and a piece split from a cut-off copy reads as undamaged, so only the
  *  sum shows that one is short. Split's own pieces are never shorter together
- *  (10 demos of 8 recorders, 2 to 7 maps: 3 frames more per cut). */
-function piecesHoldAll(demo, demos) {
+ *  (10 demos of 8 recorders, 2 to 7 maps: 3 frames more per cut). The first
+ *  map's piece must be one of `copies`: another recording's piece of the same
+ *  name shares no highlight, and its length would hide a short later one. */
+function piecesHoldAll(demo, demos, copies) {
   const lengths = demo.signon_maps.map((_, i) => Math.max(0, ...demos
-    .filter((d) => !d.damage && isPieceOfMap(d, demo, i)).map((d) => d.playback_frames || 0)));
+    .filter((d) => !d.damage && (i > 0 || copies.has(d)) && isPieceOfMap(d, demo, i)).map((d) => d.playback_frames || 0)));
   return lengths.every((n) => n > 0) && isAsLong(lengths.reduce((a, b) => a + b, 0), demo);
 }
 
@@ -177,7 +179,7 @@ function piecesHoldAll(demo, demos) {
 function laterMapsHeld(demo, staying, copies, gone) {
   if ((demo.signon_maps || []).length < 2) return true;
   const able = staying.filter((d) => d !== demo && canStandIn(d, demo, gone));
-  return piecesHoldAll(demo, able) || able.some((d) => copies.has(d) && isWholeCopy(d, demo));
+  return piecesHoldAll(demo, able, copies) || able.some((d) => copies.has(d) && isWholeCopy(d, demo));
 }
 
 /** One recording's copies split into `staying` and `leaving` (best first) by
