@@ -49,6 +49,7 @@ pub mod repair;
 pub mod report;
 pub mod review;
 pub mod scan;
+pub mod setting_values;
 pub mod settings;
 pub mod take_cleanup;
 pub mod take_delete;

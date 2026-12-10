@@ -76,6 +76,7 @@ mod review_manager;
 mod scan_cmd;
 mod scan_events;
 mod scan_manager;
+mod setting_values_cmd;
 mod settings_backup;
 mod settings_cmd;
 mod settings_keep;
@@ -448,6 +449,7 @@ pub fn run() {
             map_builds_manager::open_game_map_warnings,
             config_checks_cmd::scan_game_configs,
             config_checks_cmd::roll_floors,
+            setting_values_cmd::setting_values,
             hd_manager::hd_status,
             hd_manager::hd_setup_tools,
             hd_manager::hd_cancel,

@@ -10,9 +10,11 @@ pub mod capture_fov;
 pub mod cfg_report;
 pub mod cfg_scan;
 pub mod cfg_warn;
+pub mod console_line;
 pub mod console_prefix;
 pub mod decal_ring;
 pub mod init_commands;
+pub mod values_view;
 
 use crate::patch::types::PatcherConfig;
 

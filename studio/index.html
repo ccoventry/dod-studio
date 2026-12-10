@@ -731,6 +731,8 @@
               <div id="init-commands-list" class="list-editor-list"></div>
               <button id="add-init-command-btn" data-str="CAPTURE_CONFIG.ADD_INIT_COMMAND_BUTTON">+ Add Initial Command</button>
               <button id="import-cfg-btn" data-str="CAPTURE_CONFIG.IMPORT_CFG_BUTTON">Import Config...</button>
+              <!-- #478: setting_values.js. Read-only. -->
+              <button id="setting-values-btn" data-str="CAPTURE_CONFIG.SETTING_VALUES_BUTTON" data-str-title="CAPTURE_CONFIG.SETTING_VALUES_BUTTON_TITLE">Show Setting Values...</button>
 
               <div class="input-row" style="margin-top: 16px;">
                 <strong data-str="CAPTURE_CONFIG.CUSTOM_COMMANDS_LABEL">Scheduled Commands (run relative to each highlight):</strong>
@@ -2239,6 +2241,38 @@
         <div class="take-sheet-checks" hidden></div>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">
           <button class="take-sheet-close" data-str="RENDER.TAKE_SHEET_CLOSE">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- The setting values view (#478): setting_values.js fills it. -->
+    <div id="setting-values-modal" class="modal" style="display: none;">
+      <div class="modal-content setting-values-content">
+        <h2 data-str="SETTING_VALUES.TITLE">Setting Values</h2>
+        <p class="setting-values-source"></p>
+        <div class="setting-values-notes"></div>
+        <div class="setting-values-controls">
+          <label><input type="checkbox" id="setting-values-only-stated" /> <span data-str="SETTING_VALUES.ONLY_STATED_LABEL">Only settings my configs or DoD Studio's lists set</span></label>
+          <input type="text" id="setting-values-search" data-str-placeholder="SETTING_VALUES.SEARCH_PLACEHOLDER" placeholder="Filter by name" style="width: 200px;" />
+        </div>
+        <div class="setting-values-table-wrap">
+          <table class="setting-values-table">
+            <thead>
+              <tr>
+                <th data-str="SETTING_VALUES.COLUMN_SETTING">Setting</th>
+                <th class="setting-values-col-value" data-str="SETTING_VALUES.COLUMN_VALUE">Value</th>
+                <th data-str="SETTING_VALUES.COLUMN_SET_BY">Set by</th>
+                <th class="setting-values-col-other" data-str="SETTING_VALUES.COLUMN_ALSO">Also stated</th>
+              </tr>
+            </thead>
+            <tbody class="setting-values-body"></tbody>
+          </table>
+        </div>
+        <div class="setting-values-count"></div>
+        <div class="setting-values-not-settings" hidden></div>
+        <div style="display: flex; gap: 8px; margin-top: 12px; justify-content: flex-end;">
+          <button id="setting-values-refresh" data-str="SETTING_VALUES.REFRESH_BUTTON">Refresh</button>
+          <button id="setting-values-close" data-str="SETTING_VALUES.CLOSE_BUTTON">Close</button>
         </div>
       </div>
     </div>
