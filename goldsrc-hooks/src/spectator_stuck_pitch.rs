@@ -37,10 +37,10 @@
 //! director's target is told from a leftover by `CHudSpectator`'s own copy
 //! of it, and is put back when the view goes to a chase camera. A noted clock
 //! that would ease the pitch is moved back past the easing ([`past_easing`]):
-//! nobody deploys a mortar in an HLTV view. No code is patched. A POV demo played as POV and live play are never touched: the
-//! value is the player's own there. A POV demo under `dem_forcehltv 1` plays
-//! as HLTV, so it is covered: its client data is empty, and the value there
-//! is a leftover too.
+//! nobody deploys a mortar in an HLTV view. No code is patched. A POV demo
+//! played as POV and live play are never touched: the value is the player's
+//! own there. A POV demo under `dem_forcehltv 1` plays as HLTV, so it is
+//! covered: its client data is empty, and the value there is a leftover too.
 //!
 //! Its own switch, [`NAME`], on by default although it changes the picture:
 //! what it fixes is a fault nobody would choose, not a look (CLAUDE.md,
@@ -146,7 +146,8 @@ fn settle(on: bool, seen: Seen) -> (i32, bool) {
 }
 
 /// What to set the noted clock to so the pitch isn't eased at client time
-/// `now`, or `None` when it wouldn't be, as in any demo no leftover reached.
+/// `now`, or `None` when it wouldn't be. Each load notes 0, so a clock under
+/// [`EASING_SECONDS`] is eased by too, with no leftover.
 fn past_easing(noted: f32, now: f32) -> Option<f32> {
     (now - noted < EASING_SECONDS).then_some(now - PAST_EASING)
 }
