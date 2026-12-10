@@ -260,7 +260,7 @@ describe('opening a project (offerOnOpen)', () => {
     expect(t.copies.getKept()).toBeUndefined();
     expect(t.progress.end).toHaveBeenCalledWith('job');
     expect(t.regroup).toHaveBeenCalledTimes(1);
-    expect(t.toasts).toEqual(['Removed 1 copy from the project; the file is still on disk. Your work moved over.']);
+    expect(t.toasts).toEqual(['Removed 1 copy from the project; no file was deleted. Your work moved over.']);
   });
 
   it('a no removes nothing, is saved on its own, and is not asked again after a reload', async () => {
@@ -319,7 +319,7 @@ describe('opening a project (offerOnOpen)', () => {
     await t.copies.offerOnOpen();
     expect(t.ask.mock.calls[0][1].details).toHaveLength(2);
     expect(t.names()).toEqual(['full.dem', 'short.dem', 'other.dem', 'full2.dem']);
-    expect(t.toasts).toEqual(['Removed 1 copy from the project; the file is still on disk.']);
+    expect(t.toasts).toEqual(['Removed 1 copy from the project; no file was deleted.']);
   });
 
   it('an answer given after another project took the queue changes nothing there', async () => {
@@ -360,6 +360,8 @@ describe('opening a project (offerOnOpen)', () => {
     t.missing.add(t.demos[1].path);
     await t.copies.offerOnOpen();
     expect(t.ask.mock.calls[0][1].details[0].secondary).toMatch(/in full\.dem · its file is missing · /);
+    // Nor is it told to be on disk, once removed.
+    expect(t.toasts[0]).not.toMatch(/on disk/);
   });
 
   it('compares the highlights once for the question and once after the yes', async () => {

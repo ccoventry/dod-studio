@@ -53,11 +53,11 @@ export const COVERED_DEMOS_STRINGS = {
       : `${n} demos are copies of others: all their highlights are in demos that stay. Remove them from the project?`),
     offerHeldIn: (highlights, keepers) => `${highlights === 1 ? 'Its 1 highlight is' : `All ${highlights} highlights are`} in ${nameList(keepers)}`,
     OFFER_FILE_MISSING: 'its file is missing',
-    OFFER_FOOTER: "Your marks, notes, Kill Ranges, ticks, clip names and statuses move to the demo that stays. The files stay on disk. If you keep them, you won't be asked about these again.",
+    OFFER_FOOTER: "Your marks, notes, Kill Ranges, ticks, clip names and statuses move to the demo that stays. No file is deleted. If you keep them, you won't be asked about these again.",
     OFFER_REMOVE: 'Remove from project',
     OFFER_KEEP: 'Keep them',
     KEPT_TOAST: "Kept. You won't be asked about these copies again in this project.",
-    removedToast: (n, work) => `Removed ${n} ${n === 1 ? 'copy' : 'copies'} from the project; the ${n === 1 ? 'file is' : 'files are'} still on disk.${workNote(work)}`,
+    removedToast: (n, work) => `Removed ${n} ${n === 1 ? 'copy' : 'copies'} from the project; no file was deleted.${workNote(work)}`,
     OFFER_NOTHING_TOAST: 'Nothing was removed: the demos or their files changed while the question was open.',
     // The activity log.
     settledLog: (leftOut, replaced, ms) => `[copies] of the demos just added, ${leftOut} left out as copies; ${replaced} already in the project replaced (${ms} ms)`,
