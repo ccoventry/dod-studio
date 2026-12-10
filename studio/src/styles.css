@@ -5329,16 +5329,17 @@ input.field-invalid { border-color: var(--danger-light); }
 }
 
 .setting-values-table th:nth-child(1) {
-  width: 22%;
+  width: 21%;
 }
 
-.setting-values-table th:nth-child(2) {
-  width: 16%;
+.setting-values-table th:nth-child(2),
+.setting-values-table th:nth-child(3) {
+  width: 13%;
 }
 
-.setting-values-table th:nth-child(3),
-.setting-values-table th:nth-child(4) {
-  width: 31%;
+.setting-values-table th:nth-child(4),
+.setting-values-table th:nth-child(5) {
+  width: 26.5%;
 }
 
 .setting-values-table th {
@@ -5362,6 +5363,24 @@ input.field-invalid { border-color: var(--danger-light); }
 
 .setting-values-changed {
   color: var(--warn-salmon);
+}
+
+/* A value that isn't the setting's default (#1980). */
+.setting-values-not-default {
+  color: var(--info-light);
+}
+
+/* Has a tooltip: the other build's default. */
+.setting-values-other-build {
+  cursor: help;
+}
+
+.setting-values-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 12px;
+  margin-bottom: 8px;
 }
 
 /* What a newly started game sets and other stated values, live (#478). */

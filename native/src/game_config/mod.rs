@@ -12,6 +12,7 @@ pub mod cfg_scan;
 pub mod cfg_warn;
 pub mod console_line;
 pub mod console_prefix;
+pub mod cvar_defaults;
 pub mod decal_ring;
 pub mod init_commands;
 pub mod values_view;

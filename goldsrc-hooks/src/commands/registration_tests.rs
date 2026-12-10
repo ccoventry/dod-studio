@@ -18,6 +18,11 @@ use crate::own_process::in_own_process;
 use crate::settings_tab::AREAS;
 
 const COMMANDS_TXT: &str = include_str!("../../ui/Commands.txt");
+/// Each cvar's default, which Studio's Show Setting Values compares with.
+const CVAR_DEFAULTS: &str = include_str!("../../cvar_defaults.tsv");
+/// Registered with a value that depends on the install (on when it has HD
+/// textures), so it has no one default to list.
+const NO_FIXED_DEFAULT: [&str; 1] = [crate::texture_hires::HD_NAME];
 
 /// Slots in the fake table: the real one is read up to slot 102
 /// (`cmd_list::for_each`), past the end of `ClEngineFuncsPartial`.
@@ -30,8 +35,8 @@ const STRUCT_SLOTS: usize = 89;
 /// `pVoiceTweak`): left null.
 const DATA_SLOTS: std::ops::RangeInclusive<usize> = 82..=87;
 
-/// What a registered cvar came back as: its name to the pointer handed out.
-static CVARS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+/// Each registered cvar: its name, the pointer handed out and its default.
+static CVARS: Mutex<Vec<(String, usize, String)>> = Mutex::new(Vec::new());
 /// Each registered command: its name and its handler's address.
 static COMMANDS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
 
@@ -48,18 +53,18 @@ unsafe extern "C" fn fake_register_variable(
     value: *const c_char,
     flags: i32,
 ) -> *mut CvarSPartial {
-    let default = unsafe { text(value) }.parse().unwrap_or(0.0);
+    let default = unsafe { text(value) };
     let cvar = Box::into_raw(Box::new(CvarSPartial {
         name,
         string: value,
         flags,
-        value: default,
+        value: default.parse().unwrap_or(0.0),
         next: std::ptr::null_mut(),
     }));
     CVARS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push((unsafe { text(name) }, cvar as usize));
+        .push((unsafe { text(name) }, cvar as usize, default));
     cvar
 }
 
@@ -97,6 +102,8 @@ fn trap_table() -> [usize; STRUCT_SLOTS] {
 struct Registered {
     /// Each cvar's name to the pointer the fake handed out.
     cvars: BTreeMap<String, usize>,
+    /// Each cvar's name to the default it was registered with.
+    defaults: BTreeMap<String, String>,
     commands: BTreeSet<String>,
     /// Every registration in order, repeats kept: each cvar's name, and
     /// each command's name with its handler's address.
@@ -125,8 +132,15 @@ fn registered_by_install() -> Registered {
     let cvars = CVARS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let commands = COMMANDS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     Registered {
-        cvar_calls: cvars.iter().map(|(name, _)| name.clone()).collect(),
-        cvars: cvars.into_iter().collect(),
+        cvar_calls: cvars.iter().map(|(name, ..)| name.clone()).collect(),
+        defaults: cvars
+            .iter()
+            .map(|(name, _, default)| (name.clone(), default.clone()))
+            .collect(),
+        cvars: cvars
+            .into_iter()
+            .map(|(name, pointer, _)| (name, pointer))
+            .collect(),
         commands: commands.iter().map(|(name, _)| name.clone()).collect(),
         command_calls: commands,
         stored: crate::setting::stored_pointers().into_iter().collect(),
@@ -343,6 +357,28 @@ fn passed_on_names_are_cvars() {
     }
 }
 
+/// `cvar_defaults.tsv` is what `native::game_config::cvar_defaults` shows as
+/// each setting's default (#1980): a default changed here and not there would
+/// colour an untouched setting as changed.
+fn cvar_defaults_tsv_is_what_install_registers() {
+    let registered = registered_by_install();
+    let lines: Vec<String> = registered
+        .defaults
+        .iter()
+        .filter(|(name, _)| !NO_FIXED_DEFAULT.contains(&name.as_str()))
+        .map(|(name, default)| format!("{name}\t={default}"))
+        .collect();
+    let listed: Vec<&str> = CVAR_DEFAULTS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    assert!(
+        lines == listed,
+        "goldsrc-hooks/cvar_defaults.tsv is not what install registers; its lines should be:\n{}",
+        lines.join("\n")
+    );
+}
+
 /// Commands.txt is the in-game window's list, so an old name there would be
 /// shown to the player. (Studio's suggestions come from `console_name!`
 /// spellings; `console_renames.test.js` keeps old names out of them.)
@@ -357,6 +393,10 @@ fn commands_txt_lists_no_renamed_name() {
 own_process_test!(
     renamed_names_are_registered_only_as_notice_commands,
     old_names_are_notice_commands_only
+);
+own_process_test!(
+    every_registered_cvars_default_is_the_one_studio_shows,
+    cvar_defaults_tsv_is_what_install_registers
 );
 own_process_test!(
     every_passed_on_renamed_name_sets_a_cvar,

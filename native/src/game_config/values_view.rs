@@ -7,7 +7,8 @@
 //! the console set included. With it closed, they are what the config files
 //! and Studio's lists state (`cfg_report::stated_for_view`, the same commands
 //! the value warnings weigh). Either way, each row says which configs and
-//! lists state a value for it.
+//! lists state a value for it, and its default in the install's build when
+//! that is known (`cvar_defaults`, #1980).
 //!
 //! Read-only: nothing here writes a config file or sets anything in the game.
 //! A password's value is never listed ([`is_secret_name`]).
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::game_config::cfg_report::{CfgReportRequest, StatedForView, ValueSourceRow};
 use crate::game_config::cfg_scan::{StatedValue, same_value};
+use crate::game_config::cvar_defaults::{CvarDefaults, GameBuild, SettingDefault};
 use crate::sys::game_cvars::{CvarAnswer, CvarAskError, LiveCvar};
 
 /// One setting.
@@ -52,6 +54,12 @@ pub struct SettingValueRow {
     /// DoD Studio doesn't read. Never for a setting only a batch's commands
     /// state: before a batch it keeps its default.
     pub changed_in_game: bool,
+    /// The setting's default in the install's build. `None` when it isn't
+    /// known, and for a protected setting.
+    pub default: Option<SettingDefault>,
+    /// [`Self::value`] is not [`Self::default`], compared as the console
+    /// does. Never when the default isn't known.
+    pub differs_from_default: bool,
 }
 
 /// Whether a setting is a password by its name: one holding `password`,
@@ -105,6 +113,9 @@ pub struct SettingValues {
     pub error: Option<String>,
     /// The game folder beside the configured `hl.exe` was found.
     pub game_dir_found: bool,
+    /// The build whose defaults the rows carry; `None` when the install's
+    /// `hw.dll` is one whose defaults aren't known.
+    pub defaults_of: Option<GameBuild>,
     /// Sorted by name.
     pub rows: Vec<SettingValueRow>,
     /// Live only: names the configs or lists state that the game has no
@@ -182,6 +193,8 @@ pub(crate) fn rows_from_files(view: &StatedForView) -> Vec<SettingValueRow> {
                 batch_sets: None,
                 start_sets: None,
                 changed_in_game: false,
+                default: None,
+                differs_from_default: false,
             }
         })
         .collect();
@@ -266,6 +279,8 @@ pub(crate) fn rows_from_game(
                 batch_sets: next_if(false),
                 start_sets: next_if(true),
                 changed_in_game: attribution.changed,
+                default: None,
+                differs_from_default: false,
             }
         })
         .collect();
@@ -277,6 +292,17 @@ pub(crate) fn rows_from_game(
         .collect();
     not_settings.sort_by_key(|n| n.to_ascii_lowercase());
     (rows, not_settings)
+}
+
+/// Gives each row its default and whether its value differs from it.
+fn add_defaults(rows: &mut [SettingValueRow], defaults: &CvarDefaults) {
+    for row in rows.iter_mut().filter(|row| !row.protected) {
+        row.default = defaults.get(&row.name).cloned();
+        row.differs_from_default = match (&row.value, &row.default) {
+            (Some(value), Some(default)) => !same_value(value, &default.value),
+            _ => false,
+        };
+    }
 }
 
 /// What asking the running games gave.
@@ -389,7 +415,8 @@ pub(crate) fn studio_settings(mod_dir: &std::path::Path) -> Vec<(String, String,
 }
 
 /// The view for `request`: live when a game of the configured install answers,
-/// else from the files.
+/// else from the files. Either way the defaults are the configured install's:
+/// no other install's game is asked.
 pub fn setting_values(request: &CfgReportRequest) -> SettingValues {
     let view = crate::game_config::cfg_report::stated_for_view(request);
     let asked = ask_games(
@@ -397,7 +424,13 @@ pub fn setting_values(request: &CfgReportRequest) -> SettingValues {
         &request.game_path,
         crate::sys::game_cvars::read_cvars,
     );
-    build(asked, view)
+    let hl_exe = request.game_path.trim().trim_matches('"');
+    let mod_dir = crate::game_config::cfg_report::game_mod_dir(hl_exe);
+    let defaults = CvarDefaults::for_install(std::path::Path::new(hl_exe), mod_dir.as_deref());
+    let mut values = build(asked, view);
+    add_defaults(&mut values.rows, &defaults);
+    values.defaults_of = defaults.build;
+    values
 }
 
 fn build(asked: Asked, view: Option<StatedForView>) -> SettingValues {

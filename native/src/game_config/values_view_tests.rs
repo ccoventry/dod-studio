@@ -616,3 +616,58 @@ fn with_two_games_of_one_install_the_first_to_answer_is_shown() {
     });
     assert_eq!(asked, Asked::NotLive(NotLive::Busy, None));
 }
+
+/// The defaults of an install of `hw_dll` with Day of Defeat's own client.
+fn defaults_of(hw_dll: (u32, u32)) -> CvarDefaults {
+    CvarDefaults::for_dlls(Some(hw_dll.into()), None)
+}
+const PRE_HW_DLL: (u32, u32) = (0x5f3d_8dcc, 0x0125_9000);
+
+#[test]
+fn a_value_differs_from_its_default_as_the_console_compares_them() {
+    let cvars = [
+        cvar("gamma", "2.500000"),
+        cvar("fps_max", "250"),
+        cvar("sv_contact", ""),
+        cvar("mirv_movie_fps", "60"),
+    ];
+    let (mut rows, _) = rows_from_game(&cvars, None);
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    let gamma = row(&rows, "gamma");
+    assert_eq!(gamma.default.as_ref().unwrap().value, "2.5");
+    assert!(!gamma.differs_from_default);
+    assert!(row(&rows, "fps_max").differs_from_default);
+    assert!(!row(&rows, "sv_contact").differs_from_default);
+    // HLAE's: no default is known, so nothing is said to differ.
+    let hlae = row(&rows, "mirv_movie_fps");
+    assert_eq!(hlae.default, None);
+    assert!(!hlae.differs_from_default);
+}
+
+#[test]
+fn a_hidden_setting_is_never_compared_with_its_default() {
+    let (mut rows, _) = rows_from_game(&[cvar("rcon_password", "s3cret")], None);
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    assert_eq!(rows[0].default, None);
+    assert!(!rows[0].differs_from_default);
+}
+
+#[test]
+fn the_files_view_compares_what_a_highlight_records_at() {
+    let (_root, exe) = fake_game("defaults");
+    let mut rows = rows_from_files(&stated_for_view(&request(&exe)).unwrap());
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    // `fps_max "100"` in config.cfg, 100.0 in the engine.
+    let fps_max = row(&rows, "fps_max");
+    assert_eq!(fps_max.default.as_ref().unwrap().value, "100.0");
+    assert!(!fps_max.differs_from_default);
+}
+
+#[test]
+fn an_install_whose_engine_is_not_known_names_no_build() {
+    // `fake_game` has no hw.dll.
+    let (_root, exe) = fake_game("defaults_unknown");
+    let values = setting_values(&request(&exe));
+    assert_eq!(values.defaults_of, None);
+    assert_eq!(row(&values.rows, "fps_max").default, None);
+}
