@@ -310,7 +310,8 @@ pub fn room_clip_move_failed(clip: usize, from: &str, to: &str, e: impl Display)
 }
 
 /// The next clip would not fit beside the one recording. `why` is
-/// [`room_hold_short_reclaimable`] or [`room_hold_short_past_takes`].
+/// [`room_hold_short_reclaimable`], [`room_hold_short_past_takes`] or
+/// [`room_hold_short_before_kept`].
 pub fn room_holding_after_clip(
     clip: usize,
     needed: impl Display,
@@ -345,6 +346,16 @@ pub const ROOM_HOLD_FITS: &str = "room for it now";
 pub fn room_hold_short_past_takes(short: impl Display) -> String {
     format!(
         "{short} short, more than the takes there still to render should free while the clip recording is counted at its largest"
+    )
+}
+
+/// Why a hold began with "Only when space is needed": as
+/// [`room_hold_short_past_takes`], before the finished takes clean-up can
+/// delete there were counted (#1489).
+pub fn room_hold_short_before_kept(short: impl Display) -> String {
+    format!(
+        "{}; next, the finished takes kept there until their space is needed are counted",
+        room_hold_short_past_takes(short)
     )
 }
 

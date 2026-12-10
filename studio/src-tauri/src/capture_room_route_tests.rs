@@ -4,8 +4,8 @@ use super::super::lines::holding_lines;
 use super::super::watch::{Asked, HoldState, Stuck, WatchEnv, WatchStart, run_watch};
 use super::*;
 use crate::render_manager::TakeRender;
-use crate::take_cleanup_manager::Shortfall;
-use native::hlcr::take_cleanup::{AfterFinish, CleanupPolicy};
+use crate::take_cleanup_manager::{MadeRoom, Shortfall};
+use native::hlcr::take_cleanup::{AfterFinish, CleanupPolicy, RoomLedger, choose_deletions};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -213,7 +213,8 @@ impl Batch {
 
     /// Block 1 can never fit on h, at the check.
     fn at_check(&self, read: Drives, fx: &Fx) -> Elsewhere {
-        self.router(read, fx).elsewhere(1, None, Reason::NeverFits)
+        self.router(read, fx)
+            .elsewhere(BEFORE_BLOCK_1, Reason::NeverFits)
     }
 
     /// Block 2 recorded a 50 GB take on e that a render will free.
@@ -253,6 +254,13 @@ impl Batch {
         read_or_recover(&self.blocks)[index].folder.clone()
     }
 }
+
+/// The boundary before block 1, with nothing recording.
+const BEFORE_BLOCK_1: Boundary = Boundary {
+    next: 1,
+    recording: None,
+    kept: KeptRoom::Count,
+};
 
 fn two_blocks() -> Vec<RoomBlock> {
     vec![block("h/s/b0", "h"), block("h/s/b1", "h")]
@@ -340,7 +348,7 @@ fn a_clip_that_starts_while_its_new_drive_is_made_ready_stays() {
     assert_eq!(
         batch
             .router(roomy(), &fx)
-            .elsewhere(1, None, Reason::NeverFits),
+            .elsewhere(BEFORE_BLOCK_1, Reason::NeverFits),
         Elsewhere::Stays
     );
     assert!(fx.repointed.borrow().is_empty());
@@ -417,7 +425,7 @@ fn no_drive_with_room_is_said_once_per_clip() {
         assert_eq!(
             batch
                 .router(full(), &fx)
-                .elsewhere(1, None, Reason::NeverFits),
+                .elsewhere(BEFORE_BLOCK_1, Reason::NeverFits),
             Elsewhere::Stays
         );
     }
@@ -639,6 +647,7 @@ fn look_check(decision: RoomDecision, free_bytes: u64) -> Check {
         reclaimable_bytes: 0,
         finished_takes: 0,
         waiting_on: None,
+        kept_uncounted: false,
     }
 }
 
@@ -998,6 +1007,8 @@ struct Watched<'a, S> {
     /// The look of each ask to take clean-up, and the clip's folder on the
     /// drive it was for.
     asked: RefCell<Vec<(usize, PathBuf)>>,
+    /// What clean-up comes to when asked at a look for room on a volume.
+    clean_up: fn(usize, &str) -> MadeRoom,
 }
 
 impl<'a, S: Fn(usize, &Batch) -> Drives> Watched<'a, S> {
@@ -1013,6 +1024,7 @@ impl<'a, S: Fn(usize, &Batch) -> Drives> Watched<'a, S> {
             stopped: RefCell::default(),
             renders,
             asked: RefCell::default(),
+            clean_up: |_, _| MadeRoom::Nothing,
         }
     }
 
@@ -1035,7 +1047,9 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
         self.clock.get()
     }
     fn pause(&self) {
-        self.clock.set(self.clock.get() + Duration::from_secs(1));
+        let second = Duration::from_secs(1);
+        self.clock.set(self.clock.get() + second);
+        lock_or_recover(&self.batch.state).kept.age(second);
     }
     fn is_over(&self) -> bool {
         self.stopped.borrow().is_some() || self.looks.get() > 300
@@ -1058,9 +1072,13 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
         lock_or_recover(&self.batch.state).first_note(next, RouteNote::NeverFits)
     }
     fn make_room(&self, next: usize, check: &Check, _: Option<Shortfall>) -> Asked {
-        let folder = check.folder(&self.batch.folder(next)).to_path_buf();
-        self.asked.borrow_mut().push((self.looks.get() - 1, folder));
-        Asked::Other
+        let look = self.looks.get() - 1;
+        let block = read_or_recover(&self.batch.blocks)[next].clone();
+        let folder = check.folder(&block.folder).to_path_buf();
+        self.asked.borrow_mut().push((look, folder));
+        let volume = check.volume(&block.volume);
+        let made = (self.clean_up)(look, volume);
+        lock_or_recover(&self.batch.state).kept.asked(volume, made)
     }
     fn release(&self, next: usize) -> bool {
         self.released
@@ -1364,15 +1382,24 @@ fn the_first_look_counts_on_the_clip_recording_as_the_check_does() {
     assert!(lock_or_recover(&batch.state).route_notes.is_empty());
 }
 
+/// Clean-up couldn't delete `take`.
+fn failed_on(take: &str) -> MadeRoom {
+    MadeRoom::Deleted {
+        failed: vec![PathBuf::from(take)],
+    }
+}
+
 /// Clean-up tried to delete e's finished take and couldn't: it still counts
-/// for a minute, while it is tried again, and never after that.
+/// for a while, as it is tried again, and not after that.
 #[test]
 fn a_kept_take_clean_up_cannot_delete_stops_counting() {
-    for (failed_secs, waits) in [(5, true), (61, false)] {
+    for (failed_secs, waits) in [(5, true), (31, false)] {
         let batch = with_a_finished_take("e/s/b2", "e", Some(600));
-        lock_or_recover(&batch.state)
-            .kept
-            .failed_ago("e/s/b2", Duration::from_secs(failed_secs));
+        {
+            let mut state = lock_or_recover(&batch.state);
+            state.kept.asked("e", failed_on("e/s/b2"));
+            state.kept.age(Duration::from_secs(failed_secs));
+        }
         let fx = Fx::default();
         let found = batch.at_check(keeping(10 * GB, 10 * GB, "e/s/b2", "e", 50 * GB), &fx);
         assert_eq!(
@@ -1381,6 +1408,249 @@ fn a_kept_take_clean_up_cannot_delete_stops_counting() {
             "failed {failed_secs} s ago: {found:?}"
         );
     }
+}
+
+/// What clean-up would delete of `takes` (volume and bytes, oldest first) for
+/// the room `check` asks for on `volume`.
+fn deletes(check: &Check, volume: &str, takes: &[(&str, u64)]) -> Vec<usize> {
+    let (pieces, fallback) = check.cleanup_pieces();
+    let choose = |pieces: Vec<u64>| {
+        let drives = vec![(volume.to_string(), check.free_bytes)];
+        let volumes: Vec<String> = takes.iter().map(|(v, _)| v.to_string()).collect();
+        choose_deletions(&RoomLedger::new(drives, 5 * GB, pieces), &volumes, |i| {
+            Some(takes[i].1)
+        })
+    };
+    choose(pieces)
+        .or_else(|short| fallback.map_or(Err(short), choose))
+        .unwrap_or_default()
+}
+
+/// "Only when space is needed": the hold has clean-up delete what the next
+/// clip needs, as when the kept takes weren't counted, and no take for a clip
+/// to spare. On the clip's own drive, and on another it holds for.
+#[test]
+fn a_hold_deletes_no_kept_take_for_a_clip_to_spare() {
+    const KEPT: [(&str, u64); 3] = [("a", 36 * GB), ("b", 30 * GB), ("c", 30 * GB)];
+    for (volume, h, e) in [("h", 10 * GB, 12 * GB), ("e", 10 * GB, 10 * GB)] {
+        let batch = Batch::new();
+        let fx = Fx::default();
+        let mut read = Drives::free(&[("h/s", Some(h)), ("d/s", Some(12 * GB)), ("e/s", Some(e))]);
+        read.only_when_needed = true;
+        for (take, bytes) in KEPT {
+            let folder = PathBuf::from(format!("{volume}/older/{take}"));
+            read.finished
+                .push((folder.clone(), if volume == "h" { "h" } else { "e" }));
+            read.takes.insert(folder, bytes);
+        }
+        let router = batch.router(read, &fx);
+        lock_or_recover(&batch.state).first_note(1, RouteNote::KeptNotCounted);
+        let look = router.look(1).check.expect("a hold");
+        assert!(matches!(look.decision, RoomDecision::Hold { .. }));
+        assert_eq!(look.volume("h"), volume);
+        let takes = KEPT.map(|(_, bytes)| (volume, bytes));
+        assert_eq!(deletes(&look, volume, &takes), vec![0], "on {volume}");
+    }
+}
+
+/// A hold for another drive sends its clip there at the clip's own size, so
+/// this batch's takes there don't raise what it asks for either.
+#[test]
+fn a_hold_for_another_drive_asks_for_no_clip_to_spare() {
+    let batch = Batch::with_a_take_on_e();
+    let fx = Fx::default();
+    let check = batch
+        .router(take_on_e(Some(10 * GB), 10 * GB), &fx)
+        .check(1);
+    let check = check.expect("the batch holds");
+    assert_eq!(check.waiting_on, e_drive());
+    assert_eq!(check.cleanup_pieces(), (vec![20 * GB], None));
+}
+
+/// The clip's own drive can't be read, e has the room, and the clip can't be
+/// sent before the game says it holds: the hold stays, with nothing for
+/// clean-up to delete on e. Room exports have claimed there is asked for.
+#[test]
+fn a_hold_for_a_drive_with_room_deletes_nothing_there() {
+    const KEPT: [(&str, u64); 2] = [("e", 30 * GB), ("e", 30 * GB)];
+    for (claimed, deleted) in [(0, vec![]), (390 * GB, vec![0])] {
+        let batch = Batch::new();
+        batch.clip_before_stops();
+        lock_or_recover(&batch.state).watching = Some(1);
+        let mut read = Drives::free(&[
+            ("h/s", None),
+            ("d/s", Some(12 * GB)),
+            ("e/s", Some(400 * GB)),
+        ]);
+        read.only_when_needed = true;
+        read.exports.insert("e", claimed);
+        let fx = Fx::default();
+        let look = batch.router(read, &fx).look(1).check.expect("a hold");
+        assert_eq!(look.waiting_on, e_drive());
+        assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
+        assert!(!look.resume(), "not let go toward h");
+        assert_eq!(deletes(&look, "e", &KEPT), deleted, "{claimed} claimed");
+    }
+}
+
+/// "Only when space is needed" and the clip's own drive can't be read: the
+/// hold goes up before any kept take is looked for (the fake fails if not),
+/// and its first look counts e's.
+#[test]
+fn an_unplugged_drive_holds_before_kept_takes_are_looked_for() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let read = |bytes| {
+        let mut read = keeping(0, 60 * GB - bytes, "e/older/b7", "e", bytes);
+        read.free[0].1 = None;
+        read
+    };
+    let mut at_check = read(50 * GB);
+    at_check.before_the_hold = true;
+    let check = batch.router(at_check, &fx).check(1);
+    let check = check.expect("a hold, not a batch going on");
+    assert_ne!(check.decision, RoomDecision::Continue);
+    assert!(fx.lines.borrow().is_empty(), "not sure yet: {:?}", fx.lines);
+    let renders = Cell::new(false);
+    let env = Watched::new(&batch, &fx, &renders, |look, _: &Batch| {
+        read(if look < 2 { 50 * GB } else { 0 })
+    });
+    env.run(&check);
+    let on_e = PathBuf::from("e/s/b1");
+    assert_eq!(*env.asked.borrow(), vec![(0, on_e.clone())]);
+    assert_eq!(*env.released.borrow(), vec![(2, on_e)]);
+    assert!(fx.lines.borrow()[0].contains("so the batch holds"));
+}
+
+/// The same with the clip before just stopped, so nothing may move: the hold
+/// goes up too.
+#[test]
+fn an_unplugged_drive_holds_for_kept_takes_after_the_clip_before_stopped() {
+    let batch = Batch::new();
+    batch.clip_before_stops();
+    let fx = Fx::default();
+    let mut read = keeping(0, 10 * GB, "e/older/b7", "e", 50 * GB);
+    read.free[0].1 = None;
+    read.before_the_hold = true;
+    let check = batch.router(read, &fx).check(1).expect("a hold");
+    // d has 12 GB free, e 10: which is right is for the first look to say.
+    assert!(check.waiting_on.is_some());
+    assert!(check.kept_uncounted);
+}
+
+/// Nothing kept makes the room after all: the first look lets the batch go,
+/// as for any unplugged drive with no room elsewhere.
+#[test]
+fn an_unplugged_drive_with_no_room_to_come_is_let_go_at_the_first_look() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let read = || {
+        let mut read = keeping(0, 10 * GB, "e/older/b7", "e", GB);
+        read.free[0].1 = None;
+        read
+    };
+    let check = batch.router(read(), &fx).check(1).expect("a hold");
+    let renders = Cell::new(false);
+    let env = Watched::new(&batch, &fx, &renders, |_, _: &Batch| read());
+    env.run(&check);
+    assert!(env.unmeasured.get());
+    assert_eq!(env.released.borrow().len(), 1);
+}
+
+/// A held batch, "Only when space is needed": h short with a kept take that
+/// would make the room, e short with `e_take` kept there. `h_gone`: the look
+/// h's take is gone from; `e_gone` likewise.
+fn held_with_kept_takes(
+    e_take: u64,
+    (h_gone, e_gone): (usize, usize),
+    clean_up: fn(usize, &str) -> MadeRoom,
+) -> (Vec<(usize, PathBuf)>, Option<(usize, Stuck)>) {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let read = |look: usize| {
+        let h_take = if look < h_gone { 50 * GB } else { 0 };
+        let e_left = if look < e_gone { e_take } else { 0 };
+        let mut read = keeping(
+            60 * GB - h_take,
+            10 * GB + e_take - e_left,
+            "h/older/a",
+            "h",
+            h_take,
+        );
+        read.finished.push((PathBuf::from("e/older/a"), "e"));
+        read.takes.insert(PathBuf::from("e/older/a"), e_left);
+        read
+    };
+    let check = batch.router(read(0), &fx).check(1).expect("a hold");
+    batch.clip_before_stops();
+    let renders = Cell::new(false);
+    let mut env = Watched::new(&batch, &fx, &renders, |look, batch: &Batch| {
+        lock_or_recover(&batch.state).held = true;
+        read(look)
+    });
+    env.clean_up = clean_up;
+    env.run(&check);
+    assert!(!env.unmeasured.get());
+    (env.released.take(), env.stopped.take())
+}
+
+const NEVER: usize = usize::MAX;
+
+/// h's take is deleted at the third ask (a file was open): the batch goes on.
+#[test]
+fn a_delete_that_works_at_a_later_ask_lets_the_batch_go() {
+    let (released, stopped) = held_with_kept_takes(0, (21, NEVER), |look, _| {
+        if look < 20 {
+            failed_on("h/older/a")
+        } else {
+            MadeRoom::Deleted { failed: vec![] }
+        }
+    });
+    assert_eq!(stopped, None);
+    assert_eq!(released, vec![(21, PathBuf::from("h/s/b1"))]);
+}
+
+/// h's take can't be deleted, and no other drive will have room: the batch
+/// stops because the clip can't fit, half a minute and 20 s in, rather than
+/// because nothing renders.
+#[test]
+fn a_delete_that_keeps_failing_stops_the_batch() {
+    let (released, stopped) =
+        held_with_kept_takes(0, (NEVER, NEVER), |_, _| failed_on("h/older/a"));
+    assert_eq!(released, vec![]);
+    let (look, why) = stopped.expect("it stops");
+    assert!(matches!(why, Stuck::CannotFit { .. }), "{why:?}");
+    assert!((50..60).contains(&look), "at {look}");
+}
+
+/// h's take can't be deleted and e's can: the hold turns to e before the
+/// minute a hold with nothing rendering lasts, and the clip records there.
+#[test]
+fn a_delete_that_keeps_failing_turns_the_hold_to_another_drive() {
+    let (released, stopped) =
+        held_with_kept_takes(50 * GB, (NEVER, 55), |_, volume| match volume {
+            "h" => failed_on("h/older/a"),
+            _ => MadeRoom::Deleted { failed: vec![] },
+        });
+    assert_eq!(stopped, None);
+    assert_eq!(released, vec![(55, PathBuf::from("e/s/b1"))]);
+}
+
+/// Neither h's nor e's take can be deleted: the hold waits for e once, never
+/// back and forth, and stops.
+#[test]
+fn deletes_that_fail_on_every_drive_stop_the_batch() {
+    let (released, stopped) = held_with_kept_takes(50 * GB, (NEVER, NEVER), |_, volume| {
+        failed_on(if volume == "h" {
+            "h/older/a"
+        } else {
+            "e/older/a"
+        })
+    });
+    assert_eq!(released, vec![]);
+    let (look, why) = stopped.expect("it stops");
+    assert!(matches!(why, Stuck::CannotFit { .. }), "{why:?}");
+    assert!(look < 120, "at {look}");
 }
 
 /// With takes kept after their clip, the one recording frees nothing.

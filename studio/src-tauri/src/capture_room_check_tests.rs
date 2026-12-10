@@ -136,7 +136,12 @@ fn measure(
     next: usize,
     drive: &FakeDrive,
 ) -> Option<Check> {
-    measure_room(state, blocks, next, None, KeptRoom::Count, drive)
+    let boundary = Boundary {
+        next,
+        recording: None,
+        kept: KeptRoom::Count,
+    };
+    measure_room(state, blocks, boundary, drive)
 }
 
 /// Takes 0 and 1 recorded and just handed over (their renders are coming).
@@ -240,15 +245,12 @@ fn the_take_the_caller_counts_as_recording_is_left_out() {
         folder: PathBuf::from("f/b1"),
         still_writes: 0,
     };
-    let check = measure_room(
-        &state,
-        &blocks,
-        2,
-        Some(&recording),
-        KeptRoom::Count,
-        &drive,
-    )
-    .expect("a check");
+    let boundary = Boundary {
+        next: 2,
+        recording: Some(&recording),
+        kept: KeptRoom::Count,
+    };
+    let check = measure_room(&state, &blocks, boundary, &drive).expect("a check");
     assert_eq!(check.reclaimable_bytes, 3 * GB);
     assert_eq!(*drive.walked.borrow(), vec![PathBuf::from("f/b0")]);
 }

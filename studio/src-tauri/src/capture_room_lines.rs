@@ -167,6 +167,9 @@ pub(super) fn hold_reason(check: &Check) -> String {
             format_short(short_bytes),
             format_gb(reclaimable_bytes),
         ),
+        RoomDecision::CannotFit { short_bytes } if check.kept_uncounted => {
+            crate::messages::capture::room_hold_short_before_kept(format_short(short_bytes))
+        }
         RoomDecision::CannotFit { short_bytes } => {
             crate::messages::capture::room_hold_short_past_takes(format_short(short_bytes))
         }

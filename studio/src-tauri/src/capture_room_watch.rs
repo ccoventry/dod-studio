@@ -17,7 +17,7 @@ const IDLE_HOLD_LIMIT: Duration = Duration::from_secs(60);
 
 /// How often a hold asks take clean-up again when nothing it plans by has
 /// changed: no take newly finished and free space didn't move (#1684).
-const REASK_EVERY: Duration = Duration::from_secs(10);
+pub(super) const REASK_EVERY: Duration = Duration::from_secs(10);
 
 /// Another capture drive a clip waits for (#1489).
 #[derive(Debug, Clone, PartialEq)]
@@ -34,9 +34,12 @@ pub(super) struct OtherDrive {
 pub(super) struct Check {
     /// `capture_room::decide` for the boundary.
     pub decision: RoomDecision,
-    /// `capture_room::resume_bytes`: what the drive must have free for a
-    /// held batch to go on. The one figure both the release and take
-    /// cleanup's room request use (#1684).
+    /// What the drive must have free for a held batch to go on: the one
+    /// figure both the release and take cleanup's room request use (#1684).
+    /// `capture_room::resume_bytes`, except that takes kept until needed
+    /// never raise it past `needed_bytes` (`room_check::measure_room`), and
+    /// that on another drive (`waiting_on`) it is what sends the clip there:
+    /// its own need and what exports have claimed.
     pub resume_bytes: u64,
     /// What the drive must have free for the clip to start: the clip, what
     /// the one recording still writes there, and the headroom.
@@ -57,6 +60,9 @@ pub(super) struct Check {
     /// drive's room (#1489, `route::boundary_check`), so its renders go
     /// first and take clean-up is asked there. `None`: the clip's own drive.
     pub waiting_on: Option<OtherDrive>,
+    /// It can't fit with the takes clean-up keeps until needed left out
+    /// (`KeptRoom::LeaveOut`): the hold's first look counts them.
+    pub kept_uncounted: bool,
 }
 
 impl Check {
@@ -72,13 +78,16 @@ impl Check {
         self.waiting_on.as_ref().map_or(own, |d| &d.volume)
     }
 
-    /// `capture_room::may_resume`: the batch may go on.
+    /// The batch may go on (`capture_room::may_resume`). Never on room on
+    /// another drive: the clip isn't sent there yet, and the batch would go on
+    /// toward its own.
     pub(super) fn resume(&self) -> bool {
-        self.free_bytes >= self.resume_bytes
+        self.waiting_on.is_none() && self.free_bytes >= self.resume_bytes
     }
 
     /// What resuming waits for on top of the clip's own room: up to one
-    /// more clip's worth, while the takes there can still free it.
+    /// more clip's worth, while the takes there can still free it, or what
+    /// exports have claimed on another drive.
     pub(super) fn resume_extra_bytes(&self) -> u64 {
         self.resume_bytes.saturating_sub(self.needed_bytes)
     }

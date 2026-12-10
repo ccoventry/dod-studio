@@ -257,6 +257,7 @@ impl State {
     fn start_watch(&mut self, next: usize) {
         self.watching = Some(next);
         self.slipped.clear();
+        self.kept.start_hold();
     }
 
     /// The blocks that started during the watch since the last call.
@@ -957,23 +958,18 @@ impl WatchEnv for CaptureRoom {
     /// `take_cleanup_manager::make_room` itself does nothing unless take
     /// cleanup waits for need to delete.
     fn make_room(&self, next: usize, check: &Check, said: Option<Shortfall>) -> Asked {
-        use crate::take_cleanup_manager::{MadeRoom, ShortReport};
-        let made = crate::take_cleanup_manager::make_room(
+        use crate::take_cleanup_manager::{RoomFor, ShortReport, make_room};
+        let blocks = self.blocks();
+        let block = &blocks[next];
+        let made = make_room(
             &self.app,
-            crate::take_cleanup_manager::RoomFor::Capture,
-            space_need(check, &self.blocks()[next].folder),
+            RoomFor::Capture,
+            space_need(check, &block.folder),
             Some(&self.cancel),
             ShortReport::UnlessSaid(said),
             |_, _, _| {},
         );
-        match made {
-            MadeRoom::Short(fall) => Asked::Short(fall),
-            MadeRoom::Deleted { failed } => {
-                self.lock().kept.note_failed(&failed);
-                Asked::Other
-            }
-            MadeRoom::Nothing => Asked::Other,
-        }
+        self.lock().kept.asked(check.volume(&block.volume), made)
     }
 
     /// The room volume clears before the hold lifts, so a hold starting

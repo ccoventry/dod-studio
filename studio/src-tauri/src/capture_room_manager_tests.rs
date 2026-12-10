@@ -321,6 +321,7 @@ fn check(needed_bytes: u64, free_bytes: u64) -> Check {
         reclaimable_bytes: 0,
         finished_takes: 0,
         waiting_on: None,
+        kept_uncounted: false,
     }
 }
 
@@ -577,7 +578,20 @@ fn the_holding_line_words_why_it_holds() {
         past,
         crate::messages::capture::room_hold_short_past_takes("2.0 GB")
     );
-    for line in [hold, past, reason(RoomDecision::Continue)] {
+    // "Only when space is needed": the takes it leaves out count next.
+    let before_kept = hold_reason(&Check {
+        decision: RoomDecision::CannotFit {
+            short_bytes: 2 * GB,
+        },
+        kept_uncounted: true,
+        ..check(2, 1)
+    });
+    assert_eq!(
+        before_kept,
+        crate::messages::capture::room_hold_short_before_kept("2.0 GB")
+    );
+    assert!(before_kept.contains("finished takes kept there"));
+    for line in [hold, past, before_kept, reason(RoomDecision::Continue)] {
         let full =
             crate::messages::capture::room_holding_after_clip(2, "17.1 GB", "16.3 GB", &line);
         assert!(

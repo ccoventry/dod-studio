@@ -27,7 +27,7 @@
 //! wait on the state lock. Only the re-check that the clip hasn't started and
 //! the rewrite of the link itself run under it.
 
-use super::room_check::{KeptRoom, RecordingClip, RoomDrive, measure_room};
+use super::room_check::{Boundary, KeptRoom, RecordingClip, RoomDrive, measure_room};
 use super::watch::{Check, Look, OtherDrive};
 use super::{RoomBlock, State, clip_estimate};
 use crate::capture_manager::CaptureManifest;
@@ -191,10 +191,9 @@ pub(super) fn boundary_check(
 }
 
 /// `there`, the check on the drive a clip waits for, as a hold that ends
-/// only when the clip is sent there: never `Continue`, and never so roomy
-/// that the watcher lets the batch go on toward the clip's own drive (the
-/// exports claimed there can make a drive with free space unfit; the
-/// holding line words that case by its free space, `lines::hold_reason`).
+/// only when the clip is sent there ([`Check::resume`]): never `Continue`,
+/// also when that drive has the free space (exports claimed part of it, or the
+/// clip can't be sent yet; `lines::hold_reason` words that case).
 fn hold_for(mut there: Check) -> Check {
     if there.decision == RoomDecision::Continue {
         there.decision = RoomDecision::Hold {
@@ -202,7 +201,6 @@ fn hold_for(mut there: Check) -> Check {
             reclaimable_bytes: there.reclaimable_bytes,
         };
     }
-    there.resume_bytes = there.resume_bytes.max(there.free_bytes.saturating_add(1));
     there
 }
 
@@ -222,6 +220,24 @@ impl Candidate {
     fn fits_later(&self) -> bool {
         !matches!(self.check.decision, RoomDecision::CannotFit { .. })
     }
+}
+
+/// The drive a clip no drive has room for now waits for: the first that will
+/// have it. Else, while the takes clean-up keeps aren't counted yet
+/// ([`Check::kept_uncounted`]), the one least short: they may make the room,
+/// and the hold's first look tells.
+fn waited_for(candidates: &[Option<Candidate>]) -> Option<(usize, &Candidate)> {
+    let there = || {
+        candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| Some((i, c.as_ref()?)))
+    };
+    there().find(|(_, c)| c.fits_later()).or_else(|| {
+        there()
+            .filter(|(_, c)| c.check.kept_uncounted)
+            .min_by_key(|(_, c)| c.check.needed_bytes.saturating_sub(c.check.free_bytes))
+    })
 }
 
 /// What changing a clip's drive does outside the batch's own state.
@@ -398,17 +414,29 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     /// clip recording only takes room from the drive it records to.
     ///
     /// With "Only when space is needed", a clip that doesn't fit holds on its
-    /// own drive and the hold's first look goes on from here: finding what
-    /// clean-up would delete can take seconds, and until the hold is up the
-    /// next clip can start without room.
+    /// own drive (for another, when its own can't be read) and the hold's
+    /// first look goes on from here: finding what clean-up would delete can
+    /// take seconds, and until the hold is up the next clip can start without
+    /// room.
     pub(super) fn check(&self, next: usize) -> Option<Check> {
-        let recording = next.checked_sub(1).and_then(|r| self.recording_clip(r));
-        let own = self.own_check(next, recording.as_ref(), KeptRoom::LeaveOut);
-        let cannot_fit = own
-            .as_ref()
-            .is_some_and(|c| matches!(c.decision, RoomDecision::CannotFit { .. }));
-        if cannot_fit && self.drive.policy().makes_room() {
+        let check = self.check_before_the_hold(next);
+        if check.as_ref().is_some_and(|c| c.kept_uncounted) {
             lock_or_recover(self.state).first_note(next, RouteNote::KeptNotCounted);
+        }
+        check
+    }
+
+    /// [`Router::check`]'s answer, without looking for the takes clean-up
+    /// keeps.
+    fn check_before_the_hold(&self, next: usize) -> Option<Check> {
+        let recording = next.checked_sub(1).and_then(|r| self.recording_clip(r));
+        let boundary = Boundary {
+            next,
+            recording: recording.as_ref(),
+            kept: KeptRoom::LeaveOut,
+        };
+        let own = self.own_check(boundary);
+        if own.as_ref().is_some_and(|c| c.kept_uncounted) {
             return own;
         }
         let when = When::AtCheck {
@@ -420,7 +448,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         if Reason::to_look_elsewhere(when, own.as_ref()) == Some(Reason::NeverFits) {
             lock_or_recover(self.state).first_note(next, RouteNote::NeverFits);
         }
-        boundary_check(own, when, |reason| self.elsewhere(next, recording, reason))
+        boundary_check(own, when, |reason| self.elsewhere(boundary, reason))
     }
 
     /// One look of the hold's watcher at the boundary before block `next`:
@@ -459,7 +487,11 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             .clone()
             .filter(|clip| blocks.get(next).is_some_and(|b| b.volume == clip.volume))
             .map(still_writes);
-        let own = self.own_check(next, here.as_ref(), KeptRoom::Count);
+        let own = self.own_check(Boundary {
+            next,
+            recording: here.as_ref(),
+            kept: KeptRoom::Count,
+        });
         if finishes_check && let Some(own) = &own {
             let when = When::AtCheck {
                 recording_frees: here
@@ -477,22 +509,20 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             settling,
             check: boundary_check(own, when, |reason| {
                 let recording = here.or_else(|| recording.map(still_writes));
-                self.elsewhere(next, recording, reason)
+                let boundary = Boundary {
+                    next,
+                    recording: recording.as_ref(),
+                    kept: KeptRoom::Count,
+                };
+                self.elsewhere(boundary, reason)
             }),
         }
     }
 
-    /// Block `next`'s room on its own drive as it stands, with `recording`
-    /// as for [`Router::elsewhere`]; `None` when it can't be read, or after
-    /// the last block.
-    fn own_check(
-        &self,
-        next: usize,
-        recording: Option<&RecordingClip>,
-        kept: KeptRoom,
-    ) -> Option<Check> {
-        let blocks = self.snapshot();
-        measure_room(self.state, &blocks, next, recording, kept, &self.drive)
+    /// The next clip's room on its own drive as it stands; `None` when it
+    /// can't be read, or after the last block.
+    fn own_check(&self, boundary: Boundary) -> Option<Check> {
+        measure_room(self.state, &self.snapshot(), boundary, &self.drive)
     }
 
     /// What `recording`'s take frees on `volume` once it is rendered and
@@ -521,16 +551,12 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         })
     }
 
-    /// Block `next` can't record to its own drive: sends it to the capture
-    /// drive with the most room for it now ([`pick_drive`]), trying the
-    /// next when one fails. `recording`: the clip recording now. `reason`:
-    /// why it looks, for the log lines.
-    pub(super) fn elsewhere(
-        &self,
-        next: usize,
-        recording: Option<RecordingClip>,
-        reason: Reason,
-    ) -> Elsewhere {
+    /// The clip after `boundary` can't record to its own drive: sends it to
+    /// the capture drive with the most room for it now ([`pick_drive`]),
+    /// trying the next when one fails. `reason`: why it looks, for the log
+    /// lines.
+    pub(super) fn elsewhere(&self, boundary: Boundary, reason: Reason) -> Elsewhere {
+        let next = boundary.next;
         let blocks = self.snapshot();
         let Some(block) = blocks.get(next) else {
             return Elsewhere::Stays;
@@ -539,7 +565,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             return Elsewhere::Stays;
         }
         let current = self.drives.iter().position(|d| d.volume == block.volume);
-        let mut candidates = self.candidates(&blocks, next, current, recording.as_ref());
+        let mut candidates = self.candidates(&blocks, boundary, current);
         if !lock_or_recover(self.state).may_move(next, self.cancel) {
             return self.once_held(next, &candidates);
         }
@@ -553,15 +579,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             };
             match self.move_to(next, to, room, reason) {
                 Ok(()) => {
-                    let moved = self.snapshot();
-                    return Elsewhere::Moved(measure_room(
-                        self.state,
-                        &moved,
-                        next,
-                        recording.as_ref(),
-                        KeptRoom::Count,
-                        &self.drive,
-                    ));
+                    return Elsewhere::Moved(self.own_check(boundary));
                 }
                 Err(NotMoved::Refused) => return self.once_held(next, &candidates),
                 Err(NotMoved::Failed(e)) => {
@@ -580,17 +598,17 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         }
     }
 
-    /// Each capture drive's room for block `next`, measured as its own
+    /// Each capture drive's room for the next clip, measured as its own
     /// check would there (`measure_room` on the blocks as they would be),
     /// with the state unlocked; `None` for its own drive (`current`), one
     /// that can't be read, and one that failed for it before.
     fn candidates(
         &self,
         blocks: &[RoomBlock],
-        next: usize,
+        boundary: Boundary,
         current: Option<usize>,
-        recording: Option<&RecordingClip>,
     ) -> Vec<Option<Candidate>> {
+        let next = boundary.next;
         let failed: Vec<bool> = {
             let state = lock_or_recover(self.state);
             (0..self.drives.len())
@@ -605,14 +623,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                     return None;
                 }
                 let there = moved_blocks(blocks, next, drive)?;
-                let mut check = measure_room(
-                    self.state,
-                    &there,
-                    next,
-                    recording,
-                    KeptRoom::Count,
-                    &self.drive,
-                )?;
+                let mut check = measure_room(self.state, &there, boundary, &self.drive)?;
                 check.waiting_on = Some(OtherDrive {
                     folder: there[next].folder.clone(),
                     volume: drive.volume.clone(),
@@ -620,8 +631,9 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                 if let RoomDecision::CannotFit { short_bytes } = check.decision {
                     let reclaimable_bytes = check
                         .reclaimable_bytes
-                        .saturating_add(self.recording_frees(recording, &drive.volume));
+                        .saturating_add(self.recording_frees(boundary.recording, &drive.volume));
                     if short_bytes <= reclaimable_bytes {
+                        check.kept_uncounted = false;
                         check.reclaimable_bytes = reclaimable_bytes;
                         check.decision = RoomDecision::Hold {
                             short_bytes,
@@ -629,12 +641,15 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                         };
                     }
                 }
+                // Enough to send the clip there, with none to spare, is all a
+                // hold for this drive waits for and asks clean-up for.
+                check.resume_bytes = check
+                    .needed_bytes
+                    .saturating_add(self.drive.exports_reserved_on(&drive.volume));
                 Some(Candidate {
                     room: DriveRoom {
                         free_bytes: check.free_bytes,
-                        needed_bytes: check
-                            .needed_bytes
-                            .saturating_add(self.drive.exports_reserved_on(&drive.volume)),
+                        needed_bytes: check.resume_bytes,
                     },
                     check,
                 })
@@ -652,13 +667,13 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         }
         pick_drive(None, &rooms(candidates))
             .and_then(|to| candidates[to].as_ref())
-            .or_else(|| candidates.iter().flatten().find(|c| c.fits_later()))
+            .or_else(|| waited_for(candidates).map(|(_, c)| c))
             .map_or(Elsewhere::Stays, |c| Elsewhere::Later(c.check.clone()))
     }
 
     /// No drive has room for block `next` now: [`Elsewhere::Later`] when
-    /// one will once renders free it, else [`Elsewhere::Stays`]. A line once
-    /// per clip says which, only when the clip can't record to its own drive
+    /// one will, or may ([`waited_for`]), else [`Elsewhere::Stays`]. A line
+    /// once per clip says which, once it is sure, and only when the clip can't record to its own drive
     /// (`reason` not [`Reason::Short`]: an ordinary hold's own lines say what
     /// it waits for) and the batch has another capture drive.
     fn nowhere(
@@ -670,12 +685,8 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     ) -> Elsewhere {
         let from = super::lines::drive_label(&block.folder);
         let says = reason != Reason::Short && self.drives.len() > 1;
-        let later = candidates.iter().enumerate().find_map(|(i, c)| {
-            c.as_ref()
-                .filter(|c| c.fits_later())
-                .map(|c| (i, c.check.clone()))
-        });
-        if let Some((i, there)) = later {
+        if let Some((i, there)) = waited_for(candidates) {
+            let says = says && there.fits_later();
             if says && lock_or_recover(self.state).first_note(next, RouteNote::Later) {
                 let to = super::lines::drive_label(&self.drives[i].root);
                 self.effects.log(&if reason == Reason::Unreadable {
@@ -688,7 +699,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                     crate::messages::capture::room_clip_waits_for_drive(next + 1, &from, &to)
                 });
             }
-            return Elsewhere::Later(there);
+            return Elsewhere::Later(there.check.clone());
         }
         if says && lock_or_recover(self.state).first_note(next, RouteNote::NoDrive) {
             let roomiest = candidates

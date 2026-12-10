@@ -82,8 +82,7 @@ pub const QUEUE_GRACE: Duration = Duration::from_secs(120);
 /// With "Only when space is needed" a finished take stays until it is asked
 /// for, so its age says nothing: past this, a caller about to call a clip
 /// one that can't fit asks what clean-up would delete and counts that
-/// ([`PendingTake::kept`], #1489). There this is how long a take clean-up
-/// failed to delete still counts, while it is tried again.
+/// ([`PendingTake::kept`], #1489).
 pub const FINISHED_GRACE: Duration = Duration::from_secs(60);
 
 /// What is known about one take's render, for [`render_coming`].

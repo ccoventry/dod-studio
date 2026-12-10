@@ -292,8 +292,8 @@ pub(crate) fn busy_refusal(take_folder: &str, statuses: &[&str]) -> Option<Strin
         .then(|| crate::messages::take_is_queued_or_rendering(take_folder))
 }
 
-/// The takes being deleted now (`folder_key`s), from just before their rows
-/// leave the Render tab until their delete returns. Render While Capturing
+/// The takes being deleted now or next (`folder_key`s), from before their
+/// rows leave the Render tab until their delete returns. Render While Capturing
 /// counts their space as coming back: with no rows left they otherwise look
 /// like takes no render will ever delete, and a held batch could stop just
 /// as they went (#1438).
@@ -318,6 +318,17 @@ impl Drop for Deleting {
             list.swap_remove(i);
         }
     }
+}
+
+/// `takes`, each on [`DELETING`] until its own turn is over. All at once: a
+/// take behind a few slow deletes waits longer than a finished one counts on
+/// being deleted (`FINISHED_GRACE`), and a capture would send its next clip to
+/// another drive just before the space came back (#1489).
+fn all_deleting(takes: Vec<String>) -> Vec<(Deleting, String)> {
+    takes
+        .into_iter()
+        .map(|take| (Deleting::start(Path::new(&take)), take))
+        .collect()
 }
 
 /// Whether a take in `folder` (a capture block's folder, or the take's own)
@@ -387,6 +398,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
         return;
     };
     let app = app.clone();
+    let going = all_deleting(finished_takes);
     tokio::task::spawn_blocking(move || {
         let render = app.state::<RenderManager>();
         let dirs = capture_dirs(&app.state::<SettingsManager>());
@@ -398,13 +410,13 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
         } else {
             "deleting"
         };
-        let total = finished_takes.len();
-        for (i, folder) in finished_takes.iter().enumerate() {
+        let total = going.len();
+        for (i, (_deleting, folder)) in going.into_iter().enumerate() {
             if report {
                 progress.report(step, i, total);
             }
-            let path = Path::new(folder);
-            if !all_jobs_finished(&render.take_statuses(folder)) {
+            let path = Path::new(&folder);
+            if !all_jobs_finished(&render.take_statuses(&folder)) {
                 continue;
             }
             let history = native::hlcr::take_meta::read_history(path);
@@ -425,7 +437,6 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                 ));
                 continue;
             }
-            let _deleting = Deleting::start(path);
             if let Err(e) = take_out_of_list(&app, &render, path) {
                 log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
                     path.display(),
@@ -554,6 +565,31 @@ fn end_report(short: bool, shown: bool, say_short: bool) -> EndReport {
     }
 }
 
+/// Deletes the takes [`make_room`] chose, in order, each on [`DELETING`] while
+/// it goes; returns the ones that could not be deleted. `go_on(i)` is asked
+/// before take `i`: false stops there. `take_out` takes its rows out of the
+/// Render tab: false keeps the take (queued again meanwhile). `delete` deletes
+/// it: false when it couldn't.
+fn delete_chosen(
+    chosen: &[TakeDeletion],
+    mut go_on: impl FnMut(usize) -> bool,
+    mut take_out: impl FnMut(&Path) -> bool,
+    mut delete: impl FnMut(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let mut failed = Vec::new();
+    for (i, plan) in chosen.iter().enumerate() {
+        if !go_on(i) {
+            break;
+        }
+        let folder = &plan.take_folder;
+        let _deleting = Deleting::start(folder);
+        if take_out(folder) && !delete(folder) {
+            failed.push(folder.clone());
+        }
+    }
+    failed
+}
+
 /// Before a job: with "Only when space is needed", deletes the oldest finished
 /// takes on the drive that needs them until every piece of `need` fits on a
 /// drive of its own. Blocking.
@@ -661,36 +697,42 @@ pub(crate) fn make_room(
     };
 
     let total = chosen.len();
-    let mut failed = Vec::new();
-    for (i, plan) in chosen.iter().enumerate() {
-        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            log_markdown(&crate::messages::take_cleanup::take_cleanup_room_cancelled(
-                why.job(),
-                i,
-                total,
-            ));
-            break;
-        }
-        if progress.report("deleting", i, total) {
-            on_step(&crate::messages::making_room_deleting(i, total), i, total);
-        }
-        let _deleting = Deleting::start(&plan.take_folder);
-        if let Err(e) = take_out_of_list(app, &render, &plan.take_folder) {
-            log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
-                plan.take_folder.display(),
-                e,
-            ));
-            continue;
-        }
-        stop_take_pictures(app, &plan.take_folder);
-        let outcome = delete_take_permanently(&plan.take_folder, &dirs);
-        if outcome.is_err() {
-            failed.push(plan.take_folder.clone());
-        }
-        done.record(why, AfterFinish::Delete, &plan.take_folder, outcome, |s| {
-            session_in_use(app, s)
-        });
-    }
+    let failed = delete_chosen(
+        &chosen,
+        |i| {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                log_markdown(&crate::messages::take_cleanup::take_cleanup_room_cancelled(
+                    why.job(),
+                    i,
+                    total,
+                ));
+                return false;
+            }
+            if progress.report("deleting", i, total) {
+                on_step(&crate::messages::making_room_deleting(i, total), i, total);
+            }
+            true
+        },
+        |folder| {
+            let out = take_out_of_list(app, &render, folder);
+            if let Err(e) = &out {
+                log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
+                    folder.display(),
+                    e,
+                ));
+            }
+            out.is_ok()
+        },
+        |folder| {
+            stop_take_pictures(app, folder);
+            let outcome = delete_take_permanently(folder, &dirs);
+            let deleted = outcome.is_ok();
+            done.record(why, AfterFinish::Delete, folder, outcome, |s| {
+                session_in_use(app, s)
+            });
+            deleted
+        },
+    );
     done.log_tidied();
     // The job's own space check runs next, within the free-space cache's 2 s,
     // and would still see the deleted takes' bytes as taken.
@@ -726,6 +768,78 @@ mod tests {
             assert!(!deleting_under(&block.with_file_name("clip_b1")));
         }
         assert!(!deleting_under(&block));
+    }
+
+    /// #1489: a take waiting its turn behind a slow delete reads as deleting
+    /// from the start, and no longer once its own turn is over.
+    #[test]
+    fn takes_waiting_behind_a_delete_read_as_deleting_too() {
+        let block = |n: &str| std::env::temp_dir().join("dod_test_waiting_1489").join(n);
+        let (first, second) = (block("clip_b0"), block("clip_b1"));
+        let take = |b: &Path| b.join("take0000").to_string_lossy().into_owned();
+        let mut going = all_deleting(vec![take(&first), take(&second)]).into_iter();
+        let deleting = going.next();
+        assert!(deleting_under(&first) && deleting_under(&second));
+        drop(deleting);
+        assert!(!deleting_under(&first) && deleting_under(&second));
+        drop(going);
+        assert!(!deleting_under(&second));
+    }
+
+    fn chosen(names: &[&str]) -> Vec<TakeDeletion> {
+        names
+            .iter()
+            .map(|name| TakeDeletion {
+                take_folder: PathBuf::from("dod_test_chosen_1489").join(name),
+                take_key: String::new(),
+                recycle: vec![],
+                size_bytes: 1,
+                removes_block: false,
+                record: None,
+                session_folder: None,
+            })
+            .collect()
+    }
+
+    /// #1489: the room that didn't come is the takes whose delete failed. One
+    /// queued to render again is kept, not failed, and never deleted.
+    #[test]
+    fn only_a_take_whose_delete_failed_is_reported_failed() {
+        let takes = chosen(&["gone", "queued", "locked"]);
+        let mut tried = Vec::new();
+        let failed = delete_chosen(
+            &takes,
+            |_| true,
+            |folder| !folder.ends_with("queued"),
+            |folder| {
+                assert!(deleting_under(folder));
+                tried.push(folder.to_path_buf());
+                !folder.ends_with("locked")
+            },
+        );
+        assert_eq!(failed, vec![takes[2].take_folder.clone()]);
+        assert_eq!(
+            tried,
+            vec![takes[0].take_folder.clone(), takes[2].take_folder.clone()]
+        );
+        assert!(!deleting_under(&takes[2].take_folder));
+    }
+
+    /// A cancel stops before the next take: the ones not tried aren't failed.
+    #[test]
+    fn a_cancel_stops_before_the_next_take() {
+        let takes = chosen(&["a", "b", "c"]);
+        let mut tried = 0;
+        let failed = delete_chosen(
+            &takes,
+            |i| i < 1,
+            |_| true,
+            |_| {
+                tried += 1;
+                false
+            },
+        );
+        assert_eq!((failed.len(), tried), (1, 1));
     }
 
     /// #1684: a plan that deletes nothing takes down only a bar its search

@@ -1,4 +1,5 @@
-use super::super::room_check::{KeptRoom, measure_room};
+use super::super::room_check::{Boundary, KeptRoom, measure_room};
+use super::super::watch::Check;
 use super::super::{ClipFigure, RoomBlock};
 use super::*;
 use crate::render_manager::TakeRender;
@@ -38,13 +39,29 @@ impl<'a> Kept<'a> {
     }
 
     fn decide(&self) -> RoomDecision {
-        self.decide_with(KeptRoom::Count)
+        self.check(KeptRoom::Count).decision
     }
 
-    fn decide_with(&self, kept: KeptRoom) -> RoomDecision {
-        measure_room(self.state, &blocks(), 1, None, kept, self)
-            .expect("a check")
-            .decision
+    fn check(&self, kept: KeptRoom) -> Check {
+        let boundary = Boundary {
+            next: 1,
+            recording: None,
+            kept,
+        };
+        measure_room(self.state, &blocks(), boundary, self).expect("a check")
+    }
+
+    /// Clean-up was asked for room on `volume` and failed on `failed`.
+    fn asked(&self, volume: &str, failed: &[&str]) {
+        let made = MadeRoom::Deleted {
+            failed: failed.iter().map(PathBuf::from).collect(),
+        };
+        let asked = lock_or_recover(self.state).kept.asked(volume, made);
+        assert_eq!(asked, Asked::Other);
+    }
+
+    fn wait(&self, by: Duration) {
+        lock_or_recover(self.state).kept.age(by);
     }
 }
 
@@ -136,7 +153,8 @@ fn hold(reclaimable_bytes: u64) -> RoomDecision {
 }
 
 /// Finished takes of older batches count on their own drive only, sized no
-/// further than the clip and one to spare need (9 GB).
+/// further than the clip needs (4 GB). The hold waits for, and asks clean-up
+/// for, that clip alone: none goes for a clip to spare.
 #[test]
 fn older_finished_takes_on_the_drive_count_until_there_is_enough() {
     let state = Mutex::new(State::default());
@@ -149,11 +167,11 @@ fn older_finished_takes_on_the_drive_count_until_there_is_enough() {
             ("F:/old/d", "f", 6 * GB),
         ],
     );
-    assert_eq!(drive.decide(), hold(12 * GB));
-    assert_eq!(
-        *drive.sized.borrow(),
-        vec![PathBuf::from("F:/old/b"), PathBuf::from("F:/old/c")]
-    );
+    let check = drive.check(KeptRoom::Count);
+    assert_eq!(check.decision, hold(6 * GB));
+    assert_eq!(check.resume_bytes, check.needed_bytes);
+    assert_eq!(check.cleanup_pieces(), (vec![5 * GB], None));
+    assert_eq!(*drive.sized.borrow(), vec![PathBuf::from("F:/old/b")]);
 }
 
 /// Nothing kept there, or a take the delete would refuse: it can't fit.
@@ -164,15 +182,23 @@ fn a_take_clean_up_would_refuse_is_no_room() {
     let state = Mutex::new(State::default());
     let refused = Kept::new(&state, &[("F:/old/b", "f", 0)]);
     assert_eq!(refused.decide(), CANNOT_FIT);
+    // This batch's own, whose size is already known.
+    let state = recorded_long_ago();
+    let refused = Kept::new(&state, &[("F:/s/b0/take0000", "f", 0)]);
+    assert_eq!(refused.decide(), CANNOT_FIT);
+    assert_eq!(refused.sized.borrow().len(), 1, "asked, and refused");
 }
 
-/// Before the hold is up the walk is left out.
+/// Before the hold is up the walk is left out, and the check says so.
 #[test]
 fn a_check_that_leaves_kept_takes_out_never_looks_for_them() {
     let state = Mutex::new(State::default());
     let drive = Kept::new(&state, &[("F:/old/b", "f", 6 * GB)]);
-    assert_eq!(drive.decide_with(KeptRoom::LeaveOut), CANNOT_FIT);
+    let check = drive.check(KeptRoom::LeaveOut);
+    assert_eq!(check.decision, CANNOT_FIT);
+    assert!(check.kept_uncounted);
     assert_eq!(drive.walks.get(), 0);
+    assert!(!drive.check(KeptRoom::Count).kept_uncounted);
 }
 
 /// One walk serves the looks of the next seconds; then the folders are
@@ -185,9 +211,7 @@ fn the_list_of_kept_takes_is_used_for_a_while_then_made_again() {
     drive.kept.borrow_mut().push(("F:/old/b", "f", 6 * GB));
     assert_eq!(drive.decide(), CANNOT_FIT);
     assert_eq!(drive.walks.get(), 1);
-    if let Some((at, _)) = lock_or_recover(&state).kept.listed.as_mut() {
-        *at = at.checked_sub(LIST_AGAIN).expect("a clock that old");
-    }
+    drive.wait(REASK_EVERY);
     assert_eq!(drive.decide(), hold(6 * GB));
     assert_eq!(drive.walks.get(), 2);
 }
@@ -221,8 +245,8 @@ fn a_finished_take_whose_row_was_cleared_still_counts() {
     assert_eq!(failed.decide(), CANNOT_FIT);
 }
 
-/// A finished take of this batch the check already counted isn't added again as a
-/// kept one: 3 GB can't make up 4, twice 3 would.
+/// A finished take of this batch the check already counted isn't added again
+/// as a kept one (3 GB can't make up 4, twice 3 would), nor sized again.
 #[test]
 fn a_take_already_counted_is_not_counted_again_as_kept() {
     let mut state = State {
@@ -237,19 +261,72 @@ fn a_take_already_counted_is_not_counted_again_as_kept() {
     drive.raw = 3 * GB;
     assert_eq!(drive.decide(), CANNOT_FIT);
     assert_eq!(drive.walks.get(), 1);
+    assert!(drive.sized.borrow().is_empty());
+}
+
+/// b is the oldest, c the next: both on F:, either enough for the clip.
+fn two_kept(state: &Mutex<State>) -> Kept<'_> {
+    Kept::new(
+        state,
+        &[("F:/old/b", "f", 6 * GB), ("F:/old/c", "f", 6 * GB)],
+    )
 }
 
 /// The first failure is the one that counts, however often clean-up tries.
+/// Clean-up never gets past it, so the take behind it is no room either.
 #[test]
 fn a_failed_delete_counts_from_its_first_try() {
     let state = Mutex::new(State::default());
-    let drive = Kept::new(&state, &[("F:/old/b", "f", 6 * GB)]);
-    let folder = PathBuf::from("f:/OLD/b");
-    lock_or_recover(&state).kept.note_failed([&folder]);
+    let drive = two_kept(&state);
+    drive.asked("f", &["f:/OLD/b"]);
     assert_eq!(drive.decide(), hold(6 * GB), "it is tried again");
-    lock_or_recover(&state)
-        .kept
-        .failed_ago("F:/old/b", FINISHED_GRACE);
-    lock_or_recover(&state).kept.note_failed([&folder]);
+    drive.wait(FAILED_GRACE);
+    drive.asked("f", &["f:/OLD/b"]);
+    assert_eq!(drive.decide(), CANNOT_FIT);
+}
+
+/// A take counts again once clean-up no longer fails on it: an ask there got
+/// by without it. One for another drive says nothing about it.
+#[test]
+fn a_delete_that_stopped_failing_counts_again() {
+    let state = Mutex::new(State::default());
+    let drive = two_kept(&state);
+    drive.asked("f", &["F:/old/b"]);
+    drive.wait(Duration::from_secs(600));
+    drive.asked("g", &["G:/old/a"]);
+    assert_eq!(drive.decide(), CANNOT_FIT, "G: was asked, not F:");
+    drive.asked("f", &[]);
+    assert_eq!(drive.decide(), hold(6 * GB));
+}
+
+/// A take that failed in an earlier hold gets another chance in the next one:
+/// the file may have been closed meanwhile, with no ask since to tell.
+#[test]
+fn a_new_hold_counts_a_take_that_failed_before() {
+    let state = Mutex::new(State::default());
+    let drive = two_kept(&state);
+    drive.asked("f", &["F:/old/b"]);
+    drive.wait(Duration::from_secs(600));
+    assert_eq!(drive.decide(), CANNOT_FIT);
+    lock_or_recover(&state).start_watch(1);
+    assert_eq!(drive.decide(), hold(6 * GB));
+}
+
+/// What the watch hears: a shortfall as it is, anything else as nothing to
+/// say, and neither a shortfall nor room already there clears a failure.
+#[test]
+fn an_ask_that_tried_nothing_leaves_the_failures() {
+    let state = Mutex::new(State::default());
+    let drive = two_kept(&state);
+    drive.asked("f", &["F:/old/b"]);
+    drive.wait(FAILED_GRACE);
+    let fall = crate::take_cleanup_manager::Shortfall {
+        needed_bytes: 2,
+        available_bytes: 1,
+        moved_takes: 0,
+    };
+    let asked = |made| lock_or_recover(&state).kept.asked("f", made);
+    assert_eq!(asked(MadeRoom::Short(fall)), Asked::Short(fall));
+    assert_eq!(asked(MadeRoom::Nothing), Asked::Other);
     assert_eq!(drive.decide(), CANNOT_FIT);
 }

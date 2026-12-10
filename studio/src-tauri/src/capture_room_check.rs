@@ -9,7 +9,7 @@
 //! boundaries were handled late. What the walk needs is copied out under the
 //! lock, and only what it found about finished renders goes back in.
 
-use super::kept::{Counted, KeptTake, count_kept};
+use super::kept::{Counted, KeptTake, Wanted, count_kept};
 use super::watch::Check;
 use super::{GONE_BELOW_BYTES, RoomBlock, State, TakeFacts, clip_estimate, pending_take};
 use crate::render_manager::TakeRender;
@@ -79,6 +79,16 @@ pub(super) enum KeptRoom {
     Count,
     /// Finding them can take seconds: not before the hold is up.
     LeaveOut,
+}
+
+/// The clip boundary a check measures.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Boundary<'a> {
+    /// The block after it.
+    pub next: usize,
+    /// The clip recording before it, if any.
+    pub recording: Option<&'a RecordingClip>,
+    pub kept: KeptRoom,
 }
 
 /// What a check copies out of the state before it walks the drive.
@@ -162,14 +172,16 @@ impl State {
     }
 }
 
-/// The decision for the boundary before block `next`, with what `recording`
-/// still writes to its drive to come. `None` after the last block, or when
-/// the drive's free space can't be read. A clip with no figure at all
+/// The decision for `boundary`, with what its recording clip still writes to
+/// the next clip's drive to come. `None` after the last block, or when the
+/// drive's free space can't be read. A clip with no figure at all
 /// (`ClipFigure::Unknown`) is still checked, for the headroom alone.
 ///
 /// With "Only when space is needed", a clip the recorded takes leave short is
 /// decided again with every finished take clean-up would delete there
-/// counted, unless `kept` leaves them out.
+/// counted, unless `boundary.kept` leaves them out. They count for the
+/// decision only: the hold resumes at, and asks clean-up for, the clip's own
+/// need, so no finished take goes for a clip to spare (#1489).
 ///
 /// Measuring notes what it found about finished renders (`finished_seen`),
 /// which the next measure counts from. Locks `state` twice, briefly: to copy
@@ -179,11 +191,14 @@ impl State {
 pub(super) fn measure_room(
     state: &Mutex<State>,
     blocks: &[RoomBlock],
-    next: usize,
-    recording: Option<&RecordingClip>,
-    kept: KeptRoom,
+    boundary: Boundary,
     drive: &impl RoomDrive,
 ) -> Option<Check> {
+    let Boundary {
+        next,
+        recording,
+        kept,
+    } = boundary;
     let snapshot = Snapshot::of(
         &lock_or_recover(state),
         blocks,
@@ -257,14 +272,24 @@ pub(super) fn measure_room(
         }
     };
     let mut weighed = weigh(&counted);
+    let mut kept_uncounted = false;
     if let RoomDecision::CannotFit { short_bytes } = weighed.decision
-        && kept == KeptRoom::Count
         && policy.makes_room()
     {
-        // The clip and one to spare, as the hold asks clean-up for.
-        let wanted = short_bytes.saturating_add(snapshot.next_clip_bytes);
-        count_kept(state, &block.volume, wanted, &mut counted, drive);
-        weighed = weigh(&counted);
+        match kept {
+            KeptRoom::LeaveOut => kept_uncounted = true,
+            KeptRoom::Count => {
+                let wanted = Wanted {
+                    volume: &block.volume,
+                    bytes: short_bytes,
+                };
+                count_kept(state, wanted, &mut counted, drive);
+                weighed = Weighed {
+                    resume_bytes: weighed.resume_bytes,
+                    ..weigh(&counted)
+                };
+            }
+        }
     }
     Some(Check {
         decision: weighed.decision,
@@ -276,6 +301,7 @@ pub(super) fn measure_room(
         writing_bytes,
         finished_takes: finished.iter().filter(|&&(_, all)| all).count(),
         waiting_on: None,
+        kept_uncounted,
     })
 }
 
