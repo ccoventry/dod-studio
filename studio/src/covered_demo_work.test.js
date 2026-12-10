@@ -42,11 +42,21 @@ describe('moveWork', () => {
 
   it('leaves the Kill Range a captured highlight was captured with', () => {
     for (const from of [{ start_index: 1 }, { start_index: 1, status: 'Captured' }]) {
-      const { to, behind, clip } = moved(from, { status: 'Captured' });
+      const { to, behind, clip, clipDiffers } = moved(from, { status: 'Captured' });
       expect(to).toMatchObject({ start_index: 0, end_index: 2 });
       expect(behind).toEqual([WORK.RANGE]);
-      expect(clip).toBeNull();
+      // Only a captured highlight has a clip, and its take moves all the same.
+      expect(clip).toEqual(from.status ? { start: 1, end: 2 } : null);
+      expect(clipDiffers).toBe(!!from.status);
     }
+  });
+
+  it('says when the clip has other kills than the staying Kill Range, whatever moved', () => {
+    const differs = (from, to) => moved(from, to).clipDiffers;
+    expect(differs({ status: 'Captured' }, { status: 'Captured', start_index: 1 })).toBe(true);
+    expect(differs({ status: 'Captured', start_index: 1 }, {})).toBe(false);
+    expect(differs({ status: 'Captured', start_index: 1 }, { status: 'Captured', start_index: 1 })).toBe(false);
+    expect(differs({ status: 'Pending', start_index: 1 }, { start_index: 2 })).toBe(false);
   });
 
   describe('a status a capture or render set', () => {

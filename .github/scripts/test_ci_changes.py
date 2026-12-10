@@ -48,6 +48,7 @@ class AreaTests(unittest.TestCase):
 
     def test_frontend_files_a_rust_test_reads_run_rust_too(self):
         self.assertEqual(on(["studio/src/scan_version.js"]), {"frontend", "rust"})
+        self.assertEqual(on(["studio/src/covered_demos.js"]), {"frontend", "rust"})
         self.assertEqual(on(["studio/src/agr_rate.js"]), {"frontend", "rust"})
 
     def test_tauri_backend_is_rust_not_frontend(self):

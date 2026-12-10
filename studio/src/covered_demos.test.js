@@ -57,12 +57,28 @@ describe('findCoveredDemos', () => {
       expect(leaving([original(), piece(), unrelated])).toEqual([]);
     });
 
-    it('a piece with an unread part holds no later map, nor does a damaged whole copy', () => {
+    it('a cut-off original stays beside a later map\'s piece that is cut off too, and beside a damaged whole copy', () => {
       const damaged = original([1, 2], { damage: cutEnd });
-      expect(leaving([damaged, piece(), piece2({ damage: cutEnd })])).toEqual(['match.dem']);
+      expect(leaving([damaged, piece(), piece2({ damage: cutEnd })])).toEqual([]);
       expect(leaving([damaged, piece(), piece2({ damage: gap })])).toEqual([]);
+      expect(leaving([damaged, piece(), piece2()])).toEqual(['match.dem']);
       const padded = original([1, 2], { path: 'C:\\demos\\a-padded.dem', name: 'a-padded.dem', file_key: 'k2', playback_frames: 204000, damage: cutEnd });
       expect(leaving([damaged, padded])).toEqual([]);
+    });
+
+    it('stays when its pieces are shorter together: one was split from a cut-off copy', () => {
+      const short = piece2({ playback_frames: 90000 });
+      expect(leaving([original(), piece(), short])).toEqual([]);
+      // The whole piece beside the short one holds the map.
+      const whole = piece2({ path: 'D:/other/match_split2_flash.dem', file_key: 'k2', streaks: [] });
+      expect(leaving([original(), piece(), short, whole])).toContain('match.dem');
+      expect(leaving([original(), piece(), piece2({ playback_frames: 99998 })])).toEqual(['match.dem']);
+      expect(leaving([original(), piece(), piece2({ playback_frames: 99997 })])).toEqual([]);
+      expect(leaving([original(), piece(), piece2({ playback_frames: undefined })])).toEqual([]);
+    });
+
+    it('stays when its first map is in another copy, not its piece: their lengths prove nothing', () => {
+      expect(leaving([original(), demoOf('firstmap', [1, 2]), piece2({ playback_frames: 200000 })])).not.toContain('match.dem');
     });
 
     it('a piece scanned by an older version, or with no highlights, still holds its map', () => {

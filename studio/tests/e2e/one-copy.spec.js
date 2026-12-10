@@ -98,3 +98,43 @@ test('the question comes back after another dialog took its place', async ({ pag
   await expect(toasts(page)).toContainText("Kept. You won't be asked about these copies again");
   expect(await names(page)).toEqual(['full.dem', 'short.dem']);
 });
+
+test.describe('a copy with Review marks saved before, added to a saved project', () => {
+  const withKey = (demo) => {
+    const keyed = structuredClone(demo);
+    keyed.streaks.forEach((s) => { s.source_key = keyed.file_key; });
+    return keyed;
+  };
+  const short = withKey(SHORT);
+  const saved = { [short.file_key]: { name: short.name, highlights: { a: { ...short.streaks[0], curation: 'Keep' } } } };
+
+  async function addAndAnswer(page, button) {
+    await boot(page, { demos: [withKey(FULL)], scanned: [short], saved });
+    await openProject(page);
+    await ROUTES['+ Add Demo Files'](page);
+    await expect(page.locator('#themed-confirm-message')).toContainText('Review marks you saved before (1 highlight)');
+    await page.locator(button).click();
+    await expect(toasts(page)).toContainText("short.dem wasn't added: all its highlights are in full.dem.");
+  }
+  const closeWindow = (page) => page.evaluate(() => window.__mockCloseWindow());
+  const closed = (page) => page.evaluate(() => window.__mockWindowDestroyed || 0);
+  const savePrompt = (page) => page.locator('#unsaved-changes-modal');
+
+  test('Not now: it is left out, nothing is unsaved, and closing asks nothing', async ({ page }) => {
+    await addAndAnswer(page, '#themed-confirm-cancel-btn');
+    expect(await queued(page)).toEqual([{ name: 'full.dem', marks: [null, null] }]);
+    await expect(page.locator('#session-file-indicator')).toHaveText('monday.dodstudio');
+    await closeWindow(page);
+    await expect.poll(() => closed(page)).toBe(1);
+    await expect(savePrompt(page)).toBeHidden();
+  });
+
+  test('Bring them in: the mark moves to the demo that stays, and the project is unsaved', async ({ page }) => {
+    await addAndAnswer(page, '#themed-confirm-ok-btn');
+    expect(await queued(page)).toEqual([{ name: 'full.dem', marks: ['Keep', null] }]);
+    await expect(page.locator('#session-file-indicator')).toHaveText('monday.dodstudio • unsaved');
+    await closeWindow(page);
+    await expect(savePrompt(page)).toBeVisible();
+    expect(await closed(page)).toBe(0);
+  });
+});

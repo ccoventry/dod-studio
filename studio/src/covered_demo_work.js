@@ -56,6 +56,11 @@ function rangeIn(from, at) {
   return { start: at + (from.start_index ?? 0), end: at + Math.min(from.end_index ?? last, last) };
 }
 
+/** Whether `streak`'s Kill Range is `start` to `end`. */
+function hasRange(streak, { start, end }) {
+  return (streak.start_index ?? 0) === start && (streak.end_index ?? lastKill(streak)) === end;
+}
+
 // Each moves one part of `from`'s work and returns `{ moved }` or
 // `{ behind }` with the part's name, or null when there was nothing to move.
 
@@ -71,7 +76,7 @@ function moveRange(from, to, at) {
   const withClip = hasClip(from) && statusMoves(from, to);
   if (!isRangeModified(from) && !withClip) return null;
   const { start, end } = rangeIn(from, at);
-  if ((to.start_index ?? 0) === start && (to.end_index ?? lastKill(to)) === end) return null;
+  if (hasRange(to, { start, end })) return null;
   if (isRangeModified(to) || (hasClip(to) && !withClip)) return { behind: WORK.RANGE };
   to.start_index = start;
   to.end_index = end;
@@ -112,16 +117,18 @@ function moveNote(from, to) {
 /**
  * Moves `from`'s work onto `to`, in place (the file's header has the rules).
  * `at` is where `from`'s first kill sits among `to`'s kills. Returns
- * `{ moved, behind, overruled, clip }`: the parts (WORK) that moved, those that
+ * `{ moved, behind, overruled, clip, clipDiffers }`: the parts (WORK) that moved, those that
  * stayed behind because `to` has its own, `to`'s own status when `from`'s
- * replaced it (`{ status, byHand }`, else null), and, when a Captured or
- * Rendered moved, the kills its clip has in `to`'s numbers (`{ start, end }`,
- * else null). The caller redraws `to`, whose Kill Range may have changed.
+ * replaced it (`{ status, byHand }`, else null), and, when `from` is Captured
+ * or Rendered, the kills its clip has in `to`'s numbers (`{ start, end }`,
+ * else null) and whether `to`'s Kill Range is now another (`clipDiffers`): the
+ * take moves whatever the status did. The caller redraws `to`, whose Kill
+ * Range may have changed.
  */
 export function moveWork(from, to, at) {
   const overruled = hasStatus(to) && statusMoves(from, to)
     ? { status: to.status ?? HIGHLIGHT_STATUS.NONE, byHand: to.statusByHand === true } : null;
-  const clip = hasClip(from) && statusMoves(from, to) ? rangeIn(from, at) : null;
+  const clip = hasClip(from) ? rangeIn(from, at) : null;
   // The range before the status: a status moved here came with its range.
   const parts = [
     moveMark(from, to), moveRange(from, to, at), moveClipName(from, to),
@@ -132,6 +139,7 @@ export function moveWork(from, to, at) {
     behind: parts.filter((p) => p.behind).map((p) => p.behind),
     overruled,
     clip,
+    clipDiffers: clip !== null && !hasRange(to, clip),
   };
 }
 

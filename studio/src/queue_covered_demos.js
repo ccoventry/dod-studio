@@ -158,12 +158,12 @@ export function createQueueCoveredDemos({
     const overSaved = ontoSaved && isBroughtIn(to);
     const work = workText(from);
     const result = overSaved ? moveWorkOverSaved(from, to, at) : moveWork(from, to, at);
-    const { behind, gaveWay, overruled, moved, clip } = result;
+    const { behind, gaveWay, overruled, moved, clip, clipDiffers } = result;
     const who = [clockRound(highlightStartSeconds(from, demo.tickrate)), from.target_player || '', fileNameOf(keeper.path)];
     const lines = [];
     if (behind.length > 0) lines.push(S.behindLog(...who, behind, work));
     if (overruled) lines.push(S.overruledLog(...who, { ...overruled, now: to.status, clip: moved.includes(WORK.RANGE) ? clip : null }));
-    if (clip && behind.includes(WORK.RANGE)) lines.push(S.clipRangeBehindLog(...who, clip));
+    if (clipDiffers) lines.push(S.clipRangeBehindLog(...who, clip));
     if (gaveWay) lines.push(S.savedGaveWayLog(...who, gaveWay.parts, workText(gaveWay.saved)));
     return { ...result, lines };
   }

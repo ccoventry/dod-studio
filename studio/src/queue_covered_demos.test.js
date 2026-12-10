@@ -157,6 +157,32 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(open.ask).not.toHaveBeenCalled();
   });
 
+  it('a multi-map original stays, or is added, beside a later piece that is cut off or short: added, added to and on open', async () => {
+    const cutEnd = { read_up_to_secs: 900, bytes_unread: 8, reason: 'x' };
+    const make = (damage, piece2) => [
+      demoOf('m', [1, 2], { signon_maps: ['dod_anzio', 'dod_flash'], playback_frames: 200000, damage }),
+      demoOf('m_split1_anzio', [1, 2]),
+      demoOf('m_split2_flash', [7], { map_name: 'dod_flash', signon_maps: ['dod_flash'], ...piece2 }),
+    ];
+    const originalStays = async (...args) => {
+      const demos = () => make(...args);
+      const added = setup([demos()[1], demos()[2], demos()[0]]);
+      await added.copies.settleAdded([added.demos[2]]);
+      const addedTo = setup(demos());
+      await addedTo.copies.settleAdded(addedTo.demos.slice(1));
+      const opened = setup(demos());
+      await opened.copies.offerOnOpen();
+      return [added, addedTo, opened].map((t) => t.names().includes('m.dem'));
+    };
+    const [stays, leaves] = [[true, true, true], [false, false, false]];
+    // Both cut off: the piece may end before the original does.
+    expect(await originalStays(cutEnd, { damage: cutEnd })).toEqual(stays);
+    // Split from a cut-off copy: undamaged, and short.
+    expect(await originalStays(null, { playback_frames: 95000 })).toEqual(stays);
+    expect(await originalStays(cutEnd, {})).toEqual(leaves);
+    expect(await originalStays(null, {})).toEqual(leaves);
+  });
+
   it('says your work moved only when some did, and says when the copy that stays has its own', async () => {
     const replace = async (work, own) => {
       const [short, full] = [cut('short', [1]), demoOf('full', [1, 2])];
@@ -197,6 +223,34 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(ownRange.log).toMatch(/was Captured, and is now Rendered, as in the copy that left$/m);
     expect(ownRange.log).toContain('full.dem kept its own Kill Range');
     expect(ownRange.log).toContain('the clip from the copy that left has kills 1-3, not the Kill Range full.dem kept');
+  });
+
+  it('a captured cut whose status stays behind still names its clip\'s kills in the log', async () => {
+    const clipLine = (kills) => `the clip from the copy that left has ${kills}, not the Kill Range full.dem kept`;
+    const replace = async (cuts, own) => {
+      const full = demoOf('full', [1, 2]);
+      Object.assign(full.streaks[0], own);
+      const shorts = cuts.map((work, i) => {
+        const short = cut(`short${i}`, [1], { playback_frames: 900 - i });
+        Object.assign(short.streaks[0], work);
+        return short;
+      });
+      const t = setup([...shorts, full]);
+      await t.copies.settleAdded([full]);
+      expect(t.names()).toEqual(['full.dem']);
+      return { log: t.logs.join('\n'), range: [full.streaks[0].start_index, full.streaks[0].end_index] };
+    };
+    // Already captured with every kill: the cut's clip has two of them.
+    const captured = await replace([{ status: 'Captured', start_index: 1 }], { status: 'Captured' });
+    expect(captured.range).toEqual([0, 2]);
+    expect(captured.log).toContain(clipLine('kills 2-3'));
+    // The cut's clip has every kill, so no Kill Range of its own stayed behind.
+    expect((await replace([{ status: 'Captured' }], { status: 'Captured', start_index: 1 })).log).toContain(clipLine('kills 1-3'));
+    // Two captured cuts: the first one's range moved, the other's clip differs.
+    const two = await replace([{ status: 'Captured', start_index: 1 }, { status: 'Captured' }], {});
+    expect(two.log.match(/the clip from the copy that left has/g)).toHaveLength(1);
+    // The same kills: nothing to say.
+    expect((await replace([{ status: 'Captured' }], { status: 'Captured' })).log).not.toContain('the clip from');
   });
 
   describe('when the project ends up as it was', () => {

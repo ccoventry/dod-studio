@@ -12,8 +12,8 @@
 //
 // A demo that recorded several maps lists highlights from the first one only
 // (split_carry.js), so its highlights can't speak for the later maps. It
-// leaves only when each later map is also in a demo that stays: the Split
-// Maps piece of that map, or another whole copy of the recording.
+// leaves only when all of it is in demos that stay: the Split Maps pieces of
+// every map, as long together as it is, or another whole copy of the recording.
 //
 // A damaged demo is read only up to its first gap, so neither its highlights
 // nor its map list speak for what Repair can bring back after it. Nothing in
@@ -37,14 +37,16 @@
 import { bestFirst, fileStem, first, heldByCopies, isSplitPieceOf, recordingKind, splitPieceStems } from './same_highlight.js';
 import { scanIsCurrent } from './scan_version.js';
 
-/** Frames a whole copy of a multi-map recording may be short by: a rewrite
- *  loses a frame or two, a copy cut off in its last map far more. */
+/** Frames a whole copy of a multi-map recording, or its Split Maps pieces
+ *  together, may be short by: a rewrite loses a frame or two, a copy cut off
+ *  in its last map far more. */
 const WHOLE_COPY_FRAMES = 2;
 
 /** The least a damaged demo must have left unread for Repair to find
  *  recording in it: it resumes only at a run of 5,000 frames averaging 30
  *  bytes or more (analysis/src/repair/frame_walk.rs, MIN_RUN_FRAMES and
- *  BYTES_PER_FRAME_LOW). A demo cut off at its end has under 1 KB unread. */
+ *  BYTES_PER_FRAME_LOW; a test there checks this line). A demo cut off at its
+ *  end has under 1 KB unread. */
 export const REPAIRABLE_BYTES = 5000 * 30;
 
 /** Whether Repair may bring back part of `demo` that its scan couldn't read. */
@@ -138,11 +140,15 @@ function copiesBestFirst(set, { gone, added }) {
   });
 }
 
-/** Whether `copy`, a copy of `demo`'s recording, holds it to the end of map
- *  `index`: undamaged, the same maps up to there, and no shorter. */
-function isWholeCopy(copy, demo, index) {
-  return !copy.damage && demo.signon_maps.slice(0, index + 1).every((map, i) => copy.signon_maps?.[i] === map)
-    && (copy.playback_frames || 0) >= (demo.playback_frames || 0) - WHOLE_COPY_FRAMES;
+/** Whether `copy`, a copy of `demo`'s recording, holds all of it: undamaged,
+ *  the same maps, and no shorter. */
+function isWholeCopy(copy, demo) {
+  return !copy.damage && demo.signon_maps.every((map, i) => copy.signon_maps?.[i] === map)
+    && isAsLong(copy.playback_frames, demo);
+}
+
+function isAsLong(frames, demo) {
+  return (frames || 0) >= (demo.playback_frames || 0) - WHOLE_COPY_FRAMES;
 }
 
 /** Whether `piece` is the Split Maps piece of `demo`'s map `index`: its name
@@ -155,12 +161,23 @@ function isPieceOfMap(piece, demo, index) {
     && splitPieceStems(fileStem(demo.path), demo.signon_maps, index).includes(fileStem(piece.path));
 }
 
-/** Whether each map `demo` recorded after its first is in one of `staying`;
+/** Whether the Split Maps pieces in `demos` hold all of `demo`: an undamaged
+ *  one for every map, as long together as it is. The scan gives no length per
+ *  map, and a piece split from a cut-off copy reads as undamaged, so only the
+ *  sum shows that one is short. Split's own pieces are never shorter together
+ *  (10 demos of 8 recorders, 2 to 7 maps: 3 frames more per cut). */
+function piecesHoldAll(demo, demos) {
+  const lengths = demo.signon_maps.map((_, i) => Math.max(0, ...demos
+    .filter((d) => !d.damage && isPieceOfMap(d, demo, i)).map((d) => d.playback_frames || 0)));
+  return lengths.every((n) => n > 0) && isAsLong(lengths.reduce((a, b) => a + b, 0), demo);
+}
+
+/** Whether the maps `demo` recorded after its first are in `staying`;
  *  `copies` are the demos that share a highlight with it. */
 function laterMapsHeld(demo, staying, copies, gone) {
+  if ((demo.signon_maps || []).length < 2) return true;
   const able = staying.filter((d) => d !== demo && canStandIn(d, demo, gone));
-  return (demo.signon_maps || []).every((_, i) => i === 0
-    || able.some((d) => isPieceOfMap(d, demo, i) || (copies.has(d) && isWholeCopy(d, demo, i))));
+  return piecesHoldAll(demo, able) || able.some((d) => copies.has(d) && isWholeCopy(d, demo));
 }
 
 /** One recording's copies split into `staying` and `leaving` (best first) by
