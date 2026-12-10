@@ -50,12 +50,13 @@ export function createAnalyzerClient(makeWorker) {
       }
       // The browser's own words for a wasm file it couldn't fetch help nobody;
       // the worker logs them.
-      p.reject(data.notLoaded ? STRINGS.ANALYZER_STOPPED : data.error);
+      const error = data.notLoaded ? STRINGS.ANALYZER_STOPPED : data.error;
+      p.reject(error);
       // A wasm trap (out of memory, a panic) or a failed load can leave the
       // instance broken, so the next demo gets a fresh one: failAll drops
       // this worker, and with it anything already queued behind this demo.
       // A parse error is an ordinary result and keeps the instance.
-      if (data.fatal) failAll(data.error);
+      if (data.fatal) failAll(error);
     };
     // The worker died, or its script failed to load: the built files are named
     // by their content, so a page left open across a deploy asks for one that

@@ -11,17 +11,23 @@ const src = path.dirname(fileURLToPath(import.meta.url));
 const www = path.resolve(src, '..', '..', 'web-analyzer', 'www');
 const read = (file) => fs.readFileSync(file, 'utf8');
 
-/** What a module imports, in either quote style. */
+/** What a module imports, in any quote style. Backticks only in `import(...)`,
+ *  the one place they are valid: comments write "from `x`". */
 function importsOf(source) {
-  return [...source.matchAll(/\b(?:from|import)\s*\(?\s*(['"])([^'"]+)\1/g)].map((m) => m[2]);
+  const found = source.matchAll(/\b(?:from|import)\s*\(?\s*(['"])([^'"]+)\1|\bimport\s*\(\s*`([^`]+)`/g);
+  return [...found].map((m) => m[2] ?? m[3]);
 }
 
-/** The classes a module puts on elements: in `class="..."`, a `${...}` inside
- *  it included, through `className` or through `classList`. Words of a `${...}`
- *  that are no class come along; nothing is styled by them. */
+/** The classes a module puts on elements: in `class="..."` or `class='...'`, a
+ *  `${...}` inside it included, through `className`, `classList` or
+ *  `setAttribute`. Words of a `${...}` that are no class come along; nothing is
+ *  styled by them. A class held in a constant (`class="${cls}"`) is not seen:
+ *  only the constant's name is in the text. */
 function classesDrawnBy(source) {
   const lists = [
     ...source.matchAll(/class="([^"]*)"/g),
+    ...source.matchAll(/class='([^']*)'/g),
+    ...source.matchAll(/setAttribute\(\s*['"]class['"]\s*,([^)]*)\)/g),
     ...source.matchAll(/className\s*\+?=\s*([^;\n]*)/g),
     ...source.matchAll(/classList\.(?:add|toggle|replace)\(([^)]*)\)/g),
   ];
@@ -80,14 +86,14 @@ describe('the modules the web analyzer loads', () => {
 });
 
 describe('what these checks read from a source file', () => {
-  it('finds an import in either quote style', () => {
-    const source = `import a from './a.js';\nimport { b } from "./b.js";\nimport "./c.js";\nexport { d } from './d.js';\nawait import("./e.js");`;
-    expect(importsOf(source)).toEqual(['./a.js', './b.js', './c.js', './d.js', './e.js']);
+  it('finds an import in any quote style', () => {
+    const source = `import a from './a.js';\nimport { b } from "./b.js";\nimport "./c.js";\nexport { d } from './d.js';\nawait import("./e.js");\nawait import(\`./f.js\`);`;
+    expect(importsOf(source)).toEqual(['./a.js', './b.js', './c.js', './d.js', './e.js', './f.js']);
   });
 
   it('finds a class however it is set', () => {
-    const source = "x.innerHTML = `<p class=\"one two ${on ? 'three' : ''}\">`;\nx.className = 'four';\nx.classList.add('five', 'six');\nx.classList.toggle(\"seven\", on);";
-    expect(classesDrawnBy(source)).toEqual(expect.arrayContaining(['one', 'two', 'three', 'four', 'five', 'six', 'seven']));
+    const source = "x.innerHTML = `<p class=\"one two ${on ? 'three' : ''}\">`;\nx.className = 'four';\nx.classList.add('five', 'six');\nx.classList.toggle(\"seven\", on);\nx.innerHTML = `<p class='eight'>`;\nx.setAttribute('class', 'nine');";
+    expect(classesDrawnBy(source)).toEqual(expect.arrayContaining(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']));
   });
 });
 

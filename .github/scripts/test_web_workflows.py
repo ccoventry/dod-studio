@@ -45,11 +45,31 @@ class SharedBuildTests(unittest.TestCase):
 class PublishTests(unittest.TestCase):
     def setUp(self):
         self.text = workflow("deploy_web.yml")
+        self.head = self.text.split("\njobs:\n", 1)[0]
         self.jobs = jobs(self.text)
 
+    def test_every_push_to_main_deploys(self):
+        self.assertRegex(self.head, r"(?m)^  push:\n    branches: \[main\]$")
+        self.assertRegex(self.head, r"(?m)^  workflow_dispatch:$")
+        # A filter that misses an input leaves the old site up with nothing failing.
+        self.assertNotIn("paths", self.head)
+
+    def test_the_build_job_ends_by_uploading_the_built_site(self):
+        # web-analyzer/www would upload too, and publish a page that can't load its modules.
+        self.assertRegex(
+            self.jobs["build"],
+            r"      - " + re.escape(BUILD_ACTION) + r"\n\s*- name: [^\n]+\n"
+            r"        uses: actions/upload-pages-artifact@\S+\n"
+            r"        with:\n          path: '\./web-analyzer/dist'\s*\Z",
+        )
+
+    def test_the_publish_job_has_the_environment_and_permissions_pages_needs(self):
+        deploy = self.jobs["deploy"]
+        self.assertRegex(deploy, r"(?m)^    environment:\n      name: github-pages$")
+        self.assertRegex(deploy, r"(?m)^    permissions:\n      pages: write\n      id-token: write\n(?!      )")
+
     def test_the_build_job_cannot_publish(self):
-        head = self.text.split("\njobs:\n", 1)[0]
-        self.assertRegex(head, r"(?m)^permissions:\n  contents: read\n(?!  )")
+        self.assertRegex(self.head, r"(?m)^permissions:\n  contents: read\n(?!  )")
         for word in ("permissions:", "environment:", "deploy-pages"):
             self.assertNotIn(word, self.jobs["build"])
 
