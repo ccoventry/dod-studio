@@ -15,6 +15,8 @@ struct Kept<'a> {
     kept: RefCell<Vec<(&'static str, &'static str, u64)>>,
     /// What block 0's row in the Render tab says, if it has one.
     row: Option<&'static str>,
+    /// What block 0's take measures.
+    raw: u64,
     walks: Cell<usize>,
     sized: RefCell<Vec<PathBuf>>,
 }
@@ -25,6 +27,7 @@ impl<'a> Kept<'a> {
             state,
             kept: RefCell::new(kept.to_vec()),
             row: None,
+            raw: 10 * GB,
             walks: Cell::new(0),
             sized: RefCell::default(),
         }
@@ -65,7 +68,7 @@ impl RoomDrive for Kept<'_> {
         0
     }
     fn take_bytes(&self, _: &Path) -> u64 {
-        10 * GB
+        self.raw
     }
     fn renders_under(&self, _: &Path) -> Vec<TakeRender> {
         self.row
@@ -216,6 +219,24 @@ fn a_finished_take_whose_row_was_cleared_still_counts() {
     let mut failed = Kept::new(&state, &[]);
     failed.row = Some("Error");
     assert_eq!(failed.decide(), CANNOT_FIT);
+}
+
+/// A finished take of this batch the check already counted isn't added again as a
+/// kept one: 3 GB can't make up 4, twice 3 would.
+#[test]
+fn a_take_already_counted_is_not_counted_again_as_kept() {
+    let mut state = State {
+        settling: 1,
+        ..State::default()
+    };
+    state.take_settled(0, None, Some(3 * GB), false);
+    state.handed_over.insert(0, Instant::now());
+    let state = Mutex::new(state);
+    let mut drive = Kept::new(&state, &[("F:/s/b0/take0000", "f", 3 * GB)]);
+    drive.row = Some("Finished");
+    drive.raw = 3 * GB;
+    assert_eq!(drive.decide(), CANNOT_FIT);
+    assert_eq!(drive.walks.get(), 1);
 }
 
 /// The first failure is the one that counts, however often clean-up tries.
