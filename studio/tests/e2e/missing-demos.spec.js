@@ -192,3 +192,19 @@ test('a file a scan gave to a row of its own during the look is not used for a s
   await expect(toast(page, 'Not used: bravo.dem.')).toBeVisible();
   await expect(page.locator('#scan-status')).toHaveText('Ready');
 });
+
+test('Locate… opens one file picker, however often and on whichever row it is pressed', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__pickers = 0;
+    const open = new Promise((resolve) => { window.__pick = resolve; });
+    window.__mockInvokeHandlers['plugin:dialog|open'] = () => { window.__pickers += 1; return open; };
+    // Pressed by script: a real picker disables the window under it, but not before it is up.
+    document.querySelectorAll('.locate-demo-btn').forEach((b) => { b.click(); b.click(); });
+  });
+  await expect.poll(() => page.evaluate(() => window.__pickers)).toBe(1);
+  await page.evaluate(() => document.querySelectorAll('.locate-demo-btn').forEach((b) => b.click()));
+  await page.evaluate(() => window.__pick('E:/new/alpha.dem'));
+  await expect(toast(page, 'Updated the location of 1 moved demo(s).')).toBeVisible();
+  expect(await paths(page)).toEqual(['E:/new/alpha.dem', ...OLD.slice(1)]);
+  expect(await page.evaluate(() => window.__pickers)).toBe(1);
+});
