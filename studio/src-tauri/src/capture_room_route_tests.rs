@@ -1009,6 +1009,8 @@ struct Watched<'a, S> {
     asked: RefCell<Vec<(usize, PathBuf)>>,
     /// What clean-up comes to when asked at a look for room on a volume.
     clean_up: fn(usize, &str) -> MadeRoom,
+    /// How long the next ask to clean-up takes; the ones after it, no time.
+    ask_takes: Cell<Duration>,
 }
 
 impl<'a, S: Fn(usize, &Batch) -> Drives> Watched<'a, S> {
@@ -1025,6 +1027,7 @@ impl<'a, S: Fn(usize, &Batch) -> Drives> Watched<'a, S> {
             renders,
             asked: RefCell::default(),
             clean_up: |_, _| MadeRoom::Nothing,
+            ask_takes: Cell::default(),
         }
     }
 
@@ -1076,9 +1079,13 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
         let block = read_or_recover(&self.batch.blocks)[next].clone();
         let folder = check.folder(&block.folder).to_path_buf();
         self.asked.borrow_mut().push((look, folder));
-        let volume = check.volume(&block.volume);
-        let made = (self.clean_up)(look, volume);
-        lock_or_recover(&self.batch.state).kept.asked(volume, made)
+        let made = (self.clean_up)(look, check.volume(&block.volume));
+        let took = self.ask_takes.take();
+        self.clock.set(self.clock.get() + took);
+        let began = Instant::now().checked_sub(took).expect("a clock that old");
+        lock_or_recover(&self.batch.state)
+            .kept
+            .asked_for(check, &block.volume, began, made)
     }
     fn release(&self, next: usize) -> bool {
         self.released
@@ -1397,7 +1404,12 @@ fn a_kept_take_clean_up_cannot_delete_stops_counting() {
         let batch = with_a_finished_take("e/s/b2", "e", Some(600));
         {
             let mut state = lock_or_recover(&batch.state);
-            state.kept.asked("e", failed_on("e/s/b2"));
+            let check = Check {
+                waiting_on: e_drive(),
+                ..look_check(RoomDecision::Continue, 0)
+            };
+            let failed = failed_on("e/s/b2");
+            state.kept.asked_for(&check, "h", Instant::now(), failed);
             state.kept.age(Duration::from_secs(failed_secs));
         }
         let fx = Fx::default();
@@ -1565,6 +1577,16 @@ fn held_with_kept_takes(
     (h_gone, e_gone): (usize, usize),
     clean_up: fn(usize, &str) -> MadeRoom,
 ) -> (Vec<(usize, PathBuf)>, Option<(usize, Stuck)>) {
+    held_with_a_slow_first_ask(Duration::ZERO, e_take, (h_gone, e_gone), clean_up)
+}
+
+/// [`held_with_kept_takes`], with clean-up's first ask taking `first_ask`.
+fn held_with_a_slow_first_ask(
+    first_ask: Duration,
+    e_take: u64,
+    (h_gone, e_gone): (usize, usize),
+    clean_up: fn(usize, &str) -> MadeRoom,
+) -> (Vec<(usize, PathBuf)>, Option<(usize, Stuck)>) {
     let batch = Batch::new();
     let fx = Fx::default();
     let read = |look: usize| {
@@ -1589,6 +1611,7 @@ fn held_with_kept_takes(
         read(look)
     });
     env.clean_up = clean_up;
+    env.ask_takes.set(first_ask);
     env.run(&check);
     assert!(!env.unmeasured.get());
     (env.released.take(), env.stopped.take())
@@ -1621,6 +1644,87 @@ fn a_delete_that_keeps_failing_stops_the_batch() {
     let (look, why) = stopped.expect("it stops");
     assert!(matches!(why, Stuck::CannotFit { .. }), "{why:?}");
     assert!((50..60).contains(&look), "at {look}");
+}
+
+/// The first ask alone takes 35 s: the half minute runs from its start, so
+/// the stop is still the clip that can't fit, not the minute without renders.
+#[test]
+fn a_slow_first_ask_that_fails_still_stops_as_cannot_fit() {
+    let (released, stopped) =
+        held_with_a_slow_first_ask(Duration::from_secs(35), 0, (NEVER, NEVER), |_, _| {
+            failed_on("h/older/a")
+        });
+    assert_eq!(released, vec![]);
+    let (_, why) = stopped.expect("it stops");
+    assert!(matches!(why, Stuck::CannotFit { .. }), "{why:?}");
+}
+
+/// h needs both its kept take and the one rendering until look 70. Clean-up
+/// fails on the kept one, then finds no deletion makes room until that render
+/// is done. `gone`: the look both takes are gone from.
+fn held_for_a_render_behind_a_failure(
+    clean_up: fn(usize, &str) -> MadeRoom,
+    gone: usize,
+) -> (Vec<(usize, PathBuf)>, Option<(usize, Stuck)>) {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let read = |look: usize| {
+        let left = if look < gone { 10 * GB } else { 0 };
+        let mut read = keeping(30 * GB - 2 * left, 10 * GB, "h/older/a", "h", left);
+        read.takes.insert(PathBuf::from("h/s/b0"), left);
+        read
+    };
+    let check = batch.router(read(0), &fx).check(1).expect("a hold");
+    batch.clip_before_stops();
+    batch.recorded(0);
+    let renders = Cell::new(true);
+    let mut env = Watched::new(&batch, &fx, &renders, |look, batch: &Batch| {
+        lock_or_recover(&batch.state).held = true;
+        renders.set(look < 70);
+        read(look)
+    });
+    env.clean_up = clean_up;
+    env.run(&check);
+    (env.released.take(), env.stopped.take())
+}
+
+const NO_DELETION_MAKES_ROOM: MadeRoom = MadeRoom::Short(Shortfall {
+    needed_bytes: 2,
+    available_bytes: 1,
+    moved_takes: 0,
+});
+
+/// The file was closed while clean-up had no reason to try the take: the hold
+/// waits for the render, then both takes go and the clip records where planned.
+#[test]
+fn a_hold_waits_for_its_render_once_a_failure_has_lapsed() {
+    let (released, stopped) = held_for_a_render_behind_a_failure(
+        |look, _| match look {
+            0..30 => failed_on("h/older/a"),
+            30..70 => NO_DELETION_MAKES_ROOM,
+            _ => MadeRoom::Deleted { failed: vec![] },
+        },
+        71,
+    );
+    assert_eq!(stopped, None);
+    assert_eq!(released, vec![(71, PathBuf::from("h/s/b1"))]);
+}
+
+/// The file is still open after that render: the half minute starts again and
+/// the batch stops as before, never holding on.
+#[test]
+fn a_lapsed_failure_that_fails_again_still_ends_the_hold() {
+    let (released, stopped) = held_for_a_render_behind_a_failure(
+        |look, _| match look {
+            30..70 => NO_DELETION_MAKES_ROOM,
+            _ => failed_on("h/older/a"),
+        },
+        NEVER,
+    );
+    assert_eq!(released, vec![]);
+    let (look, why) = stopped.expect("it stops");
+    assert!(matches!(why, Stuck::CannotFit { .. }), "{why:?}");
+    assert!((120..130).contains(&look), "at {look}");
 }
 
 /// h's take can't be deleted and e's can: the hold turns to e before the

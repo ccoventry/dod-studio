@@ -961,6 +961,7 @@ impl WatchEnv for CaptureRoom {
         use crate::take_cleanup_manager::{RoomFor, ShortReport, make_room};
         let blocks = self.blocks();
         let block = &blocks[next];
+        let began = Instant::now();
         let made = make_room(
             &self.app,
             RoomFor::Capture,
@@ -969,7 +970,9 @@ impl WatchEnv for CaptureRoom {
             ShortReport::UnlessSaid(said),
             |_, _, _| {},
         );
-        self.lock().kept.asked(check.volume(&block.volume), made)
+        self.lock()
+            .kept
+            .asked_for(check, &block.volume, began, made)
     }
 
     /// The room volume clears before the hold lifts, so a hold starting

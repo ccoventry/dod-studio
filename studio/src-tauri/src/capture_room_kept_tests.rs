@@ -56,7 +56,9 @@ impl<'a> Kept<'a> {
         let made = MadeRoom::Deleted {
             failed: failed.iter().map(PathBuf::from).collect(),
         };
-        let asked = lock_or_recover(self.state).kept.asked(volume, made);
+        let asked = lock_or_recover(self.state)
+            .kept
+            .asked(volume, Instant::now(), made);
         assert_eq!(asked, Asked::Other);
     }
 
@@ -313,20 +315,34 @@ fn a_new_hold_counts_a_take_that_failed_before() {
 }
 
 /// What the watch hears: a shortfall as it is, anything else as nothing to
-/// say, and neither a shortfall nor room already there clears a failure.
+/// say. One such ask leaves a failure noted; once none on that drive has
+/// failed on the take for two asks' time, it counts again, as its file may be
+/// closed by now. Asks on another drive never clear it.
 #[test]
-fn an_ask_that_tried_nothing_leaves_the_failures() {
+fn a_failure_lapses_once_asks_there_stop_trying_the_take() {
     let state = Mutex::new(State::default());
     let drive = two_kept(&state);
     drive.asked("f", &["F:/old/b"]);
     drive.wait(FAILED_GRACE);
+    drive.asked("f", &["F:/old/b"]);
+    assert_eq!(drive.decide(), CANNOT_FIT);
     let fall = crate::take_cleanup_manager::Shortfall {
         needed_bytes: 2,
         available_bytes: 1,
         moved_takes: 0,
     };
-    let asked = |made| lock_or_recover(&state).kept.asked("f", made);
-    assert_eq!(asked(MadeRoom::Short(fall)), Asked::Short(fall));
-    assert_eq!(asked(MadeRoom::Nothing), Asked::Other);
-    assert_eq!(drive.decide(), CANNOT_FIT);
+    let asked = |volume, made| {
+        lock_or_recover(&state)
+            .kept
+            .asked(volume, Instant::now(), made)
+    };
+    drive.wait(REASK_EVERY);
+    assert_eq!(asked("f", MadeRoom::Short(fall)), Asked::Short(fall));
+    assert_eq!(asked("f", MadeRoom::Nothing), Asked::Other);
+    assert_eq!(drive.decide(), CANNOT_FIT, "tried one ask ago");
+    drive.wait(REASK_EVERY);
+    asked("g", MadeRoom::Short(fall));
+    assert_eq!(drive.decide(), CANNOT_FIT, "G: was asked, not F:");
+    asked("f", MadeRoom::Short(fall));
+    assert_eq!(drive.decide(), hold(6 * GB));
 }

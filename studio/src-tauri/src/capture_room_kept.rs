@@ -17,7 +17,7 @@
 
 use super::State;
 use super::room_check::RoomDrive;
-use super::watch::{Asked, REASK_EVERY};
+use super::watch::{Asked, Check, REASK_EVERY};
 use crate::take_cleanup_manager::MadeRoom;
 use lock_recover::lock_or_recover;
 use native::hlcr::capture_room::PendingTake;
@@ -32,6 +32,11 @@ use std::time::{Duration, Instant};
 /// after which a hold nothing renders for stops, so by then the clip is one
 /// that can't fit there, and the other drives are tried first.
 const FAILED_GRACE: Duration = Duration::from_secs(30);
+
+/// How long after its last failure a take still counts as failing while the
+/// asks on its drive try nothing: two asks, as one alone can come from free
+/// space dipping for a moment.
+const FAILED_LAPSES: Duration = REASK_EVERY.saturating_mul(2);
 
 /// A finished take clean-up may delete when a job needs its room.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,7 +59,10 @@ pub(super) struct KeptTakes {
 struct Failing {
     /// The drive it was asked for room on.
     volume: String,
+    /// When the ask that first failed on it began.
     since: Instant,
+    /// When an ask last failed on it.
+    last: Instant,
 }
 
 impl KeptTakes {
@@ -64,17 +72,39 @@ impl KeptTakes {
         self.failed.clear();
     }
 
-    /// Clean-up was asked for room on `volume`, and `made` is what came of it;
-    /// returns it as the watch needs it. The takes it couldn't delete count as
-    /// failing from the first time; one on that drive it deleted or no longer
-    /// needed isn't failing any more. What failed on another drive stays
-    /// noted, since this ask never tried it: else two drives with a take that
-    /// can't be deleted would send the hold back and forth for good.
-    pub(super) fn asked(&mut self, volume: &str, made: MadeRoom) -> Asked {
+    /// A hold asked clean-up for the room `check` is short of, on the drive it
+    /// waits for (`own`: the clip's own volume), in an ask that started at
+    /// `began`; [`KeptTakes::asked`] notes what came of it.
+    pub(super) fn asked_for(
+        &mut self,
+        check: &Check,
+        own: &str,
+        began: Instant,
+        made: MadeRoom,
+    ) -> Asked {
+        self.asked(check.volume(own), began, made)
+    }
+
+    /// Clean-up was asked for room on `volume` at `began`, and `made` is what
+    /// came of it; returns it as the watch needs it. The takes it couldn't
+    /// delete count as failing from the start of the first such ask, which can
+    /// itself take long; one on that drive it deleted or no longer needed
+    /// isn't failing any more, nor one no ask there has tried for
+    /// [`FAILED_LAPSES`]. What failed on another drive stays noted, since this
+    /// ask never tried it: else two drives with a take that can't be deleted
+    /// would send the hold back and forth for good.
+    fn asked(&mut self, volume: &str, began: Instant, made: MadeRoom) -> Asked {
         let failed = match made {
-            MadeRoom::Short(fall) => return Asked::Short(fall),
-            MadeRoom::Nothing => return Asked::Other,
             MadeRoom::Deleted { failed } => failed,
+            tried_nothing => {
+                self.failed.retain(|_, failing| {
+                    failing.volume != volume || failing.last.elapsed() < FAILED_LAPSES
+                });
+                return match tried_nothing {
+                    MadeRoom::Short(fall) => Asked::Short(fall),
+                    _ => Asked::Other,
+                };
+            }
         };
         let keys: Vec<String> = failed
             .iter()
@@ -83,10 +113,15 @@ impl KeptTakes {
         self.failed
             .retain(|key, failing| failing.volume != volume || keys.contains(key));
         for key in keys {
-            self.failed.entry(key).or_insert_with(|| Failing {
-                volume: volume.to_string(),
-                since: Instant::now(),
-            });
+            let last = Instant::now();
+            self.failed
+                .entry(key)
+                .and_modify(|failing| failing.last = last)
+                .or_insert_with(|| Failing {
+                    volume: volume.to_string(),
+                    since: began,
+                    last,
+                });
         }
         Asked::Other
     }
@@ -101,7 +136,10 @@ impl KeptTakes {
     #[cfg(test)]
     pub(super) fn age(&mut self, by: Duration) {
         let older = |at: &mut Instant| *at = at.checked_sub(by).expect("a clock that old");
-        self.failed.values_mut().for_each(|f| older(&mut f.since));
+        for failing in self.failed.values_mut() {
+            older(&mut failing.since);
+            older(&mut failing.last);
+        }
         if let Some((at, _)) = self.listed.as_mut() {
             older(at);
         }
