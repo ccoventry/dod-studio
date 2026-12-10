@@ -10,9 +10,11 @@
 //! file doesn't hold. A table is used only for the exact DLL it was read from
 //! (its PE identity), so any other build's defaults are not known rather than
 //! guessed. DoD Studio's own (`ds_`) are the hook's, whatever the game's
-//! build; `goldsrc-hooks`' registration tests hold that table to the hook.
+//! build: that table is in the hook DLL too, so it is used only when the hook
+//! in use holds the same one. `goldsrc-hooks`' registration tests hold it to
+//! what the hook registers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +31,28 @@ const CLIENT_DLL: Identity = Identity {
     time_date_stamp: 0x5f28_ce96,
     size_of_image: 0x001b_4000,
 };
+
+/// The reverb settings the engine loads from its own table for the room the
+/// player is in, over whatever set them: at start-up after the configs, and
+/// with every change of room. A config's value for one never lasts (seen in
+/// both builds).
+const SET_BY_GAME: [&str; 9] = [
+    "room_delay",
+    "room_dlylp",
+    "room_feedback",
+    "room_left",
+    "room_lp",
+    "room_mod",
+    "room_refl",
+    "room_rvblp",
+    "room_size",
+];
+
+/// Whether the game replaces whatever a config sets the setting `name` (any
+/// case) to.
+pub fn is_set_by_game(name: &str) -> bool {
+    SET_BY_GAME.iter().any(|set| set.eq_ignore_ascii_case(name))
+}
 
 /// A build of the game whose defaults are known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,32 +101,55 @@ pub struct CvarDefaults {
     /// were read from, and then no engine setting has a default here.
     pub build: Option<GameBuild>,
     by_name: HashMap<&'static str, SettingDefault>,
+    /// The engine settings only the other build has.
+    not_in_build: HashSet<&'static str>,
 }
 
 impl CvarDefaults {
     /// The defaults for the install holding `hl_exe`, whose game folder is
-    /// `mod_dir`. Reads the two DLLs' headers; one that can't be read is a
-    /// build that isn't known.
-    pub fn for_install(hl_exe: &Path, mod_dir: Option<&Path>) -> Self {
+    /// `mod_dir`, with the hook DLL whose bytes (its file, or its image in the
+    /// game) are `hook`. Reads the two game DLLs' headers; one that can't be
+    /// read is a build that isn't known.
+    pub fn for_install(hl_exe: &Path, mod_dir: Option<&Path>, hook: Option<&[u8]>) -> Self {
         let identity = |dll: &Path| crate::sys::pe::image_identity(dll).ok().map(Identity::from);
         Self::for_dlls(
             identity(&hl_exe.with_file_name("hw.dll")),
             mod_dir.and_then(|dir| identity(&dir.join("cl_dlls").join("client.dll"))),
+            hook.is_some_and(|dll| crate::sys::hook_build::holds(dll, DOD_STUDIO.as_bytes())),
         )
     }
 
-    /// [`Self::for_install`] by the DLLs' identities.
-    pub(crate) fn for_dlls(hw_dll: Option<Identity>, client_dll: Option<Identity>) -> Self {
+    /// [`Self::for_install`] by the game DLLs' identities and whether the
+    /// hook holds [`DOD_STUDIO`].
+    pub(crate) fn for_dlls(
+        hw_dll: Option<Identity>,
+        client_dll: Option<Identity>,
+        hook_matches: bool,
+    ) -> Self {
         let build = hw_dll.and_then(GameBuild::of);
         let mut by_name = HashMap::new();
+        let mut not_in_build = HashSet::new();
         if let Some(build) = build {
             by_name.extend(engine_defaults(build));
+            not_in_build.extend(engine_settings_missing_from(build));
         }
         if client_dll == Some(CLIENT_DLL) {
             by_name.extend(one_column(CLIENT));
         }
-        by_name.extend(one_column(DOD_STUDIO));
-        Self { build, by_name }
+        if hook_matches {
+            by_name.extend(one_column(DOD_STUDIO));
+        }
+        Self {
+            build,
+            by_name,
+            not_in_build,
+        }
+    }
+
+    /// Whether the setting `name` (any case) is one only the other build has.
+    pub fn is_only_in_other_build(&self, name: &str) -> bool {
+        self.not_in_build
+            .contains(name.to_ascii_lowercase().as_str())
     }
 
     /// The default of the setting `name` (any case), when it is known.
@@ -119,7 +166,13 @@ fn rows(table: &'static str) -> impl Iterator<Item = std::str::Split<'static, ch
         .map(|line| line.split('\t'))
 }
 
-/// The default a field holds: the text after its `=`; `None` for `-`.
+/// [`ENGINE`]'s mark for a setting the build doesn't have.
+const NOT_IN_BUILD: &str = "-";
+/// [`ENGINE`]'s mark for a setting whose default in the build isn't fixed.
+#[cfg(test)]
+const NOT_FIXED: &str = "?";
+
+/// The default a field holds: the text after its `=`; `None` for a mark.
 fn known(field: &'static str) -> Option<&'static str> {
     field.strip_prefix('=')
 }
@@ -145,6 +198,17 @@ fn engine_defaults(build: GameBuild) -> impl Iterator<Item = (&'static str, Sett
     })
 }
 
+fn engine_settings_missing_from(build: GameBuild) -> impl Iterator<Item = &'static str> {
+    rows(ENGINE).filter_map(move |mut fields| {
+        let (name, pre, post) = (fields.next()?, fields.next()?, fields.next()?);
+        let this = match build {
+            GameBuild::PreAnniversary => pre,
+            GameBuild::Anniversary => post,
+        };
+        (this == NOT_IN_BUILD).then_some(name)
+    })
+}
+
 /// The defaults of a table that is the same for both builds.
 fn one_column(table: &'static str) -> impl Iterator<Item = (&'static str, SettingDefault)> {
     rows(table).filter_map(|mut fields| {
@@ -166,7 +230,7 @@ mod tests {
     use crate::sys::engine_build::EngineDll;
 
     fn defaults(build: GameBuild) -> CvarDefaults {
-        CvarDefaults::for_dlls(Some(build.hw_dll()), Some(CLIENT_DLL))
+        CvarDefaults::for_dlls(Some(build.hw_dll()), Some(CLIENT_DLL), true)
     }
 
     fn value<'a>(defaults: &'a CvarDefaults, name: &str) -> Option<&'a str> {
@@ -199,6 +263,8 @@ mod tests {
         assert_eq!(value(&pre, "gl_use_shaders"), None);
         assert_eq!(value(&post, "gl_use_shaders"), Some("1"));
         assert_eq!(post.get("gl_use_shaders").unwrap().other_build, None);
+        assert!(pre.is_only_in_other_build("GL_use_shaders"));
+        assert!(!post.is_only_in_other_build("gl_use_shaders"));
     }
 
     #[test]
@@ -206,7 +272,10 @@ mod tests {
         for build in [GameBuild::PreAnniversary, GameBuild::Anniversary] {
             assert_eq!(value(&defaults(build), "rate"), None);
         }
-        assert_eq!(value(&defaults(GameBuild::Anniversary), "name"), None);
+        let post = defaults(GameBuild::Anniversary);
+        assert_eq!(value(&post, "name"), None);
+        // The build does have it.
+        assert!(!post.is_only_in_other_build("name"));
     }
 
     #[test]
@@ -225,16 +294,45 @@ mod tests {
             time_date_stamp: 1,
             size_of_image: 2,
         };
-        let no_engine = CvarDefaults::for_dlls(Some(other), Some(CLIENT_DLL));
+        let no_engine = CvarDefaults::for_dlls(Some(other), Some(CLIENT_DLL), true);
         assert_eq!(no_engine.build, None);
         assert_eq!(value(&no_engine, "gamma"), None);
         assert_eq!(value(&no_engine, "sensitivity"), Some("3"));
         let hw_dll = GameBuild::PreAnniversary.hw_dll();
         for client_dll in [Some(other), None] {
-            let no_client = CvarDefaults::for_dlls(Some(hw_dll), client_dll);
+            let no_client = CvarDefaults::for_dlls(Some(hw_dll), client_dll, true);
             assert_eq!(value(&no_client, "gamma"), Some("2.5"));
             assert_eq!(value(&no_client, "sensitivity"), None);
         }
+    }
+
+    /// A hook DLL of another build, picked in Configuration, can register
+    /// other defaults than this Studio's.
+    #[test]
+    fn a_hook_without_this_table_gives_no_studio_defaults() {
+        let known = |hook: Option<&[u8]>| {
+            let nowhere = Path::new("Z:/no/such/hl.exe");
+            let defaults = CvarDefaults::for_install(nowhere, None, hook);
+            value(&defaults, "ds_spec_match_pov").map(str::to_string)
+        };
+        let this = [b"MZ code".as_slice(), DOD_STUDIO.as_bytes(), b"\0more"].concat();
+        assert_eq!(known(Some(&this)).as_deref(), Some("0"));
+        let changed = DOD_STUDIO.replace("ds_spec_match_pov\t=0", "ds_spec_match_pov\t=1");
+        assert_ne!(changed, DOD_STUDIO);
+        for other in [Some(changed.as_bytes()), Some(b"MZ old hook"), None] {
+            assert_eq!(known(other), None);
+        }
+    }
+
+    #[test]
+    fn the_settings_the_game_sets_itself_are_in_the_engines_table() {
+        for name in SET_BY_GAME {
+            assert!(defaults(GameBuild::PreAnniversary).get(name).is_some());
+            assert!(defaults(GameBuild::Anniversary).get(name).is_some());
+            assert!(is_set_by_game(&name.to_ascii_uppercase()));
+        }
+        // A config's value for these two lasts, start-up or not.
+        assert!(!is_set_by_game("gl_overbright") && !is_set_by_game("sv_lan"));
     }
 
     #[test]
@@ -254,8 +352,14 @@ mod tests {
                 assert_eq!(fields.len(), 1 + columns, "{fields:?}");
                 assert!(names.insert(fields[0]), "{} is listed twice", fields[0]);
                 assert_eq!(fields[0], fields[0].to_ascii_lowercase());
-                assert!(fields[1..].iter().all(|f| *f == "-" || f.starts_with('=')));
-                assert!(fields[1..].iter().any(|f| f.starts_with('=')), "{fields:?}");
+                let marks = [NOT_IN_BUILD, NOT_FIXED];
+                assert!(
+                    fields[1..]
+                        .iter()
+                        .all(|f| marks.contains(f) || f.starts_with('=')),
+                    "{fields:?}"
+                );
+                assert!(fields[1..].iter().any(|f| *f != NOT_IN_BUILD), "{fields:?}");
             }
         }
         assert!(names.len() > 500, "{} settings", names.len());

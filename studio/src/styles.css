@@ -5370,8 +5370,8 @@ input.field-invalid { border-color: var(--danger-light); }
   color: var(--info-light);
 }
 
-/* Has a tooltip: the other build's default. */
-.setting-values-other-build {
+/* The other build's default, and what else is blue. */
+.setting-values-has-tooltip {
   cursor: help;
 }
 

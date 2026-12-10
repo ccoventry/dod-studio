@@ -121,7 +121,6 @@ describe("where the values came from", () => {
       S.NOT_LIVE.failed("pipe broke"),
       S.NO_GAME_FOLDER,
       S.FILES_NOTE,
-      S.DEFAULTS_UNKNOWN,
     ]);
     expect(sourceNotes({ live: true, gameDirFound: true })).toEqual([
       S.LIVE_NOTE,
@@ -137,6 +136,13 @@ describe("where the values came from", () => {
       const notes = sourceNotes({ live: true, gameDirFound: true, defaultsOf: build });
       expect(notes.at(-1)).toContain(name);
     }
+  });
+
+  it("says what else is blue than the user's own changes", () => {
+    expect(S.LEGEND_NOT_DEFAULT_TITLE).toContain("geforce.cfg");
+    expect(legendHtml(LIVE).replaceAll("&#39;", "'")).toContain(
+      `title="${S.LEGEND_NOT_DEFAULT_TITLE}"`,
+    );
   });
 
   it("explains only the marks the view can have", () => {
@@ -188,6 +194,20 @@ describe("a row", () => {
     const hidden = rowHtml({ ...rows[2], default: null, differsFromDefault: false }, LIVE);
     expect(cells(hidden)[2]).toContain(S.DEFAULT_HIDDEN);
     expect(hidden).not.toContain(BLUE);
+  });
+
+  it("says a setting isn't in this version of the game", () => {
+    const row = { ...rows[0], default: null, onlyInOtherBuild: true };
+    expect(cells(rowHtml(row, FILES))[2]).toContain(S.DEFAULT_OTHER_VERSION);
+    expect(rowHtml(row, FILES)).not.toContain(S.DEFAULT_NOT_KNOWN);
+  });
+
+  it("says the game replaces what a config sets, beside the config", () => {
+    const at = { value: "0.7", kind: "config", file: "config.cfg", line: 1 };
+    const row = { ...rows[0], stated: [at], applies: at, setByGame: true };
+    const setBy = cells(rowHtml(row, FILES))[3];
+    expect(setBy).toContain("0.7 (config.cfg, line 1)");
+    expect(setBy).toContain(S.SET_BY_GAME);
   });
 
   it("marks a default the other version has another of, with both in the tooltip", () => {

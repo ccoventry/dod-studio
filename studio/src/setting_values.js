@@ -49,11 +49,9 @@ export function sourceNotes(view) {
   }
   if (!view.gameDirFound) notes.push(S.NO_GAME_FOLDER);
   notes.push(view.live ? S.LIVE_NOTE : S.FILES_NOTE);
-  notes.push(
-    view.defaultsOf
-      ? S.defaultsOf(S.BUILD[view.defaultsOf])
-      : S.DEFAULTS_UNKNOWN,
-  );
+  if (view.defaultsOf) notes.push(S.defaultsOf(S.BUILD[view.defaultsOf]));
+  // With no game folder there is no version to know; that line says why.
+  else if (view.gameDirFound) notes.push(S.DEFAULTS_UNKNOWN);
   return notes;
 }
 
@@ -61,10 +59,14 @@ export function sourceNotes(view) {
  *  a running game's value can have been changed while it is open. */
 export function legendHtml(view) {
   const S = STRINGS.SETTING_VALUES;
-  const item = (cls, text) =>
-    `<span class="${cls}">${escapeHtml(text)}</span>`;
+  const item = (cls, text, title = "") =>
+    `<span class="${cls}" title="${escapeHtml(title)}">${escapeHtml(text)}</span>`;
   return [
-    item("setting-values-not-default", S.LEGEND_NOT_DEFAULT),
+    item(
+      "setting-values-not-default setting-values-has-tooltip",
+      S.LEGEND_NOT_DEFAULT,
+      S.LEGEND_NOT_DEFAULT_TITLE,
+    ),
     view.live ? item("setting-values-changed", S.LEGEND_CHANGED) : "",
     view.defaultsOf ? item("setting-values-dim", S.LEGEND_OTHER_BUILD) : "",
   ].join("");
@@ -101,12 +103,14 @@ function defaultCell(row, build) {
   const S = STRINGS.SETTING_VALUES;
   const def = row.default;
   if (!def) {
-    const why = row.protected ? S.DEFAULT_HIDDEN : S.DEFAULT_NOT_KNOWN;
+    let why = S.DEFAULT_NOT_KNOWN;
+    if (row.protected) why = S.DEFAULT_HIDDEN;
+    else if (row.onlyInOtherBuild) why = S.DEFAULT_OTHER_VERSION;
     return `<span class="setting-values-dim">${escapeHtml(why)}</span>`;
   }
   const value = `<code>${escapeHtml(defaultText(def.value))}</code>`;
   if (def.otherBuild == null) return value;
-  return `<span class="setting-values-other-build" title="${escapeHtml(bothDefaults(def, build))}">${value} *</span>`;
+  return `<span class="setting-values-has-tooltip" title="${escapeHtml(bothDefaults(def, build))}">${value} *</span>`;
 }
 
 /** A stated value and where: only where, for a password or protected
@@ -180,9 +184,9 @@ export function rowHtml(row, { live, defaultsOf } = {}) {
   const td = row.differsFromDefault
     ? '<td class="setting-values-not-default">'
     : "<td>";
-  const setBy = row.applies
-    ? escapeHtml(stated(row.applies, row))
-    : noSource(row);
+  const setBy =
+    (row.applies ? escapeHtml(stated(row.applies, row)) : noSource(row)) +
+    (row.setByGame ? smallLine(STRINGS.SETTING_VALUES.SET_BY_GAME) : "");
   return `<tr>${td}<code>${escapeHtml(row.name)}</code></td>${td}${valueCell(row)}</td><td>${defaultCell(row, defaultsOf)}</td><td>${setBy}</td><td>${otherCell(row, live)}</td></tr>`;
 }
 

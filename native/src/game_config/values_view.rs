@@ -15,9 +15,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::game_config::cfg_report::{CfgReportRequest, StatedForView, ValueSourceRow};
+use crate::game_config::cfg_report::{
+    CfgReportRequest, StatedForView, ValueSourceRow, game_mod_dir, hl_exe,
+};
 use crate::game_config::cfg_scan::{StatedValue, same_value};
-use crate::game_config::cvar_defaults::{CvarDefaults, GameBuild, SettingDefault};
+use crate::game_config::cvar_defaults::{CvarDefaults, GameBuild, SettingDefault, is_set_by_game};
 use crate::sys::game_cvars::{CvarAnswer, CvarAskError, LiveCvar};
 
 /// One setting.
@@ -57,9 +59,15 @@ pub struct SettingValueRow {
     /// The setting's default in the install's build. `None` when it isn't
     /// known, and for a protected setting.
     pub default: Option<SettingDefault>,
-    /// [`Self::value`] is not [`Self::default`], compared as the console
-    /// does. Never when the default isn't known.
+    /// [`Self::value`] is not [`Self::default`]: as numbers when both are
+    /// whole numbers or decimals, else as text ([`same_value`]). Never when
+    /// the default isn't known, nor when [`Self::set_by_game`].
     pub differs_from_default: bool,
+    /// Only the other build of the game has this setting.
+    pub only_in_other_build: bool,
+    /// From files only: the game replaces whatever a config sets this to
+    /// ([`is_set_by_game`]), so [`Self::value`] is not what it records at.
+    pub set_by_game: bool,
 }
 
 /// Whether a setting is a password by its name: one holding `password`,
@@ -195,6 +203,8 @@ pub(crate) fn rows_from_files(view: &StatedForView) -> Vec<SettingValueRow> {
                 changed_in_game: false,
                 default: None,
                 differs_from_default: false,
+                only_in_other_build: false,
+                set_by_game: is_set_by_game(name),
             }
         })
         .collect();
@@ -281,6 +291,8 @@ pub(crate) fn rows_from_game(
                 changed_in_game: attribution.changed,
                 default: None,
                 differs_from_default: false,
+                only_in_other_build: false,
+                set_by_game: false,
             }
         })
         .collect();
@@ -298,8 +310,9 @@ pub(crate) fn rows_from_game(
 fn add_defaults(rows: &mut [SettingValueRow], defaults: &CvarDefaults) {
     for row in rows.iter_mut().filter(|row| !row.protected) {
         row.default = defaults.get(&row.name).cloned();
+        row.only_in_other_build = defaults.is_only_in_other_build(&row.name);
         row.differs_from_default = match (&row.value, &row.default) {
-            (Some(value), Some(default)) => !same_value(value, &default.value),
+            (Some(value), Some(default)) => !row.set_by_game && !same_value(value, &default.value),
             _ => false,
         };
     }
@@ -416,18 +429,32 @@ pub(crate) fn studio_settings(mod_dir: &std::path::Path) -> Vec<(String, String,
 
 /// The view for `request`: live when a game of the configured install answers,
 /// else from the files. Either way the defaults are the configured install's:
-/// no other install's game is asked.
-pub fn setting_values(request: &CfgReportRequest) -> SettingValues {
+/// no other install's game is asked. `hook_dll` is the hook a launch would
+/// use: a closed game's `ds_` defaults are its, an open one's those of the hook
+/// it has loaded.
+pub fn setting_values(
+    request: &CfgReportRequest,
+    hook_dll: Option<&std::path::Path>,
+) -> SettingValues {
     let view = crate::game_config::cfg_report::stated_for_view(request);
     let asked = ask_games(
         &crate::sys::process::running_games(),
         &request.game_path,
         crate::sys::game_cvars::read_cvars,
     );
-    let hl_exe = request.game_path.trim().trim_matches('"');
-    let mod_dir = crate::game_config::cfg_report::game_mod_dir(hl_exe);
-    let defaults = CvarDefaults::for_install(std::path::Path::new(hl_exe), mod_dir.as_deref());
     let mut values = build(asked, view);
+    // A DLL that can't be read gives no `ds_` defaults: they say "Not known".
+    let hook = match values.pid {
+        Some(pid) => {
+            crate::sys::hook_build::loaded_hook_bytes(pid, crate::patch::batch_reuse::HOOK_DLL_NAME)
+        }
+        None => hook_dll.and_then(|dll| std::fs::read(dll).ok()),
+    };
+    let defaults = CvarDefaults::for_install(
+        hl_exe(&request.game_path),
+        game_mod_dir(&request.game_path).as_deref(),
+        hook.as_deref(),
+    );
     add_defaults(&mut values.rows, &defaults);
     values.defaults_of = defaults.build;
     values

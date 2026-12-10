@@ -899,16 +899,22 @@ export const CAPTURE_CONFIG_STRINGS = {
     NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
     ONLY_CHANGED_LABEL: 'Only settings changed from their default',
     ONLY_CHANGED_TITLE:
-      'A setting whose default isn\'t known, or whose value is hidden, stays listed when your configs or DoD Studio\'s lists set it.',
+      'A setting whose default isn\'t known, or whose value is hidden, stays listed when your configs or DoD Studio\'s lists set it. What the game\'s own files change is listed too (see "Blue" below).',
     // The game versions, by values_view.rs's `defaultsOf`.
     BUILD: { preAnniversary: 'pre-Anniversary', anniversary: '25th Anniversary' },
     defaultsOf: (build) => `The defaults are those of the version of the game this install has: ${build}.`,
     DEFAULTS_UNKNOWN:
       'DoD Studio doesn\'t know the defaults of the version of the game this install has, so most defaults aren\'t shown.',
     LEGEND_NOT_DEFAULT: 'Blue: changed from the default.',
+    LEGEND_NOT_DEFAULT_TITLE:
+      'By you, or by the game\'s own files: hw\\geforce.cfg changes a few on an NVIDIA card, and the 25th Anniversary version\'s controller.cfg the joystick settings.',
     LEGEND_CHANGED: 'Orange: changed while the game is open.',
     LEGEND_OTHER_BUILD: '* The default is different in the other version of the game.',
     DEFAULT_NOT_KNOWN: 'Not known',
+    // Set in a config, in a version of the game that doesn't have it.
+    DEFAULT_OTHER_VERSION: 'Not in this version of the game',
+    // Under Set by, from files: the reverb settings.
+    SET_BY_GAME: 'The game replaces it with its own value for each room',
     // A password's or protected setting's, which isn't compared.
     DEFAULT_HIDDEN: 'Not shown',
     DEFAULT_EMPTY: '(empty)',
@@ -931,7 +937,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     // and (NOT_STATED) when the default isn't known.
     AT_DEFAULT: 'The default',
     NOT_AT_DEFAULT:
-      'Not your configs: the game itself, a launch option, a bind, the console, or a file this list doesn\'t read',
+      'Not your configs: one of the game\'s own files (geforce.cfg, controller.cfg), the game itself, a launch option, a bind, the console, or a file this list doesn\'t read',
     NOT_STATED: 'The default, or changed in the game',
     PROTECTED_VALUE: '(hidden: a password or protected setting)',
     CHANGED_IN_GAME:

@@ -619,7 +619,7 @@ fn with_two_games_of_one_install_the_first_to_answer_is_shown() {
 
 /// The defaults of an install of `hw_dll` with Day of Defeat's own client.
 fn defaults_of(hw_dll: (u32, u32)) -> CvarDefaults {
-    CvarDefaults::for_dlls(Some(hw_dll.into()), None)
+    CvarDefaults::for_dlls(Some(hw_dll.into()), None, false)
 }
 const PRE_HW_DLL: (u32, u32) = (0x5f3d_8dcc, 0x0125_9000);
 
@@ -667,7 +667,66 @@ fn the_files_view_compares_what_a_highlight_records_at() {
 fn an_install_whose_engine_is_not_known_names_no_build() {
     // `fake_game` has no hw.dll.
     let (_root, exe) = fake_game("defaults_unknown");
-    let values = setting_values(&request(&exe));
+    let values = setting_values(&request(&exe), None);
     assert_eq!(values.defaults_of, None);
     assert_eq!(row(&values.rows, "fps_max").default, None);
+}
+
+/// Values are compared as numbers only when the whole text is one. The
+/// engine's own `atof` would read `1.0f` and `1` alike, but also
+/// `255 155 50` and `255 180 30` (`con_color`), which are two colours.
+#[test]
+fn text_that_only_starts_with_a_number_is_compared_as_text() {
+    let cvars = [
+        cvar("con_color", "255 155 50"),
+        cvar("fps_max", "100.0f"),
+        cvar("gamma", " 2.5"),
+    ];
+    let (mut rows, _) = rows_from_game(&cvars, None);
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    assert!(rows.iter().all(|row| row.differs_from_default));
+}
+
+#[test]
+fn a_config_value_the_game_replaces_is_not_a_change() {
+    let (root, exe) = fake_game("set_by_game");
+    std::fs::write(
+        root.join("dod").join("config.cfg"),
+        "room_refl 0.7\ngl_overbright 1\n",
+    )
+    .unwrap();
+    let mut rows = rows_from_files(&stated_for_view(&request(&exe)).unwrap());
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    let room = row(&rows, "room_refl");
+    assert!(room.set_by_game && !room.differs_from_default);
+    // The engine clears it before the configs run, so a config's value lasts.
+    let overbright = row(&rows, "gl_overbright");
+    assert!(!overbright.set_by_game && overbright.differs_from_default);
+    // The game's own value is compared as any other.
+    let (mut live, _) = rows_from_game(&[cvar("room_refl", "0.7")], None);
+    add_defaults(&mut live, &defaults_of(PRE_HW_DLL));
+    assert!(!live[0].set_by_game && live[0].differs_from_default);
+}
+
+#[test]
+fn a_setting_only_the_other_build_has_says_so() {
+    let (root, exe) = fake_game("other_build");
+    std::fs::write(
+        root.join("dod").join("config.cfg"),
+        "gl_use_shaders 0\nmirv_x 1\n",
+    )
+    .unwrap();
+    let mut rows = rows_from_files(&stated_for_view(&request(&exe)).unwrap());
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    let shaders = row(&rows, "gl_use_shaders");
+    assert!(shaders.only_in_other_build && !shaders.differs_from_default);
+    assert!(!row(&rows, "mirv_x").only_in_other_build);
+}
+
+#[test]
+fn a_quoted_game_path_finds_the_configs_too() {
+    let (_root, exe) = fake_game("quoted");
+    let values = setting_values(&request(&format!(" \"{exe}\" ")), None);
+    assert!(values.game_dir_found);
+    assert_eq!(row(&values.rows, "fps_max").value.as_deref(), Some("100"));
 }
