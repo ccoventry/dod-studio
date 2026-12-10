@@ -15,6 +15,8 @@ SPECTATING (HLTV demos)
       While spectating, put the objectives, their timer, the kill feed and the minimap just below the spectator bar, where the game draws them over it; with ds_spec_hide_bars on, at the top as in a POV demo.
   ds_spec_fix_chase_culling 0/1
       HLTV demos: the chase cameras draw the players and models around them, which the game culls from the wrong spot (on some maps nearly everyone goes missing).
+  ds_spec_fix_stuck_pitch 0/1
+      HLTV demos: the first-person view looks up and down whatever demo played before. Without it, a POV demo that ended with its player dead can leave the view level until the game restarts.
   ds_spec_hide_text 0/1
       Hide the camera mode's name ('Free Look', ...) and the green 'Press DUCK for Spectator Menu' (POV deaths too).
   ds_spec_hide_hltv_messages 0/1

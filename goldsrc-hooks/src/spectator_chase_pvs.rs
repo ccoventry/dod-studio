@@ -71,14 +71,10 @@ pub static ENABLED: AtomicBool = AtomicBool::new(true);
 /// Whether the first chase frame has been reported, so it is said once.
 static REPORTED: AtomicBool = AtomicBool::new(false);
 
-/// `g_iUser1` for the two chase cameras.
-const OBS_CHASE_LOCKED: i32 = 1;
-const OBS_CHASE_FREE: i32 = 2;
-
 /// Whether this view's `simorg` should be the camera: the main view of a
 /// chase camera in an HLTV demo.
 fn culls_from_camera(spectate_only: bool, mode: Option<i32>, main_view: bool) -> bool {
-    spectate_only && main_view && matches!(mode, Some(OBS_CHASE_LOCKED | OBS_CHASE_FREE))
+    spectate_only && main_view && crate::spectator_target::is_chase(mode)
 }
 
 /// Whether this call of `V_CalcRefdef` is for the main view: the engine
@@ -130,15 +126,15 @@ mod tests {
 
     #[test]
     fn only_the_main_view_of_a_chase_camera_in_an_hltv_demo() {
-        assert!(culls_from_camera(true, Some(OBS_CHASE_LOCKED), true));
-        assert!(culls_from_camera(true, Some(OBS_CHASE_FREE), true));
+        assert!(culls_from_camera(true, Some(1), true));
+        assert!(culls_from_camera(true, Some(2), true));
         // First person and free roaming keep simorg on the camera themselves.
         for mode in [None, Some(0), Some(3), Some(4)] {
             assert!(!culls_from_camera(true, mode, true), "{mode:?}");
         }
         // A picture-in-picture inset is not the camera the frame is cut from.
-        assert!(!culls_from_camera(true, Some(OBS_CHASE_LOCKED), false));
+        assert!(!culls_from_camera(true, Some(1), false));
         // A POV demo or a live game: not spectate-only.
-        assert!(!culls_from_camera(false, Some(OBS_CHASE_LOCKED), true));
+        assert!(!culls_from_camera(false, Some(1), true));
     }
 }

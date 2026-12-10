@@ -78,6 +78,8 @@ pub use frame::{client_time, engine_client_time, set_per_frame_callback, set_per
     allow(unused_imports, reason = "only the 32-bit kill feed calls it")
 )]
 pub use loader::create_interface;
+#[cfg(test)]
+pub(crate) use loader::set_client_module_for_test;
 pub use loader::{client_module_base, engine_module_base, install};
 pub use sdk::*;
 

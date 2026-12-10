@@ -631,16 +631,15 @@ the fix out of the session for a diagnosis, whatever the cvar says.
 | `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
 | `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. | `GOLDSRC_HOOKS_ENV_MODELS=0` |
 
-### Lighting fault fix, on by default (#1933)
+### Fault fixes, on by default (#1933, #1958)
 
-The first map of a session is built from the player's own gamma, as every
-later map is, rather than from the engine's built-in table. That fixes a
-fault rather than changing a look, so its cvar is `1` by default
-(CLAUDE.md, "Stock look by default").
+Each changes the picture, but fixes a fault nobody would choose rather than a
+look, so its cvar is `1` by default (CLAUDE.md, "Stock look by default").
 
 | Module | cvar | What `1` does | Session off switch |
 | --- | --- | --- | --- |
 | `src/lightmap_gamma.rs` | `ds_map_fix_dark_first_load` | PRE: the session's first demo has the lighting every later demo has (#365). Read as a map loads. | `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` |
+| `src/spectator_stuck_pitch.rs` | `ds_spec_fix_stuck_pitch` | An HLTV demo's first-person view no longer stays level after a POV demo that ended with its recorder dead (#1958). No code patch; `tools/verify_stuck_pitch_offsets.py`. | none |
 
 ### Always-on crash guards
 
