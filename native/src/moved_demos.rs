@@ -177,6 +177,7 @@ pub fn locate_missing_demos(
             located.files_left_unread,
         ));
     }
+    cloud.log_drives_met();
     located.missing
 }
 

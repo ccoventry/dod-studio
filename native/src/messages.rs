@@ -15,6 +15,7 @@
 // (#237, D19). Issue #33.
 
 pub mod bsp;
+pub mod cloud;
 pub mod decal_probe;
 pub mod demo_bar_res;
 pub mod demo_files;

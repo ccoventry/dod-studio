@@ -4,6 +4,8 @@
 //! On OneDrive, Dropbox or Google Drive that downloads each one (60-100 MB),
 //! so those demos wait for the user to ask (Cache all, or opening one).
 //!
+//! A symbolic link is judged by the file it leads to.
+//!
 //! Two signs, neither of which opens the file:
 //! - Windows' cloud-files placeholders (OneDrive, Dropbox, Box, Google Drive's
 //!   mirror mode) carry `RECALL_ON_DATA_ACCESS`, `RECALL_ON_OPEN` or `OFFLINE`
@@ -15,11 +17,17 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::sys::streaming_drive::StreamingDrives;
+use crate::log_markdown;
+use crate::messages::cloud::streaming_drive_line;
+use crate::sys::streaming_drive::{StreamingDrives, VolumeSigns};
 
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
 const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x4_0000;
 const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+
+/// The most links followed from one to the next, as Windows itself does.
+const MAX_LINKS: usize = 63;
 
 /// Whether `attributes` (a file's Win32 attributes) mark its data as not on
 /// this PC.
@@ -31,13 +39,25 @@ pub fn attributes_say_online_only(attributes: u32) -> bool {
         != 0
 }
 
+/// A streaming drive whose files were asked about.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DriveMet {
+    /// [`StreamingDrives::drive_name`].
+    pub drive: String,
+    pub signs: VolumeSigns,
+    /// How many of its files were asked about.
+    pub files: usize,
+}
+
 /// Answers "is this file in the cloud" for many files, asking about each
 /// folder's drive once.
 #[derive(Default)]
 pub struct CloudCheck {
     /// Looked up with the first folder.
     streaming_drives: Option<StreamingDrives>,
-    streaming_folders: HashMap<PathBuf, bool>,
+    /// Each folder's place in `met`; none for one on another drive.
+    streaming_folders: HashMap<PathBuf, Option<usize>>,
+    met: Vec<DriveMet>,
 }
 
 impl CloudCheck {
@@ -46,24 +66,87 @@ impl CloudCheck {
     }
 
     /// Whether reading `path` would download it first. False when that can't
-    /// be told (the file is then read as before).
+    /// be told (the file is then read as before). Counts a streaming drive's
+    /// file for [`Self::log_drives_met`].
     pub fn is_online_only(&mut self, path: &Path) -> bool {
-        if win::attributes(path).is_some_and(attributes_say_online_only) {
+        let (file, attributes) = linked_file(path);
+        if attributes.is_some_and(attributes_say_online_only) {
             return true;
         }
+        let folder = file.parent().unwrap_or(&file);
+        match self.streaming_drive_of(folder) {
+            Some(drive) => {
+                self.met[drive].files += 1;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `folder`'s streaming drive, by its place in `met`.
+    fn streaming_drive_of(&mut self, folder: &Path) -> Option<usize> {
         // A folder's demos share a drive: one question per folder, not per
         // demo.
-        let folder = path.parent().unwrap_or(path).to_path_buf();
-        if let Some(&streaming) = self.streaming_folders.get(&folder) {
-            return streaming;
+        if let Some(&known) = self.streaming_folders.get(folder) {
+            return known;
         }
-        let streaming = self
+        let drives = self
             .streaming_drives
-            .get_or_insert_with(StreamingDrives::installed)
-            .hold(&folder);
-        self.streaming_folders.insert(folder, streaming);
-        streaming
+            .get_or_insert_with(StreamingDrives::installed);
+        let signs = drives.signs(folder).filter(VolumeSigns::is_streaming);
+        let place = signs.map(|signs| {
+            let drive = drives.drive_name(folder);
+            let known = self
+                .met
+                .iter()
+                .position(|m| m.drive == drive && m.signs == signs);
+            known.unwrap_or_else(|| {
+                self.met.push(DriveMet {
+                    drive,
+                    signs,
+                    files: 0,
+                });
+                self.met.len() - 1
+            })
+        });
+        self.streaming_folders.insert(folder.to_path_buf(), place);
+        place
     }
+
+    /// The streaming drives met so far, each once.
+    pub fn drives_met(&self) -> &[DriveMet] {
+        &self.met
+    }
+
+    /// Writes a line to the activity log for each streaming drive met, with
+    /// what said it is one. For the end of a job that left their files unread.
+    pub fn log_drives_met(&self) {
+        for met in &self.met {
+            log_markdown(&streaming_drive_line(met));
+        }
+    }
+}
+
+/// The file `path` reads, and its attributes: `path` itself, or where it
+/// leads when it is a symbolic link. Opens no file's data.
+fn linked_file(path: &Path) -> (PathBuf, Option<u32>) {
+    let mut file = path.to_path_buf();
+    let mut attributes = win::attributes(&file);
+    for _ in 0..MAX_LINKS {
+        let may_be_link = attributes.is_some_and(|a| {
+            a & FILE_ATTRIBUTE_REPARSE_POINT != 0 && !attributes_say_online_only(a)
+        });
+        if !may_be_link {
+            break;
+        }
+        // A cloud file that is on this PC is a reparse point and no link.
+        let Ok(target) = std::fs::read_link(&file) else {
+            break;
+        };
+        file = file.parent().unwrap_or(&file).join(target);
+        attributes = win::attributes(&file);
+    }
+    (file, attributes)
 }
 
 #[cfg(windows)]
@@ -134,11 +217,73 @@ mod tests {
         let file = dir.join("x.dem");
         std::fs::write(&file, b"demo").unwrap();
         assert!(!win::attributes(&file).is_some_and(attributes_say_online_only));
-        let mut check = CloudCheck {
-            streaming_drives: Some(StreamingDrives::standing_in()),
-            ..CloudCheck::default()
-        };
+        let mut check = on_stand_in_drives();
         assert!(check.is_online_only(&file));
         assert!(check.is_online_only(&dir.join("y.dem")));
+    }
+
+    #[cfg(windows)]
+    fn on_stand_in_drives() -> CloudCheck {
+        CloudCheck {
+            streaming_drives: Some(StreamingDrives::standing_in()),
+            ..CloudCheck::default()
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_streaming_drive_is_reported_once_for_many_files() {
+        let dir = crate::test_support::Scratch::new("cloud_file_met");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut check = on_stand_in_drives();
+        assert_eq!(check.drives_met(), []);
+        for file in ["a.dem", "b.dem", "sub/c.dem"] {
+            assert!(check.is_online_only(&dir.join(file)));
+        }
+        let [met] = check.drives_met() else {
+            panic!("one drive, not {:?}", check.drives_met());
+        };
+        assert_eq!(met.files, 3);
+        assert!(met.signs.google_driver.is_some());
+    }
+
+    /// Making a file symlink needs developer mode or admin rights. CI has
+    /// them, so only there must it work.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_is_judged_by_the_file_it_leads_to() {
+        use std::os::windows::fs::symlink_file;
+        let dir = crate::test_support::Scratch::new("cloud_file_link");
+        for folder in ["local", "far"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        let target = dir.join("far").join("x.dem");
+        std::fs::write(&target, b"demo").unwrap();
+        let link = dir.join("local").join("link.dem");
+        let second = dir.join("local").join("second.dem");
+        if symlink_file("../far/x.dem", &link).is_err() {
+            assert!(std::env::var_os("CI").is_none(), "no symbolic link in CI");
+            eprintln!("skipped: this user can't make a symbolic link");
+            return;
+        }
+        symlink_file("link.dem", &second).unwrap();
+        // "far" is on a streaming drive, "local" is not.
+        let mut check = CloudCheck {
+            met: vec![DriveMet {
+                drive: "I:".into(),
+                signs: VolumeSigns {
+                    google_driver: None,
+                    streaming_identity: true,
+                },
+                files: 0,
+            }],
+            ..CloudCheck::default()
+        };
+        let far = dir.join("local").join("../far");
+        check.streaming_folders.insert(far, Some(0));
+        check.streaming_folders.insert(dir.join("local"), None);
+        assert!(check.is_online_only(&link));
+        assert!(check.is_online_only(&second));
+        assert!(!check.is_online_only(&dir.join("local").join("plain.dem")));
     }
 }

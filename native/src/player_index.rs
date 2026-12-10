@@ -46,12 +46,15 @@ pub struct FoundPlayers {
 
 /// Sorts `paths` into [`PlayerLookup`]'s three lists in one pass, opening no
 /// demo: a stat and a small players file for each, and for a demo with
-/// neither players nor a cache entry, its attributes.
+/// neither players nor a cache entry, its attributes and its folder's drive.
+/// Writes the activity log when some are on a streaming cloud drive.
 pub fn lookup_players(paths: &[String]) -> PlayerLookup {
     let mut cloud = crate::sys::cloud_file::CloudCheck::new();
-    lookup_players_in(&crate::analyzer_cache_root(), paths, |path| {
+    let lookup = lookup_players_in(&crate::analyzer_cache_root(), paths, |path| {
         cloud.is_online_only(path)
-    })
+    });
+    cloud.log_drives_met();
+    lookup
 }
 
 fn lookup_players_in(

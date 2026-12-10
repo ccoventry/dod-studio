@@ -15,36 +15,58 @@
 //!   on every account's volume, where a formatted disk gets one of its own.
 //!   This holds should a later version name its driver otherwise.
 //!
-//! Measured 2026-12-09 with driver 3.2452 and three accounts signed in: both
-//! signs on all three volumes, neither on NTFS and exFAT disks.
+//! Measured 2026-12-09 with Google Drive for desktop 134.0 (driver 3.2452) on
+//! Windows 11 and three accounts signed in: both signs on all three volumes,
+//! neither on NTFS and exFAT disks. Other versions were not at hand, so the
+//! activity log says which sign decided (`messages/cloud.rs`).
 
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
+
+use crate::messages::cloud;
 
 /// The start of the driver's service name; the driver's version follows
 /// (`googledrivefs32452`).
 const DRIVER_PREFIX: &str = "googledrivefs";
 
-/// The serial number and file system every streaming volume reports.
-const STREAMING_SERIAL: u32 = 0x1983_1116;
-const STREAMING_FILE_SYSTEM: &str = "FAT32";
+/// Which volume a folder is on, as the volume tells it.
+#[derive(Debug, Clone, PartialEq)]
+struct VolumeIdentity {
+    serial: u32,
+    file_system: String,
+}
+
+impl VolumeIdentity {
+    /// What every streaming volume reports. Both parts are needed: other
+    /// programs' virtual drives share the serial number, a default of the
+    /// library they are built on.
+    fn of_streaming_volumes() -> Self {
+        Self {
+            serial: 0x1983_1116,
+            file_system: "FAT32".into(),
+        }
+    }
+}
 
 /// Tells streaming folders from others by the drivers installed when it was
 /// made.
 pub struct StreamingDrives {
     /// Google Drive's driver services. An update can leave an older one.
     drivers: Vec<String>,
+    identity: VolumeIdentity,
 }
 
 /// What Windows says of the volume a folder is on.
-#[derive(Debug, PartialEq)]
-struct VolumeSigns {
-    google_driver: bool,
-    streaming_identity: bool,
+#[derive(Debug, Clone, PartialEq)]
+pub struct VolumeSigns {
+    /// The driver of Google Drive's that serves it.
+    pub google_driver: Option<String>,
+    /// It has the streaming volumes' serial number and file system.
+    pub streaming_identity: bool,
 }
 
 impl VolumeSigns {
-    fn say_streaming(&self) -> bool {
-        self.google_driver || self.streaming_identity
+    pub fn is_streaming(&self) -> bool {
+        self.google_driver.is_some() || self.streaming_identity
     }
 }
 
@@ -55,6 +77,7 @@ impl StreamingDrives {
                 .into_iter()
                 .filter(|name| is_google_drive_driver(name))
                 .collect(),
+            identity: VolumeIdentity::of_streaming_volumes(),
         }
     }
 
@@ -66,24 +89,55 @@ impl StreamingDrives {
             drivers: ["Ntfs", "ReFS", "exfat", "fastfat"]
                 .map(String::from)
                 .to_vec(),
+            identity: VolumeIdentity::of_streaming_volumes(),
         }
     }
 
-    /// Whether `folder` is on a streaming drive. Opens the folder, never a
-    /// file. False when it can't be opened.
-    pub fn hold(&self, folder: &Path) -> bool {
-        self.signs(folder)
-            .is_some_and(|signs| signs.say_streaming())
-    }
-
-    fn signs(&self, folder: &Path) -> Option<VolumeSigns> {
+    /// What says whether `folder` is on a streaming drive. Opens the folder,
+    /// never a file. `None` when it can't be opened.
+    pub fn signs(&self, folder: &Path) -> Option<VolumeSigns> {
         let folder = win::Folder::open(folder)?;
         Some(VolumeSigns {
-            google_driver: self.drivers.iter().any(|d| folder.is_served_by(d)),
-            streaming_identity: folder
-                .volume_identity()
-                .is_some_and(|(serial, file_system)| is_streaming_identity(serial, &file_system)),
+            google_driver: self
+                .drivers
+                .iter()
+                .find(|d| folder.is_served_by(d))
+                .cloned(),
+            streaming_identity: folder.volume_identity().as_ref() == Some(&self.identity),
         })
+    }
+
+    /// A name for the drive `folder` is really on, for the activity log: its
+    /// letter, also for a folder reached through a junction or `subst`. Never
+    /// more of the path, and never the label: either can hold an account's
+    /// address.
+    pub fn drive_name(&self, folder: &Path) -> String {
+        let letter = std::fs::canonicalize(folder)
+            .ok()
+            .and_then(|real| drive_letter(&real));
+        let Some(letter) = letter else {
+            return cloud::UNNAMED_DRIVE.into();
+        };
+        let top = format!("{letter}:{}", std::path::MAIN_SEPARATOR);
+        if self
+            .signs(Path::new(&top))
+            .is_some_and(|signs| signs.is_streaming())
+        {
+            top
+        } else {
+            cloud::mounted_folder(&top)
+        }
+    }
+}
+
+/// The letter of the drive `path` starts with; none for a network share.
+fn drive_letter(path: &Path) -> Option<char> {
+    match path.components().next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => Some(letter.into()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -93,12 +147,6 @@ fn is_google_drive_driver(service: &str) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case(DRIVER_PREFIX))
 }
 
-/// Both parts are needed: other programs' virtual drives share the serial
-/// number, a default of the library they are built on.
-fn is_streaming_identity(serial: u32, file_system: &str) -> bool {
-    serial == STREAMING_SERIAL && file_system.eq_ignore_ascii_case(STREAMING_FILE_SYSTEM)
-}
-
 #[cfg(windows)]
 mod win {
     use std::ffi::c_void;
@@ -106,6 +154,8 @@ mod win {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use std::path::Path;
+
+    use super::VolumeIdentity;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -187,7 +237,7 @@ mod win {
         }
 
         /// The volume's serial number and the name of its file system.
-        pub fn volume_identity(&self) -> Option<(u32, String)> {
+        pub fn volume_identity(&self) -> Option<VolumeIdentity> {
             let mut serial = 0u32;
             let mut file_system = [0u16; 64];
             // SAFETY: the handle is open, `serial` and `file_system` are valid
@@ -205,7 +255,10 @@ mod win {
                 )
             };
             let end = file_system.iter().position(|&c| c == 0)?;
-            (ok != 0).then(|| (serial, String::from_utf16_lossy(&file_system[..end])))
+            (ok != 0).then(|| VolumeIdentity {
+                serial,
+                file_system: String::from_utf16_lossy(&file_system[..end]),
+            })
         }
     }
 }
@@ -213,6 +266,8 @@ mod win {
 #[cfg(not(windows))]
 mod win {
     use std::path::Path;
+
+    use super::VolumeIdentity;
 
     pub fn driver_services() -> Vec<String> {
         Vec::new()
@@ -229,7 +284,7 @@ mod win {
             false
         }
 
-        pub fn volume_identity(&self) -> Option<(u32, String)> {
+        pub fn volume_identity(&self) -> Option<VolumeIdentity> {
             None
         }
     }
@@ -250,26 +305,75 @@ mod tests {
 
     #[test]
     fn a_streaming_volume_has_both_the_serial_and_the_file_system() {
-        assert!(is_streaming_identity(0x1983_1116, "FAT32"));
+        let streaming = VolumeIdentity::of_streaming_volumes();
+        let volume = |serial, file_system: &str| VolumeIdentity {
+            serial,
+            file_system: file_system.into(),
+        };
+        assert_eq!(volume(0x1983_1116, "FAT32"), streaming);
         // A FAT32 stick, and another program's virtual drive.
-        assert!(!is_streaming_identity(0x321A_42D6, "FAT32"));
-        assert!(!is_streaming_identity(0x1983_1116, "NTFS"));
+        assert_ne!(volume(0x321A_42D6, "FAT32"), streaming);
+        assert_ne!(volume(0x1983_1116, "NTFS"), streaming);
     }
 
     #[test]
     fn either_sign_is_enough() {
-        for (google_driver, streaming_identity) in [(true, true), (true, false), (false, true)] {
-            let signs = VolumeSigns {
-                google_driver,
-                streaming_identity,
-            };
-            assert!(signs.say_streaming(), "{signs:?}");
-        }
-        let local = VolumeSigns {
-            google_driver: false,
-            streaming_identity: false,
+        let signs = |driver: Option<&str>, streaming_identity| VolumeSigns {
+            google_driver: driver.map(String::from),
+            streaming_identity,
         };
-        assert!(!local.say_streaming());
+        let driver = Some("googledrivefs32452");
+        assert!(signs(driver, true).is_streaming());
+        assert!(signs(driver, false).is_streaming());
+        assert!(signs(None, true).is_streaming());
+        assert!(!signs(None, false).is_streaming());
+    }
+
+    /// With no driver of Google's known, as after a version that names it
+    /// otherwise. The scratch disk's own identity stands in.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_is_streaming_by_its_volumes_identity_alone() {
+        let dir = crate::test_support::Scratch::new("streaming_drive_identity");
+        let own = win::Folder::open(dir.path())
+            .unwrap()
+            .volume_identity()
+            .unwrap();
+        let other = VolumeIdentity {
+            serial: !own.serial,
+            ..own.clone()
+        };
+        let is_streaming = |identity| {
+            let drives = StreamingDrives {
+                drivers: Vec::new(),
+                identity,
+            };
+            drives.signs(dir.path()).unwrap().is_streaming()
+        };
+        assert!(is_streaming(own));
+        assert!(!is_streaming(other));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_is_named_by_its_letter_and_nothing_else_of_the_path() {
+        let dir = crate::test_support::Scratch::new("streaming_drive_name");
+        let account = dir.join("someone@example.com");
+        std::fs::create_dir_all(&account).unwrap();
+        let letter = drive_letter(&account).unwrap();
+        let top = format!(r"{letter}:\");
+        assert_eq!(StreamingDrives::standing_in().drive_name(&account), top);
+        // A streaming volume mounted in a folder of a local disk.
+        assert_eq!(
+            StreamingDrives::installed().drive_name(&account),
+            cloud::mounted_folder(&top)
+        );
+        assert_eq!(
+            StreamingDrives::standing_in().drive_name(&dir.join("not there")),
+            cloud::UNNAMED_DRIVE
+        );
+        assert_eq!(drive_letter(Path::new(r"\\pc\share\x")), None);
+        assert_eq!(drive_letter(Path::new(r"\\?\I:\My Drive")), Some('I'));
     }
 
     /// The question itself works: a folder on a disk is served by one of
@@ -284,8 +388,7 @@ mod tests {
         assert_eq!(serving.count(), 1);
         assert!(!folder.is_served_by("googledrivefs0"));
         assert!(!folder.is_served_by(""));
-        let (_, file_system) = folder.volume_identity().unwrap();
-        assert!(!file_system.is_empty());
+        assert!(!folder.volume_identity().unwrap().file_system.is_empty());
         assert!(
             win::driver_services()
                 .iter()
@@ -304,10 +407,12 @@ mod tests {
             std::fs::create_dir_all(dir.join(copied)).unwrap();
         }
         let stand_in = StreamingDrives::standing_in();
-        assert!(stand_in.hold(dir.path()));
-        assert!(!stand_in.hold(&dir.join("not there")));
-        assert!(!StreamingDrives::installed().hold(dir.path()));
-        assert!(!StreamingDrives::installed().hold(&dir.join("My Drive")));
+        assert!(stand_in.signs(dir.path()).unwrap().is_streaming());
+        assert_eq!(stand_in.signs(&dir.join("not there")), None);
+        let installed = StreamingDrives::installed();
+        for folder in [dir.path().to_path_buf(), dir.join("My Drive")] {
+            assert!(!installed.signs(&folder).unwrap().is_streaming());
+        }
     }
 
     /// Run by hand where Google Drive streams: `DOD_STREAMING_FOLDERS` and
@@ -322,7 +427,7 @@ mod tests {
             list.split(';').map(String::from).collect()
         };
         let drives = StreamingDrives::installed();
-        let mut cloud = crate::sys::cloud_file::CloudCheck::new();
+        let mut check = crate::sys::cloud_file::CloudCheck::new();
         let mut wrong = Vec::new();
         for (var, streaming) in [
             ("DOD_STREAMING_FOLDERS", true),
@@ -330,17 +435,20 @@ mod tests {
         ] {
             for folder in folders(var) {
                 let signs = drives.signs(Path::new(&folder));
-                let in_cloud = cloud.is_online_only(&Path::new(&folder).join("no-such-file.dem"));
+                let in_cloud = check.is_online_only(&Path::new(&folder).join("no-such-file.dem"));
                 println!("{folder}: in the cloud {in_cloud}, {signs:?}");
-                let expected = VolumeSigns {
-                    google_driver: streaming,
-                    streaming_identity: streaming,
-                };
-                if in_cloud != streaming || signs != Some(expected) {
+                let both_agree = signs.is_some_and(|s| {
+                    s.google_driver.is_some() == streaming && s.streaming_identity == streaming
+                });
+                if in_cloud != streaming || !both_agree {
                     wrong.push(folder);
                 }
             }
         }
+        check
+            .drives_met()
+            .iter()
+            .for_each(|d| println!("{}", cloud::streaming_drive_line(d)));
         assert!(wrong.is_empty(), "wrong for {wrong:?}");
     }
 }
