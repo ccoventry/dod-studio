@@ -774,7 +774,7 @@ mod tests {
     /// from the start, and no longer once its own turn is over.
     #[test]
     fn takes_waiting_behind_a_delete_read_as_deleting_too() {
-        let block = |n: &str| std::env::temp_dir().join("dod_test_waiting_1489").join(n);
+        let block = |n: &str| PathBuf::from("dod_test_waiting_1489").join(n);
         let (first, second) = (block("clip_b0"), block("clip_b1"));
         let take = |b: &Path| b.join("take0000").to_string_lossy().into_owned();
         let mut going = all_deleting(vec![take(&first), take(&second)]).into_iter();
