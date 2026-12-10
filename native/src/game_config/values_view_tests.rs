@@ -725,7 +725,7 @@ fn a_setting_only_the_other_build_has_says_so() {
 
 #[test]
 fn a_quoted_game_path_finds_the_configs_too() {
-    let (_root, exe) = fake_game("quoted");
+    let (_root, exe) = fake_game("quoted_path");
     let values = setting_values(&request(&format!(" \"{exe}\" ")), None);
     assert!(values.game_dir_found);
     assert_eq!(row(&values.rows, "fps_max").value.as_deref(), Some("100"));
