@@ -57,7 +57,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [goldsrc_objective_icons.md](goldsrc_objective_icons.md) — placing the objective icons.
 - [goldsrc_scoreboard.md](goldsrc_scoreboard.md) — hiding the scoreboard.
 - [goldsrc_spectator_bars.md](goldsrc_spectator_bars.md) — the spectator top and bottom bars.
-- [goldsrc_spectator_camera.md](goldsrc_spectator_camera.md) — keeping the camera on one player, the in-eye camera on a prone or crouching player (#329, #1144) and its pitch while he crawls (#1892), the death cam when he dies, and the chase cameras drawing the players around them (#918).
+- [goldsrc_spectator_camera.md](goldsrc_spectator_camera.md) — keeping the camera on one player, the in-eye camera on a prone or crouching player (#329, #1144) and its pitch while he crawls (#1892), the death cam when he dies, the chase cameras drawing the players around them (#918), and the first-person view a POV demo left stuck level (#1958).
 - [goldsrc_sprays.md](goldsrc_sprays.md) — how `hw.dll` turns a player's spray into a texture, why HLTV demos draw a bullet hole instead, and the two detours that draw a spray there instead, the one the Players table gives that player (#428).
 - [goldsrc_xray.md](goldsrc_xray.md) — X-ray (`ds_spec_xray_show`): what CS:GO's GOTV X-ray does, and how DoD Studio draws players through walls as soft, shaded, team-coloured silhouettes (#1297, #1742).
 

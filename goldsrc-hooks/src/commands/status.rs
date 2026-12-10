@@ -191,6 +191,9 @@ fn status_text() -> String {
     if let Some(lighting) = crate::lightmap_gamma::status_line() {
         lines.push(lighting);
     }
+    if let Some(stuck_pitch) = crate::spectator_stuck_pitch::status_line() {
+        lines.push(stuck_pitch);
+    }
     if let Some(rebuild) = crate::lightmap_rebuild::status_line() {
         lines.push(rebuild);
     }
