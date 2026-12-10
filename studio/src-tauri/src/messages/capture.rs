@@ -323,12 +323,10 @@ pub fn room_holding_after_clip(
     )
 }
 
-/// Why a hold began: short, and no render of this batch has finished yet to
-/// say how much smaller than its take a finished clip is.
+/// Why a hold began: short, and a take there can't be priced: Studio hasn't
+/// yet seen a finished render of this batch to learn a clip's size from.
 pub fn room_hold_short_unpriced(short: impl Display) -> String {
-    format!(
-        "{short} short, and how much the takes there free is known once the first of them has rendered"
-    )
+    format!("{short} short, and how much the takes there will free isn't known yet")
 }
 
 /// Why a hold began: short, and the takes there (still to render, or kept
