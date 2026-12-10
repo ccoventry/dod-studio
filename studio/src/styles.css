@@ -5284,6 +5284,8 @@ input.field-invalid { border-color: var(--danger-light); }
 /* The setting values view (#478, setting_values.js). */
 .setting-values-content {
   width: min(1100px, 92vw);
+  /* Fixed, so the window doesn't shrink and move while a name is typed. */
+  height: 88vh;
   max-height: 88vh;
   padding: 20px;
   display: flex;

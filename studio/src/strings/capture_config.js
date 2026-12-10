@@ -906,8 +906,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     COLUMN_VALUE: 'Value',
     COLUMN_SET_BY: 'Set by',
     COLUMN_ALSO: 'Also stated',
-    NOT_STATED:
-      'Not in your configs, DoD Studio\'s in-game settings or its lists (the game\'s default, or changed in the game)',
+    NOT_STATED: 'The game\'s default, or changed in the game',
     PROTECTED_VALUE: '(hidden: a password or protected setting)',
     CHANGED_IN_GAME:
       'none of the values your configs or lists set: changed in the game (a bind, the console, DoD Studio itself during a batch, or a file this list doesn\'t read)',

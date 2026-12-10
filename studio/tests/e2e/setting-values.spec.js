@@ -76,6 +76,7 @@ test('live from the game: every setting, with what the configs and lists say', a
   const rows = modal.locator('.setting-values-body tr');
 
   // Stated settings only, by default.
+  await expect(modal.locator('#setting-values-only-stated')).toBeVisible();
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText('changed in the game');
   await expect(rows.nth(0)).toContainText('A newly started game sets 100 (config.cfg, line 2)');
@@ -87,9 +88,12 @@ test('live from the game: every setting, with what the configs and lists say', a
   // Every setting, defaults included, then narrowed by name.
   await setOnlyStated(page, false);
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(2)).toContainText("Not in your configs, DoD Studio's in-game settings or its lists");
+  await expect(rows.nth(2)).toContainText("The game's default, or changed in the game");
+  // The window keeps its size and place while a name is typed.
+  const before = await modal.locator('.setting-values-content').boundingBox();
   await search(page, 'VOL');
   await expect(rows).toHaveCount(1);
+  expect(await modal.locator('.setting-values-content').boundingBox()).toEqual(before);
   await expect(rows.nth(0)).toContainText('volume');
 
   // The request carries the command lists, and Close closes.
@@ -109,6 +113,8 @@ test('from the config files when the game is closed, labelled so', async ({ page
   await expect(modal.locator('.setting-values-notes')).toContainText('commands such as echo, say or connect are left out');
   await expect(modal.locator('.setting-values-body tr')).toHaveCount(1);
   await expect(modal.locator('.setting-values-not-settings')).toBeHidden();
+  // Every row here is stated, so the filter for them isn't offered.
+  await expect(modal.locator('#setting-values-only-stated')).toBeHidden();
 });
 
 test("a running game that wasn't started by Studio says why the values are the files'", async ({ page }) => {

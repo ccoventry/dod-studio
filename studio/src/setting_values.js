@@ -180,6 +180,9 @@ export function createSettingValues({ getRequest }) {
       );
       status.textContent = sourceLabel(view);
       status.classList.toggle("setting-values-live", !!view.live);
+      // The files view lists only stated settings, so the filter would do
+      // nothing there.
+      onlyStated.closest("label").hidden = !view.live;
       notes.innerHTML = sourceNotes(view)
         .map((n) => `<div>${escapeHtml(n)}</div>`)
         .join("");
