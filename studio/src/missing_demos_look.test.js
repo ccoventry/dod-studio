@@ -407,6 +407,22 @@ describe('after a Locate that matched', () => {
     expect(toasts()[0]).toContain(note);
   });
 
+  it('says what to do about files in the cloud once, then only how many are left', async () => {
+    const demos = ['a', 'b', 'c'].map((n) => missing(`${n}.dem`));
+    const { look } = setUp(demos, { unfound: { online_only: true } });
+    await look.offerOthers(located);
+    demos[0].missing = false;
+    await look.offerOthers(located);
+    demos.push(missing('d.dem'));
+    await look.offerOthers(located);
+    expect(toasts()).toEqual([
+      expect.stringMatching(/^3 other missing demos .* in the cloud, .* Use Locate…/),
+      '2 more may have moved along with it, in the cloud.',
+      // One it was never said of.
+      expect.stringMatching(/^3 other missing demos .* Use Locate…/),
+    ]);
+  });
+
   it.each([
     ['a capture batch is running', { isHeld: () => true }],
     ['a project is opening', { isOpening: () => true }],

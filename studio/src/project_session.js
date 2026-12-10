@@ -45,8 +45,9 @@ const UPDATE_TOAST_MS = 12000;
  *   getDemos() the queue, replaceDemos(demos) main.js's replaceScannedDemos,
  *   loadDemos(demos) make a loaded project's demos the queue and show them,
  *   getTakeIndex()/setTakeIndex(index), getProjectTeams()/setProjectTeams(teams),
- *   checkMissingDemos(projectPath, scanPaths, { onSearched }) from
- *   project_demos.js, `onSearched` called once its folder search is done,
+ *   checkMissingDemos(projectPath, scanPaths, { onSearch, onSearched }) from
+ *   project_demos.js, `onSearch(missing)` called when its folder search
+ *   starts and `onSearched` once it is done,
  *   offerRescan() from project_rescan.js, and getReviewSettings()/
  *   setReviewSettings(raw), the Review box's HLTV pick (#828,
  *   review_hltv_picker.js), and onProjectFile(path), told each file opened
@@ -475,8 +476,8 @@ export function createProjectSession({
         loadDemos(data.demos);
         if (!quiet) {
           showToast(STRINGS.MAIN.loadedDemosToast(data.demos.length), 'success');
-          openProgress.searching();
-          await checkMissingDemos(selected, data.scanPaths || [], { onSearched: () => openProgress.searched() });
+          const onSearch = openProgress.searching();
+          await checkMissingDemos(selected, data.scanPaths || [], { onSearch, onSearched: () => openProgress.searched() });
           openProgress.searched();
         }
         // After the missing check: a demo it relocates can be rescanned,

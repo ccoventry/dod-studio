@@ -168,8 +168,8 @@ export function createProjectDemos({
   // match. Anything still missing is named in a toast. Also run by Start
   // Capture Batch over the demos with a highlight picked (no project path
   // then). Resolves to how many of `demos` are still missing, null when the
-  // check itself failed. `onSearched`
-  // is called when the folder search is done, before any dialog (#958).
+  // check itself failed. `onSearch(missing)` is called when the folder search
+  // starts, `onSearched` when it is done, before any dialog (#958).
   async function checkMissingDemos(...args) {
     checksRunning += 1;
     try {
@@ -179,8 +179,8 @@ export function createProjectDemos({
     }
   }
 
-  async function checkMissingDemosNow(projectPath, savedScanPaths, demos = getDemos(), { onSearched } = {}) {
-    const answer = await findMissingDemos(demos, searchDirs(demos, projectPath, savedScanPaths));
+  async function checkMissingDemosNow(projectPath, savedScanPaths, demos = getDemos(), { onSearch, onSearched } = {}) {
+    const answer = await findMissingDemos(demos, searchDirs(demos, projectPath, savedScanPaths), { onSearch });
     onSearched?.();
     if (!answer) return null;
     const { missing } = answer;

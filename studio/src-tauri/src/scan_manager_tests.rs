@@ -425,15 +425,15 @@ fn the_changed_demo_check_counts_every_demo_it_reads() {
 }
 
 #[test]
-fn the_changed_demo_count_is_throttled_but_always_ends_on_the_last() {
+fn a_count_is_throttled_but_always_ends_on_the_last() {
     use std::sync::atomic::AtomicU32;
     let last = AtomicU32::new(u32::MAX);
-    assert!(changed_progress_due(&last, 0, 1, 10));
-    assert!(!changed_progress_due(&last, 10, 2, 10));
-    assert!(!changed_progress_due(&last, 32, 3, 10));
-    assert!(changed_progress_due(&last, 33, 4, 10));
+    assert!(count_progress_due(&last, 0, 1, 10));
+    assert!(!count_progress_due(&last, 10, 2, 10));
+    assert!(!count_progress_due(&last, 32, 3, 10));
+    assert!(count_progress_due(&last, 33, 4, 10));
     // The last demo goes out however soon after the one before.
-    assert!(changed_progress_due(&last, 34, 10, 10));
+    assert!(count_progress_due(&last, 34, 10, 10));
 }
 
 #[test]

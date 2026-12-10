@@ -535,6 +535,21 @@ pub(crate) fn progress_emit_due(last_ms: &std::sync::atomic::AtomicU32, now_ms: 
         .is_ok()
 }
 
+/// True when the line for item `done` of `total` may go out: the last always
+/// (so a count ends on "12 of 12"), the others as [`progress_emit_due`] says.
+pub(crate) fn count_progress_due(
+    last_ms: &std::sync::atomic::AtomicU32,
+    now_ms: u32,
+    done: usize,
+    total: usize,
+) -> bool {
+    if done == total {
+        last_ms.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+        return true;
+    }
+    progress_emit_due(last_ms, now_ms)
+}
+
 /// A demo file's identity for "has this changed since it was scanned": its
 /// size plus an FNV-1a hash of its first 64 KB -- the same key the Demo
 /// Auditor finds duplicates with (`native::utils::demo_hasher`), and the same
@@ -569,21 +584,6 @@ pub fn changed_demos_with_progress(
         checked(i + 1, demos.len());
     }
     changed
-}
-
-/// Whether a `changed_demos_progress` event goes out: the last demo always
-/// (so the count ends on "12 of 12"), the others at most one per ~33 ms.
-pub(crate) fn changed_progress_due(
-    last_ms: &std::sync::atomic::AtomicU32,
-    now_ms: u32,
-    done: usize,
-    total: usize,
-) -> bool {
-    if done == total {
-        last_ms.store(now_ms, std::sync::atomic::Ordering::Relaxed);
-        return true;
-    }
-    progress_emit_due(last_ms, now_ms)
 }
 
 /// Splits `list` into the files still to scan (with their keys, in order),

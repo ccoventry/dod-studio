@@ -75,7 +75,7 @@ pub async fn locate_missing_demos(
                 }
                 LocateProgress::SamePlace { done, total } => {
                     let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
-                    if scan_manager::changed_progress_due(&last_emit, now_ms, done, total) {
+                    if scan_manager::count_progress_due(&last_emit, now_ms, done, total) {
                         let _ = app_handle.emit(
                             "missing_demos_same_place",
                             serde_json::json!({ "id": search_id, "done": done, "total": total }),
@@ -114,7 +114,7 @@ pub async fn changed_demos(
             &demos,
             |done, total| {
                 let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
-                if scan_manager::changed_progress_due(&last_emit, now_ms, done, total) {
+                if scan_manager::count_progress_due(&last_emit, now_ms, done, total) {
                     let _ = app_handle.emit(
                         "changed_demos_progress",
                         serde_json::json!({ "done": done, "total": total }),

@@ -69,6 +69,10 @@ export function createMissingDemosLook({
   // its own are found through it alone, so Look again goes by it too.
   let located = null;
 
+  // The rows a message already said are in the cloud and what to do: demos
+  // located one after another there would each bring it up again.
+  const toldInCloud = new WeakSet();
+
   // `located` as the search takes it, while its row is in the queue and where
   // it was located; null otherwise (another project was opened).
   function movedAlong() {
@@ -220,6 +224,16 @@ export function createMissingDemosLook({
     });
   }
 
+  // Says that `rows`, others than the one located, may be files in the cloud:
+  // with what to do about it the first time, in a few words after that.
+  function sayInCloud(rows) {
+    if (rows.length === 0) return;
+    const told = rows.every((d) => toldInCloud.has(d));
+    rows.forEach((d) => toldInCloud.add(d));
+    if (told) toastToRead(S.othersStillOnlineOnly(rows.length), 'info');
+    else toastToRead(S.othersOnlineOnly(rows.length), 'warning');
+  }
+
   function whyNotNow() {
     if (running) return S.OTHERS_SKIPPED_LOOKING;
     if (isHeld()) return S.OTHERS_SKIPPED_BATCH;
@@ -264,8 +278,7 @@ export function createMissingDemosLook({
         title: S.OTHERS_TITLE, message: S.othersMessage(n, fileNameOf(to)), cancelLabel: S.OTHERS_CANCEL,
       }));
       if (used.length > 0) showToast(STRINGS.MAIN.relocatedDemosToast(used.length), 'success');
-      const unread = unfound.filter((m) => m.online_only).length;
-      if (unread > 0) toastToRead(S.othersOnlineOnly(unread), 'warning');
+      sayInCloud(unfound.filter((m) => m.online_only).map((m) => m.demo));
       if (unfound.some((m) => m.search_stopped_early)) toastToRead(S.OTHERS_STOPPED, 'warning');
     });
   }

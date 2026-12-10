@@ -404,6 +404,13 @@ describe('the question when a project opens', () => {
     expect(await setUp(demos).checkMissingDemos('C:/p.dodstudio', [])).toBe(1);
   });
 
+  it('passes on when the folder search starts', async () => {
+    locateMissingDemos.mockResolvedValueOnce([]);
+    const onSearch = vi.fn();
+    await setUp([row('a.dem')]).checkMissingDemos('C:/p.dodstudio', [], undefined, { onSearch });
+    expect(locateMissingDemos.mock.calls.at(-1)[2].onSearch).toBe(onSearch);
+  });
+
   it('says when a demo may be a file in the cloud', async () => {
     const a = row('a.dem');
     locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: null, online_only: true }]);

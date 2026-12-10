@@ -61,6 +61,8 @@ export const MISSING_DEMOS_STRINGS = {
     LOOK_BLOCKED: 'DoD Studio is already looking for missing demos',
     FOUND_CHECK_FAILED: "Couldn't check the files that were found, so nothing was changed. Try again.",
     othersOnlineOnly: (n) => `${n === 1 ? 'Another missing demo' : `${n} other missing demos`} may have moved along with it, but the file${n === 1 ? ' is' : 's are'} ${inCloud(n)}`,
+    // The same once it was said of each of them.
+    othersStillOnlineOnly: (n) => `${n} more may have moved along with it, in the cloud.`,
     // Locate… worked, and the others weren't looked for.
     othersSkipped: (n, why) => `The other ${n === 1 ? 'missing demo wasn\'t' : `${n} missing demos weren't`} looked for, because ${why}. Use Look again once that's over.`,
     OTHERS_STOPPED: 'The search near that demo stopped early, so more missing demos may be there. Use Locate… on another one.',
