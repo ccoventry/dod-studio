@@ -33,6 +33,12 @@ pub fn client_module_base() -> Option<usize> {
     (base != 0).then_some(base)
 }
 
+/// Points [`client_module_base`] at memory a test built (#1958).
+#[cfg(test)]
+pub(crate) fn set_client_module_for_test(base: *mut c_void) {
+    CLIENT_DLL.store(base, Ordering::Release);
+}
+
 /// The loaded engine's base address, or `None` before `hw.dll` exists.
 ///
 /// `hw.dll` is loaded once and stays for the session, so asking the loader
