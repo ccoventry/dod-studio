@@ -130,16 +130,20 @@ impl CheckedDemo {
     }
 }
 
-/// The command pipe of a game that takes one message, under a process id no
-/// game has.
+/// The command pipe of a game, under a process id no game has. As the hook's
+/// (`goldsrc-hooks/src/remote.rs`), it takes one client at a time, reads until
+/// that client lets go, then opens again.
 #[cfg(windows)]
 pub(crate) struct FakeGame {
     pub(crate) pid: u32,
-    pipe: std::fs::File,
+    server: std::thread::JoinHandle<String>,
 }
 
 #[cfg(windows)]
 impl FakeGame {
+    /// Ends the server when a client sends it.
+    const CLOSE: &str = "close this fake game";
+
     /// An id no process has (Windows' are multiples of 4) and no other test
     /// uses.
     pub(crate) fn unused_pid() -> u32 {
@@ -154,6 +158,36 @@ impl FakeGame {
 
     /// The game `pid`, taking commands from now on.
     pub(crate) fn start_as(pid: u32) -> Self {
+        let mut pipe = Self::open_pipe(pid);
+        let server = std::thread::spawn(move || {
+            let mut commands = String::new();
+            loop {
+                let message = Self::next_message(pipe);
+                for line in message.lines().filter(|line| !line.is_empty()) {
+                    if line == Self::CLOSE {
+                        return commands;
+                    }
+                    commands.push_str(line);
+                    commands.push('\n');
+                }
+                pipe = Self::open_pipe(pid);
+            }
+        });
+        Self { pid, server }
+    }
+
+    /// The commands it was sent, one per line. The game is gone afterwards.
+    pub(crate) fn received(self) -> String {
+        use native::sys::game_remote::{Sent, send_console_commands};
+        let close = [Self::CLOSE.to_string()];
+        while send_console_commands(self.pid, &close).unwrap() == Sent::NotListening {
+            assert!(!self.server.is_finished(), "the fake game stopped");
+            std::thread::yield_now();
+        }
+        self.server.join().unwrap()
+    }
+
+    fn open_pipe(pid: u32) -> std::fs::File {
         use std::os::windows::io::FromRawHandle;
         const PIPE_ACCESS_INBOUND: u32 = 1;
         let name = native::sys::game_remote::pipe_name(pid);
@@ -174,15 +208,19 @@ impl FakeGame {
         };
         assert!(handle as isize != -1, "{name} not made");
         // SAFETY: a fresh, valid handle only this owns.
-        let pipe = unsafe { std::fs::File::from_raw_handle(handle) };
-        Self { pid, pipe }
+        unsafe { std::fs::File::from_raw_handle(handle) }
     }
 
-    /// What its one client sent, once that client has let go.
-    pub(crate) fn received(mut self) -> String {
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut self.pipe, &mut text).expect("a client connected");
-        text
+    /// Waits for `pipe`'s client and reads until it lets go.
+    fn next_message(mut pipe: std::fs::File) -> String {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: an open pipe handle and no overlapped structure. The answer
+        // isn't needed: it also fails for a client that came first, whose
+        // message is there to read.
+        unsafe { ConnectNamedPipe(pipe.as_raw_handle(), std::ptr::null_mut()) };
+        let mut message = String::new();
+        std::io::Read::read_to_string(&mut pipe, &mut message).expect("a client connected");
+        message
     }
 }
 
@@ -199,6 +237,7 @@ unsafe extern "system" {
         timeout: u32,
         security: *mut std::ffi::c_void,
     ) -> *mut std::ffi::c_void;
+    fn ConnectNamedPipe(pipe: *mut std::ffi::c_void, overlapped: *mut std::ffi::c_void) -> i32;
 }
 
 #[cfg(test)]

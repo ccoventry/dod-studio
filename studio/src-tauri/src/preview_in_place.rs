@@ -180,22 +180,31 @@ pub(crate) fn send_when_ready(
                 // The pipe opens before the hook has wrapped `viewdemo`, which
                 // is what lets the Highlights tab know the demo.
                 std::thread::sleep(SETTLE);
-                let sent = send_checked(pid, lines, originals);
-                if let Err(NotSent::Refused(line)) = sent {
-                    log_refusal(&line);
-                    return Err(line);
-                }
-                native::log_markdown(&crate::messages::preview::preview_sent_to_game(
-                    lines.join("; "),
-                    pid,
-                    &sent,
-                ));
-                return Ok(matches!(sent, Ok(Sent::Delivered)).then_some(pid));
+                return send_to_started(pid, lines, originals);
             }
         }
     }
     native::log_markdown(crate::messages::preview::PREVIEW_PIPE_NEVER_OPENED);
     Ok(None)
+}
+
+/// [`send_when_ready`]'s send, to the game `pid` it waited for.
+fn send_to_started(
+    pid: u32,
+    lines: &[String],
+    originals: &CheckedDemos,
+) -> Result<Option<u32>, String> {
+    let sent = send_checked(pid, lines, originals);
+    if let Err(NotSent::Refused(line)) = sent {
+        log_refusal(&line);
+        return Err(line);
+    }
+    native::log_markdown(&crate::messages::preview::preview_sent_to_game(
+        lines.join("; "),
+        pid,
+        &sent,
+    ));
+    Ok(matches!(sent, Ok(Sent::Delivered)).then_some(pid))
 }
 
 #[cfg(all(test, windows))]
@@ -211,5 +220,25 @@ mod tests {
         let line = send_to_running(&[game.pid], "a", &demo.originals).unwrap_err();
         assert!(line.starts_with("a.dem could not be read"), "{line}");
         assert_eq!(game.received(), "");
+    }
+
+    #[test]
+    fn a_demo_replaced_while_the_game_starts_stops_the_preview() {
+        let demo = CheckedDemo::new("preview_started_game");
+        let game = FakeGame::start();
+        demo.replace();
+        let sent = send_to_started(game.pid, &["viewdemo a".to_string()], &demo.originals);
+        let line = sent.unwrap_err();
+        assert!(line.starts_with("a.dem could not be read"), "{line}");
+        assert_eq!(game.received(), "");
+    }
+
+    #[test]
+    fn a_started_game_is_sent_the_preview_of_an_unchanged_demo() {
+        let demo = CheckedDemo::new("preview_started_same");
+        let game = FakeGame::start();
+        let sent = send_to_started(game.pid, &["viewdemo a".to_string()], &demo.originals);
+        assert_eq!(sent, Ok(Some(game.pid)));
+        assert_eq!(game.received(), "viewdemo a\n");
     }
 }

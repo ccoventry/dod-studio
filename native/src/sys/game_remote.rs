@@ -56,58 +56,30 @@ const BUSY_WAIT: Duration = Duration::from_millis(25);
 /// `ERROR_PIPE_BUSY`.
 const ERROR_PIPE_BUSY: i32 = 231;
 
-/// An open connection to a game, which takes one message. Others who want to
-/// send to that game wait while it is held; dropped unsent, the game runs
-/// nothing.
-#[derive(Debug)]
-pub struct GameConnection {
-    pipe: std::fs::File,
-    name: String,
-}
-
-/// Connects to the game running as `pid`; `Ok(None)` when no such game takes
-/// commands ([`Sent::NotListening`]).
-pub fn connect(pid: u32) -> Result<Option<GameConnection>, String> {
+/// Sends `commands` to the game running as `pid`, one per line.
+pub fn send_console_commands(pid: u32, commands: &[String]) -> Result<Sent, String> {
+    for command in commands {
+        check_command(command)?;
+    }
     let name = pipe_name(pid);
     let mut attempt = 0;
-    loop {
+    let mut pipe = loop {
         match std::fs::OpenOptions::new().write(true).open(&name) {
-            Ok(pipe) => return Ok(Some(GameConnection { pipe, name })),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Ok(pipe) => break pipe,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Sent::NotListening),
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempt < BUSY_RETRIES => {
                 attempt += 1;
                 std::thread::sleep(BUSY_WAIT);
             }
             Err(e) => return Err(crate::messages::game_remote::could_not_open_pipe(name, e)),
         }
-    }
-}
-
-impl GameConnection {
-    /// Sends `commands`, one per line; the game runs them on its next frame.
-    pub fn send(mut self, commands: &[String]) -> Result<(), String> {
-        check_commands(commands)?;
-        let mut message = commands.join("\n");
-        message.push('\n');
-        self.pipe
-            .write_all(message.as_bytes())
-            .and_then(|()| self.pipe.flush())
-            .map_err(|e| crate::messages::game_remote::could_not_write_to_pipe(self.name, e))
-    }
-}
-
-/// [`check_command`] for each of `commands`.
-fn check_commands(commands: &[String]) -> Result<(), String> {
-    commands.iter().try_for_each(|c| check_command(c))
-}
-
-/// Sends `commands` to the game running as `pid`, one per line.
-pub fn send_console_commands(pid: u32, commands: &[String]) -> Result<Sent, String> {
-    check_commands(commands)?;
-    match connect(pid)? {
-        Some(game) => game.send(commands).map(|()| Sent::Delivered),
-        None => Ok(Sent::NotListening),
-    }
+    };
+    let mut message = commands.join("\n");
+    message.push('\n');
+    pipe.write_all(message.as_bytes())
+        .and_then(|()| pipe.flush())
+        .map_err(|e| crate::messages::game_remote::could_not_write_to_pipe(name, e))?;
+    Ok(Sent::Delivered)
 }
 
 #[cfg(test)]
