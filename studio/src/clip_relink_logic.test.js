@@ -104,7 +104,7 @@ describe('the result toast', () => {
   it('says how many files in the cloud were left unread, and what to do', () => {
     const summary = relinkResultSummary({ moved: 0, notFound: 1, superseded: 0 }, 2, { cloud_files_skipped: 3 });
     expect(STRINGS.RENDER.findMovedDone(summary)).toBe(
-      'No moved videos found. 1 of 2 still not found. 3 files are in the cloud, so they were left unread (reading could download them). If a missing video is there, copy it to a disk on this PC or move it back, then use Find Moved Videos again.',
+      'No moved videos found. 1 of 2 still not found. 3 files are in the cloud, so they were left unread (reading could download them). If a missing video is there, copy it to a disk on this PC or move it back, then use Find Moved Videos again (Look in a folder… if it is not in a render export folder).',
     );
   });
 

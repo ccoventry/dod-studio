@@ -85,7 +85,7 @@ describe('Find Moved Videos', () => {
     await short.relink.run();
     const long = setUp({ report: { ...report, cloud_files_skipped: 3 } });
     await long.relink.run();
-    expect(long.io.toast.mock.calls[0][0]).toContain('copy it to a disk on this PC or move it back');
+    expect(long.io.toast.mock.calls[0][0]).toContain('copy it to a disk on this PC or move it back, then use Find Moved Videos again (Look in a folder… if it is not in a render export folder).');
     expect(short.io.toast.mock.calls[0][2]).toBe(10000);
     expect(long.io.toast.mock.calls[0][2]).toBeGreaterThan(14000);
   });

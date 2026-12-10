@@ -80,7 +80,7 @@ export const RENDER_STRINGS = {
         ? `Found ${moved} moved video${moved === 1 ? '' : 's'} and pointed the project at ${moved === 1 ? 'it' : 'them'}.`
         : `No moved videos found${notFound === 0 && !cancelled ? `: all ${total} are where they were rendered` : ''}.`;
       const cloud = cloudSkipped > 0
-        ? ` ${cloudSkipped} file${cloudSkipped === 1 ? ' is' : 's are'} in the cloud, so ${cloudSkipped === 1 ? 'it was' : 'they were'} left unread (reading could download ${cloudSkipped === 1 ? 'it' : 'them'}).${notFound > 0 && !cancelled ? ' If a missing video is there, copy it to a disk on this PC or move it back, then use Find Moved Videos again.' : ''}`
+        ? ` ${cloudSkipped} file${cloudSkipped === 1 ? ' is' : 's are'} in the cloud, so ${cloudSkipped === 1 ? 'it was' : 'they were'} left unread (reading could download ${cloudSkipped === 1 ? 'it' : 'them'}).${notFound > 0 && !cancelled ? ' If a missing video is there, copy it to a disk on this PC or move it back, then use Find Moved Videos again (Look in a folder… if it is not in a render export folder).' : ''}`
         : '';
       if (cancelled) return `Stopped. ${found}${cloud}`;
       if (notFound === 0) return `${found}${cloud}`;

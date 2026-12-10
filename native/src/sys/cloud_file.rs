@@ -267,6 +267,15 @@ mod tests {
             return;
         }
         symlink_file("link.dem", &second).unwrap();
+        let more_link = |name: &str, target: &str| {
+            let link = dir.join("local").join(name);
+            symlink_file(target, &link).unwrap();
+            link
+        };
+        let round_and_round = more_link("a.dem", "b.dem");
+        more_link("b.dem", "a.dem");
+        let to_gone_far = more_link("gone_far.dem", "../far/gone.dem");
+        let to_gone_here = more_link("gone_here.dem", "gone.dem");
         // "far" is on a streaming drive, "local" is not.
         let mut check = CloudCheck {
             met: vec![DriveMet {
@@ -285,5 +294,10 @@ mod tests {
         assert!(check.is_online_only(&link));
         assert!(check.is_online_only(&second));
         assert!(!check.is_online_only(&dir.join("local").join("plain.dem")));
+        // Links that lead back to themselves end, as a local file.
+        assert!(!check.is_online_only(&round_and_round));
+        // A link to a file that is gone goes by the folder it would be in.
+        assert!(check.is_online_only(&to_gone_far));
+        assert!(!check.is_online_only(&to_gone_here));
     }
 }

@@ -1566,10 +1566,11 @@ export async function indexDemoPlayers(paths, requestId, lane) {
 
 /** Sorts a folder's demos for the player read without opening any (#992):
  *  `found` (players already cached, with them), `to_read`, and `in_cloud`
- *  (no cache entry, on a cloud drive: reading one downloads it). Null on
+ *  (no cache entry, on a cloud drive: reading one could download it). With
+ *  `logDrives`, the activity log says which drives those are on. Null on
  *  failure, so the caller reads every demo as before. */
-export async function lookupDemoPlayers(paths) {
-  return invoke("lookup_demo_players", { paths })
+export async function lookupDemoPlayers(paths, { logDrives }) {
+  return invoke("lookup_demo_players", { paths, logDrives })
     .catch((err) => {
       console.error("IPC Execution Error (lookup_demo_players):", err);
       return null;
