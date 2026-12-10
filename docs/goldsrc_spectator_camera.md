@@ -892,7 +892,7 @@ leftover by `CHudSpectator`'s own copy (`this+0x1b28`), taken out in the other
 cameras and put back on the way into chase. A noted clock that would ease the
 pitch is moved back to 2 s before the client's. No code is patched. A POV demo
 played as POV and live play are never touched (so a POV demo's pitch is still
-wrong past its end); a POV demo under `dem_forcehltv 1` counts as HLTV. A view
+wrong past its end, #1970); a POV demo under `dem_forcehltv 1` counts as HLTV. A view
 with nothing left over is not written to, so it looks the same at `0` and `1`.
 
 `goldsrc-hooks/tools/verify_stuck_pitch_offsets.py` checks the patterns the
@@ -922,3 +922,13 @@ the in-eye view is level, already before `spec_autodirector 1` is typed. At `1`
 it is not, and the locked chase camera still gets 3 as its second target. An
 EVENT must be exactly 9 bytes long: one padded to the STATUS message's 11 stops
 the demo with `svc_bad`.
+
+A second edited copy has events (13, 3), (13, 5) and (13, 0) in turn. At `1` the
+in-eye pitch is the recorded one through all three, and locked chase gets 3, 5
+and 0.
+
+POV demos played with `dem_forcehltv 1`, loaded while the last demo's recorder
+was dead, killed by slot 3: with nobody in the viewer's slot
+(`wsod25_grp2_h1_warchyld`), with a player in it (`solifotw-pb2`), and switched
+in place by `ds_demo_forcehltv_now`. At `1` the in-eye pitch is the recorded one
+in all three.
