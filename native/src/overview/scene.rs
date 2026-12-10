@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::error::SceneError;
 use super::level::{CONTENTS_EMPTY, CONTENTS_SKY, CONTENTS_SOLID, Level};
 use super::reach::{self, Reach};
 use super::transform::Transform;
@@ -299,20 +300,20 @@ fn cap_zones(level: &Level, t: &Transform) -> Vec<Vec<Vec<[f32; 2]>>> {
 }
 
 /// Builds the scene for `level`. `strings` names the flags.
-pub fn build(level: &Level, strings: &HashMap<String, String>) -> Result<Scene, String> {
+pub fn build(level: &Level, strings: &HashMap<String, String>) -> Result<Scene, SceneError> {
     build_until(level, strings, &|_| false)
 }
 
 /// [`build`], telling `progress` how far along it is and giving up with
-/// [`reach::CANCELLED`] when it answers true (see [`reach::build_until`]).
+/// [`super::error::ReachError::Cancelled`] when it answers true (see [`reach::build_until`]).
 pub fn build_until(
     level: &Level,
     strings: &HashMap<String, String>,
     progress: &dyn Fn(f32) -> bool,
-) -> Result<Scene, String> {
+) -> Result<Scene, SceneError> {
     let reach = reach::build_until(level, progress)?;
     if progress(0.95) {
-        return Err(reach::CANCELLED.to_string());
+        return Err(super::error::ReachError::Cancelled.into());
     }
 
     // The top reachable floor of every cell, and whether it is outdoors.
@@ -521,8 +522,8 @@ pub fn build_until(
         .flat_map(|&f| level.faces[f].points.iter().map(|p| [p[0], p[1]]))
         .chain(pieces.iter().flat_map(|(_, _, cut)| cut.iter().copied()))
         .collect();
-    let mut transform = Transform::fit(&drawn, 24.0)
-        .ok_or_else(crate::messages::overview::nothing_reachable_from_spawns)?;
+    let mut transform =
+        Transform::fit(&drawn, 24.0).ok_or(SceneError::NothingReachableFromSpawns)?;
     let mut zs: Vec<f32> = (0..reach.cell.len())
         .filter(|&k| reach.reached[k])
         .map(|k| reach.z[k])

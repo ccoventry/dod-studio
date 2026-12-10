@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::error::FilesError;
 use super::transform::Transform;
 use crate::shared::paths::{addon_dir, downloads_dir, mod_dir};
 
@@ -191,27 +192,24 @@ pub fn save(
     format: Format,
     image: &[u8],
     transform: &Transform,
-) -> Result<Saved, String> {
+) -> Result<Saved, FilesError> {
     let map = safe(map);
     let folder = match target {
         Target::Addon => addon_dir(install).join("overviews"),
         Target::Game => mod_dir(install).join("overviews"),
     };
-    std::fs::create_dir_all(&folder)
-        .map_err(|e| crate::messages::path_failed(folder.display(), e))?;
+    std::fs::create_dir_all(&folder).map_err(|e| FilesError::io(&folder, e))?;
     let txt = folder.join(format!("{map}.txt"));
     let mut saved = Saved::default();
 
     if txt.exists() && !is_ours(&txt) {
         let backups = folder.join(BACKUP_DIR);
-        std::fs::create_dir_all(&backups)
-            .map_err(|e| crate::messages::path_failed(backups.display(), e))?;
+        std::fs::create_dir_all(&backups).map_err(|e| FilesError::io(&backups, e))?;
         for ext in ["txt", "bmp", "tga"] {
             let from = folder.join(format!("{map}.{ext}"));
             let to = backups.join(format!("{map}.{ext}"));
             if from.exists() && !to.exists() {
-                std::fs::copy(&from, &to)
-                    .map_err(|e| crate::messages::path_failed(to.display(), e))?;
+                std::fs::copy(&from, &to).map_err(|e| FilesError::io(&to, e))?;
                 saved.backed_up.push(to.to_string_lossy().into_owned());
             }
         }
@@ -222,13 +220,12 @@ pub fn save(
         Format::Bmp => "bmp",
     };
     let image_path = folder.join(format!("{map}.{ext}"));
-    std::fs::write(&image_path, image)
-        .map_err(|e| crate::messages::path_failed(image_path.display(), e))?;
+    std::fs::write(&image_path, image).map_err(|e| FilesError::io(&image_path, e))?;
     saved
         .written
         .push(image_path.to_string_lossy().into_owned());
     let text = transform.text(&map, &format!("overviews/{map}.{ext}"));
-    std::fs::write(&txt, text).map_err(|e| crate::messages::path_failed(txt.display(), e))?;
+    std::fs::write(&txt, text).map_err(|e| FilesError::io(&txt, e))?;
     saved.written.push(txt.to_string_lossy().into_owned());
 
     let other = match target {
@@ -265,11 +262,11 @@ pub struct Export {
 }
 
 /// Encodes the page's drawing and writes it with [`save`].
-pub fn export(request: &Export) -> Result<Saved, String> {
+pub fn export(request: &Export) -> Result<Saved, FilesError> {
     use base64::Engine as _;
     let rgba = base64::engine::general_purpose::STANDARD
         .decode(request.rgba.as_bytes())
-        .map_err(crate::messages::overview_drawing_incomplete)?;
+        .map_err(FilesError::DrawingIncomplete)?;
     let image = match request.format {
         Format::Tga => super::image::tga(request.width, request.height, &rgba)?,
         Format::Bmp => super::image::bmp(request.width, request.height, &rgba)?,
@@ -302,14 +299,17 @@ pub fn sidecar_path(install: &Path, map: &str) -> PathBuf {
         .join(format!("{}.dodstudio.json", safe(map)))
 }
 
-fn save_sidecar(install: &Path, map: &str, edits: &serde_json::Value) -> Result<String, String> {
+fn save_sidecar(
+    install: &Path,
+    map: &str,
+    edits: &serde_json::Value,
+) -> Result<String, FilesError> {
     let path = sidecar_path(install, map);
     if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)
-            .map_err(|e| crate::messages::path_failed(folder.display(), e))?;
+        std::fs::create_dir_all(folder).map_err(|e| FilesError::io(&folder, e))?;
     }
-    let text = serde_json::to_string_pretty(edits).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| crate::messages::path_failed(path.display(), e))?;
+    let text = serde_json::to_string_pretty(edits).map_err(FilesError::EditsNotJson)?;
+    std::fs::write(&path, text).map_err(|e| FilesError::io(&path, e))?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -332,14 +332,13 @@ pub fn save_hd(
     width: u32,
     height: u32,
     rgba: &[u8],
-) -> Result<String, String> {
+) -> Result<String, FilesError> {
     let map = safe(map);
     let folder = addon_dir(install).join("overviews");
-    std::fs::create_dir_all(&folder)
-        .map_err(|e| crate::messages::path_failed(folder.display(), e))?;
+    std::fs::create_dir_all(&folder).map_err(|e| FilesError::io(&folder, e))?;
     let bytes = super::image::tga_hd(width, height, rgba)?;
     let path = folder.join(format!("{map}_hd.tga"));
-    std::fs::write(&path, bytes).map_err(|e| crate::messages::path_failed(path.display(), e))?;
+    std::fs::write(&path, bytes).map_err(|e| FilesError::io(&path, e))?;
     let old = mod_dir(install)
         .join("overviews")
         .join(format!("{map}_hd.tga"));
@@ -356,25 +355,26 @@ pub fn load_edits(map: &str) -> Option<serde_json::Value> {
 }
 
 /// Forgets the page's edits for `map`. Nothing saved is not an error.
-pub fn remove_edits(map: &str) -> Result<(), String> {
+pub fn remove_edits(map: &str) -> Result<(), FilesError> {
     match std::fs::remove_file(edits_path(map)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(FilesError::RemoveEdits(e)),
         _ => Ok(()),
     }
 }
 
-pub fn save_edits(map: &str, edits: &serde_json::Value) -> Result<(), String> {
+pub fn save_edits(map: &str, edits: &serde_json::Value) -> Result<(), FilesError> {
     let path = edits_path(map);
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| crate::messages::path_failed(dir.display(), e))?;
+        std::fs::create_dir_all(dir).map_err(|e| FilesError::io(dir, e))?;
     }
-    let text = serde_json::to_string_pretty(edits).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| crate::messages::path_failed(path.display(), e))
+    let text = serde_json::to_string_pretty(edits).map_err(FilesError::EditsNotJson)?;
+    std::fs::write(&path, text).map_err(|e| FilesError::io(&path, e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overview::error::ImageError;
     use crate::test_support::Scratch;
 
     fn transform() -> Transform {
@@ -527,6 +527,35 @@ mod tests {
                 .ends_with("dod_addon/overviews/dod_v_hd.tga")
         );
         assert!(!game.join("dod_v_hd.tga").exists());
+    }
+
+    #[test]
+    fn export_failures_are_told_by_variant() {
+        let dir = Scratch::new("overview_export_errors");
+        let mut request = Export {
+            install: dir.path().to_string_lossy().into_owned(),
+            map: "dod_u".to_string(),
+            target: Target::Game,
+            format: Format::Tga,
+            width: 128,
+            height: 128,
+            rgba: "!".to_string(),
+            transform: transform(),
+            edits: None,
+        };
+        let err = export(&request).unwrap_err();
+        assert!(matches!(err, FilesError::DrawingIncomplete(_)));
+        assert!(
+            err.to_string()
+                .starts_with("the drawing did not arrive whole: ")
+        );
+        request.rgba = String::new();
+        let err = export(&request).unwrap_err();
+        assert!(matches!(
+            err,
+            FilesError::Image(ImageError::PixelDataWrongSize)
+        ));
+        assert_eq!(err.to_string(), "the pixel data is not the image's size");
     }
 
     #[test]

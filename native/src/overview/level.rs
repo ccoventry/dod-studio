@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use super::error::LevelError;
 use crate::maps::bsp_entities::{self, MapEntity};
 
 const LUMP_ENTITIES: usize = 0;
@@ -82,50 +83,50 @@ pub struct Level {
     clipnodes: Vec<(u32, [i32; 2])>,
 }
 
-fn rd_i32(b: &[u8], at: usize) -> Result<i32, String> {
-    dod::le::i32_at(b, at).ok_or_else(|| crate::messages::bsp::truncated_at(at))
+fn rd_i32(b: &[u8], at: usize) -> Result<i32, LevelError> {
+    dod::le::i32_at(b, at).ok_or_else(|| LevelError::Truncated { at })
 }
 
-fn rd_i16(b: &[u8], at: usize) -> Result<i16, String> {
-    dod::le::i16_at(b, at).ok_or_else(|| crate::messages::bsp::truncated_at(at))
+fn rd_i16(b: &[u8], at: usize) -> Result<i16, LevelError> {
+    dod::le::i16_at(b, at).ok_or_else(|| LevelError::Truncated { at })
 }
 
-fn rd_f32(b: &[u8], at: usize) -> Result<f32, String> {
+fn rd_f32(b: &[u8], at: usize) -> Result<f32, LevelError> {
     rd_i32(b, at).map(|v| f32::from_bits(v as u32))
 }
 
-fn rd_vec3(b: &[u8], at: usize) -> Result<[f32; 3], String> {
+fn rd_vec3(b: &[u8], at: usize) -> Result<[f32; 3], LevelError> {
     Ok([rd_f32(b, at)?, rd_f32(b, at + 4)?, rd_f32(b, at + 8)?])
 }
 
-fn lump(bytes: &[u8], index: usize) -> Result<&[u8], String> {
+fn lump(bytes: &[u8], index: usize) -> Result<&[u8], LevelError> {
     let at = 4 + index * 8;
     let offset = rd_i32(bytes, at)? as usize;
     let length = rd_i32(bytes, at + 4)? as usize;
     bytes
         .get(offset..offset.saturating_add(length))
-        .ok_or_else(|| crate::messages::bsp::lump_past_end(index))
+        .ok_or(LevelError::LumpPastEnd { index })
 }
 
 fn entries<T>(
     data: &[u8],
     stride: usize,
-    mut parse: impl FnMut(&[u8], usize) -> Result<T, String>,
-) -> Result<Vec<T>, String> {
+    mut parse: impl FnMut(&[u8], usize) -> Result<T, LevelError>,
+) -> Result<Vec<T>, LevelError> {
     (0..data.len() / stride)
         .map(|i| parse(data, i * stride))
         .collect()
 }
 
-fn texture_names(data: &[u8]) -> Result<Vec<String>, String> {
+fn texture_names(data: &[u8]) -> Result<Vec<String>, LevelError> {
     let count = rd_i32(data, 0)?.max(0) as usize;
     // Check the directory fits before reserving: a corrupt count would
     // otherwise ask for tens of GB and abort the app (#1236).
     if count > data.len().saturating_sub(4) / 4 {
-        return Err(crate::messages::overview::texture_count_too_big(
+        return Err(LevelError::TextureCountTooBig {
             count,
-            data.len(),
-        ));
+            bytes: data.len(),
+        });
     }
     let mut names = Vec::with_capacity(count);
     for i in 0..count {
@@ -149,13 +150,13 @@ fn parse_origin(text: &str) -> Option<[f32; 3]> {
 }
 
 impl Level {
-    pub fn parse(name: &str, bytes: &[u8]) -> Result<Level, String> {
+    pub fn parse(name: &str, bytes: &[u8]) -> Result<Level, LevelError> {
         if bytes.len() < 4 + LUMP_COUNT * 8 {
-            return Err(crate::messages::bsp::SHORTER_THAN_HEADER.to_string());
+            return Err(LevelError::ShorterThanHeader);
         }
         let version = rd_i32(bytes, 0)?;
         if version != 30 {
-            return Err(crate::messages::overview::not_goldsrc_30(version));
+            return Err(LevelError::NotGoldSrc30 { version });
         }
         let planes = entries(lump(bytes, LUMP_PLANES)?, 20, |b, at| {
             Ok(Plane {
@@ -185,7 +186,8 @@ impl Level {
             ))
         })?;
         let entities =
-            bsp_entities::parse_entity_text(&String::from_utf8_lossy(lump(bytes, LUMP_ENTITIES)?))?;
+            bsp_entities::parse_entity_text(&String::from_utf8_lossy(lump(bytes, LUMP_ENTITIES)?))
+                .map_err(LevelError::Entities)?;
 
         // Brush entities: which model each owns, and its origin.
         let mut owner: HashMap<usize, (String, [f32; 3], bool)> = HashMap::new();
@@ -260,11 +262,11 @@ impl Level {
             {
                 let edge = edges
                     .get(surfedge.unsigned_abs() as usize)
-                    .ok_or_else(crate::messages::overview::face_edge_past_the_end)?;
+                    .ok_or(LevelError::FaceEdgePastEnd)?;
                 let vertex = if surfedge >= 0 { edge[0] } else { edge[1] };
                 let v = vertices
                     .get(vertex as usize)
-                    .ok_or_else(crate::messages::overview::edge_vertex_past_the_end)?;
+                    .ok_or(LevelError::EdgeVertexPastEnd)?;
                 points.push([v[0] + offset[0], v[1] + offset[1], v[2] + offset[2]]);
             }
             let normal_z = planes
@@ -296,9 +298,11 @@ impl Level {
         })
     }
 
-    pub fn from_file(path: &std::path::Path) -> Result<Level, String> {
-        let bytes =
-            std::fs::read(path).map_err(|e| crate::messages::path_failed(path.display(), e))?;
+    pub fn from_file(path: &std::path::Path) -> Result<Level, LevelError> {
+        let bytes = std::fs::read(path).map_err(|source| LevelError::Read {
+            path: path.display().to_string(),
+            source,
+        })?;
         let name = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -406,7 +410,38 @@ mod tests {
     fn texture_count_beyond_the_lump_is_an_error_not_an_allocation() {
         let mut data = i32::MAX.to_le_bytes().to_vec();
         data.extend_from_slice(&[0; 8]);
-        assert!(texture_names(&data).is_err());
+        assert!(matches!(
+            texture_names(&data),
+            Err(LevelError::TextureCountTooBig { .. })
+        ));
+    }
+
+    #[test]
+    fn a_bad_map_file_is_told_by_variant_and_reads_as_before() {
+        let err = Level::parse("m", &[0; 8]).err().unwrap();
+        assert!(matches!(err, LevelError::ShorterThanHeader));
+        assert_eq!(err.to_string(), "file is shorter than a BSP header");
+        let mut bytes = vec![0u8; 4 + LUMP_COUNT * 8];
+        bytes[..4].copy_from_slice(&29i32.to_le_bytes());
+        let err = Level::parse("m", &bytes).err().unwrap();
+        assert!(matches!(err, LevelError::NotGoldSrc30 { version: 29 }));
+        assert_eq!(err.to_string(), "BSP version 29 is not GoldSrc's 30");
+    }
+
+    #[test]
+    fn a_missing_map_file_is_a_read_error_naming_the_path() {
+        let path = std::path::Path::new("no_such_folder/no_such_map.bsp");
+        let err = Level::from_file(path).err().unwrap();
+        let LevelError::Read {
+            path: named,
+            source,
+        } = &err
+        else {
+            panic!("{err}");
+        };
+        assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        assert!(err.to_string().starts_with(&format!("{named}: ")));
+        assert_eq!(named, &path.display().to_string());
     }
 
     #[test]

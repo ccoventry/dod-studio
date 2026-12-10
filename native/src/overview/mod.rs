@@ -22,6 +22,7 @@
 //! The page does the drawing and the editing; this module never rasterises.
 
 pub mod credit;
+pub mod error;
 pub mod files;
 pub mod flag_icons;
 pub mod image;
@@ -37,17 +38,17 @@ use std::path::Path;
 /// The scene for one map of an install (its `.bsp` from `dod_addon`, `dod`
 /// or `dod_downloads`, [`files::bsp_path`]), flags named from the install's
 /// own `dod/resource/dod_english.txt`.
-pub fn scene_for(install: &Path, map: &str) -> Result<scene::Scene, String> {
+pub fn scene_for(install: &Path, map: &str) -> Result<scene::Scene, error::OverviewError> {
     scene_for_until(install, map, &|_| false)
 }
 
 /// [`scene_for`], telling `progress` how far along it is and giving up
-/// with [`reach::CANCELLED`] when it answers true.
+/// with [`error::ReachError::Cancelled`] when it answers true.
 pub fn scene_for_until(
     install: &Path,
     map: &str,
     progress: &dyn Fn(f32) -> bool,
-) -> Result<scene::Scene, String> {
+) -> Result<scene::Scene, error::OverviewError> {
     let bsp = files::bsp_path(install, map);
     let level = level::Level::from_file(&bsp)?;
     let strings = scene::read_strings(

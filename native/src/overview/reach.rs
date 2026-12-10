@@ -21,6 +21,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use super::error::ReachError;
 use super::level::{CONTENTS_SOLID, Face, Level};
 
 pub const GRID: f32 = 8.0;
@@ -254,23 +255,19 @@ fn ladders(level: &Level, reach: &Reach) -> HashMap<i32, (f32, f32)> {
     out
 }
 
-/// What a build stopped by its caller returns: the Overviews page asked
-/// for another map before this one was done.
-pub const CANCELLED: &str = "cancelled";
-
 /// Builds the grid, tests every node, and floods from the spawns.
-pub fn build(level: &Level) -> Result<Reach, String> {
+pub fn build(level: &Level) -> Result<Reach, ReachError> {
     build_until(level, &|_| false)
 }
 
 /// [`build`], telling `progress` how far along it is (0 to 0.95, every few
-/// thousand nodes) and giving up with [`CANCELLED`] when it answers true.
-pub fn build_until(level: &Level, progress: &dyn Fn(f32) -> bool) -> Result<Reach, String> {
+/// thousand nodes) and giving up with [`ReachError::Cancelled`] when it answers true.
+pub fn build_until(level: &Level, progress: &dyn Fn(f32) -> bool) -> Result<Reach, ReachError> {
     let floors: Vec<usize> = (0..level.faces.len())
         .filter(|&i| is_floor(level, &level.faces[i]) && level.faces[i].points.len() >= 3)
         .collect();
     if floors.is_empty() {
-        return Err(crate::messages::overview::map_has_no_floors());
+        return Err(ReachError::NoFloors);
     }
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for &f in &floors {
@@ -369,7 +366,7 @@ pub fn build_until(level: &Level, progress: &dyn Fn(f32) -> bool) -> Result<Reac
         .enumerate()
         .map(|(n, &(cell, z, _, rise))| {
             if n.is_multiple_of(4096) && progress(0.75 * n as f32 / kept.len() as f32) {
-                return Err(CANCELLED.to_string());
+                return Err(ReachError::Cancelled);
             }
             let [cx, cy] = reach.centre(cell);
             Ok([
@@ -395,7 +392,11 @@ pub fn build_until(level: &Level, progress: &dyn Fn(f32) -> bool) -> Result<Reac
 
 /// Reports 0.75 to 0.95 to `progress`, by the share of standable nodes
 /// taken from the queue (most of them are reached).
-fn flood(level: &Level, reach: &mut Reach, progress: &dyn Fn(f32) -> bool) -> Result<(), String> {
+fn flood(
+    level: &Level,
+    reach: &mut Reach,
+    progress: &dyn Fn(f32) -> bool,
+) -> Result<(), ReachError> {
     let standable = reach.fits.iter().filter(|&&f| f).count().max(1);
     let ladders = ladders(level, reach);
     let mut queue = VecDeque::new();
@@ -421,7 +422,7 @@ fn flood(level: &Level, reach: &mut Reach, progress: &dyn Fn(f32) -> bool) -> Re
         if done.is_multiple_of(4096)
             && progress(0.75 + 0.2 * (done as f32 / standable as f32).min(1.0))
         {
-            return Err(CANCELLED.to_string());
+            return Err(ReachError::Cancelled);
         }
         let cell = reach.cell[k];
         let (i, j) = (cell / reach.ny, cell % reach.ny);

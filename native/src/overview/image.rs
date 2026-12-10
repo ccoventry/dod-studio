@@ -8,11 +8,12 @@
 //! 128-pixel tiles, and it must fit the loader's fixed 3 MB RGBA buffer:
 //! 1024x768 at most.
 
+use super::error::ImageError;
 use super::scene::BACKGROUND;
 
 /// An uncompressed 32-bit TGA, rows bottom-up (the engine's own loader
 /// reads the classic orientation).
-pub fn tga(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub fn tga(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ImageError> {
     check(width, height, rgba)?;
     let mut out = Vec::with_capacity(18 + rgba.len());
     out.extend_from_slice(&[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -35,13 +36,13 @@ pub fn tga(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
 /// `overview_hd`): a 32-bit run-length TGA, any size that cuts into the game's
 /// 8x6 grid of square tiles, 128 to 2048 pixels each. Run-length because an
 /// overview is mostly flat colour: 4096x3072 comes to a few MB, not 48.
-pub fn tga_hd(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub fn tga_hd(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ImageError> {
     let tile = width / 8;
     if !width.is_multiple_of(8) || height != tile * 6 || !(128..=2048).contains(&tile) {
-        return Err(crate::messages::overview::not_tileable(width, height));
+        return Err(ImageError::NotTileable { width, height });
     }
     if rgba.len() != width as usize * height as usize * 4 {
-        return Err(crate::messages::overview::pixel_data_wrong_size());
+        return Err(ImageError::PixelDataWrongSize);
     }
     let mut out = Vec::with_capacity(rgba.len() / 8);
     out.extend_from_slice(&[0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -89,7 +90,7 @@ pub fn tga_hd(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
 /// An 8-bit BMP. Pixels under half covered become the background green,
 /// which the game makes transparent; the rest are matched to at most 255
 /// colours (median cut), with green kept for the background alone.
-pub fn bmp(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub fn bmp(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ImageError> {
     check(width, height, rgba)?;
     let pixels: Vec<[u8; 3]> = rgba
         .as_chunks::<4>()
@@ -157,19 +158,15 @@ pub fn bmp(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn check(width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+fn check(width: u32, height: u32, rgba: &[u8]) -> Result<(), ImageError> {
     if width == 0 || height == 0 || !width.is_multiple_of(128) || !height.is_multiple_of(128) {
-        return Err(crate::messages::overview::not_a_multiple_of_128(
-            width, height,
-        ));
+        return Err(ImageError::NotAMultipleOf128 { width, height });
     }
     if width as usize * height as usize * 4 > 0x30_0000 {
-        return Err(crate::messages::overview::bigger_than_the_game_allows(
-            width, height,
-        ));
+        return Err(ImageError::BiggerThanTheGameAllows { width, height });
     }
     if rgba.len() != width as usize * height as usize * 4 {
-        return Err(crate::messages::overview::pixel_data_wrong_size());
+        return Err(ImageError::PixelDataWrongSize);
     }
     Ok(())
 }
@@ -354,6 +351,31 @@ mod tests {
         assert!(tga(100, 128, &vec![0; 100 * 128 * 4]).is_err());
         assert!(tga(2048, 768, &vec![0; 2048 * 768 * 4]).is_err());
         assert!(tga(1024, 768, &[0; 4]).is_err());
+    }
+
+    #[test]
+    fn each_refusal_is_its_own_error_with_the_old_text() {
+        let err = tga(100, 128, &vec![0; 100 * 128 * 4]).unwrap_err();
+        assert_eq!(
+            err,
+            ImageError::NotAMultipleOf128 {
+                width: 100,
+                height: 128
+            }
+        );
+        assert_eq!(
+            err.to_string(),
+            "100x128: the game needs both sides a multiple of 128"
+        );
+        let err = bmp(2048, 768, &vec![0; 2048 * 768 * 4]).unwrap_err();
+        assert_eq!(err.to_string(), "2048x768 is more than the game's 1024x768");
+        let err = tga(1024, 768, &[0; 4]).unwrap_err();
+        assert_eq!(err, ImageError::PixelDataWrongSize);
+        let err = tga_hd(512, 384, &vec![0; 512 * 384 * 4]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "512x384 doesn't cut into 8x6 square tiles of 128 to 2048 pixels"
+        );
     }
 
     #[test]

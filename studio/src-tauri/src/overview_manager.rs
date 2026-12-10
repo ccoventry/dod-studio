@@ -61,6 +61,7 @@ pub async fn overview_scene(
             LATEST_SCENE.load(Ordering::SeqCst) != mine
         };
         native::overview::scene_for_until(Path::new(&install), &map, &progress)
+            .map_err(|e| e.to_string())
     }))
     .await
 }
@@ -129,12 +130,14 @@ pub fn overview_load_edits(map: String, install: Option<String>) -> Option<serde
 #[tauri::command(async)]
 pub fn overview_save_edits(map: String, edits: serde_json::Value) -> Result<(), String> {
     files::save_edits(&map, &edits)
+        .map_err(|e| e.to_string())
         .inspect(|_| native::log_markdown(&crate::messages::overview::edits_saved(&map)))
 }
 
 #[tauri::command(async)]
 pub fn overview_reset_edits(map: String) -> Result<(), String> {
     files::remove_edits(&map)
+        .map_err(|e| e.to_string())
         .inspect(|_| native::log_markdown(&crate::messages::overview::edits_reset(&map)))
 }
 
@@ -173,6 +176,7 @@ pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Stri
             meta.height,
             &rgba,
         )
+        .map_err(|e| e.to_string())
         .inspect(|path| {
             native::log_markdown(&crate::messages::overview::hd_saved(
                 &meta.map,
@@ -191,6 +195,7 @@ pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Stri
 pub async fn overview_export(request: Export) -> Result<Saved, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         files::export(&request)
+            .map_err(|e| e.to_string())
             .inspect(|saved| native::log_markdown(&export_log(&request.map, saved)))
     }))
     .await
