@@ -126,10 +126,12 @@ impl KeptTakes {
         Asked::Other
     }
 
-    fn given_up_on(&self, folder: &Path) -> bool {
+    /// Clean-up has failed on a take on `volume` for [`FAILED_GRACE`], so it
+    /// gets to no finished take there, this batch's own included.
+    pub(super) fn stuck_on(&self, volume: &str) -> bool {
         self.failed
-            .get(&folder_key(&folder.to_string_lossy()))
-            .is_some_and(|failing| failing.since.elapsed() >= FAILED_GRACE)
+            .values()
+            .any(|failing| failing.volume == volume && failing.since.elapsed() >= FAILED_GRACE)
     }
 
     /// Time passes: everything noted is `by` older.
@@ -161,16 +163,14 @@ fn kept_on(state: &Mutex<State>, volume: &str, drive: &impl RoomDrive) -> Vec<Ke
         lock_or_recover(state).kept.listed = Some((Instant::now(), Arc::clone(&takes)));
         takes
     });
-    let there: Vec<KeptTake> = takes
+    if lock_or_recover(state).kept.stuck_on(volume) {
+        return vec![];
+    }
+    takes
         .iter()
         .filter(|t| t.volume == volume)
         .cloned()
-        .collect();
-    let state = lock_or_recover(state);
-    if there.iter().any(|t| state.kept.given_up_on(&t.folder)) {
-        return vec![];
-    }
-    there
+        .collect()
 }
 
 /// `folder` is `block` or inside it, however the two are spelled.

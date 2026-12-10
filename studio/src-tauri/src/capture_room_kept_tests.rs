@@ -287,6 +287,22 @@ fn a_failed_delete_counts_from_its_first_try() {
     assert_eq!(drive.decide(), CANNOT_FIT);
 }
 
+/// This batch's own take that has only just finished is behind the failing one
+/// too, seen live in step 49 of #1946's review: it held the batch to the
+/// minute after which a hold nothing renders for stops.
+#[test]
+fn a_take_just_finished_behind_a_failing_one_is_no_room() {
+    let state = recorded_long_ago();
+    let mut drive = two_kept(&state);
+    drive.row = Some("Finished");
+    drive.asked("f", &["F:/old/b"]);
+    assert_eq!(drive.decide(), hold(10 * GB));
+    drive.wait(FAILED_GRACE);
+    assert_eq!(drive.decide(), CANNOT_FIT);
+    drive.row = Some("Rendering");
+    assert_eq!(drive.decide(), hold(0), "its render still comes");
+}
+
 /// A take counts again once clean-up no longer fails on it: an ask there got
 /// by without it. One for another drive says nothing about it.
 #[test]
