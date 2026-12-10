@@ -1,0 +1,58 @@
+# The web analyzer's whole build, from the parser crates to a tested
+# web-analyzer/dist/. One definition, used by ci.yml on every PR that can change
+# the site and by deploy_web.yml, so what a release publishes is built the way
+# its PRs were checked (#238). test_web_workflows.py keeps both on it.
+# Needs the repository checked out first.
+name: Build and test the web analyzer
+description: Builds web-analyzer/dist and runs the built site on a real demo.
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
+
+    # Saved from dev (which PRs restore) and from main (the deploy's own), never
+    # from a PR or another branch, which nothing else could read.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+
+    # Version must match the workspace's pinned wasm-bindgen dependency exactly
+    # (`wasm-bindgen = "=0.2.126"` under [workspace.dependencies] in the root
+    # Cargo.toml; web-analyzer takes it from there). Prebuilt (seconds) rather
+    # than `cargo install` (minutes).
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: wasm-bindgen@0.2.126
+
+    - name: Build web-analyzer (wasm32, release)
+      shell: bash
+      run: cargo build -p web-analyzer --target wasm32-unknown-unknown --release --locked
+
+    - name: Generate JS bindings
+      shell: bash
+      run: wasm-bindgen --target web --out-dir web-analyzer/www/pkg target/wasm32-unknown-unknown/release/web_analyzer.wasm
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version: "24"
+        cache: "npm"
+        cache-dependency-path: studio/package-lock.json
+
+    # The page draws its report with Studio's modules, so Vite bundles the two
+    # into web-analyzer/dist (studio/vite.config.web.js).
+    - name: Build the site
+      shell: bash
+      working-directory: studio
+      run: |
+        npm ci
+        npm run build:web
+
+    - name: Test the built site
+      shell: bash
+      working-directory: studio
+      run: |
+        npx playwright install --only-shell chromium
+        npm run test:web

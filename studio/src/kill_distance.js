@@ -3,8 +3,8 @@
 // Engagement distance per kill and its averages (#448). The analysis records
 // `kill_positions` with the straight-line distance in world units, null when
 // either player's position was not in the demo (a POV demo only knows the
-// enemies its recorder could see). Pure, no imports, so the web analyzer
-// copies this file as it is and Vitest pins it (kill_distance.test.js).
+// enemies its recorder could see). Pure; the web analyzer shares it
+// (#238) and Vitest pins it (kill_distance.test.js).
 
 // World units to metres. GoldSrc's unit is conventionally an inch.
 export const METRES_PER_UNIT = 0.0254;

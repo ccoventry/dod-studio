@@ -1,5 +1,6 @@
 // The page's side of analyzer_worker.js. No DOM: the worker comes from
 // `makeWorker`, so it is unit tested with a fake (studio/src/web_analyzer_worker.test.js).
+import { STRINGS } from './strings.js';
 
 /** What a cancelled analysis rejects with. */
 export const CANCELLED = 'cancelled';
@@ -47,18 +48,23 @@ export function createAnalyzerClient(makeWorker) {
         p.resolve(data.analysis);
         return;
       }
-      p.reject(data.error);
+      // The browser's own words for a wasm file it couldn't fetch help nobody;
+      // the worker logs them.
+      const error = data.notLoaded ? STRINGS.ANALYZER_STOPPED : data.error;
+      p.reject(error);
       // A wasm trap (out of memory, a panic) or a failed load can leave the
       // instance broken, so the next demo gets a fresh one: failAll drops
       // this worker, and with it anything already queued behind this demo.
       // A parse error is an ordinary result and keeps the instance.
-      if (data.fatal) failAll(data.error);
+      if (data.fatal) failAll(error);
     };
-    // The worker script or the wasm failed to load, or the worker died.
+    // The worker died, or its script failed to load: the built files are named
+    // by their content, so a page left open across a deploy asks for one that
+    // is gone, and that event carries no message.
     w.onerror = (e) => {
       e?.preventDefault?.();
       if (worker !== w) return;
-      failAll(e?.message || 'The analyzer worker stopped');
+      failAll(e?.message || STRINGS.ANALYZER_STOPPED);
     };
     return w;
   }
