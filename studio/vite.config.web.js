@@ -14,6 +14,8 @@ export default defineConfig({
   // GitHub Pages serves the site from /dod-studio/, so every URL is relative.
   base: './',
   publicDir: false,
+  // The default, with no package.json beside the page, is a .vite folder in www/.
+  cacheDir: fromHere('./node_modules/.vite-web'),
   build: {
     outDir: fromHere('../web-analyzer/dist'),
     // Emptied first, so a file from an earlier build is never published.
