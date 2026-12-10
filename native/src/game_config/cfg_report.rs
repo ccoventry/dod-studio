@@ -23,7 +23,7 @@ pub struct CfgWarningRow {
 #[serde(rename_all = "camelCase")]
 pub struct ValueSourceRow {
     pub value: String,
-    /// `config` | `exec` | `initial` | `app` | `before` | `after`
+    /// `config` | `exec` | `studioSettings` | `initial` | `app` | `before` | `after`
     pub kind: String,
     pub file: Option<String>,
     pub line: Option<usize>,
@@ -54,6 +54,7 @@ impl From<&crate::game_config::cfg_scan::StatedValue> for ValueSourceRow {
                 Some(*line),
                 None,
             ),
+            ValueSource::StudioSettings { line } => ("studioSettings", None, Some(*line), None),
             ValueSource::Initial => ("initial", None, None, None),
             ValueSource::App => ("app", None, None, None),
             ValueSource::ScheduledBefore { offset_seconds } => {
@@ -644,6 +645,110 @@ struct ValueRuleInputs<'a> {
     filter: DemoFilter,
 }
 
+/// The commands that really set something, as the value rules and the
+/// setting values view weigh them.
+struct Applied<'a> {
+    /// Initial Commands the demo filter lets through, the app's own included.
+    applied_init: Vec<String>,
+    /// How many of `applied_init` the user typed.
+    user_count: usize,
+    /// Scheduled Commands in firing order ([`value_rule_schedule`]).
+    scheduled: Vec<crate::game_config::cfg_scan::ScheduledCommand<'a>>,
+    /// The files Initial `exec`s run, followed read-only.
+    execs: Vec<crate::game_config::cfg_scan::InitialExec>,
+}
+
+fn applied<'a>(input: &ValueRuleInputs<'a>) -> Applied<'a> {
+    let scheduled = value_rule_schedule(input.scheduled_commands, input.flagged, input.filter);
+    // Initial Commands the demo filter drops set nothing either. The
+    // pipeline's own additions all get through (pinned by a builder test),
+    // so dropping from the whole list keeps the user's count right.
+    let passes = |c: &&String| !input.filter.drops(c);
+    let applied_init: Vec<String> = input
+        .effective_commands
+        .iter()
+        .filter(passes)
+        .cloned()
+        .collect();
+    let execs = applied_init
+        .iter()
+        .filter_map(|c| crate::game_config::cfg_scan::follow_initial_exec(input.game_dir, c))
+        .collect();
+    Applied {
+        user_count: input.init_commands.iter().filter(passes).count(),
+        applied_init,
+        scheduled,
+        execs,
+    }
+}
+
+/// What the files and Studio's lists say about each cvar, for the setting
+/// values view (#478): every value stated before a highlight, pooled per cvar
+/// in firing order (`cfg_scan::stated_values`), and each Scheduled `After`
+/// value in firing order. The same commands the value rules weigh.
+pub(crate) struct StatedForView {
+    pub pool: Vec<(String, Vec<crate::game_config::cfg_scan::StatedValue>)>,
+    pub afters: Vec<(String, crate::game_config::cfg_scan::StatedValue)>,
+}
+
+/// [`StatedForView`] for `request`; `None` when the game folder can't be
+/// found.
+pub(crate) fn stated_for_view(request: &CfgReportRequest) -> Option<StatedForView> {
+    use crate::game_config::cfg_scan::{StatedValue, ValueSource, assigned_cvar, stated_values};
+    let dir = game_mod_dir(&request.game_path)?;
+    let scan = crate::game_config::cfg_scan::scan(&dir);
+    let cfg = pipeline_config(request);
+    let effective_commands = crate::game_config::final_init_commands(&cfg);
+    let command_texts: Vec<String> = request
+        .scheduled_commands
+        .iter()
+        .map(|c| c.command.clone())
+        .collect();
+    let flagged = flagged_cvars(
+        &hazard_rows(&command_texts),
+        &banned_scheduled_rows(&command_texts),
+    );
+    let input = ValueRuleInputs {
+        game_dir: &dir,
+        scan: &scan,
+        effective_commands: &effective_commands,
+        init_commands: &request.init_commands,
+        scheduled_commands: &request.scheduled_commands,
+        flagged: &flagged,
+        filter: DemoFilter::for_batch(request.hook_runs_batch),
+    };
+    let applied = applied(&input);
+    let pool = stated_values(
+        &scan,
+        &crate::game_config::values_view::studio_settings(&dir),
+        &applied.applied_init,
+        applied.user_count,
+        &applied.scheduled,
+        &applied.execs,
+    );
+    let afters = applied
+        .scheduled
+        .iter()
+        .filter(|s| s.after)
+        .filter_map(|s| {
+            let (cvar, value) = assigned_cvar(s.command)?;
+            // A renamed `ds_` name sets its new name, as in the pool.
+            let cvar = crate::game_config::console_prefix::passed_on_to(&cvar)
+                .map_or(cvar, str::to_string);
+            Some((
+                cvar,
+                StatedValue {
+                    value,
+                    source: ValueSource::ScheduledAfter {
+                        offset_seconds: s.offset_seconds,
+                    },
+                },
+            ))
+        })
+        .collect();
+    Some(StatedForView { pool, afters })
+}
+
 /// The two value rules' rows (#216), and the Initial `exec`s found missing on
 /// the way.
 struct ValueRules {
@@ -660,21 +765,12 @@ struct ValueRules {
 /// through runs its file: it is followed (read-only), so its settings join
 /// the value rules where the `exec` stands.
 fn value_rules(input: ValueRuleInputs) -> ValueRules {
-    let scheduled = value_rule_schedule(input.scheduled_commands, input.flagged, input.filter);
-    // Initial Commands the demo filter drops set nothing either. The
-    // pipeline's own additions all get through (pinned by a builder test),
-    // so dropping from the whole list keeps the user's count right.
-    let passes = |c: &&String| !input.filter.drops(c);
-    let applied_init: Vec<String> = input
-        .effective_commands
-        .iter()
-        .filter(passes)
-        .cloned()
-        .collect();
-    let execs: Vec<crate::game_config::cfg_scan::InitialExec> = applied_init
-        .iter()
-        .filter_map(|c| crate::game_config::cfg_scan::follow_initial_exec(input.game_dir, c))
-        .collect();
+    let Applied {
+        applied_init,
+        user_count,
+        scheduled,
+        execs,
+    } = applied(&input);
     let missing_exec: Vec<String> = execs
         .iter()
         .filter(|e| e.file.is_none())
@@ -683,7 +779,7 @@ fn value_rules(input: ValueRuleInputs) -> ValueRules {
     let values = crate::game_config::cfg_scan::value_warnings_with_execs(
         input.scan,
         &applied_init,
-        input.init_commands.iter().filter(passes).count(),
+        user_count,
         &scheduled,
         &execs,
     );

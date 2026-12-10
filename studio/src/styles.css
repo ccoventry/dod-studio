@@ -5295,3 +5295,99 @@ input.field-invalid { border-color: var(--danger-light); }
   flex-basis: 100%;
   color: var(--text-muted);
 }
+
+/* The setting values view (#478, setting_values.js). */
+.setting-values-content {
+  width: min(1100px, 92vw);
+  /* Fixed, so the window doesn't shrink and move while a name is typed. */
+  height: 88vh;
+  max-height: 88vh;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+}
+
+.setting-values-source {
+  font-weight: bold;
+  margin: 0 0 4px;
+}
+
+.setting-values-source.setting-values-live {
+  color: var(--ok);
+}
+
+.setting-values-notes {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.setting-values-controls {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.setting-values-table-wrap {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--border-color);
+}
+
+.setting-values-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.setting-values-table th:nth-child(1) {
+  width: 22%;
+}
+
+.setting-values-table th:nth-child(2) {
+  width: 16%;
+}
+
+.setting-values-table th:nth-child(3),
+.setting-values-table th:nth-child(4) {
+  width: 31%;
+}
+
+.setting-values-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-dark);
+  text-align: left;
+}
+
+.setting-values-table th,
+.setting-values-table td {
+  padding: 3px 8px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.setting-values-dim {
+  color: var(--text-muted);
+}
+
+.setting-values-changed {
+  color: var(--warn-salmon);
+}
+
+/* What a newly started game sets and other stated values, live (#478). */
+.setting-values-small {
+  opacity: 0.75;
+  font-size: 11px;
+}
+
+.setting-values-count,
+.setting-values-not-settings {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 6px;
+}

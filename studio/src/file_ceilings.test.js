@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 // belongs to another area into its own module, or raise the number with the
 // reason in the PR. Each is the size on the day it was set plus about 3%.
 const CEILINGS = {
-  'capture_pane.js': 1407, // +1: the import of batch_serial's bumpBatchSerial for the close prompt (#1835); was 1406 for hl_path_watch's readHlPath (#1630)
+  'capture_pane.js': 1416, // +9: configCheckRequest, the config checks' request shared with the setting values view (#478); +1: the import of batch_serial's bumpBatchSerial for the close prompt (#1835); was 1406 for hl_path_watch's readHlPath (#1630)
   'hd_pane.js': 1350,
   'render_pane.js': 1203, // +2: Tidy Take Folders' import and its one startTakeTidy wiring line, its logic in take_tidy.js (#1527); +1: the import of render_clear_refusals' toastRenderFailure for the Clear Queue refusal warnings (#1881)
   'overviews_pane.js': 1150,

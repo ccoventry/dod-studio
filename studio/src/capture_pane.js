@@ -171,28 +171,37 @@ function seeksBetweenClips() {
   return document.querySelector('#config-hook-runs-batch')?.checked ?? true;
 }
 
-export async function refreshInitCommandWarnings() {
-  const gamePath = document.querySelector('#hl-path-input')?.value?.trim() || '';
-  await refreshCfgWarnings(
-    gamePath,
-    initCommands.map((c) => c.trim()).filter((c) => c.length > 0),
+/**
+ * What the config checks weigh, as `scanGameConfigs` and `settingValues`
+ * take it: the game, both command lists and the settings the pipeline turns
+ * into commands of its own. The setting values view (#478) reads it too.
+ */
+export function configCheckRequest() {
+  return {
+    gamePath: document.querySelector('#hl-path-input')?.value?.trim() || '',
+    initCommands: initCommands.map((c) => c.trim()).filter((c) => c.length > 0),
     // Relation and offset travel with the command: they decide which one the
     // engine reaches first, and only the first to touch a cvar displaces what
     // the configs left it at.
-    customCommands
+    customCommands: customCommands
       .filter((c) => (c?.command || '').trim())
       .map((c) => ({
         command: c.command.trim(),
         relation: c.relation === 'After' ? 'After' : 'Before',
         offset_seconds: Number(c.offsetSeconds) || 0,
       })),
-    {
+    context: {
       captureFps: parseInt(document.querySelector('#config-capture-fps')?.value, 10) || null,
       decalFlush: document.querySelector('#config-decal-flush')?.checked ?? false,
       // Decides whether the game's demo filter applies to these commands.
       hookRunsBatch: seeksBetweenClips(),
-    }
-  );
+    },
+  };
+}
+
+export async function refreshInitCommandWarnings() {
+  const request = configCheckRequest();
+  await refreshCfgWarnings(request.gamePath, request.initCommands, request.customCommands, request.context);
   // A banned command appearing or disappearing has to reach Start Capture
   // Batch immediately, not wait for some unrelated field to trigger the next
   // refreshLaunchGuard() — this scan is the only thing that would ever know.
