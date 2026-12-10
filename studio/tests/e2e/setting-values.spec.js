@@ -75,8 +75,11 @@ test('live from the game: every setting, with what the configs and lists say', a
   await expect(modal.locator('.setting-values-source')).toHaveText('Live from the game');
   const rows = modal.locator('.setting-values-body tr');
 
-  // Stated settings only, by default.
+  // Every setting by default; then stated ones only.
   await expect(modal.locator('#setting-values-only-stated')).toBeVisible();
+  await expect(modal.locator('#setting-values-only-stated')).not.toBeChecked();
+  await expect(rows).toHaveCount(3);
+  await setOnlyStated(page, true);
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0).locator('td').nth(2)).toContainText('Changed in the game');
   await expect(rows.nth(0)).toContainText('A newly started game sets 100 (config.cfg, line 2)');
