@@ -65,8 +65,13 @@ export const COVERED_DEMOS_STRINGS = {
     offerMessage: (n) => (n === 1
       ? '1 demo is a copy of another: all its highlights are in a demo that stays. Remove it from the project?'
       : `${n} demos are copies of others: all their highlights are in demos that stay. Remove them from the project?`),
-    offerHeldIn: (highlights, keepers) => `${highlights === 1 ? 'Its 1 highlight is' : `All ${highlights} highlights are`} in ${nameList(keepers)}`,
-    OFFER_FILE_MISSING: 'its file is missing',
+    // Each entry's two lines: the copy that goes, and the demo(s) that stay
+    // with its highlights. `kept` is `[{ folder, name }]`, `name` null when the
+    // kept copy has the same file name.
+    offerRemoveLine: (folder, missing) => `Remove: ${folder}${missing ? ' (its file is missing)' : ''}`,
+    offerKeepLine: (kept, highlights) => `Keep: ${nameList(kept.map(({ folder, name }) => (name ? `${name} in ${folder}` : `${folder} (same name)`)))}`
+      + ` · ${highlights === 1 ? 'its 1 highlight is there' : `all ${highlights} highlights are there`}`,
+    offerPathsTitle: (path, keptPaths) => `Remove: ${path}\n${keptPaths.map((p) => `Keep: ${p}`).join('\n')}`,
     OFFER_FOOTER: "Your marks, notes, Kill Ranges, ticks, clip names and statuses move to the demo that stays. No file is deleted. If you keep them, you won't be asked about these again.",
     OFFER_REMOVE: 'Remove from project',
     OFFER_KEEP: 'Keep them',

@@ -63,15 +63,23 @@ function namesFor({ demo, keepers }) {
   return { name: name(demo), keepers: keepers.map(name) };
 }
 
-/** One line of the question: the copy, then which demo has its highlights
- *  and anything the user should know before it goes. */
-function offerEntry(plan, gone) {
-  const { demo } = plan;
-  const { keepers } = namesFor(plan);
-  const notes = [S.offerHeldIn(demo.streaks.length, keepers)];
-  if (gone.has(demo)) notes.push(S.OFFER_FILE_MISSING);
-  notes.push(shortFolder(folderOf(demo.path)));
-  return { primary: fileNameOf(demo.path), secondary: notes.join(' · '), title: demo.path };
+/** One entry of the question: the copy's name, then a "Remove:" line with
+ *  its folder and a "Keep:" line naming where its highlights are, so the two
+ *  folders of same-named copies are never run together. */
+function offerEntry({ demo, keepers }, gone) {
+  const own = fileNameOf(demo.path).toLowerCase();
+  const kept = keepers.map((k) => ({
+    folder: shortFolder(folderOf(k.path)),
+    name: fileNameOf(k.path).toLowerCase() === own ? null : fileNameOf(k.path),
+  }));
+  return {
+    primary: fileNameOf(demo.path),
+    secondary: [
+      S.offerRemoveLine(shortFolder(folderOf(demo.path)), gone.has(demo)),
+      S.offerKeepLine(kept, demo.streaks.length),
+    ],
+    title: S.offerPathsTitle(demo.path, keepers.map((k) => k.path)),
+  };
 }
 
 /**

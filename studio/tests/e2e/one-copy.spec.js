@@ -77,7 +77,8 @@ test('opening a project with a copy lists it, and Remove moves its mark to the d
   await boot(page, { demos: [FULL, marked] });
   await openProject(page);
   await expect(prompt(page)).toBeVisible();
-  await expect(page.locator('#themed-confirm-details')).toContainText('Its 1 highlight is in full.dem');
+  await expect(page.locator('#themed-confirm-details')).toContainText('Keep: full.dem in');
+  await expect(page.locator('#themed-confirm-details')).toContainText('its 1 highlight is there');
   expect(await names(page)).toEqual(['full.dem', 'short.dem']);
   await page.locator('#themed-confirm-ok-btn').click();
   await expect(toasts(page)).toContainText('Removed 1 copy from the project');

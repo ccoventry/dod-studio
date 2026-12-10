@@ -362,7 +362,11 @@ describe('opening a project (offerOnOpen)', () => {
     await t.copies.offerOnOpen();
     const [message, options] = t.ask.mock.calls[0];
     expect(message).toMatch(/^1 demo is a copy of another/);
-    expect(options.details).toEqual([expect.objectContaining({ primary: 'short.dem', secondary: expect.stringContaining('Its 1 highlight is in full.dem') })]);
+    expect(options.details).toEqual([expect.objectContaining({
+      primary: 'short.dem',
+      secondary: ['Remove: C:\\demos', 'Keep: full.dem in C:\\demos · its 1 highlight is there'],
+      title: 'Remove: C:\\demos\\short.dem\nKeep: C:\\demos\\full.dem',
+    })]);
     expect(t.names()).toEqual(['full.dem', 'other.dem']);
     expect(full.streaks[0].notes).toBe('nice');
     expect(t.copies.getKept()).toBeUndefined();
@@ -484,9 +488,16 @@ describe('opening a project (offerOnOpen)', () => {
     const t = setup(project());
     t.missing.add(t.demos[1].path);
     await t.copies.offerOnOpen();
-    expect(t.ask.mock.calls[0][1].details[0].secondary).toMatch(/in full\.dem · its file is missing · /);
+    expect(t.ask.mock.calls[0][1].details[0].secondary[0]).toBe('Remove: C:\\demos (its file is missing)');
     // Nor is it told to be on disk, once removed.
     expect(t.toasts[0]).not.toMatch(/on disk/);
+  });
+
+  it('labels which folder goes and which stays when the copies share a name', async () => {
+    const t = setup([demoOf('full', [1, 2]), cut('full', [1, 2], { path: 'D:\\old\\full.dem', file_key: 'k2' })]);
+    await t.copies.offerOnOpen();
+    expect(t.ask.mock.calls[0][1].details[0].secondary)
+      .toEqual(['Remove: D:\\old', 'Keep: C:\\demos (same name) · all 2 highlights are there']);
   });
 
   it('compares the highlights once for the question and once after the yes', async () => {

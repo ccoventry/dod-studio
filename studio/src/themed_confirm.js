@@ -53,7 +53,7 @@ function resolveAndClose(result) {
  *
  * `details`: an optional list shown under the message, one entry per item,
  * each `{ primary, secondary, title }` (a main line, a smaller second line,
- * and a hover text). `footer`: an optional line after the list.
+ * or an array of them, one per line, and a hover text). `footer`: an optional line after the list.
  * `focusConfirm`: the confirm button takes focus, so Enter picks it; only for
  * a question whose yes loses nothing.
  * `choices`: more answers than yes and no, `[{ id, label, destructive? }]`,
@@ -81,9 +81,9 @@ export function themedConfirm(message, { title, confirmLabel, cancelLabel, detai
       primary.textContent = item.primary;
       primary.style.cssText = 'font-weight: 600; word-break: break-word;';
       entry.append(primary);
-      if (item.secondary) {
+      for (const line of [item.secondary || []].flat()) {
         const secondary = document.createElement('div');
-        secondary.textContent = item.secondary;
+        secondary.textContent = line;
         secondary.style.cssText = 'font-size: 0.85em; color: var(--text-muted); word-break: break-word;';
         entry.append(secondary);
       }
