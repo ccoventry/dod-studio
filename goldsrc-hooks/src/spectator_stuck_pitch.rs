@@ -480,7 +480,7 @@ fn cleared_line(value: i32, from_director: bool) -> String {
     let whose = if from_director {
         "the auto-director's second target, kept for the chase cameras"
     } else {
-        "not this view's own, left by an earlier demo"
+        "not this view's own: left by an earlier demo or director event"
     };
     let effect = if value == 3 {
         "; it would have kept the first-person view level"
@@ -592,7 +592,7 @@ mod tests {
     #[test]
     fn the_log_says_whose_value_it_was() {
         let leftover = cleared_line(3, false);
-        assert!(leftover.contains("left by an earlier demo"));
+        assert!(leftover.contains("left by an earlier demo or director event"));
         assert!(leftover.contains("view level"));
         let director = cleared_line(5, true);
         assert!(director.contains("auto-director"));

@@ -827,7 +827,7 @@ second target in an HLTV view. Three places write it:
 
 | writer | when |
 | --- | --- |
-| `HUD_ProcessPlayerState` `+0x311bc` | every packet that carries the local player: POV demos and live play. An HLTV demo's local player is the proxy, which is never sent (a POV demo under `dem_forcehltv 1` can have a player in that slot) |
+| `HUD_ProcessPlayerState` `+0x311bc` | every packet that carries the local player: POV demos and live play. An HLTV demo's local player is the proxy, which is never sent. In a POV demo under `dem_forcehltv 1` a player can hold that slot; his packets write 0, since the client data is empty there |
 | `CHudSpectator::DirectorMessage` `+0x3810c` | a director EVENT, with `spec_autodirector` on |
 | `CHudSpectator::SetModes` `+0x38947` | a mode change with no target yet, from the last EVENT's pair |
 
@@ -839,6 +839,24 @@ last POV demo ended on. Near its end `V_CalcNormalRefdef` asks `+0x22bf0`,
 writes the view's pitch as 0 (`+0x5000a`), every frame. A POV demo left while
 its recorder is dead, killed by the player in slot 3, therefore levels every
 HLTV demo after it until another POV demo plays or the game restarts.
+
+### The eased pitch
+
+`HUD_ProcessPlayerState` also notes the client clock (`gHUD+0x6e278`) when the
+value goes to or from 3 (`+0x3119d`, `+0x311ad`): the mortar deployed or put
+away. For a second after that `V_CalcNormalRefdef` (`+0x5000f`..`+0x50072`)
+multiplies the pitch by `3t^2 - 2t^3`, `t` the seconds since the noted clock. It
+checks only that `t` is below 1, so with the clock behind the noted one the
+factor is huge:
+
+- **A leftover 3 overwritten during a load.** A POV demo switched to HLTV in
+  place (`ds_demo_forcehltv_now 1`) while its recorder was dead, killed by slot
+  3: the load took the 3 to 0 and noted 52.93 s, the clock then started again at
+  12 s, and the in-eye pitch came out between -1.7 and 1.4 million until the
+  clock had caught up.
+- **A client clock below 0**, after a `dem_jump` past the demo's end
+  (`docs/goldsrc_viewdemo.md`): the noted clock is the 0 each load writes. At
+  about -7,900 s the pitch came out near 10^12 to 10^13, in POV demos too.
 
 ### Every reader, in an HLTV view
 
@@ -871,12 +889,15 @@ Before each main view's `V_CalcRefdef`, while a demo plays as HLTV, `g_iUser3`
 is set to 0, what it is in a game that has played no POV demo. The exception is
 the director's second target while a chase camera is up: it is told from a
 leftover by `CHudSpectator`'s own copy (`this+0x1b28`), taken out in the other
-cameras and put back on the way into chase. No code is patched, and a POV demo
-or live play is never touched. A view with nothing left over is not written to,
-so it looks the same at `0` and `1`.
+cameras and put back on the way into chase. A noted clock that would ease the
+pitch is moved back to 2 s before the client's. No code is patched. A POV demo
+played as POV and live play are never touched (so a POV demo's pitch is still
+wrong past its end); a POV demo under `dem_forcehltv 1` counts as HLTV. A view
+with nothing left over is not written to, so it looks the same at `0` and `1`.
 
-`goldsrc-hooks/tools/verify_stuck_pitch_offsets.py` checks the two patterns the
-addresses come from and that the three writers are still the only ones.
+`goldsrc-hooks/tools/verify_stuck_pitch_offsets.py` checks the patterns the
+addresses come from, decodes every reference to `g_iUser3` to show the three
+writers are still the only ones, and follows the view code to the noted clock.
 
 ### Checked in the game (2026-12-09)
 
