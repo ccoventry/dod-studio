@@ -10,6 +10,7 @@ import { missingDemosLine, changedDemosLine } from './project_log.js';
 import { renameDemoInTakeIndex } from './take_index.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
+import { toastReadMs } from './toast_time.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
 import { queueProgress } from './queue_progress.js';
@@ -36,6 +37,7 @@ export function createProjectDemos({
   progress = queueProgress(),
 }) {
   const M = STRINGS.MISSING_DEMOS;
+  const toastToRead = (text, type) => showToast(text, type, toastReadMs(text));
   const isQueued = (demo) => getDemos().includes(demo);
   // The other row whose own file `path` is: two rows on one file would share
   // its take records and capture one demo's highlights from the other's footage.
@@ -60,12 +62,13 @@ export function createProjectDemos({
   // Which of `demos` aren't at their path, each with the file that is the
   // same demo, if one is: `{ missing: [{ demo, path, candidate, ... }], back }`,
   // `back` those that are where their row says. Null when the check failed.
-  async function findMissingDemos(demos, dirs, moved = null) {
+  // `options` are locateMissingDemos'.
+  async function findMissingDemos(demos, dirs, options = {}) {
     const asked = demos.map((demo) => ({ demo, path: demo.path }));
     const answer = await locateMissingDemos(
       asked.map(({ demo, path }) => ({ path, file_key: demo.file_key || '' })),
       dirs,
-      { taken: getDemos().map((d) => d.path), moved },
+      { ...options, taken: getDemos().map((d) => d.path) },
     );
     if (!Array.isArray(answer)) {
       logFrontendEvent(M.SEARCH_FAILED_LOG);
@@ -93,7 +96,7 @@ export function createProjectDemos({
       set('foundAt', m.candidate || null);
       // The search ended on its limit before looking everywhere (#1376).
       set('searchStopped', !m.candidate && m.search_stopped_early === true);
-      // A file of its size was left unread: reading it would download it.
+      // A file of its size was left unread: reading it could download it.
       set('onlineOnly', !m.candidate && m.online_only === true);
       return m.demo;
     });
@@ -137,21 +140,25 @@ export function createProjectDemos({
    * on their rows: a file back in its place clears the missing state, one
    * found elsewhere gets the row's Use found copy button. Looks where opening
    * the project does: `projectPath` is the open project's file, and
-   * `folders` the folders its demos are in. With `near` (`{ from, to }`, a
-   * demo just located) it looks there only, and a row it finds nothing for
-   * keeps what an earlier search found.
+   * `folders` the folders its demos are in. `moved` (`{ from, to }`) is a demo
+   * located by hand: the others are looked for where they would be had they
+   * moved along with it, first. With `nearMoved` only there and in its new
+   * folder, and a row it finds nothing for keeps what an earlier search found.
+   * `onSearch` and `onSamePlace` are told how far it is (locateMissingDemos).
    * Resolves `{ found, unfound, back }`, all rows, or null when it failed.
    * The caller redraws the queue.
    */
-  async function lookForMoved(demos, { projectPath = null, folders = [], near = null } = {}) {
-    const dirs = near ? [folderOf(near.to)] : searchDirs(demos, projectPath, folders);
-    const answer = await findMissingDemos(demos, dirs, near);
+  async function lookForMoved(demos, {
+    projectPath = null, folders = [], moved = null, nearMoved = false, onSearch, onSamePlace,
+  } = {}) {
+    const dirs = nearMoved ? [folderOf(moved.to)] : searchDirs(demos, projectPath, folders);
+    const answer = await findMissingDemos(demos, dirs, { moved, onSearch, onSamePlace });
     if (!answer) return null;
     const { missing } = answer;
     const back = markDemosBack(answer.back);
     const found = markMissing(missing.filter((m) => m.candidate));
     const nothing = missing.filter((m) => !m.candidate);
-    if (!near) markMissing(nothing);
+    if (!nearMoved) markMissing(nothing);
     return { found, unfound: nothing, back };
   }
 
@@ -160,7 +167,8 @@ export function createProjectDemos({
   // 64 KB) near the project and its old folders, and ask before using a
   // match. Anything still missing is named in a toast. Also run by Start
   // Capture Batch over the demos with a highlight picked (no project path
-  // then). Resolves to how many of `demos` are still missing. `onSearched`
+  // then). Resolves to how many of `demos` are still missing, null when the
+  // check itself failed. `onSearched`
   // is called when the folder search is done, before any dialog (#958).
   async function checkMissingDemos(...args) {
     checksRunning += 1;
@@ -174,7 +182,7 @@ export function createProjectDemos({
   async function checkMissingDemosNow(projectPath, savedScanPaths, demos = getDemos(), { onSearched } = {}) {
     const answer = await findMissingDemos(demos, searchDirs(demos, projectPath, savedScanPaths));
     onSearched?.();
-    if (!answer) return 0;
+    if (!answer) return null;
     const { missing } = answer;
     logFrontendEvent(missingDemosLine(demos.length, missing.length, missing.filter((m) => m.candidate).length));
     // A demo marked missing earlier that is back where the queue says.
@@ -185,33 +193,31 @@ export function createProjectDemos({
     }
 
     const found = missing.filter((m) => m.candidate);
-    const relocated = new Set();
+    let use = false;
     if (found.length > 0) {
       const details = found.map((m) => movedDemoEntry(m.path, m.candidate));
-      const ok = await themedConfirm(STRINGS.MAIN.RELOCATE_DEMOS_MESSAGE, {
+      use = await themedConfirm(STRINGS.MAIN.RELOCATE_DEMOS_MESSAGE, {
         title: STRINGS.MAIN.RELOCATE_DEMOS_TITLE,
         confirmLabel: STRINGS.MAIN.RELOCATE_CONFIRM,
         cancelLabel: STRINGS.MAIN.RELOCATE_CANCEL,
         details,
         footer: STRINGS.MAIN.RELOCATE_DEMOS_QUESTION,
       });
-      if (ok) {
-        found.forEach(({ demo, path, candidate }) => {
-          if (!isQueued(demo) || demo.path !== path || rowUsing(candidate, demo)) return;
-          relocateDemo(demo, candidate);
-          relocated.add(demo);
-        });
-        if (relocated.size > 0) showToast(STRINGS.MAIN.relocatedDemosToast(relocated.size), 'success');
-      }
     }
+    // The question can stay open for long, so the files are read again before
+    // they are used, and only rows still here and where they were are marked.
+    const marked = markMissing(missing);
+    if (use) await useFoundCopies(marked.filter((d) => d.foundAt));
+    refreshQueue(false);
 
-    const stillMissing = missing.filter((m) => isQueued(m.demo) && !relocated.has(m.demo));
-    const leftFound = markMissing(stillMissing).filter((d) => d.foundAt);
-    refreshQueue(relocated.size > 0);
-    const notFound = stillMissing.filter((m) => !m.candidate);
+    const stillMissing = marked.filter((d) => isQueued(d) && d.missing);
+    const leftFound = stillMissing.filter((d) => d.foundAt);
+    // A file found and gone again was named by useFoundCopies.
+    const notFound = missing.filter((m) => !m.candidate && stillMissing.includes(m.demo));
     if (notFound.length > 0) {
-      showToast(STRINGS.MAIN.missingDemosToast(notFound.map((m) => fileNameOf(m.path)), notFound.some((m) => m.search_stopped_early))
-        + (notFound.some((m) => m.online_only) ? ` ${M.ONLINE_ONLY_NOTE}` : ''), 'warning', 10000);
+      const online = notFound.filter((m) => m.online_only).length;
+      toastToRead(STRINGS.MAIN.missingDemosToast(notFound.map((m) => fileNameOf(m.path)), notFound.some((m) => m.search_stopped_early))
+        + (online > 0 ? ` ${M.onlineOnlyNote(online)}` : ''), 'warning');
     }
     if (leftFound.length > 0) {
       showToast(STRINGS.MAIN.leftMissingToast(leftFound.map((d) => fileNameOf(d.path))), 'warning', 15000, {
@@ -228,7 +234,9 @@ export function createProjectDemos({
   async function pickedDemosPresent({ onProgress = null } = {}) {
     const picked = getDemos().filter((d) => (d.streaks || []).some((s) => s.selected === true));
     if (picked.length === 0) return true;
-    if ((await checkMissingDemos(null, [], picked)) !== 0) return false;
+    const missing = await checkMissingDemos(null, [], picked);
+    if (missing === null) toastToRead(M.PICKED_CHECK_FAILED, 'error');
+    if (missing !== 0) return false;
 
     // A file replaced in place (or pointed at by an older build's "Use it
     // anyway") is at the right path but isn't the demo that was scanned:
@@ -291,11 +299,11 @@ export function createProjectDemos({
   async function useFoundCopies(demos) {
     const done = await relocateFound(demos);
     if (!done) {
-      showToast(M.FOUND_CHECK_FAILED, 'error', 8000);
+      toastToRead(M.FOUND_CHECK_FAILED, 'error');
       return;
     }
     if (done.used.length > 0) showToast(STRINGS.MAIN.relocatedDemosToast(done.used.length), 'success');
-    if (done.gone.length > 0) showToast(STRINGS.MAIN.foundCopiesGoneToast(done.gone), 'warning', 8000);
+    if (done.gone.length > 0) toastToRead(STRINGS.MAIN.foundCopiesGoneToast(done.gone), 'warning');
   }
 
   // Identical copies a scan skipped (#21), in two kinds:
@@ -422,6 +430,14 @@ export function createProjectDemos({
     if (ok && isQueued(demo)) await replaceDemoWithScan(demo, newPath);
   }
 
+  // Whether another row uses the file picked for `demo`, which is then
+  // refused with a toast.
+  function refuseUsedPick(demo, file) {
+    const user = rowUsing(file, demo);
+    if (user) toastToRead(STRINGS.MAIN.locateAlreadyQueued(user.name || fileNameOf(file)), 'error');
+    return Boolean(user);
+  }
+
   // A missing demo's Locate button (#21): pick the file by hand. When the
   // demo has a saved file key and the pick doesn't match it, ask first; when
   // it does match, the other missing demos are looked for near it (#1964).
@@ -439,23 +455,21 @@ export function createProjectDemos({
       });
       const newPath = Array.isArray(picked) ? picked[0] : picked;
       if (!newPath || !isQueued(demo)) return;
-      const taken = rowUsing(newPath, demo);
-      if (taken) {
-        showToast(STRINGS.MAIN.locateAlreadyQueued(taken.name || fileNameOf(newPath)), 'error', 10000);
-        return;
-      }
+      if (refuseUsedPick(demo, newPath)) return;
       if (demo.file_key) {
         const match = await matchPicked(demo, newPath);
         logFrontendEvent(M.locateLog(name, match));
         if (!isQueued(demo) || demo.path !== from) return;
         if (match === 'unreadable') {
-          showToast(M.pickUnreadable(fileNameOf(newPath)), 'error', 8000);
+          toastToRead(M.pickUnreadable(fileNameOf(newPath)), 'error');
           return;
         }
         if (match === 'different') {
           await offerReplacement(demo, newPath);
           return;
         }
+        // A scan can have added the file as a row of its own meanwhile.
+        if (refuseUsedPick(demo, newPath)) return;
       }
       relocateDemo(demo, newPath);
       refreshQueue(true);

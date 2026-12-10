@@ -93,11 +93,14 @@ export function createMissingDemos({
     refreshQueue,
     onReturned,
     isLookRunning: () => look.isLooking(),
+    isLookingFor: (demo) => look.isLookingFor(demo),
     ...recheck,
   });
   const look = createMissingDemosLook({
     getDemos, projectDemos, focusLookDone, getProjectPath, refreshQueue, isHeld, isOpening, onReturned,
+    redrawLine: () => draw(getDemos()),
   });
-  setMissingDemosView({ draw: createLine(look), lookAgainButton: (demo) => lookAgainButton(look, demo) });
+  const draw = createLine(look);
+  setMissingDemosView({ draw, lookAgainButton: (demo) => lookAgainButton(look, demo) });
   return { ensurePresent, lookMissing, offerOthers: look.offerOthers };
 }

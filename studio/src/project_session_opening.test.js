@@ -31,8 +31,7 @@ globalThis.document = { querySelector: () => null };
 const { createProjectSession } = await import('./project_session.js');
 const { closeMovedDemosDialog } = await import('./moved_demos_dialog.js');
 
-function make() {
-  let demos = [];
+function make(demos = []) {
   const offerConvert = vi.fn(async () => null);
   const session = createProjectSession({
     getDemos: () => demos,
@@ -70,5 +69,20 @@ describe('a project being opened', () => {
     expect(closeMovedDemosDialog).toHaveBeenCalledTimes(1);
     await session.newSession({ quiet: true });
     expect(closeMovedDemosDialog).toHaveBeenCalledTimes(2);
+  });
+
+  // The unsaved-changes question is answered with Cancel by asking it again.
+  it.each([
+    ['New Session', (session) => session.newSession()],
+    ['Open', (session) => session.openProject('D:/p/b.dodstudio')],
+  ])('%s cancelled at the unsaved-changes question leaves the list open', async (_, start) => {
+    const { session } = make([{ path: 'a.dem', streaks: [] }]);
+    session.markProjectDirty();
+    expect(session.needsSavePrompt()).toBe(true);
+    const started = start(session);
+    await Promise.resolve();
+    session.requestUnsavedChangesConfirmation();
+    await started;
+    expect(closeMovedDemosDialog).not.toHaveBeenCalled();
   });
 });

@@ -7,7 +7,7 @@ vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./take_index.js', () => ({ renameDemoInTakeIndex: vi.fn() }));
 
 const { createProjectDemos } = await import('./project_demos.js');
-const { locateMissingDemos, matchDemoFiles } = await import('./ipc_bridge.js');
+const { locateMissingDemos, matchDemoFiles, changedDemos } = await import('./ipc_bridge.js');
 const { themedConfirm } = await import('./themed_confirm.js');
 const { showToast } = await import('./toast.js');
 const { pickPath } = await import('./pick_path.js');
@@ -27,7 +27,8 @@ function setUp(demos, more = {}) {
   });
 }
 
-beforeEach(() => vi.clearAllMocks());
+// Reset, not cleared: an answer one test queued and never used is not the next one's.
+beforeEach(() => vi.resetAllMocks());
 
 describe('markDemosGone while checkMissingDemos runs', () => {
   // A look on focus while a project's own missing-demo check waits on its
@@ -122,6 +123,18 @@ describe('a found copy is used', () => {
     expect(renameDemoInTakeIndex).toHaveBeenCalledWith({}, 'C:/old/a.dem', 'E:/new/a.dem');
   });
 
+  it('not for a row whose own file came back during the check', async () => {
+    const a = missingRow('a.dem', 'E:/a.dem');
+    let answer;
+    matchDemoFiles.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const app = setUp([a]);
+    const done = app.relocateFound([a]);
+    app.markDemosBack([a]);
+    answer(['same']);
+    expect(await done).toEqual({ used: [], gone: [] });
+    expect(a.path).toBe('C:/old/a.dem');
+  });
+
   it('nothing changes when the files could not be checked', async () => {
     const a = missingRow('a.dem', 'E:/a.dem');
     matchDemoFiles.mockResolvedValueOnce(null);
@@ -148,7 +161,7 @@ describe('lookForMoved', () => {
     const [a, b] = [missingRow('a.dem', 'F:/earlier/a.dem'), missingRow('b.dem')];
     const near = { from: 'C:/old/z.dem', to: 'E:/new/z.dem' };
     locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: null }, { path: b.path, candidate: 'E:/new/b.dem' }]);
-    await setUp([a, b]).lookForMoved([a, b], { near });
+    await setUp([a, b]).lookForMoved([a, b], { moved: near, nearMoved: true });
     const [, dirs, options] = locateMissingDemos.mock.calls[0];
     expect(dirs).toEqual(['E:/new']);
     expect(options.moved).toEqual(near);
@@ -170,6 +183,38 @@ describe('lookForMoved', () => {
     expect(a.foundAt).toBeNull();
     expect(c.missing).toBe(true);
     expect(other.foundAt).toBeNull();
+  });
+
+  it('a row pointed elsewhere meanwhile is neither marked, found nor back', async () => {
+    const [a, b] = [missingRow('a.dem'), missingRow('b.dem')];
+    let answer;
+    locateMissingDemos.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const look = setUp([a, b]).lookForMoved([a, b]);
+    a.path = 'F:/a.dem';
+    b.path = 'F:/b.dem';
+    answer([{ path: 'C:/old/a.dem', candidate: 'E:/a.dem' }]); // b's old file is back
+    expect(await look).toEqual({ found: [], unfound: [], back: [] });
+    expect(a.foundAt).toBeNull();
+    expect(b.missing).toBe(true);
+  });
+
+  it('goes by a demo located earlier, and passes on who follows the search', async () => {
+    const a = missingRow('a.dem');
+    const options = { moved: { from: 'C:/old/z.dem', to: 'E:/new/z.dem' }, onSearch: () => {}, onSamePlace: () => {} };
+    locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: null }]);
+    await setUp([a]).lookForMoved([a], options);
+    expect(locateMissingDemos.mock.calls[0][1]).toEqual(['C:/old']);
+    expect(locateMissingDemos.mock.calls[0][2]).toMatchObject(options);
+  });
+
+  it('marks a row whose file may be in the cloud, or beyond where the search stopped', async () => {
+    const [a, b] = [missingRow('a.dem'), missingRow('b.dem')];
+    locateMissingDemos.mockResolvedValueOnce([
+      { path: a.path, candidate: null, online_only: true }, { path: b.path, candidate: null, search_stopped_early: true },
+    ]);
+    await setUp([a, b]).lookForMoved([a, b]);
+    expect([a.onlineOnly, a.searchStopped]).toEqual([true, false]);
+    expect([b.onlineOnly, b.searchStopped]).toEqual([false, true]);
   });
 
   it('a search that failed clears no missing state', async () => {
@@ -222,5 +267,154 @@ describe('Locate…', () => {
     await setUp([a], { offerOthers }).locateDemoByHand(a);
     expect(a.path).toBe('E:/new/a.dem');
     expect(offerOthers).not.toHaveBeenCalled();
+  });
+});
+
+// Locate… with the pick or the check held open while `meanwhile` happens.
+describe('Locate… when the queue changes meanwhile', () => {
+  const held = () => {
+    let resolve;
+    const promise = new Promise((r) => { resolve = r; });
+    return { promise, resolve };
+  };
+
+  it.each([['with a key', 'k-a.dem'], ['without one', '']])('a row %s that left while the file was picked is left alone', async (_, key) => {
+    const a = { ...missingRow('a.dem'), file_key: key };
+    const demos = [a];
+    const pick = held();
+    const refreshQueue = vi.fn();
+    pickPath.mockReturnValueOnce(pick.promise);
+    const done = setUp(demos, { refreshQueue }).locateDemoByHand(a);
+    demos.pop();
+    pick.resolve('E:/a.dem');
+    await done;
+    expect(a.path).toBe('C:/old/a.dem');
+    expect(matchDemoFiles).not.toHaveBeenCalled();
+    expect(refreshQueue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the row left', (demos) => demos.splice(0, 1)],
+    ['the row was pointed elsewhere', (demos) => { demos[0].path = 'F:/a.dem'; }],
+    ['a scan added the file as its own row', (demos) => demos.push({ name: 'a.dem', path: 'e:/new/A.dem' })],
+  ])('%s while the file was checked: the row is not pointed at it', async (_, meanwhile) => {
+    const a = missingRow('a.dem');
+    const demos = [a];
+    const check = held();
+    const offerOthers = vi.fn();
+    pickPath.mockResolvedValueOnce('E:/new/a.dem');
+    matchDemoFiles.mockReturnValueOnce(check.promise);
+    const done = setUp(demos, { offerOthers }).locateDemoByHand(a);
+    await settle();
+    meanwhile(demos);
+    check.resolve(['same']);
+    await done;
+    expect(a.path).not.toBe('E:/new/a.dem');
+    expect(offerOthers).not.toHaveBeenCalled();
+  });
+
+  it('a row that left during the Different file question is not replaced', async () => {
+    const a = missingRow('a.dem');
+    const demos = [a];
+    const question = held();
+    const [scan, removeDemo] = [vi.fn(), vi.fn()];
+    pickPath.mockResolvedValueOnce('E:/new/other.dem');
+    matchDemoFiles.mockResolvedValueOnce(['different']);
+    themedConfirm.mockReturnValueOnce(question.promise);
+    const done = setUp(demos, { scan, removeDemo }).locateDemoByHand(a);
+    await settle();
+    demos.pop();
+    question.resolve(true);
+    await done;
+    expect(removeDemo).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalled();
+  });
+});
+
+describe('the question when a project opens', () => {
+  const found = (demo) => ({ path: demo.path, candidate: `E:/${demo.name}` });
+  const names = () => showToast.mock.calls.map((c) => c[0]).join(' | ');
+
+  // Opens a project whose demos were all found elsewhere; `meanwhile` happens
+  // while the question is up, and the answer is Use new locations.
+  async function open(demos, { meanwhile = () => {}, match = demos.map(() => 'same') } = {}) {
+    const refreshQueue = vi.fn();
+    const app = setUp(demos, { refreshQueue });
+    locateMissingDemos.mockResolvedValueOnce(demos.map(found));
+    matchDemoFiles.mockResolvedValueOnce(match);
+    themedConfirm.mockImplementationOnce(async () => {
+      meanwhile();
+      return true;
+    });
+    return { left: await app.checkMissingDemos('C:/p.dodstudio', []), refreshQueue };
+  }
+
+  it('Use new locations moves the rows and marks the project changed', async () => {
+    const [a, b] = [row('a.dem'), row('b.dem')];
+    const { left, refreshQueue } = await open([a, b]);
+    expect([a.path, b.path]).toEqual(['E:/a.dem', 'E:/b.dem']);
+    expect(left).toBe(0);
+    expect(refreshQueue).toHaveBeenCalledWith(true);
+    expect(names()).toBe('Updated the location of 2 moved demo(s).');
+  });
+
+  it('a file that changed while it was open is not used, and is named', async () => {
+    const [a, b] = [row('a.dem'), row('b.dem')];
+    const { left } = await open([a, b], { match: ['different', 'same'] });
+    expect([a.path, a.missing, a.foundAt]).toEqual(['C:/old/a.dem', true, null]);
+    expect(b.path).toBe('E:/b.dem');
+    expect(left).toBe(1);
+    expect(names()).toContain('Not used: a.dem.');
+  });
+
+  it('leaves alone a row that left, one pointed elsewhere, and one whose file another row took', async () => {
+    const demos = ['a.dem', 'b.dem', 'c.dem'].map((n) => row(n));
+    const [a, b, c] = demos;
+    await open(demos, {
+      meanwhile: () => {
+        demos.splice(0, 1);
+        b.path = 'F:/b.dem';
+        demos.push(row('x.dem', { path: 'e:/C.dem' }));
+      },
+      match: ['same'],
+    });
+    expect([a.path, b.path, c.path]).toEqual(['C:/old/a.dem', 'F:/b.dem', 'C:/old/c.dem']);
+    expect([a.missing, b.missing, c.missing]).toEqual([undefined, undefined, true]);
+  });
+
+  it('counts and names only the rows still in the queue', async () => {
+    const demos = ['a.dem', 'b.dem', 'c.dem'].map((n) => row(n));
+    locateMissingDemos.mockResolvedValueOnce([{ path: demos[0].path }, { path: demos[1].path }, found(demos[2])]);
+    themedConfirm.mockImplementationOnce(async () => {
+      demos.splice(0, 1);
+      return false;
+    });
+    expect(await setUp(demos).checkMissingDemos('C:/p.dodstudio', [])).toBe(2);
+    expect(names()).toContain('1 demo(s) in this project could not be found: b.dem.');
+  });
+
+  it('says when a demo may be a file in the cloud', async () => {
+    const a = row('a.dem');
+    locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: null, online_only: true }]);
+    await setUp([a]).checkMissingDemos('C:/p.dodstudio', []);
+    expect(names()).toContain('A file that may be a missing demo is in the cloud');
+  });
+});
+
+describe('Start Capture Batch', () => {
+  const picked = () => row('a.dem', { streaks: [{ selected: true }] });
+
+  it('does not start when its check failed, and says so', async () => {
+    locateMissingDemos.mockResolvedValueOnce(null);
+    expect(await setUp([picked()]).pickedDemosPresent()).toBe(false);
+    expect(showToast.mock.calls[0][0]).toContain("the batch wasn't started");
+    expect(changedDemos).not.toHaveBeenCalled();
+  });
+
+  it('starts when every picked demo is there and unchanged', async () => {
+    locateMissingDemos.mockResolvedValueOnce([]);
+    changedDemos.mockResolvedValueOnce([]);
+    expect(await setUp([picked()]).pickedDemosPresent()).toBe(true);
+    expect(showToast).not.toHaveBeenCalled();
   });
 });

@@ -298,7 +298,6 @@ export function createProjectSession({
   // 'discard' loads over it either way.
   async function confirmReplaceProject() {
     if (refuseDuringBatch()) return false;
-    closeMovedDemosDialog();
     if (!needsSavePrompt()) return true;
     return !!(await requestUnsavedChangesConfirmation());
   }
@@ -527,11 +526,11 @@ export function createProjectSession({
   // now is a session it chose not to save.
   async function newSession({ quiet = false } = {}) {
     if (!quiet && refuseDuringBatch()) return;
-    closeMovedDemosDialog();
     if (!quiet && needsSavePrompt()) {
       const outcome = await requestUnsavedChangesConfirmation();
       if (!outcome) return; // Cancel — abort, keep current state
     }
+    closeMovedDemosDialog();
     replaceDemos([]);
     currentSessionPath = null;
     openedFile = null;

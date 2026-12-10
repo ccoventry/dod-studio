@@ -7,6 +7,8 @@
   Locate… picks, and window.__renamed maps
   a gone path to where locate_missing_demos finds it; window.__stopped lists
   gone paths whose search stopped early. #queue lists the queue's rows.
+  window.__hold, when set, a
+  promise the search waits for, and window.__pickHold one the picker does.
 -->
 <html lang="en">
 <head>
@@ -18,6 +20,7 @@
   <button id="review-highlights-btn">Review highlights</button>
   <select id="review-covers-select"><option value="all">All</option></select>
   <select id="review-order-select"><option value="time">Chronological</option></select>
+  <div id="missing-demos-line" class="missing-demos-line" hidden></div>
   <ul id="queue"></ul>
 
   <div id="themed-confirm-modal" class="modal" style="display: none;">
@@ -33,6 +36,7 @@
 
   <script type="module">
     import { initThemedConfirm } from '/src/themed_confirm.js';
+    import { renderMasterList } from '/src/master_pane.js';
     import { initReviewMode } from '/src/review_mode.js';
     import { createProjectDemos } from '/src/project_demos.js';
     import { createMissingDemos } from '/src/missing_demos.js';
@@ -48,14 +52,17 @@
     window.__stopped = [];
     window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map((p) => window.__disk.has(p));
     window.__mockInvokeHandlers.match_demo_files = ({ files }) => files.map(() => 'same');
-    window.__mockInvokeHandlers['plugin:dialog|open'] = () => window.__picked;
-    window.__mockInvokeHandlers.locate_missing_demos = ({ demos: asked }) => asked
-      .filter((d) => !window.__disk.has(d.path))
-      .map((d) => ({
-        path: d.path,
-        candidate: window.__renamed[d.path] || null,
-        search_stopped_early: !window.__renamed[d.path] && window.__stopped.includes(d.path),
-      }));
+    window.__mockInvokeHandlers['plugin:dialog|open'] = async () => { await window.__pickHold; return window.__picked; };
+    window.__mockInvokeHandlers.locate_missing_demos = async ({ demos: asked }) => {
+      await window.__hold;
+      return asked
+        .filter((d) => !window.__disk.has(d.path))
+        .map((d) => ({
+          path: d.path,
+          candidate: window.__renamed[d.path] || null,
+          search_stopped_early: !window.__renamed[d.path] && window.__stopped.includes(d.path),
+        }));
+    };
     window.__mockInvokeHandlers.start_highlight_review = ({ highlights }) => ({ count: highlights.length, launched: false });
     // A game is running, as launched: false says, so no Steam check (#1598).
     window.__mockInvokeHandlers.check_running_game = () => ({ state: "match", pid: 1 });
@@ -66,6 +73,7 @@
       .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message);
 
     const draw = () => {
+      renderMasterList(demos, null, () => {}); // draws the line above the queue
       document.querySelector('#queue').replaceChildren(...demos.map((d) => {
         const li = document.createElement('li');
         li.textContent = `${d.name}${d.missing ? ' (missing)' : ''}`;
@@ -102,6 +110,7 @@
       }),
     });
     draw();
+    window.__markMissing = async () => { await projectDemos.markDemosGone(demos); draw(); };
     window.__harnessReady = true;
   </script>
 </body>

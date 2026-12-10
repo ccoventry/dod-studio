@@ -6,8 +6,14 @@ const is = (n) => (n === 1 ? 'is' : 'are');
 const FEW = 3;
 const fewNames = (names) => (names.length > 0 && names.length <= FEW ? ` (${names.join(', ')})` : '');
 
-// A cloud file whose data isn't on this PC is never read by a search.
-const ONLINE_ONLY_NOTE = "A file that may be it is online only, and checking it would download it. Make it available offline, then Look again, or use Locate… to pick it.";
+// A search never reads a file in the cloud. OneDrive and Dropbox mark which
+// files are on this PC, so making one available offline helps there; Google
+// Drive's streaming drive doesn't, so there only Locate… does.
+const inCloud = (n) => (n === 1
+  ? 'in the cloud, and checking it could download all of it. Use Locate… to pick it, or on OneDrive or Dropbox make it available offline, then Look again.'
+  : 'in the cloud, and checking them could download all of them. Use Locate… to pick them, or on OneDrive or Dropbox make them available offline, then Look again.');
+const SAME_START = 'the same size and the same start as the file that was scanned';
+const foundAs = (n) => (n === 1 ? `It has ${SAME_START}.` : `Each has ${SAME_START}. Untick any you don't want.`);
 
 export const MISSING_DEMOS_STRINGS = {
   MISSING_DEMOS: {
@@ -19,11 +25,17 @@ export const MISSING_DEMOS_STRINGS = {
     // The line and the queue's progress line while a look runs, step by step.
     checking: (n) => (n === 1 ? 'Checking where the missing demo was…' : `Checking where the ${n} missing demos were…`),
     searching: (n) => `Searching the project's folders for ${demos(n)}…`,
+    // Counts the demos looked for where they would be had they moved along with
+    // the one located by hand.
+    samePlace: (done, total) => `Looking beside the demo you located… ${done} of ${total}`,
     searchingNear: (n) => `Looking for ${n} other missing demo${n === 1 ? '' : 's'} near the one you located…`,
     CHECKING_PICKED: 'Checking the file you picked…',
     checkingFound: (n) => `Checking ${n} found file${n === 1 ? '' : 's'}…`,
 
-    ONLINE_ONLY_NOTE,
+    // How many of the demos still missing may be files in the cloud.
+    onlineOnlyNote: (n) => `${n === 1 ? 'A file that may be a missing demo is' : `Files that may be ${n} of the missing demos are`} ${inCloud(n)}`,
+    // How many the search that stopped early didn't find.
+    searchStoppedNote: (n) => `The search stopped early, so ${n === 1 ? 'a copy' : 'copies'} may be in folders it did not reach. Use Locate… to pick the file${n === 1 ? '' : 's'}.`,
     // What a look found. `name` is set when it was one row's own Look again.
     result: ({ back = 0, moved = 0, missing = 0, name = null }) => {
       if (name) {
@@ -38,20 +50,27 @@ export const MISSING_DEMOS_STRINGS = {
       return `${parts.join(', ')}.`;
     },
     foundNote: (n) => `${n === 1 ? 'A copy was' : `Copies of ${n} were`} found: use the Use found copy button on ${n === 1 ? 'its row' : 'their rows'}.`,
-    HELD_NOTE: 'A capture batch is running, so nothing was changed.',
+    HELD_NOTE: "A capture batch is running, so what was found elsewhere wasn't offered.",
     LOOK_FAILED: "Couldn't look for the missing demos. Try again.",
     STILL_OPENING: 'The project is still opening. Look again once it has.',
     pickUnreadable: (name) => `${name} couldn't be read, so the row was left as it is. Check that its drive is ready, then try again.`,
+    // Start Capture Batch, when the check itself failed.
+    PICKED_CHECK_FAILED: "Couldn't check that the picked demos are still there, so the batch wasn't started. Try again.",
+    // A preview, a review or another action waiting for a slow drive.
+    CHECKING_FILE: "Checking that the demo's file is there…",
+    LOOK_BLOCKED: 'DoD Studio is already looking for missing demos',
     FOUND_CHECK_FAILED: "Couldn't check the files that were found, so nothing was changed. Try again.",
-    othersOnlineOnly: (n) => `${demos(n)} may be in that folder too, but the files are online only. Make them available offline, then Look again.`,
+    othersOnlineOnly: (n) => `${n === 1 ? 'Another missing demo' : `${n} other missing demos`} may have moved along with it, but the file${n === 1 ? ' is' : 's are'} ${inCloud(n)}`,
+    // Locate… worked, and the others weren't looked for.
+    othersSkipped: (n, why) => `The other ${n === 1 ? 'missing demo wasn\'t' : `${n} missing demos weren't`} looked for, because ${why}. Use Look again once that's over.`,
     OTHERS_STOPPED: 'The search near that demo stopped early, so more missing demos may be there. Use Locate… on another one.',
 
     // The list of moved demos, a tick on each.
     OTHERS_TITLE: 'Found the others too',
-    othersMessage: (n, name) => `${n === 1 ? 'Another missing demo was' : `${n} other missing demos were`} found near ${name}. Each is the same file that was scanned. Untick any you don't want.`,
+    othersMessage: (n, name) => `${n === 1 ? 'Another missing demo was' : `${n} other missing demos were`} found near ${name}. ${foundAs(n)}`,
     OTHERS_CANCEL: 'Only this one',
     MOVED_TITLE: 'Demos have moved',
-    movedMessage: (n) => `${n === 1 ? 'A missing demo was' : `${n} missing demos were`} found somewhere else. Each is the same file that was scanned. Untick any you don't want.`,
+    movedMessage: (n) => `${n === 1 ? 'A missing demo was' : `${n} missing demos were`} found somewhere else. ${foundAs(n)}`,
     MOVED_CANCEL: 'Leave as missing',
     ALL: 'All',
     useLabel: (ticked, total) => {
@@ -68,7 +87,8 @@ export const MISSING_DEMOS_STRINGS = {
     answerLog: (used, offered) => `[project] using ${used} of ${offered} found demo(s)`,
     othersLog: ({ located, others, found, ms }) => `[project] located ${located}; looked near it for ${others} other missing demo(s): ${found} found, in ${ms} ms`,
     othersSkippedLog: (others, why) => `[project] didn't look for the ${others} other missing demo(s): ${why}`,
-    OTHERS_SKIPPED_LOOKING: 'a look is already running',
+    // Why, for the log line above and for othersSkipped.
+    OTHERS_SKIPPED_LOOKING: 'DoD Studio was already looking for missing demos',
     OTHERS_SKIPPED_BATCH: 'a capture batch is running',
     OTHERS_SKIPPED_OPENING: 'a project is opening',
     relocatedLog: (used, gone, ms) => `[project] pointed ${used} demo(s) at the files found, ${gone} no longer usable, in ${ms} ms`,

@@ -162,9 +162,6 @@ export async function estimateRescan(paths) {
     });
 }
 
-// Which of a loaded project's demos are missing, and a moved copy of each if
-// one with the same file key turns up in `searchDirs` (#21). Resolves
-// `[{ path, candidate }]`; quiet on failure, since the project itself loaded.
 // Paths of the demos whose file no longer matches its saved key (#21).
 // Empty when the check itself fails, so a broken check never blocks a batch.
 // `onProgress({ done, total })` gets `changed_demos_progress` while it reads
@@ -184,17 +181,42 @@ export async function changedDemos(demos, onProgress = null) {
   }
 }
 
+// Tells one missing-demo search's events from another's: two can run at once
+// (a project opened during a look).
+let lastSearchId = 0;
+
 /** Which of `demos` (`{ path, file_key }`) are missing, each with the file in
  *  `searchDirs` that is the same demo, if one is. `taken` are the files the
  *  queue's rows use, never offered; `moved` (`{ from, to }`) is a demo just
  *  located, whose neighbours are looked for at the same place first (#1964).
+ *  `onSearch(missing)` is told once that some are missing and are searched
+ *  for, `onSamePlace({ done, total })` how far the look at the same place is.
  *  `null` when the check itself failed, which is not "none are missing". */
-export async function locateMissingDemos(demos, searchDirs, { taken = [], moved = null } = {}) {
-  return invoke("locate_missing_demos", { demos, searchDirs, taken, moved })
-    .catch((err) => {
-      console.error("IPC Execution Error (locate_missing_demos):", err);
-      return null;
-    });
+export async function locateMissingDemos(demos, searchDirs, {
+  taken = [], moved = null, onSearch = null, onSamePlace = null,
+} = {}) {
+  lastSearchId += 1;
+  const searchId = lastSearchId;
+  const follow = (event, tell) => tell && listen(event, ({ payload }) => {
+    if (payload.id === searchId) tell(payload);
+  }).catch((err) => {
+    // The search runs all the same, without its progress.
+    console.error(`Failed to listen to ${event}:`, err);
+    return null;
+  });
+  const unlisten = await Promise.all([
+    follow('missing_demos_search', onSearch && (({ missing }) => onSearch(missing))),
+    follow('missing_demos_same_place', onSamePlace && (({ done, total }) => onSamePlace({ done, total }))),
+  ]);
+  try {
+    return await invoke("locate_missing_demos", { demos, searchDirs, taken, moved, searchId })
+      .catch((err) => {
+        console.error("IPC Execution Error (locate_missing_demos):", err);
+        return null;
+      });
+  } finally {
+    unlisten.forEach((stop) => stop?.());
+  }
 }
 
 /** One `'same'`, `'different'` or `'unreadable'` per `{ path, file_key }`:

@@ -6,7 +6,8 @@
   main.js wires them. window.__disk is the set of files that are there,
   window.__moved maps a gone path to where locate_missing_demos finds it,
   window.__picked is what Locate… picks, and window.__hold, when set, is a
-  promise the disk checks wait for.
+  promise the disk checks wait for. window.__recorder(i) is who the queue says
+  recorded demo i, and echo.dem, which is there, is the one tracked demo.
 -->
 <html lang="en">
 <head>
@@ -16,6 +17,7 @@
 </head>
 <body>
   <input id="demo-search-input" />
+  <label><input type="checkbox" id="master-tracked-only-cb" />Tracked only</label>
   <div><span id="scan-spinner" class="spinner" style="display: none;"></span><span id="scan-status">Ready</span></div>
   <div id="missing-demos-line" class="missing-demos-line" hidden></div>
   <table id="master-demo-table">
@@ -24,14 +26,20 @@
   </table>
 
   <script type="module">
-    import { initMasterPane, renderMasterList, renameDemoPath, getCheckedDemoPaths } from '/src/master_pane.js';
+    import { initMasterPane, renderMasterList, renameDemoPath, getCheckedDemoPaths, queueRecorderOf } from '/src/master_pane.js';
     import { startDemoContextMenu } from '/src/demo_context_menu.js';
     import { createProjectDemos } from '/src/project_demos.js';
     import { createMissingDemos } from '/src/missing_demos.js';
 
     const demos = ['alpha', 'bravo', 'charlie', 'delta'].map((n) => ({
-      name: `${n}.dem`, path: `G:/cloud/${n}.dem`, file_key: `k-${n}`, is_pov: true, streaks: [],
+      name: `${n}.dem`, path: `G:/cloud/${n}.dem`, file_key: `k-${n}`, is_pov: true, local_player_index: 0, streaks: [],
     }));
+    window.__addTracked = () => {
+      demos.push({ name: 'echo.dem', path: 'G:/cloud/echo.dem', file_key: 'k-echo', is_pov: true, recorder_id: null, streaks: [{ kill_count: 1, notes: 'kept', status: 'None' }] });
+      window.__disk.add('G:/cloud/echo.dem');
+      draw();
+    };
+    window.__recorder = (i) => queueRecorderOf(demos[i]);
     window.__demos = demos;
     window.__checked = getCheckedDemoPaths;
     window.__disk = new Set();
@@ -41,12 +49,16 @@
       ...window.__mockInvokeHandlers,
       files_exist: async ({ paths }) => { await window.__hold; return paths.map((p) => window.__disk.has(p)); },
       match_demo_files: ({ files }) => files.map(() => 'same'),
-      locate_missing_demos: ({ demos: asked }) => asked
-        .filter((d) => !window.__disk.has(d.path))
-        .map((d) => ({ path: d.path, candidate: window.__moved[d.path] || null })),
+      locate_missing_demos: async ({ demos: asked }) => {
+        await window.__hold;
+        return asked
+          .filter((d) => !window.__disk.has(d.path))
+          .map((d) => ({ path: d.path, candidate: window.__moved[d.path] || null }));
+      },
       'plugin:dialog|open': () => window.__picked,
     };
     const draw = () => renderMasterList(demos, null, () => {});
+    window.__draw = draw;
     const projectDemos = createProjectDemos({
       getDemos: () => demos,
       getTakeIndex: () => ({}),

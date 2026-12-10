@@ -46,4 +46,9 @@ describe('demoMenuItems', () => {
     expect(byLabel['Use found copy'].disabled).toBeFalsy();
     expect(byLabel['Copy Path'].disabled).toBeFalsy();
   });
+
+  it('dims Look again with the reason while a look runs', () => {
+    const items = demoMenuItems({ name: 'a.dem', missing: true }, { ...fns(), lookAgain() {}, lookBlocked: 'already looking' });
+    expect(items.find((i) => i?.label === 'Look again').disabled).toBe('already looking');
+  });
 });

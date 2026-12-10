@@ -12,23 +12,22 @@
 // the queue, still missing and at the path that was asked about are touched
 // (project_demos.js), and a look whose rows all left says nothing.
 
-import { filesExist, logFrontendEvent } from './ipc_bridge.js';
-import { fileChanges } from './demo_file_recheck_logic.js';
+import { logFrontendEvent } from './ipc_bridge.js';
 import { projectFolders } from './project_paths.js';
 import { queueProgress } from './queue_progress.js';
 import { askMovedDemos, movedDemoEntry } from './moved_demos_dialog.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
+import { isPickingPath } from './pick_path.js';
 import { showToast } from './toast.js';
-import { fileNameOf } from './path_display.js';
+import { toastReadMs } from './toast_time.js';
+import { fileNameOf, samePath } from './path_display.js';
 import { STRINGS } from './strings.js';
-
-/** How long a look's result stays up. */
-const RESULT_TOAST_MS = 10000;
 
 /** How often an offer looks whether the dialog on screen has closed. */
 const DIALOG_POLL_MS = 200;
 
 const nameOf = (demo) => demo.name || fileNameOf(demo.path);
+const toastToRead = (text, type) => showToast(text, type, toastReadMs(text));
 
 /**
  * What became of the rows a look was asked about. `asked` holds each with
@@ -46,25 +45,36 @@ function lookOutcome(asked, demos) {
 
 /**
  * @param {object} app
- *   getDemos() the queue; projectDemos project_demos.js's lookForMoved,
- *   relocateFound and markDemosBack; focusLookDone() resolves once a look the
+ *   getDemos() the queue; projectDemos project_demos.js's lookForMoved and
+ *   relocateFound; focusLookDone() resolves once a look the
  *   window's focus started is over; getProjectPath() the open project's file;
- *   refreshQueue(changed) redraws the queue; isHeld() whether a capture batch
+ *   refreshQueue(changed) redraws the queue, and redrawLine() only the line
+ *   above it, for a count that changes many times a second; isHeld() whether a capture batch
  *   runs or is starting; isOpening() whether a project is being opened, its
  *   questions included; onReturned(demos) told which are back in their
- *   place. `exists`, `ask`, `progress`, `isDialogOpen`, `wait` and `now` are
- *   for tests.
+ *   place. `ask`, `progress`, `isDialogOpen`, `wait` and `now` are for tests.
  */
 export function createMissingDemosLook({
-  getDemos, projectDemos, focusLookDone = async () => {}, getProjectPath = () => null, refreshQueue,
+  getDemos, projectDemos, focusLookDone = async () => {}, getProjectPath = () => null, refreshQueue, redrawLine = () => {},
   isHeld = () => false, isOpening = () => false, onReturned = () => {},
-  exists = filesExist, ask = askMovedDemos, progress = queueProgress(), isDialogOpen = isAnyDialogOpen,
+  ask = askMovedDemos, progress = queueProgress(), isDialogOpen = () => isAnyDialogOpen() || isPickingPath(),
   wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), now = Date.now,
 }) {
   const S = STRINGS.MISSING_DEMOS;
   // The look under way: `{ rows, text, job }`, its rows, the step it is on and
   // its place on the progress line.
   let running = null;
+
+  // The last demo located by hand, `{ demo, from, to }`: the folders beside
+  // its own are found through it alone, so Look again goes by it too.
+  let located = null;
+
+  // `located` as the search takes it, while its row is in the queue and where
+  // it was located; null otherwise (another project was opened).
+  function movedAlong() {
+    if (!located || !getDemos().includes(located.demo) || !samePath(located.demo.path, located.to)) return null;
+    return { from: located.from, to: located.to };
+  }
 
   // A look whose rows have all left the queue (another project was opened) is
   // left to end by itself: on a drive that doesn't answer that can take
@@ -75,9 +85,10 @@ export function createMissingDemosLook({
     running = null;
   }
 
-  // Runs `work(step)` as the one look, its step on the queue's progress line
-  // and on the missing line. `step(text)` names the next step; `step(null)`
-  // takes the progress down while a question is open.
+  // Runs `work(step, count)` as the one look, its step on the queue's progress
+  // line and on the missing line. `step(text)` names the next step;
+  // `step(null)` takes the progress down while a question is open. `count` is
+  // for a text that only counts on: it leaves the queue's rows undrawn.
   async function asTheLook(rows, text, work) {
     const look = { rows: new Set(rows), text, job: progress.begin({ text }) };
     running = look;
@@ -87,9 +98,14 @@ export function createMissingDemosLook({
       else progress.show(look.job, { text: next });
       refreshQueue(false);
     };
+    const count = (next) => {
+      look.text = next;
+      progress.show(look.job, { text: next });
+      redrawLine();
+    };
     refreshQueue(false);
     try {
-      return await work(step);
+      return await work(step, count);
     } finally {
       if (running === look) running = null;
       progress.end(look.job);
@@ -98,36 +114,31 @@ export function createMissingDemosLook({
   }
 
   // Offers the files found for `rows`, once no other dialog is open. Resolves
-  // `{ held }` when a batch kept it from asking, else to relocateFound's
-  // answer for the ones chosen.
+  // `{ held, used }`: whether a batch kept it from asking, and the rows
+  // pointed at their file. Says which of the chosen files couldn't be used.
   async function offer(rows, texts) {
-    while (isDialogOpen() && !isOpening()) await wait(DIALOG_POLL_MS);
-    const queued = new Set(getDemos());
-    const open = rows.filter((d) => queued.has(d) && d.missing && d.foundAt);
-    const nothing = { held: false, used: [], gone: [] };
-    // Opening: these rows are about to leave, and the project being opened
-    // asks its own questions.
-    if (open.length === 0 || isOpening()) return nothing;
-    // Start Capture Batch asks about its own missing demos, and a running
-    // batch names its highlights by path.
-    if (isHeld()) return { ...nothing, held: true };
+    const nothing = { held: false, used: [] };
+    let open;
+    for (;;) {
+      const queued = new Set(getDemos());
+      open = rows.filter((d) => queued.has(d) && d.missing && d.foundAt);
+      // Opening: these rows are about to leave, and the project being opened
+      // asks its own questions.
+      if (open.length === 0 || isOpening()) return nothing;
+      // Start Capture Batch asks about its own missing demos, and a running
+      // batch names its highlights by path.
+      if (isHeld()) return { ...nothing, held: true };
+      if (!isDialogOpen()) break;
+      await wait(DIALOG_POLL_MS);
+    }
     logFrontendEvent(S.foundLog(open.length, open.map(nameOf)));
     const chosen = await ask(open.map((d) => movedDemoEntry(d.path, d.foundAt)), texts(open.length));
     logFrontendEvent(S.answerLog(chosen.length, open.length));
     if (chosen.length === 0) return nothing;
     const done = await projectDemos.relocateFound(chosen.map((i) => open[i]));
-    if (!done) showToast(S.FOUND_CHECK_FAILED, 'error', RESULT_TOAST_MS);
-    return { ...nothing, ...done };
-  }
-
-  // The rows of `asked` whose file is in its place again lose the missing
-  // state. False when the files couldn't be checked.
-  async function checkInPlace(asked) {
-    const answer = await exists(asked.map(({ path }) => path));
-    if (!Array.isArray(answer)) return false;
-    const queued = new Set(getDemos());
-    projectDemos.markDemosBack(fileChanges(asked, answer).back.filter((d) => queued.has(d)));
-    return true;
+    if (!done) toastToRead(S.FOUND_CHECK_FAILED, 'error');
+    if (done?.gone.length > 0) toastToRead(STRINGS.MAIN.foundCopiesGoneToast(done.gone), 'warning');
+    return { held: false, used: done?.used ?? [] };
   }
 
   function sayResult(asked, { held, startedAt, oneRow }) {
@@ -143,21 +154,34 @@ export function createMissingDemosLook({
     const found = missing.filter((d) => d.foundAt).length;
     if (held) notes.push(S.HELD_NOTE);
     if (found > 0) notes.push(S.foundNote(found));
-    if (missing.some((d) => d.searchStopped)) notes.push(STRINGS.MAIN.SEARCH_STOPPED_NOTE);
-    if (missing.some((d) => d.onlineOnly)) notes.push(S.ONLINE_ONLY_NOTE);
-    showToast(notes.join(' '), missing.length > 0 ? 'warning' : 'success', RESULT_TOAST_MS);
+    const stopped = missing.filter((d) => d.searchStopped).length;
+    if (stopped > 0) notes.push(S.searchStoppedNote(stopped));
+    const online = missing.filter((d) => d.onlineOnly).length;
+    if (online > 0) notes.push(S.onlineOnlyNote(online));
+    toastToRead(notes.join(' '), missing.length > 0 ? 'warning' : 'success');
   }
 
-  async function lookNow(asked, step) {
+  // lookForMoved's `onSamePlace`: counts, then says `text` again.
+  const countSamePlace = (count, text) => ({ done, total }) => count(done < total ? S.samePlace(done, total) : text());
+
+  async function lookNow(asked, step, count) {
     // The click that brought the window back also started a focus look:
     // what that finds is part of this one's answer.
     await focusLookDone();
-    if (!(await checkInPlace(asked))) return { failed: true };
     const still = lookOutcome(asked, getDemos()).missing;
     if (still.length === 0) return { held: false };
-    step(S.searching(still.length));
+    // One call checks where each was and searches for those still gone, so a
+    // drive that doesn't answer is waited for once.
+    let searched = 0;
     const answer = await projectDemos.lookForMoved(still, {
-      projectPath: getProjectPath(), folders: projectFolders(getDemos()),
+      projectPath: getProjectPath(),
+      folders: projectFolders(getDemos()),
+      moved: movedAlong(),
+      onSearch: (n) => {
+        searched = n;
+        step(S.searching(n));
+      },
+      onSamePlace: countSamePlace(count, () => S.searching(searched)),
     });
     if (!answer) return { failed: true };
     step(null);
@@ -183,11 +207,11 @@ export function createMissingDemosLook({
     const oneRow = row ? nameOf(row) : null;
     const startedAt = now();
     logFrontendEvent(S.lookStartLog(asked.length));
-    await asTheLook(asked.map(({ demo }) => demo), S.checking(asked.length), async (step) => {
-      const { failed, held } = await lookNow(asked, step);
+    await asTheLook(asked.map(({ demo }) => demo), S.checking(asked.length), async (step, count) => {
+      const { failed, held } = await lookNow(asked, step, count);
       if (failed) {
         logFrontendEvent(S.LOOK_FAILED_LOG);
-        showToast(S.LOOK_FAILED, 'error', RESULT_TOAST_MS);
+        toastToRead(S.LOOK_FAILED, 'error');
       } else {
         sayResult(asked, { held, startedAt, oneRow });
       }
@@ -205,40 +229,44 @@ export function createMissingDemosLook({
   /**
    * After a missing demo was located by hand (`from` its old path, `to` its
    * new one) and matched: looks for the other missing demos near it and
-   * offers those found. Resolves once the offer is answered, so a caller
+   * offers those found, or says why it didn't look. Resolves once the offer is answered, so a caller
    * asking about one missing demo after another (Review) sees the answer.
    */
   async function offerOthers({ from, to }) {
+    located = { demo: getDemos().find((d) => d.path === to), from, to };
     const others = getDemos().filter((d) => d.missing && d.file_key);
     if (others.length === 0) return;
     dropLookOfGoneRows();
     const why = whyNotNow();
     if (why) {
       logFrontendEvent(S.othersSkippedLog(others.length, why));
+      toastToRead(S.othersSkipped(others.length, why), 'warning');
       return;
     }
     const startedAt = now();
-    await asTheLook(others, S.searchingNear(others.length), async (step) => {
-      const answer = await projectDemos.lookForMoved(others, { near: { from, to } });
+    const text = S.searchingNear(others.length);
+    await asTheLook(others, text, async (step, count) => {
+      const answer = await projectDemos.lookForMoved(others, {
+        moved: { from, to }, nearMoved: true, onSamePlace: countSamePlace(count, () => text),
+      });
       if (!answer) {
-        showToast(S.LOOK_FAILED, 'error', RESULT_TOAST_MS);
+        toastToRead(S.LOOK_FAILED, 'error');
         return;
       }
       const { found, unfound, back } = answer;
       logFrontendEvent(S.othersLog({ located: fileNameOf(to), others: others.length, found: found.length, ms: now() - startedAt }));
       step(null);
       if (back.length > 0) {
-        showToast(S.result({ back: back.length, missing: getDemos().filter((d) => d.missing).length }), 'success', RESULT_TOAST_MS);
+        toastToRead(S.result({ back: back.length, missing: getDemos().filter((d) => d.missing).length }), 'success');
         onReturned(back);
       }
-      const { used, gone } = await offer(found, (n) => ({
+      const { used } = await offer(found, (n) => ({
         title: S.OTHERS_TITLE, message: S.othersMessage(n, fileNameOf(to)), cancelLabel: S.OTHERS_CANCEL,
       }));
       if (used.length > 0) showToast(STRINGS.MAIN.relocatedDemosToast(used.length), 'success');
-      if (gone.length > 0) showToast(STRINGS.MAIN.foundCopiesGoneToast(gone), 'warning', RESULT_TOAST_MS);
       const unread = unfound.filter((m) => m.online_only).length;
-      if (unread > 0) showToast(S.othersOnlineOnly(unread), 'warning', RESULT_TOAST_MS);
-      if (unfound.some((m) => m.search_stopped_early)) showToast(S.OTHERS_STOPPED, 'warning', RESULT_TOAST_MS);
+      if (unread > 0) toastToRead(S.othersOnlineOnly(unread), 'warning');
+      if (unfound.some((m) => m.search_stopped_early)) toastToRead(S.OTHERS_STOPPED, 'warning');
     });
   }
 

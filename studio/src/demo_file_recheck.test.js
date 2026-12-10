@@ -26,6 +26,8 @@ function setUp(demos, { onDisk = demos.map((d) => d.path), renamed = {} } = {}) 
     target,
     onReturned: vi.fn(),
     isLookRunning: vi.fn(() => false),
+    isLookingFor: vi.fn(() => false),
+    progress: { begin: vi.fn(() => 'job'), end: vi.fn() },
   };
   const recheck = createDemoFileRecheck(app);
   const focus = async () => {
@@ -33,7 +35,7 @@ function setUp(demos, { onDisk = demos.map((d) => d.path), renamed = {} } = {}) 
     // Let the look's promises settle.
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
   };
-  return { app, recheck, disk, focus, advance: (ms) => { clock += ms; } };
+  return { app, recheck, disk, focus, target, advance: (ms) => { clock += ms; } };
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -85,17 +87,42 @@ describe('the look on focus', () => {
     expect(showToast).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves telling what came back to a Look again that started meanwhile', async () => {
-    const a = Object.assign(demo('a.dem'), { missing: true, foundAt: null });
-    const { app, recheck, focus } = setUp([a]);
+  it('leaves telling what came of its own demos to a Look again that started meanwhile', async () => {
+    const [a, b] = ['a.dem', 'b.dem'].map((n) => Object.assign(demo(n), { missing: true, foundAt: null }));
+    const { app, recheck, focus } = setUp([a, b]);
     let answer;
     app.exists.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
     await focus();
-    app.isLookRunning.mockReturnValue(true);
-    answer([true]);
+    app.isLookingFor.mockImplementation((d) => d === a);
+    answer([true, true]);
     await recheck.focusLookDone();
-    expect(a.missing).toBe(false);
-    expect(showToast).not.toHaveBeenCalled();
+    expect([a.missing, b.missing]).toEqual([false, false]);
+    expect(showToast.mock.calls.map((c) => c[0])).toEqual(['1 demo is back.']);
+  });
+
+  it('focusLookDone waits for the look under way', async () => {
+    const { app, recheck, focus } = setUp([demo('a.dem')]);
+    let answer;
+    app.exists.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await focus();
+    let done = false;
+    const wait = recheck.focusLookDone().then(() => { done = true; });
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(done).toBe(false);
+    answer([true]);
+    await wait;
+  });
+
+  it('draws nothing between the press and the release of the click that gave the focus', async () => {
+    const a = Object.assign(demo('a.dem'), { missing: true, foundAt: null });
+    const { app, recheck, focus, target } = setUp([a]);
+    target.dispatchEvent(new Event('pointerdown'));
+    await focus();
+    expect(app.refreshQueue).not.toHaveBeenCalled();
+    target.dispatchEvent(new Event('pointerup'));
+    expect(app.refreshQueue).not.toHaveBeenCalled(); // the click comes first
+    await recheck.focusLookDone();
+    expect(app.refreshQueue).toHaveBeenCalledTimes(1);
   });
 
   it('does not look on focus while a Look again runs', async () => {
@@ -163,6 +190,38 @@ describe('the look on focus', () => {
 });
 
 describe('ensurePresent', () => {
+  it('a file that is back: the row is cleared with no toast, since the action goes on', async () => {
+    const a = Object.assign(demo('a.dem'), { missing: true, foundAt: null });
+    const { app, recheck } = setUp([a]);
+    expect(await recheck.ensurePresent([a])).toBe(true);
+    expect(a.missing).toBe(false);
+    expect(app.onReturned).toHaveBeenCalledWith([a]);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it.each([['ensurePresent'], ['lookMissing']])('%s shows what it waits for when a drive is slow to answer', async (action) => {
+    vi.useFakeTimers();
+    try {
+      const a = demo('a.dem');
+      const { app, recheck } = setUp([a]);
+      let answer;
+      app.exists.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      const done = recheck[action]([a]);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(app.progress.begin).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(app.progress.begin).toHaveBeenCalledWith({ text: "Checking that the demo's file is there…" });
+      answer([true]);
+      await done;
+      expect(app.progress.end).toHaveBeenCalledWith('job');
+      await recheck[action]([a]); // a quick one shows nothing
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(app.progress.begin).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('resolves true when the file is there, with no toast', async () => {
     const a = demo('a.dem');
     const { recheck } = setUp([a]);

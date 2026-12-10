@@ -4,11 +4,13 @@
 // than themed_confirm.js's, whose lists have no ticks.
 //
 // It is about rows of the open project, so project_session.js closes it
-// before another project takes its place: the next project's own questions
-// must not open on top of it.
+// when another project takes its place: the next project's own questions
+// must not open on top of it. It stays under every other dialog (styles.css),
+// so one that opens by itself meanwhile is answered first.
 
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
+import { isDialogOpenBesides } from './themed_confirm.js';
 
 let closeOpen = null;
 
@@ -103,15 +105,17 @@ export function askMovedDemos(entries, { title, message, cancelLabel }) {
   return new Promise((resolve) => {
     const close = (answer) => {
       closeOpen = null;
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       modal.remove();
       resolve(answer);
     };
     function onKey(e) {
-      if (e.key === 'Escape') close([]);
+      // Esc is for the dialog on top.
+      if (e.key === 'Escape' && !isDialogOpenBesides(modal)) close([]);
     }
     closeOpen = close;
-    window.addEventListener('keydown', onKey);
+    // Capturing, so it runs before a dialog above closes itself on this key.
+    window.addEventListener('keydown', onKey, true);
     use.addEventListener('click', () => close(ticked()));
     cancel.addEventListener('click', () => close([]));
   });

@@ -141,9 +141,15 @@ function isThemedConfirmOpen() {
  *  to clear, so they come one at a time instead of on top of each other.
  *  `doc` and `view` are for tests. */
 export function isAnyDialogOpen(doc = globalThis.document, view = globalThis) {
+  return isDialogOpenBesides(null, doc, view);
+}
+
+/** Whether a dialog other than `own`, a `.modal` element, is on screen. */
+export function isDialogOpenBesides(own, doc = globalThis.document, view = globalThis) {
   if (isThemedConfirmOpen()) return true;
   if (!doc?.querySelectorAll) return false;
   return [...doc.querySelectorAll('.modal')].some((el) => {
+    if (el === own) return false;
     const display = view?.getComputedStyle ? view.getComputedStyle(el).display : el.style?.display;
     return display !== 'none';
   });
