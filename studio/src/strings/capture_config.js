@@ -925,7 +925,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     startSetsHidden: (where) => `A newly started game sets it: ${where}`,
     shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
     notSettings: (names) =>
-      `Your configs or lists also name ${names.length} command(s) the game has no setting for (HLAE's mirv_ commands, echo, or a typo): ${names.join(', ')}`,
+      `Also in your configs or lists, but with no value to show here, because they are commands and not settings (like HLAE's mirv_fov), or the game doesn't know the name: ${names.join(', ')}`,
     failed: (err) => `Couldn't list the setting values: ${err}`,
   },
 };
