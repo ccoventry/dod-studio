@@ -66,6 +66,8 @@ for (const [route, add] of Object.entries(ROUTES)) {
     await add(page);
     await expect(toasts(page)).toContainText("short.dem wasn't added: all its highlights are in full.dem.");
     expect(await names(page)).toEqual(['full.dem']);
+    // Nothing changed, so there is nothing to save.
+    await expect(page.locator('#session-file-indicator')).toHaveText('monday.dodstudio');
   });
 }
 

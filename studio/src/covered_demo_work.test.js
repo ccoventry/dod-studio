@@ -41,9 +41,65 @@ describe('moveWork', () => {
   });
 
   it('leaves the Kill Range a captured highlight was captured with', () => {
-    const { to, behind } = moved({ start_index: 1 }, { status: 'Captured' });
-    expect(to).toMatchObject({ start_index: 0, end_index: 2 });
-    expect(behind).toEqual([WORK.RANGE]);
+    for (const from of [{ start_index: 1 }, { start_index: 1, status: 'Captured' }]) {
+      const { to, behind, clip } = moved(from, { status: 'Captured' });
+      expect(to).toMatchObject({ start_index: 0, end_index: 2 });
+      expect(behind).toEqual([WORK.RANGE]);
+      expect(clip).toBeNull();
+    }
+  });
+
+  describe('a status a capture or render set', () => {
+    const HAND = { statusByHand: true };
+
+    it('moves onto a highlight marked Pending by hand, with its clip\'s Kill Range', () => {
+      const result = moved({ status: 'Captured', start_index: 1 }, { status: 'Pending', ...HAND });
+      expect(result.to).toMatchObject({ status: 'Captured', start_index: 1, end_index: 2 });
+      expect(result.to.statusByHand).toBeUndefined();
+      expect(result).toMatchObject({
+        moved: [WORK.RANGE, WORK.STATUS], behind: [], overruled: { status: 'Pending', byHand: true }, clip: { start: 1, end: 2 },
+      });
+    });
+
+    it('overrules any status set by hand, None and a later one included, and Pending', () => {
+      for (const own of [{ status: 'None', ...HAND }, { status: 'Captured', ...HAND }, { status: 'Rendered', ...HAND }, { status: 'Pending' }]) {
+        const { to, overruled } = moved({ status: 'Captured' }, own);
+        expect(to.status).toBe('Captured');
+        expect(to.statusByHand).toBeUndefined();
+        expect(overruled.status).toBe(own.status);
+      }
+    });
+
+    it('only moves forward: Rendered onto Captured, never Captured onto Rendered', () => {
+      const on = moved({ status: 'Rendered', end_index: 1 }, { status: 'Captured' });
+      expect(on.to).toMatchObject({ status: 'Rendered', start_index: 0, end_index: 1 });
+      expect(on.overruled).toEqual({ status: 'Captured', byHand: false });
+      const back = moved({ status: 'Captured' }, { status: 'Rendered' });
+      expect(back.to.status).toBe('Rendered');
+      expect(back).toMatchObject({ moved: [], behind: [WORK.STATUS], overruled: null });
+    });
+
+    it('moves onto a highlight with its own narrowed Kill Range, which stays', () => {
+      for (const from of [{ status: 'Captured', start_index: 1 }, { status: 'Captured' }]) {
+        const result = moved(from, { status: 'Pending', ...HAND, end_index: 1 });
+        expect(result.to).toMatchObject({ status: 'Captured', start_index: 0, end_index: 1 });
+        expect(result).toMatchObject({ moved: [WORK.STATUS], behind: [WORK.RANGE], clip: { start: from.start_index ?? 0, end: 2 } });
+      }
+    });
+
+    it('is never overruled by one set by hand', () => {
+      const { to, behind, overruled } = moved({ status: 'Rendered', ...HAND }, { status: 'Captured' });
+      expect(to.status).toBe('Captured');
+      expect(to.statusByHand).toBeUndefined();
+      expect(behind).toEqual([WORK.STATUS]);
+      expect(overruled).toBeNull();
+    });
+  });
+
+  it('of two statuses set by hand the staying one wins', () => {
+    const { to, behind } = moved({ status: 'Rendered', statusByHand: true }, { status: 'Pending', statusByHand: true });
+    expect(to).toMatchObject({ status: 'Pending', statusByHand: true });
+    expect(behind).toEqual([WORK.STATUS]);
   });
 
   it('a captured highlight cut short brings its kills as the Kill Range', () => {
@@ -54,9 +110,12 @@ describe('moveWork', () => {
       expect(to).toMatchObject({ status, start_index: 1, end_index: 2 });
     }
     // Not captured: nothing was cut on purpose. A clip of its own: that has every kill.
-    for (const [from, own] of [[{ curation: 'Keep' }, {}], [{ status: 'Captured' }, { status: 'Rendered' }]]) {
+    for (const [from, own] of [
+      [{ curation: 'Keep' }, {}], [{ status: 'Captured' }, { status: 'Rendered' }], [{ status: 'Captured' }, { status: 'Captured' }],
+      [{ status: 'Captured', statusByHand: true }, { status: 'Pending', statusByHand: true }],
+    ]) {
       const to = highlightOf(1, own);
-      moveWork(cut(from), to, 1);
+      expect(moveWork(cut(from), to, 1).behind).not.toContain(WORK.RANGE);
       expect(to).toMatchObject({ start_index: 0, end_index: 2 });
     }
   });
@@ -71,9 +130,9 @@ describe('moveWork', () => {
     expect(tick.behind).toEqual([WORK.TICK]);
   });
 
-  it('a status set by hand stays by hand, None included', () => {
+  it('a status set by hand stays by hand, and one set to None by hand takes no other set by hand', () => {
     expect(moved({ status: 'Rendered', statusByHand: true }, {}).to).toMatchObject({ status: 'Rendered', statusByHand: true });
-    expect(moved({ status: 'Captured' }, { status: 'None', statusByHand: true }).to.status).toBe('None');
+    expect(moved({ status: 'Captured', statusByHand: true }, { status: 'None', statusByHand: true }).to.status).toBe('None');
   });
 
   it('two copies with one note leave it once', () => {

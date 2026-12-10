@@ -21,21 +21,23 @@ vi.mock('./queue_progress.js', async (orig) => ({
 
 import { createQueueScan } from './queue_scan.js';
 import { refreshMapWarnings } from './map_warnings.js';
+import { showToast } from './toast.js';
 import { demoOf } from './test_fixtures/recording_copies.js';
 
 function make(queued, settleCopies) {
-  const t = { demos: queued, selected: null, offerIdenticalCopies: vi.fn() };
+  const t = { demos: queued, selected: null, offerIdenticalCopies: vi.fn(), order: [], takeBack: vi.fn() };
   t.scan = createQueueScan({
     getDemos: () => t.demos,
     setSelectedDemoIdx: (i) => { t.selected = i; },
     getSelectedDemoIdx: () => t.selected,
     selectDemoAndRenderDetail: vi.fn(),
     updateDemoFooter: vi.fn(),
-    markProjectDirty: vi.fn(),
+    markProjectDirty: () => t.order.push('mark'),
+    noteSaved: () => { t.order.push('note'); return t.takeBack; },
     readScanWorkers: () => 1,
     offerIdenticalCopies: t.offerIdenticalCopies,
     persistAppSettings: vi.fn(),
-    settleCopies: vi.fn((added) => settleCopies(t, added)),
+    settleCopies: vi.fn((added, options) => settleCopies(t, added, options)),
   });
   return t;
 }
@@ -61,6 +63,29 @@ describe('a scan and copies of one recording', () => {
     expect(t.selected).toBe(1);
     expect(h.ends.at(-1)).toMatch(/1 .*(not added|left out|cop)/i);
     expect(refreshMapWarnings).toHaveBeenCalledWith([], '');
+  });
+
+  it('counts no demo it left out as added before a cancel', async () => {
+    const [full, short] = [demoOf('full', [1, 2]), demoOf('short', [1])];
+    h.outcome = { demos: [short], unchanged: 0, copies: [], cancelled: true };
+    await make([full], leaveOutAll(full)).scan.triggerAutoScan([short.path], { leaveOutCopies: true });
+    const [text] = showToast.mock.calls.map(([line]) => line).filter((line) => line.startsWith('Scan cancelled'));
+    expect(text).not.toMatch(/added before cancel/);
+  });
+
+  it('takes back its own unsaved mark with the look\'s, but never when a demo was scanned again', async () => {
+    const takesBackOne = async (t, added, { takeBackMarks }) => { takeBackMarks(1); return leaveOutAll(t.demos[0])(t, added); };
+    const [full, short] = [demoOf('full', [1, 2]), demoOf('short', [1])];
+    h.outcome = { demos: [short], unchanged: 0, copies: [], cancelled: false };
+    const t = make([full], takesBackOne);
+    await t.scan.triggerAutoScan([short.path], { leaveOutCopies: true });
+    expect(t.order).toEqual(['note', 'mark']);
+    expect(t.takeBack.mock.calls).toEqual([[2]]);
+
+    h.outcome = { demos: [demoOf('full', [1, 2]), short], unchanged: 0, copies: [], cancelled: false };
+    const again = make([full], takesBackOne);
+    await again.scan.triggerAutoScan([full.path, short.path], { leaveOutCopies: true });
+    expect(again.takeBack).not.toHaveBeenCalled();
   });
 
   it('never looks for copies in a scan that needs its rows', async () => {

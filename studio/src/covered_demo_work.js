@@ -2,19 +2,25 @@
 // Moves the owner's work from a demo leaving the project to the copy that
 // stays (#1963, covered_demos.js): each highlight's Review mark, note, Kill
 // Range, tick, clip name and status, wherever the staying highlight has none
-// of its own. Where both have one the staying copy's wins, except the notes,
-// which are joined as Use on both joins them. What moved and what the staying
-// copy's own work kept out are returned, for the messages and activity log.
+// of its own. Where both have one the staying copy's wins, with two
+// exceptions: the notes are joined as Use on both joins them, and a status a
+// capture or render set overrules one set by hand or behind it, as everywhere
+// else (take_index.js, #105), since its takes move too. What moved, what the
+// staying copy's own work kept out and what status gave way are returned, for
+// the messages and activity log.
 //
 // Two of them depend on each other, so "has none" is read with care:
 // - a ticked highlight with no mark was picked by hand, so a Skip from the
 //   other copy, which would untick it, stays behind;
 // - a highlight already captured has the Kill Range its clip was captured
-//   with, even when that is every kill, and one captured in a copy cut short
-//   mid-highlight brings that copy's kills as its range.
+//   with, even when that is every kill. So a Captured or Rendered that moves
+//   brings its clip's kills as the range, all that a copy cut short has
+//   included, unless the staying highlight's range was narrowed: that one
+//   stays, and the status stands, as when a captured highlight's range is
+//   changed in Highlight Details.
 
 import { HIGHLIGHT_STATUS } from './status_colors.js';
-import { CURATION, isRangeModified, isSkipped, setCuration, streakUid } from './take_index.js';
+import { CURATION, isRangeModified, isSkipped, setCuration, setVerifiedStatus, streakUid } from './take_index.js';
 import { mergedNotes } from './same_highlight_answer.js';
 
 /** The parts of a highlight's work, named in what moveWork returns. SKIP is
@@ -23,10 +29,22 @@ export const WORK = Object.freeze({
   MARK: 'mark', SKIP: 'skip', NOTE: 'note', RANGE: 'range', CLIP_NAME: 'clipName', STATUS: 'status', TICK: 'tick',
 });
 
-const CAPTURED = new Set([HIGHLIGHT_STATUS.CAPTURED, HIGHLIGHT_STATUS.RENDERED]);
+/** The statuses that say there is a clip, in the order they are reached. */
+const CLIP_STATUSES = [HIGHLIGHT_STATUS.CAPTURED, HIGHLIGHT_STATUS.RENDERED];
+const hasClip = (streak) => CLIP_STATUSES.includes(streak.status);
+/** Set by a capture or render that found the clip on disk, not by hand. */
+const isVerified = (streak) => hasClip(streak) && streak.statusByHand !== true;
 
 function hasStatus(streak) {
   return (streak.status !== undefined && streak.status !== HIGHLIGHT_STATUS.NONE) || streak.statusByHand === true;
+}
+
+/** Whether `from`'s status goes onto `to`. */
+function statusMoves(from, to) {
+  if (!hasStatus(from)) return false;
+  if (!hasStatus(to)) return true;
+  if (!isVerified(from)) return false;
+  return !isVerified(to) || CLIP_STATUSES.indexOf(from.status) > CLIP_STATUSES.indexOf(to.status);
 }
 
 const lastKill = (streak) => Math.max((streak.kills || []).length - 1, 0);
@@ -50,13 +68,11 @@ function moveMark(from, to) {
 }
 
 function moveRange(from, to, at) {
-  // A clip captured from a highlight cut short has only that copy's kills,
-  // so its status, which moves below, brings them as the range.
-  const capturedPart = CAPTURED.has(from.status) && !hasStatus(to) && lastKill(from) < lastKill(to);
-  if (!isRangeModified(from) && !capturedPart) return null;
+  const withClip = hasClip(from) && statusMoves(from, to);
+  if (!isRangeModified(from) && !withClip) return null;
   const { start, end } = rangeIn(from, at);
   if ((to.start_index ?? 0) === start && (to.end_index ?? lastKill(to)) === end) return null;
-  if (isRangeModified(to) || CAPTURED.has(to.status)) return { behind: WORK.RANGE };
+  if (isRangeModified(to) || (hasClip(to) && !withClip)) return { behind: WORK.RANGE };
   to.start_index = start;
   to.end_index = end;
   return { moved: WORK.RANGE };
@@ -72,9 +88,8 @@ function moveClipName(from, to) {
 }
 
 function moveStatus(from, to) {
-  if (!hasStatus(from)) return null;
-  if (hasStatus(to)) return to.status === from.status ? null : { behind: WORK.STATUS };
-  to.status = from.status;
+  if (!statusMoves(from, to)) return hasStatus(from) && to.status !== from.status ? { behind: WORK.STATUS } : null;
+  setVerifiedStatus(to, from.status);
   if (from.statusByHand) to.statusByHand = true;
   return { moved: WORK.STATUS };
 }
@@ -97,11 +112,16 @@ function moveNote(from, to) {
 /**
  * Moves `from`'s work onto `to`, in place (the file's header has the rules).
  * `at` is where `from`'s first kill sits among `to`'s kills. Returns
- * `{ moved, behind }`: the parts (WORK) that moved, and those that stayed
- * behind because `to` has its own. The caller redraws `to`, whose Kill Range
- * may have changed.
+ * `{ moved, behind, overruled, clip }`: the parts (WORK) that moved, those that
+ * stayed behind because `to` has its own, `to`'s own status when `from`'s
+ * replaced it (`{ status, byHand }`, else null), and, when a Captured or
+ * Rendered moved, the kills its clip has in `to`'s numbers (`{ start, end }`,
+ * else null). The caller redraws `to`, whose Kill Range may have changed.
  */
 export function moveWork(from, to, at) {
+  const overruled = hasStatus(to) && statusMoves(from, to)
+    ? { status: to.status ?? HIGHLIGHT_STATUS.NONE, byHand: to.statusByHand === true } : null;
+  const clip = hasClip(from) && statusMoves(from, to) ? rangeIn(from, at) : null;
   // The range before the status: a status moved here came with its range.
   const parts = [
     moveMark(from, to), moveRange(from, to, at), moveClipName(from, to),
@@ -110,6 +130,8 @@ export function moveWork(from, to, at) {
   return {
     moved: parts.filter((p) => p.moved).map((p) => p.moved),
     behind: parts.filter((p) => p.behind).map((p) => p.behind),
+    overruled,
+    clip,
   };
 }
 

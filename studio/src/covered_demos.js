@@ -15,6 +15,12 @@
 // leaves only when each later map is also in a demo that stays: the Split
 // Maps piece of that map, or another whole copy of the recording.
 //
+// A damaged demo is read only up to its first gap, so neither its highlights
+// nor its map list speak for what Repair can bring back after it. Nothing in
+// another file proves it has that part (a copy padded with zeros is as large,
+// and reads as more frames), so a demo with such a part never leaves, and it
+// never stands in for another.
+//
 // Which copy is worst: one that isn't a Split Maps piece of another here, then one
 // that doesn't play, then the shorter (lengths within 1% are equal), then one
 // being added over one already in the project, the newer file, the path. The
@@ -23,8 +29,8 @@
 //
 // Who takes part: only a demo scanned by this version of highlight detection
 // (an older scan can list its highlights differently). A demo whose file is
-// gone holds nothing, and a damaged demo or one with no camera data never
-// stands in for one without that fault.
+// gone holds nothing, and a demo cut off at its end or one with no camera
+// data never stands in for one without that fault.
 //
 // Pure: nothing here touches the page, the disk or the queue.
 
@@ -34,6 +40,23 @@ import { scanIsCurrent } from './scan_version.js';
 /** Frames a whole copy of a multi-map recording may be short by: a rewrite
  *  loses a frame or two, a copy cut off in its last map far more. */
 const WHOLE_COPY_FRAMES = 2;
+
+/** The least a damaged demo must have left unread for Repair to find
+ *  recording in it: it resumes only at a run of 5,000 frames averaging 30
+ *  bytes or more (analysis/src/repair/frame_walk.rs, MIN_RUN_FRAMES and
+ *  BYTES_PER_FRAME_LOW). A demo cut off at its end has under 1 KB unread. */
+export const REPAIRABLE_BYTES = 5000 * 30;
+
+/** Whether Repair may bring back part of `demo` that its scan couldn't read. */
+function hasUnreadPart(demo) {
+  return !!demo.damage && !(demo.damage.bytes_unread < REPAIRABLE_BYTES);
+}
+
+/** Whether the scan saw all that `demo` holds, so its highlights and map
+ *  list can be judged: every byte that matters was read, and its maps are known. */
+function isReadWhole(demo) {
+  return !hasUnreadPart(demo) && demo.signon_maps?.length > 0;
+}
 
 /**
  * Each highlight (the streak object) -> the copies holding it, `[{ demo,
@@ -96,10 +119,11 @@ export function piecesOf(demos, all) {
   return all.filter((d) => originals.some((o) => isSplitPieceOf(d, o)));
 }
 
-/** Whether `keeper` can stand in for `demo`: its file is there, and it has
- *  no fault `demo` doesn't have. */
+/** Whether `keeper` can stand in for `demo`: its file is there and was read
+ *  to its end, and it has no fault `demo` doesn't have. */
 function canStandIn(keeper, demo, gone) {
   return !gone.has(keeper)
+    && !hasUnreadPart(keeper)
     && (!keeper.damage || !!demo.damage)
     && (keeper.no_camera_data !== true || demo.no_camera_data === true);
 }
@@ -115,15 +139,19 @@ function copiesBestFirst(set, { gone, added }) {
 }
 
 /** Whether `copy`, a copy of `demo`'s recording, holds it to the end of map
- *  `index`: the same maps up to there, and no shorter. */
+ *  `index`: undamaged, the same maps up to there, and no shorter. */
 function isWholeCopy(copy, demo, index) {
-  return demo.signon_maps.slice(0, index + 1).every((map, i) => copy.signon_maps?.[i] === map)
+  return !copy.damage && demo.signon_maps.slice(0, index + 1).every((map, i) => copy.signon_maps?.[i] === map)
     && (copy.playback_frames || 0) >= (demo.playback_frames || 0) - WHOLE_COPY_FRAMES;
 }
 
-/** Whether `piece` is the Split Maps piece of `demo`'s map `index`. */
+/** Whether `piece` is the Split Maps piece of `demo`'s map `index`: its name
+ *  and the map in it. A piece left over from another recording that had this
+ *  name and the same map there can't be told apart: a later map shares no
+ *  highlight with its original. */
 function isPieceOfMap(piece, demo, index) {
   return recordingKind(piece) === recordingKind(demo) && isSplitPieceOf(piece, demo)
+    && piece.signon_maps[0].toLowerCase() === demo.signon_maps[index].toLowerCase()
     && splitPieceStems(fileStem(demo.path), demo.signon_maps, index).includes(fileStem(piece.path));
 }
 
@@ -153,7 +181,7 @@ function splitByHighlights(set, { holdersIn, gone, added, mayLeave }) {
   // Putting one back only adds to what stays, so the others stay covered.
   const addedStaying = new Set([...staying].filter((d) => added?.has(d)));
   const leaving = covered.reverse()
-    .filter((d) => mayLeave(d) && (!added || added.has(d) || isCovered(d, addedStaying)));
+    .filter((d) => isReadWhole(d) && mayLeave(d) && (!added || added.has(d) || isCovered(d, addedStaying)));
   return { order, leaving };
 }
 

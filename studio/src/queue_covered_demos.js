@@ -40,14 +40,18 @@ const NAMES_TOAST_MS = 12000;
 /** Demos a scan left out that get a log line each; the rest share one line of names. */
 export const LEFT_OUT_LINES_MAX = 20;
 
+/** How often takeOut marks the project unsaved: replaceDemos does, once. */
+const TAKE_OUT_MARKS = 1;
+
 /** The parts of a highlight's work the saved Review marks can hold, and the
  *  tick a saved Skip would keep out. */
 const SAVED_PARTS = new Set([WORK.MARK, WORK.NOTE, WORK.RANGE, WORK.TICK]);
 
-/** How many highlights of `plans` had work that moved, and work kept out. */
+/** How many highlights of `plans` had work that moved, work kept out, and a
+ *  status that replaced the staying copy's. */
 function workTotals(plans) {
   const sum = (key) => plans.reduce((n, p) => n + p[key], 0);
-  return { moved: sum('moved'), keptOut: sum('keptOut') };
+  return { moved: sum('moved'), keptOut: sum('keptOut'), overruled: sum('overruled') };
 }
 
 /** `demo`'s and its keepers' names for a message: file names, with the
@@ -148,23 +152,28 @@ export function createQueueCoveredDemos({
 
   /** Moves one highlight's work. `ontoSaved`: the staying highlight's own
    *  marks may be ones just brought in, which the project's work replaces.
-   *  Returns moveWork's answer with the log lines for what was dropped. */
+   *  Returns moveWork's answer with the log lines for what was dropped or
+   *  replaced. */
   function moveOne({ from, to, keeper, at }, demo, ontoSaved) {
     const overSaved = ontoSaved && isBroughtIn(to);
     const work = workText(from);
     const result = overSaved ? moveWorkOverSaved(from, to, at) : moveWork(from, to, at);
-    const { behind, gaveWay } = result;
+    const { behind, gaveWay, overruled, moved, clip } = result;
     const who = [clockRound(highlightStartSeconds(from, demo.tickrate)), from.target_player || '', fileNameOf(keeper.path)];
     const lines = [];
     if (behind.length > 0) lines.push(S.behindLog(...who, behind, work));
+    if (overruled) lines.push(S.overruledLog(...who, { ...overruled, now: to.status, clip: moved.includes(WORK.RANGE) ? clip : null }));
+    if (clip && behind.includes(WORK.RANGE)) lines.push(S.clipRangeBehindLog(...who, clip));
     if (gaveWay) lines.push(S.savedGaveWayLog(...who, gaveWay.parts, workText(gaveWay.saved)));
     return { ...result, lines };
   }
 
   /** Moves one leaving demo's work. `added`: the scan's demos, if one asked;
    *  `claimed`: the staying highlights that already took a project demo's
-   *  marks in this pass. Returns on how many highlights some moved (`moved`)
-   *  and some stayed behind (`keptOut`), and the log lines about the latter. */
+   *  marks in this pass. Returns on how many highlights some moved (`moved`),
+   *  some stayed behind (`keptOut`) and a status replaced the staying one's
+   *  (`overruled`), moveOne's log lines (`workLines`), and whether a captured
+   *  take now points at the staying copy (`takesMoved`). */
   function movePlan({ demo, keepers, moves }, added, claimed) {
     const worked = moves.filter((m) => hasWork(m.from));
     const results = worked.map((m) => {
@@ -173,13 +182,15 @@ export function createQueueCoveredDemos({
       if (ontoSaved && result.moved.some((part) => SAVED_PARTS.has(part))) claimed.add(m.to);
       return result;
     });
-    renameUidsInTakeIndex(getTakeIndex(), movedUids(demo, moves));
+    const takesMoved = renameUidsInTakeIndex(getTakeIndex(), movedUids(demo, moves));
     if (keepers.length === 1) replaceInGroup(demo, keepers[0]);
     onMoved(worked.map((m) => m.to));
     return {
       moved: results.filter((r) => r.moved.length > 0).length,
       keptOut: results.filter((r) => r.behind.length > 0).length,
-      behindLines: results.flatMap((r) => r.lines),
+      overruled: results.filter((r) => r.overruled).length,
+      workLines: results.flatMap((r) => r.lines),
+      takesMoved,
     };
   }
 
@@ -201,11 +212,11 @@ export function createQueueCoveredDemos({
     plans.forEach((plan) => {
       const { keepers } = namesFor(plan);
       log(line(plan.demo.path, plan.demo.streaks.length, keepers, plan.moved));
-      plan.behindLines.forEach((text) => log(text));
+      plan.workLines.forEach((text) => log(text));
     });
   }
 
-  async function settleNow(demos, { late = false } = {}) {
+  async function settleNow(demos, { late = false, takeBackMarks = () => {} } = {}) {
     const startedAt = now();
     const added = new Set(demos);
     const { plans } = await findNow({ added, late });
@@ -213,13 +224,17 @@ export function createQueueCoveredDemos({
     const done = takeOut(plans, added);
     const leftOut = done.filter((p) => added.has(p.demo));
     const replaced = done.filter((p) => !added.has(p.demo));
+    // The project is as it was before the scan: its mark and takeOut's go.
+    const unchanged = replaced.length === 0 && leftOut.length === added.size
+      && leftOut.every((p) => p.moved === 0 && !p.takesMoved);
+    if (unchanged) takeBackMarks(TAKE_OUT_MARKS);
     log(S.settledLog(leftOut.length, replaced.length, now() - startedAt));
     logLeft(leftOut.slice(0, LEFT_OUT_LINES_MAX), S.leftOutLog);
     // Past the cap the names share a line (a demo with no row is named
-    // nowhere else), and work kept out still gets a line each.
+    // nowhere else), and work kept out or replaced still gets a line each.
     const rest = leftOut.slice(LEFT_OUT_LINES_MAX);
     if (rest.length > 0) log(S.leftOutRestLog(rest.map(namesFor)));
-    rest.forEach((p) => p.behindLines.forEach((text) => log(text)));
+    rest.forEach((p) => p.workLines.forEach((text) => log(text)));
     logLeft(replaced, S.replacedLog);
     if (leftOut.length > 0) toast(S.leftOutToast(leftOut.map(namesFor), workTotals(leftOut)), 'info', NAMES_TOAST_MS);
     if (replaced.length > 0) toast(S.replacedToast(replaced.map(namesFor), workTotals(replaced)), 'info', NAMES_TOAST_MS);
@@ -231,13 +246,15 @@ export function createQueueCoveredDemos({
    * leaves out the covered ones and replaces the ones they cover. Resolves
    * `{ leftOut, replaced }`, findCoveredDemos' entries. While the user is
    * asked about a new demo's saved marks it resolves with neither, and the
-   * same is done after the answer.
+   * same is done after the answer. `takeBackMarks(n)` is called when the
+   * project ends up as it was before the scan, with how many times this
+   * marked it unsaved itself.
    */
-  async function settleAdded(added) {
+  async function settleAdded(added, { takeBackMarks } = {}) {
     const asking = await lookedUp();
-    if (!asking) return settleNow(added);
+    if (!asking) return settleNow(added, { takeBackMarks });
     asking.answered
-      .then(() => settleNow(added, { late: true }))
+      .then(() => settleNow(added, { late: true, takeBackMarks }))
       .then(({ leftOut, replaced }) => { if (leftOut.length + replaced.length > 0) regroupMatches(); })
       .catch((err) => log(S.failedLog(err)));
     return { leftOut: [], replaced: [] };
@@ -296,6 +313,11 @@ export function createQueueCoveredDemos({
     }
     // Looked at again: files and rows can change while the question is open.
     const again = (await findNow()).plans.filter((p) => leaving.has(p.demo));
+    if (isHeld()) {
+      log(S.HELD_AFTER_YES_LOG);
+      toast(S.HELD_TOAST, 'info', NAMES_TOAST_MS);
+      return;
+    }
     if (again.length < plans.length) log(S.offerChangedLog(plans.length - again.length));
     if (again.length === 0) {
       toast(S.OFFER_NOTHING_TOAST, 'info');

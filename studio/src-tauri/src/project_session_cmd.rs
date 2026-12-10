@@ -65,6 +65,10 @@ pub async fn locate_missing_demos(
 /// Which demos are no longer the file they were scanned from (#21). Emits
 /// `changed_demos_progress` ({ done, total }, at most every ~33 ms and on
 /// the last demo) for Start Capture's line (#953).
+///
+/// `unreadable_too` is for a caller that acts on a demo being unchanged
+/// (#1963): the answer then also lists the demos that are missing, can't be
+/// read or have no key to compare, and no progress is sent.
 #[tauri::command]
 pub async fn changed_demos(
     app_handle: tauri::AppHandle,

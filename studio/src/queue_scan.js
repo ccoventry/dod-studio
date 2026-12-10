@@ -42,7 +42,8 @@ const scanParses = parseClock();
  *   know the new demos (#685), as the last step on the scan's bar (#951),
  *   and getTakeIndex() the project's take index,
  *   whose uids follow a rescanned highlight's work (rescan_carry.js), and
- *   settleCopies(added) queue_covered_demos.js's settleAdded (#1963).
+ *   settleCopies(added, options) queue_covered_demos.js's settleAdded, and
+ *   noteSaved() project_session.js's, for a scan that changed nothing (#1963).
  *   Scans run one at a time, so regroupMatches and settleCopies, which run
  *   inside a scan's turn, must never start a scan and wait for it.
  */
@@ -60,6 +61,7 @@ export function createQueueScan({
   regroupMatches = () => {},
   getTakeIndex = () => ({}),
   settleCopies = async () => ({ leftOut: [], replaced: [] }),
+  noteSaved = () => () => {},
 }) {
   // ── scan_progress event listener (registered once on load) ────────────────
   // Cancel was clicked and the scan hasn't said it stopped yet: the status
@@ -313,13 +315,16 @@ export function createQueueScan({
       // footer is also updated on the Complete scan_progress event, but set
       // it here in case the event arrives before renderMasterList finishes.
       updateDemoFooter(getDemos());
+      // Noted before the scan's own mark, which goes again when every demo it
+      // added turns out to be a copy; a demo scanned again is a change.
+      const takeBack = rescans.length === 0 ? noteSaved() : () => {};
       if (newlyScanned.length > 0) markProjectDirty();
       // After markProjectDirty, which has the review library look up the new
       // demos' saved marks: those move with the rest of a demo's work.
       const { leftOut, replaced } = leaveOutCopies && addedDemos.length > 0
-        ? await leaveCopiesOut(addedDemos, place)
+        ? await leaveCopiesOut(addedDemos, place, (marks) => takeBack(marks + 1))
         : { leftOut: [], replaced: [] };
-      if (cancelled) showToast(STRINGS.MAIN.scanCancelledToast(newlyScanned.length), 'info');
+      if (cancelled) showToast(STRINGS.MAIN.scanCancelledToast(newlyScanned.length - leftOut.length), 'info');
       else showToast(STRINGS.MAIN.scanCompleteToast(newlyScanned.length, unchanged), 'success');
       if (carryReport.toast) showToast(carryReport.toast.text, carryReport.toast.type, 10000);
       // The backend wrote the activity log's line (#531).
@@ -389,12 +394,12 @@ export function createQueueScan({
 
   // The scan's demos are in the queue whatever happens here: a failure
   // leaves the copies as rows and is logged, never the scan's own error.
-  async function leaveCopiesOut(addedDemos, place) {
+  async function leaveCopiesOut(addedDemos, place, takeBackMarks) {
     progress.show(place.job, placed(nest(place, SCAN_STEPS.grouping), {
       text: STRINGS.COVERED_DEMOS.LOOKING, pct: 0, indeterminate: false,
     }));
     try {
-      return await settleCopies(addedDemos);
+      return await settleCopies(addedDemos, { takeBackMarks });
     } catch (err) {
       logFrontendEvent(STRINGS.COVERED_DEMOS.failedLog(err));
       return { leftOut: [], replaced: [] };

@@ -101,3 +101,72 @@ describe('copies of one recording in a project', () => {
     expect(JSON.parse(file.text)).not.toHaveProperty('keptCopies');
   });
 });
+
+describe('noteSaved, for a scan that left out every demo it added', () => {
+  const opened = async () => {
+    file.text = project();
+    const t = make();
+    await t.session.loadProjectFile('D:/p/a.dodstudio');
+    return t;
+  };
+
+  it('puts a saved project back to saved when the marks are all the caller\'s', async () => {
+    const { session } = await opened();
+    const takeBack = session.noteSaved();
+    session.markProjectDirty();
+    session.markProjectDirty();
+    expect(session.needsSavePrompt()).toBe(true);
+    takeBack(2);
+    expect(session.needsSavePrompt()).toBe(false);
+  });
+
+  it('leaves it unsaved when something else changed meanwhile, or it was unsaved before', async () => {
+    const { session } = await opened();
+    const takeBack = session.noteSaved();
+    [1, 2, 3].forEach(() => session.markProjectDirty());
+    takeBack(2);
+    expect(session.needsSavePrompt()).toBe(true);
+    const again = session.noteSaved();
+    session.markProjectDirty();
+    again(1);
+    expect(session.needsSavePrompt()).toBe(true);
+  });
+
+  it('leaves it unsaved when it was saved meanwhile: that file has the demo that then left', async () => {
+    const { session } = await opened();
+    const takeBack = session.noteSaved();
+    session.markProjectDirty();
+    expect(await session.saveProjectSession({ quiet: true })).toBe(true);
+    session.markProjectDirty();
+    takeBack(2);
+    expect(session.needsSavePrompt()).toBe(true);
+  });
+
+  it('a save still writing when the marks go back ends unsaved', async () => {
+    const { session } = await opened();
+    const takeBack = session.noteSaved();
+    session.markProjectDirty();
+    const { writeProjectFile } = await import('./ipc_bridge.js');
+    let written;
+    writeProjectFile.mockImplementationOnce(() => new Promise((resolve) => { written = resolve; }));
+    const saving = session.saveProjectSession({ quiet: true });
+    await vi.waitFor(() => expect(written).toBeTruthy());
+    session.markProjectDirty();
+    takeBack(2);
+    written();
+    await saving;
+    expect(session.needsSavePrompt()).toBe(true);
+  });
+
+  it('does nothing to a project opened or started meanwhile', async () => {
+    for (const other of [(s) => s.loadProjectFile('D:/p/b.dodstudio'), (s) => s.newSession({ quiet: true })]) {
+      const t = await opened();
+      const takeBack = t.session.noteSaved();
+      await other(t.session);
+      t.demos = [demoOf('mine', [3])];
+      t.session.markProjectDirty();
+      takeBack(1);
+      expect(t.session.needsSavePrompt()).toBe(true);
+    }
+  });
+});

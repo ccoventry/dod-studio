@@ -102,6 +102,9 @@ export function createProjectSession({
   // changes" prompt on window close. Cleared by saveProjectSession() and
   // Load Session; set by markProjectDirty() at every mutation site.
   let hasUnsavedChanges = false;
+  // Counts the saves, loads and new sessions, so noteSaved can tell that the
+  // file it noted is still the one the project was last the same as.
+  let fileCount = 0;
   // "Opening the project…", then the search for its missing demos, on the
   // queue's line (#958).
   const openProgress = createProjectOpenProgress();
@@ -162,6 +165,23 @@ export function createProjectSession({
     changeCount += 1;
     hasUnsavedChanges = true;
     updateSessionFileIndicator();
+  }
+
+  /**
+   * For a change that may undo itself (a scan whose demos are all left out,
+   * #1963). Returns `takeBack(marks)`: puts back the saved state noted here
+   * when `marks` markProjectDirty() calls, the caller's own, are the only ones
+   * since. Anything else marked, saved, loaded or started meanwhile leaves
+   * the project as it is.
+   */
+  function noteSaved() {
+    const wasSaved = !hasUnsavedChanges;
+    const [changes, files] = [changeCount, fileCount];
+    return (marks) => {
+      if (!wasSaved || fileCount !== files || changeCount !== changes + marks) return;
+      hasUnsavedChanges = false;
+      updateSessionFileIndicator();
+    };
   }
 
   // The project's record of its rendered videos (#1264): kept current as
@@ -273,6 +293,7 @@ export function createProjectSession({
       currentSessionPath = filePath;
       // A mark that landed during the write isn't in the file.
       hasUnsavedChanges = changeCount !== changesInThisSave;
+      fileCount += 1;
       updateSessionFileIndicator();
       logFrontendEvent(projectSavedLine(filePath, getDemos().length));
       if (!quiet) {
@@ -418,6 +439,7 @@ export function createProjectSession({
       if (newerNoticePending) logFrontendEvent(projectNewerLine(selected, opened.schema, Object.keys(opened.unknownKeys).length));
       currentSessionPath = selected;
       hasUnsavedChanges = false;
+      fileCount += 1;
       updateSessionFileIndicator();
       if (!quiet) onProjectFile(selected);
       // Load Session is reachable from any tab (#122) — jump to Studio
@@ -538,6 +560,7 @@ export function createProjectSession({
     setKeptCopies(null);
     refreshTeamsPane();
     hasUnsavedChanges = false;
+    fileCount += 1;
     updateSessionFileIndicator();
     if (quiet) return;
     logFrontendEvent(NEW_SESSION_LINE);
@@ -596,6 +619,7 @@ export function createProjectSession({
 
   return {
     markProjectDirty,
+    noteSaved,
     saveProjectSession,
     needsSavePrompt,
     requestUnsavedChangesConfirmation,

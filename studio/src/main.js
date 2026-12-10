@@ -380,7 +380,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     persistAppSettings: () => persistAppSettings(),
     regroupMatches: (opts) => regroupMatches(opts),
     getTakeIndex: () => takeIndex,
-    settleCopies: coveredDemos.settleAdded,
+    settleCopies: coveredDemos.settleAdded, noteSaved: projectSession.noteSaved,
   });
 
   // Demos and folders dropped from Windows (#530): demo_drop.js.

@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { copyHolders, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
+import { REPAIRABLE_BYTES, copyHolders, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
 import { HIGHLIGHTS_VERSION } from './scan_version.js';
 import { demoOf, highlightOf } from './test_fixtures/recording_copies.js';
 
 const leaving = (demos, options) => findCoveredDemos(demos, options).map((p) => p.demo.name);
+/** Cut off in its last frame, and broken by a gap Repair can read past. */
+const cutEnd = { read_up_to_secs: 900, bytes_unread: 451, reason: 'x' };
+const gap = { read_up_to_secs: 100, bytes_unread: 70 << 20, reason: 'x' };
 const original = (ks = [1, 2], extra = {}) => demoOf('match', ks, { signon_maps: ['dod_anzio', 'dod_flash'], playback_frames: 200000, ...extra });
 const piece = (ks = [1, 2], extra = {}) => demoOf('match_split1_anzio', ks, extra);
 const piece2 = (extra = {}) => demoOf('match_split2_flash', [7, 8], { map_name: 'dod_flash', signon_maps: ['dod_flash'], ...extra });
@@ -35,12 +38,31 @@ describe('findCoveredDemos', () => {
     it('a piece that is gone, damaged, another recorder\'s or of another map number holds no later map', () => {
       const gone = piece2();
       expect(leaving([original(), piece(), gone], { gone: new Set([gone]) })).toEqual([]);
-      expect(leaving([original(), piece(), piece2({ damage: {} })])).toEqual([]);
+      expect(leaving([original(), piece(), piece2({ damage: cutEnd })])).toEqual([]);
       expect(leaving([original(), piece(), piece2({ recorder_id: '76561197960265729' })])).toEqual([]);
       const twice = original([1, 2], { signon_maps: ['dod_anzio', 'dod_flash', 'dod_flash'] });
       expect(leaving([twice, piece(), piece2()])).toEqual([]);
       const third = demoOf('match_split3_flash', [9], { map_name: 'dod_flash', signon_maps: ['dod_flash'] });
       expect(leaving([twice, piece(), piece2(), third])).toEqual(['match.dem']);
+    });
+
+    it('a file with the name of a later map\'s piece but another map in it holds nothing', () => {
+      const stale = piece2({ map_name: 'dod_kalt', signon_maps: ['dod_kalt'] });
+      expect(leaving([original(), piece(), stale])).toEqual([]);
+      expect(leaving([original(), piece(), piece2({ signon_maps: ['DoD_Flash'] })])).toEqual(['match.dem']);
+    });
+
+    it('an unrelated, longer recording of the same maps holds no later map', () => {
+      const unrelated = demoOf('unrelated', [11, 12], { signon_maps: ['dod_anzio', 'dod_flash'], playback_frames: 400000 });
+      expect(leaving([original(), piece(), unrelated])).toEqual([]);
+    });
+
+    it('a piece with an unread part holds no later map, nor does a damaged whole copy', () => {
+      const damaged = original([1, 2], { damage: cutEnd });
+      expect(leaving([damaged, piece(), piece2({ damage: cutEnd })])).toEqual(['match.dem']);
+      expect(leaving([damaged, piece(), piece2({ damage: gap })])).toEqual([]);
+      const padded = original([1, 2], { path: 'C:\\demos\\a-padded.dem', name: 'a-padded.dem', file_key: 'k2', playback_frames: 204000, damage: cutEnd });
+      expect(leaving([damaged, padded])).toEqual([]);
     });
 
     it('a piece scanned by an older version, or with no highlights, still holds its map', () => {
@@ -129,7 +151,7 @@ describe('findCoveredDemos', () => {
     const lengths = [100000, 150000];
     let checked = 0;
     subsets.forEach((x) => subsets.forEach((y) => subsets.forEach((z) => lengths.forEach((len) => ['', 'x', 'y', 'z'].forEach((broken) => {
-      const damage = (n) => (n === broken ? { damage: { kind: 'cut' } } : {});
+      const damage = (n) => (n === broken ? { damage: cutEnd } : {});
       const demos = [demoOf('x', x, { playback_frames: len, ...damage('x') }), demoOf('y', y, damage('y')), demoOf('z', z, damage('z'))];
       const gone = new Set(len === 100000 ? [demos[0]] : []);
       const plans = findCoveredDemos(demos, { gone });
@@ -157,10 +179,47 @@ describe('findCoveredDemos', () => {
 
   it('a damaged demo, or one with no camera data, never replaces one without the fault', () => {
     const longer = { playback_frames: 900000 };
-    expect(leaving([demoOf('good', [1]), demoOf('bad', [1, 2], { damage: {}, ...longer })])).toEqual([]);
+    expect(leaving([demoOf('good', [1]), demoOf('bad', [1, 2], { damage: cutEnd, ...longer })])).toEqual([]);
     expect(leaving([demoOf('good', [1]), demoOf('bad', [1, 2], { no_camera_data: true, ...longer })])).toEqual([]);
-    expect(leaving([demoOf('good', [1, 2]), demoOf('bad', [1], { damage: {}, ...longer })])).toEqual(['bad.dem']);
-    expect(leaving([original(), piece([1, 2], { damage: {} })])).toEqual(['match_split1_anzio.dem']);
+    expect(leaving([demoOf('good', [1, 2]), demoOf('bad', [1], { damage: cutEnd, ...longer })])).toEqual(['bad.dem']);
+    expect(leaving([original(), piece([1, 2], { damage: cutEnd })])).toEqual(['match_split1_anzio.dem']);
+  });
+
+  describe('a damaged demo Repair can bring more of back', () => {
+    const broken = (extra = {}) => demoOf('broken', [1], { playback_frames: 50000, damage: gap, ...extra });
+
+    it('stays beside a shorter sound copy, whichever was added', () => {
+      const [short, d] = [demoOf('short', [1], { playback_frames: 900 }), broken()];
+      expect(leaving([short, d])).toEqual([]);
+      expect(leaving([short, d], { added: new Set([d]) })).toEqual([]);
+      expect(leaving([d, short], { added: new Set([short]) })).toEqual([]);
+    });
+
+    it('stays beside a longer sound copy too: no length or size proves that one has the rest', () => {
+      expect(leaving([demoOf('full', [1, 2, 3], { playback_frames: 900000 }), broken()])).toEqual([]);
+    });
+
+    it('can leave when the unread part is too small to repair, and stays when its size is unknown', () => {
+      const beside = (damage) => leaving([demoOf('full', [1, 2]), broken({ damage })]);
+      expect(beside(cutEnd)).toEqual(['broken.dem']);
+      expect(beside({ ...gap, bytes_unread: REPAIRABLE_BYTES - 1 })).toEqual(['broken.dem']);
+      expect(beside({ ...gap, bytes_unread: REPAIRABLE_BYTES })).toEqual([]);
+      expect(beside({})).toEqual([]);
+    });
+
+    it('stays when its gap hid its later maps', () => {
+      expect(leaving([original([1, 2], { signon_maps: ['dod_anzio'], damage: gap }), piece()])).toEqual([]);
+    });
+
+    it('never stands in for another damaged demo', () => {
+      const tail = demoOf('tail', [1], { playback_frames: 900, damage: cutEnd });
+      expect(leaving([broken({ streaks: [highlightOf(1), highlightOf(2)] }), tail])).toEqual([]);
+    });
+  });
+
+  it('a demo whose maps are not known stays', () => {
+    const [full, unknown] = [demoOf('full', [1, 2]), demoOf('unknown', [1], { signon_maps: [], playback_frames: 900 })];
+    expect(leaving([full, unknown])).toEqual([]);
   });
 
   it('leaves out demos an older version scanned, or not scanned yet', () => {
