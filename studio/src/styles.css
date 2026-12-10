@@ -5365,8 +5365,8 @@ input.field-invalid { border-color: var(--danger-light); }
   font-size: 11px;
 }
 
-/* What a capture batch sets, under the source of the current value (#478). */
-.setting-values-batch {
+/* What a newly started game sets and other stated values, live (#478). */
+.setting-values-small {
   opacity: 0.75;
   font-size: 11px;
 }

@@ -78,10 +78,12 @@ test('live from the game: every setting, with what the configs and lists say', a
   // Stated settings only, by default.
   await expect(modal.locator('#setting-values-only-stated')).toBeVisible();
   await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText('changed in the game');
+  await expect(rows.nth(0).locator('td').nth(2)).toContainText('Changed in the game');
   await expect(rows.nth(0)).toContainText('A newly started game sets 100 (config.cfg, line 2)');
   await expect(rows.nth(1)).toContainText('6 (config.cfg, line 3)');
-  await expect(rows.nth(1)).toContainText('A capture batch sets 555 (Initial Commands)');
+  await expect(modal.locator('th')).toHaveText(['Setting', 'Value now', 'Set by', 'In a capture batch']);
+  await expect(rows.nth(1).locator('td').nth(2)).toHaveText('6 (config.cfg, line 3)');
+  await expect(rows.nth(1).locator('td').nth(3)).toHaveText('555 (Initial Commands)');
   await expect(modal.locator('.setting-values-count')).toHaveText('2 of 3 setting(s) shown.');
   await expect(modal.locator('.setting-values-not-settings')).toContainText('mirv_movie_fps');
 
@@ -113,6 +115,7 @@ test('from the config files when the game is closed, labelled so', async ({ page
   await expect(modal.locator('.setting-values-notes')).toContainText('commands such as echo, say or connect are left out');
   await expect(modal.locator('.setting-values-body tr')).toHaveCount(1);
   await expect(modal.locator('.setting-values-not-settings')).toBeHidden();
+  await expect(modal.locator('th')).toHaveText(['Setting', 'Value', 'Set by', 'Also stated']);
   // Every row here is stated, so the filter for them isn't offered.
   await expect(modal.locator('#setting-values-only-stated')).toBeHidden();
 });

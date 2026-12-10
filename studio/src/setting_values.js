@@ -48,10 +48,7 @@ export function sourceNotes(view) {
 function valueCell(row) {
   const S = STRINGS.SETTING_VALUES;
   if (row.protected) return `<em>${escapeHtml(S.PROTECTED_VALUE)}</em>`;
-  const value = `<code>${escapeHtml(row.value ?? "")}</code>`;
-  return row.changedInGame
-    ? `${value}<div class="setting-values-changed">${escapeHtml(S.CHANGED_IN_GAME)}</div>`
-    : value;
+  return `<code>${escapeHtml(row.value ?? "")}</code>`;
 }
 
 /** A stated value and where: only where, for a password or protected
@@ -64,8 +61,10 @@ function stated(v, row) {
 /** Set by, for a row with no source for its value. */
 function noSource(row) {
   const S = STRINGS.SETTING_VALUES;
-  // Set at start-up, and at no stated value: the value cell says it changed.
-  if (row.changedInGame) return "";
+  // Set at start-up, and now at no stated value.
+  if (row.changedInGame) {
+    return `<span class="setting-values-changed">${escapeHtml(S.CHANGED_IN_GAME)}</span>`;
+  }
   let why = S.NOT_STATED;
   // A hidden value can't be matched to the sources that state it; any other
   // is stated only by a batch's commands, which haven't set it.
@@ -75,36 +74,42 @@ function noSource(row) {
   return `<span class="setting-values-dim">${escapeHtml(why)}</span>`;
 }
 
-/** What sets the row next, if that isn't what set its value now. */
-function nextText(row) {
-  const S = STRINGS.SETTING_VALUES;
-  const [source, text, hiddenText] = row.batchSets
-    ? [row.batchSets, S.batchSets, S.batchSetsHidden]
-    : [row.startSets, S.startSets, S.startSetsHidden];
-  if (!source) return "";
-  return (row.protected ? hiddenText : text)(stated(source, row));
+function smallLine(text) {
+  return `<div class="setting-values-small">${escapeHtml(text)}</div>`;
 }
 
-/** One table row's HTML. */
-export function rowHtml(row) {
+/**
+ * The last cell. Live: what a capture batch changes the value to, then, in
+ * small text, what a newly started game sets and the other stated values.
+ * From files: the other stated values.
+ */
+function otherCell(row, live) {
+  const S = STRINGS.SETTING_VALUES;
+  // Every stated value but those shown elsewhere in the row, in the order
+  // they run.
+  const others = (row.stated || [])
+    .filter(
+      (v) =>
+        ![row.applies, row.batchSets, row.startSets].some((s) =>
+          sameStated(v, s),
+        ),
+    )
+    .map((v) => stated(v, row));
+  if (!live) return others.map(escapeHtml).join("<br>");
+  const batch = row.batchSets ? escapeHtml(stated(row.batchSets, row)) : "";
+  const startText = row.protected ? S.startSetsHidden : S.startSets;
+  const start = row.startSets
+    ? smallLine(startText(stated(row.startSets, row)))
+    : "";
+  return batch + start + others.map((o) => smallLine(S.alsoStated(o))).join("");
+}
+
+/** One table row's HTML. `live`: the values are the running game's. */
+export function rowHtml(row, live) {
   const setBy = row.applies
     ? escapeHtml(stated(row.applies, row))
     : noSource(row);
-  // What a batch, or a newly started game, sets, when not the source of the
-  // current value (live only).
-  const next = nextText(row);
-  const batch = next
-    ? `<div class="setting-values-batch">${escapeHtml(next)}</div>`
-    : "";
-  // Every stated value but those shown in Set by, in the order they run.
-  const others = (row.stated || []).filter(
-    (v) =>
-      ![row.applies, row.batchSets, row.startSets].some((s) =>
-        sameStated(v, s),
-      ),
-  );
-  const also = others.map((v) => escapeHtml(stated(v, row))).join("<br>");
-  return `<tr><td><code>${escapeHtml(row.name)}</code></td><td>${valueCell(row)}</td><td>${setBy}${batch}</td><td>${also}</td></tr>`;
+  return `<tr><td><code>${escapeHtml(row.name)}</code></td><td>${valueCell(row)}</td><td>${setBy}</td><td>${otherCell(row, live)}</td></tr>`;
 }
 
 function sameStated(a, b) {
@@ -134,6 +139,8 @@ export function createSettingValues({ getRequest }) {
   const count = modal.querySelector(".setting-values-count");
   const extra = modal.querySelector(".setting-values-not-settings");
   const onlyStated = modal.querySelector("#setting-values-only-stated");
+  const valueHead = modal.querySelector(".setting-values-col-value");
+  const otherHead = modal.querySelector(".setting-values-col-other");
   const search = modal.querySelector("#setting-values-search");
   const refresh = modal.querySelector("#setting-values-refresh");
   const close = modal.querySelector("#setting-values-close");
@@ -147,7 +154,7 @@ export function createSettingValues({ getRequest }) {
       onlyStated: onlyStated.checked,
       search: search.value,
     });
-    body.innerHTML = rows.map(rowHtml).join("");
+    body.innerHTML = rows.map((r) => rowHtml(r, view.live)).join("");
     count.textContent = S.shown(rows.length, view.rows.length);
     const missing = view.notSettings || [];
     extra.hidden = missing.length === 0;
@@ -183,6 +190,8 @@ export function createSettingValues({ getRequest }) {
       // The files view lists only stated settings, so the filter would do
       // nothing there.
       onlyStated.closest("label").hidden = !view.live;
+      valueHead.textContent = view.live ? S.COLUMN_VALUE_LIVE : S.COLUMN_VALUE;
+      otherHead.textContent = view.live ? S.COLUMN_BATCH : S.COLUMN_ALSO;
       notes.innerHTML = sourceNotes(view)
         .map((n) => `<div>${escapeHtml(n)}</div>`)
         .join("");

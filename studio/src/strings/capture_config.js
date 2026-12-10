@@ -893,7 +893,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       failed: (err) => `Asking the game failed: ${err}`,
     },
     LIVE_NOTE:
-      'Every setting the game has, defaults included. "Set by" is what set the value the game has now; a second line says what a capture batch\'s Initial or Scheduled Commands set it to, or what your configs set in a newly started game.',
+      'Every setting the game has, defaults included. "Set by" is what set the value the game has now. "In a capture batch" is what the batch\'s commands change it to, empty when they don\'t.',
     FILES_NOTE:
       'Only settings your config files and DoD Studio\'s lists set (commands such as echo, say or connect are left out, but only the game can tell every command from a setting): a setting nobody sets keeps its default, and binds or the console can change any of them in the game.',
     NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
@@ -904,20 +904,21 @@ export const CAPTURE_CONFIG_STRINGS = {
     LOADING: 'Asking the game, or reading your config files...',
     COLUMN_SETTING: 'Setting',
     COLUMN_VALUE: 'Value',
+    COLUMN_VALUE_LIVE: 'Value now',
     COLUMN_SET_BY: 'Set by',
     COLUMN_ALSO: 'Also stated',
+    COLUMN_BATCH: 'In a capture batch',
+    alsoStated: (stated) => `Also stated: ${stated}`,
     NOT_STATED: 'The game\'s default, or changed in the game',
     PROTECTED_VALUE: '(hidden: a password or protected setting)',
     CHANGED_IN_GAME:
-      'none of the values your configs or lists set: changed in the game (a bind, the console, DoD Studio itself during a batch, or a file this list doesn\'t read)',
+      'Changed in the game: by a bind, the console, DoD Studio during a batch, or a file this list doesn\'t read',
     // Set by, live, for a setting only Initial or Scheduled Commands state
     // and haven't set.
     ONLY_A_BATCH:
       'Not set by your configs (the game\'s default, or changed in the game)',
     // Set by, live, for a hidden value your configs or lists do set.
     HIDDEN_SOURCE: 'The value is hidden, so it can\'t be matched to what sets it',
-    batchSets: (stated) => `A capture batch sets ${stated}`,
-    batchSetsHidden: (where) => `A capture batch sets it: ${where}`,
     startSets: (stated) => `A newly started game sets ${stated}`,
     startSetsHidden: (where) => `A newly started game sets it: ${where}`,
     shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,

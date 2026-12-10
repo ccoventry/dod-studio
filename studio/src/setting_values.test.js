@@ -113,24 +113,44 @@ describe("where the values came from", () => {
   });
 });
 
+/** A row's four cells' HTML. */
+const cells = (html) =>
+  [...html.matchAll(/<td>(.*?)<\/td>/gs)].map((m) => m[1]);
+
 describe("a row", () => {
-  it("names what set the current value, then what a batch sets, then the rest", () => {
-    const html = rowHtml(rows[1]);
+  it("keeps what set the current value apart from what a batch changes it to", () => {
+    const html = rowHtml(rows[1], true);
     const setBy = "10 (movie.cfg, line 1)";
-    const batch = S.batchSets("555 (Initial Commands)");
-    expect(html).toContain(setBy);
-    expect(html).toContain(batch);
-    expect(html).toContain("6 (config.cfg, line 3)");
-    expect(html.indexOf(setBy)).toBeLessThan(html.indexOf(batch));
-    // Neither is repeated under Also stated, and nothing is flagged.
+    const [, , setByCell, batchCell] = cells(html);
+    expect(setByCell).toBe(setBy);
+    expect(batchCell.startsWith("555 (Initial Commands)<div")).toBe(true);
+    expect(batchCell).toContain(S.alsoStated("6 (config.cfg, line 3)"));
+    // Neither is repeated as also stated, and nothing is flagged.
     expect(html.split("555 (Initial Commands)")).toHaveLength(2);
     expect(html.split(setBy)).toHaveLength(2);
     expect(html).not.toContain(S.CHANGED_IN_GAME);
   });
 
+  it("lists only the other stated values from files, unlabelled", () => {
+    const [a, b, c] = ["1", "2", "3"].map((value, i) => ({
+      value, kind: "config", file: "config.cfg", line: i + 1,
+    }));
+    const row = { ...rows[0], value: "3", stated: [a, b, c], applies: c };
+    expect(cells(rowHtml(row, false))[3]).toBe(
+      "1 (config.cfg, line 1)<br>2 (config.cfg, line 2)",
+    );
+  });
+
+  it("leaves the batch cell empty when a batch changes nothing", () => {
+    const at = { value: "1", kind: "config", file: "config.cfg", line: 1 };
+    const row = { ...rows[0], stated: [at], applies: at };
+    expect(cells(rowHtml(row, true))[3]).toBe("");
+  });
+
   it("flags a value none of the sources set as changed in the game", () => {
-    const html = rowHtml(rows[3]);
-    expect(html).toContain(S.CHANGED_IN_GAME);
+    const html = rowHtml(rows[3], true);
+    expect(cells(html)[1]).not.toContain(S.CHANGED_IN_GAME);
+    expect(html.replaceAll("&#39;", "'")).toContain(S.CHANGED_IN_GAME);
     // Set by gives no other reason beside it.
     for (const why of [S.NOT_STATED, S.ONLY_A_BATCH, S.HIDDEN_SOURCE]) {
       expect(html).not.toContain(why);
@@ -138,19 +158,21 @@ describe("a row", () => {
   });
 
   it("says a config's value is a newly started game's, not a batch's", () => {
-    const html = rowHtml(rows[3]);
+    const html = rowHtml(rows[3], true);
     const stated = "100 (config.cfg, line 2)";
-    expect(html).toContain(S.startSets(stated));
-    expect(html).not.toContain(S.batchSets(stated));
-    // Not repeated under Also stated.
+    // In small text, with no batch value before it.
+    expect(cells(html)[3]).toBe(
+      `<div class="setting-values-small">${S.startSets(stated)}</div>`,
+    );
+    // Not repeated as also stated.
     expect(html.split(stated)).toHaveLength(2);
   });
 
   it("says a setting only a batch states is at its default until then", () => {
     const initial = { value: "5", kind: "initial" };
-    const html = rowHtml({ ...rows[0], stated: [initial], batchSets: initial });
-    expect(html).toContain(S.ONLY_A_BATCH);
-    expect(html).toContain(S.batchSets("5 (Initial Commands)"));
+    const html = rowHtml({ ...rows[0], stated: [initial], batchSets: initial }, true);
+    expect(cells(html)[2]).toContain(S.ONLY_A_BATCH);
+    expect(cells(html)[3]).toBe("5 (Initial Commands)");
     expect(html).not.toContain(S.NOT_STATED);
     expect(html).not.toContain(S.CHANGED_IN_GAME);
   });
@@ -158,17 +180,16 @@ describe("a row", () => {
   it("never says a password your configs set is not in your configs", () => {
     const at = { value: "", kind: "config", file: "config.cfg", line: 6 };
     const live = { ...rows[2], stated: [at], applies: null, startSets: at };
-    const html = rowHtml(live);
+    const html = rowHtml(live, true);
     expect(html).toContain(S.HIDDEN_SOURCE);
     expect(html).not.toContain(S.NOT_STATED);
     expect(html).toContain(S.startSetsHidden("config.cfg, line 6"));
     const initial = { value: "", kind: "initial" };
-    expect(
-      rowHtml({ ...live, stated: [initial], startSets: null, batchSets: initial }),
-    ).toContain(S.batchSetsHidden("Initial Commands"));
+    const inBatch = { ...live, stated: [initial], startSets: null, batchSets: initial };
+    expect(cells(rowHtml(inBatch, true))[3]).toBe("Initial Commands");
     // Nobody states it: that is said.
     const unstated = { ...live, stated: [], startSets: null };
-    expect(rowHtml(unstated)).not.toContain(
+    expect(rowHtml(unstated, true)).not.toContain(
       S.HIDDEN_SOURCE,
     );
   });
@@ -201,15 +222,20 @@ describe("a row", () => {
     // No "value (source)" pair: an empty value would read " (config.cfg...".
     expect(html).not.toContain(" (config.cfg, line 9)");
     // Even a value that slipped through is not drawn.
-    const leaked = rowHtml({
+    const leaking = {
       ...rows[2],
       value: "hunter2",
-      stated: [{ value: "hunter2", kind: "initial" }],
+      stated: [
+        { value: "hunter2", kind: "initial" },
+        { value: "hunter2", kind: "config", file: "b.cfg", line: 2 },
+      ],
       applies: { value: "hunter2", kind: "initial" },
       batchSets: { value: "hunter2", kind: "before", offsetSeconds: 1 },
       startSets: { value: "hunter2", kind: "config", file: "a.cfg", line: 1 },
-    });
-    expect(leaked).not.toContain("hunter2");
+    };
+    for (const live of [true, false]) {
+      expect(rowHtml(leaking, live)).not.toContain("hunter2");
+    }
   });
 
   it("escapes what the game sent", () => {
