@@ -393,6 +393,17 @@ describe('the question when a project opens', () => {
     expect(names()).toContain('1 demo(s) in this project could not be found: b.dem.');
   });
 
+  it('does not count a row that left while its file was read again', async () => {
+    const demos = [row('a.dem'), row('b.dem')];
+    locateMissingDemos.mockResolvedValueOnce(demos.map(found));
+    themedConfirm.mockResolvedValueOnce(true);
+    matchDemoFiles.mockImplementationOnce(async () => {
+      demos.splice(0, 1);
+      return ['different', 'different'];
+    });
+    expect(await setUp(demos).checkMissingDemos('C:/p.dodstudio', [])).toBe(1);
+  });
+
   it('says when a demo may be a file in the cloud', async () => {
     const a = row('a.dem');
     locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: null, online_only: true }]);
