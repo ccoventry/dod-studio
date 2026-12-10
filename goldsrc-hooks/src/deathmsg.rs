@@ -718,8 +718,6 @@ pub(crate) fn lift_name_cap() -> Result<(), String> {
 
 /// How long a kill notice stays up, in seconds: `hud_deathnotice_time`,
 /// truncated as the game does. `None` before the engine is up.
-// Only the 32-bit demo player rewinds; a host build has none.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub(crate) fn notice_lifetime() -> Option<f64> {
     let engfuncs = engine::engfuncs()?;
     // Safety: the engine's own cvar lookup, with a NUL-terminated name.
@@ -733,8 +731,10 @@ pub(crate) fn notice_lifetime() -> Option<f64> {
 /// landing ([`seek_restamp`]). With `keep` (a plain forward seek shorter than
 /// a notice lifetime) the lines up stay and are re-dated with them. Returns
 /// how many lines went.
-// Only the 32-bit demo player steps; a host build has none.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit demo player steps")
+)]
 pub(crate) fn clear_for_rewind(clock: f64, keep: bool) -> Result<usize, String> {
     let Some(base) = engine::client_module_base() else {
         return Err("client.dll is not loaded yet".to_string());

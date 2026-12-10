@@ -33,6 +33,12 @@ pub fn client_module_base() -> Option<usize> {
     (base != 0).then_some(base)
 }
 
+/// Points [`client_module_base`] at memory a test built (#1958).
+#[cfg(test)]
+pub(crate) fn set_client_module_for_test(base: *mut c_void) {
+    CLIENT_DLL.store(base, Ordering::Release);
+}
+
 /// The loaded engine's base address, or `None` before `hw.dll` exists.
 ///
 /// `hw.dll` is loaded once and stays for the session, so asking the loader
@@ -49,7 +55,10 @@ pub fn engine_module_base() -> Option<usize> {
 /// version string (`VGUI_Surface026` from `hw.dll`, `VGUI_Panel007` from
 /// `vgui2.dll`), through the module's exported `CreateInterface`. `None`
 /// while the module isn't loaded or doesn't serve that name.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit kill feed calls it")
+)]
 pub fn create_interface(module: &std::ffi::CStr, name: &std::ffi::CStr) -> Option<*mut c_void> {
     use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
     type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;

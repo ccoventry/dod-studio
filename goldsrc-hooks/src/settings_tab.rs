@@ -18,8 +18,10 @@
 //! with a few values ([`Kind::Choice`]) or the HD styles built on disk
 //! ([`Kind::Styles`]).
 
-// The window is 32-bit only; a host build compiles the list for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the window is 32-bit only")
+)]
 
 use crate::names::console_name;
 
@@ -73,7 +75,7 @@ const fn choice(
 /// One heading and its rows. `pair` puts the next area beside this one, a
 /// column each, for two short areas. The DLL reads only the rows; the rest
 /// is the layout's.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code, reason = "the DLL reads only the rows"))]
 pub struct Area {
     /// The heading's control name, `Heading<key>`.
     pub key: &'static str,
@@ -178,6 +180,11 @@ pub const AREAS: &[Area] = &[
                 console_name!("spec_fix_chase_culling"),
                 "Chase cameras show everyone",
                 "the chase cameras draw the players and models the game culls from the wrong spot.",
+            ),
+            check(
+                console_name!("spec_fix_stuck_pitch"),
+                "Fix the view stuck level",
+                "first person looks up and down whatever demo played before this one.",
             ),
             check(
                 console_name!("spec_hide_text"),
@@ -909,7 +916,8 @@ mod tests {
 
     /// Every change the hook makes to a demo's picture or sound, each with its
     /// own switch, registered at `0` (#1822, CLAUDE.md "Stock look by
-    /// default"), except the fault fix `lightmap_gamma` (#1933): each with
+    /// default"), except the fault fixes `lightmap_gamma` (#1933) and
+    /// `spectator_stuck_pitch` (#1958): each with
     /// its `NAME` as `commands/install.rs` spells it and the setting static it
     /// hands the cvar to.
     const OPT_IN_FIXES: [(&str, &str, &str); 11] = [
@@ -1023,6 +1031,29 @@ mod tests {
                  crate::lightmap_gamma::SETTING.set_cvar(cvar);"
             ),
             "install.rs registers the dark-first-demo fix at its saved value and hands the cvar to its setting"
+        );
+    }
+
+    /// An HLTV view stuck level is a fault, not a look: the fix leaves the
+    /// view a session that played no POV demo has, so it is on until the
+    /// player turns it off (#1958).
+    #[test]
+    fn the_stuck_pitch_fix_is_on_by_default() {
+        assert!(
+            !OPT_IN_FIXES
+                .iter()
+                .any(|(n, _, _)| *n == crate::spectator_stuck_pitch::NAME)
+        );
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(
+            source.contains(
+                "ifletSome(cvar)=register(crate::spectator_stuck_pitch::NAME,\"1\"){\
+                 crate::spectator_stuck_pitch::SETTING.set_cvar(cvar);"
+            ),
+            "install.rs registers the stuck-pitch fix at 1 and hands the cvar to its setting"
         );
     }
 

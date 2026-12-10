@@ -32,8 +32,10 @@
 //! filled yet (#564). So commands wait in the queue until `GameUI.dll` has
 //! been loaded for [`STARTUP_HOLD`] ([`StartupGate`]), then run as before.
 
-// The pipe itself is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the pipe is 32-bit only")
+)]
 
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;

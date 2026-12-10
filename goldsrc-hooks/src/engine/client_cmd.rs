@@ -19,8 +19,6 @@ static REAL_CLIENT_CMD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut())
 /// Runs `line` as a console command through the engine's `pfnClientCmd`, as
 /// if `client.dll` had issued it. Main thread only, like every engine call.
 /// False before the engine's function table is captured.
-// Only 32-bit code (`remote`, `demo_reload`) calls it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub(crate) fn client_cmd(line: &std::ffi::CStr) -> bool {
     let Some(engfuncs) = engfuncs() else {
         return false;
@@ -121,7 +119,6 @@ unsafe fn find_gengfuncs(real_initialize: *const u8) -> Option<*mut *mut c_void>
 /// `client.dll`'s own `cl_enginefunc_t` copy, once the real `Initialize` is
 /// known (see [`find_gengfuncs`]); `hud_sprites` patches its `SPR_*`
 /// pointers the way [`watch_client_commands`] patches `pfnClientCmd`.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub(crate) fn client_gengfuncs() -> Option<*mut *mut c_void> {
     let real_initialize = REAL_INITIALIZE.load(Ordering::Acquire) as *const u8;
     if real_initialize.is_null() {
@@ -136,7 +133,6 @@ pub(crate) fn client_gengfuncs() -> Option<*mut *mut c_void> {
 /// # Safety
 /// `gengfuncs` is the live copy from [`client_gengfuncs`], and `hook` has
 /// the slot's signature.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub(crate) unsafe fn patch_gengfuncs_slot(
     gengfuncs: *mut *mut c_void,
     slot: usize,

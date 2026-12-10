@@ -481,15 +481,6 @@ fn origin_site() -> Result<usize, String> {
     Ok(found)
 }
 
-fn playing_demo() -> bool {
-    let Some(engfuncs) = engine::engfuncs() else {
-        return false;
-    };
-    let api = engfuncs.p_demo_api;
-    // Safety: the engine's own demo API table, for the session.
-    !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-}
-
 /// Applies or removes the patches, returning whether a byte was written.
 /// Decides from the bytes, so it is cheap to call every frame.
 pub fn set_on(on: bool) -> Result<bool, String> {
@@ -500,7 +491,7 @@ pub fn set_on(on: bool) -> Result<bool, String> {
         &[JE, JMP],
         "the scope's demo gate",
     )?;
-    let in_demo = on && playing_demo();
+    let in_demo = on && engine::playing_demo();
     let view = put_byte(
         at + VIEW_JNE_REL_AT,
         if in_demo {
@@ -563,7 +554,7 @@ pub fn poll() {
     let Some(wanted) = CVAR.try_on() else {
         return;
     };
-    fill::poll(wanted && playing_demo());
+    fill::poll(wanted && engine::playing_demo());
     let was = ON.load(Ordering::Relaxed);
     match set_on(wanted) {
         Ok(wrote) => {

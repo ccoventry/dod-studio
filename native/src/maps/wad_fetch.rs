@@ -241,11 +241,7 @@ pub fn is_wad(bytes: &[u8]) -> bool {
     if !WAD_MAGICS.iter().any(|m| bytes.starts_with(*m)) {
         return false;
     }
-    let field = |at: usize| {
-        bytes
-            .get(at..at + 4)
-            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    };
+    let field = |at: usize| dod::le::i32_at(bytes, at);
     let (Some(lumps), Some(directory)) = (field(4), field(8)) else {
         return false;
     };

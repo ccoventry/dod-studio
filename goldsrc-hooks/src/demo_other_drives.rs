@@ -36,9 +36,10 @@
 //! `tools/verify_demo_other_drives.py` checks the slots and the `:` assert
 //! against both movie installs.
 
-// The hook is only built for the 32-bit DLL; a host build compiles the
-// path logic for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the hook is 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 

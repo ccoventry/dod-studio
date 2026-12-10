@@ -480,3 +480,32 @@ fn capture_areas() {
     assert!(visits.iter().all(|(area, left)| *area <= 1 && *left));
     assert_eq!(state.capture_areas.attackers.len(), 21);
 }
+
+#[test]
+fn distance_walked_follows_the_recorders_team_and_what_the_recorder_saw() {
+    let state = &analysis().state;
+    let recorder = player("CI_FIXTURE DEMO TESTER");
+    // Pinned as measured (travel_probe): 38,150 units is 969 m over 282 s.
+    assert!(
+        (recorder.travel.distance - 38_150.0).abs() < 5.0,
+        "{:?}",
+        recorder.travel
+    );
+    assert!(
+        (recorder.travel.seconds - 282.0).abs() < 0.5,
+        "{:?}",
+        recorder.travel
+    );
+    for p in &state.players {
+        let t = p.travel;
+        if t.seconds >= 30.0 {
+            assert!(t.distance / t.seconds < 250.0, "{}: {t:?}", p.name);
+        }
+        // Followed time never passes the demo's length.
+        assert!(t.seconds <= state.current_time.viewdemo_offset.as_secs_f32());
+        // An enemy is followed only while the recorder could see them.
+        if p.team != recorder.team {
+            assert!(t.seconds < recorder.travel.seconds, "{}: {t:?}", p.name);
+        }
+    }
+}

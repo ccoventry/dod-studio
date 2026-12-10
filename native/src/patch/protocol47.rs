@@ -251,10 +251,7 @@ fn next_frame(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
     if body > end {
         return None;
     }
-    let read_len = |p: usize| -> Option<usize> {
-        let b = bytes.get(p..p.checked_add(4)?)?;
-        usize::try_from(u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok()
-    };
+    let read_len = |p: usize| -> Option<usize> { usize::try_from(dod::le::u32_at(bytes, p)?).ok() };
     let frame_end = match bytes[at] {
         // Network messages: demo info and sequence info, the length, then
         // the messages.
