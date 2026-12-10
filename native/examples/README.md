@@ -40,6 +40,7 @@ by hand a panic is its error report.
 | `find_overlaps` | Which highlights are close enough to merge into one take? |
 | `demo_integrity` | Which deltas in this demo decode against a frame the file doesn't have, and what if frames A..B were lost? Lists what `hl-demo-auditor --integrity` counts (#41) |
 | `client_dll_hash_probe` | Which `client.dll` hash does each demo's server send, and what version is that? Counts per hash (#1542, `docs/dod_versions.md`) |
+| `copy_scan_dump` | What does a queue scan say about these demos that tells two copies of one recording? JSON for `studio/scripts/copy_survey.mjs`, which prints how far apart the same kill is in two copies and in two different recordings (#1963) |
 | `demo_gaps` | Where does this demo's clock jump, where do its frames stop, which maps does it sign on to, and does a strict parse read it? A raw frame walk that gets past damage (#15) |
 
 ### HLTV and the director channel

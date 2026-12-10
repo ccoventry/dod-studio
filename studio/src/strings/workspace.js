@@ -407,9 +407,10 @@ export const WORKSPACE_STRINGS = {
       const n = (x) => Number(x || 0).toLocaleString('en-US');
       return `Checking which demos are new: ${n(done)} of ${n(total)}`;
     },
-    scanDoneLine: (elapsed, { added = 0, rescanned = 0, unchanged = 0 } = {}) => {
+    scanDoneLine: (elapsed, { added = 0, rescanned = 0, unchanged = 0, leftOut = 0, replaced = 0 } = {}) => {
       const parts = [
-        added > 0 && `${added} demo${added === 1 ? '' : 's'} added`,
+        added > 0 && `${added} demo${added === 1 ? '' : 's'} added${replaced > 0 ? ` (${replaced} in the project replaced)` : ''}`,
+        leftOut > 0 && `${leftOut} cop${leftOut === 1 ? 'y' : 'ies'} not added`,
         rescanned > 0 && `${rescanned} rescanned`,
         unchanged > 0 && `${unchanged} already in the queue`,
       ].filter(Boolean);

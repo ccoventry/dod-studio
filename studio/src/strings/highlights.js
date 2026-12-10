@@ -409,17 +409,23 @@ export const HIGHLIGHTS_STRINGS = {
   },
   // ── The same highlight in two copies of one recording (#1584) ─────────────
   SAME_HIGHLIGHT: {
-    badge: (number, demoName) => `Same as highlight ${number} in ${demoName}`,
+    // The other copy's name goes on a line of its own under each of these.
+    badge: (number) => `Same as highlight ${number} in`,
     badgeTitle: (number, demoName, folder, piece) => (piece
       ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`
       : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`),
     CHECKBOX_TITLE: 'Another copy of this recording in the queue has this highlight, so Select All and Review leave it out. Ticking it captures it from this demo anyway.',
     // A kept row with no mark of its own whose other copy says Skip (#1590).
     OTHER_COPY_SKIP_CHECKBOX_TITLE: 'Another copy of this recording says Skip for this highlight, so Select All leaves it out. Ticking it captures it anyway.',
-    // Both copies were answered, differently: neither is left out.
-    CONFLICT_BADGE: '⚠ Answered differently',
+    // Both copies have a mark or a note and they differ: neither is left
+    // out, and each row says what the other copy has (#1963).
+    otherCopyMarked: (mark) => `⚠ Marked ${mark} in the other copy`,
+    OTHER_COPY_NOT_MARKED: '⚠ Not marked in the other copy',
+    OTHER_COPY_OTHER_NOTE: '⚠ Different note in the other copy',
+    OTHER_COPY_HAS_NOTE: '⚠ Has a note in the other copy',
+    OTHER_COPY_NO_NOTE: '⚠ No note in the other copy',
     conflictTitle: (demoName, folder, mark, notes) =>
-      `Answered differently on the other copy: ${demoName} (${folder}) has this highlight too, answered ${mark || 'with no mark'}${notes ? ` with the note "${notes}"` : ''}. While the two answers differ, both copies stay in Review and Select All. Give them the same answer, or press Use this answer on both, to keep just one.`,
+      `The other copy of this recording, ${demoName} (${folder}), has this highlight too, ${mark ? `marked ${mark}` : 'not marked'}${notes ? `, with the note "${notes}"` : ', with no note'}. Until the two agree, both stay in Review and Select All. Give them the same mark and note, or press Use on both.`,
     USE_ON_BOTH: 'Use on both',
     USE_ON_BOTH_TITLE: "Use this answer on both: puts this row's Review mark on the other copy too (or, when this row has only a note, the other copy's mark on this one) and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
     usedOnBothToast: (other) => `Used this answer on the other copy too (${other}).`,
@@ -430,13 +436,13 @@ export const HIGHLIGHTS_STRINGS = {
     undoChanged: (from, to) => `Nothing was undone for ${from} and ${to}: one of the two highlights was changed after Use on both, and Undo would overwrite that. Set them by hand if needed.`,
     usedOnBothLog: (from, to) => `[same highlight] used ${from}'s answer on its other copy in ${to}`,
     // Only the copy left out was answered: shown on the kept one, never copied onto it.
-    answeredOn: (mark, demoName) => (mark ? `Answered ${mark} on ${demoName}` : `Note on ${demoName}`),
+    answeredOn: (mark) => (mark ? `Marked ${mark} in` : 'Has a note in'),
     answeredOnTitle: (demoName, folder, notes) =>
       `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, and Review's box counts this row as answered the same. Answering this row the same settles it; a different answer flags both rows until they agree.`,
     onlyRepeats: (count) =>
       `Nothing to review: the ${count === 1 ? 'one highlight left is' : `${count} highlights left are`} also in another copy of the same recording in this review (a Split Maps piece or a copy), and only that copy's are played. Set the Review box to take that copy's in, or tick a highlight here to review it anyway.`,
     foundLog: ({ highlights, demos, pieces, conflicts, ms }) =>
-      `[same highlight] ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'} also in another copy of the recording (${pieces} in a Split Maps piece), left out of Review and Select All; ${conflicts} highlight${conflicts === 1 ? '' : 's'} answered differently on two copies, both kept (${ms} ms)`,
+      `[same highlight] ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'} also in another copy of the recording (${pieces} in a Split Maps piece), left out of Review and Select All; ${conflicts} highlight${conflicts === 1 ? '' : 's'} with a different mark or note on two copies, both kept (${ms} ms)`,
     reviewLeftOutLog: (count) =>
       `[same highlight] review: ${count} highlight${count === 1 ? '' : 's'} left out, another copy in the same review has ${count === 1 ? 'it' : 'them'}`,
   },

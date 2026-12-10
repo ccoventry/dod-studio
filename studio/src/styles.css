@@ -3093,9 +3093,24 @@ input[type="checkbox"].hd-box-pattern {
    queue_same_highlights.js): under the kill count. */
 .same-highlight-badge {
   margin-top: 2px;
+  /* Never wider than the Kills column, whatever the demo's name. */
+  max-width: 100%;
   font-size: 0.75em;
   color: var(--text-subtle);
   cursor: help;
+}
+
+/* The other copy's name, on one line under the text. Its start gives way to
+   an ellipsis; its end, where copies' names differ, always shows. */
+.same-highlight-name {
+  display: flex;
+  white-space: pre;
+}
+
+.same-highlight-name-start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The slot a row's note goes in (detail_pane.js redraws it while a note is
@@ -3119,7 +3134,7 @@ input[type="checkbox"].hd-box-pattern {
   min-width: 5rem;
 }
 
-/* Two copies answered differently: the owner has to settle it. The flag
+/* Two copies' marks or notes differ: the owner has to settle it. The flag
    and its button share one line when the Kills column has room, and wrap
    when it has not: a nowrap line made the first flag typed into a note
    widen the column and shift every column after it under the caret. */

@@ -85,7 +85,7 @@ export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, no
 
   /** The repeat entry for `streak`, or null when it is no repeat. */
   const repeatOf = (streak) => current().repeats.get(streak) || null;
-  /** The other copy of a highlight answered differently there, or null. */
+  /** The other copy of a highlight whose mark or note differs there, or null. */
   const conflictOf = (streak) => current().conflicts.get(streak) || null;
   /** The answer a repeat of this kept highlight was given, or null. */
   const answeredElsewhereOf = (streak) => current().answeredElsewhere.get(streak) || null;

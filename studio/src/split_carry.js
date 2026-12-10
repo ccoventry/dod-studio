@@ -212,7 +212,8 @@ export function applyCarriedWork(original, carried) {
   return uids;
 }
 
-function workText(s) {
+/** Everything the user set on a highlight, as text for the activity log. */
+export function workText(s) {
   const last = Math.max((s.kills || []).length - 1, 0);
   return STRINGS.MAIN.splitWorkText({
     curation: s.curation,

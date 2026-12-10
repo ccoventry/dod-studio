@@ -1,0 +1,353 @@
+// queue_covered_demos.js
+// One copy of each recording in the project (#1963): takes out the demos
+// whose highlights are all in another copy that stays (covered_demos.js) and
+// moves their work to it (covered_demo_work.js). Twice:
+// - after a scan the user started (settleAdded): a demo just added that is
+//   covered doesn't get a row, and one that covers a demo already in the
+//   project takes its place;
+// - when a project opens (offerOnOpen): the copies already in it are listed
+//   and go only on a yes. A no is kept in the project (`keptCopies`, the
+//   demos' file keys), so those aren't asked about again, nor replaced by a scan.
+//
+// Only rows leave the queue: no file on disk is touched. A demo already in
+// the project stays while something may still send work for its highlights
+// by id: a running batch, one being caught up on, or a review in the game.
+// So does one just added once its scan is over and the question about its
+// saved marks was open: it is a row like any other by then.
+//
+// The files are looked at first: a copy that is gone or was replaced on disk
+// holds nothing, whatever its row says. The queue can change during that look,
+// so what leaves is worked out after it, and done in the same turn.
+
+import { demosNotAsScanned, filesExist, logFrontendEvent } from './ipc_bridge.js';
+import { copyHolders, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
+import { WORK, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
+import { hasWork, workText } from './split_carry.js';
+import { renameUidsInTakeIndex } from './take_index.js';
+import { queueProgress } from './queue_progress.js';
+import { highlightStartSeconds } from './highlight_time.js';
+import { clockRound } from './time_format.js';
+import { fileNameOf, folderOf, shortFolder } from './path_display.js';
+import { confirmInTurn } from './themed_confirm_turn.js';
+import { showToast } from './toast.js';
+import { STRINGS } from './strings.js';
+
+const S = STRINGS.COVERED_DEMOS;
+
+/** How long the messages naming the demos stay up. */
+const NAMES_TOAST_MS = 12000;
+
+/** Demos a scan left out that get a log line each; the rest share one line of names. */
+export const LEFT_OUT_LINES_MAX = 20;
+
+/** How often takeOut marks the project unsaved: replaceDemos does, once. */
+const TAKE_OUT_MARKS = 1;
+
+/** The parts of a highlight's work the saved Review marks can hold, and the
+ *  tick a saved Skip would keep out. */
+const SAVED_PARTS = new Set([WORK.MARK, WORK.NOTE, WORK.RANGE, WORK.TICK]);
+
+/** How many highlights of `plans` had work that moved, work kept out, and a
+ *  status that replaced the staying copy's. */
+function workTotals(plans) {
+  const sum = (key) => plans.reduce((n, p) => n + p[key], 0);
+  return { moved: sum('moved'), keptOut: sum('keptOut'), overruled: sum('overruled') };
+}
+
+/** `demo`'s and its keepers' names for a message: file names, with the
+ *  folder added when a copy has the same name. */
+function namesFor({ demo, keepers }) {
+  const own = fileNameOf(demo.path);
+  const clash = keepers.some((k) => fileNameOf(k.path).toLowerCase() === own.toLowerCase());
+  const name = (d) => (clash ? `${fileNameOf(d.path)} (${shortFolder(folderOf(d.path))})` : fileNameOf(d.path));
+  return { name: name(demo), keepers: keepers.map(name) };
+}
+
+/** One entry of the question: the copy's name, then a "Remove:" line with
+ *  its folder and a "Keep:" line naming where its highlights are, so the two
+ *  folders of same-named copies are never run together. */
+function offerEntry({ demo, keepers }, gone) {
+  const own = fileNameOf(demo.path).toLowerCase();
+  const kept = keepers.map((k) => ({
+    folder: shortFolder(folderOf(k.path)),
+    name: fileNameOf(k.path).toLowerCase() === own ? null : fileNameOf(k.path),
+  }));
+  return {
+    primary: fileNameOf(demo.path),
+    secondary: [
+      S.offerRemoveLine(shortFolder(folderOf(demo.path)), gone.has(demo)),
+      S.offerKeepLine(kept, demo.streaks.length),
+    ],
+    title: S.offerPathsTitle(demo.path, keepers.map((k) => k.path)),
+  };
+}
+
+/**
+ * @param {object} app  What this needs from main.js:
+ *   getDemos() the queue, replaceDemos(demos) queue_state.js's replace (it
+ *   redraws and marks the project unsaved), getTakeIndex();
+ *   lookedUp() and isBroughtIn(streak) review_library.js's, so a demo's
+ *   saved marks are on it first, and are told from the project's own work;
+ *   isHeld() whether a batch or a review may still name highlights by id;
+ *   replaceInGroup(gone, replacement) demo_groups.js's replacePart;
+ *   checkedRows `{ get, set }`, the paths of the ticked rows;
+ *   onMoved(streaks) redraws highlights whose Kill Range may have changed;
+ *   regroupMatches() after demos left; markDirty(); and
+ *   saveIfOnlyChange(change) project_session.js's, for a no.
+ *   `disk`, `ask`, `toast`, `log`, `now` and `progress` are for tests.
+ */
+export function createQueueCoveredDemos({
+  getDemos,
+  replaceDemos,
+  getTakeIndex,
+  lookedUp = async () => null,
+  isBroughtIn = () => false,
+  isHeld = () => false,
+  replaceInGroup = () => {},
+  checkedRows = { get: () => [], set: () => {} },
+  onMoved = () => {},
+  regroupMatches = () => {},
+  markDirty = () => {},
+  saveIfOnlyChange = async (change) => change(),
+  disk = { exist: filesExist, notAsScanned: demosNotAsScanned },
+  ask = confirmInTurn,
+  toast = showToast,
+  log = logFrontendEvent,
+  now = () => Date.now(),
+  progress = queueProgress(),
+}) {
+  // The file keys of the copies the user chose to keep.
+  let kept = new Set();
+
+  /** Which of `demos` are gone from disk, and which can be trusted to be the
+   *  files that were scanned. Null when the disk couldn't be asked. */
+  async function lookOnDisk(demos) {
+    const paths = demos.map((d) => d.path);
+    const found = await disk.exist(paths);
+    if (!Array.isArray(found)) return null;
+    const there = demos.filter((_, i) => found[i]);
+    const notAsScanned = await disk.notAsScanned(there.map((d) => ({ path: d.path, file_key: d.file_key || '' })));
+    if (!Array.isArray(notAsScanned)) return null;
+    const changed = new Set(notAsScanned);
+    return {
+      gone: new Set(demos.filter((_, i) => !found[i])),
+      // Relocated during the look: the answer was about another file.
+      usable: demos.filter((d, i) => d.path === paths[i] && !changed.has(d.path)),
+    };
+  }
+
+  /** The demos that can leave now, `{ plans, gone }`. `added` (a Set) asks
+   *  only about a scan's demos and the copies of them; `late`: its scan is
+   *  over, so they too stay while the project is held. `holders` is
+   *  copyHolders' answer for the queue, when the caller has it. */
+  async function findNow({ added = null, late = false, holders = copyHolders(getDemos()) } = {}) {
+    const copies = demosWithCopies(getDemos(), holders).filter((set) => !added || set.some((d) => added.has(d))).flat();
+    if (copies.length === 0) return { plans: [], gone: new Set() };
+    const look = await lookOnDisk([...new Set([...copies, ...piecesOf(copies, getDemos())])]);
+    if (!look) {
+      log(S.DISK_UNREAD_LOG);
+      return { plans: [], gone: new Set() };
+    }
+    const queued = new Set(getDemos());
+    const plans = findCoveredDemos(look.usable.filter((d) => queued.has(d)), {
+      holders,
+      gone: look.gone,
+      added,
+      mayLeave: (d) => (added?.has(d) ? !(late && isHeld()) : !isHeld() && !kept.has(d.file_key)),
+    });
+    return { plans, gone: look.gone };
+  }
+
+  /** Moves one highlight's work. `ontoSaved`: the staying highlight's own
+   *  marks may be ones just brought in, which the project's work replaces.
+   *  Returns moveWork's answer with the log lines for what was dropped or
+   *  replaced. */
+  function moveOne({ from, to, keeper, at }, demo, ontoSaved) {
+    const overSaved = ontoSaved && isBroughtIn(to);
+    const work = workText(from);
+    const result = overSaved ? moveWorkOverSaved(from, to, at) : moveWork(from, to, at);
+    const { behind, gaveWay, overruled, moved, clip, clipDiffers } = result;
+    const who = [clockRound(highlightStartSeconds(from, demo.tickrate)), from.target_player || '', fileNameOf(keeper.path)];
+    const lines = [];
+    if (behind.length > 0) lines.push(S.behindLog(...who, behind, work));
+    if (overruled) lines.push(S.overruledLog(...who, { ...overruled, now: to.status, clip: moved.includes(WORK.RANGE) ? clip : null }));
+    if (clipDiffers) lines.push(S.clipRangeBehindLog(...who, clip));
+    if (gaveWay) lines.push(S.savedGaveWayLog(...who, gaveWay.parts, workText(gaveWay.saved)));
+    return { ...result, lines };
+  }
+
+  /** Moves one leaving demo's work. `added`: the scan's demos, if one asked;
+   *  `claimed`: the staying highlights that already took a project demo's
+   *  marks in this pass. Returns on how many highlights some moved (`moved`),
+   *  some stayed behind (`keptOut`) and a status replaced the staying one's
+   *  (`overruled`), moveOne's log lines (`workLines`), and whether a captured
+   *  take now points at the staying copy (`takesMoved`). */
+  function movePlan({ demo, keepers, moves }, added, claimed) {
+    const worked = moves.filter((m) => hasWork(m.from));
+    const results = worked.map((m) => {
+      const ontoSaved = !!added && !added.has(demo) && added.has(m.keeper) && !claimed.has(m.to);
+      const result = moveOne(m, demo, ontoSaved);
+      if (ontoSaved && result.moved.some((part) => SAVED_PARTS.has(part))) claimed.add(m.to);
+      return result;
+    });
+    const takesMoved = renameUidsInTakeIndex(getTakeIndex(), movedUids(demo, moves));
+    if (keepers.length === 1) replaceInGroup(demo, keepers[0]);
+    onMoved(worked.map((m) => m.to));
+    return {
+      moved: results.filter((r) => r.moved.length > 0).length,
+      keptOut: results.filter((r) => r.behind.length > 0).length,
+      overruled: results.filter((r) => r.overruled).length,
+      workLines: results.flatMap((r) => r.lines),
+      takesMoved,
+    };
+  }
+
+  /** Takes the plans' demos out of the queue, their work moved first. The
+   *  other rows keep their ticks, and a ticked row's passes to its copy.
+   *  Returns the plans, each with movePlan's counts and lines. */
+  function takeOut(plans, added = null) {
+    const claimed = new Set();
+    const done = plans.map((plan) => ({ ...plan, ...movePlan(plan, added, claimed) }));
+    const keepersOf = new Map(plans.map((p) => [p.demo.path, p.keepers.map((k) => k.path)]));
+    const ticked = new Set(checkedRows.get().flatMap((path) => keepersOf.get(path) ?? [path]));
+    const leaving = new Set(plans.map((p) => p.demo));
+    replaceDemos(getDemos().filter((d) => !leaving.has(d)));
+    checkedRows.set([...ticked]);
+    return done;
+  }
+
+  function logLeft(plans, line) {
+    plans.forEach((plan) => {
+      const { keepers } = namesFor(plan);
+      log(line(plan.demo.path, plan.demo.streaks.length, keepers, plan.moved));
+      plan.workLines.forEach((text) => log(text));
+    });
+  }
+
+  async function settleNow(demos, { late = false, takeBackMarks = () => {} } = {}) {
+    const startedAt = now();
+    const added = new Set(demos);
+    const { plans } = await findNow({ added, late });
+    if (plans.length === 0) return { leftOut: [], replaced: [] };
+    const done = takeOut(plans, added);
+    const leftOut = done.filter((p) => added.has(p.demo));
+    const replaced = done.filter((p) => !added.has(p.demo));
+    // The project is as it was before the scan: its mark and takeOut's go.
+    const unchanged = replaced.length === 0 && leftOut.length === added.size
+      && leftOut.every((p) => p.moved === 0 && !p.takesMoved);
+    if (unchanged) takeBackMarks(TAKE_OUT_MARKS);
+    log(S.settledLog(leftOut.length, replaced.length, now() - startedAt));
+    logLeft(leftOut.slice(0, LEFT_OUT_LINES_MAX), S.leftOutLog);
+    // Past the cap the names share a line (a demo with no row is named
+    // nowhere else), and work kept out or replaced still gets a line each.
+    const rest = leftOut.slice(LEFT_OUT_LINES_MAX);
+    if (rest.length > 0) log(S.leftOutRestLog(rest.map(namesFor)));
+    rest.forEach((p) => p.workLines.forEach((text) => log(text)));
+    logLeft(replaced, S.replacedLog);
+    if (leftOut.length > 0) toast(S.leftOutToast(leftOut.map(namesFor), workTotals(leftOut)), 'info', NAMES_TOAST_MS);
+    if (replaced.length > 0) toast(S.replacedToast(replaced.map(namesFor), workTotals(replaced)), 'info', NAMES_TOAST_MS);
+    return { leftOut, replaced };
+  }
+
+  /**
+   * Run by a scan once its demos (`added`, those new to the queue) are in it:
+   * leaves out the covered ones and replaces the ones they cover. Resolves
+   * `{ leftOut, replaced }`, findCoveredDemos' entries. While the user is
+   * asked about a new demo's saved marks it resolves with neither, and the
+   * same is done after the answer. `takeBackMarks(n)` is called when the
+   * project ends up as it was before the scan, with how many times this
+   * marked it unsaved itself.
+   */
+  async function settleAdded(added, { takeBackMarks } = {}) {
+    const asking = await lookedUp();
+    if (!asking) return settleNow(added, { takeBackMarks });
+    asking.answered
+      .then(() => settleNow(added, { late: true, takeBackMarks }))
+      .then(({ leftOut, replaced }) => { if (leftOut.length + replaced.length > 0) regroupMatches(); })
+      .catch((err) => log(S.failedLog(err)));
+    return { leftOut: [], replaced: [] };
+  }
+
+  function keepCopies(plans) {
+    plans.forEach((p) => kept.add(p.demo.file_key));
+    log(S.keptLog(plans.length));
+    toast(S.KEPT_TOAST, 'info');
+    // Saved with the project on its own, so the answer isn't a change the
+    // user is asked to save when they close it.
+    return saveIfOnlyChange(async () => markDirty());
+  }
+
+  /** The question a project's opening asks about the copies in it. */
+  async function offerOnOpen() {
+    const startedAt = now();
+    const holders = copyHolders(getDemos());
+    if (holders.size === 0) return;
+    if (isHeld()) {
+      log(S.HELD_LOG);
+      return;
+    }
+    const job = progress.begin({ text: S.LOOKING });
+    let found;
+    try {
+      found = await findNow({ holders });
+    } finally {
+      progress.end(job);
+    }
+    const { plans, gone } = found;
+    if (plans.length === 0) return;
+    log(S.offerLog(plans.length, now() - startedAt));
+    const leaving = new Set(plans.map((p) => p.demo));
+    const stillQueued = () => {
+      const queued = new Set(getDemos());
+      return plans.filter((p) => queued.has(p.demo));
+    };
+    const yes = await ask(S.offerMessage(plans.length), {
+      title: S.OFFER_TITLE,
+      confirmLabel: S.OFFER_REMOVE,
+      cancelLabel: S.OFFER_KEEP,
+      details: plans.map((p) => offerEntry(p, gone)),
+      footer: S.OFFER_FOOTER,
+    }, { stillWanted: () => stillQueued().length > 0 });
+    // Another project can be opened over the question: the answer is about
+    // demos that are no longer there, and must not be saved in that one.
+    const asked = stillQueued();
+    if (asked.length === 0) {
+      log(S.OFFER_STALE_LOG);
+      return;
+    }
+    if (!yes) {
+      await keepCopies(asked);
+      return;
+    }
+    // Looked at again: files and rows can change while the question is open.
+    const again = (await findNow()).plans.filter((p) => leaving.has(p.demo));
+    if (isHeld()) {
+      log(S.HELD_AFTER_YES_LOG);
+      toast(S.HELD_TOAST, 'info', NAMES_TOAST_MS);
+      return;
+    }
+    if (again.length < plans.length) log(S.offerChangedLog(plans.length - again.length));
+    if (again.length === 0) {
+      toast(S.OFFER_NOTHING_TOAST, 'info');
+      return;
+    }
+    const done = takeOut(again);
+    logLeft(done, S.removedLog);
+    toast(S.removedToast(done.length, workTotals(done)), 'success', NAMES_TOAST_MS);
+    regroupMatches();
+  }
+
+  return {
+    settleAdded,
+    offerOnOpen,
+    /** The kept copies still in the queue, for the project file; undefined when none. */
+    getKept() {
+      const keys = getDemos().map((d) => d.file_key).filter((key) => key && kept.has(key));
+      return keys.length > 0 ? keys : undefined;
+    },
+    /** A loaded project's kept copies (`keptCopies`); anything else reads as none. */
+    setKept(raw) {
+      kept = new Set(Array.isArray(raw) ? raw.filter((key) => typeof key === 'string') : []);
+    },
+  };
+}

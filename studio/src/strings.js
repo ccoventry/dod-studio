@@ -18,6 +18,7 @@ import { SHELL_STRINGS } from './strings/shell.js';
 import { SHARED_STRINGS } from './strings/shared.js';
 import { WORKSPACE_STRINGS } from './strings/workspace.js';
 import { HIGHLIGHTS_STRINGS } from './strings/highlights.js';
+import { COVERED_DEMOS_STRINGS } from './strings/covered_demos.js';
 import { CAPTURE_CONFIG_STRINGS } from './strings/capture_config.js';
 import { CAPTURE_STRINGS } from './strings/capture.js';
 import { RENDER_STRINGS } from './strings/render.js';
@@ -38,6 +39,7 @@ export const STRINGS = {
   ...SHARED_STRINGS,
   ...WORKSPACE_STRINGS,
   ...HIGHLIGHTS_STRINGS,
+  ...COVERED_DEMOS_STRINGS,
   ...CAPTURE_CONFIG_STRINGS,
   ...CAPTURE_STRINGS,
   ...RENDER_STRINGS,
