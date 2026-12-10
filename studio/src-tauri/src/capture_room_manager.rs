@@ -51,6 +51,8 @@ mod lines;
 #[path = "capture_room_watch.rs"]
 mod watch;
 
+#[path = "capture_room_kept.rs"]
+mod kept;
 #[path = "capture_room_check.rs"]
 mod room_check;
 #[path = "capture_room_start.rs"]
@@ -130,6 +132,9 @@ struct State {
     /// When each recorded block's renders were first seen all finished: a
     /// take still there long after was declined by take cleanup (#1438).
     finished_seen: std::collections::HashMap<usize, Instant>,
+    /// The finished takes clean-up keeps until their room is needed, and
+    /// the ones it couldn't delete (#1489).
+    kept: kept::KeptTakes,
     /// Partial takes (#1105), with what they hold: kept for the user and
     /// never deleted from here, so a hold never counts on their space.
     partial: Vec<(usize, u64)>,
@@ -558,6 +563,20 @@ impl room_check::RoomDrive for AppDrive<'_> {
     fn deleting_under(&self, folder: &Path) -> bool {
         crate::take_cleanup_manager::deleting_under(folder)
     }
+
+    fn kept_takes(&self) -> Vec<kept::KeptTake> {
+        crate::take_cleanup_manager::deletable_takes(self.0)
+            .into_iter()
+            .map(|folder| kept::KeptTake {
+                volume: volume_of(&folder),
+                folder,
+            })
+            .collect()
+    }
+
+    fn deletion_bytes(&self, folder: &Path) -> Option<u64> {
+        crate::take_cleanup_manager::deletion_bytes(self.0, folder)
+    }
 }
 
 /// Whether Render While Capturing is on in the saved settings.
@@ -949,7 +968,11 @@ impl WatchEnv for CaptureRoom {
         );
         match made {
             MadeRoom::Short(fall) => Asked::Short(fall),
-            _ => Asked::Other,
+            MadeRoom::Deleted { failed } => {
+                self.lock().kept.note_failed(&failed);
+                Asked::Other
+            }
+            MadeRoom::Nothing => Asked::Other,
         }
     }
 

@@ -318,6 +318,7 @@ fn check(needed_bytes: u64, free_bytes: u64) -> Check {
         free_bytes,
         next_clip_bytes: 0,
         writing_bytes: 0,
+        reclaimable_bytes: 0,
         finished_takes: 0,
         waiting_on: None,
     }
@@ -555,7 +556,13 @@ fn a_stuck_hold_never_says_it_needs_nothing() {
 #[test]
 fn the_holding_line_words_why_it_holds() {
     const GB: u64 = 1024 * 1024 * 1024;
-    let hold = hold_reason(&RoomDecision::Hold {
+    let reason = |decision| {
+        hold_reason(&Check {
+            decision,
+            ..check(2, 1)
+        })
+    };
+    let hold = reason(RoomDecision::Hold {
         short_bytes: GB,
         reclaimable_bytes: 3 * GB,
     });
@@ -563,14 +570,14 @@ fn the_holding_line_words_why_it_holds() {
         hold,
         crate::messages::capture::room_hold_short_reclaimable("1.0 GB", "3.0 GB")
     );
-    let past = hold_reason(&RoomDecision::CannotFit {
+    let past = reason(RoomDecision::CannotFit {
         short_bytes: 2 * GB,
     });
     assert_eq!(
         past,
         crate::messages::capture::room_hold_short_past_takes("2.0 GB")
     );
-    for line in [hold, past, hold_reason(&RoomDecision::Continue)] {
+    for line in [hold, past, reason(RoomDecision::Continue)] {
         let full =
             crate::messages::capture::room_holding_after_clip(2, "17.1 GB", "16.3 GB", &line);
         assert!(
@@ -579,6 +586,28 @@ fn the_holding_line_words_why_it_holds() {
         );
         assert!(!full.contains("Continue"), "{full}");
     }
+}
+
+/// #1489: the clip waits for a drive that has the free space (exports claimed
+/// it, or the clip can't be sent yet): no figure is made up for what it is
+/// short or what takes there will free.
+#[test]
+fn a_hold_for_a_drive_with_the_free_space_names_no_shortfall() {
+    let there = Check {
+        decision: RoomDecision::Hold {
+            short_bytes: 0,
+            reclaimable_bytes: 0,
+        },
+        waiting_on: Some(OtherDrive {
+            folder: PathBuf::from("e/s/b1"),
+            volume: "e".into(),
+        }),
+        ..check(1, 2)
+    };
+    assert_eq!(
+        hold_reason(&there),
+        crate::messages::capture::ROOM_HOLD_NOT_SENT_YET
+    );
 }
 
 /// #1613: an unplanned take has no planned figure to learn a share against:

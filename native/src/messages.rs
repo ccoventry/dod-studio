@@ -2116,7 +2116,7 @@ pub fn room_plan(one_at_a_time: usize, waits: usize, takes_counted: usize) -> St
 /// folder link of its own.
 pub fn live_routes_on(clips: usize) -> String {
     format!(
-        "[render-while-capturing] Each of the {clips} clip(s) is written through a folder link of its own beside the game. A clip starts out on the drive the plan gave it; Studio sends it to another capture drive only when it can never fit there, or once the batch holds for its room"
+        "[render-while-capturing] Each of the {clips} clip(s) is written through a folder link of its own beside the game. A clip starts out on the drive the plan gave it; Studio sends it to another capture drive only when it can't record there: it can never fit, it is short of room until the clip recording before it is rendered, the batch holds for its room, or that drive can't be read"
     )
 }
 

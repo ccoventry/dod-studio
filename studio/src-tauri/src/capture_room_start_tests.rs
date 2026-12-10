@@ -177,6 +177,7 @@ impl StartEnv for Fake {
             free_bytes: GB,
             next_clip_bytes: GB,
             writing_bytes: 0,
+            reclaimable_bytes: 0,
             finished_takes: 0,
             waiting_on: walk.waiting_on,
         })

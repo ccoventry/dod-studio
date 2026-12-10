@@ -120,6 +120,23 @@ impl RoomDrive for FakeDrive<'_> {
         self.unlocked();
         false
     }
+
+    fn kept_takes(&self) -> Vec<KeptTake> {
+        panic!("takes go as their clips finish: none is kept to look for")
+    }
+
+    fn deletion_bytes(&self, _: &Path) -> Option<u64> {
+        panic!("takes go as their clips finish: none is kept to size")
+    }
+}
+
+fn measure(
+    state: &Mutex<State>,
+    blocks: &[RoomBlock],
+    next: usize,
+    drive: &FakeDrive,
+) -> Option<Check> {
+    measure_room(state, blocks, next, None, KeptRoom::Count, drive)
 }
 
 /// Takes 0 and 1 recorded and just handed over (their renders are coming).
@@ -141,7 +158,7 @@ fn the_room_check_reads_the_drive_with_the_state_unlocked() {
     let state = Mutex::new(recorded_state());
     let blocks = blocks();
     let drive = FakeDrive::new(&state, &[("f/b0", 3 * GB), ("f/b1", 4 * GB)]);
-    let check = measure_room(&state, &blocks, 2, 0, &drive).expect("a check");
+    let check = measure(&state, &blocks, 2, &drive).expect("a check");
     // 16 free, 15 kept free, a 5 GB clip: 4 short, both takes count.
     assert_eq!(
         check.decision,
@@ -166,10 +183,10 @@ fn the_room_check_walks_only_the_checked_drive() {
     let state = Mutex::new(state);
     let blocks = blocks();
     let drive = FakeDrive::new(&state, &[("f/b0", GB), ("f/b1", GB), ("g/b3", GB)]);
-    assert!(measure_room(&state, &blocks, 2, 0, &drive).is_some());
+    assert!(measure(&state, &blocks, 2, &drive).is_some());
     assert!(!drive.walked.borrow().contains(&PathBuf::from("g/b3")));
     let walked = drive.walked.borrow().len();
-    assert_eq!(measure_room(&state, &blocks, 4, 0, &drive), None);
+    assert_eq!(measure(&state, &blocks, 4, &drive), None);
     assert_eq!(drive.walked.borrow().len(), walked);
 }
 
@@ -191,7 +208,7 @@ fn a_take_settling_during_the_walk_is_kept_and_counted_next_look() {
     *drive.meanwhile.borrow_mut() = Some(Box::new(|state: &Mutex<State>| {
         lock_or_recover(state).take_settled(1, None, Some(4 * GB), false);
     }));
-    let check = measure_room(&state, &blocks, 2, 0, &drive).expect("a check");
+    let check = measure(&state, &blocks, 2, &drive).expect("a check");
     assert_eq!(
         check.decision,
         RoomDecision::CannotFit {
@@ -199,7 +216,7 @@ fn a_take_settling_during_the_walk_is_kept_and_counted_next_look() {
         }
     );
     assert_eq!(lock_or_recover(&state).recorded.len(), 2);
-    let check = measure_room(&state, &blocks, 2, 0, &drive).expect("a check");
+    let check = measure(&state, &blocks, 2, &drive).expect("a check");
     assert_eq!(
         check.decision,
         RoomDecision::Hold {
@@ -207,6 +224,33 @@ fn a_take_settling_during_the_walk_is_kept_and_counted_next_look() {
             reclaimable_bytes: 7 * GB
         }
     );
+}
+
+/// The caller counts the take recording itself. One that settled since the
+/// caller read the state is in `recorded` by now, and left out here, so it
+/// never counts twice.
+#[test]
+fn the_take_the_caller_counts_as_recording_is_left_out() {
+    let state = Mutex::new(recorded_state());
+    let blocks = blocks();
+    let drive = FakeDrive::new(&state, &[("f/b0", 3 * GB), ("f/b1", 4 * GB)]);
+    let recording = RecordingClip {
+        index: 1,
+        volume: "f".into(),
+        folder: PathBuf::from("f/b1"),
+        still_writes: 0,
+    };
+    let check = measure_room(
+        &state,
+        &blocks,
+        2,
+        Some(&recording),
+        KeptRoom::Count,
+        &drive,
+    )
+    .expect("a check");
+    assert_eq!(check.reclaimable_bytes, 3 * GB);
+    assert_eq!(*drive.walked.borrow(), vec![PathBuf::from("f/b0")]);
 }
 
 /// A state with takes 0 and 1 seen all finished 30 s ago, and a drive
@@ -239,7 +283,7 @@ fn renders_drive(state: &Mutex<State>) -> FakeDrive<'_> {
 fn the_walk_keeps_when_a_finished_take_was_first_seen() {
     let earlier = Instant::now() - Duration::from_secs(30);
     let state = seen_finished(earlier);
-    measure_room(&state, &blocks(), 2, 0, &renders_drive(&state)).expect("a check");
+    measure(&state, &blocks(), 2, &renders_drive(&state)).expect("a check");
     assert_eq!(
         lock_or_recover(&state).finished_seen.get(&0),
         Some(&earlier)
@@ -250,7 +294,7 @@ fn the_walk_keeps_when_a_finished_take_was_first_seen() {
 #[test]
 fn the_walk_forgets_a_take_queued_again() {
     let state = seen_finished(Instant::now() - Duration::from_secs(30));
-    measure_room(&state, &blocks(), 2, 0, &renders_drive(&state)).expect("a check");
+    measure(&state, &blocks(), 2, &renders_drive(&state)).expect("a check");
     assert_eq!(lock_or_recover(&state).finished_seen.get(&1), None);
 }
 
@@ -261,7 +305,7 @@ fn the_walk_leaves_a_deleted_take_as_it_was() {
     let earlier = Instant::now() - Duration::from_secs(30);
     let state = seen_finished(earlier);
     let drive = FakeDrive::new(&state, &[("f/b1", 4 * GB)]);
-    measure_room(&state, &blocks(), 2, 0, &drive).expect("a check");
+    measure(&state, &blocks(), 2, &drive).expect("a check");
     assert_eq!(
         lock_or_recover(&state).finished_seen.get(&0),
         Some(&earlier)

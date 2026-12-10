@@ -85,6 +85,8 @@ struct Fake {
     cancel_at_look: Cell<Option<usize>>,
     /// A clip that can't fit gets one more look, at the other drives.
     other_drives: Cell<bool>,
+    /// Clean-up asked on this look (from 0) takes this long.
+    slow_clean_up: Cell<Option<(usize, Duration)>>,
 }
 
 fn block(start: i32) -> CaptureBlock {
@@ -132,6 +134,7 @@ impl Fake {
             short_reports: RefCell::new(Vec::new()),
             cancel_at_look: Cell::new(None),
             other_drives: Cell::new(false),
+            slow_clean_up: Cell::new(None),
         }
     }
 
@@ -234,6 +237,11 @@ impl WatchEnv for Fake {
     fn make_room(&self, next: usize, _check: &Check, said: Option<Shortfall>) -> Asked {
         self.push(Event::MadeRoom(next));
         let look = self.looks.get().saturating_sub(1);
+        if let Some((at, takes)) = self.slow_clean_up.get()
+            && at == look
+        {
+            self.clock.set(self.clock.get() + takes);
+        }
         if self.cancel_at_look.get() == Some(look) {
             self.cancelled.set(true);
         }
@@ -326,6 +334,7 @@ fn check(decision: RoomDecision, needed_bytes: u64, free_bytes: u64) -> Check {
         free_bytes,
         next_clip_bytes: GB,
         writing_bytes: 0,
+        reclaimable_bytes: 0,
         finished_takes: 0,
         waiting_on: None,
     }
@@ -757,6 +766,67 @@ fn a_hold_with_nothing_rendering_stops_the_batch_after_the_idle_limit() {
     assert_eq!(Fake::statuses(&events) as u64, IDLE_HOLD_LIMIT.as_secs());
 }
 
+/// The stop's minute starts once the batch may stop: nothing rendering while
+/// the clip before records, or while its take settles, doesn't count, as the
+/// render waited for can't be queued yet (#1489).
+#[test]
+fn the_idle_stop_counts_only_looks_on_which_the_batch_may_stop() {
+    let fake = Fake::new(|_, n| {
+        scene(Look {
+            held: n >= 80,
+            settling: (80..85).contains(&n),
+            ..short_by_4_gb()
+        })
+    })
+    .idle();
+    let events = fake.run();
+    assert!(matches!(
+        events[events.len() - 3],
+        Event::Stopped(1, Stuck::Idle { .. })
+    ));
+    assert_eq!(
+        Fake::statuses(&events) as u64,
+        85 + IDLE_HOLD_LIMIT.as_secs()
+    );
+}
+
+/// A take still being deleted after the last render (thousands of files) is
+/// room coming: the stop's minute starts over while free space rises.
+#[test]
+fn a_drive_still_freeing_restarts_the_idle_stop() {
+    let fake = Fake::new(|_, n| {
+        let mut look = short_with_free((16 + n.min(90) as u64) * GB);
+        if let Some(check) = look.check.as_mut() {
+            check.needed_bytes = 200 * GB;
+            check.resume_bytes = 200 * GB;
+        }
+        scene(look)
+    })
+    .idle();
+    let events = fake.run();
+    assert!(matches!(
+        events[events.len() - 3],
+        Event::Stopped(1, Stuck::Idle { .. })
+    ));
+    assert_eq!(
+        Fake::statuses(&events) as u64,
+        90 + IDLE_HOLD_LIMIT.as_secs()
+    );
+}
+
+/// Clean-up takes longer than either stop waits, and makes the room: the
+/// look before it is never what stops the batch; the next one goes on.
+#[test]
+fn a_slow_clean_up_that_makes_room_never_stops_the_batch() {
+    for look in [short_by_4_gb as fn() -> Look, cannot_fit] {
+        let fake = Fake::new(move |_, n| scene(if n <= 10 { look() } else { fits() })).idle();
+        fake.slow_clean_up.set(Some((10, Duration::from_secs(90))));
+        let events = fake.run();
+        assert!(events.contains(&Event::Released(1)), "{events:?}");
+        assert!(!events.iter().any(|e| matches!(e, Event::Stopped(..))));
+    }
+}
+
 /// A render that comes back (a retry queued) restarts the idle clock: the
 /// hold gives up only after a full minute with nothing rendering again.
 #[test]
@@ -1027,11 +1097,11 @@ fn a_shortfall_is_said_once_per_boundary() {
 }
 
 /// #1684 review: a cancel while clean-up runs ends the watch there: no stop
-/// reason and no "going on" for a batch the user cancelled, even on the look
-/// the idle minute runs out with the clip short.
+/// reason and no "going on" for a batch the user cancelled, even when the
+/// idle minute runs out while it deletes.
 #[test]
 fn a_cancel_during_clean_up_says_nothing_more() {
-    let last = IDLE_HOLD_LIMIT.as_secs() as usize;
+    let last = IDLE_HOLD_LIMIT.as_secs() as usize - 1;
     // Free space moves on that look, so it asks clean-up there.
     let fake = Fake::new(move |_, n| {
         scene(if n == last {
@@ -1042,6 +1112,7 @@ fn a_cancel_during_clean_up_says_nothing_more() {
     })
     .idle();
     fake.cancel_at_look.set(Some(last));
+    fake.slow_clean_up.set(Some((last, Duration::from_secs(5))));
     let events = fake.run();
     assert_eq!(fake.looks.get(), last + 1);
     assert!(

@@ -203,7 +203,7 @@ fn room_clip_elsewhere(
     )
 }
 
-/// A clip that can never fit its drive, even once the takes there render,
+/// A clip that can never fit its drive, even once the takes there are gone,
 /// records to another (#1489).
 pub fn room_clip_never_fits_elsewhere(
     clip: usize,
@@ -214,7 +214,7 @@ pub fn room_clip_never_fits_elsewhere(
 ) -> String {
     room_clip_elsewhere(
         clip,
-        &format!("can never fit on {from}, even once the takes there render"),
+        &format!("can never fit on {from}, even once the takes there are rendered and deleted"),
         to,
         needed,
         free,
@@ -262,7 +262,7 @@ pub fn room_clip_unreadable_elsewhere(
 /// to free room there (#1489): the batch holds rather than stopping.
 pub fn room_clip_waits_for_drive(clip: usize, from: &str, to: &str) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} can never fit on {from}, and no capture drive has room for it now; {to} will once the takes there render, so the batch holds and the clip records there then."
+        "[render-while-capturing] Clip {clip} can never fit on {from}, and no capture drive has room for it now; {to} will once takes there are rendered and deleted, so the batch holds and the clip records there then."
     )
 }
 
@@ -270,11 +270,11 @@ pub fn room_clip_waits_for_drive(clip: usize, from: &str, to: &str) -> String {
 /// another will once its takes render (#1489): the batch holds for it.
 pub fn room_clip_unreadable_waits_for_drive(clip: usize, from: &str, to: &str) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} was to record to {from}, which can't be read now, and no other capture drive has room for it now; {to} will once the takes there render, so the batch holds and the clip records there then."
+        "[render-while-capturing] Clip {clip} was to record to {from}, which can't be read now, and no other capture drive has room for it now; {to} will once takes there are rendered and deleted, so the batch holds and the clip records there then."
     )
 }
 
-/// No capture drive has room for a clip now or once renders finish (#1489):
+/// No capture drive has room for a clip now or once takes there go (#1489):
 /// `roomiest` is the drive with the most free, with what it has and what the
 /// clip needs there; `None` when every other drive is unreadable or failed for
 /// the clip.
@@ -285,7 +285,7 @@ pub fn room_clip_no_drive(
 ) -> String {
     match roomiest {
         Some((drive, free, needed)) => format!(
-            "[render-while-capturing] Clip {clip} can't record to {from}, and no other capture drive has room for it now or once its renders finish: the roomiest, {drive}, has {free} free and the clip needs {needed} there."
+            "[render-while-capturing] Clip {clip} can't record to {from}, and no other capture drive has room for it now or once takes there are rendered and deleted: the roomiest, {drive}, has {free} free and the clip needs {needed} there."
         ),
         None => format!(
             "[render-while-capturing] Clip {clip} can't record to {from}, and no other capture drive can take it."
@@ -322,11 +322,18 @@ pub fn room_holding_after_clip(
     )
 }
 
-/// Why a hold began: short, and the takes still to render there are
-/// expected to free the rest.
+/// Why a hold began: short, and the takes there (still to render, or kept
+/// until their room is needed) are expected to free the rest.
 pub fn room_hold_short_reclaimable(short: impl Display, reclaimable: impl Display) -> String {
-    format!("{short} short, and the takes there still to render should free {reclaimable}")
+    format!(
+        "{short} short, and the takes there should free {reclaimable} once rendered and deleted"
+    )
 }
+
+/// The holding line's reason for a clip waiting to be sent to a drive that
+/// has the free space (#1489): exports have claimed part of it, or the clip
+/// can't change drive at this moment.
+pub const ROOM_HOLD_NOT_SENT_YET: &str = "that much is free, but the clip can only be sent there once running exports leave it that room and the batch holds";
 
 /// The holding line's reason for a look that fits, which never begins a
 /// hold; worded rather than left blank should one ever reach the log.

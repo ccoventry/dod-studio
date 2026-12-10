@@ -493,14 +493,37 @@ impl ShortReport {
     }
 }
 
+/// The takes in the Destinations folders [`make_room`] may delete when a job
+/// needs their room, oldest first. Walks those folders. Blocking.
+pub(crate) fn deletable_takes(app: &AppHandle) -> Vec<PathBuf> {
+    let dirs = capture_dirs(&app.state::<SettingsManager>());
+    let busy = app.state::<RenderManager>().busy_take_keys();
+    native::hlcr::take_cleanup::finished_takes(&dirs, &busy)
+        .into_iter()
+        .map(|take| take.take_folder)
+        .collect()
+}
+
+/// What [`make_room`] would free by deleting the take at `folder`; `None`
+/// when the delete's own check refuses it.
+pub(crate) fn deletion_bytes(app: &AppHandle, folder: &Path) -> Option<u64> {
+    plan_take_deletion(folder, &capture_dirs(&app.state::<SettingsManager>()))
+        .ok()
+        .map(|plan| plan.size_bytes)
+}
+
 /// What a [`make_room`] call came to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MadeRoom {
     /// Nothing to do: the policy doesn't make room, the drives already had
     /// it, or their free space can't be read.
     Nothing,
     /// Takes were chosen and deleted (or the delete was cancelled midway).
-    Deleted,
+    Deleted {
+        /// The chosen takes that could not be deleted: room that didn't
+        /// come. Not one queued to render again meanwhile.
+        failed: Vec<PathBuf>,
+    },
     /// No deletion makes room.
     Short(Shortfall),
 }
@@ -638,6 +661,7 @@ pub(crate) fn make_room(
     };
 
     let total = chosen.len();
+    let mut failed = Vec::new();
     for (i, plan) in chosen.iter().enumerate() {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             log_markdown(&crate::messages::take_cleanup::take_cleanup_room_cancelled(
@@ -660,6 +684,9 @@ pub(crate) fn make_room(
         }
         stop_take_pictures(app, &plan.take_folder);
         let outcome = delete_take_permanently(&plan.take_folder, &dirs);
+        if outcome.is_err() {
+            failed.push(plan.take_folder.clone());
+        }
         done.record(why, AfterFinish::Delete, &plan.take_folder, outcome, |s| {
             session_in_use(app, s)
         });
@@ -676,7 +703,7 @@ pub(crate) fn make_room(
         );
     }
     done.emit(app);
-    MadeRoom::Deleted
+    MadeRoom::Deleted { failed }
 }
 
 #[cfg(test)]

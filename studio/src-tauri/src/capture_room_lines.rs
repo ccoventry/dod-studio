@@ -99,7 +99,7 @@ pub(super) fn holding_lines(clip: usize, own: &Path, check: &Check) -> [String; 
             clip,
             format_gb(check.needed_bytes),
             format_gb(check.free_bytes),
-            hold_reason(&check.decision),
+            hold_reason(check),
         ),
         crate::messages::capture::room_renders_first(&drive_label(check.folder(own))),
     ]
@@ -153,8 +153,13 @@ const TENTH_GB: u64 = 1_073_741_824 / 10;
 /// Why a hold began at the after-clip check, in words, for the holding line:
 /// the raw decision name read "CannotFit" for holds that went on seconds
 /// later (#1684).
-pub(super) fn hold_reason(decision: &RoomDecision) -> String {
-    match *decision {
+pub(super) fn hold_reason(check: &Check) -> String {
+    // Another drive with the free space: exports running there have claimed
+    // part of it, or the clip can't be sent there until the game holds.
+    if check.waiting_on.is_some() && check.free_bytes >= check.needed_bytes {
+        return crate::messages::capture::ROOM_HOLD_NOT_SENT_YET.to_string();
+    }
+    match check.decision {
         RoomDecision::Hold {
             short_bytes,
             reclaimable_bytes,
