@@ -141,10 +141,20 @@ describe("a row", () => {
     );
   });
 
-  it("leaves the batch cell empty when a batch changes nothing", () => {
+  it("gives the batch cell no value when a batch changes nothing", () => {
     const at = { value: "1", kind: "config", file: "config.cfg", line: 1 };
     const row = { ...rows[0], stated: [at], applies: at };
     expect(cells(rowHtml(row, true))[3]).toBe("");
+    // A batch command at the game's own value, or one that runs after the
+    // highlight, is only listed.
+    for (const also of [
+      { value: "1", kind: "initial" },
+      { value: "5", kind: "after", offsetSeconds: 1 },
+    ]) {
+      const cell = cells(rowHtml({ ...row, stated: [at, also] }, true))[3];
+      expect(cell.startsWith('<div class="setting-values-small">')).toBe(true);
+      expect(cell).toContain(`${also.value} (`);
+    }
   });
 
   it("flags a value none of the sources set as changed in the game", () => {
@@ -186,7 +196,7 @@ describe("a row", () => {
     expect(html).toContain(S.startSetsHidden("config.cfg, line 6"));
     const initial = { value: "", kind: "initial" };
     const inBatch = { ...live, stated: [initial], startSets: null, batchSets: initial };
-    expect(cells(rowHtml(inBatch, true))[3]).toBe("Initial Commands");
+    expect(cells(rowHtml(inBatch, true))[3]).toBe("Set by Initial Commands");
     // Nobody states it: that is said.
     const unstated = { ...live, stated: [], startSets: null };
     expect(rowHtml(unstated, true)).not.toContain(

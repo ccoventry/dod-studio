@@ -374,7 +374,7 @@ fn live_an_in_game_setting_counts_as_set_at_start_up() {
     };
     let row = attributed_to(pool(), None, "1");
     assert_eq!(kind(row.applies.as_ref()), Some("studioSettings"));
-    assert_eq!(kind(row.batch_sets.as_ref()), Some("initial"));
+    assert!(row.batch_sets.is_none());
     let row = attributed_to(pool(), None, "0");
     assert!(row.changed_in_game && row.applies.is_none());
 }
@@ -395,7 +395,9 @@ fn live_the_start_up_value_is_named_before_a_batch_command_at_the_same_value() {
     // No batch need have run: the config has.
     let both = attributed(&["100"], Some("100"), None, "100");
     assert_eq!(kind(both.applies.as_ref()), Some("config"));
-    assert_eq!(kind(both.batch_sets.as_ref()), Some("initial"));
+    // The batch command changes nothing, so it is only listed as stated.
+    assert!(both.batch_sets.is_none() && both.start_sets.is_none());
+    assert_eq!(both.stated.len(), 2);
     let after = attributed(&["0"], None, Some("0"), "0");
     assert_eq!(kind(after.applies.as_ref()), Some("config"));
     assert!(after.batch_sets.is_none() && after.start_sets.is_none());

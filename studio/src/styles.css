@@ -5362,7 +5362,6 @@ input.field-invalid { border-color: var(--danger-light); }
 
 .setting-values-changed {
   color: var(--warn-salmon);
-  font-size: 11px;
 }
 
 /* What a newly started game sets and other stated values, live (#478). */

@@ -893,7 +893,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       failed: (err) => `Asking the game failed: ${err}`,
     },
     LIVE_NOTE:
-      'Every setting the game has, defaults included. "Set by" is what set the value the game has now. "In a capture batch" is what the batch\'s commands change it to, empty when they don\'t.',
+      'Every setting the game has, defaults included. "Set by" is what set the value the game has now. "In a capture batch" is what the batch\'s commands have changed it to when a highlight records, empty when they don\'t change it.',
     FILES_NOTE:
       'Only settings your config files and DoD Studio\'s lists set (commands such as echo, say or connect are left out, but only the game can tell every command from a setting): a setting nobody sets keeps its default, and binds or the console can change any of them in the game.',
     NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
@@ -908,6 +908,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     COLUMN_SET_BY: 'Set by',
     COLUMN_ALSO: 'Also stated',
     COLUMN_BATCH: 'In a capture batch',
+    // For a hidden value, whose cell can only say what sets it.
+    batchSetsHidden: (where) => `Set by ${where}`,
     alsoStated: (stated) => `Also stated: ${stated}`,
     NOT_STATED: 'The game\'s default, or changed in the game',
     PROTECTED_VALUE: '(hidden: a password or protected setting)',
@@ -923,7 +925,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     startSetsHidden: (where) => `A newly started game sets it: ${where}`,
     shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
     notSettings: (names) =>
-      `Your configs or lists also name ${names.length} command(s) the game has no setting for (HLAE's mirv_ commands, echo, or a typo): ${names.join(', ')}`,
+      `Also in your configs or lists, but with no value to show here, because they are commands and not settings (like HLAE's mirv_fov), or the game doesn't know the name: ${names.join(', ')}`,
     failed: (err) => `Couldn't list the setting values: ${err}`,
   },
 };
