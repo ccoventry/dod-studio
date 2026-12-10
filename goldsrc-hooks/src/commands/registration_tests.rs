@@ -61,10 +61,11 @@ unsafe extern "C" fn fake_register_variable(
         value: default.parse().unwrap_or(0.0),
         next: std::ptr::null_mut(),
     }));
-    CVARS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((unsafe { text(name) }, cvar as usize, default));
+    CVARS.lock().unwrap_or_else(|e| e.into_inner()).push((
+        unsafe { text(name) },
+        cvar as usize,
+        default,
+    ));
     cvar
 }
 

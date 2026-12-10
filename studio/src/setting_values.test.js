@@ -10,10 +10,15 @@ import {
   sourceLabel,
   sourceNotes,
   rowHtml,
+  legendHtml,
 } from "./setting_values.js";
 import { STRINGS } from "./strings.js";
 
 const S = STRINGS.SETTING_VALUES;
+
+/** The views rows are drawn for, live and from files. */
+const LIVE = { live: true, defaultsOf: "preAnniversary" };
+const FILES = { live: false, defaultsOf: "preAnniversary" };
 
 const rows = [
   {
@@ -60,19 +65,29 @@ const rows = [
 ];
 
 describe("the filter", () => {
-  it("keeps only stated settings when asked, and matches names in any case", () => {
+  it("keeps every setting unless asked, and matches names in any case", () => {
+    const names = (filter) => visibleRows(rows, filter).map((r) => r.name);
+    expect(names({ onlyChanged: false, search: "" })).toHaveLength(4);
+    expect(names({ onlyChanged: false, search: "VOL" })).toEqual(["volume"]);
+    expect(visibleRows(null, { onlyChanged: false })).toEqual([]);
+  });
+
+  it("keeps only settings changed from their default when asked", () => {
+    const def = { value: "1", otherBuild: null };
+    const at = { value: "1", kind: "config", file: "config.cfg", line: 1 };
+    const row = (name, over) => ({ ...rows[0], name, ...over });
+    const all = [
+      row("changed", { default: def, differsFromDefault: true }),
+      row("at_default", { default: def, differsFromDefault: false }),
+      row("stated_at_default", { default: def, stated: [at] }),
+      // No default to compare with: kept only when something sets it.
+      row("unknown", { default: null }),
+      row("unknown_stated", { default: null, stated: [at] }),
+      row("hidden_stated", { protected: true, value: null, stated: [at] }),
+    ];
     expect(
-      visibleRows(rows, { onlyStated: true, search: "" }).map((r) => r.name),
-    ).toEqual(["hud_deathnotice_time", "password", "fps_max"]);
-    expect(visibleRows(rows, { onlyStated: false, search: "" })).toHaveLength(
-      4,
-    );
-    expect(
-      visibleRows(rows, { onlyStated: false, search: "VOL" }).map(
-        (r) => r.name,
-      ),
-    ).toEqual(["volume"]);
-    expect(visibleRows(null, { onlyStated: false })).toEqual([]);
+      visibleRows(all, { onlyChanged: true, search: "" }).map((r) => r.name),
+    ).toEqual(["changed", "unknown_stated", "hidden_stated"]);
   });
 });
 
@@ -88,7 +103,7 @@ describe("where the values came from", () => {
   it("says why a running game wasn't asked, and what the values cover", () => {
     expect(
       sourceNotes({ live: false, notLive: "notListening", gameDirFound: true }),
-    ).toEqual([S.NOT_LIVE.notListening, S.FILES_NOTE]);
+    ).toEqual([S.NOT_LIVE.notListening, S.FILES_NOTE, S.DEFAULTS_UNKNOWN]);
     for (const why of ["noPath", "unknownInstall", "otherInstall", "busy"]) {
       expect(typeof S.NOT_LIVE[why]).toBe("string");
       expect(
@@ -106,22 +121,46 @@ describe("where the values came from", () => {
       S.NOT_LIVE.failed("pipe broke"),
       S.NO_GAME_FOLDER,
       S.FILES_NOTE,
+      S.DEFAULTS_UNKNOWN,
     ]);
     expect(sourceNotes({ live: true, gameDirFound: true })).toEqual([
       S.LIVE_NOTE,
+      S.DEFAULTS_UNKNOWN,
     ]);
+  });
+
+  it("names the version of the game the defaults are of", () => {
+    for (const [build, name] of [
+      ["preAnniversary", "pre-Anniversary"],
+      ["anniversary", "25th Anniversary"],
+    ]) {
+      const notes = sourceNotes({ live: true, gameDirFound: true, defaultsOf: build });
+      expect(notes.at(-1)).toContain(name);
+    }
+  });
+
+  it("explains only the marks the view can have", () => {
+    const live = legendHtml(LIVE);
+    for (const text of [S.LEGEND_NOT_DEFAULT, S.LEGEND_CHANGED, S.LEGEND_OTHER_BUILD]) {
+      expect(live).toContain(text);
+    }
+    expect(legendHtml(FILES)).not.toContain(S.LEGEND_CHANGED);
+    expect(legendHtml({ live: true, defaultsOf: null })).not.toContain(
+      S.LEGEND_OTHER_BUILD,
+    );
   });
 });
 
-/** A row's four cells' HTML. */
+/** A row's five cells' HTML. */
 const cells = (html) =>
-  [...html.matchAll(/<td>(.*?)<\/td>/gs)].map((m) => m[1]);
+  [...html.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((m) => m[1]);
+const BLUE = "setting-values-not-default";
 
 describe("a row", () => {
   it("keeps what set the current value apart from what a batch changes it to", () => {
-    const html = rowHtml(rows[1], true);
+    const html = rowHtml(rows[1], LIVE);
     const setBy = "10 (movie.cfg, line 1)";
-    const [, , setByCell, batchCell] = cells(html);
+    const [, , , setByCell, batchCell] = cells(html);
     expect(setByCell).toBe(setBy);
     expect(batchCell.startsWith("555 (Initial Commands)<div")).toBe(true);
     expect(batchCell).toContain(S.alsoStated("6 (config.cfg, line 3)"));
@@ -131,12 +170,54 @@ describe("a row", () => {
     expect(html).not.toContain(S.CHANGED_IN_GAME);
   });
 
+  it("colours the name and the value only when the value isn't the default", () => {
+    const def = { value: "0.7", otherBuild: null };
+    for (const view of [LIVE, FILES]) {
+      const changed = rowHtml({ ...rows[0], default: def, differsFromDefault: true }, view);
+      expect(changed.split(BLUE)).toHaveLength(3);
+      expect(cells(changed)[2]).toBe("<code>0.7</code>");
+      const same = rowHtml({ ...rows[0], default: def, differsFromDefault: false }, view);
+      expect(same).not.toContain(BLUE);
+    }
+  });
+
+  it("says a default isn't known, or isn't shown for a hidden value, and colours neither", () => {
+    const unknown = rowHtml({ ...rows[0], default: null, differsFromDefault: false }, LIVE);
+    expect(cells(unknown)[2]).toContain(S.DEFAULT_NOT_KNOWN);
+    expect(unknown).not.toContain(BLUE);
+    const hidden = rowHtml({ ...rows[2], default: null, differsFromDefault: false }, LIVE);
+    expect(cells(hidden)[2]).toContain(S.DEFAULT_HIDDEN);
+    expect(hidden).not.toContain(BLUE);
+  });
+
+  it("marks a default the other version has another of, with both in the tooltip", () => {
+    const tooltip = 'title="pre-Anniversary: 2.5\n25th Anniversary: 2.2"';
+    const pre = { ...rows[0], default: { value: "2.5", otherBuild: "2.2" } };
+    const post = { ...rows[0], default: { value: "2.2", otherBuild: "2.5" } };
+    const inPre = cells(rowHtml(pre, LIVE))[2];
+    expect(inPre).toContain("<code>2.5</code> *");
+    expect(inPre).toContain(tooltip);
+    const inPost = cells(rowHtml(post, { live: true, defaultsOf: "anniversary" }))[2];
+    expect(inPost).toContain("<code>2.2</code> *");
+    expect(inPost).toContain(tooltip);
+    const alike = { ...rows[0], default: { value: "", otherBuild: null } };
+    expect(cells(rowHtml(alike, LIVE))[2]).toBe(`<code>${S.DEFAULT_EMPTY}</code>`);
+  });
+
+  it("says whether a value nobody states is the default, once that is known", () => {
+    const def = { value: "0.8", otherBuild: null };
+    const setBy = (over) => cells(rowHtml({ ...rows[0], ...over }, LIVE))[3].replaceAll("&#39;", "'");
+    expect(setBy({ default: def, differsFromDefault: false })).toContain(`>${S.AT_DEFAULT}<`);
+    expect(setBy({ default: def, differsFromDefault: true })).toContain(S.NOT_AT_DEFAULT);
+    expect(setBy({ default: null })).toContain(S.NOT_STATED);
+  });
+
   it("lists only the other stated values from files, unlabelled", () => {
     const [a, b, c] = ["1", "2", "3"].map((value, i) => ({
       value, kind: "config", file: "config.cfg", line: i + 1,
     }));
     const row = { ...rows[0], value: "3", stated: [a, b, c], applies: c };
-    expect(cells(rowHtml(row, false))[3]).toBe(
+    expect(cells(rowHtml(row, FILES))[4]).toBe(
       "1 (config.cfg, line 1)<br>2 (config.cfg, line 2)",
     );
   });
@@ -144,21 +225,21 @@ describe("a row", () => {
   it("gives the batch cell no value when a batch changes nothing", () => {
     const at = { value: "1", kind: "config", file: "config.cfg", line: 1 };
     const row = { ...rows[0], stated: [at], applies: at };
-    expect(cells(rowHtml(row, true))[3]).toBe("");
+    expect(cells(rowHtml(row, LIVE))[4]).toBe("");
     // A batch command at the game's own value, or one that runs after the
     // highlight, is only listed.
     for (const also of [
       { value: "1", kind: "initial" },
       { value: "5", kind: "after", offsetSeconds: 1 },
     ]) {
-      const cell = cells(rowHtml({ ...row, stated: [at, also] }, true))[3];
+      const cell = cells(rowHtml({ ...row, stated: [at, also] }, LIVE))[4];
       expect(cell.startsWith('<div class="setting-values-small">')).toBe(true);
       expect(cell).toContain(`${also.value} (`);
     }
   });
 
   it("flags a value none of the sources set as changed in the game", () => {
-    const html = rowHtml(rows[3], true);
+    const html = rowHtml(rows[3], LIVE);
     expect(cells(html)[1]).not.toContain(S.CHANGED_IN_GAME);
     expect(html.replaceAll("&#39;", "'")).toContain(S.CHANGED_IN_GAME);
     // Set by gives no other reason beside it.
@@ -168,10 +249,10 @@ describe("a row", () => {
   });
 
   it("says a config's value is a newly started game's, not a batch's", () => {
-    const html = rowHtml(rows[3], true);
+    const html = rowHtml(rows[3], LIVE);
     const stated = "100 (config.cfg, line 2)";
     // In small text, with no batch value before it.
-    expect(cells(html)[3]).toBe(
+    expect(cells(html)[4]).toBe(
       `<div class="setting-values-small">${S.startSets(stated)}</div>`,
     );
     // Not repeated as also stated.
@@ -180,9 +261,9 @@ describe("a row", () => {
 
   it("says a setting only a batch states is at its default until then", () => {
     const initial = { value: "5", kind: "initial" };
-    const html = rowHtml({ ...rows[0], stated: [initial], batchSets: initial }, true);
-    expect(cells(html)[2]).toContain(S.ONLY_A_BATCH);
-    expect(cells(html)[3]).toBe("5 (Initial Commands)");
+    const html = rowHtml({ ...rows[0], stated: [initial], batchSets: initial }, LIVE);
+    expect(cells(html)[3]).toContain(S.ONLY_A_BATCH);
+    expect(cells(html)[4]).toBe("5 (Initial Commands)");
     expect(html).not.toContain(S.NOT_STATED);
     expect(html).not.toContain(S.CHANGED_IN_GAME);
   });
@@ -190,16 +271,16 @@ describe("a row", () => {
   it("never says a password your configs set is not in your configs", () => {
     const at = { value: "", kind: "config", file: "config.cfg", line: 6 };
     const live = { ...rows[2], stated: [at], applies: null, startSets: at };
-    const html = rowHtml(live, true);
+    const html = rowHtml(live, LIVE);
     expect(html).toContain(S.HIDDEN_SOURCE);
     expect(html).not.toContain(S.NOT_STATED);
     expect(html).toContain(S.startSetsHidden("config.cfg, line 6"));
     const initial = { value: "", kind: "initial" };
     const inBatch = { ...live, stated: [initial], startSets: null, batchSets: initial };
-    expect(cells(rowHtml(inBatch, true))[3]).toBe("Set by Initial Commands");
+    expect(cells(rowHtml(inBatch, LIVE))[4]).toBe("Set by Initial Commands");
     // Nobody states it: that is said.
     const unstated = { ...live, stated: [], startSets: null };
-    expect(rowHtml(unstated, true)).not.toContain(
+    expect(rowHtml(unstated, LIVE)).not.toContain(
       S.HIDDEN_SOURCE,
     );
   });
@@ -208,7 +289,7 @@ describe("a row", () => {
     const html = rowHtml({ ...rows[0], value: 'a"b&c' });
     expect(html).toContain("<td><code>a&quot;b&amp;c</code></td>");
     expect(html.split("<tr>")).toHaveLength(2);
-    expect(html.split("<td>")).toHaveLength(5);
+    expect(html.split("<td>")).toHaveLength(6);
     expect(html).not.toContain('a"b&c');
   });
 
@@ -243,8 +324,8 @@ describe("a row", () => {
       batchSets: { value: "hunter2", kind: "before", offsetSeconds: 1 },
       startSets: { value: "hunter2", kind: "config", file: "a.cfg", line: 1 },
     };
-    for (const live of [true, false]) {
-      expect(rowHtml(leaking, live)).not.toContain("hunter2");
+    for (const view of [LIVE, FILES]) {
+      expect(rowHtml(leaking, view)).not.toContain("hunter2");
     }
   });
 

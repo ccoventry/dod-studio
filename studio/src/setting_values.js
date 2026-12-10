@@ -101,7 +101,8 @@ function defaultCell(row, build) {
   const S = STRINGS.SETTING_VALUES;
   const def = row.default;
   if (!def) {
-    return `<span class="setting-values-dim">${escapeHtml(S.DEFAULT_NOT_KNOWN)}</span>`;
+    const why = row.protected ? S.DEFAULT_HIDDEN : S.DEFAULT_NOT_KNOWN;
+    return `<span class="setting-values-dim">${escapeHtml(why)}</span>`;
   }
   const value = `<code>${escapeHtml(defaultText(def.value))}</code>`;
   if (def.otherBuild == null) return value;

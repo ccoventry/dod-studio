@@ -385,7 +385,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     IMPORT_CFG_BUTTON: 'Import Config...',
     SETTING_VALUES_BUTTON: 'Show Setting Values...',
     SETTING_VALUES_BUTTON_TITLE:
-      'Lists every setting, its value and where the value comes from: live from the game while one DoD Studio started is open, or from your config files when it is closed.',
+      'Lists every setting, its value, its default and where the value comes from: live from the game while one DoD Studio started is open, or from your config files when it is closed.',
     importedCfgToast: (n) => `Imported ${n} command(s) from the config.`,
     IMPORTED_CFG_EMPTY_TOAST: 'That config had no commands to import.',
     // Both lists on this tab are custom commands; only one is scheduled, so
@@ -909,6 +909,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     LEGEND_CHANGED: 'Orange: changed while the game is open.',
     LEGEND_OTHER_BUILD: '* The default is different in the other version of the game.',
     DEFAULT_NOT_KNOWN: 'Not known',
+    // A password's or protected setting's, which isn't compared.
+    DEFAULT_HIDDEN: 'Not shown',
     DEFAULT_EMPTY: '(empty)',
     defaultInBuild: (build, value) => `${build}: ${value}`,
     SEARCH_PLACEHOLDER: 'Filter by name',

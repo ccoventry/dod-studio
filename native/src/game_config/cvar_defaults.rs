@@ -84,11 +84,7 @@ impl CvarDefaults {
     /// `mod_dir`. Reads the two DLLs' headers; one that can't be read is a
     /// build that isn't known.
     pub fn for_install(hl_exe: &Path, mod_dir: Option<&Path>) -> Self {
-        let identity = |dll: &Path| {
-            crate::sys::pe::image_identity(dll)
-                .ok()
-                .map(Identity::from)
-        };
+        let identity = |dll: &Path| crate::sys::pe::image_identity(dll).ok().map(Identity::from);
         Self::for_dlls(
             identity(&hl_exe.with_file_name("hw.dll")),
             mod_dir.and_then(|dir| identity(&dir.join("cl_dlls").join("client.dll"))),
