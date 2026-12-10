@@ -3,8 +3,8 @@
 // How far a player walked (#448). The analysis gives each player
 // `travel: { distance, seconds }`: the summed steps between their positions
 // while alive and in the demo's snapshots, in world units, and how long they
-// were followed. Pure, so the web analyzer copies this file as it is and
-// Vitest pins it (player_travel.test.js).
+// were followed. Pure; the web analyzer shares it (#238) and Vitest
+// pins it (player_travel.test.js).
 
 import { unitsToMetres } from './kill_distance.js';
 
