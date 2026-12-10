@@ -39,7 +39,8 @@ export function sourceLabel(view) {
 }
 
 /** The lines under the heading: why a running game wasn't asked, what the
- *  values cover, and which version of the game the defaults are of. */
+ *  values cover, and which version of the game the defaults are of, and why the
+ *  `ds_` settings have none. */
 export function sourceNotes(view) {
   const S = STRINGS.SETTING_VALUES;
   const notes = [];
@@ -52,6 +53,10 @@ export function sourceNotes(view) {
   if (view.defaultsOf) notes.push(S.defaultsOf(S.BUILD[view.defaultsOf]));
   // With no game folder there is no version to know; that line says why.
   else if (view.gameDirFound) notes.push(S.DEFAULTS_UNKNOWN);
+  const hasStudioRow = (view.rows || []).some((r) => r.name.startsWith("ds_"));
+  if (!view.studioDefaultsKnown && hasStudioRow) {
+    notes.push(S.STUDIO_DEFAULTS_UNKNOWN);
+  }
   return notes;
 }
 

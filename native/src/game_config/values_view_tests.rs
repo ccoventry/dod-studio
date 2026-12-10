@@ -730,3 +730,32 @@ fn a_quoted_game_path_finds_the_configs_too() {
     assert!(values.game_dir_found);
     assert_eq!(row(&values.rows, "fps_max").value.as_deref(), Some("100"));
 }
+
+#[test]
+fn an_open_games_hook_is_the_loaded_one_and_a_closed_ones_the_file() {
+    let dll = std::path::Path::new("hook.dll");
+    let file = |_: &std::path::Path| Some(b"file".to_vec());
+    let loaded = |pid| (pid == 7).then(|| b"loaded".to_vec());
+    let read = |pid| hook_bytes(pid, Some(dll), loaded, file);
+    assert_eq!(read(Some(7)).as_deref(), Some(b"loaded".as_slice()));
+    // A loaded hook that can't be read is never made up for by the file.
+    assert_eq!(read(Some(8)), None);
+    assert_eq!(read(None).as_deref(), Some(b"file".as_slice()));
+    assert_eq!(hook_bytes(None, None, loaded, file), None);
+}
+
+#[test]
+fn a_closed_games_studio_defaults_are_those_of_the_hook_file() {
+    let (root, exe) = fake_game("hook_file");
+    std::fs::write(root.join("dod").join("config.cfg"), "ds_spec_match_pov 1\n").unwrap();
+    let dll = root.join("hook.dll");
+    let table = crate::game_config::cvar_defaults::DOD_STUDIO.as_bytes();
+    for (bytes, known) in [(table, true), (b"MZ old hook".as_slice(), false)] {
+        std::fs::write(&dll, bytes).unwrap();
+        let values = setting_values(&request(&exe), Some(&dll));
+        let pov = row(&values.rows, "ds_spec_match_pov");
+        assert_eq!(values.studio_defaults_known, known);
+        assert_eq!(pov.default.is_some(), known);
+        assert_eq!(pov.differs_from_default, known);
+    }
+}

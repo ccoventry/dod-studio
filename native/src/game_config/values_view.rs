@@ -124,6 +124,9 @@ pub struct SettingValues {
     /// The build whose defaults the rows carry; `None` when the install's
     /// `hw.dll` is one whose defaults aren't known.
     pub defaults_of: Option<GameBuild>,
+    /// The hook DLL in use is one whose `ds_` defaults are known: it holds
+    /// this Studio's table.
+    pub studio_defaults_known: bool,
     /// Sorted by name.
     pub rows: Vec<SettingValueRow>,
     /// Live only: names the configs or lists state that the game has no
@@ -443,13 +446,14 @@ pub fn setting_values(
         crate::sys::game_cvars::read_cvars,
     );
     let mut values = build(asked, view);
-    // A DLL that can't be read gives no `ds_` defaults: they say "Not known".
-    let hook = match values.pid {
-        Some(pid) => {
+    let hook = hook_bytes(
+        values.pid,
+        hook_dll,
+        |pid| {
             crate::sys::hook_build::loaded_hook_bytes(pid, crate::patch::batch_reuse::HOOK_DLL_NAME)
-        }
-        None => hook_dll.and_then(|dll| std::fs::read(dll).ok()),
-    };
+        },
+        |dll| std::fs::read(dll).ok(),
+    );
     let defaults = CvarDefaults::for_install(
         hl_exe(&request.game_path),
         game_mod_dir(&request.game_path).as_deref(),
@@ -457,7 +461,24 @@ pub fn setting_values(
     );
     add_defaults(&mut values.rows, &defaults);
     values.defaults_of = defaults.build;
+    values.studio_defaults_known = defaults.studio_known;
     values
+}
+
+/// The bytes of the hook DLL whose `ds_` defaults count: the one the game
+/// `pid` that answered has loaded, never the file, which can be another build
+/// by now; with no such game, the file a launch would use. `None` when it
+/// can't be read.
+fn hook_bytes(
+    pid: Option<u32>,
+    hook_dll: Option<&std::path::Path>,
+    read_loaded: impl FnOnce(u32) -> Option<Vec<u8>>,
+    read_file: impl FnOnce(&std::path::Path) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    match pid {
+        Some(pid) => read_loaded(pid),
+        None => hook_dll.and_then(read_file),
+    }
 }
 
 fn build(asked: Asked, view: Option<StatedForView>) -> SettingValues {

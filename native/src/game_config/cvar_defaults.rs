@@ -24,7 +24,7 @@ use crate::sys::engine_build::Identity;
 
 const ENGINE: &str = include_str!("cvar_defaults/engine.tsv");
 const CLIENT: &str = include_str!("cvar_defaults/client.tsv");
-const DOD_STUDIO: &str = include_str!("../../../goldsrc-hooks/cvar_defaults.tsv");
+pub(crate) const DOD_STUDIO: &str = include_str!("../../../goldsrc-hooks/cvar_defaults.tsv");
 
 /// The `client.dll` [`CLIENT`] was read from, the same file in both installs.
 const CLIENT_DLL: Identity = Identity {
@@ -100,6 +100,9 @@ pub struct CvarDefaults {
     /// The install's build; `None` when its `hw.dll` is neither the tables
     /// were read from, and then no engine setting has a default here.
     pub build: Option<GameBuild>,
+    /// The hook holds [`DOD_STUDIO`], so the `ds_` settings have defaults
+    /// here.
+    pub studio_known: bool,
     by_name: HashMap<&'static str, SettingDefault>,
     /// The engine settings only the other build has.
     not_in_build: HashSet<&'static str>,
@@ -141,6 +144,7 @@ impl CvarDefaults {
         }
         Self {
             build,
+            studio_known: hook_matches,
             by_name,
             not_in_build,
         }
@@ -313,6 +317,10 @@ mod tests {
         let known = |hook: Option<&[u8]>| {
             let nowhere = Path::new("Z:/no/such/hl.exe");
             let defaults = CvarDefaults::for_install(nowhere, None, hook);
+            assert_eq!(
+                defaults.studio_known,
+                defaults.get("ds_spec_match_pov").is_some()
+            );
             value(&defaults, "ds_spec_match_pov").map(str::to_string)
         };
         let this = [b"MZ code".as_slice(), DOD_STUDIO.as_bytes(), b"\0more"].concat();
@@ -322,6 +330,38 @@ mod tests {
         for other in [Some(changed.as_bytes()), Some(b"MZ old hook"), None] {
             assert_eq!(known(other), None);
         }
+    }
+
+    /// Without the table in the DLL every `ds_` default would say "Not
+    /// known", with no error anywhere. No test sees the built DLL, so the
+    /// whole source that puts it there is held.
+    #[test]
+    fn the_hook_source_bakes_the_table_into_the_dll() {
+        let code: Vec<&str> = include_str!("../../../goldsrc-hooks/src/cvar_defaults.rs")
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with("//"))
+            .collect();
+        assert_eq!(
+            code,
+            [
+                "#[unsafe(no_mangle)]",
+                "#[used]",
+                "pub static DODSTUDIO_CVAR_DEFAULTS: [u8; include_bytes!(\"../cvar_defaults.tsv\").len()] =",
+                "    *include_bytes!(\"../cvar_defaults.tsv\");",
+            ]
+        );
+        let lib: Vec<&str> = include_str!("../../../goldsrc-hooks/src/lib.rs")
+            .lines()
+            .collect();
+        let declared = lib
+            .iter()
+            .position(|line| *line == "mod cvar_defaults;")
+            .expect("goldsrc-hooks/src/lib.rs declares cvar_defaults");
+        assert!(
+            lib[declared - 1].starts_with("mod "),
+            "cvar_defaults is declared under `{}`",
+            lib[declared - 1]
+        );
     }
 
     #[test]

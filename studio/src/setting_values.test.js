@@ -138,6 +138,22 @@ describe("where the values came from", () => {
     }
   });
 
+  it("says why the ds_ settings have no default, when the list has one", () => {
+    const view = {
+      live: true,
+      gameDirFound: true,
+      defaultsOf: "preAnniversary",
+      rows: [{ name: "ds_spec_match_pov" }],
+    };
+    const notes = (over) => sourceNotes({ ...view, ...over });
+    const why = S.STUDIO_DEFAULTS_UNKNOWN;
+    expect(notes({ studioDefaultsKnown: false }).at(-1)).toBe(why);
+    expect(notes({ studioDefaultsKnown: true })).not.toContain(why);
+    expect(
+      notes({ studioDefaultsKnown: false, rows: [{ name: "volume" }] }),
+    ).not.toContain(why);
+  });
+
   it("says what else is blue than the user's own changes", () => {
     expect(S.LEGEND_NOT_DEFAULT_TITLE).toContain("geforce.cfg");
     expect(legendHtml(LIVE).replaceAll("&#39;", "'")).toContain(

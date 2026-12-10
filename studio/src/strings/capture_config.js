@@ -905,6 +905,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     defaultsOf: (build) => `The defaults are those of the version of the game this install has: ${build}.`,
     DEFAULTS_UNKNOWN:
       'DoD Studio doesn\'t know the defaults of the version of the game this install has, so most defaults aren\'t shown.',
+    STUDIO_DEFAULTS_UNKNOWN:
+      'The hook DLL in use isn\'t this DoD Studio\'s own, or can\'t be read, so the defaults of its ds_ settings aren\'t shown.',
     LEGEND_NOT_DEFAULT: 'Blue: changed from the default.',
     LEGEND_NOT_DEFAULT_TITLE:
       'By you, or by the game\'s own files: hw\\geforce.cfg changes a few on an NVIDIA card, and the 25th Anniversary version\'s controller.cfg the joystick settings.',
