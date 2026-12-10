@@ -43,8 +43,11 @@ import { hasWork } from './split_carry.js';
 import { fileNameOf } from './path_display.js';
 
 /** Seconds two kill times may differ by and still be the same kill. Every
- *  real piece/copy pair agrees to 0.0000 s; two different recordings' lone
- *  look-alike kills were 0.034 s and 0.099 s apart. */
+ *  real piece/copy pair agrees to 0.0000 s. A lone kill of two different
+ *  recordings can look alike closer than this (0.0056 s in a project of 444
+ *  demos, 176 of them HLTV), which is why one is never enough: see
+ *  MIN_SHARED_KILLS and isShortCutOf. studio/scripts/copy_survey.mjs
+ *  measures both. */
 export const KILL_TIME_TOLERANCE_SECONDS = 0.02;
 
 /** Kills two demos must share before they count as one recording, unless
@@ -224,11 +227,21 @@ function killsExact(inner, outer, at) {
  * Whether `demo` is a short cut of the demo it shares `shared` with: all its
  * highlights are in that one, each kill on the same frame and at the same
  * time to the last digit. Tells a cut too short to share MIN_SHARED_KILLS
- * (#1963). Over 478 real demos (35 recorders and HLTV, 25,800 highlight
- * kills) every kill two copies share has exactly the same time, and no two
- * different recordings had a kill of the same victim and weapon closer than
- * 0.108 s, or within 1 s of each other and closer than 50 frames. A cut whose
- * frames were renumbered isn't told, and stays.
+ * (#1963). A cut whose frames were renumbered isn't told, and stays.
+ *
+ * Measured with studio/scripts/copy_survey.mjs (2026-12-09) on two sets:
+ * - a game folder of 478 demos (427 POV by 35 recorders, 51 HLTV; 447
+ *   recordings, since test copies are among them; 26,158 highlight kills):
+ *   the 1,537 kills two copies share are all at exactly the same time, and
+ *   the closest look-alike in two different recordings is 0.108 s and, of
+ *   the 19 within 1 s, 50 frames apart. Among the 21 recorders with several
+ *   demos of one map, who alone could be hit in a POV demo: 0.108 s, 703 frames;
+ * - one player's project of 444 demos (268 POV, 176 HLTV; 428 recordings):
+ *   1,880 shared kills, all exact; 16 look-alikes, the closest 0.0056 s, and
+ *   50 frames apart at least.
+ * So neither has a false match. The rule can only change a demo with 1 or 2
+ * highlight kills: 1 of the 478 and 2 of the 444. It told all 12 cuts made
+ * from demos of the first set, and the two real 100-second cuts #1963 names.
  */
 function isShortCutOf(demo, shared) {
   return shared.exact && shared.highlights.size === demo.streaks.length;
