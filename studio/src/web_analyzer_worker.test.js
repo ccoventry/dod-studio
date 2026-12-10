@@ -114,6 +114,13 @@ describe('createAnalyzerClient', () => {
     made[0].onerror({ message: 'Failed to fetch wasm', preventDefault() {} });
     await expect(p).rejects.toBe('Failed to fetch wasm');
   });
+
+  it('a worker script that is gone (a page open across a deploy) says to reload', async () => {
+    const { made, make } = fakeWorkers();
+    const p = createAnalyzerClient(make).analyze({ name: 'a.dem' });
+    made[0].onerror({});
+    await expect(p).rejects.toContain('Reload the page');
+  });
 });
 
 describe('createProgressThrottle', () => {

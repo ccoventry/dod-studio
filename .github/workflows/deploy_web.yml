@@ -2,14 +2,10 @@ name: Deploy Web App to GitHub Pages
 
 on:
   push:
+    # No `paths`: main only moves on a release, and the site is built from the
+    # parser crates, Studio's report modules (#238), both lockfiles and more. A
+    # list that misses one leaves the old site up with nothing failing.
     branches: [main]
-    paths:
-      - 'web-analyzer/**'
-      - 'analysis/**'
-      - 'dod/**'
-      - 'dem-patch/**'
-      - 'lock-recover/**'
-      - '.github/workflows/deploy_web.yml'
   workflow_dispatch:
 
 permissions:
@@ -56,13 +52,35 @@ jobs:
           wasm-bindgen --target web --out-dir web-analyzer/www/pkg \
             target/wasm32-unknown-unknown/release/web_analyzer.wasm
 
+      # The page imports Studio's report modules, so Vite bundles the two into
+      # web-analyzer/dist (studio/vite.config.web.js). The steps from here to
+      # the site test are ci.yml's "Web analyzer and Python" job's.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: studio/package-lock.json
+
+      - name: Build the site
+        working-directory: studio
+        run: |
+          npm ci
+          npm run build:web
+
+      # The built files on a real demo, before they replace the live site.
+      - name: Test the built site
+        working-directory: studio
+        run: |
+          npx playwright install --only-shell chromium
+          npm run test:web
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
       - name: Upload Artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: './web-analyzer/www'
+          path: './web-analyzer/dist'
 
       - name: Deploy to GitHub Pages
         id: deployment
