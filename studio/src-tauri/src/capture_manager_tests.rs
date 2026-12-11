@@ -81,6 +81,7 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
                 ramped_gaps: 0,
                 plan: None,
                 planned_bytes: None,
+                route_link: None,
             })
             .collect(),
         capture_fps: 120,
@@ -149,6 +150,7 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
                     ramped_gaps: 0,
                     plan,
                     planned_bytes: None,
+                    route_link: None,
                 },
             )
             .collect(),
@@ -633,6 +635,7 @@ fn cut_short_manifest(order: &[(&str, usize)]) -> CaptureManifest {
                 ramped_gaps: 0,
                 plan: None,
                 planned_bytes: None,
+                route_link: None,
             })
             .collect(),
         capture_fps: 300,

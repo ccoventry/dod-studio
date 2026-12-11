@@ -276,6 +276,14 @@ pub struct CaptureBlock {
     /// never "needs nothing" (#1613).
     #[serde(skip)]
     pub planned_bytes: Option<u64>,
+    /// The folder link beside `hl.exe` this block's take is written through
+    /// when the batch routes each clip through its own (#1489,
+    /// `builder::live_routes`). It starts at the planned drive; Studio points
+    /// it at another capture drive only when the clip can never fit there or
+    /// the batch holds for its room, and `take_folder` follows. `None` when
+    /// the block writes through its drive's `_route_<N>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_link: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone)]

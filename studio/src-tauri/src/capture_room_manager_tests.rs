@@ -17,6 +17,7 @@ fn block(start: i32, stop: i32) -> CaptureBlock {
         ramped_gaps: 0,
         plan: None,
         planned_bytes: None,
+        route_link: None,
     }
 }
 
@@ -78,13 +79,13 @@ fn a_partial_take_is_never_counted_on_to_free_space() {
     };
     assert!(matches!(decide(&inputs), RoomDecision::CannotFit { .. }));
     assert_eq!(
-        partial_note(5 * GB, 1),
+        lines::partial_note(5 * GB, 1),
         format!(
             " ({} of the drive is 1 partial take kept for you to check, which Studio never deletes)",
             format_gb(5 * GB)
         )
     );
-    assert_eq!(partial_note(0, 0), "");
+    assert_eq!(lines::partial_note(0, 0), "");
 
     // A take that never settled is in neither list.
     state.settling = 1;
@@ -317,7 +318,10 @@ fn check(needed_bytes: u64, free_bytes: u64) -> Check {
         free_bytes,
         next_clip_bytes: 0,
         writing_bytes: 0,
+        reclaimable_bytes: 0,
         finished_takes: 0,
+        waiting_on: None,
+        kept_uncounted: false,
     }
 }
 
@@ -437,13 +441,82 @@ fn a_hold_line_is_stale_only_with_no_watch_running() {
     assert!(state.hold_line_is_stale());
 }
 
+/// A check on S:, which a clip planned on R: waits for (#1489).
+fn waiting_on_s(needed_bytes: u64, free_bytes: u64) -> Check {
+    Check {
+        waiting_on: Some(OtherDrive {
+            folder: PathBuf::from(r"S:\s\b1"),
+            volume: "s".into(),
+        }),
+        ..check(needed_bytes, free_bytes)
+    }
+}
+
+/// #1489: a hold for another drive's room names that drive beside its
+/// figures in every line and stop text, never the clip's own.
+#[test]
+fn a_hold_for_another_drive_names_that_drive_everywhere() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    let blocks = three_drives();
+    let own = &blocks[1].folder;
+    let there = waiting_on_s(20 * GB, 16 * GB);
+    let [_, first] = holding_lines(2, own, &there);
+    assert_eq!(first, crate::messages::capture::room_renders_first("S:"));
+    assert_eq!(room_look(&there, own).drive, "S:");
+    let why = Stuck::Idle {
+        short_bytes: 4 * GB,
+    };
+    assert_eq!(
+        stuck_reason(2, own, &there, why),
+        crate::messages::capture::room_idle_reason(2, "S:", format_gb(4 * GB))
+    );
+    assert_eq!(there.volume("r"), "s");
+    // Its own drive's check names its own.
+    let here = check(20 * GB, 16 * GB);
+    let [_, first] = holding_lines(2, own, &here);
+    assert_eq!(first, crate::messages::capture::room_renders_first("R:"));
+    assert_eq!(room_look(&here, own).drive, "R:");
+    assert_eq!(here.volume("r"), "r");
+}
+
+/// #1489: take clean-up is asked for room on the drive the hold waits for.
+#[test]
+fn take_clean_up_is_asked_on_the_drive_the_hold_waits_for() {
+    let dir = crate::test_support::Scratch::new("room_space_need");
+    let (own, other) = (dir.path().join("own"), dir.path().join("other"));
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let mut asked = check(2, 1);
+    assert_eq!(
+        space_need(&asked, &own.join("b1")).targets,
+        vec![own.clone()]
+    );
+    asked.waiting_on = Some(OtherDrive {
+        folder: other.join("b1"),
+        volume: "o".into(),
+    });
+    assert_eq!(space_need(&asked, &own.join("b1")).targets, vec![other]);
+}
+
+/// The partial takes a stop text counts are those on the drive it names.
+#[test]
+fn partial_takes_are_counted_on_the_drive_named() {
+    let blocks = three_drives();
+    let partial = [(0, 5), (1, 7), (2, 11), (2, 13)];
+    let on = |i: usize| partial_on(&blocks, &partial, &blocks[i].volume);
+    assert_eq!(on(1), lines::partial_note(7, 1));
+    assert_eq!(on(2), lines::partial_note(24, 2));
+    assert_eq!(partial_on(&blocks, &partial, "none"), "");
+}
+
 #[test]
 fn a_stuck_hold_gives_the_reason_for_how_it_is_stuck() {
     const GB: u64 = 1024 * 1024 * 1024;
     assert_eq!(
         stuck_reason(
             3,
-            "F:",
+            Path::new(r"F:\s\b2"),
+            &check(2, 1),
             Stuck::CannotFit {
                 short_bytes: 4 * GB
             }
@@ -453,7 +526,8 @@ fn a_stuck_hold_gives_the_reason_for_how_it_is_stuck() {
     assert_eq!(
         stuck_reason(
             3,
-            "F:",
+            Path::new(r"F:\s\b2"),
+            &check(2, 1),
             Stuck::Idle {
                 short_bytes: 4 * GB
             }
@@ -471,7 +545,7 @@ fn a_stuck_hold_never_says_it_needs_nothing() {
             Stuck::CannotFit { short_bytes },
             Stuck::Idle { short_bytes },
         ] {
-            let line = stuck_reason(7, "G:", why);
+            let line = stuck_reason(7, Path::new(r"G:\s\b6"), &check(2, 1), why);
             assert!(!line.contains("0.0 GB"), "{line}");
             assert!(line.contains("0.1 GB"), "{line}");
         }
@@ -483,7 +557,13 @@ fn a_stuck_hold_never_says_it_needs_nothing() {
 #[test]
 fn the_holding_line_words_why_it_holds() {
     const GB: u64 = 1024 * 1024 * 1024;
-    let hold = hold_reason(&RoomDecision::Hold {
+    let reason = |decision| {
+        hold_reason(&Check {
+            decision,
+            ..check(2, 1)
+        })
+    };
+    let hold = reason(RoomDecision::Hold {
         short_bytes: GB,
         reclaimable_bytes: 3 * GB,
     });
@@ -491,14 +571,42 @@ fn the_holding_line_words_why_it_holds() {
         hold,
         crate::messages::capture::room_hold_short_reclaimable("1.0 GB", "3.0 GB")
     );
-    let past = hold_reason(&RoomDecision::CannotFit {
+    // No render has finished to price the takes by: no "should free 0.0 GB".
+    let unpriced = reason(RoomDecision::Hold {
+        short_bytes: GB,
+        reclaimable_bytes: 0,
+    });
+    assert_eq!(
+        unpriced,
+        crate::messages::capture::room_hold_short_unpriced("1.0 GB")
+    );
+    let past = reason(RoomDecision::CannotFit {
         short_bytes: 2 * GB,
     });
     assert_eq!(
         past,
         crate::messages::capture::room_hold_short_past_takes("2.0 GB")
     );
-    for line in [hold, past, hold_reason(&RoomDecision::Continue)] {
+    // "Only when space is needed": the takes it leaves out count next.
+    let before_kept = hold_reason(&Check {
+        decision: RoomDecision::CannotFit {
+            short_bytes: 2 * GB,
+        },
+        kept_uncounted: true,
+        ..check(2, 1)
+    });
+    assert_eq!(
+        before_kept,
+        crate::messages::capture::room_hold_short_before_kept("2.0 GB")
+    );
+    assert!(before_kept.contains("finished takes kept there"));
+    for line in [
+        hold,
+        unpriced,
+        past,
+        before_kept,
+        reason(RoomDecision::Continue),
+    ] {
         let full =
             crate::messages::capture::room_holding_after_clip(2, "17.1 GB", "16.3 GB", &line);
         assert!(
@@ -507,6 +615,28 @@ fn the_holding_line_words_why_it_holds() {
         );
         assert!(!full.contains("Continue"), "{full}");
     }
+}
+
+/// #1489: the clip waits for a drive that has the free space (exports claimed
+/// it, or the clip can't be sent yet): no figure is made up for what it is
+/// short or what takes there will free.
+#[test]
+fn a_hold_for_a_drive_with_the_free_space_names_no_shortfall() {
+    let there = Check {
+        decision: RoomDecision::Hold {
+            short_bytes: 0,
+            reclaimable_bytes: 0,
+        },
+        waiting_on: Some(OtherDrive {
+            folder: PathBuf::from("e/s/b1"),
+            volume: "e".into(),
+        }),
+        ..check(1, 2)
+    };
+    assert_eq!(
+        hold_reason(&there),
+        crate::messages::capture::ROOM_HOLD_NOT_SENT_YET
+    );
 }
 
 /// #1613: an unplanned take has no planned figure to learn a share against:
@@ -735,4 +865,22 @@ fn the_room_watch_stops_only_a_running_batch_nobody_cancelled() {
     assert!(stop_allowed(false, &AtomicBool::new(false)));
     assert!(!stop_allowed(true, &AtomicBool::new(false)));
     assert!(!stop_allowed(false, &AtomicBool::new(true)));
+}
+
+/// A batch stopped for room: a clip with a link of its own already looked at
+/// every capture drive (#1489), so the stop text doesn't say a new plan
+/// will find one; a clip on its drive's link still does.
+#[test]
+fn the_stop_text_says_a_new_plan_helps_only_for_a_clip_without_a_link() {
+    let mut block = room_blocks(&[block(0, 100)]).remove(0);
+    block.link = None;
+    assert_eq!(
+        stop_hint(&block),
+        crate::messages::capture::ROOM_REPLAN_HINT
+    );
+    block.link = Some(PathBuf::from("game/_take_x"));
+    assert_eq!(
+        stop_hint(&block),
+        crate::messages::capture::ROOM_NO_DRIVE_HINT
+    );
 }
