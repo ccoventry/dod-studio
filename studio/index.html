@@ -2252,15 +2252,17 @@
         <p class="setting-values-source"></p>
         <div class="setting-values-notes"></div>
         <div class="setting-values-controls">
-          <label><input type="checkbox" id="setting-values-only-stated" /> <span data-str="SETTING_VALUES.ONLY_STATED_LABEL">Only settings my configs or DoD Studio's lists set</span></label>
+          <label data-str-title="SETTING_VALUES.ONLY_CHANGED_TITLE"><input type="checkbox" id="setting-values-only-changed" /> <span data-str="SETTING_VALUES.ONLY_CHANGED_LABEL">Only settings changed from their default</span></label>
           <input type="text" id="setting-values-search" data-str-placeholder="SETTING_VALUES.SEARCH_PLACEHOLDER" placeholder="Filter by name" style="width: 200px;" />
         </div>
+        <div class="setting-values-legend"></div>
         <div class="setting-values-table-wrap">
           <table class="setting-values-table">
             <thead>
               <tr>
                 <th data-str="SETTING_VALUES.COLUMN_SETTING">Setting</th>
                 <th class="setting-values-col-value" data-str="SETTING_VALUES.COLUMN_VALUE">Value</th>
+                <th data-str="SETTING_VALUES.COLUMN_DEFAULT">Default</th>
                 <th data-str="SETTING_VALUES.COLUMN_SET_BY">Set by</th>
                 <th class="setting-values-col-other" data-str="SETTING_VALUES.COLUMN_ALSO">Also stated</th>
               </tr>

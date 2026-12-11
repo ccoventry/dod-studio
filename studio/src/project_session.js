@@ -56,7 +56,9 @@ const UPDATE_TOAST_MS = 12000;
  *   can't be replaced now and returns true. onStatusChange() redraws the
  *   tables after highlights' status changed without a click (#1345).
  *   getDemoGroups()/setDemoGroups(raw): the demo groups' decisions
- *   (demo_groups.js, #1646).
+ *   (demo_groups.js, #1646). offerCopies() from queue_covered_demos.js asks
+ *   about demos that are copies of others, and getKeptCopies()/
+ *   setKeptCopies(raw) are the ones the user kept (#1963).
  */
 export function createProjectSession({
   getDemos,
@@ -77,6 +79,9 @@ export function createProjectSession({
   onStatusChange = () => {},
   getDemoGroups = () => undefined,
   setDemoGroups = () => {},
+  offerCopies = async () => {},
+  getKeptCopies = () => undefined,
+  setKeptCopies = () => {},
 }) {
   // The project session file last loaded or saved in this window, if any —
   // once set, "Save Session" writes straight back to it instead of asking
@@ -97,6 +102,9 @@ export function createProjectSession({
   // changes" prompt on window close. Cleared by saveProjectSession() and
   // Load Session; set by markProjectDirty() at every mutation site.
   let hasUnsavedChanges = false;
+  // Counts the saves, loads and new sessions, so noteSaved can tell that the
+  // file it noted is still the one the project was last the same as.
+  let fileCount = 0;
   // "Opening the project…", then the search for its missing demos, on the
   // queue's line (#958).
   const openProgress = createProjectOpenProgress();
@@ -157,6 +165,23 @@ export function createProjectSession({
     changeCount += 1;
     hasUnsavedChanges = true;
     updateSessionFileIndicator();
+  }
+
+  /**
+   * For a change that may undo itself (a scan whose demos are all left out,
+   * #1963). Returns `takeBack(marks)`: puts back the saved state noted here
+   * when `marks` markProjectDirty() calls, the caller's own, are the only ones
+   * since. Anything else marked, saved, loaded or started meanwhile leaves
+   * the project as it is.
+   */
+  function noteSaved() {
+    const wasSaved = !hasUnsavedChanges;
+    const [changes, files] = [changeCount, fileCount];
+    return (marks) => {
+      if (!wasSaved || fileCount !== files || changeCount !== changes + marks) return;
+      hasUnsavedChanges = false;
+      updateSessionFileIndicator();
+    };
   }
 
   // The project's record of its rendered videos (#1264): kept current as
@@ -256,6 +281,8 @@ export function createProjectSession({
         review: getReviewSettings(),
         // Which split halves to keep as one (#1646); left out when none.
         demoGroups: getDemoGroups(),
+        // Copies of other demos the user chose to keep (#1963); left out when none.
+        keptCopies: getKeptCopies(),
         // Kept for older-file/older-version compatibility — nothing on the
         // reading side branches on it any more (Quick-Clip mode is gone).
         mode: 'workspace'
@@ -266,6 +293,7 @@ export function createProjectSession({
       currentSessionPath = filePath;
       // A mark that landed during the write isn't in the file.
       hasUnsavedChanges = changeCount !== changesInThisSave;
+      fileCount += 1;
       updateSessionFileIndicator();
       logFrontendEvent(projectSavedLine(filePath, getDemos().length));
       if (!quiet) {
@@ -411,6 +439,7 @@ export function createProjectSession({
       if (newerNoticePending) logFrontendEvent(projectNewerLine(selected, opened.schema, Object.keys(opened.unknownKeys).length));
       currentSessionPath = selected;
       hasUnsavedChanges = false;
+      fileCount += 1;
       updateSessionFileIndicator();
       if (!quiet) onProjectFile(selected);
       // Load Session is reachable from any tab (#122) — jump to Studio
@@ -442,6 +471,7 @@ export function createProjectSession({
       setReviewSettings(data.review);
       // A project saved before #1646 has no `demoGroups`: nothing decided.
       setDemoGroups(data.demoGroups);
+      setKeptCopies(data.keptCopies);
       if (data.demos) {
         // timeline_string is a derived field, saved as a convenience
         // snapshot rather than the source of truth — recompute it from
@@ -466,6 +496,9 @@ export function createProjectSession({
         // After the missing check: a demo it relocates can be rescanned,
         // one still missing can't.
         if (rescanOffer) await offerRescan();
+        // After both: copies are told by a current scan, and one whose file
+        // is missing stands in for nothing.
+        if (!quiet) await offerCopies();
       }
       refreshTeamsPane();
       // In the background: the project is usable while the take folders answer.
@@ -483,7 +516,9 @@ export function createProjectSession({
     // Not for a quiet open (Rescan Recent Sessions, #1663): the question would
     // stop the batch, and a switch renames the session it is about to save.
     // The session reopened at the end still asks.
-    if (!quiet) await switchToDodstudio(selected);
+    // Nor once another project was opened while this one's questions were up:
+    // the switch would point that one's saves at this file.
+    if (!quiet && currentSessionPath === selected) await switchToDodstudio(selected);
     return true;
   }
 
@@ -522,8 +557,10 @@ export function createProjectSession({
     setProjectTeams(emptyProjectTeams());
     setReviewSettings(null);
     setDemoGroups(null);
+    setKeptCopies(null);
     refreshTeamsPane();
     hasUnsavedChanges = false;
+    fileCount += 1;
     updateSessionFileIndicator();
     if (quiet) return;
     logFrontendEvent(NEW_SESSION_LINE);
@@ -582,6 +619,7 @@ export function createProjectSession({
 
   return {
     markProjectDirty,
+    noteSaved,
     saveProjectSession,
     needsSavePrompt,
     requestUnsavedChangesConfirmation,

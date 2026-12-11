@@ -1,175 +1,5 @@
-/* ── Absolute CSS reset — overrides Vite/browser defaults ─────────────────── */
-/* Must appear before any other rules so specificity is established early.    */
-
-/* Remove Vite's injected link styling that shows blue underlined anchors. */
-a, a:visited, a:hover, a:active {
-  color: inherit;
-  text-decoration: none;
-}
-
-/* Prevent browsers from applying their UA button styles which Vite doesn't
-   fully suppress in dev-mode (Chromium applies a system font and border). */
-button, input, select, textarea {
-  font-family: inherit;
-  font-size: inherit;
-  color: inherit;
-  appearance: none;
-  -webkit-appearance: none;
-}
-
-/* Checkboxes/radios need their native control box + checkmark — the reset
-   above strips it entirely with nothing to replace it, leaving an invisible
-   (but still clickable) hit area. Re-enable native rendering and theme it. */
-input[type="checkbox"], input[type="radio"] {
-  appearance: auto;
-  -webkit-appearance: auto;
-  accent-color: var(--primary-accent);
-  width: 14px;
-  height: 14px;
-  cursor: pointer;
-}
-
-/* Vite's index.css resets line-height to 1 which collapses egui-style rows. */
-html {
-  line-height: 1.4;
-}
-
-/* ── Layout / Box model reset ─────────────────────────────────────────────── */
-
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-:root {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--text);
-  background-color: var(--bg-dark);
-
-  --bg-dark: #121212;
-  --bg-panel: #1e1e1e;
-  --bg-card: #252525;
-  --bg-input: #181818;
-  --border-color: #383838;
-  --border-accent: #555555;
-  --primary-accent: #2b5c8f;
-  --primary-hover: #3772b0;
-  --text-muted: #888888;
-  --text: #d0d0d0;
-
-  /* Colour tokens: every colour the UI paints, by role (#49). A theme sets these. */
-  /* Text */
-  --text-strong: #ffffff;
-  --text-emphasis: #eeeeee;
-  --text-bright: #e0e0e0;
-  --text-soft: #dddddd;
-  --text-secondary: #cccccc;
-  --text-subtle: #aaaaaa;
-  --text-quiet: #999999;
-  --text-faint: #666666;
-  --text-dim: #555555;
-  --text-on-light: #111111;
-  /* Surfaces */
-  --surface-black: #000000;
-  --surface-sunken: #141414;
-  --surface-well: #161616;
-  --surface-inset: #1a1a1a;
-  --surface-subrow: #1b1b1b;
-  --surface-row: #1c1c1c;
-  --surface-control: #222222;
-  --surface-raised: #2a2a2a;
-  --surface-menu: #2b2c30;
-  --surface-hover: #383838;
-  --surface-active: #444444;
-  /* Borders */
-  --border-faint: #282828;
-  --border-soft: #333333;
-  --border-mid: #444444;
-  /* Accent and info blues */
-  --accent-line: #4a82bd;
-  --info: #4a86c5;
-  --link: #4a90e2;
-  --accent-alt: #4a90d9;
-  --info-bright: #2196f3;
-  --info-light: #64b5f6;
-  --focus: #64a0ff;
-  --info-border: #2f4a68;
-  --purple: #ce93d8;
-  --cyan: #26c6da;
-  --sky: #7ec8e3;
-  /* Success greens */
-  --ok: #4caf50;
-  --ok-setup: #4caf7a;
-  --ok-light: #66bb6a;
-  --ok-lighter: #81c784;
-  --ok-update: #5fb85f;
-  --ok-bright: #8ade75;
-  --ok-steady: #7fc77f;
-  --ok-pattern: #3ea86b;
-  --ok-pattern-dim: #2f6b47;
-  --ok-border: #2e5a42;
-  --ok-vivid: #22c55e;
-  --ok-keep: #8fd18f;
-  /* Errors */
-  --danger: #f44336;
-  --danger-light: #ef5350;
-  --danger-bright: #ef4444;
-  --danger-hot: #ff5555;
-  --danger-soft: #e07a5f;
-  --danger-coral: #ff6b6b;
-  --danger-rose: #e57373;
-  --danger-chat: #dc3232;
-  --danger-pale: #ff9999;
-  /* Warnings */
-  --warn: #ffb74d;
-  --warn-gold: #fbbf24;
-  --warn-amber: #d9a441;
-  --warn-orange: #ffa726;
-  --warn-deep: #ff9800;
-  --warn-sand: #e0b050;
-  --warn-ochre: #e0a040;
-  --warn-border: #6b5226;
-  --warn-salmon: #ff8a5c;
-  --warn-yellow: #ffdd00;
-  --warn-lime: #d5e34f;
-  --warn-note: #f0c060;
-  --warn-note-bg: #2a2410;
-  --warn-note-border: #b58900;
-  --warn-note-text: #e8dcb0;
-  --warn-cancelled: #ffeb3b;
-  --warn-mark: #ffd54f;
-  --system-tag: #c89650;
-  /* Translucent overlays */
-  --shade-30: rgba(0, 0, 0, 0.3);
-  --shade-40: rgba(0, 0, 0, 0.4);
-  --shade-50: rgba(0, 0, 0, 0.5);
-  --shade-60: rgba(0, 0, 0, 0.6);
-  --scrim: rgba(0, 0, 0, 0.8);
-  --wash-03: rgba(255, 255, 255, 0.03);
-  --wash-04: rgba(255, 255, 255, 0.04);
-  --wash-05: rgba(255, 255, 255, 0.05);
-  --wash-06: rgba(255, 255, 255, 0.06);
-  --wash-08: rgba(255, 255, 255, 0.08);
-  --wash-12: rgba(255, 255, 255, 0.12);
-  --wash-15: rgba(255, 255, 255, 0.15);
-  --text-on-dark-55: rgba(255, 255, 255, 0.55);
-  --wash-70: rgba(255, 255, 255, 0.7);
-  --accent-wash-35: rgba(43, 92, 143, 0.35);
-  --accent-wash-30: rgba(43, 92, 143, 0.3);
-  --ok-update-wash-12: rgba(95, 184, 95, 0.12);
-  --ok-update-wash-25: rgba(95, 184, 95, 0.25);
-  --warn-gold-wash-12: rgba(251, 191, 36, 0.12);
-  --warn-gold-wash-15: rgba(251, 191, 36, 0.15);
-  --warn-gold-line: rgba(251, 191, 36, 0.4);
-  --info-light-wash: rgba(100, 181, 246, 0.12);
-  --purple-wash: rgba(206, 147, 216, 0.12);
-  --focus-line: rgba(100, 160, 255, 0.5);
-  --focus-wash: rgba(100, 160, 255, 0.08);
-  --keep-wash: rgba(90, 200, 120, 0.1);
-}
+@import './base.css';
+@import './analyzer_report.css';
 
 body {
   height: 100vh;
@@ -731,20 +561,6 @@ html.picking-path * {
   background: var(--surface-inset);
 }
 
-/* egui Panel Styling */
-.egui-panel {
-  background: var(--bg-panel);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 10px;
-}
-
-.panel-header {
-  margin-bottom: 8px;
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 6px;
-}
-
 /* The Master Demo Queue's filters, a row of their own under its toolbar (#127). */
 .queue-filter-row {
   display: flex;
@@ -771,12 +587,6 @@ html.picking-path * {
   opacity: 0.45;
 }
 
-.panel-header h2, .panel-header h3 {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
 /* The Demo Analyzer's Cache all, beside the Demos title (#569). */
 .analyzer-cache-controls {
   display: flex;
@@ -786,18 +596,6 @@ html.picking-path * {
 
 .analyzer-cache-bar {
   width: 120px;
-}
-
-.flex-between {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  /* Let the two sides drop to their own row when they don't both fit,
-   * rather than fighting over one row and squeezing/overlapping — a
-   * squeeze-to-fit approach here previously collapsed the Highlight
-   * Details title to zero width instead of actually wrapping. */
-  flex-wrap: wrap;
-  row-gap: 6px;
 }
 
 /* Highlight Details' title can carry a full demo filename. On the rare
@@ -840,26 +638,12 @@ html.picking-path * {
   color: var(--text-secondary);
 }
 
-input[type="text"], input[type="number"], input[type="search"], select {
-  background: var(--bg-input);
-  color: var(--text-strong);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 4px 8px;
-  font-size: 12px;
-  outline: none;
-}
-
-input[type="text"]:focus, input[type="number"]:focus, input[type="search"]:focus, select:focus {
-  border-color: var(--primary-accent);
-}
-
 /* The map search: wide enough for a pattern, placeholder included. */
 #hd-maps-search {
   min-width: 18em;
 }
 
-/* The bare `appearance: none` reset above doesn't reliably suppress the
+/* The bare `appearance: none` reset in base.css doesn't reliably suppress the
    native up/down spin buttons on number inputs across Chromium/WebView2
    versions — they can still appear on hover, overlapping the value itself
    in narrow inputs like the Kill Range columns. The spin-button
@@ -873,19 +657,6 @@ input[type="number"]::-webkit-inner-spin-button {
 input[type="number"] {
   appearance: textfield;
   -moz-appearance: textfield;
-}
-
-/* Custom dropdown chevron — the global `appearance: none` reset (top of this
-   file) strips the native arrow with nothing to replace it, so every
-   <select> otherwise looks indistinguishable from a plain text field. */
-select,
-input.search-select-input {
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'><path d='M1 1l5 5 5-5' fill='none' stroke='%23aaaaaa' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 10px 6px;
-  padding-right: 26px;
-  cursor: pointer;
 }
 
 /* searchable_select.js: a dropdown you can type into. The box looks like a
@@ -966,27 +737,6 @@ input.search-select-input {
   font-style: italic;
 }
 
-button {
-  background: var(--surface-raised);
-  color: var(--text-soft);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--border-accent);
-  color: var(--text-strong);
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 button.primary-btn {
   background: var(--primary-accent);
   color: var(--text-strong);
@@ -1037,12 +787,6 @@ button.danger-btn {
 }
 
 /* Master Demo Queue Table */
-.table-wrapper {
-  overflow-x: auto;
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-}
-
 #master-demo-table {
   width: 100%;
   border-collapse: collapse;
@@ -1179,12 +923,6 @@ button.danger-btn {
 
 .table-row-selected {
   background: var(--accent-wash-30) !important;
-}
-
-.table-empty {
-  text-align: center;
-  color: var(--text-muted);
-  padding: 16px !important;
 }
 
 /* Teams list (#445) */
@@ -1763,158 +1501,10 @@ button.danger-btn {
   border-color: var(--accent-line);
 }
 
-/* ── Demo Analyzer ─────────────────────────────────────────────────────────── */
-
-.analyzer-subtabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 6px;
-  margin-bottom: 10px;
-  flex-shrink: 0;
-}
-
-.analyzer-subtab-btn {
-  background: var(--surface-control);
-  color: var(--text-subtle);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 4px 12px;
-}
-
-.analyzer-subtab-btn.active {
-  background: var(--primary-accent);
-  color: var(--text-strong);
-  border-color: var(--accent-line);
-}
-
-/* Same button:hover:not(:disabled) specificity override as the other
-   .active:hover tab-button rules in this file. */
-.analyzer-subtab-btn.active:hover {
-  background: var(--primary-accent);
-  color: var(--text-strong);
-  border-color: var(--accent-line);
-}
-
-.analyzer-tab-content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 4px 2px;
-}
-
-.analyzer-empty {
-  color: var(--text-muted);
-  padding: 24px;
-  text-align: center;
-}
-
 /* Under "Analyzing demo… 40%" while a demo opens (analyzer_loading.js). */
 .analyzer-loading-bar {
   max-width: 320px;
   margin: -12px auto 0;
-}
-
-.analyzer-heading {
-  font-size: 15px;
-  color: var(--text-strong);
-  margin-bottom: 10px;
-}
-
-.analyzer-section {
-  margin-bottom: 14px;
-}
-
-.analyzer-section-title {
-  font-size: 12px;
-  color: var(--text-secondary);
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 4px;
-  margin-bottom: 6px;
-}
-
-.analyzer-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 16px;
-}
-
-.analyzer-kv-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.analyzer-kv-table .kv-label {
-  color: var(--text-muted);
-  padding: 3px 10px 3px 0;
-  white-space: nowrap;
-  vertical-align: top;
-}
-
-.analyzer-kv-table .kv-value {
-  /* A file name with no spaces would run under the next column (#46). */
-  overflow-wrap: break-word;
-  padding: 3px 0;
-  color: var(--text-emphasis);
-}
-
-.analyzer-kv-table thead th {
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border-color);
-  font-size: 11px;
-}
-
-.analyzer-table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: 12px;
-}
-
-.analyzer-table th {
-  background: var(--surface-control);
-  color: var(--text-subtle);
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border-color);
-  font-weight: 600;
-  position: sticky;
-  top: 0;
-}
-
-.analyzer-table td {
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--border-faint);
-}
-
-.scoreboard-group-header td {
-  padding-top: 10px;
-  font-weight: 700;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.scoreboard-spacer-row td {
-  padding: 2px;
-  border-bottom: none;
-}
-
-.scoreboard-player-row:hover {
-  background: var(--wash-05);
-}
-
-.analyzer-total-row td {
-  border-top: 1px solid var(--border-color);
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.analyzer-warning-banner {
-  background: var(--warn-gold-wash-12);
-  border: 1px solid var(--warn-gold-line);
-  color: var(--warn-gold);
-  border-radius: 3px;
-  padding: 8px 12px;
-  font-size: 12px;
-  margin-bottom: 10px;
 }
 
 /* #1547: a demo that plays on an old map build from Studio's map builds, and
@@ -1972,49 +1562,6 @@ button.danger-btn {
 .split-progress-text {
   font-size: 0.9em;
   color: var(--text-muted);
-}
-
-.analyzer-toolbar {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 10px;
-}
-
-.analyzer-hero-card {
-  border: 1.5px solid var(--border-color);
-  border-radius: 4px;
-  padding: 12px;
-  background: var(--bg-card);
-  margin-bottom: 12px;
-}
-
-.analyzer-hero-name {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--text-strong);
-}
-
-.analyzer-hero-sub {
-  font-size: 11px;
-  letter-spacing: 0.5px;
-  margin-top: 2px;
-}
-
-.analyzer-hero-links a {
-  color: var(--link);
-  text-decoration: underline;
-}
-
-.analyzer-hero-status {
-  display: flex;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-color);
-  font-size: 11px;
-  color: var(--text-secondary);
 }
 
 /* #207: a demo this install's game can't play. #920: one with no camera data. */
@@ -2289,235 +1836,6 @@ button.danger-btn {
 
 .command-suggest-noop .command-suggest-name {
   opacity: 0.6;
-}
-
-/* #192: the Flags tab. */
-.analyzer-team-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  margin-right: 4px;
-  vertical-align: baseline;
-}
-
-.analyzer-flag-cards {
-  grid-template-columns: repeat(2, 1fr);
-}
-
-.analyzer-steam-ids {
-  display: flex;
-  gap: 6px 16px;
-  flex-wrap: wrap;
-  align-items: center;
-  margin-top: 8px;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.analyzer-copy-btn {
-  padding: 1px 6px;
-  font-size: 10px;
-  margin-left: 4px;
-}
-
-.analyzer-stat-cards {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-  margin-bottom: 14px;
-}
-
-.analyzer-stat-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 3px;
-  padding: 10px;
-}
-
-.stat-title {
-  font-size: 10px;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.stat-value {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--text-strong);
-  margin-top: 4px;
-}
-
-.stat-badge {
-  font-size: 10.5px;
-  margin-top: 2px;
-}
-
-/* Was a 2-column grid (Weapon Breakdown next to Kill Streaks) — squeezed
-   Kill Streaks into half-width on anything narrower than an ultrawide
-   monitor (#148). Stacked full-width instead; Kill Streaks especially
-   needed the room. */
-.analyzer-stacked-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.analyzer-progress {
-  display: inline-block;
-  width: 60px;
-  height: 6px;
-  background: var(--surface-raised);
-  border-radius: 2px;
-  overflow: hidden;
-  vertical-align: middle;
-}
-
-.analyzer-progress-fill {
-  height: 100%;
-  background: var(--primary-accent);
-}
-
-.analyzer-progress-label {
-  font-size: 10.5px;
-  color: var(--text-quiet);
-  margin-left: 4px;
-}
-
-.killstreak-subrow td {
-  color: var(--text-quiet);
-  border-bottom: none;
-}
-
-.analyzer-collapsible {
-  margin-bottom: 10px;
-}
-
-.analyzer-collapsible summary {
-  cursor: pointer;
-  font-weight: 600;
-  padding: 6px 0;
-}
-
-.analyzer-timeline-legend {
-  display: flex;
-  gap: 16px;
-  margin-bottom: 8px;
-  font-size: 12px;
-}
-
-.analyzer-timeline-tooltip {
-  position: absolute;
-  pointer-events: none;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 3px;
-  padding: 4px 8px;
-  font-size: 11px;
-  white-space: nowrap;
-  z-index: 5;
-}
-
-/* Kill Map tab (#448): the overview image with an SVG of death markers laid
-   exactly over it, both scaled together. */
-.analyzer-killmap {
-  position: relative;
-  max-width: 1024px;
-  margin-bottom: 8px;
-}
-
-.analyzer-killmap img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-}
-
-.analyzer-killmap svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.analyzer-killmap circle {
-  stroke: var(--surface-black);
-  stroke-width: 1.5;
-  cursor: default;
-}
-
-.analyzer-killmap circle:hover {
-  stroke: var(--text-strong);
-  stroke-width: 2.5;
-}
-
-.analyzer-note {
-  color: var(--text-muted);
-  font-size: 12px;
-  margin-bottom: 8px;
-}
-
-.analyzer-weapon-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 8px;
-  font-size: 11px;
-}
-
-.weapon-filter-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.weapon-filter-toggle-all {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  font-weight: 600;
-  cursor: pointer;
-  padding: 0;
-}
-
-.weapon-filter-group label {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  white-space: nowrap;
-}
-
-.legend-swatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  margin-right: 5px;
-  vertical-align: middle;
-}
-
-.analyzer-chat-log {
-  max-height: 60vh;
-  overflow-y: auto;
-  background: var(--surface-sunken);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 6px 10px;
-}
-
-.analyzer-chat-row {
-  font-size: 12px;
-  padding: 2px 0;
-  line-height: 1.5;
-}
-
-.chat-timestamp {
-  color: var(--text-faint);
-  font-family: monospace;
-  margin-right: 4px;
 }
 
 /* Demo Analyzer — Explorer sidebar (Quick Links + folder tree) + single-folder
@@ -2837,10 +2155,6 @@ button.danger-btn {
 .analyzer-demo-row.selected {
   background: var(--accent-wash-35);
   color: var(--text-strong);
-}
-
-.text-muted {
-  color: var(--text-muted);
 }
 
 /* Keyboard Navigation Highlight */
@@ -3807,9 +3121,24 @@ input[type="checkbox"].hd-box-pattern {
    queue_same_highlights.js): under the kill count. */
 .same-highlight-badge {
   margin-top: 2px;
+  /* Never wider than the Kills column, whatever the demo's name. */
+  max-width: 100%;
   font-size: 0.75em;
   color: var(--text-subtle);
   cursor: help;
+}
+
+/* The other copy's name, on one line under the text. Its start gives way to
+   an ellipsis; its end, where copies' names differ, always shows. */
+.same-highlight-name {
+  display: flex;
+  white-space: pre;
+}
+
+.same-highlight-name-start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The slot a row's note goes in (detail_pane.js redraws it while a note is
@@ -3833,7 +3162,7 @@ input[type="checkbox"].hd-box-pattern {
   min-width: 5rem;
 }
 
-/* Two copies answered differently: the owner has to settle it. The flag
+/* Two copies' marks or notes differ: the owner has to settle it. The flag
    and its button share one line when the Kills column has room, and wrap
    when it has not: a nowrap line made the first flag typed into a note
    widen the column and shift every column after it under the caret. */
@@ -5357,16 +4686,17 @@ input.field-invalid { border-color: var(--danger-light); }
 }
 
 .setting-values-table th:nth-child(1) {
-  width: 22%;
+  width: 21%;
 }
 
-.setting-values-table th:nth-child(2) {
-  width: 16%;
+.setting-values-table th:nth-child(2),
+.setting-values-table th:nth-child(3) {
+  width: 13%;
 }
 
-.setting-values-table th:nth-child(3),
-.setting-values-table th:nth-child(4) {
-  width: 31%;
+.setting-values-table th:nth-child(4),
+.setting-values-table th:nth-child(5) {
+  width: 26.5%;
 }
 
 .setting-values-table th {
@@ -5390,6 +4720,24 @@ input.field-invalid { border-color: var(--danger-light); }
 
 .setting-values-changed {
   color: var(--warn-salmon);
+}
+
+/* A value that isn't the setting's default (#1980). */
+.setting-values-not-default {
+  color: var(--info-light);
+}
+
+/* The other build's default, and what else is blue. */
+.setting-values-has-tooltip {
+  cursor: help;
+}
+
+.setting-values-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 12px;
+  margin-bottom: 8px;
 }
 
 /* What a newly started game sets and other stated values, live (#478). */

@@ -534,75 +534,6 @@ fn the_time_budget_stops_the_search_and_says_so() {
 }
 
 #[test]
-fn a_demo_replaced_in_place_is_changed_and_an_untouched_one_is_not() {
-    let scratch = Scratch::new("changed_demos");
-    let same = scratch.path().join("same.dem");
-    let replaced = scratch.path().join("replaced.dem");
-    std::fs::write(&same, b"HLDEMO the scanned file").unwrap();
-    std::fs::write(&replaced, b"HLDEMO the scanned file, too").unwrap();
-    let demos = vec![
-        KnownDemo {
-            path: same.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&same).unwrap(),
-        },
-        KnownDemo {
-            path: replaced.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&replaced).unwrap(),
-        },
-        KnownDemo {
-            path: scratch
-                .path()
-                .join("gone.dem")
-                .to_string_lossy()
-                .into_owned(),
-            file_key: "1-00".into(),
-        },
-    ];
-    std::fs::write(&replaced, b"HLDEMO a different, shorter one").unwrap();
-    assert_eq!(
-        changed_demos_with_progress(&demos, |_, _| {}),
-        vec![replaced.to_string_lossy().into_owned()]
-    );
-}
-
-#[test]
-fn the_changed_demo_check_counts_every_demo_it_reads() {
-    let scratch = Scratch::new("changed_count");
-    let same = scratch.path().join("same.dem");
-    std::fs::write(&same, b"HLDEMO the scanned one").unwrap();
-    let demos = vec![
-        KnownDemo {
-            path: same.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&same).unwrap(),
-        },
-        KnownDemo {
-            path: scratch
-                .path()
-                .join("gone.dem")
-                .to_string_lossy()
-                .into_owned(),
-            file_key: "1-00".into(),
-        },
-    ];
-    let mut seen = Vec::new();
-    let changed = changed_demos_with_progress(&demos, |done, total| seen.push((done, total)));
-    assert!(changed.is_empty());
-    assert_eq!(seen, vec![(1, 2), (2, 2)]);
-}
-
-#[test]
-fn the_changed_demo_count_is_throttled_but_always_ends_on_the_last() {
-    use std::sync::atomic::AtomicU32;
-    let last = AtomicU32::new(u32::MAX);
-    assert!(changed_progress_due(&last, 0, 1, 10));
-    assert!(!changed_progress_due(&last, 10, 2, 10));
-    assert!(!changed_progress_due(&last, 32, 3, 10));
-    assert!(changed_progress_due(&last, 33, 4, 10));
-    // The last demo goes out however soon after the one before.
-    assert!(changed_progress_due(&last, 34, 10, 10));
-}
-
-#[test]
 fn a_missing_demo_with_no_key_or_no_match_is_reported_without_a_candidate() {
     let scratch = Scratch::new("locate_none");
     std::fs::write(scratch.path().join("other.dem"), b"HLDEMO other").unwrap();
@@ -734,7 +665,7 @@ fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
     }];
     std::fs::write(&demo, &p48).unwrap();
     assert_ne!(demo_file_key(&demo).unwrap(), known[0].file_key);
-    assert!(changed_demos_with_progress(&known, |_, _| {}).is_empty());
+    assert!(crate::changed_demos::changed_demos_with_progress(&known, |_, _| {}).is_empty());
     let (keep, _, unchanged, _) = skip_known(vec![demo.clone()], &known, &mut |_, _| {});
     assert!(keep.is_empty());
     assert_eq!(unchanged, 1);

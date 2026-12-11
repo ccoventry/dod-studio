@@ -616,3 +616,146 @@ fn with_two_games_of_one_install_the_first_to_answer_is_shown() {
     });
     assert_eq!(asked, Asked::NotLive(NotLive::Busy, None));
 }
+
+/// The defaults of an install of `hw_dll` with Day of Defeat's own client.
+fn defaults_of(hw_dll: (u32, u32)) -> CvarDefaults {
+    CvarDefaults::for_dlls(Some(hw_dll.into()), None, false)
+}
+const PRE_HW_DLL: (u32, u32) = (0x5f3d_8dcc, 0x0125_9000);
+
+#[test]
+fn a_value_differs_from_its_default_as_the_console_compares_them() {
+    let cvars = [
+        cvar("gamma", "2.500000"),
+        cvar("fps_max", "250"),
+        cvar("sv_contact", ""),
+        cvar("mirv_movie_fps", "60"),
+    ];
+    let (mut rows, _) = rows_from_game(&cvars, None);
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    let gamma = row(&rows, "gamma");
+    assert_eq!(gamma.default.as_ref().unwrap().value, "2.5");
+    assert!(!gamma.differs_from_default);
+    assert!(row(&rows, "fps_max").differs_from_default);
+    assert!(!row(&rows, "sv_contact").differs_from_default);
+    // HLAE's: no default is known, so nothing is said to differ.
+    let hlae = row(&rows, "mirv_movie_fps");
+    assert_eq!(hlae.default, None);
+    assert!(!hlae.differs_from_default);
+}
+
+#[test]
+fn a_hidden_setting_is_never_compared_with_its_default() {
+    let (mut rows, _) = rows_from_game(&[cvar("rcon_password", "s3cret")], None);
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    assert_eq!(rows[0].default, None);
+    assert!(!rows[0].differs_from_default);
+}
+
+#[test]
+fn the_files_view_compares_what_a_highlight_records_at() {
+    let (_root, exe) = fake_game("defaults");
+    let mut rows = rows_from_files(&stated_for_view(&request(&exe)).unwrap());
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    // `fps_max "100"` in config.cfg, 100.0 in the engine.
+    let fps_max = row(&rows, "fps_max");
+    assert_eq!(fps_max.default.as_ref().unwrap().value, "100.0");
+    assert!(!fps_max.differs_from_default);
+}
+
+#[test]
+fn an_install_whose_engine_is_not_known_names_no_build() {
+    // `fake_game` has no hw.dll.
+    let (_root, exe) = fake_game("defaults_unknown");
+    let values = setting_values(&request(&exe), None);
+    assert_eq!(values.defaults_of, None);
+    assert_eq!(row(&values.rows, "fps_max").default, None);
+}
+
+/// Values are compared as numbers only when the whole text is one. The
+/// engine's own `atof` would read `1.0f` and `1` alike, but also
+/// `255 155 50` and `255 180 30` (`con_color`), which are two colours.
+#[test]
+fn text_that_only_starts_with_a_number_is_compared_as_text() {
+    let cvars = [
+        cvar("con_color", "255 155 50"),
+        cvar("fps_max", "100.0f"),
+        cvar("gamma", " 2.5"),
+    ];
+    let (mut rows, _) = rows_from_game(&cvars, None);
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    assert!(rows.iter().all(|row| row.differs_from_default));
+}
+
+#[test]
+fn a_config_value_the_game_replaces_is_not_a_change() {
+    let (root, exe) = fake_game("set_by_game");
+    std::fs::write(
+        root.join("dod").join("config.cfg"),
+        "room_refl 0.7\ngl_overbright 1\n",
+    )
+    .unwrap();
+    let mut rows = rows_from_files(&stated_for_view(&request(&exe)).unwrap());
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    let room = row(&rows, "room_refl");
+    assert!(room.set_by_game && !room.differs_from_default);
+    // The engine clears it before the configs run, so a config's value lasts.
+    let overbright = row(&rows, "gl_overbright");
+    assert!(!overbright.set_by_game && overbright.differs_from_default);
+    // The game's own value is compared as any other.
+    let (mut live, _) = rows_from_game(&[cvar("room_refl", "0.7")], None);
+    add_defaults(&mut live, &defaults_of(PRE_HW_DLL));
+    assert!(!live[0].set_by_game && live[0].differs_from_default);
+}
+
+#[test]
+fn a_setting_only_the_other_build_has_says_so() {
+    let (root, exe) = fake_game("other_build");
+    std::fs::write(
+        root.join("dod").join("config.cfg"),
+        "gl_use_shaders 0\nmirv_x 1\n",
+    )
+    .unwrap();
+    let mut rows = rows_from_files(&stated_for_view(&request(&exe)).unwrap());
+    add_defaults(&mut rows, &defaults_of(PRE_HW_DLL));
+    let shaders = row(&rows, "gl_use_shaders");
+    assert!(shaders.only_in_other_build && !shaders.differs_from_default);
+    assert!(!row(&rows, "mirv_x").only_in_other_build);
+}
+
+#[test]
+fn a_quoted_game_path_finds_the_configs_too() {
+    let (_root, exe) = fake_game("quoted_path");
+    let values = setting_values(&request(&format!(" \"{exe}\" ")), None);
+    assert!(values.game_dir_found);
+    assert_eq!(row(&values.rows, "fps_max").value.as_deref(), Some("100"));
+}
+
+#[test]
+fn an_open_games_hook_is_the_loaded_one_and_a_closed_ones_the_file() {
+    let dll = std::path::Path::new("hook.dll");
+    let file = |_: &std::path::Path| Some(b"file".to_vec());
+    let loaded = |pid| (pid == 7).then(|| b"loaded".to_vec());
+    let read = |pid| hook_bytes(pid, Some(dll), loaded, file);
+    assert_eq!(read(Some(7)).as_deref(), Some(b"loaded".as_slice()));
+    // A loaded hook that can't be read is never made up for by the file.
+    assert_eq!(read(Some(8)), None);
+    assert_eq!(read(None).as_deref(), Some(b"file".as_slice()));
+    assert_eq!(hook_bytes(None, None, loaded, file), None);
+}
+
+#[test]
+fn a_closed_games_studio_defaults_are_those_of_the_hook_file() {
+    let (root, exe) = fake_game("hook_file");
+    std::fs::write(root.join("dod").join("config.cfg"), "ds_spec_match_pov 1\n").unwrap();
+    let dll = root.join("hook.dll");
+    let table = crate::game_config::cvar_defaults::DOD_STUDIO.as_bytes();
+    for (bytes, known) in [(table, true), (b"MZ old hook".as_slice(), false)] {
+        std::fs::write(&dll, bytes).unwrap();
+        let values = setting_values(&request(&exe), Some(&dll));
+        let pov = row(&values.rows, "ds_spec_match_pov");
+        assert_eq!(values.studio_defaults_known, known);
+        assert_eq!(pov.default.is_some(), known);
+        assert_eq!(pov.differs_from_default, known);
+    }
+}
