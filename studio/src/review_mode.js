@@ -14,7 +14,7 @@ import { ensureSteamReady } from './steam_guard.js';
 import { buildReviewQueue, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
-import { watchPreviewTrim } from './preview_trim_status.js';
+import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { leaveOutOfReview } from './missing_wads.js';
@@ -216,15 +216,13 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       );
       // A demo over the engine's entity limit plays a trimmed copy (#207),
       // and a protocol-47 one a converted copy (#1549), made first: the
-      // button shows their steps, on the same event a Launch Preview's copy uses.
-      const label = btn.textContent;
-      const stopCopyStatus = await watchPreviewTrim(btn);
+      // queue's status line shows the steps, and the button keeps its label (#1962).
+      const stopCopyStatus = await watchReviewCopies();
       let started;
       try {
         started = await startHighlightReview(highlights, gap, startFrom);
       } finally {
         stopCopyStatus();
-        btn.textContent = label;
       }
       running = true;
       answers = 0;

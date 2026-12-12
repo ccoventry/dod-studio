@@ -564,8 +564,9 @@ pub fn trimming_demo(demo: &str, step: native::patch::trimmed_copies::Progress) 
     use native::patch::trimmed_copies::Progress;
     let percent = |f: f32| (f.clamp(0.0, 1.0) * 100.0).round() as u32;
     match step {
-        Progress::Counting(f) => format!(
-            "Checking whether {demo} has more entities than the game takes ({}%)",
+        Progress::Counting(f) => format!("Checking {demo} for too many entities ({}%)", percent(f)),
+        Progress::CountingReadable(f) => format!(
+            "{demo} is damaged: checking the part that can be read ({}%)",
             percent(f)
         ),
         Progress::Reading(f) => format!(
@@ -593,8 +594,8 @@ pub enum TrimmedFor {
 /// Why a demo over the engine's entity limit can't be played: no trimmed copy
 /// could be made safely. Only a pre-Anniversary engine is told to switch
 /// installs: the 25th Anniversary engine takes the most entities of any, so
-/// there the demo can't play at all, unless the copy only lacked room (whose
-/// reason already says to free some).
+/// there the demo can't play at all, unless the copy only lacked room or the
+/// demo a repair (whose reason already says what to do).
 pub fn demo_cannot_be_trimmed(
     demo: &str,
     engine: &native::patch::trimmed_copies::Engine,
@@ -610,7 +611,10 @@ pub fn demo_cannot_be_trimmed(
         _ if engine.limit < native::sys::packet_limit::ANNIVERSARY_PACKET_ENTITIES => format!(
             " Play it with the 25th Anniversary install instead (Configuration → Paths), or {leave_out}."
         ),
-        TrimError::NoRoom { .. } => String::new(),
+        TrimError::NoRoom { .. }
+        | TrimError::DamagedOver {
+            repairable: true, ..
+        } => String::new(),
         _ => format!(
             " No install takes more entities than this one, so this demo can't be played: {leave_out}."
         ),
@@ -634,11 +638,23 @@ pub fn demo_file_missing(demo: &std::path::Path) -> String {
 
 /// A demo that is there but could not be read to learn whether the engine
 /// can play it: nothing is said about its entities, which are unknown.
-pub fn demo_could_not_be_read(demo: &str, why: &str) -> String {
+pub fn demo_could_not_be_read(demo: &str, why: impl Display) -> String {
     format!(
         "{demo} could not be read, so it can't be checked against the game's entity limit before it plays: {why}. \
          If it's still being copied or synced, wait and try again."
     )
+}
+
+/// A demo that isn't the file that was checked any more, or that another
+/// program has open. Waiting never helps when that program only holds it open,
+/// so closing it is named too.
+pub fn demo_not_settled(demo: &str, why: native::patch::settled_demo::NotSettled) -> String {
+    use native::patch::settled_demo::NotSettled;
+    let line = demo_could_not_be_read(demo, why);
+    match why {
+        NotSettled::Changed => line,
+        NotSettled::BeingWritten => format!("{line} If not, close the program that has it open."),
+    }
 }
 
 /// What a Launch Preview says when it plays a trimmed copy.

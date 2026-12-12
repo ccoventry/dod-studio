@@ -51,7 +51,9 @@ pub mod builder;
 pub mod copy_cache;
 /// Which demo a copy the game plays was made from.
 pub mod copy_origin;
+pub mod damaged_playable;
 pub mod engine;
+pub mod entity_counts;
 pub mod entity_trim;
 pub mod game_dir;
 pub mod highlevel;
@@ -63,6 +65,7 @@ pub mod protocol47_files;
 pub mod protocol48_copies;
 pub mod runtime_batch;
 pub mod scanner;
+pub mod settled_demo;
 pub mod sound_mute;
 pub mod source_copies;
 pub mod trimmed_copies;

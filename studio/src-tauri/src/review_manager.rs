@@ -16,10 +16,14 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use native::patch::launch_settings::{RunningGameCheck, check_running_game};
+use native::patch::settled_demo::CheckedDemos;
 use native::review_queue::{ReviewHighlight, format_queue, parse_event};
 use native::sys::game_remote::{self, Sent};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+
+use crate::copy_progress::{CopiesFor, emit_waiting};
+use crate::hand_over::{NotSent, send_checked};
 
 const QUEUE_FILE: &str = "review_queue.tsv";
 /// The event each review line becomes.
@@ -57,28 +61,42 @@ fn review_lines(queue: &std::path::Path, player_overrides: bool) -> Vec<String> 
 }
 
 /// Sends `lines` to game `pid`. `Ok(None)` when it doesn't take commands.
-fn try_send(pid: u32, lines: &[String]) -> Result<Option<u32>, String> {
-    match game_remote::send_console_commands(pid, lines)
-        .map_err(crate::messages::failed_to_send_review)?
-    {
-        Sent::Delivered => Ok(Some(pid)),
-        Sent::NotListening => Ok(None),
+/// `Err` when it can't be sent to, or (logged) when one of `originals` isn't
+/// the file that was checked any more.
+fn try_send(pid: u32, lines: &[String], originals: &CheckedDemos) -> Result<Option<u32>, String> {
+    match send_checked(pid, lines, originals) {
+        Ok(Sent::Delivered) => Ok(Some(pid)),
+        Ok(Sent::NotListening) => Ok(None),
+        Err(NotSent::Refused(line)) => {
+            native::log_markdown(&crate::messages::review::not_sent(&line));
+            Err(line)
+        }
+        Err(NotSent::Failed(e)) => Err(crate::messages::failed_to_send_review(e)),
     }
 }
 
 /// Sends `lines` to the running game `pid`, which must take commands: one
 /// that doesn't wasn't started by DoD Studio.
-fn send_to_game(pid: u32, lines: &[String]) -> Result<Option<u32>, String> {
-    try_send(pid, lines)?
+fn send_to_game(
+    pid: u32,
+    lines: &[String],
+    originals: &CheckedDemos,
+) -> Result<Option<u32>, String> {
+    try_send(pid, lines, originals)?
         .map(Some)
         .ok_or_else(|| crate::messages::REVIEW_GAME_NOT_FROM_STUDIO.to_string())
 }
 
-/// Sends `lines` to the first running game that takes commands, and says
-/// which. `Ok(None)` when none does. For the game DoD Studio just started.
-fn send_to_any_game(lines: &[String]) -> Result<Option<u32>, String> {
-    for pid in native::sys::process::game_pids() {
-        if let Some(pid) = try_send(pid, lines)? {
+/// Sends `lines` to the first of the running games `pids` that takes commands,
+/// and says which. `Ok(None)` when none does. For the game DoD Studio just
+/// started.
+fn send_to_any_game(
+    pids: Vec<u32>,
+    lines: &[String],
+    originals: &CheckedDemos,
+) -> Result<Option<u32>, String> {
+    for pid in pids {
+        if let Some(pid) = try_send(pid, lines, originals)? {
             return Ok(Some(pid));
         }
     }
@@ -199,11 +217,16 @@ pub async fn start_highlight_review(
     // the latest review's once the game has the queue.
     let preparing = app.clone();
     let game_path = launch.game_path.clone();
-    let (highlights, copies) =
+    let (highlights, copies, originals) =
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
             crate::review_copies::prepare(&preparing, highlights, &game_path)
         }))
         .await?;
+    emit_waiting(
+        &app,
+        CopiesFor::Review,
+        crate::messages::review::SENDING_TO_GAME,
+    );
     let queue = native::shared::paths::get_appdata_dir().join(QUEUE_FILE);
     std::fs::write(
         &queue,
@@ -211,15 +234,17 @@ pub async fn start_highlight_review(
     )
     .map_err(crate::messages::could_not_write_review_queue)?;
     let line = review_lines(&queue, settings.players.use_in_game);
+    let originals = std::sync::Arc::new(originals);
     let sent = {
         let line = line.clone();
+        let originals = std::sync::Arc::clone(&originals);
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
             // Only a game started with the settings Launch Game would use now
             // (#666). The frontend asks about any other before calling this,
             // so a mismatch here means it changed in between.
             match check_running_game(&launch.launch_settings()) {
                 RunningGameCheck::None => Ok(None),
-                RunningGameCheck::Match { pid } => send_to_game(pid, &line),
+                RunningGameCheck::Match { pid } => send_to_game(pid, &line, &originals),
                 RunningGameCheck::Mismatch { .. } => {
                     Err(crate::messages::REVIEW_GAME_LAUNCH_SETTINGS_DIFFER.to_string())
                 }
@@ -233,10 +258,22 @@ pub async fn start_highlight_review(
             if !native::sys::process::game_pids().is_empty() {
                 return Err(crate::messages::REVIEW_GAME_NOT_FROM_STUDIO.to_string());
             }
+            emit_waiting(
+                &app,
+                CopiesFor::Review,
+                crate::messages::review::STARTING_GAME,
+            );
             let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
             let pid =
                 crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-                    wait_and_send(&line, LAUNCH_WAIT, || watch.failed(), send_to_any_game)
+                    wait_and_send(
+                        &line,
+                        LAUNCH_WAIT,
+                        || watch.failed(),
+                        |lines| {
+                            send_to_any_game(native::sys::process::game_pids(), lines, &originals)
+                        },
+                    )
                 }))
                 .await?;
             (pid, true)
@@ -308,6 +345,8 @@ pub async fn stop_highlight_review() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use crate::test_support::{CheckedDemo, FakeGame};
 
     #[test]
     fn the_start_line_quotes_the_queue_with_forward_slashes() {
@@ -347,6 +386,69 @@ mod tests {
             Err(crate::messages::REVIEW_GAME_CLOSED_AT_START.to_string())
         );
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// Waits for a game that takes commands from the third try on;
+    /// `meanwhile` runs just before that try.
+    #[cfg(windows)]
+    fn send_to_starting_game(
+        originals: &CheckedDemos,
+        meanwhile: impl Fn(),
+    ) -> (Result<u32, String>, FakeGame) {
+        let pid = FakeGame::unused_pid();
+        let tries = std::cell::Cell::new(0);
+        let game = std::cell::OnceCell::new();
+        let sent = wait_and_send(
+            &["echo a".to_string()],
+            LAUNCH_WAIT,
+            || false,
+            |lines| {
+                tries.set(tries.get() + 1);
+                if tries.get() == 3 {
+                    meanwhile();
+                    game.get_or_init(|| FakeGame::start_as(pid));
+                }
+                send_to_any_game(vec![pid], lines, originals)
+            },
+        );
+        (sent, game.into_inner().expect("the game started"))
+    }
+
+    /// #1962: the game takes a while to start, and a demo replaced meanwhile
+    /// is another file than the one checked.
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_replaced_while_the_game_starts_stops_the_review() {
+        let demo = CheckedDemo::new("review_replaced");
+        let (sent, game) = send_to_starting_game(&demo.originals, || demo.replace());
+        let line = sent.unwrap_err();
+        assert!(line.starts_with("a.dem could not be read"), "{line}");
+        assert_eq!(game.received(), "");
+    }
+
+    /// The demos are looked at once, when the game takes commands, not at each
+    /// try: a writer that is done by then is no reason to refuse.
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_open_for_writing_only_while_the_game_starts_does_not_stop_the_review() {
+        let demo = CheckedDemo::new("review_writer_done");
+        let writer = std::fs::File::options().append(true).open(&demo.path);
+        let writer = std::cell::Cell::new(Some(writer.unwrap()));
+        let (sent, game) = send_to_starting_game(&demo.originals, || drop(writer.take()));
+        assert_eq!(sent, Ok(game.pid));
+        assert_eq!(game.received(), "echo a\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_replaced_before_it_goes_to_the_open_game_stops_the_review() {
+        let demo = CheckedDemo::new("review_open_game");
+        let game = FakeGame::start();
+        demo.replace();
+        let sent = send_to_game(game.pid, &["echo a".to_string()], &demo.originals);
+        let line = sent.unwrap_err();
+        assert!(line.starts_with("a.dem could not be read"), "{line}");
+        assert_eq!(game.received(), "");
     }
 
     /// A game that took commands as its launch was marked failed still gets

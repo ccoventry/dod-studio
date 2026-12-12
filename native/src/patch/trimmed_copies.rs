@@ -1,8 +1,8 @@
 //! Trimmed copies of demos the configured engine can't play (#207).
 //!
 //! Before a capture batch, a Launch Preview or a review plays a demo, Studio checks the
-//! most entities any of its snapshots holds (the scan's
-//! `peak_packet_entities`, from the analyzer cache) against the engine's
+//! most entities any of its snapshots holds (`entity_counts`: counted once per
+//! demo, by the trim's read or an analysis) against the engine's
 //! `MAX_PACKET_ENTITIES` (`sys::packet_limit`: 256 pre-Anniversary, 1024 on
 //! the 25th Anniversary build). A demo over it would close the game the moment
 //! it got there, so the game plays a copy trimmed under the limit instead
@@ -30,9 +30,12 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::patch::copy_cache::{mark_used, save_copy, seed_analysis};
+use crate::patch::damaged_playable::check_playable_part;
+use crate::patch::entity_counts::{EntityCounts, FileId};
 use crate::patch::entity_trim::{
     MapProps, Outcome, Step, Tier, TrimError, TrimRequest, Trimmed, target_for, trim_demo,
 };
+use crate::patch::settled_demo::{CheckedDemos, check_settled};
 
 /// Under `%LOCALAPPDATA%\dod-studio`.
 pub const COPIES_DIR: &str = "trimmed_demos";
@@ -91,9 +94,11 @@ pub enum Playable {
 /// the step it is (0.0-1.0).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Progress {
-    /// Reading a demo with no peak in the analyzer cache, to learn whether it
+    /// Reading a demo whose entity count isn't known, to learn whether it
     /// needs a copy at all: most such demos don't.
     Counting(f32),
+    /// Reading a damaged demo again, up to its damage (`damaged_playable`).
+    CountingReadable(f32),
     /// Reading a demo known to need a copy.
     Reading(f32),
     /// Writing the copy.
@@ -102,11 +107,11 @@ pub enum Progress {
     Checking(f32),
 }
 
-/// The [`Progress`] of a trim's `step`, for a demo whose cached peak is
-/// `peak` (`None` when the cache has none, so the read decides).
-fn progress_of(peak: Option<u32>, step: Step) -> Progress {
+/// The [`Progress`] of a trim's `step`, for a demo known to be over the limit
+/// or not (the read decides).
+fn progress_of(known_over: bool, step: Step) -> Progress {
     match step {
-        Step::Reading(f) if peak.is_none() => Progress::Counting(f),
+        Step::Reading(f) if !known_over => Progress::Counting(f),
         Step::Reading(f) => Progress::Reading(f),
         Step::Writing => Progress::Writing,
         Step::Checking(f) => Progress::Checking(f),
@@ -129,45 +134,107 @@ pub fn copies_root() -> PathBuf {
     crate::shared::paths::get_local_appdata_dir().join(COPIES_DIR)
 }
 
-/// The most entities one of `demo`'s snapshots holds, from its analyzer cache
-/// entry. `None` when it has none (not scanned, or scanned before the count
-/// existed).
-pub fn cached_peak(demo: &Path) -> Option<u32> {
-    analysis::cache::load(&crate::analyzer_cache_root(), demo)?
-        .1
-        .demo_info
-        .peak_packet_entities
+/// Where [`prepare_playable_in`] keeps its files: Studio's own folders, or a
+/// test's.
+#[derive(Debug, Clone)]
+pub struct Folders {
+    /// The trimmed copies ([`copies_root`]).
+    pub copies: PathBuf,
+    /// The analyzer cache the copies' entries go in.
+    pub analyzer: PathBuf,
+    /// The demos' entity counts.
+    pub counts: EntityCounts,
+}
+
+impl Folders {
+    /// Studio's own.
+    pub fn studio() -> Self {
+        Self {
+            copies: copies_root(),
+            analyzer: crate::analyzer_cache_root(),
+            counts: EntityCounts::studio(),
+        }
+    }
 }
 
 /// What the game should play for `demo` on `engine`: the original, or a
 /// trimmed copy, made now if there is none yet or the one there was made
-/// with another map. Reports each step through `progress`. Writes the copy,
-/// its analyzer cache entry and its markers, and logs what it did to the
-/// activity log.
+/// with another map. Reports each step through `progress`; a demo whose
+/// entity count is known and under the limit isn't read, and reports none.
+/// Writes the copy, its analyzer cache entry and its markers, keeps the count
+/// once it is made, and logs what it did to the activity log.
 ///
-/// `Err` when the demo is over the limit and can't be trimmed safely, or its
-/// copy has no room on the drive; the caller must not play it then.
+/// A demo damaged partway plays as it is when the part before the damage is
+/// within the limit (`damaged_playable`); it is read every time.
+///
+/// `Err` when the demo can't be read, changed meanwhile or is still being
+/// written (`settled_demo`), is over the limit and can't be trimmed safely, or
+/// its copy has no room on the drive; the caller must not play it then.
+///
+/// A demo that plays as it is is added to `originals`, which the caller checks
+/// again just before the game is told to play.
 pub fn prepare_playable(
     demo: &Path,
+    engine: &Engine,
+    originals: &mut CheckedDemos,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Playable, TrimError> {
+    prepare_playable_in(
+        &Folders::studio(),
+        demo,
+        engine,
+        originals,
+        cancel,
+        progress,
+    )
+}
+
+/// [`prepare_playable`] with its files under `folders`.
+pub fn prepare_playable_in(
+    folders: &Folders,
+    demo: &Path,
+    engine: &Engine,
+    originals: &mut CheckedDemos,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Playable, TrimError> {
+    // Taken before anything is read, so what is read of a file that changes
+    // meanwhile is never believed.
+    let id = FileId::of(demo).ok_or_else(|| could_not_be_opened(demo))?;
+    let playable = playable_file(folders, demo, &id, engine, cancel, progress)?;
+    if playable == Playable::Original {
+        originals.add(demo, id);
+    }
+    Ok(playable)
+}
+
+fn could_not_be_opened(demo: &Path) -> TrimError {
+    TrimError::Unreadable(format!("{} could not be opened", demo.display()))
+}
+
+/// [`prepare_playable_in`] for the demo that is `id` now.
+fn playable_file(
+    folders: &Folders,
+    demo: &Path,
+    id: &FileId,
     engine: &Engine,
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Playable, TrimError> {
-    let peak = cached_peak(demo);
-    if peak.is_some_and(|p| p <= engine.limit) {
+    let known = folders.counts.find(id);
+    let check_still_settled = || check_settled(demo, id).map_err(TrimError::NotSettled);
+    if known.is_some_and(|count| count <= engine.limit) {
+        check_still_settled()?;
         return Ok(Playable::Original);
     }
-    let root = copies_root();
-    let Some(path) = copy_path(&root, demo, engine.limit) else {
-        return Err(TrimError::Unreadable(format!(
-            "{} could not be opened",
-            demo.display()
-        )));
+    let Some(path) = copy_path(&folders.copies, demo, engine.limit) else {
+        return Err(could_not_be_opened(demo));
     };
     let map = read_map(demo, engine);
     match copy_state(&path, &map.tag) {
         CopyState::Current => {
-            reuse_copy(demo, engine, &path);
+            reuse_copy(folders, demo, engine, &path);
             return Ok(Playable::Copy { path, made: false });
         }
         CopyState::MadeWithAnotherMap => {
@@ -179,6 +246,7 @@ pub fn prepare_playable(
     let bytes = std::fs::read(demo)
         .map_err(|e| TrimError::Unreadable(format!("{}: {e}", demo.display())))?;
     let props = map.props(demo);
+    let known_over = known.is_some() || analysed_over(&folders.analyzer, demo, engine.limit);
     let outcome = trim_demo(
         &bytes,
         TrimRequest {
@@ -186,22 +254,32 @@ pub fn prepare_playable(
             target: target_for(engine.limit),
             map: props.as_ref(),
             cancel,
-            progress: &mut |step| progress(progress_of(peak, step)),
+            progress: &mut |step| progress(progress_of(known_over, step)),
         },
-    )?;
+    );
+    if !matches!(outcome, Err(TrimError::Cancelled)) {
+        check_still_settled()?;
+    }
+    if let Some(count) = counted(&outcome) {
+        folders.counts.keep(demo, Some(id), count);
+    }
     drop(bytes);
-    let trimmed = match outcome {
+    if let Err(strict @ (TrimError::Unreadable(_) | TrimError::NoFrames)) = outcome {
+        if cancel() {
+            return Err(TrimError::Cancelled);
+        }
+        return check_playable_part(demo, id, engine.limit, strict, &mut |f| {
+            progress(Progress::CountingReadable(f))
+        })
+        .map(|()| Playable::Original);
+    }
+    let trimmed = match outcome? {
         Outcome::Unneeded { .. } => return Ok(Playable::Original),
         Outcome::Trimmed(t) => t,
     };
     check_room(&path, trimmed.bytes.len() as u64)?;
     store_copy(&path, &trimmed.bytes, &map.tag)?;
-    seed_analysis(
-        &crate::analyzer_cache_root(),
-        demo,
-        &path,
-        Some(trimmed.peak_after),
-    );
+    seed_analysis(&folders.analyzer, demo, &path, Some(trimmed.peak_after));
     mark_used(&path);
     crate::log_markdown(&made_message(
         demo,
@@ -213,19 +291,41 @@ pub fn prepare_playable(
     Ok(Playable::Copy { path, made: true })
 }
 
+/// The entity count in `demo`'s analyzer cache entry.
+fn analysed_peak(analyzer: &Path, demo: &Path) -> Option<u32> {
+    let (_, analysis) = analysis::cache::load(analyzer, demo)?;
+    analysis.demo_info.peak_packet_entities
+}
+
+/// Whether `demo`'s analyzer cache entry says it is over `limit`. Only ever
+/// asked for "over", which costs a read at worst: an entry can be of a file
+/// since replaced, and its "under" would close the game (`entity_counts`).
+fn analysed_over(analyzer: &Path, demo: &Path, limit: u32) -> bool {
+    analysed_peak(analyzer, demo).is_some_and(|peak| peak > limit)
+}
+
+/// The demo's entity count, when a trim got as far as making it: also when
+/// it then found too few entities to leave out, since an engine with a higher
+/// limit may play the demo as it is.
+fn counted(outcome: &Result<Outcome, TrimError>) -> Option<u32> {
+    match outcome {
+        Ok(Outcome::Unneeded { peak }) | Err(TrimError::NotEnough { peak, .. }) => Some(*peak),
+        Ok(Outcome::Trimmed(trimmed)) => Some(trimmed.peak_before),
+        Err(_) => None,
+    }
+}
+
 /// Plays the copy already at `path`: seeds its cache entry if it has none
 /// yet or it names another demo (`copy_cache::needs_seed`), stamps it used,
 /// and logs it.
-fn reuse_copy(demo: &Path, engine: &Engine, path: &Path) {
+fn reuse_copy(folders: &Folders, demo: &Path, engine: &Engine, path: &Path) {
     // A copy made while the original had no current cache entry gets one
     // now, if the original has one since; one made for a demo since moved,
     // or for an identical file elsewhere, is seeded for this one, keeping
     // the trimmed peak its entry has.
-    let cache = crate::analyzer_cache_root();
-    if crate::patch::copy_cache::needs_seed(&cache, demo, path) {
-        let peak = analysis::cache::load(&cache, path)
-            .and_then(|(_, analysis)| analysis.demo_info.peak_packet_entities);
-        seed_analysis(&cache, demo, path, peak);
+    if crate::patch::copy_cache::needs_seed(&folders.analyzer, demo, path) {
+        let peak = analysed_peak(&folders.analyzer, path);
+        seed_analysis(&folders.analyzer, demo, path, peak);
     }
     mark_used(path);
     crate::log_markdown(&crate::messages::trimmed_copy_in_use(
@@ -412,160 +512,5 @@ fn made_message(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::Scratch;
-
-    #[test]
-    fn a_copy_is_named_for_its_demo_key_and_target() {
-        let dir = Scratch::new("trimmed_copy_path");
-        let demo = dir.join("wsod25_grp3_h1_hltv.dem");
-        std::fs::write(&demo, b"HLDEMO\0\0 some bytes").unwrap();
-        let path = copy_path(&dir.join("root"), &demo, 256).unwrap();
-        let key = crate::utils::demo_hasher::demo_key_text(&demo).unwrap();
-        assert_eq!(
-            path,
-            dir.join("root")
-                .join(format!("v{TRIM_VERSION}-246-{key}"))
-                .join("wsod25_grp3_h1_hltv_trimmed.dem")
-        );
-        assert_eq!(
-            copy_path(&dir.join("root"), &dir.join("missing.dem"), 256),
-            None
-        );
-    }
-
-    #[test]
-    fn a_different_file_under_the_same_name_gets_its_own_copy() {
-        let dir = Scratch::new("trimmed_copy_key");
-        let demo = dir.join("a.dem");
-        std::fs::write(&demo, b"HLDEMO\0\0 first").unwrap();
-        let first = copy_path(&dir, &demo, 256).unwrap();
-        std::fs::write(&demo, b"HLDEMO\0\0 second, longer").unwrap();
-        assert_ne!(copy_path(&dir, &demo, 256).unwrap(), first);
-    }
-
-    #[test]
-    fn a_copy_made_with_the_same_map_is_reused() {
-        let dir = Scratch::new("trimmed_copy_state_current");
-        let copy = dir.join("key").join("a_trimmed.dem");
-        save_copy(&copy, b"HLDEMO copy").unwrap();
-        let tag = map_tag(Some(b"BSP v30"));
-        save_map_marker(&copy, &tag);
-        assert_eq!(copy_state(&copy, &tag), CopyState::Current);
-    }
-
-    #[test]
-    fn a_copy_is_made_again_when_its_map_changes_appears_or_goes() {
-        let dir = Scratch::new("trimmed_copy_state_map");
-        let copy = dir.join("key").join("a_trimmed.dem");
-        save_copy(&copy, b"HLDEMO copy").unwrap();
-        save_map_marker(&copy, &map_tag(Some(b"BSP v30")));
-        assert_eq!(
-            copy_state(&copy, &map_tag(Some(b"BSP v30, edited"))),
-            CopyState::MadeWithAnotherMap
-        );
-        assert_eq!(
-            copy_state(&copy, &map_tag(None)),
-            CopyState::MadeWithAnotherMap
-        );
-        save_map_marker(&copy, &map_tag(None));
-        assert_eq!(
-            copy_state(&copy, &map_tag(Some(b"BSP v30"))),
-            CopyState::MadeWithAnotherMap
-        );
-    }
-
-    #[test]
-    fn a_copy_with_no_map_marker_is_made_again() {
-        let dir = Scratch::new("trimmed_copy_state_unmarked");
-        let copy = dir.join("key").join("a_trimmed.dem");
-        assert_eq!(copy_state(&copy, NO_MAP_TAG), CopyState::Missing);
-        save_copy(&copy, b"HLDEMO copy").unwrap();
-        assert_eq!(copy_state(&copy, NO_MAP_TAG), CopyState::MadeWithAnotherMap);
-    }
-
-    #[test]
-    fn a_new_copy_gets_its_maps_marker() {
-        let dir = Scratch::new("trimmed_copy_store");
-        let copy = dir.join("key").join("a_trimmed.dem");
-        let tag = map_tag(Some(b"BSP v30"));
-        store_copy(&copy, b"HLDEMO copy", &tag).unwrap();
-        assert_eq!(copy_state(&copy, &tag), CopyState::Current);
-    }
-
-    /// The game opens a demo with the C runtime's `fopen`, which shares it
-    /// for reading and writing but not deleting, so a rename can't replace it.
-    #[cfg(windows)]
-    #[test]
-    fn a_copy_the_game_holds_open_keeps_its_old_maps_marker() {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
-        let dir = Scratch::new("trimmed_copy_store_open");
-        let copy = dir.join("key").join("a_trimmed.dem");
-        let old_map = map_tag(Some(b"BSP v30"));
-        let new_map = map_tag(Some(b"BSP v30, edited"));
-        store_copy(&copy, b"HLDEMO old copy", &old_map).unwrap();
-        let playing = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ_WRITE)
-            .open(&copy)
-            .unwrap();
-        store_copy(&copy, b"HLDEMO new copy", &new_map).unwrap();
-        drop(playing);
-        assert_eq!(std::fs::read(&copy).unwrap(), b"HLDEMO old copy");
-        assert_eq!(
-            copy_state(&copy, &new_map),
-            CopyState::MadeWithAnotherMap,
-            "the old copy is made again next time, not reused with the new map"
-        );
-    }
-
-    #[test]
-    fn a_copy_that_would_leave_its_drive_too_full_is_refused() {
-        let folder = Path::new("C:/copies");
-        let copy = 50 * 1024 * 1024;
-        let enough = copy + crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
-        assert_eq!(room_for(folder, Some(enough), copy), Ok(()));
-        assert_eq!(
-            room_for(folder, Some(enough - 1), copy),
-            Err(TrimError::NoRoom {
-                folder: folder.to_path_buf(),
-                free_bytes: enough - 1,
-                needed_bytes: copy,
-            })
-        );
-        assert_eq!(room_for(folder, None, copy), Ok(()), "unknown: let through");
-    }
-
-    #[test]
-    fn reading_a_demo_with_no_cached_peak_says_it_is_counting_not_copying() {
-        assert_eq!(
-            progress_of(None, Step::Reading(0.5)),
-            Progress::Counting(0.5)
-        );
-        assert_eq!(
-            progress_of(Some(300), Step::Reading(0.5)),
-            Progress::Reading(0.5)
-        );
-        assert_eq!(progress_of(None, Step::Writing), Progress::Writing);
-        assert_eq!(
-            progress_of(None, Step::Checking(0.2)),
-            Progress::Checking(0.2)
-        );
-    }
-
-    #[test]
-    fn the_engine_is_named_by_its_limit() {
-        let pre = Engine {
-            limit: 256,
-            maps_dir: None,
-        };
-        let anniversary = Engine {
-            limit: 1024,
-            maps_dir: None,
-        };
-        assert_eq!(pre.name(), "pre-Anniversary");
-        assert_eq!(anniversary.name(), "25th Anniversary");
-    }
-}
+#[path = "trimmed_copies_tests.rs"]
+mod tests;

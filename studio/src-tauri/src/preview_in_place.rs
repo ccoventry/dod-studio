@@ -14,10 +14,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use native::patch::PatcherConfig;
+use native::patch::settled_demo::CheckedDemos;
 use native::preview_in_place::{
     OPEN_HIGHLIGHTS, hook_plays_other_drives, preview_lines, viewdemo_arg_any_drive,
 };
 use native::sys::game_remote::{Sent, send_console_commands};
+use tauri::Emitter;
+
+use crate::hand_over::{NotSent, send_checked};
 
 /// How long a launched game has to open its command pipe.
 const PIPE_WAIT: Duration = Duration::from_secs(90);
@@ -75,7 +79,15 @@ pub fn plan_playable(
 /// every '-', and a relative path to a demo elsewhere almost always has one
 /// ("Half-Life", "dod-studio", most demo names). Over the pipe, the line is
 /// the console's own, where a quoted argument keeps its dashes.
-pub fn launch(app: tauri::AppHandle, config: &PatcherConfig, arg: &str) -> Result<(), String> {
+///
+/// `originals` is checked once more before the game is sent the demo: when it
+/// changed while the game started, nothing is sent and a toast says why.
+pub fn launch(
+    app: tauri::AppHandle,
+    config: &PatcherConfig,
+    arg: &str,
+    originals: CheckedDemos,
+) -> Result<(), String> {
     // One read of the games before the launch, for the watcher and the pipe.
     let before_launch = native::sys::process::games();
     let before: Vec<u32> = before_launch.iter().map(|g| g.pid).collect();
@@ -84,11 +96,13 @@ pub fn launch(app: tauri::AppHandle, config: &PatcherConfig, arg: &str) -> Resul
     let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
         .map_err(crate::messages::failed_to_launch_hlae_for_preview)?;
     native::log_markdown(&crate::messages::preview::preview_launched_in_place(arg));
-    crate::launch_error_boxes::watch_for_error_dialogs(app, launcher, before_launch);
+    crate::launch_error_boxes::watch_for_error_dialogs(app.clone(), launcher, before_launch);
     let lines = preview_lines(arg);
-    std::thread::spawn(move || {
-        if let Some(pid) = send_when_ready(&before, &lines) {
-            open_highlights_later(pid);
+    std::thread::spawn(move || match send_when_ready(&before, &lines, &originals) {
+        Ok(Some(pid)) => open_highlights_later(pid),
+        Ok(None) => {}
+        Err(line) => {
+            let _ = app.emit("external_error", line);
         }
     });
     Ok(())
@@ -106,32 +120,53 @@ fn open_highlights_later(pid: u32) {
     ));
 }
 
+/// Logs that the preview isn't started, as `line` says.
+fn log_refusal(line: &String) {
+    native::log_markdown(&crate::messages::preview_start::preview_not_started(line));
+}
+
 /// Sends the preview to a running game. `Ok(Some(line))` when one took it,
-/// `Ok(None)` when none takes commands.
-pub fn send_to_running(pids: &[u32], arg: &str) -> Result<Option<String>, String> {
+/// `Ok(None)` when none takes commands. `Err` when it can't be sent to, or
+/// (logged) when one of `originals` isn't the file that was checked any more.
+pub fn send_to_running(
+    pids: &[u32],
+    arg: &str,
+    originals: &CheckedDemos,
+) -> Result<Option<String>, String> {
     let lines = preview_lines(arg);
     let viewdemo = lines.last().cloned().unwrap_or_default();
     for &pid in pids {
-        match send_console_commands(pid, &lines)
-            .map_err(crate::messages::failed_to_send_to_running_game)?
-        {
-            Sent::Delivered => {
+        match send_checked(pid, &lines, originals) {
+            Err(NotSent::Refused(line)) => {
+                log_refusal(&line);
+                return Err(line);
+            }
+            Err(NotSent::Failed(e)) => {
+                return Err(crate::messages::failed_to_send_to_running_game(e));
+            }
+            Ok(Sent::Delivered) => {
                 native::log_markdown(&crate::messages::preview::preview_sent_to_running_game(
                     &viewdemo, pid,
                 ));
                 std::thread::spawn(move || open_highlights_later(pid));
                 return Ok(Some(viewdemo));
             }
-            Sent::NotListening => continue,
+            Ok(Sent::NotListening) => continue,
         }
     }
     Ok(None)
 }
 
 /// Waits for the game launched after `before` was listed to open its pipe,
-/// then sends it `lines`. Returns the game's pid once they were sent. Also
-/// used by the patched Launch Preview (#662).
-pub(crate) fn send_when_ready(before: &[u32], lines: &[String]) -> Option<u32> {
+/// then sends it `lines`. `Ok` is the game's pid, or `None` when they couldn't
+/// be sent; `Err` when one of `originals` isn't the file that was checked any
+/// more, and nothing was sent. All three are logged. Also used by the patched
+/// Launch Preview (#662).
+pub(crate) fn send_when_ready(
+    before: &[u32],
+    lines: &[String],
+    originals: &CheckedDemos,
+) -> Result<Option<u32>, String> {
     let started = Instant::now();
     while started.elapsed() < PIPE_WAIT {
         std::thread::sleep(Duration::from_millis(500));
@@ -145,16 +180,65 @@ pub(crate) fn send_when_ready(before: &[u32], lines: &[String]) -> Option<u32> {
                 // The pipe opens before the hook has wrapped `viewdemo`, which
                 // is what lets the Highlights tab know the demo.
                 std::thread::sleep(SETTLE);
-                let sent = send_console_commands(pid, lines);
-                native::log_markdown(&crate::messages::preview::preview_sent_to_game(
-                    lines.join("; "),
-                    pid,
-                    &sent,
-                ));
-                return matches!(sent, Ok(Sent::Delivered)).then_some(pid);
+                return send_to_started(pid, lines, originals);
             }
         }
     }
     native::log_markdown(crate::messages::preview::PREVIEW_PIPE_NEVER_OPENED);
-    None
+    Ok(None)
+}
+
+/// [`send_when_ready`]'s send, to the game `pid` it waited for.
+fn send_to_started(
+    pid: u32,
+    lines: &[String],
+    originals: &CheckedDemos,
+) -> Result<Option<u32>, String> {
+    let sent = send_checked(pid, lines, originals);
+    if let Err(NotSent::Refused(line)) = sent {
+        log_refusal(&line);
+        return Err(line);
+    }
+    native::log_markdown(&crate::messages::preview::preview_sent_to_game(
+        lines.join("; "),
+        pid,
+        &sent,
+    ));
+    Ok(matches!(sent, Ok(Sent::Delivered)).then_some(pid))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::test_support::{CheckedDemo, FakeGame};
+
+    #[test]
+    fn a_demo_replaced_before_it_goes_to_the_open_game_stops_the_preview() {
+        let demo = CheckedDemo::new("preview_open_game");
+        let game = FakeGame::start();
+        demo.replace();
+        let line = send_to_running(&[game.pid], "a", &demo.originals).unwrap_err();
+        assert!(line.starts_with("a.dem could not be read"), "{line}");
+        assert_eq!(game.received(), "");
+    }
+
+    #[test]
+    fn a_demo_replaced_while_the_game_starts_stops_the_preview() {
+        let demo = CheckedDemo::new("preview_started_game");
+        let game = FakeGame::start();
+        demo.replace();
+        let sent = send_to_started(game.pid, &["viewdemo a".to_string()], &demo.originals);
+        let line = sent.unwrap_err();
+        assert!(line.starts_with("a.dem could not be read"), "{line}");
+        assert_eq!(game.received(), "");
+    }
+
+    #[test]
+    fn a_started_game_is_sent_the_preview_of_an_unchanged_demo() {
+        let demo = CheckedDemo::new("preview_started_same");
+        let game = FakeGame::start();
+        let sent = send_to_started(game.pid, &["viewdemo a".to_string()], &demo.originals);
+        assert_eq!(sent, Ok(Some(game.pid)));
+        assert_eq!(game.received(), "viewdemo a\n");
+    }
 }
