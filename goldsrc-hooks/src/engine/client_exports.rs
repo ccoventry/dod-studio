@@ -267,6 +267,7 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     }
     unsafe { crate::spectator_chase_pvs::after_calc_refdef(pparams, main_view) };
     unsafe { crate::spectator_deathcam::after_calc_refdef(pparams) };
+    unsafe { crate::spec_goto::after_calc_refdef(pparams, main_view) };
     if !pparams.is_null() {
         // Safety: the engine's ref_params_s for this view, valid for the call.
         crate::position::record(unsafe { &*pparams });

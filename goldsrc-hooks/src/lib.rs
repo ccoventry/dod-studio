@@ -435,6 +435,7 @@ mod player_table;
 mod plugin_text;
 mod pmove_guard;
 mod position;
+mod spec_goto;
 mod pov_crosshair_gap;
 mod pov_live_bob;
 mod pov_map_keys;

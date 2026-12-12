@@ -73,6 +73,7 @@ pub fn install() {
         crate::spectator_follow::target_command,
     );
     add_command(crate::position::NAME, crate::position::command);
+    add_command(crate::spec_goto::NAME, crate::spec_goto::command);
     add_command(crate::debug_texture::NAME, crate::debug_texture::command);
     add_command(
         crate::map_light::RELOAD_NAME,
