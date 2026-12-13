@@ -280,7 +280,7 @@ export const WORKSPACE_STRINGS = {
         + `Use Locate… on ${one ? 'its row' : 'their rows'} in the Master Demo Queue${found > 0 ? ', or Use found copy,' : ''} first.${searchStopped ? ` ${SEARCH_STOPPED_NOTE}` : ''}`;
     },
     foundCopiesGoneToast: (names) =>
-      `No longer where it was found: ${names.join(', ')}. Use Locate… to pick it.`,
+      `Not used: ${names.join(', ')}. Since ${names.length === 1 ? 'it was' : 'they were'} found, the file${names.length === 1 ? '' : 's'} moved, changed or became another row's. Use Locate… to pick ${names.length === 1 ? 'it' : 'them'}.`,
     // #21: a scanned demo that is an identical copy of one already queued.
     identicalCopiesToast: (pairs) => {
       const shown = pairs.slice(0, 3).map(([copy, original]) => `${copy} (same as ${original})`).join(', ');

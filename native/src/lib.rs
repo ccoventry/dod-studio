@@ -97,6 +97,8 @@ pub mod crosshair_import;
 /// Configuration › Paths: the Anniversary menus at the pre-Anniversary size,
 /// through a scheme copy in the addon folder (#985).
 pub mod menu_scale;
+/// Where a project's demos went when they are not at their saved path (#21).
+pub mod moved_demos;
 /// Who is in a demo, from a small index beside the analyzer cache (#437).
 pub mod player_index;
 /// Configuration > Players and the file the hook DLL reads it from (#428).

@@ -157,6 +157,23 @@ describe('createFolderPlayers', () => {
     expect(walks.at(-1).paths).toEqual(['c.dem']);
   });
 
+  // The lookup writes a log line per cloud drive: one for the folder and one
+  // when Cache all ends, not one for every demo it couldn't analyse.
+  it('asks for the log line about cloud drives for the folder, not for each demo of Cache all', async () => {
+    const all = ['g1.dem', 'g2.dem'];
+    const { players, deps } = setup({ lookup: async (paths) => ({ found: [], to_read: [], in_cloud: paths }) });
+    await players.start(all);
+    for (const last of all) await players.onCacheProgress({ last, finished: false });
+    await players.onCacheProgress({ last: 'g2.dem', finished: true });
+    expect(deps.lookupDemoPlayers.mock.calls).toEqual([
+      [all, { logDrives: true }],
+      [['g1.dem'], { logDrives: false }],
+      [['g2.dem'], { logDrives: false }],
+      [['g2.dem'], { logDrives: false }],
+      [all, { logDrives: true }],
+    ]);
+  });
+
   it('shows "looking up" only when the lookup is slow', async () => {
     let fire;
     let release;

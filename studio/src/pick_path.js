@@ -242,6 +242,8 @@ export function createPickPath({
 // and settings_sync.js loads and saves its folders.
 const shared = createPickPath();
 export const pickPath = (options) => shared.pick(options);
+/** Whether a pick is under way: its dialog is open, or on its way. */
+export const isPickingPath = () => shared.isPicking();
 export const configurePickPath = (deps) => shared.configure(deps);
 export const getPickFolders = () => shared.getFolders();
 export const setPickFolders = (map) => shared.setFolders(map);

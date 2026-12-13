@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::scan_manager::{KnownDemo, progress_emit_due};
+use native::moved_demos::KnownDemo;
 
 /// The demos whose file is still there but is no longer the one that was
 /// scanned: its key (size + first 64 KB) differs from the saved one. Their
@@ -45,21 +45,6 @@ pub fn demos_not_as_scanned(demos: &[KnownDemo]) -> Vec<String> {
         })
         .map(|d| d.path.clone())
         .collect()
-}
-
-/// Whether a `changed_demos_progress` event goes out: the last demo always
-/// (so the count ends on "12 of 12"), the others at most one per ~33 ms.
-pub(crate) fn changed_progress_due(
-    last_ms: &std::sync::atomic::AtomicU32,
-    now_ms: u32,
-    done: usize,
-    total: usize,
-) -> bool {
-    if done == total {
-        last_ms.store(now_ms, std::sync::atomic::Ordering::Relaxed);
-        return true;
-    }
-    progress_emit_due(last_ms, now_ms)
 }
 
 #[cfg(test)]
@@ -161,17 +146,5 @@ mod tests {
         let changed = changed_demos_with_progress(&demos, |done, total| seen.push((done, total)));
         assert!(changed.is_empty());
         assert_eq!(seen, vec![(1, 2), (2, 2)]);
-    }
-
-    #[test]
-    fn the_changed_demo_count_is_throttled_but_always_ends_on_the_last() {
-        use std::sync::atomic::AtomicU32;
-        let last = AtomicU32::new(u32::MAX);
-        assert!(changed_progress_due(&last, 0, 1, 10));
-        assert!(!changed_progress_due(&last, 10, 2, 10));
-        assert!(!changed_progress_due(&last, 32, 3, 10));
-        assert!(changed_progress_due(&last, 33, 4, 10));
-        // The last demo goes out however soon after the one before.
-        assert!(changed_progress_due(&last, 34, 10, 10));
     }
 }

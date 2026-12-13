@@ -69,6 +69,7 @@ export const SHELL_STRINGS = {
     SPLIT_MAPS: 'Split Maps',
     USE_FOUND_COPY: 'Use found copy',
     LOCATE: 'Locate demo...',
+    LOOK_AGAIN: 'Look again',
     COPY_NAME: 'Copy Demo Name',
     COPY_PATH: 'Copy Path',
     REMOVE: 'Remove from Queue',
