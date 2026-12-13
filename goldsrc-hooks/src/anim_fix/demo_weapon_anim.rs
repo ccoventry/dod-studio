@@ -104,7 +104,6 @@ static TOUCHED: AtomicBool = AtomicBool::new(false);
 
 /// What the redirected calls run: a recorded weapon animation, replayed.
 /// cdecl with the stock call's two arguments, which its caller pops.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 unsafe extern "C" fn demo_weapon_anim(sequence: i32, body: i32) {
     let (view, skip) = recorded_resets::read_view_and_log_why();
     unsafe { replay(sequence, body, view, skip, ORIGINAL.load(Ordering::Acquire)) };

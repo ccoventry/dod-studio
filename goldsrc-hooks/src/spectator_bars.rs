@@ -61,8 +61,10 @@
 //! class paints the bands anyway. `docs/archive/goldsrc_spectator_bars_rnd.md` keeps
 //! that history.
 
-// The hook itself is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, unused_imports, reason = "the hook is 32-bit only")
+)]
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};

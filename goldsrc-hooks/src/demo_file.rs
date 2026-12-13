@@ -22,8 +22,10 @@
 //! step back of a few milliseconds is not a restart ([`TURNED_BACK_SECONDS`],
 //! #1541).
 
-// Only the 32-bit build has the window; a host check still compiles this.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the window is 32-bit only")
+)]
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;

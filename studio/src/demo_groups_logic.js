@@ -136,6 +136,22 @@ export function reconcile(decisions, demos) {
   return { decisions: out, changed };
 }
 
+/**
+ * `decisions` with `gone`'s place in its set taken by `replacement`, another
+ * copy of the same recording (#1963). Unchanged when `gone` is in no set or
+ * `replacement` is already a part of one: a part's key stays unique.
+ */
+export function withPartReplaced(decisions, gone, replacement) {
+  if (!gone.file_key || !replacement.file_key) return decisions;
+  if (decisions.some((d) => d.keys.includes(replacement.file_key))) return decisions;
+  return decisions.map((d) => {
+    const at = d.keys.indexOf(gone.file_key);
+    if (at < 0) return d;
+    const paths = d.paths.length === d.keys.length ? d.paths : d.keys.map(() => '');
+    return { ...d, keys: d.keys.with(at, replacement.file_key), paths: paths.with(at, replacement.path) };
+  });
+}
+
 /** The decisions worth saving: those with a part still in the queue. */
 export function decisionsToSave(decisions, demos) {
   const keys = new Set(demos.map((d) => d.file_key).filter(Boolean));

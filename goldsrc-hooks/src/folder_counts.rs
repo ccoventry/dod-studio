@@ -13,8 +13,10 @@
 //! A count is kept for [`FRESH_FOR`], so the fills that follow each other
 //! (opening the tab, a refill, going back up a folder) cost nothing.
 
-// Only the 32-bit build's hooks call it; a host build compiles it for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit build's hooks call it")
+)]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

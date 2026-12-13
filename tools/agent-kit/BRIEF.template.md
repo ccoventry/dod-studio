@@ -22,7 +22,7 @@ there, never pull or switch it, never stop desktop-studio/node by name. In gitig
 review stills (`local\review-images\<issue>\`) and your results file under `local\unattended\`; everything else goes in `{{TEST_OUT}}`.
 Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they apply. The user is away and
 can't test or answer. Decide the simple, safe option, write it in your results under "Decisions", and move on.
-Anything that truly needs the user goes in your results file; a question for the owner is written there as one line, the options, a recommendation and its source (the main session puts it on the standing list #1936, CLAUDE.md), and a review finding that needs the owner's call is `Filed #1936` once that line is on the list. Decisions already made for your item are in
+Anything that truly needs the user goes in your results file; a question for the owner is written there as one line, the options, a recommendation and its source (the main session puts it on the standing list #1936, CLAUDE.md), and a review finding about your own PR that needs the owner's call has the row `Waiting: #1936 "<question's first words>"` (the PR waits for the answer); `Filed #1936` is only for an unrelated question. Decisions already made for your item are in
 your prompt: don't re-open them.
 Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
 of theirs means wait, and never stop a process you didn't start.
@@ -52,8 +52,10 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   it; never file a step because the lock is busy); app steps in your worktree's build. Its row's outcome
   says what you saw: `No effect: ran on PRE and POST, <what showed>`, or `Fixed in <commit>: ...` when it
   found a bug. **Owner** steps, steps that need the game in front, and a game step while Brain isn't
-  signed in are not filed: list each in your results file with exactly what to do and what to look
-  for. The main session puts them on #1909's in-front test list, and the PR waits unmerged until they run.
+  signed in are never filed as issues or left for after the merge: list each in your results file with
+  exactly what to do and what to look for, and give its row `Waiting: #1909 in-front list, step <n>`. The
+  main session puts them on #1909's in-front test list, and the PR waits unmerged until they run. The rule
+  and its one exception are in CLAUDE.md, "A PR merges only once...".
 - Commit WIP to your branch and push as you go (an editor restart kills agents).
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.

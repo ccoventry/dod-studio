@@ -7,11 +7,16 @@ import { applyAnswerToOtherCopy, restoreAnswers, snapshotAnswers, unchangedSince
 import { CURATION } from './take_index.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { showToast } from './toast.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, folderOf } from './path_display.js';
+import { sameHighlightNote } from './same_highlight_notes.js';
 import { STRINGS } from './strings.js';
 
 /** How long the button's toast (and its Undo) stays up. */
 const UNDO_TOAST_MS = 8000;
+
+/** How long Undo's refusal stays up: two sentences naming two demos, too
+ *  long to read in the default 3 s. */
+export const UNDO_REFUSED_TOAST_MS = 12000;
 
 /**
  * True when Select All leaves `streak` for a tick by hand, as Review leaves
@@ -31,6 +36,60 @@ export function handTickTitle(same, streak) {
   return leftForHandTick(same, streak) ? STRINGS.SAME_HIGHLIGHT.OTHER_COPY_SKIP_CHECKBOX_TITLE : '';
 }
 
+/** The same-highlight note last written in each row's slot. Compared with
+ *  instead of the slot's `innerHTML`, which the browser writes back differently
+ *  (a non-breaking space in a tooltip becomes `&nbsp;`): a slot that always
+ *  looked changed was rebuilt on every refresh, and a click on its button,
+ *  whose mouse-down blurs the note and so refreshes, never landed (#1590). */
+const slotNotes = new WeakMap();
+
+/** Remembers the note the row was drawn with (the slot's first content). */
+export function rememberSameNote(tr, html) {
+  const slot = tr.querySelector('.same-highlight-slot');
+  if (slot) slotNotes.set(slot, html);
+}
+
+/** A row's dim: a Skip row 0.5 (#44), a repeat that isn't Skip 0.6, else none.
+ *  One rule for the draw and the redraw while a note is typed. */
+export function rowDim(skipped, repeat) {
+  if (skipped) return '0.5';
+  return repeat ? '0.6' : '';
+}
+
+/**
+ * Redraws everything a row draws from the same-highlight lookups, after a
+ * typed note changed which copy is kept or flagged: the note in its slot,
+ * the dim of a repeat, and the checkbox's tooltip. Only these pieces, not
+ * the row, so the note being typed keeps its focus, caret and size. Returns
+ * true when the note changed (its "Use on both" button is a new one for the
+ * caller to wire; the header's Select All box is the caller's too).
+ */
+export function redrawSameRow(tr, { streak, same, isShown, skipped }) {
+  const slot = tr.querySelector('.same-highlight-slot');
+  if (!slot) return false;
+  tr.style.opacity = rowDim(skipped, same.repeatOf(streak));
+  const box = tr.querySelector('.streak-select-cb');
+  if (box && !box.disabled) {
+    const title = handTickTitle(same, streak);
+    if (title) box.title = title;
+    else box.removeAttribute('title');
+  }
+  const html = sameHighlightNote(streak, same, isShown);
+  if (slotNotes.get(slot) === html) return false;
+  slot.innerHTML = html;
+  slotNotes.set(slot, html);
+  return true;
+}
+
+/** The two copies' names for a message: file names, with their folders added
+ *  when the names are the same (copies of one recording in two folders usually
+ *  are), so "for a.dem and a.dem" never has to be guessed (#1590). */
+export function demoLabels(path, otherPath) {
+  const [a, b] = [fileNameOf(path), fileNameOf(otherPath)];
+  if (a !== b) return [a, b];
+  return [`${a} (${folderOf(path)})`, `${b} (${folderOf(otherPath)})`];
+}
+
 /**
  * Wires a row's "Use on both" button, when it has one.
  * `conflict` is the other copy as the row was drawn; `onChanged()` redraws
@@ -44,8 +103,7 @@ export function wireUseOnBoth(tr, { streak, demo, conflict, onChanged, stillInQu
   button.addEventListener('click', () => {
     const before = applyAnswerToOtherCopy(streak, conflict.other);
     const after = snapshotAnswers([streak, conflict.other]);
-    const here = fileNameOf(demo.path);
-    const there = fileNameOf(conflict.otherDemo.path);
+    const [here, there] = demoLabels(demo.path, conflict.otherDemo.path);
     logFrontendEvent(STRINGS.SAME_HIGHLIGHT.usedOnBothLog(here, there));
     onChanged();
     showToast(STRINGS.SAME_HIGHLIGHT.usedOnBothToast(there), 'info', UNDO_TOAST_MS, {
@@ -62,13 +120,11 @@ export function wireUseOnBoth(tr, { streak, demo, conflict, onChanged, stillInQu
 export function undoUseOnBoth({ before, after, here, there, onChanged, stillInQueue }) {
   const S = STRINGS.SAME_HIGHLIGHT;
   if (!after.every(({ streak }) => stillInQueue(streak))) {
-    logFrontendEvent(S.undoGoneLog(here, there));
-    showToast(S.UNDO_GONE, 'info');
+    showToast(S.undoGone(here, there), 'info', UNDO_REFUSED_TOAST_MS);
     return false;
   }
   if (!unchangedSince(after)) {
-    logFrontendEvent(S.undoChangedLog(here, there));
-    showToast(S.UNDO_CHANGED, 'info');
+    showToast(S.undoChanged(here, there), 'info', UNDO_REFUSED_TOAST_MS);
     return false;
   }
   restoreAnswers(before);

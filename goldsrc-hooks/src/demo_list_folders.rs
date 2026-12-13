@@ -63,9 +63,10 @@
 //! would run past the buffer, and one with a `;` would run a second command,
 //! so on that build such a row is not loaded ([`GameUiBuild::bar_line`]).
 
-// The addresses are only used by the 32-bit build; a host build compiles
-// them for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit code uses the addresses")
+)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -746,7 +747,6 @@ const BAR_LINE_EXTRA: usize = "viewdemo \n".len() + 1;
 /// `viewdemo <row>` as one whole command: always where it bounds and cuts the
 /// line itself (0); on the 2017 build only a row that fits its buffer and
 /// has no `;` or newline to split it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 fn bar_takes(bar_line: usize, row: &str) -> bool {
     bar_line == 0 || (row.len() + BAR_LINE_EXTRA <= bar_line && !row.contains([';', '\n']))
 }
@@ -754,7 +754,6 @@ fn bar_takes(bar_line: usize, row: &str) -> bool {
 /// Whether `load` on `name` must be refused: it would reach the demo bar
 /// ([`bar_takes`]) and the bar can't take it. A folder row goes to the
 /// bar too while the folders are off, since only the hook opens one.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 fn refuse_load(bar_line: usize, name: &str, folders_on: bool) -> bool {
     let opened_here = folders_on && name.ends_with('/');
     !opened_here && !bar_takes(bar_line, name)
@@ -763,7 +762,6 @@ fn refuse_load(bar_line: usize, name: &str, folders_on: bool) -> bool {
 /// Whether `ui` fits the GameUI image (`image`, loaded at `base`): its
 /// wildcard reads "*.dem" and the Load Demo window's OnCommand slot holds
 /// code inside the image.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 fn table_fits(image: &[u8], base: usize, ui: &GameUiBuild) -> Result<(), String> {
     if image.get(ui.wildcard..ui.wildcard + 6) != Some(&b"*.dem\0"[..]) {
         return Err(format!(

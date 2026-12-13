@@ -6,6 +6,11 @@
 //! exports (and `glBlendColor` from the driver), the engine's GL, on the
 //! engine's thread.
 
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the GL calls are 32-bit only")
+)]
+
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// What the pass draws: the player's colour and whether players in plain view

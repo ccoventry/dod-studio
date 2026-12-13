@@ -429,7 +429,7 @@ fn summary(
 /// read only every [`DEMO_CHECK_INTERVAL`]: reading it copies it, and before
 /// any `playdemo` parses the command line.
 pub fn poll() {
-    let playing = crate::spray_hltv::playing_demo();
+    let playing = crate::engine::playing_demo();
     PLAYING.store(playing, Ordering::Relaxed);
     if !playing || !demo_check_due(Instant::now()) {
         return;

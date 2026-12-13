@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 const PATCH_CONCURRENCY: usize = 4;
 
 use native::capture_engine::clip_verdict::{demo_ordinals, recording_order};
-use native::capture_engine::{CaptureJob, EngineEvent, spawn_capture_engine};
+use native::capture_engine::{EngineEvent, spawn_capture_engine};
 use native::log_markdown;
 use native::patch::{
     CaptureBlock, CaptureStreak, CommandRelation, CustomCommand, PatcherConfig, StreamPatcher,
@@ -1779,6 +1779,18 @@ pub async fn start_capture_batch_impl(
             );
         }
 
+        let capture_jobs = match copies.capture_jobs(patch_jobs) {
+            Ok(jobs) => jobs,
+            Err(end) => {
+                return end_before_game(
+                    &app_handle_clone,
+                    &is_running_arc,
+                    Some(&manifest_arc),
+                    end,
+                );
+            }
+        };
+
         if total_patch_jobs > 0 {
             let _ = app_handle_clone.emit(
                 "capture_patching_finished",
@@ -1787,13 +1799,6 @@ pub async fn start_capture_batch_impl(
                 }),
             );
         }
-
-        let capture_jobs: Vec<CaptureJob> = patch_jobs
-            .into_iter()
-            .map(|job| CaptureJob {
-                patched_demo_path: job.output_demo,
-            })
-            .collect();
 
         let (engine_tx, engine_rx) = std::sync::mpsc::channel();
 

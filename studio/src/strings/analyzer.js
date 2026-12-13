@@ -208,6 +208,12 @@ export const ANALYZER_STRINGS = {
     DISTANCE_AVERAGE_NOTE: 'Averaged over the kills where the position of both players is known; team kills are left out.',
     distanceMeasured: (measured, total) => `${measured} of ${total} kills`,
     metres: (m) => `${m.toFixed(1)} m`,
+    // #448: how far a player walked.
+    TRAVEL_TITLE: 'Distance Walked',
+    TRAVEL_NOTE: 'Steps between the places the demo shows the player, while alive. A player the demo does not show (on a POV demo, one the recorder could not see) is not counted for that time, so the badge says how long they were followed.',
+    // Rounded first, so 999.6 m reads 1.00 km and not 1000 m.
+    travelValue: (m) => (Math.round(m) >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`),
+    travelFollowed: (duration) => `followed ${duration}`,
     WEAPON_CATEGORY_GRENADES: 'Grenades',
     WEAPON_CATEGORY_MELEE: 'Melee',
     WEAPON_CATEGORY_ALLIED: 'Allied',

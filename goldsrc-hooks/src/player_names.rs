@@ -54,9 +54,6 @@
 //! Which rename wins for a player: one with `in` over one without, then the
 //! one added last.
 
-// Only the 32-bit build installs the detour; a host build still runs the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use std::sync::{Mutex, RwLock};
@@ -581,10 +578,7 @@ fn is_hltv() -> bool {
 
 /// The demo playing, as [`demo_key`] has it; `None` while none plays.
 fn playing_demo() -> Option<String> {
-    let engfuncs = engine::engfuncs()?;
-    let api = engfuncs.p_demo_api;
-    // Safety: the engine's demo API, valid for the session.
-    if api.is_null() || unsafe { ((*api).is_playingback)() } == 0 {
+    if !engine::playing_demo() {
         return None;
     }
     crate::demo_reload::current_demo().map(|name| demo_key(&name))

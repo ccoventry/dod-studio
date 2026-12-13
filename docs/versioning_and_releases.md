@@ -31,7 +31,13 @@ So a routine merge to `main` just becomes the next patch automatically — `0.1.
 
 The workflow also accepts an optional `workflow_dispatch` `version` input — a manual override for the rare case that needs one (e.g. skipping a patch number, or re-cutting a release). Leave it blank for the normal auto-computed path.
 
-**No release with unchecked test steps (#1909).** Before a `dev` → `main` release PR, every line of the standing test checklist (#1909) that belongs to a PR in the release is ticked: run it (the agent steps in one pass while the owner is away, the owner steps as a short session with them), or the owner names it in the release PR as knowingly shipped unchecked. A step that finds a bug gets its own issue, and its fix lands before the release.
+**No release with unchecked test steps (#1909).** Before a `dev` → `main` release PR, every line of the standing test checklist (#1909) that belongs to a PR in the release is ticked (these are steps of PRs merged before the test-before-merge rule, CLAUDE.md, "Test steps run before merge"; no new step is added for a merged PR): run it (the agent steps in one pass while the owner is away, the owner steps as a short session with them), or the owner names it in the release PR as knowingly shipped unchecked. A step that finds a bug gets its own issue, and its fix lands before the release.
+
+**Right after each stable release, check the web analyzer.** The same push to `main` publishes the site (`.github/workflows/deploy_web.yml`), and a failed run leaves the previous site up with no other sign. Check that:
+- the "Deploy Web App to GitHub Pages" run on `main` is green (if it failed on a download, re-run it);
+- `https://ccoventry.github.io/dod-studio/` loads with its styles;
+- dropping `test-fixtures/ci_fixture.dem` on it fills all 8 tabs, and the Chat Log's Team filter starts with "All";
+- the browser's network panel shows `assets/web_analyzer_bg-<hash>.wasm` served as `application/wasm`, and no 404.
 
 **Right after each stable release, merge `main` back into `dev`:** a PR from a branch off `dev` that merges `origin/main` (a merge commit, never a squash, CLAUDE.md), so the release's merge commit is on `dev` too. It changes no files, so a check of its empty diff is its review: its findings comment is `## Review findings` / `none`, and the merge train takes it like any other PR (PR #1800 is the example).
 

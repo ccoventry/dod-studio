@@ -48,9 +48,6 @@
 //! writes it: when a POV demo starts with `_cl_minimap` not 0, it says so in
 //! the hook log and the console, naming `_cl_minimap 0` as the way out.
 
-// Only the 32-bit build installs anything; a host check still compiles it.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::cmd_list::{self, call_real, wrap};

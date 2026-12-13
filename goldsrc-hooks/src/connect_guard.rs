@@ -49,9 +49,6 @@
 //! `GOLDSRC_HOOKS_ALLOW_CONNECT=1` leaves all four commands as the engine has
 //! them, for someone who knowingly tests on their own server.
 
-// Only the 32-bit build installs anything; a host check still compiles it.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::{CStr, CString};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
@@ -303,7 +300,7 @@ unsafe fn guard(command: Command, real: &AtomicUsize) {
         argument.as_deref(),
         approved,
         Session::current(),
-        playing_demo(),
+        engine::playing_demo(),
     ) {
         Action::Refuse => {
             refuse(
@@ -466,13 +463,6 @@ fn command_argument() -> Option<String> {
 fn join_tokens<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
     let joined: String = tokens.iter().map(AsRef::as_ref).collect();
     (!joined.is_empty()).then_some(joined)
-}
-
-fn playing_demo() -> bool {
-    engine::engfuncs().is_some_and(|engfuncs| {
-        let api = engfuncs.p_demo_api;
-        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-    })
 }
 
 unsafe extern "C" fn wrapped_connect() {

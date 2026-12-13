@@ -39,8 +39,8 @@ ALWAYS_ALL = [
 # Every crate in the workspace, plus what their builds and tests read from
 # outside their own folder: `localizations/` (analysis's build script),
 # `blender/` and `vegas/` (bundled by tauri.conf.json, which tauri-build checks),
-# rustfmt/clippy config, and the two frontend files a studio test reads to
-# check a mirrored constant (scan_version.js, agr_rate.js), and the two pages
+# rustfmt/clippy config, and the frontend files a Rust test reads to
+# check a mirrored constant (scan_version.js, agr_rate.js, covered_demos.js), and the two pages
 # that read the scan event's `scan_id` field (queue_scan.js, rescan_recent.js),
 # and the Clear Queue refusals' words the Render tab matches
 # (render_clear_refusals.js). A new Rust test that reads a file outside the
@@ -51,7 +51,7 @@ RUST = [
     "native/", "source-checks/", "studio/src-tauri/", "web-analyzer/",
     "localizations/", "blender/", "vegas/",
     "rustfmt.toml", "clippy.toml",
-    "studio/src/scan_version.js", "studio/src/agr_rate.js",
+    "studio/src/scan_version.js", "studio/src/agr_rate.js", "studio/src/covered_demos.js",
     "studio/src/queue_scan.js", "studio/src/rescan_recent.js",
     "studio/src/render_clear_refusals.js",
 ]
@@ -69,10 +69,13 @@ HOOKS = [
 FRONTEND = ["studio/"]
 FRONTEND_EXCLUDE = ["studio/src-tauri/"]
 
-# Web analyzer and Python: the wasm build's crates, the web analyzer's node
-# tests, and every Python file CI compiles or tests.
+# Web analyzer and Python: the wasm build's crates, the web analyzer's page and
+# tests, and every Python file CI compiles or tests. The page is bundled with
+# Studio's report modules and stylesheets (#238); all of studio/src/ rather than
+# today's list of them, so a new import needs no edit here.
 WEB_AND_PYTHON = [
     "*.py", "web-analyzer/", "analysis/", "dod/", "dem-patch/", "lock-recover/", "localizations/",
+    "studio/src/", "studio/tests/web/", "studio/vite.config.web.js", "studio/playwright.config.web.js",
 ]
 
 DOCS = ["docs/", "*.md"]

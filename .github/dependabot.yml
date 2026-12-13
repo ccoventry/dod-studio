@@ -9,6 +9,11 @@ updates:
     target-branch: dev
     schedule:
       interval: monthly
+    # This action's tag is the Rust version CI pins on purpose (ci.yml), and
+    # it has a tag for a Rust that doesn't exist: the first update PR (#1961)
+    # asked for 1.120.0 when 1.100.1 was the newest. Moved by hand.
+    ignore:
+      - dependency-name: dtolnay/rust-toolchain
     # One PR for all action bumps instead of one per action.
     groups:
       actions:

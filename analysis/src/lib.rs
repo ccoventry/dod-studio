@@ -49,6 +49,7 @@ mod tests_old_server_build;
 #[cfg(test)]
 mod tests_sounds;
 mod time;
+mod travel;
 #[cfg(not(target_arch = "wasm32"))]
 mod utf16;
 mod weapon_names;
@@ -108,6 +109,7 @@ pub use crate::{
     position::{KillPosition, PlayerPose},
     round::Round,
     team_tag::{TeamTag, detect_team_tag, team_tags},
+    travel::Travel,
 };
 pub use crate::{
     demo_info::{DemoDamage, DemoInfo},

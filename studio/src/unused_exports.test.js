@@ -5,7 +5,7 @@ import path from 'node:path';
 
 // No unused exports (docs/coding_standards.md section 7, #1809): a name a
 // module exports is read by some other file (a module, a test, an e2e spec or
-// the web analyzer's copied frontend), or it is not exported. A name only the
+// the web analyzer's page), or it is not exported. A name only the
 // module itself uses loses its `export`; a name nothing uses is deleted. A
 // word match in another file is the test, so a name that merely appears in a
 // comment elsewhere passes: this catches the clear cases, not every one.

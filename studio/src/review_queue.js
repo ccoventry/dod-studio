@@ -240,7 +240,10 @@ export function applyReviewEdit(demos, edit) {
   // The derived fields (ticks, count, duration, timeline) follow the range,
   // as for every other range edit (#1396).
   if (moved) updateStreakVisuals(streak);
-  streak.notes = edit.note || '';
+  // Clearing a note writes '', but a row that never had one stays without the
+  // field: an `undefined` turned into '' is a change nobody made (#1590).
+  const note = edit.note || '';
+  if (note || streak.notes !== undefined) streak.notes = note;
   return streak;
 }
 

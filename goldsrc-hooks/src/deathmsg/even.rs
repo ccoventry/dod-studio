@@ -53,9 +53,10 @@
 //! atlas), the victim's into the box's advance ([`line_rect`]), so a line
 //! with no killer gets only the victim's.
 
-// The loading runs only in the 32-bit DLL; a host build keeps the parsing
-// and the maths for the unit tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the loading is 32-bit only")
+)]
 
 use std::sync::RwLock;
 use std::sync::atomic::{

@@ -83,15 +83,11 @@ pub struct Level {
 }
 
 fn rd_i32(b: &[u8], at: usize) -> Result<i32, String> {
-    b.get(at..at + 4)
-        .map(|s| i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-        .ok_or_else(|| crate::messages::bsp::truncated_at(at))
+    dod::le::i32_at(b, at).ok_or_else(|| crate::messages::bsp::truncated_at(at))
 }
 
 fn rd_i16(b: &[u8], at: usize) -> Result<i16, String> {
-    b.get(at..at + 2)
-        .map(|s| i16::from_le_bytes([s[0], s[1]]))
-        .ok_or_else(|| crate::messages::bsp::truncated_at(at))
+    dod::le::i16_at(b, at).ok_or_else(|| crate::messages::bsp::truncated_at(at))
 }
 
 fn rd_f32(b: &[u8], at: usize) -> Result<f32, String> {

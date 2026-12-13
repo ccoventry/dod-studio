@@ -163,6 +163,9 @@
 //!   models around them, which the engine culled from the map's origin
 //!   (issue #918), with `ds_spec_fix_chase_culling 1`;
 //!   `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for the session.
+//! - `spectator_stuck_pitch`: an HLTV demo's first-person view no longer stays
+//!   level after a POV demo that ended with its recorder dead (issue #1958),
+//!   with `ds_spec_fix_stuck_pitch` (on by default, a fault fix).
 //! - `demo_list_folders`: the `ds_ui_demo_list_folders` cvar -- the Load
 //!   Demo window lists folders (and `../`) as well as demos, and opens them,
 //!   so `viewdemo` can reach demos outside `dod/` (issue #408).
@@ -240,6 +243,9 @@
 //!   a local named pipe, `\\.\pipe\dodstudio-hl-<pid>` (issue #413) -- e.g.
 //!   Launch Preview while the game is open. `GOLDSRC_HOOKS_REMOTE=0` turns it
 //!   off.
+//! - `cvar_list`: every cvar's value, for Studio's setting values view, over
+//!   `dodstudio-hl-<pid>-cvars` (issue #478); read on the engine's thread,
+//!   changes nothing. Off with `GOLDSRC_HOOKS_REMOTE=0` too.
 //! - `connect_guard`: refuse `connect`, `retry`, `reconnect` and `listen`
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
@@ -331,6 +337,8 @@ mod crosshair;
 mod crosshair_gap;
 mod crosshair_outline;
 mod crosshair_scale;
+mod cvar_defaults;
+mod cvar_list;
 mod deathmsg;
 mod debug;
 mod debug_texture;
@@ -412,10 +420,13 @@ mod overview_marker;
 mod overview_players;
 mod overview_speaker;
 mod own_blood;
+#[cfg(test)]
+mod own_process;
 mod panic_log;
 mod particle_hide;
 mod patch;
 mod pe;
+mod pipe_security;
 mod player_crosshair;
 mod player_info;
 mod player_names;
@@ -458,6 +469,7 @@ mod spectator_follow;
 mod spectator_gun;
 mod spectator_hud;
 mod spectator_input_gate;
+mod spectator_stuck_pitch;
 mod spectator_target;
 mod spectator_text;
 mod spray;
@@ -537,8 +549,8 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     }
     anim_fix::LEVEL.store(spec_match_pov_start(), Ordering::Relaxed);
     // The environment switches below that sit beside a `ds_` cvar only take
-    // the fix out of the session for a diagnosis: the cvar, off by default,
-    // is the player's switch (#1822).
+    // the fix out of the session for a diagnosis: the cvar is the
+    // player's switch (#1822).
     lightmap_gamma::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_LIGHTMAP_GAMMA", true),
         Ordering::Relaxed,
@@ -720,6 +732,8 @@ fn install_fixes() {
     // Studio's console commands can only run once the engine's function
     // table is live, which is now.
     remote::start();
+    // Studio's setting values view (#478) asks over a pipe of its own.
+    cvar_list::start();
 
     // Also re-runs if client.dll is ever loaded again: install() compares the
     // module base and patches the new copy.

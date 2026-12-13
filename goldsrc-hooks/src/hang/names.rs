@@ -29,7 +29,7 @@ pub(super) struct Table {
     /// The module's file name, compared without case.
     pub module: &'static str,
     /// Which build, for the table's readers; the lookup goes by `stamp` and `size`.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "only the tests read it")]
     pub build: &'static str,
     /// The build's `TimeDateStamp` and `SizeOfImage`.
     pub stamp: u32,

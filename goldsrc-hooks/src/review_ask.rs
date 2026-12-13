@@ -19,9 +19,10 @@
 //! The `ask` subcommand ([`ask_command`]) and a wait for the demo to load
 //! ([`poll_waiting_ask`]) live here too.
 
-// The pipe is 32-bit only in practice; a host build compiles the rest for
-// the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the pipe is 32-bit only in practice")
+)]
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;

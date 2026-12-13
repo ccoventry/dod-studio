@@ -45,3 +45,23 @@ describe('themedConfirm OK colour', () => {
     expect(ok.classList.contains('primary-btn')).toBe(true);
   });
 });
+
+describe('themedConfirm details', () => {
+  it('draws an array of second lines one line each (#1963)', () => {
+    const made = [];
+    globalThis.document.createElement = () => {
+      const e = fakeElement();
+      e.children = [];
+      e.append = (...c) => e.children.push(...c);
+      e.replaceChildren = (...c) => { e.children = c; };
+      made.push(e);
+      return e;
+    };
+    els['#themed-confirm-message'] = fakeElement();
+    initThemedConfirm();
+    const details = made.find((e) => e.id === 'themed-confirm-details');
+    themedConfirm('Remove?', { details: [{ primary: 'a.dem', secondary: ['Remove: C:\\x', 'Keep: C:\\y'] }, { primary: 'b.dem', secondary: 'one line' }] });
+    expect(details.children.map((entry) => entry.children.map((c) => c.textContent)))
+      .toEqual([['a.dem', 'Remove: C:\\x', 'Keep: C:\\y'], ['b.dem', 'one line']]);
+  });
+});

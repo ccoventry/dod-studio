@@ -231,10 +231,10 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 }
 
 /// Puts back the HUD's FOV a POV demo played as HLTV left behind
-/// (`hltv_fov`), sets the in-eye camera's crouch height and a crawling
-/// player's held pitch for the frame (`spectator_eye`), runs `client.dll`'s
-/// own `V_CalcRefdef`, then puts a chase camera's
-/// position where the engine culls an HLTV demo's entities from
+/// (`hltv_fov`), clears the stance or killer an earlier demo left in an HLTV
+/// view (`spectator_stuck_pitch`), sets the in-eye camera's crouch height and a
+/// crawling player's held pitch for the frame (`spectator_eye`), runs
+/// `client.dll`'s own `V_CalcRefdef`, then puts a chase camera's position where the engine culls an HLTV demo's entities from
 /// (`spectator_chase_pvs`), lets the spectated view
 /// replace the camera for a dead player (`spectator_deathcam`, before the
 /// position is recorded, so the recorded view is the drawn one), adjust the
@@ -252,6 +252,8 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     if main_view {
         // Before the viewmodel is drawn, which reads the HUD's FOV.
         crate::hltv_fov::settle_hud_fov();
+        // Before the view is worked out, which reads it.
+        crate::spectator_stuck_pitch::before_calc_refdef();
     }
     // Before: `V_GetInEyePos` reads the height and the pitch inside
     // `V_CalcRefdef`; the pitch is put back right after, before the body
@@ -617,5 +619,31 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_get_studio_model_interface as *mut c_void,
             "HUD_GetStudioModelInterface",
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// After the client's own code, the view would be worked out from the
+    /// leftover for one frame each time the game writes one (#1958).
+    #[test]
+    fn the_stuck_pitch_fix_runs_before_the_clients_view_code() {
+        let source = include_str!("client_exports.rs");
+        let body = source
+            .split("fn tramp_calc_refdef(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) unsafe extern").next())
+            .expect("tramp_calc_refdef's body");
+        let before = body
+            .split("unsafe { real(pparams) };")
+            .next()
+            .expect("split gives one part at least");
+        assert!(before.len() < body.len(), "it runs the client's own code");
+        let main_view = before
+            .split("if main_view {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n    }").next())
+            .expect("a main-view block before the client's own code");
+        assert!(main_view.contains("crate::spectator_stuck_pitch::before_calc_refdef();"));
     }
 }

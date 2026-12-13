@@ -90,10 +90,6 @@
 //! The hook log says how each load went, so a budget can be judged by numbers:
 //! `fast_load: <demo> loaded in <s>, <n> packets, ...`.
 
-// The detour and the module lookup are only built for the 32-bit DLL; a host
-// build compiles the pure parts for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
-
 use std::cell::RefCell;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicUsize, Ordering};

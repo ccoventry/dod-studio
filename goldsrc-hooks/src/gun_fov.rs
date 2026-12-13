@@ -84,7 +84,10 @@
 //! call is the only one to a function that reads `r_drawviewmodel`, behind
 //! the `onlyClientDraws` test.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the GL calls are 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 

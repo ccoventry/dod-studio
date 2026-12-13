@@ -99,6 +99,9 @@ pub const MIGRATIONS: &[Migration] = &[
         to: 20,
         upgrade: v19_to_v20,
     },
+    // No step to 21 (#448): how far each player walked comes from the demo's
+    // entity snapshots, which no entry keeps. The steps above stay for the day
+    // a later step chains from 21; until then a shipped build upgrades nothing.
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
@@ -113,9 +116,38 @@ fn steps() -> &'static [Migration] {
     MIGRATIONS
 }
 
+/// What the cache's tests run on unless they ask otherwise: [`MIGRATIONS`]
+/// itself, plus one step to the current schema that changes nothing when the
+/// real table has none (right after a bump with no step: v21, #448), so tests
+/// of the upgrade plumbing keep a schema that upgrades. Built from the real
+/// table, never a copy of it, so a real step added later is the one tested.
+#[cfg(test)]
+fn test_default() -> &'static [Migration] {
+    static TABLE: std::sync::OnceLock<Vec<Migration>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table: Vec<Migration> = MIGRATIONS
+            .iter()
+            .map(|m| Migration {
+                from: m.from,
+                to: m.to,
+                upgrade: m.upgrade,
+            })
+            .collect();
+        let last = table.last().map_or(0, |m| m.to);
+        if last < super::SCHEMA_VERSION {
+            table.push(Migration {
+                from: last,
+                to: super::SCHEMA_VERSION,
+                upgrade: |_| Upgrade::Done,
+            });
+        }
+        table
+    })
+}
+
 #[cfg(test)]
 thread_local! {
-    static TEST_STEPS: std::cell::Cell<&'static [Migration]> = const { std::cell::Cell::new(MIGRATIONS) };
+    static TEST_STEPS: std::cell::Cell<&'static [Migration]> = std::cell::Cell::new(test_default());
 }
 
 #[cfg(test)]
@@ -592,17 +624,30 @@ mod tests {
     /// kills, chat and captures were the replay's.
     /// Nor v17 from anything older than v16 (#1539): a step exists only from
     /// v16, so older entries stay a miss. v18 (#1541) has a step from v17,
-    /// v19 (#1555) one from v18, and v20 (#1591) one from v19.
+    /// v19 (#1555) one from v18, and v20 (#1591) one from v19. Nor v21
+    /// (#448): a v20 entry has no player movement to total up, so every
+    /// older entry is a miss.
     #[test]
-    fn only_v16_to_v19_entries_upgrade_to_20() {
-        assert_eq!(super::super::SCHEMA_VERSION, 20);
-        for version in 0..16 {
-            assert!(!upgrades_from(version), "v{version}");
+    fn the_test_default_is_the_real_table_plus_one_step_to_the_current_schema() {
+        let table = test_default();
+        let real = MIGRATIONS.len();
+        assert!(table.len() <= real + 1);
+        for (copy, real) in table.iter().zip(MIGRATIONS) {
+            assert_eq!((copy.from, copy.to), (real.from, real.to));
         }
-        assert!(upgrades_from(16));
-        assert!(upgrades_from(17));
-        assert!(upgrades_from(18));
-        assert!(upgrades_from(19));
+        assert_eq!(
+            table.last().map(|m| m.to),
+            Some(super::super::SCHEMA_VERSION)
+        );
+    }
+
+    #[test]
+    fn no_entry_upgrades_to_21() {
+        let current = super::super::SCHEMA_VERSION;
+        assert_eq!(current, 21);
+        for version in 0..current {
+            assert!(chain(MIGRATIONS, version, current).is_none(), "v{version}");
+        }
     }
 
     /// A v19 player entry: `mortality` as (seconds, alive) and streaks of

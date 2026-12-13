@@ -26,11 +26,13 @@ use std::time::Instant;
 
 use native::patch::copy_cache::{Pins, prune};
 use native::patch::protocol48_copies::{self, Playable};
+use native::patch::settled_demo::CheckedDemos;
 use native::patch::trimmed_copies::{self, Engine};
 use native::review_queue::{ReviewEvent, ReviewHighlight};
 
+use crate::copy_progress::{CopiesFor, CopyStep, DemoPlace, emit_step};
 use crate::messages::TrimmedFor;
-use crate::protocol48_demos::{Folders, emit_preview_status, playable_file};
+use crate::protocol48_demos::{Folders, playable_file};
 
 /// A review's copies: each `(copy played, original)` pair, and the pins that
 /// keep the copies from being pruned while the review may still play them.
@@ -63,8 +65,8 @@ impl ReviewCopies {
 
 /// Makes (or reuses) the trimmed copy a demo plays from on the review's
 /// engine: `None` when the original is under its limit. The closure gets each
-/// step's line. `Err` is the line saying why the demo can't play.
-type Trim<'a> = dyn FnMut(&Path, &mut dyn FnMut(String)) -> Result<Option<PathBuf>, String> + 'a;
+/// step, and none when the demo needn't be read. `Err` is the line saying why the demo can't play.
+type Trim<'a> = dyn FnMut(&Path, &mut dyn FnMut(CopyStep)) -> Result<Option<PathBuf>, String> + 'a;
 
 /// The latest review's copies, and the pairs of earlier ones still on disk.
 static LATEST: std::sync::Mutex<Option<ReviewCopies>> = std::sync::Mutex::new(None);
@@ -76,15 +78,17 @@ fn latest() -> std::sync::MutexGuard<'static, Option<ReviewCopies>> {
 
 /// `highlights` with each demo swapped for the copy the game plays of it on
 /// the engine beside `game_path` (see the module doc), and those copies,
-/// pinned. Reports each copy being made on the preview status event, which
-/// the Review highlights button shows. Prunes both kinds of copy past their
+/// pinned. Reports each demo being read and each copy being made to the page
+/// (`copy_progress`), which shows them on the queue's status line. Prunes both kinds of copy past their
 /// `KEEP_COPIES` however it ends. Nothing changes for the running review
-/// until [`sent`]. `Err` is the line saying which demo can't play, and why.
+/// until [`sent`]. The [`CheckedDemos`] are the originals under the limit, for
+/// `trimmed_demos::check_originals` just before the queue is sent. `Err` is
+/// the line saying which demo can't play, and why.
 pub fn prepare(
     app: &tauri::AppHandle,
     highlights: Vec<ReviewHighlight>,
     game_path: &str,
-) -> Result<(Vec<ReviewHighlight>, ReviewCopies), String> {
+) -> Result<(Vec<ReviewHighlight>, ReviewCopies, CheckedDemos), String> {
     let started = Instant::now();
     let engine = Engine::of(Path::new(game_path));
     let demos = demo_count(&highlights);
@@ -94,13 +98,27 @@ pub fn prepare(
         engine.limit,
     ));
     let folders = Folders::studio();
+    let mut read = 0;
+    let mut originals = CheckedDemos::default();
     let prepared = review_highlights(
         highlights,
         &folders,
         &mut |demo, report| {
-            crate::trimmed_demos::playable(demo, &engine, TrimmedFor::Review, report)
+            let mut was_read = false;
+            let trimmed = crate::trimmed_demos::playable(
+                demo,
+                &engine,
+                TrimmedFor::Review,
+                &mut originals,
+                |step| {
+                    was_read = true;
+                    report(step);
+                },
+            );
+            read += usize::from(was_read);
+            trimmed
         },
-        &mut |status| emit_preview_status(app, status, false),
+        &mut |place, step| emit_step(app, CopiesFor::Review, place, step),
     );
     // The new copies are pinned in `prepared`, so they stay.
     prune(&folders.copies, protocol48_copies::KEEP_COPIES);
@@ -109,12 +127,13 @@ pub fn prepare(
     match &prepared {
         Ok((_, copies)) => native::log_markdown(&crate::messages::review::demos_checked(
             demos,
+            read,
             copies.pairs.len(),
             took,
         )),
         Err(line) => native::log_markdown(&crate::messages::review::not_started(line, took)),
     }
-    prepared
+    prepared.map(|(highlights, copies)| (highlights, copies, originals))
 }
 
 /// How many demos `highlights` come from.
@@ -128,12 +147,14 @@ fn demo_count(highlights: &[ReviewHighlight]) -> usize {
 /// [`prepare`] with converted copies under `folders` and trimmed ones from
 /// `trim`: each demo is looked at once, trimmed first, then the file it plays
 /// from (the trimmed copy, else the demo) converted when it is protocol 47.
+/// `report` gets each step with its demo's place among the review's demos.
 fn review_highlights(
     mut highlights: Vec<ReviewHighlight>,
     folders: &Folders,
     trim: &mut Trim<'_>,
-    report: &mut dyn FnMut(String),
+    report: &mut dyn FnMut(DemoPlace, CopyStep),
 ) -> Result<(Vec<ReviewHighlight>, ReviewCopies), String> {
+    let total = demo_count(&highlights);
     let mut seen: Vec<(String, String)> = Vec::new();
     let mut copies = ReviewCopies::default();
     for highlight in &mut highlights {
@@ -142,9 +163,14 @@ fn review_highlights(
             continue;
         }
         let original = PathBuf::from(&highlight.demo);
-        let trimmed = trim(&original, &mut *report)?;
+        let place = DemoPlace {
+            index: seen.len(),
+            total,
+        };
+        let mut report_step = |step| report(place, step);
+        let trimmed = trim(&original, &mut report_step)?;
         let source = trimmed.as_deref().unwrap_or(&original);
-        let (file, played) = playable_file(source, folders, &mut *report)?;
+        let (file, played) = playable_file(source, folders, &mut report_step)?;
         if file != original {
             copies.add(&file, &highlight.demo);
         }
@@ -303,7 +329,7 @@ mod tests {
     }
 
     /// A review on an engine every demo is under the limit of.
-    fn no_trim(_: &Path, _: &mut dyn FnMut(String)) -> Result<Option<PathBuf>, String> {
+    fn no_trim(_: &Path, _: &mut dyn FnMut(CopyStep)) -> Result<Option<PathBuf>, String> {
         Ok(None)
     }
 
@@ -329,7 +355,7 @@ mod tests {
             ],
             &s.folders(),
             &mut no_trim,
-            &mut |_| {},
+            &mut |_, _| {},
         )
         .unwrap();
         assert!(Path::new(&reviewed[0].demo).starts_with(s.dir.join("copies")));
@@ -381,10 +407,16 @@ mod tests {
             &s.folders(),
             &mut |demo, report| {
                 asked.push(demo.to_path_buf());
-                report(format!("trimming {}", demo.display()));
+                report(CopyStep {
+                    status: format!("trimming {}", demo.display()),
+                    fraction: 0.5,
+                });
                 Ok(Some(trimmed.clone()))
             },
-            &mut |line| lines.push(line),
+            &mut |place, step| {
+                assert_eq!(place, DemoPlace { index: 0, total: 1 });
+                lines.push(step.status);
+            },
         )
         .unwrap();
         assert_eq!(asked, vec![PathBuf::from(&original)], "trimmed once");
@@ -427,7 +459,7 @@ mod tests {
             ],
             &s.folders(),
             &mut |demo, _| Ok((demo == Path::new(&original)).then(|| trimmed.clone())),
-            &mut |_| {},
+            &mut |_, _| {},
         )
         .unwrap();
         assert_eq!(reviewed[0].demo, s.new_demo());
@@ -443,11 +475,38 @@ mod tests {
             vec![highlight(s.new_demo(), "row-1")],
             &s.folders(),
             &mut |_, _| Err("new.dem has more entities than the game takes".to_string()),
-            &mut |_| {},
+            &mut |_, _| {},
         )
         .err()
         .unwrap();
         assert_eq!(e, "new.dem has more entities than the game takes");
+    }
+
+    #[test]
+    fn each_step_says_which_of_the_reviews_demos_it_is_on() {
+        let s = Scratch::new("review_places");
+        let mut places = Vec::new();
+        let other = s.dir.join("other.dem");
+        std::fs::copy(&s.new, &other).unwrap();
+        let other = other.to_string_lossy().into_owned();
+        review_highlights(
+            vec![
+                highlight(s.new_demo(), "a"),
+                highlight(s.new_demo(), "b"),
+                highlight(other, "c"),
+            ],
+            &s.folders(),
+            &mut |_, report| {
+                report(CopyStep {
+                    status: String::new(),
+                    fraction: 0.0,
+                });
+                Ok(None)
+            },
+            &mut |place, _| places.push((place.index, place.total)),
+        )
+        .unwrap();
+        assert_eq!(places, [(0, 2), (1, 2)]);
     }
 
     #[test]
@@ -468,7 +527,7 @@ mod tests {
             vec![highlight(s.old(), "row-1")],
             &s.folders(),
             &mut no_trim,
-            &mut |_| {},
+            &mut |_, _| {},
         )
         .unwrap();
         let copy = reviewed[0].demo.clone();
@@ -604,7 +663,7 @@ mod tests {
             vec![highlight(s.old(), "a")],
             &s.folders(),
             &mut no_trim,
-            &mut |_| {},
+            &mut |_, _| {},
         )
         .unwrap();
         let copy = reviewed[0].demo.clone();

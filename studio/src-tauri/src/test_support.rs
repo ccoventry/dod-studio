@@ -6,7 +6,8 @@
 //! dev-dependency on it — a build-config change, for thirty lines that have no
 //! reason to diverge. If they ever do, that is the moment to make the feature.
 //!
-//! Only [`Scratch`] so far, which exists because the old pattern leaked a
+//! [`CheckedDemo`] and [`FakeGame`] are this crate's own: what a hand-over to
+//! the game needs (#1962). [`Scratch`] exists because the old pattern leaked a
 //! directory into `%TEMP%` on every `cargo test` run:
 //!
 //! ```ignore
@@ -99,6 +100,144 @@ impl AsRef<Path> for Scratch {
     fn as_ref(&self) -> &Path {
         &self.path
     }
+}
+
+/// A demo `a.dem`, on the list of those checked as it is now.
+pub(crate) struct CheckedDemo {
+    pub(crate) path: PathBuf,
+    pub(crate) originals: native::patch::settled_demo::CheckedDemos,
+    _dir: Scratch,
+}
+
+impl CheckedDemo {
+    pub(crate) fn new(tag: &str) -> Self {
+        let dir = Scratch::new(format_args!("checked_demo_{tag}"));
+        let path = dir.join("a.dem");
+        std::fs::write(&path, b"HLDEMO").unwrap();
+        let mut originals = native::patch::settled_demo::CheckedDemos::default();
+        let id = native::patch::entity_counts::FileId::of(&path).unwrap();
+        originals.add(&path, id);
+        Self {
+            path,
+            originals,
+            _dir: dir,
+        }
+    }
+
+    /// Puts another file in its place.
+    pub(crate) fn replace(&self) {
+        std::fs::write(&self.path, b"HLDEMO, another").unwrap();
+    }
+}
+
+/// The command pipe of a game, under a process id no game has. As the hook's
+/// (`goldsrc-hooks/src/remote.rs`), it takes one client at a time, reads until
+/// that client lets go, then opens again.
+#[cfg(windows)]
+pub(crate) struct FakeGame {
+    pub(crate) pid: u32,
+    server: std::thread::JoinHandle<String>,
+}
+
+#[cfg(windows)]
+impl FakeGame {
+    /// Ends the server when a client sends it.
+    const CLOSE: &str = "close this fake game";
+
+    /// An id no process has (Windows' are multiples of 4) and no other test
+    /// uses.
+    pub(crate) fn unused_pid() -> u32 {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let offset = NEXT.fetch_add(4, std::sync::atomic::Ordering::Relaxed);
+        std::process::id() * 1000 + offset + 1
+    }
+
+    pub(crate) fn start() -> Self {
+        Self::start_as(Self::unused_pid())
+    }
+
+    /// The game `pid`, taking commands from now on.
+    pub(crate) fn start_as(pid: u32) -> Self {
+        let mut pipe = Self::open_pipe(pid);
+        let server = std::thread::spawn(move || {
+            let mut commands = String::new();
+            loop {
+                let message = Self::next_message(pipe);
+                for line in message.lines().filter(|line| !line.is_empty()) {
+                    if line == Self::CLOSE {
+                        return commands;
+                    }
+                    commands.push_str(line);
+                    commands.push('\n');
+                }
+                pipe = Self::open_pipe(pid);
+            }
+        });
+        Self { pid, server }
+    }
+
+    /// The commands it was sent, one per line. The game is gone afterwards.
+    pub(crate) fn received(self) -> String {
+        use native::sys::game_remote::{Sent, send_console_commands};
+        let close = [Self::CLOSE.to_string()];
+        while send_console_commands(self.pid, &close).unwrap() == Sent::NotListening {
+            assert!(!self.server.is_finished(), "the fake game stopped");
+            std::thread::yield_now();
+        }
+        self.server.join().unwrap()
+    }
+
+    fn open_pipe(pid: u32) -> std::fs::File {
+        use std::os::windows::io::FromRawHandle;
+        const PIPE_ACCESS_INBOUND: u32 = 1;
+        let name = native::sys::game_remote::pipe_name(pid);
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: a NUL-ended name, one blocking byte-mode instance, no
+        // security attributes.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_INBOUND,
+                0,
+                1,
+                0,
+                4096,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(handle as isize != -1, "{name} not made");
+        // SAFETY: a fresh, valid handle only this owns.
+        unsafe { std::fs::File::from_raw_handle(handle) }
+    }
+
+    /// Waits for `pipe`'s client and reads until it lets go.
+    fn next_message(mut pipe: std::fs::File) -> String {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: an open pipe handle and no overlapped structure. The answer
+        // isn't needed: it also fails for a client that came first, whose
+        // message is there to read.
+        unsafe { ConnectNamedPipe(pipe.as_raw_handle(), std::ptr::null_mut()) };
+        let mut message = String::new();
+        std::io::Read::read_to_string(&mut pipe, &mut message).expect("a client connected");
+        message
+    }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateNamedPipeW(
+        name: *const u16,
+        open_mode: u32,
+        pipe_mode: u32,
+        max_instances: u32,
+        out_size: u32,
+        in_size: u32,
+        timeout: u32,
+        security: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn ConnectNamedPipe(pipe: *mut std::ffi::c_void, overlapped: *mut std::ffi::c_void) -> i32;
 }
 
 #[cfg(test)]

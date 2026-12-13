@@ -97,7 +97,7 @@ function cvarOf(command) {
 }
 
 /** Where a stated value came from (native/src/game_config/cfg_report.rs's ValueSourceRow). */
-function describeSource(v, cvar) {
+export function describeSource(v, cvar) {
   switch (v.kind) {
     case 'config':
       return STRINGS.CFG.sourceConfig(v.file, v.line);
@@ -105,6 +105,8 @@ function describeSource(v, cvar) {
       return STRINGS.CFG.sourceExec(v.file, v.line);
     case 'initial':
       return STRINGS.CFG.SOURCE_INITIAL;
+    case 'studioSettings':
+      return STRINGS.CFG.sourceStudioSettings(v.line);
     case 'app':
       return STRINGS.CFG.sourceApp(STRINGS.CFG.SETTING_FOR_CVAR[cvar.toLowerCase()] || STRINGS.CFG.UNKNOWN_SETTING);
     case 'before':

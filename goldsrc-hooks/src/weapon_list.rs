@@ -199,7 +199,7 @@ pub fn poll() {
     let Some(fastswitch) = fastswitch_on() else {
         return;
     };
-    let hide = should_hide(crate::spray_hltv::playing_demo(), SETTING.on(), fastswitch);
+    let hide = should_hide(crate::engine::playing_demo(), SETTING.on(), fastswitch);
     if (hide || HIDDEN.load(Ordering::Relaxed))
         && let Err(why) = apply(hide)
         && !COMPLAINED.swap(true, Ordering::Relaxed)

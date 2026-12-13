@@ -8,7 +8,7 @@ import { isRangeModified as isKillRangeModified, setStatusByHand, restoreStatus,
 import { STRINGS } from './strings.js';
 import { automaticClipName } from './clip_name.js';
 import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
-import { watchPreviewTrim } from './preview_trim_status.js';
+import { previewIsStarting, watchPreviewCopies } from './copy_progress.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { confirmMissingWads } from './missing_wads.js';
@@ -22,7 +22,7 @@ import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
 import { fileNameOf } from './path_display.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
-import { leftForHandTick, handTickTitle, wireUseOnBoth } from './same_highlight_rows.js';
+import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberSameNote, rowDim } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -158,15 +158,16 @@ function applyProcessModalCopy(forBatch) {
 }
 
 /** Reflects current demo-load state onto the Launch Preview button —
- *  disabled only when there is no demo to act on at all. It is not gated on
- *  highlight selection
+ *  disabled only when there is no demo to act on at all, or while a preview
+ *  starts (picking another demo comes here too, and must not let a second one
+ *  start). It is not gated on highlight selection
  *  (see #128): clicking with nothing checked now reaches the backend and
  *  surfaces its own "No highlights selected to preview." error as a toast,
  *  rather than silently no-op'ing with zero feedback. */
 function updatePreviewButtonStates() {
   const launchBtn = document.querySelector('#btn-launch-preview');
   if (launchBtn) {
-    launchBtn.disabled = !currentDemo;
+    launchBtn.disabled = !currentDemo || previewIsStarting();
   }
   if (currentOnSelectionChange) currentOnSelectionChange();
 }
@@ -220,13 +221,10 @@ window.addEventListener("DOMContentLoaded", () => {
   /** Actually invokes launch_demo_preview — shared by the direct click path
    *  (no conflicting process) and the modal's Force Relaunch path. */
   async function performLaunchPreview(hlaePath, hlPath, highlights) {
-    btnLaunchPreview.disabled = true;
-    const originalLabel = btnLaunchPreview.textContent;
-    btnLaunchPreview.textContent = STRINGS.HIGHLIGHTS.LAUNCHING;
     const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
     // A demo over the engine's entity limit plays a trimmed copy (#207),
-    // made first: the button shows its steps.
-    const stopTrimStatus = await watchPreviewTrim(btnLaunchPreview);
+    // made first: the line under the header shows its steps.
+    const endPreviewWork = await watchPreviewCopies(updatePreviewButtonStates);
     try {
       await launchDemoPreview(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       showToast(STRINGS.HIGHLIGHTS.PREVIEW_LAUNCHING_TOAST, 'info');
@@ -234,9 +232,7 @@ window.addEventListener("DOMContentLoaded", () => {
     } catch {
       // Already toasted by ipc_bridge.js.
     } finally {
-      stopTrimStatus();
-      btnLaunchPreview.textContent = originalLabel;
-      updatePreviewButtonStates();
+      endPreviewWork();
     }
   }
 
@@ -244,11 +240,8 @@ window.addEventListener("DOMContentLoaded", () => {
   // console commands, so the preview goes straight to it (#413). Resolves true
   // when it did; false leaves the caller to show the "already running" prompt.
   async function sendPreviewToOpenGame(hlaePath, hlPath, highlights) {
-    btnLaunchPreview.disabled = true;
-    const originalLabel = btnLaunchPreview.textContent;
-    btnLaunchPreview.textContent = STRINGS.HIGHLIGHTS.LAUNCHING;
     const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
-    const stopTrimStatus = await watchPreviewTrim(btnLaunchPreview);
+    const endPreviewWork = await watchPreviewCopies(updatePreviewButtonStates);
     try {
       const sent = await sendPreviewToRunningGame(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       if (sent) {
@@ -260,9 +253,7 @@ window.addEventListener("DOMContentLoaded", () => {
       // Already toasted by ipc_bridge.js; the prompt still offers a way on.
       return false;
     } finally {
-      stopTrimStatus();
-      btnLaunchPreview.textContent = originalLabel;
-      updatePreviewButtonStates();
+      endPreviewWork();
     }
   }
 
@@ -496,6 +487,20 @@ export function renderDetailView(demo, selectedDemoIdx) {
   // `filtered_indices` + `row_idx + 1` behavior), not the raw array index.
   let renderedRowNum = 0;
 
+  // The header box's tri-state, over the rows shown. Skip rows can't be
+  // ticked, so they don't count toward "all ticked"; nor do rows Select All
+  // leaves for a tick by hand (#1584), unless ticked. Run again when a typed
+  // note changes which rows those are (#1590).
+  const syncSelectAllHeader = () => {
+    const box = table.querySelector('#detail-select-all-cb');
+    if (!box) return;
+    const visibleStreaks = rows.filter(({ part, streak: s }) => isVisibleStreak(part, s) && !isSkipped(s)
+      && (!leftForHandTick(currentSame, s) || s.selected)).map((r) => r.streak);
+    const selectedVisible = visibleStreaks.filter(s => s.selected).length;
+    box.checked = visibleStreaks.length > 0 && selectedVisible === visibleStreaks.length;
+    box.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;
+  };
+
   rows.forEach(({ part, partIdx, streak, streakIdx }) => {
     // The filter lives in isVisibleStreak so Select All applies exactly the
     // same rule. They disagreed once, and the result was five chained demos
@@ -520,10 +525,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     tr.style.borderBottom = '1px solid var(--border-soft)';
     // #44: a Skip row is dimmed, unticked and locked.
     const skipped = isSkipped(streak);
-    if (skipped) {
-      tr.style.opacity = '0.5';
-      streak.selected = false;
-    }
+    if (skipped) streak.selected = false;
 
     // Time matches the demo player's clock; see highlight_time.js (#464).
     const durSecs = highlightDurationSeconds(streak, part.tickrate);
@@ -552,7 +554,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // The same highlight in another copy of the recording (#1584): dimmed and
     // named, but its checkbox stays free for a tick on purpose.
     const repeat = currentSame.repeatOf(streak);
-    if (repeat && !skipped) tr.style.opacity = '0.6';
+    tr.style.opacity = rowDim(skipped, repeat);
     const repeatBadge = sameHighlightNote(streak, currentSame, isVisibleStreak);
     const handTitle = handTickTitle(currentSame, streak);
 
@@ -575,7 +577,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
           ${isRangeModified ? `<button type="button" class="kr-reset-btn" title="${STRINGS.HIGHLIGHTS.KR_RESET_TITLE}" style="background:transparent;border:1px solid var(--border-accent);border-radius:2px;color:var(--text-subtle);cursor:pointer;">↺</button>` : ''}
         </div>
       </td>
-      <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}${repeatBadge}${partChip}</td>
+      <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}<div class="same-highlight-slot">${repeatBadge}</div>${partChip}</td>
       <td class="streak-headshots">${headshotsCell(streak)}</td>
       ${showPlayer ? `<td class="streak-player col-wide">${escapeHtml(streak.target_player || '')}</td>` : ''}
       <td class="col-wide">${timeStr}</td>
@@ -648,13 +650,15 @@ export function renderDetailView(demo, selectedDemoIdx) {
       });
     }
 
-    // "Use on both" (#1584), with the other copy as drawn: asking
-    // in the click's own turn would get the lookups from before the change.
-    wireUseOnBoth(tr, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
+    // "Use on both" (#1584), with the other copy as drawn: asking in the
+    // click's own turn would get the lookups from before the change.
+    rememberSameNote(tr, repeatBadge);
+    const wireSame = () => wireUseOnBoth(tr, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
       renderDetailView(currentDemo, currentDemoIdx);
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
     } });
+    wireSame();
 
     tr.querySelector('.streak-curation-select').addEventListener('change', (e) => {
       setCuration(streak, e.target.value);
@@ -714,6 +718,12 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // every character -- and not only on 'change', which an undo (Ctrl+Z)
     // never fires until blur, leaving the badge stale (#535).
     refreshAfterTyping(notesInput, () => {
+      // A typed note is work, so it can make this copy the kept one, or flag
+      // it against its other copy: redraw what the lookups drew (the note, the
+      // dim, the checkbox tooltip, the header box), not the row, which would
+      // take the caret and the textarea's size (#1590).
+      if (redrawSameRow(tr, { streak, same: currentSame, isShown: isVisibleStreak, skipped: isSkipped(streak) })) wireSame();
+      syncSelectAllHeader();
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
     });
@@ -727,13 +737,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
   // for the Master Queue's own header checkbox.
   const selectAllHeaderCb = table.querySelector('#detail-select-all-cb');
   if (selectAllHeaderCb) {
-    // Skip rows can't be ticked, so they don't count toward "all ticked";
-    // nor do rows Select All leaves for a tick by hand (#1584), unless ticked.
-    const visibleStreaks = rows.filter(({ part, streak: s }) => isVisibleStreak(part, s) && !isSkipped(s)
-      && (!leftForHandTick(currentSame, s) || s.selected)).map((r) => r.streak);
-    const selectedVisible = visibleStreaks.filter(s => s.selected).length;
-    selectAllHeaderCb.checked = visibleStreaks.length > 0 && selectedVisible === visibleStreaks.length;
-    selectAllHeaderCb.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;
+    syncSelectAllHeader();
     selectAllHeaderCb.addEventListener('change', (e) => {
       const changed = e.target.checked ? selectAllVisibleStreaks() : deselectAllStreaks();
       // Ticks are saved in the project, so they mark it unsaved as a row's

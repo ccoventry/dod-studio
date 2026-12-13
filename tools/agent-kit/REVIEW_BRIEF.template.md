@@ -3,18 +3,29 @@
 Copy this into the review agent's prompt and fill in every `{{...}}`. Placeholders:
 `{{PRS}}` (the PR numbers and titles), `{{WORKTREE}}` (a read-only checkout of each PR's head),
 `{{OUT}}` (the review file to write, e.g. `local\unattended\results-<date>\review-<pr>.md`),
+`{{SCOPE}}` (for each PR: "the whole PR" for its first review, else the commits since the last reviewed head, `<old>..<new>`),
 `{{FOCUS}}` (what the owner most wants checked, or "none").
 
 READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUDE.md and
 `docs/coding_standards.md`: a breach of either is a finding. Focus: {{FOCUS}}.
 
+Scope: {{SCOPE}}. When the scope is a range of commits, the rest of the PR has been reviewed: check that
+the last review's findings are really fixed, look for what the fixes broke, and read other code only where
+the new commits reach it. What a merge of `dev` brought in is outside the range; how its conflicts were
+resolved is inside. Don't go looking outside the range, but report whatever you come across there, whatever
+its severity.
+
 ## What to report
 
-- **A verdict first:** ready to merge or not, and the count of findings by severity.
+- **The scope and the head commit you reviewed, on the report's first lines:** the next review starts from there.
+- **Then a verdict:** ready to merge or not, and the count of findings by severity.
 - **Every finding is something to fix or test.** Severity says how much it matters, never whether it
   gets fixed: a low, a nit, a rare edge case, a missing test or a third-party version assumption is
   reported like a high one (CLAUDE.md, "Every review finding gets an outcome before merge"). Never
   write "left for the owner's call" or "fine to leave"; if it needs the owner's decision, give the question in one line, the options and your recommendation, ready to go on the standing list #1936.
+- **A finding about the PR's own change is fixed or tested in the PR**, never proposed as "file it" or
+  "do it later": a PR does not merge with its own bug or test deferred. Mark clearly any finding that is
+  an unrelated problem the PR did not cause (a bug, a stale doc or a missing test in code it did not touch); only those may be filed as new issues (CLAUDE.md, "A PR merges only once...").
 - **Each finding:** a number, where (file and line), the scenario that goes wrong, severity
   (high / medium / low / nit), confidence, how it was verified (read, probe, test, mutation), and
   the fix you propose, with the test that would catch it.

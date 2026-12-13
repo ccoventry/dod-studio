@@ -47,10 +47,6 @@
 //! without reloading the demo: `0; 1` on one console line runs both in the
 //! same frame, so the poll never sees the cvar off.
 
-// Only the 32-bit build has a world model to read; a host build compiles the
-// rules for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 mod boxes;
 mod file;
 mod lights;

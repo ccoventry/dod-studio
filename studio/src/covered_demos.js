@@ -1,0 +1,251 @@
+// covered_demos.js
+// Which demos in a project are copies that needn't be there (#1963): every
+// highlight they have is also in another copy of the same recording that
+// stays (same_highlight.js says what the same highlight is). A byte-identical
+// copy never gets this far (demo_copies.js); these are a Split Maps piece
+// beside its original, a cut-short copy, a re-saved one.
+//
+// Decided per demo, not per highlight: worst copy first, a demo leaves when
+// the demos still staying hold all its highlights. So copies that cover each
+// other never all leave, and neither does a chain (A covers B, B covers C):
+// every demo that leaves is checked against the ones that stay at the end.
+//
+// A demo that recorded several maps lists highlights from the first one only
+// (split_carry.js), so its highlights can't speak for the later maps. It
+// leaves only when all of it is in demos that stay: the Split Maps pieces of
+// every map, as long together as it is, or another whole copy of the recording.
+//
+// A damaged demo is read only up to its first gap, so neither its highlights
+// nor its map list speak for what Repair can bring back after it. Nothing in
+// another file proves it has that part (a copy padded with zeros is as large,
+// and reads as more frames), so a demo with such a part never leaves, and it
+// never stands in for another.
+//
+// Which copy is worst: one that isn't a Split Maps piece of another here, then one
+// that doesn't play, then the shorter (lengths within 1% are equal), then one
+// being added over one already in the project, the newer file, the path. The
+// owner's work doesn't count: it moves to the copy that stays
+// (covered_demo_work.js).
+//
+// Who takes part: only a demo scanned by this version of highlight detection
+// (an older scan can list its highlights differently). A demo whose file is
+// gone holds nothing, and a demo cut off at its end or one with no camera
+// data never stands in for one without that fault.
+//
+// Pure: nothing here touches the page, the disk or the queue.
+
+import { bestFirst, fileStem, first, heldByCopies, isSplitPieceOf, recordingKind, splitPieceStems } from './same_highlight.js';
+import { scanIsCurrent } from './scan_version.js';
+
+/** Frames a whole copy of a multi-map recording, or its Split Maps pieces
+ *  together, may be short by: a rewrite loses a frame or two, a copy cut off
+ *  in its last map far more. */
+const WHOLE_COPY_FRAMES = 2;
+
+/** The least a damaged demo must have left unread for Repair to find
+ *  recording in it: it resumes only at a run of 5,000 frames averaging 30
+ *  bytes or more (analysis/src/repair/frame_walk.rs, MIN_RUN_FRAMES and
+ *  BYTES_PER_FRAME_LOW; a test there checks this line). A demo cut off at its
+ *  end has under 1 KB unread. */
+export const REPAIRABLE_BYTES = 5000 * 30;
+
+/** Whether Repair may bring back part of `demo` that its scan couldn't read. */
+function hasUnreadPart(demo) {
+  return !!demo.damage && !(demo.damage.bytes_unread < REPAIRABLE_BYTES);
+}
+
+/** Whether the scan saw all that `demo` holds, so its highlights and map
+ *  list can be judged: every byte that matters was read, and its maps are known. */
+function isReadWhole(demo) {
+  return !hasUnreadPart(demo) && demo.signon_maps?.length > 0;
+}
+
+/**
+ * Each highlight (the streak object) -> the copies holding it, `[{ demo,
+ * streak, at }]`. The slow part: it compares every highlight in `demos`. Two
+ * demos match or not whatever else is in the list, so one answer serves
+ * demosWithCopies and findCoveredDemos, for these demos or fewer of them.
+ */
+export function copyHolders(demos) {
+  const holders = new Map();
+  heldByCopies((demos || []).filter(scanIsCurrent)).forEach(({ inner, outer, at }) => {
+    if (!holders.has(inner.streak)) holders.set(inner.streak, []);
+    holders.get(inner.streak).push({ demo: outer.demo, streak: outer.streak, at });
+  });
+  return holders;
+}
+
+/** The demos joined by a shared highlight, as lists: the copies of one recording. */
+function copySets(demos, holders) {
+  const present = new Set(demos);
+  const linked = new Map();
+  const link = (a, b) => {
+    if (!linked.has(a)) linked.set(a, new Set());
+    linked.get(a).add(b);
+  };
+  demos.forEach((demo) => (demo.streaks || []).forEach((s) => (holders.get(s) || []).forEach((h) => {
+    if (!present.has(h.demo)) return;
+    link(demo, h.demo);
+    link(h.demo, demo);
+  })));
+  const seen = new Set();
+  const sets = [];
+  linked.forEach((_, start) => {
+    if (seen.has(start)) return;
+    seen.add(start);
+    const set = [start];
+    for (let i = 0; i < set.length; i++) {
+      linked.get(set[i]).forEach((next) => {
+        if (seen.has(next)) return;
+        seen.add(next);
+        set.push(next);
+      });
+    }
+    sets.push(set);
+  });
+  return sets;
+}
+
+/** The demos in `demos` that share a highlight with another copy, one list
+ *  per recording: the ones whose files are worth a look before
+ *  findCoveredDemos decides. */
+export function demosWithCopies(demos, holders = copyHolders(demos)) {
+  return copySets((demos || []).filter(scanIsCurrent), holders);
+}
+
+/** The demos in `all` that are Split Maps pieces of one of `demos`: a later
+ *  map's piece shares no highlight with its original, so demosWithCopies
+ *  doesn't list it, but whether the original can leave depends on it. */
+export function piecesOf(demos, all) {
+  const originals = demos.filter((d) => (d.signon_maps || []).length > 1);
+  return all.filter((d) => originals.some((o) => isSplitPieceOf(d, o)));
+}
+
+/** Whether `keeper` can stand in for `demo`: its file is there and was read
+ *  to its end, and it has no fault `demo` doesn't have. */
+function canStandIn(keeper, demo, gone) {
+  return !gone.has(keeper)
+    && !hasUnreadPart(keeper)
+    && (!keeper.damage || !!demo.damage)
+    && (keeper.no_camera_data !== true || demo.no_camera_data === true);
+}
+
+/** One recording's copies, best first (the file's header says why this order). */
+function copiesBestFirst(set, { gone, added }) {
+  const byPiece = first((d) => set.some((o) => o !== d && isSplitPieceOf(d, o)));
+  const byPlaying = first((d) => !gone.has(d) && !d.damage && d.no_camera_data !== true);
+  return bestFirst(set, (a, b) => byPiece(a, b) || byPlaying(a, b), {
+    demoOf: (d) => d,
+    tieBreak: first((d) => !added?.has(d)),
+  });
+}
+
+/** Whether `copy`, a copy of `demo`'s recording, holds all of it: undamaged,
+ *  the same maps, and no shorter. */
+function isWholeCopy(copy, demo) {
+  return !copy.damage && demo.signon_maps.every((map, i) => copy.signon_maps?.[i] === map)
+    && isAsLong(copy.playback_frames, demo);
+}
+
+function isAsLong(frames, demo) {
+  return (frames || 0) >= (demo.playback_frames || 0) - WHOLE_COPY_FRAMES;
+}
+
+/** Whether `piece` is the Split Maps piece of `demo`'s map `index`: its name
+ *  and the map in it. A later map's piece left over from another recording
+ *  that had this name and the same map there can't be told apart: a later map
+ *  shares no highlight with its original. */
+function isPieceOfMap(piece, demo, index) {
+  return recordingKind(piece) === recordingKind(demo) && isSplitPieceOf(piece, demo)
+    && piece.signon_maps[0].toLowerCase() === demo.signon_maps[index].toLowerCase()
+    && splitPieceStems(fileStem(demo.path), demo.signon_maps, index).includes(fileStem(piece.path));
+}
+
+/** Whether the Split Maps pieces in `demos` hold all of `demo`: an undamaged
+ *  one for every map, as long together as it is. The scan gives no length per
+ *  map, and a piece split from a cut-off copy reads as undamaged, so only the
+ *  sum shows that one is short. Split's own pieces are never shorter together
+ *  (10 demos of 8 recorders, 2 to 7 maps: 3 frames more per cut). The first
+ *  map's piece must be one of `copies`: another recording's piece of the same
+ *  name shares no highlight, and its length would hide a short later one. */
+function piecesHoldAll(demo, demos, copies) {
+  const lengths = demo.signon_maps.map((_, i) => Math.max(0, ...demos
+    .filter((d) => !d.damage && (i > 0 || copies.has(d)) && isPieceOfMap(d, demo, i)).map((d) => d.playback_frames || 0)));
+  return lengths.every((n) => n > 0) && isAsLong(lengths.reduce((a, b) => a + b, 0), demo);
+}
+
+/** Whether the maps `demo` recorded after its first are in `staying`;
+ *  `copies` are the demos that share a highlight with it. */
+function laterMapsHeld(demo, staying, copies, gone) {
+  if ((demo.signon_maps || []).length < 2) return true;
+  const able = staying.filter((d) => d !== demo && canStandIn(d, demo, gone));
+  return piecesHoldAll(demo, able, copies) || able.some((d) => copies.has(d) && isWholeCopy(d, demo));
+}
+
+/** One recording's copies split into `staying` and `leaving` (best first) by
+ *  their highlights alone, with the order they were judged in. */
+function splitByHighlights(set, { holdersIn, gone, added, mayLeave }) {
+  const order = copiesBestFirst(set, { gone, added });
+  const isCovered = (demo, staying) => demo.streaks.length > 0
+    && demo.streaks.every((s) => holdersIn(s, demo, staying).length > 0);
+
+  const staying = new Set(set);
+  const covered = [];
+  [...order].reverse().forEach((demo) => {
+    staying.delete(demo);
+    if ([demo, ...covered].every((d) => isCovered(d, staying))) covered.push(demo);
+    else staying.add(demo);
+  });
+
+  // Putting one back only adds to what stays, so the others stay covered.
+  const addedStaying = new Set([...staying].filter((d) => added?.has(d)));
+  const leaving = covered.reverse()
+    .filter((d) => isReadWhole(d) && mayLeave(d) && (!added || added.has(d) || isCovered(d, addedStaying)));
+  return { order, leaving };
+}
+
+/**
+ * The demos in `demos` that are covered by copies that stay.
+ * - `holders`: copyHolders' answer for `demos`, or for a list they are from;
+ * - `gone`: demos whose file isn't on disk (a Set);
+ * - `added`: the demos a scan just added (a Set), when the question is what
+ *   to do with those: a demo already in the project then leaves only when
+ *   the added ones hold all its highlights. Null asks about the whole project;
+ * - `mayLeave(demo)`: false for a demo that has to stay whatever covers it.
+ *
+ * Returns `[{ demo, keepers, moves }]`, each recording's better copies first,
+ * so their work is moved first: `keepers` are the staying demos its
+ * highlights are in, best first, and `moves` has one `{ from, to, keeper, at }` per
+ * highlight, `at` being where `from`'s first kill sits among `to`'s.
+ */
+export function findCoveredDemos(demos, { holders = copyHolders(demos), gone = new Set(), added = null, mayLeave = () => true } = {}) {
+  const staying = new Set(demos || []);
+  const holdersIn = (streak, demo, among) => (holders.get(streak) || [])
+    .filter((h) => among.has(h.demo) && canStandIn(h.demo, demo, gone));
+  const sets = demosWithCopies(demos, holders).map((set) => {
+    const { order, leaving } = splitByHighlights(set, { holdersIn, gone, added, mayLeave });
+    leaving.forEach((d) => staying.delete(d));
+    return { copies: new Set(set), order, leaving };
+  });
+
+  // Only now: a later map's piece is a copy in a set of its own, and has to
+  // be one that stays. Best first, so a whole copy put back can hold the
+  // later maps of the ones after it.
+  sets.forEach((set) => {
+    set.leaving = set.leaving.filter((demo) => {
+      const leaves = laterMapsHeld(demo, [...staying], set.copies, gone);
+      if (!leaves) staying.add(demo);
+      return leaves;
+    });
+  });
+
+  return sets.flatMap(({ order, leaving }) => leaving.map((demo) => {
+    const moves = demo.streaks.map((from) => {
+      const best = holdersIn(from, demo, staying)
+        .reduce((a, b) => (order.indexOf(b.demo) < order.indexOf(a.demo) ? b : a));
+      return { from, to: best.streak, keeper: best.demo, at: best.at };
+    });
+    const used = new Set(moves.map((m) => m.keeper));
+    return { demo, keepers: order.filter((d) => used.has(d)), moves };
+  }));
+}

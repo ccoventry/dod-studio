@@ -91,8 +91,6 @@ pub enum After {
 ///
 /// Safety: `vftable_slot` must be the address of a slot in a loaded module's
 /// vftable, and `ours` a function with that slot's signature.
-// Its callers are the 32-bit hook modules; a host build has none.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub unsafe fn swap_vftable_slot(
     vftable_slot: usize,
     ours: usize,

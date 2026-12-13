@@ -184,6 +184,17 @@ export async function changedDemos(demos, onProgress = null) {
   }
 }
 
+// The same check for a caller that takes demos out of the queue on the answer
+// (#1963), so it errs the other way: a file that can't be read counts as
+// changed, and it resolves null when the check itself fails.
+export async function demosNotAsScanned(demos) {
+  return invoke("changed_demos", { demos, unreadableToo: true })
+    .catch((err) => {
+      console.error("IPC Execution Error (changed_demos, unreadable too):", err);
+      return null;
+    });
+}
+
 export async function locateMissingDemos(demos, searchDirs) {
   return invoke("locate_missing_demos", { demos, searchDirs })
     .catch((err) => {
@@ -336,6 +347,25 @@ export async function scanGameConfigs(
       console.error("IPC Execution Error (scan_game_configs):", err);
       return { unseen: [], conflicts: [], asymmetric: [], custom: [], bannedInit: [], bannedScheduled: [], tooLongInit: [], tooLongScheduled: [], decalDefaultRing: null, decalFlushIsNoop: false, noopInit: [], filteredInit: [], filteredScheduled: [], filterApplies: false, missingExec: [], configCfgWritable: false };
     });
+}
+
+/**
+ * Every setting, its value and where it came from (#478): live from the
+ * game when one Studio started is open, else from the config files. Takes
+ * the same request as `scanGameConfigs`. Rejects with the error text.
+ */
+export async function settingValues(gamePath, initCommands = [], customCommands = [], context = {}) {
+  return invoke('setting_values', {
+    gamePath,
+    initCommands,
+    customCommands,
+    captureFps: context.captureFps ?? null,
+    decalFlush: context.decalFlush ?? null,
+    hookRunsBatch: context.hookRunsBatch ?? null,
+  }).catch((err) => {
+    console.error('IPC Execution Error (setting_values):', err);
+    throw err;
+  });
 }
 
 export async function validatePaths(hlaePath, hlPath) {

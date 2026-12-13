@@ -31,10 +31,6 @@
 //! A copy that arrives after another demo was started (a later `viewdemo` or
 //! `playdemo`) is dropped: the player has moved on.
 
-// Only the 32-bit build wraps viewdemo; a host build still compiles it for
-// the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

@@ -20,8 +20,10 @@
 //! A streak's time is its first kill's on the `viewdemo` bar, the units
 //! `ds_demo_seek_to` takes (`analysis`' `viewdemo_offset`).
 
-// Only the 32-bit build has the window; a host check still compiles this.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the window is 32-bit only")
+)]
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};

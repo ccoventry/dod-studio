@@ -35,9 +35,6 @@
 //! the default security descriptor. On by default;
 //! `GOLDSRC_HOOKS_EVENTS=0` turns it off.
 
-// The pipe itself is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -52,6 +49,10 @@ pub static ENABLED: AtomicBool = AtomicBool::new(true);
 pub(crate) const TAG: &str = "[dod-studio]";
 
 /// The first line on every connection. Untagged, so it is never a marker.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit pipe sends it")
+)]
 pub const HELLO: &str = "dodstudio-hooks events 1";
 
 /// Lines queued and not yet written. A batch echoes a few per clip plus a
@@ -69,6 +70,10 @@ static RETRIES_LEFT: AtomicU32 = AtomicU32::new(300);
 
 /// Where Studio finds this game's events: named after the process, beside the
 /// inbound `\\.\pipe\dodstudio-hl-<pid>`.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit pipe calls it")
+)]
 pub fn events_pipe_name(pid: u32) -> String {
     format!(r"\\.\pipe\dodstudio-hl-{pid}-events")
 }

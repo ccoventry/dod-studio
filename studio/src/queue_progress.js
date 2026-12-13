@@ -103,6 +103,11 @@ export function groupingStepView(p) {
   };
 }
 
+/// The queue's line, by selector. Another place with a line of its own gives
+/// its own (copy_progress.js), and a `row` when the whole line is hidden
+/// between jobs.
+const QUEUE_LINE = { text: '#scan-status', spinner: '#scan-spinner', bar: '#scan-progress' };
+
 /// The line and bar. `begin()` takes them over and starts the job's clock;
 /// with `ifIdle`, it gives `null` while another job runs (a regroup started
 /// by the queue's Group by never takes the line from a scan). A job that
@@ -110,28 +115,34 @@ export function groupingStepView(p) {
 /// project looks for its missing demos while its grouping runs): the job
 /// under it shows where it got to meanwhile, with its own clock. `end` puts
 /// up the job's last line when nothing is left running, else the last line
-/// of a job under it that ended meanwhile, else the line from before any.
-export function createQueueProgress({ doc = globalThis.document } = {}) {
+/// of a job that ended meanwhile, under or over it, else the line from
+/// before any.
+/// `twoLines` makes the text exactly two lines high while the job has the line, so
+/// a job naming long and short files in turn doesn't move what is under it.
+export function createQueueProgress({ doc = globalThis.document, line = QUEUE_LINE } = {}) {
   const els = () => ({
-    text: doc?.querySelector('#scan-status'),
-    spinner: doc?.querySelector('#scan-spinner'),
-    bar: doc?.querySelector('#scan-progress'),
+    row: line.row ? doc?.querySelector(line.row) : null,
+    text: doc?.querySelector(line.text),
+    spinner: doc?.querySelector(line.spinner),
+    bar: doc?.querySelector(line.bar),
   });
   let current = null;
   const draw = () => {
     if (!current) return;
     const { text, bar } = els();
     if (text) text.textContent = current.view.text + current.clock.suffix();
+    text?.classList?.toggle('two-lines', current.twoLines);
     showBar(bar, current.view);
   };
 
   return {
-    begin({ ifIdle = false, text = STRINGS.MAIN.SCAN_STARTING } = {}) {
+    begin({ ifIdle = false, text = STRINGS.MAIN.SCAN_STARTING, twoLines = false } = {}) {
       if (current && ifIdle) return null;
-      const { text: textEl, spinner } = els();
+      const { row, text: textEl, spinner } = els();
       const job = {
         before: current ? current.before : (textEl?.textContent ?? ''),
         under: current,
+        twoLines,
         view: { text, pct: 0, indeterminate: true },
         ended: false,
         endText: null,
@@ -139,6 +150,7 @@ export function createQueueProgress({ doc = globalThis.document } = {}) {
       job.clock = createClock({ redraw: () => { if (job === current) draw(); } });
       current = job;
       job.clock.start();
+      if (row) row.hidden = false;
       if (spinner) spinner.style.display = 'inline-block';
       draw();
       return job;
@@ -167,15 +179,20 @@ export function createQueueProgress({ doc = globalThis.document } = {}) {
         next = next.under;
       }
       if (next) {
+        // The result is what the line goes back to once the jobs under it
+        // end with none of their own: a scan run during a review.
+        for (let under = next; lastText !== null && under; under = under.under) under.before = lastText;
         current = next;
         draw();
         return;
       }
       current = null;
-      const { text: textEl, spinner, bar } = els();
+      const { row, text: textEl, spinner, bar } = els();
       if (textEl) textEl.textContent = lastText ?? job.before;
+      textEl?.classList?.remove('two-lines');
       if (spinner) spinner.style.display = 'none';
       hideBar(bar);
+      if (row) row.hidden = true;
     },
   };
 }

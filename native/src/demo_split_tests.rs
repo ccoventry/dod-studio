@@ -360,3 +360,28 @@ fn a_cancelled_split_writes_nothing_and_says_so() {
     assert_eq!(left.len(), 1, "only the original");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Studio's same-highlight matching (`studio/src/same_highlight.js`'s
+/// `splitPieceStems`) rebuilds these names; both sides read this table, so a
+/// rename on either side fails a test (#1590).
+#[test]
+fn split_names_match_the_table_the_studio_matches_pieces_by() {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../test-fixtures/split_piece_names.json")).unwrap();
+    let cases = table.as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let text = |key: &str| case[key].as_str().unwrap().to_string();
+        let stem = text("stem");
+        let maps: Vec<String> = case["maps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m.as_str().unwrap().to_string())
+            .collect();
+        let maps: Vec<&str> = maps.iter().map(String::as_str).collect();
+        let index = case["index"].as_u64().unwrap() as usize;
+        assert_eq!(split_name_at(&stem, &maps, index), text("name"));
+        assert_eq!(old_split_name_at(&stem, &maps, index), text("old_name"));
+    }
+}

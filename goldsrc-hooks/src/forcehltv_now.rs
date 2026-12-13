@@ -82,10 +82,6 @@
 //! `dem_forcehltv 1` only to set up the next `viewdemo` would get one they
 //! never wanted. `ds_demo_forcehltv_now 1` turns the switch on.
 
-// Only the 32-bit build wraps anything; a host build compiles the decisions
-// for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 

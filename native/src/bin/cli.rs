@@ -1,6 +1,6 @@
 //! Demo analyzer that runs in a terminal and produces text output.
 
-use analysis::{Analysis, Mortality, MortalityState, Round, SteamId, Team};
+use analysis::{Analysis, AnalyzerState, Mortality, MortalityState, Round, SteamId, Team};
 use clap::{Parser, Subcommand, ValueEnum};
 use humantime::{format_duration, format_rfc3339_seconds};
 use native::patch::{PatchOptions, patch_demo_highlights};
@@ -158,11 +158,11 @@ fn half_from_file_name(name: &str) -> Option<u8> {
         })
 }
 
-fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
-    let state = &analysis.state;
+/// Each player's row of `stats_json`.
+fn players_json(state: &AnalyzerState) -> Vec<Value> {
     let team_name = |team: &Team| format!("{team:?}").to_lowercase();
 
-    let players = state
+    state
         .players
         .iter()
         .map(|player| {
@@ -179,9 +179,21 @@ fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
                 "obj_points": player.obj_points,
                 "cap_credits": player.cap_credits,
                 "cap_breaks": player.cap_breaks,
+                // How far the player walked while the demo showed them, and
+                // for how long (#448); on a POV demo an enemy is followed
+                // only while the recorder could see them.
+                "walked_m": (f64::from(player.travel.metres()) * 10.0).round() / 10.0,
+                "followed_secs": (f64::from(player.travel.seconds) * 10.0).round() / 10.0,
             })
         })
-        .collect::<Vec<_>>();
+        .collect::<Vec<_>>()
+}
+
+fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
+    let state = &analysis.state;
+    let team_name = |team: &Team| format!("{team:?}").to_lowercase();
+
+    let players = players_json(state);
 
     let captures = state
         .objectives
@@ -407,7 +419,8 @@ enum Commands {
         output_format: OutputFormat,
     },
     /// Print league stats per demo as JSON: kills, deaths, teamkills,
-    /// suicides, objective points, cap credits, captures and cap blocks.
+    /// suicides, objective points, cap credits, captures and cap blocks, and
+    /// how far each player walked and for how long they were followed.
     /// Reads the demos only.
     Stats {
         /// List of paths to demo files
@@ -895,5 +908,30 @@ mod tests {
         );
         assert_eq!(half_from_file_name("k4-ktps9w3-ih-anzio-axis.dem"), None);
         assert_eq!(half_from_file_name("solifotw-greetz1.dem"), None);
+    }
+
+    /// The stats JSON carries each player's distance walked (#448), pinned on
+    /// the CI fixture's recorder (`analysis`'s fixture test: 38,150 units).
+    #[test]
+    fn a_players_row_carries_the_distance_walked() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let analysis = analysis::Analysis::try_from_bytes(&bytes).unwrap_or_else(|e| panic!("{e}"));
+        let rows = super::players_json(&analysis.state);
+        let recorder = rows
+            .iter()
+            .find(|row| row["name"] == "CI_FIXTURE DEMO TESTER")
+            .unwrap_or_else(|| panic!("no recorder row"));
+        let walked = recorder["walked_m"].as_f64().unwrap_or(0.0);
+        assert!((walked - 969.0).abs() < 1.0, "{walked}");
+        let followed = recorder["followed_secs"].as_f64().unwrap_or(0.0);
+        assert!((followed - 282.0).abs() < 0.5, "{followed}");
+        assert!(
+            ((followed * 10.0).round() - followed * 10.0).abs() < 1e-6,
+            "{followed}"
+        );
     }
 }

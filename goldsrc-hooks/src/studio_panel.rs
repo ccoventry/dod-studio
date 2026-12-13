@@ -67,8 +67,10 @@
 //! every one against how GameUI builds its own Load Demo and Options windows,
 //! on both movie installs.
 
-// The window is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, unused_imports, reason = "the window is 32-bit only")
+)]
 
 use lock_recover::lock_or_recover;
 use std::ffi::CStr;
@@ -83,10 +85,6 @@ mod panel_toggles;
 /// The Settings tab's changes and the layout files, kept between launches.
 mod saved_settings;
 /// The game's own console and VCR bar kept in use where the window can't open.
-#[cfg_attr(
-    not(target_arch = "x86"),
-    allow(dead_code, reason = "only the 32-bit build has a window to open")
-)]
 mod unavailable;
 
 use demos_tab::*;

@@ -42,9 +42,10 @@
 //! call still goes to the empty function. `tools/verify_engine_buttons.py`
 //! checks every address against both movie installs.
 
-// The addresses are only used by the 32-bit build; a host build compiles them
-// for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit code uses the addresses")
+)]
 
 use std::sync::atomic::AtomicBool;
 

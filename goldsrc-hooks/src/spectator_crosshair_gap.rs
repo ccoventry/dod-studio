@@ -44,9 +44,10 @@
 //! reads atomics only: [`note_watched`], from `anim_fix::apply` once a frame,
 //! works the target out.
 
-// [`gap`] is called only from the 32-bit hook; the host build (clippy,
-// tests) compiles the rest.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit hook calls `gap`")
+)]
 
 use std::cell::RefCell;
 use std::ffi::CStr;

@@ -319,6 +319,20 @@ is the complete list):
   connects are sent when it does. `GOLDSRC_HOOKS_EVENTS=0` turns it off, and
   Studio then reads the log as before. See `src/events.rs` and
   `native/src/obs/pipe_tail.rs`.
+- **Setting values to Studio** (on with the command pipe): a third pipe,
+  `\\.\pipe\dodstudio-hl-<pid>-cvars`, answers each connection with every
+  cvar and its value, read on the engine's thread at the next `HUD_Frame`
+  from `cl_enginefunc_t` slot 101 (no per-build address; checked on both
+  `hw.dll`s and build 7561's by `tools/verify_cmd_list_slots.py`). Under the
+  fallback timer nothing is read and Studio is told the game is busy.
+  Capture > Commands' Show Setting Values lists them (issue #478). Reading
+  changes nothing in the game. A cvar whose name holds `password`, `passwd`,
+  `rcon` or `secret` (`sv_logsecret`), or has `pw`, `pwd`, `pass`, `key` or
+  `token` as one of its `_`-separated words, or that the game flags protected
+  or privileged, is sent without its value.
+  Only the game's own user and SYSTEM may open the pipe (`src/pipe_security.rs`).
+  `GOLDSRC_HOOKS_REMOTE=0` turns it off too.
+  See `src/cvar_list.rs` and `native/src/sys/game_cvars.rs`.
 - **Batch end without Studio** (with the events pipe): if a batch's
   `BATCH_COMPLETE` goes by and no Studio is reading the events pipe five
   seconds later -- Studio was closed mid-batch -- the game runs `quit` itself
@@ -423,7 +437,8 @@ before it takes a lock, then holds it for one store:
   second writer would break that). The engine thread's blocking takes are on events (a command, a demo picked, a folder listed, a table
   change), where the wait is at most the worker's one store.
 - **Threads that share no lock with the frame path:** the pipe servers
-  (`remote`, `events`: channels), the hang watchdog, the frame-times writer,
+  (`remote`, `events`, `cvar_list`: channels and atomics; `cvar_list`'s
+  watcher only cancels its server's blocked write), the hang watchdog, the frame-times writer,
   the rosters fill, the damaged-demo walk and tell, the DllMain worker
   (`lib.rs`), the protocol-47 answer reader (`old_protocol`), and
   `debug::report`, which any thread may call (one append, no lock).
@@ -456,7 +471,9 @@ loaded into a running game is too late to do anything (see below).
 git commit, plus `dirty` and the UTC build time when the crates it is built
 from have uncommitted changes. The hook logs it at start (`goldsrc-hooks
 build ...`), and Studio reads it from the file and from a running game's copy
-to tell two builds at one path apart before reusing the game (#1143).
+to tell two builds at one path apart before reusing the game (#1143). The DLL
+also carries `cvar_defaults.tsv` as text (`src/cvar_defaults.rs`), which Studio
+looks for the same two ways before it shows a `ds_` setting's default (#1980).
 
 ## Testing manually
 
@@ -616,16 +633,15 @@ the fix out of the session for a diagnosis, whatever the cvar says.
 | `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
 | `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. | `GOLDSRC_HOOKS_ENV_MODELS=0` |
 
-### Lighting fault fix, on by default (#1933)
+### Fault fixes, on by default (#1933, #1958)
 
-The first map of a session is built from the player's own gamma, as every
-later map is, rather than from the engine's built-in table. That fixes a
-fault rather than changing a look, so its cvar is `1` by default
-(CLAUDE.md, "Stock look by default").
+Each changes the picture, but fixes a fault nobody would choose rather than a
+look, so its cvar is `1` by default (CLAUDE.md, "Stock look by default").
 
 | Module | cvar | What `1` does | Session off switch |
 | --- | --- | --- | --- |
 | `src/lightmap_gamma.rs` | `ds_map_fix_dark_first_load` | PRE: the session's first demo has the lighting every later demo has (#365). Read as a map loads. | `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` |
+| `src/spectator_stuck_pitch.rs` | `ds_spec_fix_stuck_pitch` | An HLTV demo's first-person view no longer stays level after a POV demo that ended with its recorder dead (#1958). No code patch; `tools/verify_stuck_pitch_offsets.py`. | none |
 
 ### Always-on crash guards
 

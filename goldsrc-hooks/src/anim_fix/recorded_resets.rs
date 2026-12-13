@@ -255,7 +255,7 @@ impl Sources for Game {
         super::enabled()
     }
     fn playing_back(&self) -> bool {
-        crate::engine::engfuncs().is_some_and(super::is_playing_back)
+        crate::engine::playing_demo()
     }
     fn spectate_only(&self) -> bool {
         crate::engine::engfuncs()

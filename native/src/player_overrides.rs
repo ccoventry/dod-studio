@@ -431,9 +431,7 @@ const SPR_ALPHTEST: i32 = 3;
 const MAX_SIDE: u32 = 1024;
 
 fn read_i32(bytes: &[u8], at: usize) -> Result<i32, String> {
-    bytes
-        .get(at..at.saturating_add(4))
-        .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    dod::le::i32_at(bytes, at)
         .ok_or_else(|| crate::messages::player_overrides::SPRITE_ENDS_EARLY.to_string())
 }
 
@@ -454,9 +452,8 @@ pub fn decode_sprite(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     if read_i32(bytes, 28)? < 1 {
         return Err(crate::messages::player_overrides::SPRITE_NO_FRAMES.into());
     }
-    let count = bytes
-        .get(40..42)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
+    let count = dod::le::u16_at(bytes, 40)
+        .map(usize::from)
         .ok_or(crate::messages::player_overrides::SPRITE_ENDS_EARLY)?;
     if count == 0 || count > 256 {
         return Err(crate::messages::player_overrides::sprite_palette_colours(
