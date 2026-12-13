@@ -1,7 +1,8 @@
 // scan_manager.rs
 // Scanning folders for demos: listing them, skipping the ones a project
-// already knows, parsing the rest for highlights, and finding demos that have
-// changed since the project last saw them (moved ones: native::moved_demos).
+// already knows, and parsing the rest for highlights. Demos that differ from
+// what the project saw are found in changed_demos.rs, moved ones in
+// native::moved_demos.
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
