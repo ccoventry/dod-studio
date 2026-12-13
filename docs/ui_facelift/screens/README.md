@@ -9,7 +9,6 @@ One PNG per board on the design canvas, as of 2026-11-05 (round 3), at 1440 px w
 | Board | File |
 |---|---|
 | Clips | [StudioClips.png](StudioClips.png) |
-| Clips · new variant | [StudioVariant.png](StudioVariant.png) |
 | Demos | [StudioDemos.png](StudioDemos.png) |
 | Settings (this PC) | [AppSettings.png](AppSettings.png) |
 | Project settings | [ProjectSettings.png](ProjectSettings.png) |
@@ -21,7 +20,6 @@ One PNG per board on the design canvas, as of 2026-11-05 (round 3), at 1440 px w
 | Auditor · Duplicates | [ToolAuditor.png](ToolAuditor.png) |
 | Auditor · Backups | [ToolBackups.png](ToolBackups.png) |
 | Overviews | [ToolOverviews.png](ToolOverviews.png) |
-| Project settings · Clip settings | [ClipLook.png](ClipLook.png) |
 | Website · home | [WebHome.png](WebHome.png) |
 | Website · Analyzer | [WebAnalyzer.png](WebAnalyzer.png) |
 | Website · Auditor (Chrome, Edge) | [WebAuditor.png](WebAuditor.png) |
