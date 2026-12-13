@@ -105,8 +105,9 @@ When a list gets short, propose turning it into a CI gate (coding standards, "Ca
 | 2026-11-16 | 24 / 12 | Rust 21, JS 11 (32) | 168 | 87 | 8 | 26 |
 | 2026-11-29 | 24 / 12 | Rust 20, JS 10 (30) | 179 | 69 | 8 | 6 |
 | 2026-12-06 | 24 / 12 | Rust 24, JS 10 (34) | 183 | 128 | 8 | 7 |
+| 2026-12-13 | 27 / 14 | Rust 24, JS 12 (36) | 183 | 130 | 8 | 8 |
 
-The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept outside the repo that applies the rule in the table above (non-test lines, sends, emits and removals of our own files dropped, no comment on or above the line; 20 of the 128 are bare `let _ = x;` silencers). The earlier counts were made by hand, so the jump is not a trend.
+The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept outside the repo that applies the rule in the table above (non-test lines, sends, emits and removals of our own files dropped, no comment on or above the line; 20 of the 128 are bare `let _ = x;` silencers). The earlier counts were made by hand, so the jump is not a trend. The 2026-12-13 counts use the same scripts as 2026-12-06; its JS 12 includes one test file (`queue_covered_demos.test.js`), 11 without it.
 
 ## 8. CI and tests
 
@@ -172,3 +173,4 @@ The process has to learn from its own misses without the owner having to ask for
 |---|---|---|
 | 2026-11-29 | full | (pass 2, before this log existed) |
 | 2026-12-06 | full | Pass 3. Release drift: main → dev sync now due right after each release and checked in the light pass (PR #1800). Section 4 also lists target folders whose worktree is gone. Section 7 adds a codebase audit against `coding_standards.md` every full pass (the 6 numbers alone missed most rules); the first one filed #1806 to #1813 and reworded the rules the code had outgrown (grab-bag folders, one flag argument, doc comments by crate kind, stale counts). 30 PRs merged 11-29 to 12-02 predate the findings rule (#1631) and carry no findings comment. |
+| 2026-12-13 | full | Pass 4 (rules read end to end). All 71 PRs merged since pass 3 carry a findings comment. Six of the eight issues pass 3's audit filed are closed; `coding_standards.md` now lists the unused-exports test as checked, drops the engine.rs/scanner.rs unwrap debt line, and lets a pure function take facts as bools. Found late: seven PRs merged 12-08 left their test steps as comments on #1909 when the rule moved steps into its post, and the rule change did not sweep them; missing `area:` labels are caught only weekly. Rust tests (native) now take 6-7 min, past the CI target. |
