@@ -51,9 +51,12 @@ pub(crate) struct Run {
 /// How much clean recording a resume point must produce to be believed. Long
 /// enough that a false alignment will not hold together, short enough that two
 /// holes close to each other still leave a usable segment between them.
+/// Times [`BYTES_PER_FRAME_LOW`], it is the least unread recording a repair
+/// can bring back, which `studio/src/covered_demos.js` mirrors (#1963).
 pub(crate) const MIN_RUN_FRAMES: usize = 5000;
 /// The bytes a frame a plausible run averages. Wide on purpose: a resume
 /// point is confirmed by parsing its run, and the shape only saves parses.
+/// Mirrored with [`MIN_RUN_FRAMES`].
 const BYTES_PER_FRAME_LOW: f64 = 30.0;
 const BYTES_PER_FRAME_HIGH: f64 = 400.0;
 
@@ -204,6 +207,22 @@ pub(crate) fn entry0_end(bytes: &[u8], end: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Studio keeps a damaged demo in a project while a repair may bring more
+    /// of it back, so its limit has to be the one the repair resumes at.
+    #[test]
+    fn the_frontend_mirrors_the_least_a_repair_resumes_in() {
+        let js = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../studio/src/covered_demos.js"),
+        )
+        .unwrap();
+        let line =
+            format!("export const REPAIRABLE_BYTES = {MIN_RUN_FRAMES} * {BYTES_PER_FRAME_LOW};");
+        assert!(
+            js.contains(&line),
+            "studio/src/covered_demos.js must say `{line}`"
+        );
+    }
 
     /// A frame of type 4 (client data, 32 bytes) at `time`.
     fn client_data(time: f32) -> Vec<u8> {

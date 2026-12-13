@@ -309,7 +309,7 @@ pub fn poll() {
             let close = wrote
                 && wanted
                 && COULD_SHOW.swap(false, Ordering::Relaxed)
-                && engine::hud_frame_driving();
+                && engine::on_engine_thread();
             if wrote {
                 let closed = match close.then(|| close_open_hint(base)) {
                     Some(Err(why)) => format!("; a hint on screen stays up: {why}"),

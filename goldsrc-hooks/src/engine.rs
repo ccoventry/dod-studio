@@ -71,7 +71,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 pub(crate) use client_cmd::{client_cmd, client_gengfuncs, patch_gengfuncs_slot};
 pub use client_exports::{client_shut_down, set_on_engine_ready};
-pub(crate) use frame::hud_frame_driving;
+pub(crate) use frame::on_engine_thread;
 pub use frame::{client_time, engine_client_time, set_per_frame_callback, set_per_frame_prologue};
 #[cfg_attr(
     not(target_arch = "x86"),

@@ -18,6 +18,7 @@ use native::patch::{PatchJob, PatcherConfig};
 use tauri::Emitter;
 
 use crate::capture_batch_end::PreGameEnd;
+use crate::copy_progress::{CopiesFor, CopyStep, DemoPlace, emit_preview_plays_copy, emit_step};
 
 /// The least time between two progress reports (CLAUDE.md's ~33 ms).
 const REPORT_EVERY: Duration = Duration::from_millis(33);
@@ -44,9 +45,18 @@ fn file_name(demo: &Path) -> String {
         .unwrap_or_else(|| demo.display().to_string())
 }
 
-/// Calls `report` with each step's line, at most every [`REPORT_EVERY`]
+/// How far through its demo `step` is.
+fn fraction_of(step: Step) -> f32 {
+    const READ_SHARE: f32 = 0.9;
+    match step {
+        Step::Reading(f) => f * READ_SHARE,
+        Step::Writing => READ_SHARE,
+    }
+}
+
+/// Calls `report` with each step, at most every [`REPORT_EVERY`]
 /// (a step change always reports).
-fn throttled(name: String, mut report: impl FnMut(String)) -> impl FnMut(Step) {
+fn throttled(name: String, mut report: impl FnMut(CopyStep)) -> impl FnMut(Step) {
     let mut last: Option<(Instant, std::mem::Discriminant<Step>)> = None;
     move |step: Step| {
         let kind = std::mem::discriminant(&step);
@@ -54,18 +64,21 @@ fn throttled(name: String, mut report: impl FnMut(String)) -> impl FnMut(Step) {
             return;
         }
         last = Some((Instant::now(), kind));
-        report(crate::messages::converting_demo(&name, step));
+        report(CopyStep {
+            status: crate::messages::converting_demo(&name, step),
+            fraction: fraction_of(step),
+        });
     }
 }
 
 /// The file the game plays for `demo` under `folders`: its converted copy
 /// when it is a protocol-47 demo, else `demo` itself. `report` gets each
-/// step's line while a copy is made. `Err` is the line saying why it can't
+/// step while a copy is made. `Err` is the line saying why it can't
 /// play.
 pub(crate) fn playable_file(
     demo: &Path,
     folders: &Folders,
-    report: impl FnMut(String),
+    report: impl FnMut(CopyStep),
 ) -> Result<(PathBuf, Playable), String> {
     let mut progress = throttled(file_name(demo), report);
     let played = prepare_playable_in(demo, &folders.copies, &folders.analyzer, &mut progress)
@@ -80,24 +93,16 @@ pub struct PreviewFile {
     pub is_copy: bool,
 }
 
-pub(crate) fn emit_preview_status(app: &tauri::AppHandle, status: String, done: bool) {
-    let _ = app.emit(
-        crate::trimmed_demos::PREVIEW_EVENT,
-        serde_json::json!({ "status": status, "done": done }),
-    );
-}
-
 /// The file a Launch Preview plays in place for `demo` (the highlights'
 /// demo, or its trimmed copy): its converted copy for a protocol-47 demo, or
-/// `demo`. Reports each step on the preview's status event
-/// (`trimmed_demos::PREVIEW_EVENT`, which the Launch Preview button shows
-/// whatever copy is being made). `Err`: the preview must not start; the line
+/// `demo`. Reports each step to the page (`copy_progress`), as the trimmed
+/// copy does. `Err`: the preview must not start; the line
 /// is logged. Once the copy is what the game is sent, the caller calls
 /// [`preview_plays_copy`].
 pub fn for_preview(app: &tauri::AppHandle, demo: &Path) -> Result<PreviewFile, String> {
     let folders = Folders::studio();
-    match playable_file(demo, &folders, |status| {
-        emit_preview_status(app, status, false)
+    match playable_file(demo, &folders, |step| {
+        emit_step(app, CopiesFor::Preview, DemoPlace::ONLY, step)
     }) {
         Ok((file, played)) => Ok(PreviewFile {
             file,
@@ -116,10 +121,9 @@ pub fn for_preview(app: &tauri::AppHandle, demo: &Path) -> Result<PreviewFile, S
 pub fn preview_plays_copy(app: &tauri::AppHandle, file: &Path) {
     native::patch::protocol48_copies::pin_playing(file);
     prune(&Folders::studio().copies, KEEP_COPIES);
-    emit_preview_status(
+    emit_preview_plays_copy(
         app,
         crate::messages::PREVIEW_PLAYS_CONVERTED_COPY.to_string(),
-        true,
     );
 }
 
@@ -214,7 +218,7 @@ fn batch_copies(
                 crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME.to_string(),
             ));
         }
-        match playable_file(file, folders, |status| report(i, status)) {
+        match playable_file(file, folders, |step| report(i, step.status)) {
             Ok((_, Playable::Original)) => {}
             Ok((copy, Playable::Copy { .. })) => {
                 batch.pins.add(&copy);
@@ -314,7 +318,8 @@ mod tests {
     fn a_preview_of_a_protocol_47_demo_plays_its_copy_and_of_a_48_demo_the_demo() {
         let s = Scratch::new("preview");
         let mut lines = Vec::new();
-        let (file, played) = playable_file(&s.old, &s.folders(), |l| lines.push(l)).unwrap();
+        let (file, played) =
+            playable_file(&s.old, &s.folders(), |step| lines.push(step.status)).unwrap();
         assert!(matches!(played, Playable::Copy { made: true, .. }));
         assert!(file.starts_with(s.dir.join("copies")), "{}", file.display());
         assert_eq!(

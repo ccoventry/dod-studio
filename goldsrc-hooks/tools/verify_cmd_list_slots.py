@@ -20,6 +20,12 @@ facts only the binary can prove:
   4. The engine registers `playdemo` and `viewdemo` as commands at all, and
      `connect`, `listen`, `retry` and `reconnect`, which `connect_guard.rs`
      wraps the same way (issue #451).
+  5. Slot 101 (`pfnGetFirstCvarPtr`) returns the cvar list head, which
+     `cvar_list.rs` walks for Studio's setting values view (#478): the
+     function that prints "Can't register variable %s, already defined"
+     (`Cvar_RegisterVariable`) links new cvars into that same global, through
+     `next` at `+0x10`, and stores the parsed value at `+0xc`: the SDK's
+     `cvar_t` `{ name, string, flags, value, next }`.
 
 The offsets come out of the Rust sources rather than being restated here.
 
@@ -48,7 +54,7 @@ DEFAULT_DLLS = [
     STEAM / "Half-Life - POST-Anniversary for Movies" / "hw.dll",
 ]
 SRC = Path(__file__).resolve().parent.parent / "src"
-RUST = [SRC / "cmd_list.rs", SRC / "demo_reload.rs", SRC / "connect_guard.rs", SRC / "engine" / "client_cmd.rs"]
+RUST = [SRC / "cmd_list.rs", SRC / "cvar_list.rs", SRC / "demo_reload.rs", SRC / "connect_guard.rs", SRC / "engine" / "client_cmd.rs"]
 
 
 def rust_const(name, rust=RUST):
@@ -190,13 +196,42 @@ def verify(path):
     for command in (b"playdemo", b"viewdemo", b"connect", b"listen", b"retry", b"reconnect"):
         check(img.find(command + b"\0") >= 0, f"`{command.decode()}` is a string in the engine")
 
+    # -- 5. the cvar list (#478) ----------------------------------------------
+    first_cvar = rust_const("SLOT_GET_FIRST_CVAR_PTR")
+    cvar_head = body(slot(first_cvar))
+    check(len(cvar_head) == 2 and re.match(r"mov eax, dword ptr \[0x[0-9a-f]+\]$", cvar_head[0])
+          and cvar_head[1] == "ret", f"slot {first_cvar} returns the cvar list head: {cvar_head}")
+    found = re.search(r"\[(0x[0-9a-f]+)\]", cvar_head[0]) if cvar_head else None
+    cvar_global = int(found.group(1), 16) if found else None
+    check(cvar_global is not None and cvar_global != head_global,
+          f"the cvar list head {cvar_global and hex(cvar_global)} is not the command list's")
+    message = img.find(b"Can't register variable %s, already defined\n\0")
+    register = []
+    if message >= 0:
+        pattern = struct.pack("<I", base + message)
+        i = img.find(pattern, t0, t1)
+        while i != -1:
+            register.append(i)
+            i = img.find(pattern, i + 1, t1)
+    links = False
+    for use in register:
+        start = img.rfind(b"\x55\x8b\xec", t0, use)
+        text_ins = [f"{i.mnemonic} {i.op_str}" for i in md.disasm(img[start:use + 0x140], base + start)]
+        on_head = cvar_global is not None and any(f"[{cvar_global:#x}]" in t for t in text_ins)
+        next_at_10 = any(re.match(r"mov dword ptr \[e\w\w \+ 0x10\], e\w\w$", t) for t in text_ins)
+        value_at_c = any(re.match(r"fstp dword ptr \[e\w\w \+ 0xc\]$", t) for t in text_ins)
+        if on_head and next_at_10 and value_at_c:
+            links = True
+            print(f"     +{start:#x}: Cvar_RegisterVariable links into [{cvar_global:#x}], next at +0x10, value at +0xc")
+    check(links, "Cvar_RegisterVariable links cvars into slot 101's list, next at +0x10, value at +0xc")
+
     return ok
 
 
 def main():
     dlls = [Path(p) for p in sys.argv[1:]] or DEFAULT_DLLS
     ok = all([verify(p) for p in dlls])
-    print("\nCOMMAND LIST VERIFIED" if ok else "\nMISMATCH -- do not ship")
+    print("\nCOMMAND AND CVAR LISTS VERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1
 
 

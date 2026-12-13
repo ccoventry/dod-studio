@@ -399,6 +399,14 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
         "could not open p: e"
     );
     assert_eq!(
+        game_remote::cvar_answer_wrong_count("p", "end 9", 3),
+        "p sent 3 cvar(s) but its end line says \"end 9\""
+    );
+    assert_eq!(
+        game_remote::cvar_pipe_wrong_server("p", 1, 2),
+        "p is served by process 2, not the game (1); not read"
+    );
+    assert_eq!(
         game_remote::could_not_write_to_pipe("p", "e"),
         "could not write to p: e"
     );

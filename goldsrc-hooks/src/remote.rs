@@ -120,7 +120,8 @@ mod server {
     use std::sync::mpsc::Sender;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
+        INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile};
     use windows_sys::Win32::System::Pipes::{
@@ -131,26 +132,69 @@ mod server {
 
     use super::*;
 
+    /// The pipe's one instance, or `INVALID_HANDLE_VALUE`. A client can open
+    /// it from here on, before [`next_message`] waits for one.
+    pub(super) fn make_pipe(name: &str) -> HANDLE {
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // Safety: a NUL-terminated name and plain flags; the default
+        // security descriptor.
+        unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_INBOUND,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                0,
+                4096,
+                0,
+                std::ptr::null(),
+            )
+        }
+    }
+
+    /// Waits for `pipe`'s client and reads until it lets go; empty when there
+    /// was none. `ERROR_NO_DATA` is a client that wrote and let go before the
+    /// wait began: its message is still there to read (#1989).
+    pub(super) fn next_message(pipe: HANDLE) -> Vec<u8> {
+        let mut message = Vec::new();
+        // Safety: our own handle; blocks until a client opens the pipe.
+        let connected = unsafe {
+            ConnectNamedPipe(pipe, std::ptr::null_mut()) != 0
+                || matches!(GetLastError(), ERROR_PIPE_CONNECTED | ERROR_NO_DATA)
+        };
+        if !connected {
+            return message;
+        }
+        let mut buffer = [0u8; 4096];
+        loop {
+            let mut read = 0u32;
+            // Safety: reading into a local buffer of the stated size.
+            let ok = unsafe {
+                ReadFile(
+                    pipe,
+                    buffer.as_mut_ptr(),
+                    buffer.len() as u32,
+                    &mut read,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 || read == 0 {
+                break; // the client closed its end
+            }
+            message.extend_from_slice(&buffer[..read as usize]);
+            if message.len() > MAX_MESSAGE {
+                break;
+            }
+        }
+        message
+    }
+
     /// One client at a time: accept, read to the end, queue, repeat.
     pub(super) fn serve(sender: Sender<String>) {
         let name = pipe_name(unsafe { GetCurrentProcessId() });
-        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
         unsafe { crate::debug::report(&format!("remote: listening on {name} (#413)")) };
         loop {
-            // Safety: a NUL-terminated name and plain flags; the default
-            // security descriptor.
-            let pipe = unsafe {
-                CreateNamedPipeW(
-                    wide.as_ptr(),
-                    PIPE_ACCESS_INBOUND,
-                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                    1,
-                    0,
-                    4096,
-                    0,
-                    std::ptr::null(),
-                )
-            };
+            let pipe = make_pipe(&name);
             if pipe == INVALID_HANDLE_VALUE {
                 unsafe {
                     crate::debug::report(&format!(
@@ -160,38 +204,9 @@ mod server {
                 };
                 return;
             }
-            // Safety: our own handle; blocks until a client opens the pipe.
-            let connected = unsafe {
-                ConnectNamedPipe(pipe, std::ptr::null_mut()) != 0
-                    || GetLastError() == ERROR_PIPE_CONNECTED
-            };
-            if connected {
-                let mut message = Vec::new();
-                let mut buffer = [0u8; 4096];
-                loop {
-                    let mut read = 0u32;
-                    // Safety: reading into a local buffer of the stated size.
-                    let ok = unsafe {
-                        ReadFile(
-                            pipe,
-                            buffer.as_mut_ptr(),
-                            buffer.len() as u32,
-                            &mut read,
-                            std::ptr::null_mut(),
-                        )
-                    };
-                    if ok == 0 || read == 0 {
-                        break; // the client closed its end
-                    }
-                    message.extend_from_slice(&buffer[..read as usize]);
-                    if message.len() > MAX_MESSAGE {
-                        break;
-                    }
-                }
-                for command in commands_in(&message) {
-                    if sender.send(command).is_err() {
-                        return;
-                    }
+            for command in commands_in(&next_message(pipe)) {
+                if sender.send(command).is_err() {
+                    return;
                 }
             }
             // Safety: our own handle, done with.
@@ -325,5 +340,22 @@ mod tests {
         let long = "x".repeat(MAX_COMMAND + 1);
         let message = format!("echo ok\n{long}\necho \u{7}bell\n");
         assert_eq!(commands_in(message.as_bytes()), vec!["echo ok"]);
+    }
+
+    /// The real pipe, with a client that has written and gone before the
+    /// server waits for one (#1989). 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_client_that_left_before_the_wait_is_still_read() {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        let name = format!("{}-early-client-test", pipe_name(std::process::id()));
+        let pipe = server::make_pipe(&name);
+        assert_ne!(pipe, INVALID_HANDLE_VALUE);
+        let mut client = std::fs::OpenOptions::new().write(true).open(&name).unwrap();
+        std::io::Write::write_all(&mut client, b"echo a\necho b\n").unwrap();
+        drop(client);
+        assert_eq!(server::next_message(pipe), b"echo a\necho b\n");
+        // Safety: the test's own handle, done with.
+        unsafe { CloseHandle(pipe) };
     }
 }

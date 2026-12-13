@@ -110,6 +110,61 @@ describe('createReviewLibrary', () => {
     expect(bridge.update).toHaveBeenCalledTimes(1);
   });
 
+  it('lookedUp waits for saved marks to be on the new demos (#1963)', async () => {
+    const bridge = memoryBridge();
+    bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Keep' })) } };
+    const target = hl(KILLS_A);
+    const { library } = setup({ demos: [demo('C:/a.dem', [target])], bridge });
+    expect(await library.lookedUp()).toBeNull();
+    library.sync();
+    expect(await library.lookedUp()).toBeNull();
+    expect(target.curation).toBe('Keep');
+  });
+
+  it('lookedUp does not wait for the user: it hands back the answer to come', async () => {
+    const bridge = memoryBridge();
+    bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Keep' })) } };
+    let answer;
+    const target = hl(KILLS_A);
+    const { library } = setup({ demos: [demo('C:/a.dem', [target])], bridge, project: true, ask: () => new Promise((r) => { answer = r; }) });
+    library.sync();
+    const asking = await library.lookedUp();
+    expect(target.curation).toBeUndefined();
+    answer(true);
+    await asking.answered;
+    expect(target.curation).toBe('Keep');
+    expect(await library.lookedUp()).toBeNull();
+  });
+
+  it('tells the question whether its demos are still in the queue', async () => {
+    const bridge = memoryBridge();
+    bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Keep' })) } };
+    const demos = [demo('C:/a.dem', [hl(KILLS_A)])];
+    const seen = [];
+    const { library } = setup({ demos, bridge, project: true, ask: async (_plans, _n, stillWanted) => { seen.push(stillWanted()); demos.length = 0; seen.push(stillWanted()); return null; } });
+    await library.sync();
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('knows a highlight whose marks are as they were brought in, until they change', async () => {
+    const bridge = memoryBridge();
+    bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Keep' })) } };
+    const target = hl(KILLS_A);
+    const { library } = setup({ demos: [demo('C:/a.dem', [target])], bridge });
+    expect(library.isBroughtIn(target)).toBe(false);
+    await library.sync();
+    expect(library.isBroughtIn(target)).toBe(true);
+    target.curation = 'Skip';
+    expect(library.isBroughtIn(target)).toBe(false);
+  });
+
+  it('lookedUp ends when the library cannot be read', async () => {
+    const bridge = { ...memoryBridge(), get: async () => { throw new Error('locked'); } };
+    const { library } = setup({ demos: [demo('C:/a.dem', [hl(KILLS_A)])], bridge });
+    library.sync();
+    expect(await library.lookedUp()).toBeNull();
+  });
+
   it('removes a highlight whose mark was cleared', async () => {
     const a = hl(KILLS_A);
     const d = demo('C:/demos/a.dem', [a]);
@@ -147,7 +202,7 @@ describe('createReviewLibrary', () => {
     const ask = vi.fn(async () => false);
     const { library, onBroughtIn } = setup({ demos: [demo('C:/a.dem', [target])], bridge, project: true, ask });
     const outcome = await library.sync();
-    expect(ask).toHaveBeenCalledWith([expect.objectContaining({ carried: [expect.anything()] })], 1);
+    expect(ask).toHaveBeenCalledWith([expect.objectContaining({ carried: [expect.anything()] })], 1, expect.any(Function));
     expect(outcome.brought).toBe(0);
     expect(target.curation).toBeUndefined();
     expect(onBroughtIn).not.toHaveBeenCalled();

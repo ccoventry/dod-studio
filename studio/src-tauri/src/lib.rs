@@ -15,10 +15,12 @@ mod capture_history_manager;
 mod capture_manager;
 mod capture_room_manager;
 mod catch_up_takes;
+mod changed_demos;
 mod clip_relink_manager;
 mod clip_verdicts;
 mod combine_manager;
 mod config_checks_cmd;
+mod copy_progress;
 mod crash_maps_manager;
 mod damaged_demo_notices;
 mod dem_open_with;
@@ -36,6 +38,7 @@ mod export_space_cmd;
 mod file_replace;
 mod game_folder;
 mod game_process_manager;
+mod hand_over;
 mod hd_manager;
 mod hook_batch;
 mod hook_dll_list;
@@ -75,6 +78,7 @@ mod review_manager;
 mod scan_cmd;
 mod scan_events;
 mod scan_manager;
+mod setting_values_cmd;
 mod settings_backup;
 mod settings_cmd;
 mod settings_keep;
@@ -448,6 +452,7 @@ pub fn run() {
             map_builds_manager::open_game_map_warnings,
             config_checks_cmd::scan_game_configs,
             config_checks_cmd::roll_floors,
+            setting_values_cmd::setting_values,
             hd_manager::hd_status,
             hd_manager::hd_setup_tools,
             hd_manager::hd_cancel,

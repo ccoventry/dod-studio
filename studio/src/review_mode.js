@@ -14,7 +14,7 @@ import { ensureSteamReady } from './steam_guard.js';
 import { buildReviewQueue, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
-import { watchPreviewTrim } from './preview_trim_status.js';
+import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { leaveOutOfReview } from './missing_wads.js';
@@ -60,14 +60,18 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- * Returns `{ startReview }`, which review_from_game.js starts the game's own
- * requests with (#1142).
+ * Returns `{ startReview, isReviewing }`: review_from_game.js starts the
+ * game's own requests with the first (#1142); the second says whether the
+ * game may still send answers for highlights in the queue, or a review that
+ * was clicked is on its way to it (#1963).
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false };
   let answers = 0;
   let running = false;
+  // Reviews being started: their highlights are picked, but the game doesn't have them yet.
+  let starting = 0;
 
   // The HLTV box lists the queue's recorders, checked each time it opens so
   // it follows the queue, and rebuilt only when that list changed so the
@@ -141,7 +145,16 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
    * (that game is the one asking). Resolves to null once the review is sent,
    * or to why it wasn't, which has been shown too.
    */
-  async function startReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
+  async function startReview(paths, options) {
+    starting += 1;
+    try {
+      return await sendReview(paths, options);
+    } finally {
+      starting -= 1;
+    }
+  }
+
+  async function sendReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
     fillHltvSelect();
     const picked = hltvPick?.players() || [];
     const hltvPlayers = hltvPlayersFor(hltvSelect?.value, getRecorders?.() || [], { demos: getDemos(), recorderOf, picked });
@@ -203,15 +216,13 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       );
       // A demo over the engine's entity limit plays a trimmed copy (#207),
       // and a protocol-47 one a converted copy (#1549), made first: the
-      // button shows their steps, on the same event a Launch Preview's copy uses.
-      const label = btn.textContent;
-      const stopCopyStatus = await watchPreviewTrim(btn);
+      // queue's status line shows the steps, and the button keeps its label (#1962).
+      const stopCopyStatus = await watchReviewCopies();
       let started;
       try {
         started = await startHighlightReview(highlights, gap, startFrom);
       } finally {
         stopCopyStatus();
-        btn.textContent = label;
       }
       running = true;
       answers = 0;
@@ -236,5 +247,5 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     });
   });
 
-  return { startReview };
+  return { startReview, isReviewing: () => running || starting > 0 };
 }

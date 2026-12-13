@@ -5,7 +5,7 @@
 // MAX_PACKET_ENTITIES, 256 on the pre-Anniversary build and 1024 on the 25th
 // Anniversary one. Studio plays such a demo from a trimmed copy instead
 // (native::patch::trimmed_copies), so the Master Queue only marks them, and a
-// preview says when it plays one (preview_trim_status.js).
+// preview says when it plays one (copy_progress.js).
 
 import { enginePacketEntityLimit } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';

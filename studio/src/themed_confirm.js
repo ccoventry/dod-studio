@@ -8,6 +8,9 @@
 import { STRINGS } from './strings.js';
 
 let pendingResolve = null;
+// What the open dialog's caller is told when another takes its place;
+// undefined: nothing, as most callers have no use for it.
+let pendingReplacedAnswer;
 let modal, titleEl, messageEl, okBtn, cancelBtn, detailsEl, footerEl, choicesEl;
 
 export function initThemedConfirm() {
@@ -50,7 +53,7 @@ function resolveAndClose(result) {
  *
  * `details`: an optional list shown under the message, one entry per item,
  * each `{ primary, secondary, title }` (a main line, a smaller second line,
- * and a hover text). `footer`: an optional line after the list.
+ * or an array of them, one per line, and a hover text). `footer`: an optional line after the list.
  * `focusConfirm`: the confirm button takes focus, so Enter picks it; only for
  * a question whose yes loses nothing.
  * `choices`: more answers than yes and no, `[{ id, label, destructive? }]`,
@@ -60,8 +63,13 @@ function resolveAndClose(result) {
  * `destructive`: the confirm button is red, for a yes that deletes, recycles,
  * overwrites or throws work away; every other confirm uses the accent colour
  * (#880).
+ * `replacedAnswer`: what the promise resolves to when another themedConfirm
+ * takes this one's place. Left out, it then never settles
+ * (themed_confirm_turn.js asks again instead).
  */
-export function themedConfirm(message, { title, confirmLabel, cancelLabel, details, footer, hideCancel = false, hideConfirm = false, focusConfirm = false, destructive = false, choices = null } = {}) {
+export function themedConfirm(message, { title, confirmLabel, cancelLabel, details, footer, hideCancel = false, hideConfirm = false, focusConfirm = false, destructive = false, choices = null, replacedAnswer } = {}) {
+  if (pendingResolve && pendingReplacedAnswer !== undefined) pendingResolve(pendingReplacedAnswer);
+  pendingReplacedAnswer = replacedAnswer;
   if (titleEl) titleEl.textContent = title || STRINGS.THEMED_CONFIRM_MODAL.TITLE_DEFAULT;
   if (messageEl) messageEl.textContent = message;
   if (detailsEl) {
@@ -73,9 +81,9 @@ export function themedConfirm(message, { title, confirmLabel, cancelLabel, detai
       primary.textContent = item.primary;
       primary.style.cssText = 'font-weight: 600; word-break: break-word;';
       entry.append(primary);
-      if (item.secondary) {
+      for (const line of [item.secondary || []].flat()) {
         const secondary = document.createElement('div');
-        secondary.textContent = item.secondary;
+        secondary.textContent = line;
         secondary.style.cssText = 'font-size: 0.85em; color: var(--text-muted); word-break: break-word;';
         entry.append(secondary);
       }
@@ -129,8 +137,9 @@ export function dismissThemedConfirm(result) {
 }
 
 /** Whether a dialog is open now. A second `themedConfirm` replaces the open
- *  one and its caller never hears back, so a prompt nobody clicked for
- *  (batch_resume.js) waits for this to clear. */
+ *  one, whose caller never hears back unless it gave a `replacedAnswer`, so a
+ *  prompt nobody clicked for (batch_resume.js, themed_confirm_turn.js) waits
+ *  for this to clear. */
 function isThemedConfirmOpen() {
   return pendingResolve !== null;
 }

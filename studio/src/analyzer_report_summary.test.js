@@ -1,12 +1,10 @@
-// The Summary tab's Demo duration row, rendered by both the desktop report
-// (analyzer_report.js) and the web analyzer's copy (web-analyzer/www/render.js),
-// from a payload where the playback length and the server clock the demo ends
+// Rows of the Summary tab (analyzer_report.js, which Studio and the web
+// analyzer share): File path, and Demo duration from a payload where the playback length and the server clock the demo ends
 // on differ: test-fixtures/ci_fixture.dem as analyze_demo_full reports it.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { STRINGS } from './strings.js';
 import { durationText } from './time_format.js';
 import { showReport } from './analyzer_report.js';
-import { setReport, renderActiveTab } from '../../web-analyzer/www/render.js';
 
 function fixtureReport(playbackTime) {
   return {
@@ -42,20 +40,29 @@ function durationCell() {
   return m && m[1];
 }
 
-const builds = {
-  'desktop report': (r) => showReport(r),
-  'web analyzer': (r) => { setReport(r); renderActiveTab(); },
-};
+describe('Summary File path', () => {
+  it("shows the demo's folder", () => {
+    showReport(fixtureReport(308.7));
+    expect(container.innerHTML).toContain(STRINGS.ANALYZER.FILE_PATH_LABEL);
+    expect(container.innerHTML).toContain('test-fixtures');
+  });
 
-describe.each(Object.entries(builds))('%s: Summary Demo duration', (_name, render) => {
+  it('has no row for a file dropped on the web analyzer, which has no folder', () => {
+    const { file_dir: _dir, ...dropped } = fixtureReport(308.7);
+    showReport(dropped);
+    expect(container.innerHTML).not.toContain(STRINGS.ANALYZER.FILE_PATH_LABEL);
+  });
+});
+
+describe('Summary Demo duration', () => {
   it('shows how long the frames play, not the server clock the demo ends on', () => {
-    render(fixtureReport(308.7));
+    showReport(fixtureReport(308.7));
     expect(durationCell()).toBe(durationText(308.7));
     expect(durationCell()).not.toBe(durationText(612.23));
   });
 
   it('shows a dash when the frames carry no time', () => {
-    render(fixtureReport(0.001));
+    showReport(fixtureReport(0.001));
     expect(durationCell()).toBe(STRINGS.ANALYZER.EMPTY_DASH);
   });
 });

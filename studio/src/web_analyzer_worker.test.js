@@ -114,6 +114,31 @@ describe('createAnalyzerClient', () => {
     made[0].onerror({ message: 'Failed to fetch wasm', preventDefault() {} });
     await expect(p).rejects.toBe('Failed to fetch wasm');
   });
+
+  it('a worker script that is gone (a page open across a deploy) says to reload', async () => {
+    const { made, make } = fakeWorkers();
+    const p = createAnalyzerClient(make).analyze({ name: 'a.dem' });
+    made[0].onerror({});
+    await expect(p).rejects.toContain('Reload the page');
+  });
+
+  it('a wasm file that failed to load says to reload, and the next demo tries a new worker', async () => {
+    const { made, make } = fakeWorkers();
+    const client = createAnalyzerClient(make);
+    const p = client.analyze({ name: 'a.dem' });
+    made[0].reply({ id: made[0].posted[0].id, type: 'error', error: 'TypeError: compile', fatal: true, notLoaded: true });
+    await expect(p).rejects.toContain('Reload the page');
+    client.analyze({ name: 'b.dem' });
+    expect(made).toHaveLength(2);
+  });
+
+  it('a wasm file that failed to load says to reload to every demo waiting', async () => {
+    const { made, make } = fakeWorkers();
+    const client = createAnalyzerClient(make);
+    const waiting = [client.analyze({ name: 'a.dem' }), client.analyze({ name: 'b.dem' })];
+    made[0].reply({ id: made[0].posted[0].id, type: 'error', error: 'TypeError: compile', fatal: true, notLoaded: true });
+    for (const { reason } of await Promise.allSettled(waiting)) expect(reason).toContain('Reload the page');
+  });
 });
 
 describe('createProgressThrottle', () => {

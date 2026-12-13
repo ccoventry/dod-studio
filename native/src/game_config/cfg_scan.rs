@@ -41,6 +41,8 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// something pathological, not a working limit.
 const MAX_SETTINGS: usize = 4096;
 
+use super::console_line::{assignment, console_words, name_and_value};
+
 /// Commands whose arguments are stored, not run.
 const NOT_EXECUTED: &[&str] = &["bind", "unbind", "alias", "bindtoggle", "+bind"];
 
@@ -137,6 +139,10 @@ pub enum ValueSource {
     /// A line in a file an Initial Command `exec`s (Seek Between Clips only:
     /// the demo filter drops the `exec` in a patched batch).
     Exec { file: PathBuf, line: usize },
+    /// A line of the in-game DoD Studio window's saved settings
+    /// (`dodstudio_ui/settings.cfg`), which the hook applies after the
+    /// configs, at the first frame (#478's values view only).
+    StudioSettings { line: usize },
     /// A Scheduled Command, `offset_seconds` before each highlight.
     ScheduledBefore { offset_seconds: f32 },
     /// A Scheduled Command, `offset_seconds` after each highlight.
@@ -152,6 +158,16 @@ impl ValueSource {
     /// Initial Command execs.
     pub fn is_users_file(&self) -> bool {
         matches!(self, ValueSource::Config { .. } | ValueSource::Exec { .. })
+    }
+
+    /// Run by every game as it starts, so an open game has certainly run it:
+    /// a config line, or one of the in-game window's saved settings. Every
+    /// other source is a capture batch's.
+    pub fn runs_at_start(&self) -> bool {
+        matches!(
+            self,
+            ValueSource::Config { .. } | ValueSource::StudioSettings { .. }
+        )
     }
 
     pub fn is_scheduled(&self) -> bool {
@@ -211,7 +227,7 @@ pub struct ScheduledCommand<'a> {
 
 /// Whether two stated values are the same setting. Case-insensitive, and
 /// numeric where both sides are numbers, so `1` and `1.0` agree.
-fn same_value(a: &str, b: &str) -> bool {
+pub(crate) fn same_value(a: &str, b: &str) -> bool {
     match (a.parse::<f64>(), b.parse::<f64>()) {
         (Ok(x), Ok(y)) => x == y,
         _ => a.eq_ignore_ascii_case(b),
@@ -270,64 +286,7 @@ pub fn value_warnings_with_execs(
     scheduled: &[ScheduledCommand],
     execs: &[InitialExec],
 ) -> ValueWarnings {
-    // Pool per cvar, in firing order, cvars in first-seen order and spelling.
-    // A Vec rather than a map: a config is a couple of hundred lines.
-    let mut pool: Vec<(String, Vec<StatedValue>)> = Vec::new();
-    let mut add = |cvar: &str, value: String, source: ValueSource| {
-        let cvar = name_set(cvar);
-        let stated = StatedValue { value, source };
-        match pool.iter_mut().find(|(c, _)| c.eq_ignore_ascii_case(cvar)) {
-            Some((_, values)) => values.push(stated),
-            None => pool.push((cvar.to_string(), vec![stated])),
-        }
-    };
-
-    for setting in scan.settings.iter().filter(|s| s.auto_executed) {
-        add(
-            &setting.cvar,
-            setting.value.clone(),
-            ValueSource::Config {
-                file: setting.file.clone(),
-                line: setting.line,
-            },
-        );
-    }
-    for (index, command) in init_commands.iter().enumerate() {
-        // `exec x.cfg` reads as an assignment too; it is a file to follow.
-        if exec_target(command).is_none()
-            && let Some((cvar, value)) = assigned_cvar(command)
-        {
-            let source = if index < user_count {
-                ValueSource::Initial
-            } else {
-                ValueSource::App
-            };
-            add(&cvar, value, source);
-        } else if let Some(followed) = execs.iter().find(|e| e.command == command.trim()) {
-            for s in &followed.settings {
-                add(
-                    &s.cvar,
-                    s.value.clone(),
-                    ValueSource::Exec {
-                        file: s.file.clone(),
-                        line: s.line,
-                    },
-                );
-            }
-        }
-    }
-    for s in scheduled.iter().filter(|s| !s.after) {
-        if let Some((cvar, value)) = assigned_cvar(s.command) {
-            add(
-                &cvar,
-                value,
-                ValueSource::ScheduledBefore {
-                    offset_seconds: s.offset_seconds,
-                },
-            );
-        }
-    }
-
+    let pool = stated_values(scan, &[], init_commands, user_count, scheduled, execs);
     let mut out = ValueWarnings::default();
     for (cvar, values) in &pool {
         #[expect(
@@ -391,6 +350,89 @@ pub fn value_warnings_with_execs(
         }
     }
     out
+}
+
+/// Every value stated for each cvar, pooled per cvar in firing order:
+/// the executed configs' lines, then Initial Commands (the user's first
+/// `user_count`, then the pipeline's own), with the settings of each file an
+/// Initial `exec` reaches (`execs`) where it stands, then the Scheduled
+/// `Before` commands in `scheduled`. `studio_settings` (`name, value, line`
+/// of the in-game window's saved settings) go between the configs and
+/// Initial Commands, where the hook applies them. Cvars in first-seen order
+/// and spelling; a renamed `ds_` name pools under the name it sets. What both
+/// value rules (#216) and the setting values view (#478) read.
+pub fn stated_values(
+    scan: &CfgScan,
+    studio_settings: &[(String, String, usize)],
+    init_commands: &[String],
+    user_count: usize,
+    scheduled: &[ScheduledCommand],
+    execs: &[InitialExec],
+) -> Vec<(String, Vec<StatedValue>)> {
+    // A Vec rather than a map: a config is a couple of hundred lines.
+    let mut pool: Vec<(String, Vec<StatedValue>)> = Vec::new();
+    let mut add = |cvar: &str, value: String, source: ValueSource| {
+        let cvar = name_set(cvar);
+        let stated = StatedValue { value, source };
+        match pool.iter_mut().find(|(c, _)| c.eq_ignore_ascii_case(cvar)) {
+            Some((_, values)) => values.push(stated),
+            None => pool.push((cvar.to_string(), vec![stated])),
+        }
+    };
+
+    for setting in scan.settings.iter().filter(|s| s.auto_executed) {
+        add(
+            &setting.cvar,
+            setting.value.clone(),
+            ValueSource::Config {
+                file: setting.file.clone(),
+                line: setting.line,
+            },
+        );
+    }
+    for (cvar, value, line) in studio_settings {
+        add(
+            cvar,
+            value.clone(),
+            ValueSource::StudioSettings { line: *line },
+        );
+    }
+    for (index, command) in init_commands.iter().enumerate() {
+        // `exec x.cfg` reads as an assignment too; it is a file to follow.
+        if exec_target(command).is_none()
+            && let Some((cvar, value)) = assigned_cvar(command)
+        {
+            let source = if index < user_count {
+                ValueSource::Initial
+            } else {
+                ValueSource::App
+            };
+            add(&cvar, value, source);
+        } else if let Some(followed) = execs.iter().find(|e| e.command == command.trim()) {
+            for s in &followed.settings {
+                add(
+                    &s.cvar,
+                    s.value.clone(),
+                    ValueSource::Exec {
+                        file: s.file.clone(),
+                        line: s.line,
+                    },
+                );
+            }
+        }
+    }
+    for s in scheduled.iter().filter(|s| !s.after) {
+        if let Some((cvar, value)) = assigned_cvar(s.command) {
+            add(
+                &cvar,
+                value,
+                ValueSource::ScheduledBefore {
+                    offset_seconds: s.offset_seconds,
+                },
+            );
+        }
+    }
+    pool
 }
 
 /// Cvars that must not change once a demo is playing.
@@ -951,27 +993,16 @@ pub fn scheduled_banned_commands(commands: &[String]) -> Vec<(String, String)> {
 /// What a list of commands leaves a cvar set to, last one winning.
 pub fn effective_in(commands: &[String], cvar: &str) -> Option<String> {
     commands.iter().rev().find_map(|raw| {
-        let trimmed = raw.trim();
-        let mut parts = trimmed.split_whitespace();
-        let head = parts.next()?;
-        let value = parts.next()?;
-        if parts.next().is_some() || !head.eq_ignore_ascii_case(cvar) {
-            return None;
-        }
-        Some(unquote(value))
+        let (name, value) = name_and_value(raw)?;
+        name.eq_ignore_ascii_case(cvar).then_some(value)
     })
 }
 
-/// The cvar a command assigns to, if it assigns to one at all.
+/// The cvar a command assigns to, if it assigns to one at all: a quoted
+/// value with spaces is one value, and a known command (`echo`, `connect`)
+/// assigns nothing.
 pub fn assigned_cvar(command: &str) -> Option<(String, String)> {
-    let trimmed = command.trim();
-    let mut parts = trimmed.split_whitespace();
-    let head = parts.next()?;
-    let value = parts.next()?;
-    if parts.next().is_some() || !is_cvar_name(head) {
-        return None;
-    }
-    Some((head.to_string(), unquote(value)))
+    assignment(command)
 }
 
 /// Scan a mod folder's configs. Never writes anything.
@@ -1068,18 +1099,14 @@ pub fn exec_search_dirs(game_dir: &Path) -> Vec<PathBuf> {
 
 /// The file an `exec` command names, or `None` when `command` is not one.
 pub fn exec_target(command: &str) -> Option<String> {
-    let trimmed = command.trim();
-    let head = trimmed.split_whitespace().next()?;
-    if !head.eq_ignore_ascii_case("exec") {
+    let mut words = console_words(command).into_iter();
+    if !words.next()?.eq_ignore_ascii_case("exec") {
         return None;
     }
-    let rest = trimmed[head.len()..].trim_start();
-    // A quoted name may hold spaces, as the console's tokenizer allows.
-    let target = match rest.strip_prefix('"') {
-        Some(quoted) => quoted.split('"').next().unwrap_or(""),
-        None => rest.split_whitespace().next().unwrap_or(""),
-    };
-    Some(target.trim().to_string()).filter(|t| !t.is_empty())
+    words
+        .next()
+        .map(|target| target.trim().to_string())
+        .filter(|target| !target.is_empty())
 }
 
 /// An Initial Command `exec <file>`, followed into the file.
@@ -1174,8 +1201,8 @@ fn read_config(
 
     for (index, raw) in text.lines().enumerate() {
         for command in commands_in(raw) {
-            let mut parts = command.split_whitespace();
-            let Some(head) = parts.next() else { continue };
+            let words = console_words(&command);
+            let Some(head) = words.first() else { continue };
             let head_lower = head.to_lowercase();
 
             // Ahead of the bind/alias skip: an old name in a bind matters
@@ -1196,7 +1223,7 @@ fn read_config(
             }
 
             if head_lower == "exec" {
-                if let Some(next) = parts.next().and_then(|t| resolve_exec(dirs, t)) {
+                if let Some(next) = words.get(1).and_then(|t| resolve_exec(dirs, t)) {
                     read_config(&next, dirs, depth + 1, visited, out, auto_executed);
                 }
                 continue;
@@ -1207,23 +1234,21 @@ fn read_config(
             // user actually has — most people's configs do not mention
             // `r_decals` at all, and the ones that surprise you are the ones
             // nobody thought to watch for.
-            if out.settings.len() >= MAX_SETTINGS || !is_cvar_name(head) {
+            if out.settings.len() >= MAX_SETTINGS {
                 continue;
             }
-            let Some(value) = parts.next() else {
-                // No argument is a command, not an assignment: `+mlook`,
-                // `stopsound`, `clear`.
+            // Exactly a name and one argument, split as the console splits
+            // (a quoted `con_color "255 155 50"` is one value). No argument
+            // is a command (`+mlook`, `stopsound`), and more than one is a
+            // sub-command: `mirv_fov handleZoom enabled 1` appears in real
+            // movie configs and sets no FOV. Known commands (`echo`) set
+            // nothing either.
+            let Some((cvar, value)) = assignment(&command) else {
                 continue;
             };
-            if parts.next().is_some() {
-                // More than one argument is a sub-command, not an assignment —
-                // `mirv_fov handleZoom enabled 1` appears in real movie configs
-                // and sets no FOV.
-                continue;
-            }
             out.settings.push(CvarSetting {
-                cvar: head.to_string(),
-                value: unquote(value),
+                cvar,
+                value,
                 file: path.to_path_buf(),
                 line: index + 1,
                 auto_executed,
@@ -1259,17 +1284,6 @@ fn commands_in(line: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
-}
-
-/// Whether a token reads as a cvar name rather than a console verb.
-///
-/// `+mlook` and `-attack` are commands with a sign prefix, never assignments.
-fn is_cvar_name(token: &str) -> bool {
-    let mut chars = token.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 pub(crate) fn unquote(token: &str) -> String {

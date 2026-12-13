@@ -4,6 +4,7 @@
 //! config/data dirs, so it could never reach a path a save/open dialog
 //! returns.
 
+use crate::changed_demos;
 use crate::file_replace;
 use crate::messages;
 use crate::scan_manager;
@@ -101,16 +102,24 @@ pub async fn match_demo_files(files: Vec<KnownDemo>) -> Result<Vec<FileMatch>, S
 /// Which demos are no longer the file they were scanned from (#21). Emits
 /// `changed_demos_progress` ({ done, total }, at most every ~33 ms and on
 /// the last demo) for Start Capture's line (#953).
+///
+/// `unreadable_too` is for a caller that acts on a demo being unchanged
+/// (#1963): the answer then also lists the demos that are missing, can't be
+/// read or have no key to compare, and no progress is sent.
 #[tauri::command]
 pub async fn changed_demos(
     app_handle: tauri::AppHandle,
     demos: Vec<KnownDemo>,
+    unreadable_too: Option<bool>,
 ) -> Result<Vec<String>, String> {
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         use tauri::Emitter;
+        if unreadable_too == Some(true) {
+            return Ok(changed_demos::demos_not_as_scanned(&demos));
+        }
         let started = std::time::Instant::now();
         let last_emit = std::sync::atomic::AtomicU32::new(u32::MAX);
-        Ok(scan_manager::changed_demos_with_progress(
+        Ok(changed_demos::changed_demos_with_progress(
             &demos,
             |done, total| {
                 let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;

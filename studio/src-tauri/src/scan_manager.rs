@@ -559,33 +559,6 @@ fn demo_file_key(path: &Path) -> Option<String> {
     native::utils::demo_hasher::demo_key_text(path)
 }
 
-/// The demos whose file is still there but is no longer the one that was
-/// scanned: its key (size + first 64 KB) differs from the saved one. Their
-/// highlights are frame numbers in the old file, so they don't line up (#21).
-/// Missing files and demos with no saved key are left out.
-///
-/// `checked(done, total)` runs after each demo, so Start Capture's line can
-/// count them (#953). Every call; the caller throttles.
-pub fn changed_demos_with_progress(
-    demos: &[KnownDemo],
-    mut checked: impl FnMut(usize, usize),
-) -> Vec<String> {
-    let mut changed = Vec::new();
-    for (i, d) in demos.iter().enumerate() {
-        // The same recording in the other protocol (converted in place from
-        // protocol 47, #1553) is not a changed demo: its ticks line up.
-        if !d.file_key.is_empty()
-            && Path::new(&d.path).is_file()
-            && native::utils::demo_hasher::is_same_recording(Path::new(&d.path), &d.file_key)
-                == Some(false)
-        {
-            changed.push(d.path.clone());
-        }
-        checked(i + 1, demos.len());
-    }
-    changed
-}
-
 /// Splits `list` into the files still to scan (with their keys, in order),
 /// a count of those skipped because `known` has the same path with the same
 /// key, and the identical copies skipped: files at a path `known` doesn't
