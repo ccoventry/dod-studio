@@ -8,6 +8,7 @@ import {
   createFinishController,
   finishCodecsInUse,
   finishQueueWarning,
+  renderPayloadFor,
 } from './finish_clips.js';
 import { STRINGS } from './strings.js';
 
@@ -307,5 +308,22 @@ describe('createFinishController', () => {
 
     controller.onJobsSnapshot([job('0', 'D:\\a', 'Queued')]);
     expect(controller.ownsJobs(done)).toBe(false);
+  });
+});
+
+describe('renderPayloadFor', () => {
+  const settings = { renderFps: 300, codecs: codecs(), ffmpegPath: null, maxConcurrent: 1 };
+  const opts = { settings, exportDirs: ['E:/out'] };
+
+  it('names the rate the batch captured at, apart from the fps a frame take is read at (#2010)', () => {
+    const { payload } = renderPayloadFor(['T:/take'], 120, 'direct_to_video', opts);
+    expect(payload.fps).toBe(120);
+    expect(payload.capture_fps).toBe(120);
+  });
+
+  it('names no capture rate when the batch has none', () => {
+    const { payload } = renderPayloadFor(['T:/take'], undefined, 'direct_to_video', opts);
+    expect(payload.fps).toBe(300);
+    expect(payload).not.toHaveProperty('capture_fps');
   });
 });
