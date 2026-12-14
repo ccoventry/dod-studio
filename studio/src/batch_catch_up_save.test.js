@@ -110,4 +110,86 @@ describe('a batch caught up on in the open project (#1984)', () => {
     expect(t.session.needsSavePrompt()).toBe(true);
     expect(t.log).toHaveBeenCalledWith(expect.stringContaining('did not save it'));
   });
+
+  it('names the failed save, not other edits, and stays unsaved, when the write fails', async () => {
+    const t = await openWith(true);
+    ipc.writeProjectFile.mockRejectedValueOnce(new Error('disk full'));
+    await t.catchUp.applyBatches([t.batch]);
+    expect(t.session.needsSavePrompt()).toBe(true);
+    expect(t.log).toHaveBeenCalledWith(expect.stringContaining('the save failed'));
+  });
+
+  it('logs nothing and saves nothing for a batch that changed nothing', async () => {
+    const t = await openWith(true);
+    const quiet = { ...t.batch, streak_uids: [], blocks: [{ take_key: 's/b0', captured: false, source_streak_indices: [] }] };
+    await t.catchUp.applyBatches([quiet]);
+    expect(t.log).not.toHaveBeenCalled();
+    expect(ipc.writeProjectFile).not.toHaveBeenCalled();
+    expect(t.session.needsSavePrompt()).toBe(false);
+  });
+
+  it('saves each of several batches in turn and ends saved', async () => {
+    const t = await openWith(true);
+    await t.catchUp.applyBatches([t.batch, { ...t.batch, session_id: 's2', blocks: [{ ...t.batch.blocks[0], take_key: 's2/b0' }] }]);
+    expect(t.log.mock.calls.filter(([line]) => line.includes('saved the open project movie.dodstudio'))).toHaveLength(2);
+    expect(t.session.needsSavePrompt()).toBe(false);
+  });
+
+  it('ends saved when the open\'s render pick-up lands after the catch-up', async () => {
+    const mk = (a, status, selected) => ({ player_index: 1, start_tick: a, end_tick: a + 10, kills: [[a], [a + 10]], status, curation: 'Keep', selected });
+    const streaks = [mk(10, 'Captured', false), mk(30, 'Captured', false), mk(50, 'Pending', true)];
+    const demo = { path: 'C:/demos/a.dem', name: 'a.dem', streaks };
+    const uid = (s) => streakUid(demo.path, { ...s });
+    ipc.readProjectFile.mockResolvedValue(JSON.stringify({
+      version: '0.12.0', demos: [demo],
+      takeIndex: { 'old/b0': [uid(streaks[0]), uid(streaks[1])] },
+      takeCaptures: { 'old/b0': { session_id: 'old', take_folder: 'D:/caps/old/b0' } },
+    }));
+    let release;
+    ipc.takeCaptureStates.mockImplementationOnce(() => new Promise((resolve) => {
+      release = () => resolve([{ exists: true, renders: [{ started_unix_ms: 5, stream: 'all', outcome: 'finished', output_path: 'C:/clips/a.mov' }] }]);
+    }));
+    let demos = [];
+    let takeIndex = {};
+    const session = createProjectSession({
+      getDemos: () => demos, replaceDemos: (d) => { demos = d; }, loadDemos: (d) => { demos = d; },
+      getTakeIndex: () => takeIndex, setTakeIndex: (i) => { takeIndex = i; },
+      getProjectTeams: () => null, setProjectTeams: () => {}, checkMissingDemos: async () => {}, onStatusChange: () => {},
+    });
+    await session.openProject(PATH);
+    const catchUp = createBatchCatchUp({
+      getDemos: () => demos, getTakeIndex: () => takeIndex, getSessionPath: () => session.currentPath(),
+      onStatusChange: () => session.markProjectDirty(), saveIfOnlyChange: session.saveIfOnlyChange,
+      resume: { offer: vi.fn(async () => {}) },
+      io: { catchUp: vi.fn(), readProject: vi.fn(), writeProject: vi.fn(), exists: vi.fn(), listen: vi.fn(), toast: vi.fn(), log: vi.fn() },
+    });
+    const batch = {
+      session_id: 'new', project_path: PATH, streak_uids: demos[0].streaks.map(uid),
+      blocks: [{ take_key: 'new/b0', captured: true, source_streak_indices: [2] }],
+    };
+    // The catch-up waits for the pick-up, then saves as the only change.
+    const applied = catchUp.applyBatches([batch]);
+    release();
+    await applied;
+    await settle();
+    expect(demos[0].streaks.map((s) => s.status)).toEqual(['Rendered', 'Rendered', 'Captured']);
+    expect(session.needsSavePrompt()).toBe(false);
+  });
+
+  it('says no project file is open when there is none', async () => {
+    const log = vi.fn();
+    const demos = [{ path: 'C:/demos/a.dem', streaks: [{ player_index: 1, start_tick: 10, end_tick: 20, kills: [[10], [20]], status: 'Pending', selected: true }] }];
+    const catchUp = createBatchCatchUp({
+      getDemos: () => demos, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: () => {},
+      resume: { offer: vi.fn(async () => {}) },
+      io: { catchUp: vi.fn(), readProject: vi.fn(), writeProject: vi.fn(), exists: vi.fn(), listen: vi.fn(), toast: vi.fn(), log },
+    });
+    const batch = {
+      session_id: 's', project_path: null, streak_uids: [streakUid('C:/demos/a.dem', { ...demos[0].streaks[0] })],
+      blocks: [{ take_key: 's/b0', captured: true, source_streak_indices: [0] }],
+    };
+    await catchUp.applyBatches([batch]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('no project file is open'));
+    expect(ipc.writeProjectFile).not.toHaveBeenCalled();
+  });
 });

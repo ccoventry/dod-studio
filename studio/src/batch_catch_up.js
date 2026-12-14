@@ -141,8 +141,11 @@ const defaultIo = {
  *   onStatusChange() to re-render and mark the project unsaved, and for the
  *   offer to capture the rest (batch_resume.js) openProject(path) and
  *   startCapture(). saveIfOnlyChange(change) from project_session.js saves
- *   the open project when the marks are its only change. `io` swaps the IPC
- *   and toasts out in tests, `resume` the offer.
+ *   the open project when the marks are its only change. `io` swaps the IPC,
+ *   the toasts and the activity log (`io.log`) out in tests, `resume` the offer.
+ *   `untick`'s own callback must not mark the project: applyBatch marks it once
+ *   for the marks and the unticks together, and a second mark stops the save
+ *   (#1984).
  */
 export function createBatchCatchUp({
   getDemos, getTakeIndex, getSessionPath, onStatusChange, openProject, startCapture, io = defaultIo,
@@ -196,9 +199,11 @@ export function createBatchCatchUp({
     }, { madeChange: (marks) => marks.changed });
     const note = saved ? ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}` : '';
     if (result.changed) {
-      const line = saved
-        ? STRINGS.BATCH_CATCH_UP.savedLog(fileNameOf(getSessionPath()) || getSessionPath())
-        : STRINGS.BATCH_CATCH_UP.notSavedLog(STRINGS.BATCH_CATCH_UP.NOT_SAVED_UNSAVED_EDITS);
+      const open = getSessionPath();
+      let line;
+      if (saved) line = STRINGS.BATCH_CATCH_UP.savedLog(fileNameOf(open) || open);
+      else if (!open) line = STRINGS.BATCH_CATCH_UP.NO_PROJECT_LOG;
+      else line = STRINGS.BATCH_CATCH_UP.notSavedLog(STRINGS.BATCH_CATCH_UP.NOT_SAVED_NOT_ONLY_CHANGE);
       Promise.resolve(io.log?.(line)).catch(() => {}); // best-effort: a lost log line is not worth a message
     }
     io.toast(`${STRINGS.BATCH_CATCH_UP.caughtUp(result.captured, result.total, result.marked, result.markedRendered)}${note}`, toastKind(result));

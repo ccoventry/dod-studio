@@ -126,7 +126,8 @@ export const CAPTURE_STRINGS = {
     SAVED_OPEN_PROJECT: 'Saved them in the open project.',
     savedLog: (name) => `Batch catch-up: saved the open project ${name} with the batch's marks.`,
     notSavedLog: (why) => `Batch catch-up: marked the open project but did not save it (${why}).`,
-    NOT_SAVED_UNSAVED_EDITS: 'it had other unsaved changes, or no file yet',
+    NOT_SAVED_NOT_ONLY_CHANGE: 'it had other unsaved changes, or the save failed: see the project line above',
+    NO_PROJECT_LOG: 'Batch catch-up: marked the open queue; no project file is open, so nothing was saved.',
     projectNotUpdated: (name, err) => `Could not mark them in the project ${name}: ${err}`,
     checkFailed: (err) => `Could not check the clips of a batch that ran while DoD Studio was closed: ${err}`,
     // The game is open, so the batch may still be capturing in it (#20).
