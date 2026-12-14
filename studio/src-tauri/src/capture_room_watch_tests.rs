@@ -665,6 +665,31 @@ fn a_drive_gone_before_the_game_holds_starts_no_minute() {
     assert_eq!(fake.looks.get(), 161);
 }
 
+/// #2014: nor while the clip before's take still settles, with the game
+/// held: stopping then leaves that take unhanded, so no minute and no
+/// countdown until it has settled.
+#[test]
+fn a_drive_gone_while_a_take_settles_starts_no_minute() {
+    let fake = Fake::new(|_, n| {
+        scene(Look {
+            settling: n < 100,
+            ..drive_gone(true)
+        })
+    });
+    let events = fake.run();
+    let early: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::DriveGone { held, stops_in, .. } => Some((*held, *stops_in)),
+            _ => None,
+        })
+        .take(100)
+        .collect();
+    assert_eq!(early, vec![(true, None); 100]);
+    assert!(events.contains(&Event::StoppedDriveGone(1)), "{events:?}");
+    assert_eq!(fake.looks.get(), 161);
+}
+
 /// #2014: the app is told at every look that the clip's drive is gone, and
 /// once the game holds, how long the batch waits for it before it stops.
 #[test]

@@ -132,6 +132,18 @@ export function roomStatusLine(status, formatSize) {
 }
 
 /**
+ * What the Capture footer shows for `status`: its line, and whether it
+ * replaces "Capturing clip N" (only once the game holds: before that clip N
+ * still records). `null` clears it.
+ */
+export function roomLineView(status, formatSize) {
+  const text = roomStatusLine(status, formatSize);
+  if (!text) return null;
+  const held = status.state === 'held' || (status.state === 'drive_gone' && Boolean(status.held));
+  return { text, replaces: held };
+}
+
+/**
  * The warning for a hold that `status` begins for an unplugged capture drive
  * (#2014), once per hold: `previous` is the status before it. `null` when
  * there is nothing new to say.
@@ -263,8 +275,6 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     lastRoomStatus = status;
     // Through the footer's own line, which redraws every second: written
     // straight to it, the next redraw put "Capturing clip N" back.
-    const line = roomStatusLine(status, sizeText);
-    const held = status?.state === 'held' || (status?.state === 'drive_gone' && status.held);
-    showCaptureRoomLine(line ? { text: line, replaces: held } : null);
+    showCaptureRoomLine(roomLineView(status, sizeText));
   }).catch((err) => console.error('Failed to register capture_room_status listener:', err));
 }

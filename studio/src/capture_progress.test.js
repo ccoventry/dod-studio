@@ -152,6 +152,9 @@ describe('the end of a batch', () => {
     expect(toast.text).toContain('before clip 4');
     expect(toast.text).toContain('G: has not been readable');
     expect(toast.text).not.toMatch(/room/i);
+  });
+
+  it("words a gone drive's stop in the end log and Last Batch, never as room", () => {
     expect(STRINGS.CAPTURE_PROGRESS.endLog('drive_stop', '2 min', 1, 2))
       .toBe('[capture] stopped because a capture drive was unplugged after 2 min: 1 of 2 clip(s) captured');
     expect(STRINGS.CAPTURE_PROGRESS.endLog('room_stop', '2 min', 1, 2))

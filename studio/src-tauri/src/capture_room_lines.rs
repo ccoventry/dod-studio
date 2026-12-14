@@ -98,6 +98,26 @@ pub(super) fn drive_gone_moved_lines(
     lines
 }
 
+/// The line for clip `clip` (from 1), whose take at `folder` didn't settle
+/// (#2014): lost to a move after the clip before stopped (`moved_late`),
+/// recorded toward a drive that is gone now (`drive_there` false), or else
+/// not settled for another reason.
+pub(super) fn unsettled_line(
+    clip: usize,
+    folder: &Path,
+    moved_late: bool,
+    drive_there: bool,
+) -> String {
+    let folder = folder.display();
+    if moved_late {
+        crate::messages::capture::room_clip_moved_late_lost(clip, folder)
+    } else if drive_there {
+        crate::messages::capture::room_clip_did_not_settle(clip, folder)
+    } else {
+        crate::messages::capture::room_clip_drive_gone(clip, folder)
+    }
+}
+
 /// The line for block `started`, which started while the hold waited for
 /// block `from`'s room. `last` (the last look at `from`'s boundary) says what
 /// it started with only when it is that block: a clip past a demo the hook

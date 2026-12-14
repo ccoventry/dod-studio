@@ -270,6 +270,14 @@ impl Batch {
     fn folder(&self, index: usize) -> PathBuf {
         read_or_recover(&self.blocks)[index].folder.clone()
     }
+
+    /// Block `index` moved after the clip before stopped, its take to be
+    /// named as lost to the move if it never settles (#2014).
+    fn moved_late(&self, index: usize) -> bool {
+        lock_or_recover(&self.state)
+            .route_notes
+            .contains(&(index, RouteNote::MovedLate))
+    }
 }
 
 /// The boundary before block 1, with nothing recording.
@@ -1988,7 +1996,8 @@ struct Started<'a, S> {
     holding: RefCell<Vec<(usize, bool)>>,
     /// How many of the holds raised get their watcher run (`start_watch`).
     watches: Cell<usize>,
-    /// The looks the watchers let their holds go at, and the clip's folder.
+    /// The looks the watchers let their holds go at, counted as `scene`
+    /// counts them, and the clip's folder.
     released: RefCell<Vec<(usize, PathBuf)>>,
     /// Watchers started and not run yet.
     pending: RefCell<Vec<WatchStart>>,
@@ -2043,7 +2052,11 @@ impl<'a, S: Fn(usize, &Batch) -> Drives> Started<'a, S> {
                 (self.scene)(look, batch)
             });
             run_watch(&env, start);
-            self.released.borrow_mut().extend(env.released.take());
+            // A watcher ends on the look it lets go at: the scene's count then.
+            let at = self.looked.get();
+            self.released
+                .borrow_mut()
+                .extend(env.released.take().into_iter().map(|(_, f)| (at, f)));
             super::super::room_start::after_watch(self);
         }
     }
@@ -2122,6 +2135,7 @@ fn a_drive_unplugged_while_the_clip_before_records_sends_its_clip_elsewhere() {
     assert!(lines[0].contains("which can't be read now"), "{lines:?}");
     assert!(lines[0].contains("records to e/s"), "{lines:?}");
     assert!(!lines[0].contains(MAY_BE_LOST), "moved in time: {lines:?}");
+    assert!(!batch.moved_late(1), "moved in time");
 }
 
 /// What a move's line adds when the game may have started the clip first.
@@ -2147,6 +2161,10 @@ fn a_drive_unplugged_after_the_clip_before_stopped_still_sends_its_clip_elsewher
     let lines = fx.lines.borrow();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains(MAY_BE_LOST), "{lines:?}");
+    assert!(
+        batch.moved_late(1),
+        "a take that never settles is lost to the move"
+    );
 }
 
 /// #2014: with h the only capture drive, nothing can take block 1: the
@@ -2188,6 +2206,8 @@ fn the_drive_watch_ends_when_its_clip_starts() {
     });
     env.run();
     assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "started on h");
+    assert_eq!(env.looked.get(), 2, "no look after the clip started");
+    assert!(env.raised.borrow().is_empty(), "{:?}", env.raised);
 }
 
 /// h is there with its free space unknown (a share Windows lists no volume
@@ -2246,7 +2266,7 @@ fn a_drive_unplugged_again_after_its_hold_ended_holds_the_batch_again() {
     })
     .watching_holds(1);
     env.run();
-    assert_eq!(*env.released.borrow(), vec![(1, PathBuf::from("h/s/b1"))]);
+    assert_eq!(*env.released.borrow(), vec![(4, PathBuf::from("h/s/b1"))]);
     assert_eq!(*env.raised.borrow(), vec![(1, None), (1, None)]);
     assert_eq!(*env.holding.borrow(), vec![(1, false), (1, false)]);
 }
@@ -2276,34 +2296,45 @@ fn a_drive_unplugged_before_the_first_clip_sends_it_elsewhere() {
         !lines[0].contains("clip before"),
         "clip 1 has none: {lines:?}"
     );
+    assert!(batch.moved_late(0));
+}
+
+/// h with room, its letter held by `volume` (`h`: the clip's own).
+fn h_relettered(volume: &'static str) -> Drives {
+    let mut read = h_then_gone(true);
+    read.relettered.push(("h/s", volume));
+    read
+}
+
+/// #2014: the clip's own volume on the drive's letter keeps its clip.
+#[test]
+fn the_clips_own_volume_on_the_letter_keeps_its_clip() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let check = batch.router(h_relettered("h"), &fx).check(1).expect("room");
+    assert!(check.resume());
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
 }
 
 /// #2014: another volume on the drive's letter (another stick plugged in
 /// as h) is not the clip's drive, though its free space reads: the clip is
-/// sent elsewhere, or with nowhere else the batch holds for its drive.
+/// sent elsewhere.
 #[test]
-fn another_volume_on_the_drives_letter_is_not_its_drive() {
-    let relettered = |volume| {
-        let mut read = h_then_gone(true);
-        read.relettered.push(("h/s", volume));
-        read
-    };
+fn another_volume_on_the_drives_letter_sends_its_clip_elsewhere() {
     let batch = Batch::new();
     let fx = Fx::default();
-    assert!(
-        batch
-            .router(relettered("h"), &fx)
-            .check(1)
-            .expect("room")
-            .resume()
-    );
-    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "its own volume");
-    batch.router(relettered("h2"), &fx).check(1);
+    batch.router(h_relettered("h2"), &fx).check(1);
     assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+}
 
-    let mut alone = Batch::new();
-    alone.drives.truncate(1);
-    let look = alone.router(relettered("h2"), &fx).look(1);
+/// #2014: another volume on the drive's letter, and no other capture drive:
+/// the clip's drive counts as gone, so the batch holds for it.
+#[test]
+fn another_volume_on_the_only_drives_letter_counts_as_gone() {
+    let mut batch = Batch::new();
+    batch.drives.truncate(1);
+    let fx = Fx::default();
+    let look = batch.router(h_relettered("h2"), &fx).look(1);
     assert!(look.drive_gone && look.check.is_none(), "{look:?}");
 }
 

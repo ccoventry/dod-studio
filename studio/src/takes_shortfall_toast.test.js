@@ -75,6 +75,14 @@ describe('takesShortfallToast (#1434)', () => {
     });
   });
 
+  it('stays a warning when that stop cut a clip short', () => {
+    const p = payload([...taken(1), cut('drive_gone'), ...unreached(1)], 'drive_gone');
+    expect(takesShortfallToast(p, 1, 3)).toEqual({
+      text: '1/3 takes found on disk — 1 not reached (the batch stopped because a capture drive was unplugged), 1 cut short when the batch stopped because a capture drive was unplugged (partial take, not captured).',
+      type: 'warning',
+    });
+  });
+
   it('is an error for a complete batch missing a take, as before', () => {
     const p = payload([...taken(1), ...missing(1)], 'cancel');
     expect(takesShortfallToast(p, 1, 2)).toEqual({ text: '1/2 takes found on disk — 1 missing.', type: 'error' });

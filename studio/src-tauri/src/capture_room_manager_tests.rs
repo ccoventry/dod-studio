@@ -1,6 +1,7 @@
 use super::lines::{hold_reason, slip_line};
 use super::*;
 use native::hlcr::capture_room::{RoomDecision, RoomInputs, decide};
+use std::path::Path;
 
 fn block(start: i32, stop: i32) -> CaptureBlock {
     CaptureBlock {
@@ -436,6 +437,28 @@ fn a_move_from_a_gone_drive_names_only_that_clip_with_its_drive() {
             3,
             &drive_label(&blocks[2].folder)
         )]
+    );
+}
+
+/// #2014: a take that didn't settle is named as lost to a late move first,
+/// else by whether its drive is still there.
+#[test]
+fn an_unsettled_take_is_named_by_why_it_did_not_settle() {
+    use crate::messages::capture::{
+        room_clip_did_not_settle, room_clip_drive_gone, room_clip_moved_late_lost,
+    };
+    let folder = Path::new(r"Q:\s\b1");
+    assert_eq!(
+        unsettled_line(2, folder, true, false),
+        room_clip_moved_late_lost(2, folder.display())
+    );
+    assert_eq!(
+        unsettled_line(2, folder, false, true),
+        room_clip_did_not_settle(2, folder.display())
+    );
+    assert_eq!(
+        unsettled_line(2, folder, false, false),
+        room_clip_drive_gone(2, folder.display())
     );
 }
 

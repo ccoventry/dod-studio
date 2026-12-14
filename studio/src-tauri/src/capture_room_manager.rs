@@ -38,7 +38,7 @@ use crate::settings_manager::SettingsManager;
 use crate::take_cleanup_manager::Shortfall;
 use lines::{
     drive_gone_moved_lines, drive_label, holding_lines, moved_lines, partial_on, room_look,
-    stuck_reason, unplanned_reason,
+    stuck_reason, unplanned_reason, unsettled_line,
 };
 use lock_recover::lock_or_recover;
 use native::hlcr::capture_room::{
@@ -832,14 +832,12 @@ impl CaptureRoom {
                     .lock()
                     .route_notes
                     .contains(&(index, route::RouteNote::MovedLate));
-                let (clip, folder) = (index + 1, block.folder.display());
-                log_markdown(&if moved_late {
-                    crate::messages::capture::room_clip_moved_late_lost(clip, folder)
-                } else if block.drive_there() {
-                    crate::messages::capture::room_clip_did_not_settle(clip, folder)
-                } else {
-                    crate::messages::capture::room_clip_drive_gone(clip, folder)
-                });
+                log_markdown(&unsettled_line(
+                    index + 1,
+                    &block.folder,
+                    moved_late,
+                    block.drive_there(),
+                ));
                 return;
             };
             if started_late {
