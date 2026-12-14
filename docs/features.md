@@ -439,7 +439,7 @@ A highlight is one life's kills by one player, at least one kill, for every conn
 | HLAE FFmpeg link | `<HLAE>\ffmpeg\ffmpeg.ini` |
 | OBS | a `[DoD-Studio]` profile and scene inside your OBS |
 
-`DOD_STUDIO_LOG_DIR` redirects both logs. An old `%APPDATA%\dod-tools` folder is migrated once, without overwriting.
+`DOD_STUDIO_LOG_DIR` redirects both logs. Every game launch passes Studio's own `%APPDATA%\dod-studio` to the hook DLL in `DOD_STUDIO_DATA_DIR`, so the hook's files (window layout, Demos tab state, players table, analyzer cache, frame times, its log) are always the launching Studio's (#1923). An old `%APPDATA%\dod-tools` folder is migrated once, without overwriting.
 
 ---
 

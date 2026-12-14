@@ -11,7 +11,8 @@
 //! game check can still name the folder the user picked.
 //!
 //! The hook resolves nothing relative to its own path (its data comes from
-//! `%APPDATA%\dod-studio`, game files from `hl.exe`'s folder), so the DLL is
+//! the folder Studio passes at launch, `HOOK_DATA_DIR_ENV`, else
+//! `%APPDATA%\dod-studio`; game files from `hl.exe`'s folder), so the DLL is
 //! the only file a copy needs.
 
 use std::path::{Path, PathBuf};

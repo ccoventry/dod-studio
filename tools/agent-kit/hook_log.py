@@ -20,8 +20,8 @@ Why runs: a day's log holds every game started that day, so a plain search or a 
 line matches an earlier run's line (the "waitfor matched an earlier run" trap). Every query
 here stays inside one run.
 
-The log: %APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_<YYYYMMDD>.log (DOD_STUDIO_LOG_DIR
-or DS_STUDIO_APPDATA move it; --log PATH or --date YYYYMMDD|today|yesterday pick one). A run
+The log: %APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_<YYYYMMDD>.log (DOD_STUDIO_LOG_DIR,
+DOD_STUDIO_DATA_DIR or DS_STUDIO_APPDATA move it; --log PATH or --date YYYYMMDD|today|yesterday pick one). A run
 starts at the hook's "new session" line; the few lines the DLL writes just before it (no demo
 stamp, within 5 s) belong to the new run. The PID comes from the remote pipe's name
 (dodstudio-hl-<pid>). The `[demo N]` stamp is client time since launch, not the viewdemo bar.
@@ -34,7 +34,7 @@ import os
 import re
 import sys
 from datetime import date, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kit_paths  # noqa: E402
@@ -202,8 +202,15 @@ def grep(lines, pattern):
 # ── Files ────────────────────────────────────────────────────────────────────
 
 def logs_dir(env=os.environ):
+    """DOD_STUDIO_LOG_DIR, else the hook's data folder's logs: DOD_STUDIO_DATA_DIR when it is
+    a full Windows path, as the hook takes it (#1923), else Studio's folder."""
     override = env.get("DOD_STUDIO_LOG_DIR")
-    return Path(override) if override else kit_paths.studio_appdata(env) / "logs"
+    if override:
+        return Path(override)
+    passed = env.get("DOD_STUDIO_DATA_DIR")
+    if passed and PureWindowsPath(passed).is_absolute():
+        return Path(passed) / "logs"
+    return kit_paths.studio_appdata(env) / "logs"
 
 
 def log_for(day, env=os.environ):

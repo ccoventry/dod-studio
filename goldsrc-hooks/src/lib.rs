@@ -339,6 +339,7 @@ mod crosshair_outline;
 mod crosshair_scale;
 mod cvar_defaults;
 mod cvar_list;
+mod data_folder;
 mod deathmsg;
 mod debug;
 mod debug_texture;
@@ -655,6 +656,7 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     unsafe { debug::new_session_separator() };
     unsafe { debug::report("goldsrc-hooks worker thread started") };
     unsafe { debug::report(&format!("goldsrc-hooks build {}", build_id::ID)) };
+    data_folder::report_in_use();
 
     // Matching POV defaults to OFF, so a session where the hooks all install
     // correctly but nothing visibly changes is the expected outcome of simply

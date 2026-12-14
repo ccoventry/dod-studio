@@ -758,6 +758,7 @@ impl PatcherConfig {
             height: self.resolution_height,
             afx_hook_dll,
             goldsrc_hooks_dll: self.goldsrc_hooks_dll(),
+            hook_data_dir: crate::shared::paths::get_appdata_dir(),
         }
     }
 
@@ -773,6 +774,7 @@ impl PatcherConfig {
             height,
             afx_hook_dll: dll_path,
             goldsrc_hooks_dll,
+            hook_data_dir,
         } = self.launch_settings();
 
         // The demo bar's layout with the loading progress controls goes into
@@ -953,6 +955,13 @@ impl PatcherConfig {
         }
         cmd.args(["-programPath", &program_path_str, "-cmdLine", &cmd_line_str]);
         cmd.env("SteamAppId", "30");
+        // The hook's files (window layout, Demos tab state, players table,
+        // analyzer cache, frame times, its log) go in this Studio's own data
+        // folder rather than whatever `%APPDATA%` names, so a test Studio's
+        // game leaves the user's alone (#1923). HLAE hands its environment
+        // on to hl.exe, as it does `SteamAppId`, and the running-game check
+        // reads it back from hl.exe's environment (`hook_data_dir_in`).
+        cmd.env(crate::shared::paths::HOOK_DATA_DIR_ENV, hook_data_dir);
 
         if let Some(parent) = std::path::Path::new(hlae_exe).parent() {
             cmd.current_dir(parent);

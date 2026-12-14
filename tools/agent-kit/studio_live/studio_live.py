@@ -20,10 +20,12 @@ stopped by PID, never the user's Studio or the user's settings.
         turn any of them back on for a test.
         Open only a copy of a project, in the live folder: a rescan or save
         writes to the project file.
-        Not covered: a game started from the throwaway Studio still reads and
-        writes the user's real %APPDATA%\dod-studio from the hook (window
-        layout, Demos tab state, analyzer cache, players table), since the hook
-        reads the APPDATA variable, not DS_LIVE_APPDATA.
+        A game the throwaway Studio starts uses <live-dir>\dod-studio from the
+        hook too (window layout, Demos tab state, analyzer cache, players
+        table, frame times, the hook log unless DOD_STUDIO_LOG_DIR is set):
+        Studio passes the hook its own data folder in DOD_STUDIO_DATA_DIR at
+        launch (#1923). A hook DLL from before #1923 ignores it and uses the
+        user's %APPDATA%\dod-studio; its log has no "data folder:" line.
     studio_live.py start <worktree> <live-dir> --vite-port 5222 --cdp-port 9322 [--exe EXE] [--fresh]
         Starts Vite and the Studio exe with CDP on that port; PIDs and the
         user's settings.json hash go in <live-dir>\state.json. `--fresh` starts

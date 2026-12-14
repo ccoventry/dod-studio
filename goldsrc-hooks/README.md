@@ -509,6 +509,19 @@ Studio and `tools/game_probe.py` do:
    an unattended capture pipeline). `ds_debug_status` in the console lists
    what installed.
 
+   In that path, `%APPDATA%\dod-studio` stands for the hook's data folder:
+   the one Studio passes in `DOD_STUDIO_DATA_DIR` on every launch (its own
+   app data folder, so a test Studio's game uses the test folder), and
+   `%APPDATA%\dod-studio` itself only when nothing is passed.
+   The hook keeps every file it shares with Studio there (window layout,
+   Demos tab state, players table, analyzer cache, frame times) and names it
+   near the top of each session's log (`data folder: ...`;
+   `src/data_folder.rs`, #1923). `DOD_STUDIO_LOG_DIR` still moves the log
+   alone. Each Studio keeps its own analyzer cache: a game whose Studio has
+   closed, or one started without Studio (`game_probe.py`), asks whichever
+   Studio is open, and when that Studio's result lands in another folder the
+   game analyses the demo itself.
+
 **Loading the DLL into a game that is already running does not work**, which
 is why no injector ships with it (#784). The DLL loads and its worker thread
 starts, but `client.dll`'s `Initialize` has already run, so after 30 s the log
