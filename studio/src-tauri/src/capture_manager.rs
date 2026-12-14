@@ -1015,6 +1015,20 @@ struct TakeReport {
     short: usize,
 }
 
+/// Names each clip the batch reached but didn't capture whose capture drive
+/// can't be read now (unplugged), so the activity log says why its take is
+/// missing, not only `captured=false` (#2014).
+fn log_takes_on_missing_drives(blocks: &[VerifiedBlock]) {
+    for block in blocks.iter().filter(|b| !b.captured && !b.not_reached) {
+        if !native::sys::disk::drive_is_there(Path::new(&block.take_folder)) {
+            log_markdown(&crate::messages::capture::take_verify_drive_gone(
+                &block.take_key,
+                &block.take_folder,
+            ));
+        }
+    }
+}
+
 /// Runs verification for the batch that just ended, with "Checking the
 /// takes: N of M" on the status line while it runs (#952, throttled to
 /// ~33 ms like the patch line). `end.outcome` goes into the manifest file
@@ -1106,6 +1120,7 @@ fn check_takes(
             &block.take_folder,
         ));
     }
+    log_takes_on_missing_drives(&blocks);
 
     // An AGR take's sound goes beside its `.agr` (#450).
     if manifest.capture_mode == native::patch::CaptureMode::Agr.to_str_id() {

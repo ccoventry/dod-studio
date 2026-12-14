@@ -311,6 +311,20 @@ impl State {
         before_still_recording || held_before_it
     }
 
+    /// Block `next` may record to another drive now, for `reason`. A clip
+    /// whose own drive can't be read may move until it starts, also after
+    /// the clip before stopped (#2014): the game may start it during the
+    /// move, but on its own drive it records into nothing whole, so at worst
+    /// the move keeps the part after it. Any other clip waits as
+    /// [`State::may_move`] says, since the move could split a take that
+    /// would have recorded whole.
+    pub(super) fn may_move_for(&self, next: usize, cancel: &AtomicBool, reason: Reason) -> bool {
+        match reason {
+            Reason::Unreadable => self.still_to_start(next, cancel),
+            Reason::NeverFits | Reason::Short => self.may_move(next, cancel),
+        }
+    }
+
     /// Block `next`'s clip hasn't started and the batch still runs. Between
     /// the clip before stopping and the game saying it holds, this is true
     /// while [`State::may_move`] isn't: the clip can move once it holds.
@@ -504,18 +518,22 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             }
         }
         let when = When::Watching { held, never_fits };
+        let check = boundary_check(own, when, |reason| {
+            let recording = here.or_else(|| recording.map(still_writes));
+            let boundary = Boundary {
+                next,
+                recording: recording.as_ref(),
+                kept: KeptRoom::Count,
+            };
+            self.elsewhere(boundary, reason)
+        });
         Look {
             held,
             settling,
-            check: boundary_check(own, when, |reason| {
-                let recording = here.or_else(|| recording.map(still_writes));
-                let boundary = Boundary {
-                    next,
-                    recording: recording.as_ref(),
-                    kept: KeptRoom::Count,
-                };
-                self.elsewhere(boundary, reason)
-            }),
+            // With a clip left, no check means its drive can't be read and
+            // no other drive took it (`measure_room`, #2014).
+            drive_gone: check.is_none() && next < blocks.len(),
+            check,
         }
     }
 
@@ -566,7 +584,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         }
         let current = self.drives.iter().position(|d| d.volume == block.volume);
         let mut candidates = self.candidates(&blocks, boundary, current);
-        if !lock_or_recover(self.state).may_move(next, self.cancel) {
+        if !lock_or_recover(self.state).may_move_for(next, self.cancel, reason) {
             return self.once_held(next, &candidates);
         }
         loop {
@@ -727,8 +745,8 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     /// Points block `next`'s link at drive `to` and has everything that
     /// looks for its take follow. The drive is prepared with the state
     /// unlocked; under it only the re-check that the clip hasn't started
-    /// ([`State::may_move`]) and the link's rewrite run, so the clip can't
-    /// start in between. The whole change holds `moving`, so the batch's end
+    /// ([`State::may_move_for`]) and the link's rewrite run, so a clip
+    /// Studio has heard start stays. The whole change holds `moving`, so the batch's end
     /// ([`Router::close_routes`]) waits for it, manifest file and all, and
     /// no drive's folder is made after the end removed the empty ones.
     fn move_to(
@@ -744,7 +762,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         let name = from.folder.file_name().ok_or(NotMoved::Refused)?;
         let folder = drive.root.join(name);
         let moving = lock_or_recover(self.moving);
-        if !lock_or_recover(self.state).may_move(next, self.cancel) {
+        if !lock_or_recover(self.state).may_move_for(next, self.cancel, reason) {
             return Err(NotMoved::Refused);
         }
         let target = self
@@ -753,7 +771,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             .map_err(NotMoved::Failed)?;
         let manifest = {
             let mut state = lock_or_recover(self.state);
-            if !state.may_move(next, self.cancel) {
+            if !state.may_move_for(next, self.cancel, reason) {
                 return Err(NotMoved::Refused);
             }
             self.effects

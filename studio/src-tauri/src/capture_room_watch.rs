@@ -15,6 +15,11 @@ use std::time::{Duration, Instant};
 /// The stop counts only looks on which the batch may stop ([`Measured`]).
 const IDLE_HOLD_LIMIT: Duration = Duration::from_secs(60);
 
+/// How long a held batch waits for a clip's capture drive to be readable
+/// again (plugged back in) before it stops (#2014). Counted only on looks on
+/// which the batch may stop, as [`IDLE_HOLD_LIMIT`] is.
+const DRIVE_GONE_LIMIT: Duration = Duration::from_secs(60);
+
 /// How often a hold asks take clean-up again when nothing it plans by has
 /// changed: no take newly finished and free space didn't move (#1684).
 pub(super) const REASK_EVERY: Duration = Duration::from_secs(10);
@@ -118,6 +123,10 @@ pub(super) struct Look {
     pub settling: bool,
     /// `None`: the drive can't be read, or no clip is left to hold for.
     pub check: Option<Check>,
+    /// The clip's drive can't be read and no other capture drive took it
+    /// (`check` is `None`, with a clip left): going on would record it into
+    /// nothing (#2014).
+    pub drive_gone: bool,
 }
 
 /// Why a hold that can't end on its own stops the batch.
@@ -248,11 +257,14 @@ pub(super) trait WatchEnv {
     /// rendering to free it (#1684).
     fn send_going_on_without_spare(&self, next: usize, free_bytes: u64, waited: Duration);
     /// The hold on block `next` ended after `waited` with nothing measured:
-    /// its drive can't be read, or no clip is left to hold for (#1613).
+    /// no clip is left to hold for (#1613).
     fn send_released_unmeasured(&self, next: usize, waited: Duration);
     /// Cancels the batch before block `next`, saying why, with the figures
     /// and drive of `check`, the last look.
     fn stop_batch(&self, next: usize, check: &Check, why: Stuck);
+    /// Cancels the batch before block `next`: its capture drive can't be
+    /// read, and no other capture drive can take the clip (#2014).
+    fn stop_batch_drive_gone(&self, next: usize);
     /// Updates the hold's status line: `short_bytes` still to free before it
     /// goes on (the clip to spare included), and about how long until renders
     /// free it (`None` before a rate is known).
@@ -277,6 +289,8 @@ struct Measured {
     /// the batch just before the render it waits for (#1489).
     idle_stop: StopDebounce,
     cannot_fit: StopDebounce,
+    /// The clip's drive can't be read, on looks the batch may stop (#2014).
+    drive_gone: StopDebounce,
     first_free: Option<(Instant, u64)>,
     /// The last look that could measure the drive.
     last_check: Option<Check>,
@@ -296,6 +310,7 @@ impl Default for Measured {
             idle_since: None,
             idle_stop: StopDebounce::lasting(IDLE_HOLD_LIMIT),
             cannot_fit: StopDebounce::default(),
+            drive_gone: StopDebounce::lasting(DRIVE_GONE_LIMIT),
             first_free: None,
             last_check: None,
             unannounced: false,
@@ -359,9 +374,27 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             // (#1613).
             continue;
         }
+        // Not while the clip before still records or its take settles: a
+        // stop then cuts that clip, or leaves its take unhanded.
+        let may_give_up = look.held && !look.settling;
+        // A clip whose drive is gone, with no other drive to take it, would
+        // record into nothing: the hold stays until the drive can be read
+        // again, and stops the batch once it has stayed gone for
+        // `DRIVE_GONE_LIMIT` with the game held (#2014).
+        let gone_too_long =
+            measured
+                .drive_gone
+                .should_stop(look.drive_gone && may_give_up, 0, env.now());
+        if gone_too_long {
+            env.stop_batch_drive_gone(next);
+            break;
+        }
         let Some(check) = look.check else {
-            // Can't read the drive, or the clip recording is the last:
-            // don't hold on a guess.
+            if look.drive_gone {
+                env.pause();
+                continue;
+            }
+            // The clip recording is the last: nothing is left to hold for.
             if env.release(next) {
                 env.send_released_unmeasured(next, env.now().duration_since(started));
                 released = true;
@@ -419,7 +452,6 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         // its rows and its files, or a render that just errored, can say so
         // for a moment.
         let now = env.now();
-        let may_give_up = look.held && !look.settling;
         let gave_up = measured.cannot_fit.should_stop(
             may_give_up && matches!(check.decision, RoomDecision::CannotFit { .. }),
             free,

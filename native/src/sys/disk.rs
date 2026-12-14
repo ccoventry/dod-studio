@@ -375,6 +375,18 @@ pub enum PathStatus {
     NotADirectory,
 }
 
+/// Whether the drive `path` is on is there: its root (`H:\`, or a share's
+/// `\\server\share\`) is a folder. False for a drive letter that was
+/// unplugged or `subst`ed away, or a share that went (#2014); `path` itself
+/// need not exist. A relative path names no drive and counts as there. Asks
+/// the drive, not the free-space cache, so it may wait on one that is asleep.
+pub fn drive_is_there(path: &std::path::Path) -> bool {
+    if !path.is_absolute() {
+        return true;
+    }
+    path.ancestors().last().is_some_and(std::path::Path::is_dir)
+}
+
 pub fn diagnose_path(path: &std::path::Path) -> PathStatus {
     if !path.is_absolute() {
         return PathStatus::NotAbsolute;
@@ -399,6 +411,25 @@ pub fn diagnose_path(path: &std::path::Path) -> PathStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder on a drive that is there counts, whether or not the folder
+    /// exists; one on a drive letter nothing is mounted at doesn't (#2014).
+    #[test]
+    fn only_a_folder_on_a_missing_drive_is_on_no_drive() {
+        let dir = std::env::temp_dir();
+        assert!(drive_is_there(&dir));
+        assert!(drive_is_there(&dir.join("not made yet").join("b1")));
+        assert!(drive_is_there(std::path::Path::new("relative/folder")));
+        #[cfg(windows)]
+        {
+            let missing = (b'D'..=b'Z')
+                .map(|letter| format!("{}:\\", letter as char))
+                .find(|root| !std::path::Path::new(root).exists())
+                .expect("a drive letter nothing is mounted at");
+            let folder = std::path::Path::new(&missing).join("capture").join("s");
+            assert!(!drive_is_there(&folder), "{}", folder.display());
+        }
+    }
 
     /// A real, existing folder resolves to its drive's free space; a path that
     /// can never be written to reports "unknown" (`None`) instead of the

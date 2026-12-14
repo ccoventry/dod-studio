@@ -52,6 +52,14 @@ pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) ->
     )
 }
 
+/// A clip the batch reached but didn't capture, on a capture drive that
+/// can't be read now (#2014).
+pub fn take_verify_drive_gone(take_key: &str, folder: &str) -> String {
+    format!(
+        "[take-verify] {take_key}: its capture drive can't be read now (unplugged?), so its take at {folder} can't be found: not counted as captured."
+    )
+}
+
 /// The clips a batch that ended early never got to (#1434): not missing.
 pub fn take_verify_not_reached(count: usize, total: usize, why: impl Display) -> String {
     format!(
@@ -372,6 +380,22 @@ pub fn room_clip_did_not_settle(clip: usize, folder: impl Display) -> String {
     )
 }
 
+/// A clip never settled into a take, and its capture drive can't be read:
+/// it went before or while the clip recorded (#2014).
+pub fn room_clip_drive_gone(clip: usize, folder: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: its capture drive can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
+    )
+}
+
+/// A hold begins because the next clip's capture drive can't be read and no
+/// other capture drive can take it (#2014).
+pub fn room_holding_drive_gone(clip: usize, drive: &str) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip}'s capture drive {drive} can't be read now (unplugged?), and no other capture drive can take the clip: holding the batch after this clip rather than recording it into nothing. It goes on once {drive} can be read again, and stops if it can't be for a minute after the game holds."
+    )
+}
+
 /// OBS started recording after the clip did.
 pub fn room_clip_started_late(clip: usize, folder: impl Display) -> String {
     format!(
@@ -482,14 +506,6 @@ pub fn room_hold_nothing_left(last_clip: usize, waited_secs: f64) -> String {
     )
 }
 
-/// A hold ends because the drive's free space can't be read (an unplugged
-/// drive): the batch isn't held on a guess (#1613).
-pub fn room_hold_unreadable(clip: usize, drive: &str, waited_secs: f64) -> String {
-    format!(
-        "[render-while-capturing] Couldn't read the free space on {drive} for clip {clip}; going on without the hold after {waited_secs:.0} s"
-    )
-}
-
 /// Why some of a batch's clips are checked against another clip's figure
 /// (#1613): they carry no planned size. For the activity log.
 pub fn room_unplanned_borrowed_reason(unplanned: usize, total: usize) -> String {
@@ -555,6 +571,14 @@ pub const ROOM_REPLAN_HINT: &str =
 /// capture drive (#1489): none had room, so starting again finds none
 /// either until room is made.
 pub const ROOM_NO_DRIVE_HINT: &str = "; no capture drive had room for it, so free space on one (or add a capture folder on another drive) before starting the batch again";
+
+/// Why a held batch stops: the clip's capture drive stayed unreadable
+/// (#2014).
+pub fn room_drive_gone_reason(clip: usize, drive: &str) -> String {
+    format!(
+        "clip {clip}'s capture drive {drive} has not been readable for a minute (unplugged?), and no other capture drive can take the clip; plug it back in (or add a capture folder on another drive) before starting the batch again"
+    )
+}
 
 /// The batch stops before a clip because there is no room.
 pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
@@ -655,10 +679,6 @@ mod tests {
         assert_eq!(
             room_hold_nothing_left(5, 3.2),
             "[render-while-capturing] Clip 5 is the batch's last, so there is nothing left to hold for; going on after 3 s"
-        );
-        assert_eq!(
-            room_hold_unreadable(2, "F:", 1.0),
-            "[render-while-capturing] Couldn't read the free space on F: for clip 2; going on without the hold after 1 s"
         );
     }
 

@@ -17,6 +17,10 @@ enum Event {
     Measured(usize),
     Raised(usize),
     Holding(usize),
+    /// The hold began for a clip whose drive can't be read (#2014).
+    HoldingForDrive(usize),
+    /// The worker looked at the clip's drive (#2014).
+    LookedAtDrive(usize),
     Slipped {
         from: usize,
         slipped: Vec<usize>,
@@ -32,6 +36,9 @@ struct Walk {
     finish: bool,
     fits: bool,
     waiting_on: Option<OtherDrive>,
+    /// The clip's drive can't be read, and no other drive took it: the
+    /// measure finds nothing.
+    gone: bool,
 }
 
 fn walk(fits: bool) -> Walk {
@@ -41,6 +48,43 @@ fn walk(fits: bool) -> Walk {
         finish: false,
         fits,
         waiting_on: None,
+        gone: false,
+    }
+}
+
+/// The clip's drive can't be read, and no other capture drive takes it.
+fn drive_gone() -> Walk {
+    Walk {
+        gone: true,
+        ..short()
+    }
+}
+
+/// What happens before one look at the clip's drive, and what it finds.
+struct DriveLook {
+    starts: Vec<i64>,
+    there: bool,
+}
+
+fn there() -> DriveLook {
+    DriveLook {
+        starts: vec![],
+        there: true,
+    }
+}
+
+fn gone() -> DriveLook {
+    DriveLook {
+        starts: vec![],
+        there: false,
+    }
+}
+
+/// The next clip starts before the look.
+fn clip_starts(tick: i64) -> DriveLook {
+    DriveLook {
+        starts: vec![tick],
+        there: true,
     }
 }
 
@@ -78,6 +122,11 @@ struct Fake {
     started_workers: RefCell<Vec<Option<usize>>>,
     /// The other drive each raised hold was handed.
     raised_for: RefCell<Vec<Option<OtherDrive>>>,
+    /// The looks at the clip's drive between the check and its start, in
+    /// order; with none left, the batch ends.
+    drive_looks: RefCell<VecDeque<DriveLook>>,
+    /// What the coming look at the clip's drive finds.
+    drive_there: std::cell::Cell<bool>,
 }
 
 fn block(start: i32) -> CaptureBlock {
@@ -115,7 +164,20 @@ impl Fake {
             events: RefCell::new(vec![]),
             started_workers: RefCell::new(vec![]),
             raised_for: RefCell::new(vec![]),
+            drive_looks: RefCell::new(VecDeque::new()),
+            drive_there: std::cell::Cell::new(true),
         }
+    }
+
+    /// The looks at the clip's drive after the first check.
+    fn with_drive_looks(self, looks: Vec<DriveLook>) -> Self {
+        *self.drive_looks.borrow_mut() = looks.into();
+        self
+    }
+
+    fn start_clip(&self, tick: i64) {
+        let worker = self.state().clip_started(&self.blocks, Some(tick), true);
+        self.started_workers.borrow_mut().push(worker);
     }
 
     fn run(&self) -> Vec<Event> {
@@ -153,14 +215,16 @@ impl StartEnv for Fake {
         self.push(Event::Measured(next));
         let walk = self.walks.borrow_mut().pop_front().expect("a walk left");
         for tick in walk.starts {
-            let worker = self.state().clip_started(&self.blocks, Some(tick), true);
-            self.started_workers.borrow_mut().push(worker);
+            self.start_clip(tick);
         }
         if walk.cancel {
             self.cancel.store(true, Ordering::Relaxed);
         }
         if walk.finish {
             self.state().finished = true;
+        }
+        if walk.gone {
+            return None;
         }
         let decision = if walk.fits {
             RoomDecision::Continue
@@ -193,11 +257,15 @@ impl StartEnv for Fake {
         self.push(Event::Raised(at));
     }
 
-    fn send_holding(&self, next: usize, _check: &Check) {
-        self.push(Event::Holding(next));
+    fn send_holding(&self, next: usize, check: Option<&Check>) {
+        self.push(if check.is_some() {
+            Event::Holding(next)
+        } else {
+            Event::HoldingForDrive(next)
+        });
     }
 
-    fn send_slipped(&self, from: usize, slipped: &[usize], at: usize, _check: &Check) {
+    fn send_slipped(&self, from: usize, slipped: &[usize], at: usize, _check: Option<&Check>) {
         self.push(Event::Slipped {
             from,
             slipped: slipped.to_vec(),
@@ -207,6 +275,26 @@ impl StartEnv for Fake {
 
     fn start_watch(&self, start: WatchStart) {
         self.push(Event::Watch(start));
+    }
+
+    fn wait_for_drive_look(&self) {
+        let Some(look) = self.drive_looks.borrow_mut().pop_front() else {
+            self.state().finished = true;
+            return;
+        };
+        for tick in look.starts {
+            self.start_clip(tick);
+        }
+        self.drive_there.set(look.there);
+    }
+
+    fn drive_is_there(&self, next: usize) -> bool {
+        assert!(
+            self.state.try_lock().is_ok(),
+            "the drive is read with the state locked"
+        );
+        self.push(Event::LookedAtDrive(next));
+        self.drive_there.get()
     }
 }
 
@@ -267,16 +355,100 @@ fn a_clip_short_of_room_holds_the_batch_where_it_was_measured() {
     assert!(!fake.state().checking);
 }
 
-/// With room, nothing holds, the worker ends, and the next clip's start
-/// starts a new one.
+/// With room, nothing holds; the worker watches the clip's drive until the
+/// clip starts, and checks the boundary after it then, without a second
+/// worker (#2014).
 #[test]
-fn a_clip_with_room_starts_no_hold_and_the_next_start_checks_again() {
+fn a_clip_with_room_starts_no_hold_and_its_start_is_checked_by_the_same_worker() {
+    let fake =
+        Fake::new(3, vec![room(), short()]).with_drive_looks(vec![there(), clip_starts(300)]);
+    assert_eq!(
+        fake.run(),
+        vec![
+            Event::Measured(1),
+            Event::LookedAtDrive(1),
+            Event::Measured(2),
+            Event::Raised(2),
+            Event::Holding(2),
+            watch(2, true)
+        ]
+    );
+    assert_eq!(*fake.started_workers.borrow(), vec![None]);
+    assert!(!fake.state().checking);
+}
+
+/// Once the batch ends, the worker stops watching and a later start (of the
+/// next batch's state) starts a worker again.
+#[test]
+fn the_drive_watch_ends_with_the_batch() {
     let fake = Fake::new(3, vec![room()]);
     assert_eq!(fake.run(), vec![Event::Measured(1)]);
     let mut state = fake.state();
     assert_eq!(state.watching, None);
     assert!(!state.checking);
     assert_eq!(state.clip_started(&fake.blocks, Some(300), true), Some(1));
+}
+
+/// #2014: the clip's drive is unplugged after the check, while the clip
+/// before records: the worker sees it go and checks the boundary again,
+/// which sends the clip elsewhere or holds the batch, before the clip starts.
+/// On a drive that is there, it only looks.
+#[test]
+fn a_drive_that_goes_after_the_check_is_checked_again_before_the_clip_starts() {
+    let fake = Fake::new(3, vec![room(), room()]).with_drive_looks(vec![there(), there(), gone()]);
+    assert_eq!(
+        fake.run(),
+        vec![
+            Event::Measured(1),
+            Event::LookedAtDrive(1),
+            Event::LookedAtDrive(1),
+            Event::LookedAtDrive(1),
+            Event::Measured(1),
+        ]
+    );
+}
+
+/// #2014: a drive that can't be read, with no other capture drive to take
+/// the clip, holds the batch before it (until the drive can be read again)
+/// rather than letting it record into nothing.
+#[test]
+fn a_clip_whose_drive_is_gone_with_nowhere_to_go_holds_the_batch() {
+    let fake = Fake::new(3, vec![drive_gone()]);
+    assert_eq!(
+        fake.run(),
+        vec![
+            Event::Measured(1),
+            Event::Raised(1),
+            Event::HoldingForDrive(1),
+            watch(1, true)
+        ]
+    );
+    assert_eq!(*fake.raised_for.borrow(), vec![None]);
+}
+
+/// #2014: the same found by the drive watch after a check that had room.
+#[test]
+fn a_drive_that_goes_with_nowhere_to_go_holds_the_batch() {
+    let fake = Fake::new(3, vec![room(), drive_gone()]).with_drive_looks(vec![gone()]);
+    assert_eq!(
+        fake.run(),
+        vec![
+            Event::Measured(1),
+            Event::LookedAtDrive(1),
+            Event::Measured(1),
+            Event::Raised(1),
+            Event::HoldingForDrive(1),
+            watch(1, true)
+        ]
+    );
+}
+
+/// #2014: the last clip's boundary has no clip after it: nothing is held for.
+#[test]
+fn a_boundary_past_the_last_clip_is_not_a_drive_gone() {
+    let fake = Fake::new(1, vec![drive_gone()]);
+    assert_eq!(fake.run(), vec![Event::Measured(1)]);
+    assert_eq!(fake.state().watching, None);
 }
 
 /// B1 of #1637's review: a walk slower than a clip. Clip 2 starts while the
