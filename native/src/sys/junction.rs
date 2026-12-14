@@ -49,6 +49,32 @@ pub fn create(link: &Path, target: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Makes `folder` (it must not exist yet) a mount point for the volume
+/// named `volume` (`\\?\Volume{GUID}\`), as Disk Management's "Mount in the
+/// following empty NTFS folder" writes it, but without telling the mount
+/// manager, so no admin rights are needed. For a volume that isn't there,
+/// that is what a disk mounted in a folder leaves once it is unplugged
+/// (#2014, the owner's step 26). For tests, here and in Studio's; unlink it
+/// with [`remove`].
+#[doc(hidden)]
+pub fn create_volume_mount(folder: &Path, volume: &str) -> std::io::Result<()> {
+    let name = volume
+        .strip_prefix(VERBATIM_PREFIX)
+        .filter(|name| name.to_ascii_lowercase().starts_with("volume{"))
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{volume} is not a volume name"),
+            )
+        })?;
+    std::fs::create_dir(folder)?;
+    if let Err(e) = win::set_mount_point(folder, name) {
+        let _ = std::fs::remove_dir(folder);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// A folder a junction can point at, checked and in the form the link's
 /// reparse data holds ([`link_target`]).
 #[derive(Debug, Clone, PartialEq, Eq)]

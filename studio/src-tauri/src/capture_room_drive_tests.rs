@@ -43,6 +43,27 @@ fn a_clip_whose_link_leads_nowhere_has_no_drive() {
     native::sys::junction::remove(&link).unwrap();
 }
 
+/// #2014, the owner's step 26: takes kept (no folder link) on a disk
+/// mounted in a folder that was unplugged. The folder still names the
+/// disk's volume, so only reading it tells the clip's drive is gone. A
+/// volume that isn't there stands in for the unplugged disk.
+#[cfg(windows)]
+#[test]
+fn a_clip_on_a_disk_mounted_in_a_folder_that_went_has_no_drive() {
+    let dir = Scratch::new("clip_drive_there_mount");
+    let mount = dir.join("mnt");
+    native::sys::junction::create_volume_mount(
+        &mount,
+        r"\\?\Volume{00000000-2014-2014-2014-000000000026}\",
+    )
+    .unwrap();
+    let folder = mount.join("cap").join("session").join("b0");
+    // The volume the batch read at its start: the disk's own, unchanged.
+    let volume = volume_of(&folder);
+    assert!(!clip_drive_there(&folder, &volume, None));
+    native::sys::junction::remove(&mount).unwrap();
+}
+
 /// What the waits below wait on: a flag, as `State::check_wanted` is.
 fn flag() -> Arc<(Mutex<bool>, ClipBegan)> {
     Arc::new((Mutex::new(false), ClipBegan::default()))

@@ -2,10 +2,11 @@
 //! the wake-up of the worker that watches it until the clip starts (#2014).
 //!
 //! A drive is "there" for a clip only when the clip's take would land on
-//! it: its root is a folder, it is the same volume the clip was given (a
-//! different stick that took the letter, or a disk mounted in a folder that
-//! went, is not), and the clip's folder link, when it has one, still leads
-//! to a folder. Free space it can't read does not count against it: a
+//! it: its root, or the folder a disk is mounted at, reads (a disk mounted
+//! in a folder that went leaves the folder naming it), it is the same
+//! volume the clip was given (a different stick that took the letter is
+//! not), and the clip's folder link, when it has one, still leads to a
+//! folder. Free space it can't read does not count against it: a
 //! network share or a `subst` letter has none and is there all the same.
 
 use native::hlcr::take_cleanup::volume_of;
@@ -14,7 +15,9 @@ use std::sync::{Condvar, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// The capture drive of a clip whose take goes to `folder` is there:
-/// `folder`'s drive root is a folder, its volume (`volume_of`) is still
+/// `folder`'s drive is (`disk::drive_is_there`: its root reads, and so does
+/// the folder a disk is mounted at, which still names a disk that went),
+/// its volume (`volume_of`) is still
 /// `volume`, the one it had when the batch started, and `link`, the clip's
 /// folder link beside the game, leads to a folder when it exists. A link
 /// that was never made leaves the take where it is; one whose target went
