@@ -721,9 +721,7 @@ async fn render(clip: ClipData, config: RenderConfig) -> Vec<RenderUpdate> {
     rx.try_iter().collect()
 }
 
-/// The finished clip's path, after checking the job ended with success and
-/// its percentage only ever rose.
-/// What the renderer last said about keeping segments (#2006), in order.
+/// What the renderer said about keeping segments (#2006), in order.
 fn resumed_reports(updates: &[RenderUpdate]) -> Vec<bool> {
     updates
         .iter()
@@ -734,6 +732,8 @@ fn resumed_reports(updates: &[RenderUpdate]) -> Vec<bool> {
         .collect()
 }
 
+/// The finished clip's path, after checking the job ended with success and
+/// its percentage only ever rose.
 fn finished_clip(updates: &[RenderUpdate]) -> PathBuf {
     let mut last_percent = 0;
     let mut output = None;

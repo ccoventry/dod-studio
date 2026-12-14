@@ -1687,3 +1687,21 @@ fn a_frame_take_queued_with_the_batchs_rate_reads_as_captured() {
         job.to_view().settings_summary
     );
 }
+
+/// #2010: the batch's rate goes into the recovery file and comes back out
+/// of it, for a take whose own file has none yet.
+#[test]
+fn a_saved_row_keeps_its_batch_rate_through_a_recovery() {
+    let dir = crate::test_support::Scratch::new("rm_2010_rate");
+    let path = dir.path().join(".render_autosave.json");
+    let mut row = ended_job(3600, Some(120), true);
+    row.status = "Queued".to_string();
+    super::autosave::write_autosave_to(
+        &path,
+        &Arc::new(Mutex::new(None)),
+        &[row],
+        &RenderConfig::default(),
+    );
+    let rows = recovered_jobs(&saved(&path));
+    assert_eq!(rows[0].take_fps, Some(120));
+}
