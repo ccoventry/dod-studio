@@ -247,6 +247,13 @@ fn wanted_budget_ms() -> u32 {
     }
 }
 
+/// Whether `ds_demo_fast_load` is 0: the engine's own 33 packets a frame,
+/// so a long demo can take minutes to load from a local disk. One atomic
+/// read, for the frame path (the review's and the batch's load waits).
+pub(crate) fn is_off() -> bool {
+    wanted_budget_ms() == 0
+}
+
 fn describe_budget(ms: u32) -> String {
     match ms {
         0 => "off (the engine's 33 packets a frame)".to_string(),

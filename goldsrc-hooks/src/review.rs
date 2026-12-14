@@ -93,8 +93,8 @@ use crate::names::console_name;
 use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
 use crate::review_load::{
-    LOAD_TIMEOUT_TAB, LoadNow, SETTLE_FRAMES, SLOW_LOAD, SLOW_LOAD_DETAIL, SLOW_LOAD_STATUS,
-    STOP_LOAD_LINE, load_now, load_timeout_label, viewdemo_line,
+    LOAD_TIMEOUT_TAB, LoadNow, SETTLE_FRAMES, SLOW_LOAD, STOP_LOAD_LINE, load_now,
+    load_timeout_label, slow_detail, slow_status, viewdemo_line, with_fast_load,
 };
 
 pub const NAME: &str = console_name!("demo_review");
@@ -379,12 +379,14 @@ fn answer_label(h: &Highlight, verdict: Verdict) -> String {
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
     /// `viewdemo` sent; waiting for the demo to be read. `said_slow`: the
-    /// console and the log have heard it passed [`SLOW_LOAD`].
+    /// console and the log have heard it passed [`SLOW_LOAD`];
+    /// `fast_load_off`: `ds_demo_fast_load` was 0 on the last frame.
     Loading {
         since: Instant,
         frames: u32,
         seen_loading: bool,
         said_slow: bool,
+        fast_load_off: bool,
     },
     /// Playing the highlight; pauses at `until` on the world clock. `last` is
     /// the clock a frame ago, to log a jump, and `beat` when the log last
@@ -594,8 +596,9 @@ fn detail(h: &Highlight, phase: &Phase) -> String {
         Phase::Loading {
             since,
             seen_loading: true,
+            fast_load_off,
             ..
-        } if since.elapsed() >= SLOW_LOAD => SLOW_LOAD_DETAIL.to_string(),
+        } if since.elapsed() >= SLOW_LOAD => slow_detail(*fast_load_off).to_string(),
         Phase::Loading { .. } => "loading the demo...".to_string(),
         Phase::Playing { .. } => "playing...".to_string(),
         Phase::Waiting => "Yes, Maybe or No?".to_string(),
@@ -688,6 +691,7 @@ fn go_to(review: &mut Review, at: usize) {
                 frames: 0,
                 seen_loading: false,
                 said_slow: false,
+                fast_load_off: false,
             };
         }
         Ok(_) => fail(
@@ -829,9 +833,10 @@ fn panel_view(
         Phase::Loading {
             since,
             seen_loading: true,
+            fast_load_off,
             ..
         } if now.saturating_duration_since(since) >= SLOW_LOAD => {
-            info.then(|| panel(None, SLOW_LOAD_STATUS))
+            info.then(|| panel(None, slow_status(fast_load_off)))
         }
         Phase::Loading { .. } => info.then(|| panel(None, "Loading the demo...")),
         Phase::Playing { .. } => info.then(|| crate::review_keys::Panel {
@@ -958,13 +963,18 @@ fn hush_once_landed(review: &mut Review) {
 /// player's `clock` this frame: plays the highlight once the demo is read,
 /// fails it when the load stopped or never began, and stops the load and
 /// the review when it has run out of time (#1994).
-fn step_loading(guard: &mut Option<Review>, clock: Option<crate::demo_seek::Clock>) {
+fn step_loading(
+    guard: &mut Option<Review>,
+    clock: Option<crate::demo_seek::Clock>,
+    fast_load_off: bool,
+) {
     let Some(review) = guard.as_mut() else { return };
     let Phase::Loading {
         since,
         frames,
         seen_loading,
         said_slow,
+        ..
     } = review.phase
     else {
         return;
@@ -972,16 +982,19 @@ fn step_loading(guard: &mut Option<Review>, clock: Option<crate::demo_seek::Cloc
     let frames = frames + 1;
     let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
     let waited = since.elapsed();
-    match load_now(frames, seen_loading, waited, clock.as_ref()) {
+    let now = load_now(frames, seen_loading, waited, clock.as_ref());
+    match with_fast_load(now, fast_load_off) {
         LoadNow::Read => {}
         LoadNow::Waiting => {
             // A demo never seen loading (a missing file) is not slow.
-            let said_slow = said_slow || (seen_loading && say_slow_load(review, waited));
+            let said_slow =
+                said_slow || (seen_loading && say_slow_load(review, waited, fast_load_off));
             review.phase = Phase::Loading {
                 since,
                 frames,
                 seen_loading,
                 said_slow,
+                fast_load_off,
             };
             return;
         }
@@ -1014,7 +1027,7 @@ fn step_loading(guard: &mut Option<Review>, clock: Option<crate::demo_seek::Cloc
 /// Says once, to the console and the log, that the review's load has passed
 /// [`SLOW_LOAD`]; the box and the Review tab say it while it lasts. Whether
 /// it said it.
-fn say_slow_load(review: &Review, waited: Duration) -> bool {
+fn say_slow_load(review: &Review, waited: Duration, fast_load_off: bool) -> bool {
     if waited < SLOW_LOAD {
         return false;
     }
@@ -1022,6 +1035,7 @@ fn say_slow_load(review: &Review, waited: Duration) -> bool {
         review.at,
         review.queue.len(),
         &review.queue[review.at].demo,
+        fast_load_off,
     ));
     true
 }
@@ -1059,7 +1073,9 @@ fn step(guard: &mut Option<Review>) {
     }
     hush_once_landed(review);
     match review.phase.clone() {
-        Phase::Loading { .. } => step_loading(guard, crate::demo_seek::clock()),
+        Phase::Loading { .. } => {
+            step_loading(guard, crate::demo_seek::clock(), crate::fast_load::is_off())
+        }
         Phase::Playing {
             until,
             last,
@@ -1438,6 +1454,7 @@ fn wait_for_load_in_progress(review: &mut Review) {
         frames: SETTLE_FRAMES,
         seen_loading: true,
         said_slow: false,
+        fast_load_off: false,
     };
 }
 

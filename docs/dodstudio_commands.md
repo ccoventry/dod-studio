@@ -411,7 +411,10 @@ while a seek is on its way. A demo that doesn't load in three minutes, stops,
 or ends early is skipped with a `BATCH_PROBLEM` line on the events pipe; one
 that doesn't load in three minutes has its load stopped first (`disconnect`),
 so it doesn't read on under the next demo (#1994); one never seen loading is
-skipped with nothing to stop.
+skipped with nothing to stop. With `ds_demo_fast_load 0` the skip line names
+that setting as the likely cause instead of a cloud drive; the batch still
+stops the load, unlike a review, since a longer wait would run into Studio's
+own watchdogs, which end the whole batch.
 `hold` makes the batch stop at the next clip boundary (a seek to the next
 clip, or the move to the next demo, both after the clip's recording stopped)
 with the demo paused and a `BATCH_HELD` line on the events pipe; `go` lets it
@@ -474,6 +477,11 @@ seen loading in those three minutes (`viewdemo` could not open it: the file
 gone or moved), with nothing to stop; such a demo gets no slow-load line.
 When the hook cannot read the game's demo player at all, the highlight's
 line says that instead of blaming the file.
+With `ds_demo_fast_load 0` (the engine's own load pace, which takes minutes
+for a long demo even from a local disk) a review never stops a load: after a
+minute the box, the Review tab and the console say it is loading slowly and
+name `ds_demo_fast_load 0` as the cause, and the review waits for it however
+long it takes.
 With no review running, `ask start` and `ask here` (the Review tab's **From
 the start** and **From here**, #1142) ask DoD Studio, over its game pipe, to
 review the demo playing: every highlight, from the first or from the first

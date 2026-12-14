@@ -76,6 +76,12 @@ const USAGE: &str =
 
 /// Why a demo is skipped at [`LOAD_TIMEOUT`], and what helps (#1993).
 const LOAD_TIMEOUT_SKIP: &str = "the demo did not load in three minutes, so its load was stopped (a demo on a cloud drive loads slowly in the game; copy it to a local disk)";
+/// [`LOAD_TIMEOUT_SKIP`] while `ds_demo_fast_load` is 0, the likely cause.
+/// The batch still stops and skips: unlike a review, nobody is watching,
+/// and a longer wait would run into Studio's own watchdogs, which end the
+/// whole batch (`FIRST_MARKER_DEADLINE` for the first demo, OBS mode's
+/// stall check for any, in `native::capture_engine::watch`).
+const LOAD_TIMEOUT_SKIP_FAST_LOAD_OFF: &str = "the demo did not load in three minutes, so its load was stopped (ds_demo_fast_load is 0, which loads at the engine's own pace; set it to 1 to load fast)";
 /// A seek shorter than this just plays on.
 const MIN_SEEK_SECONDS: f64 = 0.5;
 /// How often the log hears where the batch is.
@@ -574,8 +580,11 @@ fn finish(guard: &mut Option<Batch>) {
 /// A demo out of [`LOAD_TIMEOUT`]: why it is skipped, and whether its load
 /// is stopped first. One never seen loading has no load to stop: `viewdemo`
 /// didn't open it, or the hook can't read the demo player (`player_read`).
-fn timed_out(seen_loading: bool, player_read: bool) -> (&'static str, bool) {
-    if seen_loading {
+/// A stopped load names `ds_demo_fast_load` as the cause while it is 0.
+fn timed_out(seen_loading: bool, player_read: bool, fast_load_off: bool) -> (&'static str, bool) {
+    if seen_loading && fast_load_off {
+        (LOAD_TIMEOUT_SKIP_FAST_LOAD_OFF, true)
+    } else if seen_loading {
         (LOAD_TIMEOUT_SKIP, true)
     } else {
         (crate::review_load::never_started(player_read), false)
@@ -599,7 +608,8 @@ pub fn poll() {
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
             if since.elapsed() > LOAD_TIMEOUT {
-                let (why, stop) = timed_out(seen_loading, clock.is_some());
+                let (why, stop) =
+                    timed_out(seen_loading, clock.is_some(), crate::fast_load::is_off());
                 // Stopped before the skip, so it can't read on, choppy, after
                 // the last demo or under the next one's load (#1994).
                 if stop {

@@ -172,9 +172,42 @@ fn studio_reads_the_load_timeout_line_with_the_demo() {
 
 #[test]
 fn the_console_lines_name_the_highlight_and_the_demo() {
-    let slow = slow_load_line(0, 4, "G:/a.dem");
+    let slow = slow_load_line(0, 4, "G:/a.dem", false);
     assert!(slow.starts_with("highlight 1 of 4 overall: G:/a.dem has been loading"));
     let ended = load_timeout_line(2, 4, "G:/a.dem");
     assert!(ended.starts_with("highlight 3 of 4 overall: G:/a.dem did not load in three minutes"));
     assert!(ended.contains("local disk"));
+}
+
+#[test]
+fn a_load_out_of_time_is_only_waited_for_while_fast_load_is_off() {
+    // The owner's call on #2021's review: with `ds_demo_fast_load 0` a long
+    // local demo takes minutes, so it is never stopped, only warned about.
+    assert_eq!(with_fast_load(LoadNow::TimedOut, true), LoadNow::Waiting);
+    assert_eq!(with_fast_load(LoadNow::TimedOut, false), LoadNow::TimedOut);
+    // Every other decision is the same either way.
+    for now in [
+        LoadNow::Waiting,
+        LoadNow::Read,
+        LoadNow::Stopped,
+        LoadNow::NeverStarted,
+    ] {
+        assert_eq!(with_fast_load(now, true), now);
+        assert_eq!(with_fast_load(now, false), now);
+    }
+}
+
+#[test]
+fn the_slow_lines_name_fast_load_as_the_cause_while_it_is_off() {
+    let line = slow_load_line(0, 4, "G:/a.dem", true);
+    assert!(line.starts_with("highlight 1 of 4 overall: G:/a.dem has been loading"));
+    assert!(line.contains("ds_demo_fast_load is 0"), "{line}");
+    assert!(!line.contains("cloud drive"), "{line}");
+    assert!(!slow_load_line(0, 4, "G:/a.dem", false).contains("ds_demo_fast_load"));
+    assert!(slow_status(true).contains("ds_demo_fast_load is 0"));
+    assert!(slow_detail(true).contains("ds_demo_fast_load is 0"));
+    assert_eq!(slow_status(false), SLOW_LOAD_STATUS);
+    assert_eq!(slow_detail(false), SLOW_LOAD_DETAIL);
+    // The box's status line holds 60 characters.
+    assert!(slow_status(true).chars().count() <= 60);
 }

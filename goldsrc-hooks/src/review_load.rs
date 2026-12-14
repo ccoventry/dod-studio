@@ -9,7 +9,8 @@ use std::time::Duration;
 
 /// How long a demo may take to load before the review stops the load and
 /// ends (#1994). Loads from a local disk take 6-27 s, so this only catches a
-/// load that hangs or crawls (a demo on a cloud drive, #1993).
+/// load that hangs or crawls (a demo on a cloud drive, #1993). Never while
+/// `ds_demo_fast_load` is 0 ([`with_fast_load`]).
 pub(crate) const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a load runs before the box and the Review tab say it is slow
 /// (#1994), well before [`LOAD_TIMEOUT`] stops it.
@@ -30,6 +31,42 @@ pub(crate) const LOAD_TIMEOUT_TAB: &str =
 /// characters.
 pub(crate) const SLOW_LOAD_DETAIL: &str =
     "loading slowly: on a cloud drive? A local copy loads fast.";
+/// [`SLOW_LOAD_STATUS`] while `ds_demo_fast_load` is 0, the likely cause.
+pub(crate) const SLOW_LOAD_STATUS_FAST_LOAD_OFF: &str = "Loading slowly: ds_demo_fast_load is 0";
+/// [`SLOW_LOAD_DETAIL`] while `ds_demo_fast_load` is 0.
+pub(crate) const SLOW_LOAD_DETAIL_FAST_LOAD_OFF: &str =
+    "loading slowly: ds_demo_fast_load is 0; set 1 to load fast.";
+
+/// The box's line for a load past [`SLOW_LOAD`], naming the likely cause.
+pub(crate) fn slow_status(fast_load_off: bool) -> &'static str {
+    if fast_load_off {
+        SLOW_LOAD_STATUS_FAST_LOAD_OFF
+    } else {
+        SLOW_LOAD_STATUS
+    }
+}
+
+/// The Review tab's line for a load past [`SLOW_LOAD`], naming the likely
+/// cause.
+pub(crate) fn slow_detail(fast_load_off: bool) -> &'static str {
+    if fast_load_off {
+        SLOW_LOAD_DETAIL_FAST_LOAD_OFF
+    } else {
+        SLOW_LOAD_DETAIL
+    }
+}
+
+/// A load decision with `ds_demo_fast_load` taken in: while it is 0 a load
+/// out of time is never stopped, only waited for (the owner's call on
+/// #2021's review): at the engine's own pace a long demo on a local disk
+/// takes over three minutes, and the slow-load line names the setting.
+pub(crate) fn with_fast_load(now: LoadNow, fast_load_off: bool) -> LoadNow {
+    if fast_load_off && now == LoadNow::TimedOut {
+        LoadNow::Waiting
+    } else {
+        now
+    }
+}
 /// Why a highlight fails when its demo was never seen loading in
 /// [`LOAD_TIMEOUT`]: `viewdemo` could not open it (#2021's review). Not a
 /// slow load, so nothing is stopped and the review goes on.
@@ -190,9 +227,14 @@ pub(crate) fn load_timeout_label(demo: &str) -> String {
 
 /// The console's line when highlight `at` (from 0) of `total` has loaded
 /// for [`SLOW_LOAD`].
-pub(crate) fn slow_load_line(at: usize, total: usize, demo: &str) -> String {
+pub(crate) fn slow_load_line(at: usize, total: usize, demo: &str, fast_load_off: bool) -> String {
+    let why = if fast_load_off {
+        "ds_demo_fast_load is 0, which loads at the engine's own pace, so the review waits for it however long it takes; set it to 1 to load fast"
+    } else {
+        "a demo on a cloud drive loads slowly in the game, a local copy fast"
+    };
     format!(
-        "highlight {} of {total} overall: {demo} has been loading for over a minute; a demo on a cloud drive loads slowly in the game, a local copy fast",
+        "highlight {} of {total} overall: {demo} has been loading for over a minute; {why}",
         at + 1
     )
 }

@@ -10,10 +10,27 @@ fn file(lines: &[&str]) -> String {
 #[test]
 fn a_batch_demo_never_seen_loading_is_skipped_with_nothing_stopped() {
     use crate::review_load::{NEVER_STARTED, PLAYER_UNREAD};
-    assert_eq!(timed_out(false, true), (NEVER_STARTED, false));
-    assert_eq!(timed_out(false, false), (PLAYER_UNREAD, false));
+    for fast_load_off in [false, true] {
+        assert_eq!(
+            timed_out(false, true, fast_load_off),
+            (NEVER_STARTED, false)
+        );
+        assert_eq!(
+            timed_out(false, false, fast_load_off),
+            (PLAYER_UNREAD, false)
+        );
+    }
     // Seen loading: the load is stopped, then the demo skipped (#1994).
-    assert_eq!(timed_out(true, true), (LOAD_TIMEOUT_SKIP, true));
+    assert_eq!(timed_out(true, true, false), (LOAD_TIMEOUT_SKIP, true));
+}
+
+#[test]
+fn a_batch_demo_stopped_while_fast_load_is_off_names_it_as_the_cause() {
+    // Still stopped and skipped: Studio's watchdog would end the whole batch.
+    let (why, stop) = timed_out(true, true, true);
+    assert!(stop);
+    assert!(why.contains("ds_demo_fast_load is 0"), "{why}");
+    assert!(!why.contains("cloud drive"), "{why}");
 }
 
 #[test]
