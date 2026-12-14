@@ -269,6 +269,7 @@ export const RENDER_STRINGS = {
     takeSheetTitle: (name) => `Take pictures: ${name}`,
     TAKE_SHEET_LOADING: 'Loading the pictures…',
     takeSheetFailed: (err) => `Couldn't show the pictures: ${err}`,
+    TAKE_SHEET_STOPPED_FOR_DELETE: "The pictures stopped because this take is being deleted.",
     takeSheetSeconds: (secs) => `${secs} s`,
     takeSheetFrame: (frame) => `frame ${frame}`,
     TAKE_SHEET_CLOSE: 'Close',
