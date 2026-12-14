@@ -106,6 +106,14 @@ pub fn take_stopped_writing_video(video_secs: f64, audio_secs: f64) -> String {
     format!("stopped writing video early ({video_secs:.2} s of video, {audio_secs:.2} s of audio)")
 }
 
+/// The `why` of a take whose capture drive went away while it was written
+/// and whose files can't show it whole (#2014).
+pub fn take_drive_went(video_secs: f64, audio_secs: f64) -> String {
+    format!(
+        "was being written when its capture drive went away (unplugged?) and can't be shown whole ({video_secs:.2} s of video, {audio_secs:.2} s of audio)"
+    )
+}
+
 /// One line per session after the take check.
 pub fn take_verify_session_summary(
     session_id: impl Display,
@@ -515,6 +523,20 @@ pub fn room_clip_stopped_early(
     )
 }
 
+/// The clip's capture drive went away while its take was written, and the
+/// take's files can't show it whole (#2014).
+pub fn room_clip_drive_went(
+    clip: usize,
+    folder: impl Display,
+    video_secs: f64,
+    audio_secs: f64,
+) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} at {folder} {}; not rendering a partial take",
+        take_drive_went(video_secs, audio_secs)
+    )
+}
+
 /// A clip was recorded and its render is queued.
 pub fn room_clip_recorded(clip: usize, size: impl Display) -> String {
     format!("[render-while-capturing] Clip {clip} recorded ({size}); queueing its render")
@@ -857,6 +879,14 @@ mod tests {
         assert_eq!(
             take_verify_drive_gone("k", "H:/s/b4"),
             "[take-verify] k: its capture drive can't be read now (unplugged?), so its take at H:/s/b4 can't be found: not counted as captured."
+        );
+        assert_eq!(
+            room_clip_drive_went(1, "L:/s/b0", 0.0, 0.0),
+            "[render-while-capturing] Clip 1 at L:/s/b0 was being written when its capture drive went away (unplugged?) and can't be shown whole (0.00 s of video, 0.00 s of audio); not rendering a partial take"
+        );
+        assert_eq!(
+            take_verify_cut_short("k", take_drive_went(3.0, 3.0), "L:/s/b0"),
+            "[take-verify] k was being written when its capture drive went away (unplugged?) and can't be shown whole (3.00 s of video, 3.00 s of audio): not counted as captured. Its partial take is left at L:/s/b0."
         );
     }
 

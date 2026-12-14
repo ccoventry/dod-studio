@@ -64,21 +64,73 @@ pub(crate) fn take_folders(block_folder: &Path) -> Vec<PathBuf> {
 
 /// The take under `block_folder` (or the take folder itself) checked
 /// against its own audio, its video counted at `capture_fps` frames a
-/// second. `None` when it's whole or either length is unknown: an OBS take
-/// (audio inside a video whose frames aren't counted), an AGR take, no wav,
-/// or no capture rate.
+/// second. A take whose frames were counted and came to none is short
+/// whatever its audio says: a drive pulled a second into the clip left an
+/// AVI never finalised beside a wav with no sound in it yet, and both
+/// lengths read 0 (#2014, the owner's step 20b). `None` when it's whole or
+/// its video length is unknown: an OBS take (audio inside a video whose
+/// frames aren't counted), an AGR take, or no capture rate; or when frames
+/// were counted but its audio length is unknown (no wav).
 pub fn short_take(block_folder: &Path, capture_fps: i32) -> Option<ShortTake> {
     if capture_fps <= 0 {
         return None;
     }
     take_folders(block_folder).into_iter().find_map(|folder| {
         let frames = super::scanner::take_frame_count(&folder)?;
-        let audio_secs = wav_seconds(&super::scanner::take_wav(&folder)?)?;
+        let audio_secs = super::scanner::take_wav(&folder).and_then(|wav| wav_seconds(&wav));
         let video_secs = frames as f64 / f64::from(capture_fps);
-        is_short(video_secs, audio_secs).then_some(ShortTake {
+        let short = frames == 0 || is_short(video_secs, audio_secs?);
+        short.then_some(ShortTake {
             video_secs,
-            audio_secs,
+            audio_secs: audio_secs.unwrap_or(0.0),
         })
+    })
+}
+
+/// A take whose capture drive went away while it was written (#2014),
+/// unless its own files show it whole: frames counted and more than none, a
+/// wav whose `data` size HLAE filled in at the clip's stop and that holds
+/// sound, and a video not short of that sound. A write cut by the drive
+/// going leaves at least one of these undone, and a take that settled once
+/// the drive was back is otherwise taken for whole by its size alone (the
+/// owner's step 20b: a 1-frame render, the take deleted). Its lengths as far
+/// as they read (0 for one that can't be read) when it can't be shown
+/// whole; `None` when it can. An OBS or AGR take can never be shown whole
+/// this way.
+pub fn unconfirmed_take(block_folder: &Path, capture_fps: i32) -> Option<ShortTake> {
+    let fps = f64::from(capture_fps.max(1));
+    let lengths = |folder: &Path| {
+        let frames = super::scanner::take_frame_count(folder);
+        let wav = super::scanner::take_wav(folder);
+        let audio = wav.as_deref().and_then(wav_seconds);
+        let finished = wav
+            .as_deref()
+            .and_then(read_wav_header)
+            .is_some_and(|(buf, len)| {
+                data_chunk_in(&buf)
+                    .is_some_and(|chunk| !chunk.size_unset(len.saturating_sub(chunk.body as u64)))
+            });
+        (frames, audio, finished)
+    };
+    let whole = capture_fps > 0
+        && take_folders(block_folder).iter().any(|folder| {
+            let (frames, audio, finished) = lengths(folder);
+            matches!((frames, audio), (Some(n), Some(a)) if n > 0 && a > 0.0
+                && finished && !is_short(n as f64 / fps, a))
+        });
+    if whole {
+        return None;
+    }
+    let (video_secs, audio_secs) = take_folders(block_folder)
+        .iter()
+        .map(|folder| {
+            let (frames, audio, _) = lengths(folder);
+            (frames.map_or(0.0, |n| n as f64 / fps), audio.unwrap_or(0.0))
+        })
+        .fold((0.0f64, 0.0f64), |(v, a), (fv, fa)| (v.max(fv), a.max(fa)));
+    Some(ShortTake {
+        video_secs,
+        audio_secs,
     })
 }
 
@@ -363,6 +415,90 @@ mod tests {
             short_take(block.path(), 300).map(|s| s.video_secs),
             Some(0.0)
         );
+    }
+
+    /// An AVI whose header was never filled in (HLAE's FFmpeg cut off).
+    fn unfinalised_avi_take(take: &Path) {
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        let mut avi = b"RIFF\0\0\0\0AVI ".to_vec();
+        avi.extend_from_slice(&[0u8; 64]);
+        std::fs::write(take.join("all").join("video.avi"), avi).unwrap();
+    }
+
+    /// #2014, the owner's step 20b: the drive pulled a second into the clip
+    /// left an AVI never finalised and a wav with no sound in it yet (or
+    /// none at all). Both lengths read 0, which used to pass as whole.
+    #[test]
+    fn a_take_with_no_frames_is_short_whatever_its_audio() {
+        let block = Scratch::new("take_length_no_frames_empty_wav");
+        let take = block.path().join("take0000");
+        unfinalised_avi_take(&take);
+        std::fs::write(take.join("sound.wav"), wav_header(0)).unwrap();
+        assert_eq!(
+            short_take(block.path(), 60),
+            Some(ShortTake {
+                video_secs: 0.0,
+                audio_secs: 0.0
+            })
+        );
+        // A wav too short to hold a header, and no wav at all.
+        std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
+        assert!(short_take(block.path(), 60).is_some());
+        std::fs::remove_file(take.join("sound.wav")).unwrap();
+        assert!(short_take(block.path(), 60).is_some());
+        // Sound under the half-second floor: short by its frames, not its
+        // length against them.
+        std::fs::write(take.join("sound.wav"), wav(0.3)).unwrap();
+        assert_eq!(
+            short_take(block.path(), 60).map(|s| s.audio_secs),
+            Some(0.3)
+        );
+    }
+
+    /// #2014: a take whose drive went away while it was written passes only
+    /// when its own files show it whole.
+    #[test]
+    fn a_take_whose_drive_went_is_whole_only_when_its_files_show_it() {
+        let whole = Scratch::new("take_length_confirmed_whole");
+        bmp_take(&whole.path().join("take0000"), 30, 3.0);
+        assert_eq!(unconfirmed_take(whole.path(), 10), None);
+
+        // The same frames, the wav's size never filled in: the writer was
+        // cut off at the same moment as the video.
+        let cut = Scratch::new("take_length_unconfirmed_wav");
+        let take = cut.path().join("take0000");
+        bmp_take(&take, 30, 3.0);
+        let mut w = wav_header(0);
+        w.resize(w.len() + 3 * 22050 * 4, 0);
+        std::fs::write(take.join("sound.wav"), w).unwrap();
+        assert_eq!(
+            unconfirmed_take(cut.path(), 10),
+            Some(ShortTake {
+                video_secs: 3.0,
+                audio_secs: 3.0
+            })
+        );
+
+        // No wav, an AVI never finalised, an OBS take: none can be shown whole.
+        let silent = Scratch::new("take_length_unconfirmed_no_wav");
+        let stream = silent.path().join("take0000").join("all");
+        std::fs::create_dir_all(&stream).unwrap();
+        std::fs::write(stream.join("00000.bmp"), b"bmp").unwrap();
+        assert!(unconfirmed_take(silent.path(), 10).is_some());
+        let avi = Scratch::new("take_length_unconfirmed_avi");
+        unfinalised_avi_take(&avi.path().join("take0000"));
+        std::fs::write(avi.path().join("take0000").join("sound.wav"), wav(3.0)).unwrap();
+        assert!(unconfirmed_take(avi.path(), 10).is_some());
+        let obs = Scratch::new("take_length_unconfirmed_obs");
+        let stream = obs.path().join("take0000").join("all");
+        std::fs::create_dir_all(&stream).unwrap();
+        std::fs::write(stream.join("video.mp4"), b"not counted").unwrap();
+        assert!(unconfirmed_take(obs.path(), 10).is_some());
+        // Short against its own sound, and no capture rate.
+        let short = Scratch::new("take_length_unconfirmed_short");
+        bmp_take(&short.path().join("take0000"), 10, 3.0);
+        assert!(unconfirmed_take(short.path(), 10).is_some());
+        assert!(unconfirmed_take(whole.path(), 0).is_some());
     }
 
     /// The live check (#1105): `DS_SHORT_TAKE_FULL` and

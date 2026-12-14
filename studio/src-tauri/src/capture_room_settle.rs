@@ -1,8 +1,10 @@
 //! Render While Capturing's wait for a recorded take to stop changing
 //! (HLAE's FFmpeg closes the video a moment after the stop) before it is
-//! handed to the Render tab (#861).
+//! handed to the Render tab (#861), and whether the take it settled into is
+//! whole ([`judge`]).
 
 use super::folder_bytes;
+use native::hlcr::take_length::ShortTake;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -17,16 +19,25 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// holds. `None` when it holds nothing, was still changing at
 /// [`SETTLE_LIMIT`], or the batch was cancelled: a take that may still be
 /// written is never handed over. While its drive isn't there
-/// (`drive_there`, #2014) it keeps waiting, counting nothing: a drive back
-/// within the limit hands over a take that recorded whole.
+/// (`drive_there`, #2014) it keeps waiting, counting nothing, and says so
+/// at each such look (`on_gone`): a take that settles once its drive is
+/// back is what was left of it, whole only when [`judge`] can show it.
 pub(super) fn settle(
     folder: &Path,
     drive_there: impl Fn() -> bool,
+    on_gone: impl Fn(),
     cancel: &AtomicBool,
 ) -> Option<u64> {
     let started = Instant::now();
     settle_with(
-        || drive_there().then(|| folder_bytes(folder)),
+        || {
+            if drive_there() {
+                Some(folder_bytes(folder))
+            } else {
+                on_gone();
+                None
+            }
+        },
         || take_renderable(folder),
         || started.elapsed() < SETTLE_LIMIT && !cancel.load(Ordering::Relaxed),
         || std::thread::sleep(LOOK_EVERY),
@@ -67,6 +78,46 @@ pub(super) fn settle_with(
         wait();
     }
     None
+}
+
+/// What a settled take is: only a whole one is handed to the Render tab.
+/// The others are partial: never rendered (and so never deleted) from here,
+/// nor learned from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Verdict {
+    Whole,
+    /// OBS started recording it after its first frame (#1109).
+    StartedLate,
+    /// Its video stops well before its audio, or holds no frames (#1105).
+    StoppedEarly(ShortTake),
+    /// Its capture drive went away while it was written (`drive_went`) and
+    /// its files can't show it whole (#2014).
+    DriveWent(ShortTake),
+}
+
+/// [`Verdict`] for the settled take at `folder`, captured at `capture_fps`.
+/// `started_late`: OBS said so; `drive_went`: its drive was seen gone
+/// between its clip's start and its settling.
+pub(super) fn judge(
+    folder: &Path,
+    capture_fps: i32,
+    started_late: bool,
+    drive_went: bool,
+) -> Verdict {
+    use native::hlcr::take_length::{short_take, unconfirmed_take};
+    if started_late {
+        return Verdict::StartedLate;
+    }
+    if let Some(short) = short_take(folder, capture_fps) {
+        return Verdict::StoppedEarly(short);
+    }
+    match drive_went
+        .then(|| unconfirmed_take(folder, capture_fps))
+        .flatten()
+    {
+        Some(lengths) => Verdict::DriveWent(lengths),
+        None => Verdict::Whole,
+    }
 }
 
 /// HLAE writes the take into a numbered folder inside the block's.

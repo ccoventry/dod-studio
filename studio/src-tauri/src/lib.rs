@@ -57,6 +57,7 @@ mod obs_test_manager;
 mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
+mod partial_takes;
 mod pick_paths;
 mod player_index_cmd;
 mod players_tab;

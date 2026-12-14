@@ -40,13 +40,35 @@ fn a_record_marker_finds_its_block_by_tick_past_a_skipped_demo() {
     assert_eq!(resolve_block(&blocks, 3, Some(100), start), 3);
 }
 
+/// #2014: a drive that goes and comes back while a clip records is seen
+/// only by the watch on the next clip's drive. The clip recording is noted
+/// as written while its drive went when its own drive is gone too, not when
+/// only the next clip's is (its folder link re-pointed, say), and nothing is
+/// noted with no clip recording.
+#[test]
+fn a_gone_look_notes_the_clip_recording_only_when_its_own_drive_went() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400)]);
+    let state = Mutex::new(State::default());
+    note_recording_drive_gone(&state, &blocks, |_| false);
+    assert!(state.lock().unwrap().drive_went.is_empty());
+
+    state.lock().unwrap().recording = Some(0);
+    note_recording_drive_gone(&state, &blocks, |_| true);
+    assert!(state.lock().unwrap().drive_went.is_empty());
+    note_recording_drive_gone(&state, &blocks, |_| false);
+    assert_eq!(
+        state.lock().unwrap().drive_went.iter().copied().collect::<Vec<_>>(),
+        vec![0]
+    );
+}
+
 #[test]
 fn a_take_that_never_settles_is_not_handed_over() {
     let cancel = AtomicBool::new(true);
     let dir = std::env::temp_dir().join("dod_test_rwc_settle_cancelled");
     let _ = std::fs::create_dir_all(&dir);
     std::fs::write(dir.join("video.avi"), b"frames").unwrap();
-    assert_eq!(settle::settle(&dir, || true, &cancel), None);
+    assert_eq!(settle::settle(&dir, || true, || {}, &cancel), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -933,6 +933,47 @@ fn a_take_finished_during_the_settle_is_not_short() {
     assert!(verified[0].captured && verified[0].short_take.is_none());
 }
 
+/// #2014, the owner's step 20b: a take Render While Capturing saw its drive
+/// go away under is not captured unless its files show it whole; a whole
+/// one on the same list, and a take not on it, are.
+#[test]
+fn a_take_whose_drive_went_is_captured_only_when_its_files_show_it_whole() {
+    let scratch = Scratch::new("drive_went_2014");
+    let whole = scratch.path().join("chain_01_b0");
+    let cut = scratch.path().join("chain_01_b1");
+    let elsewhere = scratch.path().join("chain_01_b2");
+    bmp_take(&whole, 30, 3);
+    bmp_take(&elsewhere, 30, 3);
+    // The same frames, the wav's size never filled in: cut off together.
+    bmp_take(&cut, 30, 3);
+    let wav = cut.join("take0000").join("sound.wav");
+    let mut bytes = std::fs::read(&wav).unwrap();
+    let data_size_at = bytes.len() - 3000 - 4;
+    bytes[data_size_at..data_size_at + 4].copy_from_slice(&0u32.to_le_bytes());
+    std::fs::write(&wav, bytes).unwrap();
+    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1), ("chain_01", 2)]);
+    manifest.capture_fps = 10;
+    for (block, folder) in manifest.blocks.iter_mut().zip([&whole, &cut, &elsewhere]) {
+        block.take_folder = folder.to_path_buf();
+    }
+
+    let mut verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    // Its lengths agree, so the length check alone took it for whole.
+    assert!(verified.iter().all(|v| v.captured && !v.cut_short));
+    let marked = mark_drive_went_takes(&manifest, &mut verified, &[0, 1, 7]);
+    assert_eq!(marked, vec![1]);
+    assert!(verified[0].captured && !verified[0].cut_short);
+    assert!(!verified[1].captured && !verified[1].renderable && verified[1].cut_short);
+    assert_eq!(
+        verified[1].short_take,
+        Some(native::hlcr::take_length::ShortTake {
+            video_secs: 3.0,
+            audio_secs: 3.0
+        })
+    );
+    assert!(verified[2].captured && !verified[2].cut_short);
+}
+
 /// A demo that ended or stopped playing mid-clip leaves a `START_RECORD`
 /// with no `STOP_RECORD`, and the hook's batch goes on to the next demo:
 /// a Cancel there between clips must not mark a whole clip cut short.

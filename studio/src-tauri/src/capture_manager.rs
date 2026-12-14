@@ -38,6 +38,7 @@ use tauri::Emitter;
 use crate::capture_batch_end::{BatchEnd, PreGameEnd};
 use crate::clip_verdicts::ClipEvidence;
 use crate::game_process_manager::saved_settings;
+use crate::partial_takes::{mark_drive_went_takes, mark_short_takes};
 
 /// Every patch job's stage, folded into the one status line a batch shows
 /// (#75). Jobs report from their own worker threads, so each has an atomic
@@ -672,47 +673,6 @@ impl CutBy {
     }
 }
 
-/// Marks every take whose video stops well before its audio as partial
-/// (#1105): not captured, not renderable, so Finish clips and the take
-/// clean-up leave it alone. Takes with nothing on disk, or whose lengths
-/// can't be read cheaply (OBS, AGR), are left as they are.
-///
-/// With `settle`, a take that looks short is looked at once more after it:
-/// the game is killed the moment the batch ends, and HLAE's FFmpeg may still
-/// be writing the last take's AVI header, which reads as 0 frames until it
-/// is finalised.
-fn mark_short_takes(
-    manifest: &CaptureManifest,
-    verified: &mut [VerifiedBlock],
-    settle: Option<std::time::Duration>,
-) {
-    let judge = |i: usize| {
-        native::hlcr::take_length::short_take(&manifest.blocks[i].take_folder, manifest.capture_fps)
-    };
-    let mut short: Vec<(usize, native::hlcr::take_length::ShortTake)> = verified
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| v.captured && !v.rendered)
-        .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
-        .collect();
-    if let Some(settle) = settle
-        && !short.is_empty()
-    {
-        std::thread::sleep(settle);
-        short = short
-            .into_iter()
-            .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
-            .collect();
-    }
-    for (i, s) in short {
-        let v = &mut verified[i];
-        v.short_take = Some(s);
-        v.cut_short = true;
-        v.captured = false;
-        v.renderable = false;
-    }
-}
-
 /// The clip recordings a batch's `START_RECORD` / `STOP_RECORD` markers
 /// reported, for a Cancel (#1081).
 #[derive(Debug, Default, Clone, Copy)]
@@ -1056,6 +1016,7 @@ fn check_takes(
     manifest_slot: &Arc<Mutex<Option<CaptureManifest>>>,
     end: &BatchEnd,
     rendered_while_capturing: bool,
+    drive_went: &[usize],
     _routes: crate::capture_room_manager::route::RoutesClosed,
 ) -> Option<TakeReport> {
     let outcome = end.outcome;
@@ -1088,6 +1049,7 @@ fn check_takes(
             emit_checking(done);
         }
     });
+    let went = mark_drive_went_takes(&manifest, &mut blocks, drive_went);
     mark_cut_short(&manifest, &mut blocks, end.records, end.cut_by);
     let short = crate::clip_verdicts::apply(&manifest, &mut blocks, &end.clips);
     // Only a batch that ended early left clips behind; a complete one
@@ -1103,8 +1065,11 @@ fn check_takes(
             ));
         }
     }
-    for block in blocks.iter().filter(|b| b.cut_short) {
+    for (i, block) in blocks.iter().enumerate().filter(|(_, b)| b.cut_short) {
         let why = match block.short_take {
+            Some(s) if went.contains(&i) => {
+                crate::messages::capture::take_drive_went(s.video_secs, s.audio_secs)
+            }
             Some(s) => {
                 crate::messages::capture::take_stopped_writing_video(s.video_secs, s.audio_secs)
             }
@@ -1185,7 +1150,15 @@ fn finish_batch(
 ) {
     let routes = crate::capture_room_manager::route::close_routes(room);
     let rendered_while_capturing = room.is_some();
-    let report = check_takes(app, manifest_slot, &end, rendered_while_capturing, routes);
+    let drive_went = room.map_or_else(Vec::new, |room| room.drive_went_blocks());
+    let report = check_takes(
+        app,
+        manifest_slot,
+        &end,
+        rendered_while_capturing,
+        &drive_went,
+        routes,
+    );
     crate::capture_room_manager::route::remove_unused_session_folders(room);
     *lock_or_recover(is_running) = false;
     let status = end.status_event(

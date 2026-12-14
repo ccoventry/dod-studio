@@ -140,6 +140,23 @@ fn resolve_block(
     .unwrap_or(cursor)
 }
 
+/// [`CaptureRoom::note_recording_drive_gone`]: the block still writing its
+/// take (`State::recording`) is noted in `State::drive_went` when its own
+/// drive is gone too (`there`, which reads the drive: no lock is held
+/// across it).
+fn note_recording_drive_gone(
+    state: &Mutex<State>,
+    blocks: &[RoomBlock],
+    there: impl Fn(&RoomBlock) -> bool,
+) {
+    let Some(recording) = lock_or_recover(state).recording else {
+        return;
+    };
+    if blocks.get(recording).is_some_and(|block| !there(block)) {
+        lock_or_recover(state).drive_went.insert(recording);
+    }
+}
+
 #[derive(Debug, Default)]
 struct State {
     sizes: ClipSizeModel,
@@ -160,6 +177,11 @@ struct State {
     partial: Vec<(usize, u64)>,
     /// Take folders OBS started recording late (#1109): partial takes too.
     started_late: Vec<PathBuf>,
+    /// Blocks whose capture drive was seen gone between their clip's start
+    /// and their take settling (#2014): partial unless their files show
+    /// them whole (`settle::judge`), here and in the take check after the
+    /// batch (`drive_went_blocks`).
+    drive_went: std::collections::BTreeSet<usize>,
     /// The block recording now, if any.
     recording: Option<usize>,
     /// The block a running watcher waits to have room for; `None`: no
@@ -807,19 +829,33 @@ impl CaptureRoom {
         };
         let room = Arc::clone(self);
         std::thread::spawn(move || {
-            let settled = settle::settle(&block.folder, || block.drive_there(), &room.cancel);
-            // A take that stopped writing early (#1105) is partial: never
-            // rendered (and so never deleted) from here, nor learned from.
-            // Take verification after the batch calls it out.
-            let short = settled.and_then(|_| {
-                native::hlcr::take_length::short_take(&block.folder, room.capture_fps)
+            let settled = settle::settle(
+                &block.folder,
+                || block.drive_there(),
+                || {
+                    room.lock().drive_went.insert(index);
+                },
+                &room.cancel,
+            );
+            // A take that stopped writing early (#1105), started late
+            // (#1109) or was written while its drive went (#2014) is
+            // partial: never rendered (and so never deleted) from here, nor
+            // learned from. Take verification after the batch calls it out.
+            let verdict = settled.map(|_| {
+                let (started_late, drive_went) = {
+                    let state = room.lock();
+                    (
+                        state.started_late.contains(&block.folder),
+                        state.drive_went.contains(&index),
+                    )
+                };
+                settle::judge(&block.folder, room.capture_fps, started_late, drive_went)
             });
-            let started_late = room.lock().started_late.contains(&block.folder);
             room.lock().take_settled(
                 index,
                 block.planned_bytes,
                 settled,
-                short.is_some() || started_late,
+                verdict.is_some_and(|v| v != settle::Verdict::Whole),
             );
             let Some(bytes) = settled else {
                 // Nothing there, still changing, or the batch was cancelled:
@@ -840,20 +876,33 @@ impl CaptureRoom {
                 ));
                 return;
             };
-            if started_late {
-                log_markdown(&crate::messages::capture::room_clip_started_late(
-                    index + 1,
-                    block.folder.display(),
-                ));
-                return;
-            }
-            if let Some(short) = short {
-                log_markdown(&crate::messages::capture::room_clip_stopped_early(
-                    index + 1,
-                    block.folder.display(),
-                    short.video_secs,
-                    short.audio_secs,
-                ));
+            let partial = match verdict {
+                Some(settle::Verdict::StartedLate) => {
+                    Some(crate::messages::capture::room_clip_started_late(
+                        index + 1,
+                        block.folder.display(),
+                    ))
+                }
+                Some(settle::Verdict::StoppedEarly(short)) => {
+                    Some(crate::messages::capture::room_clip_stopped_early(
+                        index + 1,
+                        block.folder.display(),
+                        short.video_secs,
+                        short.audio_secs,
+                    ))
+                }
+                Some(settle::Verdict::DriveWent(lengths)) => {
+                    Some(crate::messages::capture::room_clip_drive_went(
+                        index + 1,
+                        block.folder.display(),
+                        lengths.video_secs,
+                        lengths.audio_secs,
+                    ))
+                }
+                Some(settle::Verdict::Whole) | None => None,
+            };
+            if let Some(line) = partial {
+                log_markdown(&line);
                 return;
             }
             log_markdown(&crate::messages::capture::room_clip_recorded(
@@ -880,6 +929,22 @@ impl CaptureRoom {
     /// Comes at the clip's `START_RECORD`, before its take settles.
     pub(crate) fn clip_started_late(&self, folder: &Path) {
         self.lock().started_late.push(folder.to_path_buf());
+    }
+
+    /// A look at the next clip's drive found it gone while a clip may still
+    /// be writing its take (#2014): when that clip's own drive is gone too,
+    /// its take is written while its drive went, even if the drive is back
+    /// before the clip stops. Reads the drive with no lock held.
+    fn note_recording_drive_gone(&self) {
+        note_recording_drive_gone(&self.state, &self.blocks(), RoomBlock::drive_there);
+    }
+
+    /// The blocks whose capture drive went while their take was written
+    /// (#2014), for the take check after the batch: a take Render While
+    /// Capturing never handed over is on disk there, and only its files say
+    /// whether it is whole.
+    pub(crate) fn drive_went_blocks(&self) -> Vec<usize> {
+        self.lock().drive_went.iter().copied().collect()
     }
 
     /// The game held (`BATCH_HELD`) or went on (`BATCH_GOING`). The hook
@@ -1063,7 +1128,11 @@ impl room_start::StartEnv for AfterClip {
     }
 
     fn drive_is_there(&self, next: usize) -> bool {
-        self.0.blocks().get(next).is_none_or(RoomBlock::drive_there)
+        let there = self.0.blocks().get(next).is_none_or(RoomBlock::drive_there);
+        if !there {
+            self.0.note_recording_drive_gone();
+        }
+        there
     }
 
     fn forget_free_space(&self) {
