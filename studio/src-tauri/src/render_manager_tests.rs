@@ -685,45 +685,14 @@ fn ended_job(frames: usize, take_fps: Option<u32>, video: bool) -> RenderJobRunt
         history: Vec::new(),
         current_attempt: Some(2_000),
         attempt_clock: None,
+        resumed: false,
     }
-}
-
-/// An attempt of `job`'s stream with its codec and fps, as the history holds
-/// it.
-fn attempt_of(job: &RenderJobRuntime, started: u64, outcome: RenderOutcome) -> HistoryEntry {
-    HistoryEntry {
-        attempt: RenderAttempt {
-            started_unix_ms: started,
-            stream: attempt_stream(&job.clip),
-            codec: job.codec.to_str_id().to_string(),
-            custom_codec_args: job.custom_codec_args.clone(),
-            fps: job.fps,
-            outcome,
-            output_path: String::new(),
-            output_size_bytes: None,
-            error: None,
-        },
-        output_exists: false,
-    }
-}
-
-/// `job` with an earlier attempt that started at `earlier_start` and ended
-/// as `outcome`, then the current attempt (history is oldest first).
-fn retried_job(
-    mut job: RenderJobRuntime,
-    earlier_start: u64,
-    outcome: RenderOutcome,
-) -> RenderJobRuntime {
-    let earlier = attempt_of(&job, earlier_start, outcome);
-    let current = attempt_of(&job, job.current_attempt.unwrap(), RenderOutcome::Started);
-    job.history = vec![earlier, current];
-    job
 }
 
 #[test]
 fn a_finished_render_reads_footage_at_the_takes_rate_and_its_size() {
     let job = ended_job(3000, Some(300), false);
-    let stats = ended_render_stats(&job, true, Some(107_000), true);
+    let stats = ended_render_stats(&job, true, Some(107_000));
     assert_eq!(stats.footage_ms, Some(10_000));
     assert_eq!(stats.size_bytes, Some(7));
     assert_eq!(stats.took_ms, Some(107_000));
@@ -732,30 +701,27 @@ fn a_finished_render_reads_footage_at_the_takes_rate_and_its_size() {
 #[test]
 fn a_failed_render_has_no_size_even_when_the_row_holds_an_old_one() {
     let job = ended_job(3000, Some(300), false);
-    assert_eq!(
-        ended_render_stats(&job, false, Some(5), true).size_bytes,
-        None
-    );
+    assert_eq!(ended_render_stats(&job, false, Some(5)).size_bytes, None);
 }
 
 #[test]
 fn a_frame_take_without_a_recorded_rate_uses_render_settings_rate() {
     let job = ended_job(3000, None, false);
     assert_eq!(
-        ended_render_stats(&job, true, None, true).footage_ms,
+        ended_render_stats(&job, true, None).footage_ms,
         Some(50_000)
     );
-    assert_eq!(ended_render_stats(&job, true, None, true).took_ms, None);
+    assert_eq!(ended_render_stats(&job, true, None).took_ms, None);
 }
 
 #[test]
 fn a_video_take_without_a_recorded_rate_has_no_footage() {
     assert_eq!(
-        ended_render_stats(&ended_job(3000, None, true), true, Some(1), true).footage_ms,
+        ended_render_stats(&ended_job(3000, None, true), true, Some(1)).footage_ms,
         None
     );
     assert_eq!(
-        ended_render_stats(&ended_job(3000, Some(300), true), true, Some(1), true).footage_ms,
+        ended_render_stats(&ended_job(3000, Some(300), true), true, Some(1)).footage_ms,
         Some(10_000)
     );
 }
@@ -763,113 +729,22 @@ fn a_video_take_without_a_recorded_rate_has_no_footage() {
 #[test]
 fn a_take_with_no_frame_count_has_no_footage() {
     assert_eq!(
-        ended_render_stats(&ended_job(0, Some(300), false), true, Some(1), true).footage_ms,
+        ended_render_stats(&ended_job(0, Some(300), false), true, Some(1)).footage_ms,
         None
     );
 }
 
+/// #2006: only the renderer knows it kept segments, so a render it reports
+/// as resumed has no footage and any other keeps it, whatever the history
+/// holds (queued at another rate, a switched FFmpeg that threw them away).
 #[test]
-fn a_render_after_a_cut_off_attempt_of_its_stream_has_no_footage() {
-    let job = retried_job(
-        ended_job(3000, Some(300), false),
-        1_000,
-        RenderOutcome::Cancelled,
-    );
+fn a_render_the_renderer_reports_as_resumed_has_no_footage() {
+    let mut job = ended_job(3000, Some(300), false);
+    job.resumed = true;
+    assert_eq!(ended_render_stats(&job, true, Some(1)).footage_ms, None);
+    job.resumed = false;
     assert_eq!(
-        ended_render_stats(&job, true, Some(1), true).footage_ms,
-        None
-    );
-}
-
-#[test]
-fn a_render_after_a_finished_attempt_still_has_its_footage() {
-    let job = retried_job(
-        ended_job(3000, Some(300), false),
-        1_000,
-        RenderOutcome::Finished,
-    );
-    assert_eq!(
-        ended_render_stats(&job, true, Some(1), true).footage_ms,
-        Some(10_000)
-    );
-}
-
-#[test]
-fn a_retry_with_another_codec_keeps_its_footage() {
-    let mut job = retried_job(
-        ended_job(3000, Some(300), false),
-        1_000,
-        RenderOutcome::Cancelled,
-    );
-    job.history[0].attempt.codec = "h264_nvenc".to_string();
-    assert_eq!(
-        ended_render_stats(&job, true, Some(1), true).footage_ms,
-        Some(10_000)
-    );
-}
-
-#[test]
-fn a_retry_with_other_custom_args_or_fps_keeps_its_footage() {
-    let mut job = retried_job(
-        ended_job(3000, Some(300), false),
-        1_000,
-        RenderOutcome::Failed,
-    );
-    job.history[0].attempt.custom_codec_args = "-crf 18".to_string();
-    assert_eq!(
-        ended_render_stats(&job, true, Some(1), true).footage_ms,
-        Some(10_000)
-    );
-    let mut job = retried_job(
-        ended_job(3000, Some(300), false),
-        1_000,
-        RenderOutcome::Failed,
-    );
-    job.history[0].attempt.fps = 30;
-    assert_eq!(
-        ended_render_stats(&job, true, Some(1), true).footage_ms,
-        Some(10_000)
-    );
-}
-
-#[test]
-fn a_retry_with_resumable_renders_off_keeps_its_footage() {
-    let job = retried_job(
-        ended_job(3000, Some(300), false),
-        1_000,
-        RenderOutcome::Cancelled,
-    );
-    assert_eq!(
-        ended_render_stats(&job, true, Some(1), false).footage_ms,
-        Some(10_000)
-    );
-}
-
-#[test]
-fn an_earlier_attempt_with_a_later_start_time_still_drops_footage() {
-    // A clock set back between the attempts: the retry's start (2_000) is
-    // below the cut-off attempt's (9_000), but it is still the one before.
-    let job = retried_job(
-        ended_job(3000, Some(300), false),
-        9_000,
-        RenderOutcome::Cancelled,
-    );
-    assert_eq!(
-        ended_render_stats(&job, true, Some(1), true).footage_ms,
-        None
-    );
-}
-
-#[test]
-fn an_attempt_of_another_stream_is_not_the_one_before() {
-    let mut job = retried_job(
-        ended_job(3000, Some(300), false),
-        1_000,
-        RenderOutcome::Cancelled,
-    );
-    job.history[0].attempt.stream = "other".to_string();
-    assert_eq!(
-        ended_render_stats(&job, true, Some(1), true).footage_ms,
+        ended_render_stats(&job, true, Some(1)).footage_ms,
         Some(10_000)
     );
 }
@@ -1747,5 +1622,22 @@ fn a_recovery_file_held_open_by_another_program_is_reported_not_swallowed() {
     assert!(
         manager.drop_recovery_file(&path).is_ok(),
         "a file already gone is not an error"
+    );
+}
+
+/// #2010: a take rendered while its batch still runs has no
+/// `dodstudio_take.json` yet, so its footage came out of the log.
+#[test]
+fn a_take_without_its_own_rate_is_read_at_the_batchs_capture_rate() {
+    assert_eq!(take_rate(None, Some(120)), Some(120));
+    assert_eq!(take_rate(Some(60), Some(120)), Some(60), "the file wins");
+    assert_eq!(take_rate(None, None), None);
+    assert_eq!(take_rate(None, Some(0)), None, "0 is no rate");
+    let mut job = ended_job(3600, take_rate(None, Some(120)), true);
+    job.fps = 300;
+    assert_eq!(
+        ended_render_stats(&job, true, Some(1)).footage_ms,
+        Some(30_000),
+        "an AVI take rendered while capturing logs its footage"
     );
 }

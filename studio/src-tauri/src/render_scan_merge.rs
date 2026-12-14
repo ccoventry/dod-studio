@@ -189,6 +189,7 @@ pub(super) fn merge_scan(
             history: take.history,
             current_attempt: None,
             attempt_clock: None,
+            resumed: false,
         });
         *next_id += 1;
         summary.added += 1;
@@ -280,6 +281,7 @@ mod tests {
             history: Vec::new(),
             current_attempt: None,
             attempt_clock: None,
+            resumed: false,
         }
     }
 

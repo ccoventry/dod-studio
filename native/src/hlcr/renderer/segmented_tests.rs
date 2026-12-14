@@ -868,7 +868,15 @@ async fn a_stopped_render_resumes_from_its_finished_segments() {
     std::fs::write(folder.dir.join("0001.partial.seg"), b"cut off").unwrap();
     drop(folder);
 
-    let clip_file = finished_clip(&render(clip, config.clone()).await);
+    let updates = render(clip, config.clone()).await;
+    // #2006: the renderer says it kept segments, for the log's figures.
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u, RenderUpdate::Resumed(_, true))),
+        "{updates:?}"
+    );
+    let clip_file = finished_clip(&updates);
     let joined = frame_hashes(&ffmpeg, &clip_file);
     let fake = frame_hashes(&ffmpeg, &segment_zero_copy(&ffmpeg, &other, &plan, &encode));
     let expected: Vec<String> = fake

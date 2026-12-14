@@ -78,4 +78,28 @@ describe('createRenderBatch', () => {
     expect(batch.running()).toBe(false);
     expect(log.mock.calls.length).toBe(calls);
   });
+
+  // #2009: Clear Queue empties the list before the batch's end arrives, so the
+  // end line counted 0 of everything.
+  it('counts the rows Clear Queue removed by the status each had last', () => {
+    vi.useFakeTimers();
+    let t = 1_000;
+    const log = vi.fn();
+    const batch = createRenderBatch({ log, now: () => t });
+    batch.add(['a', 'b', 'c', 'd']);
+    batch.observe([row('a', 'Finished'), row('b', 'Error'), row('c', 'Rendering'), row('d', 'Queued')]);
+    t = 61_000;
+    const ended = batch.finish([]);
+    expect(ended).toMatchObject({ finished: 1, failed: 1, cancelled: 2 });
+    expect(ended.rows).toEqual([]);
+    expect(log).toHaveBeenLastCalledWith('[render] done after 1 min 0 s: 1 rendered, 1 failed, 2 cancelled');
+  });
+
+  it('prefers a row still in the list over what it was last seen as', () => {
+    const batch = createRenderBatch({ now: () => 1_000 });
+    batch.add(['a', 'b']);
+    batch.observe([row('a', 'Rendering'), row('b', 'Queued')]);
+    const ended = batch.finish([row('a', 'Finished')]);
+    expect(ended).toMatchObject({ finished: 1, failed: 0, cancelled: 1 });
+  });
 });
