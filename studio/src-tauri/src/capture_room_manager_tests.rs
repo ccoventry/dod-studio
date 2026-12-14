@@ -57,7 +57,13 @@ fn a_gone_look_notes_the_clip_recording_only_when_its_own_drive_went() {
     assert!(state.lock().unwrap().drive_went.is_empty());
     note_recording_drive_gone(&state, &blocks, |_| false);
     assert_eq!(
-        state.lock().unwrap().drive_went.iter().copied().collect::<Vec<_>>(),
+        state
+            .lock()
+            .unwrap()
+            .drive_went
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
         vec![0]
     );
 }
