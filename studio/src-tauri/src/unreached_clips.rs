@@ -161,6 +161,7 @@ mod tests {
                 clip_verdict: None,
                 ramped_gaps: 0,
                 not_reached: false,
+                skipped_by_game: None,
             })
             .collect()
     }

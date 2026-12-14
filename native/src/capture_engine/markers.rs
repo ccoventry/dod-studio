@@ -2,9 +2,11 @@
 //! console log, then the hook's events pipe), what the listener is told
 //! about each, and OBS mode's go-ahead to the hook's batch.
 
+mod batch_problem;
 mod clip_summary;
 mod killfeed_layout;
 
+pub use batch_problem::BatchProblem;
 pub use clip_summary::ClipSummary;
 
 use super::EngineEvent;
@@ -32,6 +34,22 @@ pub(super) fn marker_event(marker: &crate::obs::Marker) -> Option<EngineEvent> {
         log_markdown(&layout.log_line());
         return Some(EngineEvent::KillfeedLayout(layout.warning()));
     }
+    // A demo the game skipped, and why (#2025): otherwise only the game's
+    // console and the hook's log say.
+    if marker.kind == MarkerKind::Other
+        && let Some(problem) = batch_problem::parse(&marker.label)
+    {
+        log_markdown(&problem.log_line());
+        return Some(EngineEvent::BatchProblem(problem));
+    }
+    if marker.kind == MarkerKind::Other
+        && batch_problem::unknown_batch_label(&marker.label, &KNOWN_BATCH_LABELS)
+    {
+        log_markdown(&crate::messages::batch_problems::unknown_label(
+            &marker.label,
+        ));
+        return None;
+    }
     match marker.kind {
         MarkerKind::DemoStart => marker
             .demo_progress
@@ -45,11 +63,18 @@ pub(super) fn marker_event(marker: &crate::obs::Marker) -> Option<EngineEvent> {
         }
         MarkerKind::StartRecord => Some(EngineEvent::ClipStarted(marker.tick)),
         MarkerKind::StopRecord => Some(EngineEvent::ClipRecorded(marker.tick)),
-        MarkerKind::Other if marker.label == "BATCH_HELD" => Some(EngineEvent::Held),
-        MarkerKind::Other if marker.label == "BATCH_GOING" => Some(EngineEvent::Going),
+        MarkerKind::Other if marker.label == BATCH_HELD => Some(EngineEvent::Held),
+        MarkerKind::Other if marker.label == BATCH_GOING => Some(EngineEvent::Going),
         _ => None,
     }
 }
+
+const BATCH_HELD: &str = "BATCH_HELD";
+const BATCH_GOING: &str = "BATCH_GOING";
+
+/// The hook's `BATCH_` labels the capture loop reads (`BATCH_COMPLETE` has a
+/// kind of its own, `BATCH_PROBLEM` its parser); any other is logged.
+const KNOWN_BATCH_LABELS: [&str; 3] = [BATCH_HELD, BATCH_GOING, WAITING_FOR_RECORDING];
 
 /// How long the capture loop's end waits for markers still on their way:
 /// the log delivers them 21-40 ms after the game runs them, the pipe within
@@ -214,6 +239,50 @@ mod tests {
             event("[dod-studio] KILLFEED_LAYOUT\teven"),
             Some(EngineEvent::KillfeedLayout(None))
         ));
+    }
+
+    /// What the activity log holds today, for the lines a marker wrote.
+    fn activity_log() -> String {
+        std::fs::read_to_string(crate::activity_log_path()).unwrap_or_default()
+    }
+
+    /// #2025: a demo the game skipped reaches the listener with its number
+    /// and reason, and the hook's line reaches the activity log, as the
+    /// events pipe delivers it (a pipe marker is parsed as a log one is).
+    #[test]
+    fn a_skipped_demo_reaches_the_listener_and_the_activity_log() {
+        let why = "the demo stopped playing (#2025 log probe 7f3a)";
+        let got = event(&format!(
+            "[dod-studio] BATCH_PROBLEM\tdemo 3 of 4 skipped: {why}"
+        ));
+        assert!(matches!(
+            got,
+            Some(EngineEvent::BatchProblem(ref p)) if p.demo == Some(3) && p.why == why
+        ));
+        assert!(
+            activity_log().contains(&format!("demo 3 of 4 skipped: {why}")),
+            "the hook's line is not in {}",
+            crate::activity_log_path().display()
+        );
+    }
+
+    /// #2025: a `BATCH_` line this Studio doesn't know is logged, not
+    /// dropped, and still makes no event.
+    #[test]
+    fn an_unknown_batch_line_is_logged() {
+        let label = "BATCH_FROM_A_NEWER_HOOK\tprobe 91c2";
+        assert!(event(&format!("[dod-studio] {label}")).is_none());
+        assert!(activity_log().contains("BATCH_FROM_A_NEWER_HOOK probe 91c2"));
+        // The known ones are not called unknown.
+        assert!(matches!(
+            event("[dod-studio] BATCH_HELD"),
+            Some(EngineEvent::Held)
+        ));
+        assert!(event("[dod-studio] BATCH_WAITING_FOR_RECORDING").is_none());
+        assert!(
+            !activity_log().contains("does not read: `BATCH_WAITING_FOR_RECORDING`"),
+            "the go-ahead wait is a known line"
+        );
     }
 
     /// #1081: a `STOP_RECORD` the game ran just before Cancel reaches the

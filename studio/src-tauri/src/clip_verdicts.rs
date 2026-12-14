@@ -10,13 +10,15 @@
 //! - The game recorded a clip shorter than planned, or without one of its
 //!   planned kills (#1401): captured, since the take may still be usable,
 //!   but flagged on Last Batch, in a toast and in the activity log.
+//! - The game skipped a clip's demo (#2025): no take, with the hook's reason
+//!   on Last Batch.
 //!
 //! The verdicts themselves are `native::capture_engine::clip_verdict`'s.
 
 use std::path::Path;
 
-use native::capture_engine::ClipSummary;
 use native::capture_engine::clip_verdict::{self, ClipVerdict};
+use native::capture_engine::{BatchProblem, ClipSummary};
 use native::log_markdown;
 
 use crate::capture_manager::{CaptureManifest, VerifiedBlock};
@@ -28,6 +30,8 @@ pub(crate) struct ClipEvidence {
     pub late_starts: Vec<native::obs::LateStart>,
     /// The hook's summary of each clip it recorded (#1221).
     pub reports: Vec<ClipSummary>,
+    /// The demos the hook's batch skipped, and why (#2025).
+    pub skipped_demos: Vec<BatchProblem>,
 }
 
 /// The rate the hook's frame count can be read at: the movie modes' video
@@ -100,6 +104,38 @@ fn mark_verdicts(
     short
 }
 
+/// Puts the game's reason on each clip without a take whose demo the hook's
+/// batch skipped (#2025), so Last Batch says why instead of only "Missing".
+/// A clip the demo recorded before the skip keeps its take.
+fn mark_skipped_demos(
+    manifest: &CaptureManifest,
+    verified: &mut [VerifiedBlock],
+    skipped: &[BatchProblem],
+) {
+    let ordinals = clip_verdict::demo_ordinals(&manifest.blocks);
+    for problem in skipped {
+        let Some(demo) = problem.demo else { continue };
+        let mut count = 0;
+        let mut name = String::new();
+        for (block, _) in verified
+            .iter_mut()
+            .zip(&ordinals)
+            .filter(|(b, o)| **o == demo && !b.captured)
+        {
+            block.skipped_by_game = Some(problem.why.clone());
+            name.clone_from(&block.demo_name);
+            count += 1;
+        }
+        if count > 0 {
+            log_markdown(&crate::messages::capture::take_verify_demo_skipped(
+                count,
+                &name,
+                &problem.why,
+            ));
+        }
+    }
+}
+
 /// Applies everything in `evidence` to `verified`. Returns how many
 /// captured takes are shorter than planned, for the batch's last line.
 pub(crate) fn apply(
@@ -108,7 +144,9 @@ pub(crate) fn apply(
     evidence: &ClipEvidence,
 ) -> usize {
     mark_started_late(verified, &evidence.late_starts);
-    mark_verdicts(manifest, verified, &evidence.reports)
+    let short = mark_verdicts(manifest, verified, &evidence.reports);
+    mark_skipped_demos(manifest, verified, &evidence.skipped_demos);
+    short
 }
 
 #[cfg(test)]
@@ -175,6 +213,7 @@ mod tests {
                 clip_verdict: None,
                 ramped_gaps: 0,
                 not_reached: false,
+                skipped_by_game: None,
             })
             .collect()
     }
@@ -199,6 +238,32 @@ mod tests {
         c
     }
 
+    /// #2025: the clips of a demo the game skipped get its reason; a clip it
+    /// recorded before the skip keeps its take, and other demos are untouched.
+    #[test]
+    fn a_skipped_demos_clips_without_a_take_get_the_games_reason() {
+        let mut m = manifest("ffmpeg", &[None, None, None]);
+        m.blocks[2].demo_name = "b".into();
+        let mut blocks = on_disk(&m);
+        blocks[1].captured = false;
+        blocks[2].captured = false;
+        let evidence = ClipEvidence {
+            late_starts: vec![],
+            reports: vec![],
+            skipped_demos: vec![BatchProblem {
+                demo: Some(1),
+                why: "the demo stopped playing".into(),
+                line: "demo 1 of 2 skipped: the demo stopped playing".into(),
+            }],
+        };
+        apply(&m, &mut blocks, &evidence);
+        let got: Vec<_> = blocks
+            .iter()
+            .map(|b| b.skipped_by_game.as_deref())
+            .collect();
+        assert_eq!(got, [None, Some("the demo stopped playing"), None]);
+    }
+
     /// #1109: a take OBS started after its clip did is missing the opening.
     #[test]
     fn a_take_obs_started_late_is_not_captured_and_says_by_how_much() {
@@ -210,6 +275,7 @@ mod tests {
                 late: std::time::Duration::from_millis(240),
             }],
             reports: vec![],
+            skipped_demos: vec![],
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -235,6 +301,7 @@ mod tests {
                 ),
                 report(2, "stop=30 markers=AUDIO_SYNC,STOP_RECORD"),
             ],
+            skipped_demos: vec![],
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 0);
         assert!(blocks[0].captured && blocks[0].clip_verdict.is_none());
@@ -255,6 +322,7 @@ mod tests {
                 1,
                 "start=0 stop=12 frames=720 markers=START_RECORD,STOP_RECORD",
             )],
+            skipped_demos: vec![],
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 1);
         assert!(blocks[0].captured);
@@ -278,6 +346,7 @@ mod tests {
         let evidence = ClipEvidence {
             late_starts: vec![],
             reports: vec![report(1, "start=0 frames=300 markers=START_RECORD")],
+            skipped_demos: vec![],
         };
         apply(&m, &mut blocks, &evidence);
         assert_eq!(blocks[0].clip_verdict, None);

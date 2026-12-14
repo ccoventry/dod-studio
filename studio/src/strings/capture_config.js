@@ -672,6 +672,11 @@ export const CAPTURE_CONFIG_STRINGS = {
   KILLFEED_LAYOUT: {
     LINE_TITLE: "The hook DLL said so while the batch ran: clips captured while this shows have the game's own kill-feed layout, not the even one. The activity log has the hook's own words.",
   },
+  // ── skipped_demos_line.js: demos the game's batch skipped (#2025) ──────
+  SKIPPED_DEMOS: {
+    line: (demo, why) => (demo ? `The game skipped ${demo}: ${why}` : `The game's batch: ${why}`),
+    LINE_TITLE: "The hook DLL said so while the batch ran: this demo's clips have no takes. The activity log has the hook's own words.",
+  },
   // ── crash_map_warnings.js: maps a session crashed on (#207) ────────────
   CRASH_MAPS: {
     title: (count) => `${count} demo${count === 1 ? ' is' : 's are'} on a map the game crashed on`,

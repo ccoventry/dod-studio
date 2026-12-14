@@ -25,7 +25,7 @@ mod watch;
 mod workspace;
 
 pub use game::batch_game_pid;
-pub use markers::ClipSummary;
+pub use markers::{BatchProblem, ClipSummary};
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -96,6 +96,9 @@ pub enum EngineEvent {
     /// build of their map they were recorded on, and builds that couldn't be
     /// put in place (#1547), one plain line each, for a warning toast.
     MapBuildWarnings(Vec<String>),
+    /// The hook's batch skipped a demo, and why (#2025): its clips have no
+    /// takes. Also sent, with no demo, when the batch file could not be read.
+    BatchProblem(BatchProblem),
 }
 
 /// The hook batch command that asks for `hold` (true) or `go` (false), #861.
