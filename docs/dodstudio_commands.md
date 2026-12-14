@@ -408,7 +408,9 @@ with `viewdemo`; once it has loaded, the init commands run, then each timed
 line runs once on the first frame at or past its time, and where the patched
 demo fast-forwarded the batch seeks (the stepped seek, #601). Nothing runs
 while a seek is on its way. A demo that doesn't load in three minutes, stops,
-or ends early is skipped with a `BATCH_PROBLEM` line on the events pipe.
+or ends early is skipped with a `BATCH_PROBLEM` line on the events pipe; one
+that doesn't load in three minutes has its load stopped first (`disconnect`),
+so it doesn't read on under the next demo (#1994).
 `hold` makes the batch stop at the next clip boundary (a seek to the next
 clip, or the move to the next demo, both after the clip's recording stopped)
 with the demo paused and a `BATCH_HELD` line on the events pipe; `go` lets it
@@ -460,6 +462,13 @@ range and note and leaves its mark), Esc cancels, and it closes by itself when
 the review moves on, a demo load ends its clip (without saving) or the menu
 comes up. Its boxes and buttons take clicks on both builds, and the keyboard
 does everything too. Bare prints where the review is.
+A demo still loading after a minute gets "Loading slowly: is the demo on a
+cloud drive?" on the box and the Review tab (#1993: such a demo loads about
+25 times slower in the game). One not loaded in three minutes ends the review
+(#1994): the load is stopped (`disconnect`, back to the menu), Studio gets a
+`[dod-studio] REVIEW_END` line with `load_timeout` and the demo's path, and
+the Review tab says to copy the demo to a local disk. A load that stops by
+itself only fails its highlight, which `next` skips.
 With no review running, `ask start` and `ask here` (the Review tab's **From
 the start** and **From here**, #1142) ask DoD Studio, over its game pipe, to
 review the demo playing: every highlight, from the first or from the first

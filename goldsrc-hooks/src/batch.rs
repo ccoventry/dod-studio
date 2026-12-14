@@ -71,8 +71,11 @@ pub(crate) const HEADER: &str = "dodstudio-batch 1";
 const USAGE: &str =
     "start \"<batch file>\" | away | hold | go | recording | stop (bare: where it is)";
 
-/// How long a demo may take to load before the batch skips it.
+/// How long a demo may take to load before the batch stops the load and
+/// skips the demo (#1994).
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
+/// Why a demo is skipped at [`LOAD_TIMEOUT`], and what helps (#1993).
+const LOAD_TIMEOUT_SKIP: &str = "the demo did not load in three minutes, so its load was stopped (a demo on a cloud drive loads slowly in the game; copy it to a local disk)";
 /// Frames after `viewdemo` before the demo player's state counts: until the
 /// command runs, the player still holds the previous demo.
 const SETTLE_FRAMES: u32 = 30;
@@ -591,7 +594,10 @@ pub fn poll() {
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
             if since.elapsed() > LOAD_TIMEOUT {
-                skip(&mut guard, "the demo did not load in three minutes".into());
+                // The load would read on, choppy, under the next demo's
+                // `viewdemo` or the batch's end (#1994).
+                run(crate::review::STOP_LOAD_LINE.trim_end());
+                skip(&mut guard, LOAD_TIMEOUT_SKIP.into());
                 return;
             }
             let ready = frames >= SETTLE_FRAMES

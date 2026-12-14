@@ -107,6 +107,7 @@ fn the_box_lists_the_kills_while_playing_and_at_the_end() {
         since: Instant::now(),
         frames: 0,
         seen_loading: false,
+        said_slow: false,
     };
     assert!(kills(&review, None).is_empty());
 }
@@ -168,6 +169,7 @@ fn the_box_shows_the_header_in_every_phase() {
         since: Instant::now(),
         frames: 0,
         seen_loading: false,
+        said_slow: false,
     };
     assert_eq!(with_clock(&review), expected);
 }
@@ -612,6 +614,7 @@ fn the_keys_are_locked_while_loading_and_off_on_a_failed_highlight() {
             since: Instant::now(),
             frames: 0,
             seen_loading: false,
+            said_slow: false,
         },
     );
     let now = review.keys_from;
@@ -699,6 +702,7 @@ fn the_poll_runs_only_the_keys_that_act_in_the_lockout() {
             since: started,
             frames: 0,
             seen_loading: false,
+            said_slow: false,
         },
         Phase::Failed("gone".into()),
     ] {
@@ -785,18 +789,133 @@ fn player_clock(active: bool, loading: bool) -> crate::demo_seek::Clock {
     }
 }
 
+/// A load's age well inside [`LOAD_TIMEOUT`].
+const SOON: Duration = Duration::from_secs(5);
+
+/// When a load that has run for `waited` began.
+fn began_ago(waited: Duration) -> Instant {
+    Instant::now()
+        .checked_sub(waited)
+        .expect("the clock reaches back that far")
+}
+
+/// Loading since `since`, not yet seen loading: with no demo player (a host
+/// build) such a load waits rather than counting as stopped.
+fn loading_since(since: Instant) -> Phase {
+    Phase::Loading {
+        since,
+        frames: SETTLE_FRAMES,
+        seen_loading: false,
+        said_slow: false,
+    }
+}
+
+#[test]
+fn a_load_still_going_after_three_minutes_runs_out_of_time() {
+    let loading = player_clock(true, true);
+    let past = LOAD_TIMEOUT + Duration::from_secs(1);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, past, Some(&loading)),
+        LoadNow::TimedOut
+    );
+    // Never seen loading, or the player not up yet: still out of time.
+    assert_eq!(
+        load_now(SETTLE_FRAMES, false, past, None),
+        LoadNow::TimedOut
+    );
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, LOAD_TIMEOUT, Some(&loading)),
+        LoadNow::Waiting
+    );
+}
+
+#[test]
+fn a_load_that_ended_just_past_three_minutes_is_not_timed_out() {
+    let past = LOAD_TIMEOUT + Duration::from_secs(1);
+    // Read on the frame the time ran out: it plays.
+    let read = player_clock(true, false);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, past, Some(&read)),
+        LoadNow::Read
+    );
+    // Stopped by itself: only its highlight fails; there is no load to stop.
+    let stopped = player_clock(false, false);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, past, Some(&stopped)),
+        LoadNow::Stopped
+    );
+}
+
+#[test]
+fn a_review_whose_demo_did_not_load_in_three_minutes_ends() {
+    let since = began_ago(LOAD_TIMEOUT + Duration::from_secs(1));
+    let mut guard = Some(review_of(
+        vec![highlight("a", None), highlight("b", None)],
+        loading_since(since),
+    ));
+    step(&mut guard);
+    // Ended, not left on a failed highlight waiting for Next while the load
+    // reads on (#1994).
+    assert!(guard.is_none());
+}
+
+#[test]
+fn a_review_whose_demo_is_loading_inside_three_minutes_waits() {
+    let mut guard = Some(review_of(
+        vec![highlight("a", None)],
+        loading_since(began_ago(SOON)),
+    ));
+    step(&mut guard);
+    let review = guard.expect("the review still runs");
+    assert!(matches!(review.phase, Phase::Loading { .. }));
+}
+
+#[test]
+fn a_slow_load_says_so_on_the_box_and_the_tab_after_a_minute() {
+    let review = review_of(
+        vec![highlight("a", None)],
+        loading_since(began_ago(SLOW_LOAD + Duration::from_secs(1))),
+    );
+    let (panel, _) = panel_view(&review, Instant::now(), None, 1.0);
+    assert_eq!(panel.expect("a panel").status, SLOW_LOAD_STATUS);
+    assert!(SLOW_LOAD_STATUS.chars().count() <= 60);
+    assert!(detail(&review.queue[0], &review.phase).contains("is it on a cloud drive?"));
+    // Under a minute it is an ordinary load.
+    let review = review_of(vec![highlight("a", None)], loading_since(began_ago(SOON)));
+    let (panel, _) = panel_view(&review, Instant::now(), None, 1.0);
+    assert_eq!(panel.expect("a panel").status, "Loading the demo...");
+    assert!(detail(&review.queue[0], &review.phase).ends_with("loading the demo..."));
+}
+
+#[test]
+fn a_slow_load_is_said_to_the_console_once_past_a_minute() {
+    let review = review_of(vec![highlight("a", None)], loading_since(Instant::now()));
+    assert!(!say_slow_load(&review, SOON));
+    assert!(say_slow_load(&review, SLOW_LOAD));
+}
+
+#[test]
+fn the_tab_line_after_a_slow_load_fits_the_tab() {
+    assert!(LOAD_TIMEOUT_TAB.chars().count() <= 85, "{LOAD_TIMEOUT_TAB}");
+    assert!(LOAD_TIMEOUT_TAB.contains("local disk"));
+    assert_eq!(STOP_LOAD_LINE, "disconnect\n");
+}
+
 #[test]
 fn a_load_waited_for_is_read_once_the_player_holds_the_demo() {
     let read = player_clock(true, false);
-    assert_eq!(load_now(SETTLE_FRAMES, true, Some(&read)), LoadNow::Read);
+    assert_eq!(
+        load_now(SETTLE_FRAMES, true, SOON, Some(&read)),
+        LoadNow::Read
+    );
     // Before the settle frames the player may still show the last demo.
     assert_eq!(
-        load_now(SETTLE_FRAMES - 1, true, Some(&read)),
+        load_now(SETTLE_FRAMES - 1, true, SOON, Some(&read)),
         LoadNow::Waiting
     );
     let loading = player_clock(true, true);
     assert_eq!(
-        load_now(SETTLE_FRAMES, true, Some(&loading)),
+        load_now(SETTLE_FRAMES, true, SOON, Some(&loading)),
         LoadNow::Waiting
     );
 }
@@ -805,13 +924,13 @@ fn a_load_waited_for_is_read_once_the_player_holds_the_demo() {
 fn a_load_that_stops_while_the_review_waits_fails_at_once() {
     let stopped = player_clock(false, false);
     assert_eq!(
-        load_now(SETTLE_FRAMES, true, Some(&stopped)),
+        load_now(SETTLE_FRAMES, true, SOON, Some(&stopped)),
         LoadNow::Stopped
     );
-    assert_eq!(load_now(SETTLE_FRAMES, true, None), LoadNow::Stopped);
+    assert_eq!(load_now(SETTLE_FRAMES, true, SOON, None), LoadNow::Stopped);
     // Never seen loading: it may not have begun yet, so the timeout decides.
     assert_eq!(
-        load_now(SETTLE_FRAMES, false, Some(&stopped)),
+        load_now(SETTLE_FRAMES, false, SOON, Some(&stopped)),
         LoadNow::Waiting
     );
 }

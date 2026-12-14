@@ -18,6 +18,11 @@ import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { leaveOutOfReview } from './missing_wads.js';
+import { fileNameOf } from './path_display.js';
+
+// The game's REVIEW_END reason when a demo did not load in three minutes and
+// it stopped that load (#1994; native::review_queue::LOAD_TIMEOUT_REASON).
+const LOAD_TIMEOUT_REASON = 'load_timeout';
 
 // What settleMissingDemos answers when nothing asks about missing demos.
 const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Set() });
@@ -125,7 +130,11 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       else console.warn('[review] kill range and note for a highlight no longer in the queue:', e);
     } else if (e.kind === 'ended' && running) {
       running = false;
-      showToast(STRINGS.REVIEW.endedToast(e.reason, answers), 'info', 8000);
+      if (e.reason === LOAD_TIMEOUT_REASON) {
+        showToast(STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers), 'warning', 15000);
+      } else {
+        showToast(STRINGS.REVIEW.endedToast(e.reason, answers), 'info', 8000);
+      }
     } else if (e.kind === 'refused') {
       // Launch Preview or a seek sent during a review (#880): the game
       // refused it, so say why and offer the way out.

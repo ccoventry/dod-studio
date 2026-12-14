@@ -98,6 +98,9 @@ pub(crate) enum Status {
     /// The game never asked: an ask waiting for its demo gave up, for this
     /// reason. Studio wasn't part of it, so the tab doesn't blame it.
     NotAsked(String),
+    /// The last review ended on its own; the tab's line says why until the
+    /// next ask or review (#1994: its demo took too long to load).
+    ReviewEnded(&'static str),
 }
 
 /// What `send` and `wait_for_demo` answer while a request is on its way.
@@ -320,6 +323,12 @@ pub(crate) fn waiting() -> Option<(Start, Duration)> {
     Some((start, Duration::from_millis(now.saturating_sub(since))))
 }
 
+/// A review ended on its own: the idle Review tab says `why` (one line)
+/// until the next ask or review (#1994).
+pub(crate) fn review_ended(why: &'static str) {
+    set_status(Status::ReviewEnded(why));
+}
+
 /// Ends the wait: `why` it gave up, or none when it asks now or a review
 /// started meanwhile.
 pub(crate) fn stop_waiting(why: Option<String>) {
@@ -415,6 +424,8 @@ impl IdleFacts {
             Status::NotAsked(why) if self.studio => {
                 return format!("Not sent to DoD Studio: {why}");
             }
+            // Studio heard it too, so it reads the same with Studio closed.
+            Status::ReviewEnded(why) => return (*why).to_string(),
             Status::Failed(_) | Status::NotAsked(_) | Status::Idle => {}
         }
         // One line that fits the default window's 520-pixel label (about 85
@@ -739,6 +750,18 @@ mod tests {
             facts(true, true, Status::Failed("no highlights".into())).detail(),
             "DoD Studio couldn't start it: no highlights"
         );
+        // A review the game ended on a slow load says why, Studio or not
+        // (#1994), and leaves the buttons as they are.
+        let ended = "Review stopped: the demo took over 3 minutes to load.";
+        assert_eq!(
+            facts(false, false, Status::ReviewEnded(ended)).detail(),
+            ended
+        );
+        assert_eq!(
+            facts(true, true, Status::ReviewEnded(ended)).detail(),
+            ended
+        );
+        assert!(facts(true, true, Status::ReviewEnded(ended)).can_ask());
         // A wait that gave up in the game doesn't blame Studio.
         let gave_up = "the demo did not finish loading in three minutes";
         let line = facts(true, true, Status::NotAsked(gave_up.into())).detail();
