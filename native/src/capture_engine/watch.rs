@@ -333,15 +333,22 @@ fn game_went_away(
 }
 
 /// Whether the hold the user wants still has to reach the game: only a
-/// batch the hook runs can hold, and a send that failed waits
-/// [`HOLD_RETRY_AFTER`] before the next try.
+/// batch the hook runs can hold, only once that batch runs in the game
+/// (`batch_runs`: a hold sent before `ds_capture_batch start` is dropped by
+/// the start, and a hold raised for clip 1 during the launch never held
+/// the game, #2014), and a send that failed waits [`HOLD_RETRY_AFTER`]
+/// before the next try.
 fn hold_send_due(
     hook_runs_batch: bool,
+    batch_runs: bool,
     want_hold: bool,
     hold_sent: bool,
     hold_retry_at: Option<Instant>,
 ) -> bool {
-    hook_runs_batch && want_hold != hold_sent && is_due(hold_retry_at, HOLD_RETRY_AFTER)
+    hook_runs_batch
+        && batch_runs
+        && want_hold != hold_sent
+        && is_due(hold_retry_at, HOLD_RETRY_AFTER)
 }
 
 /// What the loop is given, besides the game's processes it finds itself.
@@ -552,8 +559,13 @@ impl<'a> BatchWatch<'a> {
     /// hold changes. A failed send tries again a second later.
     fn send_hold(&mut self) {
         let want_hold = self.io.hold.load(Ordering::Relaxed);
+        let batch_runs = matches!(
+            self.io.batch_start.get(),
+            crate::game_handoff::StartState::Sent | crate::game_handoff::StartState::NotNeeded
+        );
         if !hold_send_due(
             self.io.hook_runs_batch,
+            batch_runs,
             want_hold,
             self.hold_sent,
             self.hold_retry_at,

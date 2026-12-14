@@ -377,15 +377,30 @@ fn the_game_went_away_when_it_was_seen_and_nothing_says_done() {
 
 #[test]
 fn a_hold_is_sent_when_it_changes_and_retried_a_second_after_a_failure() {
-    assert!(hold_send_due(true, true, false, None));
-    assert!(hold_send_due(true, false, true, None));
-    assert!(!hold_send_due(true, true, true, None), "already told");
+    assert!(hold_send_due(true, true, true, false, None));
+    assert!(hold_send_due(true, true, false, true, None));
+    assert!(!hold_send_due(true, true, true, true, None), "already told");
     assert!(
-        !hold_send_due(false, true, false, None),
+        !hold_send_due(false, true, true, false, None),
         "a patched batch can't hold"
     );
-    assert!(!hold_send_due(true, true, false, Some(Instant::now())));
-    assert!(hold_send_due(true, true, false, Some(ago(1))));
+    assert!(!hold_send_due(
+        true,
+        true,
+        true,
+        false,
+        Some(Instant::now())
+    ));
+    assert!(hold_send_due(true, true, true, false, Some(ago(1))));
+}
+
+/// #2014: a hold raised for clip 1 while the game starts waits for the
+/// batch to run in the game: `ds_capture_batch start` drops a hold sent
+/// before it, and the game then went on into clip 1.
+#[test]
+fn a_hold_waits_for_the_batch_to_run_in_the_game() {
+    assert!(!hold_send_due(true, false, true, false, None));
+    assert!(hold_send_due(true, true, true, false, None));
 }
 
 #[test]
