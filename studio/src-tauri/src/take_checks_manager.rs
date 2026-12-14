@@ -13,7 +13,7 @@
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use crate::take_preview_manager::{check_listed, ffmpeg_path};
-use crate::take_readers::TakeReaders;
+use crate::take_readers::{ReadKind, TakeReaders};
 use lock_recover::lock_or_recover;
 use native::hlcr::take_checks::{self, TakeChecks};
 use std::path::Path;
@@ -50,12 +50,12 @@ pub async fn take_checks(
     fps: Option<f64>,
 ) -> Result<TakeChecks, String> {
     let cancel = checks.start();
-    // Listed before the take is checked to still be a row: a cleanup takes
-    // the rows out first and then stops what reads the take (#2013).
-    let _reading = app
-        .state::<TakeReaders>()
-        .start(&take_folder, cancel.clone());
-    check_listed(&render, &take_folder)?;
+    let _reading = app.state::<TakeReaders>().start_listed(
+        &take_folder,
+        ReadKind::Checks,
+        cancel.clone(),
+        |take| check_listed(&render, take),
+    )?;
     let ffmpeg = ffmpeg_path(&settings);
     let mut last: Option<Instant> = None;
     let key = take_folder.clone();

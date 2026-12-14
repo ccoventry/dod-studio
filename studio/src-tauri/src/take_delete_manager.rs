@@ -249,7 +249,21 @@ pub async fn delete_take_folders(
             progress.report(i);
             // The frontend pauses its passes first, but a cancel only asks:
             // this waits for FFmpeg to let go (#2013).
-            readers.stop_in(&plan.take_folder, STOP_WAIT);
+            readers.stop_in(&plan.take_folder, STOP_WAIT).log(
+                |passes| {
+                    crate::messages::take_delete::stopped_readers(
+                        plan.take_folder.display(),
+                        passes,
+                    )
+                },
+                |passes| {
+                    crate::messages::take_delete::readers_still_reading(
+                        plan.take_folder.display(),
+                        passes,
+                        STOP_WAIT.as_secs(),
+                    )
+                },
+            );
             match recycle_take(plan) {
                 Ok(()) => {
                     log_markdown(&crate::messages::take_delete::moved_to_recycle_bin(

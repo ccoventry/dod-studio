@@ -39,6 +39,13 @@ export function frameLabel({ secs, frame } = {}) {
   return parts.join(' · ');
 }
 
+/** The contact sheet's line when its pictures couldn't be shown. A sheet
+ *  stops only when its take is being deleted (#2013), so a cancel says that
+ *  rather than the bare word. */
+export function sheetFailedText(err) {
+  return String(err) === CANCELLED ? STRINGS.RENDER.TAKE_SHEET_STOPPED_FOR_DELETE : STRINGS.RENDER.takeSheetFailed(err);
+}
+
 /** The pass's progress, `null` while nothing is waiting or being made:
  *  pictures done of all, and the bar's percent, counting the frames of the
  *  take being made now. */
@@ -283,7 +290,7 @@ function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
       }
       if (status) status.textContent = '';
     } catch (err) {
-      if (status) status.textContent = STRINGS.RENDER.takeSheetFailed(err);
+      if (status) status.textContent = sheetFailedText(err);
     }
   });
 

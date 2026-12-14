@@ -362,12 +362,23 @@ fn take_out_of_list(
 /// used by another process" (#1438, #2013). Called for every take, right
 /// after its rows leave the list.
 fn stop_take_readers(app: &AppHandle, take_folder: &Path) {
-    let stopped = app.state::<TakeReaders>().stop_in(take_folder, STOP_WAIT);
-    if stopped > 0 {
-        log_markdown(
-            &crate::messages::take_cleanup::take_cleanup_stopped_readers(take_folder.display()),
+    app.state::<TakeReaders>()
+        .stop_in(take_folder, STOP_WAIT)
+        .log(
+            |passes| {
+                crate::messages::take_cleanup::take_cleanup_stopped_readers(
+                    take_folder.display(),
+                    passes,
+                )
+            },
+            |passes| {
+                crate::messages::take_cleanup::take_cleanup_readers_still_reading(
+                    take_folder.display(),
+                    passes,
+                    STOP_WAIT.as_secs(),
+                )
+            },
         );
-    }
 }
 
 /// After a render batch: the takes in `finished_takes` (each had a job finish

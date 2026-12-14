@@ -11,7 +11,7 @@
 use crate::render_live_ffmpeg::resolve_ffmpeg;
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
-use crate::take_readers::TakeReaders;
+use crate::take_readers::{ReadKind, TakeReaders};
 use lock_recover::lock_or_recover;
 use native::hlcr::take_frames::{self, Sheet};
 use serde::Serialize;
@@ -74,17 +74,16 @@ pub(crate) fn ffmpeg_path(settings: &SettingsManager) -> PathBuf {
 
 /// The take's frames for `stream`, made when they aren't cached yet, with
 /// `take_preview_progress` events (frames done of total, at most one every
-/// ~33 ms plus the last).
+/// ~33 ms plus the last). The caller has listed the pass and checked the take
+/// is a row (`TakeReaders::start_listed`).
 async fn sheet_for(
     app: AppHandle,
-    render: &RenderManager,
     settings: &SettingsManager,
     cancel: Arc<AtomicBool>,
     take_folder: String,
     stream: String,
     fps: Option<f64>,
 ) -> Result<(Sheet, bool), String> {
-    check_listed(render, &take_folder)?;
     let ffmpeg = ffmpeg_path(settings);
     let mut last: Option<Instant> = None;
     let key = take_folder.clone();
@@ -122,13 +121,14 @@ pub async fn take_preview_thumb(
     fps: Option<f64>,
 ) -> Result<TakeThumb, String> {
     let cancel = previews.start();
-    // Listed before `sheet_for` checks the take is still a row (#2013).
-    let _reading = app
-        .state::<TakeReaders>()
-        .start(&take_folder, cancel.clone());
+    let _reading = app.state::<TakeReaders>().start_listed(
+        &take_folder,
+        ReadKind::Thumbnail,
+        cancel.clone(),
+        |take| check_listed(&render, take),
+    )?;
     let (sheet, cached) = sheet_for(
         app,
-        &render,
         &settings,
         cancel,
         take_folder.clone(),
@@ -161,12 +161,14 @@ pub async fn take_preview_sheet(
     // Not the background pass's flag: opening a sheet must not take over
     // what pausing that pass cancels. A delete still stops it (#2013).
     let cancel = Arc::new(AtomicBool::new(false));
-    let _reading = app
-        .state::<TakeReaders>()
-        .start(&take_folder, cancel.clone());
+    let _reading = app.state::<TakeReaders>().start_listed(
+        &take_folder,
+        ReadKind::ContactSheet,
+        cancel.clone(),
+        |take| check_listed(&render, take),
+    )?;
     let (sheet, _) = sheet_for(
         app,
-        &render,
         &settings,
         cancel,
         take_folder.clone(),

@@ -22,11 +22,11 @@
 //!   left empty goes too.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
+use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, retry_while_in_use};
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
 #[derive(Debug, Clone, PartialEq)]
@@ -299,20 +299,35 @@ pub fn size_on_disk(path: &Path) -> u64 {
         .sum()
 }
 
-/// Sends a checked take to the Recycle Bin, its record kept first.
+/// Sends a checked take to the Recycle Bin, its record kept first. A path the
+/// shell refuses is tried again, as a permanent delete's file in use is
+/// (`retry_while_in_use`, #2013): the shell's error doesn't say why it
+/// refused, and trying a path again is safe, since one already gone counts as
+/// done. Blocking.
 pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
     keep_record(deletion)?;
-    let errors: Vec<String> = crate::sys::recycle_bin::recycle(deletion.recycle.clone(), |_| {})
-        .into_iter()
-        .flatten()
-        .collect();
-    if errors.is_empty() {
-        return Ok(());
+    let mut pending = deletion.recycle.clone();
+    let mut tries = 1;
+    loop {
+        let outcome = crate::sys::recycle_bin::recycle(pending.clone(), |_| {});
+        let (failed, errors): (Vec<PathBuf>, Vec<String>) = pending
+            .into_iter()
+            .zip(outcome)
+            .filter_map(|(path, error)| error.map(|e| (path, e)))
+            .unzip();
+        if failed.is_empty() {
+            return Ok(());
+        }
+        if tries >= IN_USE_TRIES {
+            return Err(crate::messages::take_delete::could_not_recycle(
+                deletion.take_folder.display(),
+                errors.join("; "),
+            ));
+        }
+        tries += 1;
+        std::thread::sleep(IN_USE_PAUSE);
+        pending = failed;
     }
-    Err(crate::messages::take_delete::could_not_recycle(
-        deletion.take_folder.display(),
-        errors.join("; "),
-    ))
 }
 
 /// Keeps the take's record in app data before its folder goes. A record that
@@ -450,48 +465,11 @@ fn remove_path(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// How many times a remove refused because another program has the file open
-/// is tried, and the pause between tries: about 2 s in all, enough for a
-/// virus scan or a thumbnail reader that opened a new video for a moment, and
-/// short enough that a file a player keeps open fails a capture's room-making
-/// soon (#2013).
-const IN_USE_TRIES: u32 = 8;
-const IN_USE_PAUSE: Duration = Duration::from_millis(250);
-
-/// Runs `remove` again while it fails because another program has a file open
-/// without letting it be deleted. Our own passes over a take are stopped
-/// before a delete (`TakeReaders` in Studio); this covers the ones outside
-/// Studio. `remove` must pick up where it stopped: `remove_dir_all` does.
-fn retry_while_in_use(mut remove: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
-    let mut tries = 1;
-    loop {
-        match remove() {
-            Err(e) if is_in_use(&e) && tries < IN_USE_TRIES => {
-                tries += 1;
-                std::thread::sleep(IN_USE_PAUSE);
-            }
-            done => return done,
-        }
-    }
-}
-
-/// Whether `error` is Windows refusing a file another program holds open:
-/// `ERROR_SHARING_VIOLATION` (32) or `ERROR_LOCK_VIOLATION` (33).
-#[cfg(windows)]
-fn is_in_use(error: &std::io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(32 | 33))
-}
-
-/// Elsewhere a file open in another program never stops a delete.
-#[cfg(not(windows))]
-fn is_in_use(_error: &std::io::Error) -> bool {
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
+    use std::time::Duration;
 
     /// `<capture>/<session>/<block>/take0000` with a wav and one BMP stream,
     /// the shape a frame-sequence capture leaves. Returns the capture dir and
@@ -783,28 +761,52 @@ mod tests {
         assert!(!block.exists(), "the block folder is gone");
     }
 
+    /// #2017 review: the Recycle Bin twin of the test above. What it recycled
+    /// is purged from the Recycle Bin at the end, so the test leaves nothing
+    /// there.
+    #[cfg(windows)]
     #[test]
-    fn a_delete_gives_up_on_a_file_still_held_after_its_tries() {
-        let mut tries = 0;
-        let held = || std::io::Error::from_raw_os_error(32);
-        let result = retry_while_in_use(|| {
-            tries += 1;
-            Err(held())
+    fn a_recycle_waits_for_a_frame_held_open_for_a_moment() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _records = records("recycle_held_briefly");
+        let (capture, take) = capture_with_take("recycle_held_briefly");
+        let block = take.parent().unwrap().to_path_buf();
+        let session = block.parent().unwrap().to_path_buf();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(take.join("all").join("00001.bmp"))
+            .unwrap();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            drop(held);
         });
-        assert!(result.is_err());
-        let expected = if cfg!(windows) { IN_USE_TRIES } else { 1 };
-        assert_eq!(tries, expected);
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        let recycled = recycle_take(&plan);
+        letting_go.join().unwrap();
+        purge_recycled_from(&session);
+        assert!(recycled.is_ok(), "{recycled:?}");
+        assert!(!block.exists(), "the block folder went");
     }
 
-    #[test]
-    fn a_delete_refused_for_another_reason_is_not_tried_again() {
-        let mut tries = 0;
-        let result = retry_while_in_use(|| {
-            tries += 1;
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-        });
-        assert!(result.is_err());
-        assert_eq!(tries, 1);
+    /// Empties out of the Recycle Bin whatever was recycled from `folder`.
+    #[cfg(windows)]
+    fn purge_recycled_from(folder: &Path) {
+        let folder = folder.to_path_buf();
+        // On its own thread, as `recycle` does: the shell wants its own COM
+        // apartment.
+        std::thread::spawn(move || {
+            let ours: Vec<_> = trash::os_limited::list()
+                .unwrap()
+                .into_iter()
+                .filter(|item| Path::new(&item.original_parent) == folder)
+                .collect();
+            if !ours.is_empty() {
+                trash::os_limited::purge_all(ours).unwrap();
+            }
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
