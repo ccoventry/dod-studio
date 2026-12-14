@@ -260,6 +260,12 @@ pub fn queue_batch_found(
     )
 }
 
+/// A scan found takes that take cleanup or Delete Take is deleting now and
+/// left them out of the list (#2022).
+pub fn scan_left_out_going(count: usize) -> String {
+    format!("[render] queue_render_batch: {count} take(s) left out: being deleted now")
+}
+
 /// Configuration › Render's "Resumable renders" was turned on or off (#1451).
 pub fn resumable_turned(on: bool) -> String {
     format!(

@@ -40,7 +40,7 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, ScannedTake, take_rate};
+use scan_merge::{NewJobSettings, ScannedTake, still_on_disk, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
@@ -1490,6 +1490,7 @@ async fn scan_and_merge(
                         }
                     })
                     .collect();
+                let scanned = still_on_disk(scanned);
                 let gone: HashSet<String> = known_folders
                     .into_iter()
                     .filter(|f| !std::path::Path::new(f).is_dir())
@@ -1532,6 +1533,7 @@ async fn scan_and_merge(
         &autosave_path(),
         scanned,
         &gone_folders,
+        &crate::take_cleanup_manager::take_going,
         &new_job_settings,
         &config,
     )?;
@@ -1543,6 +1545,9 @@ async fn scan_and_merge(
         summary.gone,
         summary.gone_queued,
     ));
+    if summary.going > 0 {
+        log_markdown(&crate::messages::render::scan_left_out_going(summary.going));
+    }
 
     if empty {
         settle_batch_state(state);

@@ -1142,6 +1142,7 @@ fn merge_new_take(manager: &RenderManager, path: &Path) -> Result<ScanMergeSumma
             path,
             vec![new_take("Z:/new-take-c")],
             &HashSet::new(),
+            &|_| false,
             &settings,
             &RenderConfig::default(),
         )

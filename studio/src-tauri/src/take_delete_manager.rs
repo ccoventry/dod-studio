@@ -235,6 +235,13 @@ pub async fn delete_take_folders(
         }))
         .await?;
 
+    // On the going list before the rows leave, so a scan in between doesn't
+    // list a take again that is about to go (#2022); each comes off once its
+    // own move returns.
+    let going: Vec<_> = plans
+        .iter()
+        .map(|(folder, _)| crate::take_cleanup_manager::recycling(Path::new(folder)))
+        .collect();
     render.remove_take_rows(&app, &folders)?;
 
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
@@ -245,7 +252,7 @@ pub async fn delete_take_folders(
         };
         let mut tidied = Tidied::default();
         let readers = app.state::<TakeReaders>();
-        for (i, (folder, plan)) in plans.iter().enumerate() {
+        for (i, ((folder, plan), _going)) in plans.iter().zip(going).enumerate() {
             progress.report(i);
             // The frontend pauses its passes first, but a cancel only asks:
             // this waits for FFmpeg to let go (#2013).

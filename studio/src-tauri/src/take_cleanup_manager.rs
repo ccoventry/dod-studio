@@ -299,25 +299,55 @@ pub(crate) fn busy_refusal(take_folder: &str, statuses: &[&str]) -> Option<Strin
 /// as they went (#1438).
 static DELETING: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
-/// A take on [`DELETING`] while this lives, so every way out of a delete
-/// (refused, failed, done) takes it off again.
-struct Deleting(String);
+/// The takes Delete Take is sending to the Recycle Bin now (`folder_key`s),
+/// from before their rows leave the Render tab until their move returns, so a
+/// Scan for Takes doesn't list them again (#2022). Kept off [`DELETING`]: a
+/// take in the Recycle Bin frees no room, so Render While Capturing must not
+/// count on it.
+static RECYCLING: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// A take on [`DELETING`] or [`RECYCLING`] while this lives, so every way out
+/// of a delete (refused, failed, done) takes it off again.
+pub(crate) struct Deleting {
+    list: &'static RwLock<Vec<String>>,
+    key: String,
+}
 
 impl Deleting {
     fn start(take_folder: &Path) -> Self {
+        Self::start_on(&DELETING, take_folder)
+    }
+
+    fn start_on(list: &'static RwLock<Vec<String>>, take_folder: &Path) -> Self {
         let key = folder_key(&take_folder.to_string_lossy());
-        write_or_recover(&DELETING).push(key.clone());
-        Deleting(key)
+        write_or_recover(list).push(key.clone());
+        Deleting { list, key }
     }
 }
 
 impl Drop for Deleting {
     fn drop(&mut self) {
-        let mut list = write_or_recover(&DELETING);
-        if let Some(i) = list.iter().position(|k| *k == self.0) {
+        let mut list = write_or_recover(self.list);
+        if let Some(i) = list.iter().position(|k| *k == self.key) {
             list.swap_remove(i);
         }
     }
+}
+
+/// Puts a take Delete Take is about to recycle on [`RECYCLING`] until the
+/// returned guard drops.
+pub(crate) fn recycling(take_folder: &Path) -> Deleting {
+    Deleting::start_on(&RECYCLING, take_folder)
+}
+
+/// Whether the take at `take_folder` is being deleted or recycled now, by take
+/// cleanup or Delete Take: its rows have left the Render tab, or are about to,
+/// and its folder is going, so a scan must not list it again (#2022).
+pub(crate) fn take_going(take_folder: &str) -> bool {
+    let key = folder_key(take_folder);
+    [&DELETING, &RECYCLING]
+        .into_iter()
+        .any(|list| read_or_recover(list).contains(&key))
 }
 
 /// `takes`, each on [`DELETING`] until its own turn is over. All at once: a
@@ -774,6 +804,29 @@ mod tests {
             assert!(!deleting_under(&block.with_file_name("clip_b1")));
         }
         assert!(!deleting_under(&block));
+    }
+
+    /// #2022: a scan sees a take as going while cleanup deletes it or Delete
+    /// Take recycles it, and only that take; a recycle is not counted as room
+    /// coming back.
+    #[test]
+    fn a_take_reads_as_going_while_it_is_deleted_or_recycled() {
+        let block = PathBuf::from("dod_test_going_2022").join("clip_b0");
+        let take = block.join("take0000");
+        let name = take.to_string_lossy().into_owned();
+        assert!(!take_going(&name));
+        {
+            let _deleting = Deleting::start(&take);
+            assert!(take_going(&name));
+            assert!(!take_going(&block.to_string_lossy()));
+        }
+        assert!(!take_going(&name));
+        {
+            let _recycling = recycling(&take);
+            assert!(take_going(&name));
+            assert!(!deleting_under(&take), "a recycle frees no room");
+        }
+        assert!(!take_going(&name));
     }
 
     /// #1489: a take waiting its turn behind a slow delete reads as deleting
