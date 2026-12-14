@@ -890,6 +890,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
         .filter((j) => j.status === JOB_STATUS.RENDERING || j.status === JOB_STATUS.QUEUED)
         .map((j) => j.id));
     }
+    renderBatch.observe(jobs);
     renderJobsTable();
     if (!scanRunning) paintQueueStatus();
     // Start and the other footer buttons follow the ticked rows

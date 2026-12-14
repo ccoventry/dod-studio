@@ -40,7 +40,7 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, ScannedTake};
+use scan_merge::{NewJobSettings, ScannedTake, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
@@ -74,6 +74,12 @@ pub struct RenderBatchPayload {
     #[serde(default)]
     pub custom_codec_args: String,
     pub fps: u32,
+    /// The rate the batch captured these takes at, from a caller that knows
+    /// it (a render started while the batch still runs, Finish Clips): a take
+    /// whose own `dodstudio_take.json` is not written yet is logged at it
+    /// (#2010).
+    #[serde(default)]
+    pub capture_fps: Option<u32>,
     /// Only the FFmpeg for a state before Settings load; Settings' own is
     /// followed from Start on (#1658).
     pub ffmpeg_path: Option<String>,
@@ -122,12 +128,14 @@ struct RenderJobRuntime {
     /// — snapshotted alongside `codec` for the same reason: Reset always
     /// re-runs with exactly what the job was queued with.
     custom_codec_args: String,
-    /// Render Settings' Source FPS when queued: used only for a take whose
-    /// `dodstudio_take.json` doesn't record its capture rate (`take_fps`).
+    /// Render Settings' Source FPS when queued: used only for a take with no
+    /// recorded capture rate (`take_fps`).
     fps: u32,
-    /// The rate the take was captured at, from its `dodstudio_take.json`
-    /// (`take_meta::recorded_fps`), read when the row is made. A render reads
-    /// the frames at this rate when there is one (#14).
+    /// The rate the take was captured at: from its `dodstudio_take.json`
+    /// (`take_meta::recorded_fps`), else the batch's capture rate when the
+    /// take is rendered while its batch still runs and has no file yet
+    /// (#2010); read when the row is made. A render reads the frames at this
+    /// rate when there is one (#14).
     take_fps: Option<u32>,
     /// This take's render history (#438), read from its `dodstudio_take.json`
     /// when the job is queued and kept current as attempts start and end.
@@ -138,6 +146,9 @@ struct RenderJobRuntime {
     /// ignores the system clock being set mid-render (#1864). `None` for a
     /// row that has not started here.
     attempt_clock: Option<std::time::Instant>,
+    /// Whether the render in progress kept segments an earlier one finished
+    /// (#2006), as the renderer reports it; reset as each attempt starts.
+    resumed: bool,
 }
 
 /// One past attempt as the job table shows it: the recorded attempt, and
@@ -762,51 +773,45 @@ fn emit_jobs_snapshot(app: &AppHandle, jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>)
 /// Settings' Source FPS, so without a recorded rate its footage is left out.
 /// It is left out too when this render resumed an earlier one: a resumed
 /// render reuses the segments that attempt finished and times only the rest,
-/// so time against the whole take would flatter the ratio. That is when the
-/// batch's Resumable renders is on and the attempt before this one for the
-/// same stream (the entry before the current one in the history, by
-/// position, so a clock set back cannot hide it) was cut off and used the
-/// same codec, custom args and fps; any other retry renders everything
-/// again. The file's size is only for a render that finished.
-fn ended_render_stats(
-    job: &RenderJobRuntime,
-    success: bool,
-    took_ms: Option<u64>,
-    resumable: bool,
-) -> RenderStats {
+/// so time against the whole take would flatter the ratio. The renderer says
+/// so itself (`RenderUpdate::Resumed`, #2006), as it alone knows whether it
+/// kept segments: a guess from the history missed a resume at another
+/// rate and claimed one when the segments were thrown away. The file's size
+/// is only for a render that finished.
+fn ended_render_stats(job: &RenderJobRuntime, success: bool, took_ms: Option<u64>) -> RenderStats {
     let rate = if job.clip.video_file.is_some() {
         job.take_fps
     } else {
         Some(job.take_fps.unwrap_or(job.fps))
     };
-    let resumed = resumable
-        && job.current_attempt.is_some_and(|started| {
-            let stream = attempt_stream(&job.clip);
-            let of_stream: Vec<&HistoryEntry> = job
-                .history
-                .iter()
-                .filter(|h| h.attempt.stream == stream)
-                .collect();
-            of_stream
-                .iter()
-                .rposition(|h| h.attempt.started_unix_ms == started)
-                .and_then(|i| i.checked_sub(1))
-                .map(|i| &of_stream[i].attempt)
-                .is_some_and(|before| {
-                    before.outcome != RenderOutcome::Finished
-                        && before.codec == job.codec.to_str_id()
-                        && before.custom_codec_args == job.custom_codec_args
-                        && before.fps == job.fps
-                })
-        });
     RenderStats {
         took_ms,
         size_bytes: if success { job.output_size_bytes } else { None },
-        footage_ms: if resumed {
+        footage_ms: if job.resumed {
             None
         } else {
             rate.and_then(|fps| render_log_stats::footage_ms(job.clip.frame_count, fps))
         },
+    }
+}
+
+/// Notes whether row `id`'s render in progress kept segments an earlier one
+/// finished, as the renderer reports it (#2006).
+fn note_resumed(jobs: &Mutex<Vec<RenderJobRuntime>>, id: &str, kept: bool) {
+    if let Some(job) = lock_or_recover(jobs).iter_mut().find(|j| j.id == id) {
+        job.resumed = kept;
+    }
+}
+
+impl RenderJobRuntime {
+    /// Records that an attempt started at `started` (Unix ms): what the next
+    /// update finds it by, its monotonic clock, and no kept segments yet, so
+    /// a retry that renders in one piece never inherits the last attempt's
+    /// resume (#2006).
+    fn begin_attempt(&mut self, started: u64) {
+        self.current_attempt = Some(started);
+        self.attempt_clock = Some(std::time::Instant::now());
+        self.resumed = false;
     }
 }
 
@@ -825,7 +830,6 @@ fn apply_render_update(
     jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
     totals: &mut BatchTotals,
-    resumable: bool,
     update: RenderUpdate,
 ) -> Option<String> {
     match update {
@@ -839,6 +843,10 @@ fn apply_render_update(
             if let Some(job) = lock_or_recover(jobs).iter_mut().find(|j| j.id == id) {
                 job.speed = speed;
             }
+            None
+        }
+        RenderUpdate::Resumed(id, kept) => {
+            note_resumed(jobs, &id, kept);
             None
         }
         RenderUpdate::Status(id, status) => {
@@ -896,7 +904,7 @@ fn apply_render_update(
                         .attempt_clock
                         .take()
                         .map(|clock| clock.elapsed().as_millis() as u64);
-                    stats = ended_render_stats(job, success, took_ms, resumable);
+                    stats = ended_render_stats(job, success, took_ms);
                     (codec_label, custom_args) = take_codec(&job.codec, &job.custom_codec_args);
                     if let Some(started) = job.current_attempt.take() {
                         let outcome = if success {
@@ -1098,7 +1106,6 @@ fn spawn_scheduler(
                     &handles.jobs,
                     &handles.render_session,
                     &mut totals,
-                    handles.resumable.is_on(),
                     update,
                 ) {
                     // A HUD pair's two jobs can finish in one pass: the take
@@ -1204,8 +1211,7 @@ fn spawn_scheduler(
                                 output_size_bytes: None,
                                 error: None,
                             };
-                            job.current_attempt = Some(attempt.started_unix_ms);
-                            job.attempt_clock = Some(std::time::Instant::now());
+                            job.begin_attempt(attempt.started_unix_ms);
                             // #1442: the tag the project finds this video by.
                             let clip_tag = take_key(std::path::Path::new(&job.clip.take_folder))
                                 .map(|key| {
@@ -1418,6 +1424,7 @@ async fn scan_and_merge(
 
     let scan_app = app.clone();
     let clip_names = payload.clip_names.clone();
+    let batch_capture_fps = payload.capture_fps;
     let (scanned, gone_folders): (Vec<ScannedTake>, HashSet<String>) =
         crate::messages::spawn_blocking_result(tokio::task::spawn_blocking({
             let dirs = payload.render_directories.clone();
@@ -1469,9 +1476,12 @@ async fn scan_and_merge(
                         // what has no render yet, and Retry queues it again.
                         let finished_output =
                             last_finished_output(&history, &attempt_stream(&clip));
-                        let take_fps = native::hlcr::take_meta::recorded_fps(std::path::Path::new(
-                            &clip.take_folder,
-                        ));
+                        let take_fps = take_rate(
+                            native::hlcr::take_meta::recorded_fps(std::path::Path::new(
+                                &clip.take_folder,
+                            )),
+                            batch_capture_fps,
+                        );
                         ScannedTake {
                             clip,
                             history,

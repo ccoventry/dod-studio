@@ -29,6 +29,7 @@ pub enum RenderUpdate {
     Speed(String, String),                  // (job_id, speed_text)
     Status(String, String),                 // (job_id, status_text)
     OutputPath(String, String),             // (job_id, absolute path to the encoded file)
+    Resumed(String, bool), // (job_id, whether segments an earlier render finished are kept, #2006)
     Finished(String, bool, Option<String>), // (job_id, success, error_log)
 }
 
