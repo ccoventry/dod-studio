@@ -30,7 +30,7 @@ import { matchRescanHighlights } from './rescan_carry.js';
 import { applyCarriedWork, hasWork } from './split_carry.js';
 import { isRangeModified } from './take_index.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
-import { themedConfirm } from './themed_confirm.js';
+import { confirmInTurn } from './themed_confirm_turn.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -133,6 +133,11 @@ export function createReviewLibrary({
   // The writes under way, one after another: a batch that started later must
   // not land before, and then under, an older one.
   let writing = Promise.resolve();
+  // The lookups under way: `read` settles once the library was read and any
+  // question about it is on screen, `done` once that is answered too.
+  const lookups = new Set();
+  // The highlights that got saved marks here, each with its work as it was then.
+  const broughtIn = new WeakMap();
   // Each queued demo's contents keys by path, as of the last sync or load:
   // tells a rescanned demo (same path, same contents) from one just added.
   let queuedKeys = new Map();
@@ -215,10 +220,39 @@ export function createReviewLibrary({
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, saveDelayMs);
     }
-    return arrived.length > 0 ? bringIn(arrived) : Promise.resolve(null);
+    return arrived.length > 0 ? lookUp(arrived) : Promise.resolve(null);
   }
 
-  async function bringIn(demos) {
+  function lookUp(demos) {
+    const lookup = {};
+    lookup.read = new Promise((resolve) => {
+      lookup.done = bringIn(demos, resolve).finally(() => {
+        lookups.delete(lookup);
+        resolve();
+      });
+    });
+    lookups.add(lookup);
+    return lookup.done;
+  }
+
+  /**
+   * Waits for the demos just added to have their saved marks, so nothing is
+   * decided about them before (#1963). Resolves null once they do, or, when
+   * the user is being asked first, `{ answered }`: a promise of the answer.
+   */
+  async function lookedUp() {
+    await Promise.all([...lookups].map((l) => l.read));
+    const asking = [...lookups].map((l) => l.done);
+    return asking.length > 0 ? { answered: Promise.all(asking) } : null;
+  }
+
+  /** Whether a highlight's mark, note and Kill Range are just as the library
+   *  brought them in: nobody has changed them since. */
+  function isBroughtIn(streak) {
+    return broughtIn.has(streak) && broughtIn.get(streak) === workSignature(streak);
+  }
+
+  async function bringIn(demos, onAsking) {
     const keyed = demos.filter(demoKey);
     if (keyed.length === 0) return null;
     let saved;
@@ -235,7 +269,14 @@ export function createReviewLibrary({
       .filter((p) => p.carried.length > 0);
     if (plans.length === 0) return null;
     const highlights = plans.reduce((n, p) => n + p.carried.length, 0);
-    if (hasProjectFile() && !(await ask(plans, highlights))) return { brought: 0, plans };
+    if (hasProjectFile()) {
+      const answer = ask(plans, highlights, () => {
+        const inQueue = new Set(getDemos());
+        return plans.some((p) => inQueue.has(p.demo));
+      });
+      onAsking();
+      if (!(await answer)) return { brought: 0, plans };
+    }
     // Demos that left the queue while the question was open (another session
     // opened) are left out: their marks would go nowhere.
     const stillQueued = new Set(getDemos());
@@ -248,6 +289,7 @@ export function createReviewLibrary({
       applyCarriedWork(previous, still);
       still.forEach((c) => {
         signatures.set(c.to, workSignature(c.to));
+        broughtIn.set(c.to, workSignature(c.to));
         changed.push(c.to);
       });
     });
@@ -257,12 +299,14 @@ export function createReviewLibrary({
     return { brought: changed.length, plans };
   }
 
-  return { sync, noteLoaded, flush };
+  return { sync, noteLoaded, flush, lookedUp, isBroughtIn };
 }
 
-/** Asks before bringing saved marks into an open project. */
-function askToBringIn(plans, highlights) {
-  return themedConfirm(STRINGS.REVIEW.libraryAskMessage(plans.length, highlights), {
+/** Asks before bringing saved marks into an open project, in turn: the same
+ *  scan can ask about identical copies, and a question that was lost would
+ *  hold up every later look for copies (lookedUp). */
+function askToBringIn(plans, highlights, stillWanted) {
+  return confirmInTurn(STRINGS.REVIEW.libraryAskMessage(plans.length, highlights), {
     title: STRINGS.REVIEW.LIBRARY_TITLE,
     confirmLabel: STRINGS.REVIEW.LIBRARY_BRING_IN,
     cancelLabel: STRINGS.REVIEW.LIBRARY_NOT_NOW,
@@ -273,5 +317,5 @@ function askToBringIn(plans, highlights) {
     })),
     footer: STRINGS.REVIEW.LIBRARY_ASK_FOOTER,
     focusConfirm: true,
-  });
+  }, { stillWanted });
 }

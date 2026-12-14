@@ -242,7 +242,7 @@ unsafe fn call_think(_code: Code) {}
 pub fn poll() {
     if !ENABLED.load(Ordering::Relaxed)
         || !SETTING.on()
-        || !engine::hud_frame_driving()
+        || !engine::on_engine_thread()
         || !engine::spectating_a_demo()
     {
         return;

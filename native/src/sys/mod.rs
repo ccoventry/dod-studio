@@ -17,6 +17,8 @@ pub mod disk;
 pub mod engine_build;
 /// Moving a file without replacing one at the new name (#1553).
 pub mod file_move;
+/// Which files are there, asking a drive that is gone only once (#1964).
+pub mod file_presence;
 /// A file's version resource, read without loading it (#1492).
 pub mod file_version;
 /// Every folder scan goes through this walker: it skips junctions and
@@ -26,6 +28,8 @@ pub mod foreground_lock;
 /// The game asks Studio, over the same pipe, for a protocol-48 copy of a
 /// protocol-47 demo (#1549).
 pub mod game_convert_requests;
+/// Every cvar's value, asked from a running game over its cvars pipe (#478).
+pub mod game_cvars;
 /// The game tells Studio, over the same pipe, a demo it plays is damaged
 /// (#1373).
 pub mod game_damage_notices;
@@ -62,6 +66,8 @@ pub mod recycle_bin;
 /// The primary screen's size, for a new install's capture resolution.
 pub mod screen;
 pub mod steam;
+/// Whether a folder is on Google Drive's streaming drive (#1964).
+pub mod streaming_drive;
 /// Which Studio's pipe a game asks, so two Studios don't answer each other's
 /// game (#1235).
 #[cfg(windows)]

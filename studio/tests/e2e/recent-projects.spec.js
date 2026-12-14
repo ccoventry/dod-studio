@@ -193,8 +193,8 @@ test('opening a project says so on the queue\'s line, then while it looks for mi
   await expect.poll(() => page.evaluate(() => typeof window.__release.load)).toBe('function');
   await page.evaluate(() => window.__release.load());
   await expect(line).toHaveText(/^Checking the project's demos are where they were… · 0:0\d$/);
-  // The backend says how many it looks for once the search starts.
-  await page.evaluate(() => window.__mockEmit('missing_demos_search', { missing: 3 }));
+  // The search says how many it looks for once it starts.
+  await page.evaluate(() => window.__onSearch(3));
   await expect(line).toHaveText(/^Looking for 3 missing demos… · 0:0\d$/);
   await expect(bar).toHaveClass(/indeterminate/);
 

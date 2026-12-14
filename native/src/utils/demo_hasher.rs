@@ -45,6 +45,45 @@ pub fn is_same_recording(path: &Path, expected: &str) -> Option<bool> {
     Some(head_is_recording(&head, size, expected))
 }
 
+/// The key texts one recording can be saved under: its file's own, and the one
+/// it has in the other protocol when it has one (see [`is_same_recording`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingKeys {
+    own: String,
+    other: Option<String>,
+}
+
+impl RecordingKeys {
+    /// Whether `key` is this recording's, in either protocol.
+    pub fn are_of(&self, key: &str) -> bool {
+        self.texts().any(|text| text == key)
+    }
+
+    /// Both texts, or the one there is.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.own.as_str()).chain(self.other.as_deref())
+    }
+
+    /// One of the texts, the same whichever protocol the file is in.
+    pub fn shared_name(&self) -> &str {
+        match &self.other {
+            Some(other) if *other < self.own => other,
+            _ => &self.own,
+        }
+    }
+}
+
+/// The [`RecordingKeys`] of the demo at `path`, or `None` when it can't be
+/// read. Reads the first 64 KB.
+pub fn recording_keys(path: &Path) -> Option<RecordingKeys> {
+    let (size, head) = read_head(path)?;
+    Some(RecordingKeys {
+        own: key_text(demo_key_of_head(&head, size)),
+        other: crate::patch::protocol47::with_protocol_swapped(&head)
+            .map(|other| key_text(demo_key_of_head(&other, size))),
+    })
+}
+
 /// The key text the demo at `path` has in the other protocol, and its own:
 /// `(other, own)`. After an in-place conversion (or its Undo) `other` is the
 /// key the file had before, so what is saved under it can follow (#1553).

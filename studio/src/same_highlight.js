@@ -8,7 +8,8 @@
 // kills: each kill's victim and weapon, at the same time on the demo's clock
 // (within KILL_TIME_TOLERANCE_SECONDS). A highlight that holds only part of
 // another's kills, in a row (a copy cut short mid-highlight), is the same
-// highlight too, just less complete.
+// highlight too, just less complete. The two demos must also share enough of
+// them to be one recording (sameRecordingPairs).
 //
 // Same recording type: both POV demos of one recorder, or both HLTV. POV and
 // HLTV of one match are two recordings, never repeats of each other, so they
@@ -31,9 +32,9 @@
 // then the path, so the choice never flips between runs. The others
 // are repeats: Review and Select All skip them, and they stay tickable by hand.
 //
-// Nothing is ever written onto a highlight here. When the two copies were
-// answered differently (Review mark or note), neither is a repeat: both stay,
-// each flagged with the other. When only the repeat was answered, the kept
+// Nothing is ever written onto a highlight here. When both copies have
+// a Review mark or note and they differ, neither is a repeat: both stay, each
+// flagged with the other. When only the repeat was answered, the kept
 // highlight shows that answer, read-only, until the owner answers it.
 //
 // Pure: nothing here touches the page, the disk or the queue.
@@ -42,14 +43,18 @@ import { hasWork } from './split_carry.js';
 import { fileNameOf } from './path_display.js';
 
 /** Seconds two kill times may differ by and still be the same kill. Every
- *  real piece/copy pair agrees to 0.0000 s; two different recordings' lone
- *  look-alike kills were 0.034 s and 0.099 s apart. */
+ *  real piece/copy pair agrees to 0.0000 s. A lone kill of two different
+ *  recordings can look alike closer than this (0.0056 s in a project of 444
+ *  demos, 176 of them HLTV), which is why one is never enough: see
+ *  MIN_SHARED_KILLS and isShortCutOf. studio/scripts/copy_survey.mjs
+ *  measures both. */
 export const KILL_TIME_TOLERANCE_SECONDS = 0.02;
 
 /** Kills two demos must share before they count as one recording, unless
- *  one is named as the other's Split Maps piece. One lone kill with the same
- *  victim, weapon and time in two different matches is unlikely, not
- *  impossible; three is not a coincidence. */
+ *  one is named as the other's Split Maps piece or is a short cut of it
+ *  (isShortCutOf). One lone kill with the same victim, weapon and time in
+ *  two different matches is unlikely, not impossible; three is not a
+ *  coincidence. */
 const MIN_SHARED_KILLS = 3;
 
 /**
@@ -66,7 +71,7 @@ export function recordingKind(demo) {
 }
 
 /** The file name without its folder and `.dem`, lower case. */
-function fileStem(path) {
+export function fileStem(path) {
   return fileNameOf(path).replace(/\.dem$/i, '').toLowerCase();
 }
 
@@ -204,23 +209,65 @@ function containedPairs({ entries, byKill }) {
   return pairs;
 }
 
-/** The demo pairs that are one recording: enough shared kills, or a piece
- *  named as the other's. Keyed by both demos. */
+/** Frames a kill in a short cut may be off the full demo's: cutting a file
+ *  off can drop or add one at its start (2 of 12 test cuts were 1 off). */
+const CUT_FRAME_TOLERANCE = 2;
+
+/** True when each of `inner`'s kills has the very time of `outer`'s, `at`
+ *  on, not just one within the tolerance, and the same frame number (within
+ *  CUT_FRAME_TOLERANCE). */
+function killsExact(inner, outer, at) {
+  return inner.kills.every((kill, i) => {
+    const other = outer.kills[at + i];
+    return kill[1] === other[1] && Math.abs(kill[0] - other[0]) <= CUT_FRAME_TOLERANCE;
+  });
+}
+
+/**
+ * Whether `demo` is a short cut of the demo it shares `shared` with: all its
+ * highlights are in that one, each kill on the same frame and at the same
+ * time to the last digit. Tells a cut too short to share MIN_SHARED_KILLS
+ * (#1963). A cut whose frames were renumbered isn't told, and stays.
+ *
+ * Measured with studio/scripts/copy_survey.mjs (2026-12-09) on two sets:
+ * - a game folder of 478 demos (427 POV by 35 recorders, 51 HLTV; 447
+ *   recordings, since test copies are among them; 26,158 highlight kills):
+ *   the 1,537 kills two copies share are all at exactly the same time, and
+ *   the closest look-alike in two different recordings is 0.108 s and, of
+ *   the 19 within 1 s, 50 frames apart. Among the 21 recorders with several
+ *   demos of one map, who alone could be hit in a POV demo: 0.108 s, 703 frames;
+ * - one player's project of 444 demos (268 POV, 176 HLTV; 428 recordings):
+ *   1,880 shared kills, all exact; 16 look-alikes, the closest 0.0056 s, and
+ *   50 frames apart at least.
+ * So neither has a false match. The rule can only change a demo with 1 or 2
+ * highlight kills: 1 of the 478 and 2 of the 444. It told all 12 cuts made
+ * from demos of the first set, and the two real 100-second cuts #1963 names.
+ */
+function isShortCutOf(demo, shared) {
+  return shared.exact && shared.highlights.size === demo.streaks.length;
+}
+
+/** The demo pairs that are one recording: enough shared kills, a piece
+ *  named as the other's, or a short cut of it. Keyed by both demos. */
 function sameRecordingPairs(pairs) {
   const shared = new Map();
-  pairs.forEach(({ inner, outer }) => {
+  pairs.forEach(({ inner, outer, at }) => {
     if (!shared.has(inner.demo)) shared.set(inner.demo, new Map());
     const row = shared.get(inner.demo);
-    row.set(outer.demo, (row.get(outer.demo) || 0) + inner.streak.kills.length);
+    if (!row.has(outer.demo)) row.set(outer.demo, { kills: 0, highlights: new Set(), exact: true });
+    const entry = row.get(outer.demo);
+    entry.kills += inner.streak.kills.length;
+    entry.highlights.add(inner.streak);
+    entry.exact &&= killsExact(inner.streak, outer.streak, at);
   });
   const accepted = new Map();
   const accept = (a, b) => {
     if (!accepted.has(a)) accepted.set(a, new Set());
     accepted.get(a).add(b);
   };
-  shared.forEach((row, a) => row.forEach((kills, b) => {
-    const back = shared.get(b)?.get(a) || 0;
-    if (Math.max(kills, back) >= MIN_SHARED_KILLS || isSplitPieceOf(a, b) || isSplitPieceOf(b, a)) {
+  shared.forEach((row, a) => row.forEach((entry, b) => {
+    const back = shared.get(b)?.get(a)?.kills || 0;
+    if (Math.max(entry.kills, back) >= MIN_SHARED_KILLS || isSplitPieceOf(a, b) || isSplitPieceOf(b, a) || isShortCutOf(a, entry)) {
       accept(a, b);
       accept(b, a);
     }
@@ -269,42 +316,56 @@ function plays(demo) {
  *  or loses a frame or two, a cut-short copy far more. */
 const SAME_LENGTH_SHARE = 0.01;
 
-/** The length tie-breakers for entries equal on everything before them
- *  (keepOrder): the copies within SAME_LENGTH_SHARE of the longest first, as
- *  one equal tier, then the shorter ones longest first; each tier older file
- *  first, then by path. Measured against the longest rather than pair by
- *  pair, so three near-equal lengths can't chain into an order that depends
- *  on where the sort starts (#1590). */
-function byLengthThenAge(run) {
-  const frames = (e) => e.demo.playback_frames || 0;
+/** The length tie-breakers for items equal on everything before them: the
+ *  copies within SAME_LENGTH_SHARE of the longest first, as one equal tier,
+ *  then the shorter ones longest first; each tier by `tieBreak`, then older
+ *  file first, then by path. Measured against the longest rather than pair
+ *  by pair, so three near-equal lengths can't chain into an order that
+ *  depends on where the sort starts (#1590). */
+function byLengthThenAge(run, demoOf, tieBreak) {
+  const frames = (e) => demoOf(e).playback_frames || 0;
   const longest = Math.max(...run.map(frames));
   const equalToLongest = (e) => longest - frames(e) <= longest * SAME_LENGTH_SHARE;
   return [...run].sort((a, b) => (Number(equalToLongest(b)) - Number(equalToLongest(a)))
     || (equalToLongest(a) ? 0 : frames(b) - frames(a))
-    || (modifiedSecs(a.demo) - modifiedSecs(b.demo))
-    || String(a.demo.path).localeCompare(String(b.demo.path)));
+    || tieBreak(a, b)
+    || (modifiedSecs(demoOf(a)) - modifiedSecs(demoOf(b)))
+    || String(demoOf(a).path).localeCompare(String(demoOf(b).path)));
+}
+
+/** Compares by a yes/no question: the items it is true for come first. */
+export function first(yes) {
+  return (a, b) => Number(yes(b)) - Number(yes(a));
+}
+
+/**
+ * `items` best first: by `beforeLength`, then the longer recording, then
+ * `tieBreak`, the older file and the path (byLengthThenAge). `demoOf(item)`
+ * is the demo an item stands for. Shared by the choice per highlight
+ * (keepOrder) and per demo (covered_demos.js).
+ */
+export function bestFirst(items, beforeLength, { demoOf = (e) => e.demo, tieBreak = () => 0 } = {}) {
+  const sorted = [...items].sort(beforeLength);
+  const ordered = [];
+  for (let from = 0; from < sorted.length;) {
+    let to = from + 1;
+    while (to < sorted.length && beforeLength(sorted[from], sorted[to]) === 0) to += 1;
+    ordered.push(...byLengthThenAge(sorted.slice(from, to), demoOf, tieBreak));
+    from = to;
+  }
+  return ordered;
 }
 
 /** Sorts a group best first (the file's header says why this order). */
 function keepOrder(group) {
   const isPiece = (e) => group.some((o) => o.demo !== e.demo && isSplitPieceOf(e.demo, o.demo));
-  const first = (yes) => (a, b) => Number(yes(b)) - Number(yes(a));
   const byPiece = first(isPiece);
   const byPlaying = first((e) => plays(e.demo));
   const byWork = first((e) => hasWork(e.streak));
-  const beforeLength = (a, b) => (b.streak.kills.length - a.streak.kills.length)
+  return bestFirst(group, (a, b) => (b.streak.kills.length - a.streak.kills.length)
     || byPiece(a, b)
     || byPlaying(a, b)
-    || byWork(a, b);
-  const sorted = [...group].sort(beforeLength);
-  const ordered = [];
-  for (let from = 0; from < sorted.length;) {
-    let to = from + 1;
-    while (to < sorted.length && beforeLength(sorted[from], sorted[to]) === 0) to += 1;
-    ordered.push(...byLengthThenAge(sorted.slice(from, to)));
-    from = to;
-  }
-  return ordered;
+    || byWork(a, b));
 }
 
 /** A highlight's answer for comparing copies: its Review mark and note. */
@@ -314,11 +375,23 @@ function answerOf(streak) {
   return curation || notes ? { curation, notes } : null;
 }
 
-/** True when both copies were answered and the answers differ. */
+/** True when both copies have a mark or note and they differ. */
 export function answeredDifferently(a, b) {
   const x = answerOf(a);
   const y = answerOf(b);
   return !!x && !!y && (x.curation !== y.curation || x.notes !== y.notes);
+}
+
+/**
+ * Every highlight in `demos` another copy of its recording holds whole:
+ * `{ inner, outer, at }`, `inner` and `outer` each `{ demo, streak }` and
+ * `at` where `inner`'s first kill sits among `outer`'s. Two highlights with
+ * the same kills hold each other, so they give two entries.
+ */
+export function heldByCopies(demos) {
+  const pairs = containedPairs(indexKills(demos || []));
+  const sameRecording = sameRecordingPairs(pairs);
+  return pairs.filter(({ inner, outer }) => sameRecording.has(inner.demo, outer.demo));
 }
 
 /**
@@ -327,10 +400,7 @@ export function answeredDifferently(a, b) {
  * findSameHighlights, which depends only on the demos' kills. Changes nothing.
  */
 export function matchCopies(demos) {
-  const index = indexKills(demos || []);
-  const pairs = containedPairs(index);
-  const sameRecording = sameRecordingPairs(pairs);
-  return groupsOf(pairs.filter(({ inner, outer }) => sameRecording.has(inner.demo, outer.demo)));
+  return groupsOf(heldByCopies(demos));
 }
 
 /**
@@ -344,7 +414,7 @@ export function matchCopies(demos) {
  *   used instead, `number` its place in `keptDemo.streaks` (from 1), `at`
  *   where the repeat's first kill sits among the kept one's kills, `piece`
  *   whether the kept demo is a Split Maps piece of the repeat's;
- * - `conflicts` maps both highlights of a pair answered differently to
+ * - `conflicts` maps both highlights of a pair whose marks or notes differ to
  *   `{ otherDemo, other }`; neither is a repeat;
  * - `answeredElsewhere` maps a kept highlight with no answer of its own to
  *   `{ demo, streak, curation, notes }`, the repeat's answer;

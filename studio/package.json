@@ -7,9 +7,13 @@
     "dev": "vite",
     "dev:e2e": "vite --config vite.config.e2e.js --port 5183 --strictPort",
     "build": "vite build",
+    "dev:web": "vite --config vite.config.web.js",
+    "build:web": "vite build --config vite.config.web.js",
+    "preview:web": "vite preview --config vite.config.web.js --base /dod-studio/",
     "preview": "vite preview",
     "tauri": "tauri",
     "test:e2e": "playwright test",
+    "test:web": "playwright test --config playwright.config.web.js",
     "test:unit": "vitest run --dir src",
     "lint": "eslint src"
   },

@@ -236,6 +236,27 @@ export function setSameHighlights(sameHighlights) {
   currentSame = sameHighlights;
 }
 
+// missing_demos.js's line above the table, drawn with the queue, and the
+// Look again button of a missing row (#1964).
+let currentMissingDemos = { draw: () => {}, lookAgainButton: () => null };
+
+/** Sets what shows the queue's missing demos: `draw(demos)` and
+ *  `lookAgainButton(demo)`, an element or null. */
+export function setMissingDemosView(view) {
+  currentMissingDemos = view;
+}
+
+/** A queued demo is at another path now: its row keeps its tick, who recorded
+ *  it and its place under Tracked only, which are all kept by path. */
+export function renameDemoPath(oldPath, newPath) {
+  if (checkedPaths.delete(oldPath)) checkedPaths.add(newPath);
+  if (lookedUpRecorders.has(oldPath)) {
+    lookedUpRecorders.set(newPath, lookedUpRecorders.get(oldPath));
+    if (newPath !== oldPath) lookedUpRecorders.delete(oldPath);
+  }
+  if (quickFilters.keepPath === oldPath) quickFilters.keepPath = newPath;
+}
+
 // demo_groups.js's "Part n/N" badge for a demo kept in a group (#1646).
 let currentGroupBadge = () => null;
 // demo_groups.js's groups, shown as one row each (#1646 part 2):
@@ -481,6 +502,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     quickFilters.keepPath = currentDemos[selectedDemoIdx].path;
   }
   syncTrackedOnlyControl();
+  currentMissingDemos.draw(currentDemos);
 
   const tableBody = document.querySelector('#master-demo-table-body');
   if (!tableBody) return;
@@ -714,7 +736,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     // A match a missing-demo search found and nobody has used yet (on load,
     // one the user left as missing; while open, a file renamed or moved):
     // one click to use it after all.
-    // The two buttons sit under the name, not in the Actions cell: a wider
+    // The buttons sit under the name, not in the Actions cell: a wider
     // Actions column shifted every other column when a row turned missing or
     // came back, and it cannot fit them at 1280 wide (#1513).
     const missingActions = document.createElement('div');
@@ -745,6 +767,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
       });
       missingActions.appendChild(locateBtn);
     }
+    const lookAgainBtn = demo.missing ? currentMissingDemos.lookAgainButton(demo) : null;
+    if (lookAgainBtn) missingActions.appendChild(lookAgainBtn);
     if (missingActions.childElementCount) tdName.appendChild(missingActions);
     tdActions.appendChild(deleteBtn);
 

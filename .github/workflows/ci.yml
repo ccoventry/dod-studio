@@ -298,7 +298,7 @@ jobs:
   # (no Windows code involved), so it adds no wall-clock time; npm is cached
   # the way the e2e job does. Runs on every PR, never skipped: the unit tests
   # are seconds, and several read Rust and web-analyzer files to check a
-  # mirrored constant or copy, so no file area could safely skip them.
+  # mirrored constant or a shared module, so no file area could safely skip them.
   frontend-lint:
     name: Frontend lint
     runs-on: ubuntu-latest
@@ -353,10 +353,11 @@ jobs:
       - name: cargo clippy -D warnings (i686)
         run: cargo clippy -p goldsrc-hooks --target i686-pc-windows-msvc --all-targets --locked -- -D warnings
 
-  # Two things nothing checked before a merge: the web analyzer's wasm build
-  # (only deploy_web.yml built it, after a push to main) and its node tests
-  # (ran nowhere), and the Python that Studio ships in hd-scripts/. Linux,
-  # since neither depends on Windows, and it is the quicker runner.
+  # The web analyzer, built and tested as deploy_web.yml does it (that workflow
+  # only runs after a push to main), and the Python that Studio ships in
+  # hd-scripts/. Linux, since neither depends on Windows, and it is the quicker
+  # runner. The site is tested here rather than in a job of its own because it
+  # needs this job's wasm build.
   web-and-python:
     name: Web analyzer and Python
     needs: changes
@@ -394,24 +395,6 @@ jobs:
       - name: Web analyzer node tests
         run: node --test web-analyzer/tests/export.test.mjs
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-
-      # The same build and bindings step deploy_web.yml runs, so a PR that
-      # would break the deploy fails here instead. A prebuilt wasm-bindgen
-      # (seconds) rather than `cargo install` (minutes); its version must
-      # match Cargo.lock's wasm-bindgen.
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-bindgen@0.2.126
-
-      - name: Build web-analyzer (wasm32, release)
-        run: cargo build -p web-analyzer --target wasm32-unknown-unknown --release --locked
-
-      - name: Generate JS bindings
-        run: wasm-bindgen --target web --out-dir "$RUNNER_TEMP/pkg" target/wasm32-unknown-unknown/release/web_analyzer.wasm
+      # The site as deploy_web.yml builds it: the page draws its report with
+      # Studio's modules (#238), so a change to studio/src alone can break it.
+      - uses: ./.github/actions/build-web-analyzer

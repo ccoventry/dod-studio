@@ -58,6 +58,7 @@ export const SHARED_STRINGS = {
   // ── progress_view.js: what every long job's progress line shares (#951)
   PROGRESS: {
     elapsedSuffix: (clock) => ` · ${clock}`,
+    demoOf: (n, total, status) => `Demo ${n} of ${total}: ${status}`,
   },
   // ── scan_progress.js: what every scan reading demos one by one adds to
   //    its progress line (List Demos, Cache all, the Master Queue scan; #687)

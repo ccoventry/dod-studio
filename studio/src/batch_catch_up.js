@@ -47,6 +47,16 @@ export function isBatchStillRunningInGame() {
   return waitingForGame;
 }
 
+// How many answers from the backend are being marked now, the offer to
+// capture the rest included.
+let applying = 0;
+
+/** Whether a batch from before Studio closed may still name highlights of
+ *  the open queue by id: its demos must stay in it until it is done (#1963). */
+export function isCatchUpPending() {
+  return waitingForGame || applying > 0;
+}
+
 /**
  * Each captured block of `batch` as `{ takeKey, uids, meta, rendered }`, the
  * highlights it covers and whether its clip was rendered. A block can cover several highlights (overlapping ones are
@@ -189,16 +199,22 @@ export function createBatchCatchUp({
   /** Marks every batch, then offers to capture what the newest one with
    *  clips missing never got to: one question, not one per batch. */
   async function applyBatches(batches) {
-    let unfinished = null;
-    for (const batch of batches || []) {
-      const result = await applyBatch(batch);
-      if (result && result.captured < result.total) unfinished = { batch, result };
+    applying += 1;
+    try {
+      let unfinished = null;
+      for (const batch of batches || []) {
+        const result = await applyBatch(batch);
+        if (result && result.captured < result.total) unfinished = { batch, result };
+      }
+      if (unfinished) await resume.offer(unfinished.batch, unfinished.result);
+    } finally {
+      applying -= 1;
     }
-    if (unfinished) await resume.offer(unfinished.batch, unfinished.result);
   }
 
   /** Run once at startup, before any batch of this Studio's own. */
   async function start() {
+    applying += 1;
     // Listening before asking: the game can close between the backend's look
     // and its reply, so the event may come first, and then there is nothing
     // left to wait for.
@@ -222,6 +238,8 @@ export function createBatchCatchUp({
       await applyBatches(found?.batches);
     } catch (err) {
       io.toast(STRINGS.BATCH_CATCH_UP.checkFailed(err), 'error');
+    } finally {
+      applying -= 1;
     }
   }
 

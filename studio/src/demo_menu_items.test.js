@@ -37,12 +37,18 @@ describe('demoMenuItems', () => {
   });
 
   it('dims what needs the file on a missing demo, with the reason, and keeps Locate', () => {
-    const items = demoMenuItems({ name: 'a.dem', missing: true }, { ...fns(), locate() {}, useFound() {} });
+    const items = demoMenuItems({ name: 'a.dem', missing: true }, { ...fns(), locate() {}, lookAgain() {}, useFound() {} });
     const byLabel = Object.fromEntries(items.filter((i) => i && !i.separator).map((i) => [i.label, i]));
     expect(byLabel['Launch Preview'].disabled).toMatch(/missing/);
     expect(byLabel['Open Folder in Explorer'].disabled).toMatch(/missing/);
     expect(byLabel['Locate demo...'].disabled).toBeFalsy();
+    expect(byLabel['Look again'].disabled).toBeFalsy();
     expect(byLabel['Use found copy'].disabled).toBeFalsy();
     expect(byLabel['Copy Path'].disabled).toBeFalsy();
+  });
+
+  it('dims Look again with the reason while a look runs', () => {
+    const items = demoMenuItems({ name: 'a.dem', missing: true }, { ...fns(), lookAgain() {}, lookBlocked: 'already looking' });
+    expect(items.find((i) => i?.label === 'Look again').disabled).toBe('already looking');
   });
 });

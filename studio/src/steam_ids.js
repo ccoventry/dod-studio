@@ -1,5 +1,5 @@
 // The three ways a SteamID is written (#536), from a player's SteamID64.
-// Pure arithmetic, no DOM, so the web analyzer can copy it as is.
+// Pure arithmetic, no DOM; the web analyzer shares it (#238).
 
 // SteamID64 of account 0 in the public universe: individual type, desktop
 // instance. A real player's id is this plus their 32-bit account number.

@@ -163,8 +163,26 @@ describe('findSameHighlights', () => {
     expect(repeats.get(patched.streaks[0]).piece).toBe(false);
   });
 
+  it('takes a cut too short to share three kills when its kills are exactly the full demo\'s (#1963)', () => {
+    const full = piece('full.dem');
+    const cut = piece('cut.dem', [highlight(KILLS[0])]);
+    const result = findSameHighlights([full, cut]);
+    expect(result.repeats.get(cut.streaks[0])?.keptDemo ?? result.repeats.get(full.streaks[0])?.keptDemo).toBeDefined();
+    cut.streaks[0].kills[0][0] += 1;
+    expect(findSameHighlights([full, cut]).repeats.size).toBe(1);
+    cut.streaks[0].kills[0][0] += 5;
+    expect(findSameHighlights([full, cut]).repeats.size).toBe(0);
+  });
+
+  it('does not take a demo as a short cut when one of its highlights is not in the other', () => {
+    const full = piece('full.dem');
+    const other = piece('other.dem', [highlight(KILLS[0]), highlight([[300, 'K98', 'Manner']])]);
+    expect(findSameHighlights([full, other]).repeats.size).toBe(0);
+  });
+
   it('does not take one shared lone kill between two demos as the same recording', () => {
-    const a = piece('match-a.dem', [highlight([KILLS[0][0]])]);
+    // A hundredth of a second off: near enough for a long copy, not for a lone kill.
+    const a = piece('match-a.dem', [highlight([[KILLS[0][0][0] + 0.01, 'Colt', 'Manner']])]);
     const b = piece('match-b.dem', [highlight([KILLS[0][0]]), highlight([[900, 'K98', 'x']])]);
     expect(findSameHighlights([a, b]).repeats.size).toBe(0);
   });

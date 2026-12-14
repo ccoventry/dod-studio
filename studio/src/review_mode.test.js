@@ -221,3 +221,41 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
     expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
   });
 });
+
+describe('isReviewing (#1963)', () => {
+  async function start(settleMissingDemos) {
+    listen.mockClear();
+    const bridge = await import('./ipc_bridge.js');
+    bridge.startHighlightReview.mockReset();
+    let sent;
+    bridge.startHighlightReview.mockImplementation(() => new Promise((resolve) => { sent = () => resolve({ count: 1, launched: true }); }));
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const list = [{ path: 'a.dem', streaks: [{ player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], viewdemo_times: [1, 2, 3] }] }];
+    globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? { addEventListener: vi.fn(), disabled: false } : null) };
+    const mode = initReviewMode({
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => '',
+      leaveOutMissingWads: async () => new Set(), settleMissingDemos,
+    });
+    expect(mode.isReviewing()).toBe(false);
+    const done = mode.startReview(['a.dem'], { covers: 'all' });
+    return { mode, done, sent: () => sent?.(), isSent: () => !!sent, onEvent: listen.mock.calls.find(([name]) => name === 'review_event')[1] };
+  }
+
+  it('is true from the click, through the game\'s start, until the review ends', async () => {
+    const t = await start(async () => ({ ok: true, touched: false, dropped: new Set() }));
+    expect(t.mode.isReviewing()).toBe(true);
+    await vi.waitFor(() => expect(t.isSent()).toBe(true));
+    expect(t.mode.isReviewing()).toBe(true);
+    t.sent();
+    await t.done;
+    expect(t.mode.isReviewing()).toBe(true);
+    t.onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
+    expect(t.mode.isReviewing()).toBe(false);
+  });
+
+  it('is false again when the review was never sent', async () => {
+    const t = await start(async () => ({ ok: false, touched: false, dropped: new Set() }));
+    await t.done;
+    expect(t.mode.isReviewing()).toBe(false);
+  });
+});

@@ -41,9 +41,11 @@ const scanParses = parseClock();
  *   from queue_match_groups.js, run after a scan so {match} and {half}
  *   know the new demos (#685), as the last step on the scan's bar (#951),
  *   and getTakeIndex() the project's take index,
- *   whose uids follow a rescanned highlight's work (rescan_carry.js).
- *   Scans run one at a time, so regroupMatches, which runs inside a scan's
- *   turn, must never start a scan and wait for it.
+ *   whose uids follow a rescanned highlight's work (rescan_carry.js), and
+ *   settleCopies(added, options) queue_covered_demos.js's settleAdded, and
+ *   noteSaved() project_session.js's, for a scan that changed nothing (#1963).
+ *   Scans run one at a time, so regroupMatches and settleCopies, which run
+ *   inside a scan's turn, must never start a scan and wait for it.
  */
 export function createQueueScan({
   getDemos,
@@ -58,6 +60,8 @@ export function createQueueScan({
   persistAppSettings,
   regroupMatches = () => {},
   getTakeIndex = () => ({}),
+  settleCopies = async () => ({ leftOut: [], replaced: [] }),
+  noteSaved = () => () => {},
 }) {
   // ── scan_progress event listener (registered once on load) ────────────────
   // Cancel was clicked and the scan hasn't said it stopped yet: the status
@@ -158,6 +162,10 @@ export function createQueueScan({
   // `pickedFiles`: the paths are files the user picked one by one (+ Add
   // Demo Files), so a copy of a queued demo is offered in its place rather
   // than only skipped (#21).
+  // `leaveOutCopies`: the user is adding these, so a demo whose highlights
+  // are all in another copy in the project gets no row, and one it covers is
+  // replaced (#1963). Off for a scan that needs the rows it asked for (a
+  // split's pieces, a repaired demo, a rescan, the game's own review).
   // `within`: the scan is a step of a bigger job on the queue's line (a
   // split's, queue_split.js), as a queue_progress.js place; it draws there
   // and leaves the job's end to its owner. Otherwise it is its own job.
@@ -199,7 +207,7 @@ export function createQueueScan({
 
   // `onScanId(id)` tells the caller which scan it is waiting for, so it can
   // tell that scan's progress events from any other's.
-  async function runScan(pathsToScan, { pickedFiles = false, within = null, onScanId = null } = {}) {
+  async function runScan(pathsToScan, { pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null } = {}) {
     const failed = { ok: false, addedNothingCancelled: false, copies: [], pickedFiles };
     cancelling = false;
 
@@ -269,6 +277,7 @@ export function createQueueScan({
       // "Add Demo Files" click to report hundreds of demos.)
       const indexByPath = new Map(getDemos().map((d, i) => [d.path, i]));
       const rescans = [];
+      const addedDemos = [];
       newlyScanned.forEach((demo) => {
         const existingIdx = indexByPath.get(demo.path);
         if (existingIdx !== undefined) {
@@ -284,6 +293,7 @@ export function createQueueScan({
         } else {
           indexByPath.set(demo.path, getDemos().length);
           getDemos().push(demo);
+          addedDemos.push(demo);
         }
       });
       logFrontendEvent(scanEndLogLine({
@@ -305,14 +315,24 @@ export function createQueueScan({
       // footer is also updated on the Complete scan_progress event, but set
       // it here in case the event arrives before renderMasterList finishes.
       updateDemoFooter(getDemos());
+      // Noted before the scan's own mark, which goes again when every demo it
+      // added turns out to be a copy; a demo scanned again is a change.
+      const takeBack = rescans.length === 0 ? noteSaved() : () => {};
       if (newlyScanned.length > 0) markProjectDirty();
-      if (cancelled) showToast(STRINGS.MAIN.scanCancelledToast(newlyScanned.length), 'info');
+      // After markProjectDirty, which has the review library look up the new
+      // demos' saved marks: those move with the rest of a demo's work.
+      const { leftOut, replaced } = leaveOutCopies && addedDemos.length > 0
+        ? await leaveCopiesOut(addedDemos, place, (marks) => takeBack(marks + 1))
+        : { leftOut: [], replaced: [] };
+      if (cancelled) showToast(STRINGS.MAIN.scanCancelledToast(newlyScanned.length - leftOut.length), 'info');
       else showToast(STRINGS.MAIN.scanCompleteToast(newlyScanned.length, unchanged), 'success');
       if (carryReport.toast) showToast(carryReport.toast.text, carryReport.toast.type, 10000);
       // The backend wrote the activity log's line (#531).
       if (outcome.cap?.depth || outcome.cap?.entries) showToast(STRINGS.MAIN.scanCapToast(outcome.cap), 'warning', 12000);
-      const selectedDemoIdx = newlyScanned.length > 0
-        ? getDemos().indexOf(newlyScanned[0])
+      // The first demo scanned, or the copy that stands in for it.
+      const firstScanned = leftOut.find((p) => p.demo === newlyScanned[0])?.keepers[0] ?? newlyScanned[0];
+      const selectedDemoIdx = firstScanned
+        ? getDemos().indexOf(firstScanned)
         : (getDemos().length > 0 ? 0 : null);
       setSelectedDemoIdx(selectedDemoIdx);
       // renderMasterList calls this with (null, null) whenever the queue is
@@ -326,7 +346,7 @@ export function createQueueScan({
       // after the scan rather than inside it. Not awaited: the queue is already
       // usable, and a demo whose map is missing is still worth listing.
       refreshMapWarnings(
-        newlyScanned.map((d) => d.path),
+        newlyScanned.filter((d) => getDemos().includes(d)).map((d) => d.path),
         document.querySelector('#hl-path-input')?.value?.trim() || ''
       );
       refreshTeamsPane();
@@ -337,10 +357,12 @@ export function createQueueScan({
       if (newlyScanned.length > 0) await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
       if (!cancelled) rememberLastRun(foldersKey, mine.foldersSeen);
       const seconds = durationTextMs(Date.now() - startedAt);
-      const added = newlyScanned.length - rescans.length;
+      const added = addedDemos.length - leftOut.length;
       endLine = (cancelled
-        ? STRINGS.MAIN.scanCancelledLine(seconds, newlyScanned.length)
-        : STRINGS.MAIN.scanDoneLine(seconds, { added, rescanned: rescans.length, unchanged }))
+        ? STRINGS.MAIN.scanCancelledLine(seconds, newlyScanned.length - leftOut.length)
+        : STRINGS.MAIN.scanDoneLine(seconds, {
+          added, rescanned: rescans.length, unchanged, leftOut: leftOut.length, replaced: replaced.length,
+        }))
         + STRINGS.MAIN.skippedStatusSuffix(Number(outcome.skipped) || 0);
       progress.end(job, endLine);
       if (keptOriginals.length > 0) {
@@ -348,7 +370,9 @@ export function createQueueScan({
           name: fileNameOf(c.path), partner: fileNameOf(c.same_as), queued: Boolean(c.queued),
         }))), 'info', 12000);
       }
-      return { ok: true, addedNothingCancelled, copies, pickedFiles };
+      const { offered, orphaned } = splitByQueuedOriginal(copies);
+      if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));
+      return { ok: true, addedNothingCancelled, copies: offered, pickedFiles };
     } catch (err) {
       console.error("Error scanning directories:", err);
       logFrontendEvent(scanFailedLogLine(Date.now() - startedAt, err));
@@ -368,6 +392,31 @@ export function createQueueScan({
     }
   }
 
+  // The scan's demos are in the queue whatever happens here: a failure
+  // leaves the copies as rows and is logged, never the scan's own error.
+  async function leaveCopiesOut(addedDemos, place, takeBackMarks) {
+    progress.show(place.job, placed(nest(place, SCAN_STEPS.grouping), {
+      text: STRINGS.COVERED_DEMOS.LOOKING, pct: 0, indeterminate: false,
+    }));
+    try {
+      return await settleCopies(addedDemos, { takeBackMarks });
+    } catch (err) {
+      logFrontendEvent(STRINGS.COVERED_DEMOS.failedLog(err));
+      return { leftOut: [], replaced: [] };
+    }
+  }
+
+  // The identical copies whose demo still has a row (`offered`), and those
+  // whose demo was just left out or replaced (`orphaned`, #1963), which have
+  // no row to be offered in the place of.
+  function splitByQueuedOriginal(copies) {
+    const queued = new Set(getDemos().map((d) => d.path));
+    return {
+      offered: copies.filter((c) => queued.has(c.sameAs.path)),
+      orphaned: copies.filter((c) => !queued.has(c.sameAs.path)),
+    };
+  }
+
   // Native Demo Files Ingestion (+ Add Demo Files)
   const addFilesBtn = document.querySelector('#add-files-btn');
   if (addFilesBtn) {
@@ -383,7 +432,7 @@ export function createQueueScan({
           const files = Array.isArray(selected) ? selected : [selected];
           // Files aren't remembered in the pinned-folder list (only folders
           // are); the scan itself adds them to the queue and the project.
-          await triggerAutoScan(files, { pickedFiles: true });
+          await triggerAutoScan(files, { pickedFiles: true, leaveOutCopies: true });
         }
       } catch (err) {
         console.error("Error opening demo files dialog:", err);
@@ -400,7 +449,7 @@ export function createQueueScan({
     // (#533): pinning is the user's own choice. A folder that turned out
     // not to exist, or a scan cancelled before it added anything (a drive
     // root the user gave up on), is not remembered.
-    const { ok, addedNothingCancelled } = await scanFor([folder]);
+    const { ok, addedNothingCancelled } = await scanFor([folder], { leaveOutCopies: true });
     if (ok && !addedNothingCancelled) await rememberRecentFolder(folder);
   }
 
@@ -427,7 +476,7 @@ export function createQueueScan({
   // a copy of a queued demo is offered in its place (#477); the folders go
   // into Recent like + Add Folder's.
   async function addDroppedPaths(files, folders) {
-    const { ok, addedNothingCancelled } = await scanFor([...files, ...folders], { pickedFiles: files.length > 0 });
+    const { ok, addedNothingCancelled } = await scanFor([...files, ...folders], { pickedFiles: files.length > 0, leaveOutCopies: true });
     if (!ok || addedNothingCancelled) return;
     // Last to first, so the first folder dropped ends up on top of Recent.
     for (const folder of [...folders].reverse()) await rememberRecentFolder(folder);

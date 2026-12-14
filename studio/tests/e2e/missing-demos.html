@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<!--
+  Harness for the queue's missing demos (#1964): the line above the table,
+  Look again, and Locate… offering the others. The real master_pane.js,
+  project_demos.js, missing_demos.js and demo_context_menu.js, wired as
+  main.js wires them. window.__disk is the set of files that are there,
+  window.__moved maps a gone path to where locate_missing_demos finds it,
+  window.__picked is what Locate… picks, and window.__hold, when set, is a
+  promise the disk checks wait for. window.__recorder(i) is who the queue says
+  recorded demo i, and echo.dem, which is there, is the one tracked demo.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>missing demos test harness</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <input id="demo-search-input" />
+  <label><input type="checkbox" id="master-tracked-only-cb" />Tracked only</label>
+  <div><span id="scan-spinner" class="spinner" style="display: none;"></span><span id="scan-status">Ready</span></div>
+  <div id="missing-demos-line" class="missing-demos-line" hidden></div>
+  <table id="master-demo-table">
+    <thead><tr><th><div id="status-count-legend"></div></th><th><div id="review-count-legend"></div></th></tr></thead>
+    <tbody id="master-demo-table-body"></tbody>
+  </table>
+
+  <script type="module">
+    import { initMasterPane, renderMasterList, renameDemoPath, getCheckedDemoPaths, queueRecorderOf } from '/src/master_pane.js';
+    import { startDemoContextMenu } from '/src/demo_context_menu.js';
+    import { createProjectDemos } from '/src/project_demos.js';
+    import { createMissingDemos } from '/src/missing_demos.js';
+
+    const demos = ['alpha', 'bravo', 'charlie', 'delta'].map((n) => ({
+      name: `${n}.dem`, path: `G:/cloud/${n}.dem`, file_key: `k-${n}`, is_pov: true, local_player_index: 0, streaks: [],
+    }));
+    window.__addTracked = () => {
+      demos.push({ name: 'echo.dem', path: 'G:/cloud/echo.dem', file_key: 'k-echo', is_pov: true, recorder_id: null, streaks: [{ kill_count: 1, notes: 'kept', status: 'None' }] });
+      window.__disk.add('G:/cloud/echo.dem');
+      draw();
+    };
+    window.__recorder = (i) => queueRecorderOf(demos[i]);
+    window.__demos = demos;
+    window.__checked = getCheckedDemoPaths;
+    window.__disk = new Set();
+    window.__moved = {};
+    window.__hold = null;
+    window.__mockInvokeHandlers = {
+      ...window.__mockInvokeHandlers,
+      files_exist: async ({ paths }) => { await window.__hold; return paths.map((p) => window.__disk.has(p)); },
+      match_demo_files: ({ files }) => files.map(() => 'same'),
+      locate_missing_demos: async ({ demos: asked }) => {
+        await window.__hold;
+        return asked
+          .filter((d) => !window.__disk.has(d.path))
+          .map((d) => ({ path: d.path, candidate: window.__moved[d.path] || null }));
+      },
+      'plugin:dialog|open': () => window.__picked,
+    };
+    const draw = () => renderMasterList(demos, null, () => {});
+    window.__draw = draw;
+    const projectDemos = createProjectDemos({
+      getDemos: () => demos,
+      getTakeIndex: () => ({}),
+      getScanPaths: () => [],
+      refreshQueue: draw,
+      scan: async () => {},
+      removeDemo: () => {},
+      renameDemoPath,
+      offerOthers: (moved) => offerOthers(moved),
+    });
+    const { ensurePresent, offerOthers } = createMissingDemos({ getDemos: () => demos, projectDemos, refreshQueue: draw });
+    initMasterPane(() => null, null, projectDemos.locateDemoByHand, (demo) => projectDemos.useFoundCopies([demo]), null);
+    startDemoContextMenu({ startReview: () => {}, ensureDemoFiles: ensurePresent });
+    draw();
+    window.__markAllMissing = async () => { await projectDemos.markDemosGone(demos); draw(); };
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

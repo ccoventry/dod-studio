@@ -162,9 +162,6 @@ export async function estimateRescan(paths) {
     });
 }
 
-// Which of a loaded project's demos are missing, and a moved copy of each if
-// one with the same file key turns up in `searchDirs` (#21). Resolves
-// `[{ path, candidate }]`; quiet on failure, since the project itself loaded.
 // Paths of the demos whose file no longer matches its saved key (#21).
 // Empty when the check itself fails, so a broken check never blocks a batch.
 // `onProgress({ done, total })` gets `changed_demos_progress` while it reads
@@ -184,11 +181,62 @@ export async function changedDemos(demos, onProgress = null) {
   }
 }
 
-export async function locateMissingDemos(demos, searchDirs) {
-  return invoke("locate_missing_demos", { demos, searchDirs })
+// The same check for a caller that takes demos out of the queue on the answer
+// (#1963), so it errs the other way: a file that can't be read counts as
+// changed, and it resolves null when the check itself fails.
+export async function demosNotAsScanned(demos) {
+  return invoke("changed_demos", { demos, unreadableToo: true })
     .catch((err) => {
-      console.error("IPC Execution Error (locate_missing_demos):", err);
-      return [];
+      console.error("IPC Execution Error (changed_demos, unreadable too):", err);
+      return null;
+    });
+}
+
+// Tells one missing-demo search's events from another's: two can run at once
+// (a project opened during a look).
+let lastSearchId = 0;
+
+/** Which of `demos` (`{ path, file_key }`) are missing, each with the file in
+ *  `searchDirs` that is the same demo, if one is. `taken` are the files the
+ *  queue's rows use, never offered; `moved` (`{ from, to }`) is a demo just
+ *  located, whose neighbours are looked for at the same place first (#1964).
+ *  `onSearch(missing)` is told once that some are missing and are searched
+ *  for, `onSamePlace({ done, total })` how far the look at the same place is.
+ *  `null` when the check itself failed, which is not "none are missing". */
+export async function locateMissingDemos(demos, searchDirs, {
+  taken = [], moved = null, onSearch = null, onSamePlace = null,
+} = {}) {
+  lastSearchId += 1;
+  const searchId = lastSearchId;
+  const follow = (event, tell) => tell && listen(event, ({ payload }) => {
+    if (payload.id === searchId) tell(payload);
+  }).catch((err) => {
+    // The search runs all the same, without its progress.
+    console.error(`Failed to listen to ${event}:`, err);
+    return null;
+  });
+  const unlisten = await Promise.all([
+    follow('missing_demos_search', onSearch && (({ missing }) => onSearch(missing))),
+    follow('missing_demos_same_place', onSamePlace && (({ done, total }) => onSamePlace({ done, total }))),
+  ]);
+  try {
+    return await invoke("locate_missing_demos", { demos, searchDirs, taken, moved, searchId })
+      .catch((err) => {
+        console.error("IPC Execution Error (locate_missing_demos):", err);
+        return null;
+      });
+  } finally {
+    unlisten.forEach((stop) => stop?.());
+  }
+}
+
+/** One `'same'`, `'different'` or `'unreadable'` per `{ path, file_key }`:
+ *  whether the file is the demo with that key. `null` when the check failed. */
+export async function matchDemoFiles(files) {
+  return invoke("match_demo_files", { files })
+    .catch((err) => {
+      console.error("IPC Execution Error (match_demo_files):", err);
+      return null;
     });
 }
 
@@ -336,6 +384,25 @@ export async function scanGameConfigs(
       console.error("IPC Execution Error (scan_game_configs):", err);
       return { unseen: [], conflicts: [], asymmetric: [], custom: [], bannedInit: [], bannedScheduled: [], tooLongInit: [], tooLongScheduled: [], decalDefaultRing: null, decalFlushIsNoop: false, noopInit: [], filteredInit: [], filteredScheduled: [], filterApplies: false, missingExec: [], configCfgWritable: false };
     });
+}
+
+/**
+ * Every setting, its value and where it came from (#478): live from the
+ * game when one Studio started is open, else from the config files. Takes
+ * the same request as `scanGameConfigs`. Rejects with the error text.
+ */
+export async function settingValues(gamePath, initCommands = [], customCommands = [], context = {}) {
+  return invoke('setting_values', {
+    gamePath,
+    initCommands,
+    customCommands,
+    captureFps: context.captureFps ?? null,
+    decalFlush: context.decalFlush ?? null,
+    hookRunsBatch: context.hookRunsBatch ?? null,
+  }).catch((err) => {
+    console.error('IPC Execution Error (setting_values):', err);
+    throw err;
+  });
 }
 
 export async function validatePaths(hlaePath, hlPath) {
@@ -1529,10 +1596,11 @@ export async function indexDemoPlayers(paths, requestId, lane) {
 
 /** Sorts a folder's demos for the player read without opening any (#992):
  *  `found` (players already cached, with them), `to_read`, and `in_cloud`
- *  (no cache entry, on a cloud drive: reading one downloads it). Null on
+ *  (no cache entry, on a cloud drive: reading one could download it). With
+ *  `logDrives`, the activity log says which drives those are on. Null on
  *  failure, so the caller reads every demo as before. */
-export async function lookupDemoPlayers(paths) {
-  return invoke("lookup_demo_players", { paths })
+export async function lookupDemoPlayers(paths, { logDrives }) {
+  return invoke("lookup_demo_players", { paths, logDrives })
     .catch((err) => {
       console.error("IPC Execution Error (lookup_demo_players):", err);
       return null;

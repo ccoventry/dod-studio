@@ -12,6 +12,12 @@ describe('mergedNotes', () => {
     expect(mergedNotes('note A', 'note B')).toBe('note A / note B');
     expect(mergedNotes('', undefined)).toBe('');
   });
+
+  it('does not join a note again that was joined before, only one that merely starts alike (#1963)', () => {
+    expect(mergedNotes('note A / note B', 'note A')).toBe('note A / note B');
+    expect(mergedNotes('note B', 'note A / note B')).toBe('note A / note B');
+    expect(mergedNotes('note AB', 'note A')).toBe('note AB / note A');
+  });
 });
 
 describe('applyAnswerToOtherCopy', () => {

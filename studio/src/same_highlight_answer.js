@@ -7,14 +7,22 @@
 
 import { setCuration } from './take_index.js';
 
+const NOTE_SEPARATOR = ' / ';
+
 /** Two notes as one: either alone, one copy of the same note, or both
- *  joined, so pressing the button never loses a note. */
+ *  joined, so pressing the button never loses a note. A note that already
+ *  holds the other, joined earlier, is kept as it is. */
 export function mergedNotes(a, b) {
   const x = (a || '').trim();
   const y = (b || '').trim();
-  if (!x || x === y) return y || x;
-  if (!y) return x;
-  return `${x} / ${y}`;
+  if (!y || holdsNote(x, y)) return x;
+  if (!x || holdsNote(y, x)) return y;
+  return `${x}${NOTE_SEPARATOR}${y}`;
+}
+
+/** Whether `note` is `part`, or has it as one of the notes joined into it. */
+function holdsNote(note, part) {
+  return `${NOTE_SEPARATOR}${note}${NOTE_SEPARATOR}`.includes(`${NOTE_SEPARATOR}${part}${NOTE_SEPARATOR}`);
 }
 
 /** What a highlight held before the button, for Undo. */
