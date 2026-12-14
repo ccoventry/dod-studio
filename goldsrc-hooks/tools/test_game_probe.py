@@ -96,8 +96,24 @@ class HookLogPathTests(unittest.TestCase):
     def test_unset_or_empty_keeps_the_default_folder(self):
         with mock.patch.dict(game_probe.os.environ):
             game_probe.os.environ.pop("DOD_STUDIO_LOG_DIR", None)
+            game_probe.os.environ.pop("DOD_STUDIO_DATA_DIR", None)
             self.assertEqual(game_probe.hook_log_path().parent, game_probe.APPDATA / "logs")
-        with mock.patch.dict(game_probe.os.environ, {"DOD_STUDIO_LOG_DIR": ""}):
+        with mock.patch.dict(game_probe.os.environ, {"DOD_STUDIO_LOG_DIR": "", "DOD_STUDIO_DATA_DIR": ""}):
+            self.assertEqual(game_probe.hook_log_path().parent, game_probe.APPDATA / "logs")
+
+    def test_the_data_folder_variable_moves_the_log_when_no_log_dir_is_set(self):
+        # #1923: the hook logs into the data folder it was given.
+        env = {"DOD_STUDIO_LOG_DIR": "", "DOD_STUDIO_DATA_DIR": "G:/tests/live/dod-studio"}
+        with mock.patch.dict(game_probe.os.environ, env):
+            self.assertEqual(game_probe.hook_log_path().parent,
+                             game_probe.Path("G:/tests/live/dod-studio") / "logs")
+        env["DOD_STUDIO_LOG_DIR"] = "/tests/run1"
+        with mock.patch.dict(game_probe.os.environ, env):
+            self.assertEqual(game_probe.hook_log_path().parent, game_probe.Path("/tests/run1"))
+
+    def test_a_relative_data_folder_is_ignored_as_the_hook_ignores_it(self):
+        env = {"DOD_STUDIO_LOG_DIR": "", "DOD_STUDIO_DATA_DIR": "live/dod-studio"}
+        with mock.patch.dict(game_probe.os.environ, env):
             self.assertEqual(game_probe.hook_log_path().parent, game_probe.APPDATA / "logs")
 
 

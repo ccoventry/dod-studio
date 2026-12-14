@@ -108,7 +108,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 # The probe drives the game through Win32 and only runs on Windows; these are
 # kept behind the check so its unit tests import on CI's Linux runner (#1780).
@@ -233,12 +233,23 @@ class Tail:
             return f.read().decode("utf-8", "replace")
 
 
+def hook_data_dir(env=os.environ):
+    """The hook's data folder, as `goldsrc-hooks/src/data_folder.rs` resolves it:
+    `DOD_STUDIO_DATA_DIR` when it is a full Windows path (#1923), else
+    %APPDATA%\\dod-studio."""
+    passed = env.get("DOD_STUDIO_DATA_DIR")
+    if passed and PureWindowsPath(passed).is_absolute():
+        return Path(passed)
+    return APPDATA
+
+
 def hook_log_path():
     """The hook's log for today. `DOD_STUDIO_LOG_DIR`, which the launched game inherits,
     moves it (and the hang reporter's dumps) out of the user's own logs folder, as
-    `goldsrc-hooks/src/debug.rs` does, so a test run's output stays in its test folder."""
+    `goldsrc-hooks/src/debug.rs` does, so a test run's output stays in its test folder.
+    Without it the log is in the hook's data folder (`hook_data_dir`)."""
     redirected = os.environ.get("DOD_STUDIO_LOG_DIR")
-    folder = Path(redirected) if redirected else APPDATA / "logs"
+    folder = Path(redirected) if redirected else hook_data_dir() / "logs"
     return folder / f"dodstudio_goldsrc_hooks_{datetime.now():%Y%m%d}.log"
 
 
