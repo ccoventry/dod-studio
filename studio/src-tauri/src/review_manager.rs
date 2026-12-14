@@ -166,6 +166,7 @@ fn listen(app: &AppHandle, pid: u32) {
                 EVENT,
                 native::review_queue::ReviewEvent::Ended {
                     reason: "closed".to_string(),
+                    demo: None,
                 },
             );
             return;
@@ -183,6 +184,7 @@ fn listen(app: &AppHandle, pid: u32) {
                 native::log_markdown(&crate::messages::review::answer_line(line.trim()));
                 // A copy's answer goes to its original's row (#1549, #207).
                 let event = crate::review_copies::answered(event);
+                log_load_timeout(&event);
                 let ended = matches!(event, native::review_queue::ReviewEvent::Ended { .. });
                 if ended {
                     crate::review_copies::ended();
@@ -193,6 +195,19 @@ fn listen(app: &AppHandle, pid: u32) {
                 }
             }
         }
+    }
+}
+
+/// Says in the activity log, in plain words, why the game ended a review
+/// whose demo took too long to load (#1994); the raw line is logged too.
+fn log_load_timeout(event: &native::review_queue::ReviewEvent) {
+    if let native::review_queue::ReviewEvent::Ended {
+        reason,
+        demo: Some(demo),
+    } = event
+        && reason == native::review_queue::LOAD_TIMEOUT_REASON
+    {
+        native::log_markdown(&crate::messages::review::load_timed_out(demo));
     }
 }
 

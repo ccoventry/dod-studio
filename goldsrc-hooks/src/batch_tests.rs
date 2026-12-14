@@ -1,10 +1,31 @@
 use super::*;
+use crate::fast_load::Pace;
 
 fn file(lines: &[&str]) -> String {
     std::iter::once(HEADER)
         .chain(lines.iter().copied())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[test]
+fn a_batch_demo_never_seen_loading_is_skipped_with_nothing_stopped() {
+    use crate::review_load::{NEVER_STARTED, PLAYER_UNREAD};
+    for pace in [Pace::Fast, Pace::SettingOff, Pace::NotPatched] {
+        assert_eq!(timed_out(false, true, pace), (NEVER_STARTED, false));
+        assert_eq!(timed_out(false, false, pace), (PLAYER_UNREAD, false));
+    }
+    // Seen loading: the load is stopped, then the demo skipped (#1994).
+    assert_eq!(timed_out(true, true, Pace::Fast), (LOAD_TIMEOUT_SKIP, true));
+}
+
+#[test]
+fn a_batch_demo_stopped_while_fast_load_is_off_names_it_as_the_cause() {
+    // Still stopped and skipped: Studio's watchdog would end the whole batch.
+    let (why, stop) = timed_out(true, true, Pace::SettingOff);
+    assert!(stop);
+    assert!(why.contains("ds_demo_fast_load is 0"), "{why}");
+    assert!(!why.contains("cloud drive"), "{why}");
 }
 
 #[test]
@@ -267,4 +288,12 @@ fn next_stops_the_frame_at_the_demo_end() {
     let e = entries(&["at\t1\ta", "next\t2", "at\t3\tafter"]);
     let mut cursor = Cursor { next: 0 };
     assert_eq!(cursor.due(&e, 5.0), (vec!["a".to_string()], Then::Next));
+}
+
+#[test]
+fn a_batch_demo_stopped_on_a_build_without_fast_loading_says_so() {
+    let (why, stop) = timed_out(true, true, Pace::NotPatched);
+    assert!(stop);
+    assert!(why.contains("fast loading isn't available"), "{why}");
+    assert!(!why.contains("cloud drive"), "{why}");
 }

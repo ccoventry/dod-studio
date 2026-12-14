@@ -746,6 +746,9 @@ export const CAPTURE_CONFIG_STRINGS = {
     RUNNING_HOOK: 'Hook DLL in the game',
     STUDIO_HOOK: 'Hook DLL DoD Studio is set to',
     hookLine: ({ hook_dll, hook_build }) => `${hook_dll} (${hook_build ? `build ${hook_build}` : 'no build id'})`,
+    // The hook's data folder rows (#1923): where each side keeps the hook's files.
+    RUNNING_DATA: "The game's hook files",
+    STUDIO_DATA: "DoD Studio's hook files",
     // Beside Start Capture Batch when the user kept the running game.
     BATCH_NOT_STARTED_STATUS: 'Status: Not started — Day of Defeat is running with other launch settings.',
     /** "DoD is running from X at 1920×1080; DoD Studio is set to Y at
@@ -760,6 +763,8 @@ export const CAPTURE_CONFIG_STRINGS = {
       const hookDll = differs.includes('hook_dll');
       const hookBuild = differs.includes('hook_build');
       const unreadable = differs.includes('hook_unreadable');
+      // Started by another DoD Studio, which keeps the hook's files elsewhere (#1923).
+      const dataFolder = differs.includes('data_folder');
       const size = (s) => `${s.width}×${s.height}`;
       const folderName = (s) => `the "${s.game_folder}" game folder`;
       const hookFrom = (s) => `the hook DLL from "${s.hook_label}"`;
@@ -770,6 +775,7 @@ export const CAPTURE_CONFIG_STRINGS = {
         resolution && `at ${size(running)}`,
         hookDll && `with ${hookFrom(running)}`,
         hookBuild && `with ${build(running)}`,
+        dataFolder && "with its hook files in another DoD Studio's folder",
       ].filter(Boolean).join(' ');
       const unread = 'DoD Studio could not read which hook DLL the running Day of Defeat has, so it can\'t tell whether it is the one DoD Studio is set to.';
       if (!now) return `${unread} Close it and start again?`;
@@ -779,6 +785,9 @@ export const CAPTURE_CONFIG_STRINGS = {
         resolution && (install || folder ? `at ${size(wanted)}` : size(wanted)),
         hookDll && (install || folder || resolution ? `with ${hookFrom(wanted)}` : hookFrom(wanted)),
         hookBuild && (install || folder || resolution ? `with ${build(wanted)}` : build(wanted)),
+        dataFolder && (install || folder || resolution || hookDll || hookBuild
+          ? 'with its hook files in its own folder'
+          : 'keep them in its own folder'),
       ].filter(Boolean).join(' ');
       const also = unreadable ? ` ${unread}` : '';
       return `Day of Defeat is running ${now}; DoD Studio is set to ${set}.${also} The game only takes these when it starts. Close it and start again?`;

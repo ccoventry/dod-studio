@@ -142,6 +142,10 @@ pub fn format_queue(
     out
 }
 
+/// The `REVIEW_END` reason for a review the game ended because its demo
+/// did not load in three minutes (#1994; `goldsrc-hooks/src/review.rs`).
+pub const LOAD_TIMEOUT_REASON: &str = "load_timeout";
+
 /// One line the game sent about the review.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -166,9 +170,12 @@ pub enum ReviewEvent {
         to: usize,
         note: String,
     },
-    /// `done`, `stopped`, or `failed: <why>`.
+    /// `done`, `stopped`, `failed: <why>`, or [`LOAD_TIMEOUT_REASON`] with
+    /// the demo that took too long to load (#1994).
     Ended {
         reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        demo: Option<String>,
     },
     /// The game refused a line Studio sent while the review runs (#880):
     /// Launch Preview's `viewdemo`, a seek. `command` is the first locked
@@ -224,6 +231,11 @@ pub fn parse_event(line: &str) -> Option<ReviewEvent> {
         }
         "REVIEW_END" => Some(ReviewEvent::Ended {
             reason: fields.next().unwrap_or("done").trim().to_string(),
+            demo: fields
+                .next()
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(str::to_string),
         }),
         "REVIEW_REFUSED" => Some(ReviewEvent::Refused {
             command: fields.next()?.trim().to_string(),
@@ -436,7 +448,15 @@ mod tests {
         assert_eq!(
             parse_event("[dod-studio] REVIEW_END\tstopped"),
             Some(ReviewEvent::Ended {
-                reason: "stopped".to_string()
+                reason: "stopped".to_string(),
+                demo: None,
+            })
+        );
+        assert_eq!(
+            parse_event("[dod-studio] REVIEW_END\tload_timeout\tG:/My Drive/a b.dem"),
+            Some(ReviewEvent::Ended {
+                reason: LOAD_TIMEOUT_REASON.to_string(),
+                demo: Some("G:/My Drive/a b.dem".to_string()),
             })
         );
         assert_eq!(parse_event("[dod-studio] DEMO_START 1 2 3"), None);

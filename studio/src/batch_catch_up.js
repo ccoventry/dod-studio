@@ -19,7 +19,7 @@
 // highlights unticked there (batch_untick.js), as at the end of a watched one.
 
 import { listen } from '@tauri-apps/api/event';
-import { catchUpUnwatchedBatches, filesExist, readProjectFile, writeTextFile } from './ipc_bridge.js';
+import { catchUpUnwatchedBatches, filesExist, logFrontendEvent, readProjectFile, writeTextFile } from './ipc_bridge.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
 import { captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
@@ -132,6 +132,7 @@ const defaultIo = {
   exists: filesExist,
   listen,
   toast: showToast,
+  log: logFrontendEvent,
 };
 
 /**
@@ -140,13 +141,18 @@ const defaultIo = {
  *   onStatusChange() to re-render and mark the project unsaved, and for the
  *   offer to capture the rest (batch_resume.js) openProject(path) and
  *   startCapture(). saveIfOnlyChange(change) from project_session.js saves
- *   the open project when the marks are its only change. `io` swaps the IPC
- *   and toasts out in tests, `resume` the offer.
+ *   the open project when the marks are its only change. `io` swaps the IPC,
+ *   the toasts and the activity log (`io.log`) out in tests, `resume` the offer.
+ *   `untick`'s own callback must not mark the project: applyBatch marks it once
+ *   for the marks and the unticks together, and a second mark stops the save
+ *   (#1984).
  */
 export function createBatchCatchUp({
   getDemos, getTakeIndex, getSessionPath, onStatusChange, openProject, startCapture, io = defaultIo,
   saveIfOnlyChange = async (change) => ({ result: await change(), saved: false }),
-  untick = createBatchUntick({ getDemos, onSelectionChange: onStatusChange }),
+  // applyBatch marks the project once for the marks and the unticks together:
+  // saveIfOnlyChange saves only when it was marked exactly once (#1984).
+  untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
   resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture }),
 }) {
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
@@ -192,6 +198,14 @@ export function createBatchCatchUp({
       return marks;
     }, { madeChange: (marks) => marks.changed });
     const note = saved ? ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}` : '';
+    if (result.changed) {
+      const open = getSessionPath();
+      let line;
+      if (saved) line = STRINGS.BATCH_CATCH_UP.savedLog(fileNameOf(open) || open);
+      else if (!open) line = STRINGS.BATCH_CATCH_UP.NO_PROJECT_LOG;
+      else line = STRINGS.BATCH_CATCH_UP.notSavedLog(STRINGS.BATCH_CATCH_UP.NOT_SAVED_NOT_ONLY_CHANGE);
+      Promise.resolve(io.log?.(line)).catch(() => {}); // best-effort: a lost log line is not worth a message
+    }
     io.toast(`${STRINGS.BATCH_CATCH_UP.caughtUp(result.captured, result.total, result.marked, result.markedRendered)}${note}`, toastKind(result));
     return result;
   }

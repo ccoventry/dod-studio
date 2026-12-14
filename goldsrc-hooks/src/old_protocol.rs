@@ -284,13 +284,14 @@ pub fn poll() {
 /// Starts `copy` with `viewdemo`, as Review starts a demo by its full path.
 fn play_copy(copy: &Path) {
     let dod = crate::texture_hires::game_dir();
-    let line = match crate::review::viewdemo_line(&dod.to_string_lossy(), &copy.to_string_lossy()) {
-        Ok(line) => line,
-        Err(why) => {
-            cannot_play(&FAILED.replace("{why}", &why));
-            return;
-        }
-    };
+    let line =
+        match crate::review_load::viewdemo_line(&dod.to_string_lossy(), &copy.to_string_lossy()) {
+            Ok(line) => line,
+            Err(why) => {
+                cannot_play(&FAILED.replace("{why}", &why));
+                return;
+            }
+        };
     crate::commands::console_print(&PLAYING.replace("{copy}", &copy.display().to_string()));
     let sent = std::ffi::CString::new(line).is_ok_and(|l| crate::engine::client_cmd(&l));
     log(&format!(

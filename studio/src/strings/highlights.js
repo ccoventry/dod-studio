@@ -252,6 +252,12 @@ export const HIGHLIGHTS_STRINGS = {
       if (reason === 'closed') return `The game closed: ${answered}.`;
       return `Review ended (${reason}): ${answered}.`;
     },
+    // #1994: the game stopped a demo's load after three minutes and ended the
+    // review; #1993 is why a cloud drive is the usual cause.
+    loadTimeoutToast: (name, answers) =>
+      `Review stopped: ${name || 'a demo'} did not load in three minutes, so the game stopped loading it. `
+      + 'A demo on a cloud drive (Google Drive, OneDrive) loads very slowly in the game: copy it to a local disk and review again. '
+      + `${answers} answer${answers === 1 ? '' : 's'} saved.`,
     // #880: the game refused something DoD Studio sent while a review runs.
     refusedToast: (command) => {
       const name = String(command || '').toLowerCase();
