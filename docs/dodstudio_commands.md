@@ -471,7 +471,7 @@ cloud drive?" on the box and the Review tab (#1993: such a demo loads about
 the Review tab says to copy the demo to a local disk. A load that stops by
 itself only fails its highlight, which `next` skips, and so does a demo never
 seen loading in those three minutes (`viewdemo` could not open it: the file
-gone or moved), with nothing to stop.
+gone or moved), with nothing to stop; such a demo gets no slow-load line.
 With no review running, `ask start` and `ask here` (the Review tab's **From
 the start** and **From here**, #1142) ask DoD Studio, over its game pipe, to
 review the demo playing: every highlight, from the first or from the first

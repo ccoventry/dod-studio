@@ -761,6 +761,16 @@ fn loading_since(since: Instant) -> Phase {
     }
 }
 
+/// Loading since `since`, and seen loading.
+fn seen_loading_since(since: Instant) -> Phase {
+    Phase::Loading {
+        since,
+        frames: SETTLE_FRAMES,
+        seen_loading: true,
+        said_slow: false,
+    }
+}
+
 fn player(active: bool, loading: bool) -> crate::demo_seek::Clock {
     crate::demo_seek::Clock {
         active,
@@ -839,7 +849,7 @@ fn a_review_whose_demo_is_loading_inside_three_minutes_waits() {
 fn a_slow_load_says_so_on_the_box_and_the_tab_after_a_minute() {
     let review = review_of(
         vec![highlight("a", None)],
-        loading_since(began_ago(SLOW_LOAD + Duration::from_secs(1))),
+        seen_loading_since(began_ago(SLOW_LOAD + Duration::from_secs(1))),
     );
     let (panel, _) = panel_view(&review, Instant::now(), None, 1.0);
     assert_eq!(panel.expect("a panel").status, SLOW_LOAD_STATUS);
@@ -857,9 +867,31 @@ fn the_tabs_slow_load_line_fits_for_a_named_highlight() {
     let mut h = highlight("a", None);
     h.player = "m00cat".to_string();
     h.kills = vec![1.0, 2.0, 3.0, 4.0, 5.0];
-    let line = detail(&h, &loading_since(began_ago(SLOW_LOAD + SOON)));
+    let line = detail(&h, &seen_loading_since(began_ago(SLOW_LOAD + SOON)));
     assert!(line.chars().count() <= 85, "{line}");
     assert!(line.ends_with("A local copy loads fast."));
+}
+
+#[test]
+fn a_demo_never_seen_loading_is_not_called_slow() {
+    // A missing file: the player never loads, so no cloud-drive line.
+    let review = review_of(
+        vec![highlight("a", None)],
+        loading_since(began_ago(SLOW_LOAD + SOON)),
+    );
+    let (panel, _) = panel_view(&review, Instant::now(), None, 1.0);
+    assert_eq!(panel.expect("a panel").status, "Loading the demo...");
+    assert!(detail(&review.queue[0], &review.phase).ends_with("loading the demo..."));
+    let mut guard = Some(review);
+    step_loading(&mut guard, None);
+    let review = guard.expect("the review waits on");
+    assert!(matches!(
+        review.phase,
+        Phase::Loading {
+            said_slow: false,
+            ..
+        }
+    ));
 }
 
 #[test]

@@ -39,7 +39,8 @@
 //! [`crate::review_load::LOAD_TIMEOUT`] ends the review: the load is stopped
 //! ([`STOP_LOAD_LINE`]), Studio hears why, and the Review tab says to copy
 //! the demo to a local disk. A load that has stopped by itself only fails
-//! its highlight, which Next skips. `review_load` decides which.
+//! its highlight, which Next skips, as does one never seen loading (a
+//! missing file), which gets no slow-load line. `review_load` decides which.
 //!
 //! ## The queue file
 //!
@@ -590,9 +591,11 @@ fn detail(h: &Highlight, phase: &Phase) -> String {
         None => String::new(),
     };
     let what = match phase {
-        Phase::Loading { since, .. } if since.elapsed() >= SLOW_LOAD => {
-            SLOW_LOAD_DETAIL.to_string()
-        }
+        Phase::Loading {
+            since,
+            seen_loading: true,
+            ..
+        } if since.elapsed() >= SLOW_LOAD => SLOW_LOAD_DETAIL.to_string(),
         Phase::Loading { .. } => "loading the demo...".to_string(),
         Phase::Playing { .. } => "playing...".to_string(),
         Phase::Waiting => "Yes, Maybe or No?".to_string(),
@@ -823,7 +826,11 @@ fn panel_view(
         }),
         // The Review tab is open for why this one failed.
         Phase::Failed(_) => None,
-        Phase::Loading { since, .. } if now.saturating_duration_since(since) >= SLOW_LOAD => {
+        Phase::Loading {
+            since,
+            seen_loading: true,
+            ..
+        } if now.saturating_duration_since(since) >= SLOW_LOAD => {
             info.then(|| panel(None, SLOW_LOAD_STATUS))
         }
         Phase::Loading { .. } => info.then(|| panel(None, "Loading the demo...")),
@@ -968,7 +975,8 @@ fn step_loading(guard: &mut Option<Review>, clock: Option<crate::demo_seek::Cloc
     match load_now(frames, seen_loading, waited, clock.as_ref()) {
         LoadNow::Read => {}
         LoadNow::Waiting => {
-            let said_slow = said_slow || say_slow_load(review, waited);
+            // A demo never seen loading (a missing file) is not slow.
+            let said_slow = said_slow || (seen_loading && say_slow_load(review, waited));
             review.phase = Phase::Loading {
                 since,
                 frames,
