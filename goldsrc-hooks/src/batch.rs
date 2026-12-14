@@ -16,7 +16,8 @@
 //!
 //! The game then runs the batch on its own: Studio only watches the markers
 //! the commands `echo` and can end the game. Two waits are the exceptions:
-//! `hold` stops between clips while renders free space (#861), and in OBS
+//! `hold` stops between clips while renders free space (#861) or a capture
+//! drive is unplugged (#2014), and in OBS
 //! mode each clip's lead-in pauses at [`WAIT_FOR_RECORDING_LINE`] until
 //! Studio says OBS is recording (#1109).
 //!
@@ -441,9 +442,11 @@ pub(crate) fn studio_gone(pipe_in_use: bool, gone_for: Option<Duration>) -> bool
 /// Studio asked the batch to stop at the next clip boundary (#861): a seek to
 /// the next clip, the move to the next demo, or the start of a gap too short
 /// to seek over (`sys_fast_forward` with no seek after it). All come after
-/// the clip's recording has stopped, so nothing records while held. Studio
-/// sends `hold` when a render has to free space for the next clip, and `go`
-/// once it has.
+/// the clip's recording has stopped (the seek to the first clip, before any
+/// has recorded, is one too), so nothing records while held. Studio sends
+/// `hold` when a render has to free space for the next clip, or when the
+/// next clip's capture drive can't be read (#2014), and `go` once it can go
+/// on. `ds_capture_batch start` clears it.
 static HOLD: AtomicBool = AtomicBool::new(false);
 
 /// The line that starts the run-up to the next clip (`runtime_batch`).
@@ -994,7 +997,8 @@ pub unsafe extern "C" fn command() {
             }
         }
         // Studio holds the batch at the next clip boundary while renders
-        // free space for the next clip (#861), and lets it go on after.
+        // free space for the next clip (#861) or its capture drive is
+        // unplugged (#2014), and lets it go on after.
         Some("hold") => {
             HOLD.store(true, Ordering::Relaxed);
             say("will hold at the next clip boundary");

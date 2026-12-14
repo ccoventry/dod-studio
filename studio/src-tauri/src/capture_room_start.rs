@@ -94,6 +94,17 @@ pub(super) fn watch_then_check(env: &impl StartEnv, next: usize) {
     run_checks(env);
 }
 
+/// What a hold's watcher thread does once its watch ends: a hold let go with
+/// its clip still to start hands that clip's drive watch on (#2014). This
+/// thread takes it when no worker runs (`State::claim_drive_watch`); a
+/// worker still running takes it on its way out.
+pub(super) fn after_watch(env: &impl StartEnv) {
+    let claimed = lock_or_recover(env.state()).claim_drive_watch();
+    if let Some(next) = claimed {
+        watch_then_check(env, next);
+    }
+}
+
 /// Measures the boundary before block `next` and holds the batch there when
 /// the clip can't go on: until it has room, or, when its drive isn't there
 /// and no other capture drive took it, until that drive is back (#2014).

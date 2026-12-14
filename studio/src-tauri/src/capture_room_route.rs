@@ -503,6 +503,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             )
         };
         let blocks = self.snapshot();
+        let planned = blocks.get(next).map(|b| b.folder.clone());
         // A take settling on a drive that isn't there waits for the drive,
         // not to be measured: it holds up no stop (#2014), or a drive gone
         // for good would keep the hold from ever stopping.
@@ -556,15 +557,14 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         // No check with a clip left: its drive can't be read and no other
         // drive took it (`measure_room`). Gone only when the drive isn't
         // there, not when only its free space is unknown (#2014).
-        let drive_gone = check.is_none()
-            && self
-                .snapshot()
-                .get(next)
-                .is_some_and(|b| !self.drive.drive_is_there(b));
+        let now = self.snapshot();
+        let drive_gone =
+            check.is_none() && now.get(next).is_some_and(|b| !self.drive.drive_is_there(b));
         Look {
             held,
             settling,
             drive_gone,
+            moved: now.get(next).map(|b| &b.folder) != planned.as_ref(),
             check,
         }
     }

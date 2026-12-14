@@ -1022,6 +1022,8 @@ struct Watched<'a, S> {
     /// The look the batch was stopped at because block 1's drive stayed
     /// gone (#2014).
     gone_stop: RefCell<Option<usize>>,
+    /// The looks that said block 1's gone drive can be read again (#2014).
+    drive_back: RefCell<Vec<usize>>,
     /// Something is queued or rendering.
     renders: &'a Cell<bool>,
     /// The look of each ask to take clean-up, and the clip's folder on the
@@ -1045,6 +1047,7 @@ impl<'a, S: Fn(usize, &Batch) -> Drives> Watched<'a, S> {
             unmeasured: Cell::new(false),
             stopped: RefCell::default(),
             gone_stop: RefCell::default(),
+            drive_back: RefCell::default(),
             renders,
             asked: RefCell::default(),
             clean_up: |_, _| MadeRoom::Nothing,
@@ -1054,16 +1057,17 @@ impl<'a, S: Fn(usize, &Batch) -> Drives> Watched<'a, S> {
 
     /// Runs the hold `check` began before block 1.
     fn run(&self, check: &Check) {
-        lock_or_recover(&self.batch.state).start_watch(1);
-        run_watch(
-            self,
-            WatchStart {
-                next: 1,
-                announced: true,
-                waiting_on: check.waiting_on.clone(),
-                drive_gone: false,
-            },
-        );
+        self.run_from(WatchStart {
+            next: 1,
+            announced: true,
+            waiting_on: check.waiting_on.clone(),
+            drive_gone: false,
+        });
+    }
+
+    fn run_from(&self, start: WatchStart) {
+        lock_or_recover(&self.batch.state).start_watch(start.next);
+        run_watch(self, start);
     }
 }
 
@@ -1090,7 +1094,9 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
     fn send_moved(&self, _: usize, _: &[usize], _: usize, _: Option<&Check>, _: bool) {}
     fn send_boundary(&self, _: usize, _: &Check) {}
     fn send_boundary_drive_gone(&self, _: usize) {}
-    fn send_drive_back(&self, _: usize) {}
+    fn send_drive_back(&self, _: usize) {
+        self.drive_back.borrow_mut().push(self.looks.get() - 1);
+    }
     fn send_drive_gone_status(&self, _: usize, _: bool, _: Option<Duration>) {}
     fn forget_free_space(&self) {}
     fn look(&self, next: usize) -> Look {
@@ -1120,12 +1126,7 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
         self.released
             .borrow_mut()
             .push((self.looks.get() - 1, self.batch.folder(next)));
-        let mut state = lock_or_recover(&self.batch.state);
-        let ended = state.end_watch(next);
-        if ended {
-            state.drive_watch_after = Some(next);
-        }
-        ended
+        lock_or_recover(&self.batch.state).release_watch(next)
     }
     fn has_pending_renders(&self) -> bool {
         self.renders.get()
@@ -1619,6 +1620,28 @@ fn an_unplugged_drive_with_no_room_to_come_holds_and_then_stops() {
     assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
 }
 
+/// #2014, from #2020's review: a hold for a gone drive that ends with the
+/// clip sent to another drive never says the gone drive can be read again:
+/// h is still unplugged, and e was never gone.
+#[test]
+fn a_hold_for_a_gone_drive_that_ends_in_a_move_says_no_drive_is_back() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let renders = Cell::new(false);
+    let env = Watched::new(&batch, &fx, &renders, |look, _: &Batch| {
+        let e = if look < 3 { GB } else { 400 * GB };
+        Drives::free(&[("h/s", None), ("d/s", Some(12 * GB)), ("e/s", Some(e))])
+    });
+    env.run_from(WatchStart {
+        next: 1,
+        announced: true,
+        waiting_on: None,
+        drive_gone: true,
+    });
+    assert_eq!(*env.released.borrow(), vec![(3, PathBuf::from("e/s/b1"))]);
+    assert!(env.drive_back.borrow().is_empty(), "{:?}", env.drive_back);
+}
+
 /// A held batch, "Only when space is needed": h short with a kept take that
 /// would make the room, e short with `e_take` kept there. `h_gone`: the look
 /// h's take is gone from; `e_gone` likewise.
@@ -2021,10 +2044,7 @@ impl<'a, S: Fn(usize, &Batch) -> Drives> Started<'a, S> {
             });
             run_watch(&env, start);
             self.released.borrow_mut().extend(env.released.take());
-            let claimed = lock_or_recover(&self.batch.state).claim_drive_watch();
-            if let Some(next) = claimed {
-                super::super::room_start::watch_then_check(self, next);
-            }
+            super::super::room_start::after_watch(self);
         }
     }
 

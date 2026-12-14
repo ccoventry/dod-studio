@@ -128,6 +128,10 @@ pub(super) struct Look {
     /// took it (`check` is `None`): going on would record it into nothing
     /// (#2014).
     pub drive_gone: bool,
+    /// The look sent the clip to another capture drive (#1489): a drive
+    /// that was gone is not its drive any more, so it is never said to be
+    /// back (#2014).
+    pub moved: bool,
 }
 
 /// Why a hold that can't end on its own stops the batch.
@@ -432,6 +436,12 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         }
         if look.drive_gone {
             measured.saw_gone = true;
+            // A run of looks is only "every look for that long" if nothing
+            // came between: the next look at the drive starts them over, and
+            // a drive that comes back unmeasured is looked at again (#2014).
+            measured.relooked = false;
+            measured.cannot_fit.should_stop(false, 0, env.now());
+            measured.idle_stop.should_stop(false, 0, env.now());
             if std::mem::take(&mut measured.unannounced) {
                 env.send_boundary_drive_gone(next);
             }
@@ -439,7 +449,12 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             env.pause();
             continue;
         }
-        if std::mem::take(&mut measured.saw_gone) {
+        if look.moved {
+            measured.saw_gone = false;
+        } else if measured.saw_gone && look.check.as_ref().is_none_or(|c| c.waiting_on.is_none()) {
+            // Only a look at the clip's own drive finds it back: one for
+            // another drive it waits for says nothing about it (#2014).
+            measured.saw_gone = false;
             env.send_drive_back(next);
         }
         let Some(check) = look.check else {
@@ -462,10 +477,12 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         measured.relooked = false;
         if check.waiting_on != measured.waiting_on {
             // Another drive's figures: how fast it frees, when clean-up was
-            // asked and how long nothing rendered start over.
+            // asked and how long nothing rendered start over. Whether the
+            // clip's own drive was gone is about that drive, and stays.
             env.send_drive_changed(next, &check);
             measured = Measured {
                 unannounced: measured.unannounced,
+                saw_gone: measured.saw_gone,
                 waiting_on: check.waiting_on.clone(),
                 ..Measured::default()
             };

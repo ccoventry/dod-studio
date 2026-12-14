@@ -393,6 +393,7 @@ fn fits() -> Look {
         settling: false,
         check: Some(check(RoomDecision::Continue, 20 * GB, 30 * GB)),
         drive_gone: false,
+        moved: false,
     }
 }
 
@@ -409,6 +410,7 @@ fn short_with_free(free_bytes: u64) -> Look {
             free_bytes,
         )),
         drive_gone: false,
+        moved: false,
     }
 }
 
@@ -440,6 +442,7 @@ fn nothing_left() -> Look {
         settling: false,
         check: None,
         drive_gone: false,
+        moved: false,
     }
 }
 
@@ -451,6 +454,7 @@ fn drive_gone(held: bool) -> Look {
         settling: false,
         check: None,
         drive_gone: true,
+        moved: false,
     }
 }
 
@@ -770,6 +774,109 @@ fn a_move_from_a_gone_drive_says_so() {
     });
     assert_eq!(events[0], Event::Moved(2), "{events:?}");
     assert_eq!(*fake.moved_gone.borrow(), vec![true]);
+}
+
+/// #2014, from #2020's review: looks for another drive the hold waits for,
+/// or a look that sent the clip to another drive, say nothing about the
+/// clip's gone drive: it is never said to be back. A later look at its own
+/// drive that finds it still does.
+#[test]
+fn only_a_look_at_the_clips_own_drive_says_it_is_back() {
+    let moved = || Look {
+        moved: true,
+        ..fits()
+    };
+    let fake = Fake::new(move |_, n| scene(if n == 0 { drive_gone(true) } else { moved() }));
+    let events = fake.run();
+    assert!(!events.contains(&Event::DriveBack(1)), "{events:?}");
+    assert!(events.contains(&Event::Released(1)), "{events:?}");
+
+    let fake = Fake::new(|_, n| {
+        scene(match n {
+            0 => drive_gone(true),
+            1..=3 => on_e(short_by_4_gb()),
+            _ => fits(),
+        })
+    });
+    let events = fake.run();
+    let back: Vec<_> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| **e == Event::DriveBack(1))
+        .map(|(i, _)| i)
+        .collect();
+    let to_own = events
+        .iter()
+        .position(|e| *e == Event::DriveChanged(None))
+        .expect("the hold goes back to the clip's own drive");
+    assert_eq!(
+        back,
+        [to_own - 1],
+        "only once its own drive is looked at: {events:?}"
+    );
+}
+
+/// #2014, from #2020's review: a drive that drops again between two looks
+/// that found it there with its free space unknown gets its second look
+/// again, rather than being let go unmeasured.
+#[test]
+fn a_drive_that_flaps_while_it_mounts_is_looked_at_again_each_time() {
+    let fake = Fake::new(|_, n| {
+        scene(match n {
+            0 | 2 => drive_gone(true),
+            1 | 3 => nothing_left(),
+            _ => fits(),
+        })
+    });
+    let events = without_drive_statuses(fake.run());
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::ReleasedUnmeasured(..))),
+        "{events:?}"
+    );
+    assert_eq!(events.iter().filter(|e| **e == Event::Forgot).count(), 2);
+    assert!(
+        events.iter().any(|e| matches!(e, Event::GoingOn { .. })),
+        "{events:?}"
+    );
+}
+
+/// #2014, from #2020's review: "can't fit" must last for every look of its
+/// run; looks that find the drive gone end the run, so the first look back
+/// starts it over instead of stopping the batch at once.
+#[test]
+fn a_gone_drive_starts_the_cannot_fit_count_over() {
+    let fake = Fake::new(|_, n| {
+        scene(match n {
+            0 => cannot_fit(),
+            1..=25 => drive_gone(true),
+            26 => cannot_fit(),
+            _ => fits(),
+        })
+    });
+    let events = fake.run();
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Stopped(..))),
+        "{events:?}"
+    );
+    assert!(events.contains(&Event::Released(1)), "{events:?}");
+
+    // The idle stop likewise: a minute idle counted across 59 gone looks.
+    let fake = Fake::new(|_, n| {
+        scene(match n {
+            0 | 60 => short_by_4_gb(),
+            1..=59 => drive_gone(true),
+            _ => fits(),
+        })
+    })
+    .idle();
+    let events = fake.run();
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Stopped(..))),
+        "{events:?}"
+    );
+    assert!(events.contains(&Event::Released(1)), "{events:?}");
 }
 
 #[test]
@@ -1215,6 +1322,7 @@ fn waiting_for_extra(free_bytes: u64) -> Look {
         settling: false,
         check: Some(check),
         drive_gone: false,
+        moved: false,
     }
 }
 

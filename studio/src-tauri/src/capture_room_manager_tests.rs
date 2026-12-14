@@ -412,6 +412,48 @@ fn every_clip_that_slipped_gets_its_own_line() {
     assert_eq!(lines[2], crate::messages::capture::room_hold_moved_on(3));
 }
 
+/// #2014: after a hold for block `from`'s gone drive, only that clip is
+/// named with its drive; a clip after it that started too gets the plain
+/// line, and the hold lands on the next clip until its drive is read. Past
+/// the last clip, nothing is said about where it lands.
+#[test]
+fn a_move_from_a_gone_drive_names_only_that_clip_with_its_drive() {
+    use crate::messages::capture::{
+        room_clip_slipped, room_clip_slipped_drive_gone, room_hold_moved_on_unmeasured,
+    };
+    let blocks = three_drives();
+    assert_eq!(
+        drive_gone_moved_lines(&blocks, 0, &[0, 1], 2),
+        vec![
+            room_clip_slipped_drive_gone(1, &drive_label(&blocks[0].folder)),
+            room_clip_slipped(2),
+            room_hold_moved_on_unmeasured(3),
+        ]
+    );
+    assert_eq!(
+        drive_gone_moved_lines(&blocks, 2, &[2], 3),
+        vec![room_clip_slipped_drive_gone(
+            3,
+            &drive_label(&blocks[2].folder)
+        )]
+    );
+}
+
+/// #2014: a hold let go hands its clip's drive watch on, to a worker still
+/// running or else to the watcher's own thread; a release refused (a clip
+/// started meanwhile) hands nothing on.
+#[test]
+fn a_released_hold_hands_its_clips_drive_watch_on() {
+    let mut state = State::default();
+    state.start_watch(2);
+    assert!(!state.release_watch(1));
+    assert_eq!(state.claim_drive_watch(), None);
+    assert!(state.release_watch(2));
+    assert_eq!(state.claim_drive_watch(), Some(2));
+    assert!(state.checking, "the claiming thread is the worker now");
+    assert_eq!(state.claim_drive_watch(), None, "once");
+}
+
 /// #1613: each clip that starts during a watch is kept for the watcher to
 /// log once; a new hold starts with none.
 #[test]

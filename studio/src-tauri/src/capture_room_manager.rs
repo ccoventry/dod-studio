@@ -362,6 +362,18 @@ impl State {
         true
     }
 
+    /// The hold on block `next` is let go ([`State::end_watch`]); its clip is
+    /// still to start, so its drive is watched again until it does
+    /// ([`State::claim_drive_watch`], #2014). False, changing nothing, when a
+    /// clip started meanwhile and moved the watch on.
+    fn release_watch(&mut self, next: usize) -> bool {
+        if !self.end_watch(next) {
+            return false;
+        }
+        self.drive_watch_after = Some(next);
+        true
+    }
+
     /// A room check for the boundary before block `next` (of a batch of
     /// `block_count`) wants a hold there. It measured with the state
     /// unlocked (#1614), so the batch may have moved on meanwhile: clips that
@@ -1038,10 +1050,7 @@ impl room_start::StartEnv for AfterClip {
         let room = Arc::clone(&self.0);
         std::thread::spawn(move || {
             watch::run_watch(&*room, start);
-            let claimed = room.lock().claim_drive_watch();
-            if let Some(next) = claimed {
-                room_start::watch_then_check(&AfterClip(room), next);
-            }
+            room_start::after_watch(&AfterClip(room));
         });
     }
 
@@ -1214,13 +1223,12 @@ impl WatchEnv for CaptureRoom {
     /// `START_RECORD` either moves the watch first (`State::end_watch`
     /// refuses) or comes after and is checked by `clip_started` itself.
     /// The clip is still to start: its drive is watched again until it does
-    /// (`State::claim_drive_watch`, #2014).
+    /// (`State::release_watch`, #2014).
     fn release(&self, next: usize) -> bool {
         let mut state = self.lock();
-        if !state.end_watch(next) {
+        if !state.release_watch(next) {
             return false;
         }
-        state.drive_watch_after = Some(next);
         self.app.state::<RenderManager>().set_room_volume(None);
         self.hold.store(false, Ordering::Relaxed);
         true

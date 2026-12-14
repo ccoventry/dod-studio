@@ -410,10 +410,13 @@ demo fast-forwarded the batch seeks (the stepped seek, #601). Nothing runs
 while a seek is on its way. A demo that doesn't load in three minutes, stops,
 or ends early is skipped with a `BATCH_PROBLEM` line on the events pipe.
 `hold` makes the batch stop at the next clip boundary (a seek to the next
-clip, or the move to the next demo, both after the clip's recording stopped)
-with the demo paused and a `BATCH_HELD` line on the events pipe; `go` lets it
-go on (`BATCH_GOING`). Studio's Render While Capturing sends them while
-renders free space for the next clip (#861). A held batch repeats
+clip, the first clip's included, or the move to the next demo, all before
+the next clip records) with the demo paused and a `BATCH_HELD` line on the
+events pipe; `go` lets it go on (`BATCH_GOING`). Studio's Render While
+Capturing sends them while renders free space for the next clip (#861), and
+while the next clip's capture drive can't be read (unplugged) with no other
+capture drive to take the clip (#2014). Studio sends `hold` only once
+`ds_capture_batch start` has gone, since the start clears it. A held batch repeats
 `BATCH_HELD` every 5 s; when Studio has been gone from the events pipe for
 10 s, the batch ends there, keeping its clips, and the game quits as after a
 batch Studio stopped watching.
@@ -422,7 +425,7 @@ at each clip's `AUDIO_SYNC`: the batch pauses the demo there with a
 `BATCH_WAITING_FOR_RECORDING` line on the events pipe, and plays on when
 Studio sends `recording` once OBS has started (#1109). With no `recording`
 after 20 s it plays on anyway; with Studio gone from the events pipe for
-10 s it ends the batch as the space hold does.
+10 s it ends the batch as a held batch does.
 Whenever a clip's recording stops, in this batch or a patched demo's, the
 hook sends one `CLIP_SUMMARY` line on the events pipe (and writes it to its
 own log): the clip's number, its demo time at record start and stop, the
