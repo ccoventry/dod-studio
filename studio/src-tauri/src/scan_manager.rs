@@ -696,7 +696,10 @@ fn skip_known(
 
 /// Ends a scan stopped before any demo was parsed: sends the scan's last
 /// `Cancelled` progress event and returns the empty outcome (nothing added).
-fn end_cancelled_before_parse(events: &crate::scan_events::ScanEvents, cap: ScanCap) -> ScanOutcome {
+fn end_cancelled_before_parse(
+    events: &crate::scan_events::ScanEvents,
+    cap: ScanCap,
+) -> ScanOutcome {
     events.emit(serde_json::json!({
         "scanned": 0,
         "found": 0,
