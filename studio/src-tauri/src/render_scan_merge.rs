@@ -587,16 +587,14 @@ mod tests {
     /// dropped before the merge, which no longer sees it as going.
     #[test]
     fn a_take_deleted_during_the_walk_is_dropped() {
-        let dir = std::env::temp_dir().join("dod_test_still_on_disk_2022");
-        let kept = dir.join("take0000");
+        let dir = crate::test_support::Scratch::new("still_on_disk_2022");
+        let kept = dir.path().join("take0000");
         std::fs::create_dir_all(&kept).expect("make take");
-        let deleted = dir.join("take0001");
-        let _ = std::fs::remove_dir_all(&deleted);
+        let deleted = dir.path().join("take0001");
         let left = still_on_disk(vec![
             scanned(&kept.to_string_lossy(), 1),
             scanned(&deleted.to_string_lossy(), 1),
         ]);
-        let _ = std::fs::remove_dir_all(&dir);
         let folders: Vec<String> = left.into_iter().map(|t| t.clip.take_folder).collect();
         assert_eq!(folders, [kept.to_string_lossy().into_owned()]);
     }
