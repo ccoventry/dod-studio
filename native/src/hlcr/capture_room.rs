@@ -36,6 +36,19 @@ pub struct PendingTake {
 }
 
 impl PendingTake {
+    /// A take whose clip is finished and which take clean-up deletes as soon
+    /// as its room is asked for ("Only when space is needed"). Its clip is
+    /// written, so all of it comes free.
+    pub fn kept(raw_bytes: u64) -> Self {
+        Self {
+            raw_bytes,
+            output_bytes: Some(0),
+            output_on_same_drive: false,
+            deleted_after_render: true,
+            render_coming: true,
+        }
+    }
+
     /// What deleting this take after its render frees on the drive, with
     /// `output_ratio` (clip bytes per take byte) standing in for a clip not
     /// written yet. `None` when that can't be known yet.
@@ -61,12 +74,15 @@ impl PendingTake {
 /// for about 10 s while a scan the user started holds the queue.
 pub const QUEUE_GRACE: Duration = Duration::from_secs(120);
 
-/// How long a take whose renders all finished still counts on being
-/// deleted: take cleanup deletes it at once, or, with "Only when space is
-/// needed", the hold's own `make_room` does within a second or two. One
-/// still there after this was declined (rendered from outside the
-/// Destinations folders, a render file missing, no room plan that frees
-/// enough), so it never goes from here (#1438).
+/// How long a take whose renders all finished counts on being deleted with
+/// nothing else known about it: take cleanup deletes it at once. One still
+/// there after this was declined (rendered from outside the Destinations
+/// folders, a render file missing), so it never goes from here (#1438).
+///
+/// With "Only when space is needed" a finished take stays until it is asked
+/// for, so its age says nothing: past this, a caller about to call a clip
+/// one that can't fit asks what clean-up would delete and counts that
+/// ([`PendingTake::kept`], #1489).
 pub const FINISHED_GRACE: Duration = Duration::from_secs(60);
 
 /// What is known about one take's render, for [`render_coming`].
@@ -115,26 +131,40 @@ pub const STOP_DEBOUNCE: Duration = Duration::from_secs(20);
 /// and going.
 pub const FREEING_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Whether a held batch that can't fit has stayed that way long enough to
-/// stop.
-#[derive(Debug, Clone, Default)]
+/// Whether a held batch has had a reason to stop for long enough to act on
+/// it: it can't fit ([`STOP_DEBOUNCE`], the default), or nothing renders.
+#[derive(Debug, Clone)]
 pub struct StopDebounce {
-    /// When the current run of "can't fit" began, and the free space then.
+    /// How long the reason must last.
+    lasts: Duration,
+    /// When the reason's current run began, and the free space then.
     since: Option<(Instant, u64)>,
 }
 
+impl Default for StopDebounce {
+    fn default() -> Self {
+        Self::lasting(STOP_DEBOUNCE)
+    }
+}
+
 impl StopDebounce {
-    /// One look: `cannot_fit` from [`decide`], `free` the drive's free bytes.
-    /// True once it has been unable to fit for [`STOP_DEBOUNCE`] with free
-    /// space not rising by [`FREEING_BYTES`].
-    pub fn should_stop(&mut self, cannot_fit: bool, free: u64, now: Instant) -> bool {
-        if !cannot_fit {
+    /// One whose reason must last `lasts`.
+    pub fn lasting(lasts: Duration) -> Self {
+        Self { lasts, since: None }
+    }
+
+    /// One look: `reason` to stop, `free` the drive's free bytes. True once
+    /// every look for long enough had the reason, with free space not rising
+    /// by [`FREEING_BYTES`]. A look on which the batch may not stop has no
+    /// reason: the time before it could stop never counts.
+    pub fn should_stop(&mut self, reason: bool, free: u64, now: Instant) -> bool {
+        if !reason {
             self.since = None;
             return false;
         }
         match self.since {
             Some((at, base)) if free <= base.saturating_add(FREEING_BYTES) => {
-                now.saturating_duration_since(at) >= STOP_DEBOUNCE
+                now.saturating_duration_since(at) >= self.lasts
             }
             _ => {
                 self.since = Some((now, free));
@@ -172,7 +202,7 @@ impl RoomInputs<'_> {
 
     /// What the pending takes free once rendered and deleted, and whether any
     /// of them can't be priced yet (no render finished to learn from).
-    fn reclaimable(&self) -> (u64, bool) {
+    pub fn reclaimable(&self) -> (u64, bool) {
         let mut total = 0u64;
         let mut unknown = false;
         for take in self.pending {

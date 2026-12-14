@@ -76,9 +76,59 @@ pub fn agr_file_name(demo_name: &str, block_index: usize) -> String {
     format!("{demo_name}_b{block_index}.agr")
 }
 
-/// The path `mirv_agr start` is given for a block: through the same
-/// `_route_<drive>` junction `mirv_movie_filename` uses, so it lands in the
-/// block's `take_folder`.
+/// The folder link beside `hl.exe` a block on capture drive `drive_idx` is
+/// written through when each clip keeps the drive the plan gave it: one per
+/// drive, pointing at its session folder ([`make_route_junctions`]).
+pub fn drive_route(drive_idx: usize) -> String {
+    format!("_route_{drive_idx}")
+}
+
+/// The folder link beside `hl.exe` a block is written through when the
+/// batch routes each clip through its own (#1489, [`live_routes`]): one per
+/// block, which Studio may point at another capture drive's session folder
+/// before the clip starts. Starts with [`TAKE_LINK_PREFIX`].
+pub fn take_link_name(demo_name: &str, block_index: usize) -> String {
+    format!("{TAKE_LINK_PREFIX}{demo_name}_b{block_index}")
+}
+
+/// What every per-block link's name starts with ([`take_link_name`]): the
+/// links a batch's end and the next batch's start clear.
+pub const TAKE_LINK_PREFIX: &str = "_take_";
+
+/// How a batch's clips reach their capture drives.
+#[derive(Debug, Clone, Copy)]
+enum Routing<'a> {
+    /// Through each drive's `_route_<N>` link ([`drive_route`]): each clip's
+    /// drive is the plan's.
+    ByDrive,
+    /// Through a link of each clip's own beside `hl.exe` in `game_root`
+    /// ([`take_link_name`], [`live_routes`]), which Studio may point at
+    /// another drive before the clip starts (#1489).
+    PerClip { game_root: &'a std::path::Path },
+}
+
+impl Routing<'_> {
+    /// The link name a block's take is written through.
+    fn link_name(self, demo_name: &str, block_index: usize, drive_idx: usize) -> String {
+        match self {
+            Routing::ByDrive => drive_route(drive_idx),
+            Routing::PerClip { .. } => take_link_name(demo_name, block_index),
+        }
+    }
+
+    /// The block's own link (`CaptureBlock::route_link`), named `name`;
+    /// `None` when it writes through its drive's.
+    fn own_link(self, name: &str) -> Option<std::path::PathBuf> {
+        match self {
+            Routing::ByDrive => None,
+            Routing::PerClip { game_root } => Some(game_root.join(name)),
+        }
+    }
+}
+
+/// The path `mirv_agr start` is given for a block written through the link
+/// `route` ([`drive_route`] or [`take_link_name`]): the same link
+/// `mirv_movie_filename` uses, so it lands in the block's `take_folder`.
 ///
 /// Relative, and unquoted, on purpose. Both were settled offline rather than
 /// assumed (#450's one open question):
@@ -106,9 +156,9 @@ pub fn agr_file_name(demo_name: &str, block_index: usize) -> String {
 /// (`{ } ( ) ' , :`, quotes, whitespace), so it survives both the alias and
 /// the tokenizer as one argument. It also never appears in a demo frame: the
 /// frame carries only the `<demo>_route_<N>` alias name, as in every mode.
-pub fn agr_route_path(drive_idx: usize, demo_name: &str, block_index: usize) -> String {
+pub fn agr_route_path(route: &str, demo_name: &str, block_index: usize) -> String {
     format!(
-        "_route_{drive_idx}/{demo_name}_b{block_index}/{}",
+        "{route}/{demo_name}_b{block_index}/{}",
         agr_file_name(demo_name, block_index)
     )
 }
@@ -224,7 +274,9 @@ pub fn plays_primer(hook_dll: bool) -> bool {
 ///
 /// Side effects, in the game's folder: removes the previous batch's cfg
 /// files, writes `dodstudio_helper.cfg`, makes the `_route_<N>` junctions
-/// and the session folders, and in AGR mode every block's take folder.
+/// (or, when each clip routes through its own, its `_take_<demo>_b<N>`
+/// link, [`live_routes`]) and the session folders, and in AGR mode every
+/// block's take folder.
 /// Logs a warning for rolls shorter than the capture needs, a note for each
 /// Scheduled Command that runs during fast-forward and each post-roll cut at
 /// a demo's end.
@@ -259,6 +311,9 @@ pub(super) fn build_batch_queue_with(
 
     let dod_dir = game_mod_dir(config)?;
     remove_previous_batch_cfgs(&dod_dir);
+    let game_root = game_root(config);
+    remove_take_links(&game_root);
+    let batch_live = live_routes(config, &game_root);
     // Snapshot every capture directory's free bytes so each clip is routed
     // to a drive with room for it at build time.
     let mut drives = DriveBudget::snapshot(&config.capture_directories, free_of);
@@ -299,6 +354,13 @@ pub(super) fn build_batch_queue_with(
         dod_dir: &dod_dir,
         session_dir: &session_dir,
         total_jobs,
+        routing: if batch_live {
+            Routing::PerClip {
+                game_root: &game_root,
+            }
+        } else {
+            Routing::ByDrive
+        },
     };
     for (job_idx, pass) in passes.into_iter().enumerate() {
         jobs.push(chain_job(
@@ -316,7 +378,14 @@ pub(super) fn build_batch_queue_with(
         .iter()
         .flat_map(|j| j.blocks.iter().map(|b| b.drive_index))
         .collect();
-    make_route_junctions(config, &utilized_drives)?;
+    if batch_live {
+        make_take_links(&jobs)?;
+        crate::log_markdown(&crate::messages::live_routes_on(
+            jobs.iter().map(|j| j.blocks.len()).sum(),
+        ));
+    } else {
+        make_route_junctions(config, &utilized_drives)?;
+    }
     make_agr_take_folders(config, &jobs)?;
     write_helper_cfg(&dod_dir, &helper_cfg)?;
 
@@ -341,6 +410,17 @@ struct BatchContext<'a> {
     dod_dir: &'a std::path::Path,
     session_dir: &'a std::path::Path,
     total_jobs: usize,
+    /// How its clips reach their drives.
+    routing: Routing<'a>,
+}
+
+/// The folder `hl.exe` is in: where the route links go and what the game's
+/// relative paths resolve against.
+fn game_root(config: &PatcherConfig) -> std::path::PathBuf {
+    std::path::Path::new(&config.game_path)
+        .parent()
+        .unwrap_or(std::path::Path::new(""))
+        .to_path_buf()
 }
 
 /// The game's mod folder (`dod/`) beside `config.game_path`: where every
@@ -544,11 +624,12 @@ fn capture_blocks(
     for &(block_index, drive_idx) in assignments {
         let streak = &cut.streaks[block_index];
         block_routes.push((streak.start_tick, streak.end_tick, drive_idx));
+        let route = batch.routing.link_name(demo_name, block_index, drive_idx);
         helper_cfg.push_str(&route_alias_line(
             batch.config,
             demo_name,
             block_index,
-            drive_idx,
+            &route,
         ));
 
         let take_folder = take_folder(batch, demo_name, block_index, drive_idx)?;
@@ -569,6 +650,7 @@ fn capture_blocks(
             ramped_gaps: 0,
             plan: None,
             planned_bytes: Some(block_bytes[block_index]),
+            route_link: batch.routing.own_link(&route),
         });
     }
     blocks.sort_by_key(|b| b.block_index);
@@ -729,3 +811,9 @@ mod rule_tests;
 
 #[cfg(test)]
 mod preview_tests;
+
+#[cfg(test)]
+mod live_route_tests;
+
+#[cfg(test)]
+mod live_route_sweep_tests;

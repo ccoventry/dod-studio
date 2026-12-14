@@ -32,6 +32,9 @@ enum Event {
     },
     ReleasedUnmeasured(usize, Duration),
     Stopped(usize, Stuck),
+    /// The volume the hold now waits for; `None`: the clip's own.
+    DriveChanged(Option<String>),
+    TriedOtherDrives,
     Status {
         state: HoldState,
         short: u64,
@@ -80,6 +83,10 @@ struct Fake {
     short_reports: RefCell<Vec<bool>>,
     /// The batch is cancelled while clean-up runs on this look (from 0).
     cancel_at_look: Cell<Option<usize>>,
+    /// A clip that can't fit gets one more look, at the other drives.
+    other_drives: Cell<bool>,
+    /// Clean-up asked on this look (from 0) takes this long.
+    slow_clean_up: Cell<Option<(usize, Duration)>>,
 }
 
 fn block(start: i32) -> CaptureBlock {
@@ -97,6 +104,7 @@ fn block(start: i32) -> CaptureBlock {
         ramped_gaps: 0,
         plan: None,
         planned_bytes: None,
+        route_link: None,
     }
 }
 
@@ -125,6 +133,8 @@ impl Fake {
             cleanup_short: RefCell::new(Box::new(|_| None)),
             short_reports: RefCell::new(Vec::new()),
             cancel_at_look: Cell::new(None),
+            other_drives: Cell::new(false),
+            slow_clean_up: Cell::new(None),
         }
     }
 
@@ -165,6 +175,7 @@ impl Fake {
         self.run_from(WatchStart {
             next,
             announced: true,
+            waiting_on: None,
         })
     }
 
@@ -226,6 +237,11 @@ impl WatchEnv for Fake {
     fn make_room(&self, next: usize, _check: &Check, said: Option<Shortfall>) -> Asked {
         self.push(Event::MadeRoom(next));
         let look = self.looks.get().saturating_sub(1);
+        if let Some((at, takes)) = self.slow_clean_up.get()
+            && at == look
+        {
+            self.clock.set(self.clock.get() + takes);
+        }
         if self.cancel_at_look.get() == Some(look) {
             self.cancelled.set(true);
         }
@@ -274,7 +290,18 @@ impl WatchEnv for Fake {
     fn send_released_unmeasured(&self, next: usize, waited: Duration) {
         self.push(Event::ReleasedUnmeasured(next, waited));
     }
-    fn stop_batch(&self, next: usize, why: Stuck) {
+    fn send_drive_changed(&self, _next: usize, check: &Check) {
+        let volume = check.waiting_on.as_ref().map(|d| d.volume.clone());
+        self.push(Event::DriveChanged(volume));
+    }
+    fn try_other_drives(&self, _next: usize) -> bool {
+        let first = self.other_drives.take();
+        if first {
+            self.push(Event::TriedOtherDrives);
+        }
+        first
+    }
+    fn stop_batch(&self, next: usize, _check: &Check, why: Stuck) {
         self.push(Event::Stopped(next, why));
         self.cancelled.set(true);
     }
@@ -307,7 +334,10 @@ fn check(decision: RoomDecision, needed_bytes: u64, free_bytes: u64) -> Check {
         free_bytes,
         next_clip_bytes: GB,
         writing_bytes: 0,
+        reclaimable_bytes: 0,
         finished_takes: 0,
+        waiting_on: None,
+        kept_uncounted: false,
     }
 }
 
@@ -737,6 +767,67 @@ fn a_hold_with_nothing_rendering_stops_the_batch_after_the_idle_limit() {
     assert_eq!(Fake::statuses(&events) as u64, IDLE_HOLD_LIMIT.as_secs());
 }
 
+/// The stop's minute starts once the batch may stop: nothing rendering while
+/// the clip before records, or while its take settles, doesn't count, as the
+/// render waited for can't be queued yet (#1489).
+#[test]
+fn the_idle_stop_counts_only_looks_on_which_the_batch_may_stop() {
+    let fake = Fake::new(|_, n| {
+        scene(Look {
+            held: n >= 80,
+            settling: (80..85).contains(&n),
+            ..short_by_4_gb()
+        })
+    })
+    .idle();
+    let events = fake.run();
+    assert!(matches!(
+        events[events.len() - 3],
+        Event::Stopped(1, Stuck::Idle { .. })
+    ));
+    assert_eq!(
+        Fake::statuses(&events) as u64,
+        85 + IDLE_HOLD_LIMIT.as_secs()
+    );
+}
+
+/// A take still being deleted after the last render (thousands of files) is
+/// room coming: the stop's minute starts over while free space rises.
+#[test]
+fn a_drive_still_freeing_restarts_the_idle_stop() {
+    let fake = Fake::new(|_, n| {
+        let mut look = short_with_free((16 + n.min(90) as u64) * GB);
+        if let Some(check) = look.check.as_mut() {
+            check.needed_bytes = 200 * GB;
+            check.resume_bytes = 200 * GB;
+        }
+        scene(look)
+    })
+    .idle();
+    let events = fake.run();
+    assert!(matches!(
+        events[events.len() - 3],
+        Event::Stopped(1, Stuck::Idle { .. })
+    ));
+    assert_eq!(
+        Fake::statuses(&events) as u64,
+        90 + IDLE_HOLD_LIMIT.as_secs()
+    );
+}
+
+/// Clean-up takes longer than either stop waits, and makes the room: the
+/// look before it is never what stops the batch; the next one goes on.
+#[test]
+fn a_slow_clean_up_that_makes_room_never_stops_the_batch() {
+    for look in [short_by_4_gb as fn() -> Look, cannot_fit] {
+        let fake = Fake::new(move |_, n| scene(if n <= 10 { look() } else { fits() })).idle();
+        fake.slow_clean_up.set(Some((10, Duration::from_secs(90))));
+        let events = fake.run();
+        assert!(events.contains(&Event::Released(1)), "{events:?}");
+        assert!(!events.iter().any(|e| matches!(e, Event::Stopped(..))));
+    }
+}
+
 /// A render that comes back (a retry queued) restarts the idle clock: the
 /// hold gives up only after a full minute with nothing rendering again.
 #[test]
@@ -825,6 +916,7 @@ fn a_clip_starting_before_the_first_look_moves_the_watch_with_its_lines() {
     let events = fake.run_from(WatchStart {
         next: 1,
         announced: true,
+        waiting_on: None,
     });
     assert_eq!(events[0], Event::Moved(2));
     assert_eq!(*fake.moves.borrow(), vec![(1, vec![1], None)]);
@@ -840,6 +932,7 @@ fn a_hold_that_landed_further_on_says_its_boundary_on_the_first_look() {
     let events = fake.run_from(WatchStart {
         next: 1,
         announced: false,
+        waiting_on: None,
     });
     assert_eq!(events[0], Event::Boundary(1));
 }
@@ -1005,11 +1098,11 @@ fn a_shortfall_is_said_once_per_boundary() {
 }
 
 /// #1684 review: a cancel while clean-up runs ends the watch there: no stop
-/// reason and no "going on" for a batch the user cancelled, even on the look
-/// the idle minute runs out with the clip short.
+/// reason and no "going on" for a batch the user cancelled, even when the
+/// idle minute runs out while it deletes.
 #[test]
 fn a_cancel_during_clean_up_says_nothing_more() {
-    let last = IDLE_HOLD_LIMIT.as_secs() as usize;
+    let last = IDLE_HOLD_LIMIT.as_secs() as usize - 1;
     // Free space moves on that look, so it asks clean-up there.
     let fake = Fake::new(move |_, n| {
         scene(if n == last {
@@ -1020,6 +1113,7 @@ fn a_cancel_during_clean_up_says_nothing_more() {
     })
     .idle();
     fake.cancel_at_look.set(Some(last));
+    fake.slow_clean_up.set(Some((last, Duration::from_secs(5))));
     let events = fake.run();
     assert_eq!(fake.looks.get(), last + 1);
     assert!(
@@ -1083,4 +1177,108 @@ fn a_clip_recording_is_no_reason_to_ask_clean_up_again() {
     assert_eq!(made_room(&fake.run()), 2);
     let fake = Fake::new(move |_, n| scene(if n < 20 { recording(n, false) } else { fits() }));
     assert_eq!(made_room(&fake.run()), 20);
+}
+
+fn on_e(mut look: Look) -> Look {
+    let check = look.check.as_mut().expect("a measured look");
+    check.waiting_on = Some(OtherDrive {
+        folder: PathBuf::from("e/s/b1"),
+        volume: "e".into(),
+    });
+    look
+}
+
+/// A clip that can't fit its drive for long enough to stop the batch gets a
+/// look at the other drives first (#1489): one that will have room is held
+/// for, its renders first and clean-up asked there at once.
+#[test]
+fn a_clip_that_lastingly_cannot_fit_holds_for_another_drive_instead_of_stopping() {
+    let fake = Fake::new(|_, n| {
+        scene(match n {
+            0..=20 => cannot_fit(),
+            21..=30 => on_e(short_by_4_gb()),
+            _ => fits(),
+        })
+    });
+    fake.other_drives.set(true);
+    let events = fake.run();
+    let tried = events
+        .iter()
+        .position(|e| *e == Event::TriedOtherDrives)
+        .expect("the other drives are tried");
+    assert_eq!(
+        events[tried + 1..tried + 3],
+        [Event::DriveChanged(Some("e".into())), Event::MadeRoom(1)]
+    );
+    assert!(!events.iter().any(|e| matches!(e, Event::Stopped(..))));
+    assert!(events.contains(&Event::Released(1)));
+}
+
+/// No other drive will have room either: the batch stops on that look.
+#[test]
+fn a_clip_no_drive_will_have_room_for_stops_after_one_more_look() {
+    let fake = Fake::new(|_, _| scene(cannot_fit()));
+    fake.other_drives.set(true);
+    let events = fake.run();
+    let tried = events
+        .iter()
+        .position(|e| *e == Event::TriedOtherDrives)
+        .expect("the other drives are tried");
+    assert!(matches!(
+        events[tried + 1],
+        Event::Stopped(1, Stuck::CannotFit { .. })
+    ));
+}
+
+/// Nothing rendering for nearly the limit on the clip's own drive doesn't
+/// count against the drive the hold turns to.
+#[test]
+fn a_hold_that_turns_to_another_drive_starts_its_idle_wait_over() {
+    let fake = Fake::new(|_, n| {
+        scene(if n < 50 {
+            short_by_4_gb()
+        } else {
+            on_e(short_by_4_gb())
+        })
+    })
+    .idle();
+    let events = fake.run();
+    let changed = events
+        .iter()
+        .position(|e| matches!(e, Event::DriveChanged(_)))
+        .expect("the drive changed");
+    assert_eq!(Fake::statuses(&events[changed..]), 60);
+    assert!(events.iter().any(|e| matches!(e, Event::Stopped(..))));
+}
+
+/// Room on the drive the hold waits for is no room on the clip's own: an
+/// idle hold never lets the batch go before the clip is sent there.
+#[test]
+fn an_idle_hold_never_goes_on_for_room_on_another_drive() {
+    let fake = Fake::new(|_, _| {
+        scene(on_e(Look {
+            held: false,
+            ..waiting_for_extra(20 * GB)
+        }))
+    })
+    .idle();
+    let events = fake.run();
+    assert!(!events.contains(&Event::Released(1)), "{events:?}");
+}
+
+/// A watcher begun for another drive says no change on its first look.
+#[test]
+fn a_watch_begun_for_another_drive_sees_no_change() {
+    let fake = Fake::new(|_, n| scene(if n < 3 { on_e(short_by_4_gb()) } else { fits() }));
+    let waiting_on = on_e(short_by_4_gb()).check.unwrap().waiting_on;
+    let events = fake.run_from(WatchStart {
+        next: 1,
+        announced: true,
+        waiting_on,
+    });
+    let changes: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, Event::DriveChanged(_)))
+        .collect();
+    assert_eq!(changes, [&Event::DriveChanged(None)], "only once it moved");
 }

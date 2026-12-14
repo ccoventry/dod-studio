@@ -91,29 +91,54 @@ pub(super) fn slip_line(
     }
 }
 
-/// A look's figures for a log line, on the drive of the block at `folder`.
-pub(super) fn room_look(
-    check: &Check,
-    folder: &Path,
-) -> crate::messages::capture::RoomLook<String> {
+/// The activity-log lines for a hold that began before clip `clip`, whose
+/// own folder is `own`: what it needs, and the drive whose renders go first.
+pub(super) fn holding_lines(clip: usize, own: &Path, check: &Check) -> [String; 2] {
+    [
+        crate::messages::capture::room_holding_after_clip(
+            clip,
+            format_gb(check.needed_bytes),
+            format_gb(check.free_bytes),
+            hold_reason(check),
+        ),
+        crate::messages::capture::room_renders_first(&drive_label(check.folder(own))),
+    ]
+}
+
+/// A look's figures for a log line, on the drive they are for: the clip's
+/// own folder is `own` ([`Check::folder`]).
+pub(super) fn room_look(check: &Check, own: &Path) -> crate::messages::capture::RoomLook<String> {
     crate::messages::capture::RoomLook {
         needed: format_gb(check.needed_bytes),
         free: format_gb(check.free_bytes),
-        drive: drive_label(folder),
+        drive: drive_label(check.folder(own)),
     }
 }
 
-/// Why a hold that can't end on its own stops the batch before clip `clip`
-/// on `drive`.
-pub(super) fn stuck_reason(clip: usize, drive: &str, why: Stuck) -> String {
+/// Why a hold that can't end on its own stops the batch before clip `clip`,
+/// whose own folder is `own`, on the drive `check` is for.
+pub(super) fn stuck_reason(clip: usize, own: &Path, check: &Check, why: Stuck) -> String {
+    let drive = drive_label(check.folder(own));
     match why {
-        Stuck::CannotFit { short_bytes } => {
-            crate::messages::capture::room_cannot_fit_reason(clip, drive, format_short(short_bytes))
-        }
+        Stuck::CannotFit { short_bytes } => crate::messages::capture::room_cannot_fit_reason(
+            clip,
+            &drive,
+            format_short(short_bytes),
+        ),
         Stuck::Idle { short_bytes } => {
-            crate::messages::capture::room_idle_reason(clip, drive, format_short(short_bytes))
+            crate::messages::capture::room_idle_reason(clip, &drive, format_short(short_bytes))
         }
     }
+}
+
+/// [`partial_note`] for the partial takes (block and bytes) on `volume`.
+pub(super) fn partial_on(blocks: &[RoomBlock], partial: &[(usize, u64)], volume: &str) -> String {
+    let there: Vec<u64> = partial
+        .iter()
+        .filter(|&&(i, _)| blocks.get(i).is_some_and(|b| b.volume == volume))
+        .map(|&(_, bytes)| bytes)
+        .collect();
+    partial_note(there.iter().sum(), there.len())
 }
 
 /// A shortfall as GB, never "0.0 GB": a stop or hold is only ever short by
@@ -128,8 +153,21 @@ const TENTH_GB: u64 = 1_073_741_824 / 10;
 /// Why a hold began at the after-clip check, in words, for the holding line:
 /// the raw decision name read "CannotFit" for holds that went on seconds
 /// later (#1684).
-pub(super) fn hold_reason(decision: &RoomDecision) -> String {
-    match *decision {
+pub(super) fn hold_reason(check: &Check) -> String {
+    // Another drive with the free space: exports running there have claimed
+    // part of it, or the clip can't be sent there until the game holds.
+    if check.waiting_on.is_some() && check.free_bytes >= check.needed_bytes {
+        return crate::messages::capture::ROOM_HOLD_NOT_SENT_YET.to_string();
+    }
+    match check.decision {
+        // Held with less to come than it is short only when a take there
+        // can't be priced yet (`capture_room::decide`).
+        RoomDecision::Hold {
+            short_bytes,
+            reclaimable_bytes,
+        } if reclaimable_bytes < short_bytes => {
+            crate::messages::capture::room_hold_short_unpriced(format_short(short_bytes))
+        }
         RoomDecision::Hold {
             short_bytes,
             reclaimable_bytes,
@@ -137,6 +175,9 @@ pub(super) fn hold_reason(decision: &RoomDecision) -> String {
             format_short(short_bytes),
             format_gb(reclaimable_bytes),
         ),
+        RoomDecision::CannotFit { short_bytes } if check.kept_uncounted => {
+            crate::messages::capture::room_hold_short_before_kept(format_short(short_bytes))
+        }
         RoomDecision::CannotFit { short_bytes } => {
             crate::messages::capture::room_hold_short_past_takes(format_short(short_bytes))
         }

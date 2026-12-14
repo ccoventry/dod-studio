@@ -141,6 +141,7 @@ mod tests {
                         sped_up: Vec::new(),
                     }),
                     planned_bytes: None,
+                    route_link: None,
                 })
                 .collect(),
             capture_fps: 60,

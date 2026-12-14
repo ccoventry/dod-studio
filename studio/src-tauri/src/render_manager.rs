@@ -491,6 +491,17 @@ impl RenderManager {
         }
     }
 
+    /// What the exports running now have claimed on `volume`
+    /// (`export_reservations`): room a capture clip sent to that drive
+    /// would compete for (#1489).
+    pub(crate) fn exports_reserved_on(&self, volume: &str) -> u64 {
+        lock_or_recover(&self.export_reservations)
+            .iter()
+            .filter(|(path, _)| native::hlcr::take_cleanup::volume_of(path) == volume)
+            .map(|(_, &bytes)| bytes)
+            .sum()
+    }
+
     /// Render While Capturing (#861): a capture batch with it on started
     /// (true) or ended (false), with `renders` running at once beside it.
     pub(crate) fn set_while_capturing(&self, on: bool, renders: usize) {

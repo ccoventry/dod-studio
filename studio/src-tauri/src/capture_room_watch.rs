@@ -7,28 +7,45 @@
 
 use crate::take_cleanup_manager::Shortfall;
 use native::hlcr::capture_room::{FREEING_BYTES, RoomDecision, StopDebounce, hold_seconds};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// A hold with nothing queued or rendering this long can't be helped by
 /// waiting: it goes on when the clip has its own room, and stops when not.
+/// The stop counts only looks on which the batch may stop ([`Measured`]).
 const IDLE_HOLD_LIMIT: Duration = Duration::from_secs(60);
 
 /// How often a hold asks take clean-up again when nothing it plans by has
 /// changed: no take newly finished and free space didn't move (#1684).
-const REASK_EVERY: Duration = Duration::from_secs(10);
+pub(super) const REASK_EVERY: Duration = Duration::from_secs(10);
+
+/// Another capture drive a clip waits for (#1489).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct OtherDrive {
+    /// The clip's folder there.
+    pub folder: PathBuf,
+    /// Its volume, worked out as the batch began: asking Windows for it
+    /// reads the drive, and the hold is raised with the state locked (#1614).
+    pub volume: String,
+}
 
 /// One look at the drive before a clip boundary.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Check {
     /// `capture_room::decide` for the boundary.
     pub decision: RoomDecision,
-    /// `capture_room::resume_bytes`: what the drive must have free for a
-    /// held batch to go on. The one figure both the release and take
-    /// cleanup's room request use (#1684).
+    /// What the drive must have free for a held batch to go on: the one
+    /// figure both the release and take cleanup's room request use (#1684).
+    /// `capture_room::resume_bytes`, except that takes kept until needed
+    /// never raise it past `needed_bytes` (`room_check::measure_room`), and
+    /// that on another drive (`waiting_on`) it is what sends the clip there:
+    /// its own need and what exports have claimed.
     pub resume_bytes: u64,
     /// What the drive must have free for the clip to start: the clip, what
     /// the one recording still writes there, and the headroom.
     pub needed_bytes: u64,
+    /// What the takes counted there free once rendered and deleted.
+    pub reclaimable_bytes: u64,
     /// What the drive had free.
     pub free_bytes: u64,
     /// What the clip after the boundary is expected to need.
@@ -39,16 +56,38 @@ pub(super) struct Check {
     /// finished: the ones take clean-up can delete. One more is a reason to
     /// ask it again (#1684).
     pub finished_takes: usize,
+    /// The other capture drive this check is for: the batch holds for that
+    /// drive's room (#1489, `route::boundary_check`), so its renders go
+    /// first and take clean-up is asked there. `None`: the clip's own drive.
+    pub waiting_on: Option<OtherDrive>,
+    /// It can't fit with the takes clean-up keeps until needed left out
+    /// (`KeptRoom::LeaveOut`): the hold's first look counts them.
+    pub kept_uncounted: bool,
 }
 
 impl Check {
-    /// `capture_room::may_resume`: the batch may go on.
+    /// The clip's folder on the drive these figures are for: the one it
+    /// waits for, or `own`, its own. Every line, stop text and clean-up
+    /// request about a check names this drive.
+    pub(super) fn folder<'a>(&'a self, own: &'a Path) -> &'a Path {
+        self.waiting_on.as_ref().map_or(own, |d| &d.folder)
+    }
+
+    /// The volume of [`Check::folder`]'s drive; `own`: the clip's own.
+    pub(super) fn volume<'a>(&'a self, own: &'a str) -> &'a str {
+        self.waiting_on.as_ref().map_or(own, |d| &d.volume)
+    }
+
+    /// The batch may go on (`capture_room::may_resume`). Never on room on
+    /// another drive: the clip isn't sent there yet, and the batch would go on
+    /// toward its own.
     pub(super) fn resume(&self) -> bool {
-        self.free_bytes >= self.resume_bytes
+        self.waiting_on.is_none() && self.free_bytes >= self.resume_bytes
     }
 
     /// What resuming waits for on top of the clip's own room: up to one
-    /// more clip's worth, while the takes there can still free it.
+    /// more clip's worth, while the takes there can still free it, or what
+    /// exports have claimed on another drive.
     pub(super) fn resume_extra_bytes(&self) -> u64 {
         self.resume_bytes.saturating_sub(self.needed_bytes)
     }
@@ -179,8 +218,19 @@ pub(super) trait WatchEnv {
     /// needs (#1613). Once per move; the first hold's is said when it starts.
     fn send_boundary(&self, next: usize, check: &Check);
     /// Measures the drive for block `next` (and learns from finished
-    /// renders on the way).
+    /// renders on the way). A clip that can't go on where it is may also be
+    /// sent to another capture drive here: this re-points the clip's link
+    /// and rewrites the manifest file (#1489, `route::Router::look`).
     fn look(&self, next: usize) -> Look;
+    /// The hold on block `next` waits for another drive than the look
+    /// before did (`check.waiting_on` changed, #1489): puts the renders on
+    /// the drive `check` is for first.
+    fn send_drive_changed(&self, next: usize, check: &Check);
+    /// Block `next`'s clip has been unable to fit its own drive long enough
+    /// to stop the batch: from now on a look may hold for another drive that
+    /// will have room (#1489). True the first time, when one more look
+    /// decides; false when that look was had, and the batch stops.
+    fn try_other_drives(&self, next: usize) -> bool;
     /// The hold can't go on yet: asks take clean-up (when it waits for need
     /// to delete) for the room [`Check::cleanup_pieces`] names on block
     /// `next`'s drive. `said` is the shortfall this boundary already logged
@@ -200,8 +250,9 @@ pub(super) trait WatchEnv {
     /// The hold on block `next` ended after `waited` with nothing measured:
     /// its drive can't be read, or no clip is left to hold for (#1613).
     fn send_released_unmeasured(&self, next: usize, waited: Duration);
-    /// Cancels the batch before block `next`, saying why.
-    fn stop_batch(&self, next: usize, why: Stuck);
+    /// Cancels the batch before block `next`, saying why, with the figures
+    /// and drive of `check`, the last look.
+    fn stop_batch(&self, next: usize, check: &Check, why: Stuck);
     /// Updates the hold's status line: `short_bytes` still to free before it
     /// goes on (the clip to spare included), and about how long until renders
     /// free it (`None` before a rate is known).
@@ -216,9 +267,15 @@ pub(super) trait WatchEnv {
 
 /// What the watch has measured for the block it waits on; starts over when
 /// the watch moves to another block, maybe on another drive.
-#[derive(Default)]
 struct Measured {
+    /// Nothing queued or rendering since then, whatever the batch was doing:
+    /// when to go on without the clip to spare.
     idle_since: Option<Instant>,
+    /// Nothing queued or rendering, on looks the batch may stop. Not while
+    /// the clip before still records or its take settles: its render can't
+    /// be queued yet, so a clip longer than [`IDLE_HOLD_LIMIT`] would stop
+    /// the batch just before the render it waits for (#1489).
+    idle_stop: StopDebounce,
     cannot_fit: StopDebounce,
     first_free: Option<(Instant, u64)>,
     /// The last look that could measure the drive.
@@ -229,16 +286,36 @@ struct Measured {
     asked: Option<RoomAsk>,
     /// The last shortfall this boundary said (no deletion makes room).
     short_said: Option<Shortfall>,
+    /// The other drive the hold waits for; `None`: the clip's own.
+    waiting_on: Option<OtherDrive>,
+}
+
+impl Default for Measured {
+    fn default() -> Self {
+        Self {
+            idle_since: None,
+            idle_stop: StopDebounce::lasting(IDLE_HOLD_LIMIT),
+            cannot_fit: StopDebounce::default(),
+            first_free: None,
+            last_check: None,
+            unannounced: false,
+            asked: None,
+            short_said: None,
+            waiting_on: None,
+        }
+    }
 }
 
 /// The block a hold began waiting for, as the room check left it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct WatchStart {
     pub next: usize,
     /// The hold's first line already said what this boundary needs; false
     /// when clips slipped past the boundary the check measured and the hold
     /// landed further on, where the first look says it (#1614).
     pub announced: bool,
+    /// The other drive whose renders the hold put first as it began.
+    pub waiting_on: Option<OtherDrive>,
 }
 
 /// Watches a held batch until it may go on, has to stop, or ends. Waits for
@@ -250,6 +327,7 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
     let started = env.now();
     let mut measured = Measured {
         unannounced: !start.announced,
+        waiting_on: start.waiting_on,
         ..Measured::default()
     };
     let mut watched = Some(start.next);
@@ -291,6 +369,16 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             }
             continue;
         };
+        if check.waiting_on != measured.waiting_on {
+            // Another drive's figures: how fast it frees, when clean-up was
+            // asked and how long nothing rendered start over.
+            env.send_drive_changed(next, &check);
+            measured = Measured {
+                unannounced: measured.unannounced,
+                waiting_on: check.waiting_on.clone(),
+                ..Measured::default()
+            };
+        }
         if std::mem::take(&mut measured.unannounced) {
             env.send_boundary(next, &check);
         }
@@ -300,27 +388,6 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         let rate = (free > free0)
             .then(|| (free - free0) as f64 / env.now().duration_since(at).as_secs_f64().max(1.0));
         let short = check.needed_bytes.saturating_sub(free);
-
-        // Up to the figure the release waits for, not only the clip's own
-        // room: with "Only when space is needed" nothing else deletes the
-        // finished takes that figure counts on (#1684).
-        if !check.resume() && should_ask(measured.asked.as_ref(), &check, env.now()) {
-            if let Asked::Short(fall) = env.make_room(next, &check, measured.short_said)
-                && fall.worth_saying_after(measured.short_said.as_ref())
-            {
-                measured.short_said = Some(fall);
-            }
-            measured.asked = Some(RoomAsk {
-                at: env.now(),
-                planned_free: planned_free(&check),
-                finished_takes: check.finished_takes,
-            });
-            // Clean-up can take seconds: a cancel meanwhile ends the watch
-            // before it says anything more about this batch.
-            if env.is_over() {
-                break;
-            }
-        }
 
         let renders = env.has_pending_renders();
         measured.idle_since = if renders {
@@ -334,7 +401,8 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         // Idle with the clip's own room there: only the extra clip's worth
         // is missing, and nothing is left running to free it, so the clip
         // goes on rather than the batch stopping for room it has (#1684).
-        if check.resume() || (idle && short == 0) {
+        // Not for room on another drive: the clip isn't sent there yet.
+        if check.resume() || (idle && short == 0 && check.waiting_on.is_none()) {
             if !env.release(next) {
                 continue;
             }
@@ -357,13 +425,39 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             free,
             now,
         );
-        if may_give_up && (gave_up || idle) {
+        let idle_stop = measured
+            .idle_stop
+            .should_stop(may_give_up && !renders, free, now);
+        if gave_up || idle_stop {
             let why = match check.decision {
+                RoomDecision::CannotFit { .. } if env.try_other_drives(next) => continue,
                 RoomDecision::CannotFit { short_bytes } => Stuck::CannotFit { short_bytes },
                 _ => Stuck::Idle { short_bytes: short },
             };
-            env.stop_batch(next, why);
+            env.stop_batch(next, &check, why);
             break;
+        }
+        // Up to the figure the release waits for, not only the clip's own
+        // room: with "Only when space is needed" nothing else deletes the
+        // finished takes that figure counts on (#1684). After the stop is
+        // decided, never before: clean-up can take longer than a stop waits,
+        // and the room it just made is only in the next look (#1489).
+        if should_ask(measured.asked.as_ref(), &check, env.now()) {
+            if let Asked::Short(fall) = env.make_room(next, &check, measured.short_said)
+                && fall.worth_saying_after(measured.short_said.as_ref())
+            {
+                measured.short_said = Some(fall);
+            }
+            measured.asked = Some(RoomAsk {
+                at: env.now(),
+                planned_free: planned_free(&check),
+                finished_takes: check.finished_takes,
+            });
+            // Clean-up can take seconds: a cancel meanwhile ends the watch
+            // before it says anything more about this batch.
+            if env.is_over() {
+                break;
+            }
         }
         // What the hold still waits for: with the clip's own room there,
         // the extra clip's worth, never "0 MB" (#1684).
