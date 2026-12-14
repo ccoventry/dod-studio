@@ -165,7 +165,11 @@ pub async fn check_running_game(
                 &wanted.exe,
                 launch.resolution_width,
                 launch.resolution_height,
-                hook_dll_log(running, wanted, differs),
+                format!(
+                    "{}{}",
+                    hook_dll_log(running, wanted, differs),
+                    data_folder_log(running, wanted, differs)
+                ),
             ));
         }
         Ok(check)
@@ -199,6 +203,23 @@ fn hook_dll_log(
     } else {
         String::new()
     }
+}
+
+/// The data folder part of the activity log's mismatch line (#1923), empty
+/// when the hook's data folder is not what differs.
+fn data_folder_log(
+    running: &native::patch::launch_settings::GameLaunch,
+    wanted: &native::patch::launch_settings::GameLaunch,
+    differs: &[native::patch::launch_settings::LaunchDifference],
+) -> String {
+    use native::patch::launch_settings::LaunchDifference;
+    if !differs.contains(&LaunchDifference::DataFolder) {
+        return String::new();
+    }
+    crate::messages::game_process::launch_data_folder_differs(
+        running.data_folder.as_deref().unwrap_or("?"),
+        wanted.data_folder.as_deref().unwrap_or("?"),
+    )
 }
 
 /// The open game a capture batch can run in instead of Force Relaunch
@@ -363,5 +384,35 @@ mod tests {
         assert_eq!(cfg.game_path, "C:/post/hl.exe");
         assert_eq!(cfg.hlae_path, "C:/hlae/hlae.exe");
         assert_eq!((cfg.resolution_width, cfg.resolution_height), (3440, 1440));
+    }
+
+    /// The activity log's mismatch line names both data folders when the
+    /// running game's hook keeps its files in another Studio's (#1923).
+    #[test]
+    fn the_mismatch_log_names_both_data_folders_only_when_they_differ() {
+        use native::patch::launch_settings::{GameLaunch, LaunchDifference};
+        let side = |folder: &str| GameLaunch {
+            install: "PRE".into(),
+            exe: "C:/pre/hl.exe".into(),
+            width: None,
+            height: None,
+            game_folder: None,
+            hook_dll: None,
+            hook_label: None,
+            hook_build: None,
+            data_folder: Some(folder.into()),
+        };
+        let running = side("G:/live/dod-studio");
+        let wanted = side("C:/Users/x/AppData/Roaming/dod-studio");
+        let line = data_folder_log(&running, &wanted, &[LaunchDifference::DataFolder]);
+        assert!(line.contains("G:/live/dod-studio"), "{line}");
+        assert!(
+            line.contains("C:/Users/x/AppData/Roaming/dod-studio"),
+            "{line}"
+        );
+        assert_eq!(
+            data_folder_log(&running, &wanted, &[LaunchDifference::Resolution]),
+            ""
+        );
     }
 }

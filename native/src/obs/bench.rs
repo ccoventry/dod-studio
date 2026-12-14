@@ -502,10 +502,10 @@ pub async fn analyze_file(
 pub const FRAME_TIMES_ON: &str = "ds_debug_record_frame_times 1";
 pub const FRAME_TIMES_OFF: &str = "ds_debug_record_frame_times 0";
 
-/// The file the recorder writes, under `%APPDATA%\dod-studio`: the hook
-/// takes `APPDATA` from the game's environment, so this does too.
-pub fn frame_times_file() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("dod-studio").join("frame_times.txt"))
+/// The file the recorder writes, in Studio's data folder: every launch passes
+/// the hook that folder (`HOOK_DATA_DIR_ENV`, #1923).
+pub fn frame_times_file() -> PathBuf {
+    crate::shared::paths::get_appdata_dir().join("frame_times.txt")
 }
 
 /// The game's own frame rate while the clip played, from the hook.

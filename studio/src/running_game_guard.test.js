@@ -128,6 +128,34 @@ describe('the running-game message for the hook DLL (#1143)', () => {
   });
 });
 
+describe('the running-game message for the data folder (#1923)', () => {
+  const LIVE = 'G:\\live\\dod-studio';
+  const OWN = 'C:\\Users\\x\\AppData\\Roaming\\dod-studio';
+  const dataMismatch = (differs) => mismatch(differs, { data_folder: LIVE }, { data_folder: OWN });
+
+  it('says the game keeps its hook files in another Studio\'s folder', () => {
+    expect(STRINGS.RUNNING_GAME.message(dataMismatch(['data_folder']))).toBe(
+      "Day of Defeat is running with its hook files in another DoD Studio's folder; "
+      + 'DoD Studio is set to keep them in its own folder. '
+      + 'The game only takes these when it starts. Close it and start again?',
+    );
+  });
+
+  it('follows another difference with "with"', () => {
+    expect(STRINGS.RUNNING_GAME.message(dataMismatch(['resolution', 'data_folder']))).toContain(
+      "running at 1920×1080 with its hook files in another DoD Studio's folder; "
+      + 'DoD Studio is set to 3440×1440 with its hook files in its own folder.',
+    );
+  });
+
+  it('lists both folders', () => {
+    expect(runningGameDetails(dataMismatch(['data_folder']))).toEqual([
+      { primary: STRINGS.RUNNING_GAME.RUNNING_DATA, secondary: LIVE },
+      { primary: STRINGS.RUNNING_GAME.STUDIO_DATA, secondary: OWN },
+    ]);
+  });
+});
+
 describe('closeGameWithOtherSettings (#666)', () => {
   beforeEach(() => vi.clearAllMocks());
 
