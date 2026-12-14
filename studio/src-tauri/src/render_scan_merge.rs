@@ -31,6 +31,13 @@ pub(super) struct ScannedTake {
     pub take_fps: Option<u32>,
 }
 
+/// The rate a take was captured at: its own file's, else the batch's when the
+/// caller knows it (#2010). A take rendered while its batch still runs has no
+/// file yet, and its log line would leave the footage and speed ratio out.
+pub(super) fn take_rate(recorded: Option<u32>, batch: Option<u32>) -> Option<u32> {
+    recorded.or(batch.filter(|&fps| fps > 0))
+}
+
 /// What a new row is queued with: the panel's settings at scan time.
 pub(super) struct NewJobSettings {
     pub codec: RenderCodec,
@@ -38,7 +45,8 @@ pub(super) struct NewJobSettings {
     pub fps: u32,
 }
 
-/// What a scan changed, for the toast and the log.
+/// What a scan changed, for the toast and the log, and the Clear Queue count
+/// Render While Capturing's Start compares against (#2011).
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanMergeSummary {
     /// Take streams the scan found.
@@ -54,6 +62,9 @@ pub struct ScanMergeSummary {
     pub gone: usize,
     /// How many of `gone` were Queued: a render that will no longer happen.
     pub gone_queued: usize,
+    /// The Clear Queues honoured when these rows went in, so Render While
+    /// Capturing's Start can tell that one since took its clip (#2011).
+    pub clears: usize,
 }
 
 /// A row's identity across scans: its take folder and the stream of that
@@ -143,7 +154,7 @@ pub(super) fn merge_scan(
             {
                 job.clip = take.clip;
                 job.history = take.history;
-                job.take_fps = take.take_fps;
+                job.take_fps = take.take_fps.or(job.take_fps);
             }
             summary.kept += 1;
             merged.push(job);
@@ -156,7 +167,7 @@ pub(super) fn merge_scan(
             }
             job.clip = take.clip;
             job.history = take.history;
-            job.take_fps = take.take_fps;
+            job.take_fps = take.take_fps.or(job.take_fps);
             summary.refreshed += 1;
             merged.push(job);
         } else if gone {
@@ -189,6 +200,7 @@ pub(super) fn merge_scan(
             history: take.history,
             current_attempt: None,
             attempt_clock: None,
+            resumed: false,
         });
         *next_id += 1;
         summary.added += 1;
@@ -229,8 +241,9 @@ impl RenderManager {
             return Err(crate::messages::RENDER_QUEUE_CLEARING.to_string());
         }
         let mut next_id = self.next_job_id.load(Ordering::SeqCst);
-        let (merged, summary) =
+        let (merged, mut summary) =
             merge_scan(guard.clone(), scanned, gone_folders, settings, &mut next_id);
+        summary.clears = self.clears.load(Ordering::SeqCst);
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
         if !guard.is_empty() {
@@ -280,6 +293,7 @@ mod tests {
             history: Vec::new(),
             current_attempt: None,
             attempt_clock: None,
+            resumed: false,
         }
     }
 
@@ -367,6 +381,29 @@ mod tests {
         assert_eq!(rows[0].codec, RenderCodec::ProRes, "its own codec stays");
         assert_eq!(rows[0].take_fps, Some(120), "the take's rate is re-read");
         assert_eq!(summary.refreshed, 1);
+    }
+
+    /// #2010: a scan with no capture rate, over a row that has the batch's.
+    #[test]
+    fn a_rescan_without_a_rate_keeps_the_rows_batch_rate() {
+        let mut failed = row("1", "T:/a", "Error");
+        failed.take_fps = Some(120);
+        let (rows, _) = merge(vec![failed], vec![scanned("T:/a", 450)], &[]);
+        assert_eq!(rows[0].take_fps, Some(120));
+        let mut queued = row("2", "T:/b", "Queued");
+        queued.clip.img_folder = String::new();
+        queued.clip.frame_count = 0;
+        queued.take_fps = Some(120);
+        let (rows, _) = merge(vec![queued], vec![scanned("T:/b", 450)], &[]);
+        assert_eq!(rows[0].take_fps, Some(120));
+    }
+
+    #[test]
+    fn a_take_rate_is_its_files_else_the_batchs() {
+        assert_eq!(take_rate(None, Some(120)), Some(120));
+        assert_eq!(take_rate(Some(60), Some(120)), Some(60), "the file wins");
+        assert_eq!(take_rate(None, None), None);
+        assert_eq!(take_rate(None, Some(0)), None, "0 is no rate");
     }
 
     #[test]
