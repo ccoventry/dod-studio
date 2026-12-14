@@ -9,12 +9,15 @@ pub fn skipped_missing_paths(paths: impl Display) -> String {
     format!("[scan] Skipped paths that no longer exist: {paths}")
 }
 
-/// The scan stopped at `step` ("listing" or "keying") because Cancel was
-/// clicked (#1992); nothing was parsed or added.
-pub fn cancelled_at(step: impl Display) -> String {
-    format!("[scan] Cancelled while {step} the demos: nothing was added")
-}
+/// Cancel was clicked while the folders were being listed (#843); nothing was
+/// parsed or added.
+pub const CANCELLED_WHILE_LISTING: &str =
+    "[scan] Cancelled while looking for demos: nothing was added";
 
+/// Cancel was clicked while the demos were being checked against the queue
+/// ("Checking which demos are new", #1992); nothing was parsed or added.
+pub const CANCELLED_WHILE_CHECKING_NEW: &str =
+    "[scan] Cancelled while checking which demos are new: nothing was added";
 /// Cancel was clicked for scan `asked`, but the running scan is `running`
 /// (#1737): it stops nothing that is running.
 pub fn cancel_ignored(asked: impl Display, running: impl Display) -> String {
@@ -78,6 +81,14 @@ mod tests {
         assert_eq!(
             cancel_ignored(1, 2),
             "[scan] Cancel for scan 1 does not match the running scan 2"
+        );
+        assert_eq!(
+            CANCELLED_WHILE_LISTING,
+            "[scan] Cancelled while looking for demos: nothing was added"
+        );
+        assert_eq!(
+            CANCELLED_WHILE_CHECKING_NEW,
+            "[scan] Cancelled while checking which demos are new: nothing was added"
         );
         assert_eq!(skipped_demo("d.dem", "bad"), "[scan] Skipped d.dem: bad");
         assert_eq!(

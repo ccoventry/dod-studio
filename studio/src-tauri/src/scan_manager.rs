@@ -122,7 +122,8 @@ pub struct ScanOutcome {
     #[serde(default)]
     pub copies: Vec<ScanCopy>,
     /// Cancel stopped the scan; `demos` holds what was parsed before it,
-    /// none when it stopped while listing folders (#843).
+    /// none when it stopped while listing folders (#843) or while checking
+    /// which demos are queued (#1992).
     #[serde(default)]
     pub cancelled: bool,
     /// How many of the demos read had a current analyzer cache entry, how
@@ -570,8 +571,9 @@ fn demo_file_key(path: &Path) -> Option<String> {
 /// for the rest, never the demo. That read still takes seconds over a
 /// folder of hundreds of demos on a cold disk, so `on_key(done, total)`
 /// reports each one. `cancelled` is asked before each file is keyed (#1992):
-/// a stop ends the step at once and returns `None`, so a Cancel Scan click
-/// never waits for the whole folder.
+/// a stop ends the step after the file being read and returns `None`, so a
+/// Cancel Scan click never waits for the whole folder (only for that one key
+/// read; the checks after the last key are not interrupted).
 fn skip_known(
     list: Vec<PathBuf>,
     known: &[KnownDemo],
@@ -692,8 +694,9 @@ fn skip_known(
     Some((keep, keys, unchanged, copies))
 }
 
-/// The outcome of a scan stopped before any demo was parsed: nothing added.
-fn cancelled_before_parse(events: &crate::scan_events::ScanEvents, cap: ScanCap) -> ScanOutcome {
+/// Ends a scan stopped before any demo was parsed: sends the scan's last
+/// `Cancelled` progress event and returns the empty outcome (nothing added).
+fn end_cancelled_before_parse(events: &crate::scan_events::ScanEvents, cap: ScanCap) -> ScanOutcome {
     events.emit(serde_json::json!({
         "scanned": 0,
         "found": 0,
@@ -855,8 +858,8 @@ pub async fn scan_directory_impl(
         }
         if !listing.listed {
             // Cancelled while listing: nothing is parsed, nothing added.
-            log_markdown(&crate::messages::scan::cancelled_at("listing"));
-            return Ok(cancelled_before_parse(&events, cap));
+            log_markdown(crate::messages::scan::CANCELLED_WHILE_LISTING);
+            return Ok(end_cancelled_before_parse(&events, cap));
         }
 
         // Demos already in the queue and unchanged on disk are not parsed
@@ -885,8 +888,8 @@ pub async fn scan_directory_impl(
             })
         else {
             // Cancelled while checking which demos are queued (#1992).
-            log_markdown(&crate::messages::scan::cancelled_at("keying"));
-            return Ok(cancelled_before_parse(&events, cap));
+            log_markdown(crate::messages::scan::CANCELLED_WHILE_CHECKING_NEW);
+            return Ok(end_cancelled_before_parse(&events, cap));
         };
 
         let total_files = list.len() as u32;
