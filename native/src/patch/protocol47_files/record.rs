@@ -229,8 +229,21 @@ impl EntryState {
 
 /// Whether two recorded volumes can be the same one: equal, or either not
 /// known (a record from before volumes were kept).
-fn same_volume(a: Option<u32>, b: Option<u32>) -> bool {
+pub(super) fn same_volume(a: Option<u32>, b: Option<u32>) -> bool {
     a.is_none() || b.is_none() || a == b
+}
+
+/// Whether an entry recorded on `entry` is on another volume than the one
+/// the files are on now (`now`, None when its serial can't be read): an
+/// entry with a volume recorded is another's when the serial can't say
+/// otherwise, so only its own files (holds_its_files) make it this one
+/// (#1561). An entry with none recorded may be any.
+pub(super) fn other_volume(entry: Option<u32>, now: Option<u32>) -> bool {
+    match (entry, now) {
+        (Some(recorded), Some(now)) => recorded != now,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
 }
 
 /// Whether retiring a demo on `volume` retires an entry recorded on
@@ -244,72 +257,25 @@ fn retires(volume: Option<u32>, entry: Option<u32>) -> bool {
 
 /// The entry a demo is named by (#1561). Two sticks used at one drive
 /// letter can hold entries for the same path, so a row of the page says
-/// which: the page only ever sends [`EntryRef::Listed`], with every field,
-/// and a row missing one is refused when it is read, never matched by its
-/// path instead.
+/// which: its path and the record and index it was listed from. The page
+/// sends all three, and a row missing one is refused when it is read, never
+/// matched by its path instead.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(from = "ListedRow")]
-pub enum EntryRef {
-    /// A row of the page: its path and the record and index it was listed
-    /// from.
-    Listed {
-        path: PathBuf,
-        record: PathBuf,
-        index: usize,
-    },
-    /// A demo named by its path alone, by a caller with no listing.
-    ByPath(PathBuf),
+pub struct EntryRef {
+    pub path: PathBuf,
+    pub record: PathBuf,
+    pub index: usize,
 }
 
-/// What the page sends for a row: all three fields, none optional.
-#[derive(Deserialize)]
-struct ListedRow {
-    path: PathBuf,
-    record: PathBuf,
-    index: usize,
-}
-
-impl From<ListedRow> for EntryRef {
-    fn from(row: ListedRow) -> Self {
-        Self::Listed {
-            path: row.path,
-            record: row.record,
-            index: row.index,
-        }
-    }
-}
-
-impl EntryRef {
-    /// A demo known by its path alone.
-    pub fn path(path: impl Into<PathBuf>) -> Self {
-        Self::ByPath(path.into())
-    }
-
-    /// The demo's path.
-    pub fn demo(&self) -> &Path {
-        match self {
-            Self::Listed { path, .. } | Self::ByPath(path) => path,
-        }
-    }
-}
-
-/// The entry of `entries` that `row` names. A listed row: only the entry it
-/// was listed from, while it still names the row's path (a list made before
-/// a change says nothing about another entry). By path alone: the first
-/// entry for it whose files are not away, else the first.
+/// The entry of `entries` that `row` names: only the entry it was listed
+/// from, while it still names the row's path (a list made before a change
+/// says nothing about another entry).
 pub fn find_entry<'a>(entries: &'a [Live], row: &EntryRef) -> Option<&'a Live> {
-    let mut at_path = entries
-        .iter()
-        .filter(|l| same_path(&l.entry.path, row.demo()));
-    if let EntryRef::Listed { record, index, .. } = row {
-        return at_path.find(|l| l.index == *index && same_path(&l.record, record));
-    }
-    let at_path: Vec<&Live> = at_path.collect();
-    at_path
-        .iter()
-        .find(|l| !is_away(&l.entry))
-        .or_else(|| at_path.first())
-        .copied()
+    entries.iter().find(|l| {
+        l.index == row.index
+            && same_path(&l.entry.path, &row.path)
+            && same_path(&l.record, &row.record)
+    })
 }
 
 /// Every entry that still speaks for its demo (converted, or a step cut
@@ -459,14 +425,35 @@ fn away_by(entry: &ConvertEntry, serial_of: &dyn Fn(&Path) -> Option<u32>) -> Op
     (!entry.files().any(Path::exists)).then_some(Away::NoFiles)
 }
 
+/// What the files an entry names hold ([`holds_files`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holds {
+    /// One of them is what Studio placed.
+    Yes,
+    /// None is (missing, or read and different).
+    No,
+    /// None is, but one could not be read now (another program has it open,
+    /// a cloud file that fails to download): nothing can be told yet.
+    Unreadable,
+}
+
 /// Whether one of the files `entry` names still holds what Studio placed:
 /// the converted demo (at its name, the twin's, a part or moved-aside
 /// file) or its original at the kept name. Each is checked by size before
 /// it is read.
-fn holds_its_files(entry: &ConvertEntry) -> bool {
+pub(super) fn holds_files(entry: &ConvertEntry) -> Holds {
     use super::swap::{is_original_of, is_placed};
-    let sized = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.len() == entry.size_bytes);
-    let read = |p: &Path| sized(p).then(|| std::fs::read(p).ok()).flatten();
+    let mut unreadable = false;
+    let mut read = |p: &Path| match std::fs::metadata(p) {
+        Ok(m) if m.len() == entry.size_bytes => {
+            std::fs::read(p).map_err(|_| unreadable = true).ok()
+        }
+        Ok(_) => None,
+        Err(e) => {
+            unreadable |= e.kind() != std::io::ErrorKind::NotFound;
+            None
+        }
+    };
     let placed = [
         Some(&entry.path),
         entry.twin.as_ref(),
@@ -476,7 +463,20 @@ fn holds_its_files(entry: &ConvertEntry) -> bool {
     .into_iter()
     .flatten()
     .any(|p| read(p).is_some_and(|b| is_placed(&b, entry.size_bytes, &entry.hash)));
-    placed || read(&entry.kept).is_some_and(|b| is_original_of(&b, entry.size_bytes, &entry.hash))
+    if placed
+        || read(&entry.kept).is_some_and(|b| is_original_of(&b, entry.size_bytes, &entry.hash))
+    {
+        Holds::Yes
+    } else if unreadable {
+        Holds::Unreadable
+    } else {
+        Holds::No
+    }
+}
+
+/// [`holds_files`] as a yes or no: a file that can't be read counts as no.
+fn holds_its_files(entry: &ConvertEntry) -> bool {
+    holds_files(entry) == Holds::Yes
 }
 
 /// Every live entry recorded on another volume than its folder is on now
@@ -558,149 +558,7 @@ pub fn names(dir: &Path, demo: &Path) -> bool {
     })
 }
 
-/// Why the record could not follow a rename.
-#[derive(Debug)]
-pub enum FollowError {
-    /// A live entry not being moved already names this path: two live
-    /// entries for one file would hide one of them.
-    Taken(PathBuf),
-    /// A record could not be written; none was changed.
-    Io(std::io::Error),
-}
-
-impl std::fmt::Display for FollowError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use crate::messages::protocol47 as m;
-        match self {
-            Self::Taken(path) => f.write_str(&m::follow_taken(path.display())),
-            Self::Io(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-/// After Rename Demos renamed files (`moves`: each `(from, to)`, the demo
-/// and its kept originals) in a folder on `volume`, every entry naming a
-/// `from` as its demo or its kept original follows it, so Undo finds the
-/// files under their new names; but not an entry recorded on another
-/// volume, unless the renamed files are its own: that is another stick
-/// used at the same letter (#1561). All records change or none do: each
-/// new record is written to a temporary file first, and only once all are
-/// written are they renamed in. Refused when a live entry not being moved
-/// already names a `to` on the same volume. Returns how many entries
-/// changed. The caller holds the lock.
-///
-/// # Errors
-/// [`FollowError`]; no record was changed.
-pub fn follow_rename(
-    dir: &Path,
-    moves: &[(PathBuf, PathBuf)],
-    volume: Option<u32>,
-) -> Result<usize, FollowError> {
-    let is_from = |p: &Path| moves.iter().any(|(from, _)| same_path(p, from));
-    let mut changed = 0;
-    let mut moved_volumes = Vec::new();
-    let mut touched: Vec<BatchFile> = Vec::new();
-    for mut file in batches(dir) {
-        let mut this_file = false;
-        for e in &mut file.batch.entries {
-            let mut renamed = e.clone();
-            let mut this = false;
-            for (from, to) in moves {
-                if same_path(&renamed.path, from) {
-                    renamed.path = to.clone();
-                    this = true;
-                }
-                if same_path(&renamed.kept, from) {
-                    renamed.kept = to.clone();
-                    this = true;
-                }
-            }
-            let another_sticks =
-                this && !same_volume(e.volume, volume) && !holds_its_files(&renamed);
-            if !this || another_sticks {
-                continue;
-            }
-            *e = renamed;
-            if e.state.is_live() {
-                moved_volumes.push(e.volume);
-            }
-            changed += usize::from(this);
-            this_file |= this;
-        }
-        if this_file {
-            touched.push(file);
-        }
-    }
-    if touched.is_empty() {
-        return Ok(0);
-    }
-    for l in live_entries(dir) {
-        if is_from(&l.entry.path) || is_from(&l.entry.kept) {
-            continue;
-        }
-        for (_, to) in moves {
-            if (same_path(&l.entry.path, to) || same_path(&l.entry.kept, to))
-                && moved_volumes
-                    .iter()
-                    .any(|v| same_volume(*v, l.entry.volume))
-            {
-                return Err(FollowError::Taken(to.clone()));
-            }
-        }
-    }
-    save_all(&touched).map_err(FollowError::Io)?;
-    Ok(changed)
-}
-
-/// The temporary file [`save_all`] writes beside `record`, apart from
-/// [`tmp_path`] so a [`save`] of the same record never meets it.
-fn follow_tmp_path(record: &Path) -> PathBuf {
-    record.with_extension(format!("json.{}.follow.tmp", std::process::id()))
-}
-
-/// Writes every batch in `files` or none: all to temporary files first
-/// (flushed), then each renamed in. A rename that fails puts back the
-/// records already renamed in, from what they were.
-fn save_all(files: &[BatchFile]) -> std::io::Result<()> {
-    use std::io::Write;
-    let remove_tmps = || {
-        for f in files {
-            let _ = std::fs::remove_file(follow_tmp_path(&f.path));
-        }
-    };
-    for f in files {
-        let written = serde_json::to_vec_pretty(&f.batch)
-            .map_err(std::io::Error::other)
-            .and_then(|json| {
-                let mut out = std::fs::File::create(follow_tmp_path(&f.path))?;
-                out.write_all(&json)?;
-                out.sync_all()
-            });
-        if let Err(e) = written {
-            remove_tmps();
-            return Err(e);
-        }
-    }
-    let before: Vec<Option<BatchFile>> = files.iter().map(|f| read(&f.path)).collect();
-    for (i, f) in files.iter().enumerate() {
-        // Our own record files: replacing them is the point.
-        if let Err(e) = std::fs::rename(follow_tmp_path(&f.path), &f.path) {
-            for old in before[..i].iter().flatten() {
-                if let Err(back) = save(old) {
-                    crate::log_markdown(&crate::messages::protocol47::record_not_updated(
-                        old.path.display(),
-                        back,
-                    ));
-                }
-            }
-            remove_tmps();
-            return Err(e);
-        }
-    }
-    Ok(())
-}
-
-/// Removes the temporary record files ([`tmp_path`], and [`save_all`]'s)
+/// Removes the temporary record files ([`tmp_path`]'s)
 /// in `dir` left by a Studio that is no longer running (`alive` says which
 /// process ids run): a crash between writing one and renaming it in.
 /// Returns the ones removed. The caller holds the record lock.
@@ -712,6 +570,10 @@ pub fn remove_stale_tmps(dir: &Path, alive: &dyn Fn(u32) -> bool) -> Vec<PathBuf
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         let Some(pid) = tmp_pid(&name) else { continue };
+        // A half-done rename's record is recovery's own to judge ([`super::follow`]).
+        if name.ends_with(".follow.tmp") {
+            continue;
+        }
         let path = entry.path();
         if pid != std::process::id() && !alive(pid) && std::fs::remove_file(&path).is_ok() {
             removed.push(path);
@@ -722,7 +584,7 @@ pub fn remove_stale_tmps(dir: &Path, alive: &dyn Fn(u32) -> bool) -> Vec<PathBuf
 
 /// The process id in a temporary record file's name:
 /// `convert_<...>.json.<pid>.tmp` or `convert_<...>.json.<pid>.follow.tmp`.
-fn tmp_pid(name: &str) -> Option<u32> {
+pub(super) fn tmp_pid(name: &str) -> Option<u32> {
     let rest = name.strip_prefix("convert_")?;
     let rest = rest
         .strip_suffix(".follow.tmp")

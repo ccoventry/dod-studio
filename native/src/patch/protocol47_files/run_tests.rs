@@ -144,7 +144,7 @@ fn one_demo_is_put_back_on_its_own() {
     )
     .unwrap();
     let undone = undo(
-        &UndoWhich::Demos(vec![EntryRef::path(b.clone())]),
+        &UndoWhich::Demos(vec![by_path(&s, &b)]),
         s.places(),
         &no_cancel(),
         &mut |_, _, _, _| {},
@@ -468,7 +468,7 @@ fn undo_with_the_folder_away_keeps_the_entry() {
     let away = s.demos.with_file_name("dod-away");
     std::fs::rename(&s.demos, &away).unwrap();
     let undone = undo(
-        &UndoWhich::Demos(vec![EntryRef::path(a.clone())]),
+        &UndoWhich::Demos(vec![by_path(&s, &a)]),
         s.places(),
         &no_cancel(),
         &mut |_, _, _, _| {},
@@ -517,7 +517,7 @@ fn undo_with_another_drive_at_the_folders_path_keeps_the_entry() {
     std::fs::create_dir_all(&s.demos).unwrap();
     std::fs::write(s.demos.join("someone else's.dem"), b"x").unwrap();
     let undone = undo(
-        &UndoWhich::Demos(vec![EntryRef::path(a.clone())]),
+        &UndoWhich::Demos(vec![by_path(&s, &a)]),
         s.places(),
         &no_cancel(),
         &mut |_, _, _, _| {},
@@ -556,7 +556,7 @@ fn a_cut_short_step_can_be_forgotten() {
     });
     record::save(&file).unwrap();
     assert_eq!(record::cut_short_entries(&s.records).len(), 1);
-    assert_eq!(forget(&[EntryRef::path(a.clone())], &s.records).unwrap(), 1);
+    assert_eq!(forget(&[by_path(&s, &a)], &s.records).unwrap(), 1);
     assert!(record::cut_short_entries(&s.records).is_empty());
 }
 
@@ -573,7 +573,7 @@ fn a_forgotten_demo_is_no_longer_offered() {
         &mut |_, _, _, _| {},
     )
     .unwrap();
-    assert_eq!(forget(&[EntryRef::path(a.clone())], &s.records).unwrap(), 1);
+    assert_eq!(forget(&[by_path(&s, &a)], &s.records).unwrap(), 1);
     assert!(undoable(&s.records).is_none());
     assert_eq!(state_of(&s.records, 0), EntryState::Forgotten);
     assert_eq!(std::fs::read(&a).unwrap(), recording(1));
@@ -635,7 +635,7 @@ fn a_converted_demo_renamed_by_rename_demos_undoes_under_its_new_name() {
     assert_eq!(listing.converted[0].path, b);
     assert!(!listing.converted[0].missing);
     let undone = undo(
-        &UndoWhich::Demos(vec![EntryRef::path(b.clone())]),
+        &UndoWhich::Demos(vec![by_path(&s, &b)]),
         s.places(),
         &no_cancel(),
         &mut |_, _, _, _| {},
@@ -720,7 +720,7 @@ fn undo_on_a_new_drive_with_the_same_files_works() {
     record_volume(&s.records, now.wrapping_add(1));
     assert_eq!(s.find().converted[0].away, None);
     let undone = undo(
-        &UndoWhich::Demos(vec![EntryRef::path(a.clone())]),
+        &UndoWhich::Demos(vec![by_path(&s, &a)]),
         s.places(),
         &no_cancel(),
         &mut |_, _, _, _| {},
@@ -752,7 +752,7 @@ fn a_row_on_another_drive_says_why_it_cant_be_undone() {
     let why = record::Away::OtherVolume.to_string();
     assert_eq!(s.find().converted[0].away.as_deref(), Some(why.as_str()));
     let undone = undo(
-        &UndoWhich::Demos(vec![EntryRef::path(a.clone())]),
+        &UndoWhich::Demos(vec![by_path(&s, &a)]),
         s.places(),
         &no_cancel(),
         &mut |_, _, _, _| {},
@@ -771,7 +771,7 @@ fn a_row_on_another_drive_says_why_it_cant_be_undone() {
 fn undo_of_a_demo_no_record_offers_says_so() {
     let s = Setup::new("p47_run_not_on_record");
     let undone = undo(
-        &UndoWhich::Demos(vec![EntryRef::path(s.demos.join("x.dem"))]),
+        &UndoWhich::Demos(vec![by_path(&s, &s.demos.join("x.dem"))]),
         s.places(),
         &no_cancel(),
         &mut |_, _, _, _| {},
@@ -849,6 +849,26 @@ fn both_states(records: &Path) -> (EntryState, EntryState) {
     (b[1].batch.entries[0].state, b[0].batch.entries[0].state)
 }
 
+/// The ref of the newest entry for `path`, as a row listed from it would
+/// carry it; one on no record gets a ref no entry answers to.
+fn by_path(s: &Setup, path: &Path) -> EntryRef {
+    record::live_entries(&s.records)
+        .into_iter()
+        .find(|l| record::same_path(&l.entry.path, path))
+        .map_or_else(
+            || EntryRef {
+                path: path.to_path_buf(),
+                record: s.records.join("convert_0_000.json"),
+                index: 0,
+            },
+            |l| EntryRef {
+                path: l.entry.path,
+                record: l.record,
+                index: l.index,
+            },
+        )
+}
+
 /// The ref of the Find row listed from `record`'s entry `index`.
 fn row_of(s: &Setup, records_newest_first: usize) -> EntryRef {
     let record = record::batches(&s.records)[records_newest_first]
@@ -860,7 +880,7 @@ fn row_of(s: &Setup, records_newest_first: usize) -> EntryRef {
         .into_iter()
         .find(|c| c.record == record)
         .unwrap();
-    EntryRef::Listed {
+    EntryRef {
         path: row.path,
         record: row.record,
         index: row.index,
@@ -892,26 +912,6 @@ fn undo_of_a_row_acts_on_its_own_sticks_entry() {
     );
     assert_eq!(undone.done.len(), 1, "{undone:?}");
     assert_eq!(std::fs::read(&a).unwrap(), as_protocol_47(&recording(1)));
-    assert_eq!(
-        both_states(&s.records),
-        (EntryState::Undone, EntryState::Converted)
-    );
-}
-
-/// A row named by its path alone (a caller from before rows carried their
-/// entry) is matched to the entry whose files are here (#1561).
-#[cfg(windows)]
-#[test]
-fn undo_by_path_alone_prefers_the_entry_whose_files_are_here() {
-    let s = Setup::new("p47_run_two_sticks_by_path");
-    let a = two_sticks(&s);
-    let undone = undo(
-        &UndoWhich::Demos(vec![EntryRef::path(a.clone())]),
-        s.places(),
-        &no_cancel(),
-        &mut |_, _, _, _| {},
-    );
-    assert_eq!(undone.done.len(), 1, "{undone:?}");
     assert_eq!(
         both_states(&s.records),
         (EntryState::Undone, EntryState::Converted)

@@ -249,128 +249,6 @@ fn another_volume_at_the_same_path_is_away() {
     assert_eq!(away_by(&e, &|_| None), Some(Away::FolderMissing));
 }
 
-/// Rename Demos moves an entry's demo and kept original to their new
-/// names, in every record naming them.
-#[test]
-fn a_rename_is_followed_by_every_record() {
-    let dir = Scratch::new("p47_record_follow");
-    let (a, b) = (dir.join("a.dem"), dir.join("b.dem"));
-    let mut old = start_batch(dir.path(), 1).unwrap();
-    old.batch.entries.push(entry(&a, EntryState::Undone));
-    save(&old).unwrap();
-    let mut new = start_batch(dir.path(), 2).unwrap();
-    new.batch.entries.push(entry(&a, EntryState::Converted));
-    new.batch
-        .entries
-        .push(entry(&dir.join("other.dem"), EntryState::Converted));
-    save(&new).unwrap();
-    let kept = a.with_extension("kept");
-    let moves = [(a.clone(), b.clone()), (kept, dir.join("b_p47.dem"))];
-    assert_eq!(follow_rename(dir.path(), &moves, None).unwrap(), 2);
-    let got = read(&new.path).unwrap();
-    assert_eq!(got.batch.entries[0].path, b);
-    assert_eq!(got.batch.entries[0].kept, dir.join("b_p47.dem"));
-    assert_eq!(got.batch.entries[1].path, dir.join("other.dem"));
-    assert_eq!(read(&old.path).unwrap().batch.entries[0].path, b);
-    assert!(!follow_tmp_path(&new.path).exists());
-    // Nothing names a file: nothing is written.
-    let none = [(dir.join("x.dem"), dir.join("y.dem"))];
-    assert_eq!(follow_rename(dir.path(), &none, None).unwrap(), 0);
-}
-
-/// The records follow a rename whole or not at all: one that can't be
-/// written leaves every record as it was.
-#[test]
-fn a_rename_is_followed_by_every_record_or_none() {
-    let dir = Scratch::new("p47_record_follow_all_or_none");
-    let (a, b) = (dir.join("a.dem"), dir.join("b.dem"));
-    let mut old = start_batch(dir.path(), 1).unwrap();
-    old.batch.entries.push(entry(&a, EntryState::Undone));
-    save(&old).unwrap();
-    let mut new = start_batch(dir.path(), 2).unwrap();
-    new.batch.entries.push(entry(&a, EntryState::Converted));
-    save(&new).unwrap();
-    // The older record (renamed in last) can't be replaced.
-    let readonly = |on: bool| {
-        let mut perms = std::fs::metadata(&old.path).unwrap().permissions();
-        perms.set_readonly(on);
-        std::fs::set_permissions(&old.path, perms).unwrap();
-    };
-    readonly(true);
-    let result = follow_rename(dir.path(), &[(a.clone(), b.clone())], None);
-    readonly(false);
-    assert!(matches!(result, Err(FollowError::Io(_))), "{result:?}");
-    assert_eq!(read(&new.path).unwrap().batch.entries[0].path, a);
-    assert_eq!(read(&old.path).unwrap().batch.entries[0].path, a);
-    assert!(!follow_tmp_path(&new.path).exists() && !follow_tmp_path(&old.path).exists());
-}
-
-/// A rename onto a name a live entry not being moved holds (a converted
-/// demo renamed away outside Studio) is refused: one would hide the
-/// other.
-#[test]
-fn a_rename_onto_a_live_entrys_name_is_refused() {
-    let dir = Scratch::new("p47_record_follow_taken");
-    let (a, b) = (dir.join("a.dem"), dir.join("b.dem"));
-    let mut file = start_batch(dir.path(), 1).unwrap();
-    file.batch.entries.push(entry(&b, EntryState::Converted));
-    file.batch.entries.push(entry(&a, EntryState::Converted));
-    save(&file).unwrap();
-    let result = follow_rename(dir.path(), &[(a.clone(), b.clone())], None);
-    assert!(
-        matches!(result, Err(FollowError::Taken(ref p)) if *p == b),
-        "{result:?}"
-    );
-    assert_eq!(read(&file.path).unwrap().batch.entries[1].path, a);
-    // History at that name is no reason to refuse.
-    file.batch.entries[0].state = EntryState::Undone;
-    save(&file).unwrap();
-    assert_eq!(follow_rename(dir.path(), &[(a, b)], None).unwrap(), 1);
-}
-
-/// A rename on one volume moves that volume's entry (and one whose
-/// volume is not known) and leaves another volume's entry for the same
-/// path alone, unless the renamed files are that entry's own (#1561).
-#[test]
-fn a_rename_is_followed_only_on_its_own_volume() {
-    let dir = Scratch::new("p47_record_follow_volume");
-    let (a, b) = (dir.join("a.dem"), dir.join("b.dem"));
-    let mut file = start_batch(dir.path(), 1).unwrap();
-    for volume in [Some(1), Some(2), None] {
-        let mut e = entry(&a, EntryState::Converted);
-        e.volume = volume;
-        file.batch.entries.push(e);
-    }
-    save(&file).unwrap();
-    std::fs::write(&b, b"this stick's converted demo").unwrap();
-    assert_eq!(
-        follow_rename(dir.path(), &[(a.clone(), b.clone())], Some(1)).unwrap(),
-        2
-    );
-    let paths: Vec<PathBuf> = read(&file.path)
-        .unwrap()
-        .batch
-        .entries
-        .into_iter()
-        .map(|e| e.path)
-        .collect();
-    assert_eq!(paths, vec![b.clone(), a.clone(), b.clone()]);
-    // The renamed files are the other volume's own (a library copied to
-    // a new drive, its serial not adopted yet): it follows.
-    let bytes = b"volume 2's converted demo";
-    file = read(&file.path).unwrap();
-    file.batch.entries[1].size_bytes = bytes.len() as u64;
-    file.batch.entries[1].hash = super::super::swap::hash_text(bytes);
-    save(&file).unwrap();
-    let c = dir.join("c.dem");
-    std::fs::write(&c, bytes).unwrap();
-    assert_eq!(
-        follow_rename(dir.path(), &[(a.clone(), c.clone())], Some(1)).unwrap(),
-        1
-    );
-    assert_eq!(read(&file.path).unwrap().batch.entries[1].path, c);
-}
-
 /// Only live entries' part files are kept from the sweep.
 #[test]
 fn a_forgotten_steps_part_file_is_nobodys() {
@@ -402,9 +280,10 @@ fn stale_temporary_records_are_removed() {
         std::fs::write(dir.join(n), b"{}").unwrap();
     }
     let removed = remove_stale_tmps(dir.path(), &|pid| pid == 77);
-    assert_eq!(removed.len(), 2);
-    assert!(!dir.join(names[0]).exists() && !dir.join(names[1]).exists());
-    assert!(names[2..].iter().all(|n| dir.join(n).exists()));
+    assert_eq!(removed.len(), 1);
+    assert!(!dir.join(names[0]).exists());
+    // A half-done rename's record is judged by recovery, never swept.
+    assert!(names[1..].iter().all(|n| dir.join(n).exists()));
 }
 
 /// An entry with no volume (its serial unreadable) can't speak for a
@@ -488,7 +367,7 @@ fn a_half_filled_row_is_refused_not_matched_by_path() {
         serde_json::from_str(r#"{"path":"a.dem","record":"r.json","index":0}"#).unwrap();
     assert_eq!(
         full,
-        EntryRef::Listed {
+        EntryRef {
             path: "a.dem".into(),
             record: "r.json".into(),
             index: 0
