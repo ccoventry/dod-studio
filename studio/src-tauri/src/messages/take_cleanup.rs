@@ -41,11 +41,24 @@ pub fn take_cleanup_stays(take_folder: impl Display, why: impl Display) -> Strin
     format!("[take-cleanup] {take_folder} stays: {why}")
 }
 
-/// The Render tab's pictures of a take were being made when it was due to
-/// go: stopped, so FFmpeg doesn't hold its files open (#1438).
-pub fn take_cleanup_stopped_pictures(take_folder: impl Display) -> String {
+/// The Render tab's `passes` (thumbnail, contact sheet, take checks) were
+/// reading a take when it was due to go: stopped, so FFmpeg doesn't hold its
+/// files open (#1438, #2013).
+pub fn take_cleanup_stopped_readers(take_folder: impl Display, passes: &str) -> String {
     format!(
-        "[take-cleanup] Stopped making the Render tab's pictures of {take_folder} so it can be deleted"
+        "[take-cleanup] Stopped the Render tab's {passes} of {take_folder} so it can be deleted"
+    )
+}
+
+/// Some of those passes still read the take when the wait ran out: the delete
+/// goes ahead and may fail with "file in use" (#2017 review).
+pub fn take_cleanup_readers_still_reading(
+    take_folder: impl Display,
+    passes: &str,
+    secs: u64,
+) -> String {
+    format!(
+        "[take-cleanup] The Render tab's {passes} of {take_folder} still read it after {secs} s; deleting anyway"
     )
 }
 

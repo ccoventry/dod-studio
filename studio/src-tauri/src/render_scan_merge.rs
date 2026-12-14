@@ -45,7 +45,8 @@ pub(super) struct NewJobSettings {
     pub fps: u32,
 }
 
-/// What a scan changed, for the toast and the log.
+/// What a scan changed, for the toast and the log, and the Clear Queue count
+/// Render While Capturing's Start compares against (#2011).
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanMergeSummary {
     /// Take streams the scan found.
@@ -61,6 +62,9 @@ pub struct ScanMergeSummary {
     pub gone: usize,
     /// How many of `gone` were Queued: a render that will no longer happen.
     pub gone_queued: usize,
+    /// The Clear Queues honoured when these rows went in, so Render While
+    /// Capturing's Start can tell that one since took its clip (#2011).
+    pub clears: usize,
 }
 
 /// A row's identity across scans: its take folder and the stream of that
@@ -237,8 +241,9 @@ impl RenderManager {
             return Err(crate::messages::RENDER_QUEUE_CLEARING.to_string());
         }
         let mut next_id = self.next_job_id.load(Ordering::SeqCst);
-        let (merged, summary) =
+        let (merged, mut summary) =
             merge_scan(guard.clone(), scanned, gone_folders, settings, &mut next_id);
+        summary.clears = self.clears.load(Ordering::SeqCst);
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
         if !guard.is_empty() {

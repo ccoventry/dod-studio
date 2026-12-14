@@ -1,9 +1,11 @@
 // The wiring of #1868: only Render While Capturing's Start says `handoff`, so
-// a running batch takes its clip while any other Start is still refused.
+// a running batch takes its clip while any other Start is still refused. It
+// also passes on the Clear Queue count its queue saw (#2011).
 import { describe, it, expect, vi } from 'vitest';
 
 const handlers = {};
-const invoke = vi.fn(() => Promise.resolve());
+// The queue's summary says how many Clear Queues it had seen.
+const invoke = vi.fn((cmd) => Promise.resolve(cmd === 'queue_render_batch' ? { added: 1, clears: 3 } : undefined));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }));
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn((name, handler) => { handlers[name] = handler; return Promise.resolve(() => {}); }),
@@ -22,15 +24,15 @@ describe('start_queued_render hand-off flag (#1868)', () => {
   it('a plain Start sends handoff false', async () => {
     invoke.mockClear();
     await startQueuedRender();
-    expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: false });
+    expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: false, clearsSeen: null });
   });
 
-  it('a clip Render While Capturing queues starts with handoff true', async () => {
+  it("a clip Render While Capturing queues starts with handoff true and its queue's clears", async () => {
     invoke.mockClear();
     initRenderWhileCapturing();
     await handlers.capture_clip_ready({ payload: { take_folder: 'T:/take_a' } });
     await vi.waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: true });
+      expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: true, clearsSeen: 3 });
     });
   });
 });

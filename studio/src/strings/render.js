@@ -269,6 +269,7 @@ export const RENDER_STRINGS = {
     takeSheetTitle: (name) => `Take pictures: ${name}`,
     TAKE_SHEET_LOADING: 'Loading the pictures…',
     takeSheetFailed: (err) => `Couldn't show the pictures: ${err}`,
+    TAKE_SHEET_STOPPED_FOR_DELETE: "The pictures stopped because this take is being deleted.",
     takeSheetSeconds: (secs) => `${secs} s`,
     takeSheetFrame: (frame) => `frame ${frame}`,
     TAKE_SHEET_CLOSE: 'Close',
@@ -483,6 +484,8 @@ export const RENDER_STRINGS = {
     stoppedToast: (clip, reason) =>
       `The batch stopped before clip ${clip}: ${reason}. The clips recorded so far are kept.`,
     renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
+    CLIP_RENDER_CLEARED:
+        "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {
