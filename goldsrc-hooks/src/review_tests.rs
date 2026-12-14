@@ -783,8 +783,10 @@ fn player(active: bool, loading: bool) -> crate::demo_seek::Clock {
     }
 }
 
-/// A two-highlight review on its first, loading for `waited`.
+/// A two-highlight review on its first, loading for `waited`; the record of
+/// what the review ran starts empty.
 fn loading_review(waited: Duration) -> Option<Review> {
+    RAN.with(|ran| ran.borrow_mut().clear());
     Some(review_of(
         vec![highlight("a", None), highlight("b", None)],
         loading_since(began_ago(waited)),
@@ -810,10 +812,23 @@ fn a_review_whose_demo_still_loads_after_three_minutes_stops_it_and_ends() {
 
 #[test]
 fn a_review_whose_demo_never_started_loading_fails_only_that_highlight() {
+    // The player read, and not loading: `viewdemo` didn't open the file.
+    let mut guard = loading_review(PAST);
+    step_loading(&mut guard, Some(player(false, false)));
+    let review = guard.expect("the review goes on");
+    assert_eq!(
+        review.phase,
+        Phase::Failed(crate::review_load::NEVER_STARTED.into())
+    );
+    assert!(!ran_stop_line(), "no load to stop");
+    // No player read at all: the file isn't blamed.
     let mut guard = loading_review(PAST);
     step_loading(&mut guard, None);
     let review = guard.expect("the review goes on");
-    assert_eq!(review.phase, Phase::Failed(NEVER_STARTED.into()));
+    assert_eq!(
+        review.phase,
+        Phase::Failed(crate::review_load::PLAYER_UNREAD.into())
+    );
     assert!(!ran_stop_line(), "no load to stop");
 }
 

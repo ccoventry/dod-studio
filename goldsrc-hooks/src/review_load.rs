@@ -34,6 +34,20 @@ pub(crate) const SLOW_LOAD_DETAIL: &str =
 /// [`LOAD_TIMEOUT`]: `viewdemo` could not open it (#2021's review). Not a
 /// slow load, so nothing is stopped and the review goes on.
 pub(crate) const NEVER_STARTED: &str = "the demo never started loading: is the file still there?";
+/// Why it fails instead when the hook could not read the demo player at
+/// all (a `DemoPlayer.dll` build it does not know): the file may be fine.
+pub(crate) const PLAYER_UNREAD: &str =
+    "the hook can't read this game's demo player, so it can't tell whether the demo loads";
+
+/// Why a demo never seen loading in [`LOAD_TIMEOUT`] fails, with
+/// `player_read`: whether the hook could read the demo player that frame.
+pub(crate) fn never_started(player_read: bool) -> &'static str {
+    if player_read {
+        NEVER_STARTED
+    } else {
+        PLAYER_UNREAD
+    }
+}
 /// Frames after `viewdemo` before the demo player's state counts: until the
 /// command runs, the player still holds the previous demo.
 pub(crate) const SETTLE_FRAMES: u32 = 30;

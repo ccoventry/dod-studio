@@ -571,6 +571,17 @@ fn finish(guard: &mut Option<Batch>) {
     }
 }
 
+/// A demo out of [`LOAD_TIMEOUT`]: why it is skipped, and whether its load
+/// is stopped first. One never seen loading has no load to stop: `viewdemo`
+/// didn't open it, or the hook can't read the demo player (`player_read`).
+fn timed_out(seen_loading: bool, player_read: bool) -> (&'static str, bool) {
+    if seen_loading {
+        (LOAD_TIMEOUT_SKIP, true)
+    } else {
+        (crate::review_load::never_started(player_read), false)
+    }
+}
+
 /// Runs every frame.
 pub fn poll() {
     // Never waits on the lock: a frame that finds it held tries again next frame.
@@ -588,16 +599,13 @@ pub fn poll() {
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
             if since.elapsed() > LOAD_TIMEOUT {
-                // A demo never seen loading has no load to stop:
-                // `viewdemo` didn't open it.
-                if !seen_loading {
-                    skip(&mut guard, crate::review_load::NEVER_STARTED.into());
-                    return;
-                }
+                let (why, stop) = timed_out(seen_loading, clock.is_some());
                 // Stopped before the skip, so it can't read on, choppy, after
                 // the last demo or under the next one's load (#1994).
-                run(crate::review_load::STOP_LOAD_LINE.trim_end());
-                skip(&mut guard, LOAD_TIMEOUT_SKIP.into());
+                if stop {
+                    run(crate::review_load::STOP_LOAD_LINE.trim_end());
+                }
+                skip(&mut guard, why.into());
                 return;
             }
             let ready = frames >= SETTLE_FRAMES

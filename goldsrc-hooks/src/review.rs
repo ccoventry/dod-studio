@@ -93,8 +93,8 @@ use crate::names::console_name;
 use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
 use crate::review_load::{
-    LOAD_TIMEOUT_TAB, LoadNow, NEVER_STARTED, SETTLE_FRAMES, SLOW_LOAD, SLOW_LOAD_DETAIL,
-    SLOW_LOAD_STATUS, STOP_LOAD_LINE, load_now, load_timeout_label, viewdemo_line,
+    LOAD_TIMEOUT_TAB, LoadNow, SETTLE_FRAMES, SLOW_LOAD, SLOW_LOAD_DETAIL, SLOW_LOAD_STATUS,
+    STOP_LOAD_LINE, load_now, load_timeout_label, viewdemo_line,
 };
 
 pub const NAME: &str = console_name!("demo_review");
@@ -992,7 +992,10 @@ fn step_loading(guard: &mut Option<Review>, clock: Option<crate::demo_seek::Cloc
             return;
         }
         LoadNow::NeverStarted => {
-            fail(review, NEVER_STARTED.into());
+            fail(
+                review,
+                crate::review_load::never_started(clock.is_some()).into(),
+            );
             return;
         }
         LoadNow::TimedOut => {

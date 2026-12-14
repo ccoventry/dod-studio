@@ -8,6 +8,15 @@ fn file(lines: &[&str]) -> String {
 }
 
 #[test]
+fn a_batch_demo_never_seen_loading_is_skipped_with_nothing_stopped() {
+    use crate::review_load::{NEVER_STARTED, PLAYER_UNREAD};
+    assert_eq!(timed_out(false, true), (NEVER_STARTED, false));
+    assert_eq!(timed_out(false, false), (PLAYER_UNREAD, false));
+    // Seen loading: the load is stopped, then the demo skipped (#1994).
+    assert_eq!(timed_out(true, true), (LOAD_TIMEOUT_SKIP, true));
+}
+
+#[test]
 fn a_batch_file_parses_into_sorted_demo_sections() {
     let plan = parse(&file(&[
         "// two demos",
