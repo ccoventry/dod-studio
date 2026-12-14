@@ -801,12 +801,10 @@ fn a_move_from_a_gone_drive_says_so() {
     assert_eq!(*fake.moved_gone.borrow(), vec![true]);
 }
 
-/// #2014, from #2020's review: looks for another drive the hold waits for,
-/// or a look that sent the clip to another drive, say nothing about the
-/// clip's gone drive: it is never said to be back. A later look at its own
-/// drive that finds it still does.
+/// #2014: a look that sent the clip to another drive says nothing about
+/// its gone drive: it is never said to be back.
 #[test]
-fn only_a_look_at_the_clips_own_drive_says_it_is_back() {
+fn a_look_that_moved_the_clip_does_not_say_its_drive_is_back() {
     let moved = || Look {
         moved: true,
         ..fits()
@@ -815,7 +813,12 @@ fn only_a_look_at_the_clips_own_drive_says_it_is_back() {
     let events = fake.run();
     assert!(!events.contains(&Event::DriveBack(1)), "{events:?}");
     assert!(events.contains(&Event::Released(1)), "{events:?}");
+}
 
+/// #2014: looks for another drive the hold waits for say nothing about the
+/// clip's gone drive; the first later look at its own drive says it is back.
+#[test]
+fn a_look_for_another_drive_does_not_say_the_clips_drive_is_back() {
     let fake = Fake::new(|_, n| {
         scene(match n {
             0 => drive_gone(true),
@@ -841,7 +844,7 @@ fn only_a_look_at_the_clips_own_drive_says_it_is_back() {
     );
 }
 
-/// #2014, from #2020's review: a drive that drops again between two looks
+/// #2014: a drive that drops again between two looks
 /// that found it there with its free space unknown gets its second look
 /// again, rather than being let go unmeasured.
 #[test]
@@ -865,11 +868,25 @@ fn a_drive_that_flaps_while_it_mounts_is_looked_at_again_each_time() {
         events.iter().any(|e| matches!(e, Event::GoingOn { .. })),
         "{events:?}"
     );
+    // A drive that goes again after it was said back is said gone again.
+    let said: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, Event::DriveBack(_) | Event::BoundaryDriveGone(_)))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            &Event::DriveBack(1),
+            &Event::BoundaryDriveGone(1),
+            &Event::DriveBack(1)
+        ],
+        "{events:?}"
+    );
 }
 
-/// #2014, from #2020's review: "can't fit" must last for every look of its
-/// run; looks that find the drive gone end the run, so the first look back
-/// starts it over instead of stopping the batch at once.
+/// #2014: "can't fit" must last for every look of its run; looks that find
+/// the drive gone end the run, so the first look back starts it over instead
+/// of stopping the batch at once.
 #[test]
 fn a_gone_drive_starts_the_cannot_fit_count_over() {
     let fake = Fake::new(|_, n| {
@@ -886,8 +903,12 @@ fn a_gone_drive_starts_the_cannot_fit_count_over() {
         "{events:?}"
     );
     assert!(events.contains(&Event::Released(1)), "{events:?}");
+}
 
-    // The idle stop likewise: a minute idle counted across 59 gone looks.
+/// #2014: the idle stop likewise: a minute idle counted across 59 gone looks
+/// does not stop the batch.
+#[test]
+fn a_gone_drive_starts_the_idle_count_over() {
     let fake = Fake::new(|_, n| {
         scene(match n {
             0 | 60 => short_by_4_gb(),

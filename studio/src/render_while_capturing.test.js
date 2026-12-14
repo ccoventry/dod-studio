@@ -201,8 +201,11 @@ describe('the capture_room_status listener', () => {
     showCaptureRoomLine.mockClear();
     // No page: the settings controls it wires are absent.
     vi.stubGlobal('document', { querySelector: () => null });
-    initRenderWhileCapturing();
-    vi.unstubAllGlobals();
+    try {
+      initRenderWhileCapturing();
+    } finally {
+      vi.unstubAllGlobals();
+    }
     const handler = listen.mock.calls.find(([name]) => name === 'capture_room_status')[1];
     const gone = { state: 'drive_gone', held: false, clip: 2, drive: 'X:', stops_in_seconds: null };
     handler({ payload: gone });

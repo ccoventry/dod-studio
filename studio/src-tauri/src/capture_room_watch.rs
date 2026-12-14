@@ -330,6 +330,9 @@ struct Measured {
     last_check: Option<Check>,
     /// The watch moved here and hasn't said yet what this boundary needs.
     unannounced: bool,
+    /// The drive was said to be back since the last time it was said gone:
+    /// a drive that goes again says so again (#2014).
+    said_back: bool,
     /// The last time this boundary asked take clean-up for room.
     asked: Option<RoomAsk>,
     /// The last shortfall this boundary said (no deletion makes room).
@@ -350,6 +353,7 @@ impl Default for Measured {
             first_free: None,
             last_check: None,
             unannounced: false,
+            said_back: false,
             asked: None,
             short_said: None,
             waiting_on: None,
@@ -442,7 +446,8 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             measured.relooked = false;
             measured.cannot_fit.should_stop(false, 0, env.now());
             measured.idle_stop.should_stop(false, 0, env.now());
-            if std::mem::take(&mut measured.unannounced) {
+            let said_back = std::mem::take(&mut measured.said_back);
+            if std::mem::take(&mut measured.unannounced) || said_back {
                 env.send_boundary_drive_gone(next);
             }
             env.send_drive_gone_status(next, look.held, measured.drive_gone.left(env.now()));
@@ -455,6 +460,7 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             // Only a look at the clip's own drive finds it back: one for
             // another drive it waits for says nothing about it (#2014).
             measured.saw_gone = false;
+            measured.said_back = true;
             env.send_drive_back(next);
         }
         let Some(check) = look.check else {
@@ -482,6 +488,7 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             env.send_drive_changed(next, &check);
             measured = Measured {
                 unannounced: measured.unannounced,
+                said_back: measured.said_back,
                 saw_gone: measured.saw_gone,
                 waiting_on: check.waiting_on.clone(),
                 ..Measured::default()

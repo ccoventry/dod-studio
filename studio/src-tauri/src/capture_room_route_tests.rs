@@ -1628,7 +1628,7 @@ fn an_unplugged_drive_with_no_room_to_come_holds_and_then_stops() {
     assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
 }
 
-/// #2014, from #2020's review: a hold for a gone drive that ends with the
+/// #2014: a hold for a gone drive that ends with the
 /// clip sent to another drive never says the gone drive can be read again:
 /// h is still unplugged, and e was never gone.
 #[test]

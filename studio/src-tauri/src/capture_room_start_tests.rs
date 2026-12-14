@@ -549,7 +549,8 @@ fn a_clip_whose_hold_ended_has_its_drive_watched_again() {
     {
         let mut state = fake.state();
         state.check_wanted = false;
-        state.drive_watch_after = Some(1);
+        state.start_watch(1);
+        state.release_watch(1);
     }
     assert_eq!(
         fake.run(),
