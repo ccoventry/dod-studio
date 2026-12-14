@@ -5,12 +5,14 @@
 //! (#1994). `review.rs` acts on it; `batch.rs` stops its own slow loads with
 //! the same [`STOP_LOAD_LINE`].
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::fast_load::Pace;
 
 /// How long a demo may take to load before the review stops the load and
 /// ends (#1994). Loads from a local disk take 6-27 s, so this only catches a
-/// load that hangs or crawls (a demo on a cloud drive, #1993). Never while
-/// `ds_demo_fast_load` is 0 ([`with_fast_load`]).
+/// load that hangs or crawls (a demo on a cloud drive, #1993). Never at the
+/// engine's own load pace ([`with_fast_load`]).
 pub(crate) const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a load runs before the box and the Review tab say it is slow
 /// (#1994), well before [`LOAD_TIMEOUT`] stops it.
@@ -36,35 +38,53 @@ pub(crate) const SLOW_LOAD_STATUS_FAST_LOAD_OFF: &str = "Loading slowly: ds_demo
 /// [`SLOW_LOAD_DETAIL`] while `ds_demo_fast_load` is 0.
 pub(crate) const SLOW_LOAD_DETAIL_FAST_LOAD_OFF: &str =
     "loading slowly: ds_demo_fast_load is 0; set 1 to load fast.";
+/// [`SLOW_LOAD_STATUS`] when fast loading did not fit this game's build.
+pub(crate) const SLOW_LOAD_STATUS_NOT_PATCHED: &str =
+    "Loading slowly: no fast loading on this build";
+/// [`SLOW_LOAD_DETAIL`] when fast loading did not fit this game's build.
+pub(crate) const SLOW_LOAD_DETAIL_NOT_PATCHED: &str =
+    "loading slowly: fast loading isn't available on this game build.";
 
 /// The box's line for a load past [`SLOW_LOAD`], naming the likely cause.
-pub(crate) fn slow_status(fast_load_off: bool) -> &'static str {
-    if fast_load_off {
-        SLOW_LOAD_STATUS_FAST_LOAD_OFF
-    } else {
-        SLOW_LOAD_STATUS
+pub(crate) fn slow_status(pace: Pace) -> &'static str {
+    match pace {
+        Pace::Fast => SLOW_LOAD_STATUS,
+        Pace::SettingOff => SLOW_LOAD_STATUS_FAST_LOAD_OFF,
+        Pace::NotPatched => SLOW_LOAD_STATUS_NOT_PATCHED,
     }
 }
 
 /// The Review tab's line for a load past [`SLOW_LOAD`], naming the likely
 /// cause.
-pub(crate) fn slow_detail(fast_load_off: bool) -> &'static str {
-    if fast_load_off {
-        SLOW_LOAD_DETAIL_FAST_LOAD_OFF
-    } else {
-        SLOW_LOAD_DETAIL
+pub(crate) fn slow_detail(pace: Pace) -> &'static str {
+    match pace {
+        Pace::Fast => SLOW_LOAD_DETAIL,
+        Pace::SettingOff => SLOW_LOAD_DETAIL_FAST_LOAD_OFF,
+        Pace::NotPatched => SLOW_LOAD_DETAIL_NOT_PATCHED,
     }
 }
 
-/// A load decision with `ds_demo_fast_load` taken in: while it is 0 a load
-/// out of time is never stopped, only waited for (the owner's call on
-/// #2021's review): at the engine's own pace a long demo on a local disk
-/// takes over three minutes, and the slow-load line names the setting.
-pub(crate) fn with_fast_load(now: LoadNow, fast_load_off: bool) -> LoadNow {
-    if fast_load_off && now == LoadNow::TimedOut {
+/// A load decision with the load's [`Pace`] taken in: at the engine's own
+/// pace a load out of time is never stopped, only waited for (#1994): a long
+/// demo on a local disk takes over three minutes that way, and the
+/// slow-load line names the cause.
+pub(crate) fn with_fast_load(now: LoadNow, pace: Pace) -> LoadNow {
+    if pace != Pace::Fast && now == LoadNow::TimedOut {
         LoadNow::Waiting
     } else {
         now
+    }
+}
+
+/// When the load's [`LOAD_TIMEOUT`] counts from, `now` on a frame whose
+/// pace is `is` after `was` on the last: only time at the fast pace counts,
+/// so a load whose fast loading comes on (the slow line's own advice) gets
+/// its three minutes from then, not an instant stop (#1994).
+pub(crate) fn load_since(since: Instant, was: Pace, is: Pace, now: Instant) -> Instant {
+    if was != Pace::Fast && is == Pace::Fast {
+        now
+    } else {
+        since
     }
 }
 /// Why a highlight fails when its demo was never seen loading in
@@ -227,11 +247,15 @@ pub(crate) fn load_timeout_label(demo: &str) -> String {
 
 /// The console's line when highlight `at` (from 0) of `total` has loaded
 /// for [`SLOW_LOAD`].
-pub(crate) fn slow_load_line(at: usize, total: usize, demo: &str, fast_load_off: bool) -> String {
-    let why = if fast_load_off {
-        "ds_demo_fast_load is 0, which loads at the engine's own pace, so the review waits for it however long it takes; set it to 1 to load fast"
-    } else {
-        "a demo on a cloud drive loads slowly in the game, a local copy fast"
+pub(crate) fn slow_load_line(at: usize, total: usize, demo: &str, pace: Pace) -> String {
+    let why = match pace {
+        Pace::Fast => "a demo on a cloud drive loads slowly in the game, a local copy fast",
+        Pace::SettingOff => {
+            "ds_demo_fast_load is 0, which loads at the engine's own pace, so the review waits for it however long it takes; set it to 1 to load fast"
+        }
+        Pace::NotPatched => {
+            "fast loading isn't available on this game build, so the demo loads at the engine's own pace and the review waits for it however long it takes"
+        }
     };
     format!(
         "highlight {} of {total} overall: {demo} has been loading for over a minute; {why}",

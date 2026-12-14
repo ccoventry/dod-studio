@@ -1,4 +1,5 @@
 use super::*;
+use crate::fast_load::Pace;
 use crate::review_keys::clock_text;
 
 fn queue_text(lines: &[&str]) -> String {
@@ -108,7 +109,7 @@ fn the_box_lists_the_kills_while_playing_and_at_the_end() {
         frames: 0,
         seen_loading: false,
         said_slow: false,
-        fast_load_off: false,
+        pace: Pace::Fast,
     };
     assert!(kills(&review, None).is_empty());
 }
@@ -171,7 +172,7 @@ fn the_box_shows_the_header_in_every_phase() {
         frames: 0,
         seen_loading: false,
         said_slow: false,
-        fast_load_off: false,
+        pace: Pace::Fast,
     };
     assert_eq!(with_clock(&review), expected);
 }
@@ -564,7 +565,7 @@ fn the_keys_are_locked_while_loading_and_off_on_a_failed_highlight() {
             frames: 0,
             seen_loading: false,
             said_slow: false,
-            fast_load_off: false,
+            pace: Pace::Fast,
         },
     );
     let now = review.keys_from;
@@ -653,7 +654,7 @@ fn the_poll_runs_only_the_keys_that_act_in_the_lockout() {
             frames: 0,
             seen_loading: false,
             said_slow: false,
-            fast_load_off: false,
+            pace: Pace::Fast,
         },
         Phase::Failed("gone".into()),
     ] {
@@ -762,7 +763,7 @@ fn loading_since(since: Instant) -> Phase {
         frames: SETTLE_FRAMES,
         seen_loading: false,
         said_slow: false,
-        fast_load_off: false,
+        pace: Pace::Fast,
     }
 }
 
@@ -773,7 +774,7 @@ fn seen_loading_since(since: Instant) -> Phase {
         frames: SETTLE_FRAMES,
         seen_loading: true,
         said_slow: false,
-        fast_load_off: false,
+        pace: Pace::Fast,
     }
 }
 
@@ -804,7 +805,7 @@ fn a_review_whose_demo_still_loads_after_three_minutes_stops_it_and_ends() {
     let _statics = crate::review_ask::tests::statics();
     crate::spectator_follow::hold_for_review(true);
     let mut guard = loading_review(PAST);
-    step_loading(&mut guard, Some(player(true, true)), false);
+    step_loading(&mut guard, Some(player(true, true)), Pace::Fast);
     // Ended, not left on a failed highlight while the load reads on (#1994).
     assert!(guard.is_none());
     assert!(ran_stop_line(), "the load is stopped");
@@ -820,7 +821,7 @@ fn a_review_whose_demo_still_loads_after_three_minutes_stops_it_and_ends() {
 fn a_review_whose_demo_never_started_loading_fails_only_that_highlight() {
     // The player read, and not loading: `viewdemo` didn't open the file.
     let mut guard = loading_review(PAST);
-    step_loading(&mut guard, Some(player(false, false)), false);
+    step_loading(&mut guard, Some(player(false, false)), Pace::Fast);
     let review = guard.expect("the review goes on");
     assert_eq!(
         review.phase,
@@ -829,7 +830,7 @@ fn a_review_whose_demo_never_started_loading_fails_only_that_highlight() {
     assert!(!ran_stop_line(), "no load to stop");
     // No player read at all: the file isn't blamed.
     let mut guard = loading_review(PAST);
-    step_loading(&mut guard, None, false);
+    step_loading(&mut guard, None, Pace::Fast);
     let review = guard.expect("the review goes on");
     assert_eq!(
         review.phase,
@@ -849,7 +850,7 @@ fn a_load_that_ended_on_the_timeout_frame_is_not_stopped() {
         {
             *seen_loading = true;
         }
-        step_loading(&mut guard, Some(clock), false);
+        step_loading(&mut guard, Some(clock), Pace::Fast);
         // Read: it plays (no seek in a host build, so it fails there);
         // stopped: its highlight fails. Either way the review goes on.
         let review = guard.expect("the review goes on");
@@ -860,14 +861,14 @@ fn a_load_that_ended_on_the_timeout_frame_is_not_stopped() {
 
 #[test]
 fn a_review_whose_demo_still_loads_after_three_minutes_waits_while_fast_load_is_off() {
-    // The owner's call on #2021's review: never stop the load, only warn.
+    // At the engine's own pace the load is never stopped, only warned about (#1994).
     let mut guard = loading_review(PAST);
-    step_loading(&mut guard, Some(player(true, true)), true);
+    step_loading(&mut guard, Some(player(true, true)), Pace::SettingOff);
     let review = guard.expect("the review still runs");
     assert!(matches!(
         review.phase,
         Phase::Loading {
-            fast_load_off: true,
+            pace: Pace::SettingOff,
             said_slow: true,
             ..
         }
@@ -875,7 +876,7 @@ fn a_review_whose_demo_still_loads_after_three_minutes_waits_while_fast_load_is_
     assert!(!ran_stop_line(), "the load is not stopped");
     // A demo never seen loading still fails its highlight: no load to wait for.
     let mut guard = loading_review(PAST);
-    step_loading(&mut guard, Some(player(false, false)), true);
+    step_loading(&mut guard, Some(player(false, false)), Pace::SettingOff);
     let review = guard.expect("the review goes on");
     assert_eq!(
         review.phase,
@@ -884,10 +885,37 @@ fn a_review_whose_demo_still_loads_after_three_minutes_waits_while_fast_load_is_
 }
 
 #[test]
+fn a_load_past_three_minutes_is_not_stopped_when_fast_load_is_turned_on() {
+    // The slow line's own advice, followed after three minutes: the time
+    // spent at the engine's pace does not count against the fast load.
+    let mut guard = loading_review(PAST);
+    step_loading(&mut guard, Some(player(true, true)), Pace::SettingOff);
+    step_loading(&mut guard, Some(player(true, true)), Pace::Fast);
+    let review = guard.expect("the review still runs");
+    assert!(matches!(
+        review.phase,
+        Phase::Loading {
+            pace: Pace::Fast,
+            said_slow: true,
+            ..
+        }
+    ));
+    assert!(!ran_stop_line(), "the load is not stopped");
+}
+
+#[test]
+fn a_load_past_three_minutes_waits_on_a_build_without_fast_loading() {
+    let mut guard = loading_review(PAST);
+    step_loading(&mut guard, Some(player(true, true)), Pace::NotPatched);
+    assert!(guard.is_some(), "the review still runs");
+    assert!(!ran_stop_line(), "the load is not stopped");
+}
+
+#[test]
 fn a_slow_load_names_fast_load_on_the_box_and_the_tab_while_it_is_off() {
     let mut phase = seen_loading_since(began_ago(SLOW_LOAD + Duration::from_secs(1)));
-    if let Phase::Loading { fast_load_off, .. } = &mut phase {
-        *fast_load_off = true;
+    if let Phase::Loading { pace, .. } = &mut phase {
+        *pace = Pace::SettingOff;
     }
     let mut h = highlight("a", None);
     h.player = "m00cat".to_string();
@@ -904,7 +932,7 @@ fn a_slow_load_names_fast_load_on_the_box_and_the_tab_while_it_is_off() {
 #[test]
 fn a_review_whose_demo_is_loading_inside_three_minutes_waits() {
     let mut guard = loading_review(SOON);
-    step_loading(&mut guard, Some(player(true, true)), false);
+    step_loading(&mut guard, Some(player(true, true)), Pace::Fast);
     let review = guard.expect("the review still runs");
     assert!(matches!(review.phase, Phase::Loading { .. }));
 }
@@ -948,7 +976,7 @@ fn a_demo_never_seen_loading_is_not_called_slow() {
     assert_eq!(panel.expect("a panel").status, "Loading the demo...");
     assert!(detail(&review.queue[0], &review.phase).ends_with("loading the demo..."));
     let mut guard = Some(review);
-    step_loading(&mut guard, None, false);
+    step_loading(&mut guard, None, Pace::Fast);
     let review = guard.expect("the review waits on");
     assert!(matches!(
         review.phase,
@@ -962,8 +990,8 @@ fn a_demo_never_seen_loading_is_not_called_slow() {
 #[test]
 fn a_slow_load_is_said_to_the_console_once_past_a_minute() {
     let review = review_of(vec![highlight("a", None)], loading_since(Instant::now()));
-    assert!(!say_slow_load(&review, SOON, false));
-    assert!(say_slow_load(&review, SLOW_LOAD, false));
+    assert!(!say_slow_load(&review, SOON, Pace::Fast));
+    assert!(say_slow_load(&review, SLOW_LOAD, Pace::Fast));
 }
 
 #[test]

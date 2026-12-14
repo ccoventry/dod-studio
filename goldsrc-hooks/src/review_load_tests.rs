@@ -1,4 +1,6 @@
 use super::*;
+use crate::fast_load::Pace;
+use std::time::Instant;
 
 /// A load's age well inside [`LOAD_TIMEOUT`].
 const SOON: Duration = Duration::from_secs(5);
@@ -172,7 +174,7 @@ fn studio_reads_the_load_timeout_line_with_the_demo() {
 
 #[test]
 fn the_console_lines_name_the_highlight_and_the_demo() {
-    let slow = slow_load_line(0, 4, "G:/a.dem", false);
+    let slow = slow_load_line(0, 4, "G:/a.dem", Pace::Fast);
     assert!(slow.starts_with("highlight 1 of 4 overall: G:/a.dem has been loading"));
     let ended = load_timeout_line(2, 4, "G:/a.dem");
     assert!(ended.starts_with("highlight 3 of 4 overall: G:/a.dem did not load in three minutes"));
@@ -181,10 +183,20 @@ fn the_console_lines_name_the_highlight_and_the_demo() {
 
 #[test]
 fn a_load_out_of_time_is_only_waited_for_while_fast_load_is_off() {
-    // The owner's call on #2021's review: with `ds_demo_fast_load 0` a long
-    // local demo takes minutes, so it is never stopped, only warned about.
-    assert_eq!(with_fast_load(LoadNow::TimedOut, true), LoadNow::Waiting);
-    assert_eq!(with_fast_load(LoadNow::TimedOut, false), LoadNow::TimedOut);
+    // At the engine's own pace a long local demo takes minutes, so it is
+    // never stopped, only warned about (#1994).
+    assert_eq!(
+        with_fast_load(LoadNow::TimedOut, Pace::SettingOff),
+        LoadNow::Waiting
+    );
+    assert_eq!(
+        with_fast_load(LoadNow::TimedOut, Pace::NotPatched),
+        LoadNow::Waiting
+    );
+    assert_eq!(
+        with_fast_load(LoadNow::TimedOut, Pace::Fast),
+        LoadNow::TimedOut
+    );
     // Every other decision is the same either way.
     for now in [
         LoadNow::Waiting,
@@ -192,22 +204,51 @@ fn a_load_out_of_time_is_only_waited_for_while_fast_load_is_off() {
         LoadNow::Stopped,
         LoadNow::NeverStarted,
     ] {
-        assert_eq!(with_fast_load(now, true), now);
-        assert_eq!(with_fast_load(now, false), now);
+        for pace in [Pace::Fast, Pace::SettingOff, Pace::NotPatched] {
+            assert_eq!(with_fast_load(now, pace), now);
+        }
     }
 }
 
 #[test]
 fn the_slow_lines_name_fast_load_as_the_cause_while_it_is_off() {
-    let line = slow_load_line(0, 4, "G:/a.dem", true);
+    let line = slow_load_line(0, 4, "G:/a.dem", Pace::SettingOff);
     assert!(line.starts_with("highlight 1 of 4 overall: G:/a.dem has been loading"));
     assert!(line.contains("ds_demo_fast_load is 0"), "{line}");
     assert!(!line.contains("cloud drive"), "{line}");
-    assert!(!slow_load_line(0, 4, "G:/a.dem", false).contains("ds_demo_fast_load"));
-    assert!(slow_status(true).contains("ds_demo_fast_load is 0"));
-    assert!(slow_detail(true).contains("ds_demo_fast_load is 0"));
-    assert_eq!(slow_status(false), SLOW_LOAD_STATUS);
-    assert_eq!(slow_detail(false), SLOW_LOAD_DETAIL);
+    assert!(!slow_load_line(0, 4, "G:/a.dem", Pace::Fast).contains("ds_demo_fast_load"));
+    assert!(slow_status(Pace::SettingOff).contains("ds_demo_fast_load is 0"));
+    assert!(slow_detail(Pace::SettingOff).contains("ds_demo_fast_load is 0"));
+    assert_eq!(slow_status(Pace::Fast), SLOW_LOAD_STATUS);
+    assert_eq!(slow_detail(Pace::Fast), SLOW_LOAD_DETAIL);
     // The box's status line holds 60 characters.
-    assert!(slow_status(true).chars().count() <= 60);
+    assert!(slow_status(Pace::SettingOff).chars().count() <= 60);
+}
+
+#[test]
+fn the_slow_lines_say_fast_loading_is_missing_when_the_patch_did_not_fit() {
+    let line = slow_load_line(0, 4, "G:/a.dem", Pace::NotPatched);
+    assert!(line.contains("fast loading isn't available"), "{line}");
+    // Nothing to set: the setting is already on.
+    assert!(!line.contains("set it to 1"), "{line}");
+    assert!(slow_status(Pace::NotPatched).contains("no fast loading"));
+    assert!(slow_status(Pace::NotPatched).chars().count() <= 60);
+    assert!(slow_detail(Pace::NotPatched).contains("fast loading isn't available"));
+    assert!(!slow_detail(Pace::NotPatched).contains("set 1"));
+}
+
+#[test]
+fn the_three_minutes_start_again_when_fast_load_is_turned_on() {
+    let since = Instant::now()
+        .checked_sub(LOAD_TIMEOUT)
+        .expect("the clock reaches back that far");
+    let now = Instant::now();
+    assert_eq!(load_since(since, Pace::SettingOff, Pace::Fast, now), now);
+    assert_eq!(load_since(since, Pace::NotPatched, Pace::Fast, now), now);
+    assert_eq!(load_since(since, Pace::Fast, Pace::Fast, now), since);
+    assert_eq!(
+        load_since(since, Pace::SettingOff, Pace::SettingOff, now),
+        since
+    );
+    assert_eq!(load_since(since, Pace::Fast, Pace::SettingOff, now), since);
 }

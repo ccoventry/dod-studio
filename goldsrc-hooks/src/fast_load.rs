@@ -247,11 +247,34 @@ fn wanted_budget_ms() -> u32 {
     }
 }
 
-/// Whether `ds_demo_fast_load` is 0: the engine's own 33 packets a frame,
-/// so a long demo can take minutes to load from a local disk. One atomic
-/// read, for the frame path (the review's and the batch's load waits).
-pub(crate) fn is_off() -> bool {
-    wanted_budget_ms() == 0
+/// How fast a `viewdemo` load reads, for the review's and the batch's load
+/// waits (#1994): at the engine's own 33 packets a frame a long demo takes
+/// minutes to load even from a local disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pace {
+    /// The patch is in (or not tried yet) and the setting asks for a budget.
+    Fast,
+    /// `ds_demo_fast_load 0`.
+    SettingOff,
+    /// The setting is on, but the patch did not fit this game's `Core.dll`.
+    NotPatched,
+}
+
+/// [`Pace`] from the setting's budget and whether the patch failed to fit
+/// the `Core.dll` loaded now.
+pub(crate) fn pace_of(budget_ms: u32, install_failed: bool) -> Pace {
+    match (budget_ms, install_failed) {
+        (0, _) => Pace::SettingOff,
+        (_, true) => Pace::NotPatched,
+        _ => Pace::Fast,
+    }
+}
+
+/// The [`Pace`] now. Atomic reads only, for the frame path.
+pub(crate) fn pace() -> Pace {
+    let failed =
+        FAILED_BASE.load(Ordering::Relaxed) != 0 && PATCHED_BASE.load(Ordering::Relaxed) == 0;
+    pace_of(wanted_budget_ms(), failed)
 }
 
 fn describe_budget(ms: u32) -> String {
@@ -485,6 +508,14 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_load_runs_at_the_engines_pace_when_the_setting_is_off_or_the_patch_did_not_fit() {
+        assert_eq!(pace_of(0, false), Pace::SettingOff);
+        assert_eq!(pace_of(0, true), Pace::SettingOff);
+        assert_eq!(pace_of(DEFAULT_BUDGET_MS, true), Pace::NotPatched);
+        assert_eq!(pace_of(DEFAULT_BUDGET_MS, false), Pace::Fast);
+    }
 
     #[test]
     fn the_cvar_value_is_a_budget_in_milliseconds() {
