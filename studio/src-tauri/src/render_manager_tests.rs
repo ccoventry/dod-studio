@@ -1625,19 +1625,65 @@ fn a_recovery_file_held_open_by_another_program_is_reported_not_swallowed() {
     );
 }
 
-/// #2010: a take rendered while its batch still runs has no
-/// `dodstudio_take.json` yet, so its footage came out of the log.
+/// #2010: a take with no rate of its own, rendered while its batch still
+/// runs, logs its footage at the batch's capture rate.
 #[test]
-fn a_take_without_its_own_rate_is_read_at_the_batchs_capture_rate() {
-    assert_eq!(take_rate(None, Some(120)), Some(120));
-    assert_eq!(take_rate(Some(60), Some(120)), Some(60), "the file wins");
-    assert_eq!(take_rate(None, None), None);
-    assert_eq!(take_rate(None, Some(0)), None, "0 is no rate");
+fn an_avi_take_with_the_batchs_rate_logs_its_footage() {
     let mut job = ended_job(3600, take_rate(None, Some(120)), true);
     job.fps = 300;
     assert_eq!(
         ended_render_stats(&job, true, Some(1)).footage_ms,
-        Some(30_000),
-        "an AVI take rendered while capturing logs its footage"
+        Some(30_000)
+    );
+}
+
+/// #2006: the renderer's report marks its own row only.
+#[test]
+fn a_resumed_report_marks_only_its_own_row() {
+    let mut other = ended_job(3000, Some(300), false);
+    other.id = "2".to_string();
+    let jobs = Mutex::new(vec![ended_job(3000, Some(300), false), other]);
+    note_resumed(&jobs, "1", true);
+    assert!(jobs.lock().unwrap()[0].resumed);
+    assert!(!jobs.lock().unwrap()[1].resumed);
+    note_resumed(&jobs, "1", false);
+    assert!(
+        !jobs.lock().unwrap()[0].resumed,
+        "a short segment clears it"
+    );
+}
+
+/// #2006: a retry that renders in one piece sends no report, so it must
+/// not inherit the last attempt's.
+#[test]
+fn a_new_attempt_forgets_the_last_ones_resume() {
+    let mut job = ended_job(3000, Some(300), false);
+    job.resumed = true;
+    job.begin_attempt(5_000);
+    assert!(!job.resumed);
+    assert_eq!(job.current_attempt, Some(5_000));
+    assert!(job.attempt_clock.is_some());
+}
+
+/// #2010: a recovered row keeps the batch's rate its autosave held.
+#[test]
+fn a_recovered_take_without_its_own_rate_keeps_the_batchs() {
+    let mut saved = autosave_job("a", AutosaveJobStatus::Pending, true);
+    saved.take_fps = Some(120);
+    let jobs = recovered_jobs(&session(vec![saved]));
+    assert_eq!(jobs[0].take_fps, Some(120));
+}
+
+/// #2010: a frame take queued with the batch's rate reads as captured.
+#[test]
+fn a_frame_take_queued_with_the_batchs_rate_reads_as_captured() {
+    let mut job = ended_job(3000, take_rate(None, Some(120)), false);
+    job.fps = 300;
+    assert!(
+        job.to_view()
+            .settings_summary
+            .ends_with("@ 120fps (as captured)"),
+        "{}",
+        job.to_view().settings_summary
     );
 }

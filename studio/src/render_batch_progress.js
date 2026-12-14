@@ -120,6 +120,9 @@ export function createRenderBatch({ redraw = () => {}, log = () => {}, now = () 
       const live = new Set(rows.map((j) => j.id));
       // A row gone from the list (Clear Queue) counts as it stood last: one
       // that had not finished was stopped or never ran, so it is cancelled.
+      // That counts rows that never started, which the scheduler's own end
+      // line (renders that ended) leaves out, so the two lines can differ
+      // in `cancelled` (#2009).
       const statuses = rows.map((j) => j.status);
       for (const id of last) {
         if (live.has(id) || !seen.has(id)) continue;
