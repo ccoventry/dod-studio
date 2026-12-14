@@ -4,6 +4,13 @@ use std::path::{Path, PathBuf};
 /// Name of this app's directory under `%APPDATA%`.
 pub const APPDATA_DIR_NAME: &str = "dod-studio";
 
+/// The environment variable every game launch passes [`get_appdata_dir`] in,
+/// so the hook DLL reads and writes the files it shares with Studio in this
+/// Studio's folder, a test Studio's included (#1923). Mirrors
+/// `goldsrc-hooks/src/data_folder.rs`' `DATA_DIR_ENV`; a test checks they
+/// agree.
+pub const HOOK_DATA_DIR_ENV: &str = "DOD_STUDIO_DATA_DIR";
+
 /// What it was called before #257. Migrated from, never written to.
 pub const LEGACY_APPDATA_DIR_NAME: &str = "dod-tools";
 

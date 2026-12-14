@@ -538,6 +538,7 @@ mod tests {
             exe: None,
             cmd: cmd.iter().map(|a| a.to_string()).collect(),
             hook: Default::default(),
+            data_dir: None,
         }
     }
 

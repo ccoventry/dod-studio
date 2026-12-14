@@ -102,6 +102,15 @@ class FileTests(unittest.TestCase):
         path = hl.log_for("2026-11-10", {"DOD_STUDIO_LOG_DIR": "X:/logs"})
         self.assertEqual(path, Path("X:/logs") / "dodstudio_goldsrc_hooks_20261110.log")
 
+    def test_the_data_folder_variable_moves_the_log_dir_after_the_log_variable(self):
+        # #1923: the hook logs into the data folder Studio passed.
+        env = {"DOD_STUDIO_DATA_DIR": "G:/live/dod-studio", "APPDATA": "C:/Roaming"}
+        self.assertEqual(hl.logs_dir(env), Path("G:/live/dod-studio") / "logs")
+        self.assertEqual(hl.logs_dir({**env, "DOD_STUDIO_LOG_DIR": "X:/logs"}), Path("X:/logs"))
+        # Not a full path: the hook ignores it, so the default folder stays.
+        self.assertEqual(hl.logs_dir({**env, "DOD_STUDIO_DATA_DIR": "live"}),
+                         Path("C:/Roaming") / "dod-studio" / "logs")
+
     def test_a_game_probe_report_is_read_from_its_hook_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / "report.json"

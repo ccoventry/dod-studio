@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
+use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, retry_while_in_use};
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
 #[derive(Debug, Clone, PartialEq)]
@@ -298,20 +299,35 @@ pub fn size_on_disk(path: &Path) -> u64 {
         .sum()
 }
 
-/// Sends a checked take to the Recycle Bin, its record kept first.
+/// Sends a checked take to the Recycle Bin, its record kept first. A path the
+/// shell refuses is tried again, as a permanent delete's file in use is
+/// (`retry_while_in_use`, #2013): the shell's error doesn't say why it
+/// refused, and trying a path again is safe, since one already gone counts as
+/// done. Blocking.
 pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
     keep_record(deletion)?;
-    let errors: Vec<String> = crate::sys::recycle_bin::recycle(deletion.recycle.clone(), |_| {})
-        .into_iter()
-        .flatten()
-        .collect();
-    if errors.is_empty() {
-        return Ok(());
+    let mut pending = deletion.recycle.clone();
+    let mut tries = 1;
+    loop {
+        let outcome = crate::sys::recycle_bin::recycle(pending.clone(), |_| {});
+        let (failed, errors): (Vec<PathBuf>, Vec<String>) = pending
+            .into_iter()
+            .zip(outcome)
+            .filter_map(|(path, error)| error.map(|e| (path, e)))
+            .unzip();
+        if failed.is_empty() {
+            return Ok(());
+        }
+        if tries >= IN_USE_TRIES {
+            return Err(crate::messages::take_delete::could_not_recycle(
+                deletion.take_folder.display(),
+                errors.join("; "),
+            ));
+        }
+        tries += 1;
+        std::thread::sleep(IN_USE_PAUSE);
+        pending = failed;
     }
-    Err(crate::messages::take_delete::could_not_recycle(
-        deletion.take_folder.display(),
-        errors.join("; "),
-    ))
 }
 
 /// Keeps the take's record in app data before its folder goes. A record that
@@ -410,7 +426,7 @@ fn remove_take_file_last(block: &Path) -> std::io::Result<()> {
         return remove_path(block);
     }
     remove_all_but_take_files(block)?;
-    std::fs::remove_dir_all(block)
+    retry_while_in_use(|| std::fs::remove_dir_all(block))
 }
 
 /// Removes everything under `dir` but `dodstudio_take.json` files, and the
@@ -443,9 +459,9 @@ fn remove_path(path: &Path) -> std::io::Result<()> {
         return std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path));
     }
     if file_type.is_dir() {
-        std::fs::remove_dir_all(path)
+        retry_while_in_use(|| std::fs::remove_dir_all(path))
     } else {
-        std::fs::remove_file(path)
+        retry_while_in_use(|| std::fs::remove_file(path))
     }
 }
 
@@ -453,6 +469,7 @@ fn remove_path(path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
+    use std::time::Duration;
 
     /// `<capture>/<session>/<block>/take0000` with a wav and one BMP stream,
     /// the shape a frame-sequence capture leaves. Returns the capture dir and
@@ -718,6 +735,78 @@ mod tests {
         assert_eq!(take_meta::recorded_fps(&take), Some(120));
         drop(held);
         assert_eq!(take_record::read(&block).map(|m| m.capture_fps), Some(120));
+    }
+
+    /// #2013: a frame another program has open for a moment (a virus scan,
+    /// a thumbnail reader) is deleted once it lets go, not reported failed.
+    #[cfg(windows)]
+    #[test]
+    fn a_delete_waits_for_a_frame_held_open_for_a_moment() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _records = records("held_briefly");
+        let (capture, take) = capture_with_take("held_briefly");
+        let block = take.parent().unwrap().to_path_buf();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(take.join("all").join("00001.bmp"))
+            .unwrap();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            drop(held);
+        });
+        let deleted = delete_take_permanently(&take, &dirs(&capture));
+        letting_go.join().unwrap();
+        assert!(deleted.is_ok(), "{deleted:?}");
+        assert!(!block.exists(), "the block folder is gone");
+    }
+
+    /// #2017 review: the Recycle Bin twin of the test above. What it recycled
+    /// is purged from the Recycle Bin at the end, so the test leaves nothing
+    /// there.
+    #[cfg(windows)]
+    #[test]
+    fn a_recycle_waits_for_a_frame_held_open_for_a_moment() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _records = records("recycle_held_briefly");
+        let (capture, take) = capture_with_take("recycle_held_briefly");
+        let block = take.parent().unwrap().to_path_buf();
+        let session = block.parent().unwrap().to_path_buf();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(take.join("all").join("00001.bmp"))
+            .unwrap();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            drop(held);
+        });
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        let recycled = recycle_take(&plan);
+        letting_go.join().unwrap();
+        purge_recycled_from(&session);
+        assert!(recycled.is_ok(), "{recycled:?}");
+        assert!(!block.exists(), "the block folder went");
+    }
+
+    /// Empties out of the Recycle Bin whatever was recycled from `folder`.
+    #[cfg(windows)]
+    fn purge_recycled_from(folder: &Path) {
+        let folder = folder.to_path_buf();
+        // On its own thread, as `recycle` does: the shell wants its own COM
+        // apartment.
+        std::thread::spawn(move || {
+            let ours: Vec<_> = trash::os_limited::list()
+                .unwrap()
+                .into_iter()
+                .filter(|item| Path::new(&item.original_parent) == folder)
+                .collect();
+            if !ours.is_empty() {
+                trash::os_limited::purge_all(ours).unwrap();
+            }
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

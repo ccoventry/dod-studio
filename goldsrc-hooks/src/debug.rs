@@ -23,13 +23,13 @@ fn timestamp() -> String {
     )
 }
 
-/// Where the log goes: `%APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_YYYYMMDD.log`.
+/// Where the log goes: `<data folder>\logs\dodstudio_goldsrc_hooks_YYYYMMDD.log`,
+/// the data folder being the one Studio passed, else `%APPDATA%\dod-studio`
+/// (`data_folder`, #1923).
 ///
 /// The same folder the app's own activity log uses, so there is one place to
-/// look rather than two. `native`'s `activity_log_dir()` resolves it through
-/// `dirs::config_dir()`, which on Windows is `FOLDERID_RoamingAppData` -- the
-/// same directory `%APPDATA%` names, so this matches it without taking a
-/// dependency on `dirs` in a DLL that is deliberately kept to `windows-sys`.
+/// look rather than two. `native`'s `activity_log_dir()` resolves it from
+/// `get_appdata_dir()`, the folder Studio passes the hook at launch.
 ///
 /// One file per calendar day, same as `native`'s own `activity_*.md` --
 /// before this, a single ever-appending file grew unbounded (269 KB and
@@ -65,10 +65,8 @@ fn log_path() -> Option<std::path::PathBuf> {
         let _ = std::fs::create_dir_all(&dir);
         return Some(dir.join(log_file_name()));
     }
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let dir = std::path::PathBuf::from(appdata)
-            .join("dod-studio")
-            .join("logs");
+    if let Some(data) = crate::data_folder::data_dir() {
+        let dir = data.join("logs");
         if std::fs::create_dir_all(&dir).is_ok() {
             return Some(dir.join(log_file_name()));
         }
@@ -226,10 +224,8 @@ mod tests {
 
         let path = log_path().expect("a test build always resolves a path");
 
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            let live = std::path::PathBuf::from(appdata)
-                .join("dod-studio")
-                .join("logs");
+        if let Some(data) = crate::data_folder::data_dir() {
+            let live = data.join("logs");
             assert!(
                 !path.starts_with(&live),
                 "test logging resolved to the live log directory: {}",
