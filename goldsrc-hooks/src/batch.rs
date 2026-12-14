@@ -594,9 +594,9 @@ pub fn poll() {
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
             if since.elapsed() > LOAD_TIMEOUT {
-                // The load would read on, choppy, under the next demo's
-                // `viewdemo` or the batch's end (#1994).
-                run(crate::review::STOP_LOAD_LINE.trim_end());
+                // Stopped before the skip, so it can't read on, choppy, after
+                // the last demo or under the next one's load (#1994).
+                run(crate::review_load::STOP_LOAD_LINE.trim_end());
                 skip(&mut guard, LOAD_TIMEOUT_SKIP.into());
                 return;
             }

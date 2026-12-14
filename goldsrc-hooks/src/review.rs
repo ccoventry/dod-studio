@@ -36,10 +36,10 @@
 //! A demo still loading after [`SLOW_LOAD`] gets a line on the box and the
 //! Review tab asking whether it is on a cloud drive (#1993: such a demo
 //! loads about 25 times slower in the game). One not read after
-//! [`LOAD_TIMEOUT`] ends the review: the load is stopped
+//! [`crate::review_load::LOAD_TIMEOUT`] ends the review: the load is stopped
 //! ([`STOP_LOAD_LINE`]), Studio hears why, and the Review tab says to copy
 //! the demo to a local disk. A load that has stopped by itself only fails
-//! its highlight, which Next skips.
+//! its highlight, which Next skips. `review_load` decides which.
 //!
 //! ## The queue file
 //!
@@ -91,6 +91,10 @@ use std::time::{Duration, Instant};
 use crate::names::console_name;
 use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
+use crate::review_load::{
+    LOAD_TIMEOUT_REASON, LOAD_TIMEOUT_TAB, LoadNow, SETTLE_FRAMES, SLOW_LOAD, SLOW_LOAD_DETAIL,
+    SLOW_LOAD_STATUS, STOP_LOAD_LINE, load_now,
+};
 
 pub const NAME: &str = console_name!("demo_review");
 
@@ -100,30 +104,6 @@ pub(crate) const QUEUE_HEADER: &str = "dodstudio-review 1";
 /// Seconds played before a highlight's first kill, and after its last.
 pub(crate) const LEAD: f64 = 4.0;
 pub(crate) const TAIL: f64 = 2.0;
-/// How long a demo may take to load before the review stops the load and
-/// ends (#1994). Loads from a local disk take 6-27 s, so this only catches a
-/// load that hangs or crawls (a demo on a cloud drive, #1993).
-const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
-/// How long a load runs before the box and the Review tab say it is slow
-/// (#1994), well before [`LOAD_TIMEOUT`] stops it.
-const SLOW_LOAD: Duration = Duration::from_secs(60);
-/// What the box shows under the header once a load passes [`SLOW_LOAD`]:
-/// one line, within the box's 60 characters.
-const SLOW_LOAD_STATUS: &str = "Loading slowly: is the demo on a cloud drive?";
-/// The `REVIEW_END` reason for a review ended by [`LOAD_TIMEOUT`], followed
-/// by the demo's path. Must match `native::review_queue::LOAD_TIMEOUT_REASON`
-/// and `studio/src/review_mode.js`'s.
-const LOAD_TIMEOUT_REASON: &str = "load_timeout";
-/// The idle Review tab's line after [`LOAD_TIMEOUT`] ended a review: one
-/// line within the tab's 85 characters.
-const LOAD_TIMEOUT_TAB: &str =
-    "Review stopped: the demo took over 3 minutes to load. Copy it to a local disk.";
-/// Frames after `viewdemo` before the demo player's state counts: until the
-/// command runs, the player still holds the previous demo.
-const SETTLE_FRAMES: u32 = 30;
-/// Frames after which a demo that was never seen loading counts as loaded:
-/// a small one can be read between two looks.
-const UNSEEN_LOAD_FRAMES: u32 = 300;
 /// The longest note sent to Studio, in characters.
 const NOTE_MAX: usize = 500;
 /// How long the answer keys do nothing once a highlight starts playing
@@ -469,11 +449,6 @@ fn viewdemo_line_with(
     Ok(format!("viewdemo \"{path}\"\n"))
 }
 
-/// The line that stops a `viewdemo` load still reading (#1994): the demo
-/// player closes the demo and the game goes back to its menu. A load left
-/// running reads on with nothing waiting for it, choppy, until its end.
-pub(crate) const STOP_LOAD_LINE: &str = "disconnect\n";
-
 /// What the review is doing.
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
@@ -689,7 +664,7 @@ fn detail(h: &Highlight, phase: &Phase) -> String {
     };
     let what = match phase {
         Phase::Loading { since, .. } if since.elapsed() >= SLOW_LOAD => {
-            "loading the demo slowly: is it on a cloud drive? A local copy loads fast.".to_string()
+            SLOW_LOAD_DETAIL.to_string()
         }
         Phase::Loading { .. } => "loading the demo...".to_string(),
         Phase::Playing { .. } => "playing...".to_string(),
@@ -1045,49 +1020,6 @@ fn hush_once_landed(review: &mut Review) {
     }
 }
 
-/// Where a load the review waits for is, `frames` after it began.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LoadNow {
-    Waiting,
-    /// Read to its end: the highlight can play.
-    Read,
-    /// Seen loading, and now neither loading nor holding a demo: the load
-    /// stopped (a map that failed to load, a `disconnect`).
-    Stopped,
-    /// Not read after [`LOAD_TIMEOUT`], however far it got: the review stops
-    /// it and ends (#1994).
-    TimedOut,
-}
-
-/// [`LoadNow`] from the demo player's `clock`, `waited` after the load began,
-/// after [`SETTLE_FRAMES`]: before that the player may still show the
-/// previous demo.
-fn load_now(
-    frames: u32,
-    seen_loading: bool,
-    waited: Duration,
-    clock: Option<&crate::demo_seek::Clock>,
-) -> LoadNow {
-    let now = if frames < SETTLE_FRAMES {
-        LoadNow::Waiting
-    } else {
-        match clock {
-            Some(c) if c.loading => LoadNow::Waiting,
-            Some(c) if c.active && (seen_loading || frames >= UNSEEN_LOAD_FRAMES) => LoadNow::Read,
-            Some(c) if c.active => LoadNow::Waiting,
-            _ if seen_loading => LoadNow::Stopped,
-            _ => LoadNow::Waiting,
-        }
-    };
-    // A load that has ended, read or stopped, is that; only one still going
-    // runs out of time.
-    if now == LoadNow::Waiting && waited > LOAD_TIMEOUT {
-        LoadNow::TimedOut
-    } else {
-        now
-    }
-}
-
 /// The review's step for a frame while its demo loads: plays the highlight
 /// once the demo is read, fails it when the load stopped, and stops the
 /// load and the review when it has run out of time (#1994).
@@ -1153,7 +1085,8 @@ fn say_slow_load(review: &Review, waited: Duration) -> bool {
     true
 }
 
-/// Ends the review whose demo has not loaded in [`LOAD_TIMEOUT`] (#1994):
+/// Ends the review whose demo has not loaded in
+/// [`crate::review_load::LOAD_TIMEOUT`] (#1994):
 /// stops the load, which would otherwise read on, choppy, with nothing
 /// waiting for it; tells Studio (`REVIEW_END`, [`LOAD_TIMEOUT_REASON`] and
 /// the demo); and opens the Review tab, which says why and what helps.
@@ -1166,6 +1099,11 @@ fn stop_slow_load(guard: &mut Option<Review>) {
         review.at + 1,
         review.queue.len()
     ));
+    // As `stop` does: a speed the keys chose for the last highlight is
+    // still set while the next demo loads (`play` clears it).
+    if sped(&review) {
+        let _ = crate::demo_seek::set_time_scale(1.0);
+    }
     if !run(STOP_LOAD_LINE) {
         trace("disconnect: the engine's command buffer is not available");
     }

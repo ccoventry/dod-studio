@@ -84,7 +84,8 @@ fn not_found(name: &str) -> String {
     format!("can't find {name} in the game's folders, so DoD Studio isn't asked")
 }
 
-/// What the last request is doing, for the Review tab.
+/// What the last request is doing, or how the last review ended on its own
+/// (#1994), for the Review tab.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Status {
     /// Nothing asked, or the review it asked for has started.
