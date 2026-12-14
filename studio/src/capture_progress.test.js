@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   CAPTURE_SHARES, captureStepView, heldView, endLine, endKind, createCaptureProgress, completedToast, stopToast,
 } from './capture_progress.js';
+import { STRINGS } from './strings.js';
 
 afterEach(() => vi.useRealTimers());
 
@@ -139,6 +140,25 @@ describe('the end of a batch', () => {
     expect(toast.text).toContain('clip 13 needs 1.0 GB more on G:');
     expect(toast.text).not.toMatch(/cancel/i);
     expect(stopToast('cancelled', { status: 'Cancelled', cancelled: true })).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
+  });
+
+  // #2014: a stop for an unplugged capture drive says the drive, never room.
+  it('tells a stop for a gone capture drive from a stop for room', () => {
+    const gone = { status: 'Stopped: capture drive unplugged', stopped_for: 'drive_gone', stopped_clip: 4, stopped_why: "clip 4's capture drive G: has not been readable for a minute (unplugged?)" };
+    expect(endKind(gone)).toBe('drive_stop');
+    expect(endLine(gone, 1000)).toBe('Stopped: capture drive unplugged');
+    const toast = stopToast('drive_stop', gone);
+    expect(toast.type).toBe('warning');
+    expect(toast.text).toContain('before clip 4');
+    expect(toast.text).toContain('G: has not been readable');
+    expect(toast.text).not.toMatch(/room/i);
+    expect(STRINGS.CAPTURE_PROGRESS.endLog('drive_stop', '2 min', 1, 2))
+      .toBe('[capture] stopped because a capture drive was unplugged after 2 min: 1 of 2 clip(s) captured');
+    expect(STRINGS.CAPTURE_PROGRESS.endLog('room_stop', '2 min', 1, 2))
+      .toBe('[capture] stopped for lack of room after 2 min: 1 of 2 clip(s) captured');
+    expect(STRINGS.BATCH_RESULTS.outcome('drive_stop', '')).toBe("Stopped: the next clip's capture drive was unplugged.");
+    expect(STRINGS.BATCH_RESULTS.notReachedBy('drive_gone')).toBe('Not reached: the batch stopped first because its capture drive was unplugged');
+    expect(STRINGS.BATCH_RESULTS.cutShortBy('drive_gone')).not.toMatch(/room/);
   });
 });
 

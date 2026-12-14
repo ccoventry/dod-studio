@@ -6,13 +6,15 @@
 //! drive. What it reads and does sits behind [`StartEnv`], so tests run it
 //! without the app.
 //!
-//! Between the check and the clip's start the worker keeps looking at the
-//! clip's capture drive (#2014): one unplugged meanwhile is caught before the
-//! clip records into nothing, and the boundary is checked again, which sends
-//! the clip to another capture drive or holds the batch before it.
+//! Until a clip starts, a worker keeps looking at its capture drive (#2014):
+//! from the check as the clip before starts, from the batch's start for
+//! clip 1, and from the end of a hold on it. One unplugged meanwhile is
+//! caught before the clip records into nothing, and the boundary is checked
+//! again, which sends the clip to another capture drive or holds the batch
+//! before it.
 
 use super::watch::{Check, OtherDrive, WatchStart};
-use super::{HoldStart, State};
+use super::{HoldStart, NextCheck, State};
 use lock_recover::lock_or_recover;
 use native::hlcr::capture_room::RoomDecision;
 use std::sync::Mutex;
@@ -34,9 +36,10 @@ pub(super) trait StartEnv {
     fn measure(&self, next: usize) -> Option<Check>;
     /// Called with the state lock held, as the hold begins for block `at`:
     /// raises the hold and puts the renders on that drive first, or on
-    /// `waiting_on`, another drive the hold waits for (#1489). Reads no
+    /// `waiting_on`, another drive the hold waits for (#1489); on none when
+    /// it holds for that drive to come back (`drive_gone`, #2014). Reads no
     /// drive (#1614).
-    fn raise_hold(&self, at: usize, waiting_on: Option<&OtherDrive>);
+    fn raise_hold(&self, at: usize, waiting_on: Option<&OtherDrive>, drive_gone: bool);
     /// The hold began where it was measured, before block `next`: what it
     /// needs (`None`: the clip's drive can't be read, and no other capture
     /// drive can take it, #2014).
@@ -68,20 +71,36 @@ pub(super) trait StartEnv {
 /// ([`watch_drive`]).
 pub(super) fn run_checks(env: &impl StartEnv) {
     loop {
-        let Some(next) = lock_or_recover(env.state()).next_check(env.cancel()) else {
-            return;
-        };
-        check_boundary(env, next);
-        watch_drive(env, next);
+        // Bound first: a guard in the `match` would stay locked through the
+        // check and the drive watch, which lock the state themselves.
+        let next = lock_or_recover(env.state()).next_check(env.cancel());
+        match next {
+            Some(NextCheck::Check(next)) => {
+                check_and_hold(env, next);
+                watch_drive(env, next);
+            }
+            Some(NextCheck::Watch(next)) => watch_drive(env, next),
+            None => return,
+        }
     }
+}
+
+/// A worker that starts by watching block `next`'s drive, with no check
+/// first: clip 1's from the batch's start, or a clip's whose hold just ended
+/// (#2014); then it runs as [`run_checks`]. The caller set
+/// `State::checking`.
+pub(super) fn watch_then_check(env: &impl StartEnv, next: usize) {
+    watch_drive(env, next);
+    run_checks(env);
 }
 
 /// Measures the boundary before block `next` and holds the batch there when
 /// the clip can't go on: until it has room, or, when its drive isn't there
 /// and no other capture drive took it, until that drive is back (#2014).
 /// Going on then would record the clip into nothing. A drive that is there
-/// with its free space unknown goes on unheld, as before.
-fn check_boundary(env: &impl StartEnv, next: usize) {
+/// with its free space unknown (a share, a `subst` letter) goes on unheld:
+/// no hold on a guess (#1613).
+fn check_and_hold(env: &impl StartEnv, next: usize) {
     let check = match env.measure(next) {
         Some(check) if check.decision == RoomDecision::Continue => return,
         Some(check) => Some(check),
@@ -95,7 +114,8 @@ fn check_boundary(env: &impl StartEnv, next: usize) {
         let start = state.begin_hold(next, env.block_count(), env.cancel());
         if let HoldStart::Begun { at, .. } = start {
             // A hold that landed further on waits for another clip.
-            env.raise_hold(at, waiting_on.filter(|_| at == next));
+            let here = at == next;
+            env.raise_hold(at, waiting_on.filter(|_| here), check.is_none() && here);
         }
         start
     };
@@ -118,7 +138,7 @@ fn watch_drive(env: &impl StartEnv, next: usize) {
             continue;
         }
         env.forget_free_space();
-        check_boundary(env, next);
+        check_and_hold(env, next);
     }
 }
 
@@ -133,6 +153,7 @@ fn send_start(env: &impl StartEnv, next: usize, check: Option<&Check>, start: Ho
                 next: at,
                 announced: true,
                 waiting_on: check.and_then(|c| c.waiting_on.clone()),
+                drive_gone: check.is_none(),
             });
         }
         HoldStart::Begun { at, slipped } => {
@@ -141,6 +162,7 @@ fn send_start(env: &impl StartEnv, next: usize, check: Option<&Check>, start: Ho
                 next: at,
                 announced: false,
                 waiting_on: None,
+                drive_gone: false,
             });
         }
         HoldStart::NothingLeft { slipped } => {

@@ -21,6 +21,8 @@ enum Event {
     HoldingForDrive(usize),
     /// The worker looked at the clip's drive (#2014).
     LookedAtDrive(usize),
+    /// The worker dropped the cached free space (#2014).
+    Forgot,
     Slipped {
         from: usize,
         slipped: Vec<usize>,
@@ -134,6 +136,8 @@ struct Fake {
     started_workers: RefCell<Vec<Option<usize>>>,
     /// The other drive each raised hold was handed.
     raised_for: RefCell<Vec<Option<OtherDrive>>>,
+    /// Whether each raised hold was for a clip whose drive is gone.
+    raised_gone: RefCell<Vec<bool>>,
     /// The looks at the clip's drive between the check and its start, in
     /// order; with none left, the batch ends.
     drive_looks: RefCell<VecDeque<DriveLook>>,
@@ -176,9 +180,21 @@ impl Fake {
             events: RefCell::new(vec![]),
             started_workers: RefCell::new(vec![]),
             raised_for: RefCell::new(vec![]),
+            raised_gone: RefCell::new(vec![]),
             drive_looks: RefCell::new(VecDeque::new()),
             drive_there: std::cell::Cell::new(true),
         }
+    }
+
+    /// The same batch before its first clip starts, with the worker the
+    /// room starts to watch clip 1's drive (#2014).
+    fn before_the_first_clip(clips: i32, walks: Vec<Walk>) -> Self {
+        let fake = Self::new(clips, walks);
+        *fake.state() = State {
+            checking: true,
+            ..State::default()
+        };
+        fake
     }
 
     /// The looks at the clip's drive after the first check.
@@ -261,12 +277,13 @@ impl StartEnv for Fake {
         })
     }
 
-    fn raise_hold(&self, at: usize, waiting_on: Option<&OtherDrive>) {
+    fn raise_hold(&self, at: usize, waiting_on: Option<&OtherDrive>, drive_gone: bool) {
         assert!(
             self.state.try_lock().is_err(),
             "the hold is raised under the state lock"
         );
         self.raised_for.borrow_mut().push(waiting_on.cloned());
+        self.raised_gone.borrow_mut().push(drive_gone);
         self.push(Event::Raised(at));
     }
 
@@ -310,7 +327,9 @@ impl StartEnv for Fake {
         self.drive_there.get()
     }
 
-    fn forget_free_space(&self) {}
+    fn forget_free_space(&self) {
+        self.push(Event::Forgot);
+    }
 }
 
 fn watch(next: usize, announced: bool) -> Event {
@@ -318,6 +337,17 @@ fn watch(next: usize, announced: bool) -> Event {
         next,
         announced,
         waiting_on: None,
+        drive_gone: false,
+    })
+}
+
+/// The watch of a hold that waits for the clip's drive to be back (#2014).
+fn watch_for_drive(next: usize) -> Event {
+    Event::Watch(WatchStart {
+        next,
+        announced: true,
+        waiting_on: None,
+        drive_gone: true,
     })
 }
 
@@ -334,6 +364,7 @@ fn a_hold_for_another_drive_is_raised_for_that_drive() {
             next: 1,
             announced: true,
             waiting_on: Some(other_drive()),
+            drive_gone: false,
         }))
     );
 }
@@ -418,6 +449,7 @@ fn a_drive_that_goes_after_the_check_is_checked_again_before_the_clip_starts() {
             Event::LookedAtDrive(1),
             Event::LookedAtDrive(1),
             Event::LookedAtDrive(1),
+            Event::Forgot,
             Event::Measured(1),
         ]
     );
@@ -436,10 +468,11 @@ fn a_clip_whose_drive_is_gone_with_nowhere_to_go_holds_the_batch() {
             Event::LookedAtDrive(1),
             Event::Raised(1),
             Event::HoldingForDrive(1),
-            watch(1, true)
+            watch_for_drive(1)
         ]
     );
     assert_eq!(*fake.raised_for.borrow(), vec![None]);
+    assert_eq!(*fake.raised_gone.borrow(), vec![true]);
 }
 
 /// #2014: the same found by the drive watch after a check that had room.
@@ -451,18 +484,91 @@ fn a_drive_that_goes_with_nowhere_to_go_holds_the_batch() {
         vec![
             Event::Measured(1),
             Event::LookedAtDrive(1),
+            Event::Forgot,
             Event::Measured(1),
             Event::LookedAtDrive(1),
             Event::Raised(1),
             Event::HoldingForDrive(1),
+            watch_for_drive(1)
+        ]
+    );
+}
+
+/// #2014: clip 1's drive is watched from the batch's start, since the
+/// launch, the load and the first seek take as long as any clip: one
+/// unplugged then holds the batch before clip 1, the cached free space
+/// dropped before the check so it reads the drive as it is now.
+#[test]
+fn a_drive_gone_before_the_first_clip_holds_the_batch_before_it() {
+    let fake =
+        Fake::before_the_first_clip(3, vec![drive_gone()]).with_drive_looks(vec![there(), gone()]);
+    watch_then_check(&fake, 0);
+    assert_eq!(
+        *fake.events.borrow(),
+        vec![
+            Event::LookedAtDrive(0),
+            Event::LookedAtDrive(0),
+            Event::Forgot,
+            Event::Measured(0),
+            Event::LookedAtDrive(0),
+            Event::Raised(0),
+            Event::HoldingForDrive(0),
+            watch_for_drive(0)
+        ]
+    );
+    assert_eq!(*fake.raised_gone.borrow(), vec![true]);
+}
+
+/// #2014: once clip 1 starts, the worker that watched its drive checks the
+/// boundary after it, as a worker a clip start began would; no second
+/// worker starts.
+#[test]
+fn the_first_clips_watch_hands_over_to_the_check_after_it() {
+    let fake = Fake::before_the_first_clip(3, vec![short()])
+        .with_drive_looks(vec![there(), clip_starts(100)]);
+    watch_then_check(&fake, 0);
+    assert_eq!(
+        *fake.events.borrow(),
+        vec![
+            Event::LookedAtDrive(0),
+            Event::Measured(1),
+            Event::Raised(1),
+            Event::Holding(1),
             watch(1, true)
+        ]
+    );
+    assert_eq!(*fake.started_workers.borrow(), vec![None]);
+}
+
+/// #2014: a hold that ended with its clip still to start leaves that clip's
+/// drive to the worker: a drive unplugged after the hold lifted is seen and
+/// holds the batch again, rather than going unwatched.
+#[test]
+fn a_clip_whose_hold_ended_has_its_drive_watched_again() {
+    let fake = Fake::new(3, vec![drive_gone()]).with_drive_looks(vec![there(), gone()]);
+    {
+        let mut state = fake.state();
+        state.check_wanted = false;
+        state.drive_watch_after = Some(1);
+    }
+    assert_eq!(
+        fake.run(),
+        vec![
+            Event::LookedAtDrive(1),
+            Event::LookedAtDrive(1),
+            Event::Forgot,
+            Event::Measured(1),
+            Event::LookedAtDrive(1),
+            Event::Raised(1),
+            Event::HoldingForDrive(1),
+            watch_for_drive(1)
         ]
     );
 }
 
 /// #2014: a drive that is there with only its free space unknown (a share
 /// Windows lists no volume for) is not a gone drive: the batch goes on
-/// unheld, as before.
+/// unheld, as no hold is raised on a guess (#1613).
 #[test]
 fn a_drive_there_with_its_free_space_unknown_holds_nothing() {
     let fake = Fake::new(3, vec![unmeasured()]);

@@ -1026,6 +1026,40 @@ fn the_last_status_names_a_stop_for_room_and_a_cancel_does_not() {
     );
 }
 
+/// #2014: a stop for an unplugged capture drive is its own kind of stop,
+/// not one for room: its status, the frontend's key and the clip texts.
+#[test]
+fn a_batch_stopped_for_a_gone_drive_says_so_not_room() {
+    let end = BatchEnd::stopped_drive_gone(Records::default(), 4, "G: gone".into());
+    assert_eq!(
+        (end.status, end.outcome, end.error, end.cut_by),
+        (
+            "Stopped: capture drive unplugged",
+            "stopped",
+            false,
+            CutBy::DriveGone
+        )
+    );
+    assert_eq!(end.ended_by(), Some(CutBy::DriveGone));
+    let status = end.status_event(Some(3), Some(5), Some(0));
+    assert_eq!(status["stopped_for"], "drive_gone");
+    assert_eq!(status["stopped_clip"], 4);
+    assert_eq!(status["stopped_why"], "G: gone");
+    assert!(status.get("cancelled").is_none());
+    assert_eq!(
+        serde_json::to_value(CutBy::DriveGone).unwrap(),
+        "drive_gone"
+    );
+    assert_eq!(
+        CutBy::DriveGone.not_reached_text(),
+        "the batch stopped because a capture drive was unplugged"
+    );
+    assert_eq!(
+        CutBy::DriveGone.log_text(),
+        "was cut short when the batch stopped because a capture drive was unplugged"
+    );
+}
+
 /// #1888: only a cancel's last status carries `cancelled`, the key the
 /// frontend reads a cancel from.
 #[test]

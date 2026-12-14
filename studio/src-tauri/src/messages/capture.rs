@@ -388,11 +388,111 @@ pub fn room_clip_drive_gone(clip: usize, folder: impl Display) -> String {
     )
 }
 
+/// How long a hold waits for a gone drive, in words: "a minute" for 60 s
+/// (`watch::DRIVE_GONE_LIMIT`, which every line takes it from).
+fn wait_words(limit_secs: u64) -> String {
+    if limit_secs == 60 {
+        "a minute".to_string()
+    } else {
+        format!("{limit_secs} s")
+    }
+}
+
 /// A hold begins because the next clip's capture drive can't be read and no
-/// other capture drive can take it (#2014).
-pub fn room_holding_drive_gone(clip: usize, drive: &str) -> String {
+/// other capture drive can take it (#2014). `recording`: a clip records now,
+/// so the hold lands after it; else the batch is between clips and holds
+/// before this one. `limit_secs`: how long it waits once the game holds.
+pub fn room_holding_drive_gone(
+    clip: usize,
+    drive: &str,
+    recording: bool,
+    limit_secs: u64,
+) -> String {
+    let wait = wait_words(limit_secs);
+    let holding = if recording {
+        "holding the batch after the clip recording now rather than recording this one into nothing"
+    } else {
+        "holding the batch before it rather than recording it into nothing"
+    };
     format!(
-        "[render-while-capturing] Clip {clip}'s capture drive {drive} can't be read now (unplugged?), and no other capture drive can take the clip: holding the batch after this clip rather than recording it into nothing. It goes on once {drive} can be read again, and stops if it can't be for a minute after the game holds."
+        "[render-while-capturing] Clip {clip}'s capture drive {drive} can't be read now (unplugged?), and no other capture drive can take the clip: {holding}. It goes on once {drive} can be read again, and stops if it can't be for {wait} after the game holds."
+    )
+}
+
+/// A clip started before the hold for its unplugged capture drive reached
+/// the game (#2014): it may have recorded into nothing.
+pub fn room_clip_slipped_drive_gone(clip: usize, drive: &str) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} started before the hold for its unplugged capture drive {drive} reached the game: it may have recorded into nothing"
+    )
+}
+
+/// After a clip slipped past a hold for a gone drive, the hold lands before
+/// the clip after it, whose drive its first look reads (#2014).
+pub fn room_hold_moved_on_unmeasured(next: usize) -> String {
+    format!(
+        "[render-while-capturing] Holding before clip {next} instead, until its capture drive has been read"
+    )
+}
+
+/// The first look at the boundary a moved hold now waits on finds that
+/// clip's capture drive gone too (#2014).
+pub fn room_hold_boundary_drive_gone(clip: usize, drive: &str) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip}'s capture drive {drive} can't be read either (unplugged?): the hold waits for it"
+    )
+}
+
+/// A hold for a gone drive finds it again (#2014): the room check takes it
+/// from here.
+pub fn room_drive_back(clip: usize, drive: &str) -> String {
+    format!("[render-while-capturing] Clip {clip}'s capture drive {drive} can be read again")
+}
+
+/// Why the game may have started a clip before it moved: the clip before
+/// had stopped (for clip 1, the game was on its way to it) and the game
+/// wasn't held (#2014).
+fn moved_late_why(clip: usize) -> &'static str {
+    if clip == 1 {
+        "The game was on its way to it and wasn't held"
+    } else {
+        "The clip before had stopped and the game wasn't held"
+    }
+}
+
+/// A clip whose drive went after the clip before stopped (or, for clip 1,
+/// before the batch reached it) moved with the game not held (#2014): the
+/// game may have started it first, so it may have recorded nothing whole to
+/// either drive.
+pub fn room_clip_unreadable_elsewhere_late(
+    clip: usize,
+    from: &str,
+    to: &str,
+    needed: impl Display,
+    free: impl Display,
+) -> String {
+    room_clip_elsewhere(
+        clip,
+        &format!("was to record to {from}, which can't be read now"),
+        to,
+        needed,
+        free,
+    ) + &format!(
+        " {}, so the game may have started it before the move: if its take doesn't settle there, it was lost.",
+        moved_late_why(clip)
+    )
+}
+
+/// A clip moved late (above) never settled into a take: the move most
+/// likely came after the game started it (#2014).
+pub fn room_clip_moved_late_lost(clip: usize, folder: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: it moved there {when}, most likely after the game had started it, so it may be lost; left for after the batch",
+        when = if clip == 1 {
+            "with the game on its way to it"
+        } else {
+            "after the clip before stopped"
+        }
     )
 }
 
@@ -581,15 +681,16 @@ pub const ROOM_REPLAN_HINT: &str =
 /// either until room is made.
 pub const ROOM_NO_DRIVE_HINT: &str = "; no capture drive had room for it, so free space on one (or add a capture folder on another drive) before starting the batch again";
 
-/// Why a held batch stops: the clip's capture drive stayed unreadable
-/// (#2014).
-pub fn room_drive_gone_reason(clip: usize, drive: &str) -> String {
+/// Why a held batch stops: the clip's capture drive stayed unreadable for
+/// `limit_secs` with the game held (#2014).
+pub fn room_drive_gone_reason(clip: usize, drive: &str, limit_secs: u64) -> String {
+    let wait = wait_words(limit_secs);
     format!(
-        "clip {clip}'s capture drive {drive} has not been readable for a minute (unplugged?), and no other capture drive can take the clip; plug it back in (or add a capture folder on another drive) before starting the batch again"
+        "clip {clip}'s capture drive {drive} has not been readable for {wait} (unplugged?), and no other capture drive can take the clip; plug it back in (or add a capture folder on another drive) before starting the batch again"
     )
 }
 
-/// The batch stops before a clip because there is no room.
+/// The batch stops before a clip: no room, or its drive stayed gone.
 pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
     format!(
         "[render-while-capturing] Stopping the batch before clip {clip}: {why}. The clips recorded so far are kept."
@@ -701,11 +802,52 @@ mod tests {
     #[test]
     fn a_gone_drive_is_named_with_its_clip() {
         assert_eq!(
-            room_holding_drive_gone(5, "H:"),
-            "[render-while-capturing] Clip 5's capture drive H: can't be read now (unplugged?), and no other capture drive can take the clip: holding the batch after this clip rather than recording it into nothing. It goes on once H: can be read again, and stops if it can't be for a minute after the game holds."
+            room_holding_drive_gone(5, "H:", true, 60),
+            "[render-while-capturing] Clip 5's capture drive H: can't be read now (unplugged?), and no other capture drive can take the clip: holding the batch after the clip recording now rather than recording this one into nothing. It goes on once H: can be read again, and stops if it can't be for a minute after the game holds."
         );
         assert_eq!(
-            room_stopping_batch(5, room_drive_gone_reason(5, "H:")),
+            room_holding_drive_gone(5, "H:", false, 90),
+            "[render-while-capturing] Clip 5's capture drive H: can't be read now (unplugged?), and no other capture drive can take the clip: holding the batch before it rather than recording it into nothing. It goes on once H: can be read again, and stops if it can't be for 90 s after the game holds."
+        );
+        assert_eq!(
+            room_clip_slipped_drive_gone(5, "H:"),
+            "[render-while-capturing] Clip 5 started before the hold for its unplugged capture drive H: reached the game: it may have recorded into nothing"
+        );
+        assert_eq!(
+            room_hold_moved_on_unmeasured(6),
+            "[render-while-capturing] Holding before clip 6 instead, until its capture drive has been read"
+        );
+        assert_eq!(
+            room_hold_boundary_drive_gone(6, "H:"),
+            "[render-while-capturing] Clip 6's capture drive H: can't be read either (unplugged?): the hold waits for it"
+        );
+        assert_eq!(
+            room_drive_back(6, "H:"),
+            "[render-while-capturing] Clip 6's capture drive H: can be read again"
+        );
+        assert_eq!(
+            room_clip_unreadable_elsewhere_late(6, "H:", "F:", "2.0 GB", "9.0 GB"),
+            "[render-while-capturing] Clip 6 was to record to H:, which can't be read now, so it records to F: instead: it needs 2.0 GB there and F: has 9.0 GB free. The clip before had stopped and the game wasn't held, so the game may have started it before the move: if its take doesn't settle there, it was lost."
+        );
+        assert_eq!(
+            room_clip_moved_late_lost(6, "F:/s/b5"),
+            "[render-while-capturing] Clip 6 at F:/s/b5 didn't settle into a take: it moved there after the clip before stopped, most likely after the game had started it, so it may be lost; left for after the batch"
+        );
+        // Clip 1 has no clip before it: the game was on its way to it.
+        assert_eq!(
+            room_clip_unreadable_elsewhere_late(1, "H:", "F:", "2.0 GB", "9.0 GB"),
+            "[render-while-capturing] Clip 1 was to record to H:, which can't be read now, so it records to F: instead: it needs 2.0 GB there and F: has 9.0 GB free. The game was on its way to it and wasn't held, so the game may have started it before the move: if its take doesn't settle there, it was lost."
+        );
+        assert_eq!(
+            room_clip_moved_late_lost(1, "F:/s/b0"),
+            "[render-while-capturing] Clip 1 at F:/s/b0 didn't settle into a take: it moved there with the game on its way to it, most likely after the game had started it, so it may be lost; left for after the batch"
+        );
+        // The wait is said from the limit it is given, so the line and
+        // `DRIVE_GONE_LIMIT` can't drift apart.
+        assert_eq!(wait_words(60), "a minute");
+        assert_eq!(wait_words(45), "45 s");
+        assert_eq!(
+            room_stopping_batch(5, room_drive_gone_reason(5, "H:", 60)),
             "[render-while-capturing] Stopping the batch before clip 5: clip 5's capture drive H: has not been readable for a minute (unplugged?), and no other capture drive can take the clip; plug it back in (or add a capture folder on another drive) before starting the batch again. The clips recorded so far are kept."
         );
         assert_eq!(

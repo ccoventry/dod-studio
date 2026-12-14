@@ -6,9 +6,9 @@
 // because the batch ended first (#1434), or missing. Only a real problem makes
 // it an error toast: a user's Cancel that cut one clip and left the rest
 // unreached is what they asked for, so it is an info toast. A stop for lack of
-// room (`room`, #1685) is neither: nothing went wrong with a clip, but the
-// player has clips to redo on another drive, so it is a warning, like the
-// stop toast before it.
+// room (`room`, #1685) or for an unplugged capture drive (`drive_gone`, #2014)
+// is neither: nothing went wrong with a clip, but the player has clips to
+// redo, so it is a warning, like the stop toast before it.
 
 import { STRINGS } from './strings.js';
 import { failedClipCount } from './clip_verdict_toasts.js';
@@ -40,6 +40,9 @@ export function takeShortfall(payload, captured, total) {
 /** Whether `by` (a `cut_by` or `ended_by`) is the user's own Cancel. */
 const isCancel = (by) => (by ?? 'cancel') === 'cancel';
 
+/** Whether `by` is Render While Capturing's own stop: for room or a gone drive. */
+const isAppStop = (by) => by === 'room' || by === 'drive_gone';
+
 /**
  * The toast for a batch with `captured` of `total` takes on disk: its text
  * (without the "marked Captured" tail) and 'error' or 'info'.
@@ -47,9 +50,9 @@ const isCancel = (by) => (by ?? 'cancel') === 'cancel';
 export function takesShortfallToast(payload, captured, total) {
   const s = takeShortfall(payload, captured, total);
   const problem = s.missing > 0 || s.stoppedEarly > 0 || s.startedLate > 0 || s.failed > 0
-    || (s.cutShort > 0 && !isCancel(s.cutBy) && s.cutBy !== 'room')
-    || (s.notReached > 0 && !isCancel(s.endedBy) && s.endedBy !== 'room');
-  const roomStop = s.endedBy === 'room' && (s.cutShort > 0 || s.notReached > 0);
+    || (s.cutShort > 0 && !isCancel(s.cutBy) && !isAppStop(s.cutBy))
+    || (s.notReached > 0 && !isCancel(s.endedBy) && !isAppStop(s.endedBy));
+  const roomStop = isAppStop(s.endedBy) && (s.cutShort > 0 || s.notReached > 0);
   const type = problem ? 'error' : roomStop ? 'warning' : 'info';
   return { text: STRINGS.CAPTURE.takesFoundMissing(captured, total, s), type };
 }

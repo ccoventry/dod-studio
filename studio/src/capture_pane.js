@@ -989,7 +989,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           const errorBody = STRINGS.CAPTURE.captureErrorToast(uiStatusText(payload.status) || STRINGS.CAPTURE.CAPTURE_ERROR_STATUS_DEFAULT);
           showToast(errorBody, "error");
           notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, errorBody);
-        } else if (kind === 'cancelled' || kind === 'room_stop') {
+        } else if (kind === 'cancelled' || kind === 'room_stop' || kind === 'drive_stop') {
           const t = stopToast(kind, payload); showToast(t.text, t.type, t.ms);
         } else {
           // Success only when every clip landed whole (#1401).

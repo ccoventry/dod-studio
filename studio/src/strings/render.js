@@ -482,6 +482,13 @@ export const RENDER_STRINGS = {
       `Waiting for renders to free ${short || 'room'} for the next clip${minutes ? ` (about ${minutes} min)` : ''}`,
     stoppedToast: (clip, reason) =>
       `The batch stopped before clip ${clip}: ${reason}. The clips recorded so far are kept.`,
+    // A capture drive unplugged mid-batch (#2014).
+    driveGoneHoldingLine: (clip, drive) =>
+      `Clip ${clip}'s capture drive ${drive} is unplugged: the batch waits for it before that clip`,
+    driveGoneHeldLine: (drive, secondsLeft) =>
+      `Waiting for capture drive ${drive} to be plugged back in${secondsLeft == null ? '' : ` (the batch stops in ${secondsLeft} s)`}`,
+    driveGoneToast: (clip, drive) =>
+      `Capture drive ${drive} can't be read (unplugged?) and no other capture drive can take clip ${clip}: the batch waits for it. Plug it back in to go on.`,
     renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────

@@ -21,7 +21,8 @@ pub(crate) struct BatchEnd<'a> {
     pub(crate) records: Records,
     pub(crate) cut_by: CutBy,
     /// Set when Render While Capturing stopped the batch before this clip
-    /// (1-based): the footer and toasts say so rather than "Cancelled".
+    /// (1-based), for lack of room or an unplugged drive (`cut_by` says
+    /// which): the footer and toasts say so rather than "Cancelled".
     pub(crate) stopped_for: Option<(usize, String)>,
     /// What the game and OBS said about each clip (#1109, #1401).
     pub(crate) clips: ClipEvidence,
@@ -67,6 +68,21 @@ impl<'a> BatchEnd<'a> {
         }
     }
 
+    /// The app stopped the batch because clip `clip`'s capture drive stayed
+    /// unplugged (#2014): a warning like a stop for room, worded as the
+    /// drive, so the player checks the cable rather than freeing space.
+    pub(crate) fn stopped_drive_gone(records: Records, clip: usize, why: String) -> Self {
+        BatchEnd {
+            status: "Stopped: capture drive unplugged",
+            outcome: "stopped",
+            error: false,
+            records,
+            cut_by: CutBy::DriveGone,
+            clips: ClipEvidence::default(),
+            stopped_for: Some((clip, why)),
+        }
+    }
+
     /// The footer's last `capture_status` event, with how many clips landed
     /// (`None` when no takes were checked). A stop for room adds its keys
     /// (#1685); the frontend reads them to say it was not a Cancel.
@@ -95,7 +111,11 @@ impl<'a> BatchEnd<'a> {
             status["cancelled"] = Value::Bool(true);
         }
         if let Some((clip, why)) = &self.stopped_for {
-            status["stopped_for"] = "room".into();
+            status["stopped_for"] = match self.cut_by {
+                CutBy::DriveGone => "drive_gone",
+                _ => "room",
+            }
+            .into();
             status["stopped_clip"] = (*clip).into();
             status["stopped_why"] = why.as_str().into();
         }

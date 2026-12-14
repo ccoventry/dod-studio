@@ -33,6 +33,19 @@ enum Event {
     ReleasedUnmeasured(usize, Duration),
     Stopped(usize, Stuck),
     StoppedDriveGone(usize),
+    /// The hold landed on a clip whose drive is gone (#2014).
+    BoundaryDriveGone(usize),
+    /// The clip's gone drive can be read again (#2014).
+    DriveBack(usize),
+    /// A look found the clip's drive gone: the status the app shows
+    /// (#2014).
+    DriveGone {
+        next: usize,
+        held: bool,
+        stops_in: Option<Duration>,
+    },
+    /// The cached free space was dropped for a fresh look (#2014).
+    Forgot,
     /// The volume the hold now waits for; `None`: the clip's own.
     DriveChanged(Option<String>),
     TriedOtherDrives,
@@ -71,6 +84,8 @@ struct Fake {
     /// Each move's block it left, the blocks that started, and the last
     /// look at the block it left.
     moves: RefCell<Vec<(usize, Vec<usize>, Option<Check>)>>,
+    /// Whether each move left a block whose drive was gone (#2014).
+    moved_gone: RefCell<Vec<bool>>,
     /// The tick of a clip that starts just before the next release.
     start_at_release: Cell<Option<i64>>,
     /// A newer hold that starts on this block as soon as this watch ends,
@@ -129,6 +144,7 @@ impl Fake {
             scene: Box::new(scene),
             events: RefCell::new(Vec::new()),
             moves: RefCell::new(Vec::new()),
+            moved_gone: RefCell::new(Vec::new()),
             start_at_release: Cell::new(None),
             hold_after_end: Cell::new(None),
             cleanup_short: RefCell::new(Box::new(|_| None)),
@@ -177,6 +193,7 @@ impl Fake {
             next,
             announced: true,
             waiting_on: None,
+            drive_gone: false,
         })
     }
 
@@ -202,14 +219,38 @@ impl WatchEnv for Fake {
     fn take_slipped(&self) -> Vec<usize> {
         self.state.borrow_mut().take_slipped()
     }
-    fn send_moved(&self, from: usize, slipped: &[usize], next: usize, last: Option<&Check>) {
+    fn send_moved(
+        &self,
+        from: usize,
+        slipped: &[usize],
+        next: usize,
+        last: Option<&Check>,
+        drive_gone: bool,
+    ) {
         self.moves
             .borrow_mut()
             .push((from, slipped.to_vec(), last.cloned()));
+        self.moved_gone.borrow_mut().push(drive_gone);
         self.push(Event::Moved(next));
     }
     fn send_boundary(&self, next: usize, _check: &Check) {
         self.push(Event::Boundary(next));
+    }
+    fn send_boundary_drive_gone(&self, next: usize) {
+        self.push(Event::BoundaryDriveGone(next));
+    }
+    fn send_drive_back(&self, next: usize) {
+        self.push(Event::DriveBack(next));
+    }
+    fn send_drive_gone_status(&self, next: usize, held: bool, stops_in: Option<Duration>) {
+        self.push(Event::DriveGone {
+            next,
+            held,
+            stops_in,
+        });
+    }
+    fn forget_free_space(&self) {
+        self.push(Event::Forgot);
     }
     fn look(&self, next: usize) -> Look {
         let n = self.looks.get();
@@ -555,9 +596,18 @@ fn a_hold_for_a_gone_drive_lasts_until_it_can_be_read_again() {
             .any(|e| matches!(e, Event::ReleasedUnmeasured(..))),
         "{events:?}"
     );
+    let gone = |left| Event::DriveGone {
+        next: 1,
+        held: true,
+        stops_in: Some(Duration::from_secs(left)),
+    };
     assert_eq!(
         events,
         vec![
+            gone(60),
+            gone(59),
+            gone(58),
+            Event::DriveBack(1),
             Event::Released(1),
             Event::GoingOn {
                 next: 1,
@@ -569,12 +619,20 @@ fn a_hold_for_a_gone_drive_lasts_until_it_can_be_read_again() {
     );
 }
 
+/// The events but the drive-gone statuses sent at every look.
+fn without_drive_statuses(events: Vec<Event>) -> Vec<Event> {
+    events
+        .into_iter()
+        .filter(|e| !matches!(e, Event::DriveGone { .. }))
+        .collect()
+}
+
 /// #2014: a drive that stays gone stops the batch a minute after the game
 /// holds, naming the drive, rather than holding for ever.
 #[test]
 fn a_drive_gone_for_a_minute_with_the_game_held_stops_the_batch() {
     let fake = Fake::new(|_, _| scene(drive_gone(true)));
-    let events = fake.run();
+    let events = without_drive_statuses(fake.run());
     assert_eq!(
         events,
         vec![
@@ -591,7 +649,7 @@ fn a_drive_gone_for_a_minute_with_the_game_held_stops_the_batch() {
 #[test]
 fn a_drive_gone_before_the_game_holds_starts_no_minute() {
     let fake = Fake::new(|_, n| scene(drive_gone(n >= 100)));
-    let events = fake.run();
+    let events = without_drive_statuses(fake.run());
     assert_eq!(
         events,
         vec![
@@ -603,6 +661,117 @@ fn a_drive_gone_before_the_game_holds_starts_no_minute() {
     assert_eq!(fake.looks.get(), 161);
 }
 
+/// #2014: the app is told at every look that the clip's drive is gone, and
+/// once the game holds, how long the batch waits for it before it stops.
+#[test]
+fn a_drive_gone_status_counts_down_only_once_the_game_holds() {
+    let fake = Fake::new(|_, n| scene(if n < 4 { drive_gone(n >= 2) } else { fits() }));
+    let statuses: Vec<_> = fake
+        .run()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::DriveGone { held, stops_in, .. } => Some((held, stops_in)),
+            _ => None,
+        })
+        .collect();
+    let secs = |s| Some(Duration::from_secs(s));
+    assert_eq!(
+        statuses,
+        [
+            (false, None),
+            (false, None),
+            (true, secs(60)),
+            (true, secs(59))
+        ]
+    );
+}
+
+/// #2014: a drive plugged back in reads as there with its free space
+/// unknown until the disk list is read again: the watch drops the cache
+/// and looks once more, and goes on with the room measured.
+#[test]
+fn a_drive_back_with_its_free_space_unknown_is_looked_at_again() {
+    let fake = Fake::new(|_, n| {
+        scene(match n {
+            0 => drive_gone(true),
+            1 => nothing_left(),
+            _ => fits(),
+        })
+    });
+    assert_eq!(
+        without_drive_statuses(fake.run()),
+        vec![
+            Event::DriveBack(1),
+            Event::Forgot,
+            Event::Released(1),
+            Event::GoingOn {
+                next: 1,
+                free: 30 * GB,
+                waited: Duration::from_secs(1)
+            },
+            Event::Cleared,
+        ]
+    );
+    assert_eq!(fake.looks.get(), 3);
+}
+
+/// #2014: still unknown on the second look (a share Windows lists no
+/// volume for): the batch goes on unheld, since no hold is raised on a
+/// guess (#1613).
+#[test]
+fn a_drive_back_still_unmeasured_is_let_go() {
+    let fake = Fake::new(|_, n| {
+        scene(if n == 0 {
+            drive_gone(true)
+        } else {
+            nothing_left()
+        })
+    });
+    assert_eq!(
+        without_drive_statuses(fake.run()),
+        vec![
+            Event::DriveBack(1),
+            Event::Forgot,
+            Event::Released(1),
+            Event::ReleasedUnmeasured(1, Duration::from_secs(1)),
+            Event::Cleared,
+        ]
+    );
+}
+
+/// #2014: a hold that landed past its check's boundary on a clip whose
+/// drive is gone says so on its first look, not a room figure.
+#[test]
+fn a_hold_that_landed_on_a_gone_drive_says_so_first() {
+    let fake = Fake::new(|_, n| scene(if n == 0 { drive_gone(true) } else { fits() }));
+    let events = fake.run_from(WatchStart {
+        next: 1,
+        announced: false,
+        waiting_on: None,
+        drive_gone: false,
+    });
+    assert_eq!(events[0], Event::BoundaryDriveGone(1));
+    assert!(!events.contains(&Event::Boundary(1)), "{events:?}");
+}
+
+/// #2014: a clip that starts while its hold waits for its gone drive is
+/// moved past with the drive-gone lines, not room ones.
+#[test]
+fn a_move_from_a_gone_drive_says_so() {
+    let fake = Fake::new(|next, n| Scene {
+        clip_starts: (next == 1 && n == 0).then_some(300),
+        ..scene(if next == 1 { drive_gone(true) } else { fits() })
+    });
+    let events = fake.run_from(WatchStart {
+        next: 1,
+        announced: true,
+        waiting_on: None,
+        drive_gone: true,
+    });
+    assert_eq!(events[0], Event::Moved(2), "{events:?}");
+    assert_eq!(*fake.moved_gone.borrow(), vec![true]);
+}
+
 #[test]
 fn a_look_that_cannot_measure_while_a_clip_starts_moves_the_watch_on() {
     let fake = Fake::new(|next, _| Scene {
@@ -612,6 +781,8 @@ fn a_look_that_cannot_measure_while_a_clip_starts_moves_the_watch_on() {
     assert_eq!(
         fake.run(),
         vec![
+            // The first unmeasured look is looked at again, cache dropped.
+            Event::Forgot,
             Event::ReleaseRefused(1),
             Event::Moved(2),
             Event::Boundary(2),
@@ -640,6 +811,7 @@ fn a_clip_that_starts_short_of_room_hands_its_shortfall_to_the_move() {
         *fake.moves.borrow(),
         vec![(1, vec![1], short_by_4_gb().check)]
     );
+    assert_eq!(*fake.moved_gone.borrow(), vec![false], "a room move");
 }
 
 /// #1613: a look taken as the clip it waits for starts can count that clip
@@ -1003,6 +1175,7 @@ fn a_clip_starting_before_the_first_look_moves_the_watch_with_its_lines() {
         next: 1,
         announced: true,
         waiting_on: None,
+        drive_gone: false,
     });
     assert_eq!(events[0], Event::Moved(2));
     assert_eq!(*fake.moves.borrow(), vec![(1, vec![1], None)]);
@@ -1019,6 +1192,7 @@ fn a_hold_that_landed_further_on_says_its_boundary_on_the_first_look() {
         next: 1,
         announced: false,
         waiting_on: None,
+        drive_gone: false,
     });
     assert_eq!(events[0], Event::Boundary(1));
 }
@@ -1362,6 +1536,7 @@ fn a_watch_begun_for_another_drive_sees_no_change() {
         next: 1,
         announced: true,
         waiting_on,
+        drive_gone: false,
     });
     let changes: Vec<_> = events
         .iter()

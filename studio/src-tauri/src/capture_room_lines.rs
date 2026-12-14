@@ -67,6 +67,37 @@ pub(super) fn moved_lines(
     lines
 }
 
+/// [`moved_lines`] for a hold that waited for block `from`'s gone drive
+/// (#2014): that clip, if it started, is named with its drive, as one that
+/// may have recorded into nothing; then, with a clip left, the hold lands
+/// before it until its first look reads its drive. No drive's renders are
+/// put first: that look picks the drive.
+pub(super) fn drive_gone_moved_lines(
+    blocks: &[RoomBlock],
+    from: usize,
+    slipped: &[usize],
+    next: usize,
+) -> Vec<String> {
+    let mut lines: Vec<String> = slipped
+        .iter()
+        .map(|&started| match blocks.get(started) {
+            Some(block) if started == from => {
+                crate::messages::capture::room_clip_slipped_drive_gone(
+                    started + 1,
+                    &drive_label(&block.folder),
+                )
+            }
+            _ => crate::messages::capture::room_clip_slipped(started + 1),
+        })
+        .collect();
+    if next < blocks.len() {
+        lines.push(crate::messages::capture::room_hold_moved_on_unmeasured(
+            next + 1,
+        ));
+    }
+    lines
+}
+
 /// The line for block `started`, which started while the hold waited for
 /// block `from`'s room. `last` (the last look at `from`'s boundary) says what
 /// it started with only when it is that block: a clip past a demo the hook

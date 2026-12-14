@@ -202,7 +202,7 @@ export function batchStarted() {
   render();
 }
 
-/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'.
+/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop', 'drive_stop' or 'error'.
  *  `noTakeCheck`: no take check follows (it ended before the game started, or
  *  nothing was left to check, #1899), so the panel shows the footer's line
  *  instead of waiting for one. */

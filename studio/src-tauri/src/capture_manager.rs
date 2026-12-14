@@ -636,6 +636,9 @@ pub enum CutBy {
     /// Render While Capturing stopped the batch for lack of room (#1685): not
     /// the user's Cancel, and not a fault.
     Room,
+    /// Render While Capturing stopped the batch because the next clip's
+    /// capture drive stayed unplugged (#2014): not a lack of room.
+    DriveGone,
     /// DoD Studio closed while OBS recorded the clip, so nobody stopped the
     /// recording at the clip's end (#20). Only a catch-up after a restart
     /// says this.
@@ -649,6 +652,9 @@ impl CutBy {
             CutBy::GameClosed => "was cut short when the game closed",
             CutBy::Stopped => "was cut short when the batch stopped",
             CutBy::Room => "was cut short when the batch stopped for lack of room",
+            CutBy::DriveGone => {
+                "was cut short when the batch stopped because a capture drive was unplugged"
+            }
             CutBy::StudioClosed => "was still recording in OBS when DoD Studio closed",
         }
     }
@@ -660,6 +666,7 @@ impl CutBy {
             CutBy::GameClosed => "the game closed",
             CutBy::Stopped => "the batch stopped",
             CutBy::Room => "the batch stopped for lack of room",
+            CutBy::DriveGone => "the batch stopped because a capture drive was unplugged",
             CutBy::StudioClosed => "DoD Studio closed",
         }
     }
@@ -2088,6 +2095,19 @@ pub async fn start_capture_batch_impl(
                                 &is_running_clone,
                                 &manifest_for_listener,
                                 BatchEnd::stopped_for_room(records, clip, why)
+                                    .with_clips(std::mem::take(&mut clip_evidence)),
+                                room.as_deref(),
+                            );
+                            break;
+                        }
+                        EngineEvent::StoppedFor(
+                            native::capture_engine::StopReason::DriveGone { clip, why },
+                        ) => {
+                            finish_batch(
+                                &app_emitter,
+                                &is_running_clone,
+                                &manifest_for_listener,
+                                BatchEnd::stopped_drive_gone(records, clip, why)
                                     .with_clips(std::mem::take(&mut clip_evidence)),
                                 room.as_deref(),
                             );

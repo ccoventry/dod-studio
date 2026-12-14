@@ -66,6 +66,15 @@ describe('takesShortfallToast (#1434)', () => {
     expect(takesShortfallToast(payload([...taken(1), cut('stopped'), ...unreached(1)], 'stopped'), 1, 3).type).toBe('error');
   });
 
+  // #2014: a stop for an unplugged capture drive is a warning too, and says the drive.
+  it('is a warning naming the drive when the batch stopped for a gone capture drive', () => {
+    const p = payload([...taken(1), ...unreached(1)], 'drive_gone');
+    expect(takesShortfallToast(p, 1, 2)).toEqual({
+      text: '1/2 takes found on disk — 1 not reached (the batch stopped because a capture drive was unplugged).',
+      type: 'warning',
+    });
+  });
+
   it('is an error for a complete batch missing a take, as before', () => {
     const p = payload([...taken(1), ...missing(1)], 'cancel');
     expect(takesShortfallToast(p, 1, 2)).toEqual({ text: '1/2 takes found on disk — 1 missing.', type: 'error' });

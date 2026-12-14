@@ -45,7 +45,7 @@ fn a_take_that_never_settles_is_not_handed_over() {
     let dir = std::env::temp_dir().join("dod_test_rwc_settle_cancelled");
     let _ = std::fs::create_dir_all(&dir);
     std::fs::write(dir.join("video.avi"), b"frames").unwrap();
-    assert_eq!(settle(&dir, &cancel), None);
+    assert_eq!(settle::settle(&dir, || true, &cancel), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -56,13 +56,13 @@ fn a_take_that_never_settles_is_not_handed_over() {
 fn a_partial_take_is_never_counted_on_to_free_space() {
     const GB: u64 = 1024 * 1024 * 1024;
     let mut state = State {
-        settling: 2,
+        settling: vec![0, 1],
         recording: Some(1),
         ..State::default()
     };
     state.take_settled(0, Some(100), Some(4 * GB), false);
     state.take_settled(1, Some(100), Some(5 * GB), true);
-    assert_eq!(state.settling, 0);
+    assert!(state.settling.is_empty());
     assert_eq!(state.recording, None);
     assert_eq!(state.recorded, vec![(0, 4 * GB)]);
     assert_eq!(state.partial, vec![(1, 5 * GB)]);
@@ -88,7 +88,7 @@ fn a_partial_take_is_never_counted_on_to_free_space() {
     assert_eq!(lines::partial_note(0, 0), "");
 
     // A take that never settled is in neither list.
-    state.settling = 1;
+    state.settling = vec![2];
     state.take_settled(2, Some(100), None, false);
     assert_eq!((state.recorded.len(), state.partial.len()), (1, 1));
 }
@@ -644,7 +644,7 @@ fn a_hold_for_a_drive_with_the_free_space_names_no_shortfall() {
 #[test]
 fn an_unplanned_take_teaches_the_size_model_nothing() {
     let mut state = State {
-        settling: 1,
+        settling: vec![0],
         ..State::default()
     };
     state.take_settled(0, None, Some(4000), false);
@@ -699,7 +699,7 @@ fn checking(blocks: &[RoomBlock]) -> State {
     assert_eq!(state.clip_started(blocks, Some(100), true), Some(0));
     assert_eq!(
         state.next_check(&AtomicBool::new(false)),
-        Some(1),
+        Some(NextCheck::Check(1)),
         "the worker checks the boundary after the clip"
     );
     state
@@ -784,7 +784,11 @@ fn one_room_check_runs_at_a_time() {
     let mut state = checking(&blocks);
     assert_eq!(state.clip_started(&blocks, Some(300), true), None);
     let cancel = AtomicBool::new(false);
-    assert_eq!(state.next_check(&cancel), Some(2), "the newest boundary");
+    assert_eq!(
+        state.next_check(&cancel),
+        Some(NextCheck::Check(2)),
+        "the newest boundary"
+    );
     assert_eq!(state.next_check(&cancel), None, "nothing new started");
     assert!(!state.checking);
     assert_eq!(state.clip_started(&blocks, Some(500), true), Some(2));
@@ -834,11 +838,13 @@ fn a_block_keeps_the_drive_key_its_folder_has_once_written() {
 fn a_stop_for_room_leaves_its_reason_where_the_engine_reads_it() {
     let cause = native::capture_engine::StopCause::default();
     let cancel = AtomicBool::new(false);
-    stop_for_room(
+    stop_with(
         &cause,
         &cancel,
-        13,
-        "clip 13 needs 1.0 GB more on G:".into(),
+        native::capture_engine::StopReason::Room {
+            clip: 13,
+            why: "clip 13 needs 1.0 GB more on G:".into(),
+        },
     );
     assert!(cancel.load(Ordering::Relaxed));
     assert_eq!(
@@ -855,7 +861,14 @@ fn a_stop_for_room_leaves_its_reason_where_the_engine_reads_it() {
 fn a_stop_for_room_after_the_users_cancel_sets_no_reason() {
     let cause = native::capture_engine::StopCause::default();
     let cancel = AtomicBool::new(true);
-    stop_for_room(&cause, &cancel, 13, "no room".into());
+    stop_with(
+        &cause,
+        &cancel,
+        native::capture_engine::StopReason::DriveGone {
+            clip: 13,
+            why: "gone".into(),
+        },
+    );
     assert_eq!(cause.get(), None);
 }
 

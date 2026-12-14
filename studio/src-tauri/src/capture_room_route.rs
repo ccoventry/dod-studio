@@ -365,6 +365,10 @@ pub(super) enum RouteNote {
     /// Pointing it at capture drive `n` (an index into the drives) failed:
     /// never tried again for this clip.
     Failed(usize),
+    /// It moved after the clip before stopped with the game not held, its
+    /// own drive gone (#2014): the game may have started it first, so a
+    /// take of it that never settles is named as lost to the move.
+    MovedLate,
 }
 
 /// Points block `index`'s folder in `slot`'s manifest at `folder` on capture
@@ -492,13 +496,19 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             let mut state = lock_or_recover(self.state);
             (
                 state.held,
-                state.settling > 0,
+                state.settling.clone(),
                 state.recording,
                 state.route_notes.contains(&(next, RouteNote::NeverFits)),
                 state.route_notes.remove(&(next, RouteNote::KeptNotCounted)),
             )
         };
         let blocks = self.snapshot();
+        // A take settling on a drive that isn't there waits for the drive,
+        // not to be measured: it holds up no stop (#2014), or a drive gone
+        // for good would keep the hold from ever stopping.
+        let settling = settling
+            .iter()
+            .any(|&i| blocks.get(i).is_none_or(|b| self.drive.drive_is_there(b)));
         let recording = recording.and_then(|r| self.recording_clip(r));
         // A walk of the take's folder, with the state unlocked (#1614);
         // while held nothing is written any more.
@@ -550,7 +560,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             && self
                 .snapshot()
                 .get(next)
-                .is_some_and(|b| !self.drive.drive_is_there(&b.folder));
+                .is_some_and(|b| !self.drive.drive_is_there(b));
         Look {
             held,
             settling,
@@ -560,9 +570,19 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     }
 
     /// The next clip's room on its own drive as it stands; `None` when it
-    /// can't be read, or after the last block.
+    /// can't be read, or after the last block. A drive that isn't there for
+    /// the clip counts as unreadable even when its letter's free space reads
+    /// (#2014): another stick on the letter, or the disk under a folder
+    /// mount gone, would take the clip's files into a folder that isn't its.
     fn own_check(&self, boundary: Boundary) -> Option<Check> {
-        measure_room(self.state, &self.snapshot(), boundary, &self.drive)
+        let blocks = self.snapshot();
+        if blocks
+            .get(boundary.next)
+            .is_some_and(|b| !self.drive.drive_is_there(b))
+        {
+            return None;
+        }
+        measure_room(self.state, &blocks, boundary, &self.drive)
     }
 
     /// What `recording`'s take frees on `volume` once it is rendered and
@@ -606,8 +626,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         }
         let current = self.drives.iter().position(|d| d.volume == block.volume);
         let mut candidates = self.candidates(&blocks, boundary, current);
-        let own_drive_gone =
-            reason == Reason::Unreadable && !self.drive.drive_is_there(&block.folder);
+        let own_drive_gone = reason == Reason::Unreadable && !self.drive.drive_is_there(block);
         if !lock_or_recover(self.state).may_move_now(next, self.cancel, own_drive_gone) {
             return self.once_held(next, &candidates);
         }
@@ -801,27 +820,34 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             .effects
             .prepare(&drive.root)
             .map_err(NotMoved::Failed)?;
-        let manifest = {
+        let (manifest, late) = {
             let mut state = lock_or_recover(self.state);
             if !state.may_move_now(next, self.cancel, own_drive_gone) {
                 return Err(NotMoved::Refused);
             }
+            // Allowed only because its drive is gone: the game may be
+            // starting it as the link changes.
+            let late = !state.may_move(next, self.cancel);
             self.effects
                 .repoint(&link, &target)
                 .map_err(NotMoved::Failed)?;
+            if late {
+                state.first_note(next, RouteNote::MovedLate);
+            }
             // That was about the drive it leaves.
             state.route_notes.remove(&(next, RouteNote::NeverFits));
             let mut blocks = write_or_recover(self.blocks);
             if let Some(moved) = moved_blocks(&blocks, next, drive) {
                 *blocks = Arc::new(moved);
             }
-            follow_move(
+            let manifest = follow_move(
                 self.manifest,
                 self.session_id,
                 next,
                 &folder,
                 drive.drive_index,
-            )
+            );
+            (manifest, late)
         };
         if let Some(manifest) = manifest {
             self.effects.write_manifest(&manifest);
@@ -848,6 +874,15 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                 needed,
                 free,
             ),
+            Reason::Unreadable if late => {
+                crate::messages::capture::room_clip_unreadable_elsewhere_late(
+                    clip,
+                    &from_label,
+                    &to_label,
+                    needed,
+                    free,
+                )
+            }
             Reason::Unreadable => crate::messages::capture::room_clip_unreadable_elsewhere(
                 clip,
                 &from_label,

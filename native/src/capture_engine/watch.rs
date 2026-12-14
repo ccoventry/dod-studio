@@ -250,6 +250,9 @@ fn stall_texts(stalled_for: Duration, never_started: bool) -> (String, &'static 
 fn cancel_line(stop: Option<&super::StopReason>, after: impl std::fmt::Display) -> String {
     match stop {
         Some(super::StopReason::Room { clip, .. }) => messages::stopped_for_room(after, *clip),
+        Some(super::StopReason::DriveGone { clip, .. }) => {
+            messages::stopped_drive_gone(after, *clip)
+        }
         None => messages::cancelled_by_user(after),
     }
 }

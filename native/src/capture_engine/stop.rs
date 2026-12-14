@@ -16,6 +16,10 @@ pub enum StopReason {
     /// (1-based); `why` is its full sentence, with the drive and the
     /// shortfall.
     Room { clip: usize, why: String },
+    /// Render While Capturing held the batch before clip `clip` (1-based)
+    /// because its capture drive was unplugged, and it stayed gone (#2014);
+    /// `why` is its full sentence, with the drive.
+    DriveGone { clip: usize, why: String },
 }
 
 /// The batch's stop reason, shared by the code that raises the cancel flag
