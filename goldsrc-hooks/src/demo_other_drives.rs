@@ -59,7 +59,7 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// Studio looks for these bytes in the DLL file
 /// (`native::preview_in_place::HOOK_FULL_PATH_MARKER`, #779): a DLL that has
 /// them sends a batch's, a review's and Go's demo on another drive to
-/// `viewdemo` by its full path ([`ready`], `review::viewdemo_line`), so Studio
+/// `viewdemo` by its full path ([`ready`], `review_load::viewdemo_line`), so Studio
 /// plays such a demo in place. For an older DLL it copies the demo into
 /// `dod\` for the batch. The install line prints it, which keeps it in the
 /// binary.

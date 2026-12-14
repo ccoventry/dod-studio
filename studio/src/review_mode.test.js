@@ -253,6 +253,22 @@ describe('isReviewing (#1963)', () => {
     expect(t.mode.isReviewing()).toBe(false);
   });
 
+  it('a review the game ended on a slow load says which demo and what helps (#1994)', async () => {
+    const t = await start(async () => ({ ok: true, touched: false, dropped: new Set() }));
+    await vi.waitFor(() => expect(t.isSent()).toBe(true));
+    t.sent();
+    await t.done;
+    showToast.mockClear();
+    t.onEvent({ payload: { kind: 'ended', reason: 'load_timeout', demo: 'G:/My Drive/demos/carp.dem' } });
+    expect(showToast).toHaveBeenCalledTimes(1);
+    const [message, type] = showToast.mock.calls[0];
+    expect(message).toBe(STRINGS.REVIEW.loadTimeoutToast('carp.dem', 0));
+    expect(message).toContain('carp.dem did not load in three minutes');
+    expect(message).toContain('copy it to a local disk');
+    expect(type).toBe('warning');
+    expect(t.mode.isReviewing()).toBe(false);
+  });
+
   it('is false again when the review was never sent', async () => {
     const t = await start(async () => ({ ok: false, touched: false, dropped: new Set() }));
     await t.done;

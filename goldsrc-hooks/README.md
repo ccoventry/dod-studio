@@ -371,7 +371,12 @@ is the complete list):
   `src/review_keys.rs`, `src/review_header.rs`; where the review is, demo
   and highlight and overall, in `src/review_progress.rs`, #1583); Up and Down step the speed
   through 0.25x to 4x while it plays (`src/review_speed.rs`).
-  `ds_ui_review_keys 0` pauses on the Review tab instead.
+  `ds_ui_review_keys 0` pauses on the Review tab instead. A load past a
+  minute says so on the box and the tab, and one still loading after three
+  is stopped (`disconnect`) and ends the review (#1994), except at the
+  engine's own load pace (`ds_demo_fast_load 0`, or a build the fast-load patch does
+  not fit), which the slow line names and the review waits on; the `viewdemo` line
+  and the load wait live in `src/review_load.rs`.
 - **Refuses to join a server, except an HLTV proxy** (on by default):
   `connect` and `listen` first ask the address what it is (`A2S_INFO`, off
   the game thread, `src/server_query.rs`) and only join an HLTV proxy that

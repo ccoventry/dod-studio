@@ -16,6 +16,14 @@ pub fn answer_line(line: impl Display) -> String {
     format!("[review] {line}")
 }
 
+/// The game ended the review because `demo` did not load in three minutes
+/// and stopped that load (#1994).
+pub fn load_timed_out(demo: &str) -> String {
+    format!(
+        "[review] the game stopped loading {demo} after three minutes and ended the review; a demo on a cloud drive loads slowly in the game (#1993): copy it to a local disk and review again"
+    )
+}
+
 pub fn highlights_sent(count: impl Display, pid: u32, launched: bool) -> String {
     format!("[review] {count} highlight(s) sent to game {pid} (launched: {launched})")
 }

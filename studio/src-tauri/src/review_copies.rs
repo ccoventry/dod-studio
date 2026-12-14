@@ -222,9 +222,10 @@ pub fn ended() {
     let _ = std::fs::remove_file(review_copies_file());
 }
 
-/// `event` as the page needs it: an answer or a kill-range edit for a
-/// copy (trimmed, converted, or both) names the copy's original, the demo
-/// the page's rows are keyed by. Any other event is unchanged.
+/// `event` as the page needs it: an answer, a kill-range edit or a review
+/// ended by a slow load (#1994) for a copy (trimmed, converted, or both)
+/// names the copy's original, the demo the page's rows are keyed by. Any
+/// other event is unchanged.
 pub fn answered(event: ReviewEvent) -> ReviewEvent {
     let slot = latest();
     let pairs = slot.as_ref().map(|r| r.pairs.as_slice()).unwrap_or(&[]);
@@ -237,6 +238,15 @@ pub fn answered(event: ReviewEvent) -> ReviewEvent {
 /// own path is the copy's own Master Demo Queue row (a From here on a
 /// trimmed copy added one before reviews trimmed), so its event stays.
 fn original_named(mut event: ReviewEvent, pairs: &[(String, String)]) -> ReviewEvent {
+    // A review ended on a copy's slow load names the original (#1994).
+    if let ReviewEvent::Ended {
+        demo: Some(demo), ..
+    } = &mut event
+        && let Some((_, original)) = pairs.iter().find(|(c, _)| c == demo)
+    {
+        *demo = original.clone();
+        return event;
+    }
     if let ReviewEvent::Answer { demo, key, .. } | ReviewEvent::Edit { demo, key, .. } = &mut event
     {
         if key.starts_with(demo.as_str()) {
@@ -616,6 +626,26 @@ mod tests {
             };
             assert_eq!(demo, row, "{key}");
         }
+    }
+
+    #[test]
+    fn a_review_ended_on_a_copys_slow_load_names_the_original() {
+        let copy = "C:/trimmed_demos/v1-246-k/a_trimmed.dem";
+        let pairs = vec![(copy.to_string(), "D:/demos/a.dem".to_string())];
+        let ended = |demo: Option<&str>| ReviewEvent::Ended {
+            reason: native::review_queue::LOAD_TIMEOUT_REASON.to_string(),
+            demo: demo.map(str::to_string),
+        };
+        assert_eq!(
+            original_named(ended(Some(copy)), &pairs),
+            ended(Some("D:/demos/a.dem"))
+        );
+        // Not a copy, or no demo named: unchanged.
+        assert_eq!(
+            original_named(ended(Some("G:/b.dem")), &pairs),
+            ended(Some("G:/b.dem"))
+        );
+        assert_eq!(original_named(ended(None), &pairs), ended(None));
     }
 
     #[test]
