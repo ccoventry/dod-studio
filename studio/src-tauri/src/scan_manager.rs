@@ -569,12 +569,15 @@ fn demo_file_key(path: &Path) -> Option<String> {
 /// order the scan found them in. Only the key (size + first 64 KB) is read
 /// for the rest, never the demo. That read still takes seconds over a
 /// folder of hundreds of demos on a cold disk, so `on_key(done, total)`
-/// reports each one.
+/// reports each one. `cancelled` is asked before each file is keyed (#1992):
+/// a stop ends the step at once and returns `None`, so a Cancel Scan click
+/// never waits for the whole folder.
 fn skip_known(
     list: Vec<PathBuf>,
     known: &[KnownDemo],
+    cancelled: &dyn Fn() -> bool,
     on_key: &mut dyn FnMut(u32, u32),
-) -> (Vec<PathBuf>, Vec<Option<String>>, u32, Vec<ScanCopy>) {
+) -> Option<(Vec<PathBuf>, Vec<Option<String>>, u32, Vec<ScanCopy>)> {
     let known_by_path: std::collections::HashMap<String, &str> = known
         .iter()
         .map(|k| (same_path_key(&k.path), k.file_key.as_str()))
@@ -594,15 +597,15 @@ fn skip_known(
     };
 
     let total = list.len() as u32;
-    let entries: Vec<(PathBuf, Option<String>)> = list
-        .into_iter()
-        .enumerate()
-        .map(|(i, path)| {
-            let key = demo_file_key(&path);
-            on_key(i as u32 + 1, total);
-            (path, key)
-        })
-        .collect();
+    let mut entries: Vec<(PathBuf, Option<String>)> = Vec::with_capacity(list.len());
+    for (i, path) in list.into_iter().enumerate() {
+        if cancelled() {
+            return None;
+        }
+        let key = demo_file_key(&path);
+        on_key(i as u32 + 1, total);
+        entries.push((path, key));
+    }
     // The copy to keep for each key that no queued demo has.
     let mut keeper_by_key: std::collections::HashMap<&str, &Path> =
         std::collections::HashMap::new();
@@ -686,7 +689,32 @@ fn skip_known(
         keep.push(path.clone());
         keys.push(key.clone());
     }
-    (keep, keys, unchanged, copies)
+    Some((keep, keys, unchanged, copies))
+}
+
+/// The outcome of a scan stopped before any demo was parsed: nothing added.
+fn cancelled_before_parse(events: &crate::scan_events::ScanEvents, cap: ScanCap) -> ScanOutcome {
+    events.emit(serde_json::json!({
+        "scanned": 0,
+        "found": 0,
+        "status": "Cancelled",
+        "cancelled": true,
+        "unchanged": 0,
+        "skipped": [],
+    }));
+    ScanOutcome {
+        demos: Vec::new(),
+        unchanged: 0,
+        copies: Vec::new(),
+        cancelled: true,
+        cached: 0,
+        not_cached: 0,
+        not_cached_ms: 0,
+        full_reads: 0,
+        full_read_bytes: 0,
+        skipped: 0,
+        cap,
+    }
 }
 
 /// The paths in `paths` that do not exist on disk, in the order given.
@@ -827,27 +855,8 @@ pub async fn scan_directory_impl(
         }
         if !listing.listed {
             // Cancelled while listing: nothing is parsed, nothing added.
-            events.emit(serde_json::json!({
-                "scanned": 0,
-                "found": 0,
-                "status": "Cancelled",
-                "cancelled": true,
-                "unchanged": 0,
-                "skipped": [],
-            }));
-            return Ok(ScanOutcome {
-                demos: Vec::new(),
-                unchanged: 0,
-                copies: Vec::new(),
-                cancelled: true,
-                cached: 0,
-                not_cached: 0,
-                not_cached_ms: 0,
-                full_reads: 0,
-                full_read_bytes: 0,
-                skipped: 0,
-                cap,
-            });
+            log_markdown(&crate::messages::scan::cancelled_at("listing"));
+            return Ok(cancelled_before_parse(&events, cap));
         }
 
         // Demos already in the queue and unchanged on disk are not parsed
@@ -855,24 +864,30 @@ pub async fn scan_directory_impl(
         // every demo in it, 5-10 s each.
         let keying_started = std::time::Instant::now();
         let last_keying_emit = std::sync::atomic::AtomicU32::new(u32::MAX);
-        let (list, file_keys, unchanged, copies) = skip_known(list, &known, &mut |done, total| {
-            let now_ms = keying_started
-                .elapsed()
-                .as_millis()
-                .min(u32::MAX as u128 - 1) as u32;
-            if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
-                return;
-            }
-            events.emit(serde_json::json!({
-                "scanned": 0,
-                "found": 0,
-                "status": keying_status_line(done, total),
-                "cancelled": false,
-                "keying": true,
-                "keyed": done,
-                "total": total,
-            }));
-        });
+        let Some((list, file_keys, unchanged, copies)) =
+            skip_known(list, &known, &cancel_token, &mut |done, total| {
+                let now_ms = keying_started
+                    .elapsed()
+                    .as_millis()
+                    .min(u32::MAX as u128 - 1) as u32;
+                if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
+                    return;
+                }
+                events.emit(serde_json::json!({
+                    "scanned": 0,
+                    "found": 0,
+                    "status": keying_status_line(done, total),
+                    "cancelled": false,
+                    "keying": true,
+                    "keyed": done,
+                    "total": total,
+                }));
+            })
+        else {
+            // Cancelled while checking which demos are queued (#1992).
+            log_markdown(&crate::messages::scan::cancelled_at("keying"));
+            return Ok(cancelled_before_parse(&events, cap));
+        };
 
         let total_files = list.len() as u32;
 

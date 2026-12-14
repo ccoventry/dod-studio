@@ -9,6 +9,12 @@ pub fn skipped_missing_paths(paths: impl Display) -> String {
     format!("[scan] Skipped paths that no longer exist: {paths}")
 }
 
+/// The scan stopped at `step` ("listing" or "keying") because Cancel was
+/// clicked (#1992); nothing was parsed or added.
+pub fn cancelled_at(step: impl Display) -> String {
+    format!("[scan] Cancelled while {step} the demos: nothing was added")
+}
+
 /// Cancel was clicked for scan `asked`, but the running scan is `running`
 /// (#1737): it stops nothing that is running.
 pub fn cancel_ignored(asked: impl Display, running: impl Display) -> String {
