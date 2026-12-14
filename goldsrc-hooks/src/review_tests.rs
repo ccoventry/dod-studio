@@ -1,6 +1,5 @@
 use super::*;
 use crate::review_keys::clock_text;
-use crate::review_load::LOAD_TIMEOUT;
 
 fn queue_text(lines: &[&str]) -> String {
     std::iter::once(QUEUE_HEADER)
@@ -725,8 +724,25 @@ fn the_detail_says_what_to_do() {
     );
 }
 
-/// A load's age well inside [`LOAD_TIMEOUT`].
+/// A load's age well inside [`crate::review_load::LOAD_TIMEOUT`].
 const SOON: Duration = Duration::from_secs(5);
+
+/// A load's age just past [`crate::review_load::LOAD_TIMEOUT`].
+const PAST: Duration = Duration::from_secs(181);
+
+thread_local! {
+    /// The lines the review ran on this test's thread ([`run`]).
+    static RAN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Called by [`run`] in test builds: keeps the line for this thread's test.
+pub(super) fn record_run(line: &str) {
+    RAN.with(|ran| ran.borrow_mut().push(line.to_string()));
+}
+
+fn ran_stop_line() -> bool {
+    RAN.with(|ran| ran.borrow().iter().any(|l| l == STOP_LOAD_LINE))
+}
 
 /// When a load that has run for `waited` began.
 fn began_ago(waited: Duration) -> Instant {
@@ -735,8 +751,7 @@ fn began_ago(waited: Duration) -> Instant {
         .expect("the clock reaches back that far")
 }
 
-/// Loading since `since`, not yet seen loading: with no demo player (a host
-/// build) such a load waits rather than counting as stopped.
+/// Loading since `since`, not yet seen loading.
 fn loading_since(since: Instant) -> Phase {
     Phase::Loading {
         since,
@@ -746,26 +761,76 @@ fn loading_since(since: Instant) -> Phase {
     }
 }
 
-#[test]
-fn a_review_whose_demo_did_not_load_in_three_minutes_ends() {
-    let since = began_ago(LOAD_TIMEOUT + Duration::from_secs(1));
-    let mut guard = Some(review_of(
+fn player(active: bool, loading: bool) -> crate::demo_seek::Clock {
+    crate::demo_seek::Clock {
+        active,
+        loading,
+        paused: false,
+        now: 0.0,
+        start: 0.0,
+        end: 100.0,
+        time_scale: 1.0,
+    }
+}
+
+/// A two-highlight review on its first, loading for `waited`.
+fn loading_review(waited: Duration) -> Option<Review> {
+    Some(review_of(
         vec![highlight("a", None), highlight("b", None)],
-        loading_since(since),
-    ));
-    step(&mut guard);
-    // Ended, not left on a failed highlight waiting for Next while the load
-    // reads on (#1994).
+        loading_since(began_ago(waited)),
+    ))
+}
+
+#[test]
+fn a_review_whose_demo_still_loads_after_three_minutes_stops_it_and_ends() {
+    let _statics = crate::review_ask::tests::statics();
+    crate::spectator_follow::hold_for_review(true);
+    let mut guard = loading_review(PAST);
+    step_loading(&mut guard, Some(player(true, true)));
+    // Ended, not left on a failed highlight while the load reads on (#1994).
     assert!(guard.is_none());
+    assert!(ran_stop_line(), "the load is stopped");
+    assert!(!crate::spectator_follow::review_holds());
+    assert_eq!(
+        crate::review_ask::status(),
+        crate::review_ask::Status::ReviewEnded(LOAD_TIMEOUT_TAB)
+    );
+    crate::review_ask::review_started();
+}
+
+#[test]
+fn a_review_whose_demo_never_started_loading_fails_only_that_highlight() {
+    let mut guard = loading_review(PAST);
+    step_loading(&mut guard, None);
+    let review = guard.expect("the review goes on");
+    assert_eq!(review.phase, Phase::Failed(NEVER_STARTED.into()));
+    assert!(!ran_stop_line(), "no load to stop");
+}
+
+#[test]
+fn a_load_that_ended_on_the_timeout_frame_is_not_stopped() {
+    for clock in [player(true, false), player(false, false)] {
+        let mut guard = loading_review(PAST);
+        if let Some(Review {
+            phase: Phase::Loading { seen_loading, .. },
+            ..
+        }) = guard.as_mut()
+        {
+            *seen_loading = true;
+        }
+        step_loading(&mut guard, Some(clock));
+        // Read: it plays (no seek in a host build, so it fails there);
+        // stopped: its highlight fails. Either way the review goes on.
+        let review = guard.expect("the review goes on");
+        assert!(!matches!(review.phase, Phase::Loading { .. }));
+        assert!(!ran_stop_line());
+    }
 }
 
 #[test]
 fn a_review_whose_demo_is_loading_inside_three_minutes_waits() {
-    let mut guard = Some(review_of(
-        vec![highlight("a", None)],
-        loading_since(began_ago(SOON)),
-    ));
-    step(&mut guard);
+    let mut guard = loading_review(SOON);
+    step_loading(&mut guard, Some(player(true, true)));
     let review = guard.expect("the review still runs");
     assert!(matches!(review.phase, Phase::Loading { .. }));
 }
@@ -779,12 +844,22 @@ fn a_slow_load_says_so_on_the_box_and_the_tab_after_a_minute() {
     let (panel, _) = panel_view(&review, Instant::now(), None, 1.0);
     assert_eq!(panel.expect("a panel").status, SLOW_LOAD_STATUS);
     assert!(SLOW_LOAD_STATUS.chars().count() <= 60);
-    assert!(detail(&review.queue[0], &review.phase).contains("is it on a cloud drive?"));
+    assert!(detail(&review.queue[0], &review.phase).contains("on a cloud drive?"));
     // Under a minute it is an ordinary load.
     let review = review_of(vec![highlight("a", None)], loading_since(began_ago(SOON)));
     let (panel, _) = panel_view(&review, Instant::now(), None, 1.0);
     assert_eq!(panel.expect("a panel").status, "Loading the demo...");
     assert!(detail(&review.queue[0], &review.phase).ends_with("loading the demo..."));
+}
+
+#[test]
+fn the_tabs_slow_load_line_fits_for_a_named_highlight() {
+    let mut h = highlight("a", None);
+    h.player = "m00cat".to_string();
+    h.kills = vec![1.0, 2.0, 3.0, 4.0, 5.0];
+    let line = detail(&h, &loading_since(began_ago(SLOW_LOAD + SOON)));
+    assert!(line.chars().count() <= 85, "{line}");
+    assert!(line.ends_with("A local copy loads fast."));
 }
 
 #[test]

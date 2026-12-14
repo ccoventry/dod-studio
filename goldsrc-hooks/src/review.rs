@@ -92,8 +92,8 @@ use crate::names::console_name;
 use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
 use crate::review_load::{
-    LOAD_TIMEOUT_REASON, LOAD_TIMEOUT_TAB, LoadNow, SETTLE_FRAMES, SLOW_LOAD, SLOW_LOAD_DETAIL,
-    SLOW_LOAD_STATUS, STOP_LOAD_LINE, load_now, viewdemo_line,
+    LOAD_TIMEOUT_TAB, LoadNow, NEVER_STARTED, SETTLE_FRAMES, SLOW_LOAD, SLOW_LOAD_DETAIL,
+    SLOW_LOAD_STATUS, STOP_LOAD_LINE, load_now, load_timeout_label, viewdemo_line,
 };
 
 pub const NAME: &str = console_name!("demo_review");
@@ -479,6 +479,8 @@ pub(crate) fn trace(line: &str) {
 }
 
 fn run(line: &str) -> bool {
+    #[cfg(test)]
+    tests::record_run(line);
     // The review's own `viewdemo`: not the user's, so the lock lets it run.
     crate::review_lock::let_through(line);
     std::ffi::CString::new(line).is_ok_and(|l| crate::engine::client_cmd(&l))
@@ -945,10 +947,11 @@ fn hush_once_landed(review: &mut Review) {
     }
 }
 
-/// The review's step for a frame while its demo loads: plays the highlight
-/// once the demo is read, fails it when the load stopped, and stops the
-/// load and the review when it has run out of time (#1994).
-fn step_loading(guard: &mut Option<Review>) {
+/// The review's step for a frame while its demo loads, with the demo
+/// player's `clock` this frame: plays the highlight once the demo is read,
+/// fails it when the load stopped or never began, and stops the load and
+/// the review when it has run out of time (#1994).
+fn step_loading(guard: &mut Option<Review>, clock: Option<crate::demo_seek::Clock>) {
     let Some(review) = guard.as_mut() else { return };
     let Phase::Loading {
         since,
@@ -960,7 +963,6 @@ fn step_loading(guard: &mut Option<Review>) {
         return;
     };
     let frames = frames + 1;
-    let clock = crate::demo_seek::clock();
     let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
     let waited = since.elapsed();
     match load_now(frames, seen_loading, waited, clock.as_ref()) {
@@ -981,8 +983,12 @@ fn step_loading(guard: &mut Option<Review>) {
             fail(review, "the demo stopped loading".into());
             return;
         }
+        LoadNow::NeverStarted => {
+            fail(review, NEVER_STARTED.into());
+            return;
+        }
         LoadNow::TimedOut => {
-            stop_slow_load(guard);
+            end_on_load_timeout(guard);
             return;
         }
     }
@@ -1001,11 +1007,10 @@ fn say_slow_load(review: &Review, waited: Duration) -> bool {
     if waited < SLOW_LOAD {
         return false;
     }
-    say(&format!(
-        "highlight {} of {} overall: {} has been loading for over a minute; a demo on a cloud drive loads slowly in the game, a local copy fast",
-        review.at + 1,
+    say(&crate::review_load::slow_load_line(
+        review.at,
         review.queue.len(),
-        review.queue[review.at].demo
+        &review.queue[review.at].demo,
     ));
     true
 }
@@ -1013,26 +1018,20 @@ fn say_slow_load(review: &Review, waited: Duration) -> bool {
 /// Ends the review whose demo has not loaded in
 /// [`crate::review_load::LOAD_TIMEOUT`] (#1994):
 /// stops the load, which would otherwise read on, choppy, with nothing
-/// waiting for it; tells Studio (`REVIEW_END`, [`LOAD_TIMEOUT_REASON`] and
-/// the demo); and opens the Review tab, which says why and what helps.
+/// waiting for it; tells Studio ([`load_timeout_label`]); and opens the Review tab, which says why and what helps.
 /// Answers given so far are in Studio already.
-fn stop_slow_load(guard: &mut Option<Review>) {
+fn end_on_load_timeout(guard: &mut Option<Review>) {
     let Some(review) = guard.take() else { return };
     let demo = &review.queue[review.at].demo;
-    say(&format!(
-        "highlight {} of {} overall: {demo} did not load in three minutes -- stopped loading it and ended the review. Copy the demo to a local disk and review again.",
-        review.at + 1,
-        review.queue.len()
+    say(&crate::review_load::load_timeout_line(
+        review.at,
+        review.queue.len(),
+        demo,
     ));
-    // As `stop` does: a speed the keys chose for the last highlight is
-    // still set while the next demo loads (`play` clears it).
-    if sped(&review) {
-        let _ = crate::demo_seek::set_time_scale(1.0);
-    }
     if !run(STOP_LOAD_LINE) {
         trace("disconnect: the engine's command buffer is not available");
     }
-    crate::events::send(&format!("REVIEW_END\t{LOAD_TIMEOUT_REASON}\t{demo}"));
+    crate::events::send(&load_timeout_label(demo));
     crate::spectator_follow::hold_for_review(false);
     GENERATION.fetch_add(1, Ordering::Relaxed);
     crate::review_ask::review_ended(LOAD_TIMEOUT_TAB);
@@ -1049,7 +1048,7 @@ fn step(guard: &mut Option<Review>) {
     }
     hush_once_landed(review);
     match review.phase.clone() {
-        Phase::Loading { .. } => step_loading(guard),
+        Phase::Loading { .. } => step_loading(guard, crate::demo_seek::clock()),
         Phase::Playing {
             until,
             last,

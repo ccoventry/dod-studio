@@ -62,6 +62,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::names::console_name;
+// The same waits as the review's (#1994): a demo that hasn't loaded in
+// `LOAD_TIMEOUT` has its load stopped and is skipped.
+use crate::review_load::{LOAD_TIMEOUT, SETTLE_FRAMES, UNSEEN_LOAD_FRAMES};
 
 pub const NAME: &str = console_name!("capture_batch");
 
@@ -71,17 +74,8 @@ pub(crate) const HEADER: &str = "dodstudio-batch 1";
 const USAGE: &str =
     "start \"<batch file>\" | away | hold | go | recording | stop (bare: where it is)";
 
-/// How long a demo may take to load before the batch stops the load and
-/// skips the demo (#1994).
-const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// Why a demo is skipped at [`LOAD_TIMEOUT`], and what helps (#1993).
 const LOAD_TIMEOUT_SKIP: &str = "the demo did not load in three minutes, so its load was stopped (a demo on a cloud drive loads slowly in the game; copy it to a local disk)";
-/// Frames after `viewdemo` before the demo player's state counts: until the
-/// command runs, the player still holds the previous demo.
-const SETTLE_FRAMES: u32 = 30;
-/// Frames after which a demo never seen loading counts as loaded: a small one
-/// can be read between two looks.
-const UNSEEN_LOAD_FRAMES: u32 = 300;
 /// A seek shorter than this just plays on.
 const MIN_SEEK_SECONDS: f64 = 0.5;
 /// How often the log hears where the batch is.
@@ -594,6 +588,12 @@ pub fn poll() {
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
             if since.elapsed() > LOAD_TIMEOUT {
+                // A demo never seen loading has no load to stop:
+                // `viewdemo` didn't open it.
+                if !seen_loading {
+                    skip(&mut guard, crate::review_load::NEVER_STARTED.into());
+                    return;
+                }
                 // Stopped before the skip, so it can't read on, choppy, after
                 // the last demo or under the next one's load (#1994).
                 run(crate::review_load::STOP_LOAD_LINE.trim_end());

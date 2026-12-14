@@ -261,7 +261,7 @@ pub(crate) enum WaitStep {
 
 /// How long an ask waits for its demo to load: as long as the review waits
 /// for one it loads itself.
-const WAIT_FOR_DEMO: Duration = Duration::from_secs(180);
+const WAIT_FOR_DEMO: Duration = crate::review_load::LOAD_TIMEOUT;
 
 /// The ask waiting for the demo to finish loading: 0 for none, 1 for
 /// [`Start::First`], 2 for [`Start::At`] the time in [`WAITING_AT_BITS`]. An
@@ -426,8 +426,11 @@ impl IdleFacts {
                 return format!("Not sent to DoD Studio: {why}");
             }
             // Studio heard it too, so it reads the same with Studio closed.
-            Status::ReviewEnded(why) => return (*why).to_string(),
-            Status::Failed(_) | Status::NotAsked(_) | Status::Idle => {}
+            // A demo loading by hand since says so instead (#2021's review).
+            Status::ReviewEnded(why) if self.demo != DemoNow::Loading => {
+                return (*why).to_string();
+            }
+            Status::Failed(_) | Status::NotAsked(_) | Status::ReviewEnded(_) | Status::Idle => {}
         }
         // One line that fits the default window's 520-pixel label (about 85
         // characters); the buttons' tooltips say the rest.
@@ -540,7 +543,7 @@ fn send_ask(start: Start) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -647,10 +650,12 @@ mod tests {
         ));
     }
 
-    /// The tests below share the module's statics.
+    /// The tests below share the module's statics, and so does a review
+    /// test that ends a review (#2021's review): each holds this while it
+    /// sets and reads them.
     static STATICS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    fn statics() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn statics() -> std::sync::MutexGuard<'static, ()> {
         STATICS.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -763,6 +768,13 @@ mod tests {
             ended
         );
         assert!(facts(true, true, Status::ReviewEnded(ended)).can_ask());
+        // A demo loaded by hand since says it is loading (#2021's review).
+        let loading = IdleFacts {
+            studio: true,
+            demo: DemoNow::Loading,
+            ask: Status::ReviewEnded(ended),
+        };
+        assert_eq!(loading.detail(), DEMO_LOADING);
         // A wait that gave up in the game doesn't blame Studio.
         let gave_up = "the demo did not finish loading in three minutes";
         let line = facts(true, true, Status::NotAsked(gave_up.into())).detail();

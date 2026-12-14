@@ -23,9 +23,9 @@ fn a_load_still_going_after_three_minutes_runs_out_of_time() {
         load_now(SETTLE_FRAMES, true, past, Some(&loading)),
         LoadNow::TimedOut
     );
-    // Never seen loading, or the player not up yet: still out of time.
+    // Loading now, though the frames before missed it: still a load.
     assert_eq!(
-        load_now(SETTLE_FRAMES, false, past, None),
+        load_now(SETTLE_FRAMES, false, past, Some(&loading)),
         LoadNow::TimedOut
     );
     assert_eq!(
@@ -136,4 +136,45 @@ fn a_demo_on_another_drive_goes_by_its_full_path_when_the_hook_opens_it() {
             .unwrap_err()
             .contains("too long")
     );
+}
+
+#[test]
+fn a_load_never_seen_loading_after_three_minutes_fails_its_highlight() {
+    let past = LOAD_TIMEOUT + Duration::from_secs(1);
+    // `viewdemo` never opened the demo: no player, or one that isn't active.
+    assert_eq!(
+        load_now(SETTLE_FRAMES, false, past, None),
+        LoadNow::NeverStarted
+    );
+    assert_eq!(
+        load_now(
+            SETTLE_FRAMES,
+            false,
+            past,
+            Some(&player_clock(false, false))
+        ),
+        LoadNow::NeverStarted
+    );
+    // Inside the time it still waits for one.
+    assert_eq!(load_now(SETTLE_FRAMES, false, SOON, None), LoadNow::Waiting);
+}
+
+#[test]
+fn studio_reads_the_load_timeout_line_with_the_demo() {
+    assert_eq!(LOAD_TIMEOUT_REASON, "load_timeout");
+    // The line native's `start_and_end_are_parsed_and_other_markers_ignored`
+    // reads.
+    assert_eq!(
+        load_timeout_label("G:/My Drive/a b.dem"),
+        "REVIEW_END\tload_timeout\tG:/My Drive/a b.dem"
+    );
+}
+
+#[test]
+fn the_console_lines_name_the_highlight_and_the_demo() {
+    let slow = slow_load_line(0, 4, "G:/a.dem");
+    assert!(slow.starts_with("highlight 1 of 4 overall: G:/a.dem has been loading"));
+    let ended = load_timeout_line(2, 4, "G:/a.dem");
+    assert!(ended.starts_with("highlight 3 of 4 overall: G:/a.dem did not load in three minutes"));
+    assert!(ended.contains("local disk"));
 }

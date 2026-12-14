@@ -25,15 +25,21 @@ pub(crate) const LOAD_TIMEOUT_REASON: &str = "load_timeout";
 /// line within the tab's 85 characters.
 pub(crate) const LOAD_TIMEOUT_TAB: &str =
     "Review stopped: the demo took over 3 minutes to load. Copy it to a local disk.";
-/// The Review tab's line about a load past [`SLOW_LOAD`].
+/// The Review tab's line about a load past [`SLOW_LOAD`], after the
+/// highlight's player and kills: the whole line within the tab's 85
+/// characters.
 pub(crate) const SLOW_LOAD_DETAIL: &str =
-    "loading the demo slowly: is it on a cloud drive? A local copy loads fast.";
+    "loading slowly: on a cloud drive? A local copy loads fast.";
+/// Why a highlight fails when its demo was never seen loading in
+/// [`LOAD_TIMEOUT`]: `viewdemo` could not open it (#2021's review). Not a
+/// slow load, so nothing is stopped and the review goes on.
+pub(crate) const NEVER_STARTED: &str = "the demo never started loading: is the file still there?";
 /// Frames after `viewdemo` before the demo player's state counts: until the
 /// command runs, the player still holds the previous demo.
 pub(crate) const SETTLE_FRAMES: u32 = 30;
 /// Frames after which a demo that was never seen loading counts as loaded:
 /// a small one can be read between two looks.
-const UNSEEN_LOAD_FRAMES: u32 = 300;
+pub(crate) const UNSEEN_LOAD_FRAMES: u32 = 300;
 /// The line that stops a `viewdemo` load still reading (#1994): the demo
 /// player closes the demo and the game goes back to its menu. A load left
 /// running reads on with nothing waiting for it, choppy, until its end.
@@ -123,9 +129,12 @@ pub(crate) enum LoadNow {
     /// Seen loading, and now neither loading nor holding a demo: the load
     /// stopped (a map that failed to load, a `disconnect`).
     Stopped,
-    /// Not read after [`LOAD_TIMEOUT`], however far it got: the review stops
-    /// it and ends (#1994).
+    /// Loading, or seen loading, and not read after [`LOAD_TIMEOUT`],
+    /// however far it got: the review stops it and ends (#1994).
     TimedOut,
+    /// Never seen loading in [`LOAD_TIMEOUT`]: `viewdemo` didn't open the
+    /// demo, so there is no load to stop; only its highlight fails.
+    NeverStarted,
 }
 
 /// [`LoadNow`] from the demo player's `clock`, `waited` after the load began,
@@ -150,11 +159,37 @@ pub(crate) fn load_now(
     };
     // A load that has ended, read or stopped, is that; only one still going
     // runs out of time.
-    if now == LoadNow::Waiting && waited > LOAD_TIMEOUT {
+    if now != LoadNow::Waiting || waited <= LOAD_TIMEOUT {
+        now
+    } else if seen_loading || clock.is_some_and(|c| c.loading) {
         LoadNow::TimedOut
     } else {
-        now
+        LoadNow::NeverStarted
     }
+}
+
+/// The events-pipe line that tells Studio a review ended because `demo` did
+/// not load in [`LOAD_TIMEOUT`] (read by `native::review_queue::parse_event`).
+pub(crate) fn load_timeout_label(demo: &str) -> String {
+    format!("REVIEW_END\t{LOAD_TIMEOUT_REASON}\t{demo}")
+}
+
+/// The console's line when highlight `at` (from 0) of `total` has loaded
+/// for [`SLOW_LOAD`].
+pub(crate) fn slow_load_line(at: usize, total: usize, demo: &str) -> String {
+    format!(
+        "highlight {} of {total} overall: {demo} has been loading for over a minute; a demo on a cloud drive loads slowly in the game, a local copy fast",
+        at + 1
+    )
+}
+
+/// The console's line when highlight `at` (from 0) of `total` ends the
+/// review at [`LOAD_TIMEOUT`].
+pub(crate) fn load_timeout_line(at: usize, total: usize, demo: &str) -> String {
+    format!(
+        "highlight {} of {total} overall: {demo} did not load in three minutes -- stopped loading it and ended the review. Copy the demo to a local disk and review again.",
+        at + 1
+    )
 }
 
 #[cfg(test)]
