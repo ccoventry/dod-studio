@@ -53,7 +53,7 @@ export const ANALYZER_STRINGS = {
     playersReading: (done, total) => `Reading players: ${done} / ${total} not read yet`,
     // #992: the one quick lookup of the players already read.
     PLAYERS_LOOKING: 'Looking up players…',
-    playersInCloud: (n) => `Players not read for ${n} demo${n === 1 ? '' : 's'} on a cloud drive (reading one downloads it). Cache all reads them.`,
+    playersInCloud: (n) => `Players not read for ${n} demo${n === 1 ? '' : 's'} on a cloud drive (reading one could download it). Cache all reads them.`,
     ROLE_RECORDED: 'recorded it',
     ROLE_PLAYED: 'played in it',
     MIN_DATE_PLACEHOLDER: 'Min Date (YYYY-MM-DD)',

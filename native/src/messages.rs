@@ -15,6 +15,7 @@
 // (#237, D19). Issue #33.
 
 pub mod bsp;
+pub mod cloud;
 pub mod decal_probe;
 pub mod demo_bar_res;
 pub mod demo_files;
@@ -34,6 +35,7 @@ pub mod map_builds;
 pub mod map_check;
 pub mod map_wads;
 pub mod menu_scale;
+pub mod moved_demos;
 pub mod movie_copy;
 pub mod obs_bench;
 pub mod overview;

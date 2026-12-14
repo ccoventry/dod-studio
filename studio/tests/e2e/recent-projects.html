@@ -85,8 +85,9 @@
       setTakeIndex: () => {},
       getProjectTeams: () => ({}),
       setProjectTeams: () => {},
-      checkMissingDemos: async (path, scanPaths, { onSearched } = {}) => {
+      checkMissingDemos: async (path, scanPaths, { onSearch, onSearched } = {}) => {
         window.__order.push('missing');
+        window.__onSearch = onSearch;
         await held('search', null);
         onSearched?.();
       },

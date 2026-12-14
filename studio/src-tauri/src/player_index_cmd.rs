@@ -68,13 +68,15 @@ pub async fn index_demo_players(
 
 /// Which of `paths` already have their players (answered here, all at once),
 /// which still need a read, and which sit on a cloud drive with no cache
-/// entry (#992). Opens no demo, so it never downloads one.
+/// entry (#992). Opens no demo, so it never downloads one. `log_drives` is
+/// `lookup_players`'.
 #[tauri::command]
 pub async fn lookup_demo_players(
     paths: Vec<String>,
+    log_drives: bool,
 ) -> Result<native::player_index::PlayerLookup, String> {
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        Ok(native::player_index::lookup_players(&paths))
+        Ok(native::player_index::lookup_players(&paths, log_drives))
     }))
     .await
 }

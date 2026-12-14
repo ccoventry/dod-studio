@@ -51,6 +51,11 @@ trash = "5.2"
 zip = { version = "9.6.1", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1.1"
 
+# Google Drive's driver is looked up among the registered services
+# (sys/streaming_drive.rs).
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
 [features]
 # Sends the activity log to a temp folder (`redirected_log_dir`, #1883) without
 # `cfg(test)`, which is off in this crate for `native/tests/*.rs` and for other

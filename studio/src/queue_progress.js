@@ -180,7 +180,8 @@ export function createQueueProgress({ doc = globalThis.document, line = QUEUE_LI
       }
       if (next) {
         // The result is what the line goes back to once the jobs under it
-        // end with none of their own: a scan run during a review.
+        // end with none of their own: a scan run during a review, or a
+        // project opened during a look (#1964).
         for (let under = next; lastText !== null && under; under = under.under) under.before = lastText;
         current = next;
         draw();
