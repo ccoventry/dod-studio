@@ -24,7 +24,7 @@
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use crate::take_delete_manager::{capture_dirs, session_in_use};
-use crate::take_preview_manager::TakePreviewManager;
+use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
 use native::hlcr::take_cleanup::{
@@ -357,20 +357,15 @@ fn take_out_of_list(
     }
 }
 
-/// How long a delete waits for the take's pictures pass to stop: FFmpeg is
-/// killed within a frame of the cancel.
-const PICTURES_STOP_WAIT: Duration = Duration::from_secs(5);
-
-/// Stops the Render tab's pictures pass when it is reading or writing in
-/// `take_folder`, so the delete isn't refused with "being used by another
-/// process" (#1438).
-fn stop_take_pictures(app: &AppHandle, take_folder: &Path) {
-    if app
-        .state::<TakePreviewManager>()
-        .stop_for_take(take_folder, PICTURES_STOP_WAIT)
-    {
+/// Stops the Render tab's pictures and checks passes reading or writing in
+/// `take_folder`, and waits for them, so the delete isn't refused with "being
+/// used by another process" (#1438, #2013). Called for every take, right
+/// after its rows leave the list.
+fn stop_take_readers(app: &AppHandle, take_folder: &Path) {
+    let stopped = app.state::<TakeReaders>().stop_in(take_folder, STOP_WAIT);
+    if stopped > 0 {
         log_markdown(
-            &crate::messages::take_cleanup::take_cleanup_stopped_pictures(take_folder.display()),
+            &crate::messages::take_cleanup::take_cleanup_stopped_readers(take_folder.display()),
         );
     }
 }
@@ -444,7 +439,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                 ));
                 continue;
             }
-            stop_take_pictures(&app, path);
+            stop_take_readers(&app, path);
             let outcome = match method {
                 AfterFinish::Recycle => plan_take_deletion(path, &dirs)
                     .and_then(|plan| recycle_take(&plan).map(|()| plan)),
@@ -724,7 +719,7 @@ pub(crate) fn make_room(
             out.is_ok()
         },
         |folder| {
-            stop_take_pictures(app, folder);
+            stop_take_readers(app, folder);
             let outcome = delete_take_permanently(folder, &dirs);
             let deleted = outcome.is_ok();
             done.record(why, AfterFinish::Delete, folder, outcome, |s| {

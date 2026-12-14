@@ -11,6 +11,7 @@
 
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
+use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::lock_or_recover;
 use native::hlcr::take_delete::{
     TakeDeletion, Tidied, plan_take_deletion, recycle_take, remove_emptied_session,
@@ -19,7 +20,7 @@ use native::log_markdown;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Why a take can't be deleted right now, from the statuses of its jobs, or
 /// `None` when it can. A take with a HUD pair has two jobs, and either one
@@ -243,8 +244,12 @@ pub async fn delete_take_folders(
             failed: Vec::new(),
         };
         let mut tidied = Tidied::default();
+        let readers = app.state::<TakeReaders>();
         for (i, (folder, plan)) in plans.iter().enumerate() {
             progress.report(i);
+            // The frontend pauses its passes first, but a cancel only asks:
+            // this waits for FFmpeg to let go (#2013).
+            readers.stop_in(&plan.take_folder, STOP_WAIT);
             match recycle_take(plan) {
                 Ok(()) => {
                     log_markdown(&crate::messages::take_delete::moved_to_recycle_bin(

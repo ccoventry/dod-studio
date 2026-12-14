@@ -6,18 +6,21 @@
 //! only the Render tab knows, as the pictures' layer does: the take must be
 //! one of its rows, which FFmpeg to use, the progress events, and a cancel
 //! of its own that Delete Take (#644) uses, apart from the pictures' one so
-//! stopping either pass never stops the other's next one.
+//! stopping either pass never stops the other's next one. While it reads a
+//! take it is listed on `TakeReaders`, so take cleanup stops it before that
+//! take is deleted (#2013).
 
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use crate::take_preview_manager::{check_listed, ffmpeg_path};
+use crate::take_readers::TakeReaders;
 use lock_recover::lock_or_recover;
 use native::hlcr::take_checks::{self, TakeChecks};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// The cancel flag of the check running now; each check gets a new one.
 #[derive(Default)]
@@ -46,9 +49,14 @@ pub async fn take_checks(
     stream: String,
     fps: Option<f64>,
 ) -> Result<TakeChecks, String> {
+    let cancel = checks.start();
+    // Listed before the take is checked to still be a row: a cleanup takes
+    // the rows out first and then stops what reads the take (#2013).
+    let _reading = app
+        .state::<TakeReaders>()
+        .start(&take_folder, cancel.clone());
     check_listed(&render, &take_folder)?;
     let ffmpeg = ffmpeg_path(&settings);
-    let cancel = checks.start();
     let mut last: Option<Instant> = None;
     let key = take_folder.clone();
     let (result, _) = take_checks::make_checks(
