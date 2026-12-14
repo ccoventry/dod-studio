@@ -215,6 +215,22 @@ impl RenderManager {
         }
     }
 
+    /// A hand-off's refusal as the user should read it. A hand-off has just
+    /// queued its clip, so finding nothing queued once a Clear Queue was
+    /// honoured after that (`clears_seen`, from the queue's summary) means the
+    /// clear took the clip's row: that is Clear Queue's refusal in its own
+    /// words, as when the clear lands during the Start, not "scan for takes
+    /// first" (#2011). Any other refusal is returned as it is.
+    pub(super) fn handoff_refusal(&self, error: String, clears_seen: Option<usize>) -> String {
+        let cleared_since =
+            clears_seen.is_some_and(|seen| self.clears.load(Ordering::SeqCst) != seen);
+        if !cleared_since || error != crate::messages::NOTHING_QUEUED_TO_RENDER {
+            return error;
+        }
+        log_markdown(crate::messages::render::HANDOFF_EMPTIED_BY_CLEAR);
+        crate::messages::RENDER_START_EMPTIED_BY_CLEAR.to_string()
+    }
+
     /// The guard for a run this caller just claimed.
     fn start_guard<'a>(
         &'a self,

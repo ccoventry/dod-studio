@@ -21,7 +21,7 @@ import { renderPayloadFor } from './finish_clips.js';
 import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
-import { toastRenderFailure } from './render_clear_refusals.js';
+import { isClearRefusal } from './render_clear_refusals.js';
 import { renderSizeText } from './byte_size.js';
 
 /** The line under the setting, from it and "After a clip is finished". */
@@ -47,12 +47,18 @@ export function scanBusy(err) {
 }
 
 /**
- * The toast for a clip whose render didn't start: a Clear Queue refusal is a
- * warning in its own words, as on the Render tab, since nothing is wrong
- * (#1881); any other error is an error. `show` is `showToast`.
+ * The toast for a clip whose render didn't start. Clear Queue taking it is a
+ * warning, since nothing is wrong (#1881), and one notice whichever side of
+ * the clip's Start the clear landed on: the batch stopping or the list
+ * already emptied (#2011). Any other error is an error. `show` is
+ * `showToast`.
  */
 export function showClipRenderFailure(err, show = showToast) {
-  toastRenderFailure((text, level) => show(text, level, 8000), err, STRINGS.RENDER_WHILE_CAPTURING.renderNotStarted);
+  if (isClearRefusal(err)) {
+    show(STRINGS.RENDER_WHILE_CAPTURING.CLIP_RENDER_CLEARED, 'warning', 8000);
+    return;
+  }
+  show(STRINGS.RENDER_WHILE_CAPTURING.renderNotStarted(String(err?.message || err || '')), 'error', 8000);
 }
 
 /**
@@ -62,8 +68,10 @@ export function showClipRenderFailure(err, show = showToast) {
  * Queue stopping the batch included (#1881): the take is then not rendered.
  *
  * deps:
- *   queue(payload) -> Promise       queue_render_batch
- *   start() -> Promise              start_queued_render
+ *   queue(payload) -> Promise       queue_render_batch, resolving to its summary
+ *   start(summary) -> Promise       start_queued_render, told the summary's
+ *                                   `clears` so a Clear Queue in between is
+ *                                   refused in its own words (#2011)
  *   payloadFor(clip) -> { payload } | { skip }
  *   wait(ms) -> Promise             a pause before trying again
  *   onSkip(reason), onError(err)
@@ -77,9 +85,10 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
       onSkip?.(built.skip);
       return;
     }
+    let queued;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        await queue(built.payload);
+        queued = await queue(built.payload);
         break;
       } catch (err) {
         if (scanBusy(err) && attempt < retries) {
@@ -91,7 +100,7 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
       }
     }
     try {
-      await start();
+      await start(queued);
     } catch (err) {
       // A hand-off to a running batch is a success (#1868), and one made
       // while another Start is still checking FFmpeg waits for its outcome
@@ -215,7 +224,7 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
 
   const renders = createClipRenderQueue({
     queue: queueRenderBatch,
-    start: () => startQueuedRender({ handoff: true }),
+    start: (queued) => startQueuedRender({ handoff: true, clearsSeen: queued?.clears }),
     payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode),
     wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     onSkip: (reason) => showToast(

@@ -1630,18 +1630,29 @@ fn first_wave_pieces(
 /// and a batch that already runs takes the clip, so that is a success
 /// (#1868); it waits out another Start's FFmpeg check, and is refused while
 /// Clear Queue stops the batch (#1881, `claim_start`). Any other Start while
-/// a batch runs is refused.
+/// a batch runs is refused. `clears_seen` is the `clears` of the queue's
+/// summary, so a Clear Queue that took the clip just before this Start is
+/// refused in its own words too (#2011, `handoff_refusal`).
 #[tauri::command]
 pub async fn start_queued_render(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
     handoff: Option<bool>,
+    clears_seen: Option<usize>,
 ) -> Result<(), String> {
     let autosave = autosave_path();
     let send_list = || emit_jobs_snapshot(&app, &state.jobs);
+    let handoff = handoff == Some(true);
     let Some((claim, config, starting)) = state
-        .claim_start_settled(handoff == Some(true), &autosave, &send_list)
-        .await?
+        .claim_start_settled(handoff, &autosave, &send_list)
+        .await
+        .map_err(|e| {
+            if handoff {
+                state.handoff_refusal(e, clears_seen)
+            } else {
+                e
+            }
+        })?
     else {
         return Ok(());
     };

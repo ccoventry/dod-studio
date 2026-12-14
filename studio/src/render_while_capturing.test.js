@@ -84,6 +84,13 @@ describe('createClipRenderQueue', () => {
     expect(calls).toEqual([['queue', 'a'], ['start'], ['queue', 'b'], ['start']]);
   });
 
+  it("hands the queue's summary to the Start, so it can tell a Clear Queue since (#2011)", async () => {
+    const summary = { added: 1, clears: 4 };
+    const { deps, q } = setup({ queue: vi.fn(async () => summary) });
+    await q.clipReady({ take_folder: 'a' });
+    expect(deps.start).toHaveBeenCalledWith(summary);
+  });
+
   const CLEARING = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped.';
 
   it('a Start that Clear Queue refuses is reported, since the take is not rendered (#1881)', async () => {
@@ -183,11 +190,14 @@ describe('showClipRenderFailure', () => {
   const clearing = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped.';
   const emptied = 'Clear Queue emptied the list before the batch started. Scan for Takes to queue the takes again.';
 
-  it('a Clear Queue refusal is a warning in its own words (#1881)', () => {
+  it('Clear Queue taking the clip is one warning whichever side of Start it landed on (#1881, #2011)', () => {
     const show = vi.fn();
     showClipRenderFailure(clearing, show);
     showClipRenderFailure(new Error(emptied), show);
-    expect(show.mock.calls).toEqual([[clearing, 'warning', 8000], [emptied, 'warning', 8000]]);
+    const notice = STRINGS.RENDER_WHILE_CAPTURING.CLIP_RENDER_CLEARED;
+    expect(show.mock.calls).toEqual([[notice, 'warning', 8000], [notice, 'warning', 8000]]);
+    expect(notice).toMatch(/take is kept/i);
+    expect(notice).not.toMatch(/scan for takes first/i);
   });
 
   it('any other error is an error saying the render did not start', () => {

@@ -1281,6 +1281,47 @@ fn a_handoff_while_clear_queue_stops_the_batch_is_refused_with_a_message() {
     );
 }
 
+/// #2011: Clear Queue with no batch running, between Render While
+/// Capturing queueing its clip and its Start, empties the list at once. The
+/// Start's refusal names the clear, not "scan for takes first".
+#[test]
+fn a_handoff_whose_clip_a_clear_took_before_its_start_is_refused_as_cleared() {
+    let (manager, _dir, path) = recovered_manager("rm_2011_cleared_before_start");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    manager.clear_or_defer(&path);
+    let refused = manager.claim_start(true).unwrap_err();
+    assert_eq!(
+        manager.handoff_refusal(refused, Some(queued.clears)),
+        crate::messages::RENDER_START_EMPTIED_BY_CLEAR
+    );
+}
+
+/// An empty list with no Clear Queue since the clip was queued keeps its own
+/// refusal: something else took the row.
+#[test]
+fn a_handoff_finding_nothing_queued_without_a_clear_keeps_its_refusal() {
+    let manager = RenderManager::new();
+    let nothing = crate::messages::NOTHING_QUEUED_TO_RENDER.to_string();
+    let clears = manager.clears.load(Ordering::SeqCst);
+    assert_eq!(
+        manager.handoff_refusal(nothing.clone(), Some(clears)),
+        nothing
+    );
+    assert_eq!(manager.handoff_refusal(nothing.clone(), None), nothing);
+}
+
+/// Another refusal after a clear (FFmpeg's check, say) is left as it is.
+#[test]
+fn a_handoff_refused_for_another_reason_after_a_clear_keeps_its_refusal() {
+    let (manager, _dir, path) = recovered_manager("rm_2011_other_refusal");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    manager.clear_or_defer(&path);
+    assert_eq!(
+        manager.handoff_refusal("disk gone".to_string(), Some(queued.clears)),
+        "disk gone"
+    );
+}
+
 #[test]
 fn a_plain_start_while_clear_queue_stops_the_batch_is_refused_as_already_running() {
     let (manager, _dir, path) = recovered_manager("rm_1881_plain_clearing");

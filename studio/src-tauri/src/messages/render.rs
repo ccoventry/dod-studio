@@ -408,6 +408,10 @@ pub fn scan_refused_while_clearing(found: usize) -> String {
     )
 }
 
+/// Render While Capturing's Start found the list empty because a Clear Queue
+/// took its clip's row after it was queued (#2011).
+pub const HANDOFF_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after Render While Capturing queued its clip; the take is kept";
+
 /// Render While Capturing's Start while Clear Queue stopped the batch: the
 /// clip's row goes with the rest, and the user is told (#1881).
 pub const HANDOFF_REFUSED_WHILE_CLEARING: &str = "[render] start_queued_render refused: Clear Queue is stopping the batch, so the rows Render While Capturing queued are cleared with it";
