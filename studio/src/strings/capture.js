@@ -122,6 +122,8 @@ export const CAPTURE_STRINGS = {
     caughtUp: (captured, total, marked, rendered = 0) => `A capture batch ran while DoD Studio was closed: ${captured} of ${total} clips are on disk.`
       + (marked > rendered ? ` ${marked - rendered} highlight(s) marked Captured.` : '')
       + (rendered > 0 ? ` ${rendered} highlight(s) marked Rendered: their clips were finished before it closed.` : ''),
+    NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in this project, or they are already marked.',
+    NOTHING_TO_MARK_LOG: 'Batch catch-up: no highlight of the batch needed marking in the open queue; the project was left as it was.',
     projectUpdated: (name) => `Marked them in the project ${name}.`,
     SAVED_OPEN_PROJECT: 'Saved them in the open project.',
     savedLog: (name) => `Batch catch-up: saved the open project ${name} with the batch's marks.`,

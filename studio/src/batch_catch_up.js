@@ -91,18 +91,26 @@ export function capturedTakes(batch) {
  */
 export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const takes = capturedTakes(batch);
+  const held = new Set();
+  (demos || []).forEach((demo) => (demo.streaks || []).forEach((streak) => held.add(streakUid(demo.path, streak))));
+  let changed = false;
   // Each highlight's status from its take: Rendered when that take's clip
   // was finished, else Captured.
   const wanted = new Map();
   takes.forEach(({ takeKey, uids, meta, rendered }) => {
-    if (takeKey) recordTake(takeIndex, takeKey, uids, meta);
+    if (takeKey) {
+      // A take counts as a change only when it adds a highlight this queue
+      // holds: a batch of other demos, or one applied twice, changes nothing (#2041).
+      const known = new Set(takeIndex?.[takeKey] || []);
+      if (uids.some((uid) => held.has(uid) && !known.has(uid))) changed = true;
+      recordTake(takeIndex, takeKey, uids, meta);
+    }
     const status = rendered ? HIGHLIGHT_STATUS.RENDERED : HIGHLIGHT_STATUS.CAPTURED;
     uids.forEach((uid) => { if (wanted.get(uid) !== HIGHLIGHT_STATUS.RENDERED) wanted.set(uid, status); });
   });
 
   let marked = 0;
   let markedRendered = 0;
-  let changed = takes.length > 0;
   (demos || []).forEach((demo) => {
     (demo.streaks || []).forEach((streak) => {
       const status = wanted.get(streakUid(demo.path, streak));
@@ -163,7 +171,7 @@ export function createBatchCatchUp({
       data.takeIndex = data.takeIndex || {};
       attachCaptures(data.takeIndex, data.takeCaptures);
       const result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
-      if (!result.changed) return { result, note: '' };
+      if (!result.changed) return { result, note: ` ${STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK}` };
       data.takeCaptures = capturesToSave(data.takeIndex);
       const raised = await saveProjectFile(path, buildProjectFile(data, opened),
         { read: io.readProject, write: io.writeProject, exists: io.exists });
@@ -197,8 +205,12 @@ export function createBatchCatchUp({
       if (marks.changed) onStatusChange();
       return marks;
     }, { madeChange: (marks) => marks.changed });
-    const note = saved ? ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}` : '';
-    if (result.changed) {
+    let note = '';
+    if (saved) note = ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}`;
+    else if (!result.changed) note = ` ${STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK}`;
+    if (!result.changed) {
+      Promise.resolve(io.log?.(STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK_LOG)).catch(() => {});
+    } else {
       const open = getSessionPath();
       let line;
       if (saved) line = STRINGS.BATCH_CATCH_UP.savedLog(fileNameOf(open) || open);

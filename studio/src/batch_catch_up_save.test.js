@@ -68,18 +68,19 @@ async function openWith(selected) {
   await settle();
   ipc.writeProjectFile.mockClear();
   const log = vi.fn();
+  const toast = vi.fn();
   const catchUp = createBatchCatchUp({
     getDemos: () => demos, getTakeIndex: () => takeIndex, getSessionPath: () => session.currentPath(),
     onStatusChange: () => session.markProjectDirty(), saveIfOnlyChange: session.saveIfOnlyChange,
     resume: { offer: vi.fn(async () => {}) },
-    io: { catchUp: vi.fn(), readProject: vi.fn(), writeProject: vi.fn(), exists: vi.fn(), listen: vi.fn(), toast: vi.fn(), log },
+    io: { catchUp: vi.fn(), readProject: vi.fn(), writeProject: vi.fn(), exists: vi.fn(), listen: vi.fn(), toast, log },
   });
   const batch = {
     session_id: 's', project_path: PATH,
     streak_uids: demos[0].streaks.map((s) => streakUid(demos[0].path, { ...s })),
     blocks: [{ take_key: 's/b0', captured: true, source_streak_indices: [0, 1] }],
   };
-  return { session, catchUp, batch, demos: () => demos, log };
+  return { session, catchUp, batch, demos: () => demos, log, toast };
 }
 
 beforeEach(() => { ipc.writeProjectFile.mockClear(); });
@@ -119,12 +120,52 @@ describe('a batch caught up on in the open project (#1984)', () => {
     expect(t.log).toHaveBeenCalledWith(expect.stringContaining('the save failed'));
   });
 
-  it('logs nothing and saves nothing for a batch that changed nothing', async () => {
+  it('logs that nothing needed marking, and saves nothing, for a batch that changed nothing', async () => {
     const t = await openWith(true);
     const quiet = { ...t.batch, streak_uids: [], blocks: [{ take_key: 's/b0', captured: false, source_streak_indices: [] }] };
     await t.catchUp.applyBatches([quiet]);
-    expect(t.log).not.toHaveBeenCalled();
+    expect(t.log).toHaveBeenCalledWith(expect.stringContaining('needed marking'));
     expect(ipc.writeProjectFile).not.toHaveBeenCalled();
+    expect(t.session.needsSavePrompt()).toBe(false);
+  });
+
+  it('leaves the project and its unsaved state alone for a batch of other demos (#2041)', async () => {
+    const t = await openWith(true);
+    const other = { ...t.batch, streak_uids: ['x:1', 'x:2'], blocks: [{ take_key: 's/b0', captured: true, source_streak_indices: [0, 1] }] };
+    await t.catchUp.applyBatches([other]);
+    expect(ipc.writeProjectFile).not.toHaveBeenCalled();
+    expect(t.session.needsSavePrompt()).toBe(false);
+    expect(t.demos()[0].streaks.map((s) => [s.status, s.selected])).toEqual([['Pending', true], ['Pending', true]]);
+    expect(t.log).not.toHaveBeenCalledWith(expect.stringContaining('saved the open project'));
+    expect(t.toast).toHaveBeenCalledWith(expect.stringContaining('Nothing was marked'), expect.anything());
+    expect(t.toast).not.toHaveBeenCalledWith(expect.stringContaining('Saved them'), expect.anything());
+  });
+
+  it('keeps unsaved edits unsaved, and marks nothing more, for a batch of other demos (#2041)', async () => {
+    const t = await openWith(true);
+    t.session.markProjectDirty();
+    const other = { ...t.batch, streak_uids: ['x:1'], blocks: [{ take_key: 's/b0', captured: true, source_streak_indices: [0] }] };
+    await t.catchUp.applyBatches([other]);
+    expect(ipc.writeProjectFile).not.toHaveBeenCalled();
+    expect(t.session.needsSavePrompt()).toBe(true);
+  });
+
+  it('marks only the highlights it matches when part of a batch is in the queue (#2041)', async () => {
+    const t = await openWith(false);
+    const uids = t.demos()[0].streaks.map((s) => streakUid(t.demos()[0].path, { ...s }));
+    const part = { ...t.batch, streak_uids: [uids[0], 'x:9'], blocks: [{ take_key: 's/b0', captured: true, source_streak_indices: [0, 1] }] };
+    await t.catchUp.applyBatches([part]);
+    expect(t.demos()[0].streaks.map((s) => s.status)).toEqual(['Captured', 'Pending']);
+    expect(ipc.writeProjectFile.mock.calls.at(-1)[0]).toBe(PATH);
+  });
+
+  it('saves once when the same batch is applied twice (#2041)', async () => {
+    const t = await openWith(false);
+    await t.catchUp.applyBatches([t.batch]);
+    const writes = ipc.writeProjectFile.mock.calls.length;
+    expect(writes).toBeGreaterThan(0);
+    await t.catchUp.applyBatches([t.batch]);
+    expect(ipc.writeProjectFile).toHaveBeenCalledTimes(writes);
     expect(t.session.needsSavePrompt()).toBe(false);
   });
 
