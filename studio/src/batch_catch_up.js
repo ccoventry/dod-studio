@@ -209,7 +209,7 @@ export function createBatchCatchUp({
     if (saved) note = ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}`;
     else if (!result.changed) note = ` ${STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK}`;
     if (!result.changed) {
-      Promise.resolve(io.log?.(STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK_LOG)).catch(() => {});
+      Promise.resolve(io.log?.(STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK_LOG)).catch(() => {}); // best-effort: a lost log line is not worth a message
     } else {
       const open = getSessionPath();
       let line;
