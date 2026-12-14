@@ -416,7 +416,17 @@ export function createProjectSession({
    * mark counted is someone else's (an edit made while it awaited), so
    * nothing is saved. Resolves `{ result, saved }`.
    */
-  async function saveIfOnlyChange(change, { madeChange = () => true } = {}) {
+  // One at a time: two of these running together each count the other's mark
+  // as someone else's edit, and neither saves (#1984).
+  let autoChangeQueue = Promise.resolve();
+
+  function saveIfOnlyChange(change, options) {
+    const run = autoChangeQueue.then(() => saveIfOnlyChangeNow(change, options));
+    autoChangeQueue = run.catch(() => {}); // the caller gets the rejection; the queue only waits for the end
+    return run;
+  }
+
+  async function saveIfOnlyChangeNow(change, { madeChange = () => true } = {}) {
     const cleanBefore = !hasUnsavedChanges;
     const changesBefore = changeCount;
     const result = await change();
