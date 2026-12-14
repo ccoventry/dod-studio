@@ -166,54 +166,92 @@ where
         .spawn(move || serve_loop(&pipe, on_files));
 }
 
+/// The pipe's next instance, or `INVALID_HANDLE_VALUE`. A client can open it
+/// from here on, before [`wait_for_client`] waits for one.
+#[cfg(windows)]
+fn make_pipe(wide_name: &[u16], first: bool) -> *mut std::ffi::c_void {
+    let flags = PIPE_ACCESS_INBOUND
+        | if first {
+            FILE_FLAG_FIRST_PIPE_INSTANCE
+        } else {
+            0
+        };
+    // Safety: a NUL-terminated name, no security attributes (the default
+    // DACL: only this user and the system can write to it).
+    unsafe {
+        CreateNamedPipeW(
+            wide_name.as_ptr(),
+            flags,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            0,
+            64 * 1024,
+            0,
+            std::ptr::null_mut(),
+        )
+    }
+}
+
+/// Waits for `handle`'s client. `ERROR_NO_DATA` is a client that wrote and
+/// let go before the wait began: its message is still there to read (#1989).
+#[cfg(windows)]
+fn wait_for_client(handle: *mut std::ffi::c_void) -> bool {
+    // Safety: the handle from `make_pipe`; blocks until a client connects.
+    let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) } != 0;
+    connected
+        || matches!(
+            unsafe { GetLastError() },
+            ERROR_PIPE_CONNECTED | ERROR_NO_DATA
+        )
+}
+
+/// Reads `handle`'s client until it lets go, then closes the pipe.
+#[cfg(windows)]
+fn read_request(handle: *mut std::ffi::c_void) -> Vec<u8> {
+    use std::io::Read;
+    use std::os::windows::io::FromRawHandle;
+    // Safety: an owned pipe handle; the File closes it.
+    let pipe = unsafe { std::fs::File::from_raw_handle(handle) };
+    let mut bytes = Vec::new();
+    // The client closes its end once it has written; that ends the read.
+    let _ = pipe.take(MAX_REQUEST).read_to_end(&mut bytes);
+    bytes
+}
+
 #[cfg(windows)]
 fn serve_loop<F: Fn(Vec<PathBuf>)>(name: &str, on_files: F) {
-    use std::io::Read;
     use std::os::windows::io::FromRawHandle;
     let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
     let mut first = true;
+    let mut handle = INVALID_HANDLE_VALUE;
     loop {
-        let flags = PIPE_ACCESS_INBOUND
-            | if first {
-                FILE_FLAG_FIRST_PIPE_INSTANCE
-            } else {
-                0
-            };
-        // Safety: a NUL-terminated name, no security attributes (the default
-        // DACL: only this user and the system can write to it).
-        let handle = unsafe {
-            CreateNamedPipeW(
-                wide.as_ptr(),
-                flags,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
-                0,
-                64 * 1024,
-                0,
-                std::ptr::null_mut(),
-            )
-        };
         if handle == INVALID_HANDLE_VALUE {
-            if first {
-                return;
+            handle = make_pipe(&wide, first);
+            if handle == INVALID_HANDLE_VALUE {
+                if first {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                continue;
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            continue;
+            first = false;
         }
-        first = false;
-        // Safety: the handle just created; blocks until a client connects.
-        let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) } != 0
-            || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-        // Safety: an owned pipe handle; the File closes it.
-        let pipe = unsafe { std::fs::File::from_raw_handle(handle) };
+        let connected = wait_for_client(handle);
+        let current = handle;
+        // The next instance exists before this request is read, so a sender
+        // in between never finds the name gone and opens its own window.
+        handle = make_pipe(&wide, false);
         if !connected {
+            // Safety: an owned pipe handle; the File closes it.
+            drop(unsafe { std::fs::File::from_raw_handle(current) });
             continue;
         }
-        let mut bytes = Vec::new();
-        // The client closes its end once it has written; that ends the read.
-        let _ = pipe.take(MAX_REQUEST).read_to_end(&mut bytes);
-        let files = parse_request(&String::from_utf8_lossy(&bytes));
+        let files = parse_request(&String::from_utf8_lossy(&read_request(current)));
         if !files.is_empty() {
+            native::log_markdown(&format!(
+                "Open from Explorer: {} file(s) handed over by another copy",
+                files.len()
+            ));
             on_files(files);
         }
     }
@@ -235,6 +273,8 @@ const PIPE_REJECT_REMOTE_CLIENTS: u32 = 0x8;
 const PIPE_UNLIMITED_INSTANCES: u32 = 255;
 #[cfg(windows)]
 const ERROR_PIPE_CONNECTED: u32 = 535;
+#[cfg(windows)]
+const ERROR_NO_DATA: u32 = 232;
 #[cfg(windows)]
 const ERROR_PIPE_BUSY: i32 = 231;
 #[cfg(windows)]
@@ -395,5 +435,60 @@ mod tests {
             r"\\.\pipe\dodstudio-open-nobody-serves-this",
             &files
         ));
+    }
+
+    /// The real pipe, with a client that has written and gone before the
+    /// server waits for one (#1989).
+    #[cfg(windows)]
+    #[test]
+    fn a_client_that_left_before_the_wait_is_still_read() {
+        use std::io::Write;
+        let name = pipe_name(
+            Path::new(&format!("early-{}", std::process::id())),
+            "open-files-test",
+        );
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let handle = make_pipe(&wide, true);
+        assert_ne!(handle, INVALID_HANDLE_VALUE);
+        let mut client = std::fs::OpenOptions::new().write(true).open(&name).unwrap();
+        client.write_all(b"open D:\\a.dem\n").unwrap();
+        drop(client);
+        assert!(wait_for_client(handle));
+        assert_eq!(read_request(handle), b"open D:\\a.dem\n");
+    }
+
+    /// Back-to-back senders against the real server: every request a sender
+    /// saw accepted reaches `on_files` (#1989).
+    #[cfg(windows)]
+    #[test]
+    fn requests_sent_back_to_back_all_arrive() {
+        const SENDS: usize = 1000;
+        let pipe = pipe_name(
+            Path::new(&format!("burst-{}", std::process::id())),
+            "open-files-test",
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        serve(pipe.clone(), move |files| {
+            let _ = tx.send(files);
+        });
+        let file = [PathBuf::from(r"D:\Movies\a.dodstudio")];
+        // The server thread needs a moment to make its first instance.
+        let mut accepted = 0;
+        while accepted == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            accepted = usize::from(forward_to_running(&pipe, &file));
+        }
+        for _ in 0..SENDS {
+            if forward_to_running(&pipe, &file) {
+                accepted += 1;
+            }
+        }
+        let mut received = 0;
+        while rx.recv_timeout(std::time::Duration::from_secs(2)).is_ok() {
+            received += 1;
+        }
+        eprintln!("accepted {accepted} (warm-up + {SENDS}), received {received}");
+        assert!(accepted > 0, "the server never took a request");
+        assert_eq!(received, accepted, "requests were dropped");
     }
 }
