@@ -916,30 +916,15 @@ mod tests {
 
     /// Every change the hook makes to a demo's picture or sound, each with its
     /// own switch, registered at `0` (#1822, CLAUDE.md "Stock look by
-    /// default"), except the fault fixes `lightmap_gamma` (#1933) and
-    /// `spectator_stuck_pitch` (#1958): each with
+    /// default"), except the fault fixes ([`FAULT_FIXES`], `lightmap_gamma`
+    /// #1933 and `spectator_stuck_pitch` #1958): each with
     /// its `NAME` as `commands/install.rs` spells it and the setting static it
     /// hands the cvar to.
-    const OPT_IN_FIXES: [(&str, &str, &str); 11] = [
-        (
-            crate::anim_fix::RECORDED_RESETS_NAME,
-            "crate::anim_fix::RECORDED_RESETS_NAME",
-            "crate::anim_fix::SKIP_RECORDED_RESETS",
-        ),
+    const OPT_IN_FIXES: [(&str, &str, &str); 4] = [
         (
             crate::missing_shots::NAME,
             "missing_shots::NAME",
             "missing_shots::SETTING",
-        ),
-        (
-            crate::strafe_twitch::NAME,
-            "crate::strafe_twitch::NAME",
-            "crate::strafe_twitch::FIX_MODEL_FLICKER",
-        ),
-        (
-            crate::map_old_build::NAME,
-            "crate::map_old_build::NAME",
-            "crate::map_old_build::SETTING",
         ),
         (
             crate::spectator_hud::NAME,
@@ -950,6 +935,33 @@ mod tests {
             crate::pov_map_keys::NAME,
             "crate::pov_map_keys::NAME",
             "crate::pov_map_keys::SETTING",
+        ),
+        (
+            crate::weapon_list::NAME,
+            "crate::weapon_list::NAME",
+            "crate::weapon_list::SETTING",
+        ),
+    ];
+
+    /// The fixes for faults nobody would choose that #2042 turned on by
+    /// default, each keeping its switch, in the same form as
+    /// [`OPT_IN_FIXES`]. The recorded gun resets' cvar is read only while
+    /// `ds_spec_match_pov` drives the view, so match POV switches that one.
+    const FAULT_FIXES: [(&str, &str, &str); 7] = [
+        (
+            crate::anim_fix::RECORDED_RESETS_NAME,
+            "crate::anim_fix::RECORDED_RESETS_NAME",
+            "crate::anim_fix::SKIP_RECORDED_RESETS",
+        ),
+        (
+            crate::strafe_twitch::NAME,
+            "crate::strafe_twitch::NAME",
+            "crate::strafe_twitch::FIX_MODEL_FLICKER",
+        ),
+        (
+            crate::map_old_build::NAME,
+            "crate::map_old_build::NAME",
+            "crate::map_old_build::SETTING",
         ),
         (
             crate::sprite_blend::NAME,
@@ -965,11 +977,6 @@ mod tests {
             crate::spectator_chase_pvs::NAME,
             "crate::spectator_chase_pvs::NAME",
             "crate::spectator_chase_pvs::SETTING",
-        ),
-        (
-            crate::weapon_list::NAME,
-            "crate::weapon_list::NAME",
-            "crate::weapon_list::SETTING",
         ),
         (
             crate::env_models::NAME,
@@ -988,18 +995,30 @@ mod tests {
             .collect();
         for (name, spelled, _) in OPT_IN_FIXES {
             assert!(
-                registration(&source, spelled).is_some(),
+                registration(&source, spelled, "0").is_some(),
                 "install.rs does not register {name} at 0: every change to a demo's picture or sound is opt-in (#1822)"
             );
         }
-        // One registered at its saved value falls back to 0 too.
-        for (name, default) in crate::studio_panel::READ_AT_START {
-            if OPT_IN_FIXES.iter().any(|(n, _, _)| *n == name) {
-                assert_eq!(
-                    default, "0",
-                    "{name} starts at {default} without a saved value"
-                );
-            }
+    }
+
+    /// #2042's fault fixes register at `1` (or at a saved value whose
+    /// default is `1`), so a fresh install has them on; a saved `0` still
+    /// turns each off.
+    #[test]
+    fn the_fault_fixes_register_at_1() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        for (name, spelled, _) in FAULT_FIXES {
+            assert!(
+                registration(&source, spelled, "1").is_some(),
+                "install.rs does not register {name} at 1: a fault fix is on by default (#2042)"
+            );
+            assert!(
+                !OPT_IN_FIXES.iter().any(|(n, _, _)| *n == name),
+                "{name} is listed as both"
+            );
         }
     }
 
@@ -1057,11 +1076,11 @@ mod tests {
         );
     }
 
-    /// How install.rs registers an opt-in fix, whitespace removed: at `"0"`,
-    /// or at its saved value (`studio_panel::start_value`, whose default
-    /// [`the_opt_in_fixes_register_at_0`] checks is 0). `None` when neither.
-    fn registration(source: &str, spelled: &str) -> Option<String> {
-        let plain = format!("register({spelled},\"0\")");
+    /// How install.rs registers a fix at `value`, whitespace removed: at
+    /// `"<value>"`, or at its saved value (`studio_panel::start_value`) when
+    /// the default `READ_AT_START` gives it is `value`. `None` when neither.
+    fn registration(source: &str, spelled: &str, value: &str) -> Option<String> {
+        let plain = format!("register({spelled},\"{value}\")");
         if source.contains(&plain) {
             return Some(plain);
         }
@@ -1069,7 +1088,16 @@ mod tests {
         let at = source.find(&start)?;
         let var = source[..at].rsplit("let").next()?;
         let saved = format!("register({spelled},&{var})");
-        source.contains(&saved).then_some(saved)
+        let name = OPT_IN_FIXES
+            .iter()
+            .chain(&FAULT_FIXES)
+            .find(|(_, s, _)| *s == spelled)
+            .map(|(n, _, _)| *n)?;
+        let default = crate::studio_panel::READ_AT_START
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, d)| *d)?;
+        (default == value && source.contains(&saved)).then_some(saved)
     }
 
     /// A cvar registered but never handed to its setting leaves the setting
@@ -1081,10 +1109,13 @@ mod tests {
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        for (name, spelled, setting) in OPT_IN_FIXES {
+        let opt_in = OPT_IN_FIXES.iter().map(|fix| (fix, "0"));
+        for (&(name, spelled, setting), value) in
+            opt_in.chain(FAULT_FIXES.iter().map(|fix| (fix, "1")))
+        {
             let call = format!(
                 "={}{{",
-                registration(&source, spelled)
+                registration(&source, spelled, value)
                     .unwrap_or_else(|| panic!("install.rs registers {name}"))
             );
             let at = source

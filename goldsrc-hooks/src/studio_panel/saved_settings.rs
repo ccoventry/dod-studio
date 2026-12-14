@@ -70,12 +70,12 @@ fn settings_path() -> std::path::PathBuf {
 /// [`apply_saved_settings`] (first frame, through the command buffer) is too
 /// late for a demo named at launch (#1837 review): their cvars are
 /// registered with the saved value instead. Each with the default it is
-/// registered at without one, which Reset puts back: the dark-first-demo fix
-/// on, as a fault fix (#1933), the sprite fix off, as a change to the picture
-/// (#1822).
+/// registered at without one, which Reset puts back: both on, as fault
+/// fixes (the dark first demo #1933, the dark sprites #2042). A saved `0`
+/// still starts either off.
 pub(crate) const READ_AT_START: [(&str, &str); 2] = [
     (crate::lightmap_gamma::NAME, "1"),
-    (crate::sprite_blend::NAME, "0"),
+    (crate::sprite_blend::NAME, "1"),
 ];
 
 /// The value to register a [`READ_AT_START`] cvar at: the one saved in

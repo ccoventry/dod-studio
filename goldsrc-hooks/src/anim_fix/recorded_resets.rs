@@ -45,10 +45,13 @@
 //! The playback's calls go straight to the engine's function, past both
 //! function tables; [`super::demo_weapon_anim`] points them here.
 //!
-//! Its own switch, `ds_spec_skip_recorded_gun_resets`, off by default: it
-//! changes what the gun does on screen, and every change to a demo's picture
-//! is opt-in (#1822). Why it is not part of `ds_spec_match_pov` is on #1768;
-//! it is read only while `ds_spec_match_pov` drives the view.
+//! `ds_spec_match_pov` switches it (#2042, CLAUDE.md "Stock look by
+//! default": a fix to something an existing setting does is switched by that
+//! setting): its cvar, `ds_spec_skip_recorded_gun_resets`, is on by default
+//! and read only while match POV drives the view, so the resets are dropped
+//! whenever match POV drives it. The cvar stays so `0` can bring the
+//! recorded resets back, to tell a gun problem from this rule, and so a
+//! saved `0` is kept.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -60,8 +63,8 @@ use crate::setting::Setting;
 /// The switch: 1 drops the demo's recorded resets in a view the fix drives.
 pub const NAME: &str = console_name!("spec_skip_recorded_gun_resets");
 
-/// The cvar, or its default (off) when it could not be registered.
-pub static SKIP_RECORDED_RESETS: Setting = Setting::new(NAME, false);
+/// The cvar, or its default (on) when it could not be registered.
+pub static SKIP_RECORDED_RESETS: Setting = Setting::new(NAME, true);
 
 /// The sequence a recorded weapon-change reset puts the gun on.
 const RESET_SEQUENCE: i32 = 0;
@@ -815,17 +818,43 @@ mod tests {
         assert_eq!(next_line(passes_full, 3, Call::Drop).1, Line::Write);
     }
 
-    /// The cvar reaches the rule, off by default (#1822).
+    /// The cvar reaches the rule, on by default (#2042), and `0` still
+    /// turns it off.
     #[test]
-    fn the_switch_reaches_the_rule_and_is_off_by_default() {
+    fn the_switch_reaches_the_rule_and_is_on_by_default() {
         let _statics = super::super::tests::lock_statics();
         assert!(SKIP_RECORDED_RESETS.value().is_none());
-        assert_eq!(Skip::now(), Skip::Off, "off by default");
-        SKIP_RECORDED_RESETS.fallback.store(true, Ordering::Relaxed);
-        let on = Skip::now();
+        assert_eq!(Skip::now(), Skip::On, "on by default");
         SKIP_RECORDED_RESETS
             .fallback
             .store(false, Ordering::Relaxed);
-        assert_eq!(on, Skip::On);
+        let off = Skip::now();
+        SKIP_RECORDED_RESETS.fallback.store(true, Ordering::Relaxed);
+        assert_eq!(off, Skip::Off);
+    }
+
+    /// Match POV switches the rule (#2042): with nothing set but match POV,
+    /// a spectator's recorded reset is dropped; with match POV off it
+    /// reaches the engine.
+    #[test]
+    fn match_pov_alone_drops_a_spectators_recorded_reset() {
+        let _statics = super::super::tests::lock_statics();
+        let spectators = |match_pov| Facts {
+            match_pov,
+            playing_back: true,
+            spectate_only: true,
+            recording: Some(Recording::Spectator),
+            loaded_forced: Some(false),
+            in_eye: Some(3),
+        };
+        let call = |match_pov| {
+            call_for_replayed(
+                RESET_SEQUENCE,
+                view_for(&spectators(match_pov)),
+                Skip::now(),
+            )
+        };
+        assert_eq!(call(true), Call::Drop);
+        assert_eq!(call(false), Call::Pass);
     }
 }

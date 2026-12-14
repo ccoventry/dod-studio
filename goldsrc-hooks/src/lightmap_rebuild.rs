@@ -52,12 +52,14 @@
 //! Textures are not rebuilt: a `texgamma` change still needs a map reload, on
 //! both builds.
 //!
-//! Its own switch, [`NAME`], off by default: it changes how the map looks
-//! after a gamma change, and every change to a demo's picture is opt-in
-//! (#1822). [`install`] only finds both calls (before `lightmap_gamma`'s
+//! Its own switch, [`NAME`], on by default: a gamma change that leaves the
+//! map lit at the old gamma until the next map is a fault nobody would
+//! choose, and the Anniversary engine already relights (#2042, CLAUDE.md
+//! "Stock look by default"). [`install`] only finds both calls (before `lightmap_gamma`'s
 //! detour changes the bytes the signature starts with); [`poll`] writes them,
-//! guard first, on the engine's thread the first time the cvar is on, so a
-//! session that never turns it on runs the stock engine. Once in they stay:
+//! guard first, on the engine's thread the first time the cvar is on (a
+//! saved `0` is applied at the first frame, so they may already be in by
+//! then). Once in they stay:
 //! [`rebuild_lightmaps`] reads the cvar each time the flush runs and does
 //! nothing while it is off, as the stock `ret` did, so it can be switched
 //! mid-demo and takes effect at the next `brightness`, `gamma` or
@@ -78,8 +80,8 @@ use crate::setting::Setting;
 /// The switch: 1 rebuilds the map's lightmaps on a gamma change.
 pub const NAME: &str = console_name!("map_relight_on_gamma");
 
-/// The cvar, or its default (off) when it could not be registered.
-pub static SETTING: Setting = Setting::new(NAME, false);
+/// The cvar, or its default (on) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, true);
 
 /// `V_CheckGamma`'s call to the empty flush, after it stores the cvar values
 /// it compares against next time; then `mov eax, 1` and the store before its
@@ -338,10 +340,10 @@ pub fn status_line() -> Option<String> {
 mod tests {
     use super::*;
 
-    /// #1822.
+    /// A fault fix, on by default (#2042).
     #[test]
-    fn off_by_default() {
-        assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    fn on_by_default() {
+        assert!(SETTING.fallback.load(Ordering::Relaxed));
     }
 
     /// The engine stays stock until the cvar is first on (#1837 review).
