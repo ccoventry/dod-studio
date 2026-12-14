@@ -246,12 +246,22 @@ mod tests {
         std::fs::read_to_string(crate::activity_log_path()).unwrap_or_default()
     }
 
+    /// A word no earlier run left in today's log, so a line found there was
+    /// written by this run.
+    fn probe() -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        format!("probe{}x{nanos}", std::process::id())
+    }
+
     /// #2025: a demo the game skipped reaches the listener with its number
     /// and reason, and the hook's line reaches the activity log, as the
     /// events pipe delivers it (a pipe marker is parsed as a log one is).
     #[test]
     fn a_skipped_demo_reaches_the_listener_and_the_activity_log() {
-        let why = "the demo stopped playing (#2025 log probe 7f3a)";
+        let why = format!("the demo stopped playing ({})", probe());
         let got = event(&format!(
             "[dod-studio] BATCH_PROBLEM\tdemo 3 of 4 skipped: {why}"
         ));
@@ -270,9 +280,9 @@ mod tests {
     /// dropped, and still makes no event.
     #[test]
     fn an_unknown_batch_line_is_logged() {
-        let label = "BATCH_FROM_A_NEWER_HOOK\tprobe 91c2";
-        assert!(event(&format!("[dod-studio] {label}")).is_none());
-        assert!(activity_log().contains("BATCH_FROM_A_NEWER_HOOK probe 91c2"));
+        let word = probe();
+        assert!(event(&format!("[dod-studio] BATCH_FROM_A_NEWER_HOOK\t{word}")).is_none());
+        assert!(activity_log().contains(&format!("BATCH_FROM_A_NEWER_HOOK {word}")));
         // The known ones are not called unknown.
         assert!(matches!(
             event("[dod-studio] BATCH_HELD"),
