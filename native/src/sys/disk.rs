@@ -416,7 +416,7 @@ mod tests {
     /// exists; one on a drive letter nothing is mounted at doesn't (#2014).
     #[test]
     fn only_a_folder_on_a_missing_drive_is_on_no_drive() {
-        let dir = std::env::temp_dir();
+        let dir = crate::test_support::Scratch::new("drive_is_there");
         assert!(drive_is_there(&dir));
         assert!(drive_is_there(&dir.join("not made yet").join("b1")));
         assert!(drive_is_there(std::path::Path::new("relative/folder")));

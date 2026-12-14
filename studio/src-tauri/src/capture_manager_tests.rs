@@ -1101,7 +1101,8 @@ fn only_a_missing_take_on_a_missing_drive_is_named_so() {
         .expect("a drive letter nothing is mounted at");
     let manifest = cut_short_manifest(&[("a", 0), ("a", 1), ("a", 2), ("a", 3)]);
     let mut blocks = on_disk(&manifest);
-    let here = std::env::temp_dir().join("s").join("b");
+    let scratch = Scratch::new("takes_on_missing_drives");
+    let here = scratch.join("s").join("b");
     let gone = format!("{missing}/caps/s/b");
     for (block, (folder, captured, not_reached)) in blocks.iter_mut().zip([
         (gone.clone(), false, false),
