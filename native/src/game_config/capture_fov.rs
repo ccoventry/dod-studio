@@ -1,7 +1,7 @@
 //! The FOV a capture will run at: what Initial Commands state, what an
 //! executed game config sets, and the configured default, in that order.
 
-use super::{cfg_scan, game_dir_for};
+use super::{cfg_scan, game_dir_for, init_stated};
 use crate::patch::types::PatcherConfig;
 
 /// The FOV a capture will actually run at.
@@ -11,7 +11,7 @@ use crate::patch::types::PatcherConfig;
 /// silently disagree with it. The last one wins, matching the console. Falls
 /// back to the configured default when nothing sets it.
 pub fn capture_fov(config: &PatcherConfig) -> f32 {
-    capture_fov_from_init(&config.init_commands).unwrap_or(config.capture_fov)
+    capture_fov_stated_by_init(config).unwrap_or(config.capture_fov)
 }
 
 /// The FOV `init_commands` states, if it states one at all.
@@ -21,33 +21,33 @@ pub fn capture_fov(config: &PatcherConfig) -> f32 {
 /// into one number loses the difference. `capture_fov_resolved` needs it: a
 /// user who states `mirv_fov 90` (the line installs before #1820 started with)
 /// and has `mirv_fov 105` in a config would otherwise have their explicit 90
-/// silently replaced by the config's 105.
+/// silently replaced by the config's 105. Typed lines only;
+/// [`capture_fov_from_init_in`] also follows `exec`s.
 pub fn capture_fov_from_init(init_commands: &[String]) -> Option<f32> {
-    for cmd in init_commands.iter().rev() {
-        let trimmed = cmd.trim();
-        let Some(rest) = trimmed
-            .strip_prefix("mirv_fov")
-            .or_else(|| trimmed.strip_prefix("default_fov"))
-        else {
-            continue;
-        };
-        // Guard against matching a longer command that merely starts the same.
-        if !rest.starts_with(char::is_whitespace) {
-            continue;
-        }
-        // Real .cfg syntax quotes every value ("105", not 105) — the same
-        // convention "Load from .cfg file…" carries straight into Initial
-        // Commands. Parsing the raw token instead of the unquoted value
-        // means this silently reads a quoted line as "nothing stated" and
-        // falls through to the default, which is the whole bug this exists
-        // to prevent.
-        if let Ok(v) = cfg_scan::unquote(rest.trim()).parse::<f32>()
-            && v > 0.0
-        {
-            return Some(v);
-        }
-    }
-    None
+    capture_fov_from_init_in(init_commands, None)
+}
+
+/// [`capture_fov_from_init`], also counting the `mirv_fov` and `default_fov`
+/// lines of a config an Initial Command `exec`s, in the order the commands run
+/// (#1975), when `game_dir` is the folder it is looked for in.
+///
+/// Real .cfg syntax quotes every value ("105", not 105), the same convention
+/// "Load from .cfg file…" carries straight into Initial Commands: parsing the
+/// raw token would read a quoted line as "nothing stated" and fall through to
+/// the default.
+pub fn capture_fov_from_init_in(
+    init_commands: &[String],
+    game_dir: Option<&std::path::Path>,
+) -> Option<f32> {
+    init_stated::stated_values(init_commands, game_dir, &["mirv_fov", "default_fov"])
+        .iter()
+        .rev()
+        .find_map(|v| v.parse::<f32>().ok().filter(|v| *v > 0.0))
+}
+
+/// [`capture_fov_from_init_in`] for the configured game's own folder.
+pub fn capture_fov_stated_by_init(config: &PatcherConfig) -> Option<f32> {
+    capture_fov_from_init_in(&config.init_commands, game_dir_for(config).as_deref())
 }
 
 /// The FOV a capture will actually run at, including what the game's own
@@ -74,7 +74,7 @@ pub fn capture_fov_resolved(config: &PatcherConfig) -> f32 {
     // "nothing was said" would hand each of them over to whatever its
     // movie.cfg says. A fresh install states nothing, and the config's value
     // is the one the game runs at.
-    if let Some(stated) = capture_fov_from_init(&config.init_commands) {
+    if let Some(stated) = capture_fov_stated_by_init(config) {
         return stated;
     }
 
@@ -194,5 +194,38 @@ mod tests {
             ..PatcherConfig::default()
         };
         assert_eq!(capture_fov(&config), 90.0);
+    }
+
+    #[test]
+    fn a_fov_only_a_config_initial_commands_exec_states_is_the_capture_fov() {
+        // #1975: the config is read in order with the typed lines, not only
+        // as the start-up configs.
+        for (tag, line) in [("mirv", "mirv_fov \"105\""), ("default", "default_fov 105")] {
+            let (root, exe) = fake_game(&format!("exec_{tag}"), "echo hi\n", None);
+            std::fs::write(root.join("dod").join("dice.cfg"), format!("{line}\n")).unwrap();
+            let config = PatcherConfig {
+                game_path: exe.to_string_lossy().to_string(),
+                capture_fov: 90.0,
+                init_commands: vec!["exec dice.cfg".to_string()],
+                ..PatcherConfig::default()
+            };
+
+            assert_eq!(capture_fov_stated_by_init(&config), Some(105.0), "{tag}");
+            assert_eq!(capture_fov_resolved(&config), 105.0, "{tag}");
+            assert_eq!(capture_fov(&config), 105.0, "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_typed_fov_after_the_exec_outranks_the_execd_configs() {
+        let (root, exe) = fake_game("exec_then_typed", "echo hi\n", None);
+        std::fs::write(root.join("dod").join("dice.cfg"), "mirv_fov 105\n").unwrap();
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            init_commands: vec!["exec dice.cfg".to_string(), "mirv_fov 100".to_string()],
+            ..PatcherConfig::default()
+        };
+
+        assert_eq!(capture_fov_resolved(&config), 100.0);
     }
 }

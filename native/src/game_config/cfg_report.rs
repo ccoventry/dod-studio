@@ -482,7 +482,7 @@ fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
 /// default" — see [`is_decal_flush_noop`].
 fn decal_default_ring(cfg: &crate::patch::PatcherConfig) -> Option<u32> {
     (cfg.decal_flush
-        && crate::game_config::ring_limit_from_init(&cfg.init_commands).is_none()
+        && crate::game_config::ring_limit_stated_by_init(cfg).is_none()
         && crate::game_config::ring_limit_from_game_config(cfg).is_none())
     .then(|| crate::game_config::ring_limit(cfg))
     .filter(|&ring| ring > 0)
@@ -534,8 +534,12 @@ fn unseen_settings(
         .filter(|c| !filter.drops(c))
         .cloned()
         .collect();
-    let capture_fov_stated = crate::game_config::capture_fov_from_init(&delivered).is_some();
-    let r_decals_stated_in_init = crate::game_config::ring_limit_from_init(&delivered).is_some();
+    // Followed into a config an Initial Command execs, as the pipeline does.
+    let game_dir = crate::game_config::game_dir_for(cfg);
+    let capture_fov_stated =
+        crate::game_config::capture_fov_from_init_in(&delivered, game_dir.as_deref()).is_some();
+    let r_decals_stated_in_init =
+        crate::game_config::ring_limit_from_init_in(&delivered, game_dir.as_deref()).is_some();
     scan.effective_settings()
         .into_iter()
         .filter(|s| !named.contains(&s.cvar.to_lowercase()))

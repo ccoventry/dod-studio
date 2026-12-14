@@ -15,13 +15,20 @@ pub mod console_prefix;
 pub mod cvar_defaults;
 pub mod decal_ring;
 pub mod init_commands;
+mod init_stated;
 pub mod values_view;
 
 use crate::patch::types::PatcherConfig;
 
-pub use capture_fov::{capture_fov, capture_fov_from_init, capture_fov_resolved};
+pub use capture_fov::{
+    capture_fov, capture_fov_from_init, capture_fov_from_init_in, capture_fov_resolved,
+    capture_fov_stated_by_init,
+};
 pub use cfg_scan::{CfgScan, CvarSetting, WATCHED_CVARS, scan as scan_game_cfgs};
-pub use decal_ring::{ring_limit, ring_limit_from_game_config, ring_limit_from_init};
+pub use decal_ring::{
+    ring_limit, ring_limit_from_game_config, ring_limit_from_init, ring_limit_from_init_in,
+    ring_limit_stated_by_init,
+};
 pub use init_commands::{final_init_commands, too_long_commands};
 
 /// The mod folder holding the game's configs, for a configured `hl.exe`.

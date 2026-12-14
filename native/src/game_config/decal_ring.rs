@@ -1,7 +1,7 @@
 //! How many decals the ring holds (`r_decals`): Initial Commands first, an
 //! executed game config next, the configured default last (#604).
 
-use super::{cfg_scan, game_dir_for};
+use super::{cfg_scan, game_dir_for, init_stated};
 use crate::decals::MAX_RENDER_DECALS;
 use crate::patch::types::PatcherConfig;
 
@@ -10,24 +10,32 @@ use crate::patch::types::PatcherConfig;
 /// The last one wins, matching the console. Clamped to the engine's own
 /// ceiling, because the engine clamps it too and a sweep sized past the ceiling
 /// would spend its extra positions turning a ring that had already come round.
+/// Typed lines only; [`ring_limit_from_init_in`] also follows `exec`s.
 pub fn ring_limit_from_init(init_commands: &[String]) -> Option<u32> {
-    for cmd in init_commands.iter().rev() {
-        let trimmed = cmd.trim();
-        let Some(rest) = trimmed.strip_prefix("r_decals") else {
-            continue;
-        };
-        // Guard against matching a longer command that merely starts the same.
-        if !rest.starts_with(char::is_whitespace) {
-            continue;
-        }
-        // Quoted, same as `capture_fov::capture_fov_from_init` and for the same
-        // reason: real .cfg syntax quotes every value, and a raw parse on
-        // `"512"` fails silently, reading a stated line as unstated.
-        if let Ok(v) = cfg_scan::unquote(rest.trim()).parse::<u32>() {
-            return Some(v.min(MAX_RENDER_DECALS));
-        }
-    }
-    None
+    ring_limit_from_init_in(init_commands, None)
+}
+
+/// [`ring_limit_from_init`], also counting the `r_decals` lines of a config an
+/// Initial Command `exec`s, in the order the commands run (#1975), when
+/// `game_dir` is the folder it is looked for in.
+///
+/// Quoted values are read as the console reads them: real .cfg syntax quotes
+/// every value, and a raw parse on `"512"` fails silently, reading a stated
+/// line as unstated.
+pub fn ring_limit_from_init_in(
+    init_commands: &[String],
+    game_dir: Option<&std::path::Path>,
+) -> Option<u32> {
+    init_stated::stated_values(init_commands, game_dir, &["r_decals"])
+        .iter()
+        .rev()
+        .find_map(|v| v.parse::<u32>().ok())
+        .map(|v| v.min(MAX_RENDER_DECALS))
+}
+
+/// [`ring_limit_from_init_in`] for the configured game's own folder.
+pub fn ring_limit_stated_by_init(config: &PatcherConfig) -> Option<u32> {
+    ring_limit_from_init_in(&config.init_commands, game_dir_for(config).as_deref())
 }
 
 /// How many decals the ring will hold, and so how many positions a full sweep
@@ -35,13 +43,13 @@ pub fn ring_limit_from_init(init_commands: &[String]) -> Option<u32> {
 ///
 /// This is one number, and `r_decals` is where the engine reads it. A separate
 /// setting could only ever agree with the cvar or silently disagree with it, so
-/// an `init_commands` entry is the authority when there is one, an executed
-/// config is next, and the configured default fills in when neither states it.
+/// an `init_commands` entry (or a config it `exec`s) is the authority when there
+/// is one, an executed config is next, and the configured default fills in when neither states it.
 /// Same precedence as `capture_fov_resolved` — genuinely the same rule now,
 /// not merely similar (see that function's doc comment for the history of why
 /// `r_decals` used to be the one exception).
 pub fn ring_limit(config: &PatcherConfig) -> u32 {
-    ring_limit_from_init(&config.init_commands)
+    ring_limit_stated_by_init(config)
         .or_else(|| ring_limit_from_game_config(config))
         .unwrap_or_else(|| config.decal_ring_limit.min(MAX_RENDER_DECALS))
 }
@@ -190,5 +198,61 @@ mod tests {
 
         assert_eq!(ring_limit_from_init(&config.init_commands), None);
         assert_eq!(ring_limit(&config), 256);
+    }
+
+    /// A game whose Initial Commands `exec` `dice.cfg`, holding `body`, and
+    /// whose start-up configs say nothing about `r_decals`.
+    fn game_with_exec_cfg(tag: &str, body: &str) -> (crate::test_support::Scratch, PatcherConfig) {
+        let (root, exe) = fake_game(tag, "echo hi\n", None);
+        std::fs::write(root.join("dod").join("dice.cfg"), body).unwrap();
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            decal_ring_limit: 128,
+            decal_flush: true,
+            init_commands: vec!["exec dice.cfg".to_string()],
+            ..PatcherConfig::default()
+        };
+        (root, config)
+    }
+
+    #[test]
+    fn an_r_decals_in_a_config_initial_commands_exec_is_the_ring() {
+        let (_root, config) = game_with_exec_cfg("exec_ring", "r_decals \"512\"\n");
+
+        assert_eq!(ring_limit_stated_by_init(&config), Some(512));
+        assert_eq!(ring_limit(&config), 512, "not the app's 128");
+    }
+
+    #[test]
+    fn the_command_studio_adds_does_not_overrule_the_execd_configs_r_decals() {
+        let (_root, config) = game_with_exec_cfg("exec_no_pin", "r_decals 512\n");
+
+        let commands = crate::game_config::final_init_commands(&config);
+        assert!(
+            !commands.iter().any(|c| c.starts_with("r_decals")),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn exec_and_typed_lines_are_weighed_in_the_order_they_run() {
+        let (_root, mut config) = game_with_exec_cfg("exec_order", "r_decals 512\n");
+        config.init_commands.push("r_decals 64".to_string());
+        assert_eq!(ring_limit(&config), 64, "typed after the exec");
+
+        config.init_commands = vec!["r_decals 64".to_string(), "exec dice.cfg".to_string()];
+        assert_eq!(
+            ring_limit(&config),
+            512,
+            "the exec runs after the typed line"
+        );
+    }
+
+    #[test]
+    fn an_exec_that_states_no_r_decals_leaves_the_ring_unstated() {
+        let (_root, config) = game_with_exec_cfg("exec_silent", "mirv_movie_fps 120\n");
+
+        assert_eq!(ring_limit_stated_by_init(&config), None);
+        assert_eq!(ring_limit(&config), 128);
     }
 }

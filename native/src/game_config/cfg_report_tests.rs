@@ -861,6 +861,17 @@ fn a_config_stating_r_decals_zero_is_reported_as_a_flush_noop_not_the_default() 
 }
 
 #[test]
+fn an_r_decals_in_a_config_initial_commands_exec_is_not_reported_as_unset() {
+    // #1975: the warning said no r_decals was set anywhere, though the config
+    // Initial Commands run states one.
+    let (dir, game) = fake_game_without_r_decals("decal_default_exec");
+    std::fs::write(dir.join("dod").join("dice.cfg"), "r_decals 512\n").unwrap();
+    let init = vec!["exec dice.cfg".to_string()];
+    let r = report_for(game, init, Vec::new(), Some(120), Some(true), None);
+    assert_eq!(r.decal_default_ring, None, "{:?}", r.decal_default_ring);
+}
+
+#[test]
 fn the_default_ring_is_not_reported_once_the_user_states_one() {
     let r = report("decal_default_stated", &["r_decals \"512\""], &[], 120);
     assert_eq!(r.decal_default_ring, None);

@@ -80,7 +80,8 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // and `r_decals` is where the engine reads it, at the same precedence
     // `ring_limit` itself resolves (see that function): Initial Commands, then
     // an executed config, then the app's own default. When either of the first
-    // two states it, that line is already the pin — appending a second one
+    // two states it (a config an Initial Command `exec`s included, #1975), that
+    // line is already the pin: appending a second one
     // here would either silently overrule what Initial Commands asked for, or
     // be a no-op duplicate of what the config already set. Only the true
     // "nothing anywhere states it" case needs one appended, to replace the
@@ -92,7 +93,7 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // nothing and costs the precondition the rest of this design works around:
     // that nothing else may touch r_decals.
     if config.decal_flush
-        && super::ring_limit_from_init(&config.init_commands).is_none()
+        && super::ring_limit_stated_by_init(config).is_none()
         && super::ring_limit_from_game_config(config).is_none()
     {
         let ring = config.decal_ring_limit.min(MAX_RENDER_DECALS);
