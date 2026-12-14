@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { queueIsClearing, clearRefusalToast, toastRenderFailure } from './render_clear_refusals.js';
+import { queueIsClearing, isClearRefusal, clearRefusalToast, toastRenderFailure } from './render_clear_refusals.js';
 
 const clearing = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped.';
 const emptied = 'Clear Queue emptied the list before the batch started.';
@@ -41,5 +41,14 @@ describe('toastRenderFailure', () => {
       [clearing, 'warning'],
       ['Could not retry the render jobs: disk gone', 'error'],
     ]);
+  });
+});
+
+describe('isClearRefusal', () => {
+  it('matches both refusals Clear Queue causes and nothing else (#2011)', () => {
+    expect(isClearRefusal(clearing)).toBe(true);
+    expect(isClearRefusal(new Error(emptied))).toBe(true);
+    expect(isClearRefusal('Nothing queued to render — scan for takes first.')).toBe(false);
+    expect(isClearRefusal(undefined)).toBe(false);
   });
 });
