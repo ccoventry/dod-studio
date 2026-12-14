@@ -802,14 +802,16 @@ pub fn poll() {
                     crate::events::pipe_in_use(),
                     gone_since.map(|t| t.elapsed()),
                 ) {
-                    // Nobody is left to render and free the room this hold
-                    // waits for, so going on could fill the drive: end the
-                    // batch here, keeping what it recorded, and let the game
-                    // quit as it does after a batch Studio stopped watching.
+                    // Nobody is left to free the room this hold waits for,
+                    // or to see the capture drive it waits for come back
+                    // (#2014), so going on could fill the drive or record
+                    // into nothing: end the batch here, keeping what it
+                    // recorded, and let the game quit as it does after a
+                    // batch Studio stopped watching.
                     HOLD.store(false, Ordering::Relaxed);
                     end_without_studio(
                         &mut guard,
-                        "Studio is gone while the batch was held for space: ending it here; the clips recorded so far are kept",
+                        "Studio is gone while the batch was held (for room or for a capture drive): ending it here; the clips recorded so far are kept",
                     );
                     return;
                 }
