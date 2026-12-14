@@ -404,6 +404,10 @@ export function renderPayloadFor(folders, captureFps, captureMode, { settings = 
       // A frame sequence is timed by this number, so it must be the rate the
       // batch captured at, not whatever the Render tab happens to show.
       fps: fps > 0 ? fps : settings.renderFps,
+      // Said apart from `fps` so a take whose own file has no rate yet (one
+      // rendered while the batch still runs, #2010) is logged at the rate the
+      // batch records at: `fps` also stands in for the Render tab's setting.
+      ...(fps > 0 ? { capture_fps: fps } : {}),
       ffmpeg_path: settings.ffmpegPath,
       export_directories: dirs,
       max_concurrent_renders: settings.maxConcurrent,

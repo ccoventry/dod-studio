@@ -21,15 +21,21 @@ export function queueIsClearing(err) {
   return CLEAR_QUEUE_WORDS.test(textOf(err));
 }
 
+/** Whether `err` is either refusal Clear Queue causes: the batch stopping,
+ *  or the list emptied before a Start. */
+export function isClearRefusal(err) {
+  const text = textOf(err);
+  return CLEAR_QUEUE_WORDS.test(text) || START_EMPTIED_WORDS.test(text);
+}
+
 /**
  * `{ toast, level }` for a failed render action. A Clear Queue refusal is a
  * warning in its own words; anything else is an error worded by
  * `errorText(err)`.
  */
 export function clearRefusalToast(err, errorText) {
-  const text = textOf(err);
-  if (CLEAR_QUEUE_WORDS.test(text) || START_EMPTIED_WORDS.test(text)) {
-    return { toast: text, level: 'warning' };
+  if (isClearRefusal(err)) {
+    return { toast: textOf(err), level: 'warning' };
   }
   return { toast: errorText(err), level: 'error' };
 }

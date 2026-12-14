@@ -721,6 +721,17 @@ async fn render(clip: ClipData, config: RenderConfig) -> Vec<RenderUpdate> {
     rx.try_iter().collect()
 }
 
+/// What the renderer said about keeping segments (#2006), in order.
+fn resumed_reports(updates: &[RenderUpdate]) -> Vec<bool> {
+    updates
+        .iter()
+        .filter_map(|u| match u {
+            RenderUpdate::Resumed(_, kept) => Some(*kept),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The finished clip's path, after checking the job ended with success and
 /// its percentage only ever rose.
 fn finished_clip(updates: &[RenderUpdate]) -> PathBuf {
@@ -777,7 +788,13 @@ async fn a_segmented_render_matches_the_one_piece_render() {
         ));
         one_piece(&ffmpeg, &clip, &config, &reference);
 
-        let clip_file = finished_clip(&render(clip, config).await);
+        let updates = render(clip, config).await;
+        assert_eq!(
+            resumed_reports(&updates),
+            vec![false],
+            "{name}: a fresh render keeps no segments"
+        );
+        let clip_file = finished_clip(&updates);
         let joined = frame_hashes(&ffmpeg, &clip_file);
         assert_eq!(joined.len(), FRAMES, "{name}");
         assert_eq!(joined, frame_hashes(&ffmpeg, &reference), "{name}");
@@ -868,7 +885,15 @@ async fn a_stopped_render_resumes_from_its_finished_segments() {
     std::fs::write(folder.dir.join("0001.partial.seg"), b"cut off").unwrap();
     drop(folder);
 
-    let clip_file = finished_clip(&render(clip, config.clone()).await);
+    let updates = render(clip, config.clone()).await;
+    // #2006: the renderer says it kept segments, for the log's figures.
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u, RenderUpdate::Resumed(_, true))),
+        "{updates:?}"
+    );
+    let clip_file = finished_clip(&updates);
     let joined = frame_hashes(&ffmpeg, &clip_file);
     let fake = frame_hashes(&ffmpeg, &segment_zero_copy(&ffmpeg, &other, &plan, &encode));
     let expected: Vec<String> = fake
@@ -1085,6 +1110,11 @@ async fn a_take_whose_last_frame_is_damaged_renders_in_one_piece() {
             .any(|u| matches!(u, RenderUpdate::Finished(_, true, _))),
         "{updates:?}"
     );
+    assert_eq!(
+        resumed_reports(&updates).last(),
+        Some(&false),
+        "{updates:?}"
+    );
     let clip_file = updates
         .iter()
         .find_map(|u| match u {
@@ -1094,6 +1124,57 @@ async fn a_take_whose_last_frame_is_damaged_renders_in_one_piece() {
         .expect("no output path");
     assert_eq!(frame_hashes(&ffmpeg, &clip_file).len(), FRAMES - 1);
     assert!(!export.join(SEGMENTS_DIR).exists());
+}
+
+/// A resume whose remaining segment comes out short renders in one piece:
+/// the kept segment is thrown away, so the last report says nothing is kept
+/// and the log times the whole take (#2006).
+#[tokio::test]
+#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+async fn a_resume_that_falls_back_to_one_piece_reports_no_kept_segments() {
+    let ffmpeg = real_ffmpeg();
+    let root = Scratch::new("segmented_resume_then_short");
+    let take = make_take(&ffmpeg, &root, false, false);
+    let last = take.join("all").join(format!("{:05}.bmp", FRAMES - 1));
+    std::fs::write(&last, b"BM broken").unwrap();
+    let export = root.join("export");
+    std::fs::create_dir_all(&export).unwrap();
+    let clip = clip_for(&take, None, false);
+    let config = config_for(&[&export], RenderCodec::ProRes422, &ffmpeg);
+
+    // What a stopped render left: segment 0 finished.
+    let job = job_for(clip.clone(), config.clone());
+    let (plan, folder) = claim(&job, &export).await;
+    let folder = folder.unwrap();
+    let encode = encode_settings(false, &config).unwrap();
+    let segment_zero = folder.segment_file(0);
+    let args: Vec<String> = SegmentArgs {
+        clip: &clip,
+        plan: &plan,
+        segment: plan.segments()[0],
+        encode: &encode,
+        threads: 2,
+        out_file: &segment_zero,
+    }
+    .to_args()
+    .into_iter()
+    .filter(|a| a != "-progress" && a != "pipe:1")
+    .collect();
+    ffmpeg_ok(&ffmpeg, &take, &args);
+    drop(folder);
+
+    let updates = render(clip, config).await;
+    assert_eq!(
+        resumed_reports(&updates),
+        vec![true, false],
+        "kept segment 0, then dropped it: {updates:?}"
+    );
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u, RenderUpdate::Finished(_, true, _))),
+        "{updates:?}"
+    );
 }
 
 // ── Several segments at once (#1512) ─────────────────────────────────────────
