@@ -1642,17 +1642,9 @@ pub async fn start_queued_render(
 ) -> Result<(), String> {
     let autosave = autosave_path();
     let send_list = || emit_jobs_snapshot(&app, &state.jobs);
-    let handoff = handoff == Some(true);
-    let Some((claim, config, starting)) = state
-        .claim_start_settled(handoff, &autosave, &send_list)
-        .await
-        .map_err(|e| {
-            if handoff {
-                state.handoff_refusal(e, clears_seen)
-            } else {
-                e
-            }
-        })?
+    let by = start::StartBy::from_command(handoff, clears_seen);
+    let Some((claim, config, starting)) =
+        state.claim_start_settled(by, &autosave, &send_list).await?
     else {
         return Ok(());
     };

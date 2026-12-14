@@ -38,7 +38,8 @@ pub(super) struct NewJobSettings {
     pub fps: u32,
 }
 
-/// What a scan changed, for the toast and the log.
+/// What a scan changed, for the toast and the log, and the Clear Queue count
+/// Render While Capturing's Start compares against (#2011).
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanMergeSummary {
     /// Take streams the scan found.

@@ -43,6 +43,31 @@ pub(super) enum StartClaim {
     WaitForStart { clears: usize },
 }
 
+/// Who asks for a Start: the Render tab's button (or Finish Clips), or Render
+/// While Capturing's hand-off with the Clear Queue count of the queue it just
+/// made (#2011).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartBy {
+    Plain,
+    Handoff { clears_seen: Option<usize> },
+}
+
+impl StartBy {
+    /// From `start_queued_render`'s arguments: `clears_seen` counts only for
+    /// a hand-off.
+    pub(super) fn from_command(handoff: Option<bool>, clears_seen: Option<usize>) -> Self {
+        if handoff == Some(true) {
+            StartBy::Handoff { clears_seen }
+        } else {
+            StartBy::Plain
+        }
+    }
+
+    fn is_handoff(self) -> bool {
+        matches!(self, StartBy::Handoff { .. })
+    }
+}
+
 /// A claimed run, from `claim_start_settled` (#1881 review). [`Self::commit`]
 /// it once the Start can no longer be refused; dropped without a commit (an
 /// error, an early return) it gives the run back, so no path can leave a
@@ -170,8 +195,29 @@ impl RenderManager {
     /// claimed run, with the guard that gives it back unless committed;
     /// `None` a running batch that took the clip. A list the guard empties
     /// takes the recovery file at `autosave` with it, and `send_list` sends
-    /// it to the page.
+    /// it to the page. A hand-off's refusal goes through
+    /// [`Self::handoff_refusal`], so a Clear Queue since its queue is said in
+    /// Clear Queue's words (#2011).
     pub(super) async fn claim_start_settled<'a>(
+        &'a self,
+        by: StartBy,
+        autosave: &'a Path,
+        send_list: &'a (dyn Fn() + Send + Sync),
+    ) -> Result<Option<(StartGuard<'a>, RenderConfig, usize)>, String> {
+        let claimed = self
+            .claim_settled(by.is_handoff(), autosave, send_list)
+            .await;
+        match by {
+            StartBy::Handoff { clears_seen } => {
+                claimed.map_err(|e| self.handoff_refusal(e, clears_seen))
+            }
+            StartBy::Plain => claimed,
+        }
+    }
+
+    /// [`Self::claim_start_settled`]'s loop, before a hand-off's refusal is
+    /// worded.
+    async fn claim_settled<'a>(
         &'a self,
         handoff: bool,
         autosave: &'a Path,
@@ -220,7 +266,8 @@ impl RenderManager {
     /// honoured after that (`clears_seen`, from the queue's summary) means the
     /// clear took the clip's row: that is Clear Queue's refusal in its own
     /// words, as when the clear lands during the Start, not "scan for takes
-    /// first" (#2011). Any other refusal is returned as it is.
+    /// first" (#2011), and writes an activity-log line saying the take is
+    /// kept. Any other refusal is returned as it is, with nothing logged.
     pub(super) fn handoff_refusal(&self, error: String, clears_seen: Option<usize>) -> String {
         let cleared_since =
             clears_seen.is_some_and(|seen| self.clears.load(Ordering::SeqCst) != seen);

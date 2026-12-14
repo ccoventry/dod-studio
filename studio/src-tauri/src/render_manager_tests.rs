@@ -1,6 +1,9 @@
 use super::autosave::fixtures::{autosave_job, session, settings};
 use super::autosave::mark_finished_in_autosave_to;
-use super::start::StartClaim;
+use super::start::{StartBy, StartClaim};
+
+/// A hand-off with no queue count, as the tests from before #2011 make it.
+const HANDOFF: StartBy = StartBy::Handoff { clears_seen: None };
 use super::*;
 use native::hlcr::autosave::{RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus};
 
@@ -1016,7 +1019,7 @@ async fn a_committed_claim_with_a_clear_pending_says_the_list_was_emptied_and_cl
     assert!(path.exists());
     let (sends, send_list) = counting_sender();
     let (claim, _, _) = manager
-        .claim_start_settled(false, &path, &send_list)
+        .claim_start_settled(StartBy::Plain, &path, &send_list)
         .await
         .expect("claims")
         .expect("a run");
@@ -1037,7 +1040,7 @@ async fn a_committed_claim_keeps_the_run() {
     let (manager, _dir, path) = recovered_manager("rm_1881_guard_commit");
     let (sends, send_list) = counting_sender();
     let (claim, _, _) = manager
-        .claim_start_settled(false, &path, &send_list)
+        .claim_start_settled(StartBy::Plain, &path, &send_list)
         .await
         .expect("claims")
         .expect("a run");
@@ -1054,7 +1057,7 @@ async fn a_claim_dropped_without_a_commit_gives_the_run_back() {
     let (manager, _dir, path) = recovered_manager("rm_1881_guard_drop");
     let (sends, send_list) = counting_sender();
     let claimed = manager
-        .claim_start_settled(false, &path, &send_list)
+        .claim_start_settled(StartBy::Plain, &path, &send_list)
         .await
         .expect("claims");
     assert!(manager.is_rendering.load(Ordering::SeqCst));
@@ -1078,7 +1081,7 @@ async fn a_claim_dropped_with_a_clear_pending_removes_its_recovery_file_and_conf
     assert!(path.exists());
     let (sends, send_list) = counting_sender();
     let claimed = manager
-        .claim_start_settled(false, &path, &send_list)
+        .claim_start_settled(StartBy::Plain, &path, &send_list)
         .await
         .expect("claims");
     manager.clear_or_defer(&path);
@@ -1322,6 +1325,78 @@ fn a_handoff_refused_for_another_reason_after_a_clear_keeps_its_refusal() {
     );
 }
 
+/// #2018 review: a queue made after a Clear Queue carries that clear, so a
+/// later "nothing queued" for another reason keeps its own words.
+#[test]
+fn a_queue_after_a_clear_carries_its_count_and_keeps_a_later_refusal() {
+    let (manager, _dir, path) = recovered_manager("rm_2011_clear_before_queue");
+    manager.clear_or_defer(&path);
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    assert_eq!(queued.clears, 1);
+    let nothing = crate::messages::NOTHING_QUEUED_TO_RENDER.to_string();
+    assert_eq!(
+        manager.handoff_refusal(nothing.clone(), Some(queued.clears)),
+        nothing
+    );
+}
+
+/// #2018 review: the clip's row went with a batch Clear Queue stopped, and
+/// the clear was honoured at that batch's end, before the clip's Start.
+#[test]
+fn a_handoff_whose_clip_went_with_a_cleared_batch_is_refused_as_cleared() {
+    let (manager, _dir, path) = recovered_manager("rm_2011_cleared_at_batch_end");
+    start(&manager, &path).expect("starts");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    manager.handles().cancel_rows_if_clearing();
+    end_batch(&manager, &path);
+    let refused = manager.claim_start(true).unwrap_err();
+    assert_eq!(
+        manager.handoff_refusal(refused, Some(queued.clears)),
+        crate::messages::RENDER_START_EMPTIED_BY_CLEAR
+    );
+}
+
+/// #2018 review: the Start the command runs words a hand-off's refusal, and
+/// only a hand-off's.
+#[tokio::test]
+async fn a_settled_handoff_start_after_a_clear_is_refused_as_cleared_and_a_plain_one_is_not() {
+    let (manager, _dir, path) = recovered_manager("rm_2011_settled");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    manager.clear_or_defer(&path);
+    let handoff = StartBy::Handoff {
+        clears_seen: Some(queued.clears),
+    };
+    assert_eq!(
+        manager
+            .claim_start_settled(handoff, &path, &|| {})
+            .await
+            .map(|claimed| claimed.is_some())
+            .unwrap_err(),
+        crate::messages::RENDER_START_EMPTIED_BY_CLEAR
+    );
+    assert_eq!(
+        manager
+            .claim_start_settled(StartBy::Plain, &path, &|| {})
+            .await
+            .map(|claimed| claimed.is_some())
+            .unwrap_err(),
+        crate::messages::NOTHING_QUEUED_TO_RENDER
+    );
+}
+
+#[test]
+fn only_a_handoff_start_carries_the_queue_s_clear_count() {
+    assert_eq!(StartBy::from_command(None, Some(3)), StartBy::Plain);
+    assert_eq!(StartBy::from_command(Some(false), Some(3)), StartBy::Plain);
+    assert_eq!(
+        StartBy::from_command(Some(true), Some(3)),
+        StartBy::Handoff {
+            clears_seen: Some(3)
+        }
+    );
+}
+
 #[test]
 fn a_plain_start_while_clear_queue_stops_the_batch_is_refused_as_already_running() {
     let (manager, _dir, path) = recovered_manager("rm_1881_plain_clearing");
@@ -1408,7 +1483,7 @@ async fn a_waiting_handoff_claims_the_run_itself_once_the_other_start_is_refused
         let (manager, path) = (manager.clone(), path.clone());
         async move {
             manager
-                .claim_start_settled(true, &path, &|| {})
+                .claim_start_settled(HANDOFF, &path, &|| {})
                 .await
                 .map(|claimed| claimed.is_some())
         }
@@ -1429,7 +1504,7 @@ async fn a_waiting_handoff_is_handed_off_once_the_other_start_passes_its_check()
         let (manager, path) = (manager.clone(), path.clone());
         async move {
             manager
-                .claim_start_settled(true, &path, &|| {})
+                .claim_start_settled(HANDOFF, &path, &|| {})
                 .await
                 .map(|claimed| claimed.is_some())
         }
@@ -1451,7 +1526,7 @@ async fn a_handoff_stops_waiting_after_the_limit_and_says_so() {
     // Bounded, so a wait that never gives up fails here instead of hanging.
     let refused = tokio::time::timeout(
         start::HANDOFF_WAIT_LIMIT * 2,
-        manager.claim_start_settled(true, &path, &|| {}),
+        manager.claim_start_settled(HANDOFF, &path, &|| {}),
     )
     .await
     .expect("gives up by itself")
@@ -1477,7 +1552,7 @@ async fn a_waiting_handoff_gets_the_clear_queue_refusal_when_the_list_is_cleared
         let (manager, path) = (manager.clone(), path.clone());
         async move {
             manager
-                .claim_start_settled(true, &path, &|| {})
+                .claim_start_settled(HANDOFF, &path, &|| {})
                 .await
                 .map(|claimed| claimed.is_some())
         }
@@ -1500,7 +1575,7 @@ async fn a_waiting_handoff_whose_row_was_cleared_is_refused_though_a_scan_added_
         let (manager, path) = (manager.clone(), path.clone());
         async move {
             manager
-                .claim_start_settled(true, &path, &|| {})
+                .claim_start_settled(HANDOFF, &path, &|| {})
                 .await
                 .map(|claimed| claimed.is_some())
         }
@@ -1535,7 +1610,7 @@ async fn a_waiting_handoff_whose_row_was_cleared_is_refused_and_a_new_batch_keep
         let (manager, path) = (manager.clone(), path.clone());
         async move {
             manager
-                .claim_start_settled(true, &path, &|| {})
+                .claim_start_settled(HANDOFF, &path, &|| {})
                 .await
                 .map(|claimed| claimed.is_some())
         }
