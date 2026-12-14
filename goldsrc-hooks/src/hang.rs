@@ -519,7 +519,7 @@ fn write_dump(dumper: Option<&Dumper>, kind: &DumpKind) {
 }
 
 /// Where the dumps go: `dumps\` in the hook log's folder
-/// (`%APPDATA%\dod-studio\logs\dumps\`, or under `DOD_STUDIO_LOG_DIR`), so
+/// (`<data folder>\logs\dumps\`, or under `DOD_STUDIO_LOG_DIR`), so
 /// the log line that names a dump and the dump travel together when the
 /// logs folder is zipped for a bug report.
 fn dump_dir() -> Option<std::path::PathBuf> {

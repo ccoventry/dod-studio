@@ -953,6 +953,15 @@ impl PatcherConfig {
         }
         cmd.args(["-programPath", &program_path_str, "-cmdLine", &cmd_line_str]);
         cmd.env("SteamAppId", "30");
+        // The hook's files (window layout, Demos tab state, players table,
+        // analyzer cache, frame times, its log) go in this Studio's own data
+        // folder rather than whatever `%APPDATA%` names, so a test Studio's
+        // game leaves the user's alone (#1923). HLAE hands its environment
+        // on to hl.exe, as it does `SteamAppId`.
+        cmd.env(
+            crate::shared::paths::HOOK_DATA_DIR_ENV,
+            crate::shared::paths::get_appdata_dir(),
+        );
 
         if let Some(parent) = std::path::Path::new(hlae_exe).parent() {
             cmd.current_dir(parent);

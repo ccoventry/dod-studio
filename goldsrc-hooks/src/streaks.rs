@@ -4,7 +4,7 @@
 //! ## Where the analysis comes from
 //!
 //! The analyzer cache Studio shares (`analysis::cache`, under
-//! `%APPDATA%\dod-studio\analyzer_cache`): a demo Studio's Demo Analyzer or
+//! `analyzer_cache` in the data folder, `data_folder`): a demo Studio's Demo Analyzer or
 //! Master Queue scan already read, or one shown here before, is there and
 //! takes a few milliseconds. Anything else is analysed by DoD Studio itself
 //! when it is running (its analysis pipe, `studio_pipe`), else here, on a thread of its own at
@@ -510,11 +510,10 @@ fn log(message: &str) {
     unsafe { crate::debug::report(&format!("streaks: {message}")) };
 }
 
-/// `%APPDATA%\dod-studio\analyzer_cache`, where Studio keeps it
-/// (`native::shared::paths::get_appdata_dir`, `dirs::config_dir()`).
+/// `analyzer_cache` in the data folder Studio passed (`data_folder`, #1923),
+/// where Studio keeps it (`native::shared::paths::get_appdata_dir`).
 pub fn cache_root() -> Option<PathBuf> {
-    std::env::var_os("APPDATA")
-        .map(|dir| PathBuf::from(dir).join("dod-studio").join("analyzer_cache"))
+    crate::data_folder::data_dir().map(|dir| dir.join("analyzer_cache"))
 }
 
 /// The analysis must not take frames from the game.
