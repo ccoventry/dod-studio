@@ -11,6 +11,7 @@ import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { previewIsStarting, watchPreviewCopies } from './copy_progress.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { confirmCutOffDemos } from './cut_off_demos.js';
 import { confirmMissingWads } from './missing_wads.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
@@ -283,6 +284,8 @@ window.addEventListener("DOMContentLoaded", () => {
       const highlights = allPreviewableStreaks(previewDemo);
       // A demo with no camera data plays as a frozen view (#920).
       if (!(await confirmNoCameraData([previewDemo], { preview: true }))) return;
+      // A demo cut off before its end plays none of it until repaired (#1983).
+      if (!(await confirmCutOffDemos([previewDemo.path], { preview: true }))) return;
       // A map missing a WAD file stops the game as it loads (#1592).
       if (!(await confirmMissingWads([previewDemo.path], hlPath))) return;
       // A game started with other launch settings is never sent the preview

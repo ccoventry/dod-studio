@@ -2140,11 +2140,22 @@ export async function cancelDemoRepair(path) {
 }
 
 // Whether a repair of the demo at `path` has a break to cut out, and every
-// map it recorded, read past the damage (#15): `{ repairable, maps }`.
+// map it recorded, read past the damage (#15): `{ repairable, maps,
+// no_directory }`, the last true for a file cut off before its end (#1983).
 export async function demoRepairable(path) {
   return invoke("demo_repairable", { path })
     .catch((err) => {
       console.error("IPC Execution Error (demo_repairable):", err);
+      throw err;
+    });
+}
+
+// Of `paths`, the demos cut off before their end (#1983): no directory, so
+// the game plays none of them until they are repaired.
+export async function demosWithoutDirectory(paths) {
+  return invoke("demos_without_directory", { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (demos_without_directory):", err);
       throw err;
     });
 }

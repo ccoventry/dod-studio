@@ -21,6 +21,7 @@
 //! is, and every live crash that taught it: `docs/goldsrc_demo_salvage.md`.
 
 mod bridge;
+mod directory;
 pub mod entity_carry;
 mod entity_count;
 mod frame_walk;
@@ -29,6 +30,7 @@ mod joins;
 mod snapshot;
 mod view_range;
 
+pub use directory::{lost_directory, lost_directory_with};
 pub use snapshot::JoinReport;
 
 use bridge::{BridgeError, BridgeHooks, Bridged};
@@ -183,7 +185,8 @@ impl RepairReport {
 /// What a repair came to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RepairOutcome {
-    /// The frames walk to the end: there is no hole to repair.
+    /// The frames walk to the end and the directory reads: there is no hole
+    /// to repair.
     NotDamaged,
     /// The repaired demo, which passed every check.
     Repaired {
@@ -360,22 +363,30 @@ pub struct FirstHole {
     pub byte_offset: u64,
     /// From there to the end of the frames.
     pub bytes_unread: u64,
+    /// The file has no directory ([`lost_directory`]): it was cut off before
+    /// its end, and the game plays none of it until it is repaired (#1983).
+    pub no_directory: bool,
 }
 
 /// The first hole in `bytes`, from the frame headers alone (no message is
 /// decoded, so this is about as fast as reading the file). `None` when the
-/// frames walk to the end, which is when [`repair_demo`] finds nothing to
-/// repair. Damage inside a frame whose header is intact is not a hole; the
-/// analyzer's tolerant parse (#811) still sees it.
+/// frames walk to the end and the directory reads, which is when
+/// [`repair_demo`] finds nothing to repair. A file without its directory has
+/// one where its frames stop, however few bytes are left after them (#1983):
+/// the game plays none of it, and a repair makes it play. Damage inside a
+/// frame whose header is intact is not a hole; the analyzer's tolerant parse
+/// (#811) still sees it.
 pub fn find_first_hole(bytes: &[u8]) -> Option<FirstHole> {
     let end = frame_walk::frames_end(bytes);
     let run = frame_walk::walk(bytes, frame_walk::DEMO_HEADER_SIZE, end, usize::MAX);
-    (run.cut < end.saturating_sub(bridge::END_SLACK_BYTES)).then(|| FirstHole {
+    let no_directory = lost_directory(bytes);
+    (no_directory || run.cut < end.saturating_sub(bridge::END_SLACK_BYTES)).then(|| FirstHole {
         after_secs: bridge::time_at_end(bytes, frame_walk::DEMO_HEADER_SIZE, run.cut)
             .or(run.last_time)
             .unwrap_or(0.0),
         byte_offset: run.cut as u64,
-        bytes_unread: (end - run.cut) as u64,
+        bytes_unread: end.saturating_sub(run.cut) as u64,
+        no_directory,
     })
 }
 

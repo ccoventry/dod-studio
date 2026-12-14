@@ -33,7 +33,9 @@ const R = STRINGS.REPAIR;
  * hears what the hint offers each time that changes: 'offered', 'cannot' (no
  * gap to cut out), 'split' (already repaired and split) or 'running' (a job
  * for this demo started or was joined), so the text around it can stop saying
- * "Repair" when there is nothing to press.
+ * "Repair" when there is nothing to press, and 'cut_off' in place of
+ * 'offered' for a file cut off before its end, which the game plays none of
+ * until it is repaired (#1983).
  *
  * One job runs per demo path (`jobs` below): every hint built for that path,
  * the row's and Highlight Details', shows its bar, and a redraw during the job
@@ -43,7 +45,9 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
   if (!isDamagedDemo(demo) || !handlers?.repair) return null;
   const hint = document.createElement('span');
   hint.className = 'multimap-hint damaged-repair-hint';
-  hint.append(jobButton(repairLabel, R.queueButtonTitle(clockFloor(demo.damage.read_up_to_secs)), demo, handlers.repair, hint));
+  const clock = clockFloor(demo.damage.read_up_to_secs);
+  const repairBtn = jobButton(repairLabel, R.queueButtonTitle(clock), demo, handlers.repair, hint);
+  hint.append(repairBtn);
   const own = demo.signon_maps || [];
   let maps = repairMaps(own, repairable.lastMaps(demo.path));
   let both = false;
@@ -60,8 +64,12 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
     }
     const done = isAlreadySplit(split);
     const offered = offersRepair(demo, canRepair);
+    // A file cut off before its end doesn't play up to its damage: the game
+    // plays none of it until it is repaired (#1983).
+    const cutOff = offered && repairable.lastCutOff?.(demo.path) === true;
+    repairBtn.title = cutOff ? R.queueButtonTitleCutOff(clock) : R.queueButtonTitle(clock);
     hint.hidden = done || !offered;
-    onOffer(done ? 'split' : offered ? 'offered' : 'cannot');
+    onOffer(done ? 'split' : cutOff ? 'cut_off' : offered ? 'offered' : 'cannot');
   };
   // A job's end can change the answer (a repair that found nothing to cut out).
   hint.refresh = () => { canRepair = repairable.last(demo.path); show(); };

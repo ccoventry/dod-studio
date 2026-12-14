@@ -18,6 +18,7 @@ import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { leaveOutOfReview } from './missing_wads.js';
+import { leaveCutOffOutOfReview } from './cut_off_demos.js';
 import { fileNameOf } from './path_display.js';
 
 // The game's REVIEW_END reason when a demo did not load in three minutes and
@@ -65,12 +66,15 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
+ *  - leaveOutCutOff(paths): cut_off_demos.js's, resolving to the paths cut
+ *    off before their end, which the game can't play (#1983), said and
+ *    logged there
  * Returns `{ startReview, isReviewing }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
  * game may still send answers for highlights in the queue, or a review that
  * was clicked is on its way to it (#1963).
  */
-export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
+export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, leaveOutCutOff = leaveCutOffOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
   if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false };
   let answers = 0;
@@ -205,9 +209,13 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       // A demo whose map is missing a WAD file stops the game as it loads
       // (#1592): left out, with a line saying which, before the game is sent
       // anything.
-      const noWads = await leaveOutMissingWads([...new Set(highlights.map((h) => h.demo))], getGamePath());
-      if (noWads.size > 0) {
-        keptPaths = keptPaths.filter((p) => !noWads.has(p));
+      const reviewedPaths = [...new Set(highlights.map((h) => h.demo))];
+      const noWads = await leaveOutMissingWads(reviewedPaths, getGamePath());
+      // A demo cut off before its end has no directory, so the game plays
+      // none of it (#1983): left out the same way.
+      const cutOff = await leaveOutCutOff(reviewedPaths.filter((p) => !noWads.has(p)));
+      if (noWads.size > 0 || cutOff.size > 0) {
+        keptPaths = keptPaths.filter((p) => !noWads.has(p) && !cutOff.has(p));
         ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));
         if (highlights.length === 0) return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;
       }

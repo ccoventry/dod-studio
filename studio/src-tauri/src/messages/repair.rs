@@ -15,6 +15,14 @@ pub fn damaged_scan_ended(found: usize, took: &str, cancelled: bool) -> String {
     format!("[repair] damaged-demo search {how} in {took}: {found} damaged demo(s) found")
 }
 
+/// The check for demos cut off before their end (#1983), once it has read
+/// every directory. The paths found are the frontend's to name.
+pub fn cut_off_check_ended(checked: usize, found: usize, took: &str) -> String {
+    format!(
+        "[repair] checked {checked} demo(s) for a missing directory in {took}: {found} cut off before their end"
+    )
+}
+
 pub fn repair_started(path: &str) -> String {
     format!("[repair] started: {path}")
 }

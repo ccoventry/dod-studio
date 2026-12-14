@@ -400,6 +400,7 @@ pub fn run() {
             demo_repair_manager::repair_demo_cmd,
             demo_repair_manager::cancel_demo_repair,
             demo_repair_manager::demo_repairable,
+            demo_repair_manager::demos_without_directory,
             protocol47_convert_manager::find_protocol47_demos_cmd,
             protocol47_convert_manager::cancel_protocol47_scan,
             protocol47_convert_manager::cancel_protocol47_run,

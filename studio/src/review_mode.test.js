@@ -8,6 +8,8 @@ vi.mock('./ipc_bridge.js', () => ({
   startHighlightReview: vi.fn(),
   stopHighlightReview: vi.fn(() => Promise.resolve()),
   checkRunningGame: vi.fn(() => Promise.resolve({ state: "none" })),
+  demosWithoutDirectory: vi.fn(() => Promise.resolve([])),
+  logFrontendEvent: vi.fn(),
 }));
 vi.mock('./running_game_guard.js', () => ({ closeGameWithOtherSettings: vi.fn() }));
 vi.mock('./steam_guard.js', () => ({ ensureSteamReady: vi.fn(() => Promise.resolve(true)) }));
@@ -192,7 +194,7 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
   const streak = () => ({ player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] });
   const demos = () => ['a.dem', 'b.dem'].map((name) => ({ path: `C:/demos/${name}`, name, streaks: [streak()] }));
 
-  async function review(leaveOutMissingWads) {
+  async function review(leaveOutMissingWads, leaveOutCutOff = async () => new Set()) {
     const { startHighlightReview } = await import('./ipc_bridge.js');
     startHighlightReview.mockReset();
     startHighlightReview.mockResolvedValue({ count: 1, launched: true });
@@ -201,7 +203,7 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
     const button = { addEventListener: vi.fn(), disabled: false };
     globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
     const { startReview } = initReviewMode({
-      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => 'C:/g/hl.exe', leaveOutMissingWads,
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => 'C:/g/hl.exe', leaveOutMissingWads, leaveOutCutOff,
     });
     const result = await startReview(list.map((d) => d.path), { covers: 'all' });
     return { result, sent: startHighlightReview.mock.calls[0]?.[0] };
@@ -219,6 +221,16 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
     const { sent, result } = await review(async () => new Set(['C:/demos/a.dem', 'C:/demos/b.dem']));
     expect(sent).toBeUndefined();
     expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
+  });
+
+  it('leaves out a demo cut off before its end, asking only about the rest (#1983)', async () => {
+    const cutOff = vi.fn(async () => new Set(['C:/demos/b.dem']));
+    const { sent, result } = await review(async () => new Set(['C:/demos/a.dem']), cutOff);
+    expect(cutOff).toHaveBeenCalledWith(['C:/demos/b.dem']);
+    expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
+    expect(sent).toBeUndefined();
+    const { sent: rest } = await review(async () => new Set(), async () => new Set(['C:/demos/a.dem']));
+    expect(rest.map((h) => h.demo)).toEqual(['C:/demos/b.dem']);
   });
 });
 

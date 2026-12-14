@@ -8,6 +8,7 @@ import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { confirmCutOffDemos } from './cut_off_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial } from './batch_serial.js';
 import { showToast } from './toast.js';
@@ -1288,6 +1289,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // data captures a frozen view (#920).
       const picked = (state.currentScannedDemos || []).filter((d) => (d.streaks || []).some((s) => s.selected === true));
       if (!(await confirmNoCameraData(picked))) return;
+      if (!(await confirmCutOffDemos(pickedPaths))) return; // no directory: the game plays none of it (#1983)
 
       precheck.step('paths');
       const activePayload = buildCapturePayload(state);

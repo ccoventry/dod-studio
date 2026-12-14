@@ -6,7 +6,10 @@
 // The Master Queue and the Demo Analyzer ask before they offer Repair; until
 // the answer is in, or when the check fails, they offer it. Split stays greyed
 // out on a damaged demo either way (the split parses the whole demo and stops
-// at the damage too); only its reason follows the answer.
+// at the damage too); only its reason follows the answer. A file cut off
+// before its end has lost its directory and is always repairable; the answer
+// says so (`no_directory`, #1983), since the game plays none of such a file,
+// not just the part after the damage.
 //
 // The same read lists every map the demo recorded, by the byte scan the
 // Demo Auditor's Damaged Demos tab uses: the analyzer's own list stops at the
@@ -73,10 +76,11 @@ export function repairMaps(own, scanned) {
  *   ask(path) resolves native's `{ repairable, maps }`; now() the clock in
  *   ms (tests); log(line) where a damaged demo found unrepairable, or with
  *   maps past its damage, is said, once per path each.
- * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own) }}
+ * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path) }}
  *   `last`/`check`/`remember` as cached_check.js's, the answer a boolean
  *   (null while unknown); `lastMaps`/`checkMaps` the scan's map list (null
- *   while unknown) from the same call. `checkMaps` logs, once per path, when
+ *   while unknown) from the same call; `lastCutOff` whether the same call
+ *   found the file cut off before its end (#1983). `checkMaps` logs, once per path, when
  *   the list turns `own`'s one map into several, since that adds Repair &
  *   Split.
  */
@@ -94,16 +98,28 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
       const answer = await ask(path);
       if (typeof answer?.repairable !== 'boolean') throw new Error('no answer');
       if (answer.repairable === false) logOnce(`cannot:${path}`, STRINGS.REPAIR.cannotRepairLog(path));
-      return { repairable: answer.repairable, maps: Array.isArray(answer.maps) ? answer.maps : [] };
+      return {
+        repairable: answer.repairable,
+        maps: Array.isArray(answer.maps) ? answer.maps : [],
+        cutOff: answer.no_directory === true,
+      };
     },
   });
   const repairableOf = (answer) => answer?.repairable ?? null;
   return {
     last: (path) => repairableOf(inner.last(path)),
     check: (path) => inner.check(path).then(repairableOf),
-    // A repair's own verdict keeps the maps the scan found.
-    remember: (path, repairable) => inner.remember(path, { repairable, maps: inner.last(path)?.maps ?? [] }),
+    // A repair's own verdict keeps the maps the scan found; one that found
+    // nothing to repair means the file has its directory after all.
+    remember: (path, repairable) => inner.remember(path, {
+      repairable,
+      maps: inner.last(path)?.maps ?? [],
+      cutOff: repairable !== false && inner.last(path)?.cutOff === true,
+    }),
     lastMaps: (path) => inner.last(path)?.maps ?? null,
+    // Cut off before its end, with no directory (#1983): the game plays
+    // none of it until it is repaired. False while unknown.
+    lastCutOff: (path) => inner.last(path)?.cutOff === true,
     checkMaps: (path, own = []) => inner.check(path).then((answer) => {
       const maps = answer?.maps ?? null;
       const mine = Array.isArray(own) ? own : [];

@@ -7,7 +7,13 @@ const DETAIL_OFFER = {
   cannot: " Repair can't fix this damage.",
   split: ' Its repair is already split next to it.',
   running: ' Repairing...',
+  // A file cut off before its end (#1983): the game plays none of it.
+  cut_off: " The file was cut off there and lost its directory, so the game can't play any of it until it is repaired.",
 };
+
+// Why the game can't play a demo cut off before its end (#1983), for the asks
+// before a batch, a preview or a review.
+const CUT_OFF_WHY = "the end of the file is missing, and with it the directory the game reads first, so the game loads none of it. Repair writes a new directory after the last whole frame: the row's Damaged · Repair in the Master Demo Queue, or Damaged Demos in the Demo Auditor.";
 
 export const REPAIR_STRINGS = {
   // ── Demo Auditor pane + auditor_pane.js ──────────────────────────────────
@@ -71,6 +77,9 @@ export const REPAIR_STRINGS = {
     COL_RESULT: 'Repair',
     BREAKS_TITLE: 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.',
     breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
+    // A file cut off before its end (#1983): told apart from a gap.
+    cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread, no directory)`,
+    CUT_OFF_TITLE: "The file was cut off here, before its end, and lost the directory the game reads first: the game plays none of it until it is repaired. Repair writes a new directory after the last whole frame.",
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
     found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
@@ -104,6 +113,17 @@ export const REPAIR_STRINGS = {
     // The Master Queue's row button (queue_repair.js).
     QUEUE_BUTTON: 'Damaged · Repair',
     queueButtonTitle: (clock) => `This demo is damaged at ${clock} on the playback clock: it plays, and its highlights cover it, up to there. Repair cuts the damage out and swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
+    queueButtonTitleCutOff: (clock) => `This demo was cut off at ${clock} on the playback clock and lost its directory, so the game can't play any of it until it is repaired. Repair writes a new directory after its last whole frame and swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
+    // Before a batch, a preview or a review (cut_off_demos.js, #1983).
+    cutOffBatchTitle: (count) => `${count} demo${count === 1 ? ' was' : 's were'} cut off before ${count === 1 ? 'its' : 'their'} end`,
+    cutOffBatchMessage: (count) => `The game can't play ${count === 1 ? 'this demo' : 'these demos'}: ${CUT_OFF_WHY} ${count === 1 ? 'Its clips' : 'Their clips'} would come out with no frames. Start the batch anyway?`,
+    CUT_OFF_PREVIEW_TITLE: 'This demo was cut off before its end',
+    CUT_OFF_PREVIEW_MESSAGE: `The game can't play it: ${CUT_OFF_WHY} Launch it anyway?`,
+    CUT_OFF_DETAIL: "No directory: the game can't play it until it is repaired",
+    CUT_OFF_START_ANYWAY: 'Start anyway',
+    CUT_OFF_PREVIEW_ANYWAY: 'Launch anyway',
+    cutOffReviewLeftOut: (names) => `Left out of the review: ${names.join(', ')} ${names.length === 1 ? 'was' : 'were'} cut off before ${names.length === 1 ? 'its' : 'their'} end, so the game can't play ${names.length === 1 ? 'it' : 'them'} until repaired (Damaged · Repair in the Master Demo Queue, or Damaged Demos).`,
+    cutOffAskedLog: (what, names, goAhead) => `[repair] before ${what}: cut off before their end, the game can't play them: ${names.join(', ')}; ${goAhead ? 'went ahead anyway' : 'not started'}`,
     queueHead: (name) => `Repairing ${name}`,
     QUEUE_ADDING: 'adding the repaired demo to the queue',
     queueDoneLine: (elapsed) => `Done in ${elapsed}: repaired 1 demo`,

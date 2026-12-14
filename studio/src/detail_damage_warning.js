@@ -69,7 +69,7 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
         text.textContent = numbers
           ? R.detailPartDamaged(numbers[index], count, name, clock, offer)
           : R.detailDamaged(clock, offer);
-        note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), offer === 'offered') : '';
+        note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), offer === 'offered' || offer === 'cut_off') : '';
       };
       say('offered');
       const hint = damagedRepairHint(demo, getHandlers(), { repairLabel: R.DETAIL_REPAIR_BUTTON, onOffer: say });

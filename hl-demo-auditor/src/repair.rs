@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use analysis::repair::{
-    FirstHole, Refusal, RepairHooks, RepairOutcome, RepairReport, find_first_hole, repair_demo,
+    FirstHole, Refusal, RepairHooks, RepairOutcome, RepairReport, find_first_hole,
+    lost_directory_with, repair_demo,
 };
 
 use crate::walk::scan_dir;
@@ -161,6 +162,23 @@ pub fn is_repairable(bytes: &[u8]) -> bool {
     find_first_hole(bytes).is_some()
 }
 
+/// Whether the demo at `path` has lost its directory
+/// ([`analysis::repair::lost_directory`]): a file cut off before its end,
+/// which the game plays none of until it is repaired (#1983). Reads the
+/// header and the directory only, a few hundred bytes, so a batch can ask it
+/// of every demo it plays.
+///
+/// # Errors
+/// When the file can't be opened.
+pub fn lost_directory_in(path: &Path) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    Ok(lost_directory_with(len, &mut |at, buf| {
+        file.seek(SeekFrom::Start(at)).is_ok() && file.read_exact(buf).is_ok()
+    }))
+}
+
 /// Every demo with a hole in `folder` (and its subfolders when `recursive`),
 /// sorted by path. Repairs this module wrote are skipped. `progress(done,
 /// total, demo)` is called before each demo is read; `cancel` stops the
@@ -301,6 +319,35 @@ mod tests {
     fn only_a_demo_with_a_hole_is_repairable() {
         assert!(is_repairable(&damaged_fixture()));
         assert!(!is_repairable(&fixture()));
+    }
+
+    /// The fixture cut off right after a whole frame (#1983): its frames
+    /// walk to the end, but its directory went with the end of the file.
+    fn cut_on_a_frame_edge() -> Vec<u8> {
+        let whole = fixture();
+        // Cut anywhere, the hole starts at the frame the cut went through.
+        let edge = find_first_hole(&whole[..whole.len() / 2])
+            .expect("a hole")
+            .byte_offset as usize;
+        whole[..edge].to_vec()
+    }
+
+    #[test]
+    fn a_demo_cut_off_with_nothing_left_over_is_repairable_and_says_why() {
+        let cut = cut_on_a_frame_edge();
+        assert!(is_repairable(&cut));
+        let dir = temp_dir("cut");
+        let demo = dir.join("cut.dem");
+        fs::write(&demo, &cut).unwrap();
+        fs::write(dir.join("fine.dem"), fixture()).unwrap();
+        assert!(lost_directory_in(&demo).unwrap());
+        assert!(!lost_directory_in(&dir.join("fine.dem")).unwrap());
+        assert!(lost_directory_in(&dir.join("gone.dem")).is_err());
+        let cancel = AtomicBool::new(false);
+        let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].first_hole.no_directory);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
