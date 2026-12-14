@@ -396,6 +396,8 @@ export const RENDER_STRINGS = {
     OPEN_EXPORT_FOLDER: 'Open export folder',
     FAILED_STATUS: 'Could not finish the clips — the takes are still there for the Render tab.',
     failedToast: (err) => `Could not finish the clips automatically: ${err}. The takes are still on disk; render them from the Render tab.`,
+    CLEARED_STATUS: 'Clips not finished: Clear Queue emptied the list. The takes are kept.',
+    CLEARED_TOAST: "The clips weren't finished because Clear Queue emptied the list. The takes are kept: Scan for Takes to render them later.",
     NOTHING_FOUND: 'No clips to finish: the Render tab found no takes it can use in this batch.',
     SKIPPED_CANCELLED: 'The batch was cancelled, so its clips were not finished. Render the takes from the Render tab if you want them.',
     SKIPPED_STOPPED: 'The batch was stopped before it finished, so its clips were not finished. Render the takes from the Render tab if you want them.',
