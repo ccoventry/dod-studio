@@ -935,7 +935,8 @@ export async function queueRenderBatch(payload) {
   // payload must match RenderBatchPayload:
   //   { render_directories, codec, custom_codec_args?, fps, ffmpeg_path? (a fallback only: Settings' is read at Start, #1658), export_directories, max_concurrent_renders }
   // Merges the scan into the queue (#772) and resolves to what changed:
-  //   { total, added, refreshed, kept, gone, gone_queued } (ScanMergeSummary).
+  //   { total, added, refreshed, kept, gone, gone_queued, clears } (ScanMergeSummary);
+  //   `clears` is for Render While Capturing's Start (#2011).
   return invoke("queue_render_batch", { payload: payload })
     .catch((err) => {
       console.error("IPC Execution Error (queue_render_batch):", err);
@@ -945,9 +946,11 @@ export async function queueRenderBatch(payload) {
 
 /** Starts the batch: every Queued row renders (#70). `handoff` (#1868) is
  *  Render While Capturing's: a batch that already runs takes the clip, which
- *  is no error; any other Start while one runs is refused. */
-export async function startQueuedRender({ handoff = false } = {}) {
-  return invoke("start_queued_render", { handoff })
+ *  is no error; any other Start while one runs is refused. `clearsSeen` is
+ *  the `clears` of the queue's summary the hand-off just made, so a Clear
+ *  Queue since then is refused in its own words (#2011). */
+export async function startQueuedRender({ handoff = false, clearsSeen = null } = {}) {
+  return invoke("start_queued_render", { handoff, clearsSeen })
     .catch((err) => {
       console.error("IPC Execution Error (start_queued_render):", err);
       throw err;

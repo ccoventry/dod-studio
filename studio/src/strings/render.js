@@ -484,6 +484,8 @@ export const RENDER_STRINGS = {
     stoppedToast: (clip, reason) =>
       `The batch stopped before clip ${clip}: ${reason}. The clips recorded so far are kept.`,
     renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
+    CLIP_RENDER_CLEARED:
+        "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {

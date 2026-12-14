@@ -670,6 +670,12 @@ pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) 
     } else {
         msg::segments_reused(&segment_ranges(&finished), finished.len(), segments.len())
     };
+    // The log's footage and speed ratio leave out a render that kept
+    // segments (#2006): this is the one place that knows it did.
+    job.send(RenderUpdate::Resumed(
+        job.job_id.clone(),
+        !finished.is_empty(),
+    ));
     let mut threads = SegmentThreads::new(
         super::available_threads(),
         job.config.max_concurrent_renders,
@@ -709,6 +715,8 @@ pub(super) async fn run_segmented(job: &RenderJob, render: SegmentedRender<'_>) 
                 segments[index].frames,
             ));
             render.folder.remove_for(job, msg::SEGMENTS_SHORT).await;
+            // The take now renders in one piece: all of it is timed.
+            job.send(RenderUpdate::Resumed(job.job_id.clone(), false));
             SegmentedEnd::RenderWhole
         }
         Some((_, Step::Ended(end))) => {
