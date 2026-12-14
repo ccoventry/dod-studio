@@ -185,8 +185,9 @@ pub fn kill_pid(pid: u32) {
         .ok();
 }
 
-/// Every running game with its image path and command line, which say what
-/// it was launched with (#666). Those are read for the games alone: reading
+/// Every running game with its image path, command line and environment,
+/// which say what it was launched with (#666; the environment carries the
+/// hook's data folder, #1923). Those are read for the games alone: reading
 /// them opens each process, which is not worth doing for every one.
 pub fn running_games() -> Vec<crate::patch::launch_settings::RunningGame> {
     launches_of(&[GAME_EXE])
@@ -208,7 +209,8 @@ pub(crate) fn launches_of(names: &[&str]) -> Vec<crate::patch::launch_settings::
         true,
         ProcessRefreshKind::nothing()
             .with_exe(UpdateKind::Always)
-            .with_cmd(UpdateKind::Always),
+            .with_cmd(UpdateKind::Always)
+            .with_environ(UpdateKind::Always),
     );
     pids.iter()
         .filter_map(|pid| sys.process(*pid))
@@ -223,6 +225,7 @@ pub(crate) fn launches_of(names: &[&str]) -> Vec<crate::patch::launch_settings::
             // Read by `launch_settings::check_running_game`, only when Studio
             // launches with a hook DLL.
             hook: Default::default(),
+            data_dir: crate::patch::launch_settings::hook_data_dir_in(p.environ()),
         })
         .collect()
 }
