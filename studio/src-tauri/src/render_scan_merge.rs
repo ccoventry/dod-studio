@@ -65,6 +65,9 @@ pub struct ScanMergeSummary {
     /// The Clear Queues honoured when these rows went in, so Render While
     /// Capturing's Start can tell that one since took its clip (#2011).
     pub clears: usize,
+    /// The batches ended when these rows went in, so Render While
+    /// Capturing's Start can tell that one since rendered its clip (#2024).
+    pub batches_ended: usize,
 }
 
 /// A row's identity across scans: its take folder and the stream of that
@@ -244,6 +247,7 @@ impl RenderManager {
         let (merged, mut summary) =
             merge_scan(guard.clone(), scanned, gone_folders, settings, &mut next_id);
         summary.clears = self.clears.load(Ordering::SeqCst);
+        summary.batches_ended = self.batches_ended.load(Ordering::SeqCst);
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
         if !guard.is_empty() {

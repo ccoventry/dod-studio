@@ -368,6 +368,10 @@ pub struct RenderManager {
     /// at a Start's commit or refusal), counted under `jobs`, so a hand-off
     /// that waited says why its row is gone (`render_start.rs`).
     clears: Arc<AtomicUsize>,
+    /// Every batch that ended (`end_batch_if_idle`), counted under `jobs`, so
+    /// a hand-off that finds nothing queued can tell that a batch which has
+    /// since ended took its clip (#2024).
+    batches_ended: Arc<AtomicUsize>,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     /// Persisted so Start can run the existing job list again (after a
@@ -422,6 +426,7 @@ struct SchedulerHandles {
     is_rendering: Arc<AtomicBool>,
     clearing: Arc<AtomicBool>,
     clears: Arc<AtomicUsize>,
+    batches_ended: Arc<AtomicUsize>,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     export_reservations: Arc<Mutex<HashMap<PathBuf, u64>>>,
@@ -485,6 +490,7 @@ impl RenderManager {
             starting: AtomicBool::new(false),
             clearing: Arc::new(AtomicBool::new(false)),
             clears: Arc::new(AtomicUsize::new(0)),
+            batches_ended: Arc::new(AtomicUsize::new(0)),
             wake_lock: Arc::new(Mutex::new(None)),
             render_session: Arc::new(Mutex::new(None)),
             last_config: Arc::new(Mutex::new(None)),
@@ -746,6 +752,7 @@ impl RenderManager {
             is_rendering: self.is_rendering.clone(),
             clearing: self.clearing.clone(),
             clears: self.clears.clone(),
+            batches_ended: self.batches_ended.clone(),
             wake_lock: self.wake_lock.clone(),
             render_session: self.render_session.clone(),
             export_reservations: self.export_reservations.clone(),
@@ -1337,6 +1344,7 @@ impl SchedulerHandles {
             log_markdown(crate::messages::render::CLEAR_QUEUE_EMPTIED);
         }
         self.is_rendering.store(false, Ordering::SeqCst);
+        self.batches_ended.fetch_add(1, Ordering::SeqCst);
         lock_or_recover(&STREAM_TAG_FAILURES).clear();
         true
     }
@@ -1642,17 +1650,20 @@ fn first_wave_pieces(
 /// Clear Queue stops the batch (#1881, `claim_start`). Any other Start while
 /// a batch runs is refused. `clears_seen` is the `clears` of the queue's
 /// summary, so a Clear Queue that took the clip just before this Start is
-/// refused in its own words too (#2011, `handoff_refusal`).
+/// refused in its own words too (#2011, `handoff_refusal`). `ends_seen` is
+/// its `batches_ended`, so a batch that took the clip and ended before this
+/// Start is no failure (#2024).
 #[tauri::command]
 pub async fn start_queued_render(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
     handoff: Option<bool>,
     clears_seen: Option<usize>,
+    ends_seen: Option<usize>,
 ) -> Result<(), String> {
     let autosave = autosave_path();
     let send_list = || emit_jobs_snapshot(&app, &state.jobs);
-    let by = start::StartBy::from_command(handoff, clears_seen);
+    let by = start::StartBy::from_command(handoff, clears_seen, ends_seen);
     let Some((claim, config, starting)) =
         state.claim_start_settled(by, &autosave, &send_list).await?
     else {

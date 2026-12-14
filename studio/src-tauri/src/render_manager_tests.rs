@@ -3,7 +3,10 @@ use super::autosave::mark_finished_in_autosave_to;
 use super::start::{StartBy, StartClaim};
 
 /// A hand-off with no queue count, as the tests from before #2011 make it.
-const HANDOFF: StartBy = StartBy::Handoff { clears_seen: None };
+const HANDOFF: StartBy = StartBy::Handoff {
+    clears_seen: None,
+    ends_seen: None,
+};
 use super::*;
 use native::hlcr::autosave::{RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus};
 
@@ -1241,6 +1244,7 @@ async fn a_settled_handoff_start_after_a_clear_is_refused_as_cleared_and_a_plain
     manager.clear_or_defer(&path);
     let handoff = StartBy::Handoff {
         clears_seen: Some(queued.clears),
+        ends_seen: Some(queued.batches_ended),
     };
     assert_eq!(
         manager
@@ -1262,12 +1266,19 @@ async fn a_settled_handoff_start_after_a_clear_is_refused_as_cleared_and_a_plain
 
 #[test]
 fn only_a_handoff_start_carries_the_queue_s_clear_count() {
-    assert_eq!(StartBy::from_command(None, Some(3)), StartBy::Plain);
-    assert_eq!(StartBy::from_command(Some(false), Some(3)), StartBy::Plain);
     assert_eq!(
-        StartBy::from_command(Some(true), Some(3)),
+        StartBy::from_command(None, Some(3), Some(1)),
+        StartBy::Plain
+    );
+    assert_eq!(
+        StartBy::from_command(Some(false), Some(3), Some(1)),
+        StartBy::Plain
+    );
+    assert_eq!(
+        StartBy::from_command(Some(true), Some(3), Some(1)),
         StartBy::Handoff {
-            clears_seen: Some(3)
+            clears_seen: Some(3),
+            ends_seen: Some(1)
         }
     );
 }
@@ -1820,4 +1831,72 @@ fn a_saved_row_keeps_its_batch_rate_through_a_recovery() {
     );
     let rows = recovered_jobs(&saved(&path));
     assert_eq!(rows[0].take_fps, Some(120));
+}
+
+// ── A clip a running batch rendered before its hand-off arrived (#2024) ──────
+
+/// Render While Capturing queues a clip while a batch runs; the batch renders
+/// it (a plain copy takes milliseconds) and ends before the clip's own Start
+/// comes. That Start finds nothing queued, which is no failure.
+#[tokio::test]
+async fn a_handoff_whose_clip_an_ended_batch_rendered_is_no_failure() {
+    let (manager, _dir, path) = recovered_manager("rm_2024_ended_batch");
+    start(&manager, &path).expect("starts");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    set_status(&manager, 'b', "Finished");
+    set_status(&manager, 'c', "Finished");
+    end_batch(&manager, &path);
+    let handoff = StartBy::Handoff {
+        clears_seen: Some(queued.clears),
+        ends_seen: Some(queued.batches_ended),
+    };
+    let claimed = manager
+        .claim_start_settled(handoff, &path, &|| {})
+        .await
+        .expect("not reported as a failure");
+    assert!(claimed.is_none(), "nothing to start, nothing claimed");
+    assert!(!manager.is_rendering.load(Ordering::SeqCst));
+}
+
+/// #2024: with no batch ended since its queue, a hand-off that finds nothing
+/// queued keeps today's refusal, and a Clear Queue since its queue keeps
+/// Clear Queue's, even when a batch ended too.
+#[tokio::test]
+async fn a_handoff_with_no_batch_ended_since_its_queue_keeps_its_refusal() {
+    let (manager, _dir, path) = recovered_manager("rm_2024_not_ended");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    set_status(&manager, 'b', "Cancelled");
+    set_status(&manager, 'c', "Cancelled");
+    let handoff = StartBy::Handoff {
+        clears_seen: Some(queued.clears),
+        ends_seen: Some(queued.batches_ended),
+    };
+    assert_eq!(
+        manager
+            .claim_start_settled(handoff, &path, &|| {})
+            .await
+            .map(|claimed| claimed.is_some())
+            .unwrap_err(),
+        crate::messages::NOTHING_QUEUED_TO_RENDER
+    );
+
+    let (manager, _dir, path) = recovered_manager("rm_2024_cleared");
+    start(&manager, &path).expect("starts");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    manager.clear_or_defer(&path);
+    set_status(&manager, 'b', "Cancelled");
+    set_status(&manager, 'c', "Cancelled");
+    end_batch(&manager, &path);
+    let handoff = StartBy::Handoff {
+        clears_seen: Some(queued.clears),
+        ends_seen: Some(queued.batches_ended),
+    };
+    assert_eq!(
+        manager
+            .claim_start_settled(handoff, &path, &|| {})
+            .await
+            .map(|claimed| claimed.is_some())
+            .unwrap_err(),
+        crate::messages::RENDER_START_EMPTIED_BY_CLEAR
+    );
 }

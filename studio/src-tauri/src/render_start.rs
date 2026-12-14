@@ -44,20 +44,30 @@ pub(super) enum StartClaim {
 }
 
 /// Who asks for a Start: the Render tab's button (or Finish Clips), or Render
-/// While Capturing's hand-off with the Clear Queue count of the queue it just
-/// made (#2011).
+/// While Capturing's hand-off with the Clear Queue count (#2011) and the
+/// batches-ended count (#2024) of the queue it just made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartBy {
     Plain,
-    Handoff { clears_seen: Option<usize> },
+    Handoff {
+        clears_seen: Option<usize>,
+        ends_seen: Option<usize>,
+    },
 }
 
 impl StartBy {
-    /// From `start_queued_render`'s arguments: `clears_seen` counts only for
-    /// a hand-off.
-    pub(super) fn from_command(handoff: Option<bool>, clears_seen: Option<usize>) -> Self {
+    /// From `start_queued_render`'s arguments: the counts count only for a
+    /// hand-off.
+    pub(super) fn from_command(
+        handoff: Option<bool>,
+        clears_seen: Option<usize>,
+        ends_seen: Option<usize>,
+    ) -> Self {
         if handoff == Some(true) {
-            StartBy::Handoff { clears_seen }
+            StartBy::Handoff {
+                clears_seen,
+                ends_seen,
+            }
         } else {
             StartBy::Plain
         }
@@ -208,9 +218,13 @@ impl RenderManager {
             .claim_settled(by.is_handoff(), autosave, send_list)
             .await;
         match by {
-            StartBy::Handoff { clears_seen } => {
-                claimed.map_err(|e| self.handoff_refusal(e, clears_seen))
-            }
+            StartBy::Handoff {
+                clears_seen,
+                ends_seen,
+            } => match claimed {
+                Err(e) if self.taken_by_ended_batch(&e, clears_seen, ends_seen) => Ok(None),
+                claimed => claimed.map_err(|e| self.handoff_refusal(e, clears_seen)),
+            },
             StartBy::Plain => claimed,
         }
     }
@@ -276,6 +290,31 @@ impl RenderManager {
         }
         log_markdown(crate::messages::render::HANDOFF_EMPTIED_BY_CLEAR);
         crate::messages::RENDER_START_EMPTIED_BY_CLEAR.to_string()
+    }
+
+    /// Whether a hand-off refused with nothing queued had its clip rendered
+    /// by a batch that has ended since its queue (`ends_seen`, from the
+    /// queue's summary): a batch ends only once no row is Queued, so the
+    /// clip's row was taken (a plain copy takes milliseconds), and that is
+    /// the success a hand-off to a running batch is, not "the render didn't
+    /// start" (#2024). A Clear Queue since the queue (`clears_seen`) took the
+    /// row instead, and keeps its own refusal. Logs a line when it says yes.
+    pub(super) fn taken_by_ended_batch(
+        &self,
+        error: &str,
+        clears_seen: Option<usize>,
+        ends_seen: Option<usize>,
+    ) -> bool {
+        let ended_since =
+            ends_seen.is_some_and(|seen| self.batches_ended.load(Ordering::SeqCst) != seen);
+        let cleared_since =
+            clears_seen.is_some_and(|seen| self.clears.load(Ordering::SeqCst) != seen);
+        let taken =
+            ended_since && !cleared_since && error == crate::messages::NOTHING_QUEUED_TO_RENDER;
+        if taken {
+            log_markdown(crate::messages::render::HANDOFF_TAKEN_BY_ENDED_BATCH);
+        }
+        taken
     }
 
     /// The guard for a run this caller just claimed.
