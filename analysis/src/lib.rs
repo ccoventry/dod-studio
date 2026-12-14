@@ -486,7 +486,11 @@ impl Analysis {
         process_event(&mut state, &AnalyzerEvent::Finalization);
 
         let mut info = DemoInfo::from(&demo);
-        info.damage = damage.map(|d| DemoDamage::new(&demo, d));
+        // A file cut off right after a whole frame reads to its end, but has
+        // lost its directory, so the game plays none of it (#1983).
+        info.damage = damage.map(|d| DemoDamage::new(&demo, d)).or_else(|| {
+            repair::lost_directory(value).then(|| DemoDamage::cut_off(&demo, value.len()))
+        });
         release_frames(demo);
         Ok(Analysis::new(info, state))
     }

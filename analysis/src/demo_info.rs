@@ -51,7 +51,9 @@ pub struct DemoInfo {
     pub peak_packet_entities: Option<u32>,
 
     /// Where the demo stopped being read, when a frame partway through does
-    /// not parse (#811): the analysis covers everything before it. `None` for
+    /// not parse (#811), or at the end of a file cut off right after a whole
+    /// frame, whose directory is lost (#1983): the analysis covers everything
+    /// before it. `None` for
     /// a demo that reads to the end, and in an analysis cached before this
     /// was noted (a damaged demo had no analysis then).
     #[serde(default)]
@@ -63,6 +65,9 @@ pub struct DemoInfo {
     #[serde(default)]
     pub no_camera_data: bool,
 }
+
+/// [`DemoDamage::cut_off`]'s reason.
+const CUT_OFF_REASON: &str = "the file was cut off before its end and its directory is missing, so the game plays none of it";
 
 /// Where a damaged demo stopped being read, and why (#811).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -92,6 +97,21 @@ impl DemoDamage {
             byte_offset: damage.byte_offset as u64,
             bytes_unread: damage.bytes_unread as u64,
             reason: damage.reason,
+        }
+    }
+
+    /// A demo whose every frame reads but whose directory is lost (#1983): cut
+    /// off right after a whole frame, which the game plays none of. The
+    /// damage is at the end of the `file_len`-byte file, with nothing unread.
+    pub(crate) fn cut_off(demo: &Demo, file_len: usize) -> Self {
+        Self {
+            read_up_to_secs: last_svc_time(demo)
+                .filter(|t| t.is_finite() && *t >= 0.0)
+                .unwrap_or(0.0),
+            frame_index: demo.directory.entries.iter().map(|e| e.frames.len()).sum(),
+            byte_offset: file_len as u64,
+            bytes_unread: 0,
+            reason: CUT_OFF_REASON.to_string(),
         }
     }
 

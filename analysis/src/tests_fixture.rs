@@ -249,6 +249,23 @@ mod damaged {
         assert_eq!(analysis().demo_info.damage, None);
     }
 
+    /// Cut right after a whole frame, every frame reads, but the directory is
+    /// gone with the end of the file, and the game plays none of it (#1983):
+    /// damaged all the same, at the end, with nothing unread.
+    #[test]
+    fn a_file_cut_on_a_frame_edge_is_damaged_at_its_end() {
+        let bytes = fixture();
+        let edge = crate::repair::find_first_hole(&bytes[..bytes.len() / 2])
+            .expect("cut")
+            .byte_offset as usize;
+        let damaged = Analysis::try_from_bytes(&bytes[..edge]).expect("reads");
+        let damage = damaged.demo_info.damage.expect("the cut is noted");
+        assert_eq!(damage.byte_offset, edge as u64);
+        assert_eq!(damage.bytes_unread, 0);
+        assert!(damage.reason.contains("directory"), "{damage:?}");
+        assert!(damage.read_up_to_secs > 0.0, "{damage:?}");
+    }
+
     #[test]
     fn a_file_cut_short_is_read_up_to_the_cut() {
         let bytes = fixture();

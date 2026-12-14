@@ -424,6 +424,10 @@ fn a_demo_cut_off_at_any_point_has_a_hole_and_repairs_to_its_last_whole_frame() 
         };
         assert!(report.holes.is_empty(), "+{extra}: {report:?}");
         assert!(report.ends_at_last_hole, "+{extra}: {report:?}");
+        assert!(
+            report.seconds_lost().is_sign_positive(),
+            "+{extra}: -0 s lost"
+        );
         assert!(!lost_directory(&bytes), "+{extra}");
         assert_eq!(find_first_hole(&bytes), None, "+{extra}");
         // Every frame before the cut is in the repair: the signon's, the

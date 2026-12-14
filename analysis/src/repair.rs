@@ -178,7 +178,9 @@ impl RepairReport {
 
     /// Seconds of recording lost to all holes.
     pub fn seconds_lost(&self) -> f32 {
-        self.holes.iter().map(|h| h.lost_secs).sum()
+        // A float sum starts from -0.0, which the activity log printed as
+        // "-0 s lost" for a repair with no gap (a file cut off, #1983).
+        self.holes.iter().map(|h| h.lost_secs).sum::<f32>() + 0.0
     }
 }
 
