@@ -1,7 +1,9 @@
-//! How a review waits for the demo it loads: when the load counts as read,
-//! stopped by itself, or out of time, and what the review says about a slow
-//! one (#1994). `review.rs` acts on it; `batch.rs` stops its own slow loads
-//! with the same [`STOP_LOAD_LINE`].
+//! How the hook loads a demo by its full path and waits for it: the
+//! `viewdemo` line ([`viewdemo_line`], used by the review, the capture batch
+//! and the protocol-47 copies), when a load counts as read, stopped by
+//! itself, or out of time, and what the review says about a slow one
+//! (#1994). `review.rs` acts on it; `batch.rs` stops its own slow loads with
+//! the same [`STOP_LOAD_LINE`].
 
 use std::time::Duration;
 
@@ -36,6 +38,81 @@ const UNSEEN_LOAD_FRAMES: u32 = 300;
 /// player closes the demo and the game goes back to its menu. A load left
 /// running reads on with nothing waiting for it, choppy, until its end.
 pub(crate) const STOP_LOAD_LINE: &str = "disconnect\n";
+
+/// The `viewdemo` line for `demo`, a full path, from the game's `dod`
+/// folder: `viewdemo` takes a path from there, `..` included. A demo on
+/// another drive goes by its full path, `D:/folder/demo.dem`, when
+/// `demo_other_drives` can open it (#776, #779).
+pub(crate) fn viewdemo_line(dod_dir: &str, demo: &str) -> Result<String, String> {
+    viewdemo_line_with(dod_dir, demo, crate::demo_other_drives::ready())
+}
+
+/// The longest `viewdemo` argument: the engine copies it into a 256-byte
+/// buffer. Studio checks the path without `.dem` against 240
+/// (`native::preview_in_place::MAX_DEMO_ARG`); this one has it.
+const MAX_DEMO_ARG: usize = 244;
+
+/// [`viewdemo_line`], with `other_drives` whether a full path with a drive
+/// letter opens now (`Err` says why not).
+fn viewdemo_line_with(
+    dod_dir: &str,
+    demo: &str,
+    other_drives: Result<(), String>,
+) -> Result<String, String> {
+    let split = |p: &str| -> Vec<String> {
+        p.split(['\\', '/'])
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(str::to_string)
+            .collect()
+    };
+    let base = split(dod_dir);
+    let target = split(demo);
+    let same = |a: &String, b: &String| a.eq_ignore_ascii_case(b);
+    if base.is_empty() || target.is_empty() {
+        return Err(format!("{demo} is not a full path"));
+    }
+    let path = if same(&base[0], &target[0]) {
+        let common = base
+            .iter()
+            .zip(&target)
+            .take_while(|(a, b)| same(a, b))
+            .count();
+        let mut parts: Vec<String> = vec!["..".to_string(); base.len() - common];
+        parts.extend(target[common..].iter().cloned());
+        parts.join("/")
+    } else {
+        let has_letter =
+            matches!(target[0].as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic());
+        if !has_letter || target.len() < 2 {
+            return Err(format!(
+                "{demo} is on another drive than the game, and viewdemo opens only demos it can reach from the game's folder or by a drive letter"
+            ));
+        }
+        if let Err(why) = other_drives {
+            return Err(format!(
+                "{demo} is on another drive than the game, and {why}"
+            ));
+        }
+        target.join("/")
+    };
+    if path.contains('"') {
+        return Err(format!("{demo} has a quote in its path"));
+    }
+    // `viewdemo` lower-cases the name byte by byte before opening it, which
+    // breaks every non-ASCII character (#779, measured on POST).
+    if !path.is_ascii() {
+        return Err(format!(
+            "{demo} has a character viewdemo can't open (letters, digits and punctuation without accents only)"
+        ));
+    }
+    if path.len() > MAX_DEMO_ARG {
+        return Err(format!(
+            "{demo} has too long a path for viewdemo ({} characters, {MAX_DEMO_ARG} at most)",
+            path.len()
+        ));
+    }
+    Ok(format!("viewdemo \"{path}\"\n"))
+}
 
 /// Where a load the review waits for is, `frames` after it began.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

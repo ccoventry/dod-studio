@@ -38,11 +38,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/deathmsg.rs", 1750),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
     // Lowered from 1500 by #1400, which moved the Review tab's idle state
-    // and the ask to review_ask.rs. Raised to 1510 by #1994: ending the review
-    // on a load that runs out of time (stopping the load, telling Studio) is
-    // the review's own step; when a load counts as out of time moved to
-    // review_load.rs.
-    ("goldsrc-hooks/src/review.rs", 1510),
+    // and the ask to review_ask.rs; #1994 moved the `viewdemo` line and the
+    // load wait to review_load.rs.
+    ("goldsrc-hooks/src/review.rs", 1460),
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this

@@ -510,7 +510,7 @@ fn go_to(guard: &mut Option<Batch>, at: usize) {
     batch.at = at;
     let demo = batch.plan.demos[at].demo.clone();
     let dod = crate::texture_hires::game_dir();
-    match crate::review::viewdemo_line(&dod.to_string_lossy(), &demo) {
+    match crate::review_load::viewdemo_line(&dod.to_string_lossy(), &demo) {
         Ok(line) if run(line.trim_end()) => {
             trace(&format!(
                 "demo {} of {}: loading {demo}",

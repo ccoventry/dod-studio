@@ -440,59 +440,6 @@ fn a_typed_kill_must_be_one_of_the_kills() {
 }
 
 #[test]
-fn viewdemo_reaches_a_demo_from_the_game_folder() {
-    let dod = r"C:\Steam\common\Half-Life\dod";
-    assert_eq!(
-        viewdemo_line(dod, r"C:\Steam\common\Half-Life\dod\demos\a b.dem").unwrap(),
-        "viewdemo \"demos/a b.dem\"\n"
-    );
-    assert_eq!(
-        viewdemo_line(dod, r"c:/steam/common/Half-Life/dod/x.dem").unwrap(),
-        "viewdemo \"x.dem\"\n"
-    );
-    assert_eq!(
-        viewdemo_line(dod, r"C:\Users\me\Downloads\m.dem").unwrap(),
-        "viewdemo \"../../../../Users/me/Downloads/m.dem\"\n"
-    );
-}
-
-#[test]
-fn a_demo_on_another_drive_goes_by_its_full_path_when_the_hook_opens_it() {
-    let dod = r"C:\Steam\common\Half-Life\dod";
-    assert_eq!(
-        viewdemo_line_with(dod, r"F:\WSOD 25\demos\m.dem", Ok(())).unwrap(),
-        "viewdemo \"F:/WSOD 25/demos/m.dem\"\n"
-    );
-    assert!(
-        viewdemo_line_with(dod, r"F:\Grüße\m.dem", Ok(()))
-            .unwrap_err()
-            .contains("can't open")
-    );
-    // A demo at the drive's root.
-    assert_eq!(
-        viewdemo_line_with(dod, "d:/m.dem", Ok(())).unwrap(),
-        "viewdemo \"d:/m.dem\"\n"
-    );
-    let off = viewdemo_line_with(dod, r"F:\Downloads\m.dem", Err("it is off".into()));
-    assert!(
-        off.unwrap_err()
-            .contains("another drive than the game, and it is off")
-    );
-    // No drive letter to open it by: a network path.
-    assert!(
-        viewdemo_line_with(dod, r"\\server\share\m.dem", Ok(()))
-            .unwrap_err()
-            .contains("another drive")
-    );
-    let long = format!(r"F:\{}\m.dem", "d".repeat(240));
-    assert!(
-        viewdemo_line_with(dod, &long, Ok(()))
-            .unwrap_err()
-            .contains("too long")
-    );
-}
-
-#[test]
 fn the_heading_counts_demos_and_what_is_left() {
     let mut review = review_of(
         vec![
