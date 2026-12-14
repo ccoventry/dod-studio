@@ -404,8 +404,6 @@ fn parse_reply(line: &str) -> Reply {
     }
 }
 
-/// What the Highlights tab says when DoD Studio saved a demo for another
-/// analyzer cache version than this DLL reads.
 /// What [`find`] does after asking DoD Studio.
 #[derive(Debug, PartialEq, Eq)]
 enum AfterAsking<T> {
@@ -456,13 +454,20 @@ fn after_asking<T>(
 }
 
 /// Why Studio's result can't be used when it isn't in this game's cache.
+/// Another data folder is the usual cause (#1923), but a result Studio could
+/// not save lands nowhere either, so the line names both.
 fn saved_elsewhere(cache: Option<&Path>) -> String {
-    let cache = cache.map_or_else(|| "none".to_string(), |c| c.display().to_string());
-    format!(
-        "DoD Studio read it, but its result is not in this game's analyzer cache ({cache}): the Studio that answered keeps another data folder."
-    )
+    match cache {
+        Some(cache) => format!(
+            "DoD Studio read it, but its result is not in this game's analyzer cache ({}): the Studio that answered keeps another data folder, or could not save it.",
+            cache.display()
+        ),
+        None => "DoD Studio read it, but this game has no analyzer cache folder to read its result from (APPDATA is not set).".to_string(),
+    }
 }
 
+/// What the Highlights tab says when DoD Studio saved a demo for another
+/// analyzer cache version than this DLL reads.
 fn version_mismatch(studio: u32, ours: u32) -> String {
     format!(
         "DoD Studio saved it for analyzer cache v{studio}, but this hook DLL reads v{ours}: use a hook DLL built from the same version as DoD Studio."
@@ -587,6 +592,13 @@ mod tests {
             panic!("expected analyse in the game, got {got:?}");
         };
         assert!(why.contains(r"G:\live\dod-studio\analyzer_cache"), "{why}");
+        assert!(why.contains("or could not save it"), "{why}");
+        // No cache folder at all (APPDATA unset): said as such, not as a path.
+        let got = after_asking::<u8>(Some(Ok(ours)), || None, None);
+        assert!(
+            matches!(&got, AfterAsking::AnalyseInGame(Some(why)) if why.contains("no analyzer cache folder")),
+            "{got:?}"
+        );
         // A Studio from before #684 says no version: same outcome.
         assert!(matches!(
             after_asking::<u8>(Some(Ok(None)), || None, Some(cache)),
