@@ -26,6 +26,7 @@
 
 pub mod cache;
 pub mod find;
+pub mod follow;
 pub mod kept;
 pub mod lock;
 pub mod record;
@@ -329,8 +330,7 @@ pub enum UndoWhich {
 /// The record entries `which` names, one per demo, and the demos named
 /// that no record offers any more. A demo named whose files are away is
 /// among the entries, so its Undo says why it waits (`undo_one`). Each row
-/// is matched by its record entry, or, named by path alone, by the entry
-/// for that path whose files are here ([`record::find_entry`]): two sticks
+/// is matched by its record entry ([`record::find_entry`]): two sticks
 /// used at one letter can hold the same path (#1561).
 fn undo_targets(which: &UndoWhich, record_dir: &Path) -> (Vec<Live>, Vec<PathBuf>) {
     match which {
@@ -354,7 +354,7 @@ fn undo_targets(which: &UndoWhich, record_dir: &Path) -> (Vec<Live>, Vec<PathBuf
                             out.push(l.clone());
                         }
                     }
-                    None => not_on_record.push(row.demo().to_path_buf()),
+                    None => not_on_record.push(row.path.clone()),
                 }
             }
             (out, not_on_record)
@@ -521,6 +521,21 @@ pub fn forget(rows: &[EntryRef], record_dir: &Path) -> std::io::Result<usize> {
     Ok(count)
 }
 
+/// Whether process `pid` is running and is this program: a temporary
+/// record names its writer by process id, and Windows hands a dead Studio's
+/// id to any new process, which must not keep its record waiting (#1943).
+fn studio_runs_as(processes: &sysinfo::System, pid: u32) -> bool {
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.file_name().map(|n| n.to_os_string()));
+    processes
+        .process(sysinfo::Pid::from_u32(pid))
+        .is_some_and(|p| {
+            own.as_deref()
+                .is_some_and(|n| p.name().eq_ignore_ascii_case(n))
+        })
+}
+
 /// Finishes or rolls back every step the records show cut short
 /// (`recover`), logging what it did and why any waits. Run at start-up and
 /// before each Find and Convert, with the record lock held.
@@ -529,12 +544,23 @@ pub fn put_right(record_dir: &Path, _lock: &lock::RecordLock) -> recover::Recove
     // The process list is read only when a temporary file is found: most
     // runs have none, and a snapshot of every process is not free (#1561).
     let running = std::cell::OnceCell::new();
-    let alive = |pid: u32| {
-        running
-            .get_or_init(crate::sys::process::snapshot)
-            .process(sysinfo::Pid::from_u32(pid))
-            .is_some()
-    };
+    let alive = |pid: u32| studio_runs_as(running.get_or_init(crate::sys::process::snapshot), pid);
+    for outcome in follow::recover_follow_tmps(record_dir, &alive) {
+        let tmp = outcome.tmp.display();
+        match outcome.kind {
+            follow::FollowKind::Finished(moves) => {
+                for (old, new) in moves {
+                    crate::log_markdown(&m::rename_follow_finished(old.display(), new.display()));
+                }
+            }
+            follow::FollowKind::Dropped(why) => {
+                crate::log_markdown(&m::rename_follow_dropped(tmp, why));
+            }
+            follow::FollowKind::Waiting(why) => {
+                crate::log_markdown(&m::rename_follow_waits(tmp, why));
+            }
+        }
+    }
     for path in record::remove_stale_tmps(record_dir, &alive) {
         crate::log_markdown(&m::stale_tmp_removed(path.display()));
     }

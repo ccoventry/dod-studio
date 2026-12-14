@@ -501,11 +501,13 @@ fn a_rename_undo_refused_for_now_can_be_tried_again() {
 fn a_put_back_that_fails_says_where_the_file_is() {
     let dir = Scratch::new("demo_rename_put_back_fails");
     let moved = [(dir.join("a.dem"), dir.join("gone.dem"))];
-    let text = put_back(&moved, "why".into());
+    let (text, all_back) = put_back(&moved, "why".into());
+    assert!(!all_back);
     assert!(text.contains("putting the rename back failed"), "{text}");
     assert!(text.contains("gone.dem") && !text.contains("nothing changed"));
     std::fs::write(dir.join("b2.dem"), b"b").unwrap();
-    let text = put_back(&[(dir.join("b.dem"), dir.join("b2.dem"))], "why".into());
+    let (text, all_back) = put_back(&[(dir.join("b.dem"), dir.join("b2.dem"))], "why".into());
+    assert!(all_back);
     assert!(text.contains("nothing changed") && dir.join("b.dem").exists());
 }
 
@@ -651,4 +653,212 @@ fn a_rename_log_leaves_no_temporary_file() {
         .collect();
     assert!(names.iter().all(|n| n.ends_with(".json")), "{names:?}");
     assert_eq!(undoable(&logs), None);
+}
+
+/// A chain inside one batch (A to B, then B to C) whose last rename can't be
+/// undone yet (another program has C open): the earlier pair waits with it,
+/// however often Undo is pressed, and both go back once C is free (#1561).
+#[cfg(windows)]
+#[test]
+fn a_chain_in_one_batch_waits_together_for_a_file_another_program_has_open() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_undo_chain");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    let outcome = apply(
+        &[pair(&dir, "a.dem", "b.dem"), pair(&dir, "b.dem", "c.dem")],
+        &logs,
+        &records,
+    );
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(dir.join("c.dem"))
+        .unwrap();
+    for _ in 0..3 {
+        let undone = undo_last(&logs, &records);
+        assert!(undone.given_up.is_empty(), "{undone:?}");
+        assert_eq!(undoable(&logs).map(|b| b.count), Some(2), "{undone:?}");
+    }
+    drop(held);
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed.len(), 2, "{undone:?}");
+    assert!(dir.join("a.dem").exists());
+    assert!(!dir.join("b.dem").exists() && !dir.join("c.dem").exists());
+    assert_eq!(undoable(&logs), None);
+}
+
+/// The mirror of a chain (B to C, then A to B): Undo while the file now at
+/// B is open elsewhere. The first pair's file can't go back onto B until
+/// that one has, so it waits with it instead of being dropped (#1561).
+#[cfg(windows)]
+#[test]
+fn a_mirrored_chain_in_one_batch_waits_together_for_a_file_another_program_has_open() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_undo_mirror");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    let outcome = apply(
+        &[pair(&dir, "b.dem", "c.dem"), pair(&dir, "a.dem", "b.dem")],
+        &logs,
+        &records,
+    );
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(dir.join("b.dem"))
+        .unwrap();
+    for _ in 0..3 {
+        let undone = undo_last(&logs, &records);
+        assert!(undone.given_up.is_empty(), "{undone:?}");
+        assert_eq!(undoable(&logs).map(|b| b.count), Some(2), "{undone:?}");
+    }
+    drop(held);
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed.len(), 2, "{undone:?}");
+    assert_eq!(std::fs::read(dir.join("a.dem")).unwrap(), b"a");
+    assert_eq!(std::fs::read(dir.join("b.dem")).unwrap(), b"b");
+    assert!(!dir.join("c.dem").exists());
+    assert_eq!(undoable(&logs), None);
+}
+
+/// Rename Demos' Undo puts a converted demo back onto the name another
+/// stick's entry also carries (its files are not here): that entry is
+/// another stick's, not another converted demo on this one, so it neither
+/// follows the rename nor holds the old name against its Undo (#1561).
+#[cfg(windows)]
+#[test]
+fn a_rename_of_a_converted_demo_goes_back_while_another_stick_holds_its_name() {
+    use crate::patch::protocol47_files::record::{self, EntryState};
+    let dir = Scratch::new("demo_rename_undo_other_stick");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let (p48, p47) = p48_and_p47();
+    std::fs::write(dir.join("match.dem"), &p48).unwrap();
+    std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+    let here = crate::sys::volume::serial_of(dir.path()).unwrap();
+    for volume in [None, Some(here.wrapping_add(1))] {
+        let batch = on_record(
+            &records,
+            &dir.join("match.dem"),
+            &dir.join("match_p47.dem"),
+            EntryState::Converted,
+        );
+        let mut file = record::read(&batch).unwrap();
+        file.batch.entries[0].volume = volume;
+        record::save(&file).unwrap();
+    }
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    let undone = undo_last(&logs, &records);
+    assert!(undone.failed.is_empty(), "{undone:?}");
+    assert_eq!(std::fs::read(dir.join("match.dem")).unwrap(), p48);
+    assert!(dir.join("match_p47.dem").exists());
+    let paths: Vec<(Option<u32>, PathBuf)> = record::batches(&records)
+        .iter()
+        .map(|b| (b.batch.entries[0].volume, b.batch.entries[0].path.clone()))
+        .collect();
+    assert!(
+        paths.iter().all(|(_, p)| *p == dir.join("match.dem")),
+        "{paths:?}"
+    );
+}
+
+fn follow_tmps(records: &Path) -> usize {
+    std::fs::read_dir(records)
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".follow.tmp"))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// A converted demo whose own rename fails (another program has it open
+/// with no sharing) leaves no temporary record behind.
+#[cfg(windows)]
+#[test]
+fn a_converted_demo_that_cannot_move_leaves_no_temporary_record() {
+    use crate::patch::protocol47_files::record::EntryState;
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_demo_held_no_tmp");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let (p48, p47) = p48_and_p47();
+    std::fs::write(dir.join("match.dem"), &p48).unwrap();
+    std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+    on_record(
+        &records,
+        &dir.join("match.dem"),
+        &dir.join("match_p47.dem"),
+        EntryState::Converted,
+    );
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(dir.join("match.dem"))
+        .unwrap();
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    drop(held);
+    assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
+    assert_eq!(follow_tmps(&records), 0);
+}
+
+/// The kept original can't move: the demo goes back and no temporary
+/// record is left.
+#[cfg(windows)]
+#[test]
+fn a_converted_pair_put_back_leaves_no_temporary_record() {
+    use crate::patch::protocol47_files::record::EntryState;
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_kept_held_no_tmp");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let (p48, p47) = p48_and_p47();
+    std::fs::write(dir.join("match.dem"), &p48).unwrap();
+    std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+    on_record(
+        &records,
+        &dir.join("match.dem"),
+        &dir.join("match_p47.dem"),
+        EntryState::Converted,
+    );
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(dir.join("match_p47.dem"))
+        .unwrap();
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    drop(held);
+    assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
+    assert!(dir.join("match.dem").exists());
+    assert_eq!(follow_tmps(&records), 0);
+}
+
+/// A file that cannot go back keeps the half-done rename's temporary
+/// record for the next recovery; once every file is back it is removed.
+#[test]
+fn a_rename_whose_files_cannot_be_put_back_keeps_its_temporary_record() {
+    use crate::patch::protocol47_files::{follow, record::EntryState};
+    let dir = Scratch::new("demo_rename_stuck_keeps_tmp");
+    let records = dir.join("p47");
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    on_record(
+        &records,
+        &dir.join("a.dem"),
+        &dir.join("a_p47.dem"),
+        EntryState::Converted,
+    );
+    let planned = [(dir.join("a.dem"), dir.join("b.dem"))];
+    let prepared = follow::prepare_follow(&records, &planned, None).unwrap();
+    assert_eq!(follow_tmps(&records), 1);
+    // The moved file is not where the put-back looks: it cannot go back.
+    let stuck = [(dir.join("a.dem"), dir.join("gone.dem"))];
+    let text = give_up(Some(&prepared), &stuck, "why".into());
+    assert!(text.contains("putting the rename back failed"), "{text}");
+    assert_eq!(follow_tmps(&records), 1);
+    // Back where it was: nothing is half done any more.
+    let back = [(dir.join("a.dem"), dir.join("b.dem"))];
+    give_up(Some(&prepared), &back, "why".into());
+    assert_eq!(follow_tmps(&records), 0);
 }
