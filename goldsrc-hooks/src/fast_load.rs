@@ -256,7 +256,7 @@ pub(crate) enum Pace {
     Fast,
     /// `ds_demo_fast_load 0`.
     SettingOff,
-    /// The setting is on, but the patch did not fit this game's `Core.dll`.
+    /// The patch did not fit this game's `Core.dll`.
     NotPatched,
 }
 
@@ -264,8 +264,8 @@ pub(crate) enum Pace {
 /// the `Core.dll` loaded now.
 pub(crate) fn pace_of(budget_ms: u32, install_failed: bool) -> Pace {
     match (budget_ms, install_failed) {
-        (0, _) => Pace::SettingOff,
         (_, true) => Pace::NotPatched,
+        (0, _) => Pace::SettingOff,
         _ => Pace::Fast,
     }
 }
@@ -512,7 +512,7 @@ mod tests {
     #[test]
     fn a_load_runs_at_the_engines_pace_when_the_setting_is_off_or_the_patch_did_not_fit() {
         assert_eq!(pace_of(0, false), Pace::SettingOff);
-        assert_eq!(pace_of(0, true), Pace::SettingOff);
+        assert_eq!(pace_of(0, true), Pace::NotPatched);
         assert_eq!(pace_of(DEFAULT_BUDGET_MS, true), Pace::NotPatched);
         assert_eq!(pace_of(DEFAULT_BUDGET_MS, false), Pace::Fast);
     }
