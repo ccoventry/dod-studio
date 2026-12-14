@@ -21,6 +21,11 @@
 //!   the batch holds for its room, or the drive can't be read) and each clip
 //!   has a folder link of its own: it records to the capture drive with the
 //!   most room instead, before it starts (#1489, `capture_room_route.rs`).
+//! - **The next clip's drive goes after its check** (unplugged): the worker
+//!   that checked it keeps looking until the clip starts, and checks again
+//!   when it has gone. With no capture drive to take the clip, the batch
+//!   holds before it until the drive is back, and stops if it isn't, rather
+//!   than recording the clip into nothing (#2014).
 //!
 //! Only a batch the hook DLL runs (Seek Between Clips) can hold: a patched
 //! batch still renders as it goes, but can't wait.
@@ -603,6 +608,10 @@ impl room_check::RoomDrive for AppDrive<'_> {
     fn deletion_bytes(&self, folder: &Path) -> Option<u64> {
         crate::take_cleanup_manager::deletion_bytes(self.0, folder)
     }
+
+    fn drive_is_there(&self, folder: &Path) -> bool {
+        native::sys::disk::drive_is_there(folder)
+    }
 }
 
 /// Whether Render While Capturing is on in the saved settings.
@@ -932,14 +941,14 @@ impl room_start::StartEnv for AfterClip {
     }
 
     fn drive_is_there(&self, next: usize) -> bool {
-        let Some(block) = self.0.blocks().get(next).cloned() else {
-            return true;
-        };
-        if native::sys::disk::drive_is_there(&block.folder) {
-            return true;
-        }
+        self.0
+            .blocks()
+            .get(next)
+            .is_none_or(|block| native::sys::disk::drive_is_there(&block.folder))
+    }
+
+    fn forget_free_space(&self) {
         native::sys::disk::forget_free_space();
-        false
     }
 }
 
@@ -1080,11 +1089,17 @@ impl WatchEnv for CaptureRoom {
         ));
     }
 
-    fn send_released_unmeasured(&self, _next: usize, waited: Duration) {
-        log_markdown(&crate::messages::capture::room_hold_nothing_left(
-            self.blocks().len(),
-            waited.as_secs_f64(),
-        ));
+    fn send_released_unmeasured(&self, next: usize, waited: Duration) {
+        let waited_secs = waited.as_secs_f64();
+        let blocks = self.blocks();
+        log_markdown(&match blocks.get(next) {
+            Some(block) => crate::messages::capture::room_hold_unreadable(
+                next + 1,
+                &drive_label(&block.folder),
+                waited_secs,
+            ),
+            None => crate::messages::capture::room_hold_nothing_left(blocks.len(), waited_secs),
+        });
     }
 
     fn stop_batch(&self, next: usize, check: &Check, why: Stuck) {

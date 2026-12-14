@@ -506,6 +506,15 @@ pub fn room_hold_nothing_left(last_clip: usize, waited_secs: f64) -> String {
     )
 }
 
+/// A hold ends because the drive's free space can't be read, with the drive
+/// there (a share Windows lists no volume for): the batch isn't held on a
+/// guess (#1613). An unplugged drive holds instead (#2014).
+pub fn room_hold_unreadable(clip: usize, drive: &str, waited_secs: f64) -> String {
+    format!(
+        "[render-while-capturing] Couldn't read the free space on {drive} for clip {clip}; going on without the hold after {waited_secs:.0} s"
+    )
+}
+
 /// Why some of a batch's clips are checked against another clip's figure
 /// (#1613): they carry no planned size. For the activity log.
 pub fn room_unplanned_borrowed_reason(unplanned: usize, total: usize) -> String {
@@ -679,6 +688,33 @@ mod tests {
         assert_eq!(
             room_hold_nothing_left(5, 3.2),
             "[render-while-capturing] Clip 5 is the batch's last, so there is nothing left to hold for; going on after 3 s"
+        );
+        assert_eq!(
+            room_hold_unreadable(2, "F:", 1.0),
+            "[render-while-capturing] Couldn't read the free space on F: for clip 2; going on without the hold after 1 s"
+        );
+    }
+
+    /// #2014: a clip whose capture drive went is named with its drive at
+    /// each step: the hold, the stop, a take that never settled, and the
+    /// take check after the batch.
+    #[test]
+    fn a_gone_drive_is_named_with_its_clip() {
+        assert_eq!(
+            room_holding_drive_gone(5, "H:"),
+            "[render-while-capturing] Clip 5's capture drive H: can't be read now (unplugged?), and no other capture drive can take the clip: holding the batch after this clip rather than recording it into nothing. It goes on once H: can be read again, and stops if it can't be for a minute after the game holds."
+        );
+        assert_eq!(
+            room_stopping_batch(5, room_drive_gone_reason(5, "H:")),
+            "[render-while-capturing] Stopping the batch before clip 5: clip 5's capture drive H: has not been readable for a minute (unplugged?), and no other capture drive can take the clip; plug it back in (or add a capture folder on another drive) before starting the batch again. The clips recorded so far are kept."
+        );
+        assert_eq!(
+            room_clip_drive_gone(5, "H:/s/b4"),
+            "[render-while-capturing] Clip 5 at H:/s/b4 didn't settle into a take: its capture drive can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
+        );
+        assert_eq!(
+            take_verify_drive_gone("k", "H:/s/b4"),
+            "[take-verify] k: its capture drive can't be read now (unplugged?), so its take at H:/s/b4 can't be found: not counted as captured."
         );
     }
 

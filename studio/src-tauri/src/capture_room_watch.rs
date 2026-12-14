@@ -123,9 +123,9 @@ pub(super) struct Look {
     pub settling: bool,
     /// `None`: the drive can't be read, or no clip is left to hold for.
     pub check: Option<Check>,
-    /// The clip's drive can't be read and no other capture drive took it
-    /// (`check` is `None`, with a clip left): going on would record it into
-    /// nothing (#2014).
+    /// The clip's drive isn't there (unplugged) and no other capture drive
+    /// took it (`check` is `None`): going on would record it into nothing
+    /// (#2014).
     pub drive_gone: bool,
 }
 
@@ -257,7 +257,8 @@ pub(super) trait WatchEnv {
     /// rendering to free it (#1684).
     fn send_going_on_without_spare(&self, next: usize, free_bytes: u64, waited: Duration);
     /// The hold on block `next` ended after `waited` with nothing measured:
-    /// no clip is left to hold for (#1613).
+    /// its drive's free space can't be read (the drive is there), or no clip
+    /// is left to hold for (#1613).
     fn send_released_unmeasured(&self, next: usize, waited: Duration);
     /// Cancels the batch before block `next`, saying why, with the figures
     /// and drive of `check`, the last look.
@@ -394,7 +395,8 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
                 env.pause();
                 continue;
             }
-            // The clip recording is the last: nothing is left to hold for.
+            // The drive's free space can't be read though the drive is there,
+            // or the clip recording is the last: don't hold on a guess.
             if env.release(next) {
                 env.send_released_unmeasured(next, env.now().duration_since(started));
                 released = true;

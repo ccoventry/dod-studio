@@ -36,9 +36,12 @@ struct Walk {
     finish: bool,
     fits: bool,
     waiting_on: Option<OtherDrive>,
-    /// The clip's drive can't be read, and no other drive took it: the
+    /// The clip's drive isn't there, and no other drive took it: the
     /// measure finds nothing.
     gone: bool,
+    /// The clip's drive is there, but its free space can't be read (a
+    /// share Windows lists no volume for): the measure finds nothing.
+    unmeasured: bool,
 }
 
 fn walk(fits: bool) -> Walk {
@@ -49,13 +52,22 @@ fn walk(fits: bool) -> Walk {
         fits,
         waiting_on: None,
         gone: false,
+        unmeasured: false,
     }
 }
 
-/// The clip's drive can't be read, and no other capture drive takes it.
+/// The clip's drive isn't there, and no other capture drive takes it.
 fn drive_gone() -> Walk {
     Walk {
         gone: true,
+        ..short()
+    }
+}
+
+/// The clip's drive is there, its free space unknown.
+fn unmeasured() -> Walk {
+    Walk {
+        unmeasured: true,
         ..short()
     }
 }
@@ -223,7 +235,8 @@ impl StartEnv for Fake {
         if walk.finish {
             self.state().finished = true;
         }
-        if walk.gone {
+        if walk.gone || walk.unmeasured {
+            self.drive_there.set(!walk.gone);
             return None;
         }
         let decision = if walk.fits {
@@ -296,6 +309,8 @@ impl StartEnv for Fake {
         self.push(Event::LookedAtDrive(next));
         self.drive_there.get()
     }
+
+    fn forget_free_space(&self) {}
 }
 
 fn watch(next: usize, announced: bool) -> Event {
@@ -418,6 +433,7 @@ fn a_clip_whose_drive_is_gone_with_nowhere_to_go_holds_the_batch() {
         fake.run(),
         vec![
             Event::Measured(1),
+            Event::LookedAtDrive(1),
             Event::Raised(1),
             Event::HoldingForDrive(1),
             watch(1, true)
@@ -436,11 +452,25 @@ fn a_drive_that_goes_with_nowhere_to_go_holds_the_batch() {
             Event::Measured(1),
             Event::LookedAtDrive(1),
             Event::Measured(1),
+            Event::LookedAtDrive(1),
             Event::Raised(1),
             Event::HoldingForDrive(1),
             watch(1, true)
         ]
     );
+}
+
+/// #2014: a drive that is there with only its free space unknown (a share
+/// Windows lists no volume for) is not a gone drive: the batch goes on
+/// unheld, as before.
+#[test]
+fn a_drive_there_with_its_free_space_unknown_holds_nothing() {
+    let fake = Fake::new(3, vec![unmeasured()]);
+    assert_eq!(
+        fake.run(),
+        vec![Event::Measured(1), Event::LookedAtDrive(1)]
+    );
+    assert_eq!(fake.state().watching, None);
 }
 
 /// #2014: the last clip's boundary has no clip after it: nothing is held for.

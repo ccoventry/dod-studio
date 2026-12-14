@@ -46,6 +46,15 @@ pub(super) trait RoomDrive {
     /// What deleting the take at `folder` frees; `None` when clean-up would
     /// refuse to.
     fn deletion_bytes(&self, folder: &Path) -> Option<u64>;
+    /// The drive of the block at `folder` is there: not unplugged (#2014).
+    /// A drive can be there with its free space unknown ([`free_bytes`]
+    /// `None`), as on a network share Windows lists no volume for; by
+    /// default, for a fake drive, one with no free figure is gone.
+    ///
+    /// [`free_bytes`]: RoomDrive::free_bytes
+    fn drive_is_there(&self, folder: &Path) -> bool {
+        self.free_bytes(folder).is_some()
+    }
 }
 
 /// The clip recording now, or just recorded with its take not settled yet:

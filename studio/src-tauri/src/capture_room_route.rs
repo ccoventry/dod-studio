@@ -311,17 +311,23 @@ impl State {
         before_still_recording || held_before_it
     }
 
-    /// Block `next` may record to another drive now, for `reason`. A clip
-    /// whose own drive can't be read may move until it starts, also after
-    /// the clip before stopped (#2014): the game may start it during the
-    /// move, but on its own drive it records into nothing whole, so at worst
-    /// the move keeps the part after it. Any other clip waits as
+    /// Block `next` may record to another drive now. A clip whose own drive
+    /// isn't there (`own_drive_gone`, unplugged) may move until it starts,
+    /// also after the clip before stopped (#2014): the game may start it
+    /// during the move, but on that drive it records into nothing whole, so
+    /// at worst the move keeps the part after it. Any other clip waits as
     /// [`State::may_move`] says, since the move could split a take that
     /// would have recorded whole.
-    pub(super) fn may_move_for(&self, next: usize, cancel: &AtomicBool, reason: Reason) -> bool {
-        match reason {
-            Reason::Unreadable => self.still_to_start(next, cancel),
-            Reason::NeverFits | Reason::Short => self.may_move(next, cancel),
+    pub(super) fn may_move_now(
+        &self,
+        next: usize,
+        cancel: &AtomicBool,
+        own_drive_gone: bool,
+    ) -> bool {
+        if own_drive_gone {
+            self.still_to_start(next, cancel)
+        } else {
+            self.may_move(next, cancel)
         }
     }
 
@@ -398,6 +404,16 @@ fn rooms(candidates: &[Option<Candidate>]) -> Vec<Option<DriveRoom>> {
         .iter()
         .map(|c| c.as_ref().map(|c| c.room))
         .collect()
+}
+
+/// Why a clip moves to another drive.
+#[derive(Debug, Clone, Copy)]
+struct MoveWhy {
+    /// For its log line.
+    reason: Reason,
+    /// Its own drive isn't there: it may move until it starts
+    /// ([`State::may_move_now`], #2014).
+    own_drive_gone: bool,
 }
 
 /// Why pointing a clip at a drive didn't happen.
@@ -527,12 +543,18 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             };
             self.elsewhere(boundary, reason)
         });
+        // No check with a clip left: its drive can't be read and no other
+        // drive took it (`measure_room`). Gone only when the drive isn't
+        // there, not when only its free space is unknown (#2014).
+        let drive_gone = check.is_none()
+            && self
+                .snapshot()
+                .get(next)
+                .is_some_and(|b| !self.drive.drive_is_there(&b.folder));
         Look {
             held,
             settling,
-            // With a clip left, no check means its drive can't be read and
-            // no other drive took it (`measure_room`, #2014).
-            drive_gone: check.is_none() && next < blocks.len(),
+            drive_gone,
             check,
         }
     }
@@ -584,7 +606,9 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         }
         let current = self.drives.iter().position(|d| d.volume == block.volume);
         let mut candidates = self.candidates(&blocks, boundary, current);
-        if !lock_or_recover(self.state).may_move_for(next, self.cancel, reason) {
+        let own_drive_gone =
+            reason == Reason::Unreadable && !self.drive.drive_is_there(&block.folder);
+        if !lock_or_recover(self.state).may_move_now(next, self.cancel, own_drive_gone) {
             return self.once_held(next, &candidates);
         }
         loop {
@@ -595,7 +619,11 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             let Some(room) = rooms[to] else {
                 return Elsewhere::Stays;
             };
-            match self.move_to(next, to, room, reason) {
+            let why = MoveWhy {
+                reason,
+                own_drive_gone,
+            };
+            match self.move_to(next, to, room, why) {
                 Ok(()) => {
                     return Elsewhere::Moved(self.own_check(boundary));
                 }
@@ -745,7 +773,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
     /// Points block `next`'s link at drive `to` and has everything that
     /// looks for its take follow. The drive is prepared with the state
     /// unlocked; under it only the re-check that the clip hasn't started
-    /// ([`State::may_move_for`]) and the link's rewrite run, so a clip
+    /// ([`State::may_move_now`]) and the link's rewrite run, so a clip
     /// Studio has heard start stays. The whole change holds `moving`, so the batch's end
     /// ([`Router::close_routes`]) waits for it, manifest file and all, and
     /// no drive's folder is made after the end removed the empty ones.
@@ -754,15 +782,19 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         next: usize,
         to: usize,
         room: DriveRoom,
-        reason: Reason,
+        why: MoveWhy,
     ) -> Result<(), NotMoved> {
+        let MoveWhy {
+            reason,
+            own_drive_gone,
+        } = why;
         let drive = &self.drives[to];
         let from = self.snapshot()[next].clone();
         let link = from.link.clone().ok_or(NotMoved::Refused)?;
         let name = from.folder.file_name().ok_or(NotMoved::Refused)?;
         let folder = drive.root.join(name);
         let moving = lock_or_recover(self.moving);
-        if !lock_or_recover(self.state).may_move_for(next, self.cancel, reason) {
+        if !lock_or_recover(self.state).may_move_now(next, self.cancel, own_drive_gone) {
             return Err(NotMoved::Refused);
         }
         let target = self
@@ -771,7 +803,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
             .map_err(NotMoved::Failed)?;
         let manifest = {
             let mut state = lock_or_recover(self.state);
-            if !state.may_move_for(next, self.cancel, reason) {
+            if !state.may_move_now(next, self.cancel, own_drive_gone) {
                 return Err(NotMoved::Refused);
             }
             self.effects

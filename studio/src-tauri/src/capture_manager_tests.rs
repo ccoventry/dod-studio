@@ -1088,3 +1088,34 @@ fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     assert_eq!(failed.outcome(), "error");
     assert_ne!(failed.outcome(), "planned");
 }
+
+/// #2014: only a clip the batch reached and didn't capture, on a drive that
+/// isn't there, is named as on a missing drive; a missing take on a drive
+/// that is there is an ordinary miss.
+#[cfg(windows)]
+#[test]
+fn only_a_missing_take_on_a_missing_drive_is_named_so() {
+    let missing = (b'D'..=b'Z')
+        .map(|letter| format!("{}:", letter as char))
+        .find(|drive| !Path::new(&format!("{drive}/")).exists())
+        .expect("a drive letter nothing is mounted at");
+    let manifest = cut_short_manifest(&[("a", 0), ("a", 1), ("a", 2), ("a", 3)]);
+    let mut blocks = on_disk(&manifest);
+    let here = std::env::temp_dir().join("s").join("b");
+    let gone = format!("{missing}/caps/s/b");
+    for (block, (folder, captured, not_reached)) in blocks.iter_mut().zip([
+        (gone.clone(), false, false),
+        (gone.clone(), true, false),
+        (gone.clone(), false, true),
+        (here.to_string_lossy().into_owned(), false, false),
+    ]) {
+        block.take_folder = folder;
+        block.captured = captured;
+        block.not_reached = not_reached;
+    }
+    let named: Vec<usize> = takes_on_missing_drives(&blocks)
+        .iter()
+        .map(|b| b.block_index)
+        .collect();
+    assert_eq!(named, vec![blocks[0].block_index]);
+}

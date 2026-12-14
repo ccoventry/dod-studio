@@ -52,11 +52,13 @@ pub(super) trait StartEnv {
     /// less when a clip starts or the batch ends meanwhile.
     fn wait_for_drive_look(&self);
     /// Block `next`'s capture drive is there (a drive letter that was
-    /// unplugged, or a share that went, is not). Reads the drive with no
-    /// lock held, so it may wait on a drive that is asleep. When the drive
-    /// isn't there, also forgets the cached free space, so the check after
-    /// reads every drive as it is now.
+    /// unplugged, or a share that went, is not; one whose free space is only
+    /// unknown is). Reads the drive with no lock held, so it may wait on a
+    /// drive that is asleep.
     fn drive_is_there(&self, next: usize) -> bool;
+    /// Drops the cached free space of every drive, so the check after a
+    /// drive went reads them all as they are now.
+    fn forget_free_space(&self);
 }
 
 /// The worker: checks the boundary after the newest clip that started, and
@@ -75,15 +77,16 @@ pub(super) fn run_checks(env: &impl StartEnv) {
 }
 
 /// Measures the boundary before block `next` and holds the batch there when
-/// the clip can't go on: until it has room, or, when its drive can't be read
-/// and no other capture drive took it, until that drive can be read again
-/// (#2014). Going on then would record the clip into nothing.
+/// the clip can't go on: until it has room, or, when its drive isn't there
+/// and no other capture drive took it, until that drive is back (#2014).
+/// Going on then would record the clip into nothing. A drive that is there
+/// with its free space unknown goes on unheld, as before.
 fn check_boundary(env: &impl StartEnv, next: usize) {
     let check = match env.measure(next) {
         Some(check) if check.decision == RoomDecision::Continue => return,
-        None if next >= env.block_count() => return,
-        // `None` with a clip left: its drive can't be read.
-        check => check,
+        Some(check) => Some(check),
+        None if next < env.block_count() && !env.drive_is_there(next) => None,
+        None => return,
     };
     let check = check.as_ref();
     let waiting_on = check.and_then(|c| c.waiting_on.as_ref());
@@ -114,6 +117,7 @@ fn watch_drive(env: &impl StartEnv, next: usize) {
         if !watches() || env.drive_is_there(next) {
             continue;
         }
+        env.forget_free_space();
         check_boundary(env, next);
     }
 }

@@ -1019,14 +1019,22 @@ struct TakeReport {
 /// can't be read now (unplugged), so the activity log says why its take is
 /// missing, not only `captured=false` (#2014).
 fn log_takes_on_missing_drives(blocks: &[VerifiedBlock]) {
-    for block in blocks.iter().filter(|b| !b.captured && !b.not_reached) {
-        if !native::sys::disk::drive_is_there(Path::new(&block.take_folder)) {
-            log_markdown(&crate::messages::capture::take_verify_drive_gone(
-                &block.take_key,
-                &block.take_folder,
-            ));
-        }
+    for block in takes_on_missing_drives(blocks) {
+        log_markdown(&crate::messages::capture::take_verify_drive_gone(
+            &block.take_key,
+            &block.take_folder,
+        ));
     }
+}
+
+/// The clips the batch reached but didn't capture whose capture drive isn't
+/// there now (`disk::drive_is_there`). Reads each such drive.
+fn takes_on_missing_drives(blocks: &[VerifiedBlock]) -> Vec<&VerifiedBlock> {
+    blocks
+        .iter()
+        .filter(|b| !b.captured && !b.not_reached)
+        .filter(|b| !native::sys::disk::drive_is_there(Path::new(&b.take_folder)))
+        .collect()
 }
 
 /// Runs verification for the batch that just ended, with "Checking the

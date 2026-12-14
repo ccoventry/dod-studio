@@ -49,6 +49,9 @@ struct Drives {
     /// what clean-up would delete.
     finished: Vec<(PathBuf, &'static str)>,
     free: Vec<(&'static str, Option<u64>)>,
+    /// Drive roots that are there though their free space can't be read
+    /// (a share Windows lists no volume for).
+    unmeasured: Vec<&'static str>,
     takes: HashMap<PathBuf, u64>,
     exports: HashMap<&'static str, u64>,
 }
@@ -118,6 +121,9 @@ impl RoomDrive for Drives {
     }
     fn deletion_bytes(&self, folder: &Path) -> Option<u64> {
         self.takes.get(folder).copied().filter(|&bytes| bytes > 0)
+    }
+    fn drive_is_there(&self, folder: &Path) -> bool {
+        self.free_bytes(folder).is_some() || self.unmeasured.iter().any(|r| folder.starts_with(r))
     }
 }
 
@@ -1993,8 +1999,9 @@ impl<S: Fn(usize, &Batch) -> Drives> super::super::room_start::StartEnv for Star
         }
     }
     fn drive_is_there(&self, next: usize) -> bool {
-        self.drives().free_bytes(&self.batch.folder(next)).is_some()
+        self.drives().drive_is_there(&self.batch.folder(next))
     }
+    fn forget_free_space(&self) {}
 }
 
 /// h with room for block 1, d full, e roomy; `h_there`: h is plugged in.
@@ -2082,4 +2089,44 @@ fn the_drive_watch_ends_when_its_clip_starts() {
     });
     env.run();
     assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "started on h");
+}
+
+/// h is there with its free space unknown (a share Windows lists no volume
+/// for); d full, e roomy.
+fn h_unmeasured() -> Drives {
+    let mut read = h_then_gone(false);
+    read.unmeasured.push("h/s");
+    read
+}
+
+/// #2014: only a drive that isn't there may lose its clip after the clip
+/// before stopped. One whose free space is only unknown is still there, so
+/// a move then could split a take that would record whole: it waits for the
+/// game to hold, as before.
+#[test]
+fn a_drive_with_its_free_space_unknown_moves_its_clip_only_while_that_is_safe() {
+    let batch = Batch::new();
+    batch.clip_before_stops();
+    let fx = Fx::default();
+    let check = batch.router(h_unmeasured(), &fx).check(1).expect("a hold");
+    assert_eq!(check.waiting_on, e_drive());
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "not moved yet");
+    batch.game_holds();
+    let look = batch.router(h_unmeasured(), &fx).look(1);
+    assert!(look.check.expect("e's").resume());
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+}
+
+/// #2014: with no other capture drive, a drive whose free space is only
+/// unknown lets the batch go as before; only one that isn't there holds it.
+#[test]
+fn a_drive_with_its_free_space_unknown_is_let_go_as_before() {
+    let mut batch = Batch::new();
+    batch.drives.truncate(1);
+    let fx = Fx::default();
+    let look = batch.router(h_unmeasured(), &fx).look(1);
+    assert_eq!(look.check, None);
+    assert!(!look.drive_gone);
+    let gone = batch.router(h_then_gone(false), &fx).look(1);
+    assert!(gone.drive_gone);
 }
