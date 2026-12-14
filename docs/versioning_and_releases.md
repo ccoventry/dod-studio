@@ -111,10 +111,12 @@ They changed once, from `DoD Tools Studio` / `com.dodtools.studio` / `desktop-st
 
 A push to `main` also runs `.github/workflows/sync_wiki.yml`, which publishes `docs/wiki/` and the generated Commands page to the GitHub wiki (#493); that is separate from the releases.
 
-## Open questions (not yet decided — your call)
+## Settled questions
 
-**Should the experimental channel's version input auto-detect instead of staying manual?**
+Both were answered by the owner on the standing question list: auto-detect waits until typing the version becomes a pain, and an experimental release is cut only when new work has landed on `dev` since the last one, never in lockstep with a stable release. The reasoning stays below.
+
+**Should the experimental channel's version input auto-detect instead of staying manual?** Not yet.
 Right now it asks you to type a version guess every time. It *could* mirror stable's approach — read `dev`'s own `Cargo.toml` major.minor and auto-compute a patch guess the same way (highest existing `v<major>.<minor>.*` tag + 1), making the input optional with that as the default and a manual override still available for a deliberate minor/major signal. The one thing that computation can't know on its own is *intent* — whether the work currently on `dev` is heading toward a patch or a minor/major bump — so it would still occasionally need a manual override, just less often than every single dispatch. Worth doing if the manual entry keeps being a "wait, what number was I on" moment; not worth doing if it rarely comes up. (This would mean editing `release_experimental.yml` — flag if you want that built.)
 
-**Should a stable release also trigger a matching experimental release, so the experimental channel doesn't fall behind?**
+**Should a stable release also trigger a matching experimental release, so the experimental channel doesn't fall behind?** No.
 Depends on what "falls behind" means at the moment it happens. Right after a `dev` → `main` merge, `dev` and `main` are usually at the *same commit* (the merge that cut the stable release is the same commit dev was already on) — so re-cutting an experimental release in that exact window would just republish identical code under a different version string. The real risk isn't "the experimental channel is missing what stable has" (it never is, right after a merge) — it's "`experimental-latest` still points at an *older* prerelease build from before that merge," which could look stale to someone checking the experimental channel even though `dev` the branch has already moved on. So the more useful trigger is probably: cut a fresh experimental release whenever meaningful new work has landed on `dev` *since* the last experimental release — not automatically lockstep with every stable cutover, which would frequently be a same-commit no-op.

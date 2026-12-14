@@ -4,9 +4,9 @@ Housekeeping (`housekeeping.md`) keeps the project tidy. It never asks whether t
 
 ## When
 
-**Cadence: on demand.**
+**Cadence: on demand, suggested after a week.**
 
-That line is the only place the cadence is written. On demand means a review runs when the owner asks for one; several in a month is fine. The third review logged below ends with a second question for the owner: which fixed cadence (weekly, every two weeks, monthly), or stay on demand. A fixed cadence changes that line and, in the same PR, adds a session-start offer to CLAUDE.md like the housekeeping one, which reads the newest date in the log below.
+That line is the only place the cadence is written. On demand means a review runs when the owner asks for one; several in a month is fine. When the newest date in the log below is more than 7 days old, the main session may suggest one in a line (CLAUDE.md, Comments & Docs), and it runs only if the owner says yes. The owner chose this over a fixed cadence (weekly, every two weeks, monthly) on the standing question list.
 
 A review takes about 1 to 2 hours: one research agent, and one decision for the owner at the end.
 
