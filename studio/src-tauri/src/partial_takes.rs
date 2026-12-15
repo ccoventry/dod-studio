@@ -6,101 +6,106 @@
 //! (`VerifiedBlock::short_take`), so Finish clips and the take clean-up
 //! leave it alone.
 
-use crate::capture_manager::{CaptureManifest, VerifiedBlock};
+use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock, mark_cut_short};
 use native::hlcr::take_length::{self, PartialTake};
-use std::path::Path;
+
+/// What the take check does with a watched batch's takes once it has found
+/// them on disk, in order: every captured, unrendered take judged by its own
+/// files ([`mark_files_partial`]: short or no frames, then a sound file HLAE
+/// never finished, then, for a take on `drive_went`, whether its files show
+/// it whole), then the clip the batch's end cut ([`mark_cut_short`]), whose
+/// reason replaces whatever its files said: the cut clip's sound is
+/// unfinished too, and Cancel or the game closing is why. `drive_went`:
+/// block indexes Render While Capturing saw their capture drive go under,
+/// read after the takes were (a settle's look in between counts).
+pub(crate) fn mark_ended_batch_takes(
+    manifest: &CaptureManifest,
+    verified: &mut [VerifiedBlock],
+    drive_went: &[usize],
+    records: Records,
+    cut_by: CutBy,
+    settle: Option<std::time::Duration>,
+) {
+    mark_files_partial(manifest, verified, drive_went, settle);
+    mark_cut_short(manifest, verified, records, cut_by);
+}
 
 /// Marks every take whose video stops well before its audio, or holds no
-/// frames, as partial (#1105, `take_length::short_take`). Takes with nothing
-/// on disk, or whose lengths can't be read cheaply (OBS, AGR), are left as
+/// frames, as partial (#1105, `take_length::short_take`), for a batch
+/// caught up on after a restart, whose unfinished takes are named by why
+/// they ended instead (`catch_up_takes::apply_unfinished_takes`). Takes with
+/// nothing on disk, or whose frames can't be counted (OBS, AGR: no video
+/// frames), are left as
 /// they are.
+pub(crate) fn mark_short_takes(manifest: &CaptureManifest, verified: &mut [VerifiedBlock]) {
+    let judged = judge_takes(manifest, verified, None, |block_folder, fps, _| {
+        take_length::short_take(block_folder, fps)
+    });
+    mark_all(verified, judged);
+}
+
+/// Marks each captured, unrendered take its own files show partial, each
+/// read once (`take_length::partial_take`): short or with no frames, then
+/// a sound file HLAE never finished, which a drive that went and came back
+/// while the clip recorded leaves whether or not anything saw it go (the
+/// batch's last clip, a hold, a gap between two looks, a batch without
+/// Render While Capturing), an AGR take's included; then, for a take on
+/// `drive_went`, one whose files can't show it whole (OBS, no sound, AGR).
+/// Such a take was never handed to the Render tab, so it is still on disk.
 ///
-/// With `settle`, a take that looks short is looked at once more after it:
-/// the game is killed the moment the batch ends, and HLAE's FFmpeg may still
-/// be writing the last take's AVI header, which reads as 0 frames until it
-/// is finalised.
-pub(crate) fn mark_short_takes(
+/// With `settle`, a take found partial is looked at once more after it:
+/// the game is killed the moment the batch ends, and HLAE may still be
+/// finishing the last take (an AVI header that reads 0 frames, a sound
+/// file whose size it fills in at the stop).
+pub(crate) fn mark_files_partial(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
+    drive_went: &[usize],
     settle: Option<std::time::Duration>,
 ) {
-    mark_partial_takes(manifest, verified, settle, take_length::short_take);
+    let judged = judge_takes(manifest, verified, settle, |block_folder, fps, i| {
+        take_length::partial_take(block_folder, fps, drive_went.contains(&i))
+    });
+    mark_all(verified, judged);
 }
 
-/// Marks every take HLAE never finished as partial (#2014,
-/// `take_length::cut_off_take`): a drive that went and came back while the
-/// clip recorded leaves its sound file unfinished whether or not anything
-/// saw the drive go (the batch's last clip, a hold, a gap between two looks,
-/// a batch without Render While Capturing). Only for a batch Studio watched
-/// end: one caught up after a restart names such a take by why it ended
-/// (`catch_up_takes::apply_unfinished_takes`). `settle` as for
-/// [`mark_short_takes`]: HLAE fills the sound file in at the stop.
-pub(crate) fn mark_cut_off_takes(
+/// Each captured, unrendered take `judge` (take folder, capture rate, block
+/// index) finds partial, looked at again after `settle` when it found any.
+/// A take already marked partial is no longer captured, so it keeps its
+/// first cause.
+fn judge_takes(
     manifest: &CaptureManifest,
-    verified: &mut [VerifiedBlock],
+    verified: &[VerifiedBlock],
     settle: Option<std::time::Duration>,
-) {
-    mark_partial_takes(manifest, verified, settle, take_length::cut_off_take);
-}
-
-/// Marks each captured, unrendered take `judge` finds partial, looking
-/// again after `settle` when it found any. A take already marked partial is
-/// no longer captured, so it keeps its first cause.
-fn mark_partial_takes(
-    manifest: &CaptureManifest,
-    verified: &mut [VerifiedBlock],
-    settle: Option<std::time::Duration>,
-    judge: fn(&Path, i32) -> Option<PartialTake>,
-) {
+    judge: impl Fn(&std::path::Path, i32, usize) -> Option<PartialTake>,
+) -> Vec<(usize, PartialTake)> {
     let judge_block = |i: usize| {
         manifest
             .blocks
             .get(i)
-            .and_then(|block| judge(&block.take_folder, manifest.capture_fps))
+            .and_then(|block| judge(&block.take_folder, manifest.capture_fps, i))
     };
-    let mut partial: Vec<(usize, PartialTake)> = verified
+    let partial: Vec<(usize, PartialTake)> = verified
         .iter()
         .enumerate()
         .filter(|(_, v)| v.captured && !v.rendered)
         .filter_map(|(i, _)| judge_block(i).map(|p| (i, p)))
         .collect();
-    if let Some(settle) = settle
-        && !partial.is_empty()
-    {
-        std::thread::sleep(settle);
-        partial = partial
-            .into_iter()
-            .filter_map(|(i, _)| judge_block(i).map(|p| (i, p)))
-            .collect();
-    }
-    for (i, p) in partial {
-        mark_partial(&mut verified[i], p);
+    match settle {
+        Some(settle) if !partial.is_empty() => {
+            std::thread::sleep(settle);
+            partial
+                .into_iter()
+                .filter_map(|(i, _)| judge_block(i).map(|p| (i, p)))
+                .collect()
+        }
+        _ => partial,
     }
 }
 
-/// Marks each take Render While Capturing saw its capture drive go away
-/// while it was written (`drive_went`, block indexes, #2014) as partial
-/// unless its files show it whole (`take_length::unconfirmed_take`). What
-/// is left for a take whose files prove nothing by themselves (OBS, AGR,
-/// no sound): one cut off is already marked. Such a take was never handed
-/// to the Render tab, so it is still on disk, and only its files can tell.
-pub(crate) fn mark_drive_went_takes(
-    manifest: &CaptureManifest,
-    verified: &mut [VerifiedBlock],
-    drive_went: &[usize],
-) {
-    for &i in drive_went {
-        let (Some(v), Some(block)) = (verified.get_mut(i), manifest.blocks.get(i)) else {
-            continue;
-        };
-        // A take marked partial already is no longer captured: it keeps
-        // the cause its files gave.
-        if !v.captured || v.rendered {
-            continue;
-        }
-        if let Some(p) = take_length::unconfirmed_take(&block.take_folder, manifest.capture_fps) {
-            mark_partial(v, p);
-        }
+fn mark_all(verified: &mut [VerifiedBlock], judged: Vec<(usize, PartialTake)>) {
+    for (i, p) in judged {
+        mark_partial(&mut verified[i], p);
     }
 }
 

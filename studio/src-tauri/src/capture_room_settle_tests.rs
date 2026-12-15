@@ -111,7 +111,7 @@ fn a_take_with_no_frames_is_never_whole() {
     assert_eq!(cause(&empty, false), Some(PartialCause::NoFrames));
 }
 
-/// #2014 (review finding 31): frames and sound that agree, the wav never
+/// #2014: frames and sound that agree, the wav never
 /// finished: cut off by its files alone, with no look having seen its drive
 /// go (the last clip, a hold, a gap between looks).
 #[test]

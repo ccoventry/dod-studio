@@ -122,7 +122,7 @@ pub fn partial_take_why(take: &native::hlcr::take_length::PartialTake) -> String
         PartialCause::StoppedEarly => format!("stopped writing video early ({lengths})"),
         PartialCause::NoFrames => format!("holds no video frames ({lengths})"),
         PartialCause::CutOff => format!(
-            "was cut off mid-recording: its sound file was never finished, as a capture drive unplugged while it records leaves it ({lengths})"
+            "was cut off mid-recording ({lengths}): its sound file was never finished (its capture drive went away while it recorded, or the game or HLAE ended)"
         ),
         PartialCause::DriveWent => format!(
             "had its capture drive go away (unplugged?) while it recorded or just after, and its files don't prove it whole ({lengths})"
@@ -910,7 +910,7 @@ mod tests {
         let cut_off = partial(PartialCause::CutOff, Some(2.9), Some(3.0));
         assert_eq!(
             take_verify_cut_short("k", partial_take_why(&cut_off), "L:/s/b0"),
-            "[take-verify] k was cut off mid-recording: its sound file was never finished, as a capture drive unplugged while it records leaves it (2.90 s of video, 3.00 s of audio): not counted as captured. Its partial take is left at L:/s/b0."
+            "[take-verify] k was cut off mid-recording (2.90 s of video, 3.00 s of audio): its sound file was never finished (its capture drive went away while it recorded, or the game or HLAE ended): not counted as captured. Its partial take is left at L:/s/b0."
         );
         assert_eq!(
             partial_take_why(&partial(PartialCause::NoFrames, Some(0.0), None)),

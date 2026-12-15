@@ -466,7 +466,7 @@ fn a_drive_that_goes_after_the_check_is_checked_again_before_the_clip_starts() {
     );
 }
 
-/// #2014 (review finding 39): a look that finds the next clip's drive gone
+/// #2014: a look that finds the next clip's drive gone
 /// notes it, so the clip recording on that drive is judged as written while
 /// it went; looks that find the drive there note nothing.
 #[test]

@@ -53,7 +53,7 @@ describe('resultsOf', () => {
   });
 });
 
-// #2014 (review finding 32): a partial take's row says why, not "Video stops
+// #2014: a partial take's row says why, not "Video stops
 // early: 3.0 s of 3.0 s" for a take whose lengths agree.
 describe('partial take rows (#1105, #2014)', () => {
   const S = STRINGS.BATCH_RESULTS;
@@ -68,7 +68,7 @@ describe('partial take rows (#1105, #2014)', () => {
   });
 
   it('says a take whose capture drive went away', () => {
-    expect(S.partialTake(short('drive_went').short_take)).toBe('Capture drive went away while it recorded (partial take, not captured)');
+    expect(S.partialTake(short('drive_went').short_take)).toBe('Capture drive went away before the take was finished (partial take, not captured)');
   });
 
   it('says a take cut off mid-recording', () => {

@@ -510,7 +510,7 @@ mod tests {
         crate::sys::junction::remove(&mount).unwrap();
     }
 
-    /// #2014 (review finding 33): a root the user may not list is there; a
+    /// #2014: a root the user may not list is there; a
     /// mount folder whose volume is missing is not.
     #[test]
     fn a_mount_folder_refused_a_listing_is_there() {

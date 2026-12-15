@@ -38,7 +38,7 @@ use tauri::Emitter;
 use crate::capture_batch_end::{BatchEnd, PreGameEnd};
 use crate::clip_verdicts::ClipEvidence;
 use crate::game_process_manager::saved_settings;
-use crate::partial_takes::{mark_cut_off_takes, mark_drive_went_takes, mark_short_takes};
+use crate::partial_takes::mark_ended_batch_takes;
 
 /// Every patch job's stage, folded into the one status line a batch shows
 /// (#75). Jobs report from their own worker threads, so each has an atomic
@@ -856,12 +856,13 @@ fn verify_capture_takes(
     manifest: &CaptureManifest,
     on_checked: &mut dyn FnMut(usize),
 ) -> Vec<VerifiedBlock> {
-    verify_capture_takes_settling(
-        manifest,
-        Some(std::time::Duration::from_millis(1500)),
-        on_checked,
-    )
+    verify_capture_takes_settling(manifest, Some(TAKE_SETTLE), on_checked)
 }
+
+/// How long the take check waits before it looks again at a take that is
+/// missing or looks partial: HLAE is force-killed the moment the exit
+/// trigger appears, so a take can still be mid-flush when it first looks.
+const TAKE_SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// [`verify_capture_takes`], with the re-check of misses after `settle`, or
 /// none: a batch caught up on after a restart (#545) ended long ago.
@@ -897,8 +898,8 @@ pub(crate) fn verify_capture_takes_settling(
         })
         .collect();
 
-    // HLAE is force-killed the moment the exit trigger appears, so a take can
-    // still be mid-flush when we first look. Re-check only the misses once.
+    // A take can still be mid-flush when we first look (`TAKE_SETTLE`).
+    // Re-check only the misses once.
     if let Some(settle) = settle
         && verified.iter().any(|v| !v.captured)
     {
@@ -912,7 +913,6 @@ pub(crate) fn verify_capture_takes_settling(
             }
         }
     }
-    mark_short_takes(manifest, &mut verified, settle);
     for (i, (v, block)) in verified.iter_mut().zip(manifest.blocks.iter()).enumerate() {
         v.bytes = folder_bytes(&block.take_folder);
         on_checked(i + 1);
@@ -1010,8 +1010,9 @@ fn takes_on_missing_drives(blocks: &[VerifiedBlock]) -> Vec<&VerifiedBlock> {
 /// Runs verification for the batch that just ended, with "Checking the
 /// takes: N of M" on the status line while it runs (#952, throttled to
 /// ~33 ms like the patch line). `end.outcome` goes into the manifest file
-/// (#19); `end.records` and `end.cut_by` find the clip the end cut short
-/// ([`mark_cut_short`]). `room`: Render While Capturing's, when it ran; the
+/// (#19); its takes are judged partial by their files, then `end.records`
+/// and `end.cut_by` find the clip the end cut short
+/// (`partial_takes::mark_ended_batch_takes`). `room`: Render While Capturing's, when it ran; the
 /// takes whose drive it saw go are read from it after the takes are read
 /// (#2014), so a look a settling take had meanwhile counts. `None` when the
 /// batch planned no takes. Takes proof that no clip changes drive any more
@@ -1054,14 +1055,15 @@ fn check_takes(
             emit_checking(done);
         }
     });
-    mark_cut_off_takes(
+    let drive_went = room.map_or_else(Vec::new, |room| room.drive_went_blocks());
+    mark_ended_batch_takes(
         &manifest,
         &mut blocks,
-        Some(std::time::Duration::from_millis(1500)),
+        &drive_went,
+        end.records,
+        end.cut_by,
+        Some(TAKE_SETTLE),
     );
-    let drive_went = room.map_or_else(Vec::new, |room| room.drive_went_blocks());
-    mark_drive_went_takes(&manifest, &mut blocks, &drive_went);
-    mark_cut_short(&manifest, &mut blocks, end.records, end.cut_by);
     let short = crate::clip_verdicts::apply(&manifest, &mut blocks, &end.clips);
     // Only a batch that ended early left clips behind; a complete one
     // reached them all, and a take it lacks is missing.

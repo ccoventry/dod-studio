@@ -76,7 +76,7 @@ fn a_take_that_never_settles_is_not_handed_over() {
     assert_eq!(settle::settle(&dir, || true, || {}, &cancel), None);
 }
 
-/// #2014 (review finding 34): a capture drive mounted in a folder that went
+/// #2014: a capture drive mounted in a folder that went
 /// has no free space to offer a clip, not the room of the drive holding its
 /// mount folder, so the router never sends a clip there. A volume that
 /// isn't there stands in for the unplugged disk.

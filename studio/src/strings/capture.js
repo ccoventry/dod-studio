@@ -74,7 +74,7 @@ export const CAPTURE_STRINGS = {
       if (cutShort > 0) parts.push(`${cutShort} cut short ${cutWhen} (partial take, not captured)`);
       if (stoppedEarly > 0) parts.push(`${stoppedEarly} with video that stops early (partial take, not captured)`);
       if (cutOff > 0) parts.push(`${cutOff} cut off mid-recording (partial take, not captured)`);
-      if (driveWent > 0) parts.push(`${driveWent} whose capture drive went away while it recorded (partial take, not captured)`);
+      if (driveWent > 0) parts.push(`${driveWent} whose capture drive went away before the take was finished (partial take, not captured)`);
       // OBS started recording after the clip's first frame (#1109).
       if (startedLate > 0) parts.push(`${startedLate} OBS started recording late (missing the clip's opening, not captured)`);
       // The game recorded no start, no stop or no frames (#1401).
@@ -220,7 +220,7 @@ export const CAPTURE_STRINGS = {
     partialTake: (take) => ({
       no_frames: 'No video frames (partial take, not captured)',
       cut_off: 'Cut off mid-recording: its sound file was never finished (partial take, not captured)',
-      drive_went: 'Capture drive went away while it recorded (partial take, not captured)',
+      drive_went: 'Capture drive went away before the take was finished (partial take, not captured)',
     })[take.cause] || `Video stops early: ${(take.video_secs ?? 0).toFixed(1)} s of ${(take.audio_secs ?? 0).toFixed(1)} s (partial take, not captured)`,
     // Why the game's clip failed (#1401).
     clipFailed: (why) => ({

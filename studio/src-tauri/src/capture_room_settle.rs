@@ -94,29 +94,23 @@ pub(super) enum Verdict {
 
 /// [`Verdict`] for the settled take at `folder`, captured at `capture_fps`.
 /// `started_late`: OBS said so; `drive_went`: its drive was seen gone
-/// between its clip's start and its settling. The files decide first: a
-/// video short of its sound or with no frames, then a sound file HLAE never
-/// finished, which a drive that went and came back leaves whether or not a
-/// look saw it go (#2014). Only a take they prove nothing about (OBS, AGR,
-/// no sound) needs `drive_went`, and is then partial unless they show it
-/// whole.
+/// between its clip's start and its settling. The files decide first, read
+/// once (`take_length::partial_take`): a video short of its sound or with
+/// no frames, then a sound file HLAE never finished, which a drive that went
+/// and came back leaves whether or not a look saw it go (#2014); an AGR
+/// take's sound is judged so too, before the batch's end moves it. Only a
+/// take they prove nothing about (OBS, no sound) needs `drive_went`, and
+/// is then partial unless they show it whole.
 pub(super) fn judge(
     folder: &Path,
     capture_fps: i32,
     started_late: bool,
     drive_went: bool,
 ) -> Verdict {
-    use native::hlcr::take_length::{cut_off_take, short_take, unconfirmed_take};
     if started_late {
         return Verdict::StartedLate;
     }
-    short_take(folder, capture_fps)
-        .or_else(|| cut_off_take(folder, capture_fps))
-        .or_else(|| {
-            drive_went
-                .then(|| unconfirmed_take(folder, capture_fps))
-                .flatten()
-        })
+    native::hlcr::take_length::partial_take(folder, capture_fps, drive_went)
         .map_or(Verdict::Whole, Verdict::Partial)
 }
 

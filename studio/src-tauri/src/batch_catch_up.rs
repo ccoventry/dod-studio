@@ -91,6 +91,7 @@ fn catch_up_one(
     follow_moved_takes(&mut manifest);
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    crate::partial_takes::mark_short_takes(&manifest, &mut blocks);
     apply_console_log(&manifest, &mut blocks, log, log_path);
     apply_unfinished_takes(&manifest, &mut blocks);
     apply_obs_take_states(&manifest, &mut blocks);
@@ -346,6 +347,33 @@ mod tests {
         );
         let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
         assert_eq!(beside.settings, Some(settings));
+    }
+
+    /// #1105: a caught-up take whose video stops well before its sound is
+    /// a partial take, as after a batch Studio watched end.
+    #[test]
+    fn a_take_that_stopped_writing_early_is_not_captured() {
+        use crate::test_support::{TakeSound, hlae_take};
+        let manifests = Scratch::new("catch_up_short");
+        let takes = Scratch::new("catch_up_short_takes");
+        let (whole, short) = (takes.path().join("b0"), takes.path().join("b1"));
+        hlae_take(&whole, 30, 3, TakeSound::Finished);
+        hlae_take(&short, 5, 3, TakeSound::Finished);
+        let mut m = manifest(
+            "session_a",
+            vec![block(&whole, 0, vec![0]), block(&short, 1, vec![1])],
+            &["u0", "u1"],
+        );
+        m.capture_fps = 10;
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let b = &batches[0].blocks;
+        assert_eq!(
+            b.iter().map(|v| v.captured).collect::<Vec<_>>(),
+            vec![true, false]
+        );
+        assert!(b[1].short_take.is_some());
     }
 
     #[test]

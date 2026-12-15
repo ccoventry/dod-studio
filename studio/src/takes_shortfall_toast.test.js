@@ -87,12 +87,12 @@ describe('takesShortfallToast (#1434)', () => {
     });
   });
 
-  // #2014 (review finding 32): a take cut by a drive that went is named so, not
+  // #2014: a take cut by a drive that went is named so, not
   // as video that stops early.
   it('names a take whose capture drive went away, as an error', () => {
     const p = payload([...taken(1), partialTake('drive_went')], 'complete');
     expect(takesShortfallToast(p, 1, 2)).toEqual({
-      text: '1/2 takes found on disk — 1 whose capture drive went away while it recorded (partial take, not captured).',
+      text: '1/2 takes found on disk — 1 whose capture drive went away before the take was finished (partial take, not captured).',
       type: 'error',
     });
   });
@@ -107,6 +107,11 @@ describe('takesShortfallToast (#1434)', () => {
 
   it('counts a take with no frames as video that stops early', () => {
     const p = payload([...taken(1), partialTake('no_frames')], 'complete');
+    expect(takeShortfall(p, 1, 2)).toMatchObject({ stoppedEarly: 1, cutOff: 0, driveWent: 0, missing: 0 });
+  });
+
+  it('counts a partial take without a cause as video that stops early', () => {
+    const p = payload([...taken(1), partialTake(undefined)], 'complete');
     expect(takeShortfall(p, 1, 2)).toMatchObject({ stoppedEarly: 1, cutOff: 0, driveWent: 0, missing: 0 });
   });
 
