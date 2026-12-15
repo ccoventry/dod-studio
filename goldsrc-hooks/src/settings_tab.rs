@@ -943,8 +943,8 @@ mod tests {
         ),
     ];
 
-    /// The fixes for faults nobody would choose that #2042 turned on by
-    /// default, each keeping its switch, in the same form as
+    /// The fixes for faults nobody would choose: on by default, each keeping
+    /// its switch (#2042), in the same form as
     /// [`OPT_IN_FIXES`]. The recorded gun resets' cvar is read only while
     /// `ds_spec_match_pov` drives the view, so match POV switches that one.
     const FAULT_FIXES: [(&str, &str, &str); 7] = [
@@ -1001,9 +1001,11 @@ mod tests {
         }
     }
 
-    /// #2042's fault fixes register at `1` (or at a saved value whose
-    /// default is `1`), so a fresh install has them on; a saved `0` still
-    /// turns each off.
+    /// #2042's fault fixes register at their saved value, whose default is
+    /// `1`, so a fresh install has them on and a saved `0` is in force from
+    /// the first frame (#2043 review: registered at a plain `1`, a saved `0`
+    /// reached them only through the command buffer, after the first frame
+    /// had read them and written the relight's calls into `hw.dll`).
     #[test]
     fn the_fault_fixes_register_at_1() {
         let source: String = include_str!("commands/install.rs")
@@ -1011,9 +1013,15 @@ mod tests {
             .filter(|c| !c.is_whitespace())
             .collect();
         for (name, spelled, _) in FAULT_FIXES {
+            let found = registration(&source, spelled, "1");
             assert!(
-                registration(&source, spelled, "1").is_some(),
+                found.is_some(),
                 "install.rs does not register {name} at 1: a fault fix is on by default (#2042)"
+            );
+            assert_ne!(
+                found,
+                Some(format!("register({spelled},\"1\")")),
+                "install.rs registers {name} at a plain 1: register it at its saved value (studio_panel::start_value) so a saved 0 holds from the first frame"
             );
             assert!(
                 !OPT_IN_FIXES.iter().any(|(n, _, _)| *n == name),

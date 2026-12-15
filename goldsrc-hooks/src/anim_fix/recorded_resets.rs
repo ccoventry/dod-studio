@@ -188,16 +188,34 @@ pub(super) enum Basis {
 
 impl Basis {
     /// What the rule does and why, for the hook log and `ds_debug_status`.
-    fn why(self) -> String {
-        match self {
-            Self::NotDriven => "match POV does not drive this view (it is off, or a POV demo plays as one): every recorded animation reaches the engine".to_string(),
-            Self::Live => "live spectating: no demo replays anything".to_string(),
-            Self::SpectatorsFile => "the file says a spectator or an HLTV proxy recorded this demo: its recorded resets are dropped".to_string(),
-            Self::ForcedPovFile { recorder } => format!(
-                "the file says player {recorder} recorded this POV demo, played forced to HLTV: his recorded animations pass while first person is on him, and the resets are dropped on anyone else"
+    /// With the switch off nothing is dropped, and the text says so: `0` is
+    /// the diagnosis setting, so its reader must see what really happens.
+    fn why(self, skip: Skip) -> String {
+        let (reason, when_on) = match self {
+            Self::NotDriven => return "match POV does not drive this view (it is off, or a POV demo plays as one): every recorded animation reaches the engine".to_string(),
+            Self::Live => return "live spectating: no demo replays anything".to_string(),
+            Self::SpectatorsFile => (
+                "the file says a spectator or an HLTV proxy recorded this demo".to_string(),
+                "its recorded resets are dropped",
             ),
-            Self::PovFileLoadedUnforced => "the file reads as a POV demo, but it was loaded with dem_forcehltv 0 and plays as HLTV, which only a spectator's recording does: treated as a spectator's, its recorded resets are dropped".to_string(),
-            Self::NotRead => "the file is not read yet (or can't be): the recorded resets are dropped as in any spectated demo until it says this is a POV demo".to_string(),
+            Self::ForcedPovFile { recorder } => (
+                format!("the file says player {recorder} recorded this POV demo, played forced to HLTV"),
+                "his recorded animations pass while first person is on him, and the resets are dropped on anyone else",
+            ),
+            Self::PovFileLoadedUnforced => (
+                "the file reads as a POV demo, but it was loaded with dem_forcehltv 0 and plays as HLTV, which only a spectator's recording does".to_string(),
+                "treated as a spectator's, its recorded resets are dropped",
+            ),
+            Self::NotRead => (
+                "the file is not read yet (or can't be)".to_string(),
+                "the recorded resets are dropped as in any spectated demo until it says this is a POV demo",
+            ),
+        };
+        match skip {
+            Skip::On => format!("{reason}: {when_on}"),
+            Skip::Off => {
+                format!("{reason}, but {NAME} is 0: every recorded reset reaches the engine")
+            }
         }
     }
 }
@@ -339,37 +357,42 @@ pub fn status() -> String {
         "{} of the demo's recorded resets of the first-person gun dropped; now {} -- {}",
         dropped(),
         facts.describe(),
-        basis_for(&facts).why()
+        basis_for(&facts).why(Skip::now())
     )
 }
 
 /// The view a replayed animation lands in now, and the switch; logs why the
 /// rule answers as it does the first time in a play of a demo and whenever
-/// that changes. Engine thread, from the hook.
+/// that or the switch changes. Engine thread, from the hook.
 pub(super) fn read_view_and_log_why() -> (View, Skip) {
     let facts = Facts::read();
     let basis = basis_for(&facts);
+    let skip = Skip::now();
     let play = crate::demo_locate::plays();
-    if NOTED.with(|noted| newly_noted(noted, play, basis)) {
+    if NOTED.with(|noted| newly_noted(noted, play, basis, skip)) {
         unsafe {
             crate::debug::report(&format!(
                 "anim_fix: the demo's recorded resets of the first-person gun, this play: {}",
-                basis.why()
+                basis.why(skip)
             ))
         };
     }
-    (view_for(&facts), Skip::now())
+    (view_for(&facts), skip)
 }
+
+/// What [`newly_noted`] keeps: the play of a demo, the reason and the switch.
+type Noted = Option<(u64, Basis, Skip)>;
 
 thread_local! {
-    /// The play of a demo and the reason last logged (engine thread).
-    static NOTED: Cell<Option<(u64, Basis)>> = const { Cell::new(None) };
+    /// The play of a demo, the reason and the switch last logged (engine
+    /// thread).
+    static NOTED: Cell<Noted> = const { Cell::new(None) };
 }
 
-/// Notes `basis` for `play`: true when it is not what was noted last, so
-/// the line is written.
-fn newly_noted(noted: &Cell<Option<(u64, Basis)>>, play: u64, basis: Basis) -> bool {
-    noted.replace(Some((play, basis))) != Some((play, basis))
+/// Notes `basis` and `skip` for `play`: true when they are not what was
+/// noted last, so the line is written.
+fn newly_noted(noted: &Cell<Noted>, play: u64, basis: Basis, skip: Skip) -> bool {
+    noted.replace(Some((play, basis, skip))) != Some((play, basis, skip))
 }
 
 /// [`call_for_replayed`], counting each drop, and with
@@ -745,7 +768,30 @@ mod tests {
             SEEN.describe(),
             "file: not read; loaded with dem_forcehltv: not seen; first person on: player 7"
         );
-        assert!(basis_for(&facts).why().contains("player 3"));
+        assert!(basis_for(&facts).why(Skip::On).contains("player 3"));
+    }
+
+    /// `0` is the setting for telling a gun problem from this rule, so at
+    /// `0` the log and `ds_debug_status` never say a reset is dropped
+    /// (#2043 review); at `1` they still do.
+    #[test]
+    fn at_0_the_reason_says_the_recorded_resets_reach_the_engine() {
+        for basis in [
+            Basis::SpectatorsFile,
+            Basis::NotRead,
+            Basis::PovFileLoadedUnforced,
+            Basis::ForcedPovFile { recorder: 7 },
+        ] {
+            let off = basis.why(Skip::Off);
+            assert!(!off.contains("dropped"), "{off}");
+            assert!(off.contains(&format!("{NAME} is 0")), "{off}");
+            assert!(off.contains("reaches the engine"), "{off}");
+            assert!(basis.why(Skip::On).contains("dropped"), "{basis:?}");
+        }
+        // The bases that drop nothing read the same either way.
+        for basis in [Basis::NotDriven, Basis::Live] {
+            assert_eq!(basis.why(Skip::Off), basis.why(Skip::On));
+        }
     }
 
     /// The reason is logged the first time in a play and when it changes,
@@ -753,12 +799,23 @@ mod tests {
     #[test]
     fn the_rules_reason_is_logged_once_a_play_and_on_each_change() {
         let noted = Cell::new(None);
-        assert!(newly_noted(&noted, 4, Basis::NotRead));
-        assert!(!newly_noted(&noted, 4, Basis::NotRead));
-        assert!(newly_noted(&noted, 4, Basis::SpectatorsFile));
-        assert!(!newly_noted(&noted, 4, Basis::SpectatorsFile));
+        assert!(newly_noted(&noted, 4, Basis::NotRead, Skip::On));
+        assert!(!newly_noted(&noted, 4, Basis::NotRead, Skip::On));
+        assert!(newly_noted(&noted, 4, Basis::SpectatorsFile, Skip::On));
+        assert!(!newly_noted(&noted, 4, Basis::SpectatorsFile, Skip::On));
         // The next play of a demo says it again.
-        assert!(newly_noted(&noted, 5, Basis::SpectatorsFile));
+        assert!(newly_noted(&noted, 5, Basis::SpectatorsFile, Skip::On));
+    }
+
+    /// Flipping the switch mid-play logs the new line, which says what the
+    /// rule now does.
+    #[test]
+    fn a_change_of_switch_is_newly_noted() {
+        let noted = Cell::new(None);
+        assert!(newly_noted(&noted, 4, Basis::SpectatorsFile, Skip::On));
+        assert!(newly_noted(&noted, 4, Basis::SpectatorsFile, Skip::Off));
+        assert!(!newly_noted(&noted, 4, Basis::SpectatorsFile, Skip::Off));
+        assert!(newly_noted(&noted, 4, Basis::SpectatorsFile, Skip::On));
     }
 
     /// Each drop counts, a pass does not: every in-game check reads the
