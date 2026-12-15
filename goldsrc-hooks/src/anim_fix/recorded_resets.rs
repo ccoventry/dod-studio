@@ -200,7 +200,7 @@ impl Basis {
             ),
             Self::ForcedPovFile { recorder } => (
                 format!("the file says player {recorder} recorded this POV demo, played forced to HLTV"),
-                "his recorded animations pass while first person is on him, and the resets are dropped on anyone else",
+                "their recorded animations pass while first person is on them, and the resets are dropped on anyone else",
             ),
             Self::PovFileLoadedUnforced => (
                 "the file reads as a POV demo, but it was loaded with dem_forcehltv 0 and plays as HLTV, which only a spectator's recording does".to_string(),
