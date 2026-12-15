@@ -67,6 +67,42 @@ test('listing a drive shows its progress, and Cancel while listing adds nothing'
   await expect(page.locator('#scan-progress')).toHaveAttribute('hidden');
 });
 
+test('Cancel while checking which demos are new asks the backend once and adds nothing (#1992)', async ({ page }) => {
+  await gotoHarness(page);
+  const status = page.locator('#scan-status');
+  const cancel = page.locator('#cancel-scan-btn');
+
+  await startAddFolder(page, 'E:/demos');
+  await page.evaluate(() => window.__mockEmit('scan_progress', {
+    scanned: 0, found: 0, cancelled: false, keying: true, keyed: 40, total: 381,
+    status: 'Checking which demos are new: 40 of 381',
+  }));
+  await expect(status).toHaveText(/^Checking which demos are new/);
+  await expect(cancel).toBeEnabled();
+
+  await cancel.click();
+  const cancels = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'cancel_scan'));
+  expect(cancels).toHaveLength(1);
+  await expect(status).toHaveText(/^Cancelling… · 0:0\d$/);
+  await expect(cancel).toBeDisabled();
+  // A keying line already on its way doesn't take that back.
+  await page.evaluate(() => window.__mockEmit('scan_progress', {
+    scanned: 0, found: 0, cancelled: false, keying: true, keyed: 41, total: 381,
+    status: 'Checking which demos are new: 41 of 381',
+  }));
+  await expect(status).toHaveText(/^Cancelling… · 0:0\d$/);
+
+  await page.evaluate(() => window.__mockEmit('scan_progress', {
+    scanned: 0, found: 0, status: 'Cancelled', cancelled: true, unchanged: 0, skipped: [],
+  }));
+  await page.evaluate(() => window.__finishScan({ demos: [], unchanged: 0, copies: [], cancelled: true }));
+  await page.evaluate(() => window.__added);
+  await expect(status).toHaveText(/^Cancelled after \d+\.\d s: nothing added$/);
+  expect(await page.evaluate(() => window.__recent)).toEqual([]);
+  await expect(page.locator('#add-folder-btn')).toBeEnabled();
+  await expect(cancel).toBeDisabled();
+});
+
 test('a folder whose scan finishes goes into Recent (#533)', async ({ page }) => {
   await gotoHarness(page);
   await startAddFolder(page, 'D:/demos');

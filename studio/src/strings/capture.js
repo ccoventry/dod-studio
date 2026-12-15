@@ -127,8 +127,16 @@ export const CAPTURE_STRINGS = {
     caughtUp: (captured, total, marked, rendered = 0) => `A capture batch ran while DoD Studio was closed: ${captured} of ${total} clips are on disk.`
       + (marked > rendered ? ` ${marked - rendered} highlight(s) marked Captured.` : '')
       + (rendered > 0 ? ` ${rendered} highlight(s) marked Rendered: their clips were finished before it closed.` : ''),
+    NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
+    nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
+    NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',
+    NOTHING_TO_MARK_LOG: 'Batch catch-up: no highlight of the batch needed marking in the open queue; the project was left as it was.',
     projectUpdated: (name) => `Marked them in the project ${name}.`,
     SAVED_OPEN_PROJECT: 'Saved them in the open project.',
+    savedLog: (name) => `Batch catch-up: saved the open project ${name} with the batch's marks.`,
+    notSavedLog: (why) => `Batch catch-up: marked the open project but did not save it (${why}).`,
+    NOT_SAVED_NOT_ONLY_CHANGE: 'it had other unsaved changes, or the save failed: see the project line above',
+    NO_PROJECT_LOG: 'Batch catch-up: marked the open queue; no project file is open, so nothing was saved.',
     projectNotUpdated: (name, err) => `Could not mark them in the project ${name}: ${err}`,
     checkFailed: (err) => `Could not check the clips of a batch that ran while DoD Studio was closed: ${err}`,
     // The game is open, so the batch may still be capturing in it (#20).
@@ -222,6 +230,8 @@ export const CAPTURE_STRINGS = {
       cut_off: 'Cut off mid-recording: its sound file was never finished (partial take, not captured)',
       drive_went: 'Capture drive went away before the take was finished (partial take, not captured)',
     })[take.cause] || `Video stops early: ${(take.video_secs ?? 0).toFixed(1)} s of ${(take.audio_secs ?? 0).toFixed(1)} s (partial take, not captured)`,
+    // A clip whose demo the game's batch skipped, with the hook's reason (#2025).
+    skippedByGame: (why) => `Not captured: the game skipped this demo: ${why}`,
     // Why the game's clip failed (#1401).
     clipFailed: (why) => ({
       no_start: 'Failed: the game never started recording it (not captured)',

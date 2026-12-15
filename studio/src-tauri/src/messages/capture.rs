@@ -67,6 +67,13 @@ pub fn take_verify_not_reached(count: usize, total: usize, why: impl Display) ->
     )
 }
 
+/// The clips of a demo the game's batch skipped, and why (#2025).
+pub fn take_verify_demo_skipped(count: usize, demo: &str, why: &str) -> String {
+    format!(
+        "[take-verify] {count} clip(s) of {demo} have no take: the game skipped the demo ({why})."
+    )
+}
+
 /// A clip the game recorded with no start, no stop or no frames (#1401).
 pub fn take_verify_clip_failed(
     take_key: &str,

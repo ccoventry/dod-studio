@@ -33,7 +33,7 @@
 //! Studio's Configuration > Players: a table of players and the spray each
 //! gets (a PNG in `<game>\logos\`, or "From the demo"), and a fallback for
 //! everyone else per demo type (one PNG or none),
-//! mirrored to `%APPDATA%\dod-studio\goldsrc_hooks_players.txt`
+//! mirrored to `goldsrc_hooks_players.txt` in Studio's data folder
 //! (`player_table.rs`). It applies only while a demo plays and
 //! `ds_player_overrides` is 1. Every spray from a PNG, and every "no
 //! spray", is a spray `spray_hltv.rs` builds and shoots in place of the

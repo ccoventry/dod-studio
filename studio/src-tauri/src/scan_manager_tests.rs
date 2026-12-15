@@ -300,10 +300,13 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
         },
     ];
     let mut reported = Vec::new();
-    let (keep, keys, unchanged, copies) =
-        skip_known(vec![a, b.clone(), c.clone()], &known, &mut |done, total| {
-            reported.push((done, total))
-        });
+    let (keep, keys, unchanged, copies) = skip_known(
+        vec![a, b.clone(), c.clone()],
+        &known,
+        &|| false,
+        &mut |done, total| reported.push((done, total)),
+    )
+    .unwrap();
 
     // Each key read is reported, so the queue's line moves while a big
     // folder's keys are read.
@@ -312,6 +315,27 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
     assert_eq!(keep, vec![b.clone(), c.clone()]);
     assert_eq!(keys, vec![demo_file_key(&b), demo_file_key(&c)]);
     assert!(copies.is_empty());
+}
+
+/// Cancel during the "checking which demos are already queued" step ends it
+/// at the file where the stop was asked, not after the whole folder (#1992):
+/// the step returns nothing and no further file is keyed.
+#[test]
+fn cancel_stops_keying_at_the_file_it_was_asked_on() {
+    let scratch = Scratch::new("skip_cancel");
+    let files: Vec<PathBuf> = (0..10)
+        .map(|i| {
+            let p = scratch.path().join(format!("d{i}.dem"));
+            std::fs::write(&p, format!("HLDEMO demo {i}")).unwrap();
+            p
+        })
+        .collect();
+    let keyed = std::cell::Cell::new(0u32);
+    let out = skip_known(files, &[], &|| keyed.get() >= 3, &mut |done, _| {
+        keyed.set(done)
+    });
+    assert!(out.is_none());
+    assert_eq!(keyed.get(), 3, "no file past the stop is keyed");
 }
 
 /// A copy of a queued demo, and a second copy within the scan, are
@@ -343,8 +367,10 @@ fn identical_copies_are_skipped_before_parsing() {
             queued.clone(),
         ],
         &known,
+        &|| false,
         &mut |_, _| {},
-    );
+    )
+    .unwrap();
 
     assert_eq!(keep, vec![fresh.clone()]);
     assert_eq!(unchanged, 1);
@@ -466,7 +492,8 @@ fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
     std::fs::write(&demo, &p48).unwrap();
     assert_ne!(demo_file_key(&demo).unwrap(), known[0].file_key);
     assert!(crate::changed_demos::changed_demos_with_progress(&known, |_, _| {}).is_empty());
-    let (keep, _, unchanged, _) = skip_known(vec![demo.clone()], &known, &mut |_, _| {});
+    let (keep, _, unchanged, _) =
+        skip_known(vec![demo.clone()], &known, &|| false, &mut |_, _| {}).unwrap();
     assert!(keep.is_empty());
     assert_eq!(unchanged, 1);
 }
@@ -494,8 +521,10 @@ fn a_kept_original_is_a_copy_of_its_converted_demo() {
     let (keep, _, _, copies) = skip_known(
         vec![demo.clone(), kept.clone(), lone.clone()],
         &[],
+        &|| false,
         &mut |_, _| {},
-    );
+    )
+    .unwrap();
     assert_eq!(keep, vec![demo.clone(), lone]);
     assert_eq!(copies.len(), 1);
     assert_eq!(copies[0].path, kept.to_string_lossy());

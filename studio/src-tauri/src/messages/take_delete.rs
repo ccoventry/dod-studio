@@ -7,6 +7,19 @@ pub fn moved_to_recycle_bin(folder: impl Display, bytes: u64) -> String {
     format!("[take-delete] moved {folder} ({bytes} bytes) to the Recycle Bin")
 }
 
+/// Delete Take stopped the Render tab's `passes` reading a take before moving
+/// it (#2013).
+pub fn stopped_readers(folder: impl Display, passes: &str) -> String {
+    format!("[take-delete] stopped the Render tab's {passes} of {folder} so it can be moved")
+}
+
+/// Some of those passes still read the take when the wait ran out.
+pub fn readers_still_reading(folder: impl Display, passes: &str, secs: u64) -> String {
+    format!(
+        "[take-delete] the Render tab's {passes} of {folder} still read it after {secs} s; moving anyway"
+    )
+}
+
 pub fn delete_failed(error: impl Display) -> String {
     format!("[take-delete] {error}")
 }

@@ -31,6 +31,17 @@
 //! which sets the row's range and note and leaves its mark. The answer after
 //! it carries the same values.
 //!
+//! ## A slow load (#1994)
+//!
+//! A demo still loading after [`SLOW_LOAD`] gets a line on the box and the
+//! Review tab asking whether it is on a cloud drive (#1993: such a demo
+//! loads about 25 times slower in the game). One not read after
+//! [`crate::review_load::LOAD_TIMEOUT`] ends the review: the load is stopped
+//! ([`STOP_LOAD_LINE`]), Studio hears why, and the Review tab says to copy
+//! the demo to a local disk. A load that has stopped by itself only fails
+//! its highlight, which Next skips, as does one never seen loading (a
+//! missing file), which gets no slow-load line. `review_load` decides which.
+//!
 //! ## The queue file
 //!
 //! [`QUEUE_HEADER`] on the first line, optionally followed by tab-separated
@@ -81,6 +92,10 @@ use std::time::{Duration, Instant};
 use crate::names::console_name;
 use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
+use crate::review_load::{
+    LOAD_TIMEOUT_TAB, LoadNow, SETTLE_FRAMES, SLOW_LOAD, STOP_LOAD_LINE, load_now, load_since,
+    load_timeout_label, slow_detail, slow_status, viewdemo_line, with_fast_load,
+};
 
 pub const NAME: &str = console_name!("demo_review");
 
@@ -90,14 +105,6 @@ pub(crate) const QUEUE_HEADER: &str = "dodstudio-review 1";
 /// Seconds played before a highlight's first kill, and after its last.
 pub(crate) const LEAD: f64 = 4.0;
 pub(crate) const TAIL: f64 = 2.0;
-/// How long a demo may take to load before the review gives up on it.
-const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
-/// Frames after `viewdemo` before the demo player's state counts: until the
-/// command runs, the player still holds the previous demo.
-const SETTLE_FRAMES: u32 = 30;
-/// Frames after which a demo that was never seen loading counts as loaded:
-/// a small one can be read between two looks.
-const UNSEEN_LOAD_FRAMES: u32 = 300;
 /// The longest note sent to Studio, in characters.
 const NOTE_MAX: usize = 500;
 /// How long the answer keys do nothing once a highlight starts playing
@@ -368,89 +375,18 @@ fn answer_label(h: &Highlight, verdict: Verdict) -> String {
     )
 }
 
-/// The `viewdemo` line for `demo`, a full path, from the game's `dod`
-/// folder: `viewdemo` takes a path from there, `..` included. A demo on
-/// another drive goes by its full path, `D:/folder/demo.dem`, when
-/// `demo_other_drives` can open it (#776, #779).
-pub(crate) fn viewdemo_line(dod_dir: &str, demo: &str) -> Result<String, String> {
-    viewdemo_line_with(dod_dir, demo, crate::demo_other_drives::ready())
-}
-
-/// The longest `viewdemo` argument: the engine copies it into a 256-byte
-/// buffer. Studio checks the path without `.dem` against 240
-/// (`native::preview_in_place::MAX_DEMO_ARG`); this one has it.
-const MAX_DEMO_ARG: usize = 244;
-
-/// [`viewdemo_line`], with `other_drives` whether a full path with a drive
-/// letter opens now (`Err` says why not).
-fn viewdemo_line_with(
-    dod_dir: &str,
-    demo: &str,
-    other_drives: Result<(), String>,
-) -> Result<String, String> {
-    let split = |p: &str| -> Vec<String> {
-        p.split(['\\', '/'])
-            .filter(|s| !s.is_empty() && *s != ".")
-            .map(str::to_string)
-            .collect()
-    };
-    let base = split(dod_dir);
-    let target = split(demo);
-    let same = |a: &String, b: &String| a.eq_ignore_ascii_case(b);
-    if base.is_empty() || target.is_empty() {
-        return Err(format!("{demo} is not a full path"));
-    }
-    let path = if same(&base[0], &target[0]) {
-        let common = base
-            .iter()
-            .zip(&target)
-            .take_while(|(a, b)| same(a, b))
-            .count();
-        let mut parts: Vec<String> = vec!["..".to_string(); base.len() - common];
-        parts.extend(target[common..].iter().cloned());
-        parts.join("/")
-    } else {
-        let has_letter =
-            matches!(target[0].as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic());
-        if !has_letter || target.len() < 2 {
-            return Err(format!(
-                "{demo} is on another drive than the game, and viewdemo opens only demos it can reach from the game's folder or by a drive letter"
-            ));
-        }
-        if let Err(why) = other_drives {
-            return Err(format!(
-                "{demo} is on another drive than the game, and {why}"
-            ));
-        }
-        target.join("/")
-    };
-    if path.contains('"') {
-        return Err(format!("{demo} has a quote in its path"));
-    }
-    // `viewdemo` lower-cases the name byte by byte before opening it, which
-    // breaks every non-ASCII character (#779, measured on POST).
-    if !path.is_ascii() {
-        return Err(format!(
-            "{demo} has a character viewdemo can't open (letters, digits and punctuation without accents only)"
-        ));
-    }
-    if path.len() > MAX_DEMO_ARG {
-        return Err(format!(
-            "{demo} has too long a path for viewdemo ({} characters, {MAX_DEMO_ARG} at most)",
-            path.len()
-        ));
-    }
-    Ok(format!("viewdemo \"{path}\"\n"))
-}
-
 /// What the review is doing.
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
-    /// `viewdemo` sent; waiting for the demo to be read.
+    /// `viewdemo` sent; waiting for the demo to be read. `said_slow`: the
+    /// console and the log have heard it passed [`SLOW_LOAD`];
+    /// `pace`: how fast the load read on the last frame.
     Loading {
         since: Instant,
         frames: u32,
         seen_loading: bool,
+        said_slow: bool,
+        pace: crate::fast_load::Pace,
     },
     /// Playing the highlight; pauses at `until` on the world clock. `last` is
     /// the clock a frame ago, to log a jump, and `beat` when the log last
@@ -546,6 +482,8 @@ pub(crate) fn trace(line: &str) {
 }
 
 fn run(line: &str) -> bool {
+    #[cfg(test)]
+    tests::record_run(line);
     // The review's own `viewdemo`: not the user's, so the lock lets it run.
     crate::review_lock::let_through(line);
     std::ffi::CString::new(line).is_ok_and(|l| crate::engine::client_cmd(&l))
@@ -655,6 +593,12 @@ fn detail(h: &Highlight, phase: &Phase) -> String {
         None => String::new(),
     };
     let what = match phase {
+        Phase::Loading {
+            since,
+            seen_loading: true,
+            pace,
+            ..
+        } if since.elapsed() >= SLOW_LOAD => slow_detail(*pace).to_string(),
         Phase::Loading { .. } => "loading the demo...".to_string(),
         Phase::Playing { .. } => "playing...".to_string(),
         Phase::Waiting => "Yes, Maybe or No?".to_string(),
@@ -746,6 +690,8 @@ fn go_to(review: &mut Review, at: usize) {
                 since: Instant::now(),
                 frames: 0,
                 seen_loading: false,
+                said_slow: false,
+                pace: crate::fast_load::Pace::Fast,
             };
         }
         Ok(_) => fail(
@@ -884,6 +830,14 @@ fn panel_view(
         }),
         // The Review tab is open for why this one failed.
         Phase::Failed(_) => None,
+        Phase::Loading {
+            since,
+            seen_loading: true,
+            pace,
+            ..
+        } if now.saturating_duration_since(since) >= SLOW_LOAD => {
+            info.then(|| panel(None, slow_status(pace)))
+        }
         Phase::Loading { .. } => info.then(|| panel(None, "Loading the demo...")),
         Phase::Playing { .. } => info.then(|| crate::review_keys::Panel {
             kills: kill_lines(h, clock.map_or(KillClock::Unknown, KillClock::At)),
@@ -1005,30 +959,108 @@ fn hush_once_landed(review: &mut Review) {
     }
 }
 
-/// Where a load the review waits for is, `frames` after it began.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LoadNow {
-    Waiting,
-    /// Read to its end: the highlight can play.
-    Read,
-    /// Seen loading, and now neither loading nor holding a demo: the load
-    /// stopped (a map that failed to load, a `disconnect`).
-    Stopped,
+/// The review's step for a frame while its demo loads, with the demo
+/// player's `clock` this frame: plays the highlight once the demo is read,
+/// fails it when the load stopped or never began, and stops the load and
+/// the review when it has run out of time (#1994).
+fn step_loading(
+    guard: &mut Option<Review>,
+    clock: Option<crate::demo_seek::Clock>,
+    pace: crate::fast_load::Pace,
+) {
+    let Some(review) = guard.as_mut() else { return };
+    let Phase::Loading {
+        since,
+        frames,
+        seen_loading,
+        said_slow,
+        pace: was,
+    } = review.phase
+    else {
+        return;
+    };
+    let frames = frames + 1;
+    let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
+    let since = load_since(since, was, pace, Instant::now());
+    let now = load_now(frames, seen_loading, since.elapsed(), clock.as_ref());
+    match with_fast_load(now, pace) {
+        LoadNow::Read => {}
+        LoadNow::Waiting => {
+            // A demo never seen loading (a missing file) is not slow.
+            let said_slow =
+                said_slow || (seen_loading && say_slow_load(review, since.elapsed(), pace));
+            review.phase = Phase::Loading {
+                since,
+                frames,
+                seen_loading,
+                said_slow,
+                pace,
+            };
+            return;
+        }
+        // As the in-game ask does (`review_ask::wait_step`): no
+        // three-minute wait for a load that has ended (#1578).
+        LoadNow::Stopped => {
+            fail(review, "the demo stopped loading".into());
+            return;
+        }
+        LoadNow::NeverStarted => {
+            fail(
+                review,
+                crate::review_load::never_started(clock.is_some()).into(),
+            );
+            return;
+        }
+        LoadNow::TimedOut => {
+            end_on_load_timeout(guard);
+            return;
+        }
+    }
+    let end = clock.map_or(0.0, |c| c.end);
+    if let Some(why) = ends_too_soon(end, &review.queue[review.at].kills) {
+        fail(review, why);
+        return;
+    }
+    play(review);
 }
 
-/// [`LoadNow`] from the demo player's `clock`, after [`SETTLE_FRAMES`]: before
-/// that the player may still show the previous demo.
-fn load_now(frames: u32, seen_loading: bool, clock: Option<&crate::demo_seek::Clock>) -> LoadNow {
-    if frames < SETTLE_FRAMES {
-        return LoadNow::Waiting;
+/// Says once, to the console and the log, that the review's load has passed
+/// [`SLOW_LOAD`]; the box and the Review tab say it while it lasts. Whether
+/// it said it.
+fn say_slow_load(review: &Review, waited: Duration, pace: crate::fast_load::Pace) -> bool {
+    if waited < SLOW_LOAD {
+        return false;
     }
-    match clock {
-        Some(c) if c.loading => LoadNow::Waiting,
-        Some(c) if c.active && (seen_loading || frames >= UNSEEN_LOAD_FRAMES) => LoadNow::Read,
-        Some(c) if c.active => LoadNow::Waiting,
-        _ if seen_loading => LoadNow::Stopped,
-        _ => LoadNow::Waiting,
+    say(&crate::review_load::slow_load_line(
+        review.at,
+        review.queue.len(),
+        &review.queue[review.at].demo,
+        pace,
+    ));
+    true
+}
+
+/// Ends the review whose demo has not loaded in
+/// [`crate::review_load::LOAD_TIMEOUT`] (#1994):
+/// stops the load, which would otherwise read on, choppy, with nothing
+/// waiting for it; tells Studio ([`load_timeout_label`]); and opens the Review tab, which says why and what helps.
+/// Answers given so far are in Studio already.
+fn end_on_load_timeout(guard: &mut Option<Review>) {
+    let Some(review) = guard.take() else { return };
+    let demo = &review.queue[review.at].demo;
+    say(&crate::review_load::load_timeout_line(
+        review.at,
+        review.queue.len(),
+        demo,
+    ));
+    if !run(STOP_LOAD_LINE) {
+        trace("disconnect: the engine's command buffer is not available");
     }
+    crate::events::send(&load_timeout_label(demo));
+    crate::spectator_follow::hold_for_review(false);
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    crate::review_ask::review_ended(LOAD_TIMEOUT_TAB);
+    open_tab();
 }
 
 /// The review's step for this frame.
@@ -1041,41 +1073,8 @@ fn step(guard: &mut Option<Review>) {
     }
     hush_once_landed(review);
     match review.phase.clone() {
-        Phase::Loading {
-            since,
-            frames,
-            seen_loading,
-        } => {
-            let frames = frames + 1;
-            let clock = crate::demo_seek::clock();
-            let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
-            if since.elapsed() > LOAD_TIMEOUT {
-                fail(review, "the demo did not load in three minutes".into());
-                return;
-            }
-            match load_now(frames, seen_loading, clock.as_ref()) {
-                LoadNow::Read => {}
-                LoadNow::Waiting => {
-                    review.phase = Phase::Loading {
-                        since,
-                        frames,
-                        seen_loading,
-                    };
-                    return;
-                }
-                // As the in-game ask does (`review_ask::wait_step`): no
-                // three-minute wait for a load that has ended (#1578).
-                LoadNow::Stopped => {
-                    fail(review, "the demo stopped loading".into());
-                    return;
-                }
-            }
-            let end = clock.map_or(0.0, |c| c.end);
-            if let Some(why) = ends_too_soon(end, &review.queue[review.at].kills) {
-                fail(review, why);
-                return;
-            }
-            play(review);
+        Phase::Loading { .. } => {
+            step_loading(guard, crate::demo_seek::clock(), crate::fast_load::pace())
         }
         Phase::Playing {
             until,
@@ -1454,6 +1453,8 @@ fn wait_for_load_in_progress(review: &mut Review) {
         since: Instant::now(),
         frames: SETTLE_FRAMES,
         seen_loading: true,
+        said_slow: false,
+        pace: crate::fast_load::Pace::Fast,
     };
 }
 

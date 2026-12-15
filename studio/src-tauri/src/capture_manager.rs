@@ -623,6 +623,9 @@ pub struct VerifiedBlock {
     /// The batch ended before it got to this clip (#1434): no take, but
     /// nothing went wrong with it, so it isn't missing.
     pub not_reached: bool,
+    /// The game's batch skipped this clip's demo (#2025): why, in the hook's
+    /// words. No take, and Last Batch says why rather than only "Missing".
+    pub skipped_by_game: Option<String>,
 }
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
@@ -894,6 +897,7 @@ pub(crate) fn verify_capture_takes_settling(
                 clip_verdict: None,
                 ramped_gaps: block.ramped_gaps,
                 not_reached: false,
+                skipped_by_game: None,
             }
         })
         .collect();
@@ -2012,6 +2016,12 @@ pub async fn start_capture_batch_impl(
                             clip_evidence.late_starts.push(late);
                         }
                         EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
+                        // Once per skipped demo (#2025): no throttle. The
+                        // activity log's line is native's (markers.rs).
+                        EngineEvent::BatchProblem(problem) => {
+                            let payload = clip_evidence.note_skipped(&problem, &demo_names);
+                            let _ = app_emitter.emit("capture_demo_skipped", payload);
+                        }
                         // Once, before the game starts (#1547): each line a
                         // warning toast (map_builds.js).
                         EngineEvent::MapBuildWarnings(warnings) => {

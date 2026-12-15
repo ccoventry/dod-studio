@@ -5,7 +5,7 @@
 // as job rows and a Start config (#770, #1178). A child module of
 // `render_manager`, which owns the job list these functions read and write.
 
-use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for};
+use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for, take_rate};
 use crate::render_live_ffmpeg::path_for_setting;
 use lock_recover::lock_or_recover;
 use native::hlcr::autosave::{
@@ -71,6 +71,7 @@ fn autosave_job_of(j: &RenderJobRuntime) -> AutosaveJob {
         codec: Some(j.codec.to_str_id().to_string()),
         custom_codec_args: Some(j.custom_codec_args.clone()),
         fps: Some(j.fps),
+        take_fps: j.take_fps,
         // A stub from an older file stays a stub, so a recovery after this
         // write still asks for a scan instead of failing at the audio check.
         clip: (!is_stub_clip(&j.clip)).then(|| j.clip.clone()),
@@ -362,12 +363,14 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                 codec: RenderCodec::from_str_id(&settings.codec),
                 custom_codec_args: settings.custom_codec_args,
                 fps: settings.fps,
-                take_fps: native::hlcr::take_meta::recorded_fps(std::path::Path::new(
-                    &rj.take_folder,
-                )),
+                take_fps: take_rate(
+                    native::hlcr::take_meta::recorded_fps(std::path::Path::new(&rj.take_folder)),
+                    rj.take_fps,
+                ),
                 history: history_for(&rj.take_folder),
                 current_attempt: None,
                 attempt_clock: None,
+                resumed: false,
             }
         })
         .collect()
@@ -403,6 +406,7 @@ pub(super) mod fixtures {
             codec: Some("h264".to_string()),
             custom_codec_args: Some(String::new()),
             fps: Some(60),
+            take_fps: None,
             clip: with_clip.then(|| clip(&take_folder)),
             take_folder,
         }

@@ -153,9 +153,8 @@ pub fn obs_test_watch_start(
     };
     let port = if port == 0 { 4455 } else { port };
     // The last clip's frame times must not pass for this one's.
-    if let Some(file) = bench::frame_times_file() {
-        let _ = std::fs::remove_file(file);
-    }
+    // Best-effort: a file already gone is the outcome wanted.
+    let _ = std::fs::remove_file(bench::frame_times_file());
     let watch = StatsWatch::start(format!("ws://{host}:{port}"), password);
     *lock_or_recover(&state.watch) = Some(watch);
 }
@@ -173,7 +172,7 @@ pub struct ObsTestResult {
 
 /// The game's frame times for the clip just recorded at `obs_fps`.
 fn read_game_frames(obs_fps: i32) -> Option<GameFrames> {
-    let text = std::fs::read_to_string(bench::frame_times_file()?).ok()?;
+    let text = std::fs::read_to_string(bench::frame_times_file()).ok()?;
     GameFrames::from_file_text(&text, obs_fps)
 }
 

@@ -45,7 +45,7 @@
 //! `viewdemo` takes with the hook DLL (`demo_other_drives`, #776). The
 //! folders visited are kept for the Demos tab's Back and Forward, the
 //! folder shown is remembered between sessions
-//! (`%APPDATA%\dod-studio\goldsrc_hooks_demos.txt`), and the tab's Go to
+//! (`goldsrc_hooks_demos.txt` in the data folder, `data_folder`), and the tab's Go to
 //! dropdown offers the game folder, Studio's analysed demos (every demo in
 //! its analyzer cache as one list, the `studio:/` place), each drive,
 //! Studio's demo folders (read out of its settings.json) and the folders
@@ -345,8 +345,7 @@ fn state_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let appdata = std::env::var_os("APPDATA")?;
-    let dir = PathBuf::from(appdata).join("dod-studio");
+    let dir = crate::data_folder::data_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("goldsrc_hooks_demos.txt"))
 }
@@ -595,12 +594,10 @@ fn short_folder(folder: &str) -> String {
 /// (`demo_folder_history`, what its + Add Folder button grows, #533), as listing paths,
 /// each once, those still on disk.
 pub fn studio_folders() -> Vec<String> {
-    let Some(appdata) = std::env::var_os("APPDATA") else {
+    let Some(dir) = crate::data_folder::data_dir() else {
         return Vec::new();
     };
-    let path = PathBuf::from(appdata)
-        .join("dod-studio")
-        .join("settings.json");
+    let path = dir.join("settings.json");
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };

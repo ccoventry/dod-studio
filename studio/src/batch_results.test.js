@@ -51,6 +51,21 @@ describe('resultsOf', () => {
     expect(rows.map((r) => r.status)).toEqual(['ok', 'missing', 'not_reached']);
     expect(rows[2].endedBy).toBe('cancel');
   });
+
+  it("shows a clip whose demo the game skipped with the game's reason, not as missing (#2025)", () => {
+    const why = 'the demo stopped playing';
+    const { rows } = resultsOf({
+      ended_by: 'cancel',
+      blocks: [
+        block({ captured: true, renderable: true, skipped_by_game: why }),
+        block({ captured: false, skipped_by_game: why }),
+        block({ captured: false, not_reached: true, skipped_by_game: why }),
+      ],
+    }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['ok', 'skipped', 'skipped']);
+    expect(rows[1].skippedWhy).toBe(why);
+    expect(STRINGS.BATCH_RESULTS.skippedByGame(why)).toContain(why);
+  });
 });
 
 // #2014: a partial take's row says why, not "Video stops

@@ -269,6 +269,7 @@ export const RENDER_STRINGS = {
     takeSheetTitle: (name) => `Take pictures: ${name}`,
     TAKE_SHEET_LOADING: 'Loading the pictures…',
     takeSheetFailed: (err) => `Couldn't show the pictures: ${err}`,
+    TAKE_SHEET_STOPPED_FOR_DELETE: "The pictures stopped because this take is being deleted.",
     takeSheetSeconds: (secs) => `${secs} s`,
     takeSheetFrame: (frame) => `frame ${frame}`,
     TAKE_SHEET_CLOSE: 'Close',
@@ -395,6 +396,8 @@ export const RENDER_STRINGS = {
     OPEN_EXPORT_FOLDER: 'Open export folder',
     FAILED_STATUS: 'Could not finish the clips — the takes are still there for the Render tab.',
     failedToast: (err) => `Could not finish the clips automatically: ${err}. The takes are still on disk; render them from the Render tab.`,
+    CLEARED_STATUS: 'Clips not finished: Clear Queue emptied the list. The takes are kept.',
+    CLEARED_TOAST: "The clips weren't finished because Clear Queue emptied the list. The takes are kept: Scan for Takes to render them later.",
     NOTHING_FOUND: 'No clips to finish: the Render tab found no takes it can use in this batch.',
     SKIPPED_CANCELLED: 'The batch was cancelled, so its clips were not finished. Render the takes from the Render tab if you want them.',
     SKIPPED_STOPPED: 'The batch was stopped before it finished, so its clips were not finished. Render the takes from the Render tab if you want them.',
@@ -490,6 +493,8 @@ export const RENDER_STRINGS = {
     driveGoneToast: (clip, drive) =>
       `Capture drive ${drive} can't be read (unplugged?) and no other capture drive can take clip ${clip}: the batch waits for it. Plug it back in to go on.`,
     renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
+    CLIP_RENDER_CLEARED:
+        "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {

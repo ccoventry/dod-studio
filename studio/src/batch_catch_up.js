@@ -19,9 +19,10 @@
 // highlights unticked there (batch_untick.js), as at the end of a watched one.
 
 import { listen } from '@tauri-apps/api/event';
-import { catchUpUnwatchedBatches, filesExist, readProjectFile, writeTextFile } from './ipc_bridge.js';
+import { catchUpUnwatchedBatches, filesExist, logFrontendEvent, readProjectFile, writeTextFile } from './ipc_bridge.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
+import { captureOf } from './take_record.js';
 import { captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
 import { openProjectText, buildProjectFile, saveProjectFile } from './project_file.js';
 import { updateSummary } from './project_migrations.js';
@@ -91,18 +92,29 @@ export function capturedTakes(batch) {
  */
 export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const takes = capturedTakes(batch);
+  const held = new Set();
+  (demos || []).forEach((demo) => (demo.streaks || []).forEach((streak) => held.add(streakUid(demo.path, streak))));
+  let changed = false;
   // Each highlight's status from its take: Rendered when that take's clip
   // was finished, else Captured.
   const wanted = new Map();
   takes.forEach(({ takeKey, uids, meta, rendered }) => {
-    if (takeKey) recordTake(takeIndex, takeKey, uids, meta);
+    if (takeKey) {
+      // A take counts as a change only when it adds a highlight this queue
+      // holds: a batch of other demos, or one applied twice, changes nothing (#2041).
+      const known = new Set(takeIndex?.[takeKey] || []);
+      const factsBefore = JSON.stringify(captureOf(takeIndex, takeKey) ?? null);
+      recordTake(takeIndex, takeKey, uids, meta);
+      // Facts that reach a take the index already knows are saved too.
+      const factsChanged = JSON.stringify(captureOf(takeIndex, takeKey) ?? null) !== factsBefore;
+      if (uids.some((uid) => held.has(uid) && (!known.has(uid) || factsChanged))) changed = true;
+    }
     const status = rendered ? HIGHLIGHT_STATUS.RENDERED : HIGHLIGHT_STATUS.CAPTURED;
     uids.forEach((uid) => { if (wanted.get(uid) !== HIGHLIGHT_STATUS.RENDERED) wanted.set(uid, status); });
   });
 
   let marked = 0;
   let markedRendered = 0;
-  let changed = takes.length > 0;
   (demos || []).forEach((demo) => {
     (demo.streaks || []).forEach((streak) => {
       const status = wanted.get(streakUid(demo.path, streak));
@@ -132,6 +144,7 @@ const defaultIo = {
   exists: filesExist,
   listen,
   toast: showToast,
+  log: logFrontendEvent,
 };
 
 /**
@@ -140,13 +153,18 @@ const defaultIo = {
  *   onStatusChange() to re-render and mark the project unsaved, and for the
  *   offer to capture the rest (batch_resume.js) openProject(path) and
  *   startCapture(). saveIfOnlyChange(change) from project_session.js saves
- *   the open project when the marks are its only change. `io` swaps the IPC
- *   and toasts out in tests, `resume` the offer.
+ *   the open project when the marks are its only change. `io` swaps the IPC,
+ *   the toasts and the activity log (`io.log`) out in tests, `resume` the offer.
+ *   `untick`'s own callback must not mark the project: applyBatch marks it once
+ *   for the marks and the unticks together, and a second mark stops the save
+ *   (#1984).
  */
 export function createBatchCatchUp({
   getDemos, getTakeIndex, getSessionPath, onStatusChange, openProject, startCapture, io = defaultIo,
   saveIfOnlyChange = async (change) => ({ result: await change(), saved: false }),
-  untick = createBatchUntick({ getDemos, onSelectionChange: onStatusChange }),
+  // applyBatch marks the project once for the marks and the unticks together:
+  // saveIfOnlyChange saves only when it was marked exactly once (#1984).
+  untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
   resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture }),
 }) {
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
@@ -157,7 +175,9 @@ export function createBatchCatchUp({
       data.takeIndex = data.takeIndex || {};
       attachCaptures(data.takeIndex, data.takeCaptures);
       const result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
-      if (!result.changed) return { result, note: '' };
+      if (!result.changed) {
+        return { result, note: result.captured > 0 ? ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` : '' };
+      }
       data.takeCaptures = capturesToSave(data.takeIndex);
       const raised = await saveProjectFile(path, buildProjectFile(data, opened),
         { read: io.readProject, write: io.writeProject, exists: io.exists });
@@ -191,7 +211,16 @@ export function createBatchCatchUp({
       if (marks.changed) onStatusChange();
       return marks;
     }, { madeChange: (marks) => marks.changed });
-    const note = saved ? ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}` : '';
+    let note = '';
+    if (saved) note = ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}`;
+    else if (!result.changed && result.captured > 0) note = ` ${STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK}`;
+    const open = getSessionPath();
+    let line;
+    if (!result.changed) line = result.captured > 0 ? STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK_LOG : STRINGS.BATCH_CATCH_UP.NOTHING_CAPTURED_LOG;
+    else if (saved) line = STRINGS.BATCH_CATCH_UP.savedLog(fileNameOf(open) || open);
+    else if (!open) line = STRINGS.BATCH_CATCH_UP.NO_PROJECT_LOG;
+    else line = STRINGS.BATCH_CATCH_UP.notSavedLog(STRINGS.BATCH_CATCH_UP.NOT_SAVED_NOT_ONLY_CHANGE);
+    Promise.resolve(io.log?.(line)).catch(() => {}); // best-effort: a lost log line is not worth a message
     io.toast(`${STRINGS.BATCH_CATCH_UP.caughtUp(result.captured, result.total, result.marked, result.markedRendered)}${note}`, toastKind(result));
     return result;
   }

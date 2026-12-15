@@ -43,6 +43,33 @@ pub(super) enum StartClaim {
     WaitForStart { clears: usize },
 }
 
+/// Who asks for a Start: the Render tab's button; "Finish clips
+/// automatically", right after its own queue (#2023); or Render While
+/// Capturing's hand-off (#2011). The last two carry the Clear Queue count of
+/// the queue they just made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartBy {
+    Plain,
+    AfterQueue { clears_seen: usize },
+    Handoff { clears_seen: Option<usize> },
+}
+
+impl StartBy {
+    /// From `start_queued_render`'s arguments: a hand-off, else a Start that
+    /// names the count of the queue it just made, else the button's.
+    pub(super) fn from_command(handoff: Option<bool>, clears_seen: Option<usize>) -> Self {
+        match (handoff, clears_seen) {
+            (Some(true), clears_seen) => StartBy::Handoff { clears_seen },
+            (_, Some(clears_seen)) => StartBy::AfterQueue { clears_seen },
+            _ => StartBy::Plain,
+        }
+    }
+
+    fn is_handoff(self) -> bool {
+        matches!(self, StartBy::Handoff { .. })
+    }
+}
+
 /// A claimed run, from `claim_start_settled` (#1881 review). [`Self::commit`]
 /// it once the Start can no longer be refused; dropped without a commit (an
 /// error, an early return) it gives the run back, so no path can leave a
@@ -170,8 +197,41 @@ impl RenderManager {
     /// claimed run, with the guard that gives it back unless committed;
     /// `None` a running batch that took the clip. A list the guard empties
     /// takes the recovery file at `autosave` with it, and `send_list` sends
-    /// it to the page.
+    /// it to the page. A hand-off's refusal goes through
+    /// [`Self::cleared_since_queue`], as is the Start "Finish clips
+    /// automatically" makes after its own queue, so a Clear Queue since that
+    /// queue is said in Clear Queue's words (#2011, #2023).
     pub(super) async fn claim_start_settled<'a>(
+        &'a self,
+        by: StartBy,
+        autosave: &'a Path,
+        send_list: &'a (dyn Fn() + Send + Sync),
+    ) -> Result<Option<(StartGuard<'a>, RenderConfig, usize)>, String> {
+        let claimed = self
+            .claim_settled(by.is_handoff(), autosave, send_list)
+            .await;
+        match by {
+            StartBy::Handoff { clears_seen } => claimed.map_err(|e| {
+                self.cleared_since_queue(
+                    e,
+                    clears_seen,
+                    crate::messages::render::HANDOFF_EMPTIED_BY_CLEAR,
+                )
+            }),
+            StartBy::AfterQueue { clears_seen } => claimed.map_err(|e| {
+                self.cleared_since_queue(
+                    e,
+                    Some(clears_seen),
+                    crate::messages::render::FINISH_START_EMPTIED_BY_CLEAR,
+                )
+            }),
+            StartBy::Plain => claimed,
+        }
+    }
+
+    /// [`Self::claim_start_settled`]'s loop, before a hand-off's refusal is
+    /// worded.
+    async fn claim_settled<'a>(
         &'a self,
         handoff: bool,
         autosave: &'a Path,
@@ -213,6 +273,29 @@ impl RenderManager {
                 }
             }
         }
+    }
+
+    /// The refusal of a Start made right after its caller's own queue (a
+    /// hand-off, or "Finish clips automatically"), as the user should read
+    /// it. Finding nothing queued once a Clear Queue was honoured after that
+    /// queue (`clears_seen`, from its summary) means the clear took those
+    /// rows: that is Clear Queue's refusal in its own words, as when the
+    /// clear lands during the Start, not "scan for takes first" (#2011,
+    /// #2023), and `line` goes to the activity log saying the takes are kept.
+    /// Any other refusal is returned as it is, with nothing logged.
+    pub(super) fn cleared_since_queue(
+        &self,
+        error: String,
+        clears_seen: Option<usize>,
+        line: &str,
+    ) -> String {
+        let cleared_since =
+            clears_seen.is_some_and(|seen| self.clears.load(Ordering::SeqCst) != seen);
+        if !cleared_since || error != crate::messages::NOTHING_QUEUED_TO_RENDER {
+            return error;
+        }
+        log_markdown(line);
+        crate::messages::RENDER_START_EMPTIED_BY_CLEAR.to_string()
     }
 
     /// The guard for a run this caller just claimed.

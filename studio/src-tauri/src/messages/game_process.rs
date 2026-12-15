@@ -99,6 +99,10 @@ pub fn launch_hook_differs(running_side: impl Display, wanted_side: impl Display
     format!("; the game runs {running_side}, Studio would launch {wanted_side}")
 }
 
+pub fn launch_data_folder_differs(running: impl Display, wanted: impl Display) -> String {
+    format!("; the game's hook keeps its files in {running}, Studio's are in {wanted}")
+}
+
 pub fn launch_batch_reuses_game(pid: u32) -> String {
     format!("[launch] The batch runs in the game that is already open (PID {pid}) (#725)")
 }

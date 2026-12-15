@@ -1,7 +1,7 @@
 //! Studio's Players table (Configuration > Players, #428), as the hook reads
 //! it: each player's spray and crosshair in a demo.
 //!
-//! Studio writes `%APPDATA%\dod-studio\goldsrc_hooks_players.txt` whenever the
+//! Studio writes `goldsrc_hooks_players.txt` in its data folder (`data_folder`) whenever the
 //! table changes (`native::player_overrides::table_text`); this parses it,
 //! and decides what one player's spray or crosshair becomes. The format is in
 //! that writer's doc, and both sides test against
@@ -367,12 +367,12 @@ impl Table {
     }
 }
 
-/// `%APPDATA%\dod-studio\goldsrc_hooks_players.txt`, where Studio keeps the
-/// other files it shares with the hook (`demo_list_folders`,
-/// `window_layout`). `None` with no `%APPDATA%`.
+/// `goldsrc_hooks_players.txt` in the data folder Studio passed
+/// (`data_folder`, #1923), where Studio keeps the other files it shares with
+/// the hook (`demo_list_folders`, `window_layout`). `None` with no data
+/// folder.
 pub fn path() -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(appdata).join("dod-studio").join(FILE_NAME))
+    Some(crate::data_folder::data_dir()?.join(FILE_NAME))
 }
 
 /// Reads the table afresh; no file is an empty table.

@@ -371,7 +371,12 @@ is the complete list):
   `src/review_keys.rs`, `src/review_header.rs`; where the review is, demo
   and highlight and overall, in `src/review_progress.rs`, #1583); Up and Down step the speed
   through 0.25x to 4x while it plays (`src/review_speed.rs`).
-  `ds_ui_review_keys 0` pauses on the Review tab instead.
+  `ds_ui_review_keys 0` pauses on the Review tab instead. A load past a
+  minute says so on the box and the tab, and one still loading after three
+  is stopped (`disconnect`) and ends the review (#1994), except at the
+  engine's own load pace (`ds_demo_fast_load 0`, or a build the fast-load patch does
+  not fit), which the slow line names and the review waits on; the `viewdemo` line
+  and the load wait live in `src/review_load.rs`.
 - **Refuses to join a server, except an HLTV proxy** (on by default):
   `connect` and `listen` first ask the address what it is (`A2S_INFO`, off
   the game thread, `src/server_query.rs`) and only join an HLTV proxy that
@@ -508,6 +513,19 @@ Studio and `tools/game_probe.py` do:
    for its own diagnostics (it never pops a dialog: it is meant to run inside
    an unattended capture pipeline). `ds_debug_status` in the console lists
    what installed.
+
+   In that path, `%APPDATA%\dod-studio` stands for the hook's data folder:
+   the one Studio passes in `DOD_STUDIO_DATA_DIR` on every launch (its own
+   app data folder, so a test Studio's game uses the test folder), and
+   `%APPDATA%\dod-studio` itself only when nothing is passed.
+   The hook keeps every file it shares with Studio there (window layout,
+   Demos tab state, players table, analyzer cache, frame times) and names it
+   near the top of each session's log (`data folder: ...`;
+   `src/data_folder.rs`, #1923). `DOD_STUDIO_LOG_DIR` still moves the log
+   alone. Each Studio keeps its own analyzer cache: a game whose Studio has
+   closed, or one started without Studio (`game_probe.py`), asks whichever
+   Studio is open, and when that Studio's result lands in another folder the
+   game analyses the demo itself.
 
 **Loading the DLL into a game that is already running does not work**, which
 is why no injector ships with it (#784). The DLL loads and its worker thread

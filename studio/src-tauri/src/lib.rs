@@ -90,6 +90,7 @@ mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
 mod take_preview_manager;
+mod take_readers;
 mod take_tidy_manager;
 mod trimmed_demos;
 mod unreached_clips;
@@ -194,6 +195,7 @@ pub fn run() {
         .manage(render_manager)
         .manage(take_preview_manager::TakePreviewManager::default())
         .manage(take_checks_manager::TakeChecksManager::default())
+        .manage(take_readers::TakeReaders::default())
         .manage(ScanManager::default())
         .manage(settings_manager)
         .manage(AuditManager::default())

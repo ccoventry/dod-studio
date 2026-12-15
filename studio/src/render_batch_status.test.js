@@ -18,6 +18,10 @@ describe('queueSummaryText', () => {
 });
 
 describe('batchEndStatus', () => {
+  it('names what a batch did when Clear Queue emptied the list first (#2009)', () => {
+    expect(batchEndStatus(1, 0, 2)).toEqual({ text: 'Status: Finished — 1 rendered, 2 cancelled', status: JOB_STATUS.CANCELLED });
+  });
+
   it('says Cancelled when the whole batch was cancelled', () => {
     expect(batchEndStatus(0, 0, 21)).toEqual({ text: 'Status: Cancelled', status: JOB_STATUS.CANCELLED });
   });
