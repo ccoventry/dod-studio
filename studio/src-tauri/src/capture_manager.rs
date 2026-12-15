@@ -2017,14 +2017,20 @@ pub async fn start_capture_batch_impl(
                         // Once per skipped demo (#2025): no throttle. The
                         // activity log's line is native's (markers.rs).
                         EngineEvent::BatchProblem(problem) => {
+                            let file = problem.demo.map(&demo_name);
                             let _ = app_emitter.emit(
                                 "capture_demo_skipped",
-                                serde_json::json!({
-                                    "demo": problem.demo.map(&demo_name),
-                                    "why": problem.why,
-                                }),
+                                serde_json::json!({ "demo": file, "why": problem.why }),
                             );
-                            clip_evidence.skipped_demos.push(problem);
+                            if let (Some(demo), Some(file)) = (problem.demo, file) {
+                                clip_evidence.skipped_demos.push(
+                                    crate::clip_verdicts::SkippedDemo {
+                                        demo,
+                                        file,
+                                        why: problem.why,
+                                    },
+                                );
+                            }
                         }
                         // Once, before the game starts (#1547): each line a
                         // warning toast (map_builds.js).

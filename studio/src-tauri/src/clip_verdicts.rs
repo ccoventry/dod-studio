@@ -17,8 +17,8 @@
 
 use std::path::Path;
 
+use native::capture_engine::ClipSummary;
 use native::capture_engine::clip_verdict::{self, ClipVerdict};
-use native::capture_engine::{BatchProblem, ClipSummary};
 use native::log_markdown;
 
 use crate::capture_manager::{CaptureManifest, VerifiedBlock};
@@ -31,7 +31,18 @@ pub(crate) struct ClipEvidence {
     /// The hook's summary of each clip it recorded (#1221).
     pub reports: Vec<ClipSummary>,
     /// The demos the hook's batch skipped, and why (#2025).
-    pub skipped_demos: Vec<BatchProblem>,
+    pub skipped_demos: Vec<SkippedDemo>,
+}
+
+/// A demo the hook's batch skipped (#2025).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SkippedDemo {
+    /// 1-based, as `DEMO_START` counts it.
+    pub demo: u32,
+    /// The demo's file name, for the activity log.
+    pub file: String,
+    /// Why, in the hook's words.
+    pub why: String,
 }
 
 /// The rate the hook's frame count can be read at: the movie modes' video
@@ -110,27 +121,22 @@ fn mark_verdicts(
 fn mark_skipped_demos(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
-    skipped: &[BatchProblem],
+    skipped: &[SkippedDemo],
 ) {
     let ordinals = clip_verdict::demo_ordinals(&manifest.blocks);
-    for problem in skipped {
-        let Some(demo) = problem.demo else { continue };
+    for skip in skipped {
         let mut count = 0;
-        let mut name = String::new();
         for (block, _) in verified
             .iter_mut()
             .zip(&ordinals)
-            .filter(|(b, o)| **o == demo && !b.captured)
+            .filter(|(b, o)| **o == skip.demo && !b.captured)
         {
-            block.skipped_by_game = Some(problem.why.clone());
-            name.clone_from(&block.demo_name);
+            block.skipped_by_game = Some(skip.why.clone());
             count += 1;
         }
         if count > 0 {
             log_markdown(&crate::messages::capture::take_verify_demo_skipped(
-                count,
-                &name,
-                &problem.why,
+                count, &skip.file, &skip.why,
             ));
         }
     }
@@ -250,10 +256,10 @@ mod tests {
         let evidence = ClipEvidence {
             late_starts: vec![],
             reports: vec![],
-            skipped_demos: vec![BatchProblem {
-                demo: Some(1),
+            skipped_demos: vec![SkippedDemo {
+                demo: 1,
+                file: "a.dem".into(),
                 why: "the demo stopped playing".into(),
-                line: "demo 1 of 2 skipped: the demo stopped playing".into(),
             }],
         };
         apply(&m, &mut blocks, &evidence);
