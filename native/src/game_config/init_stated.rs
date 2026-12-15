@@ -3,10 +3,56 @@
 //! an `exec` there runs (#1975).
 
 use super::cfg_scan::{
-    assigned_cvar, commands_in, demo_filter_rule, exec_target, follow_initial_exec,
+    CvarSetting, assigned_cvar, commands_in, demo_filter_rule, exec_target, follow_initial_exec,
 };
 use super::game_dir_for;
 use crate::patch::types::PatcherConfig;
+use lock_recover::lock_or_recover;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
+
+/// One followed `exec`: the file it ran, that file's modified time when read,
+/// and the settings found.
+type Followed = (PathBuf, Option<SystemTime>, Arc<Vec<CvarSetting>>);
+
+fn followed_cache() -> &'static Mutex<HashMap<(PathBuf, String), Followed>> {
+    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, String), Followed>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn modified(file: &Path) -> Option<SystemTime> {
+    std::fs::metadata(file).ok()?.modified().ok()
+}
+
+/// Forgets every followed `exec`. A batch calls it as it starts, so its jobs,
+/// flush and recorded settings read each config once and agree even if the
+/// file is edited meanwhile, as `scan_cached` does for start-up configs
+/// (#1975). Outside a batch the file's modified time keeps a report current.
+pub fn forget_followed_execs() {
+    lock_or_recover(followed_cache()).clear();
+}
+
+/// The settings of the config `command` (an `exec`) runs.
+fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
+    let key = (game_dir.to_path_buf(), command.trim().to_lowercase());
+    if let Some((file, seen, hit)) = lock_or_recover(followed_cache()).get(&key)
+        && *seen == modified(file)
+    {
+        return Arc::clone(hit);
+    }
+    let Some(followed) = follow_initial_exec(game_dir, command) else {
+        return Arc::default();
+    };
+    let settings = Arc::new(followed.settings);
+    // A name that finds no file is not cached: the file may appear.
+    if let Some(file) = followed.file {
+        let seen = modified(&file);
+        lock_or_recover(followed_cache()).insert(key, (file, seen, Arc::clone(&settings)));
+    }
+    settings
+}
 
 /// The values `config`'s Initial Commands state for any of `names`, as
 /// `(name, value)` with the name as written, oldest first, so the caller
@@ -32,16 +78,14 @@ pub(super) fn init_values_for(config: &PatcherConfig, names: &[&str]) -> Vec<(St
         }
         for command in commands_in(line) {
             if exec_target(&command).is_some() {
-                let followed = game_dir
-                    .as_deref()
-                    .and_then(|dir| follow_initial_exec(dir, &command));
-                out.extend(
-                    followed
-                        .into_iter()
-                        .flat_map(|f| f.settings)
-                        .filter(|s| wanted(&s.cvar))
-                        .map(|s| (s.cvar, s.value)),
-                );
+                if let Some(dir) = game_dir.as_deref() {
+                    out.extend(
+                        followed_settings(dir, &command)
+                            .iter()
+                            .filter(|s| wanted(&s.cvar))
+                            .map(|s| (s.cvar.clone(), s.value.clone())),
+                    );
+                }
             } else if let Some((cvar, value)) = assigned_cvar(&command)
                 && wanted(&cvar)
             {
@@ -119,6 +163,41 @@ mod tests {
     fn a_trailing_comment_and_any_case_still_state_the_value() {
         let (_root, config) = seeking("comment", "", &["R_DECALS \"64\" // mine"]);
         assert_eq!(values(&config), ["64"]);
+    }
+
+    #[test]
+    fn a_config_is_read_once_per_batch_and_again_after_the_batch_forgets() {
+        let (root, config) = seeking("once", "r_decals 512\n", &["exec dice.cfg"]);
+        assert_eq!(values(&config), ["512"]);
+        // Edited with the same size and modified time kept: a batch's later
+        // calls still see what its first call read.
+        let path = root.join("dod").join("dice.cfg");
+        let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, "r_decals 100\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert_eq!(values(&config), ["512"]);
+        forget_followed_execs();
+        assert_eq!(values(&config), ["100"]);
+    }
+
+    #[test]
+    fn a_report_outside_a_batch_sees_an_edited_config() {
+        let (root, config) = seeking("edited", "r_decals 512\n", &["exec dice.cfg"]);
+        assert_eq!(values(&config), ["512"]);
+        let path = root.join("dod").join("dice.cfg");
+        std::fs::write(&path, "r_decals 100\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(values(&config), ["100"]);
     }
 
     #[test]

@@ -1250,6 +1250,9 @@ pub async fn start_capture_batch_impl(
     // ── Guard: an AGR batch needs its own rate (the UI blocks it too) ─────────
     crate::capture_guards::require_agr_rate(&config_from_payload(&payload))?;
 
+    // Each config an Initial `exec` runs is read once for this batch (#1975).
+    native::game_config::forget_followed_execs();
+
     // ── Guard: separate HUD cannot be captured through mirv_movie_ffmpeg ──────
     // HLAE writes blank frames to the HUD stream on the FFmpeg path — measured
     // both ways against one demo, see docs/direct_to_video_capture.md. Capture
