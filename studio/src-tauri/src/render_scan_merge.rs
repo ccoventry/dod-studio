@@ -38,15 +38,14 @@ pub(super) fn take_rate(recorded: Option<u32>, batch: Option<u32>) -> Option<u32
     recorded.or(batch.filter(|&fps| fps > 0))
 }
 
-/// The takes whose folder is still there once the walk is done. Reading every
-/// take's history takes a while, and a take the walk found can be deleted from
-/// start to end meanwhile, off the going list again before the merge asks
-/// (#2022); its row would point at a folder that is gone.
-pub(super) fn still_on_disk(scanned: Vec<ScannedTake>) -> Vec<ScannedTake> {
-    scanned
-        .into_iter()
-        .filter(|take| Path::new(&take.clip.take_folder).is_dir())
-        .collect()
+/// Whether a scan leaves a take it found out of the list (#2022): it is
+/// leaving (take cleanup or Delete Take is deleting it, its rows already gone),
+/// or its folder is gone, because a delete ran from start to end while the scan
+/// read the others' histories. Asked under the jobs lock, going first: a take
+/// off the going list by then has its folder gone already, so the folder check
+/// that follows catches it.
+pub(super) fn left_out_of_scan(take_folder: &str) -> bool {
+    crate::take_cleanup_manager::take_going(take_folder) || !Path::new(take_folder).is_dir()
 }
 
 /// What a new row is queued with: the panel's settings at scan time.
@@ -73,8 +72,8 @@ pub struct ScanMergeSummary {
     pub gone: usize,
     /// How many of `gone` were Queued: a render that will no longer happen.
     pub gone_queued: usize,
-    /// Takes found but left out because take cleanup or Delete Take is
-    /// deleting them now (#2022).
+    /// Take folders found but left out because take cleanup or Delete Take is
+    /// deleting them now, or has (#2022); a HUD pair counts once.
     pub going: usize,
     /// The Clear Queues honoured when these rows went in, so Render While
     /// Capturing's Start can tell that one since took its clip (#2011).
@@ -103,8 +102,8 @@ fn is_stub(clip: &ClipData) -> bool {
 /// - Takes the list didn't have are added at the end with fresh ids, staged
 ///   the way a scan stages them: Finished when rendered before, else Queued.
 /// - Rows whose take folder is gone are dropped, unless Rendering.
-/// - A take `going` names (being deleted now: its rows have already left the
-///   list) gets no new row: its folder is about to be gone (#2022).
+/// - A take `going` names (being deleted now or already gone: its rows have
+///   left the list) gets no new row (#2022).
 ///
 /// `next_id` is the next unused job id; it is raised past every id in
 /// `existing` first, so a new row never reuses an id the Render tab has seen
@@ -195,9 +194,10 @@ pub(super) fn merge_scan(
         }
     }
 
+    let mut left_out: HashSet<String> = HashSet::new();
     for take in slots.into_iter().flatten() {
         if going(&take.clip.take_folder) {
-            summary.going += 1;
+            left_out.insert(take.clip.take_folder);
             continue;
         }
         let (status, progress, output_path, output_size_bytes) = match take.finished_output {
@@ -226,6 +226,7 @@ pub(super) fn merge_scan(
         *next_id += 1;
         summary.added += 1;
     }
+    summary.going = left_out.len();
 
     (merged, summary)
 }
@@ -246,9 +247,10 @@ impl RenderManager {
     /// how a Render While Capturing clip was lost with no message (#1881).
     /// Checked in the same lock that Clear Queue's mark is set under.
     ///
-    /// `going` is asked under the jobs lock too: a delete puts its take on
-    /// the list before its rows leave and takes it off only once the folder
-    /// is gone, so a take the walk found mid-delete is caught (#2022).
+    /// `going` is asked under the jobs lock too ([`left_out_of_scan`]): a
+    /// delete puts its take on the list before its rows leave and takes it off
+    /// only once the folder is gone, so a take the walk found mid-delete is
+    /// caught, and one deleted since the walk has no folder (#2022).
     pub(super) fn merge_into_list(
         &self,
         autosave: &Path,
@@ -583,19 +585,37 @@ mod tests {
         assert_eq!((summary.added, summary.going), (1, 1));
     }
 
-    /// #2022: a take deleted while the scan read the others' histories is
-    /// dropped before the merge, which no longer sees it as going.
+    /// #2022: a take deleted from start to end while the scan read the others'
+    /// histories is off the going list by the merge, but its folder is gone;
+    /// one still being deleted is on the list; a take on disk is kept.
     #[test]
-    fn a_take_deleted_during_the_walk_is_dropped() {
-        let dir = crate::test_support::Scratch::new("still_on_disk_2022");
+    fn a_take_is_left_out_while_leaving_or_once_gone() {
+        let dir = crate::test_support::Scratch::new("left_out_2022");
         let kept = dir.path().join("take0000");
         std::fs::create_dir_all(&kept).expect("make take");
-        let deleted = dir.path().join("take0001");
-        let left = still_on_disk(vec![
-            scanned(&kept.to_string_lossy(), 1),
-            scanned(&deleted.to_string_lossy(), 1),
-        ]);
-        let folders: Vec<String> = left.into_iter().map(|t| t.clip.take_folder).collect();
-        assert_eq!(folders, [kept.to_string_lossy().into_owned()]);
+        let kept = kept.to_string_lossy().into_owned();
+        let gone = dir.path().join("take0001").to_string_lossy().into_owned();
+        assert!(!left_out_of_scan(&kept));
+        assert!(left_out_of_scan(&gone));
+        let _leaving = crate::take_cleanup_manager::leaving(Path::new(&kept));
+        assert!(left_out_of_scan(&kept), "its delete is under way");
+    }
+
+    /// #2022: a HUD pair is one take, counted once.
+    #[test]
+    fn a_left_out_hud_pair_counts_as_one_take() {
+        let mut next_id = 0;
+        let mut pair = scanned("T:/going", 300);
+        pair.clip.img_folder = "hud".to_string();
+        let (rows, summary) = merge_scan(
+            Vec::new(),
+            vec![scanned("T:/going", 300), pair],
+            &HashSet::new(),
+            &|_| true,
+            &defaults(),
+            &mut next_id,
+        );
+        assert!(rows.is_empty());
+        assert_eq!(summary.going, 1);
     }
 }

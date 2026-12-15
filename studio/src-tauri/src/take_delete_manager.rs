@@ -240,7 +240,7 @@ pub async fn delete_take_folders(
     // own move returns.
     let going: Vec<_> = plans
         .iter()
-        .map(|(folder, _)| crate::take_cleanup_manager::recycling(Path::new(folder)))
+        .map(|(folder, _)| crate::take_cleanup_manager::leaving(Path::new(folder)))
         .collect();
     render.remove_take_rows(&app, &folders)?;
 

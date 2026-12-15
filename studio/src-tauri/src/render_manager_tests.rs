@@ -1822,3 +1822,37 @@ fn a_saved_row_keeps_its_batch_rate_through_a_recovery() {
     let rows = recovered_jobs(&saved(&path));
     assert_eq!(rows[0].take_fps, Some(120));
 }
+
+/// #2022: a scan merged through `left_out_of_scan`, as `scan_and_merge` does,
+/// adds no row for a take that is leaving (its delete marked it before its rows
+/// went), and adds it once the delete is over and the folder is still there.
+#[test]
+fn a_scan_adds_no_row_for_a_leaving_take_until_its_delete_is_over() {
+    let (manager, dir, path) = recovered_manager("rm_2022_scan_leaving");
+    let take = dir.path().join("leaving_take");
+    std::fs::create_dir_all(&take).expect("make take");
+    let folder = take.to_string_lossy().into_owned();
+    let settings = NewJobSettings {
+        codec: RenderCodec::from_str_id("prores"),
+        custom_codec_args: String::new(),
+        fps: 60,
+    };
+    let merge = || {
+        manager
+            .merge_into_list(
+                &path,
+                vec![new_take(&folder)],
+                &HashSet::new(),
+                &left_out_of_scan,
+                &settings,
+                &RenderConfig::default(),
+            )
+            .map(|(summary, _)| summary)
+            .expect("merged")
+    };
+    let leaving = crate::take_cleanup_manager::leaving(&take);
+    let during = merge();
+    assert_eq!((during.added, during.going), (0, 1));
+    drop(leaving);
+    assert_eq!(merge().added, 1);
+}

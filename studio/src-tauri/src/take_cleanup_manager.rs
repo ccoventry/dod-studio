@@ -299,21 +299,23 @@ pub(crate) fn busy_refusal(take_folder: &str, statuses: &[&str]) -> Option<Strin
 /// as they went (#1438).
 static DELETING: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
-/// The takes Delete Take is sending to the Recycle Bin now (`folder_key`s),
-/// from before their rows leave the Render tab until their move returns, so a
-/// Scan for Takes doesn't list them again (#2022). Kept off [`DELETING`]: a
-/// take in the Recycle Bin frees no room, so Render While Capturing must not
-/// count on it.
-static RECYCLING: RwLock<Vec<String>> = RwLock::new(Vec::new());
+/// The takes whose rows are leaving the Render tab or have left it, and whose
+/// folder is going (`folder_key`s): cleanup's take from just before its rows
+/// go, each Delete Take take from before its rows go, until the delete or move
+/// returns. A Scan for Takes leaves them out (#2022). Kept off [`DELETING`]: a
+/// take waiting its turn behind a cleanup delete still has its rows, and may be
+/// kept, and a take in the Recycle Bin frees no room for Render While
+/// Capturing.
+static LEAVING: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
-/// A take on [`DELETING`] or [`RECYCLING`] while this lives, so every way out
+/// A take on [`DELETING`] or [`LEAVING`] while this lives, so every way out
 /// of a delete (refused, failed, done) takes it off again.
-pub(crate) struct Deleting {
+pub(crate) struct Marked {
     list: &'static RwLock<Vec<String>>,
     key: String,
 }
 
-impl Deleting {
+impl Marked {
     fn start(take_folder: &Path) -> Self {
         Self::start_on(&DELETING, take_folder)
     }
@@ -321,11 +323,11 @@ impl Deleting {
     fn start_on(list: &'static RwLock<Vec<String>>, take_folder: &Path) -> Self {
         let key = folder_key(&take_folder.to_string_lossy());
         write_or_recover(list).push(key.clone());
-        Deleting { list, key }
+        Marked { list, key }
     }
 }
 
-impl Drop for Deleting {
+impl Drop for Marked {
     fn drop(&mut self) {
         let mut list = write_or_recover(self.list);
         if let Some(i) = list.iter().position(|k| *k == self.key) {
@@ -334,30 +336,29 @@ impl Drop for Deleting {
     }
 }
 
-/// Puts a take Delete Take is about to recycle on [`RECYCLING`] until the
-/// returned guard drops.
-pub(crate) fn recycling(take_folder: &Path) -> Deleting {
-    Deleting::start_on(&RECYCLING, take_folder)
+/// Puts a take on [`LEAVING`] until the returned guard drops: call it before
+/// the take's rows leave the list, and drop it once its folder is deleted or
+/// moved (or the delete was given up).
+pub(crate) fn leaving(take_folder: &Path) -> Marked {
+    Marked::start_on(&LEAVING, take_folder)
 }
 
-/// Whether the take at `take_folder` is being deleted or recycled now, by take
-/// cleanup or Delete Take: its rows have left the Render tab, or are about to,
-/// and its folder is going, so a scan must not list it again (#2022).
+/// Whether the take at `take_folder` is leaving now, by take cleanup or Delete
+/// Take: its rows have left the Render tab, or are about to, and its folder is
+/// going, so a scan must not list it again (#2022).
 pub(crate) fn take_going(take_folder: &str) -> bool {
     let key = folder_key(take_folder);
-    [&DELETING, &RECYCLING]
-        .into_iter()
-        .any(|list| read_or_recover(list).contains(&key))
+    read_or_recover(&LEAVING).contains(&key)
 }
 
 /// `takes`, each on [`DELETING`] until its own turn is over. All at once: a
 /// take behind a few slow deletes waits longer than a finished one counts on
 /// being deleted (`FINISHED_GRACE`), and a capture would send its next clip to
 /// another drive just before the space came back (#1489).
-fn all_deleting(takes: Vec<String>) -> Vec<(Deleting, String)> {
+fn all_deleting(takes: Vec<String>) -> Vec<(Marked, String)> {
     takes
         .into_iter()
-        .map(|take| (Deleting::start(Path::new(&take)), take))
+        .map(|take| (Marked::start(Path::new(&take)), take))
         .collect()
 }
 
@@ -473,6 +474,9 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                 ));
                 continue;
             }
+            // Only now: a take still waiting its turn keeps its rows, and a
+            // scan lists it (#2022).
+            let _leaving = leaving(path);
             if let Err(e) = take_out_of_list(&app, &render, path) {
                 log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
                     path.display(),
@@ -618,7 +622,8 @@ fn delete_chosen(
             break;
         }
         let folder = &plan.take_folder;
-        let _deleting = Deleting::start(folder);
+        let _deleting = Marked::start(folder);
+        let _leaving = leaving(folder);
         if take_out(folder) && !delete(folder) {
             failed.push(folder.clone());
         }
@@ -798,7 +803,7 @@ mod tests {
         let take = block.join("take0000");
         assert!(!deleting_under(&block));
         {
-            let _deleting = Deleting::start(&take);
+            let _deleting = Marked::start(&take);
             assert!(deleting_under(&block));
             assert!(deleting_under(&take));
             assert!(!deleting_under(&block.with_file_name("clip_b1")));
@@ -806,25 +811,30 @@ mod tests {
         assert!(!deleting_under(&block));
     }
 
-    /// #2022: a scan sees a take as going while cleanup deletes it or Delete
-    /// Take recycles it, and only that take; a recycle is not counted as room
+    /// #2022: a scan sees a take as going only from just before its rows
+    /// leave until its delete or move returns, and only that take: one still
+    /// waiting its turn behind a cleanup delete (on `DELETING` through
+    /// `all_deleting`) is not, and a leaving take is not counted as room
     /// coming back.
     #[test]
-    fn a_take_reads_as_going_while_it_is_deleted_or_recycled() {
+    fn a_take_reads_as_going_only_while_it_is_leaving() {
         let block = PathBuf::from("dod_test_going_2022").join("clip_b0");
         let take = block.join("take0000");
         let name = take.to_string_lossy().into_owned();
         assert!(!take_going(&name));
+        let waiting = all_deleting(vec![name.clone()]);
+        assert!(!take_going(&name), "waiting its turn: rows still there");
+        assert!(deleting_under(&take));
         {
-            let _deleting = Deleting::start(&take);
+            let _leaving = leaving(&take);
             assert!(take_going(&name));
             assert!(!take_going(&block.to_string_lossy()));
         }
         assert!(!take_going(&name));
+        drop(waiting);
         {
-            let _recycling = recycling(&take);
-            assert!(take_going(&name));
-            assert!(!deleting_under(&take), "a recycle frees no room");
+            let _leaving = leaving(&take);
+            assert!(!deleting_under(&take), "leaving frees no room by itself");
         }
         assert!(!take_going(&name));
     }
