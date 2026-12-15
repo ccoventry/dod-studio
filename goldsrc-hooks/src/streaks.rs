@@ -112,7 +112,9 @@ pub struct Found {
     /// A POV demo's recording player, whose streaks alone are listed.
     pub recorder: Option<String>,
     /// For a demo damaged partway, where it stopped being read (#811):
-    /// "Damaged demo: read up to 2:05, ...". The streaks are those before it.
+    /// "Damaged demo: read up to 2:05, ...", or "Damaged demo: cut off at
+    /// 2:05 ..." for a file cut off before its end (#1983). The streaks are
+    /// those before it.
     pub damage: Option<String>,
 }
 
@@ -661,7 +663,8 @@ mod tests {
         assert!(found.streaks.len() <= intact.streaks.len());
         let line = with_damage("3 highlights.".into(), &found);
         assert!(
-            line.starts_with("Damaged demo: read up to ") && line.ends_with(" 3 highlights."),
+            // Cut off at half, it has lost its directory too (#1983).
+            line.starts_with("Damaged demo: cut off at ") && line.ends_with(" 3 highlights."),
             "{line}"
         );
     }

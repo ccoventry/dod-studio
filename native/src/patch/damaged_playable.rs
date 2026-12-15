@@ -1,12 +1,17 @@
 //! Whether a demo damaged partway (#811, #15) can play up to its damage.
 //!
 //! The trim reads with the strict parser, which refuses a damaged demo. The
-//! game still plays one up to its first gap, so it is read once more with the
-//! analyzer's tolerant reader, which says where it breaks and how many
-//! entities the part before that holds. That count is of the readable part
-//! only, so it is used here and never kept (`entity_counts`): the demo is read
-//! each time it is about to play. The engine may get further than our reader
-//! does, where nothing was counted.
+//! game still plays one with a gap up to that gap, so it is read once more
+//! with the analyzer's tolerant reader, which says where it breaks and how
+//! many entities the part before that holds. That count is of the readable
+//! part only, so it is used here and never kept (`entity_counts`): the demo is
+//! read each time it is about to play. The engine may get further than our
+//! reader does, where nothing was counted.
+//!
+//! A file cut off before its end has lost its directory, and the game plays
+//! none of it (#1983). Studio asks before a batch starts on one; when the
+//! user goes ahead anyway, it is passed on as it is and the activity log says
+//! the game plays none of it, never that it plays up to its damage.
 //!
 //! A demo still being copied reads as damaged too, and is whole by the time
 //! the game opens it, so a file that changed or that another program has open
@@ -40,14 +45,30 @@ pub fn check_playable_part(
     );
     check_settled(demo, id).map_err(TrimError::NotSettled)?;
     let info = read.map_err(TrimError::Unreadable)?.demo_info;
-    let (read_up_to, count) = judge(&info, &bytes, limit).unwrap_or(Err(strict))?;
-    crate::log_markdown(&messages::damaged_demo_plays(
-        demo.file_name().unwrap_or_default().to_string_lossy(),
-        read_up_to,
-        count,
-        limit,
-    ));
+    let name = demo.file_name().unwrap_or_default().to_string_lossy();
+    crate::log_markdown(&passed_line(&name, &info, &bytes, limit, strict)?);
     Ok(())
+}
+
+/// The activity-log line for the demo in `bytes`, read tolerantly as `info`,
+/// that the batch passes on as it is, or why it is refused (`strict`, the
+/// strict read's error, when there is nothing to judge). A file cut off
+/// before its end that passes is logged as one the game plays none of
+/// (#1983): the user chose to start the batch with it, and refusing it here
+/// would end the whole batch.
+fn passed_line(
+    name: &str,
+    info: &analysis::DemoInfo,
+    bytes: &[u8],
+    limit: u32,
+    strict: TrimError,
+) -> Result<String, TrimError> {
+    let (read_up_to, count) = judge(info, bytes, limit).unwrap_or(Err(strict))?;
+    Ok(if analysis::repair::lost_directory(bytes) {
+        messages::cut_off_demo_plays_nothing(name)
+    } else {
+        messages::damaged_demo_plays(name, read_up_to, count, limit)
+    })
 }
 
 /// Whether the demo in `bytes`, read tolerantly as `info`, can play up to its
@@ -84,5 +105,23 @@ mod tests {
     fn a_demo_that_is_not_damaged_is_not_judged() {
         let whole = crate::test_support::ci_fixture();
         assert_eq!(judge(&read(&whole), &whole, 256), None);
+    }
+
+    /// Cut off at half (#1983): the game plays none of it, so the line the
+    /// batch logs never says it plays as it is.
+    #[test]
+    fn a_cut_off_demo_is_not_said_to_play() {
+        let whole = crate::test_support::ci_fixture();
+        let cut = &whole[..whole.len() / 2];
+        let line = passed_line(
+            "cut.dem",
+            &read(cut),
+            cut,
+            256,
+            TrimError::Unreadable("strict".into()),
+        )
+        .expect("passed on as the user chose");
+        assert_eq!(line, messages::cut_off_demo_plays_nothing("cut.dem"));
+        assert!(!line.contains("plays as it is"), "{line}");
     }
 }

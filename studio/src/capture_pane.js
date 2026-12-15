@@ -1289,7 +1289,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // data captures a frozen view (#920).
       const picked = (state.currentScannedDemos || []).filter((d) => (d.streaks || []).some((s) => s.selected === true));
       if (!(await confirmNoCameraData(picked))) return;
-      if (!(await confirmCutOffDemos(pickedPaths))) return; // no directory: the game plays none of it (#1983)
+      if (!(await confirmCutOffDemos(pickedPaths, { demos: picked }))) return; // no directory: the game plays none of it (#1983)
 
       precheck.step('paths');
       const activePayload = buildCapturePayload(state);

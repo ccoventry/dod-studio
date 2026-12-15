@@ -75,6 +75,15 @@ test('damage Repair cannot fix does not tell the user to repair', async ({ page 
   await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
 });
 
+test('a demo cut off before its end says the game plays none of it, offers Repair without promising it (#1983)', async ({ page }) => {
+  await show(page, 'cut');
+  await expect(warning(page)).toContainText("Damaged at 6:50: highlights after this aren't listed. The file was cut off there and lost its directory, so the game can't play any of it unless it is repaired. If Repair can't, only a whole copy of the demo will play.");
+  await expect(warning(page)).not.toContainText('Repair to see them');
+  await expect(repairBtn(page)).toHaveAttribute('title', /cut off at 6:50 .* lost its directory/);
+  await repairBtn(page).click();
+  await expect.poll(() => page.evaluate(() => window.__repaired)).toEqual(['cut.dem']);
+});
+
 test('a demo already repaired and split says so, not "Repair"', async ({ page }) => {
   await show(page, 'multi');
   await expect(warning(page)).toContainText('Its repair is already split next to it.');

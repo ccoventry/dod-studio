@@ -284,8 +284,8 @@ window.addEventListener("DOMContentLoaded", () => {
       const highlights = allPreviewableStreaks(previewDemo);
       // A demo with no camera data plays as a frozen view (#920).
       if (!(await confirmNoCameraData([previewDemo], { preview: true }))) return;
-      // A demo cut off before its end plays none of it until repaired (#1983).
-      if (!(await confirmCutOffDemos([previewDemo.path], { preview: true }))) return;
+      // A demo cut off before its end plays none of it unless repaired (#1983).
+      if (!(await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }))) return;
       // A map missing a WAD file stops the game as it loads (#1592).
       if (!(await confirmMissingWads([previewDemo.path], hlPath))) return;
       // A game started with other launch settings is never sent the preview

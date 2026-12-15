@@ -164,19 +164,20 @@ pub fn is_repairable(bytes: &[u8]) -> bool {
 
 /// Whether the demo at `path` has lost its directory
 /// ([`analysis::repair::lost_directory`]): a file cut off before its end,
-/// which the game plays none of until it is repaired (#1983). Reads the
+/// which the game plays none of unless it is repaired (#1983). Reads the
 /// header and the directory only, a few hundred bytes, so a batch can ask it
 /// of every demo it plays.
 ///
 /// # Errors
-/// When the file can't be opened.
+/// When the file can't be opened or a read of it fails: no answer either way.
 pub fn lost_directory_in(path: &Path) -> std::io::Result<bool> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = fs::File::open(path)?;
     let len = file.metadata()?.len();
-    Ok(lost_directory_with(len, &mut |at, buf| {
-        file.seek(SeekFrom::Start(at)).is_ok() && file.read_exact(buf).is_ok()
-    }))
+    lost_directory_with(len, &mut |at, buf| {
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(buf)
+    })
 }
 
 /// Every demo with a hole in `folder` (and its subfolders when `recursive`),
@@ -333,16 +334,33 @@ mod tests {
     }
 
     #[test]
-    fn a_demo_cut_off_with_nothing_left_over_is_repairable_and_says_why() {
-        let cut = cut_on_a_frame_edge();
-        assert!(is_repairable(&cut));
-        let dir = temp_dir("cut");
+    fn a_demo_cut_off_with_nothing_left_over_is_repairable() {
+        assert!(is_repairable(&cut_on_a_frame_edge()));
+    }
+
+    #[test]
+    fn a_files_lost_directory_is_read_from_the_file() {
+        let dir = temp_dir("cut_read");
         let demo = dir.join("cut.dem");
-        fs::write(&demo, &cut).unwrap();
+        fs::write(&demo, cut_on_a_frame_edge()).unwrap();
         fs::write(dir.join("fine.dem"), fixture()).unwrap();
         assert!(lost_directory_in(&demo).unwrap());
         assert!(!lost_directory_in(&dir.join("fine.dem")).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_has_no_answer() {
+        let dir = temp_dir("cut_gone");
         assert!(lost_directory_in(&dir.join("gone.dem")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn damaged_demos_list_a_cut_off_one_and_say_why() {
+        let dir = temp_dir("cut");
+        fs::write(dir.join("cut.dem"), cut_on_a_frame_edge()).unwrap();
+        fs::write(dir.join("fine.dem"), fixture()).unwrap();
         let cancel = AtomicBool::new(false);
         let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
         assert_eq!(found.len(), 1, "{found:?}");

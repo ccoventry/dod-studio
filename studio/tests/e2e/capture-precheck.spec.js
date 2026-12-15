@@ -66,6 +66,24 @@ test('a question answered no says it was not started', async ({ page }) => {
   await expect(page.locator('#start-capture-btn')).toBeEnabled();
 });
 
+// #1983: a demo cut off before its end has no directory, and the game plays
+// none of it. The harness's demo has no `damage` (as one scanned before
+// #1983 and cut right on a frame edge), so the ask names Damaged Demos only.
+test('a demo cut off before its end asks before the batch, and Cancel stops it', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => { window.__mockInvokeHandlers.demos_without_directory = ({ paths }) => paths; });
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__demosCalls === 1);
+  await page.evaluate(() => window.__demosDone(true));
+  await expect(page.locator('#themed-confirm-title')).toHaveText('1 demo was cut off before its end');
+  await expect(page.locator('#themed-confirm-details')).toContainText('anzio.dem');
+  await expect(page.locator('#themed-confirm-details')).toContainText('Damaged Demos in the Demo Auditor');
+  await expect(page.locator('#themed-confirm-ok-btn')).toHaveText('Start anyway');
+  await page.click('#themed-confirm-cancel-btn');
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
+  expect(await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'))).toBe(false);
+});
+
 // #1097: a batch the backend refuses once it plans the queue shows one plain
 // error toast, with no "queued" toast before it.
 const emit = (page, payload) => page.evaluate((p) => window.__mockEmit('capture_status', p), payload);

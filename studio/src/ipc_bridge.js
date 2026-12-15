@@ -2151,7 +2151,7 @@ export async function demoRepairable(path) {
 }
 
 // Of `paths`, the demos cut off before their end (#1983): no directory, so
-// the game plays none of them until they are repaired.
+// the game plays none of them unless they are repaired.
 export async function demosWithoutDirectory(paths) {
   return invoke("demos_without_directory", { paths })
     .catch((err) => {

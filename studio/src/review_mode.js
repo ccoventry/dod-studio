@@ -66,9 +66,9 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- *  - leaveOutCutOff(paths): cut_off_demos.js's, resolving to the paths cut
- *    off before their end, which the game can't play (#1983), said and
- *    logged there
+ *  - leaveOutCutOff(paths, { demos }): cut_off_demos.js's, resolving to the
+ *    paths cut off before their end, which the game can't play (#1983),
+ *    said and logged there; `demos` is the queue
  * Returns `{ startReview, isReviewing }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
  * game may still send answers for highlights in the queue, or a review that
@@ -213,7 +213,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       const noWads = await leaveOutMissingWads(reviewedPaths, getGamePath());
       // A demo cut off before its end has no directory, so the game plays
       // none of it (#1983): left out the same way.
-      const cutOff = await leaveOutCutOff(reviewedPaths.filter((p) => !noWads.has(p)));
+      const cutOff = await leaveOutCutOff(reviewedPaths.filter((p) => !noWads.has(p)), { demos: getDemos() });
       if (noWads.size > 0 || cutOff.size > 0) {
         keptPaths = keptPaths.filter((p) => !noWads.has(p) && !cutOff.has(p));
         ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));

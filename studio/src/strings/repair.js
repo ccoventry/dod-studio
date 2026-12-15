@@ -7,13 +7,20 @@ const DETAIL_OFFER = {
   cannot: " Repair can't fix this damage.",
   split: ' Its repair is already split next to it.',
   running: ' Repairing...',
-  // A file cut off before its end (#1983): the game plays none of it.
-  cut_off: " The file was cut off there and lost its directory, so the game can't play any of it until it is repaired.",
+  // A file cut off before its end (#1983): the game plays none of it. Repair
+  // is offered, not promised: it can still fail (#2058, #2008).
+  cut_off: " The file was cut off there and lost its directory, so the game can't play any of it unless it is repaired. If Repair can't, only a whole copy of the demo will play.",
 };
 
 // Why the game can't play a demo cut off before its end (#1983), for the asks
 // before a batch, a preview or a review.
-const CUT_OFF_WHY = "the end of the file is missing, and with it the directory the game reads first, so the game loads none of it. Repair writes a new directory after the last whole frame: the row's Damaged · Repair in the Master Demo Queue, or Damaged Demos in the Demo Auditor.";
+const CUT_OFF_WHY = 'the end of the file is missing, and with it the directory the game reads first, so the game loads none of it.';
+// What a cut-off check ran before, for its log lines.
+const CUT_OFF_BEFORE = { batch: 'a capture batch', preview: 'a preview', review: 'a review' };
+// Where to repair one, and what is left when Repair can't. `row`: every such
+// demo's queue row offers Damaged · Repair (a demo scanned before #1983 that
+// was cut right on a frame edge has none: Damaged Demos still repairs it).
+const cutOffRepairWhere = (row) => `Repair tries to write a new directory after the last whole frame: ${row ? "the row's Damaged · Repair in the Master Demo Queue, or " : ''}Damaged Demos in the Demo Auditor. If Repair can't, only a whole copy of the demo will play.`;
 
 export const REPAIR_STRINGS = {
   // ── Demo Auditor pane + auditor_pane.js ──────────────────────────────────
@@ -79,7 +86,7 @@ export const REPAIR_STRINGS = {
     breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
     // A file cut off before its end (#1983): told apart from a gap.
     cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread, no directory)`,
-    CUT_OFF_TITLE: "The file was cut off here, before its end, and lost the directory the game reads first: the game plays none of it until it is repaired. Repair writes a new directory after the last whole frame.",
+    CUT_OFF_TITLE: "The file was cut off here, before its end, and lost the directory the game reads first: the game plays none of it unless it is repaired. Repair tries to write a new directory after the last whole frame; if it can't, only a whole copy of the demo will play.",
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
     found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
@@ -113,17 +120,28 @@ export const REPAIR_STRINGS = {
     // The Master Queue's row button (queue_repair.js).
     QUEUE_BUTTON: 'Damaged · Repair',
     queueButtonTitle: (clock) => `This demo is damaged at ${clock} on the playback clock: it plays, and its highlights cover it, up to there. Repair cuts the damage out and swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
-    queueButtonTitleCutOff: (clock) => `This demo was cut off at ${clock} on the playback clock and lost its directory, so the game can't play any of it until it is repaired. Repair writes a new directory after its last whole frame and swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
-    // Before a batch, a preview or a review (cut_off_demos.js, #1983).
+    queueButtonTitleCutOff: (clock) => `This demo was cut off at ${clock} on the playback clock and lost its directory, so the game can't play any of it unless it is repaired. Repair tries to write a new directory after its last whole frame and, if it can, swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status. If it can't, only a whole copy of the demo will play.`,
+    // Before a batch, a preview or a review (cut_off_demos.js, #1983). `row`:
+    // every demo named has Damaged · Repair on its queue row.
     cutOffBatchTitle: (count) => `${count} demo${count === 1 ? ' was' : 's were'} cut off before ${count === 1 ? 'its' : 'their'} end`,
-    cutOffBatchMessage: (count) => `The game can't play ${count === 1 ? 'this demo' : 'these demos'}: ${CUT_OFF_WHY} ${count === 1 ? 'Its clips' : 'Their clips'} would come out with no frames. Start the batch anyway?`,
+    cutOffBatchMessage: (count, row = true) => `The game can't play ${count === 1 ? 'this demo' : 'these demos'}: ${CUT_OFF_WHY} ${cutOffRepairWhere(row)} ${count === 1 ? 'Its clips' : 'Their clips'} would come out with no frames. Start the batch anyway?`,
     CUT_OFF_PREVIEW_TITLE: 'This demo was cut off before its end',
-    CUT_OFF_PREVIEW_MESSAGE: `The game can't play it: ${CUT_OFF_WHY} Launch it anyway?`,
-    CUT_OFF_DETAIL: "No directory: the game can't play it until it is repaired",
+    cutOffPreviewMessage: (row = true) => `The game can't play it: ${CUT_OFF_WHY} ${cutOffRepairWhere(row)} Launch it anyway?`,
+    CUT_OFF_DETAIL: "No directory: the game can't play it unless it is repaired (Damaged · Repair on its row)",
+    // Its queue row has no Damaged · Repair: scanned before #1983 noted a file
+    // cut right on a frame edge.
+    CUT_OFF_DETAIL_NO_ROW: "No directory: the game can't play it unless it is repaired (Damaged Demos in the Demo Auditor)",
     CUT_OFF_START_ANYWAY: 'Start anyway',
     CUT_OFF_PREVIEW_ANYWAY: 'Launch anyway',
-    cutOffReviewLeftOut: (names) => `Left out of the review: ${names.join(', ')} ${names.length === 1 ? 'was' : 'were'} cut off before ${names.length === 1 ? 'its' : 'their'} end, so the game can't play ${names.length === 1 ? 'it' : 'them'} until repaired (Damaged · Repair in the Master Demo Queue, or Damaged Demos).`,
-    cutOffAskedLog: (what, names, goAhead) => `[repair] before ${what}: cut off before their end, the game can't play them: ${names.join(', ')}; ${goAhead ? 'went ahead anyway' : 'not started'}`,
+    cutOffReviewLeftOut: (names, row = true) => `Left out of the review: ${names.join(', ')} ${names.length === 1 ? 'was' : 'were'} cut off before ${names.length === 1 ? 'its' : 'their'} end, so the game can't play ${names.length === 1 ? 'it' : 'them'} unless repaired (${row ? 'Damaged · Repair in the Master Demo Queue, or ' : ''}Damaged Demos in the Demo Auditor).`,
+    cutOffAskedLog: (preview, names, goAhead) => {
+      const one = names.length === 1;
+      return `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: ${names.join(', ')} ${one ? 'was' : 'were'} cut off before ${one ? 'its' : 'their'} end, so the game can't play ${one ? 'it' : 'them'}; ${goAhead ? 'went ahead anyway' : 'not started'}`;
+    },
+    // The check itself failed (native's demos_without_directory): it never
+    // blocks a launch, but the activity log says it did not run.
+    // `kind`: 'batch', 'preview' or 'review'.
+    cutOffCheckFailedLog: (kind, err) => `[repair] could not check the demos for ${CUT_OFF_BEFORE[kind]} for a missing directory, went on without it: ${err}`,
     queueHead: (name) => `Repairing ${name}`,
     QUEUE_ADDING: 'adding the repaired demo to the queue',
     queueDoneLine: (elapsed) => `Done in ${elapsed}: repaired 1 demo`,

@@ -234,14 +234,6 @@ mod damaged {
         );
         assert!(total_kills(damaged) <= total_kills(full));
         assert!(damage.bytes_unread > 0 && !damage.reason.is_empty());
-        let summary = damage.summary();
-        assert!(
-            summary.starts_with(&format!(
-                "Damaged demo: {}, the rest (",
-                damage.read_up_to_text()
-            )),
-            "{summary}"
-        );
     }
 
     #[test]
@@ -262,8 +254,19 @@ mod damaged {
         let damage = damaged.demo_info.damage.expect("the cut is noted");
         assert_eq!(damage.byte_offset, edge as u64);
         assert_eq!(damage.bytes_unread, 0);
-        assert!(damage.reason.contains("directory"), "{damage:?}");
+        assert!(damage.is_cut_off(), "{damage:?}");
         assert!(damage.read_up_to_secs > 0.0, "{damage:?}");
+    }
+
+    /// Cut 10 bytes into its directory, every frame is whole: the damage is
+    /// where the frames end, the directory's offset, not the file's end.
+    #[test]
+    fn a_file_cut_inside_its_directory_is_damaged_where_its_frames_end() {
+        let bytes = fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as u64;
+        let damaged = Analysis::try_from_bytes(&bytes[..bytes.len() - 10]).expect("reads");
+        let damage = damaged.demo_info.damage.expect("the cut is noted");
+        assert_eq!(damage.byte_offset, directory, "{damage:?}");
     }
 
     #[test]
@@ -272,6 +275,21 @@ mod damaged {
         let damaged =
             Analysis::try_from_bytes(&bytes[..bytes.len() / 2]).expect("half a demo reads");
         assert_partial(&damaged);
+    }
+
+    /// Cut partway through a frame, the file has lost its directory too, and
+    /// its damage says the game plays none of it, not just where it stops.
+    #[test]
+    fn a_file_cut_partway_through_a_frame_says_it_was_cut_off() {
+        let bytes = fixture();
+        let damaged = Analysis::try_from_bytes(&bytes[..bytes.len() / 2]).unwrap();
+        let damage = damaged.demo_info.damage.unwrap();
+        assert!(damage.is_cut_off(), "{damage:?}");
+        assert!(
+            damage.summary().starts_with("Damaged demo: cut off at "),
+            "{}",
+            damage.summary()
+        );
     }
 
     #[test]
@@ -296,6 +314,15 @@ mod damaged {
         assert_partial(&damaged);
         let damage = damaged.demo_info.damage.unwrap();
         assert_eq!(damage.reason, "message length too long: 1048576");
+        assert!(!damage.is_cut_off());
+        let summary = damage.summary();
+        assert!(
+            summary.starts_with(&format!(
+                "Damaged demo: {}, the rest (",
+                damage.read_up_to_text()
+            )),
+            "{summary}"
+        );
         assert!(damage.byte_offset < span.start as u64);
     }
 
@@ -329,6 +356,25 @@ mod damaged {
             small.summary().contains("the rest (2 KB)"),
             "{}",
             small.summary()
+        );
+    }
+
+    #[test]
+    fn a_cut_off_files_summary_says_the_game_cant_play_it() {
+        let bytes = fixture();
+        let damage = Analysis::try_from_bytes(&bytes[..bytes.len() / 2])
+            .unwrap()
+            .demo_info
+            .damage
+            .unwrap();
+        let cut = DemoDamage {
+            read_up_to_secs: 410.2,
+            bytes_unread: 0,
+            ..damage
+        };
+        assert_eq!(
+            cut.summary(),
+            "Damaged demo: cut off at 6:50 and its directory is missing, so the game can't play it."
         );
     }
 

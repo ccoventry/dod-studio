@@ -1,6 +1,7 @@
 // queue_repair.js
-// Repairing a Master Demo Queue demo damaged partway (#15). Such a demo plays,
-// and its scan covers it, up to its first gap; its row's buttons
+// Repairing a Master Demo Queue demo damaged partway (#15). One with a gap
+// plays, and its scan covers it, up to that gap; one cut off before its end
+// has lost its directory and plays none of it (#1983). Its row's buttons
 // (queue_repair_hint.js) run these. Repair saves <name>_repaired.dem next to it
 // (demo_repair_manager.rs), swaps the repaired demo into the queue in its
 // place, scans it, and carries the highlights' work over by their kills, as a

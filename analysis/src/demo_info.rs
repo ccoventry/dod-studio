@@ -51,11 +51,12 @@ pub struct DemoInfo {
     pub peak_packet_entities: Option<u32>,
 
     /// Where the demo stopped being read, when a frame partway through does
-    /// not parse (#811), or at the end of a file cut off right after a whole
-    /// frame, whose directory is lost (#1983): the analysis covers everything
-    /// before it. `None` for
-    /// a demo that reads to the end, and in an analysis cached before this
-    /// was noted (a damaged demo had no analysis then).
+    /// not parse (#811), or at the end of the frames of a file cut off right
+    /// after a whole frame, whose directory is lost (#1983): the analysis
+    /// covers everything before it. `None` for a demo that reads to the end,
+    /// and in an analysis cached before this was noted (a damaged demo had no
+    /// analysis then). A file cut on a frame edge and cached before #1983 has
+    /// `None` too; native's analyzer cache takes such an entry for a miss.
     #[serde(default)]
     pub damage: Option<DemoDamage>,
 
@@ -68,6 +69,13 @@ pub struct DemoInfo {
 
 /// [`DemoDamage::cut_off`]'s reason.
 const CUT_OFF_REASON: &str = "the file was cut off before its end and its directory is missing, so the game plays none of it";
+
+/// Whether the tolerant parse's `reason` for stopping is the file's end
+/// coming partway through a frame (`dem-patch`'s words), not a gap before it.
+pub(crate) fn ends_at_the_file_end(reason: &str) -> bool {
+    reason == "the file ends partway through a frame"
+        || reason.contains("runs past the end of the file")
+}
 
 /// Where a damaged demo stopped being read, and why (#811).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -102,17 +110,35 @@ impl DemoDamage {
 
     /// A demo whose every frame reads but whose directory is lost (#1983): cut
     /// off right after a whole frame, which the game plays none of. The
-    /// damage is at the end of the `file_len`-byte file, with nothing unread.
-    pub(crate) fn cut_off(demo: &Demo, file_len: usize) -> Self {
+    /// damage is where its frames end, `frames_end` bytes into the file (the
+    /// file's end, or the directory's offset when the cut went through the
+    /// directory), with nothing unread.
+    pub(crate) fn cut_off(demo: &Demo, frames_end: usize) -> Self {
         Self {
             read_up_to_secs: last_svc_time(demo)
                 .filter(|t| t.is_finite() && *t >= 0.0)
                 .unwrap_or(0.0),
             frame_index: demo.directory.entries.iter().map(|e| e.frames.len()).sum(),
-            byte_offset: file_len as u64,
+            byte_offset: frames_end as u64,
             bytes_unread: 0,
             reason: CUT_OFF_REASON.to_string(),
         }
+    }
+
+    /// This damage, for a file that has also lost its directory (#1983): a
+    /// file cut off partway through a frame. Its reason says the game plays
+    /// none of it, not only where the frames stop reading.
+    pub(crate) fn of_a_cut_off_file(self) -> Self {
+        Self {
+            reason: CUT_OFF_REASON.to_string(),
+            ..self
+        }
+    }
+
+    /// Whether the file was cut off before its end and lost its directory
+    /// (#1983), so the game plays none of it.
+    pub fn is_cut_off(&self) -> bool {
+        self.reason == CUT_OFF_REASON
     }
 
     /// "read up to 2:05", on the `viewdemo` clock.
@@ -121,8 +147,16 @@ impl DemoDamage {
     }
 
     /// One line for a person: "Damaged demo: read up to 2:05, the rest
-    /// (14.2 MB) does not parse."
+    /// (14.2 MB) does not parse.", or for a file cut off before its end
+    /// "Damaged demo: cut off at 2:05 and its directory is missing, so the
+    /// game can't play it."
     pub fn summary(&self) -> String {
+        if self.is_cut_off() {
+            return format!(
+                "Damaged demo: cut off at {} and its directory is missing, so the game can't play it.",
+                integrity::clock(self.read_up_to_secs)
+            );
+        }
         format!(
             "Damaged demo: {}, the rest ({}) does not parse.",
             self.read_up_to_text(),

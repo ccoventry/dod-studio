@@ -7,9 +7,11 @@
 // the answer is in, or when the check fails, they offer it. Split stays greyed
 // out on a damaged demo either way (the split parses the whole demo and stops
 // at the damage too); only its reason follows the answer. A file cut off
-// before its end has lost its directory and is always repairable; the answer
-// says so (`no_directory`, #1983), since the game plays none of such a file,
-// not just the part after the damage.
+// before its end has lost its directory and is offered Repair whatever is
+// left over after its last whole frame; the answer says so (`no_directory`,
+// #1983), since the game plays none of such a file, not just the part after
+// the damage. Offered is not promised: the repair can still fail (#2058,
+// #2008), so no text says it will work.
 //
 // The same read lists every map the demo recorded, by the byte scan the
 // Demo Auditor's Damaged Demos tab uses: the analyzer's own list stops at the
@@ -118,7 +120,7 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
     }),
     lastMaps: (path) => inner.last(path)?.maps ?? null,
     // Cut off before its end, with no directory (#1983): the game plays
-    // none of it until it is repaired. False while unknown.
+    // none of it unless it is repaired. False while unknown.
     lastCutOff: (path) => inner.last(path)?.cutOff === true,
     checkMaps: (path, own = []) => inner.check(path).then((answer) => {
       const maps = answer?.maps ?? null;

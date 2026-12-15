@@ -31,6 +31,7 @@ mod snapshot;
 mod view_range;
 
 pub use directory::{lost_directory, lost_directory_with};
+pub(crate) use frame_walk::frames_end;
 pub use snapshot::JoinReport;
 
 use bridge::{BridgeError, BridgeHooks, Bridged};
@@ -366,7 +367,7 @@ pub struct FirstHole {
     /// From there to the end of the frames.
     pub bytes_unread: u64,
     /// The file has no directory ([`lost_directory`]): it was cut off before
-    /// its end, and the game plays none of it until it is repaired (#1983).
+    /// its end, and the game plays none of it unless it is repaired (#1983).
     pub no_directory: bool,
 }
 

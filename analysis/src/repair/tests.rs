@@ -458,6 +458,73 @@ fn a_demo_cut_off_well_into_a_frame_says_it_has_no_directory() {
     assert!(!gap.no_directory, "{gap:?}");
 }
 
+/// An HLTV proxy stamps its first frames a little below zero. Cut off, such a
+/// demo is a hole with no directory all the same, so it is offered Repair;
+/// the repair can't read its start today (#2058) and fails with an error,
+/// writing nothing, which is why the texts that offer Repair never promise
+/// it works. #2058's fix turns this into a repair.
+#[test]
+fn a_cut_off_demo_whose_first_frames_have_a_negative_time_fails_to_repair_and_writes_nothing() {
+    let (mut cut, _) = cut_fixture(0);
+    cut[545..549].copy_from_slice(&(-0.0128f32).to_le_bytes());
+    let hole = find_first_hole(&cut).expect("a hole");
+    assert!(hole.no_directory, "{hole:?}");
+    assert_eq!(repair(&cut), Err(RepairError::NoSignon));
+}
+
+/// Every demo in `DOD_ANALYSIS_DEMOS` (or the PRE install's `dod` folder)
+/// with only its directory taken away, as a copy cut off right at the end
+/// leaves it: each is a hole with no directory, and a repair either writes a
+/// demo whose directory reads or fails with an error, never a demo that
+/// still can't play. Prints how many repaired; the failures are #2058 and
+/// #2008's.
+#[test]
+#[ignore = "needs a folder of demos (DOD_ANALYSIS_DEMOS or the PRE install)"]
+fn every_demo_without_its_directory_repairs_or_says_why_not() {
+    let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(concat!(
+                r"C:\Program Files (x86)\Steam\steamapps\common",
+                r"\Half-Life - PRE-Anniversary for Movies\dod"
+            ))
+        });
+    let demos: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap_or_else(|e| panic!("{}: {e}", folder.display()))
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dem")))
+        .take(40)
+        .collect();
+    assert!(!demos.is_empty(), "no demo in {}", folder.display());
+    let (mut repaired, mut failed) = (0, Vec::new());
+    for path in &demos {
+        let Ok(whole) = std::fs::read(path) else {
+            continue;
+        };
+        if lost_directory(&whole) {
+            continue;
+        }
+        let cut = &whole[..frame_walk::frames_end(&whole)];
+        assert!(lost_directory(cut), "{}", path.display());
+        match repair(cut) {
+            Ok(RepairOutcome::Repaired { bytes, .. }) => {
+                assert!(!lost_directory(&bytes), "{}", path.display());
+                repaired += 1;
+            }
+            Ok(RepairOutcome::NotDamaged) => panic!("{}: not damaged", path.display()),
+            Ok(RepairOutcome::Refused { reasons, .. }) => {
+                failed.push(format!("{}: refused {reasons:?}", path.display()));
+            }
+            Err(err) => failed.push(format!("{}: {err}", path.display())),
+        }
+    }
+    eprintln!("{repaired} repaired, {} failed:", failed.len());
+    for line in &failed {
+        eprintln!("  {line}");
+    }
+}
+
 /// A file shorter than a demo header: no frame starts inside it, and nothing
 /// is past its end to count as unread.
 #[test]

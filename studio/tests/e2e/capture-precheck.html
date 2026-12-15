@@ -29,8 +29,17 @@
     <div id="capture-progress-bar" class="progress-bar-fill"></div>
   </div>
 
+  <div id="themed-confirm-modal" class="modal" style="display: none;">
+    <h2 id="themed-confirm-title">Confirm</h2>
+    <p id="themed-confirm-message"></p>
+    <button id="themed-confirm-ok-btn">Confirm</button>
+    <button id="themed-confirm-cancel-btn">Cancel</button>
+  </div>
+
   <script type="module">
     import { initCaptureUI } from '/src/capture_pane.js';
+    import { initThemedConfirm } from '/src/themed_confirm.js';
+    initThemedConfirm(); // the asks before a batch (#1983's cut-off demos)
 
     window.__state = {
       scanPaths: [],

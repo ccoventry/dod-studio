@@ -226,7 +226,7 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
   it('leaves out a demo cut off before its end, asking only about the rest (#1983)', async () => {
     const cutOff = vi.fn(async () => new Set(['C:/demos/b.dem']));
     const { sent, result } = await review(async () => new Set(['C:/demos/a.dem']), cutOff);
-    expect(cutOff).toHaveBeenCalledWith(['C:/demos/b.dem']);
+    expect(cutOff).toHaveBeenCalledWith(['C:/demos/b.dem'], { demos: expect.any(Array) });
     expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
     expect(sent).toBeUndefined();
     const { sent: rest } = await review(async () => new Set(), async () => new Set(['C:/demos/a.dem']));

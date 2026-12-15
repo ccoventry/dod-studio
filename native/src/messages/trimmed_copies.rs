@@ -31,6 +31,15 @@ pub fn damaged_demo_plays(
     )
 }
 
+/// A demo cut off before its end that a batch was started with anyway
+/// (#1983): it has no directory, so the game plays none of it.
+pub fn cut_off_demo_plays_nothing(demo: impl Display) -> String {
+    format!(
+        "⚠️ **Cut-off demo** — `{demo}` was cut off before its end and has no directory, so the game plays none of it: \
+         its clips will have no frames. Repair it first, or copy it again from where it came from if Repair can't."
+    )
+}
+
 /// Why a damaged demo over the limit can't play: the trim needs a whole demo.
 pub fn damaged_over(peak: u32, repairable: bool) -> String {
     let way_out = if repairable {
@@ -55,5 +64,13 @@ mod tests {
         assert!(plays.contains("what comes after the damage wasn't counted"));
         assert!(damaged_over(300, true).contains("Damaged · Repair"));
         assert!(damaged_over(300, false).ends_with("Repair can't fix this damage"));
+    }
+
+    #[test]
+    fn a_cut_off_demos_line_says_the_game_plays_none_of_it() {
+        let line = cut_off_demo_plays_nothing("a.dem");
+        assert!(line.contains("`a.dem` was cut off before its end"));
+        assert!(line.contains("the game plays none of it"));
+        assert!(!line.contains("plays as it is"));
     }
 }

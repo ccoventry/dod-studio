@@ -14,8 +14,10 @@ use super::frame_walk::{
     frame_end, frame_starts, frame_time, frame_type, frames_end, walk,
 };
 
-/// A walk that stops this close to the end of the frames has reached it: a
-/// recording cut off mid-frame by the game closing is not a hole.
+/// A walk that stops this close to the end of the frames has reached it, in a
+/// demo whose directory reads: a few stray bytes before the directory are not
+/// a hole. A file whose directory is lost (cut off before its end, #1983) has
+/// one where its frames stop however close to the end that is.
 pub(crate) const END_SLACK_BYTES: usize = 64;
 /// Guard against a pathological file turning the search into an endless one.
 const MAX_HOLES: usize = 64;

@@ -144,7 +144,7 @@ pub struct RepairCheck {
     /// more than one to split.
     pub maps: Vec<String>,
     /// The file has no directory: it was cut off before its end, and the game
-    /// plays none of it until it is repaired (#1983). Repairable then.
+    /// plays none of it unless it is repaired (#1983). Offered Repair then, which can still fail.
     pub no_directory: bool,
 }
 
@@ -266,34 +266,54 @@ pub async fn demo_repairable(path: String) -> Result<RepairCheck, String> {
 }
 
 /// Of `paths`, the demos cut off before their end: their directory doesn't
-/// read, so the game plays none of them until they are repaired (#1983).
+/// read, so the game plays none of them unless they are repaired (#1983).
 /// Asked before a batch, a preview or a review. Reads each file's header and
-/// directory only, off the main thread; logs how many it found.
+/// directory only, off the main thread; logs how many it found, and each
+/// demo it could not read.
 #[tauri::command]
 pub async fn demos_without_directory(paths: Vec<String>) -> Result<Vec<String>, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let started = Instant::now();
-        let found = cut_off_among(&paths);
+        let check = cut_off_among(&paths);
+        for (path, err) in &check.unreadable {
+            native::log_markdown(&crate::messages::repair::cut_off_check_unreadable(
+                path, err,
+            ));
+        }
         native::log_markdown(&crate::messages::repair::cut_off_check_ended(
             paths.len(),
-            found.len(),
+            check.found.len(),
+            check.unreadable.len(),
             &duration_text(started.elapsed().as_secs_f64()),
         ));
-        Ok(found)
+        Ok(check.found)
     }))
     .await
 }
 
-/// The paths in `paths` whose demo has no directory, each once. One that
-/// can't be read is left out: whether it is there is another check's.
-fn cut_off_among(paths: &[String]) -> Vec<String> {
+/// What [`cut_off_among`] found.
+#[derive(Debug, Default, PartialEq)]
+struct CutOffCheck {
+    /// The demos with no directory.
+    found: Vec<String>,
+    /// The demos that could not be read, with why: no answer either way, and
+    /// whether one is there at all is the missing-demo check's.
+    unreadable: Vec<(String, String)>,
+}
+
+/// The paths in `paths` whose demo has no directory, each once, and those
+/// that could not be read.
+fn cut_off_among(paths: &[String]) -> CutOffCheck {
     let mut seen = std::collections::HashSet::new();
-    paths
-        .iter()
-        .filter(|p| seen.insert(repair_key(p)))
-        .filter(|p| matches!(lost_directory_in(Path::new(p)), Ok(true)))
-        .cloned()
-        .collect()
+    let mut check = CutOffCheck::default();
+    for path in paths.iter().filter(|p| seen.insert(repair_key(p))) {
+        match lost_directory_in(Path::new(path)) {
+            Ok(true) => check.found.push(path.clone()),
+            Ok(false) => {}
+            Err(err) => check.unreadable.push((path.clone(), err.to_string())),
+        }
+    }
+    check
 }
 
 /// Stops the running repair of the demo at `path`, at its next check.
@@ -490,15 +510,18 @@ mod tests {
             repair_check(&fixture()),
             RepairCheck {
                 repairable: false,
-                maps: first.clone(),
+                maps: first,
                 no_directory: false,
             }
         );
-        // Cut off before its end (#1983): repairable, and says why.
+    }
+
+    #[test]
+    fn a_demo_cut_off_before_its_end_is_repairable_and_says_why() {
         let whole = fixture();
         let check = repair_check(&whole[..whole.len() / 3]);
         assert!(check.repairable && check.no_directory, "{check:?}");
-        assert_eq!(check.maps, first);
+        assert_eq!(check.maps, maps_in(&whole));
     }
 
     #[test]
@@ -509,16 +532,27 @@ mod tests {
         let cut = scratch.path().join("cut.dem");
         std::fs::write(&fine, &whole).unwrap();
         std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
-        let gone = scratch.path().join("gone.dem");
-        let paths: Vec<String> = [&fine, &cut, &gone, &cut]
+        let paths: Vec<String> = [&fine, &cut, &cut]
             .iter()
             .map(|p| p.to_string_lossy().to_string())
             .collect();
-        // A file that can't be read is the missing-demo check's to report.
-        assert_eq!(
-            cut_off_among(&paths),
-            vec![cut.to_string_lossy().to_string()]
-        );
+        let check = cut_off_among(&paths);
+        assert_eq!(check.found, vec![cut.to_string_lossy().to_string()]);
+        assert!(check.unreadable.is_empty(), "{check:?}");
+    }
+
+    #[test]
+    fn a_demo_that_cannot_be_read_is_counted_not_dropped() {
+        let scratch = crate::test_support::Scratch::new("cut_off_unreadable");
+        let gone = scratch
+            .path()
+            .join("gone.dem")
+            .to_string_lossy()
+            .to_string();
+        let check = cut_off_among(std::slice::from_ref(&gone));
+        assert!(check.found.is_empty());
+        assert_eq!(check.unreadable.len(), 1, "{check:?}");
+        assert_eq!(check.unreadable[0].0, gone);
     }
 
     /// `monday-wsod25_r07_m1_h2.dem` (3 maps, its first break at 11:58,
