@@ -31,6 +31,7 @@ pub(super) fn start(
         config.resolution_width,
         config.resolution_height,
         config.obs_capture_fps,
+        Arc::clone(cancel_token),
     ) {
         Ok((session, preflight)) => {
             log_markdown(&crate::messages::obs_connected(

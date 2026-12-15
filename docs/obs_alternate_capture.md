@@ -258,6 +258,18 @@ menu costs little at constant QP). A plain `disconnect` doesn't stall a seeking 
 hook moves on to the next clip, the missed `STOP_RECORD` closes the take at the next `AUDIO_SYNC`,
 and OBS ignored the `StartRecord` sent right after that stop (now sent again once).
 
+**A start sent while OBS is still finishing the last recording is ignored, and `GetRecordStatus`
+says "recording" meanwhile (#2027).** obs-websocket's `StartRecord` refuses only while the
+frontend's recording flag is up, and that drops at `OUTPUT_STOPPED`; OBS's own start then returns
+silently while the output is still active, and `GetRecordStatus` reads that output's
+`outputActive`. With the encoder behind (28% of frames skipped), the output stayed active 2 s past
+`OUTPUT_STOPPED` (4.5 s after `StopRecord`): a start 0.36 s after the stop was dropped, the status
+check counted the last clip's output as this one's, and the clip's take folder stayed empty; its
+`StopRecord` got code 501 (not recording). So `start_record` first waits, up to 10 s and checking
+Cancel, until `GetRecordStatus` says not recording, and logs how long it waited. The take check
+after a batch counts a take captured only when a file is under its folder, not the empty
+`take0000\all` folder OBS mode makes before a start.
+
 **OBS's own boxes come to the front**: "Failed to start recording" (above) and "New update
 available" when OBS starts with update checks on (OBS Settings → General). Studio's Launch OBS, and
 its automatic start before a batch, pass `--disable-updater`, so an OBS Studio starts never shows

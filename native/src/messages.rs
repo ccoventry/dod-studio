@@ -1479,6 +1479,26 @@ pub fn obs_started_late(late_ms: impl Display, take_folder: impl Display) -> Str
     )
 }
 
+pub fn obs_waited_for_previous_stop(waited_ms: u128) -> String {
+    format!(
+        "**OBS** — waited {waited_ms} ms for OBS to finish the last recording before starting \
+         the next (#2027)"
+    )
+}
+
+/// Why a start was given up on when OBS's last recording never finished
+/// stopping (`ObsClient::start_record`).
+pub fn obs_still_stopping(waited_secs: u64) -> String {
+    format!(
+        "OBS was still finishing the last recording after {waited_secs} s, so it would have \
+         ignored the next start. OBS is likely too far behind on encoding (see its own log); \
+         lower the recording quality or resolution and run the batch again"
+    )
+}
+
+pub const OBS_START_CANCELLED: &str =
+    "cancelled while waiting for OBS to finish the last recording";
+
 pub const OBS_BLOCK_STARTED_WHILE_RECORDING: &str = "⚠️ **OBS** — a new block started while still recording; closing the previous \
      take first. A `STOP_RECORD` marker was missed.";
 

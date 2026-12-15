@@ -850,16 +850,24 @@ fn folder_bytes(path: &Path) -> u64 {
         .sum()
 }
 
+/// Whether a file anywhere under `path` is captured output. Stops at the
+/// first one, so a take of thousands of frames costs a few reads.
 fn take_folder_has_content(path: &Path) -> bool {
     // Our own metadata does not count as captured output. It is written into
     // this folder after verification, so it cannot affect the batch that made
     // it — but a re-verification of an older session would otherwise report a
     // capture that never happened.
+    //
+    // Folders don't count either: OBS mode makes `take0000\all` before it
+    // starts recording, so a clip OBS never recorded left only empty folders
+    // and was counted captured, its highlight unticked (#2027).
     std::fs::read_dir(path)
         .map(|entries| {
-            entries
-                .flatten()
-                .any(|e| !native::hlcr::take_meta::is_metadata(&e.file_name()))
+            entries.flatten().any(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => take_folder_has_content(&e.path()),
+                Ok(_) => !native::hlcr::take_meta::is_metadata(&e.file_name()),
+                Err(_) => false,
+            })
         })
         .unwrap_or(false)
 }
@@ -961,7 +969,7 @@ pub(crate) fn verify_capture_takes_settling(
 /// Runs **after** verification and only for blocks that actually landed. A
 /// metadata file in a block that produced nothing would be misleading on its
 /// own, and `take_folder_has_content` decides a take was captured by asking
-/// whether its folder is non-empty — that check now skips our own file, so the
+/// whether its folder holds a file — that check now skips our own file, so the
 /// ordering here is belt-and-braces rather than the only thing holding it up.
 ///
 /// Best-effort throughout: a capture that succeeded must never be reported as

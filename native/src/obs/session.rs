@@ -18,12 +18,13 @@
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use crate::log_markdown;
 use crate::patch::ObsConfig;
 
-use super::client::{ObsClient, ObsError, ObsPreflight};
+use super::client::{ObsClient, ObsError, ObsPreflight, RecordStarted};
 use super::log_tail::{Marker, MarkerKind};
 use super::provision;
 use super::take_state::{self, ObsTakeState};
@@ -90,6 +91,9 @@ pub struct ObsSession {
     /// Kept for reconnection. OBS being closed or crashing mid-batch is a
     /// recoverable event — it comes back with the same address and password.
     cfg: ObsConfig,
+    /// The batch's Cancel, for a start waiting on OBS's last recording to
+    /// finish (`ObsClient::start_record`).
+    cancel: Arc<AtomicBool>,
     /// Set once the connection is gone and could not be re-established. The
     /// batch aborts on this rather than running to completion recording
     /// nothing, which is what it did before: every later block would fail its
@@ -143,6 +147,7 @@ impl ObsSession {
         game_width: i32,
         game_height: i32,
         capture_fps: i32,
+        cancel: Arc<AtomicBool>,
     ) -> Result<(Self, ObsPreflight), ObsError> {
         let mut client = ObsClient::connect(&cfg.address(), &cfg.password)?;
 
@@ -190,6 +195,7 @@ impl ObsSession {
             Self {
                 client: Arc::new(Mutex::new(Some(client))),
                 cfg: cfg.clone(),
+                cancel,
                 dead: false,
                 refused: None,
                 take_folders,
@@ -287,7 +293,7 @@ impl ObsSession {
         // crashing between blocks is survivable, and a batch has minutes of
         // fast-forward in it during which it can plausibly come back.
         let started = match self.try_begin(&dest) {
-            Ok(at) => at,
+            Ok(started) => started,
             Err(e) => {
                 let retried = if e.is_transport() && self.reconnect() {
                     self.try_begin(&dest).ok()
@@ -295,7 +301,7 @@ impl ObsSession {
                     None
                 };
                 match retried {
-                    Some(at) => at,
+                    Some(started) => started,
                     None => {
                         self.note_failure(format!("OBS failed to start recording: {e}"), &e);
                         return;
@@ -304,7 +310,12 @@ impl ObsSession {
             }
         };
 
-        self.obs_started = Some(started);
+        if let Some(waited) = started.waited_for_previous {
+            log_markdown(&crate::messages::obs_waited_for_previous_stop(
+                waited.as_millis(),
+            ));
+        }
+        self.obs_started = Some(started.at);
         self.active_late_ms = None;
         // Until the stop: a catch-up after Studio closed mid-clip finds it
         // and knows nobody stopped this recording (#20).
@@ -328,7 +339,7 @@ impl ObsSession {
 
     // Split out so `begin_block` can run it twice around a reconnect without
     // holding the client lock across the retry.
-    fn try_begin(&self, dest: &Path) -> Result<std::time::Instant, ObsError> {
+    fn try_begin(&self, dest: &Path) -> Result<RecordStarted, ObsError> {
         let mut guard = lock_or_recover(&self.client);
         let client = guard
             .as_mut()
@@ -337,7 +348,7 @@ impl ObsSession {
         // later move a rename rather than a cross-drive copy, and it is what
         // keeps blocks routed across the export pool.
         client.set_record_directory(&dest.to_string_lossy())?;
-        client.start_record()
+        client.start_record(&self.cancel)
     }
 
     fn end_block(&mut self) {
@@ -494,6 +505,7 @@ impl ObsSession {
         Self {
             client: Arc::new(Mutex::new(None)),
             cfg: ObsConfig::default(),
+            cancel: Arc::new(AtomicBool::new(false)),
             dead: true,
             refused: None,
             take_folders: Vec::new(),
@@ -722,6 +734,7 @@ mod tests {
         ObsSession {
             client: Arc::new(Mutex::new(None)),
             cfg: ObsConfig::default(),
+            cancel: Arc::new(AtomicBool::new(false)),
             dead: false,
             refused: None,
             take_folders: Vec::new(),
