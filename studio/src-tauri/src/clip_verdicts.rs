@@ -282,6 +282,8 @@ mod tests {
         let mut blocks = on_disk(&m);
         blocks[1].captured = false;
         blocks[2].captured = false;
+        blocks[1].bytes = 0;
+        blocks[2].bytes = 0;
         let evidence = ClipEvidence {
             late_starts: vec![],
             reports: vec![],
