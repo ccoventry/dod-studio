@@ -61,10 +61,11 @@ export const CAPTURE_STRINGS = {
     clipsShort: (labels, more) => `Shorter than planned or missing a kill, marked Captured, check before using: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     // A clip the batch's end cut short (#1081) left a partial take: it isn't
     // missing. `cutBy` says what ended it: Cancel, the game closing, or an error.
-    // A take whose video stopped early (#1105) is partial too: not missing either.
+    // A take whose video stopped early (#1105), was cut off mid-recording or
+    // lost its capture drive (#2014) is partial too: not missing either.
     // Nor is a clip the batch ended before reaching (#1434): `endedBy` says why.
     // The counts are takes_shortfall_toast.js's `takeShortfall`.
-    takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, startedLate = 0, failed = 0, notReached = 0, endedBy } = {}) => {
+    takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, cutOff = 0, driveWent = 0, startedLate = 0, failed = 0, notReached = 0, endedBy } = {}) => {
       const cutWhen = { game_closed: 'when the game closed', stopped: 'when the batch stopped', room: 'when the batch stopped for lack of room', drive_gone: 'when the batch stopped because a capture drive was unplugged', studio_closed: 'when DoD Studio closed' }[cutBy] || 'by Cancel';
       const endedWhy = { game_closed: 'the game closed', stopped: 'the batch stopped', room: 'the batch stopped for lack of room', drive_gone: 'the batch stopped because a capture drive was unplugged', studio_closed: 'DoD Studio closed' }[endedBy] || 'batch cancelled';
       const parts = [];
@@ -72,6 +73,8 @@ export const CAPTURE_STRINGS = {
       if (notReached > 0) parts.push(`${notReached} not reached (${endedWhy})`);
       if (cutShort > 0) parts.push(`${cutShort} cut short ${cutWhen} (partial take, not captured)`);
       if (stoppedEarly > 0) parts.push(`${stoppedEarly} with video that stops early (partial take, not captured)`);
+      if (cutOff > 0) parts.push(`${cutOff} cut off mid-recording (partial take, not captured)`);
+      if (driveWent > 0) parts.push(`${driveWent} whose capture drive went away while it recorded (partial take, not captured)`);
       // OBS started recording after the clip's first frame (#1109).
       if (startedLate > 0) parts.push(`${startedLate} OBS started recording late (missing the clip's opening, not captured)`);
       // The game recorded no start, no stop or no frames (#1401).
@@ -211,8 +214,14 @@ export const CAPTURE_STRINGS = {
       drive_gone: 'Not reached: the batch stopped first because its capture drive was unplugged',
       studio_closed: 'Not reached: DoD Studio closed first',
     })[endedBy] || 'Not reached: the batch was cancelled first',
-    // A take whose video FFmpeg stopped writing mid-clip, against its audio (#1105).
-    shortTake: (video, audio) => `Video stops early: ${video.toFixed(1)} s of ${audio.toFixed(1)} s (partial take, not captured)`,
+    // A take its own files show partial, by `take.cause` (#1105, #2014): a
+    // video FFmpeg stopped writing mid-clip is shown against its audio. A take
+    // from before the cause was sent is one of those.
+    partialTake: (take) => ({
+      no_frames: 'No video frames (partial take, not captured)',
+      cut_off: 'Cut off mid-recording: its sound file was never finished (partial take, not captured)',
+      drive_went: 'Capture drive went away while it recorded (partial take, not captured)',
+    })[take.cause] || `Video stops early: ${(take.video_secs ?? 0).toFixed(1)} s of ${(take.audio_secs ?? 0).toFixed(1)} s (partial take, not captured)`,
     // Why the game's clip failed (#1401).
     clipFailed: (why) => ({
       no_start: 'Failed: the game never started recording it (not captured)',

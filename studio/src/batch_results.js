@@ -64,8 +64,8 @@ export function resultsOf(payload, dispatch) {
   const rows = blocks.map((b) => ({
     label: takeLabel(b, dispatch),
     // cut_short: a partial take the batch's end left on disk (#1081), not a
-    // clip, with what ended it (`cut_by`); short: one FFmpeg stopped writing
-    // mid-clip (#1105).
+    // clip, with what ended it (`cut_by`); short: one its own files show
+    // partial, with why in `short_take.cause` (#1105, #2014).
     // late: OBS started recording after the clip did (#1109).
     // failed / short_plan: what the game reported about the clip (#1401).
     // not_reached: the batch ended before it got to the clip (#1434).
@@ -151,7 +151,7 @@ function render() {
       status.textContent = row.lateMs
         ? S.startedLate(row.lateMs)
         : row.short
-        ? S.shortTake(row.short.video_secs, row.short.audio_secs)
+        ? S.partialTake(row.short)
         : row.status === 'cut_short' ? S.cutShortBy(row.cutBy)
           : row.status === 'not_reached' ? S.notReachedBy(row.endedBy)
           : row.status === 'failed' ? S.clipFailed(row.verdict.failed)

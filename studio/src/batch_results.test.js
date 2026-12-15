@@ -53,6 +53,38 @@ describe('resultsOf', () => {
   });
 });
 
+// #2014 (review finding 32): a partial take's row says why, not "Video stops
+// early: 3.0 s of 3.0 s" for a take whose lengths agree.
+describe('partial take rows (#1105, #2014)', () => {
+  const S = STRINGS.BATCH_RESULTS;
+  const short = (cause, video = 3, audio = 3) => block({
+    captured: false, cut_short: true, short_take: { cause, video_secs: video, audio_secs: audio },
+  });
+
+  it('keeps the take its files show partial, with its cause', () => {
+    const { rows } = resultsOf({ blocks: [short('drive_went')] }, dispatch());
+    expect(rows[0].status).toBe('short');
+    expect(rows[0].short.cause).toBe('drive_went');
+  });
+
+  it('says a take whose capture drive went away', () => {
+    expect(S.partialTake(short('drive_went').short_take)).toBe('Capture drive went away while it recorded (partial take, not captured)');
+  });
+
+  it('says a take cut off mid-recording', () => {
+    expect(S.partialTake(short('cut_off').short_take)).toBe('Cut off mid-recording: its sound file was never finished (partial take, not captured)');
+  });
+
+  it('says a take with no frames has none, not 0.0 s of 0.0 s', () => {
+    expect(S.partialTake(short('no_frames', 0, null).short_take)).toBe('No video frames (partial take, not captured)');
+  });
+
+  it('shows a video that stops early against its audio, also without a cause', () => {
+    expect(S.partialTake(short('stopped_early', 1.83, 10.04).short_take)).toBe('Video stops early: 1.8 s of 10.0 s (partial take, not captured)');
+    expect(S.partialTake({ video_secs: 1.83, audio_secs: 10.04 })).toBe('Video stops early: 1.8 s of 10.0 s (partial take, not captured)');
+  });
+});
+
 describe('preGameLine (#1899)', () => {
   it('adds the footer line of a cancel that came before the game', () => {
     const line = 'Capture cancelled before the game started. Nothing was captured.';

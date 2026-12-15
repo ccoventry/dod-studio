@@ -358,7 +358,11 @@ mod tests {
             let take = folder.join("take0000");
             std::fs::create_dir_all(take.join("all")).unwrap();
             std::fs::write(take.join("all").join("00000.tga"), b"x").unwrap();
-            std::fs::write(take.join("sound.wav"), wav(data_size, 8)).unwrap();
+            std::fs::write(
+                take.join("sound.wav"),
+                crate::test_support::wav_bytes(data_size, 8),
+            )
+            .unwrap();
         }
         let m = manifest(
             "session_a",
@@ -376,23 +380,6 @@ mod tests {
         assert!(b[1].cut_short);
         assert_eq!(b[1].cut_by, Some(CutBy::GameClosed));
         assert!(cut.join("take0000").join("sound.wav").exists());
-    }
-
-    /// A 16-bit stereo wav header saying `data_size` bytes, followed by
-    /// `bytes` bytes of silence.
-    fn wav(data_size: u32, bytes: usize) -> Vec<u8> {
-        let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
-        w.extend_from_slice(&16u32.to_le_bytes());
-        w.extend_from_slice(&1u16.to_le_bytes());
-        w.extend_from_slice(&2u16.to_le_bytes());
-        w.extend_from_slice(&22050u32.to_le_bytes());
-        w.extend_from_slice(&(22050u32 * 4).to_le_bytes());
-        w.extend_from_slice(&4u16.to_le_bytes());
-        w.extend_from_slice(&16u16.to_le_bytes());
-        w.extend_from_slice(b"data");
-        w.extend_from_slice(&data_size.to_le_bytes());
-        w.resize(w.len() + bytes, 0);
-        w
     }
 
     #[test]

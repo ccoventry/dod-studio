@@ -143,6 +143,8 @@ struct Fake {
     drive_looks: RefCell<VecDeque<DriveLook>>,
     /// What the coming look at the clip's drive finds.
     drive_there: std::cell::Cell<bool>,
+    /// How many times a gone drive was noted (#2014).
+    noted_gone: std::cell::Cell<usize>,
 }
 
 fn block(start: i32) -> CaptureBlock {
@@ -183,6 +185,7 @@ impl Fake {
             raised_gone: RefCell::new(vec![]),
             drive_looks: RefCell::new(VecDeque::new()),
             drive_there: std::cell::Cell::new(true),
+            noted_gone: std::cell::Cell::new(0),
         }
     }
 
@@ -327,6 +330,14 @@ impl StartEnv for Fake {
         self.drive_there.get()
     }
 
+    fn note_drive_gone(&self) {
+        assert!(
+            self.state.try_lock().is_ok(),
+            "the recording clip's drive is read with the state locked"
+        );
+        self.noted_gone.set(self.noted_gone.get() + 1);
+    }
+
     fn forget_free_space(&self) {
         self.push(Event::Forgot);
     }
@@ -453,6 +464,31 @@ fn a_drive_that_goes_after_the_check_is_checked_again_before_the_clip_starts() {
             Event::Measured(1),
         ]
     );
+}
+
+/// #2014 (review finding 39): a look that finds the next clip's drive gone
+/// notes it, so the clip recording on that drive is judged as written while
+/// it went; looks that find the drive there note nothing.
+#[test]
+fn a_gone_look_by_the_drive_watch_is_noted() {
+    let fake = Fake::new(3, vec![room(), room()]).with_drive_looks(vec![there(), gone()]);
+    fake.run();
+    assert_eq!(fake.noted_gone.get(), 1);
+}
+
+#[test]
+fn looks_that_find_the_drive_there_note_nothing() {
+    let fake = Fake::new(3, vec![room()]).with_drive_looks(vec![there(), there()]);
+    fake.run();
+    assert_eq!(fake.noted_gone.get(), 0);
+}
+
+/// The check that finds the drive gone (no measure) notes it too.
+#[test]
+fn a_check_that_finds_the_drive_gone_notes_it() {
+    let fake = Fake::new(3, vec![drive_gone()]);
+    fake.run();
+    assert_eq!(fake.noted_gone.get(), 1);
 }
 
 /// #2014: a drive that can't be read, with no other capture drive to take

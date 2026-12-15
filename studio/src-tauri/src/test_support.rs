@@ -102,6 +102,46 @@ impl AsRef<Path> for Scratch {
     }
 }
 
+/// A PCM wav with `data_size` in its header and `bytes` of silence after it,
+/// 8-bit mono at 1 kHz, so 1,000 bytes are a second.
+pub(crate) fn wav_bytes(data_size: u32, bytes: usize) -> Vec<u8> {
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    for field in [16u32, 1 | (1 << 16), 1000, 1000, 1 | (8 << 16)] {
+        wav.extend_from_slice(&field.to_le_bytes());
+    }
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_size.to_le_bytes());
+    wav.resize(wav.len() + bytes, 0);
+    wav
+}
+
+/// How a fake take's `sound.wav` ended.
+#[derive(Clone, Copy)]
+pub(crate) enum TakeSound {
+    /// HLAE filled its `data` size in at the clip's stop.
+    Finished,
+    /// The stop never reached it: the size is still 0 (#2014).
+    Unfinished,
+}
+
+/// A take as HLAE writes a frame sequence under the block folder `block`:
+/// `frames` BMPs in `take0000/all`, and `secs` of sound in
+/// `take0000/sound.wav` beside them.
+pub(crate) fn hlae_take(block: &Path, frames: usize, secs: u32, sound: TakeSound) {
+    let take = block.join("take0000");
+    let stream = take.join("all");
+    std::fs::create_dir_all(&stream).unwrap();
+    for i in 0..frames {
+        std::fs::write(stream.join(format!("{i:05}.bmp")), b"bmp").unwrap();
+    }
+    let bytes = secs * 1000;
+    let size = match sound {
+        TakeSound::Finished => bytes,
+        TakeSound::Unfinished => 0,
+    };
+    std::fs::write(take.join("sound.wav"), wav_bytes(size, bytes as usize)).unwrap();
+}
+
 /// A demo `a.dem`, on the list of those checked as it is now.
 pub(crate) struct CheckedDemo {
     pub(crate) path: PathBuf,

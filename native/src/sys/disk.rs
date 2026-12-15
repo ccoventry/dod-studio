@@ -427,9 +427,20 @@ fn mount_folder_reads(path: &std::path::Path) -> bool {
         )
         && let Some(mount) = win_volume::mount_folder(path)
     {
-        return std::fs::read_dir(mount).is_ok();
+        return listing_says_there(std::fs::read_dir(mount).map(drop));
     }
     true
+}
+
+/// Whether a mount folder's listing says its volume is there: it listed, or
+/// listing was refused. A user may be denied "List folder" on a drive's
+/// root and still write to a capture folder below it, so a refusal is no
+/// sign the drive went; anything else (not found, the device gone) is.
+fn listing_says_there(listed: std::io::Result<()>) -> bool {
+    match listed {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::PermissionDenied,
+    }
 }
 
 pub fn diagnose_path(path: &std::path::Path) -> PathStatus {
@@ -497,6 +508,20 @@ mod tests {
         assert!(drive_is_there(&dir.join("cap")));
         assert!(get_available_bytes(&dir.join("cap")).is_some());
         crate::sys::junction::remove(&mount).unwrap();
+    }
+
+    /// #2014 (review finding 33): a root the user may not list is there; a
+    /// mount folder whose volume is missing is not.
+    #[test]
+    fn a_mount_folder_refused_a_listing_is_there() {
+        use std::io::{Error, ErrorKind};
+        assert!(listing_says_there(Ok(())));
+        assert!(listing_says_there(Err(Error::from(
+            ErrorKind::PermissionDenied
+        ))));
+        assert!(!listing_says_there(Err(Error::from(ErrorKind::NotFound))));
+        // ERROR_PATH_NOT_FOUND, what the stand-in for an unplugged disk gives.
+        assert!(!listing_says_there(Err(Error::from_raw_os_error(3))));
     }
 
     /// A real, existing folder resolves to its drive's free space; a path that

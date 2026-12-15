@@ -2106,6 +2106,13 @@ impl<S: Fn(usize, &Batch) -> Drives> super::super::room_start::StartEnv for Star
             .get(next)
             .is_none_or(|b| self.drives().drive_is_there(b))
     }
+    /// The app's own note (`CaptureRoom::note_drive_gone`), on these drives.
+    fn note_drive_gone(&self) {
+        let blocks = Arc::clone(&read_or_recover(&self.batch.blocks));
+        super::super::note_recording_drive_gone(&self.batch.state, &blocks, |b| {
+            self.drives().drive_is_there(b)
+        });
+    }
     fn forget_free_space(&self) {}
 }
 

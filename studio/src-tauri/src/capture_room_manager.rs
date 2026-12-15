@@ -643,7 +643,7 @@ struct AppDrive<'a>(&'a AppHandle);
 
 impl room_check::RoomDrive for AppDrive<'_> {
     fn free_bytes(&self, folder: &Path) -> Option<u64> {
-        native::sys::disk::get_available_bytes(existing_ancestor(folder))
+        clip_free_bytes(folder)
     }
 
     fn headroom_bytes(&self, folder: &Path) -> u64 {
@@ -838,9 +838,10 @@ impl CaptureRoom {
                 &room.cancel,
             );
             // A take that stopped writing early (#1105), started late
-            // (#1109) or was written while its drive went (#2014) is
-            // partial: never rendered (and so never deleted) from here, nor
-            // learned from. Take verification after the batch calls it out.
+            // (#1109), was cut off, or was written while its drive went
+            // (#2014) is partial: never rendered (and so never deleted) from
+            // here, nor learned from. Take verification after the batch
+            // calls it out.
             let verdict = settled.map(|_| {
                 let (started_late, drive_went) = {
                     let state = room.lock();
@@ -883,20 +884,11 @@ impl CaptureRoom {
                         block.folder.display(),
                     ))
                 }
-                Some(settle::Verdict::StoppedEarly(short)) => {
-                    Some(crate::messages::capture::room_clip_stopped_early(
+                Some(settle::Verdict::Partial(take)) => {
+                    Some(crate::messages::capture::room_clip_partial(
                         index + 1,
                         block.folder.display(),
-                        short.video_secs,
-                        short.audio_secs,
-                    ))
-                }
-                Some(settle::Verdict::DriveWent(lengths)) => {
-                    Some(crate::messages::capture::room_clip_drive_went(
-                        index + 1,
-                        block.folder.display(),
-                        lengths.video_secs,
-                        lengths.audio_secs,
+                        &take,
                     ))
                 }
                 Some(settle::Verdict::Whole) | None => None,
@@ -1128,11 +1120,11 @@ impl room_start::StartEnv for AfterClip {
     }
 
     fn drive_is_there(&self, next: usize) -> bool {
-        let there = self.0.blocks().get(next).is_none_or(RoomBlock::drive_there);
-        if !there {
-            self.0.note_recording_drive_gone();
-        }
-        there
+        self.0.blocks().get(next).is_none_or(RoomBlock::drive_there)
+    }
+
+    fn note_drive_gone(&self) {
+        self.0.note_recording_drive_gone();
     }
 
     fn forget_free_space(&self) {
@@ -1489,6 +1481,18 @@ fn stop_hint(block: &RoomBlock) -> &'static str {
     } else {
         crate::messages::capture::ROOM_REPLAN_HINT
     }
+}
+
+/// The free space of the drive a clip's `folder` is on; `None` when that
+/// drive isn't there (#2014). Asked before the walk up to a folder that
+/// exists, since a disk mounted in a folder that went leaves its mount
+/// folder dead, and the walk would reach the drive holding it and read that
+/// drive's room as the clip's.
+fn clip_free_bytes(folder: &Path) -> Option<u64> {
+    if !native::sys::disk::drive_is_there(folder) {
+        return None;
+    }
+    native::sys::disk::get_available_bytes(existing_ancestor(folder))
 }
 
 /// The nearest folder of `path` that exists, for the free-space query: a

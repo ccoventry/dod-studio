@@ -2,7 +2,8 @@
 // The summary toast for a batch whose takes aren't all on disk, from
 // capture_takes_verified. Each clip without a captured take falls into one
 // bucket: cut short by the batch's end (#1081), video that stops early
-// (#1105), OBS started late (#1109), failed in the game (#1401), never reached
+// (#1105), cut off mid-recording or its capture drive gone (#2014), OBS
+// started late (#1109), failed in the game (#1401), never reached
 // because the batch ended first (#1434), or missing. Only a real problem makes
 // it an error toast: a user's Cancel that cut one clip and left the rest
 // unreached is what they asked for, so it is an info toast. A stop for lack of
@@ -22,17 +23,22 @@ export function takeShortfall(payload, captured, total) {
   // A take whose video stopped early (#1105) is cut_short too, but the
   // batch's end isn't why. The end cuts one clip at most: its `cut_by`.
   const cut = blocks.filter((b) => b.cut_short && !b.short_take);
+  // A take its own files show partial, by why (#2014); one without a cause
+  // is from before it was sent, a video that stopped early.
+  const partial = (...causes) => blocks.filter((b) => b.short_take && causes.includes(b.short_take.cause)).length;
   const counts = {
     cutShort: cut.length,
     cutBy: cut[0]?.cut_by,
-    stoppedEarly: blocks.filter((b) => b.short_take).length,
+    stoppedEarly: partial('stopped_early', 'no_frames', undefined),
+    cutOff: partial('cut_off'),
+    driveWent: partial('drive_went'),
     // OBS started recording after the clip did (#1109).
     startedLate: blocks.filter((b) => b.started_late_ms && !b.cut_short).length,
     failed: failedClipCount(payload),
     notReached: blocks.filter((b) => b.not_reached).length,
     endedBy: payload?.ended_by,
   };
-  counts.missing = total - captured - counts.cutShort - counts.stoppedEarly
+  counts.missing = total - captured - counts.cutShort - counts.stoppedEarly - counts.cutOff - counts.driveWent
     - counts.startedLate - counts.failed - counts.notReached;
   return counts;
 }
@@ -49,7 +55,8 @@ const isAppStop = (by) => by === 'room' || by === 'drive_gone';
  */
 export function takesShortfallToast(payload, captured, total) {
   const s = takeShortfall(payload, captured, total);
-  const problem = s.missing > 0 || s.stoppedEarly > 0 || s.startedLate > 0 || s.failed > 0
+  const problem = s.missing > 0 || s.stoppedEarly > 0 || s.cutOff > 0 || s.driveWent > 0
+    || s.startedLate > 0 || s.failed > 0
     || (s.cutShort > 0 && !isCancel(s.cutBy) && !isAppStop(s.cutBy))
     || (s.notReached > 0 && !isCancel(s.endedBy) && !isAppStop(s.endedBy));
   const roomStop = isAppStop(s.endedBy) && (s.cutShort > 0 || s.notReached > 0);

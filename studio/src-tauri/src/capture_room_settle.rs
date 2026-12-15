@@ -4,7 +4,7 @@
 //! whole ([`judge`]).
 
 use super::folder_bytes;
-use native::hlcr::take_length::ShortTake;
+use native::hlcr::take_length::PartialTake;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -88,36 +88,36 @@ pub(super) enum Verdict {
     Whole,
     /// OBS started recording it after its first frame (#1109).
     StartedLate,
-    /// Its video stops well before its audio, or holds no frames (#1105).
-    StoppedEarly(ShortTake),
-    /// Its capture drive went away while it was written (`drive_went`) and
-    /// its files can't show it whole (#2014).
-    DriveWent(ShortTake),
+    /// Its own files show it partial, with why (#1105, #2014).
+    Partial(PartialTake),
 }
 
 /// [`Verdict`] for the settled take at `folder`, captured at `capture_fps`.
 /// `started_late`: OBS said so; `drive_went`: its drive was seen gone
-/// between its clip's start and its settling.
+/// between its clip's start and its settling. The files decide first: a
+/// video short of its sound or with no frames, then a sound file HLAE never
+/// finished, which a drive that went and came back leaves whether or not a
+/// look saw it go (#2014). Only a take they prove nothing about (OBS, AGR,
+/// no sound) needs `drive_went`, and is then partial unless they show it
+/// whole.
 pub(super) fn judge(
     folder: &Path,
     capture_fps: i32,
     started_late: bool,
     drive_went: bool,
 ) -> Verdict {
-    use native::hlcr::take_length::{short_take, unconfirmed_take};
+    use native::hlcr::take_length::{cut_off_take, short_take, unconfirmed_take};
     if started_late {
         return Verdict::StartedLate;
     }
-    if let Some(short) = short_take(folder, capture_fps) {
-        return Verdict::StoppedEarly(short);
-    }
-    match drive_went
-        .then(|| unconfirmed_take(folder, capture_fps))
-        .flatten()
-    {
-        Some(lengths) => Verdict::DriveWent(lengths),
-        None => Verdict::Whole,
-    }
+    short_take(folder, capture_fps)
+        .or_else(|| cut_off_take(folder, capture_fps))
+        .or_else(|| {
+            drive_went
+                .then(|| unconfirmed_take(folder, capture_fps))
+                .flatten()
+        })
+        .map_or(Verdict::Whole, Verdict::Partial)
 }
 
 /// HLAE writes the take into a numbered folder inside the block's.

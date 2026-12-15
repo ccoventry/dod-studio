@@ -71,11 +71,31 @@ fn a_gone_look_notes_the_clip_recording_only_when_its_own_drive_went() {
 #[test]
 fn a_take_that_never_settles_is_not_handed_over() {
     let cancel = AtomicBool::new(true);
-    let dir = std::env::temp_dir().join("dod_test_rwc_settle_cancelled");
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = crate::test_support::Scratch::new("rwc_settle_cancelled");
     std::fs::write(dir.join("video.avi"), b"frames").unwrap();
     assert_eq!(settle::settle(&dir, || true, || {}, &cancel), None);
-    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #2014 (review finding 34): a capture drive mounted in a folder that went
+/// has no free space to offer a clip, not the room of the drive holding its
+/// mount folder, so the router never sends a clip there. A volume that
+/// isn't there stands in for the unplugged disk.
+#[cfg(windows)]
+#[test]
+fn a_clip_on_a_disk_mounted_in_a_folder_that_went_has_no_free_space() {
+    let dir = crate::test_support::Scratch::new("rwc_free_gone_mount");
+    let mount = dir.join("mnt");
+    native::sys::junction::create_volume_mount(
+        &mount,
+        r"\\?\Volume{00000000-2014-2014-2014-000000000034}\",
+    )
+    .unwrap();
+    assert_eq!(
+        clip_free_bytes(&mount.join("cap").join("s").join("b0")),
+        None
+    );
+    assert!(clip_free_bytes(&dir.join("cap").join("s").join("b0")).is_some());
+    native::sys::junction::remove(&mount).unwrap();
 }
 
 /// A partial take (#1105) is kept, never rendered or deleted from here:

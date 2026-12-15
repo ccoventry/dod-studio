@@ -25,11 +25,34 @@ use std::path::{Path, PathBuf};
 pub const SHORT_SHARE: f64 = 0.1;
 pub const SHORT_MIN_SECONDS: f64 = 0.5;
 
-/// A take whose video stops well before its audio, in seconds.
+/// Why a take's own files show it partial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartialCause {
+    /// Its video stops well before its audio (#1105).
+    StoppedEarly,
+    /// It holds no video frames at all, whatever its audio says (#2014).
+    NoFrames,
+    /// HLAE never finished its sound file: the recording was cut off
+    /// mid-clip (the drive under it went, or the game or HLAE ended),
+    /// however many frames its video reads (#2014).
+    CutOff,
+    /// Its capture drive was seen gone while it was written, and its files
+    /// can't show it whole (#2014): what is left for a take whose files
+    /// prove nothing either way (OBS, AGR, no sound).
+    DriveWent,
+}
+
+/// A take its own files show partial: why, and its lengths as far as they
+/// read.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
-pub struct ShortTake {
-    pub video_secs: f64,
-    pub audio_secs: f64,
+pub struct PartialTake {
+    pub cause: PartialCause,
+    /// `None` when its frames can't be counted (OBS, AGR) or the capture
+    /// rate is unknown.
+    pub video_secs: Option<f64>,
+    /// `None` when it has no wav, or one whose length can't be read.
+    pub audio_secs: Option<f64>,
 }
 
 /// Whether `video` seconds against `audio` seconds is short. An unknown or
@@ -62,76 +85,143 @@ pub(crate) fn take_folders(block_folder: &Path) -> Vec<PathBuf> {
     folders
 }
 
+/// How a take's sound file says its recording ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WavEnd {
+    /// No sound file (OBS, AGR, sound not recorded) or one that can't be
+    /// opened: no evidence either way.
+    Missing,
+    /// HLAE filled in its `data` size at the stop, and the file holds it.
+    Finished,
+    /// A header with no sound after it and no size: no evidence either way,
+    /// since a recording with no sound reads the same.
+    Silent,
+    /// Cut off: its `data` size was never filled in while sound follows the
+    /// header, or the file ends inside its header.
+    Unfinished,
+}
+
+/// One take folder's files, read once.
+struct TakeFiles {
+    frames: Option<usize>,
+    audio_secs: Option<f64>,
+    wav: WavEnd,
+}
+
+impl TakeFiles {
+    fn read(folder: &Path) -> Self {
+        let frames = super::scanner::take_frame_count(folder);
+        let header = super::scanner::take_wav(folder).and_then(|wav| read_wav_header(&wav));
+        let Some((buf, file_len)) = header else {
+            return Self {
+                frames,
+                audio_secs: None,
+                wav: WavEnd::Missing,
+            };
+        };
+        Self {
+            frames,
+            audio_secs: wav_seconds_in(&buf, file_len),
+            wav: wav_end_in(&buf, file_len),
+        }
+    }
+
+    /// Its video's length at `capture_fps`; `None` when its frames weren't
+    /// counted or the rate is unknown.
+    fn video_secs(&self, capture_fps: i32) -> Option<f64> {
+        let frames = self.frames?;
+        (capture_fps > 0).then(|| frames as f64 / f64::from(capture_fps))
+    }
+
+    /// Its files prove it whole: frames, a finished wav that holds sound, and
+    /// a video not short of that sound.
+    fn shows_whole(&self, capture_fps: i32) -> bool {
+        let (Some(video), Some(audio)) = (self.video_secs(capture_fps), self.audio_secs) else {
+            return false;
+        };
+        self.frames.is_some_and(|n| n > 0)
+            && audio > 0.0
+            && self.wav == WavEnd::Finished
+            && !is_short(video, audio)
+    }
+}
+
+fn read_takes(block_folder: &Path) -> Vec<TakeFiles> {
+    take_folders(block_folder)
+        .iter()
+        .map(|folder| TakeFiles::read(folder))
+        .collect()
+}
+
+/// `cause` with the longest video and audio any of `takes` reads.
+fn partial_of(cause: PartialCause, takes: &[TakeFiles], capture_fps: i32) -> PartialTake {
+    let longest =
+        |secs: &dyn Fn(&TakeFiles) -> Option<f64>| takes.iter().filter_map(secs).reduce(f64::max);
+    PartialTake {
+        cause,
+        video_secs: longest(&|t| t.video_secs(capture_fps)),
+        audio_secs: longest(&|t| t.audio_secs),
+    }
+}
+
 /// The take under `block_folder` (or the take folder itself) checked
 /// against its own audio, its video counted at `capture_fps` frames a
-/// second. A take whose frames were counted and came to none is short
-/// whatever its audio says: a drive pulled a second into the clip left an
-/// AVI never finalised beside a wav with no sound in it yet, and both
-/// lengths read 0 (#2014, the owner's step 20b). `None` when it's whole or
-/// its video length is unknown: an OBS take (audio inside a video whose
-/// frames aren't counted), an AGR take, or no capture rate; or when frames
-/// were counted but its audio length is unknown (no wav).
-pub fn short_take(block_folder: &Path, capture_fps: i32) -> Option<ShortTake> {
-    if capture_fps <= 0 {
-        return None;
-    }
-    take_folders(block_folder).into_iter().find_map(|folder| {
-        let frames = super::scanner::take_frame_count(&folder)?;
-        let audio_secs = super::scanner::take_wav(&folder).and_then(|wav| wav_seconds(&wav));
-        let video_secs = frames as f64 / f64::from(capture_fps);
-        let short = frames == 0 || is_short(video_secs, audio_secs?);
-        short.then_some(ShortTake {
-            video_secs,
-            audio_secs: audio_secs.unwrap_or(0.0),
+/// second. A take whose frames were counted and came to none is partial
+/// whatever its audio says ([`PartialCause::NoFrames`]): a drive pulled a
+/// second into the clip left an AVI never finalised beside a wav with no
+/// sound in it yet, and both lengths read 0 (#2014, the owner's step 20b).
+/// `None` when it's whole or its video length is unknown: an OBS take
+/// (audio inside a video whose frames aren't counted), an AGR take, or no
+/// capture rate; or when frames were counted but its audio length is
+/// unknown (no wav).
+pub fn short_take(block_folder: &Path, capture_fps: i32) -> Option<PartialTake> {
+    read_takes(block_folder).iter().find_map(|take| {
+        let video_secs = take.video_secs(capture_fps)?;
+        let cause = if take.frames == Some(0) {
+            PartialCause::NoFrames
+        } else if is_short(video_secs, take.audio_secs?) {
+            PartialCause::StoppedEarly
+        } else {
+            return None;
+        };
+        Some(PartialTake {
+            cause,
+            video_secs: Some(video_secs),
+            audio_secs: take.audio_secs,
         })
     })
+}
+
+/// The take under `block_folder` as [`PartialCause::CutOff`] when HLAE
+/// never finished its `sound.wav` (#2014): its `data` size, which HLAE
+/// writes when the recording stops, is still unset with sound after the
+/// header, or the file ends inside its header. A drive that goes while the
+/// take is written takes HLAE's open file with it, so the stop's write never
+/// lands, even when the drive is back before the clip ends; the video's own
+/// header can't tell (an AVI cut past its first gigabyte reads the frame
+/// count written at that mark). `None` for a finished wav, one with no
+/// sound, or none at all (OBS, AGR): those prove nothing.
+pub fn cut_off_take(block_folder: &Path, capture_fps: i32) -> Option<PartialTake> {
+    let takes = read_takes(block_folder);
+    takes
+        .iter()
+        .any(|take| take.wav == WavEnd::Unfinished)
+        .then(|| partial_of(PartialCause::CutOff, &takes, capture_fps))
 }
 
 /// A take whose capture drive went away while it was written (#2014),
 /// unless its own files show it whole: frames counted and more than none, a
 /// wav whose `data` size HLAE filled in at the clip's stop and that holds
-/// sound, and a video not short of that sound. A write cut by the drive
-/// going leaves at least one of these undone, and a take that settled once
+/// sound, and a video not short of that sound. A take that settled once
 /// the drive was back is otherwise taken for whole by its size alone (the
 /// owner's step 20b: a 1-frame render, the take deleted). Its lengths as far
-/// as they read (0 for one that can't be read) when it can't be shown
-/// whole; `None` when it can. An OBS or AGR take can never be shown whole
-/// this way.
-pub fn unconfirmed_take(block_folder: &Path, capture_fps: i32) -> Option<ShortTake> {
-    let fps = f64::from(capture_fps.max(1));
-    let lengths = |folder: &Path| {
-        let frames = super::scanner::take_frame_count(folder);
-        let wav = super::scanner::take_wav(folder);
-        let audio = wav.as_deref().and_then(wav_seconds);
-        let finished = wav
-            .as_deref()
-            .and_then(read_wav_header)
-            .is_some_and(|(buf, len)| {
-                data_chunk_in(&buf)
-                    .is_some_and(|chunk| !chunk.size_unset(len.saturating_sub(chunk.body as u64)))
-            });
-        (frames, audio, finished)
-    };
-    let whole = capture_fps > 0
-        && take_folders(block_folder).iter().any(|folder| {
-            let (frames, audio, finished) = lengths(folder);
-            matches!((frames, audio), (Some(n), Some(a)) if n > 0 && a > 0.0
-                && finished && !is_short(n as f64 / fps, a))
-        });
-    if whole {
-        return None;
-    }
-    let (video_secs, audio_secs) = take_folders(block_folder)
-        .iter()
-        .map(|folder| {
-            let (frames, audio, _) = lengths(folder);
-            (frames.map_or(0.0, |n| n as f64 / fps), audio.unwrap_or(0.0))
-        })
-        .fold((0.0f64, 0.0f64), |(v, a), (fv, fa)| (v.max(fv), a.max(fa)));
-    Some(ShortTake {
-        video_secs,
-        audio_secs,
-    })
+/// as they read when it can't be shown whole; `None` when it can. An OBS
+/// or AGR take, or one with no capture rate, can never be shown whole this
+/// way.
+pub fn unconfirmed_take(block_folder: &Path, capture_fps: i32) -> Option<PartialTake> {
+    let takes = read_takes(block_folder);
+    (!takes.iter().any(|take| take.shows_whole(capture_fps)))
+        .then(|| partial_of(PartialCause::DriveWent, &takes, capture_fps))
 }
 
 /// How much of the file to read looking for the `fmt ` and `data` chunks:
@@ -150,17 +240,18 @@ pub fn wav_seconds(path: &Path) -> Option<f64> {
 
 /// Whether the take under `block_folder` (or the take folder itself) was
 /// never finished: HLAE fills in its `sound.wav`'s `data` size when the
-/// recording stops, so a size still unset with sound after the header means
-/// the game or HLAE ended mid-clip. Its video stops at the same moment, so
-/// [`short_take`] can't tell; this is how a batch nobody watched end tells
-/// a partial take from a whole one without the batch's markers (#20, live:
-/// a game killed 10 s into a 27 s clip left `data` = 0 over 0.9 MB of
-/// sound). `false` without a wav (OBS, AGR).
+/// recording stops, so a size still unset with sound after the header (or a
+/// file that ends inside its header) means the game or HLAE ended mid-clip.
+/// Its video stops at the same moment, so [`short_take`] can't tell; this
+/// is how a batch nobody watched end tells a partial take from a whole one
+/// without the batch's markers (#20, live: a game killed 10 s into a 27 s
+/// clip left `data` = 0 over 0.9 MB of sound). `false` without a wav (OBS,
+/// AGR). The same test as [`cut_off_take`], without the lengths.
 pub fn is_unfinished_take(block_folder: &Path) -> bool {
     take_folders(block_folder).into_iter().any(|folder| {
         super::scanner::take_wav(&folder)
             .and_then(|wav| read_wav_header(&wav))
-            .is_some_and(|(buf, file_len)| wav_unfinished_in(&buf, file_len))
+            .is_some_and(|(buf, file_len)| wav_end_in(&buf, file_len) == WavEnd::Unfinished)
     })
 }
 
@@ -235,13 +326,24 @@ fn wav_seconds_in(buf: &[u8], file_len: u64) -> Option<f64> {
     Some(bytes as f64 / rate)
 }
 
-/// Whether a wav's `data` size was never filled in while sound follows its
-/// header.
-fn wav_unfinished_in(buf: &[u8], file_len: u64) -> bool {
-    data_chunk_in(buf).is_some_and(|chunk| {
-        let after = file_len.saturating_sub(chunk.body as u64);
-        after > 0 && chunk.size_unset(after)
-    })
+/// How the wav whose first bytes are `buf` (of `file_len`) ended. HLAE
+/// writes the whole header, `data` chunk included, as the clip starts, so a
+/// file that ends before it was cut inside it; a longer file without one
+/// isn't HLAE's and proves nothing.
+fn wav_end_in(buf: &[u8], file_len: u64) -> WavEnd {
+    let Some(chunk) = data_chunk_in(buf) else {
+        return if file_len <= buf.len() as u64 {
+            WavEnd::Unfinished
+        } else {
+            WavEnd::Missing
+        };
+    };
+    let after = file_len.saturating_sub(chunk.body as u64);
+    match (chunk.size_unset(after), after > 0) {
+        (false, _) => WavEnd::Finished,
+        (true, true) => WavEnd::Unfinished,
+        (true, false) => WavEnd::Silent,
+    }
 }
 
 #[cfg(test)]
@@ -319,21 +421,47 @@ mod tests {
         let mut w = wav_header(0);
         let header = w.len();
         w.resize(header + 22050 * 4, 0);
-        assert!(wav_unfinished_in(&w, w.len() as u64));
+        assert_eq!(wav_end_in(&w, w.len() as u64), WavEnd::Unfinished);
         // A size past the end of the file: cut off after it was written.
         let mut w = wav_header(22050 * 4 * 10);
         w.resize(header + 22050 * 4, 0);
-        assert!(wav_unfinished_in(&w, w.len() as u64));
+        assert_eq!(wav_end_in(&w, w.len() as u64), WavEnd::Unfinished);
+    }
+
+    /// #2014: a FAT32 stick pulled mid-clip can leave the wav shorter than
+    /// the header HLAE wrote at the clip's start, or empty.
+    #[test]
+    fn a_wav_that_ends_inside_its_header_is_unfinished() {
+        let w = wav_header(0);
+        assert_eq!(wav_end_in(&w[..20], 20), WavEnd::Unfinished);
+        assert_eq!(wav_end_in(b"", 0), WavEnd::Unfinished);
+        assert_eq!(wav_end_in(b"RIFF\0\0\0\0AVI ", 12), WavEnd::Unfinished);
     }
 
     #[test]
-    fn a_finished_or_empty_wav_is_not_unfinished() {
+    fn a_finished_wav_is_finished() {
         let w = wav(2.5);
-        assert!(!wav_unfinished_in(&w, w.len() as u64));
-        // Nothing after the header: no sound was ever written.
+        assert_eq!(wav_end_in(&w, w.len() as u64), WavEnd::Finished);
+    }
+
+    /// No sound was ever written: a recording with no sound reads the same,
+    /// so it proves nothing.
+    #[test]
+    fn a_wav_with_nothing_after_its_header_is_silent() {
         let w = wav_header(0);
-        assert!(!wav_unfinished_in(&w, w.len() as u64));
-        assert!(!wav_unfinished_in(b"RIFF\0\0\0\0AVI ", 12));
+        assert_eq!(wav_end_in(&w, w.len() as u64), WavEnd::Silent);
+    }
+
+    /// A file past the scanned bytes with no `data` chunk in them isn't a
+    /// wav HLAE wrote: no evidence.
+    #[test]
+    fn a_long_file_with_no_data_chunk_proves_nothing() {
+        let mut w = b"RIFF\0\0\0\0WAVE".to_vec();
+        w.resize(WAV_HEADER_SCAN_BYTES, 0);
+        assert_eq!(
+            wav_end_in(&w, 10 * WAV_HEADER_SCAN_BYTES as u64),
+            WavEnd::Missing
+        );
     }
 
     #[test]
@@ -369,9 +497,10 @@ mod tests {
         bmp_take(&block.path().join("take0000"), 30, 10.0);
         assert_eq!(
             short_take(block.path(), 10),
-            Some(ShortTake {
-                video_secs: 3.0,
-                audio_secs: 10.0
+            Some(PartialTake {
+                cause: PartialCause::StoppedEarly,
+                video_secs: Some(3.0),
+                audio_secs: Some(10.0)
             })
         );
         // No capture rate: not judged.
@@ -413,7 +542,7 @@ mod tests {
         std::fs::write(take.join("sound.wav"), wav(4.0)).unwrap();
         assert_eq!(
             short_take(block.path(), 300).map(|s| s.video_secs),
-            Some(0.0)
+            Some(Some(0.0))
         );
     }
 
@@ -436,9 +565,10 @@ mod tests {
         std::fs::write(take.join("sound.wav"), wav_header(0)).unwrap();
         assert_eq!(
             short_take(block.path(), 60),
-            Some(ShortTake {
-                video_secs: 0.0,
-                audio_secs: 0.0
+            Some(PartialTake {
+                cause: PartialCause::NoFrames,
+                video_secs: Some(0.0),
+                audio_secs: Some(0.0)
             })
         );
         // A wav too short to hold a header, and no wav at all.
@@ -450,9 +580,67 @@ mod tests {
         // length against them.
         std::fs::write(take.join("sound.wav"), wav(0.3)).unwrap();
         assert_eq!(
-            short_take(block.path(), 60).map(|s| s.audio_secs),
-            Some(0.3)
+            short_take(block.path(), 60).map(|s| (s.cause, s.audio_secs)),
+            Some((PartialCause::NoFrames, Some(0.3)))
         );
+    }
+
+    /// `take`'s frames and a wav of `secs` of sound whose `data` size was
+    /// never filled in: HLAE's stop never reached it.
+    fn cut_off_bmp_take(take: &Path, frames: usize, secs: f64) {
+        bmp_take(take, frames, secs);
+        let mut w = wav_header(0);
+        w.resize(w.len() + (secs * 22050.0 * 4.0) as usize, 0);
+        std::fs::write(take.join("sound.wav"), w).unwrap();
+    }
+
+    /// #2014 (review finding 31): a drive that went and came back mid-clip,
+    /// with no look seeing it, left frames (an AVI cut past 1 GB reads 174
+    /// of them) beside a wav HLAE never finished: cut off.
+    #[test]
+    fn a_take_whose_wav_was_never_finished_is_cut_off_whatever_its_frames() {
+        let cut = Scratch::new("take_length_cut_off");
+        cut_off_bmp_take(&cut.path().join("take0000"), 30, 3.0);
+        assert_eq!(
+            cut_off_take(cut.path(), 10),
+            Some(PartialTake {
+                cause: PartialCause::CutOff,
+                video_secs: Some(3.0),
+                audio_secs: Some(3.0)
+            })
+        );
+    }
+
+    #[test]
+    fn a_wav_cut_inside_its_header_is_cut_off() {
+        let cut = Scratch::new("take_length_cut_off_header");
+        let take = cut.path().join("take0000");
+        bmp_take(&take, 30, 3.0);
+        std::fs::write(take.join("sound.wav"), b"").unwrap();
+        assert_eq!(
+            cut_off_take(cut.path(), 10).map(|p| p.cause),
+            Some(PartialCause::CutOff)
+        );
+    }
+
+    #[test]
+    fn a_whole_take_is_not_cut_off() {
+        let whole = Scratch::new("take_length_not_cut_off");
+        bmp_take(&whole.path().join("take0000"), 30, 3.0);
+        assert_eq!(cut_off_take(whole.path(), 10), None);
+    }
+
+    /// A take with no sound file (OBS, AGR, sound off), or one with no sound
+    /// after its header, proves nothing: never cut off by its files.
+    #[test]
+    fn a_take_without_sound_is_never_cut_off() {
+        let silent = Scratch::new("take_length_cut_off_silent");
+        let take = silent.path().join("take0000");
+        bmp_take(&take, 30, 3.0);
+        std::fs::write(take.join("sound.wav"), wav_header(0)).unwrap();
+        assert_eq!(cut_off_take(silent.path(), 10), None);
+        std::fs::remove_file(take.join("sound.wav")).unwrap();
+        assert_eq!(cut_off_take(silent.path(), 10), None);
     }
 
     /// #2014: a take whose drive went away while it was written passes only
@@ -466,16 +654,13 @@ mod tests {
         // The same frames, the wav's size never filled in: the writer was
         // cut off at the same moment as the video.
         let cut = Scratch::new("take_length_unconfirmed_wav");
-        let take = cut.path().join("take0000");
-        bmp_take(&take, 30, 3.0);
-        let mut w = wav_header(0);
-        w.resize(w.len() + 3 * 22050 * 4, 0);
-        std::fs::write(take.join("sound.wav"), w).unwrap();
+        cut_off_bmp_take(&cut.path().join("take0000"), 30, 3.0);
         assert_eq!(
             unconfirmed_take(cut.path(), 10),
-            Some(ShortTake {
-                video_secs: 3.0,
-                audio_secs: 3.0
+            Some(PartialTake {
+                cause: PartialCause::DriveWent,
+                video_secs: Some(3.0),
+                audio_secs: Some(3.0)
             })
         );
 
@@ -498,7 +683,21 @@ mod tests {
         let short = Scratch::new("take_length_unconfirmed_short");
         bmp_take(&short.path().join("take0000"), 10, 3.0);
         assert!(unconfirmed_take(short.path(), 10).is_some());
-        assert!(unconfirmed_take(whole.path(), 0).is_some());
+    }
+
+    /// Review finding 37: with no capture rate the frames are not seconds.
+    #[test]
+    fn a_take_with_no_capture_rate_reports_no_video_length() {
+        let whole = Scratch::new("take_length_unconfirmed_no_rate");
+        bmp_take(&whole.path().join("take0000"), 30, 3.0);
+        assert_eq!(
+            unconfirmed_take(whole.path(), 0),
+            Some(PartialTake {
+                cause: PartialCause::DriveWent,
+                video_secs: None,
+                audio_secs: Some(3.0)
+            })
+        );
     }
 
     /// The live check (#1105): `DS_SHORT_TAKE_FULL` and

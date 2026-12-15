@@ -59,6 +59,11 @@ pub(super) trait StartEnv {
     /// unknown is). Reads the drive with no lock held, so it may wait on a
     /// drive that is asleep.
     fn drive_is_there(&self, next: usize) -> bool;
+    /// A look found the next clip's drive gone while the clip before may
+    /// still record (#2014): notes that clip as written while its drive went
+    /// when its own drive is gone too, so its take is judged so even if the
+    /// drive is back before it stops. Reads that drive with no lock held.
+    fn note_drive_gone(&self);
     /// Drops the cached free space of every drive, so the check after a
     /// drive went reads them all as they are now.
     fn forget_free_space(&self);
@@ -115,7 +120,10 @@ fn check_and_hold(env: &impl StartEnv, next: usize) {
     let check = match env.measure(next) {
         Some(check) if check.decision == RoomDecision::Continue => return,
         Some(check) => Some(check),
-        None if next < env.block_count() && !env.drive_is_there(next) => None,
+        None if next < env.block_count() && !env.drive_is_there(next) => {
+            env.note_drive_gone();
+            None
+        }
         None => return,
     };
     let check = check.as_ref();
@@ -148,6 +156,7 @@ fn watch_drive(env: &impl StartEnv, next: usize) {
         if !watches() || env.drive_is_there(next) {
             continue;
         }
+        env.note_drive_gone();
         env.forget_free_space();
         check_and_hold(env, next);
     }

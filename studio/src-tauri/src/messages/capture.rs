@@ -101,17 +101,33 @@ pub fn take_verify_clip_short(
     )
 }
 
-/// The `why` of a cut-short take that stopped writing video.
-pub fn take_stopped_writing_video(video_secs: f64, audio_secs: f64) -> String {
-    format!("stopped writing video early ({video_secs:.2} s of video, {audio_secs:.2} s of audio)")
+/// One of a partial take's lengths in words: `what` is "video" or "audio".
+fn length_words(secs: Option<f64>, what: &str) -> String {
+    match secs {
+        Some(secs) => format!("{secs:.2} s of {what}"),
+        None => format!("{what} length unknown"),
+    }
 }
 
-/// The `why` of a take whose capture drive went away while it was written
-/// and whose files can't show it whole (#2014).
-pub fn take_drive_went(video_secs: f64, audio_secs: f64) -> String {
-    format!(
-        "was being written when its capture drive went away (unplugged?) and can't be shown whole ({video_secs:.2} s of video, {audio_secs:.2} s of audio)"
-    )
+/// The `why` of a take its own files show partial (#1105, #2014), as it
+/// follows the take's key or its clip and folder.
+pub fn partial_take_why(take: &native::hlcr::take_length::PartialTake) -> String {
+    use native::hlcr::take_length::PartialCause;
+    let lengths = format!(
+        "{}, {}",
+        length_words(take.video_secs, "video"),
+        length_words(take.audio_secs, "audio")
+    );
+    match take.cause {
+        PartialCause::StoppedEarly => format!("stopped writing video early ({lengths})"),
+        PartialCause::NoFrames => format!("holds no video frames ({lengths})"),
+        PartialCause::CutOff => format!(
+            "was cut off mid-recording: its sound file was never finished, as a capture drive unplugged while it records leaves it ({lengths})"
+        ),
+        PartialCause::DriveWent => format!(
+            "had its capture drive go away (unplugged?) while it recorded or just after, and its files don't prove it whole ({lengths})"
+        ),
+    }
 }
 
 /// One line per session after the take check.
@@ -511,29 +527,15 @@ pub fn room_clip_started_late(clip: usize, folder: impl Display) -> String {
     )
 }
 
-/// The clip's video stopped early.
-pub fn room_clip_stopped_early(
+/// The clip's take is partial by its own files (#1105, #2014).
+pub fn room_clip_partial(
     clip: usize,
     folder: impl Display,
-    video_secs: f64,
-    audio_secs: f64,
-) -> String {
-    format!(
-        "[render-while-capturing] Clip {clip} at {folder} stopped writing video early ({video_secs:.2} s of video, {audio_secs:.2} s of audio); not rendering a partial take"
-    )
-}
-
-/// The clip's capture drive went away while its take was written, and the
-/// take's files can't show it whole (#2014).
-pub fn room_clip_drive_went(
-    clip: usize,
-    folder: impl Display,
-    video_secs: f64,
-    audio_secs: f64,
+    take: &native::hlcr::take_length::PartialTake,
 ) -> String {
     format!(
         "[render-while-capturing] Clip {clip} at {folder} {}; not rendering a partial take",
-        take_drive_went(video_secs, audio_secs)
+        partial_take_why(take)
     )
 }
 
@@ -725,12 +727,13 @@ mod tests {
 
     #[test]
     fn take_lines_keep_their_wording() {
+        use native::hlcr::take_length::PartialCause;
         assert_eq!(
             take_verify_started_late("k", 40, "/f"),
             "[take-verify] k: OBS started recording 40 ms after the clip's first frame, so the take is missing its opening: not counted as captured. It is left at /f."
         );
         assert_eq!(
-            take_stopped_writing_video(1.0, 2.5),
+            partial_take_why(&partial(PartialCause::StoppedEarly, Some(1.0), Some(2.5))),
             "stopped writing video early (1.00 s of video, 2.50 s of audio)"
         );
         assert_eq!(
@@ -880,13 +883,38 @@ mod tests {
             take_verify_drive_gone("k", "H:/s/b4"),
             "[take-verify] k: its capture drive can't be read now (unplugged?), so its take at H:/s/b4 can't be found: not counted as captured."
         );
+    }
+
+    fn partial(
+        cause: native::hlcr::take_length::PartialCause,
+        video_secs: Option<f64>,
+        audio_secs: Option<f64>,
+    ) -> native::hlcr::take_length::PartialTake {
+        native::hlcr::take_length::PartialTake {
+            cause,
+            video_secs,
+            audio_secs,
+        }
+    }
+
+    /// #2014: a take cut by a drive that went is named for what its files
+    /// show, in the Render While Capturing line and the take check's.
+    #[test]
+    fn a_partial_take_is_named_by_why() {
+        use native::hlcr::take_length::PartialCause;
+        let drive_went = partial(PartialCause::DriveWent, None, Some(3.0));
         assert_eq!(
-            room_clip_drive_went(1, "L:/s/b0", 0.0, 0.0),
-            "[render-while-capturing] Clip 1 at L:/s/b0 was being written when its capture drive went away (unplugged?) and can't be shown whole (0.00 s of video, 0.00 s of audio); not rendering a partial take"
+            room_clip_partial(1, "L:/s/b0", &drive_went),
+            "[render-while-capturing] Clip 1 at L:/s/b0 had its capture drive go away (unplugged?) while it recorded or just after, and its files don't prove it whole (video length unknown, 3.00 s of audio); not rendering a partial take"
+        );
+        let cut_off = partial(PartialCause::CutOff, Some(2.9), Some(3.0));
+        assert_eq!(
+            take_verify_cut_short("k", partial_take_why(&cut_off), "L:/s/b0"),
+            "[take-verify] k was cut off mid-recording: its sound file was never finished, as a capture drive unplugged while it records leaves it (2.90 s of video, 3.00 s of audio): not counted as captured. Its partial take is left at L:/s/b0."
         );
         assert_eq!(
-            take_verify_cut_short("k", take_drive_went(3.0, 3.0), "L:/s/b0"),
-            "[take-verify] k was being written when its capture drive went away (unplugged?) and can't be shown whole (3.00 s of video, 3.00 s of audio): not counted as captured. Its partial take is left at L:/s/b0."
+            partial_take_why(&partial(PartialCause::NoFrames, Some(0.0), None)),
+            "holds no video frames (0.00 s of video, audio length unknown)"
         );
     }
 
