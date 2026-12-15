@@ -7,8 +7,8 @@
 // game's console. The lines stay after the batch ends, for someone back from
 // an overnight batch, and go at the next batch's start.
 //
-// Fed by `capture_demo_skipped` (capture_manager.rs: `{ demo, why }`, `demo`
-// null when the hook's line names none) and `capture_status`, for when a
+// Fed by `capture_demo_skipped` (capture_manager.rs: `{ demo, number, why }`, `demo`
+// and `number` null when the hook's line names none) and `capture_status`, for when a
 // batch starts. The activity log's line is written by the backend
 // (native capture_engine/markers.rs). Last Batch shows the reason on each of
 // the demo's clips (batch_results.js).
@@ -32,6 +32,7 @@ export function startSkippedDemosLine({ el, listen, toast = () => {} }) {
   started = true;
   let batchRunning = false;
   let lines = [];
+  let numbers = new Set();
 
   const show = () => {
     if (!el) return;
@@ -44,6 +45,7 @@ export function startSkippedDemosLine({ el, listen, toast = () => {} }) {
     const running = !!event.payload?.running;
     if (running && !batchRunning) {
       lines = [];
+      numbers = new Set();
       show();
     }
     batchRunning = running;
@@ -51,9 +53,17 @@ export function startSkippedDemosLine({ el, listen, toast = () => {} }) {
 
   listen('capture_demo_skipped', (event) => {
     const line = skippedLine(event.payload);
-    if (!line || lines.includes(line)) return;
+    if (!line) return;
+    // The hook skips a demo once: the number tells two same-named files
+    // apart. A report without one (the batch file unreadable) shows once.
+    const number = Number.isInteger(event.payload?.number) ? event.payload.number : null;
+    if (number === null ? lines.includes(line) : numbers.has(number)) return;
+    if (number !== null) numbers.add(number);
     lines.push(line);
-    toast(line);
+    // One toast says what happened; a long batch's many skips are a second,
+    // short one, and the lines carry the rest.
+    if (lines.length === 1) toast(line);
+    else if (lines.length === 2) toast(STRINGS.SKIPPED_DEMOS.MORE);
     show();
   }).catch((err) => console.error('Failed to register the skipped demos listener:', err));
 }

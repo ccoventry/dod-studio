@@ -11,7 +11,8 @@
 //! `capture_manager::mark_cut_short` reads them: the demo playing (the last
 //! `DEMO_START`) and the last clip it started (`START_RECORD`'s demo and
 //! tick). Every clip of an earlier demo was reached, so a demo the hook's
-//! batch skipped (it sends no markers for it) stays missing, an error. In the
+//! batch skipped (it sends no markers for it) was reached and stays missing, an
+//! error, shown with the hook's reason (#2025). In the
 //! demo playing, the clips up to the last one started were reached. Anything
 //! on disk or reported by the game also counts as reached, wherever it is.
 //!
@@ -25,7 +26,7 @@ use native::capture_engine::clip_verdict::{demo_ordinals, recording_order};
 use crate::capture_manager::{CaptureManifest, Records, VerifiedBlock};
 
 /// Whether anything on disk or from the game shows the batch got to `block`.
-fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
+pub(crate) fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
     block.captured
         || block.rendered
         || block.cut_short
@@ -33,6 +34,7 @@ fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
         || block.short_take.is_some()
         || block.started_late_ms.is_some()
         || block.clip_verdict.is_some()
+        || block.skipped_by_game.is_some()
 }
 
 /// The first position in recording order the batch did not reach, from its
@@ -225,6 +227,17 @@ mod tests {
         let mut blocks = verified(&m, 0);
         assert_eq!(mark_not_reached(&m, &mut blocks, &stopped_in(1, None)), 2);
         assert_eq!(not_reached(&blocks), [true, true]);
+    }
+
+    /// A demo the game skipped was reached: cancelled while the next demo
+    /// loads, its clips stay skipped, not also "not reached" (#2025).
+    #[test]
+    fn a_clip_the_game_skipped_is_reached() {
+        let m = manifest_of(&[1, 1]);
+        let mut blocks = verified(&m, 0);
+        blocks[0].skipped_by_game = Some("the demo did not load".into());
+        assert_eq!(mark_not_reached(&m, &mut blocks, &stopped_in(1, None)), 1);
+        assert_eq!(not_reached(&blocks), [false, true]);
     }
 
     /// Demo 2 skipped by the hook (no markers), cancelled in demo 3's first

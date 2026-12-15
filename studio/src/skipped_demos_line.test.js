@@ -42,4 +42,26 @@ describe('a demo the game skipped (#2025)', () => {
     expect(el.hidden).toBe(true);
     expect(el.textContent).toBe('');
   });
+
+  it('shows two same-named demos apart, and toasts the first in full and the rest once', () => {
+    vi.resetModules();
+    return import('./skipped_demos_line.js').then(({ startSkippedDemosLine: start }) => {
+      const handlers = {};
+      const listen = (name, fn) => {
+        handlers[name] = fn;
+        return Promise.resolve(() => {});
+      };
+      const el = { hidden: true, textContent: '', title: '' };
+      const toast = vi.fn();
+      start({ el, listen, toast });
+      handlers.capture_status({ payload: { running: true } });
+      handlers.capture_demo_skipped({ payload: { demo: 'match.dem', number: 1, why: WHY } });
+      handlers.capture_demo_skipped({ payload: { demo: 'match.dem', number: 2, why: WHY } });
+      handlers.capture_demo_skipped({ payload: { demo: 'match.dem', number: 2, why: WHY } });
+      handlers.capture_demo_skipped({ payload: { demo: 'other.dem', number: 3, why: WHY } });
+      expect(el.textContent.split('\n')).toHaveLength(3);
+      expect(toast).toHaveBeenCalledTimes(2);
+      expect(toast.mock.calls[0][0]).toContain('match.dem');
+    });
+  });
 });

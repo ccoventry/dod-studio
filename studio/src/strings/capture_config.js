@@ -675,7 +675,8 @@ export const CAPTURE_CONFIG_STRINGS = {
   // ── skipped_demos_line.js: demos the game's batch skipped (#2025) ──────
   SKIPPED_DEMOS: {
     line: (demo, why) => (demo ? `The game skipped ${demo}: ${why}` : `The game's batch: ${why}`),
-    LINE_TITLE: "The hook DLL said so while the batch ran: this demo's clips have no takes. The activity log has the hook's own words.",
+    LINE_TITLE: "The hook DLL said so while the batch ran: the clips it had not recorded yet have no takes. The activity log has the hook's own words.",
+    MORE: 'More demos were skipped: each is listed under the status line on the Capture page.',
   },
   // ── crash_map_warnings.js: maps a session crashed on (#207) ────────────
   CRASH_MAPS: {

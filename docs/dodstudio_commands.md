@@ -410,7 +410,9 @@ demo fast-forwarded the batch seeks (the stepped seek, #601). Nothing runs
 while a seek is on its way. A demo that doesn't load in three minutes, stops,
 or ends early is skipped with a `BATCH_PROBLEM` line on the events pipe,
 which Studio writes to the activity log and shows under the Capture page's
-status line and on each of the demo's clips in Last Batch (#2025); one
+status line and on each of the demo's clips in Last Batch (#2025; while
+Studio is watching the batch: one that ran on without Studio shows them as
+Missing, and the reason is in the game's console log and the hook's log); one
 that doesn't load in three minutes has its load stopped first (`disconnect`),
 so it doesn't read on under the next demo (#1994); one never seen loading is
 skipped with nothing to stop. With `ds_demo_fast_load 0` the skip line names

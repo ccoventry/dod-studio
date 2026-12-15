@@ -34,6 +34,33 @@ pub(crate) struct ClipEvidence {
     pub skipped_demos: Vec<SkippedDemo>,
 }
 
+impl ClipEvidence {
+    /// Keeps the demo the hook's batch skipped (#2025) and returns the
+    /// `capture_demo_skipped` payload for the Capture page. `demo_names` are
+    /// the batch's demo files in `DEMO_START` order. A number outside them
+    /// (a hook of another version, a batch file edited by hand) names no
+    /// demo: the payload carries the hook's whole line and nothing is kept.
+    pub(crate) fn note_skipped(
+        &mut self,
+        problem: &native::capture_engine::BatchProblem,
+        demo_names: &[String],
+    ) -> serde_json::Value {
+        let named = problem.demo.and_then(|number| {
+            let file = demo_names.get((number as usize).checked_sub(1)?)?;
+            (!file.is_empty()).then(|| (number, file.clone()))
+        });
+        let Some((number, file)) = named else {
+            return serde_json::json!({ "demo": null, "number": null, "why": problem.line });
+        };
+        self.skipped_demos.push(SkippedDemo {
+            demo: number,
+            file: file.clone(),
+            why: problem.why.clone(),
+        });
+        serde_json::json!({ "demo": file, "number": number, "why": problem.why })
+    }
+}
+
 /// A demo the hook's batch skipped (#2025).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SkippedDemo {
@@ -117,7 +144,9 @@ fn mark_verdicts(
 
 /// Puts the game's reason on each clip without a take whose demo the hook's
 /// batch skipped (#2025), so Last Batch says why instead of only "Missing".
-/// A clip the demo recorded before the skip keeps its take.
+/// A clip the demo recorded before the skip keeps its take, and a clip
+/// cut short by the skip keeps its partial one: only a clip with nothing to
+/// show is marked and counted.
 fn mark_skipped_demos(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
@@ -129,7 +158,7 @@ fn mark_skipped_demos(
         for (block, _) in verified
             .iter_mut()
             .zip(&ordinals)
-            .filter(|(b, o)| **o == skip.demo && !b.captured)
+            .filter(|(b, o)| **o == skip.demo && !crate::unreached_clips::shows_it_was_reached(b))
         {
             block.skipped_by_game = Some(skip.why.clone());
             count += 1;
@@ -268,6 +297,57 @@ mod tests {
             .map(|b| b.skipped_by_game.as_deref())
             .collect();
         assert_eq!(got, [None, Some("the demo stopped playing"), None]);
+    }
+
+    /// #2025: a clip the skip cut short has a partial take to show, so it is
+    /// not marked skipped; a clip with nothing is.
+    #[test]
+    fn a_clip_cut_short_by_the_skip_keeps_its_own_status() {
+        let m = manifest("ffmpeg", &[None, None]);
+        let mut blocks = on_disk(&m);
+        blocks[0].captured = false;
+        blocks[0].cut_short = true;
+        blocks[1].captured = false;
+        blocks[1].bytes = 0;
+        let evidence = ClipEvidence {
+            skipped_demos: vec![SkippedDemo {
+                demo: 1,
+                file: "a.dem".into(),
+                why: "the demo stopped playing".into(),
+            }],
+            ..ClipEvidence::default()
+        };
+        apply(&m, &mut blocks, &evidence);
+        assert_eq!(blocks[0].skipped_by_game, None);
+        assert!(blocks[1].skipped_by_game.is_some());
+    }
+
+    /// #2025: the payload names the demo by file and number; a number outside
+    /// the batch names no demo and keeps nothing.
+    #[test]
+    fn a_skip_is_noted_by_number_and_an_unknown_number_names_no_demo() {
+        let names = vec!["a.dem".to_string(), "a.dem".to_string()];
+        let problem = |demo, why: &str| native::capture_engine::BatchProblem {
+            demo,
+            why: why.into(),
+            line: format!("the line: {why}"),
+        };
+        let mut evidence = ClipEvidence::default();
+        let got = evidence.note_skipped(&problem(Some(2), "stopped"), &names);
+        assert_eq!(
+            got,
+            serde_json::json!({ "demo": "a.dem", "number": 2, "why": "stopped" })
+        );
+        assert_eq!(evidence.skipped_demos.len(), 1);
+        assert_eq!(evidence.skipped_demos[0].demo, 2);
+        let got = evidence.note_skipped(&problem(Some(7), "stopped"), &names);
+        assert_eq!(
+            got,
+            serde_json::json!({ "demo": null, "number": null, "why": "the line: stopped" })
+        );
+        let got = evidence.note_skipped(&problem(None, "no file"), &names);
+        assert_eq!(got["demo"], serde_json::Value::Null);
+        assert_eq!(evidence.skipped_demos.len(), 1);
     }
 
     /// #1109: a take OBS started after its clip did is missing the opening.

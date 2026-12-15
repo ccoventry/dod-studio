@@ -87,6 +87,31 @@ mod tests {
         assert!(p.line.starts_with("demo 2 of 5 skipped: "));
     }
 
+    /// The hook words the line in `goldsrc-hooks/src/batch.rs`'s `skip`; a
+    /// rewording there must break this test rather than Last Batch's reason.
+    /// The hook builds only for i686 and cannot call this parser, so the test
+    /// reads the hook's source for its format string and feeds a line made
+    /// with the same words to `parse`.
+    #[test]
+    fn the_hooks_skip_line_format_is_the_one_parsed() {
+        let source = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../goldsrc-hooks/src/batch.rs"),
+        )
+        .expect("the hook's batch.rs");
+        let format = "\"demo {} of {} skipped: {why}\"";
+        assert!(
+            source.contains(&format!("let line = format!(\n        {format},")),
+            "batch.rs's skip no longer builds `{format}`: update parse() and this test together"
+        );
+        let line = format!(
+            "demo {} of {} skipped: {}",
+            2, 3, "the demo stopped playing"
+        );
+        let p = parse(&format!("BATCH_PROBLEM\t{line}")).expect("a problem");
+        assert_eq!(p.demo, Some(2));
+        assert_eq!(p.why, "the demo stopped playing");
+    }
+
     /// A reason holding a path, spaces and a colon arrives whole.
     #[test]
     fn a_reason_with_a_path_is_kept_whole() {

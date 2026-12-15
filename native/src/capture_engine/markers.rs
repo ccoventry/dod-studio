@@ -241,9 +241,20 @@ mod tests {
         ));
     }
 
-    /// What the activity log holds today, for the lines a marker wrote.
+    /// What the activity log holds, for the lines a marker wrote: every day's
+    /// file, so a write just before midnight is still found just after it.
     fn activity_log() -> String {
-        std::fs::read_to_string(crate::activity_log_path()).unwrap_or_default()
+        let dir = crate::activity_log_path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("activity_"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .collect()
     }
 
     /// A word no earlier run left in today's log, so a line found there was
