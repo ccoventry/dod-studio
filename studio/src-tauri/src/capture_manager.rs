@@ -1546,6 +1546,23 @@ pub async fn start_capture_batch_impl(
                     ) {
                         log_markdown(&line);
                     }
+                    // The jobs and the recorded settings were planned for a
+                    // seeking batch, which counts what a config an Initial
+                    // `exec` sets; patched, the filter drops that `exec`, so
+                    // the ring, the flush and the FOV go by the patched rule
+                    // (#1975).
+                    patcher_config.hook_runs_batch = false;
+                    native::game_config::pin_decals_for_patched_batch(
+                        &mut patch_jobs,
+                        &patcher_config,
+                    );
+                    if let Some(manifest) = lock_or_recover(&manifest_arc).as_mut() {
+                        manifest.settings =
+                            Some(native::hlcr::take_settings::CaptureSettings::from_config(
+                                &patcher_config,
+                                env!("CARGO_PKG_VERSION"),
+                            ));
+                    }
                     None
                 }
             }

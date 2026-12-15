@@ -4,7 +4,7 @@
 use crate::decals::MAX_RENDER_DECALS;
 use crate::patch::MAX_CONSOLE_CMD_SAFE_LEN;
 use crate::patch::builder::{RUN_IN_BACKGROUND, STAY_BEHIND, obs_game_fps_max};
-use crate::patch::types::PatcherConfig;
+use crate::patch::types::{PatchJob, PatcherConfig};
 
 /// The commands in `commands` that cannot fit one ConsoleCommand frame (64
 /// bytes or more, so no room for the NUL), in the order given. Initial and
@@ -80,9 +80,9 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // and `r_decals` is where the engine reads it, at the same precedence
     // `ring_limit` itself resolves (see that function): Initial Commands, then
     // an executed config, then the app's own default. When either of the first
-    // two states it (a config an Initial Command `exec`s included, #1975), that
-    // line is already the pin: appending a second one
-    // here would either silently overrule what Initial Commands asked for, or
+    // two states it (in a Seek Between Clips batch, a config an Initial Command
+    // `exec`s included, #1975), that line is already the pin: appending a
+    // second one here would either silently overrule what Initial Commands asked for, or
     // be a no-op duplicate of what the config already set. Only the true
     // "nothing anywhere states it" case needs one appended, to replace the
     // engine's own uncontrolled standing value with a known one.
@@ -92,15 +92,117 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // any smaller ring simply gets swept several times over. Pinning then buys
     // nothing and costs the precondition the rest of this design works around:
     // that nothing else may touch r_decals.
-    if config.decal_flush
-        && super::ring_limit_stated_by_init(config).is_none()
-        && super::ring_limit_from_game_config(config).is_none()
+    out.extend(decal_pin(config));
+
+    out
+}
+
+/// The `r_decals` command [`final_init_commands`] adds for the decal flush, if
+/// it adds one (its comment says when).
+fn decal_pin(config: &PatcherConfig) -> Option<String> {
+    if !config.decal_flush
+        || super::ring_limit_stated_by_init(config).is_some()
+        || super::ring_limit_from_game_config(config).is_some()
     {
-        let ring = config.decal_ring_limit.min(MAX_RENDER_DECALS);
-        if ring > 0 && ring < MAX_RENDER_DECALS {
-            out.push(format!("r_decals {}", ring));
+        return None;
+    }
+    let ring = config.decal_ring_limit.min(MAX_RENDER_DECALS);
+    (ring > 0 && ring < MAX_RENDER_DECALS).then(|| format!("r_decals {ring}"))
+}
+
+/// Gives `jobs`, planned for a Seek Between Clips batch, the decal pin a
+/// patched batch needs, for a batch that falls back to patching once its
+/// jobs are built. `config` is the batch's config with `hook_runs_batch`
+/// already off. A seeking batch counts the `r_decals` of a config an Initial
+/// Command `exec`s and adds no pin for it; a patched one cannot, since the
+/// demo filter drops the `exec` (#1975). That pin is the only command the
+/// two kinds differ by, so it is added after the user's lines, as
+/// [`final_init_commands`] adds it, to each job without it.
+pub fn pin_decals_for_patched_batch(jobs: &mut [PatchJob], config: &PatcherConfig) {
+    let Some(pin) = decal_pin(config) else {
+        return;
+    };
+    for job in jobs.iter_mut().filter(|j| !j.init_commands.contains(&pin)) {
+        let at = job
+            .init_commands
+            .iter()
+            .position(|c| c.starts_with(crate::patch::builder::SPEC_LOCK))
+            .unwrap_or(job.init_commands.len());
+        job.init_commands.insert(at, pin.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::fake_game;
+
+    fn job(init_commands: Vec<String>) -> PatchJob {
+        PatchJob {
+            source_demo: "unused.dem".to_string(),
+            output_demo: std::path::PathBuf::from("unused_output.dem"),
+            streaks: Vec::new(),
+            target_player: None,
+            init_commands,
+            scheduled_commands: Vec::new(),
+            director_events: Vec::new(),
+            block_routes: Vec::new(),
+            blocks: Vec::new(),
         }
     }
 
-    out
+    #[test]
+    fn a_batch_that_falls_back_to_patching_gets_the_pin_the_exec_stood_for() {
+        // #1975: planned seeking, the exec'd config's r_decals 512 stood in
+        // for the pin; patched, the demo filter drops the exec.
+        let (root, exe) = fake_game("fallback_pin", "echo hi\n", None);
+        std::fs::write(root.join("dod").join("dice.cfg"), "r_decals 512\n").unwrap();
+        let mut config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            decal_ring_limit: 128,
+            decal_flush: true,
+            hook_runs_batch: true,
+            init_commands: vec!["exec dice.cfg".to_string()],
+            ..PatcherConfig::default()
+        };
+        let planned = final_init_commands(&config);
+        assert!(
+            !planned.contains(&"r_decals 128".to_string()),
+            "{planned:?}"
+        );
+        let spec_lock = format!("{} 1", crate::patch::builder::SPEC_LOCK);
+        let mut with_lock = planned.clone();
+        with_lock.push(spec_lock.clone());
+        let mut jobs = vec![job(planned), job(with_lock)];
+
+        config.hook_runs_batch = false;
+        pin_decals_for_patched_batch(&mut jobs, &config);
+
+        assert_eq!(jobs[0].init_commands, final_init_commands(&config));
+        let mut expected = final_init_commands(&config);
+        expected.push(spec_lock);
+        assert_eq!(
+            jobs[1].init_commands, expected,
+            "the pin before the spec lock"
+        );
+        assert_eq!(
+            crate::game_config::ring_limit(&config),
+            128,
+            "the flush agrees"
+        );
+    }
+
+    #[test]
+    fn a_job_that_already_has_the_pin_is_left_alone() {
+        let config = PatcherConfig {
+            decal_ring_limit: 128,
+            decal_flush: true,
+            hook_runs_batch: false,
+            ..PatcherConfig::default()
+        };
+        let mut jobs = vec![job(final_init_commands(&config))];
+        let before = jobs[0].init_commands.clone();
+        pin_decals_for_patched_batch(&mut jobs, &config);
+        assert_eq!(jobs[0].init_commands, before);
+    }
 }

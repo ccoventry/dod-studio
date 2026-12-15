@@ -252,7 +252,7 @@ pub struct CfgReport {
     pub too_long_scheduled: Vec<String>,
     /// The `r_decals` ring size this capture will silently use, when nothing
     /// — no config file, no Initial Command — states one (see
-    /// `ring_limit_from_init` / `ring_limit_from_game_config`). `None`
+    /// `ring_limit_stated_by_init` / `ring_limit_from_game_config`). `None`
     /// whenever Flush Decals Between Clips is off (nothing pins a value at
     /// all) or either of those does state it — their value applies, not the
     /// default. Informational, not a warning: there is nothing wrong with
@@ -469,6 +469,11 @@ fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
     if let Some(v) = request.decal_flush {
         cfg.decal_flush = v;
     }
+    // A patched batch's demo filter drops an Initial `exec`, so whether its
+    // config counts depends on the batch kind (#1975), as in a real capture.
+    cfg.hook_runs_batch = request
+        .hook_runs_batch
+        .unwrap_or_else(crate::patch::types::default_hook_runs_batch);
     cfg
 }
 
@@ -528,18 +533,13 @@ fn unseen_settings(
     // — see `ring_limit`'s doc comment for why it used to be different):
     // a config's own value is read and used directly, with no pin needed
     // to make it "seen" the way `named` otherwise requires.
-    let delivered: Vec<String> = cfg
-        .init_commands
-        .iter()
-        .filter(|c| !filter.drops(c))
-        .cloned()
-        .collect();
-    // Followed into a config an Initial Command execs, as the pipeline does.
-    let game_dir = crate::game_config::game_dir_for(cfg);
-    let capture_fov_stated =
-        crate::game_config::capture_fov_from_init_in(&delivered, game_dir.as_deref()).is_some();
-    let r_decals_stated_in_init =
-        crate::game_config::ring_limit_from_init_in(&delivered, game_dir.as_deref()).is_some();
+    //
+    // What Initial Commands state is read as the pipeline reads it: only the
+    // lines the batch delivers, and a config they `exec` only in a Seek
+    // Between Clips batch (`cfg.hook_runs_batch`, from the same request as
+    // `filter`; #1975).
+    let capture_fov_stated = crate::game_config::capture_fov_stated_by_init(cfg).is_some();
+    let r_decals_stated_in_init = crate::game_config::ring_limit_stated_by_init(cfg).is_some();
     scan.effective_settings()
         .into_iter()
         .filter(|s| !named.contains(&s.cvar.to_lowercase()))

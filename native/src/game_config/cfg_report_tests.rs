@@ -867,8 +867,93 @@ fn an_r_decals_in_a_config_initial_commands_exec_is_not_reported_as_unset() {
     let (dir, game) = fake_game_without_r_decals("decal_default_exec");
     std::fs::write(dir.join("dod").join("dice.cfg"), "r_decals 512\n").unwrap();
     let init = vec!["exec dice.cfg".to_string()];
-    let r = report_for(game, init, Vec::new(), Some(120), Some(true), None);
+    let r = report_for(game, init, Vec::new(), Some(120), Some(true), Some(true));
     assert_eq!(r.decal_default_ring, None, "{:?}", r.decal_default_ring);
+}
+
+#[test]
+fn a_patched_batch_still_reports_the_default_ring_past_an_execd_r_decals() {
+    // The demo filter drops the `exec` in a patched batch: the file never
+    // runs, so the app's own ring applies and the report says so (#1975).
+    let (dir, game) = fake_game_without_r_decals("decal_default_exec_patched");
+    std::fs::write(dir.join("dod").join("dice.cfg"), "r_decals 512\n").unwrap();
+    let init = vec!["exec dice.cfg".to_string()];
+    let r = report_for(game, init, Vec::new(), Some(120), Some(true), Some(false));
+    assert_eq!(
+        r.decal_default_ring,
+        Some(256),
+        "{:?}",
+        r.decal_default_ring
+    );
+}
+
+/// A game whose start-up `config.cfg` holds `startup` and whose `dice.cfg`
+/// holds `execd`, reported with Initial Commands `exec dice.cfg` and Flush
+/// Decals on, seeking or patched.
+fn report_with_startup_and_exec(tag: &str, startup: &str, execd: &str, seeking: bool) -> CfgReport {
+    let root = Scratch::new(format_args!("cfgrep_startup_exec_{tag}"));
+    let dod = root.join("dod");
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::write(dod.join("config.cfg"), startup).unwrap();
+    std::fs::write(dod.join("dice.cfg"), execd).unwrap();
+    let exe = root.join("hl.exe");
+    std::fs::write(&exe, b"").unwrap();
+    report_for(
+        exe.to_string_lossy().to_string(),
+        vec!["exec dice.cfg".to_string()],
+        Vec::new(),
+        Some(120),
+        Some(true),
+        Some(seeking),
+    )
+}
+
+fn unseen_cvars(r: &CfgReport) -> Vec<String> {
+    r.unseen.iter().map(|row| row.cvar.to_lowercase()).collect()
+}
+
+#[test]
+fn a_start_up_r_decals_an_execd_config_overrules_is_listed_when_seeking() {
+    // The exec'd 512 runs after the start-up 900, so the start-up value is
+    // one Initial Commands do not name and the pipeline does not use.
+    let r = report_with_startup_and_exec("ring_seek", "r_decals 900\n", "r_decals 512\n", true);
+    assert!(
+        unseen_cvars(&r).contains(&"r_decals".to_string()),
+        "{:?}",
+        r.unseen
+    );
+}
+
+#[test]
+fn a_start_up_r_decals_is_not_listed_when_a_patched_batch_drops_the_exec() {
+    // The `exec` never runs, so the start-up 900 is the ring the pipeline
+    // reads directly: nothing to warn about.
+    let r = report_with_startup_and_exec("ring_patch", "r_decals 900\n", "r_decals 512\n", false);
+    assert!(
+        !unseen_cvars(&r).contains(&"r_decals".to_string()),
+        "{:?}",
+        r.unseen
+    );
+}
+
+#[test]
+fn a_start_up_mirv_fov_an_execd_config_overrules_is_listed_when_seeking() {
+    let r = report_with_startup_and_exec("fov_seek", "mirv_fov 100\n", "mirv_fov 105\n", true);
+    assert!(
+        unseen_cvars(&r).contains(&"mirv_fov".to_string()),
+        "{:?}",
+        r.unseen
+    );
+}
+
+#[test]
+fn a_start_up_mirv_fov_is_not_listed_when_a_patched_batch_drops_the_exec() {
+    let r = report_with_startup_and_exec("fov_patch", "mirv_fov 100\n", "mirv_fov 105\n", false);
+    assert!(
+        !unseen_cvars(&r).contains(&"mirv_fov".to_string()),
+        "{:?}",
+        r.unseen
+    );
 }
 
 #[test]

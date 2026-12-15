@@ -6,54 +6,56 @@ use crate::patch::types::PatcherConfig;
 
 /// The FOV a capture will actually run at.
 ///
-/// Read out of `init_commands` when HLAE's `mirv_fov` is among them, because
-/// that is the value the engine will be using and a separate setting could
-/// silently disagree with it. The last one wins, matching the console. Falls
-/// back to the configured default when nothing sets it.
+/// An Initial Command such as `mirv_fov 105` is read back here rather than kept
+/// as a separate setting, since a separate setting could only ever agree with it
+/// or silently disagree with it. Falls back to the configured default when
+/// nothing sets it.
 pub fn capture_fov(config: &PatcherConfig) -> f32 {
     capture_fov_stated_by_init(config).unwrap_or(config.capture_fov)
 }
 
-/// The FOV `init_commands` states, if it states one at all.
+/// The FOV `config`'s Initial Commands state, if they state one at all: the
+/// lines typed there and, in a Seek Between Clips batch, a config they `exec`,
+/// in the order they run (#1975; `init_stated`), read by [`fov_from`].
 ///
-/// Separate from `capture_fov` because "nothing was stated" and "the stated
-/// value happens to equal the default" are different facts, and collapsing them
+/// Separate from `capture_fov` because "stated" and "defaulted" can carry the
+/// same number, and only the caller here can tell them apart: collapsing them
 /// into one number loses the difference. `capture_fov_resolved` needs it: a
 /// user who states `mirv_fov 90` (the line installs before #1820 started with)
 /// and has `mirv_fov 105` in a config would otherwise have their explicit 90
-/// silently replaced by the config's 105. Typed lines only;
-/// [`capture_fov_from_init_in`] also follows `exec`s.
-pub fn capture_fov_from_init(init_commands: &[String]) -> Option<f32> {
-    capture_fov_from_init_in(init_commands, None)
-}
-
-/// [`capture_fov_from_init`], also counting the `mirv_fov` and `default_fov`
-/// lines of a config an Initial Command `exec`s, in the order the commands run
-/// (#1975), when `game_dir` is the folder it is looked for in.
-///
-/// Real .cfg syntax quotes every value ("105", not 105), the same convention
-/// "Load from .cfg file…" carries straight into Initial Commands: parsing the
-/// raw token would read a quoted line as "nothing stated" and fall through to
-/// the default.
-pub fn capture_fov_from_init_in(
-    init_commands: &[String],
-    game_dir: Option<&std::path::Path>,
-) -> Option<f32> {
-    init_stated::stated_values(init_commands, game_dir, &["mirv_fov", "default_fov"])
-        .iter()
-        .rev()
-        .find_map(|v| v.parse::<f32>().ok().filter(|v| *v > 0.0))
-}
-
-/// [`capture_fov_from_init_in`] for the configured game's own folder.
+/// silently replaced by the config's 105.
 pub fn capture_fov_stated_by_init(config: &PatcherConfig) -> Option<f32> {
-    capture_fov_from_init_in(&config.init_commands, game_dir_for(config).as_deref())
+    let values = init_stated::init_values_for(config, &["mirv_fov", "default_fov"]);
+    fov_from(
+        values
+            .iter()
+            .map(|(cvar, value)| (cvar.as_str(), value.as_str())),
+    )
+}
+
+/// The FOV a run of `(cvar, value)` settings leaves the game drawing at, in
+/// the order they run: the last valid `mirv_fov` when there is one, since
+/// HLAE's override draws at it whatever `default_fov` says, else the last
+/// valid `default_fov`. One rule for Initial Commands (and the configs they
+/// `exec`) and for the start-up configs, so the same lines resolve the same
+/// way in either place. Values are read unquoted (real .cfg syntax quotes
+/// every value); 0, a negative or a word is no FOV.
+fn fov_from<'a>(settings: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> Option<f32> {
+    let last_valid = |name: &str| {
+        settings
+            .clone()
+            .filter(|(cvar, _)| cvar.eq_ignore_ascii_case(name))
+            .filter_map(|(_, value)| cfg_scan::unquote(value).parse::<f32>().ok())
+            .filter(|v| *v > 0.0)
+            .last()
+    };
+    last_valid("mirv_fov").or_else(|| last_valid("default_fov"))
 }
 
 /// The FOV a capture will actually run at, including what the game's own
 /// configs set.
 ///
-/// `capture_fov` reads the app's init commands, which was the whole story only
+/// `capture_fov` reads Initial Commands, which was the whole story only
 /// as long as nothing else set it. It is not: a `config.cfg` ending in
 /// `exec movie.cfg`, with `mirv_fov 105` inside, renders at 105 while the
 /// pipeline sizes its on-screen test for the configured default — a cone some
@@ -82,21 +84,18 @@ pub fn capture_fov_resolved(config: &PatcherConfig) -> f32 {
         return config.capture_fov;
     };
     let scan = cfg_scan::scan_cached(&dir);
-    for cvar in ["mirv_fov", "default_fov"] {
-        if let Some(setting) = scan.effective(cvar)
-            && let Ok(v) = setting.value.parse::<f32>()
-            && v > 0.0
-        {
-            return v;
-        }
-    }
-    config.capture_fov
+    let executed = scan
+        .settings
+        .iter()
+        .filter(|s| s.auto_executed)
+        .map(|s| (s.cvar.as_str(), s.value.as_str()));
+    fov_from(executed).unwrap_or(config.capture_fov)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::fake_game;
+    use crate::test_support::{Scratch, fake_game};
 
     #[test]
     fn a_fov_the_game_config_sets_is_found_rather_than_assumed() {
@@ -113,7 +112,7 @@ mod tests {
         assert_eq!(
             capture_fov(&config),
             config.capture_fov,
-            "init commands say nothing"
+            "Initial Commands say nothing; capture_fov reads only them"
         );
         assert_eq!(capture_fov_resolved(&config), 105.0, "the config does");
     }
@@ -140,7 +139,7 @@ mod tests {
             config.capture_fov, 90.0,
             "the default this could be confused with"
         );
-        assert_eq!(capture_fov_from_init(&config.init_commands), Some(90.0));
+        assert_eq!(capture_fov_stated_by_init(&config), Some(90.0));
         assert_eq!(capture_fov_resolved(&config), 90.0, "the user asked for 90");
     }
 
@@ -164,7 +163,7 @@ mod tests {
             ..PatcherConfig::default()
         };
 
-        assert_eq!(capture_fov_from_init(&config.init_commands), Some(105.0));
+        assert_eq!(capture_fov_stated_by_init(&config), Some(105.0));
         assert_eq!(capture_fov(&config), 105.0);
     }
 
@@ -196,36 +195,97 @@ mod tests {
         assert_eq!(capture_fov(&config), 90.0);
     }
 
+    /// A seeking batch whose Initial Commands are `init`, in a game whose
+    /// `dice.cfg` holds `body` and whose start-up configs say nothing.
+    fn seeking_with_dice(tag: &str, body: &str, init: &[&str]) -> (Scratch, PatcherConfig) {
+        let (root, exe) = fake_game(&format!("exec_{tag}"), "echo hi\n", None);
+        std::fs::write(root.join("dod").join("dice.cfg"), body).unwrap();
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            capture_fov: 90.0,
+            hook_runs_batch: true,
+            init_commands: init.iter().map(|s| s.to_string()).collect(),
+            ..PatcherConfig::default()
+        };
+        (root, config)
+    }
+
     #[test]
-    fn a_fov_only_a_config_initial_commands_exec_states_is_the_capture_fov() {
+    fn a_mirv_fov_only_a_config_initial_commands_exec_states_is_the_capture_fov() {
         // #1975: the config is read in order with the typed lines, not only
         // as the start-up configs.
-        for (tag, line) in [("mirv", "mirv_fov \"105\""), ("default", "default_fov 105")] {
-            let (root, exe) = fake_game(&format!("exec_{tag}"), "echo hi\n", None);
-            std::fs::write(root.join("dod").join("dice.cfg"), format!("{line}\n")).unwrap();
-            let config = PatcherConfig {
-                game_path: exe.to_string_lossy().to_string(),
-                capture_fov: 90.0,
-                init_commands: vec!["exec dice.cfg".to_string()],
-                ..PatcherConfig::default()
-            };
+        let (_root, config) = seeking_with_dice("mirv", "mirv_fov \"105\"\n", &["exec dice.cfg"]);
 
-            assert_eq!(capture_fov_stated_by_init(&config), Some(105.0), "{tag}");
-            assert_eq!(capture_fov_resolved(&config), 105.0, "{tag}");
-            assert_eq!(capture_fov(&config), 105.0, "{tag}");
-        }
+        assert_eq!(capture_fov_stated_by_init(&config), Some(105.0));
+        assert_eq!(capture_fov_resolved(&config), 105.0);
+        assert_eq!(capture_fov(&config), 105.0);
+    }
+
+    #[test]
+    fn a_default_fov_only_a_config_initial_commands_exec_states_is_the_capture_fov() {
+        let (_root, config) = seeking_with_dice("default", "default_fov 105\n", &["exec dice.cfg"]);
+
+        assert_eq!(capture_fov_stated_by_init(&config), Some(105.0));
+        assert_eq!(capture_fov_resolved(&config), 105.0);
+    }
+
+    #[test]
+    fn a_patched_batch_does_not_count_the_execd_configs_fov() {
+        // The demo filter drops the `exec` in a patched batch.
+        let (_root, mut config) =
+            seeking_with_dice("patched", "mirv_fov 105\n", &["exec dice.cfg"]);
+        config.hook_runs_batch = false;
+
+        assert_eq!(capture_fov_stated_by_init(&config), None);
+        assert_eq!(capture_fov_resolved(&config), 90.0);
     }
 
     #[test]
     fn a_typed_fov_after_the_exec_outranks_the_execd_configs() {
-        let (root, exe) = fake_game("exec_then_typed", "echo hi\n", None);
-        std::fs::write(root.join("dod").join("dice.cfg"), "mirv_fov 105\n").unwrap();
-        let config = PatcherConfig {
-            game_path: exe.to_string_lossy().to_string(),
-            init_commands: vec!["exec dice.cfg".to_string(), "mirv_fov 100".to_string()],
-            ..PatcherConfig::default()
-        };
+        // A guard, not the #1975 fix: it passes with the `exec` unread too.
+        let (_root, config) = seeking_with_dice(
+            "then_typed",
+            "mirv_fov 105\n",
+            &["exec dice.cfg", "mirv_fov 100"],
+        );
 
         assert_eq!(capture_fov_resolved(&config), 100.0);
+    }
+
+    #[test]
+    fn mirv_fov_beats_default_fov_in_an_execd_config_whatever_the_order() {
+        // HLAE's mirv_fov draws whatever default_fov says, as in a start-up
+        // config (`fov_from`).
+        for body in [
+            "mirv_fov 105\ndefault_fov 90\n",
+            "default_fov 90\nmirv_fov 105\n",
+        ] {
+            let (_root, config) = seeking_with_dice("both", body, &["exec dice.cfg"]);
+            assert_eq!(capture_fov_resolved(&config), 105.0, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn mirv_fov_beats_default_fov_when_typed_too() {
+        let config = PatcherConfig {
+            init_commands: vec!["mirv_fov 105".to_string(), "default_fov 90".to_string()],
+            ..PatcherConfig::default()
+        };
+        assert_eq!(capture_fov(&config), 105.0);
+    }
+
+    #[test]
+    fn the_same_fov_lines_resolve_alike_in_a_start_up_config_and_an_execd_one() {
+        let body = "mirv_fov 105\ndefault_fov 90\n";
+        let (_root, execd) = seeking_with_dice("alike_exec", body, &["exec dice.cfg"]);
+        let (_root2, exe) = fake_game("alike_start", body, None);
+        let start_up = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            ..PatcherConfig::default()
+        };
+        assert_eq!(
+            capture_fov_resolved(&execd),
+            capture_fov_resolved(&start_up)
+        );
     }
 }
