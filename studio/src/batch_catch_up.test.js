@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from './batch_catch_up.js';
 import { streakUid } from './take_index.js';
-import { captureOf } from './take_record.js';
+import { captureOf, capturesToSave } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { STRINGS } from './strings.js';
 import { CURRENT_SCHEMA } from './project_migrations.js';
@@ -106,6 +106,27 @@ describe('applyCaughtUpBatch', () => {
     expect(d[0].streaks[1].status).toBe(HIGHLIGHT_STATUS.CAPTURED);
     expect(d[0].streaks[1].statusByHand).toBeUndefined();
   });
+
+  it('counts a cleared hand-set status as a change even when its take is already known (#2041)', () => {
+    const d = demos();
+    const takeIndex = {};
+    applyCaughtUpBatch(batch(d), d, takeIndex);
+    d[0].streaks[0].statusByHand = true;
+    const result = applyCaughtUpBatch(batch(d), d, takeIndex);
+    expect(result.marked).toBe(0);
+    expect(result.changed).toBe(true);
+    expect(d[0].streaks[0].statusByHand).toBeUndefined();
+  });
+
+  it('counts capture facts that reach a known take of a captured highlight as a change, once (#2041)', () => {
+    const d = demos();
+    const takeIndex = { 'session_x/chain_01_b0': [uid('a.dem', d[0].streaks[0]), uid('a.dem', d[0].streaks[1])] };
+    d[0].streaks[0].status = HIGHLIGHT_STATUS.CAPTURED;
+    d[0].streaks[1].status = HIGHLIGHT_STATUS.CAPTURED;
+    expect(applyCaughtUpBatch(batch(d), d, takeIndex).changed).toBe(true);
+    expect(captureOf(takeIndex, 'session_x/chain_01_b0')).toBeTruthy();
+    expect(applyCaughtUpBatch(batch(d), d, takeIndex).changed).toBe(false);
+  });
 });
 
 const fakeResume = () => ({ offer: vi.fn(async () => {}) });
@@ -199,6 +220,18 @@ describe('createBatchCatchUp', () => {
     expect(Object.keys(data.takeIndex)).toEqual(['session_x/chain_01_b0']);
     expect(onStatusChange).not.toHaveBeenCalled();
     expect(io.toast).toHaveBeenCalledWith(expect.stringContaining('match.json'), 'info');
+  });
+
+  it('leaves a project file that already holds the batch alone, and says so (#2041)', async () => {
+    const saved = demos();
+    const takeIndex = {};
+    applyCaughtUpBatch(batch(saved), saved, takeIndex);
+    const file = JSON.stringify({ version: '0.12.0', demos: saved, takeIndex, takeCaptures: capturesToSave(takeIndex) });
+    const io = fakeIo({ readProject: vi.fn(async () => file) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.applyBatches([batch(saved, { project_path: 'C:/projects/match.json' })]);
+    expect(io.writeProject).not.toHaveBeenCalled();
+    expect(io.toast).toHaveBeenCalledWith(expect.stringContaining('Nothing was marked: none of its highlights are in the project match.json'), 'info');
   });
 
   it('marks the open queue when the batch came from the open project', async () => {
