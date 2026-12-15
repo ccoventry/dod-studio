@@ -214,6 +214,8 @@ export const CAPTURE_STRINGS = {
       room: 'Not reached: the batch stopped for lack of room first',
       studio_closed: 'Not reached: DoD Studio closed first',
     })[endedBy] || 'Not reached: the batch was cancelled first',
+    // A clip whose demo the game's batch skipped, with the hook's reason (#2025).
+    skippedByGame: (why) => `Not captured: the game skipped this demo: ${why}`,
     // A take whose video FFmpeg stopped writing mid-clip, against its audio (#1105).
     shortTake: (video, audio) => `Video stops early: ${video.toFixed(1)} s of ${audio.toFixed(1)} s (partial take, not captured)`,
     // Why the game's clip failed (#1401).
