@@ -50,8 +50,7 @@ pub enum PartialCause {
 pub struct PartialTake {
     pub cause: PartialCause,
     /// `None` when its frames can't be counted (OBS, AGR: no video frames)
-    /// or the capture
-    /// rate is unknown.
+    /// or the capture rate is unknown.
     pub video_secs: Option<f64>,
     /// `None` when it has no wav, or one whose length can't be read.
     pub audio_secs: Option<f64>,

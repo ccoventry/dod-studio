@@ -16,12 +16,13 @@ use native::hlcr::take_length::{self, PartialTake};
 /// it whole), then the clip the batch's end cut ([`mark_cut_short`]), whose
 /// reason replaces whatever its files said: the cut clip's sound is
 /// unfinished too, and Cancel or the game closing is why. `drive_went`:
-/// block indexes Render While Capturing saw their capture drive go under,
-/// read after the takes were (a settle's look in between counts).
+/// the block indexes Render While Capturing has seen their capture drive go
+/// under so far, asked at each look at the takes (a settle's look during
+/// the take check counts).
 pub(crate) fn mark_ended_batch_takes(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
-    drive_went: &[usize],
+    drive_went: impl Fn() -> Vec<usize>,
     records: Records,
     cut_by: CutBy,
     settle: Option<std::time::Duration>,
@@ -35,12 +36,15 @@ pub(crate) fn mark_ended_batch_takes(
 /// caught up on after a restart, whose unfinished takes are named by why
 /// they ended instead (`catch_up_takes::apply_unfinished_takes`). Takes with
 /// nothing on disk, or whose frames can't be counted (OBS, AGR: no video
-/// frames), are left as
-/// they are.
+/// frames), are left as they are.
 pub(crate) fn mark_short_takes(manifest: &CaptureManifest, verified: &mut [VerifiedBlock]) {
-    let judged = judge_takes(manifest, verified, None, |block_folder, fps, _| {
-        take_length::short_take(block_folder, fps)
-    });
+    let judged = judge_takes(
+        manifest,
+        verified,
+        None,
+        Vec::new,
+        |block_folder, fps, _| take_length::short_take(block_folder, fps),
+    );
     mark_all(verified, judged);
 }
 
@@ -50,59 +54,80 @@ pub(crate) fn mark_short_takes(manifest: &CaptureManifest, verified: &mut [Verif
 /// while the clip recorded leaves whether or not anything saw it go (the
 /// batch's last clip, a hold, a gap between two looks, a batch without
 /// Render While Capturing), an AGR take's included; then, for a take on
-/// `drive_went`, one whose files can't show it whole (OBS, no sound, AGR).
-/// Such a take was never handed to the Render tab, so it is still on disk.
+/// `drive_went` at that look, one whose files can't show it whole (OBS, no
+/// sound, AGR). Such a take was never handed to the Render tab, so it is
+/// still on disk.
 ///
 /// With `settle`, a take found partial is looked at once more after it:
 /// the game is killed the moment the batch ends, and HLAE may still be
 /// finishing the last take (an AVI header that reads 0 frames, a sound
-/// file whose size it fills in at the stop).
-pub(crate) fn mark_files_partial(
+/// file whose size it fills in at the stop). `drive_went` is asked again
+/// for that look, and a take newly on it is looked at too.
+fn mark_files_partial(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
-    drive_went: &[usize],
+    drive_went: impl Fn() -> Vec<usize>,
     settle: Option<std::time::Duration>,
 ) {
-    let judged = judge_takes(manifest, verified, settle, |block_folder, fps, i| {
-        take_length::partial_take(block_folder, fps, drive_went.contains(&i))
-    });
+    let judged = judge_takes(
+        manifest,
+        verified,
+        settle,
+        drive_went,
+        take_length::partial_take,
+    );
     mark_all(verified, judged);
 }
 
-/// Each captured, unrendered take `judge` (take folder, capture rate, block
-/// index) finds partial, looked at again after `settle` when it found any.
-/// A take already marked partial is no longer captured, so it keeps its
-/// first cause.
+/// Each captured, unrendered take `judge` (take folder, capture rate,
+/// whether the block is on `drive_went`) finds partial. With `settle`, the
+/// takes it found partial are looked at again after waiting `settle` (no
+/// wait when it found none), and so is any take `drive_went`, asked again,
+/// newly lists. A take already marked partial is no longer captured, so it
+/// keeps its first cause.
 fn judge_takes(
     manifest: &CaptureManifest,
     verified: &[VerifiedBlock],
     settle: Option<std::time::Duration>,
-    judge: impl Fn(&std::path::Path, i32, usize) -> Option<PartialTake>,
+    drive_went: impl Fn() -> Vec<usize>,
+    judge: impl Fn(&std::path::Path, i32, bool) -> Option<PartialTake>,
 ) -> Vec<(usize, PartialTake)> {
-    let judge_block = |i: usize| {
+    let judge_block = |i: usize, went: &[usize]| {
         manifest
             .blocks
             .get(i)
-            .and_then(|block| judge(&block.take_folder, manifest.capture_fps, i))
+            .and_then(|block| judge(&block.take_folder, manifest.capture_fps, went.contains(&i)))
     };
-    let partial: Vec<(usize, PartialTake)> = verified
+    let unrendered: Vec<usize> = verified
         .iter()
         .enumerate()
         .filter(|(_, v)| v.captured && !v.rendered)
-        .filter_map(|(i, _)| judge_block(i).map(|p| (i, p)))
+        .map(|(i, _)| i)
         .collect();
-    match settle {
-        Some(settle) if !partial.is_empty() => {
-            std::thread::sleep(settle);
-            partial
-                .into_iter()
-                .filter_map(|(i, _)| judge_block(i).map(|p| (i, p)))
-                .collect()
-        }
-        _ => partial,
+    let first_went = drive_went();
+    let partial: Vec<(usize, PartialTake)> = unrendered
+        .iter()
+        .filter_map(|&i| judge_block(i, &first_went).map(|p| (i, p)))
+        .collect();
+    let Some(settle) = settle else {
+        return partial;
+    };
+    if !partial.is_empty() {
+        std::thread::sleep(settle);
     }
+    let went = drive_went();
+    let newly_went = |i: usize| went.contains(&i) && !first_went.contains(&i);
+    let again: Vec<usize> = unrendered
+        .into_iter()
+        .filter(|&i| partial.iter().any(|&(j, _)| j == i) || newly_went(i))
+        .collect();
+    again
+        .into_iter()
+        .filter_map(|i| judge_block(i, &went).map(|p| (i, p)))
+        .collect()
 }
 
+/// Marks each judged take partial ([`mark_partial`]).
 fn mark_all(verified: &mut [VerifiedBlock], judged: Vec<(usize, PartialTake)>) {
     for (i, p) in judged {
         mark_partial(&mut verified[i], p);

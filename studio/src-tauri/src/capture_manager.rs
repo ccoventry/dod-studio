@@ -1012,8 +1012,9 @@ fn takes_on_missing_drives(blocks: &[VerifiedBlock]) -> Vec<&VerifiedBlock> {
 /// ~33 ms like the patch line). `end.outcome` goes into the manifest file
 /// (#19); its takes are judged partial by their files, then `end.records`
 /// and `end.cut_by` find the clip the end cut short
-/// (`partial_takes::mark_ended_batch_takes`). `room`: Render While Capturing's, when it ran; the
-/// takes whose drive it saw go are read from it after the takes are read
+/// (`partial_takes::mark_ended_batch_takes`). `room`: Render While
+/// Capturing's, when it ran; the takes whose drive it saw go are read from
+/// it at each look at the takes, the one after the settle wait included
 /// (#2014), so a look a settling take had meanwhile counts. `None` when the
 /// batch planned no takes. Takes proof that no clip changes drive any more
 /// (#1489): a change after this would write its manifest file back as
@@ -1055,11 +1056,10 @@ fn check_takes(
             emit_checking(done);
         }
     });
-    let drive_went = room.map_or_else(Vec::new, |room| room.drive_went_blocks());
     mark_ended_batch_takes(
         &manifest,
         &mut blocks,
-        &drive_went,
+        || room.map_or_else(Vec::new, |room| room.drive_went_blocks()),
         end.records,
         end.cut_by,
         Some(TAKE_SETTLE),
