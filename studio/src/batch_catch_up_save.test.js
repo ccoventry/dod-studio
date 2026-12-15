@@ -69,9 +69,10 @@ async function openWith(selected) {
   ipc.writeProjectFile.mockClear();
   const log = vi.fn();
   const toast = vi.fn();
+  const onStatusChange = vi.fn();
   const catchUp = createBatchCatchUp({
     getDemos: () => demos, getTakeIndex: () => takeIndex, getSessionPath: () => session.currentPath(),
-    onStatusChange: () => session.markProjectDirty(), saveIfOnlyChange: session.saveIfOnlyChange,
+    onStatusChange: () => { onStatusChange(); session.markProjectDirty(); }, saveIfOnlyChange: session.saveIfOnlyChange,
     resume: { offer: vi.fn(async () => {}) },
     io: { catchUp: vi.fn(), readProject: vi.fn(), writeProject: vi.fn(), exists: vi.fn(), listen: vi.fn(), toast, log },
   });
@@ -80,7 +81,7 @@ async function openWith(selected) {
     streak_uids: demos[0].streaks.map((s) => streakUid(demos[0].path, { ...s })),
     blocks: [{ take_key: 's/b0', captured: true, source_streak_indices: [0, 1] }],
   };
-  return { session, catchUp, batch, demos: () => demos, log, toast };
+  return { session, catchUp, batch, demos: () => demos, log, toast, onStatusChange };
 }
 
 beforeEach(() => { ipc.writeProjectFile.mockClear(); });
@@ -120,11 +121,11 @@ describe('a batch caught up on in the open project (#1984)', () => {
     expect(t.log).toHaveBeenCalledWith(expect.stringContaining('the save failed'));
   });
 
-  it('logs that nothing needed marking, and saves nothing, for a batch that changed nothing', async () => {
+  it('logs that no clip was captured, and saves nothing, for a batch that captured nothing', async () => {
     const t = await openWith(true);
     const quiet = { ...t.batch, streak_uids: [], blocks: [{ take_key: 's/b0', captured: false, source_streak_indices: [] }] };
     await t.catchUp.applyBatches([quiet]);
-    expect(t.log).toHaveBeenCalledWith(expect.stringContaining('needed marking'));
+    expect(t.log).toHaveBeenCalledWith(expect.stringContaining('no clip of the batch was captured'));
     expect(ipc.writeProjectFile).not.toHaveBeenCalled();
     expect(t.session.needsSavePrompt()).toBe(false);
   });
@@ -148,6 +149,18 @@ describe('a batch caught up on in the open project (#1984)', () => {
     await t.catchUp.applyBatches([other]);
     expect(ipc.writeProjectFile).not.toHaveBeenCalled();
     expect(t.session.needsSavePrompt()).toBe(true);
+    // Nothing more marks the project, and the toast does not claim a save.
+    expect(t.onStatusChange).not.toHaveBeenCalled();
+    expect(t.toast).toHaveBeenCalledWith(expect.stringContaining('Nothing was marked'), expect.anything());
+  });
+
+  it('says nothing was captured, not that nothing needed marking, for a batch that captured no clip', async () => {
+    const t = await openWith(true);
+    const none = { ...t.batch, blocks: [{ take_key: 's/b0', captured: false, source_streak_indices: [0, 1] }] };
+    await t.catchUp.applyBatches([none]);
+    expect(t.toast).not.toHaveBeenCalledWith(expect.stringContaining('Nothing was marked'), expect.anything());
+    expect(t.log).toHaveBeenCalledWith(expect.stringContaining('no clip of the batch was captured'));
+    expect(t.log).not.toHaveBeenCalledWith(expect.stringContaining('needed marking'));
   });
 
   it('marks only the highlights it matches when part of a batch is in the queue (#2041)', async () => {
