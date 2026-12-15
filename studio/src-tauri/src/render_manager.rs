@@ -1642,7 +1642,8 @@ fn first_wave_pieces(
 /// Clear Queue stops the batch (#1881, `claim_start`). Any other Start while
 /// a batch runs is refused. `clears_seen` is the `clears` of the queue's
 /// summary, so a Clear Queue that took the clip just before this Start is
-/// refused in its own words too (#2011, `handoff_refusal`).
+/// refused in its own words too (#2011, `cleared_since_queue`); "Finish clips
+/// automatically" sends it too, with `handoff` off (#2023).
 #[tauri::command]
 pub async fn start_queued_render(
     app: AppHandle,
