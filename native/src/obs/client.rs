@@ -941,12 +941,23 @@ impl ObsClient {
     /// to `RECORD_SETTLE_TIMEOUT` and checking `cancel`, until OBS says it
     /// is not recording; after that, "recording" can only be this start.
     ///
+    /// Only then is OBS pointed at `dir` (`set_record_directory`): OBS
+    /// refuses a new folder while a recording runs, so a recording the batch
+    /// never stopped (started in OBS by hand, or a stop OBS lost) refused the
+    /// folder and skipped the clip with the batch playing on; it now runs the
+    /// wait out and ends the batch with `obs_still_stopping`'s reason.
+    ///
     /// Returns when the start was read: the `OUTPUT_STARTED` event's arrival,
     /// or, when only a status check found it running, that check's answer,
     /// which is as late as the start can have been. The capture holds it
     /// against the clip's `START_RECORD` marker (#1109).
-    pub fn start_record(&mut self, cancel: &AtomicBool) -> Result<RecordStarted, ObsError> {
+    pub fn start_record(
+        &mut self,
+        dir: &str,
+        cancel: &AtomicBool,
+    ) -> Result<RecordStarted, ObsError> {
         let waited_for_previous = self.wait_for_previous_stop(cancel, RECORD_SETTLE_TIMEOUT)?;
+        self.set_record_directory(dir)?;
         let started = |at| RecordStarted {
             at,
             waited_for_previous,
@@ -1202,6 +1213,9 @@ fn auth_string(password: &str, salt: &str, challenge: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Where the fakes are told to record; they never write there.
+    const DIR: &str = "C:/fake/take0000/all";
+
     /// Pins the handshake against OpenSSL rather than a published vector.
     ///
     /// The four algorithm steps are quoted from obs-websocket's
@@ -1284,7 +1298,7 @@ mod tests {
         });
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
         client
-            .start_record(&AtomicBool::new(false))
+            .start_record(DIR, &AtomicBool::new(false))
             .expect("the second start records");
         assert_eq!(obs.sent("StartRecord"), 2);
 
@@ -1294,7 +1308,7 @@ mod tests {
         });
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
         client
-            .start_record(&AtomicBool::new(false))
+            .start_record(DIR, &AtomicBool::new(false))
             .expect("starts");
         assert_eq!(obs.sent("StartRecord"), 1);
     }
@@ -1321,7 +1335,7 @@ mod tests {
         });
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
         client
-            .start_record(&AtomicBool::new(false))
+            .start_record(DIR, &AtomicBool::new(false))
             .expect("the slow start counts");
         assert_eq!(obs.sent("StartRecord"), 2);
     }
@@ -1363,7 +1377,7 @@ mod tests {
         let (obs, recording) = obs_still_stopping(Duration::from_millis(1500));
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
         let started = client
-            .start_record(&AtomicBool::new(false))
+            .start_record(DIR, &AtomicBool::new(false))
             .expect("starts once the last recording has finished");
         assert!(
             recording.load(Ordering::Relaxed),
@@ -1385,7 +1399,7 @@ mod tests {
         let (obs, _) = obs_still_stopping(Duration::ZERO);
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
         let started = client
-            .start_record(&AtomicBool::new(false))
+            .start_record(DIR, &AtomicBool::new(false))
             .expect("starts");
         assert_eq!(started.waited_for_previous, None);
         assert_eq!(obs.sent("StartRecord"), 1);
@@ -1423,7 +1437,7 @@ mod tests {
             press.store(true, Ordering::Relaxed);
         });
         let at = Instant::now();
-        let err = client.start_record(&cancel).expect_err("cancelled");
+        let err = client.start_record(DIR, &cancel).expect_err("cancelled");
         presser.join().unwrap();
         assert!(matches!(err, ObsError::Cancelled), "got: {err}");
         assert!(at.elapsed() < Duration::from_secs(1));
@@ -1437,11 +1451,41 @@ mod tests {
         let (obs, recording) = obs_still_stopping(Duration::ZERO);
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
         let err = client
-            .start_record(&AtomicBool::new(true))
+            .start_record(DIR, &AtomicBool::new(true))
             .expect_err("cancelled");
         assert!(matches!(err, ObsError::Cancelled), "got: {err}");
         assert_eq!(obs.sent("StartRecord"), 0);
+        assert_eq!(obs.sent("SetRecordDirectory"), 0);
         assert!(!recording.load(Ordering::Relaxed));
+    }
+
+    /// OBS refuses a new record folder while a recording runs, as real OBS
+    /// does (code 500, seen live with a recording started in OBS by hand).
+    /// The folder is set only once the wait has seen OBS stop, so a
+    /// recording that ends inside the wait no longer skips the clip.
+    #[test]
+    fn the_record_folder_is_set_only_once_the_last_recording_has_finished() {
+        use super::super::fake_obs::{Reply, serve};
+
+        let stopped_at = Instant::now() + Duration::from_millis(500);
+        let obs = serve(move |kind, _| {
+            let running = Instant::now() < stopped_at;
+            match kind {
+                "GetRecordStatus" => Reply::ok(json!({ "outputActive": running })),
+                "SetRecordDirectory" if running => Reply::err("recording is active"),
+                "StartRecord" => {
+                    Reply::ok(json!({})).then_record_state("OBS_WEBSOCKET_OUTPUT_STARTED")
+                }
+                _ => Reply::ok(json!({})),
+            }
+        });
+        let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
+        let started = client
+            .start_record(DIR, &AtomicBool::new(false))
+            .expect("the folder is set after the wait, so it is taken");
+        assert!(started.waited_for_previous.is_some());
+        assert_eq!(obs.sent("SetRecordDirectory"), 1);
+        assert_eq!(obs.sent("StartRecord"), 1);
     }
 
     /// A status OBS refuses during the wait can't say the last recording is
@@ -1458,7 +1502,7 @@ mod tests {
         });
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
         let started = client
-            .start_record(&AtomicBool::new(false))
+            .start_record(DIR, &AtomicBool::new(false))
             .expect("starts");
         assert_eq!(started.waited_for_previous, None);
         assert_eq!(obs.sent("StartRecord"), 1);

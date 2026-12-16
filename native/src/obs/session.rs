@@ -348,11 +348,11 @@ impl ObsSession {
         let client = guard
             .as_mut()
             .ok_or_else(|| ObsError::Transport(crate::messages::NOT_CONNECTED_TO_OBS.into()))?;
-        // Pointing OBS at the destination before recording is what makes the
+        // Pointing OBS at the destination before recording (`start_record`
+        // does, once OBS's last recording has finished) is what makes the
         // later move a rename rather than a cross-drive copy, and it is what
         // keeps blocks routed across the export pool.
-        client.set_record_directory(&dest.to_string_lossy())?;
-        client.start_record(&self.cancel)
+        client.start_record(&dest.to_string_lossy(), &self.cancel)
     }
 
     fn end_block(&mut self) {

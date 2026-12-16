@@ -268,8 +268,12 @@ check counted the last clip's output as this one's, and the clip's take folder s
 `StopRecord` got code 501 (not recording). Measured on OBS 33.0.3 with obs-websocket 5.7.6. So
 `start_record` first waits, up to 10 s and checking Cancel before every ask, until
 `GetRecordStatus` says not recording, and logs a wait of 250 ms or more (on a machine keeping up
-every start waits one 50 ms poll). A wait that runs out ends the batch, naming both causes OBS's
-status can't tell apart: an encoder far behind, or a recording nobody stopped. A status request
+every start waits one 50 ms poll). Only then does it send `SetRecordDirectory`: OBS refuses a new
+folder (code 500) while a recording runs, and with a recording started in OBS by hand between clips
+(seen live, POST, 12-16) that refusal used to skip every later clip with the batch playing on. A
+wait that runs out ends the batch, naming both causes OBS's status can't tell apart: an encoder far
+behind, or a recording nobody stopped. Seen live on the same run: a `StartRecord` sent 89 ms after
+`Recording Stop`, with the output still active, was answered with success and ignored. A status request
 OBS refuses lets the start go ahead (its own refusal then ends the batch with OBS's reason). A
 batch's own start gives a recording 3 s to finish before refusing it as "already recording", since
 the last batch's final clip can still be stopping. If a later OBS reports the output inactive
